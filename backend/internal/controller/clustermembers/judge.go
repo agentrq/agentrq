@@ -18,10 +18,10 @@ import (
 // sent; one that unfences fires at the switch or after it, never before. So
 // an account's old owner always stops before its new one starts.
 func (ms *membership) judge(v entity.ClusterMembers, sent time.Time) {
-	// Before the lock, which a switch may hold.
-	took := time.Since(sent)
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
+	// Under the lock, so that waiting for it does not make a fence late.
+	took := time.Since(sent)
 	if v.Next != nil && v.Next.EffectiveAt.Equal(ms.switched) &&
 		(sent.Before(ms.switchedAt) || v.Next.EffectiveAt.Sub(v.Now) <= ms.early) {
 		// Judged by, it would undo the switch: it was sent before it, or in

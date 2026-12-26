@@ -238,6 +238,35 @@ func TestAReadSentAfterTheSwitchIsJudged(t *testing.T) {
 	}
 }
 
+// A read may wait for the lock behind a switch or the watchdog. The wait is
+// part of its age: a fence timed without it would come that much late, after
+// the new owner had started.
+func TestAWaitForTheLockDoesNotDelayAFence(t *testing.T) {
+	dbNow := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	ms := &membership{self: entity.ClusterMember{ID: "a"}, t: DefaultTimings, metrics: newFakeMetrics(), fencer: noFencer}
+	defer func() {
+		ms.mu.Lock()
+		defer ms.mu.Unlock()
+		ms.disarmLocked()
+	}()
+	v := entity.ClusterMembers{
+		Now:     dbNow,
+		Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{{ID: "a"}}},
+		Next:    &entity.ClusterMemberList{Epoch: 2, EffectiveAt: dbNow.Add(time.Second), Members: []entity.ClusterMember{{ID: "b"}}},
+	}
+	ms.mu.Lock()
+	sent, done := time.Now(), make(chan struct{})
+	go func() {
+		ms.judge(v, sent)
+		close(done)
+	}()
+	time.Sleep(time.Second)
+	ms.mu.Unlock()
+	<-done
+	// The list's time is past: not another second from here.
+	waitMembers(t, 500*time.Millisecond, "the fence", ms.fenced.Load)
+}
+
 // A failover may lose the list an instance switched to, and the next one
 // published takes its epoch: that one is judged as any other. So is the
 // same list once the database's clock says it is far off again.
