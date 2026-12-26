@@ -269,12 +269,13 @@ func parse(raw []byte) (map[string]any, error) {
 }
 
 // expandNode fills in the placeholders under n, secret when n is the value of
-// a setting whose name says it holds one, or in a list that is.
+// a setting whose name says it holds one, or anything in a list that is; a
+// group's settings go by their own names.
 func expandNode(n *yaml.Node, secret bool) {
 	for i, c := range n.Content {
 		s := secret
 		if n.Kind == yaml.MappingNode { // each key, then its value
-			s = i%2 == 1 && addon.IsSecret(n.Content[i-1].Value)
+			s = i%2 == 1 && (secret || c.Kind != yaml.MappingNode && addon.IsSecret(n.Content[i-1].Value))
 		}
 		expandNode(c, s)
 	}

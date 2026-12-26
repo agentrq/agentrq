@@ -360,7 +360,8 @@ b:
   tokenLogin: ${T_ON}
   tokens:
     - ${T_ZEROS}
-    - token: ${T_LONG}
+    - id: a
+      value: ${T_LONG}
   secret:
     inner: ${T_ZEROS}
   tokenUrl: ${T_ZEROS}
@@ -379,7 +380,7 @@ b:
 	}
 	want := map[string]any{
 		"clientSecret": "0012345", "apiKey": "123456789012345678901234567890", "maxTokens": 5, "password": nil, "key": nil, "tokenLogin": true,
-		"tokens": []any{"0012345", map[string]any{"token": "123456789012345678901234567890"}},
+		"tokens": []any{"0012345", map[string]any{"id": "a", "value": "123456789012345678901234567890"}},
 		"secret": map[string]any{"inner": 5349}, "tokenUrl": 5349,
 		"list": []any{map[string]any{"token": "0012345", "port": 5349}},
 	}

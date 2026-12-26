@@ -402,7 +402,7 @@ func keepSecrets(block, old map[string]any) {
 			oldList, _ := old[k].([]any)
 			for i, item := range list {
 				if item, ok := item.(map[string]any); ok {
-					keepSecrets(item, storedItem(oldList, i, item))
+					keepSecrets(item, storedItem(oldList, list, i, item))
 				}
 			}
 		}
@@ -436,19 +436,34 @@ func sentList(v any, was []any) any {
 	return out
 }
 
-// storedItem is the block in list that item, sent as its i-th, is: the i-th if
-// item is what the page was shown of it, as ids may be missing or alike, else
-// the one with its id. An empty one if there is none.
-func storedItem(list []any, i int, item map[string]any) map[string]any {
-	if i < len(list) {
-		if old, ok := list[i].(map[string]any); ok {
-			val, _ := json.Marshal(old)
-			if sent, _ := json.Marshal(item); bytes.Equal(sent, masked(val)) {
-				return old
-			}
+// storedItem is the block in old that sent[i], item, is: the one shown to the
+// page as item is, as ids may be missing or alike, else the one with its id.
+// Of several shown alike it is the i-th while none was added or removed; after
+// that nothing tells whose secret it is, and it is none's.
+func storedItem(old, sent []any, i int, item map[string]any) map[string]any {
+	var alike []map[string]any
+	want, _ := json.Marshal(item)
+	for at, o := range old {
+		block, ok := o.(map[string]any)
+		if !ok {
+			continue
 		}
+		val, _ := json.Marshal(block)
+		if !bytes.Equal(want, masked(val)) {
+			continue
+		}
+		if at == i && len(old) == len(sent) {
+			return block
+		}
+		alike = append(alike, block)
 	}
-	return byID(list, item["id"])
+	switch len(alike) {
+	case 0:
+		return byID(old, item["id"])
+	case 1:
+		return alike[0]
+	}
+	return map[string]any{}
 }
 
 // byID is the block in list whose id is id, or an empty one.

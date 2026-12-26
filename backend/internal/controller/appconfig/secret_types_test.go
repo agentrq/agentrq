@@ -220,6 +220,21 @@ func TestSecretsInAListWithIDsAlikeAreKeptAsShown(t *testing.T) {
 	if got := plainRows(t, db)["addon"]; got != row {
 		t.Fatalf("saved unchanged: %s, was %s", got, row)
 	}
+	// One of two shown alike removed: whose secret the other has is unknown,
+	// so it has none. Those that differ keep theirs, wherever they are now.
+	for _, tc := range []struct{ stored, sent, want string }{
+		{`[{"token":"A"},{"token":"B"}]`, `[{"token":"••••••••"}]`, `[{"token":""}]`},
+		{`[{"n":"a","token":"A"},{"n":"b","token":"B"}]`, `[{"n":"b","token":"••••••••"}]`, `[{"n":"b","token":"B"}]`},
+	} {
+		for _, list := range []string{tc.stored, tc.sent} {
+			if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "addon", Value: json.RawMessage(`{"list":` + list + `}`)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := plainRows(t, db)["addon"]; got != `{"list":`+tc.want+`}` {
+			t.Fatalf("sent %s over %s, stored %s", tc.sent, tc.stored, got)
+		}
+	}
 }
 
 // A block in a list with no id keeps its secret when it is saved as shown,
@@ -238,7 +253,7 @@ func TestASecretInAListWithoutIDsIsKeptAsShown(t *testing.T) {
 		{`{"on":true,"accounts":[{"name":"a","token":"••••••••"},{"name":"b","token":"••••••••"},"plain",{"name":"c","token":"tc"}]}`,
 			`{"accounts":[{"name":"a","token":123},{"name":"b","token":"tb"},"plain",{"name":"c","token":"tc"}],"on":true}`},
 		{`{"on":true,"accounts":[{"name":"b","token":"••••••••"},{"name":"b","token":"••••••••"},{"name":"d","token":"••••••••"}]}`,
-			`{"accounts":[{"name":"b","token":""},{"name":"b","token":"tb"},{"name":"d","token":""}],"on":true}`},
+			`{"accounts":[{"name":"b","token":"tb"},{"name":"b","token":"tb"},{"name":"d","token":""}],"on":true}`},
 	} {
 		if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "addon", Value: json.RawMessage(tc.sent)}); err != nil {
 			t.Fatal(err)
