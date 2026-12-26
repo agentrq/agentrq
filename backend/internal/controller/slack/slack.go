@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -78,7 +79,7 @@ type Controller interface {
 
 	// Inbound Slack events
 	HandleSlackEvent(ctx context.Context, payload SlackEventPayload) error
-	HandleSlashCommand(ctx context.Context, channelID string, text string) (responseMsg string, ephemeral bool, err error)
+	HandleSlashCommand(ctx context.Context, cmd SlackCommand) (responseMsg string, ephemeral bool, err error)
 
 	// Interactive button actions
 	HandleTaskApproval(ctx context.Context, action SlackBlockAction) error
@@ -97,7 +98,19 @@ type SlackFile struct {
 type SlackEventPayload struct {
 	Type      string `json:"type"`
 	Challenge string `json:"challenge"`
-	Event     struct {
+	// The Slack teams and organisations the event names: where it happened,
+	// and the one install of the app Slack tells of.
+	TeamID              string `json:"team_id"`
+	ContextTeamID       string `json:"context_team_id"`
+	ContextEnterpriseID string `json:"context_enterprise_id"`
+	Authorizations      []struct {
+		TeamID       string `json:"team_id"`
+		EnterpriseID string `json:"enterprise_id"`
+	} `json:"authorizations"`
+	// IsExtSharedChannel is true for a channel shared with another
+	// organisation.
+	IsExtSharedChannel bool `json:"is_ext_shared_channel"`
+	Event              struct {
 		Type        string      `json:"type"`
 		User        string      `json:"user"`
 		Text        string      `json:"text"`
@@ -118,6 +131,8 @@ type SlackBlockAction struct {
 	UserName         string
 	UserID           string
 	WorkspaceOwnerID string // base62 user ID of the workspace owner (resolved from workspace)
+	// Teams are the ids the press names its Slack team by, as SlackCommand's.
+	Teams []string
 }
 
 type controller struct {
@@ -384,11 +399,23 @@ func (c *controller) SetWorkspaceChannel(ctx context.Context, req entity.SetWork
 	if err != nil {
 		return entity.ErrSlackNotAuthorized
 	}
+	// The channel it has already stays, even if another account has it too.
+	save := c.repo.ClaimSlackWorkspaceLink
+	if link.SlackChannelID == req.ChannelID {
+		req.AutoCreated = req.AutoCreated || link.AutoCreated
+		save = func(ctx context.Context, link model.SlackWorkspaceLink) (bool, error) {
+			return true, c.repo.UpsertSlackWorkspaceLink(ctx, link)
+		}
+	}
 	link.SlackChannelID = req.ChannelID
 	link.SlackChannelName = req.ChannelName
 	link.AutoCreated = req.AutoCreated
-	if err := c.repo.UpsertSlackWorkspaceLink(ctx, link); err != nil {
+	saved, err := save(ctx, link)
+	if err != nil {
 		return err
+	}
+	if !saved {
+		return entity.ErrSlackChannelTaken
 	}
 	audit.SuccessFromContext(ctx, audit.WorkspaceSlackChannelUpdate).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel set")
 	return nil
@@ -489,10 +516,23 @@ func (c *controller) HandleOAuthCallback(ctx context.Context, workspaceID62 stri
 		link = model.SlackWorkspaceLink{WorkspaceID: workspaceID}
 	}
 
+	moved := link.SlackChannelID != "" && link.TeamID != teamID
 	link.AccessToken = encToken
 	link.TokenNonce = nonce
 	link.TeamID = teamID
 	link.BotUserID = botUserID
+
+	// A link that moves to another team keeps its channel only if no other
+	// account has it there. If one has, the workspace gets a channel made.
+	if moved {
+		claimed, err := c.repo.ClaimSlackWorkspaceLink(ctx, link)
+		if err != nil {
+			return fmt.Errorf("slack: failed to save workspace link: %w", err)
+		}
+		if !claimed {
+			link.SlackChannelID = ""
+		}
+	}
 
 	// Auto-create a private channel if not already linked
 	if link.SlackChannelID == "" {
@@ -550,22 +590,26 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 	}
 
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, thread.WorkspaceID)
-	botUserID := ""
+	if err != nil && !errors.Is(err, base.ErrNotFound) {
+		return fmt.Errorf("slack: failed to read the workspace link: %w", err)
+	}
+	if err != nil || !payload.countsFor(link) {
+		zlog.Warn().Int64("workspaceID", thread.WorkspaceID).Str("slackTeamID", payload.TeamID).
+			Msg("[slack] ignoring a mention from a slack team the workspace is not linked to")
+		return nil
+	}
 	decryptedToken := ""
-	if err == nil {
-		botUserID = link.BotUserID
-		if link.AccessToken != "" {
-			dec, decErr := security.Decrypt(link.AccessToken, c.tokenKey, link.TokenNonce)
-			if decErr == nil {
-				decryptedToken = dec
-			} else {
-				zlog.Warn().Err(decErr).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] failed to decrypt token in event handler")
-			}
+	if link.AccessToken != "" {
+		dec, decErr := security.Decrypt(link.AccessToken, c.tokenKey, link.TokenNonce)
+		if decErr == nil {
+			decryptedToken = dec
+		} else {
+			zlog.Warn().Err(decErr).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] failed to decrypt token in event handler")
 		}
 	}
 
 	// Strip the bot mention (<@BOTID>) from the text
-	text := stripBotMention(ev.Text, botUserID)
+	text := stripBotMention(ev.Text, link.BotUserID)
 	if strings.TrimSpace(text) == "" && len(ev.Files) == 0 {
 		return nil
 	}
@@ -625,15 +669,19 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 	return nil
 }
 
-// HandleSlashCommand creates a new AgentRQ task inside the workspace connected to the Slack channel.
-func (c *controller) HandleSlashCommand(ctx context.Context, channelID string, text string) (string, bool, error) {
-	link, err := c.repo.GetSlackWorkspaceLinkByChannel(ctx, channelID)
-	if err != nil {
-		return "⚠️ This channel is not connected to any AgentRQ workspace. Please link it first in settings.", true, nil
+// HandleSlashCommand creates a new AgentRQ task inside the workspace the command's own Slack team connected to the channel.
+func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (string, bool, error) {
+	links, err := c.repo.ListSlackWorkspaceLinksByChannel(ctx, cmd.ChannelID)
+	link, found, shared := commandLink(links, cmd.Teams)
+	if shared {
+		return "⚠️ Two AgentRQ accounts have linked this channel, so no task was created. Link one of the two workspaces to another channel in its settings.", true, nil
+	}
+	if err != nil || !found {
+		return "⚠️ This channel is not connected to any AgentRQ workspace. Please link it first in settings.", true, err
 	}
 
 	// Normalize smart/curly double quotes to straight double quotes for iOS/macOS compatibility
-	normalizedText := strings.ReplaceAll(text, "“", "\"")
+	normalizedText := strings.ReplaceAll(cmd.Text, "“", "\"")
 	normalizedText = strings.ReplaceAll(normalizedText, "”", "\"")
 
 	trimmedText := strings.TrimSpace(normalizedText)
@@ -748,7 +796,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 	ownerID := monoflake.ID(ws.UserID).String()
 
 	// Credentials first: an approval that cannot be shown in Slack is not applied.
-	decryptedToken, err := c.botToken(ctx, workspaceID)
+	decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
 	if err != nil {
 		return err
 	}
@@ -804,7 +852,7 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
-	decryptedToken, err := c.botToken(ctx, workspaceID)
+	decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
 	if err != nil {
 		return err
 	}
@@ -870,11 +918,15 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
-// botToken is the workspace's decrypted Slack bot token.
-func (c *controller) botToken(ctx context.Context, workspaceID int64) (string, error) {
+// botToken is the workspace's decrypted Slack bot token, for a button pressed
+// in teams; errOtherTeam when the workspace is linked to none of them.
+func (c *controller) botToken(ctx context.Context, workspaceID int64, teams []string) (string, error) {
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID)
 	if err != nil {
 		return "", fmt.Errorf("slack workspace credentials not found: %w", err)
+	}
+	if !ofTeam(link, teams) {
+		return "", errOtherTeam
 	}
 	if link.AccessToken == "" {
 		return "", fmt.Errorf("slack workspace credentials not found: the link has no bot token")

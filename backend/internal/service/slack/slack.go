@@ -208,7 +208,12 @@ func (s *service) ExchangeCode(ctx context.Context, code, redirectURI string) (s
 	if !resp.Ok {
 		return "", "", "", "", fmt.Errorf("slack: oauth exchange response error: %s", resp.Error)
 	}
-	return resp.AccessToken, resp.Team.ID, resp.BotUserID, resp.AuthedUser.ID, nil
+	teamID := resp.Team.ID
+	if teamID == "" {
+		// An organisation-wide install names no team: it is the organisation's.
+		teamID = resp.Enterprise.ID
+	}
+	return resp.AccessToken, teamID, resp.BotUserID, resp.AuthedUser.ID, nil
 }
 
 // VerifyRequest validates a Slack webhook request using HMAC-SHA256.

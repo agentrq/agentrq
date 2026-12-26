@@ -188,6 +188,7 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 				MessageTS: interaction.Message.Ts,
 				UserID:    interaction.User.ID,
 				UserName:  interaction.User.Username,
+				Teams:     []string{interaction.Team.ID, interaction.Enterprise.ID},
 			}
 
 			go func(a slackctrl.SlackBlockAction) {
@@ -276,7 +277,6 @@ func commandHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.Handle
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		text, channelID := cmd.text, cmd.channelID
 
 		if cmd.command != "/t" {
 			w.Header().Set("Content-Type", "application/json")
@@ -287,9 +287,9 @@ func commandHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.Handle
 			return
 		}
 
-		msg, ephemeral, err := ctrl.HandleSlashCommand(r.Context(), channelID, text)
+		msg, ephemeral, err := ctrl.HandleSlashCommand(r.Context(), cmd.SlackCommand)
 		if err != nil {
-			zlog.Error().Err(err).Str("channelID", channelID).Msg("[slack/commands] HandleSlashCommand error")
+			zlog.Error().Err(err).Str("channelID", cmd.ChannelID).Msg("[slack/commands] HandleSlashCommand error")
 		}
 
 		respType := "in_channel"
@@ -314,6 +314,14 @@ const (
 // interaction is what the interactions handler reads of Slack's payload.
 type interaction struct {
 	Type string `json:"type"`
+	// Team is where the app is installed, null for an organisation-wide
+	// install, which Enterprise names.
+	Team struct {
+		ID string `json:"id"`
+	} `json:"team"`
+	Enterprise struct {
+		ID string `json:"id"`
+	} `json:"enterprise"`
 	User struct {
 		ID       string `json:"id"`
 		Username string `json:"username"`
@@ -353,7 +361,8 @@ func readInteraction(r *http.Request, body []byte) (interaction, error) {
 
 // slashCommand is what the commands handler reads of Slack's form.
 type slashCommand struct {
-	command, text, channelID string
+	command string
+	slackctrl.SlackCommand
 }
 
 // readCommand reads a slash command's form. The error is what Slack is
@@ -364,5 +373,9 @@ func readCommand(r *http.Request, body []byte) (slashCommand, error) {
 	if err := r.ParseForm(); err != nil {
 		return slashCommand{}, errParseForm
 	}
-	return slashCommand{command: r.FormValue("command"), text: r.FormValue("text"), channelID: r.FormValue("channel_id")}, nil
+	return slashCommand{command: r.FormValue("command"), SlackCommand: slackctrl.SlackCommand{
+		ChannelID: r.FormValue("channel_id"),
+		Text:      r.FormValue("text"),
+		Teams:     []string{r.FormValue("team_id"), r.FormValue("enterprise_id")},
+	}}, nil
 }

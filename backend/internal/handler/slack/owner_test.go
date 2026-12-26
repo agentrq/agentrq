@@ -54,8 +54,8 @@ func (f *finder) Event(ctx context.Context, p slackctrl.SlackEventPayload) (int6
 	return f.find("event:" + p.Event.Channel)
 }
 
-func (f *finder) Command(_ context.Context, channelID string) (int64, error) {
-	return f.find("command:" + channelID)
+func (f *finder) Command(_ context.Context, cmd slackctrl.SlackCommand) (int64, error) {
+	return f.find("command:" + cmd.ChannelID)
 }
 
 func (f *finder) Action(_ context.Context, actionID string) (int64, error) {

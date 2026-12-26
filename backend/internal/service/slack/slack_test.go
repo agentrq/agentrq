@@ -406,6 +406,16 @@ func TestExchangeCodeReturnsTheInstallation(t *testing.T) {
 	}
 }
 
+// An organisation-wide install names no team, and is the organisation's.
+func TestExchangeCodeOfAnOrganisationWideInstall(t *testing.T) {
+	newFakeSlackAPI(t, map[string]func(url.Values) string{
+		"oauth.v2.access": reply(`{"ok":true,"access_token":"xoxb-org","bot_user_id":"B1","team":null,"enterprise":{"id":"E1"},"is_enterprise_install":true,"authed_user":{"id":"U1"}}`),
+	})
+	if _, team, _, _, err := New(enabledCfg).ExchangeCode(context.Background(), "code", "https://app/cb"); err != nil || team != "E1" {
+		t.Errorf("team = %q, %v; want the organisation", team, err)
+	}
+}
+
 func TestExchangeCodeFailures(t *testing.T) {
 	tests := []struct {
 		name    string

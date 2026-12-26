@@ -1,0 +1,113 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package base
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"gorm.io/gorm"
+)
+
+// slackLinks makes workspaces 1 and 2 of account 100 and 3 of account 200,
+// and links them as given.
+func slackLinks(t *testing.T, db *gorm.DB, links ...model.SlackWorkspaceLink) {
+	t.Helper()
+	if err := db.AutoMigrate(&model.SlackWorkspaceLink{}); err != nil {
+		t.Fatal(err)
+	}
+	mustCreate(t, db, &model.Workspace{ID: 1, UserID: 100}, &model.Workspace{ID: 2, UserID: 100}, &model.Workspace{ID: 3, UserID: 200})
+	for _, l := range links {
+		mustCreate(t, db, &l)
+	}
+}
+
+func TestClaimSlackWorkspaceLink(t *testing.T) {
+	link := func(ws int64, team, channel string) model.SlackWorkspaceLink {
+		return model.SlackWorkspaceLink{WorkspaceID: ws, TeamID: team, SlackChannelID: channel}
+	}
+	for _, tc := range []struct {
+		name  string
+		there []model.SlackWorkspaceLink
+		claim model.SlackWorkspaceLink
+		want  bool
+	}{
+		{"a free channel", nil, link(3, "T1", "C1"), true},
+		{"another account's in the team", []model.SlackWorkspaceLink{link(1, "T1", "C1")}, link(3, "T1", "C1"), false},
+		{"another account's in another team", []model.SlackWorkspaceLink{link(1, "T2", "C1")}, link(3, "T1", "C1"), true},
+		{"another account's in a team not known", []model.SlackWorkspaceLink{link(1, "", "C1")}, link(3, "T1", "C1"), false},
+		{"a team not known, on another account's", []model.SlackWorkspaceLink{link(1, "T1", "C1")}, link(3, "", "C1"), false},
+		{"the account's own", []model.SlackWorkspaceLink{link(1, "T1", "C1")}, link(2, "T1", "C1"), true},
+		{"a deleted workspace's", []model.SlackWorkspaceLink{link(9, "T1", "C1")}, link(3, "T1", "C1"), true},
+		{"another channel", []model.SlackWorkspaceLink{link(1, "T1", "C2")}, link(3, "T1", "C1"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+				before := tc.claim
+				before.SlackChannelID = "C0"
+				slackLinks(t, db, append(tc.there, before)...)
+				got, err := r.ClaimSlackWorkspaceLink(context.Background(), tc.claim)
+				if got != tc.want || err != nil {
+					t.Errorf("claimed %v, %v; want %v", got, err, tc.want)
+				}
+				saved, err := r.GetSlackWorkspaceLink(context.Background(), tc.claim.WorkspaceID)
+				if want := map[bool]string{true: "C1", false: "C0"}[tc.want]; err != nil || saved.SlackChannelID != want {
+					t.Errorf("saved %+v, %v; want channel %s", saved, err, want)
+				}
+			})
+		})
+	}
+}
+
+// Two accounts that claim one channel at once: one gets it.
+func TestClaimSlackWorkspaceLinkAtOnce(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		slackLinks(t, db)
+		for range 20 {
+			var wg sync.WaitGroup
+			got := make([]bool, 2)
+			for i, ws := range []int64{1, 3} {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					var err error
+					if got[i], err = r.ClaimSlackWorkspaceLink(context.Background(), model.SlackWorkspaceLink{WorkspaceID: ws, TeamID: "T1", SlackChannelID: "C1"}); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			wg.Wait()
+			if got[0] == got[1] {
+				t.Fatalf("claimed %v, want one", got)
+			}
+			db.Where("1 = 1").Delete(&model.SlackWorkspaceLink{})
+		}
+	})
+}
+
+func TestClaimSlackWorkspaceLinkThatCannotBeRead(t *testing.T) {
+	db, r := crudDB(t)
+	mustCreate(t, db, &model.Workspace{ID: 1, UserID: 100})
+	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := r.ClaimSlackWorkspaceLink(context.Background(), model.SlackWorkspaceLink{WorkspaceID: 1, SlackChannelID: "C1"}); ok || err == nil {
+		t.Errorf("claimed %v, %v", ok, err)
+	}
+}
+
+// The oldest workspace's first, and none of a workspace that is gone.
+func TestListSlackWorkspaceLinksByChannel(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		slackLinks(t, db, model.SlackWorkspaceLink{WorkspaceID: 3, TeamID: "T2", SlackChannelID: "C1"}, model.SlackWorkspaceLink{WorkspaceID: 1, TeamID: "T1", SlackChannelID: "C1"},
+			model.SlackWorkspaceLink{WorkspaceID: 2, SlackChannelID: "C2"}, model.SlackWorkspaceLink{WorkspaceID: 9, SlackChannelID: "C1"})
+		links, err := r.ListSlackWorkspaceLinksByChannel(context.Background(), "C1")
+		if err != nil || len(links) != 2 || links[0].WorkspaceID != 1 || links[0].TeamID != "T1" || links[0].UserID != 100 || links[1].WorkspaceID != 3 || links[1].UserID != 200 {
+			t.Errorf("links = %+v, %v", links, err)
+		}
+	})
+}

@@ -406,7 +406,13 @@ type Repository interface {
 	// Slack integration
 	UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error
 	GetSlackWorkspaceLink(ctx context.Context, workspaceID int64) (model.SlackWorkspaceLink, error)
-	GetSlackWorkspaceLinkByChannel(ctx context.Context, channelID string) (model.SlackWorkspaceLink, error)
+	// ClaimSlackWorkspaceLink saves link, unless another account's workspace
+	// is linked to its channel in the same Slack team, or in a team not known:
+	// then it saves nothing and answers false. Two teams may share a channel.
+	ClaimSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) (bool, error)
+	// ListSlackWorkspaceLinksByChannel lists the channel's links whose
+	// workspace is still there, the oldest workspace first.
+	ListSlackWorkspaceLinksByChannel(ctx context.Context, channelID string) ([]model.SlackChannelLink, error)
 	DeleteSlackWorkspaceLink(ctx context.Context, workspaceID int64) error
 	UpsertSlackTaskThread(ctx context.Context, thread model.SlackTaskThread) error
 	UpdateSlackTaskThreadWorkspaceID(ctx context.Context, taskID int64, workspaceID int64) error
@@ -2555,13 +2561,52 @@ func (r *repository) GetSlackWorkspaceLink(ctx context.Context, workspaceID int6
 	return l, err
 }
 
-func (r *repository) GetSlackWorkspaceLinkByChannel(ctx context.Context, channelID string) (model.SlackWorkspaceLink, error) {
-	var l model.SlackWorkspaceLink
-	err := r.conn(ctx).First(&l, "slack_channel_id = ?", channelID).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.SlackWorkspaceLink{}, ErrNotFound
-	}
-	return l, err
+// slackLinksLockKey is the Postgres advisory lock a claim holds, so that two
+// accounts claiming one channel at once wait for each other. It must never
+// change: instances of two releases have to agree on it.
+const slackLinksLockKey int64 = 0x736c61636b6c6e // "slackln"
+
+func (r *repository) ClaimSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) (bool, error) {
+	claimed := false
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// On SQLite a write that changes nothing takes the one writer's lock.
+		lock := tx.Model(&model.SlackWorkspaceLink{}).Where("1 = 0").UpdateColumn("team_id", "")
+		if tx.Name() == "postgres" {
+			lock = tx.Exec("SELECT pg_advisory_xact_lock(?)", slackLinksLockKey)
+		}
+		if lock.Error != nil {
+			return lock.Error
+		}
+		var others int64
+		taken := slackLinksOn(tx, link.SlackChannelID).
+			Where("workspaces.user_id <> (SELECT user_id FROM workspaces WHERE id = ?)", link.WorkspaceID)
+		if link.TeamID != "" {
+			taken = taken.Where("slack_workspace_links.team_id IN ?", []string{link.TeamID, ""})
+		}
+		if err := taken.Count(&others).Error; err != nil {
+			return err
+		}
+		if others > 0 {
+			return nil
+		}
+		claimed = true
+		return tx.Save(&link).Error
+	})
+	return claimed && err == nil, err
+}
+
+func (r *repository) ListSlackWorkspaceLinksByChannel(ctx context.Context, channelID string) ([]model.SlackChannelLink, error) {
+	var links []model.SlackChannelLink
+	err := slackLinksOn(r.conn(ctx), channelID).Select("slack_workspace_links.*, workspaces.user_id").Order("slack_workspace_links.workspace_id").Find(&links).Error
+	return links, err
+}
+
+// slackLinksOn is the channel's links whose workspace is still there: deleting
+// a workspace leaves its link.
+func slackLinksOn(db *gorm.DB, channelID string) *gorm.DB {
+	return db.Model(&model.SlackWorkspaceLink{}).
+		Joins("JOIN workspaces ON workspaces.id = slack_workspace_links.workspace_id").
+		Where("slack_workspace_links.slack_channel_id = ?", channelID)
 }
 
 func (r *repository) DeleteSlackWorkspaceLink(ctx context.Context, workspaceID int64) error {

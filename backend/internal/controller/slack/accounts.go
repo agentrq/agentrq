@@ -35,11 +35,16 @@ func (a Accounts) Event(ctx context.Context, payload SlackEventPayload) (int64, 
 	return a.workspaceOwner(ctx, thread.WorkspaceID)
 }
 
-// Command is the account of a slash command: its channel's workspace.
-func (a Accounts) Command(ctx context.Context, channelID string) (int64, error) {
-	link, err := a.Repository.GetSlackWorkspaceLinkByChannel(ctx, channelID)
+// Command is the account of a slash command: the workspace its own Slack team
+// linked to the channel.
+func (a Accounts) Command(ctx context.Context, cmd SlackCommand) (int64, error) {
+	links, err := a.Repository.ListSlackWorkspaceLinksByChannel(ctx, cmd.ChannelID)
 	if err != nil {
-		return 0, notFound(err)
+		return 0, err
+	}
+	link, found, _ := commandLink(links, cmd.Teams)
+	if !found {
+		return 0, nil
 	}
 	return a.workspaceOwner(ctx, link.WorkspaceID)
 }

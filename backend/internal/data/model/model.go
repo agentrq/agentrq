@@ -826,6 +826,13 @@ type (
 		AutoCreated      bool   `gorm:"default:false"` // true if created automatically on workspace creation
 	}
 
+	// SlackChannelLink is a link and the account its workspace is of: a row
+	// read, not a table.
+	SlackChannelLink struct {
+		SlackWorkspaceLink `gorm:"embedded"`
+		UserID             int64
+	}
+
 	// PushSubscription stores a Web Push subscription for a user per workspace.
 	PushSubscription struct {
 		ID          int64 `gorm:"primaryKey;autoIncrement:false"`
