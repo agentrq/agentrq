@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/mustafaturan/monoflake"
@@ -89,13 +90,12 @@ func (a *startAgain) tokenKey() string {
 // inUse reports whether this process signs with the stored secret. One that
 // has yet to restart does not, and would take the agents of those that have
 // for the former ones.
-func (a *startAgain) inUse(ctx context.Context) bool {
+func (a *startAgain) inUse(ctx context.Context) (bool, error) {
 	secret, err := a.secret(ctx)
 	if err != nil {
-		zlog.Warn().Err(err).Msg("[machine] could not read whether the agents' secret is the stored one")
-		return false
+		return false, fmt.Errorf("read whether the agents' secret is the stored one: %w", err)
 	}
-	return a.fingerprint(secret) == a.key
+	return a.fingerprint(secret) == a.key, nil
 }
 
 // ended is the session, about to be recorded as ended, if its row is to be
@@ -104,7 +104,7 @@ func (a *startAgain) ended(ctx context.Context, rec daemonRecorder, id machine.I
 	if a == nil {
 		return nil, nil
 	}
-	return rec.StaleSession(ctx, entity.StaleSessionRequest{MachineID: id.MachineID, UserID: id.UserID, SessionID: sessionID, TokenKey: a.key})
+	return rec.StaleSession(ctx, entity.StaleSessionRequest{MachineID: id.MachineID, UserID: id.UserID, SessionID: sessionID, TokenKey: a.key, InUse: a.inUse})
 }
 
 // start launches an ended session's agent again, without holding up the

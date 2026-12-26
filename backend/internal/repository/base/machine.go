@@ -526,7 +526,8 @@ func (r *repository) StaleSessions(ctx context.Context, machineID, userID int64,
 // been started again. The first time it is kept stands.
 func (r *repository) KeepSessionForRestart(ctx context.Context, id, machineID int64, exitCode *int, endedAt time.Time, restored bool) error {
 	fields := map[string]any{"status": "away", "ended_at": endedAt, "updated_at": time.Now(),
-		"restart_at": gorm.Expr("COALESCE(restart_at, ?)", endedAt)}
+		// A person may have asked for the stop since the row was read.
+		"restart_at": gorm.Expr("CASE WHEN stop_asked THEN NULL ELSE COALESCE(restart_at, ?) END", endedAt)}
 	if exitCode != nil {
 		fields["exit_code"] = *exitCode
 	}
@@ -548,7 +549,7 @@ func (r *repository) RestartingSessions(ctx context.Context, workspaceID, userID
 // gets it. It has none once the row is gone.
 func (r *repository) ClaimRestart(ctx context.Context, id int64, holder string, now, until time.Time) (bool, error) {
 	res := r.conn(ctx).Model(&model.Session{}).
-		Where("id = ? AND restart_at IS NOT NULL AND (restart_claim = ? OR restart_until IS NULL OR restart_until < ?)", id, holder, now).
+		Where("id = ? AND restart_at IS NOT NULL AND stop_asked = ? AND (restart_claim = ? OR restart_until IS NULL OR restart_until < ?)", id, false, holder, now).
 		UpdateColumns(map[string]any{"restart_claim": holder, "restart_until": until})
 	return res.RowsAffected == 1, res.Error
 }
@@ -572,10 +573,11 @@ func (r *repository) FillSessionTokenKeys(ctx context.Context, tokenKey string) 
 		UpdateColumn("token_key", tokenKey).Error
 }
 
-// RecordStopAsked marks a session its owner asked to stop.
+// RecordStopAsked marks a session its owner asked to stop, and drops a
+// restart still to make.
 func (r *repository) RecordStopAsked(ctx context.Context, id, userID int64) error {
 	return r.conn(ctx).Model(&model.Session{}).Where("id = ? AND user_id = ?", id, userID).
-		UpdateColumn("stop_asked", true).Error
+		UpdateColumns(map[string]any{"stop_asked": true, "restart_at": nil}).Error
 }
 
 // ResumeSession makes an away session of a machine running again, and says

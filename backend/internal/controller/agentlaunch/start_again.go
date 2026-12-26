@@ -52,6 +52,10 @@ func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.Sessi
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	holder, machineID := rand.Text(), monoflake.IDFromBase62(s.MachineID).Int64()
+	rq.wanted = func() bool {
+		held, err := l.Crud.ClaimRestart(ctx, s.ID, holder, startAgainHold)
+		return err == nil && held
+	}
 	for {
 		held, err := l.Crud.ClaimRestart(ctx, s.ID, holder, startAgainHold)
 		if err != nil {
@@ -70,6 +74,8 @@ func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.Sessi
 		switch {
 		case err == nil:
 			return nil
+		case err == entity.ErrStartLater: // not wanted any more
+			return err
 		case errors.Is(err, entity.ErrLaunchInvalid), errors.Is(err, entity.ErrLaunchNoFolder), errors.Is(err, entity.ErrNotFound):
 			return err
 		case !errors.Is(err, entity.ErrLaunchBusy):

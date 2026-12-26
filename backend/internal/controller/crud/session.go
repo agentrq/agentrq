@@ -394,7 +394,7 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 	var stale []model.Session
 	if req.TokenKey != "" {
 		var err error
-		if stale, err = c.staleSessions(ctx, req.MachineID, req.UserID, req.TokenKey); err != nil {
+		if stale, err = c.staleSessions(ctx, req.MachineID, req.UserID, req.TokenKey, req.InUse); err != nil {
 			return nil, err
 		}
 	}
@@ -480,15 +480,22 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 // it, what its owner wanted of it then says little.
 const restartWindow = time.Hour
 
-func (c *controller) staleSessions(ctx context.Context, machineID, userID int64, tokenKey string) ([]model.Session, error) {
-	return c.repository.StaleSessions(ctx, machineID, userID, tokenKey, time.Now().UTC().Add(-restartWindow))
+func (c *controller) staleSessions(ctx context.Context, machineID, userID int64, tokenKey string, inUse func(context.Context) (bool, error)) ([]model.Session, error) {
+	stale, err := c.repository.StaleSessions(ctx, machineID, userID, tokenKey, time.Now().UTC().Add(-restartWindow))
+	if err != nil || len(stale) == 0 || inUse == nil {
+		return stale, err
+	}
+	if ok, err := inUse(ctx); err != nil || !ok {
+		return nil, err
+	}
+	return stale, nil
 }
 
 // StaleSession is the session, about to end on its machine, if it is to start
 // again: it ran, its token is signed with another secret than this server's,
 // and nobody asked it to stop. Nil otherwise.
 func (c *controller) StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error) {
-	stale, err := c.staleSessions(ctx, req.MachineID, req.UserID, req.TokenKey)
+	stale, err := c.staleSessions(ctx, req.MachineID, req.UserID, req.TokenKey, req.InUse)
 	if err != nil {
 		return nil, err
 	}

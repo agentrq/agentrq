@@ -2856,6 +2856,9 @@ type (
 		// TokenKey is the fingerprint of the secret this server signs
 		// agents' tokens with; blank looks for no agent signed with another.
 		TokenKey string
+		// InUse says whether that secret is the stored one, asked only once a
+		// session looks stale: to one that is not, none is. Nil: it is.
+		InUse func(context.Context) (bool, error)
 	}
 
 	// ReconcileSessionsResponse is what the server decided about the
@@ -2877,6 +2880,8 @@ type (
 		UserID    int64
 		SessionID int64
 		TokenKey  string
+		// InUse as in ReconcileSessionsRequest.
+		InUse func(context.Context) (bool, error)
 	}
 
 	// ActiveSessionRequest asks whether a workspace already has an agent

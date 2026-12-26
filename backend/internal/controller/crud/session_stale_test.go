@@ -165,3 +165,32 @@ func TestRecordStopAsked(t *testing.T) {
 		env.controller.RecordStopAsked(t.Context(), monoflake.ID(77).String(), monoflake.ID(9).String())
 	}
 }
+
+// A server that has yet to restart signs with a replaced secret: to it, none
+// is of the former one, so it keeps and names nothing.
+func TestOnlyTheStoredSecretMakesASessionStale(t *testing.T) {
+	env := newMachineTelemetryEnv(t)
+	env.repo.EXPECT().StaleSessions(gomock.Any(), int64(11), int64(77), "old", gomock.Any()).Return([]model.Session{{ID: 3, Status: "running"}}, nil).Times(4)
+	env.repo.EXPECT().ReconcileSessions(gomock.Any(), int64(11), gomock.Any(), gomock.Any()).Return(nil)
+	env.repo.EXPECT().SessionsOnMachine(gomock.Any(), int64(11), gomock.Any()).Return(nil, nil)
+	noDatabase := errors.New("no database")
+	former := func(context.Context) (bool, error) { return false, nil }
+	unread := func(context.Context) (bool, error) { return false, noDatabase }
+
+	reconcile := entity.ReconcileSessionsRequest{MachineID: 11, UserID: 77, TokenKey: "old", InUse: former}
+	if res, err := env.controller.ReconcileSessions(t.Context(), reconcile); err != nil || len(res.Stale)+len(res.Ended) != 0 {
+		t.Errorf("%+v, %v", res, err)
+	}
+	reconcile.InUse = unread
+	if _, err := env.controller.ReconcileSessions(t.Context(), reconcile); !errors.Is(err, noDatabase) {
+		t.Errorf("went on without knowing: %v", err)
+	}
+	ask := entity.StaleSessionRequest{MachineID: 11, UserID: 77, SessionID: 3, TokenKey: "old", InUse: former}
+	if v, err := env.controller.StaleSession(t.Context(), ask); err != nil || v != nil {
+		t.Errorf("%+v, %v", v, err)
+	}
+	ask.InUse = unread
+	if _, err := env.controller.StaleSession(t.Context(), ask); !errors.Is(err, noDatabase) {
+		t.Errorf("answered without knowing: %v", err)
+	}
+}

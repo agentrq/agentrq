@@ -198,4 +198,28 @@ func claimRestart(t *testing.T, db *gorm.DB, repo Repository) {
 	if claim(2, "next", now) || claim(3, "next", now) {
 		t.Error("claimed one that is not waiting")
 	}
+
+	// A person's stop wins, over the claim held and over an end kept after it.
+	if err := repo.RecordStopAsked(ctx, 1, 5); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := repo.GetSession(ctx, 1, 5); err != nil || s.RestartAt != nil {
+		t.Errorf("still to start: %+v, %v", s.RestartAt, err)
+	}
+	if err := repo.KeepSessionForRestart(ctx, 1, 7, nil, now, false); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := repo.GetSession(ctx, 1, 5); err != nil || s.RestartAt != nil || s.Status != "away" {
+		t.Errorf("kept to start again: %q %v, %v", s.Status, s.RestartAt, err)
+	}
+	if claim(1, "next", now) {
+		t.Error("claimed one a person stopped")
+	}
+	// Nor is one marked since it was read.
+	if err := db.Model(&model.Session{}).Where("id = ?", 1).UpdateColumn("restart_at", now).Error; err != nil {
+		t.Fatal(err)
+	}
+	if claim(1, "next", now) {
+		t.Error("claimed one a person stopped")
+	}
 }

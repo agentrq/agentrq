@@ -125,3 +125,17 @@ func TestStartAgain_LeavesForLater(t *testing.T) {
 		})
 	}
 }
+
+// A person may stop the agent while it is being started: asked once more when
+// the session's row is there, and nothing is sent.
+func TestStartAgain_AStopBeforeTheStartIsSent(t *testing.T) {
+	l, crud, c := launcher()
+	crud.stoppedAt = 2
+	err := l.StartAgain(t.Context(), request("").UserID, entity.SessionView{WorkspaceID: workspace1, MachineID: machine5, Kind: "claude-code"})
+	if err != entity.ErrStartLater || len(crud.created) != 1 || len(c.sent) != 0 || len(crud.forgotten) != 0 {
+		t.Errorf("%v: created %d, sent %d, forgot %v", err, len(crud.created), len(c.sent), crud.forgotten)
+	}
+	if len(crud.failed) != 1 || crud.failed[0].Status != machinectrl.SessionFailed {
+		t.Errorf("the new row is left as %+v", crud.failed)
+	}
+}

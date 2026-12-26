@@ -180,7 +180,7 @@ func TestAnEndedAgentOfTheFormerSecretStartsAgain(t *testing.T) {
 		"it cannot be started yet":   {state: "killed", stale: stale, stored: "new", launchErr: fmt.Errorf("%w: %w", entity.ErrStartLater, errors.New("no database")), kept: true, launches: true},
 		"it runs":                    {state: "running", stale: stale, stored: "new"},
 		"its secret is the same":     {state: "killed", stored: "new"},
-		"this server has the former": {state: "killed", stale: stale, stored: "newer", kept: true},
+		"this server has the former": {state: "killed", stale: stale, stored: "newer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			again, launched := againOn(storedSecret{secret: tc.stored}, tc.launchErr)
@@ -227,16 +227,27 @@ func TestAnEndedAgentOfTheFormerSecretStartsAgain(t *testing.T) {
 func TestAnEndIsNotRecordedWhileItIsUnknownWhetherTheAgentStartsAgain(t *testing.T) {
 	body, _ := json.Marshal(wire.SessionState{SessionID: 9, State: "killed"})
 	f, _ := wire.ControlFrame(wire.Control{Op: wire.OpSessionState, Body: body})
-	again, launched := againOn(storedSecret{secret: "new"}, nil)
-	events := make(chan map[string]any, 4)
-	rec := &recordedState{err: errors.New("no database"), settled: make(chan string, 4)}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec,
-		func(_ string, e eventbus.Event) { events <- e.Payload.(map[string]any) }, again)
-	if err := handle(t.Context(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 5}}, f); err != nil {
-		t.Fatal(err)
-	}
-	if len(rec.reqs) != 0 || len(launched) != 0 || len(events) != 1 {
-		t.Errorf("recorded %d, launched %d, announced %d", len(rec.reqs), len(launched), len(events))
+	noDatabase := errors.New("no database")
+	for name, tc := range map[string]struct {
+		stored storedSecret
+		rec    recordedState
+	}{
+		"the sessions cannot be read": {stored: storedSecret{secret: "new"}, rec: recordedState{err: noDatabase}},
+		"the secret cannot be read": {stored: storedSecret{err: noDatabase},
+			rec: recordedState{stale: &entity.SessionView{ID: monoflake.ID(9).String()}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			again, launched := againOn(tc.stored, nil)
+			events := make(chan map[string]any, 4)
+			handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), &tc.rec,
+				func(_ string, e eventbus.Event) { events <- e.Payload.(map[string]any) }, again)
+			if err := handle(t.Context(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 5}}, f); err != nil {
+				t.Fatal(err)
+			}
+			if len(tc.rec.reqs) != 0 || len(launched) != 0 || len(events) != 1 {
+				t.Errorf("recorded %d, launched %d, announced %d", len(tc.rec.reqs), len(launched), len(events))
+			}
+		})
 	}
 }
 

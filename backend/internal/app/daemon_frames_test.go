@@ -80,7 +80,14 @@ func (r *recordedState) StartedAgain(_ context.Context, sessionID string) error 
 
 func (r *recordedState) StaleSession(_ context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error) {
 	r.staleAsked = append(r.staleAsked, req)
-	return r.stale, r.err
+	if r.err != nil || r.stale == nil || req.InUse == nil {
+		return r.stale, r.err
+	}
+	// Asked as the controller asks: only of a session that looks stale.
+	if ok, err := req.InUse(context.Background()); err != nil || !ok {
+		return nil, err
+	}
+	return r.stale, nil
 }
 
 func (r *recordedState) RecordMachineMetrics(_ context.Context, req entity.RecordMachineMetricsRequest) error {
@@ -103,7 +110,17 @@ func (r *recordedState) ReconcileSessions(_ context.Context, req entity.Reconcil
 	if r.err != nil {
 		return nil, r.err
 	}
-	return &r.decided, nil
+	out := r.decided
+	if len(out.Stale)+len(out.Ended) > 0 && req.InUse != nil {
+		ok, err := req.InUse(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			out.Stale, out.Ended = nil, nil
+		}
+	}
+	return &out, nil
 }
 
 type countingViewer struct {

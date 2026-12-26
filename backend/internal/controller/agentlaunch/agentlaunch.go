@@ -127,6 +127,9 @@ type (
 		ACPVersion string
 		Cols       uint16
 		Rows       uint16
+		// wanted, when set, is asked once the session's row is there, and
+		// says whether to start it still.
+		wanted func() bool
 	}
 
 	// StopRequest names the workspace whose agent to stop, and which agent
@@ -361,6 +364,12 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	}
 	start.SessionID = uint64(monoflake.IDFromBase62(session.Session.ID).Int64())
 
+	// A stop before the row was there could not find it; a later one does.
+	if rq.wanted != nil && !rq.wanted() {
+		l.markSessionFailed(machineID, session.Session.ID, "stopped before it was started")
+		return nil, entity.ErrStartLater
+	}
+
 	if err := l.sendStart(machineID, start); err != nil {
 		// The row exists and the daemon never heard about it. Marking it
 		// failed is what stops it sitting in "starting" forever and
@@ -494,7 +503,10 @@ func (l *Launcher) Stop(ctx context.Context, rq StopRequest) (*entity.SessionVie
 		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace to stop its agent")
 	}
 	// One waiting to be started again is stopped too: nothing shows it running.
+	// And again once every session is asked: one may have ended, and be
+	// waiting, since the first.
 	l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, rq.Agent)
+	defer l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, rq.Agent)
 	// Scoped to the caller, so another account's workspace reads as nothing
 	// running rather than as a refusal that says it exists.
 	active, err := l.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{

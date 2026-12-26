@@ -192,7 +192,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			}
 		}
 		announceSession(notify, s.Identity, req, st)
-		if ended != nil && again.inUse(ctx) {
+		if ended != nil {
 			again.start(rec, s.Identity, *ended, notify)
 		}
 		return nil
@@ -300,6 +300,7 @@ func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, sco
 		Running:   ids,
 		Scoped:    scoped,
 		TokenKey:  again.tokenKey(),
+		InUse:     again.inUse,
 	})
 	if err != nil {
 		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not reconcile sessions")
@@ -313,9 +314,6 @@ func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, sco
 		zlog.Warn().Int64("machine_id", id.MachineID).Int64("session", sid).
 			Msg("[machine] stopping a session the server would not take back")
 		stopOnMachine(id, sid, send)
-	}
-	if len(res.Stale)+len(res.Ended) == 0 || !again.inUse(ctx) {
-		return
 	}
 	for _, v := range res.Stale {
 		if !stopOnMachine(id, monoflake.IDFromBase62(v.ID).Int64(), send) {
