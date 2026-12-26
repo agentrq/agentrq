@@ -494,6 +494,8 @@ hold each person to what is theirs, so a yes opens nothing they refuse.
   the same way. An error leaves them as they are.
 - MCP and agent tokens, machine enrolment, public webhooks, the public links of
   files and the admins' pages are not asked about.
+- Push messages and emails about a workspace are not asked about: a person it
+  is refused to still gets them.
 - While the add-on is on but does not run, without its license or an add-on it
   needs, nothing is asked: everyone can do what they could without it.
 - **An add-on names each of its signed-in routes by its scope**, with Fiber's
