@@ -155,7 +155,7 @@ func (c *controller) EnrolMachine(ctx context.Context, req entity.EnrolMachineRe
 
 	return &entity.EnrolMachineResponse{
 		MachineID:    monoflake.ID(created.ID).String(),
-		UserID:       monoflake.ID(created.UserID).String(),
+		UserID:       c.AccountName(created.UserID),
 		MachineToken: token,
 	}, nil
 }

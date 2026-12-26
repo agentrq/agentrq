@@ -42,6 +42,7 @@ var notTheAccounts = map[string]string{
 	"ServerRegion":            "the server's",
 	"AppAdmin":                "the server's",
 	"AppAdminOIDC":            "the server's",
+	"AccountIDReset":          "tokens of the old id are refused with the account by it",
 	"MCPClient":               "names every account shares",
 	"Agent":                   "names every account shares",
 	"AgentModel":              "names every account shares",

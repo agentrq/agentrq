@@ -387,6 +387,13 @@ describe('connectCache', () => {
     expect(sharedCache()).toBe(db)
   })
 
+  it('lets go of the last user\'s cache for one who is to have none', async () => {
+    await connectCache('u1', { factory })
+
+    expect(await connectCache('', { factory })).toBeNull()
+    expect(sharedCache()).toBeNull()
+  })
+
   it('shares one attempt between callers who ask at the same time', async () => {
     const opened = await Promise.all([
       connectCache('u1', { factory }),

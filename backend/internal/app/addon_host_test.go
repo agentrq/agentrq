@@ -67,6 +67,10 @@ func (f *fakeAddOnRepo) ListMessages(context.Context, int64) ([]model.Message, e
 	return nil, f.err
 }
 
+func (f *fakeAddOnRepo) ListAccountIDResets(_ context.Context, since time.Time) ([]model.AccountIDReset, error) {
+	return []model.AccountIDReset{{OldID: 2, NewID: 1, ResetAt: since}}, f.err
+}
+
 func (f *fakeAddOnRepo) ListWorkspaceIDResets(_ context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
 	f.reads = append(f.reads, "resets since "+since.UTC().Format(time.RFC3339))
 	return []model.WorkspaceIDReset{{OldID: 1, NewID: 2, UserID: 3, ResetAt: since}}, f.err
@@ -725,6 +729,22 @@ func TestAddOnWorkspaceIDResets(t *testing.T) {
 	}
 	repo.err = errors.New("boom")
 	if _, err := s.workspaceIDResets(context.Background(), since); err == nil {
+		t.Fatal("a failed read answered no error")
+	}
+}
+
+// An add-on reads the accounts' reset log, to move its rows by a reset it
+// missed.
+func TestAddOnAccountIDResets(t *testing.T) {
+	repo := &fakeAddOnRepo{}
+	s := &addOnServices{repo: repo}
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	got, err := s.accountIDResets(context.Background(), since)
+	if err != nil || len(got) != 1 || got[0] != (addon.AccountIDReset{OldID: 2, NewID: 1, At: since}) {
+		t.Fatalf("resets %+v, %v", got, err)
+	}
+	repo.err = errors.New("boom")
+	if _, err := s.accountIDResets(context.Background(), since); err == nil {
 		t.Fatal("a failed read answered no error")
 	}
 }

@@ -69,11 +69,13 @@ func (s *tokenService) ValidateMCPSessionToken(_ context.Context, tokenStr, user
 		return s.sessionKey, nil
 	},
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
-		jwt.WithSubject(userID),
 		jwt.WithAudience(workspaceID),
 	)
 	if err != nil {
 		return nil, err
+	}
+	if s.readSubject(&claims.RegisteredClaims); claims.Subject != userID {
+		return nil, jwt.ErrTokenInvalidSubject
 	}
 	return &MCPSession{
 		ProtocolVersion: claims.ProtocolVersion,

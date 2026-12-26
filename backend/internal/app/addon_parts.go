@@ -17,6 +17,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+
+	zlog "github.com/rs/zerolog/log"
+	"gorm.io/gorm"
 )
 
 // lowerName is a tool's or a trigger target's name: lower case letters.
@@ -109,6 +113,28 @@ func addOnHooks(all []addon.AddOn) []addon.Hooks {
 	hooks := make([]addon.Hooks, len(all))
 	for i, a := range all {
 		hooks[i] = a.Hooks
+	}
+	return hooks
+}
+
+// migrationHooks are the add-ons' hooks as a migration runs them: an add-on
+// whose tables name accounts but that has no AccountIDReset is named in the
+// log, as its rows stay under the former id until a version that has it reads
+// Host.AccountIDResets.
+func migrationHooks(all []addon.AddOn) []addon.Hooks {
+	hooks := addOnHooks(all)
+	for i, a := range all {
+		if a.Hooks.AccountIDReset != nil {
+			continue
+		}
+		hooks[i].AccountIDReset = func(tx *gorm.DB, oldID, newID int64) error {
+			names, err := base.NamesAccounts(tx, a.Models)
+			if names {
+				zlog.Warn().Str("addon", a.Name).Int64("from", oldID).Int64("to", newID).
+					Msg("migrate: the add-on has no AccountIDReset hook: its rows of the account stay under the former id until it is updated")
+			}
+			return err
+		}
 	}
 	return hooks
 }

@@ -299,6 +299,11 @@ type Host struct {
 	// first, which the server logs: an add-on that was not there for one,
 	// whose WorkspaceIDReset hook did not run, moves its rows by them.
 	WorkspaceIDResets func(ctx context.Context, since time.Time) ([]WorkspaceIDReset, error)
+	// AccountIDResets are the account id resets since since, oldest first:
+	// an add-on that was not there for one, whose AccountIDReset hook did
+	// not run, moves its rows by them, and what it keeps outside the
+	// database under an account's id, such as its Files.
+	AccountIDResets func(ctx context.Context, since time.Time) ([]AccountIDReset, error)
 	// Count counts one of the add-on's Telemetry actions; a name it does
 	// not list is counted as unknown.
 	Count func(ctx context.Context, c Count)
