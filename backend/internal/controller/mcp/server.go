@@ -2633,7 +2633,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 			if ok {
 				task, err := ps.getTask(ctx, taskID)
-				if err == nil && ps.allowsAll(ctx, sessID, p, task) {
+				if err == nil && ps.allowsAll(ctx, sessID, p, task) && !leftToHuman(task, p.RequestID) {
 					zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Msg("auto-allowing permission request (task level)")
 					go func() {
 						time.Sleep(100 * time.Millisecond) // Give session time to stabilize if needed
@@ -2655,6 +2655,9 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 					"description":  p.Description,
 					"inputPreview": p.InputPreview,
 					"status":       "pending",
+				}
+				if leftToHuman(task, p.RequestID) {
+					metadata[messageMetadataLeftToHuman] = true
 				}
 				if tcID := ps.persistToolCall(ctx, taskID, p, "pending"); tcID != 0 {
 					ps.toolCallIDsMu.Lock()
@@ -3124,7 +3127,15 @@ func (ps *WorkspaceServer) releaseVerdict(requestID string) {
 // was turned on for its task meanwhile: the switch answers only the requests
 // already waiting, and this one was not among them yet.
 func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, taskID int64, requestID string) {
-	if t, err := ps.getTask(ctx, taskID); err != nil || !ps.allowsAllRequest(ctx, requestID, t) {
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil || markedLeft(t, requestID) {
+		return
+	}
+	if t.Assignee == "human" { // taken over since it was asked
+		ps.leaveToHuman(ctx, taskID, requestID)
+		return
+	}
+	if !ps.allowsAllRequest(ctx, requestID, t) {
 		return
 	}
 	if ps.sendVerdict(ctx, taskID, requestID, "allow", verdictAutomatic, "") == nil {
@@ -3454,7 +3465,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 
 	if ok {
 		task, err := ps.getTask(ctx, taskID)
-		if err == nil && ps.allowsAll(ctx, sessionID, p, task) {
+		if err == nil && ps.allowsAll(ctx, sessionID, p, task) && !leftToHuman(task, p.RequestID) {
 			zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", sessionID).Msg("auto-allowing permission request (task level, custom notification)")
 			go func() {
 				time.Sleep(100 * time.Millisecond)
@@ -3474,6 +3485,9 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 			"description":  p.Description,
 			"inputPreview": p.InputPreview,
 			"status":       "pending",
+		}
+		if leftToHuman(task, p.RequestID) {
+			metadata[messageMetadataLeftToHuman] = true
 		}
 		if tcID := ps.persistToolCall(ctx, taskID, p, "pending"); tcID != 0 {
 			ps.toolCallIDsMu.Lock()

@@ -14,6 +14,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 )
 
 // The task an MCP session is on. Claude Code's permission requests name no
@@ -209,6 +210,56 @@ func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agent
 	return ps.surelyStillOn(ctx, sessID, t)
 }
 
+// messageMetadataLeftToHuman marks the card of a command that waited while the
+// human had the task. Kept on the card, so that it outlives a restart.
+const messageMetadataLeftToHuman = "leftToHuman"
+
+// leftToHuman reports whether a command is the human's to answer: they have the
+// task, or had it while its card waited, maybe to stop that very command. A
+// reconnect after they gave the task back must not approve it; only turning
+// allow-all on does.
+func leftToHuman(t entity.Task, requestID string) bool {
+	return t.Assignee == "human" || markedLeft(t, requestID)
+}
+
+func markedLeft(t entity.Task, requestID string) bool {
+	return slices.ContainsFunc(t.Messages, func(m entity.Message) bool {
+		c := cardOf(m)
+		return c.LeftToHuman && c.RequestID == requestID && c.Status == "pending"
+	})
+}
+
+// LeaveRequestsToHuman marks what a task waits on once the human has it.
+func (ps *WorkspaceServer) LeaveRequestsToHuman(ctx context.Context, taskID int64) {
+	ids := ps.outstandingRequestIDs(taskID)
+	if len(ids) == 0 {
+		return
+	}
+	if t, err := ps.taskRow(ctx, taskID); err != nil || t.Assignee != "human" {
+		return
+	}
+	for _, requestID := range ids {
+		ps.leaveToHuman(ctx, taskID, requestID)
+	}
+}
+
+// leaveToHuman marks one card, never while an answer is written on it.
+func (ps *WorkspaceServer) leaveToHuman(ctx context.Context, taskID int64, requestID string) {
+	if !ps.claimVerdict(requestID) {
+		return
+	}
+	defer ps.releaseVerdict(requestID)
+	ps.permissionResponsesMu.RLock()
+	msgID, waits := ps.permissionResponses[requestID]
+	ps.permissionResponsesMu.RUnlock()
+	if !waits {
+		return
+	}
+	if err := ps.updateMessageMetadata(ctx, taskID, msgID, map[string]any{messageMetadataLeftToHuman: true}); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Str("request_id", requestID).Msg("could not leave a waiting command to the human")
+	}
+}
+
 // noteMessaged notes an ongoing task a person's message was sent for: its agent
 // may turn to it at once, without setting it ongoing again.
 func (ps *WorkspaceServer) noteMessaged(t entity.Task) {
@@ -312,19 +363,21 @@ func (ps *WorkspaceServer) surelyStillOn(ctx context.Context, sessID string, t e
 // maybeOnAnother reports whether another ongoing task than t may be the
 // session's.
 func (ps *WorkspaceServer) maybeOnAnother(ctx context.Context, sessID string, t entity.Task) bool {
-	return ps.maybeOn(ctx, sessID, func(o entity.Task) bool { return o.ID != t.ID })
+	return ps.maybeOn(ctx, sessID, func(o entity.Task) bool {
+		return o.ID != t.ID && (o.Assignee != "human" || o.ChosenAgentID != 0)
+	})
 }
 
 // maybeOnLimit is how many ongoing tasks are read: a list that long may be cut.
 const maybeOnLimit = 100
 
 // maybeOn reports whether an ongoing task among which names the session's agent,
-// or is an agent's and names none, and so may be this one's. True when that
+// or names none, and so may be this one's. True when that
 // cannot be read whole.
 func (ps *WorkspaceServer) maybeOn(ctx context.Context, sessID string, which func(entity.Task) bool) bool {
 	ongoing, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}, Limit: maybeOnLimit})
 	return err != nil || len(ongoing) >= maybeOnLimit || slices.ContainsFunc(ongoing, func(o entity.Task) bool {
-		return which(o) && (ps.names(sessID, o) || o.Assignee != "human" && o.ChosenAgentID == 0)
+		return which(o) && (ps.names(sessID, o) || o.ChosenAgentID == 0)
 	})
 }
 

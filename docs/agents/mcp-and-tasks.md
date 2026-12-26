@@ -248,7 +248,8 @@ nobody works. A reply in another open task of its agent does move it.
 **Where a request is shown may be a guess; what allow-all answers is not**
 (`allowsAll`), or one task's setting approves another's commands. Loosen none of
 `surelyStillOn`, `reconnectGrace` included, and never let it answer for a task
-assigned to the human.
+assigned to the human, nor, once given back, for a card that waited meanwhile
+(`leftToHuman`).
 
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the

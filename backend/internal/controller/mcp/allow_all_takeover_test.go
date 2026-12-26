@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -149,4 +150,169 @@ func TestARememberedTakeUpStillAnswers(t *testing.T) {
 	b.setStatus(t, taskA, "ongoing")
 	b.runCommand(t)
 	b.wantUnasked(t, taskA)
+}
+
+// givenBackOnAsking makes the task the agent's again as its card is posted.
+func (b *taskBoard) givenBackOnAsking() {
+	post := b.ps.reply
+	b.ps.reply = func(ctx context.Context, chatID, text string, a []entity.Attachment, metadata any) (int64, error) {
+		b.task(taskA).Assignee = "agent"
+		return post(ctx, chatID, text, a, metadata)
+	}
+}
+
+// A task a helper set ongoing may still run once the human takes it over: its
+// commands are not answered by the allow-all of the session's own.
+func TestATaskTakenFromAHelperStopsAllowAll(t *testing.T) {
+	b := newTaskBoard(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
+	b.setStatus(t, taskA, "ongoing")
+	b.cliSets(t, taskB)
+	b.task(taskB).Assignee = "human"
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// wantStillWaiting is req-1 waiting for the person, no answer given.
+func (b *taskBoard) wantStillWaiting(t *testing.T) {
+	t.Helper()
+	if len(b.link.delivered) != 0 {
+		t.Errorf("the agent was answered %q, want the person to answer", <-b.link.delivered)
+	}
+	if b.ps.askedBy("req-1") == "" {
+		t.Error("the request no longer waits")
+	}
+}
+
+// A command that waited while the human had the task is theirs to answer, also
+// once the task is the agent's again and its stream reopens. Turning allow-all
+// on answers it, and so does the person.
+func TestACommandAskedWhileTheHumanHadTheTaskStaysAsked(t *testing.T) {
+	ctx := context.Background()
+	asks := map[string]func(*testing.T, *taskBoard){
+		"asked meanwhile": func(t *testing.T, b *taskBoard) {
+			b.task(taskA).Assignee = "human"
+			b.runCommand(t)
+		},
+		"asked meanwhile, over a link": func(t *testing.T, b *taskBoard) {
+			b.task(taskA).Assignee = "human"
+			b.ps.relayPermissionRequest(ctx, "sess-agent", agentlink.PermissionRequest{RequestID: "req-1", ToolName: "Bash"})
+		},
+		"given back as it was asked": func(t *testing.T, b *taskBoard) {
+			b.task(taskA).Assignee = "human"
+			b.givenBackOnAsking()
+			b.runCommand(t)
+		},
+		"given back as it was asked, over a link": func(t *testing.T, b *taskBoard) {
+			b.task(taskA).Assignee = "human"
+			b.givenBackOnAsking()
+			b.ps.relayPermissionRequest(ctx, "sess-agent", agentlink.PermissionRequest{RequestID: "req-1", ToolName: "Bash"})
+		},
+		"asked before": func(t *testing.T, b *taskBoard) {
+			b.task(taskA).AllowAllCommands = false
+			b.runCommand(t)
+			b.task(taskA).AllowAllCommands = true
+			b.ps.LeaveRequestsToHuman(ctx, taskA) // still the agent's: nothing is marked
+			if markedLeft(*b.task(taskA), "req-1") {
+				t.Error("marked while the agent has the task")
+			}
+			b.task(taskA).Assignee = "human"
+			b.ps.LeaveRequestsToHuman(ctx, taskA)
+		},
+		"taken over as it was asked": func(t *testing.T, b *taskBoard) {
+			b.task(taskA).AllowAllCommands = false
+			post := b.ps.reply
+			b.ps.reply = func(ctx context.Context, chatID, text string, a []entity.Attachment, metadata any) (int64, error) {
+				b.task(taskA).AllowAllCommands, b.task(taskA).Assignee = true, "human"
+				return post(ctx, chatID, text, a, metadata)
+			}
+			b.runCommand(t)
+		},
+	}
+	for name, ask := range asks {
+		t.Run(name, func(t *testing.T) {
+			b := newTaskBoard(t, allowingAll(agentTask(taskA, "notstarted")))
+			b.setStatus(t, taskA, "ongoing")
+			ask(t, b)
+			b.wantAsked(t, taskA)
+			b.task(taskA).Assignee = "agent"
+			b.ps.streamOpened(ctx, "sess-agent")
+			b.wantStillWaiting(t)
+
+			if n := b.ps.AllowOutstandingRequests(ctx, taskA); n != 1 {
+				t.Errorf("turning allow-all on allowed %d requests, want 1", n)
+			}
+			awaitVerdict(t, b.link, "req-1=allow")
+		})
+	}
+}
+
+// A server started since knows no request: the card says whose it is.
+func TestACommandAskedAgainAfterARestartStaysAsked(t *testing.T) {
+	ctx := context.Background()
+	named := agentlink.PermissionRequest{RequestID: "req-1", ToolName: "Bash", TaskID: monoflake.ID(taskA).String()}
+	for name, ask := range map[string]func(*testing.T, *taskBoard){
+		"a notification": func(t *testing.T, b *taskBoard) { relayThroughMiddleware(t, b.ps, middlewareRequest(b.ss, named)) },
+		"a link":         func(_ *testing.T, b *taskBoard) { b.ps.relayPermissionRequest(ctx, "sess-agent", named) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newTaskBoard(t, allowingAll(agentTask(taskA, "ongoing")))
+			b.task(taskA).Assignee = "human"
+			ask(t, b)
+			before := b.task(taskA)
+			before.Assignee = "agent"
+
+			b = newTaskBoard(t, *before)
+			ask(t, b)
+			b.wantAsked(t, taskA)
+			b.ps.streamOpened(ctx, "sess-agent")
+			b.wantStillWaiting(t)
+		})
+	}
+}
+
+// Only a card that still waits is marked, and a failure to mark is no answer.
+func TestLeavingARequestToTheHuman(t *testing.T) {
+	ctx := context.Background()
+	b := newTaskBoard(t, humanTask(taskA, "ongoing"))
+	marked := 0
+	b.ps.updateMessageMetadata = func(context.Context, int64, int64, any) error { marked++; return errors.New("no database") }
+
+	b.ps.LeaveRequestsToHuman(ctx, taskA) // nothing waits
+	b.ps.requestTaskIDs["req-1"] = taskA
+	b.ps.LeaveRequestsToHuman(ctx, taskA) // answered meanwhile
+	b.ps.permissionResponses["req-1"] = 700
+	b.ps.claimVerdict("req-1")
+	b.ps.LeaveRequestsToHuman(ctx, taskA) // being answered
+	if marked != 0 {
+		t.Errorf("marked %d cards, want none", marked)
+	}
+	b.ps.releaseVerdict("req-1")
+
+	m := NewManager(nil)
+	m.LeaveRequestsToHuman(ctx, 100, taskA) // no server here
+	m.servers[100] = b.ps
+	m.LeaveRequestsToHuman(ctx, 100, taskA)
+	if marked != 1 {
+		t.Errorf("marked %d cards, want 1", marked)
+	}
+	if !b.ps.claimVerdict("req-1") {
+		t.Error("the person can no longer answer")
+	}
+}
+
+// Another command, or a card already answered, leaves nothing to the human.
+func TestOnlyItsOwnWaitingCardLeavesACommandToTheHuman(t *testing.T) {
+	card := func(raw string) entity.Task {
+		return entity.Task{Assignee: "agent", Messages: []entity.Message{{}, {MetadataJSON: []byte(raw)}}}
+	}
+	for raw, want := range map[string]bool{
+		`{"requestId":"req-1","status":"pending","leftToHuman":true}`: true,
+		`{"requestId":"req-1","status":"pending"}`:                    false,
+		`{"requestId":"req-2","status":"pending","leftToHuman":true}`: false,
+		`{"requestId":"req-1","status":"allow","leftToHuman":true}`:   false,
+	} {
+		if got := leftToHuman(card(raw), "req-1"); got != want {
+			t.Errorf("%s: left to the human %v, want %v", raw, got, want)
+		}
+	}
 }

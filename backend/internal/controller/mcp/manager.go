@@ -158,6 +158,17 @@ func (m *Manager) AllowOutstandingRequests(ctx context.Context, workspaceID, tas
 	return srv.AllowOutstandingRequests(ctx, taskID)
 }
 
+// LeaveRequestsToHuman leaves what a task waits on to the human who took it
+// over, on the workspace's server if this instance runs one.
+func (m *Manager) LeaveRequestsToHuman(ctx context.Context, workspaceID, taskID int64) {
+	m.mu.RLock()
+	srv := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if srv != nil {
+		srv.LeaveRequestsToHuman(ctx, taskID)
+	}
+}
+
 // SupportsStop reports whether anything connected to the workspace can be asked
 // to stop a task. False for a workspace with no server running: there is
 // nothing connected to it, so there is nothing to ask.

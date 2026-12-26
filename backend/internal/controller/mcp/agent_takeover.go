@@ -46,6 +46,7 @@ type cardMetadata struct {
 	Held          bool           `json:"heldForAgent"`
 	Native        bool           `json:"nativeAgent"`
 	Schema        map[string]any `json:"requestedSchema"`
+	LeftToHuman   bool           `json:"leftToHuman"`
 }
 
 func cardOf(m entity.Message) cardMetadata {
