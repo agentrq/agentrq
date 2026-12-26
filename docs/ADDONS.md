@@ -44,7 +44,7 @@ func init() {
   environment as in the server's own yaml. The admin config page shows every
   field in clear except one whose name contains `secret`, `password`,
   `token`, `privateKey` or `apiKey`, whatever its type: name a secret field
-  that way, and never a limit or a switch, which the page could no longer edit.
+  that way, and never a limit or a switch, whose value the page could not show.
   A group is no field: each setting in it goes by its own name.
 - `Adopts` lists the settings the add-on takes over from another block, each
   `{Block: "auth", Path: "google", To: "google"}`: a setting or a whole group,

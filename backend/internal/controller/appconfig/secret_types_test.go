@@ -154,7 +154,7 @@ func TestASecretOfAnyTypeIsMaskedAndKept(t *testing.T) {
 	yaml := `
 addon:
   tokens: [7001, 7002]
-  passwords: [{id: a, value: 7003}]
+  passwords: [{id: a, value: 7003, token: 7005}, {id: a, value: 7006}]
   secret: {password: 7004, enabled: true}
   apiKey: false
   privateKey: 0
@@ -204,6 +204,28 @@ addon:
 	}
 }
 
+// A number or a switch typed over on the page, which sends a text, is one
+// again, while a text that is no exact number stays as it was typed.
+func TestASecretTypedOverKeepsItsType(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ was, typed, want string }{
+		{"5", "10", "10"}, {"5", "0012345", `"0012345"`}, {"5", "99999999999999999999", `"99999999999999999999"`}, {"5", "abc", `"abc"`},
+		{"true", "false", "false"}, {"false", "true", "true"}, {"true", "1", `"1"`}, {"text", "10", `"10"`},
+	} {
+		db := testDB(t)
+		c := newTestController(t, db, testBase(t, "addon:\n  token: "+tc.was+"\n"), nil)
+		if _, err := c.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "addon", Value: json.RawMessage(`{"token":"` + tc.typed + `"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if got := plainRows(t, db)["addon"]; got != `{"token":`+tc.want+`}` {
+			t.Errorf("%s typed over %s: stored %s", tc.typed, tc.was, got)
+		}
+	}
+}
+
 // Blocks of one id, or an empty one, each keep their own secret when saved as
 // shown.
 func TestSecretsInAListWithIDsAlikeAreKeptAsShown(t *testing.T) {
@@ -227,11 +249,22 @@ func TestSecretsInAListWithIDsAlikeAreKeptAsShown(t *testing.T) {
 		{`[{"token":"A"},{"token":"B"}]`, `[{"token":"••••••••"},{"token":"C"}]`, `[{"token":""},{"token":"C"}]`},
 		{`[{"id":"x","token":"A"},{"id":"x","token":"B"}]`, `[{"id":"x","token":"••••••••"},{"id":"x","token":"C"}]`, `[{"id":"x","token":""},{"id":"x","token":"C"}]`},
 		{`[{"token":"A"},{"token":"B"},{"token":"D"}]`, `[{"token":"C"},{"token":"••••••••"},{"token":"••••••••"},{"token":"••••••••"}]`, `[{"token":"C"},{"token":"A"},{"token":"B"},{"token":"D"}]`},
+		// One of two with the same id edited: its id does not tell either.
+		{`[{"id":"x","token":"A"},{"id":"x","token":"B"}]`, `[{"id":"x","token":"••••••••"},{"id":"x","n":"new","token":"••••••••"}]`, `[{"id":"x","token":""},{"id":"x","n":"new","token":""}]`},
+		// The mask is never stored, in a group either.
+		{`[{"auth":{"token":"A"}},{"auth":{"token":"B"}}]`, `[{"auth":{"token":"••••••••"}}]`, `[{"auth":{"token":""}}]`},
+		{`[{"n":"a"}]`, `[{"n":"a","tokens":["••••••••","t"]}]`, `[{"n":"a","tokens":["t"]}]`},
+		// A list in a list.
+		{`[[{"token":"A"}],[{"token":5}]]`, `[[{"token":"••••••••"}],[{"token":"••••••••"}],[{"token":"••••••••"}]]`, `[[{"token":"A"}],[{"token":5}],[{"token":""}]]`},
 		{`[{"n":"a","token":"A"},{"n":"b","token":"B"}]`, `[{"n":"b","token":"••••••••"}]`, `[{"n":"b","token":"B"}]`},
 	} {
 		for _, list := range []string{tc.stored, tc.sent} {
-			if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "addon", Value: json.RawMessage(`{"list":` + list + `}`)}); err != nil {
+			got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "addon", Value: json.RawMessage(`{"list":` + list + `}`)})
+			if err != nil {
 				t.Fatal(err)
+			}
+			if strings.Contains(string(got.Value), `"A"`) || strings.Contains(string(got.Value), "5") {
+				t.Fatalf("a secret sent back: %s", got.Value)
 			}
 		}
 		if got := plainRows(t, db)["addon"]; got != `{"list":`+tc.want+`}` {

@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	zlog "github.com/rs/zerolog/log"
@@ -367,8 +368,8 @@ func (c *controller) shown(key string, val []byte, cfg config.Service) entity.Ap
 
 // keepSecrets gives each secret in old that block sends back as the mask, or
 // leaves out, its stored value; nested blocks alike, and each block in a list
-// alike the stored one it is (storedItems). A mask with nothing stored behind it is
-// unset. An empty string clears a secret.
+// alike the stored one it is (storedItems). A mask with nothing stored behind
+// it is unset. An empty string clears a secret.
 func keepSecrets(block, old map[string]any) {
 	for k, ov := range old {
 		if oldGroup, ok := ov.(map[string]any); ok {
@@ -382,32 +383,77 @@ func keepSecrets(block, old map[string]any) {
 					block[k] = group
 				}
 			}
-			continue
-		}
-		if !addon.IsSecret(k) {
-			continue
-		}
-		v, present := block[k]
-		if !present || v == SecretMask {
-			block[k] = ov
-		} else if was, ok := ov.([]any); ok {
-			block[k] = sentList(v, was)
 		}
 	}
 	for k, v := range block {
-		if v == SecretMask {
-			block[k] = ""
-		}
-		if list, ok := v.([]any); ok {
-			oldList, _ := old[k].([]any)
-			was := storedItems(oldList, list)
-			for i, item := range list {
-				if item, ok := item.(map[string]any); ok {
-					keepSecrets(item, was[i])
-				}
+		ov, had := old[k]
+		_, wasGroup := ov.(map[string]any)
+		switch v := v.(type) {
+		case map[string]any:
+			if !wasGroup {
+				keepSecrets(v, nil)
 			}
+			continue
+		case []any:
+			oldList, _ := ov.([]any)
+			keepListSecrets(v, oldList)
+		}
+		switch {
+		case v == SecretMask && (!had || wasGroup || !addon.IsSecret(k)):
+			block[k] = ""
+		case v == SecretMask:
+			block[k] = ov
+		case addon.IsSecret(k):
+			block[k] = typedLike(v, ov)
 		}
 	}
+	for k, ov := range old {
+		_, isGroup := ov.(map[string]any)
+		if _, present := block[k]; !present && !isGroup && addon.IsSecret(k) {
+			block[k] = ov
+		}
+	}
+}
+
+// keepListSecrets is keepSecrets for the blocks in a list, and in the lists
+// in it, each paired with the one in its place.
+func keepListSecrets(list, old []any) {
+	was := storedItems(old, list)
+	for i, item := range list {
+		switch item := item.(type) {
+		case map[string]any:
+			keepSecrets(item, was[i])
+		case []any:
+			var oldItem []any
+			if i < len(old) {
+				oldItem, _ = old[i].([]any)
+			}
+			keepListSecrets(item, oldItem)
+		}
+	}
+}
+
+// typedLike is v, sent for a secret stored as was, as the type was has: the
+// page, which can't tell a masked number, switch or list, sends a text. A
+// number not written as one, such as 0012345, stays the text it is.
+func typedLike(v, was any) any {
+	if _, ok := v.([]any); ok && was == nil {
+		return sentList(v, nil)
+	}
+	text, isText := v.(string)
+	switch was := was.(type) {
+	case []any:
+		return sentList(v, was)
+	case json.Number:
+		if n, err := strconv.ParseInt(text, 10, 64); isText && err == nil && strconv.FormatInt(n, 10) == text {
+			return json.Number(text)
+		}
+	case bool:
+		if isText && (text == "true" || text == "false") {
+			return text == "true"
+		}
+	}
+	return v
 }
 
 // sentList is what is sent for a secret list, was: as text, comma separated,
@@ -473,14 +519,19 @@ func storedItems(old, sent []any) []map[string]any {
 	return out
 }
 
-// byID is the block in list whose id is id, or an empty one.
+// byID is the block in list whose id is id, or an empty one when none is, or
+// more than one: the secret may be another's.
 func byID(list []any, id any) map[string]any {
+	var found []map[string]any
 	for _, item := range list {
 		if item, ok := item.(map[string]any); ok && id != nil && item["id"] == id {
-			return item
+			found = append(found, item)
 		}
 	}
-	return map[string]any{}
+	if len(found) != 1 {
+		return map[string]any{}
+	}
+	return found[0]
 }
 
 // masked is a block with each secret that is set replaced by the mask,
@@ -506,11 +557,20 @@ func mask(block map[string]any) {
 			}
 			continue
 		}
-		list, _ := v.([]any)
-		for _, item := range list {
-			if item, ok := item.(map[string]any); ok {
-				mask(item)
-			}
+		if list, ok := v.([]any); ok {
+			maskList(list)
+		}
+	}
+}
+
+// maskList masks the secrets of the blocks in a list, and in the lists in it.
+func maskList(list []any) {
+	for _, item := range list {
+		switch item := item.(type) {
+		case map[string]any:
+			mask(item)
+		case []any:
+			maskList(item)
 		}
 	}
 }
