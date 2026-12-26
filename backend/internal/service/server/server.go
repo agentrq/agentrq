@@ -298,10 +298,17 @@ func (s *service) Run() error {
 	}
 
 	zlog.Info().Str("addr", sslAddr).Str("domain", domain).Msg("starting secure unified server")
-	s.server = &http.Server{
-		Handler: s,
-	}
+	s.server = newTLSServer(s, writeStallTimeout)
 	return s.serve(ln)
+}
+
+// writeStallTimeout is how long an HTTP/2 connection may take nothing at all.
+const writeStallTimeout = time.Minute
+
+// newTLSServer is the HTTPS server. A stream's write deadline cannot free an
+// HTTP/2 connection whose socket is stuck, its reset being behind that write.
+func newTLSServer(h http.Handler, stall time.Duration) *http.Server {
+	return &http.Server{Handler: h, HTTP2: &http.HTTP2Config{WriteByteTimeout: stall}}
 }
 
 // logRedirectError logs why the port-80 server stopped, unless it was shut

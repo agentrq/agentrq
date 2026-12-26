@@ -1056,10 +1056,9 @@ func (s *httpSession) close() {
 	close(s.done)
 }
 
-// streamWriteTimeout is how long a stream may take no streamWriteChunk
-// before its connection is given up. A client that has stopped reading would
-// otherwise hold up, for good, every later message to it and whoever sends
-// them. A message of any size goes to a slow client that keeps reading.
+// streamWriteTimeout is the time each streamWriteChunk of a write has, or a
+// client that stops reading holds every later message to it. Linux wakes a
+// blocked writer late, so a client needs about 25 KB/s in the worst case.
 var streamWriteTimeout = time.Minute
 
 const streamWriteChunk = 64 << 10
@@ -1176,6 +1175,8 @@ func (st *stream) write(data []byte, answers jsonrpc.ID, status int) error {
 	if status != 0 && !st.started {
 		st.started = true
 		st.w.Header().Set("Content-Type", "application/json")
+		// Or flushing it sends it chunked.
+		st.w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 		st.w.WriteHeader(status)
 		return st.send(data)
 	}

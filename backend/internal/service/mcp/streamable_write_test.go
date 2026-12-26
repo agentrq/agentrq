@@ -171,3 +171,12 @@ func TestStreamableWriterWithoutFlush(t *testing.T) {
 		t.Fatalf("wrote %q, error %v", w.Body.String(), err)
 	}
 }
+
+// A protocol error sent as plain JSON keeps its length.
+func TestStreamableStatusErrorHasALength(t *testing.T) {
+	w := httptest.NewRecorder()
+	st := newStream(w, nil, true, false)
+	if err := st.write([]byte("{}"), jsonrpc.ID{}, http.StatusBadRequest); err != nil || w.Header().Get("Content-Length") != "2" {
+		t.Fatalf("Content-Length %q, error %v", w.Header().Get("Content-Length"), err)
+	}
+}
