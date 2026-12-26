@@ -162,6 +162,8 @@ export function countUnsent(storage = globalThis.localStorage) {
 
 /** Who this tab shows, for telling a change in another tab from its own. */
 let tabPerson = null
+/** Who it showed last, their session's end included: whose the unsent messages in memory are. */
+let lastPerson = null
 
 let signedOutHere = false
 
@@ -204,15 +206,14 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   const shown = tabPerson
   tabPerson = person
   signedOutHere = false
+  if (lastPerson !== person) forgetUnsaved()
+  lastPerson = person
   const owner = attempt(() => env.storage.getItem(OWNER_KEY))
   // Signed in over somebody else with no reload: what this tab holds is theirs.
   // Only then, so that a page's first read is not dropped with it.
   const takenOver = shown !== null && shown !== person
   if (takenOver) forgetPersonState({ gone: !!owner && owner !== person })
   if (owner !== person) {
-    // Whose they are is not known, unless this tab has shown the same person
-    // all along in a browser that refuses storage.
-    if (shown !== person) forgetUnsaved()
     if (owner) {
       forgetStorage(env, { gone: true })
       if (!takenOver) forgetInParts({ gone: true })

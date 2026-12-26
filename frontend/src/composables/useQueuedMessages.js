@@ -52,10 +52,11 @@ const sending = reactive(new Map());
 // it was on.
 globalThis.addEventListener?.('pagehide', () => sending.forEach((giveUp) => giveUp()));
 
-// Until when another tab's send is taken to be on its way: a little longer than
-// respondToTask waits for the answer, which is 30 seconds and one more for every
-// 10 kB. Past it, that tab crashed: one closed says so.
-const overdueAt = (item) => Date.now() + 35000 + JSON.stringify(item).length / 10;
+// Until when another tab's send is taken to be on its way, unless that tab says
+// again that it is: an upload can take minutes. Past it, that tab crashed: one
+// closed says so.
+const underWayMark = () => ({ overdueAt: Date.now() + 35000 });
+const REMARK_MS = 15000;
 
 // No longer on its way, and queued like any other.
 const LANDED = { direct: undefined, overdueAt: undefined };
@@ -333,6 +334,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     const key = queueStorageKey(to.workspaceId, to.taskId);
     const writer = personEpoch();
     const left = () => writer !== personEpoch();
+    let remark;
     sending.set(item.key, () => update(key, patch(item.key, LANDED)));
     try {
       let thread = messages;
@@ -351,7 +353,8 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
       // Another tab has sent it, or it was deleted there.
       if (!has(key, item)) return {};
       // Kept before it goes: the tab may be closed before the answer.
-      update(key, patch(item.key, { tried: true, overdueAt: overdueAt(item), alike: thread && alike(item, thread) }));
+      update(key, patch(item.key, { tried: true, ...underWayMark(), alike: thread && alike(item, thread) }));
+      remark = setInterval(() => update(key, patch(item.key, underWayMark())), REMARK_MS);
       const { task } = await post(to, item);
       update(key, without(item.key));
       return left() ? {} : { task };
@@ -362,6 +365,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
       update(key, patch(item.key, { ...LANDED, refused }));
       return left() ? {} : { error, next: refused };
     } finally {
+      clearInterval(remark);
       sending.delete(item.key);
     }
   }

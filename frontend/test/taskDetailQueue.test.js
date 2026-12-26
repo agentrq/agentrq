@@ -69,6 +69,8 @@ const usageFooter = (id) => ({
 let toolCalls = []
 // What the task says before anybody types, when not the usual one message.
 let opening = null
+// A read of the task that the server has not answered yet.
+let reading = null
 
 /** A task whose agent is mid-turn: somebody spoke, and no footer has landed. */
 const workingTask = () => ({
@@ -87,7 +89,7 @@ const stopTask = vi.fn(() => Promise.resolve({ stopped: true }))
 const recordTelemetry = vi.fn(() => Promise.resolve())
 vi.mock('../src/api', () => ({
   getWorkspace: () => Promise.resolve({ workspace }),
-  getTask: () => Promise.resolve({ task: workingTask() }),
+  getTask: () => reading ?? Promise.resolve({ task: workingTask() }),
   fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   respondToTask: (...args) => respondToTask(...args),
@@ -202,6 +204,7 @@ async function mount() {
 beforeEach(() => {
   toolCalls = []
   opening = null
+  reading = null
   workspace = WORKSPACE
   while (mounted.length) mounted.pop().unmount()
   document.body.innerHTML = ''
@@ -771,22 +774,32 @@ describe('when the turn ends', () => {
   })
 
   // Another tab was sending it, and crashed: this one's to send.
-  it('sends what another tab never finished sending, once the agent is free', async () => {
-    const key = 'agentrq:queued:ws1:t1'
-    const left = (id) => {
-      localStorage.setItem(key, JSON.stringify([{ id, key: `k${id}`, text: `left ${id}`, atts: [], overdueAt: Date.now() + 50 }]))
-      window.dispatchEvent(new StorageEvent('storage', { key }))
-      return new Promise((resolve) => { setTimeout(resolve, 100) })
+  describe('what another tab never finished sending', () => {
+    const overdue = async () => {
+      const overdueAt = Date.now() + 1000
+      localStorage.setItem('agentrq:queued:ws1:t1', JSON.stringify([{ id: 1, key: 'k1', text: 'left', atts: [], overdueAt }]))
+      await mount()
+      expect(respondToTask).not.toHaveBeenCalled()
+      await new Promise((resolve) => { setTimeout(resolve, overdueAt - Date.now() + 50) })
+      await settle()
     }
-    const { endTheTurn } = await mount()
-    await left(1)
-    expect(respondToTask).not.toHaveBeenCalled()
 
-    await endTheTurn()
-    respondToTask.mockClear()
-    await left(2)
-    await settle()
-    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['left 2'])
+    it('goes from here where the agent is free', async () => {
+      opening = [fromHuman('h1'), usageFooter('u1')]
+      await overdue()
+      expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['left'])
+    })
+
+    it('waits for the turn that is running', async () => {
+      await overdue()
+      expect(respondToTask).not.toHaveBeenCalled()
+    })
+
+    it('waits while the task is still being read, which says nothing of its agent', async () => {
+      reading = new Promise(() => {})
+      await overdue()
+      expect(respondToTask).not.toHaveBeenCalled()
+    })
   })
 
   it('closes the box of one deleted in another tab', async () => {

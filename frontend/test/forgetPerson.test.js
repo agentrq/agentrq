@@ -150,18 +150,24 @@ describe('forgetPerson', () => {
     expect(order.indexOf(OWNER_KEY)).toBeLessThan(order.indexOf(SIGNED_IN_KEY))
   })
 
-  // Their session ended here, and they signed out in another tab since: nothing
-  // says whose the unsent ones in memory are.
-  it('drops what storage would not take when somebody signs in and nobody was known', async () => {
+  // Their session ended here, and storage says nothing of whose the unsent ones
+  // in memory are: it is refused, or another tab has signed somebody in.
+  it.each([[null], ['bob']])('keeps what storage would not take for its writer alone, with %s as its owner', async (owner) => {
     const env = world().env
+    const ends = async () => {
+      await forgetPerson({ env })
+      if (owner) localStorage.setItem(OWNER_KEY, owner)
+      else localStorage.removeItem(OWNER_KEY)
+    }
     await noteSignedIn({ id: 'alice' }, { env })
-    localStorage.removeItem(OWNER_KEY)
     useQueuedMessages({ target: () => ({ workspaceId: 'w1', taskId: 't1' }), storage: null }).enqueue({ text: 'too big' })
-    await noteSignedIn({ id: 'alice' }, { env })
-    expect(countUnsent()).toBe(1)
+    if (!owner) {
+      await ends()
+      await noteSignedIn({ id: 'alice' }, { env })
+      expect(countUnsent()).toBe(1)
+    }
 
-    await forgetPerson({ env })
-    localStorage.removeItem(OWNER_KEY)
+    await ends()
     await noteSignedIn({ id: 'bob' }, { env })
     expect(countUnsent()).toBe(0)
   })
