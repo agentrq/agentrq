@@ -248,6 +248,9 @@ type socket struct {
 	mu sync.Mutex
 	// announced counts the announces of each origin, under mu.
 	announced map[string]int
+	// unanswered are the last announces of sites shared already that the add-on
+	// did not answer about, by origin, under mu. recheck asks again.
+	unanswered map[string]*Frame
 }
 
 func (s *socket) handle(ctx context.Context, f Frame) {
@@ -259,6 +262,7 @@ func (s *socket) handle(ctx context.Context, f Frame) {
 	case FrameWithdraw:
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		delete(s.unanswered, f.Origin)
 		ctx, cancel := context.WithTimeout(ctx, storeWait)
 		defer cancel()
 		ws, deleted, err := s.h.Store.Delete(ctx, s.userID, f.Origin)
@@ -275,6 +279,15 @@ func (s *socket) handle(ctx context.Context, f Frame) {
 }
 
 func (s *socket) announce(ctx context.Context, f Frame) error {
+	s.mu.Lock()
+	delete(s.unanswered, f.Origin)
+	s.mu.Unlock()
+	return s.share(ctx, &f, false)
+}
+
+// share saves what f announces, once it may be. With again, f is one of
+// unanswered, and is dropped when it no longer is by the time of the answer.
+func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 	if err := checkOrigin(f.Origin); err != nil {
 		return err
 	}
@@ -283,6 +296,14 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 	// add-on failing too.
 	if err := s.mayShare(ctx, workspaceID); err != nil {
 		if errors.Is(err, authz.ErrUnavailable) && s.made(ctx, workspaceID, f.Origin) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if !again {
+				if s.unanswered == nil {
+					s.unanswered = map[string]*Frame{}
+				}
+				s.unanswered[f.Origin] = f
+			}
 			return nil
 		}
 		return err
@@ -301,6 +322,9 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if again && s.unanswered[f.Origin] != f {
+		return nil
+	}
 	// Its own time: the question before may have taken long.
 	ctx, cancel := context.WithTimeout(ctx, storeWait)
 	defer cancel()
@@ -320,6 +344,7 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 	if err != nil {
 		return errTryAgain(err)
 	}
+	delete(s.unanswered, f.Origin)
 	if changed {
 		s.h.OnShare(s.userID, workspaceID, f.Origin)
 	}
@@ -380,11 +405,32 @@ func (s *socket) recheck(ctx context.Context) {
 	defer t.Stop()
 	for {
 		s.revoke(ctx)
+		s.askAgain(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// askAgain asks about the announces left unanswered, which the browser does
+// not send again: until then its site has the tools and the browser of before.
+func (s *socket) askAgain(ctx context.Context) {
+	s.mu.Lock()
+	waiting := maps.Clone(s.unanswered)
+	s.mu.Unlock()
+	for origin, f := range waiting {
+		err := s.share(ctx, f, true)
+		if err == nil {
+			continue
+		}
+		s.mu.Lock()
+		if s.unanswered[origin] == f {
+			delete(s.unanswered, origin)
+			s.refuse(origin, err)
+		}
+		s.mu.Unlock()
 	}
 }
 

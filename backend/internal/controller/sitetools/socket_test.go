@@ -930,3 +930,86 @@ func TestARefusedWorkspaceIsAnsweredAsNone(t *testing.T) {
 		}
 	}
 }
+
+// What a browser says of a site shared already, while the add-on does not
+// answer, is saved once it does, and never before: the extension does not say
+// it again. What it says since goes first.
+func TestAnUnansweredAnnounceIsAskedAgain(t *testing.T) {
+	const origin = "https://site.example.com"
+	type step func(s *socket, store *memStore, answer *error)
+	tool := func(name string) Frame { return announce(origin, wsID, Tool{Name: name, Description: "d"}) }
+	for name, tc := range map[string]struct {
+		then    step
+		browser string // whose the share is after, "" for none
+		tool    string
+	}{
+		"still no answer": {func(*socket, *memStore, *error) {}, "b2", "old"},
+		"a yes":           {func(_ *socket, _ *memStore, answer *error) { *answer = nil }, "b1", "new"},
+		"a no":            {func(_ *socket, _ *memStore, answer *error) { *answer = authz.ErrForbidden }, "b2", "old"},
+		"withdrawn since": {func(s *socket, _ *memStore, answer *error) {
+			*answer = nil
+			s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: origin})
+		}, "", ""},
+		"announced again since": {func(s *socket, _ *memStore, answer *error) {
+			*answer = nil
+			s.handle(t.Context(), tool("newer"))
+		}, "b1", "newer"},
+		"refused since": {func(s *socket, _ *memStore, answer *error) {
+			*answer = authz.ErrForbidden
+			s.handle(t.Context(), tool("newer"))
+			*answer = nil
+		}, "b2", "old"},
+		"the store fails": {func(_ *socket, store *memStore, answer *error) {
+			*answer = nil
+			store.fail["Upsert"] = true
+		}, "b2", "old"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newMemStore()
+			store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2", Tools: []Tool{{Name: "old"}}}
+			answer := error(authz.ErrUnavailable)
+			h := &Handler{Hub: NewHub("instance-a", nil), Store: store, OnShare: func(int64, int64, string) {}, OnUnshare: func(int64, int64, string) {},
+				MayShare: func(context.Context, *http.Request, int64, int64) error { return answer }}
+			s := &socket{h: h, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}
+			if err := s.announce(t.Context(), tool("new")); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := store.get(origin); got.BrowserID != "b2" {
+				t.Fatal("saved without an answer")
+			}
+			tc.then(s, store, &answer)
+			s.askAgain(t.Context())
+			got, ok := store.get(origin)
+			if ok != (tc.browser != "") || got.BrowserID != tc.browser || ok && got.Tools[0].Name != tc.tool {
+				t.Errorf("the share is %+v", got)
+			}
+			if waits := s.unanswered[origin] != nil; waits != (name == "still no answer") {
+				t.Errorf("still to be asked about: %v", waits)
+			}
+		})
+	}
+}
+
+// A withdrawal or a new announce that comes while the add-on is asked again
+// wins over the one asked about, and nothing is told of that one.
+func TestAskingAgainLosesToTheBrowser(t *testing.T) {
+	const origin = "https://site.example.com"
+	for _, no := range []error{nil, authz.ErrForbidden} {
+		store := newMemStore()
+		store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1"}
+		h := &Handler{Hub: NewHub("instance-a", nil), Store: store, OnShare: func(int64, int64, string) {}, OnUnshare: func(int64, int64, string) {}}
+		s := &socket{h: h, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}
+		h.MayShare = func(context.Context, *http.Request, int64, int64) error { return authz.ErrUnavailable }
+		if err := s.announce(t.Context(), announce(origin, wsID, Tool{Name: "t", Description: "d"})); err != nil {
+			t.Fatal(err)
+		}
+		h.MayShare = func(context.Context, *http.Request, int64, int64) error {
+			s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: origin})
+			return no
+		}
+		s.askAgain(t.Context())
+		if got, ok := store.get(origin); ok {
+			t.Errorf("%v: withdrawn, and shared again: %+v", no, got)
+		}
+	}
+}
