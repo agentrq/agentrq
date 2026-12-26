@@ -193,4 +193,9 @@ func TestOnlyTheStoredSecretMakesASessionStale(t *testing.T) {
 	if _, err := env.controller.StaleSession(t.Context(), ask); !errors.Is(err, noDatabase) {
 		t.Errorf("answered without knowing: %v", err)
 	}
+	ask.InUse = func(context.Context) (bool, error) { return true, nil }
+	env.repo.EXPECT().StaleSessions(gomock.Any(), int64(11), int64(77), "old", gomock.Any()).Return([]model.Session{{ID: 3, Status: "running"}}, nil)
+	if v, err := env.controller.StaleSession(t.Context(), ask); err != nil || v == nil {
+		t.Errorf("%+v, %v", v, err)
+	}
 }
