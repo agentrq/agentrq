@@ -27,9 +27,17 @@ const taskToolDescription = "Hand out, follow and steer the work of every worksp
 	"create (workspaceId, title, body) adds a task, assigned to the human unless assignee says agent, once or on a cronSchedule; get reads a task in full; " +
 	"messages reads only a task's conversation, far smaller than get; changes (since) lists only the tasks whose status or conversation changed after since, with now for the next call: follow tasks up with changes, then messages; reply posts to a task; " +
 	"followUp asks an agent for more on a task it finished or is on, reopening it with the follow-up handed over first: use it rather than a new task repeating the context; " +
-	"respond answers the permission request a task is waiting on; updateStatus, updateSortingOrder, updateAssignee, updateAllowAll and updateSchedule change one thing about a task; " +
+	"respond approves or rejects a task; it never answers a permission request, a person does; updateStatus, updateSortingOrder, updateAssignee, updateAllowAll and updateSchedule change one thing about a task; " +
 	"those and create answer only the task's id, workspaceId, title, status, assignee and updatedAt, and reply and followUp the messageId they posted; verbose: true in their payload answers the whole task. " +
 	"getAttachment gets a task's attachment. delete removes a task with its messages and attachments and cannot be undone: to stop a scheduled task without losing its history, updateStatus it to rejected instead."
+
+// respondHelp is what respond does and does not do.
+const respondHelp = "text posts a reply, which sets an agent's blocked, completed or rejected task ongoing. " +
+	"The agent hears of none of these: leave a notstarted task for it to pick up, and use followUp to hand it a message. " +
+	"While a permission request waits on the task, allow and allow_all are refused: " + respondAnswersNone
+
+// respondAnswersNone is said by the help and by the refusal.
+const respondAnswersNone = "respond never answers a permission request: the person does, on its card in AgentRQ."
 
 // awaitingReplyHelp is the rule replyState follows, as list, listAll and get
 // tell it.
@@ -88,7 +96,7 @@ func (s *WorkspaceServer) taskActions() []mcpevent.ToolAction {
 		mcpevent.NewToolAction("followUp", "Ask the agent for more on a task it finished or is working on, rather than creating a new task.", s.handleFollowUpTask).
 			WithDetails(taskFollowUpHelp).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "text": "Also cover the error path in the tests."}`),
-		mcpevent.NewToolAction("respond", "Answer the permission request a task is waiting on: allow, allow_all, reject, or text to reply without deciding.", s.handleRespondToTask).
+		mcpevent.NewToolAction("respond", "Approve or reject a task: allow and allow_all set it ongoing, reject sets it rejected. "+respondHelp, s.handleRespondToTask).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "action": "allow"}`),
 		mcpevent.NewToolAction("updateStatus", "Set a task's status.", s.handleUpdateTaskStatus).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "status": "completed"}`),
@@ -343,6 +351,19 @@ func textMessages(msgs []entity.Message) []entity.Message {
 	}
 	slices.SortFunc(out, func(a, b entity.Message) int { return cmp.Compare(a.ID, b.ID) })
 	return out
+}
+
+// permissionWaits says whether a permission request of t still waits for the
+// person. As in the web app, none does on a completed or rejected task: a card
+// left pending there would refuse allow for good.
+func permissionWaits(t entity.Task) bool {
+	if t.Status == "completed" || t.Status == "rejected" {
+		return false
+	}
+	return slices.ContainsFunc(t.Messages, func(m entity.Message) bool {
+		meta, _ := m.Metadata.(map[string]any)
+		return meta["type"] == "permission_request" && meta["status"] == "pending"
+	})
 }
 
 // replyState answers whether a task awaits a reply, from its messages or any

@@ -61,9 +61,24 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 	if srv != nil {
 		srv.stopping = m.stopping
 		srv.openStreams = &m.openStreams
+		srv.cardHeld = m.cardHeld
 	}
 	m.servers[workspaceID] = srv
 	return srv
+}
+
+// cardHeld reports whether a server here has the request that waits on a card. A
+// task moved to another workspace takes its cards there, and leaves their
+// requests with the server that was asked.
+func (m *Manager) cardHeld(cardID int64) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, srv := range m.servers {
+		if srv != nil && len(srv.callsWhere(func(c *permissionCall) bool { return c.cardID == cardID })) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Remove tears down a workspace's MCP server, stopping its background goroutines.

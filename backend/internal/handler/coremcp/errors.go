@@ -7,3 +7,5 @@ package coremcp
 type err string
 
 func (e err) Error() string { return string(e) }
+
+const errPermissionWaits err = "a permission request waits on this task: " + respondAnswersNone

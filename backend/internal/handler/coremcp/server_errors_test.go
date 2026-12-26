@@ -127,6 +127,9 @@ func TestServerHandlers_ReportAFailingStore(t *testing.T) {
 		{"respondToTask", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
 			return srv.handleRespondToTask(ctx, nil, RespondToTaskParams{WorkspaceID: ws, TaskID: task, Action: "allow"})
 		}},
+		{"respondToTask, text", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
+			return srv.handleRespondToTask(ctx, nil, RespondToTaskParams{WorkspaceID: ws, TaskID: task, Action: "text"})
+		}},
 		{"replyToTask", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
 			return srv.handleReplyToTask(ctx, nil, ReplyToTaskParams{WorkspaceID: ws, TaskID: task, Text: "hi"})
 		}},

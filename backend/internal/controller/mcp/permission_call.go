@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
@@ -369,6 +370,8 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 			"status":       "pending",
 		})
 		ps.placeCall(call, taskID, cardID)
+		// The agent went on to something new. A native one's cards close with its turn.
+		ps.closeLeftCards(ctx, taskID, func(_ entity.Message, c cardMetadata) bool { return !nativeRequest(c.RequestID) })
 	}
 	return true
 }
@@ -666,8 +669,90 @@ const ErrAnswerOnCard err = "This task has more than one request with this id, s
 // with the id is not the one the person saw. It is shown to the person as it is.
 const ErrAnswerElsewhere err = "This task is no longer in this workspace, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
 
+// errNobodyWaits refuses an answer to a request no agent waits on here.
+const errNobodyWaits err = "unknown request ID (expired)"
+
 func errExpired(v entity.PermissionVerdict) error {
-	return fmt.Errorf("unknown request ID (expired): %s", v.RequestID)
+	return fmt.Errorf("%w: %s", errNobodyWaits, v.RequestID)
+}
+
+// closeAnsweredCard closes the card a refused answer was for: nobody waits on
+// it, and left pending it would ask the person for good.
+func (ps *WorkspaceServer) closeAnsweredCard(ctx context.Context, v entity.PermissionVerdict) {
+	ps.closeLeftCards(ctx, v.TaskID, func(m entity.Message, c cardMetadata) bool {
+		if v.CardID != 0 && m.ID != v.CardID || v.CardID == 0 && c.RequestID != v.RequestID {
+			return false
+		}
+		if !nativeRequest(c.RequestID) {
+			return true
+		}
+		moves, err := ps.readTurnMoves(ctx, v.TaskID)
+		return err == nil && !moves // else whoever takes the turn over may wait on it
+	})
+}
+
+// closeLeftCards closes the pending cards of a task that which picks and no
+// call waits on: a restart forgot their calls.
+func (ps *WorkspaceServer) closeLeftCards(ctx context.Context, taskID int64, which func(entity.Message, cardMetadata) bool) {
+	if taskID == 0 || ps.updateMessageMetadata == nil {
+		return
+	}
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not read the permission cards left open")
+		return
+	}
+	for _, m := range oldestFirst(t) {
+		if c := cardOf(m); c.Type == messageTypePermission && c.Status == "pending" && which(m, c) {
+			ps.closeLeftCard(ctx, taskID, m.ID)
+		}
+	}
+}
+
+// closeLeftCard files the card's call while it closes it, so an agent asking
+// again meanwhile waits, and then asks anew. It never waits for another call:
+// its caller may hold one.
+func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int64) {
+	if ps.cardHeld != nil && ps.cardHeld(cardID) {
+		return // by this server, or by the one a moved task left
+	}
+	call, c, filed := ps.fileCardCall(ctx, taskID, cardID)
+	if !filed {
+		return
+	}
+	defer call.unlock()
+	defer ps.endCall(call, callClosed)
+	// Asked again just before, by a call that has this card, or is being asked
+	// and may take it.
+	again := ps.callsWhere(func(o *permissionCall) bool {
+		return o != call && (o.cardID == cardID || o.cardID == 0 && len(o.busy) > 0 && o.p.RequestID == c.RequestID && c.asksFor(o.p))
+	})
+	if c.Status == "pending" && len(again) == 0 {
+		ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
+		ps.closeLeftRow(ctx, taskID, cardID)
+	}
+}
+
+// closeLeftRow cancels the tool call row of a card closed with no call, which
+// otherwise says that it waits for the person. A card does not name its row: it
+// is the last like it recorded before the card was posted.
+func (ps *WorkspaceServer) closeLeftRow(ctx context.Context, taskID, cardID int64) {
+	t, err := ps.getTask(ctx, taskID)
+	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
+	if err != nil || i < 0 {
+		return
+	}
+	c := cardOf(t.Messages[i])
+	name, input := column.Fit(c.ToolName, toolCallNameMaxLen), truncateForStorage(c.InputPreview, toolCallInputPreviewMaxLen)
+	var row entity.ToolCall
+	for _, r := range t.ToolCalls {
+		if r.ToolName == name && r.InputPreview == input && !r.CreatedAt.After(t.Messages[i].CreatedAt) && !r.CreatedAt.Before(row.CreatedAt) {
+			row = r
+		}
+	}
+	if row.Status == "pending" {
+		ps.markRow(ctx, row.ID, "cancelled")
+	}
 }
 
 func errAnswered(c *permissionCall) error {
@@ -721,7 +806,8 @@ func (ps *WorkspaceServer) callByRequestID(ctx context.Context, v entity.Permiss
 }
 
 // oneCard is ErrAnswerOnCard when a task has several cards with a request id,
-// answered ones too: the answer may be for one of those.
+// answered ones too: the answer may be for one of those. An expired one whose
+// call was asked anew is no other request.
 func (ps *WorkspaceServer) oneCard(ctx context.Context, taskID int64, requestID string) error {
 	t, err := ps.getTask(ctx, taskID)
 	if errors.Is(err, entity.ErrNotFound) {
@@ -730,13 +816,24 @@ func (ps *WorkspaceServer) oneCard(ctx context.Context, taskID int64, requestID 
 	if err != nil {
 		return fmt.Errorf("could not read the cards of a verdict's task: %w", err)
 	}
-	cards := 0
+	var cards, expired []cardMetadata
 	for _, m := range t.Messages {
 		if c := cardOf(m); c.Type == messageTypePermission && c.RequestID == requestID {
-			cards++
+			if c.Expired {
+				expired = append(expired, c)
+			} else {
+				cards = append(cards, c)
+			}
 		}
 	}
-	if cards > 1 {
+	for _, e := range expired {
+		if !slices.ContainsFunc(cards, func(c cardMetadata) bool {
+			return c.asksFor(agentlink.PermissionRequest{ToolName: e.ToolName, Description: e.Description, InputPreview: e.InputPreview})
+		}) {
+			cards = append(cards, e)
+		}
+	}
+	if len(cards) > 1 {
 		return ErrAnswerOnCard
 	}
 	return nil

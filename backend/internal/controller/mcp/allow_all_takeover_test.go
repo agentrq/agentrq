@@ -349,6 +349,8 @@ func TestWaitedForHuman(t *testing.T) {
 		want      bool
 	}{
 		"waited":        {&back, back.Add(-time.Second), card, true},
+		"expired":       {&back, back.Add(-time.Second), strings.Replace(card, `"pending"`, `"cancelled","expired":true`, 1), true},
+		"stopped":       {&back, back.Add(-time.Second), strings.Replace(card, "pending", "cancelled", 1), false},
 		"asked since":   {&back, back.Add(time.Second), card, false},
 		"never taken":   {nil, back.Add(-time.Second), card, false},
 		"another's":     {&back, back.Add(-time.Second), strings.Replace(card, "req-1", "req-2", 1), false},

@@ -7,6 +7,7 @@ package coremcp
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -96,6 +97,7 @@ func TestTaskTool_HelpPrintsEachActionsPayload(t *testing.T) {
 		`Usage: task {"action": "respond", "payload": {"workspaceId": <string>, "taskId": <string>, "action": <string>, ...}}`,
 		"  action               string   One of: allow, allow_all, reject, text.",
 		"\nOptional:\n  text                 string   With action text, the reply to post.",
+		"The agent hears of none of these: leave a notstarted task for it to pick up, and use followUp to hand it a message. While a permission request waits on the task, allow and allow_all are refused: respond never answers a permission request: the person does, on its card in AgentRQ.",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("help respond lacks %q:\n%s", want, text)
@@ -164,6 +166,34 @@ func TestTaskTool_RecordsHelpAsItself(t *testing.T) {
 		srv.handleTask(authedContext(), nil, TaskParams{Action: action})
 		if got.ToolName != "task" {
 			t.Errorf("%s was recorded as %q, want task", action, got.ToolName)
+		}
+	}
+}
+
+// respond leaves a permission request waiting, so nothing an agent reads may
+// say that it answers one.
+func TestTaskTool_NoTextSaysThatRespondAnswersAPermissionRequest(t *testing.T) {
+	guide := func(name string) string {
+		b, err := builtinSkillFiles.ReadFile("skills/agentrq/references/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	architecture, err := os.ReadFile("../../../../ARCHITECTURE.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ text, want string }{
+		"architecture":     {string(architecture), "the person answers a permission request, on its card"},
+		"refused actions":  {guide("task.md"), "Until then `allow` and `allow_all` are refused."},
+		"tool description": {taskToolDescription, "respond approves or rejects a task; it never answers a permission request, a person does"},
+		"instructions":     {serverInstructions, "respond never answers permission requests."},
+		"task guide":       {guide("task.md"), "It never answers a permission request: the person does, on its card."},
+		"example":          {guide("examples-more.md"), "It never answers a permission request: the person does, on its card in AgentRQ"},
+	} {
+		if !strings.Contains(tc.text, tc.want) {
+			t.Errorf("the %s lacks %q", name, tc.want)
 		}
 	}
 }

@@ -29,6 +29,7 @@ type cards struct {
 
 	mu      sync.Mutex
 	msgs    map[int64][]entity.Message
+	rows    []entity.ToolCall
 	posting func() // called as a card is posted
 	readErr error
 	postErr error
@@ -38,6 +39,7 @@ func newCards(t *testing.T, allowed ...string) *cards {
 	c := &cards{msgs: map[int64][]entity.Message{42: nil, 43: nil}}
 	c.ps, c.rec = approvalServer(t, allowed)
 	c.ps.sessionTasks = map[string]int64{"one": 42, "two": 42}
+	c.ps.idgen = &fakeIDs{}
 	c.ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -48,7 +50,23 @@ func newCards(t *testing.T, allowed ...string) *cards {
 		if !ok {
 			return entity.Task{}, entity.ErrNotFound
 		}
-		return entity.Task{ID: id, Status: "ongoing", Messages: slices.Clone(msgs)}, nil
+		return entity.Task{ID: id, Status: "ongoing", Messages: slices.Clone(msgs), ToolCalls: slices.Clone(c.rows)}, nil
+	}
+	c.ps.recordToolCall = func(_ context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.rows = append(c.rows, tc)
+		return tc, nil
+	}
+	c.ps.updateToolCallStatus = func(_ context.Context, id int64, status, _ string) error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for i := range c.rows {
+			if c.rows[i].ID == id {
+				c.rows[i].Status = status
+			}
+		}
+		return nil
 	}
 	c.ps.reply = func(_ context.Context, chatID, text string, _ []entity.Attachment, metadata any) (int64, error) {
 		if c.posting != nil {
@@ -464,7 +482,6 @@ func TestAskedAgainAfterARestart(t *testing.T) {
 	c.msgs = before.msgs
 	three := attachLink(c.ps, "three")
 	c.ps.sessionTasks["three"] = 42
-	wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")))
 	c.ask("three", bash("r", "ls"))
 	c.want(t, 42, "pending pending")
 	if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); err != nil {
@@ -473,8 +490,210 @@ func TestAskedAgainAfterARestart(t *testing.T) {
 	wantSent(t, three, "r=allow")
 	c.want(t, 42, "allow pending")
 
-	c.ask("three", bash("q", "make")) // another command than that card's
-	c.want(t, 42, "allow pending pending")
+	// Another command than that card's, which nobody waits on.
+	c.ask("three", bash("q", "make"))
+	c.want(t, 42, "allow cancelled pending")
+}
+
+// leftCards are the cards of task 42 that a server which has just started finds:
+// one for each request, asked of the server before it.
+func leftCards(t *testing.T, asked ...agentlink.PermissionRequest) *cards {
+	before, c := newCards(t), newCards(t)
+	for _, p := range asked {
+		before.ask("one", p)
+	}
+	c.msgs, c.rows = before.msgs, before.rows
+	return c
+}
+
+// rowStatuses is what the tool call rows say, oldest first.
+func (c *cards) rowStatuses() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var all []string
+	for _, r := range c.rows {
+		all = append(all, r.Status)
+	}
+	return strings.Join(all, " ")
+}
+
+// A card closed with no call takes its own tool call row with it, not the row
+// of a like call asked since, and not one that says something else by now.
+func TestAClosedLeftCardCancelsItsRow(t *testing.T) {
+	ctx := context.Background()
+	c := leftCards(t, bash("r", "ls"), bash("q", "ls"), bash("m", "make"))
+	c.rows[2].Status = "denied"
+	for _, card := range []int64{701, 703} {
+		wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, card, "allow")))
+	}
+	c.ps.closeLeftRow(ctx, 42, 999) // no such card
+	// The two "ls" rows are alike: the one recorded after card 701 is not its.
+	if got, want := c.rowStatuses(), "cancelled pending denied"; got != want {
+		t.Errorf("the rows say %q, want %q", got, want)
+	}
+}
+
+// An answer that comes too late closes its card, and only that one: nobody waits
+// on it. The agent then asks on a new one, which takes its answer, from a client
+// that names only the request id too.
+func TestAnExpiredAnswerClosesItsCard(t *testing.T) {
+	ctx := context.Background()
+	for name, answer := range map[string]func(card int64) entity.PermissionVerdict{
+		"by card":       func(card int64) entity.PermissionVerdict { return onCard(42, card, "allow") },
+		"by request id": func(int64) entity.PermissionVerdict { return byID(42, "r", "allow") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := leftCards(t, bash("r", "ls"), bash("q", "ls"))
+			one := attachLink(c.ps, "one")
+			wantExpired(t, c.ps.SendPermissionVerdict(ctx, answer(701)))
+			c.want(t, 42, "cancelled pending")
+			if !cardOf(c.msgs[42][0]).Expired {
+				t.Error("the closed card does not say that it expired")
+			}
+			if n := len(c.ps.calls); n != 0 {
+				t.Errorf("%d calls are still open", n)
+			}
+			c.ask("one", bash("r", "ls"))
+			c.want(t, 42, "cancelled cancelled pending")
+			if err := c.ps.SendPermissionVerdict(ctx, answer(703)); err != nil {
+				t.Fatal(err)
+			}
+			wantSent(t, one, "r=allow")
+			c.want(t, 42, "cancelled cancelled allow")
+		})
+	}
+}
+
+// By its request id alone, an answer may be for an expired card's command: it is
+// not used for another one asked under that id since.
+func TestAnAnswerByRequestIDIsNotForAnotherCommand(t *testing.T) {
+	ctx := context.Background()
+	c := leftCards(t, bash("r", "ls"))
+	one := attachLink(c.ps, "one")
+	c.ask("one", bash("r", "make"))
+	c.want(t, 42, "cancelled pending")
+	if err := c.ps.SendPermissionVerdict(ctx, byID(42, "r", "allow")); !errors.Is(err, ErrAnswerOnCard) {
+		t.Errorf("got %v, want %v", err, ErrAnswerOnCard)
+	}
+	wantSent(t, one)
+}
+
+// A new request closes the cards a restart left. One an agent waits on stays,
+// and so does a native agent's, which closes with its turn.
+func TestANewRequestClosesTheCardsNobodyWaitsOn(t *testing.T) {
+	c := leftCards(t, bash("r", "ls"), bash("q", "ls"), bash("acp1:one:s:c", "ls"))
+	c.ask("two", bash("q", "ls"))
+	c.want(t, 42, "pending pending pending")
+	c.ask("one", bash("n", "make"))
+	c.want(t, 42, "cancelled pending pending pending")
+	c.ask("one", bash("m", "make"))
+	c.want(t, 42, "cancelled pending pending pending pending")
+}
+
+// A task moved while its request waits takes the card, and leaves the request
+// with the server that was asked: nothing in the new workspace closes it. A card
+// no server has the request of still closes.
+func TestACardWaitedOnInAnotherWorkspaceStays(t *testing.T) {
+	ctx := context.Background()
+	from, to := leftCards(t, bash("q", "ls")), newCards(t)
+	to.msgs = from.msgs
+	servers := map[int64]*WorkspaceServer{1: from.ps, 2: to.ps}
+	m := NewManager(func(id int64, _ string) *WorkspaceServer { return servers[id] })
+	m.Get(1, "u")
+	m.Get(2, "u")
+	m.Get(3, "u") // one that could not be made
+	wantExpired(t, to.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")))
+	to.want(t, 42, "cancelled")
+
+	one := attachLink(from.ps, "one")
+	from.ask("one", bash("r", "ls"))
+	wantExpired(t, to.ps.SendPermissionVerdict(ctx, onCard(42, 702, "allow")))
+	to.want(t, 42, "cancelled pending")
+	to.ask("two", bash("n", "make"))
+	to.want(t, 42, "cancelled pending pending")
+
+	// Moved back, the person still answers it.
+	if err := from.ps.SendPermissionVerdict(ctx, onCard(42, 702, "allow")); err != nil {
+		t.Fatal(err)
+	}
+	wantSent(t, one, "r=allow")
+}
+
+// A native agent's card closes only when it is known that no turn is on its way
+// to somebody who may wait on it.
+func TestAnExpiredAnswerToANativeCard(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sessions *fakeSessions
+		want     string
+	}{
+		"no turn runs": {&fakeSessions{}, "cancelled"},
+		"not readable": {&fakeSessions{fail: errors.New("db down")}, "pending"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := leftCards(t, bash("acp1:one:s:c", "ls"))
+			c.ps.agentSessions = tc.sessions
+			wantExpired(t, c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "allow")))
+			c.want(t, 42, tc.want)
+		})
+	}
+}
+
+// An agent may ask again as its card closes: it waits on that card, or asks on a
+// new one, and never on a closed one.
+func TestAskedAgainAsItsCardExpires(t *testing.T) {
+	ctx := context.Background()
+	check := func(t *testing.T, c *cards, one *fakeLink, card int64, statuses string) {
+		t.Helper()
+		synctest.Wait()
+		c.want(t, 42, statuses)
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(42, card, "allow")); err != nil {
+			t.Fatal(err)
+		}
+		wantSent(t, one, "r=allow")
+	}
+	t.Run("as it is marked", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			c := leftCards(t, bash("r", "ls"))
+			one, mark := attachLink(c.ps, "one"), c.ps.updateMessageMetadata
+			c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, metadata any) error {
+				c.ps.updateMessageMetadata = mark
+				go c.ask("one", bash("r", "ls"))
+				synctest.Wait()
+				return mark(ctx, task, id, metadata)
+			}
+			wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")))
+			check(t, c, one, 702, "cancelled pending")
+		})
+	})
+	t.Run("just before", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			c := leftCards(t, bash("r", "ls"))
+			one, read := attachLink(c.ps, "one"), c.ps.getTask
+			goOn := make(chan struct{})
+			held := false
+			c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+				task, err := read(ctx, id)
+				if !held && callNamed(c.ps, "r") != nil {
+					held = true
+					<-goOn // the card is read, and not taken yet
+				}
+				return task, err
+			}
+			go c.ask("one", bash("r", "ls"))
+			synctest.Wait()
+			c.ps.closeLeftCard(ctx, 42, 701)
+			close(goOn)
+			check(t, c, one, 701, "pending")
+		})
+	})
+}
+
+// A card that cannot be read stays as it is.
+func TestAnExpiredAnswerWhoseTaskIsNotReadable(t *testing.T) {
+	c := leftCards(t, bash("r", "ls"))
+	c.readErr = errors.New("db down")
+	wantExpired(t, c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "allow")))
+	c.want(t, 42, "pending")
 }
 
 // A request whose card could not be posted is asked about when it comes again.
@@ -591,7 +810,7 @@ func TestAnAnswerByRequestIDIsForACard(t *testing.T) {
 	}
 	wantSent(t, loose)
 	wantSent(t, one, "1=allow")
-	c.want(t, 42, "allow")
+	c.want(t, 42, "cancelled allow")
 }
 
 // A turn may be taken over, or closed, as its card is still being posted: the

@@ -74,7 +74,7 @@ const (
 		"Each workspace is one agent with its own mission; give it work by creating a task there rather than doing the work yourself.\n" +
 		"Tools take {action, payload}; call `help` for a tool's actions and payloads before its first use.\n" +
 		"- `workspace` list/get: what each agent is doing; create, fork, mergeFork.\n" +
-		"- `task` create to delegate; messages to follow up; respond to a waiting permission request.\n" +
+		"- `task` create to delegate; messages to follow up; respond never answers permission requests.\n" +
 		"- `memory`, `skills`: what a workspace knows, read-only.\n" +
 		"- `events`, `workflows`: let one workspace's task start tasks in another.\n" +
 		"- `machines`: agentrqd machines; launch or stop their agents.\n" +
@@ -829,6 +829,16 @@ func (s *WorkspaceServer) handleTaskMessages(ctx context.Context, req *mcp.CallT
 func (s *WorkspaceServer) handleRespondToTask(ctx context.Context, req *mcp.CallToolRequest, args RespondToTaskParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "respondToTask", parseID(args.WorkspaceID))
 	userID := getUserID(ctx)
+	if args.Action == "allow" || args.Action == "allow_all" {
+		// Starting the task would read as having allowed the request.
+		res, err := s.crud.GetTask(ctx, entity.GetTaskRequest{UserID: userID, WorkspaceID: parseID(args.WorkspaceID), TaskID: parseID(args.TaskID)})
+		if err != nil {
+			return errorResponse(err), nil, nil
+		}
+		if permissionWaits(res.Task) {
+			return errorResponse(errPermissionWaits), nil, nil
+		}
+	}
 	res, err := s.crud.RespondToTask(ctx, entity.RespondToTaskRequest{
 		UserID:       userID,
 		WorkspaceID:  parseID(args.WorkspaceID),
