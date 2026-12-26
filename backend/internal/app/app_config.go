@@ -8,9 +8,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	regionrepo "github.com/agentrq/agentrq/backend/internal/repository/region"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -140,6 +142,8 @@ func openMigratedDatabase(c config.Service) (dbconn.DBConn, error) {
 	if db == nil {
 		return nil, errNoDatabase
 	}
+	// The migration runs the add-ons' AccountIDReset hooks.
+	base.SetHooks(migrationHooks(addon.Registered()))
 	if err := withMigrationLock(db.Conn(context.Background()), migrateSchema); err != nil {
 		db.Close(context.Background())
 		return nil, fmt.Errorf("migrate db: %w", err)

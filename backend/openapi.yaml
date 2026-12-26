@@ -270,6 +270,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '403':
+          description: The provider gave the root account's address, which only the root access token signs in
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404':
           description: No such provider
           content:
@@ -944,7 +949,7 @@ paths:
         '204': { description: The account is deleted; no body. }
         '404': { $ref: '#/components/responses/NotFound' }
         '422':
-          description: The confirmation is missing or is not the sentence.
+          description: The confirmation is missing or is not the sentence, or the account is root's, which cannot be deleted.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -3940,6 +3945,12 @@ components:
         email: { type: string }
         name: { type: string }
         picture: { type: string }
+        cacheKey:
+          type: string
+          description: >-
+            Given for the root account, whose id is the same on every server:
+            what a client names the data it keeps for the account, empty when
+            it must keep none. Any other account's is its id.
         addons:
           type: array
           items: { type: string }

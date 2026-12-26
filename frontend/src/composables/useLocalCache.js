@@ -181,7 +181,28 @@ export function toAttachmentRecords(task, now = Date.now()) {
  * has exactly the web build's problem.
  */
 export function databaseName(userId) {
-  return `agentrq-cache:${userId}`;
+  return DATABASE_PREFIX + userId;
+}
+
+/**
+ * The name `user`'s database goes by: `cacheKey` where the server gives one,
+ * as it does for root, whose id is the same on every server. Empty, nothing
+ * is cached.
+ */
+export function cacheUser(user) {
+  return user?.cacheKey ?? user?.id;
+}
+
+const DATABASE_PREFIX = 'agentrq-cache:';
+
+/** The users this browser holds a database for; none where it cannot list them. */
+export async function cachedUsers(factory) {
+  try {
+    const held = await factory.databases();
+    return held.filter(({ name }) => name.startsWith(DATABASE_PREFIX)).map(({ name }) => name.slice(DATABASE_PREFIX.length));
+  } catch {
+    return [];
+  }
 }
 
 /**

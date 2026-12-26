@@ -28,6 +28,9 @@ are in agentrq-pro.
   taken over leaves its id beside another client's secret.
 - **The login page's `signIn` slot never asks which add-ons are on**: that
   list is the signed-in user's. `offered` reads `/auth/config` instead.
+- **The config page sends no mask under an entry whose `id` changed**
+  (`utils/configEntries.js`), nested lists too: the server pairs by `id`, so one
+  renamed to a removed entry's would take that entry's secrets.
 - **Build runs only when it is on**, at start: the config is read once, so
   turning one on or off takes a restart, like any other block. **Start runs
   last in `New`**: an earlier failure would leave its work running unstopped.
@@ -111,6 +114,9 @@ are in agentrq-pro.
   and any other relative link is drawn as dead text on purpose.
 - **A `linkPaths` entry's `mark` names a key of `LINK_MARKS`**, never a
   path of its own: the panel draws only the marks core holds.
+- **An add-on with an account id in any column needs an `AccountIDReset`
+  hook**, which runs once, at start, before Build; one not linked then moves
+  its rows by `Host.AccountIDResets`, and what it keeps in `Files` always.
 - **An add-on with a `user_id` column needs an `AccountDeleted` hook, and one
   with an email address an `AccountDeleting` hook**: core deletes only its own
   tables, the person was told all their data goes, and by `AccountDeleted` the

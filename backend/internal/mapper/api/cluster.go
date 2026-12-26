@@ -30,7 +30,11 @@ func FromClusterReleaseToHTTPResponse(account int64, acpLinks, mcpServers int) [
 
 // FromClusterMembersToHTTPResponse answers GET /internal/v1/members.
 func FromClusterMembersToHTTPResponse(m entity.ClusterMembers) []byte {
-	b, _ := json.Marshal(view.ClusterMembers{Now: clusterTime(m.Now), Current: fromClusterMemberList(m.Current), Next: fromClusterMemberList(m.Next)})
+	out := view.ClusterMembers{Now: clusterTime(m.Now), Current: fromClusterMemberList(m.Current), Next: fromClusterMemberList(m.Next)}
+	for _, f := range m.FormerAccounts {
+		out.FormerAccounts = append(out.FormerAccounts, view.ClusterFormerAccount{Former: strconv.FormatInt(f.Former, 10), Account: strconv.FormatInt(f.Account, 10)})
+	}
+	b, _ := json.Marshal(out)
 	return b
 }
 
