@@ -182,14 +182,31 @@ func hasRequestStatus(metadata []byte) bool {
 	return json.Unmarshal(metadata, &m) == nil && m.Status != nil
 }
 
+// needsInputLockClass is the first key of the Postgres advisory lock
+// lockNeedsInput takes, "ask" in ASCII; the second is the task's id, hashed.
+const needsInputLockClass = 0x61736b
+
+// lockNeedsInput has one syncNeedsInput of a task run at a time, until tx
+// ends: two cards answered at once would each count the other as pending. Not
+// by the task's row, as the card is held already and a workspace's id reset
+// takes the tasks before their messages. SQLite has one writer.
+func lockNeedsInput(tx *gorm.DB, taskID int64) error {
+	if tx.Name() != "postgres" {
+		return nil
+	}
+	return tx.Exec("SELECT pg_advisory_xact_lock(CAST(? AS int), hashint8(?))", needsInputLockClass, taskID).Error
+}
+
 // syncNeedsInput records the task starting or ending a wait on the human: it
 // needs input while any message in its thread is a question still pending.
 // The task's status is never touched — needing input is a state of the history
 // only, so nothing that reads the status behaves differently for it.
 func syncNeedsInput(tx *gorm.DB, taskID int64) error {
+	if err := lockNeedsInput(tx, taskID); err != nil {
+		return err
+	}
 	var t model.Task
-	// Locked, or two cards answered at once each count the other as pending.
-	err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select("id, user_id, workspace_id, status, title, created_at, updated_at").Where("id = ?", taskID).Take(&t).Error
+	err := tx.Select("id, user_id, workspace_id, status, title, created_at, updated_at").Where("id = ?", taskID).Take(&t).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}

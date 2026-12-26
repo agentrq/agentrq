@@ -9,11 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/glebarez/sqlite"
 	"gorm.io/datatypes"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -139,12 +144,23 @@ func TestMergeMessageMetadata(t *testing.T) {
 		t.Run("a failed write", func(t *testing.T) {
 			message(9, `{"a":0}`)
 			failed := errors.New("disk full")
-			if err := db.Callback().Update().Before("gorm:update").Register("fail", func(tx *gorm.DB) { _ = tx.AddError(failed) }); err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = db.Callback().Update().Remove("fail") }()
-			if _, err := r.MergeMessageMetadata(ctx, taskID, 9, set("a", 1)); !errors.Is(err, failed) {
-				t.Errorf("err = %v", err)
+			// On SQLite the lock is a write too.
+			for before := range 3 {
+				writes := 0
+				if err := db.Callback().Update().Before("gorm:update").Register("fail", func(tx *gorm.DB) {
+					if writes++; writes > before {
+						_ = tx.AddError(failed)
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				_, err := r.MergeMessageMetadata(ctx, taskID, 9, set("a", 1))
+				if err := db.Callback().Update().Remove("fail"); err != nil {
+					t.Fatal(err)
+				}
+				if writes > before != errors.Is(err, failed) {
+					t.Errorf("after %d writes: err = %v", before, err)
+				}
 			}
 		})
 
@@ -210,4 +226,92 @@ func TestMergeMessageMetadata(t *testing.T) {
 			}
 		})
 	})
+}
+
+// A card is answered while its task is held, as a workspace's id reset holds
+// its tasks and then takes their messages: were the answer to wait for the
+// task, each would wait for the other.
+func TestAnswerWaitsForNoTask(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite has one writer")
+		}
+		if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.TaskStateTransition{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range []any{
+			&model.Task{ID: 100, WorkspaceID: 10, UserID: 1, Title: "t", Status: "ongoing"},
+			&model.Message{ID: 1, TaskID: 100, UserID: 1, Sender: "agent", Metadata: datatypes.JSON(`{"status":"pending"}`)},
+		} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := db.Transaction(func(reset *gorm.DB) error {
+			if err := reset.Model(&model.Task{}).Where("id = ?", 100).UpdateColumn("workspace_id", 11).Error; err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := r.MergeMessageMetadata(ctx, 100, 1, func(c map[string]any) error { c["status"] = "allow"; return nil }); err != nil {
+				return fmt.Errorf("answer: %w", err)
+			}
+			return reset.Model(&model.Message{}).Where("task_id = ?", 100).UpdateColumn("by_workspace_id", 11).Error
+		})
+		if err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// An operator's own _pragma DSN has no _txlock=immediate. A card's change
+// waits its turn there too, and does not end in "database is locked".
+func TestCardChangesWaitOnAnOwnPragmaDSN(t *testing.T) {
+	db := openSharedDB(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "agentrq.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)"))
+	if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.TaskStateTransition{}); err != nil {
+		t.Fatal(err)
+	}
+	r, ctx := New(&mockDB{db: db}), context.Background()
+	if err := db.Create(&model.Message{ID: 1, TaskID: 100, Metadata: datatypes.JSON(`{}`)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	const writers, each = 6, 15
+	var wg sync.WaitGroup
+	for w := range writers {
+		wg.Go(func() {
+			for n := range each {
+				key := fmt.Sprintf("k%d", w*each+n)
+				_, err := r.MergeMessageMetadata(ctx, 100, 1, func(c map[string]any) error { c[key] = true; return nil })
+				if err != nil {
+					t.Errorf("merge: %v", err)
+				}
+				if err := r.EditMessage(ctx, 100, 1, func(m model.Message) (string, []byte, error) { return m.Text + ".", m.Metadata, nil }); err != nil {
+					t.Errorf("edit: %v", err)
+				}
+				if err := r.AnswerCard(ctx, 100, 1, func(model.Message) (model.Message, []byte, error) {
+					return model.Message{ID: int64(1000 + w*each + n), TaskID: 100, Sender: "human"}, []byte(`true`), nil
+				}); err != nil {
+					t.Errorf("answer: %v", err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	m, err := r.SystemGetMessage(ctx, 1)
+	var card map[string]any
+	if err != nil || json.Unmarshal(m.Metadata, &card) != nil || len(card) != writers*each+1 || len(m.Text) != writers*each {
+		t.Errorf("%d keys, %d edits, err %v", len(card), len(m.Text), err)
+	}
+}
+
+// A wait that cannot be locked is not worked out. The Postgres is one that is
+// not there.
+func TestSyncNeedsInputLocksFirst(t *testing.T) {
+	db, err := gorm.Open(postgres.New(postgres.Config{DSN: "host=127.0.0.1 port=1 connect_timeout=1"}), &gorm.Config{DisableAutomaticPing: true, Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syncNeedsInput(db, 100); err == nil {
+		t.Error("worked out without its lock")
+	}
 }

@@ -1766,14 +1766,30 @@ func (r *repository) UpdateMessageMetadata(ctx context.Context, taskID int64, me
 	})
 }
 
+// heldMessage reads a task's message for tx to change, and keeps every other
+// change to it waiting until tx ends. ErrNotFound when the task has none such.
+func heldMessage(tx *gorm.DB, taskID, messageID int64) (model.Message, error) {
+	if tx.Name() != "postgres" {
+		// SQLite locks no row: a write that changes nothing takes the one
+		// writer's lock. An operator's own _pragma DSN has no
+		// _txlock=immediate, and a read first ends in "database is locked".
+		if err := tx.Model(&model.Message{}).Where("1 = 0").UpdateColumn("text", "").Error; err != nil {
+			return model.Message{}, err
+		}
+	}
+	var m model.Message
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND task_id = ?", messageID, taskID).Take(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return m, ErrNotFound
+	}
+	return m, err
+}
+
 func (r *repository) MergeMessageMetadata(ctx context.Context, taskID, messageID int64, change func(map[string]any) error) (model.Message, error) {
 	var m model.Message
 	err := r.change(ctx, func(tx *gorm.DB) error {
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND task_id = ?", messageID, taskID).Take(&m).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrNotFound
-		}
-		if err != nil {
+		var err error
+		if m, err = heldMessage(tx, taskID, messageID); err != nil {
 			return err
 		}
 		var metadata map[string]any
@@ -1810,11 +1826,7 @@ func (r *repository) MergeMessageMetadata(ctx context.Context, taskID, messageID
 
 func (r *repository) AnswerCard(ctx context.Context, taskID int64, messageID int64, answer func(model.Message) (model.Message, []byte, error)) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		var m model.Message
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND task_id = ?", messageID, taskID).Take(&m).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrNotFound
-		}
+		m, err := heldMessage(tx, taskID, messageID)
 		if err != nil {
 			return err
 		}
@@ -1835,11 +1847,7 @@ func (r *repository) AnswerCard(ctx context.Context, taskID int64, messageID int
 
 func (r *repository) EditMessage(ctx context.Context, taskID int64, messageID int64, edit func(model.Message) (string, []byte, error)) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		var m model.Message
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND task_id = ?", messageID, taskID).Take(&m).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrNotFound
-		}
+		m, err := heldMessage(tx, taskID, messageID)
 		if err != nil {
 			return err
 		}
