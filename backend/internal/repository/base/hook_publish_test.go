@@ -8,12 +8,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -134,6 +137,9 @@ func TestCreateTasksTellsAFailedCommitApart(t *testing.T) {
 	ctx := context.Background()
 	for name, r := range publishRepos(t) {
 		t.Run(name, func(t *testing.T) {
+			if name == "sqlite" {
+				t.Skip("SQLite loses no reply: TestCreateTasksRefusedBySQLiteAreNotInDoubt")
+			}
 			db := r.db.Conn(ctx).Session(&gorm.Session{NewDB: true, Context: ctx})
 			db.Statement.ConnPool = lostCommit{db.Statement.ConnPool}
 			lost := &repository{db: connOf{db}, accounts: r.accounts}
@@ -149,6 +155,45 @@ func TestCreateTasksTellsAFailedCommitApart(t *testing.T) {
 				t.Errorf("clash = %v", err)
 			}
 		})
+	}
+}
+
+// A commit SQLite refuses stores nothing and is not in doubt. A look for its
+// tasks could find them: without WAL, a reader has the commit refused and its
+// transaction left open on the connection.
+func TestCreateTasksRefusedBySQLiteAreNotInDoubt(t *testing.T) {
+	ctx := context.Background()
+	open := func(dsn string) *gorm.DB {
+		db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if sqlDB, err := db.DB(); err == nil {
+				_ = sqlDB.Close()
+			}
+		})
+		return db
+	}
+	file := "file:" + filepath.Join(t.TempDir(), "a.db") + "?_pragma=journal_mode(DELETE)&_pragma=busy_timeout(50)"
+	db, other := open(file), open(file)
+	if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}); err != nil {
+		t.Fatal(err)
+	}
+	reader := other.Begin()
+	defer reader.Rollback()
+	var n int64
+	if err := reader.Model(&model.Task{}).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	r := New(&mockDB{db: db}).(*repository)
+	err := r.CreateTasks(ctx, []model.Task{{ID: 100, Status: "notstarted", CreatedAt: t0, UpdatedAt: t0}})
+	if err == nil || errors.Is(err, ErrCommit) {
+		t.Errorf("a refused commit = %v", err)
+	}
+	if err := reader.Model(&model.Task{}).Count(&n).Error; err != nil || n != 0 {
+		t.Errorf("%d tasks are stored, %v", n, err)
 	}
 }
 
