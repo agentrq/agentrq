@@ -129,13 +129,6 @@ func (h *handler) callbackURL(c fiber.Ctx, path string) string {
 	return origin + h.deployment.BasePath + path
 }
 
-// refuseNoAccount sends a sign-in with no account in this region back to the
-// login page, which offers the other regions and a sign-up, keeping where the
-// person was going.
-func (h *handler) refuseNoAccount(c fiber.Ctx, s startedSignIn) error {
-	return h.toLoginPage(c, "noAccountInRegion", s.redirectURL)
-}
-
 // rememberRegion keeps this server's region for the sign-up page of every
 // region; it does nothing without regions.
 func (h *handler) rememberRegion(c fiber.Ctx) {

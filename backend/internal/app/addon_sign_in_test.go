@@ -135,10 +135,10 @@ func TestAddOnAuthn(t *testing.T) {
 // brings nobody back, and the log does not say to.
 func TestAddOnAuthnNamesTheWayBack(t *testing.T) {
 	withAddOns(t, addon.AddOn{Name: "sso", Block: "sso", SignsIn: true, Build: probeBuild})
-	for moved, want := range map[bool]string{false: "Turn it off for the server's own sign-in", true: "turning it off brings nobody back. To have them, run it again"} {
+	for moved, want := range map[bool]string{false: "Run it, with a license that covers it", true: "turning it off brings nobody back. To have them, run it again"} {
 		log := captureLog(t)
 		addOnAuthn(addOnsOn(t, "sso"), nil, moved)
-		if !strings.Contains(log.String(), want) || moved == strings.Contains(log.String(), "Turn it off for") {
+		if !strings.Contains(log.String(), want) || moved == strings.Contains(log.String(), "Run it, with") {
 			t.Errorf("moved %v: %s", moved, log)
 		}
 	}

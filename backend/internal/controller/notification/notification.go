@@ -28,8 +28,8 @@ type (
 		BaseURL    string
 		// SMTPEnabled sends the welcome email at sign-up; off, none is sent.
 		SMTPEnabled bool
-		// KeptOut is whether the add-on that signs people in keeps an account
-		// out, which is then sent nothing; nil without one.
+		// KeptOut is whether an account is kept from signing in, which is then
+		// sent nothing; nil keeps nobody out.
 		KeptOut func(ctx context.Context, userID int64) bool
 	}
 

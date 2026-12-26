@@ -105,11 +105,11 @@ setActivePinia(createPinia())
 const settle = () => new Promise((r) => setTimeout(r, 0))
 let app
 
-async function mount({ query = {}, config = {}, rootLogin = { ok: true } } = {}) {
+async function mount({ query = {}, config = {}, answer, rootLogin = { ok: true } } = {}) {
   route.query = query
   vi.stubGlobal('fetch', vi.fn((url) => Promise.resolve(
     url.endsWith('/auth/config')
-      ? { json: () => Promise.resolve(config) }
+      ? answer ?? { json: () => Promise.resolve(config) }
       : { headers: new Headers(), json: () => Promise.resolve({}), ...rootLogin },
   )))
   const el = document.createElement('div')
@@ -273,6 +273,38 @@ describe('the login page', () => {
 
     const google = await mount({ config: { ...config, googleLoginEnabled: true } })
     expect(google.textContent).toContain('or use token')
+  })
+
+  it('offers the root token, and no provider, when the config cannot be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const el = await mount({ answer: { status: 500, json: () => Promise.reject(new SyntaxError('not JSON')) } })
+    expect(el.querySelector('input[type=password]')).not.toBeNull()
+    expect(links(el)).toEqual([])
+    expect(el.querySelector('[data-test="no-sign-in"]')).toBeNull()
+  })
+
+  it('asks a restarting server again, and says so meanwhile', async () => {
+    vi.useFakeTimers()
+    try {
+      let restarting = true
+      route.query = {}
+      vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(restarting
+        ? { status: 502, json: () => Promise.reject(new SyntaxError('a proxy page')) }
+        : { status: 200, json: () => Promise.resolve({ rootLoginEnabled: true, googleLoginEnabled: false }) })))
+      const el = document.createElement('div')
+      document.body.appendChild(el)
+      app = createApp({ render: () => h(LoginView) })
+      app.mount(el)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(el.querySelector('[role=status]').textContent).toBe('The server is not available right now. Trying again…')
+      expect(el.querySelector('input[type=password]')).toBeNull()
+      restarting = false
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(el.querySelector('input[type=password]')).not.toBeNull()
+      expect(links(el)).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says how long to wait once root sign-in has no tries left', async () => {

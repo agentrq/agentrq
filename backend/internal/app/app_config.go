@@ -18,7 +18,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	regionrepo "github.com/agentrq/agentrq/backend/internal/repository/region"
 	"github.com/agentrq/agentrq/backend/internal/repository/sealed"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
@@ -206,9 +205,6 @@ func checkConfig(c config.Service) error {
 		return err
 	}
 	if err := region.Check(cfg.Regions); err != nil {
-		return err
-	}
-	if err := auth.CheckOAuth2Providers(cfg.Auth.OAuth2Providers); err != nil {
 		return err
 	}
 	if _, err := cfg.Hooks.Settings(); err != nil {

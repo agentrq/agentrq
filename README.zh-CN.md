@@ -119,7 +119,7 @@ AgentRQ 采用前后端分离和 MCP 服务层组合的架构。
 - Go + Fiber 提供 REST API。
 - 集成 MCP server，暴露 Workspace MCP 和 CoreMCP。
 - GORM 管理数据访问，默认可使用 SQLite，自托管生产环境建议使用 PostgreSQL。
-- Google OAuth2 和 JWT 负责用户认证。
+- root 访问令牌和 JWT 负责用户认证；Google、GitHub 等登录方式由 [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) 提供。
 - 内部 Pub/Sub 与 SSE 负责实时事件同步。
 - 可选集成 Slack、SMTP、Web Push 等通知能力。
 
@@ -224,16 +224,13 @@ AGENTRQ_SECRETS_ENCRYPTION_KEY=
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 # 用 openssl rand -hex 24 生成你自己的令牌
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
-
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=
 ```
 
 注意：
 
 - `AGENTRQ_SECRETS_ENCRYPTION_KEY` 必须正好是 32 bytes。服务器运行过后不要直接修改它，否则已存储的设置无法解密，服务器会拒绝启动；要更换密钥，请使用 [`agentrq rekey`](docs/ENCRYPTION_KEY.md)。v0.28.2 及更早版本中名为 `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`。
 - 使用 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` 以 root 身份登录。在没有负责登录的扩展时，root 登录始终开启；`AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` 只在扩展负责登录时生效（v0.31.0 之前的版本中它始终生效），且仅在首次启动时读取。
-- Google OAuth 回调地址本地通常是 `http://localhost:2026/api/v1/auth/google/callback`。
+- 从 v0.31.0 起，使用 Google、GitHub 等方式登录需要 [AgentRQ Pro](https://github.com/agentrq/agentrq-pro)。原有账户和数据不会删除。
 
 ### 源码开发
 
@@ -242,7 +239,6 @@ AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=
 - Go 1.27.1+
 - Node.js 18+ 和 npm
 - OpenSSL（`make dev` 首次生成本地 JWT 密钥时需要）
-- Google OAuth2 Client ID / Client Secret（可选，用于 Google 登录）
 
 安装依赖：
 
@@ -303,8 +299,6 @@ npm run dev
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | 服务器所存储机密的加密密钥，必须正好 32 bytes |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | 仅在扩展负责登录时决定是否启用 root login（v0.31.0 之前的版本始终生效） |
 | `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | root login 与管理页面（`/admin/login`）使用的访问令牌。必须设为你自己的值，例如 `openssl rand -hex 24` 的输出；未设置前两者都不可用 |
-| `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |
-| `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Google OAuth2 Client Secret |
 | `AGENTRQ_SQLITE_ENABLED` | 是否使用 SQLite |
 | `AGENTRQ_POSTGRES_ENABLED` | 是否使用 PostgreSQL |
 
@@ -417,7 +411,7 @@ npx @deepseek-ai/dsh --profile agentrq-<workspace>
 
 ### 本地一定要配置 Google OAuth 吗？
 
-不一定。用 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` 即可以 root 身份登录；在没有负责登录的扩展时，root 登录始终开启。v0.31.0 之前的版本还需要设置 `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true`。
+不需要。用 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` 即可以 root 身份登录；在没有负责登录的扩展时，root 登录始终开启。v0.31.0 之前的版本还需要设置 `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true`。
 
 ### RQ 是什么意思？
 

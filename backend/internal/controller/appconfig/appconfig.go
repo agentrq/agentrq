@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	zlog "github.com/rs/zerolog/log"
 
@@ -133,9 +132,6 @@ type (
 		// alone writes it, before anything else reads it.
 		held   map[string]string
 		adopts []Adoption
-		// taken are the adoptions the add-ons the server runs with have taken
-		// over, once AddOnsOn says.
-		taken atomic.Pointer[[]Adoption]
 		// checkAddOn is Params.CheckAddOn.
 		checkAddOn func(string, config.Service) error
 
@@ -522,7 +518,7 @@ func (c *controller) checkEnabled(key string, block, old map[string]any) error {
 // it stands for, so the page shows the address in effect, and a save of the
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
-	out := entity.AppConfiguration{TakenOver: c.takenOver(key), Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
+	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
 	for _, field := range ownSecrets[key] {
 		if slices.Contains(c.renewed, key+"."+field) {
 			out.SecretsRenewed = append(out.SecretsRenewed, field)

@@ -11,16 +11,13 @@ import (
 )
 
 // ErrEmailNotVerified is returned by Exchange when the provider has no
-// verified email address for the account. Accounts are matched by email, so
+// verified email address for the person. Admins are matched by email, so
 // such a sign-in is refused rather than trusted.
 const ErrEmailNotVerified err = "no verified email address"
 
+// User is who a provider says signed in.
 type User struct {
-	ID      string `json:"id"`
-	Sub     string `json:"sub"`
-	Email   string `json:"email"`
-	Name    string `json:"name"`
-	Picture string `json:"picture"`
+	Email string
 }
 
 type Service interface {

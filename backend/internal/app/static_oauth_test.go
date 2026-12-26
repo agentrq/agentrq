@@ -30,7 +30,7 @@ func TestStaticURLSignsInToTheChosenWorkspace(t *testing.T) {
 	a := newTestApp(t, func(cfg *Config) {
 		cfg.App.Domain = "agentrq.test"
 		keys = auth.TokenConfig{APISecret: cfg.Auth.APIJWTSecret, MCPSecret: cfg.Auth.MCPJWTSecret}
-	}, keepingAccounts(t))
+	}, keepingAccounts(t), signingIn(t))
 	repo := testRepo(a)
 	ctx := context.Background()
 	const owner, other = int64(4_300_001), int64(4_300_002)

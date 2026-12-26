@@ -9,8 +9,6 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 
 const replace = vi.fn()
 vi.mock('vue-router', () => ({
@@ -26,7 +24,6 @@ import AdminConfigView from '../src/views/AdminConfigView.vue'
 import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../src/utils/formStyles'
 import { expectButtonRow } from './buttonRow'
 import { giveReason } from './configReason'
-import { SIGN_IN_MOVES } from '../src/utils/adminConfigHelp'
 
 const CONFIGS = '/admin/v1/configurations'
 // What the server sends for a secret that is set.
@@ -34,7 +31,8 @@ const MASK = '••••••••'
 
 const blocks = () => [
   { key: 'smtp', value: { enabled: true, host: 'mail', port: 587, password: MASK, from: null } },
-  { key: 'auth', value: { apiJwtSecret: MASK, mcpJwtSecret: MASK, allowedRedirectDomains: ['a.com', 'b.com'], google: { clientId: 'g', clientSecret: '' } } },
+  { key: 'auth', value: { apiJwtSecret: MASK, mcpJwtSecret: MASK, allowedRedirectDomains: ['a.com', 'b.com'] } },
+  { key: 'ssl', value: { enabled: false, s3: { bucket: 'b', secretAccessKey: '' } } },
   { key: 'webPush', value: { subscriber: 'mailto:x' } },
   { key: 'skills', value: {} },
   { key: 'future', value: { on: true, name: 'x' } },
@@ -128,13 +126,13 @@ describe('AdminConfigView', () => {
     const el = await mount()
     const tabs = [...el.querySelectorAll('[role="tab"]')]
     // In the sidebar's categories, a block none names under Other.
-    expect(tabs.map((t) => t.textContent.trim())).toEqual(['Auth', 'SMTP', 'Web push', 'Skills', 'Future', 'History'])
+    expect(tabs.map((t) => t.textContent.trim())).toEqual(['Auth', 'SSL', 'SMTP', 'Web push', 'Skills', 'Future', 'History'])
     expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toEqual(['Security', 'Messaging', 'Features', 'Other', 'Versions'])
     expect(el.querySelector('[role="tablist"]').getAttribute('aria-orientation')).toBe('vertical')
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
-    expect([...q(el, 'config-tab-select').options].map((o) => o.value)).toEqual(['auth', 'smtp', 'webPush', 'skills', 'future', 'history'])
+    expect([...q(el, 'config-tab-select').options].map((o) => o.value)).toEqual(['auth', 'ssl', 'smtp', 'webPush', 'skills', 'future', 'history'])
     expect([...q(el, 'config-tab-select').querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Security', 'Messaging', 'Features', 'Other', 'Versions'])
-    tabs[1].click()
+    tabs[2].click()
     await nextTick()
 
     expect(q(el, 'config-smtp.enabled').getAttribute('aria-checked')).toBe('true')
@@ -162,8 +160,6 @@ describe('AdminConfigView', () => {
     await nextTick()
     expect(q(el, 'config-auth.apiJwtSecret').type).toBe('password')
     expect(q(el, 'config-auth.allowedRedirectDomains').value).toBe('a.com, b.com')
-    expect(qa(el, 'config-group')).toHaveLength(1)
-    expect(q(el, 'config-auth.google.clientId').value).toBe('g')
     expect(el.textContent).toContain('Allowed redirect domains')
 
     const select = q(el, 'config-tab-select')
@@ -218,7 +214,10 @@ describe('AdminConfigView', () => {
     const el = await mount()
     expect(q(el, 'config-block-help').textContent).toBe('How people sign in to the web app.')
     // A group's line sits under its name.
-    expect(q(el, 'config-group').querySelector('[data-test="config-help"]').textContent).toBe('Sign in with a Google account.')
+    await openTab(el, 'ssl')
+    expect(q(el, 'config-group').querySelector('[data-test="config-help"]').textContent).toContain('A private bucket')
+    expect(q(el, 'config-ssl.s3.bucket').value).toBe('b')
+    await openTab(el, 'auth')
 
     // A field's line describes it, and its name is its label.
     const input = q(el, 'config-auth.apiJwtSecret')
@@ -255,7 +254,7 @@ describe('AdminConfigView', () => {
     await type(q(el, 'config-smtp.from'), 'x')
     await type(q(el, 'config-smtp.from'), '')
     expect(qa(el, 'settings-dirty')).toHaveLength(1)
-    expect(q(el, 'config-tab-select').options[1].textContent).toBe('SMTP •')
+    expect(q(el, 'config-tab-select').options[2].textContent).toBe('SMTP •')
 
     q(el, 'config-save').click()
     await giveReason()
@@ -337,8 +336,9 @@ describe('AdminConfigView', () => {
     expect(input.value).toBe('')
 
     // An unset secret is an empty field, with nothing to keep.
+    await openTab(el, 'ssl')
+    expect(q(el, 'config-ssl.s3.secretAccessKey').placeholder).toBe('')
     await openTab(el, 'auth')
-    expect(q(el, 'config-auth.google.clientSecret').placeholder).toBe('')
     expect(q(el, 'config-auth.apiJwtSecret').value).toBe('')
   })
 
@@ -349,7 +349,8 @@ describe('AdminConfigView', () => {
     })
     const el = await mount()
     // Only a key the server signs with; a provider's secret is not made up.
-    expect(q(el, 'config-generate-auth.google.clientSecret')).toBeNull()
+    await openTab(el, 'ssl')
+    expect(q(el, 'config-generate-ssl.s3.secretAccessKey')).toBeNull()
     await openTab(el, 'smtp')
     expect(q(el, 'config-generate-smtp.password')).toBeNull()
     expect(q(el, 'config-generate-smtp.host')).toBeNull()
@@ -540,165 +541,73 @@ describe('the login icon upload', () => {
   })
 })
 
-describe('AdminConfigView sign-in providers', () => {
-  const provider = { id: 'gitlab', name: 'GitLab', clientId: 'cid', clientSecret: MASK, authUrl: 'https://gl/a', tokenUrl: 'https://gl/t', userInfoUrl: 'https://gl/u', scopes: ['openid'], iconUrl: '' }
-  const withProviders = (providers) => [
-    { key: 'app', value: { baseUrl: '' }, appUrl: 'https://app.example' },
-    { key: 'auth', value: { allowedRedirectDomains: [], apiJwtSecret: MASK, github: { clientId: '' }, mcpJwtSecret: MASK, oauth2Providers: providers } },
-  ]
+describe('AdminConfigView callback URLs', () => {
+  const app = { key: 'app', value: { baseUrl: '' }, appUrl: 'https://app.example' }
+  const auth = { key: 'auth', value: { allowedRedirectDomains: [], apiJwtSecret: MASK, mcpJwtSecret: MASK } }
+  const githubApp = { key: 'githubApp', value: { enabled: false, appId: '', slug: '', clientId: '', clientSecret: MASK, privateKey: MASK } }
 
-  async function openAuth(replies) {
+  async function openTabOf(key, replies) {
     const seen = serve(replies)
     const el = await mount()
-    await openTab(el, 'auth')
+    await openTab(el, key)
     return { el, seen }
   }
+  const callback = (el) => q(el, 'config-callback-url').querySelector('code').textContent
 
   it('shows the MCP JWT secret right after the API one', async () => {
-    const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: withProviders([]) }, 200]] })
+    const { el } = await openTabOf('auth', { [`GET ${CONFIGS}`]: [[{ configurations: [app, auth] }, 200]] })
     const ids = [...el.querySelectorAll('[data-test^="config-auth."]')].map((e) => e.dataset.test)
     expect(ids.slice(0, 3)).toEqual(['config-auth.allowedRedirectDomains', 'config-auth.apiJwtSecret', 'config-auth.mcpJwtSecret'])
   })
 
-  it('lists the providers, each with its callback URL, and adds and removes them', async () => {
-    const { el, seen } = await openAuth({
-      [`GET ${CONFIGS}`]: [[{ configurations: withProviders([provider]) }, 200]],
-      [`PUT ${CONFIGS}/auth`]: [[{ key: 'auth', value: {} }, 200]],
-    })
-    expect(qa(el, 'config-list-item')).toHaveLength(1)
-    expect(q(el, 'config-auth.oauth2Providers.0.clientSecret').type).toBe('password')
-    expect(q(el, 'config-auth.oauth2Providers.0.clientSecret').placeholder).toContain('Set.')
-    // A link is never a secret, even when its name says token.
-    expect(q(el, 'config-auth.oauth2Providers.0.tokenUrl').type).toBe('text')
-    expect(q(el, 'config-reveal-auth.oauth2Providers.0.tokenUrl')).toBeNull()
-    expect(q(el, 'config-list').querySelector('[data-test="config-help"]').textContent).toContain('OpenID Connect')
-    const idInput = q(el, 'config-auth.oauth2Providers.0.id')
-    expect(document.getElementById(idInput.getAttribute('aria-describedby')).textContent).toContain('lowercase letters')
-    expect(q(q(el, 'config-list-item'), 'config-callback-url').querySelector('code').textContent).toBe('https://app.example/api/v1/auth/oauth2/gitlab/callback')
-
-    q(el, 'config-list-add').click()
-    await nextTick()
-    const items = qa(el, 'config-list-item')
-    expect(items).toHaveLength(2)
-    expect(items[1].textContent).toContain('New provider')
-    expect(q(items[1], 'config-callback-url').querySelector('code').textContent).toBe('https://app.example/api/v1/auth/oauth2/<id>/callback')
-    expect(q(items[1], 'config-callback-copy').disabled).toBe(true)
-    expect(q(el, 'config-auth.oauth2Providers.1.scopes').value).toBe('openid, email, profile')
-    expect(q(el, 'config-auth.oauth2Providers.1.clientSecret').placeholder).toBe('')
-    await type(q(el, 'config-auth.oauth2Providers.1.id'), 'okta')
-    await type(q(el, 'config-auth.oauth2Providers.1.name'), 'Okta')
-    expect(qa(el, 'config-list-item')[1].textContent).toContain('Okta')
-    expect(q(qa(el, 'config-list-item')[1], 'config-callback-url').querySelector('code').textContent).toBe('https://app.example/api/v1/auth/oauth2/okta/callback')
-
-    qa(el, 'config-list-remove')[0].click()
-    await nextTick()
-    expect(qa(el, 'config-list-item')).toHaveLength(1)
-    q(el, 'config-save').click()
-    await giveReason()
-    await settle()
-    const sent = JSON.parse(seen.find((s) => s.init.method === 'PUT').init.body).value.oauth2Providers
-    expect(sent).toEqual([{ id: 'okta', name: 'Okta', clientId: '', clientSecret: '', authUrl: '', tokenUrl: '', userInfoUrl: '', scopes: ['openid', 'email', 'profile'], iconUrl: '' }])
-  })
-
   it('copies a callback URL, or says it could not', async () => {
-    const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: withProviders([provider]) }, 200]] })
+    const { el } = await openTabOf('githubApp', { [`GET ${CONFIGS}`]: [[{ configurations: [app, githubApp] }, 200]] })
     const writeText = vi.fn(() => Promise.resolve())
     vi.stubGlobal('navigator', { clipboard: { writeText } })
     const { toasts } = useToasts()
     const before = toasts.value.length
-    const button = q(q(el, 'config-list-item'), 'config-callback-copy')
+    const button = q(el, 'config-callback-copy')
     expect(button.textContent.trim()).toBe('Copy')
     button.click()
     await settle()
-    expect(writeText).toHaveBeenCalledWith('https://app.example/api/v1/auth/oauth2/gitlab/callback')
+    expect(writeText).toHaveBeenCalledWith('https://app.example/github/callback')
     expect(button.textContent.trim()).toBe('Copied')
     expect(toasts.value).toHaveLength(before)
     await vi.waitFor(() => expect(button.textContent.trim()).toBe('Copy'), { timeout: 3000 })
 
     vi.stubGlobal('navigator', { clipboard: { writeText: () => Promise.reject(new Error('denied')) } })
-    q(q(el, 'config-list-item'), 'config-callback-copy').click()
+    q(el, 'config-callback-copy').click()
     await settle()
     expect(toasts.value.at(-1).message).toBe('Could not copy. Select the URL and copy it.')
   })
 
   it('starts a callback URL with the page origin before the app block is known', async () => {
-    const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: withProviders([provider]).slice(1) }, 200]] })
-    expect(q(q(el, 'config-list-item'), 'config-callback-url').querySelector('code').textContent).toBe(`${window.location.origin}/api/v1/auth/oauth2/gitlab/callback`)
+    const { el } = await openTabOf('githubApp', { [`GET ${CONFIGS}`]: [[{ configurations: [githubApp] }, 200]] })
+    expect(callback(el)).toBe(`${window.location.origin}/github/callback`)
   })
 
   // In a region an unset app.baseUrl is the region's address, which only the
   // server knows; saving the regions can change it.
   it('starts a callback URL with the address the server sends, also after a save', async () => {
     const list = [{ id: 'us', name: 'US' }]
-    const configs = [...withProviders([provider]), { key: 'regions', value: { list }, env: { current: 'us', home: true }, appUrl: 'https://app.example' }]
-    const { el } = await openAuth({
-      [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]],
-      [`PUT ${CONFIGS}/regions`]: [[{ key: 'regions', value: { list }, env: { current: 'us', home: true }, appUrl: 'https://us.app.example' }, 200]],
-      [`PUT ${CONFIGS}/auth`]: [[configs[1], 200]],
+    const regions = { key: 'regions', value: { list }, env: { current: 'us', home: true }, appUrl: 'https://app.example' }
+    const { el } = await openTabOf('githubApp', {
+      [`GET ${CONFIGS}`]: [[{ configurations: [app, githubApp, regions] }, 200]],
+      [`PUT ${CONFIGS}/regions`]: [[{ ...regions, appUrl: 'https://us.app.example' }, 200]],
     })
-    const callback = () => q(q(el, 'config-list-item'), 'config-callback-url').querySelector('code').textContent
-    expect(callback()).toBe('https://app.example/api/v1/auth/oauth2/gitlab/callback')
+    expect(callback(el)).toBe('https://app.example/github/callback')
     await openTab(el, 'regions')
-    const name = q(el, 'config-regions.list.0.name')
-    name.value = 'America'
-    name.dispatchEvent(new Event('input'))
-    await settle()
+    await type(q(el, 'config-regions.list.0.name'), 'America')
     q(el, 'config-save').click()
     await giveReason()
     await settle()
-    await openTab(el, 'auth')
-    expect(callback()).toBe('https://us.app.example/api/v1/auth/oauth2/gitlab/callback')
-  })
-
-  it('shows the Google and GitHub callback URLs in their groups', async () => {
-    const configs = withProviders([])
-    configs[1].value.google = { clientId: '', clientSecret: '' }
-    const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
-    const shown = qa(el, 'config-group').map((g) => [g.querySelector('legend').textContent, q(g, 'config-callback-url').querySelector('code').textContent])
-    expect(shown).toEqual([
-      [expect.stringContaining('auth.github'), 'https://app.example/api/v1/auth/github/callback'],
-      [expect.stringContaining('auth.google'), 'https://app.example/api/v1/auth/google/callback'],
-    ])
-    expect(qa(el, 'config-callback-copy').every((b) => !b.disabled)).toBe(true)
-  })
-
-  // The home region also signs people in at its address with no region, where
-  // desktop apps and extensions start, so each provider needs a callback there.
-  it('shows a sign-in callback URL at each address the server names, also after a save', async () => {
-    const list = [{ id: 'us', name: 'US' }]
-    const regions = (signInUrls) => ({ key: 'regions', value: { list }, env: { current: 'us', home: true }, appUrl: signInUrls[0], signInUrls })
-    const configs = [...withProviders([provider]), regions(['https://us.app.example', 'https://app.example'])]
-    configs[1].value.google = { clientId: '', clientSecret: '' }
-    const { el } = await openAuth({
-      [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]],
-      [`PUT ${CONFIGS}/regions`]: [[regions(['https://us.app.example', 'https://app.example', 'https://other.example']), 200]],
-    })
-    const google = () => qa(el, 'config-group').find((g) => g.querySelector('legend').textContent.includes('auth.google'))
-    const shown = () => qa(google(), 'config-callback-url').map((u) => [u.querySelector('p').textContent, u.querySelector('code').textContent])
-    expect(shown()).toEqual([
-      ['Callback URL', 'https://us.app.example/api/v1/auth/google/callback'],
-      ['Callback URL at app.example', 'https://app.example/api/v1/auth/google/callback'],
-    ])
-    expect(qa(q(el, 'config-list-item'), 'config-callback-url').map((u) => u.querySelector('code').textContent)).toEqual([
-      'https://us.app.example/api/v1/auth/oauth2/gitlab/callback', 'https://app.example/api/v1/auth/oauth2/gitlab/callback',
-    ])
-    await openTab(el, 'regions')
-    const name = q(el, 'config-regions.list.0.name')
-    name.value = 'America'
-    name.dispatchEvent(new Event('input'))
-    await settle()
-    q(el, 'config-save').click()
-    await giveReason()
-    await settle()
-    await openTab(el, 'auth')
-    expect(shown().map(([, url]) => url)).toEqual([
-      'https://us.app.example/api/v1/auth/google/callback', 'https://app.example/api/v1/auth/google/callback', 'https://other.example/api/v1/auth/google/callback',
-    ])
+    await openTab(el, 'githubApp')
+    expect(callback(el)).toBe('https://us.app.example/github/callback')
   })
 
   it("shows the GitHub App's callback URL, under Features", async () => {
-    const configs = [withProviders([])[0], { key: 'githubApp', value: { enabled: false, appId: '', slug: '', clientId: '', clientSecret: MASK, privateKey: MASK } }]
-    const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
+    const configs = [app, { key: 'githubApp', value: { enabled: false, appId: '', slug: '', clientId: '', clientSecret: MASK, privateKey: MASK } }]
+    const { el } = await openTabOf('auth', { [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
     await openTab(el, 'githubApp')
     const urls = qa(el, 'config-callback-url')
     expect(urls.map((u) => [u.querySelector('p').textContent, u.querySelector('code').textContent])).toEqual([
@@ -708,8 +617,8 @@ describe('AdminConfigView sign-in providers', () => {
   })
 
   it("shows the GitLab app's callback URL, under Features", async () => {
-    const configs = [withProviders([])[0], { key: 'gitlabApp', value: { enabled: false, host: 'gitlab.com', clientId: '', clientSecret: MASK } }]
-    const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
+    const configs = [app, { key: 'gitlabApp', value: { enabled: false, host: 'gitlab.com', clientId: '', clientSecret: MASK } }]
+    const { el } = await openTabOf('auth', { [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
     await openTab(el, 'gitlabApp')
     const urls = qa(el, 'config-callback-url')
     expect(urls.map((u) => [u.querySelector('p').textContent, u.querySelector('code').textContent])).toEqual([
@@ -719,8 +628,8 @@ describe('AdminConfigView sign-in providers', () => {
   })
 
   it("shows the Slack app's redirect and request URLs, and copies one", async () => {
-    const configs = [withProviders([])[0], { key: 'slack', value: { appId: '', clientId: '', clientSecret: MASK, enabled: false, signingSecret: MASK } }]
-    const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
+    const configs = [app, { key: 'slack', value: { appId: '', clientId: '', clientSecret: MASK, enabled: false, signingSecret: MASK } }]
+    const { el } = await openTabOf('auth', { [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
     await openTab(el, 'slack')
     const urls = qa(el, 'config-callback-url')
     expect(urls.map((u) => [u.querySelector('p').textContent, u.querySelector('code').textContent])).toEqual([
@@ -743,128 +652,8 @@ describe('AdminConfigView sign-in providers', () => {
   })
 
   it('shows no URLs on a block that registers with no provider', async () => {
-    const configs = [withProviders([])[0], { key: 'smtp', value: { host: '' } }]
-    const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
-    await openTab(el, 'smtp')
+    const { el } = await openTabOf('smtp', { [`GET ${CONFIGS}`]: [[{ configurations: [app, { key: 'smtp', value: { host: '' } }] }, 200]] })
     expect(q(el, 'config-urls')).toBeNull()
-  })
-
-  it('says nothing of providers an add-on that is on has taken over', async () => {
-    const auth = { google: { clientId: 'g' }, github: { clientId: 'h' }, oauth2Providers: [{ id: 'okta' }] }
-    for (const [takenOver, notices] of [
-      [undefined, 1],
-      [['google', 'github', 'oauth2Providers'], 0],
-      [['google.clientId', 'github', 'oauth2Providers'], 0],
-      [['google', 'github'], 1],
-      [['google.clientSecret', 'github', 'oauth2Providers'], 1],
-    ]) {
-      serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'auth', value: auth, takenOver }] }, 200]] })
-      const el = await mount()
-      await openTab(el, 'auth')
-      expect([takenOver, qa(el, 'config-sign-in-moves').length]).toEqual([takenOver, notices])
-      apps.splice(0).forEach((app) => app.unmount())
-      document.body.innerHTML = ''
-    }
-  })
-
-  it('says, above the providers, that this sign-in moves to AgentRQ Pro, only while one is set', async () => {
-    const none = { github: { clientId: '' }, google: { clientId: null }, oauth2Providers: [] }
-    for (const [set, shown] of [
-      [{}, false],
-      [{ google: { clientId: 'g' } }, true],
-      [{ github: { clientId: 'gh' } }, true],
-      [{ oauth2Providers: [provider] }, true],
-      [{ google: { clientId: 'g' }, github: { clientId: 'gh' }, oauth2Providers: [provider] }, true],
-    ]) {
-      const configs = withProviders([])
-      Object.assign(configs[1].value, none, set)
-      const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
-      const notices = qa(el, 'config-sign-in-moves')
-      expect(notices, JSON.stringify(set)).toHaveLength(shown ? 1 : 0)
-      if (!shown) continue
-      const text = notices[0].textContent
-      for (const part of Object.values(SIGN_IN_MOVES)) expect(text).toContain(part)
-      expect(text).toContain('To get AgentRQ Pro, email hi@agentrq.com.')
-      const ask = new URL(q(el, 'config-sign-in-moves-ask').getAttribute('href'))
-      expect([ask.protocol, ask.pathname, ask.searchParams.get('subject')]).toEqual(['mailto:', 'hi@agentrq.com', 'AgentRQ Pro: sign-in providers'])
-      // Right above the first provider, after the settings that are not one.
-      const after = (node) => Boolean(notices[0].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)
-      expect(after(q(el, 'config-auth.mcpJwtSecret'))).toBe(false)
-      expect(after(qa(el, 'config-group')[0])).toBe(true)
-    }
-  })
-
-  it('says it with no Google or GitHub settings, and not on another block', async () => {
-    const configs = [...withProviders([provider]), { key: 'githubApp', value: { clientId: 'x', enabled: true } }]
-    delete configs[1].value.github
-    const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
-    expect(qa(el, 'config-sign-in-moves')).toHaveLength(1)
-    await openTab(el, 'githubApp')
-    expect(q(el, 'config-sign-in-moves')).toBeNull()
-  })
-
-  // The upgrade turns root sign-in on whatever the setting says: what it still
-  // needs is a token, without which everyone is locked out.
-  it('says the upgrade turns root sign-in on, and asks for a token', async () => {
-    const configs = withProviders([provider])
-    configs[1].value.rootLoginEnabled = false
-    const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
-    const notice = q(el, 'config-sign-in-moves').textContent
-    expect(notice).toContain('The upgrade turns that sign-in on by itself.')
-    expect(notice).not.toContain('turn on Root login enabled')
-    // The admin pages and root sign-in are both closed without one.
-    expect(notice).toContain('Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first')
-  })
-
-  // The server logs the same words at each start.
-  it('says what the server logs', () => {
-    const go = readFileSync(resolve(__dirname, '../../backend/internal/service/auth/sign_in_moves.go'), 'utf8')
-    const logged = [...go.slice(go.indexOf('const SignInMovesNotice')).split('\n\n')[0].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('')
-    expect(logged).toBe(Object.values(SIGN_IN_MOVES).join(' '))
-    expect(logged).toContain('A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade.')
-  })
-
-  it('is said by the setup docs too, with how to get AgentRQ Pro', () => {
-    for (const doc of ['DOCKER.md', 'SETUP.md', 'docs/SETUP_PRODUCTION.md']) {
-      const text = readFileSync(resolve(__dirname, '../..', doc), 'utf8')
-      expect(text, doc).toContain(SIGN_IN_MOVES.text)
-      expect(text, doc).toContain(SIGN_IN_MOVES.unaffected)
-      expect(text, doc).toContain('To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com).')
-    }
-  })
-
-  it('uploads an icon into the provider, or says why not', async () => {
-    const { el } = await openAuth({
-      [`GET ${CONFIGS}`]: [[{ configurations: withProviders([provider]) }, 200]],
-      [`POST ${ICONS}`]: [
-        [{ url: 'https://cdn.example/login-icons/abc' }, 201],
-        [{ error: { message: 'the icon must be a PNG', code: 422 } }, 422],
-        [{ error: 'admin session required' }, 401],
-      ],
-    })
-    expect(q(el, 'config-icon-preview')).toBeNull()
-    const input = q(el, 'config-upload-auth.oauth2Providers.0.iconUrl').querySelector('input[type=file]')
-    const pick = async (files) => {
-      Object.defineProperty(input, 'files', { value: files, configurable: true })
-      input.dispatchEvent(new Event('change'))
-      await settle()
-      await nextTick()
-    }
-
-    await pick([])
-    expect(q(el, 'config-auth.oauth2Providers.0.iconUrl').value).toBe('')
-
-    await pick([new File(['png'], 'i.png', { type: 'image/png' })])
-    expect(q(el, 'config-auth.oauth2Providers.0.iconUrl').value).toBe('https://cdn.example/login-icons/abc')
-    expect(q(el, 'config-icon-preview').getAttribute('src')).toBe('https://cdn.example/login-icons/abc')
-    expect(q(el, 'config-upload-error')).toBeNull()
-
-    await pick([new File(['x'], 'i.svg', { type: 'image/svg+xml' })])
-    expect(q(el, 'config-upload-error').textContent).toBe('the icon must be a PNG')
-
-    await pick([new File(['x'], 'i.png', { type: 'image/png' })])
-    expect(q(el, 'config-upload-error').textContent).toBe('The admin session has ended. Sign in again to upload.')
-    expect(q(el, 'config-auth.oauth2Providers.0.iconUrl').value).toBe('https://cdn.example/login-icons/abc')
   })
 })
 

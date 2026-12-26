@@ -414,13 +414,6 @@ func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
 			t.Errorf("%s: authn = %s, want %s", when, got, want)
 		}
 	}
-	// The page is told of a provider taken over, never of a refused one.
-	taken := func(want string) {
-		t.Helper()
-		if got := strings.Join(c.takenOver("auth"), " "); got != want {
-			t.Errorf("taken over: %q, want %q", got, want)
-		}
-	}
 	mustLoad(t, c)
 	mustSave(t, c, "auth", `{"google":{"id":"g","secret":"gs"},"github":{"id":"gh","secret":""}}`)
 	const googleOnly = `{"enabled":false,"github":{"id":null,"secret":null},"google":{"id":"g","secret":"gs"}}`
@@ -429,7 +422,6 @@ func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("once on", googleOnly)
-	taken("google.id google.secret")
 	mustSave(t, c, "auth", `{"google":{"id":"stale","secret":"stale"},"github":{"id":"gh","secret":"ghs"}}`)
 	want("mended", `{"enabled":false,"github":{"id":"gh","secret":"ghs"},"google":{"id":"g","secret":"gs"}}`)
 	mustSave(t, c, "auth", `{"google":{"id":"stale","secret":"stale"},"github":{"id":"x","secret":"y"}}`)
@@ -437,7 +429,6 @@ func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("its own from then on", `{"enabled":false,"github":{"id":"gh","secret":"ghs"},"google":{"id":"g","secret":"gs"}}`)
-	taken("google.id google.secret github.id github.secret")
 }
 
 // A refusal says nothing of the settings beside the refused one: an admin's
@@ -1179,10 +1170,9 @@ func TestAddOnsOnTwiceTakesNoLock(t *testing.T) {
 	}
 }
 
-// The page is told what an add-on the server runs with has taken over, and a
-// start says so in the audit trail, with no value; a source that does not
-// exist is not reported as left.
-func TestWhatIsTakenOverIsShownAndAudited(t *testing.T) {
+// A start says what an add-on took over in the audit trail, with no value; a
+// source that does not exist is not reported as left.
+func TestWhatIsTakenOverIsAudited(t *testing.T) {
 	ctx := context.Background()
 	var log bytes.Buffer
 	old := zlog.Logger
@@ -1201,32 +1191,8 @@ func TestWhatIsTakenOverIsShownAndAudited(t *testing.T) {
 			t.Errorf("the line has a value: %s", line)
 		}
 	}
-	taken := func() string {
-		t.Helper()
-		blocks, err := c.List(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for _, b := range blocks {
-			for _, p := range b.TakenOver {
-				out = append(out, b.Key+"."+p)
-			}
-		}
-		return strings.Join(out, " ")
-	}
-	for _, tc := range []struct {
-		on   []string
-		want string
-	}{{nil, ""}, {[]string{"other"}, ""}, {[]string{"authn"}, "auth.google"}} {
-		if tc.on != nil {
-			if err := c.AddOnsOn(ctx, tc.on); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if got := taken(); got != tc.want {
-			t.Errorf("with %v on: %q, want %q", tc.on, got, tc.want)
-		}
+	if err := c.AddOnsOn(ctx, []string{"authn"}); err != nil {
+		t.Fatal(err)
 	}
 
 	log.Reset()

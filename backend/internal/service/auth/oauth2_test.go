@@ -16,53 +16,9 @@ import (
 
 func validProvider() OAuth2Provider {
 	return OAuth2Provider{
-		ID: "gitlab", Name: "GitLab", ClientID: "cid", ClientSecret: "sec",
+		ID: "gitlab", ClientID: "cid", ClientSecret: "sec",
 		AuthURL: "https://gitlab.example/oauth/authorize", TokenURL: "https://gitlab.example/oauth/token",
 		UserInfoURL: "https://gitlab.example/oauth/userinfo", Scopes: []string{"openid", "email"},
-		IconURL: "https://cdn.example/login-icons/0123456789abcdef",
-	}
-}
-
-func TestCheckOAuth2Providers(t *testing.T) {
-	if err := CheckOAuth2Providers(nil); err != nil {
-		t.Fatalf("no providers: %v", err)
-	}
-	ok := validProvider()
-	local := validProvider()
-	local.ID, local.AuthURL, local.TokenURL, local.UserInfoURL, local.IconURL = "local-1", "http://localhost:9000/a", "http://127.0.0.1:9000/t", "http://[::1]:9000/u", ""
-	if err := CheckOAuth2Providers([]OAuth2Provider{ok, local}); err != nil {
-		t.Fatalf("valid providers: %v", err)
-	}
-
-	cases := []struct {
-		name string
-		edit func(p *OAuth2Provider)
-		want string
-	}{
-		{"an empty id", func(p *OAuth2Provider) { p.ID = "" }, "auth.oauth2Providers[0].id"},
-		{"an id with capitals", func(p *OAuth2Provider) { p.ID = "GitLab" }, "auth.oauth2Providers[0].id"},
-		{"an id with a slash", func(p *OAuth2Provider) { p.ID = "a/b" }, "auth.oauth2Providers[0].id"},
-		{"an id too long", func(p *OAuth2Provider) { p.ID = strings.Repeat("a", 33) }, "auth.oauth2Providers[0].id"},
-		{"no name", func(p *OAuth2Provider) { p.Name = "" }, "auth.oauth2Providers[0].name: must be set"},
-		{"no client id", func(p *OAuth2Provider) { p.ClientID = "" }, "auth.oauth2Providers[0].clientId: must be set"},
-		{"no client secret", func(p *OAuth2Provider) { p.ClientSecret = "" }, "auth.oauth2Providers[0].clientSecret: must be set"},
-		{"an http auth URL", func(p *OAuth2Provider) { p.AuthURL = "http://gitlab.example/a" }, "auth.oauth2Providers[0].authUrl"},
-		{"a relative token URL", func(p *OAuth2Provider) { p.TokenURL = "/oauth/token" }, "auth.oauth2Providers[0].tokenUrl"},
-		{"another scheme", func(p *OAuth2Provider) { p.UserInfoURL = "ftp://gitlab.example/u" }, "auth.oauth2Providers[0].userInfoUrl"},
-		{"an unparsable URL", func(p *OAuth2Provider) { p.UserInfoURL = "https://%zz" }, "auth.oauth2Providers[0].userInfoUrl"},
-		{"an icon that is not a link", func(p *OAuth2Provider) { p.IconURL = "javascript:alert(1)" }, "auth.oauth2Providers[0].iconUrl"},
-		{"an icon with no host", func(p *OAuth2Provider) { p.IconURL = "/storage/x" }, "auth.oauth2Providers[0].iconUrl"},
-	}
-	for _, c := range cases {
-		p := validProvider()
-		c.edit(&p)
-		if err := CheckOAuth2Providers([]OAuth2Provider{p}); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: err = %v, want one naming %s", c.name, err, c.want)
-		}
-	}
-
-	if err := CheckOAuth2Providers([]OAuth2Provider{ok, ok}); err == nil || !strings.Contains(err.Error(), "auth.oauth2Providers[1].id") {
-		t.Errorf("a repeated id: err = %v", err)
 	}
 }
 
@@ -117,25 +73,16 @@ func TestOAuth2AuthURL(t *testing.T) {
 func TestOAuth2Exchange(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("reads the verified user", func(t *testing.T) {
-		srv := userInfoServer(t, http.StatusOK, `{"sub":"42","email":"a@b.com","email_verified":true,"name":"Ada","picture":"https://p/x.png"}`)
-		u, err := providerAt(srv).Exchange(ctx, "c1", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if *u != (User{ID: "gitlab:42", Sub: "42", Email: "a@b.com", Name: "Ada", Picture: "https://p/x.png"}) {
-			t.Errorf("user = %+v", *u)
-		}
-	})
-
-	t.Run("takes a verified claim sent as a string, and names the user by username or email", func(t *testing.T) {
-		srv := userInfoServer(t, http.StatusOK, `{"sub":"1","email":"a@b.com","email_verified":"true","preferred_username":"ada"}`)
-		if u, err := providerAt(srv).Exchange(ctx, "c1", ""); err != nil || u.Name != "ada" {
-			t.Errorf("user = %+v, %v; want the username", u, err)
-		}
-		srv = userInfoServer(t, http.StatusOK, `{"sub":"1","email":"a@b.com","email_verified":true}`)
-		if u, err := providerAt(srv).Exchange(ctx, "c1", ""); err != nil || u.Name != "a@b.com" {
-			t.Errorf("user = %+v, %v; want the email", u, err)
+	t.Run("reads the verified address", func(t *testing.T) {
+		for _, verified := range []string{`true`, `"true"`} {
+			srv := userInfoServer(t, http.StatusOK, `{"sub":"42","email":"a@b.com","email_verified":`+verified+`}`)
+			u, err := providerAt(srv).Exchange(ctx, "c1", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if *u != (User{Email: "a@b.com"}) {
+				t.Errorf("user = %+v", *u)
+			}
 		}
 	})
 
