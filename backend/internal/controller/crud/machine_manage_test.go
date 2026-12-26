@@ -94,8 +94,8 @@ func TestUpdateMachineTouchesOnlyWhatWasSent(t *testing.T) {
 		env.repo.EXPECT().GetMachine(gomock.Any(), int64(5), uid).Return(existing, nil)
 
 		var saved model.Machine
-		env.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(_ any, m model.Machine) (model.Machine, error) { saved = m; return m, nil })
+		env.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ any, m model.Machine, _ ...string) (model.Machine, error) { saved = m; return m, nil })
 
 		name := "new name"
 		if _, err := env.controller.UpdateMachine(t.Context(), entity.UpdateMachineRequest{
@@ -116,8 +116,8 @@ func TestUpdateMachineTouchesOnlyWhatWasSent(t *testing.T) {
 		env.repo.EXPECT().GetMachine(gomock.Any(), int64(5), uid).Return(existing, nil)
 
 		var saved model.Machine
-		env.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(_ any, m model.Machine) (model.Machine, error) { saved = m; return m, nil })
+		env.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ any, m model.Machine, _ ...string) (model.Machine, error) { saved = m; return m, nil })
 
 		on := true
 		if _, err := env.controller.UpdateMachine(t.Context(), entity.UpdateMachineRequest{
@@ -179,8 +179,8 @@ func TestUpdateMachineSetsAndClearsItsSessionCap(t *testing.T) {
 			env.repo.EXPECT().GetMachine(gomock.Any(), int64(9), testUserID).
 				Return(model.Machine{ID: 9, UserID: testUserID, Enabled: true, MaxSessions: tc.was}, nil)
 			var saved model.Machine
-			env.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ any, m model.Machine) (model.Machine, error) { saved = m; return m, nil })
+			env.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ any, m model.Machine, _ ...string) (model.Machine, error) { saved = m; return m, nil })
 
 			rs, err := env.controller.UpdateMachine(t.Context(), entity.UpdateMachineRequest{
 				UserID: testUserIDStr, MachineID: monoflake.ID(9).String(),

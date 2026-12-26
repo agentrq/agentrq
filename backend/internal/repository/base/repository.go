@@ -60,7 +60,8 @@ type Repository interface {
 	RedeemOAuthCode(ctx context.Context, redemption model.OAuthCodeRedemption, expired time.Time) (bool, error)
 	ListWorkspaces(ctx context.Context, userID int64, includeArchived bool) ([]model.Workspace, error)
 	DeleteWorkspace(ctx context.Context, id int64, userID int64) error
-	UpdateWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error)
+	UpdateWorkspace(ctx context.Context, p model.Workspace, columns ...string) (model.Workspace, error)
+	AllowWorkspaceTool(ctx context.Context, id, userID int64, rule string) (model.Workspace, error)
 	// SetWorkingDirectory writes a workspace's folder and nothing else.
 	SetWorkingDirectory(ctx context.Context, id, userID int64, dir string) error
 	// ArchiveWorkspace saves p, which carries its ArchivedAt, and deletes the
@@ -178,8 +179,7 @@ type Repository interface {
 	CreateHookRegistration(ctx context.Context, reg model.HookRegistration) error
 	GetHookRegistration(ctx context.Context, id, userID int64) (model.HookRegistration, error)
 	ListHookRegistrations(ctx context.Context, userID int64) ([]model.HookRegistration, error)
-	UpdateHookRegistration(ctx context.Context, reg model.HookRegistration) error
-	SetHookRegistrationSwitch(ctx context.Context, id, userID int64, name string, enabled bool) error
+	UpdateHookRegistration(ctx context.Context, reg model.HookRegistration, columns ...string) (model.HookRegistration, error)
 	SetHookRegistrationTokenHash(ctx context.Context, id, userID int64, hash string) error
 	DeleteHookRegistration(ctx context.Context, id, userID int64) error
 	GetHookRegistrationByID(ctx context.Context, id int64) (model.HookRegistration, error)
@@ -214,9 +214,9 @@ type Repository interface {
 	DeleteSkillLink(ctx context.Context, link, linkedTo int64) (bool, error)
 	SearchSkills(ctx context.Context, userID int64, q string, filter SkillFilter, limit, offset int) ([]model.Skill, int64, error)
 	SetSkillDisabled(ctx context.Context, skillID int64, disabled bool) error
-	ReplaceSkill(ctx context.Context, s model.Skill, files []model.SkillFile, on []model.WorkspaceSkill) (model.Skill, []string, error)
-	UpsertSkillFile(ctx context.Context, s model.Skill, f model.SkillFile, on []model.WorkspaceSkill, expect *int64) (model.Skill, model.SkillFile, string, error)
-	DeleteSkillFile(ctx context.Context, s model.Skill, path string) (model.Skill, string, error)
+	ReplaceSkill(ctx context.Context, s model.Skill, create bool, files []model.SkillFile, on []model.WorkspaceSkill) (model.Skill, []string, error)
+	UpsertSkillFile(ctx context.Context, s model.Skill, create bool, f model.SkillFile, on []model.WorkspaceSkill, expect *int64, columns ...string) (model.Skill, model.SkillFile, string, error)
+	DeleteSkillFile(ctx context.Context, s model.Skill, path string, columns ...string) (model.Skill, string, error)
 	DeleteSkill(ctx context.Context, skillID int64) ([]string, error)
 	GetSkillFile(ctx context.Context, skillID int64, path string) (model.SkillFile, error)
 	ListSkillFiles(ctx context.Context, skillID int64) ([]model.SkillFile, error)
@@ -265,7 +265,7 @@ type Repository interface {
 	ListSiteSharesForWorkspace(ctx context.Context, workspaceID, userID int64) ([]model.SiteShare, error)
 	ListSiteSharesForUser(ctx context.Context, userID int64) ([]model.SiteShare, error)
 	GetSiteShare(ctx context.Context, workspaceID, userID int64, origin string) (model.SiteShare, error)
-	SetSiteShareAlwaysAllow(ctx context.Context, id int64, names []string) error
+	AllowSiteTool(ctx context.Context, workspaceID, userID int64, origin, tool string) (bool, error)
 
 	// Machine — an enrolled computer running agentrqd, and the short-lived
 	// codes used to enrol one. See internal/controller/machine for the rules.
@@ -276,7 +276,7 @@ type Repository interface {
 	GetMachineByTokenHash(ctx context.Context, tokenHash string) (model.Machine, error)
 	GetMachine(ctx context.Context, id, userID int64) (model.Machine, error)
 	ListMachines(ctx context.Context, userID int64) ([]model.Machine, error)
-	UpdateMachine(ctx context.Context, m model.Machine) (model.Machine, error)
+	UpdateMachine(ctx context.Context, m model.Machine, columns ...string) (model.Machine, error)
 	DeleteMachine(ctx context.Context, id, userID int64) error
 	TouchMachine(ctx context.Context, id int64, at time.Time, instanceID string) error
 	ReleaseMachine(ctx context.Context, id int64, instanceID string) error
@@ -459,7 +459,7 @@ type Repository interface {
 	ListEventTriggerEventIDsByUser(ctx context.Context, userID int64) ([]int64, error)
 	SystemListEventTriggersByEventID(ctx context.Context, eventID int64) ([]model.EventTrigger, error)
 	ListAllowAllCommandsEventIDs(ctx context.Context, userID int64, eventIDs []int64) ([]int64, error)
-	UpdateEventTrigger(ctx context.Context, id int64, userID int64, t model.EventTrigger) (model.EventTrigger, error)
+	UpdateEventTrigger(ctx context.Context, id int64, userID int64, t model.EventTrigger, columns ...string) (model.EventTrigger, error)
 	DeleteEventTrigger(ctx context.Context, id int64, userID int64) error
 	// SystemDeleteOrphanedEventRouting deletes the triggers and workflow steps
 	// whose workspace is deleted or archived, returning how many rows went.
@@ -470,7 +470,7 @@ type Repository interface {
 	CreateWorkflow(ctx context.Context, w model.Workflow) (model.Workflow, error)
 	GetWorkflow(ctx context.Context, id int64, userID int64) (model.Workflow, error)
 	ListWorkflowsByUser(ctx context.Context, userID int64) ([]model.Workflow, error)
-	UpdateWorkflow(ctx context.Context, w model.Workflow) (model.Workflow, error)
+	UpdateWorkflow(ctx context.Context, w model.Workflow, columns ...string) (model.Workflow, error)
 	DeleteWorkflow(ctx context.Context, id int64, userID int64) error
 
 	// WorkflowSteps
@@ -516,9 +516,19 @@ func (r *repository) conn(ctx context.Context) *gorm.DB {
 // out of the INSERT when its column has a default, and reads the default back
 // into p, so a false ClearContextDefault would become the column's true; it
 // is written back in the same transaction.
+//
+// A fork takes its parent's settings as they stand, held until it is stored: a
+// change to them reaches the forks there are, and this one would miss it.
 func (r *repository) CreateWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error) {
-	clearContext := p.ClearContextDefault
 	err := r.change(ctx, func(tx *gorm.DB) error {
+		if p.ForkOfID != 0 {
+			parent, err := lockWorkspace(tx, p.ForkOfID, p.UserID)
+			if err != nil {
+				return err
+			}
+			p.TakeForkSettings(parent)
+		}
+		clearContext := p.ClearContextDefault
 		if err := tx.Create(&p).Error; err != nil {
 			return err
 		}
@@ -600,25 +610,80 @@ func (r *repository) ListWorkspacesByActivity(ctx context.Context, userID int64)
 	return workspaces, err
 }
 
-// UpdateWorkspace saves p and, when p has forks, writes the settings they
-// inherit to every one of them in the same transaction, so a fork never runs
-// with settings its parent no longer has.
-func (r *repository) UpdateWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error) {
+// UpdateWorkspace writes the fields of p it names over the workspace that is
+// still there, and returns it as it now stands. When it is no fork, the
+// settings its forks inherit are written to every one of them in the same
+// transaction, so a fork never runs with settings its parent no longer has.
+func (r *repository) UpdateWorkspace(ctx context.Context, p model.Workspace, columns ...string) (model.Workspace, error) {
+	var out model.Workspace
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(&p).Error; err != nil {
-			return err
-		}
-		if p.ForkOfID != 0 {
-			return nil
-		}
-		return tx.Model(&model.Workspace{}).
-			Where("fork_of_id = ? AND user_id = ?", p.ID, p.UserID).
-			Updates(p.ForkSettings()).Error
+		var err error
+		out, err = updateWorkspace(tx, p, columns)
+		return err
 	})
 	if err != nil {
 		return model.Workspace{}, err
 	}
-	return p, nil
+	return out, nil
+}
+
+// updateWorkspace is UpdateWorkspace inside tx.
+func updateWorkspace(tx *gorm.DB, p model.Workspace, columns []string) (model.Workspace, error) {
+	out, err := updateRowIn(tx, p, owned(p.ID, p.UserID), workspaceColumns, columns)
+	if err != nil || out.ForkOfID != 0 {
+		return out, err
+	}
+	// From the row as it stands, not p: p was read before this write.
+	return out, tx.Model(&model.Workspace{}).
+		Where("fork_of_id = ? AND user_id = ?", out.ID, out.UserID).
+		Updates(out.ForkSettings()).Error
+}
+
+// AllowWorkspaceTool adds rule to what a workspace's agent, and its forks',
+// may do without asking, and returns the workspace as it now stands. It adds
+// to the list as stored, held meanwhile: written from a copy read earlier, a
+// rule removed since would be back.
+func (r *repository) AllowWorkspaceTool(ctx context.Context, id, userID int64, rule string) (model.Workspace, error) {
+	var out model.Workspace
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		if out, err = lockWorkspace(tx, id, userID); err != nil {
+			return err
+		}
+		list, added := withName(string(out.AutoAllowedTools), rule)
+		if !added {
+			return nil
+		}
+		out.AutoAllowedTools = datatypes.JSON(list)
+		out, err = updateWorkspace(tx, out, []string{"AutoAllowedTools"})
+		return err
+	})
+	if err != nil {
+		return model.Workspace{}, err
+	}
+	return out, nil
+}
+
+// lockWorkspace reads a workspace and holds it until tx ends, or is
+// ErrNotFound.
+func lockWorkspace(tx *gorm.DB, id, userID int64) (model.Workspace, error) {
+	var w model.Workspace
+	err := owned(id, userID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&w).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return w, ErrNotFound
+	}
+	return w, err
+}
+
+// withName is a JSON list of names with name in it, and whether it was added.
+func withName(list, name string) (string, bool) {
+	var names []string
+	_ = json.Unmarshal([]byte(list), &names)
+	if slices.Contains(names, name) {
+		return list, false
+	}
+	b, _ := json.Marshal(append(names, name))
+	return string(b), true
 }
 
 // SetWorkingDirectory is a narrow update rather than a full save: a fork's
@@ -781,9 +846,14 @@ func UnfinishedForkMessage(n int64) string {
 	return fmt.Sprintf("%d tasks in this fork are not finished", n)
 }
 
+// ArchiveWorkspace writes p.ArchivedAt, and nothing else of p, over the
+// workspace that is still there, and drops what creates tasks in it.
 func (r *repository) ArchiveWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error) {
+	var out model.Workspace
 	err := r.change(ctx, func(tx *gorm.DB) error {
-		if err := tx.Save(&p).Error; err != nil {
+		var err error
+		out, err = updateRowIn(tx, p, owned(p.ID, p.UserID), workspaceColumns, []string{"ArchivedAt"})
+		if err != nil {
 			return err
 		}
 		if p.ArchivedAt != nil {
@@ -798,7 +868,7 @@ func (r *repository) ArchiveWorkspace(ctx context.Context, p model.Workspace) (m
 	if err != nil {
 		return model.Workspace{}, err
 	}
-	return p, nil
+	return out, nil
 }
 
 // deleteEventRouting deletes the triggers and workflow steps that create tasks
@@ -3045,20 +3115,7 @@ func (r *repository) ListEventsByUser(ctx context.Context, userID int64) ([]mode
 }
 
 func (r *repository) UpdateEvent(ctx context.Context, id int64, userID int64, payloadGuidelines string) (model.Event, error) {
-	var e model.Event
-	err := r.conn(ctx).Where("id = ? AND user_id = ?", id, userID).First(&e).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.Event{}, ErrNotFound
-	}
-	if err != nil {
-		return model.Event{}, err
-	}
-	e.PayloadGuidelines = payloadGuidelines
-	e.UpdatedAt = time.Now()
-	if err := r.conn(ctx).Save(&e).Error; err != nil {
-		return model.Event{}, err
-	}
-	return e, nil
+	return updateRow(r.conn(ctx), model.Event{PayloadGuidelines: payloadGuidelines}, owned(id, userID), eventColumns, []string{"PayloadGuidelines"})
 }
 
 func (r *repository) DeleteEvent(ctx context.Context, id int64, userID int64) error {
@@ -3180,28 +3237,32 @@ func (r *repository) SystemListEventTriggersByEventID(ctx context.Context, event
 	return triggers, err
 }
 
-func (r *repository) UpdateEventTrigger(ctx context.Context, id int64, userID int64, t model.EventTrigger) (model.EventTrigger, error) {
-	var existing model.EventTrigger
-	err := r.conn(ctx).Where("id = ? AND user_id = ?", id, userID).First(&existing).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.EventTrigger{}, ErrNotFound
-	}
+// UpdateEventTrigger writes the fields of t it names over the trigger that is
+// still there, and returns it as it now stands. A write that moves it, from
+// where it is now and not where the caller read it, names how it runs too: it
+// takes no allow-all along that was turned on for another place.
+func (r *repository) UpdateEventTrigger(ctx context.Context, id int64, userID int64, t model.EventTrigger, columns ...string) (model.EventTrigger, error) {
+	var out model.EventTrigger
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		var now model.EventTrigger
+		err := owned(id, userID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&now).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if slices.Contains(columns, "WorkspaceID") &&
+			(now.WorkspaceID != t.WorkspaceID || now.TargetKind != t.TargetKind || now.TargetID != t.TargetID) {
+			columns = append(slices.Clone(columns), "Assignee", "CronSchedule", "AllowAllCommands")
+		}
+		out, err = updateRowIn(tx, t, owned(id, userID), eventTriggerColumns, columns)
+		return err
+	})
 	if err != nil {
 		return model.EventTrigger{}, err
 	}
-	existing.WorkspaceID = t.WorkspaceID
-	existing.Title = t.Title
-	existing.Body = t.Body
-	existing.Assignee = t.Assignee
-	existing.CronSchedule = t.CronSchedule
-	existing.AllowAllCommands = t.AllowAllCommands
-	existing.EmitEventID = t.EmitEventID
-	existing.TargetKind, existing.TargetID = t.TargetKind, t.TargetID
-	existing.UpdatedAt = time.Now()
-	if err := r.conn(ctx).Save(&existing).Error; err != nil {
-		return model.EventTrigger{}, err
-	}
-	return existing, nil
+	return out, nil
 }
 
 func (r *repository) DeleteEventTrigger(ctx context.Context, id int64, userID int64) error {
@@ -3246,27 +3307,10 @@ func (r *repository) ListWorkflowsByUser(ctx context.Context, userID int64) ([]m
 	return workflows, err
 }
 
-// UpdateWorkflow persists the mutable fields of an existing workflow. The
-// caller supplies a whole model, but only name/description/startEventId/layout
-// are written — ownership and creation time are never reassigned.
-func (r *repository) UpdateWorkflow(ctx context.Context, w model.Workflow) (model.Workflow, error) {
-	var existing model.Workflow
-	err := r.conn(ctx).Where("id = ? AND user_id = ?", w.ID, w.UserID).First(&existing).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.Workflow{}, ErrNotFound
-	}
-	if err != nil {
-		return model.Workflow{}, err
-	}
-	existing.Name = w.Name
-	existing.Description = w.Description
-	existing.StartEventID = w.StartEventID
-	existing.Layout = w.Layout
-	existing.UpdatedAt = time.Now()
-	if err := r.conn(ctx).Save(&existing).Error; err != nil {
-		return model.Workflow{}, err
-	}
-	return existing, nil
+// UpdateWorkflow writes the fields of w it names over the workflow that is
+// still there, and returns it as it now stands.
+func (r *repository) UpdateWorkflow(ctx context.Context, w model.Workflow, columns ...string) (model.Workflow, error) {
+	return updateRow(r.conn(ctx), w, owned(w.ID, w.UserID), workflowColumns, columns)
 }
 
 // DeleteWorkflow removes a workflow and its steps together. Tasks already
@@ -3340,6 +3384,16 @@ func (r *repository) ListTasksByWorkflowID(ctx context.Context, workflowID int64
 // event fires.
 func (r *repository) ReplaceWorkflowSteps(ctx context.Context, workflowID int64, userID int64, steps []model.WorkflowStep) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// Held until the steps are written: a workflow deleted meanwhile
+		// must not get them back.
+		var there []model.Workflow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			Where("id = ? AND user_id = ?", workflowID, userID).Find(&there).Error; err != nil {
+			return err
+		}
+		if len(there) == 0 {
+			return ErrNotFound
+		}
 		if err := tx.Where("workflow_id = ? AND user_id = ?", workflowID, userID).Delete(&model.WorkflowStep{}).Error; err != nil {
 			return err
 		}

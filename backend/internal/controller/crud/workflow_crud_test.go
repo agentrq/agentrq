@@ -185,8 +185,8 @@ func TestUpdateWorkflow_AllFields(t *testing.T) {
 	existing := model.Workflow{ID: 5, UserID: testUserID, Name: "old", Description: "old", StartEventID: 1}
 	e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(5), testUserID).Return(existing, nil)
 	e.repo.EXPECT().GetEvent(gomock.Any(), int64(9), testUserID).Return(model.Event{ID: 9}, nil)
-	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, w model.Workflow) (model.Workflow, error) {
+	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, w model.Workflow, _ ...string) (model.Workflow, error) {
 			if w.Name != "renamed" || w.Description != "new" || w.StartEventID != 9 || string(w.Layout) != `{"x":1}` {
 				t.Errorf("unexpected update: %+v", w)
 			}
@@ -211,8 +211,8 @@ func TestUpdateWorkflow_ClearsStartEventAndLayoutWithoutTouchingTheName(t *testi
 	e := newTestController(t)
 	existing := model.Workflow{ID: 5, UserID: testUserID, Name: "keep", StartEventID: 1, Layout: []byte(`{"x":1}`)}
 	e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(5), testUserID).Return(existing, nil)
-	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, w model.Workflow) (model.Workflow, error) {
+	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, w model.Workflow, _ ...string) (model.Workflow, error) {
 			if w.Name != "keep" || w.StartEventID != 0 || len(w.Layout) != 0 {
 				t.Errorf("unexpected update: %+v", w)
 			}
@@ -279,7 +279,7 @@ func TestUpdateWorkflow_InvalidLayout(t *testing.T) {
 func TestUpdateWorkflow_RepositoryError(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(5), testUserID).Return(model.Workflow{ID: 5}, nil)
-	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any()).Return(model.Workflow{}, errWorkflowRepo)
+	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Workflow{}, errWorkflowRepo)
 	_, err := e.controller.UpdateWorkflow(context.Background(), entity.UpdateWorkflowRequest{
 		ID: 5, UserID: testUserIDStr, Description: strPtr("x"),
 	})
@@ -291,7 +291,7 @@ func TestUpdateWorkflow_RepositoryError(t *testing.T) {
 func TestUpdateWorkflow_NameTaken(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(5), testUserID).Return(model.Workflow{ID: 5, Name: "release"}, nil)
-	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any()).Return(model.Workflow{}, gorm.ErrDuplicatedKey)
+	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Workflow{}, gorm.ErrDuplicatedKey)
 	_, err := e.controller.UpdateWorkflow(context.Background(), entity.UpdateWorkflowRequest{
 		ID: 5, UserID: testUserIDStr, Name: strPtr("deploy"),
 	})

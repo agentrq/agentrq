@@ -322,9 +322,9 @@ type (
 		Tasks []Task
 	}
 
-	UpdateWorkspaceAutoAllowedToolsRequest struct {
+	AllowWorkspaceToolRequest struct {
 		WorkspaceID int64
-		Tools       []string
+		Rule        string
 		UserID      string
 	}
 
@@ -906,6 +906,9 @@ type (
 		ChosenEffort     string
 		ChosenMode       string
 		UserID           string
+		// KeepRunSettings writes the title, body and schedule alone: the
+		// assignee, the switches and the agent choice above are not read.
+		KeepRunSettings bool
 	}
 
 	UpdateScheduledTaskResponse struct {
