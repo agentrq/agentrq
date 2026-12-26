@@ -85,6 +85,13 @@
  *   `path` filled from the block; `signIn` shows it at every address a sign-in
  *   finishes at, under its own labels.
  *   Every bundled add-on's, on or off: the admin turns it on there.
+ * - `adminPages`: `[{ id, label, icon, component }]`, pages of the operator's,
+ *   at `/admin/<id>`, in the web build only, listed after core's in their
+ *   menu while the add-on is on. `icon` is the path of a 24 px outline
+ *   drawing, and `component` draws the page in components/AdminLayout.vue, as
+ *   core's do. Its calls go to `/admin/v1/addons/<name>`, the server
+ *   add-on's AdminRoutes: a 401 there means signed out, and the page goes to
+ *   `/admin/login`.
  * - `shortcutGroups`: `[{ scope, title, shortcuts: [{ id, key, label, hint? }] }]`.
  * - `triggerTargets`: where else an event's trigger may create its work, see
  *   `triggerTargets` below.
@@ -109,7 +116,7 @@
  * which holds the bundle and which add-ons are on.
  */
 import inRepo from '../addons/index.js'
-import { addOnIsOn, onAddOns, setRegisteredAddOns, whileOn } from './addOnRegistry'
+import { addOnIsOn, adminAddOnIsOn, bundledAdminPages, onAddOns, readAdminSession, setRegisteredAddOns, whileOn } from './addOnRegistry'
 import { addShortcutGroups } from './composables/useKeyboardShortcuts'
 import { addPageModes } from './pageModes'
 
@@ -238,6 +245,20 @@ export function adminConfig(all = registeredAddOns()) {
     lists: Object.assign({}, ...parts.map((c) => c.lists ?? {})),
     callbacks: Object.assign({}, ...parts.map((c) => c.callbacks ?? {})),
   }
+}
+
+// Nobody signed in goes to the sign-in. When that cannot be read the page
+// opens, and says so itself.
+async function adminSignedIn() {
+  const session = await readAdminSession().catch(() => true)
+  return session ? undefined : '/admin/login'
+}
+
+/** Every bundled add-on's pages of the operator's, each drawn only while its add-on is on. */
+export function adminPageRoutes(all = registeredAddOns()) {
+  return bundledAdminPages(all).map(({ to, component, addOn }) => ({
+    path: to, component: whileOn(addOn, component, adminAddOnIsOn), beforeEnter: adminSignedIn, meta: { public: true },
+  }))
 }
 
 /** Their keyboard shortcuts' groups. */

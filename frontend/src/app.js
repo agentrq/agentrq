@@ -28,6 +28,7 @@ import { onAdminPage } from './utils/adminPages'
 import { SIGN_IN_UNAVAILABLE } from './utils/loginRedirect'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
 import { startSentry } from './utils/sentry'
+import { adminPageRoutes } from './addons'
 import { pageModeRoutes } from './pageModes'
 import { shellPageRoutes, shellParts } from './shellParts'
 
@@ -164,7 +165,9 @@ export const adminRoutes = [
   { path: '/admin/hooks', component: () => import('./views/AdminHooksView.vue'), meta: { public: true } },
   { path: '/admin/config', component: () => import('./views/AdminConfigView.vue'), meta: { public: true } },
   { path: '/admin/admins', component: () => import('./views/AdminUsersView.vue'), meta: { public: true } },
-  { path: '/admin/setup', component: () => import('./views/AdminSetupView.vue'), meta: { public: true } }
+  { path: '/admin/setup', component: () => import('./views/AdminSetupView.vue'), meta: { public: true } },
+  // Last: an add-on's page never takes one of these over.
+  ...adminPageRoutes(),
 ]
 
 /**

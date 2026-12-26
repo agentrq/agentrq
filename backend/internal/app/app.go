@@ -960,6 +960,7 @@ func New(cfg Config) (*App, error) {
 		PushCtrl:         pushCtrl,
 		Hooks:            hookCtrl,
 		AddOnRoutes:      addOnRoutes(addOns),
+		AddOnAdminRoutes: addOnAdminRoutes(addOns),
 		AddOns:           addOnNames(addOns),
 		LinkedAddOns:     linkedAddOnNames(addon.Registered()),
 		AppConfig:        cfg.AppConfig,
