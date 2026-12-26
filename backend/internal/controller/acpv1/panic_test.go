@@ -47,6 +47,11 @@ func (p panics) MarkTaskOngoing(ctx context.Context, linkID string, taskID int64
 	return p.recorder.MarkTaskOngoing(ctx, linkID, taskID)
 }
 
+func (p panics) PostAgentReply(ctx context.Context, linkID string, taskID int64, text string) (int64, error) {
+	p.boom("PostAgentReply")
+	return p.recorder.PostAgentReply(ctx, linkID, taskID, text)
+}
+
 func (p panics) AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool) {
 	p.boom("AgentSession")
 	return p.recorder.AgentSession(ctx, taskID, agent)
@@ -164,4 +169,18 @@ func TestAPanicInAConnectionsOwnWorkEndsIt(t *testing.T) {
 			t.Errorf("%s: err = %v", in, c.Err())
 		}
 	}
+}
+
+// A teardown that panics telling of a cut turn still lets go of the link: one
+// left attached would be offered tasks no agent gets.
+func TestAPanicTearingDownStillDetachesTheLink(t *testing.T) {
+	rec := &recorder{}
+	a := startPanicking(t, rec, "PostAgentReply")
+	l := a.ready(rec, `{"sessionId":"idle-1"}`)
+	l.DeliverTask(context.Background(), 42, "[Task 42] go")
+	a.expect("session/prompt")
+	recoverytest.Want(t, "acp: telling of cut turns", func() {
+		a.control(`{"agentrqBridge":"bye"}`)
+		rec.wait(t, func() bool { return len(rec.detached) == 1 })
+	})
 }

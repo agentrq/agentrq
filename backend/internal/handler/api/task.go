@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -891,6 +892,8 @@ func (h *handler) sseEvents() fiber.Handler {
 		// Use Fiber's streaming response
 		c.RequestCtx().SetBodyStreamWriter(func(w *bufio.Writer) {
 			defer h.bus.Unsubscribe(workspaceID, userID, ch)
+			// This goroutine is fasthttp's: Fiber's recover does not reach it.
+			defer recovery.Log("api: streaming a workspace's events")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			// The mux's stream does the same; a trailing slash or another

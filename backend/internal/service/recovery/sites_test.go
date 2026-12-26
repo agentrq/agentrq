@@ -19,10 +19,16 @@ import (
 // site says why a goroutine with no recover of its own is one: each unit of
 // its work recovers in via, or stops says why a panic there is left to end the
 // server, or there is nothing in it that could panic.
-type site struct{ via, stops, plain string }
+type site struct {
+	via, stops, plain string // via is one function, or several by spaces
+	n                 int
+}
 
 // sites are the goroutines that recover nothing themselves, by
 // "<package dir> <function> <what it starts>".
+//
+// Function literals share one entry per function, so an entry counts its
+// goroutines, n (one when not said): one more fails until it is looked at.
 var sites = map[string]site{
 	// Membership and fencing decide which accounts this instance serves: one
 	// half changed could have two instances serve an account.
@@ -42,7 +48,7 @@ var sites = map[string]site{
 	"internal/controller/acpv1 registerLocked func":      {stops: "the hub's counts of connections"},
 
 	// Each unit of work recovers in a function of its own.
-	"internal/app events func":                                             {plain: "only filters the bus into a buffer"},
+	"internal/app events func":                                             {via: "readEvent", n: 2}, // the other only filters the bus into a buffer,
 	"internal/app startMachineSweep func":                                  {via: "sweepMachines"},
 	"internal/app startPanoSweep func":                                     {via: "sweepPano"},
 	"internal/controller/acpv1 detachLocked func":                          {via: "expireGrace"},
@@ -55,9 +61,9 @@ var sites = map[string]site{
 	"internal/controller/crud StartAccountDeletions c.runFileRemovals":     {via: "removeDeletedFiles"},
 	"internal/controller/crud StartGitSync c.runGitSync":                   {via: "handleGitSync"},
 	"internal/controller/deletedaccounts publish func":                     {via: "closeOne"},
-	"internal/controller/deletedaccounts Start func":                       {via: "Run"},
+	"internal/controller/deletedaccounts Start func":                       {via: "Run refresh", n: 3}, // the third waits to stop the cron,
 	"internal/controller/event Publish func":                               {via: "makeWork"},
-	"internal/controller/hook Start func":                                  {via: "dispatch"},
+	"internal/controller/hook Start func":                                  {via: "dispatch sweep", n: 2},
 	"internal/controller/machine Load c.run":                               {via: "guardedFetch"},
 	"internal/controller/acpregistry Load c.refresh":                       {via: "read"},
 	"internal/controller/mcp StartPing func":                               {via: "pingSessions"},
@@ -68,7 +74,7 @@ var sites = map[string]site{
 	"internal/controller/slackevents Start func":                           {via: "sweep"},
 	"internal/controller/taskagent Start c.worker":                         {via: "writePending"},
 	"internal/controller/telemetry Start c.worker":                         {via: "write"},
-	"internal/controller/telemetry Start func":                             {via: "recordCRUD"},
+	"internal/controller/telemetry Start func":                             {via: "recordCRUD recordMCP", n: 2},
 	"internal/handler/coremcp serve l.run":                                 {via: "notify"},
 	"internal/service/hookrunner acquire s.compile":                        {via: "load"},
 	"internal/service/latencyaggregator Start func":                        {via: "run"},
@@ -86,13 +92,14 @@ var sites = map[string]site{
 	"internal/service/egress Tunnel func":      {plain: "sets a deadline"},
 	"internal/service/mcp serveGET st.release": {plain: "releases a stream"},
 	"internal/service/memq New s.printStats":   {plain: "logs counters"},
-	"internal/service/pubsub publish func":     {plain: "sends on channels"},
+	"internal/service/pubsub publish func":     {plain: "sends on channels", n: 2},
 	"internal/service/server Run func":         {plain: "net/http recovers its handlers"},
 	"internal/service/server ServeHTTP cancel": {plain: "cancels a context"},
 }
 
 // started are the functions a statement or call hands to a goroutine of its
-// own: go, a timer's or a context's AfterFunc, a cron job and WaitGroup.Go.
+// own: go, a timer's or a context's AfterFunc, a cron job, WaitGroup.Go and
+// fasthttp's stream writer.
 func started(n ast.Node) ast.Expr {
 	switch n := n.(type) {
 	case *ast.GoStmt:
@@ -106,6 +113,8 @@ func started(n ast.Node) ast.Expr {
 		case s.Sel.Name == "AfterFunc" && len(n.Args) == 2,
 			s.Sel.Name == "AddFunc" && len(n.Args) == 2:
 			return n.Args[1]
+		case s.Sel.Name == "SetBodyStreamWriter" && len(n.Args) == 1:
+			return n.Args[0]
 		case s.Sel.Name == "Go" && len(n.Args) == 1 && types.ExprString(s.X) != "recovery":
 			return n.Args[0]
 		}
@@ -190,7 +199,7 @@ func TestEveryGoroutineRecoversOrSaysWhyNot(t *testing.T) {
 		}
 	}
 
-	used := map[string]bool{}
+	used := map[string]int{}
 	total := 0
 	for dir, files := range packages {
 		decls := map[string][]*ast.FuncDecl{}
@@ -241,18 +250,18 @@ func TestEveryGoroutineRecoversOrSaysWhyNot(t *testing.T) {
 					switch {
 					case !ok:
 						t.Errorf("%s: a panic here ends the server. Recover it (recovery.Go, or defer recovery.Log), or add %q to sites and say why not", fset.Position(n.Pos()), key)
-					case s.via != "" && !named(s.via):
-						t.Errorf("%q: %s recovers nothing", key, s.via)
+					case slices.ContainsFunc(strings.Fields(s.via), func(f string) bool { return !named(f) }):
+						t.Errorf("%q: one of %s recovers nothing", key, s.via)
 					}
-					used[key] = true
+					used[key]++
 					return true
 				})
 			}
 		}
 	}
-	for key := range sites {
-		if !used[key] {
-			t.Errorf("sites: %q is no goroutine here any more, or recovers itself now", key)
+	for key, s := range sites {
+		if want := max(s.n, 1); used[key] != want {
+			t.Errorf("sites: %q stands for %d goroutines here, not %d", key, used[key], want)
 		}
 	}
 	if total < 60 {

@@ -295,11 +295,19 @@ func (c *controller) GitSyncJoined(ctx context.Context, userID int64) (bool, err
 	if _, seen := c.gitSyncJoined.LoadOrStore(userID, struct{}{}); seen {
 		return false, nil
 	}
+	// A check that failed, or that a panic cut short, is made again at the
+	// next join.
+	checked := false
+	defer func() {
+		if !checked {
+			c.gitSyncJoined.Delete(userID)
+		}
+	}()
 	failed, err := c.hasFailedGitSync(ctx, userID)
 	if err != nil {
-		c.gitSyncJoined.Delete(userID)
 		return false, err
 	}
+	checked = true
 	if !failed {
 		return false, nil
 	}
@@ -417,8 +425,16 @@ func (c *controller) pushGitSync(ctx context.Context, row model.WorkspaceGitSync
 
 // pushGitJob pushes a workspace's sync, or an add-on's, as pushGitSync
 // does.
-func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) gitSyncJob {
+func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) (out gitSyncJob) {
 	row := job.WorkspaceGitSync
+	// A push a panic cuts short is recorded as failed: the page would go on
+	// showing the last good one, and no join would try it again.
+	defer recovery.Log("git sync: pushing a workspace", func() {
+		failed, now := job.WorkspaceGitSync, time.Now()
+		failed.LastSyncedAt, failed.LastError = &now, gitSyncError(recovery.ErrPanicked)
+		out = c.recordGitPush(ctx, job, failed)
+		c.emitGitSyncPush(ctx, job, entity.GitSyncPushFailed)
+	})
 	snapshot, message := c.gitSnapshot, "Sync skills and memory from AgentRQ"
 	if job.addOn != nil {
 		snapshot = func(ctx context.Context, _ model.WorkspaceGitSync, want func(string) bool) (gitsync.Snapshot, string, error) {
@@ -465,6 +481,11 @@ func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) gitSyncJob 
 			c.emitGitSyncPush(ctx, job, entity.GitSyncPushSuccess)
 		}
 	}
+	return c.recordGitPush(ctx, job, row)
+}
+
+// recordGitPush stores how job's push went, row, and answers job with it.
+func (c *controller) recordGitPush(ctx context.Context, job gitSyncJob, row model.WorkspaceGitSync) gitSyncJob {
 	job.WorkspaceGitSync = row
 	record := func() error { return c.repository.RecordWorkspaceGitSync(ctx, row) }
 	if job.addOn != nil {

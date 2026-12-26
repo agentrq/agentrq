@@ -430,6 +430,42 @@ func (e *engineV1) teardown() {
 	}
 	// A turn that had its answer in time is posted before its links go.
 	e.writing.Wait()
+	e.tellCut(cause, cut, leaving)
+	if attached {
+		// Taken before the detach, which lets the link's name go: a block
+		// made a grace window later still names the agent.
+		agentCtx := e.ws.TaskAgentContext(context.Background(), e.linkID)
+		e.ws.DetachAgentLink(context.Background(), e.linkID)
+		for _, taskID := range e.ws.TasksLeftTo(e.linkID) {
+			idle[taskID] = true
+		}
+		// After the detach, so no new task is offered to the link meanwhile.
+		switch {
+		case errors.Is(cause, errServerShutdown), errors.Is(cause, errAccountReleased), len(idle) == 0:
+		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited), errors.Is(cause, errReplaced):
+			// Often a relaunch, or the bridge is back already and its new
+			// link, once attached, is left the tasks: they stay ongoing for a grace window,
+			// for the agent to come back to. Not once the server is going,
+			// nor once the account has moved: the agent comes back there.
+			releases := e.c.accountReleases()
+			time.AfterFunc(e.c.timing.grace, func() {
+				defer recovery.Log("acp: blocking a gone agent's tasks")
+				if !e.c.serverClosing() && e.c.accountReleases() == releases {
+					e.blockEndedTasks(agentCtx, idle)
+				}
+			})
+		default:
+			e.blockEndedTasks(agentCtx, idle)
+		}
+	}
+	e.stop()
+}
+
+// tellCut tells of what the connection's end cut off: a note and an end for
+// each turn, and every waiting permission answered and its card closed. A
+// panic here stops the telling only: the link is still detached after it.
+func (e *engineV1) tellCut(cause error, cut map[int64]*session, leaving *session) {
+	defer recovery.Log("acp: telling of cut turns")
 	note := noteConnectionLost
 	switch {
 	case errors.Is(cause, errProcessExited):
@@ -465,34 +501,6 @@ func (e *engineV1) teardown() {
 	for _, requestID := range e.settlePermissions("") {
 		e.ws.ClosePermissionRequest(context.Background(), requestID)
 	}
-	if attached {
-		// Taken before the detach, which lets the link's name go: a block
-		// made a grace window later still names the agent.
-		agentCtx := e.ws.TaskAgentContext(context.Background(), e.linkID)
-		e.ws.DetachAgentLink(context.Background(), e.linkID)
-		for _, taskID := range e.ws.TasksLeftTo(e.linkID) {
-			idle[taskID] = true
-		}
-		// After the detach, so no new task is offered to the link meanwhile.
-		switch {
-		case errors.Is(cause, errServerShutdown), released, len(idle) == 0:
-		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited), errors.Is(cause, errReplaced):
-			// Often a relaunch, or the bridge is back already and its new
-			// link, once attached, is left the tasks: they stay ongoing for a grace window,
-			// for the agent to come back to. Not once the server is going,
-			// nor once the account has moved: the agent comes back there.
-			releases := e.c.accountReleases()
-			time.AfterFunc(e.c.timing.grace, func() {
-				defer recovery.Log("acp: blocking a gone agent's tasks")
-				if !e.c.serverClosing() && e.c.accountReleases() == releases {
-					e.blockEndedTasks(agentCtx, idle)
-				}
-			})
-		default:
-			e.blockEndedTasks(agentCtx, idle)
-		}
-	}
-	e.stop()
 }
 
 // blockEndedTasks moves the tasks the agent held a session for, with no turn

@@ -750,10 +750,6 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 	return true
 }
 
-// markTurnEnd revises the task's usage footer, whose reportedAt is what tells
-// the composer a turn is over: with the session's latest usage, or with none
-// when the agent never reported any, which the composer draws no ring for.
-// Every delivery ends with it, whatever else it posted (#1347, #1350).
 // cutByTeardown reports whether the connection's end posts the task's note
 // and turn end.
 func (e *engineV1) cutByTeardown(taskID int64) bool {
@@ -763,6 +759,10 @@ func (e *engineV1) cutByTeardown(taskID int64) bool {
 	return s != nil && s.busy && !s.restarting && !s.posting
 }
 
+// markTurnEnd revises the task's usage footer, whose reportedAt is what tells
+// the composer a turn is over: with the session's latest usage, or with none
+// when the agent never reported any, which the composer draws no ring for.
+// Every delivery ends with it, whatever else it posted (#1347, #1350).
 func (e *engineV1) markTurnEnd(taskID int64, s *session) {
 	e.mu.Lock()
 	// Teardown marks the turns it cut off: a session still busy once the
