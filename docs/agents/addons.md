@@ -130,8 +130,8 @@ are in agentrq-pro.
   (`addOnAuthn`), never the server's own providers: those would let in the
   people it keeps out. The rest get a 503 and not a 401, which would end their
   sessions for good over a license that lapsed.
-- **With a sign-in add-on, `/auth/logout` is public**, or a person it refuses,
-  or cannot answer about, leaves their session in the browser.
+- **`/auth/logout` is public**, or a person whose access token has expired, or
+  whom a sign-in add-on refuses, leaves their session in the browser.
 - **A refresh and `/auth/logout` leave the cookies alone for another
   site's request that carries none** (`anotherSitesForm`), a form it would sign
   the person out with. Not in `clearSession`: an add-on's `End` may run on the

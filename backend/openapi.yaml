@@ -373,6 +373,10 @@ paths:
     post:
       tags: [Auth]
       summary: Clear the session cookies
+      description: |
+        Needs no session, so the cookies also go once the access token has
+        expired.
+      security: []
       responses:
         '204': { description: The cookies are cleared; no body. }
 
