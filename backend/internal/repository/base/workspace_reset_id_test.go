@@ -92,7 +92,7 @@ func ptrTo[T any](v T) *T { return &v }
 
 // attachments is an attachment list whose link names the file's key.
 func attachments(workspaceID int64) datatypes.JSON {
-	return datatypes.JSON(`[{"id":"a1","filename":"a.png","mimeType":"image/png","url":"https://files.example/` + storage.AttachmentKey(workspaceID, 7, "a1") + `"}]`)
+	return datatypes.JSON(`[{"id":"a1","filename":"a.png","mimeType":"image/png","url":"https://files.example/` + storage.AttachmentKey(workspaceID, 1, "a1") + `"}]`)
 }
 
 func TestResetWorkspaceID_MovesEveryRowNamingTheWorkspace(t *testing.T) {
@@ -279,7 +279,7 @@ func everyRow(t *testing.T, db *gorm.DB) map[string][]string {
 // reads like it.
 func TestResetWorkspaceID_MovesOnlyTheLinks(t *testing.T) {
 	link := func(workspaceID int64, id string) string {
-		return "https://files.example/" + storage.AttachmentKey(workspaceID, 7, id)
+		return "https://files.example/" + storage.AttachmentKey(workspaceID, 1, id)
 	}
 	from, to := storage.AttachmentPrefix(rsOld), storage.AttachmentPrefix(rsNew)
 	file := func(name, url string) string {
@@ -295,12 +295,12 @@ func TestResetWorkspaceID_MovesOnlyTheLinks(t *testing.T) {
 			`[` + file("a.png", link(rsOld, "a1")) + `,` + unnamed + `,` + file("c", link(rsOther, "a3")) + `,` + file("d", link(rsOld, "a4")) + `]`,
 			`[` + file("a.png", link(rsNew, "a1")) + `,` + unnamed + `,` + file("c", link(rsOther, "a3")) + `,` + file("d", link(rsNew, "a4")) + `]`},
 		{"a name that reads like a link",
-			`[` + file("/"+from+"a.png", link(rsOld, "a1")) + `,` + file("https://files.example/"+from+"7/a1", "") + `]`,
-			`[` + file("/"+from+"a.png", link(rsNew, "a1")) + `,` + file("https://files.example/"+from+"7/a1", "") + `]`},
-		{"a link that only ends in the old id's", `[` + file("a", "https://files.example/x"+from+"7/a1") + `]`, `[` + file("a", "https://files.example/x"+from+"7/a1") + `]`},
-		{"special characters, and a key of no file's", `[{"filename":"<é&\"\\>.png","url":"/` + from + `7/a1","size":12345678901234567890}]`, `[{"filename":"<é&\"\\>.png","url":"/` + to + `7/a1","size":12345678901234567890}]`},
+			`[` + file("/"+from+"a.png", link(rsOld, "a1")) + `,` + file("https://files.example/"+from+"00000000001/a1", "") + `]`,
+			`[` + file("/"+from+"a.png", link(rsNew, "a1")) + `,` + file("https://files.example/"+from+"00000000001/a1", "") + `]`},
+		{"a link that only ends in the old id's", `[` + file("a", "https://files.example/x"+from+"00000000001/a1") + `]`, `[` + file("a", "https://files.example/x"+from+"00000000001/a1") + `]`},
+		{"special characters, and a key of no file's", `[{"filename":"<é&\"\\>.png","url":"/` + from + `00000000001/a1","size":12345678901234567890}]`, `[{"filename":"<é&\"\\>.png","url":"/` + to + `00000000001/a1","size":12345678901234567890}]`},
 		{"a link that is no text", `[{"id":"/` + from + `","url":7}]`, `[{"id":"/` + from + `","url":7}]`},
-		{"no list of files", `{"url":"/` + from + `7/a1"}`, `{"url":"/` + from + `7/a1"}`},
+		{"no list of files", `{"url":"/` + from + `00000000001/a1"}`, `{"url":"/` + from + `00000000001/a1"}`},
 	}
 	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
 		for i, tc := range cases {
@@ -561,6 +561,40 @@ func TestResetWorkspaceID_ReturnsTheListedFiles(t *testing.T) {
 		want := []model.TaskAttachment{{TaskID: 500, ID: "a1", MimeType: "image/png"}, {TaskID: 500, ID: "a2"}}
 		if err != nil || !slices.Equal(got, want) {
 			t.Errorf("returned %+v, %v, want %+v", got, err, want)
+		}
+	})
+}
+
+// A link moves when the task it names is being reset, as only those tasks'
+// files are copied: a scheduled run shares its template's.
+func TestResetWorkspaceID_MovesAScheduledRunsSharedFiles(t *testing.T) {
+	list := func(workspaceID, taskID int64) datatypes.JSON {
+		return datatypes.JSON(`[{"id":"a1","url":"/` + storage.AttachmentKey(workspaceID, taskID, "a1") + `"}]`)
+	}
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		mustCreate(t, db,
+			// A template here with a run moved away, and one moved away with a
+			// run here. A task moved away keeps its own files where they were.
+			&model.Task{ID: 500, WorkspaceID: rsOld, UserID: rsUser, Attachments: list(rsOld, 500)},
+			&model.Task{ID: 501, WorkspaceID: rsOther, UserID: rsUser, ParentID: 500, Attachments: list(rsOld, 500)},
+			&model.Task{ID: 600, WorkspaceID: rsOther, UserID: rsUser, Attachments: list(rsOld, 600)},
+			&model.Task{ID: 601, WorkspaceID: rsOld, UserID: rsUser, ParentID: 600, Attachments: list(rsOld, 600)},
+			&model.Task{ID: 502, WorkspaceID: rsOther, UserID: rsUser, ParentID: 500, Attachments: list(rsOld, 502)})
+		files, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range map[int64]datatypes.JSON{500: list(rsNew, 500), 501: list(rsNew, 500), 600: list(rsOld, 600), 601: list(rsOld, 600), 502: list(rsOld, 502)} {
+			var task model.Task
+			if err := db.First(&task, id).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !sameJSON(task.Attachments, string(want)) {
+				t.Errorf("task %d holds %s, want %s", id, task.Attachments, want)
+			}
+		}
+		if slices.ContainsFunc(files, func(a model.TaskAttachment) bool { return a.TaskID == 501 || a.TaskID == 502 }) {
+			t.Errorf("returned %+v, want none of a task elsewhere", files)
 		}
 	})
 }

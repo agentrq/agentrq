@@ -21,6 +21,7 @@ import (
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	mock_storage "github.com/agentrq/agentrq/backend/internal/service/mocks/storage"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -240,13 +241,15 @@ func TestResetWorkspaceID_AFailedLateCopyStillResets(t *testing.T) {
 	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
 	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return(nil, nil)
 	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(
-		[]model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 3, ID: "a2"}, {TaskID: 4, ID: "a3"}}, nil)
+		[]model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 3, ID: "a2"}, {TaskID: 4, ID: "a3"}, {TaskID: 5, ID: "a4"}}, nil)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(nil, errStorage)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 3, "a2"), fileBase64).Return(errStorage)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 4, "a3")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 4, "a3"), fileBase64).Return(nil)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 4, "a3")).Return(nil)
+	// One the bucket refuses may not be there: it is passed over.
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 5, "a4")).Return(nil, s3.ErrAccessDenied)
 
 	if rs, err := e.reset(); err != nil || rs.ID != resetNewID {
 		t.Fatalf("the reset returned %+v, %v", rs, err)

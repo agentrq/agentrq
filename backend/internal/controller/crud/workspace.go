@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -307,6 +309,9 @@ func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved [
 func (c *controller) copyAttachment(fromID, toID int64, a model.TaskAttachment) (bool, error) {
 	data, err := c.storage.LoadRaw(storage.AttachmentKey(fromID, a.TaskID, a.ID))
 	if storage.NoFile(err) {
+		if !errors.Is(err, fs.ErrNotExist) {
+			zlog.Warn().Err(err).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).Msg("workspace id reset: a file that could not be read is not copied")
+		}
 		return false, nil
 	}
 	if err != nil {

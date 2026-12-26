@@ -22,6 +22,7 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -177,6 +178,10 @@ func (s *service) PutPrivate(ctx context.Context, namespace, key string, data []
 	return etag, nil
 }
 
+// ErrAccessDenied is a read the bucket refused: of an object it holds, or,
+// without s3:ListBucket, of one it does not.
+const ErrAccessDenied err = "s3: access denied"
+
 // Get retrieves the data from s3. A key with no object answers an error that
 // is fs.ErrNotExist, as a missing file on disk does, so a caller tells a
 // missing object from a failed read without knowing the store.
@@ -190,9 +195,10 @@ func (s *service) Get(ctx context.Context, namespace, key string) ([]byte, error
 		if _, ok := errors.AsType[*types.NoSuchKey](err); ok {
 			return nil, fmt.Errorf("%w: %w", fs.ErrNotExist, err)
 		}
-		// Without s3:ListBucket a missing key is answered this way too.
-		if re, ok := errors.AsType[*awshttp.ResponseError](err); ok && re.HTTPStatusCode() == http.StatusForbidden {
-			return nil, fmt.Errorf("%w: %w", fs.ErrPermission, err)
+		// Without s3:ListBucket a missing key is answered this way. A wrong
+		// clock or key is a 403 too, under a code of its own.
+		if apiErr, ok := errors.AsType[smithy.APIError](err); ok && apiErr.ErrorCode() == "AccessDenied" {
+			return nil, fmt.Errorf("%w: %w", ErrAccessDenied, err)
 		}
 		return nil, err
 	}

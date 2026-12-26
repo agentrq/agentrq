@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -40,11 +41,14 @@ func (s *fallbackService) LoadRaw(id string) ([]byte, error) {
 		return data, nil
 	}
 	old, oldErr := s.fallback.LoadRaw(id)
-	// A failed read of the primary is not the fallback's "no such file".
-	if oldErr != nil && !NoFile(err) {
-		return nil, err
+	switch {
+	case oldErr == nil:
+		return old, nil
+	// The error worth hearing: a failed read over a "no such file".
+	case NoFile(err) && !NoFile(oldErr):
+		return nil, oldErr
 	}
-	return old, oldErr
+	return nil, err
 }
 
 func (s *fallbackService) Delete(id string) error {
@@ -135,10 +139,10 @@ func holdsNone(err error) bool {
 }
 
 // NoFile reports whether a load failed because no file is there to read,
-// rather than for a failure worth trying again: a bucket that will not say
-// whether it holds a key counts as none.
+// rather than for a failure worth trying again: a bucket that refuses the
+// read may hold none, and cannot say.
 func NoFile(err error) bool {
-	return holdsNone(err) || errors.Is(err, fs.ErrPermission)
+	return holdsNone(err) || errors.Is(err, s3.ErrAccessDenied)
 }
 
 // Remove deletes the file at key. One that is not there is removed already;

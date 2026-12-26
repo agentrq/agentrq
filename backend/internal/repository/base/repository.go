@@ -23,6 +23,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
 	"github.com/agentrq/agentrq/backend/storedlink"
+	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -938,13 +939,28 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		// A public attachment link names its file, kept under the content
 		// workspace: this one, for its own tasks and its forks'.
 		workspaces := tx.Model(&model.Workspace{}).Select("id").Where("id = ? OR fork_of_id = ?", newID, newID)
+		var ids []int64
+		if err := tx.Model(&model.Task{}).Where("workspace_id IN (?)", workspaces).Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		// Only these tasks' files are copied, so only links naming them move.
+		here := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			here[monoflake.ID(id).String()] = true
+		}
 		listed := tx.Model(&model.Task{}).Select("id, id AS task_id, attachments").Where("workspace_id IN (?)", workspaces)
-		if err := moveAttachmentLinks(tx, &model.Task{}, listed, oldID, newID, &files); err != nil {
+		if err := moveAttachmentLinks(tx, &model.Task{}, listed, oldID, newID, here, &files); err != nil {
 			return err
 		}
 		tasks := tx.Model(&model.Task{}).Select("id").Where("workspace_id IN (?)", workspaces)
+		// A scheduled run moved elsewhere still links its template's files.
+		listed = tx.Model(&model.Task{}).Select("id, id AS task_id, attachments").Where("parent_id IN (?) AND workspace_id NOT IN (?)", tasks, workspaces)
+		var theirs []model.TaskAttachment // the template's, listed above
+		if err := moveAttachmentLinks(tx, &model.Task{}, listed, oldID, newID, here, &theirs); err != nil {
+			return err
+		}
 		listed = tx.Model(&model.Message{}).Select("id, task_id, attachments, metadata").Where("task_id IN (?)", tasks)
-		return moveAttachmentLinks(tx, &model.Message{}, listed, oldID, newID, &files)
+		return moveAttachmentLinks(tx, &model.Message{}, listed, oldID, newID, here, &files)
 	})
 	if err != nil {
 		return nil, err
@@ -955,8 +971,8 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 // moveAttachmentLinks moves the file links in the rows listed reads of m's
 // table from the workspace oldID to newID. Not in SQL: the lists are jsonb on
 // Postgres, and REPLACE on SQLite's text changes file names too. Each file
-// the rows list is added to files.
-func moveAttachmentLinks(tx *gorm.DB, m any, listed *gorm.DB, oldID, newID int64, files *[]model.TaskAttachment) error {
+// the rows list is added to files. here names the tasks whose links move.
+func moveAttachmentLinks(tx *gorm.DB, m any, listed *gorm.DB, oldID, newID int64, here map[string]bool, files *[]model.TaskAttachment) error {
 	var rows []struct {
 		ID, TaskID            int64
 		Attachments, Metadata []byte
@@ -967,7 +983,7 @@ func moveAttachmentLinks(tx *gorm.DB, m any, listed *gorm.DB, oldID, newID int64
 		return err
 	}
 	for _, rw := range rows {
-		list, links := movedLinks(rw.Attachments, rw.TaskID, oldID, newID, files)
+		list, links := movedLinks(rw.Attachments, rw.TaskID, oldID, newID, here, files)
 		moved := map[string]any{}
 		if list != nil {
 			moved["attachments"] = list
@@ -989,8 +1005,8 @@ func moveAttachmentLinks(tx *gorm.DB, m any, listed *gorm.DB, oldID, newID int64
 // moved from the workspace oldID to newID, all else as it was; nil when no
 // link was under oldID, or the column is no list of files. links pairs each
 // link a card may hold for one of the files with what it becomes. Each file
-// with an id is added to found.
-func movedLinks(column []byte, taskID, oldID, newID int64, found *[]model.TaskAttachment) (list datatypes.JSON, links []string) {
+// with an id is added to found. A link moves when the task it names is in here.
+func movedLinks(column []byte, taskID, oldID, newID int64, here map[string]bool, found *[]model.TaskAttachment) (list datatypes.JSON, links []string) {
 	var files []map[string]json.RawMessage
 	if json.Unmarshal(column, &files) != nil {
 		return nil, nil
@@ -1011,7 +1027,7 @@ func movedLinks(column []byte, taskID, oldID, newID int64, found *[]model.TaskAt
 		case link == "" && id != "":
 			// Where a card reads a file the store makes no link of.
 			links = append(links, storage.AttachmentRoute(oldID, taskID, id), storage.AttachmentRoute(newID, taskID, id))
-		case strings.Contains(link, from):
+		case namesOne(link, from, here):
 			moved := strings.Replace(link, from, to, 1)
 			// The second pair is a card's updated since the bucket's links moved.
 			links = append(links, link, moved, storedlink.Read(link), storedlink.Read(moved))
@@ -1023,6 +1039,13 @@ func movedLinks(column []byte, taskID, oldID, newID int64, found *[]model.TaskAt
 		list, _ = json.Marshal(files) // every value was decoded from JSON
 	}
 	return list, links
+}
+
+// namesOne reports whether link names a file under from of a task in here.
+func namesOne(link, from string, here map[string]bool) bool {
+	_, rest, found := strings.Cut(link, from)
+	task, _, _ := strings.Cut(rest, "/")
+	return found && here[task]
 }
 
 // movedCard is a message's metadata with each link that is a whole string in

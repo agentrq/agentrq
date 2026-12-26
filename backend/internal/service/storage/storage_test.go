@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/mustafaturan/monoflake"
 	"io/fs"
 	"os"
@@ -308,18 +309,20 @@ func (u unreadable) LoadRaw(string) ([]byte, error) { return nil, u.err }
 // A primary that fails to read is not taken for a fallback that holds no such
 // file; one that says it has none, or will not say, is.
 func TestWithFallback_LoadRawErrors(t *testing.T) {
-	down, none := errors.New("timed out"), fmt.Errorf("%w: flat", fs.ErrNotExist)
+	down, none, gone := errors.New("timed out"), fmt.Errorf("%w: flat", fs.ErrNotExist), fs.ErrNotExist
 	for name, tc := range map[string]struct{ primary, fallback, want error }{
-		"a failed read":       {down, none, down},
-		"a missing file":      {fs.ErrNotExist, none, none},
-		"a forbidden one":     {fs.ErrPermission, errInvalidID, errInvalidID},
-		"the fallback has it": {down, nil, nil},
+		"a failed read":          {down, none, down},
+		"a failed fallback":      {gone, down, down},
+		"a missing file":         {gone, errInvalidID, gone},
+		"a refused one":          {s3.ErrAccessDenied, errInvalidID, s3.ErrAccessDenied},
+		"the fallback has it":    {down, nil, nil},
+		"a file it may not read": {gone, fs.ErrPermission, fs.ErrPermission},
 	} {
 		if _, err := WithFallback(unreadable{err: tc.primary}, unreadable{err: tc.fallback}).LoadRaw("id"); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
 	}
-	for err, want := range map[error]bool{nil: false, down: false, none: true, fs.ErrPermission: true, errInvalidID: true} {
+	for err, want := range map[error]bool{nil: false, down: false, fs.ErrPermission: false, none: true, s3.ErrAccessDenied: true, errInvalidID: true} {
 		if NoFile(err) != want {
 			t.Errorf("NoFile(%v) = %v", err, !want)
 		}
