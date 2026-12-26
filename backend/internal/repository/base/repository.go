@@ -410,8 +410,8 @@ type Repository interface {
 	// Slack integration
 	UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error
 	SetSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) error
-	// SetSlackWorkspaceTeam gives a link saved without its team that team, and
-	// leaves any other as it is.
+	// SetSlackWorkspaceTeam gives a link saved without its team or its
+	// organisation both, and leaves any other as it is.
 	SetSlackWorkspaceTeam(ctx context.Context, workspaceID int64, teamID, enterpriseID string) error
 	GetSlackWorkspaceLink(ctx context.Context, workspaceID int64) (model.SlackWorkspaceLink, error)
 	// ClaimSlackWorkspaceLink saves link, unless another account's workspace
@@ -2597,7 +2597,7 @@ func setSlackChannel(db *gorm.DB, workspaceID int64, channelID, name string, aut
 }
 
 func (r *repository) SetSlackWorkspaceTeam(ctx context.Context, workspaceID int64, teamID, enterpriseID string) error {
-	return r.conn(ctx).Model(&model.SlackWorkspaceLink{}).Where("workspace_id = ? AND team_id = ?", workspaceID, "").
+	return r.conn(ctx).Model(&model.SlackWorkspaceLink{}).Where("workspace_id = ? AND (team_id = ? OR enterprise_id IS NULL)", workspaceID, "").
 		Updates(map[string]any{"team_id": teamID, "enterprise_id": enterpriseID}).Error
 }
 

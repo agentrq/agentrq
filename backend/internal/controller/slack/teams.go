@@ -9,8 +9,11 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	zlog "github.com/rs/zerolog/log"
@@ -93,23 +96,34 @@ func commandLink(links []model.SlackChannelLink, cmd SlackCommand) (link model.S
 // install of an older release.
 func noTeam(l model.SlackChannelLink) bool { return l.TeamID == "" }
 
+// noOrganisation is true of a link saved before its organisation was kept.
+func noOrganisation(l model.SlackChannelLink) bool { return l.EnterpriseID == nil }
+
 // learnDeadline bounds asking Slack for teams: it waits 3 s for the answer to
 // a command.
-const learnDeadline = 2 * time.Second
+const learnDeadline = 1500 * time.Millisecond
 
-// learnTeams gives the links that have no team the one Slack says their own
-// token is of, and keeps it. One it cannot learn stays without.
-func (c *controller) learnTeams(ctx context.Context, links []model.SlackChannelLink) {
+// learnTeams gives the links that are unknown the team and organisation Slack
+// says their own token is of, and keeps them; it reports whether it kept any.
+func (c *controller) learnTeams(ctx context.Context, links []model.SlackChannelLink, unknown func(model.SlackChannelLink) bool) bool {
 	ctx, cancel := context.WithTimeout(ctx, learnDeadline)
 	defer cancel()
+	var asked sync.WaitGroup
+	var kept atomic.Bool
 	for i := range links {
-		if !noTeam(links[i]) {
+		if !unknown(links[i]) {
 			continue
 		}
-		if err := c.learnTeam(ctx, &links[i].SlackWorkspaceLink); err != nil {
-			zlog.Warn().Err(err).Int64("workspaceID", links[i].WorkspaceID).Msg("[slack] the link's team is not known, and could not be learnt")
-		}
+		asked.Go(func() {
+			if err := c.learnTeam(ctx, &links[i].SlackWorkspaceLink); err != nil {
+				zlog.Warn().Err(err).Int64("workspaceID", links[i].WorkspaceID).Msg("[slack] failed to learn the link's team")
+				return
+			}
+			kept.Store(true)
+		})
 	}
+	asked.Wait()
+	return kept.Load()
 }
 
 func (c *controller) learnTeam(ctx context.Context, link *model.SlackWorkspaceLink) error {
@@ -121,11 +135,32 @@ func (c *controller) learnTeam(ctx context.Context, link *model.SlackWorkspaceLi
 	if err != nil {
 		return err
 	}
-	if err := c.repo.SetSlackWorkspaceTeam(ctx, link.WorkspaceID, team, organisation); err != nil {
-		return err
+	if link.TeamID == "" {
+		link.TeamID = team
 	}
-	link.TeamID, link.EnterpriseID = team, &organisation
-	return nil
+	link.EnterpriseID = &organisation
+	return c.repo.SetSlackWorkspaceTeam(ctx, link.WorkspaceID, link.TeamID, organisation)
+}
+
+// claimChannel saves the channel for link's workspace, false when another
+// account has it. A refusal can come from an organisation that is only not
+// known: then it is learnt, and the channel claimed again.
+func (c *controller) claimChannel(ctx context.Context, link model.SlackWorkspaceLink, req entity.SetWorkspaceSlackChannelRequest) (bool, error) {
+	claim := func() (bool, error) {
+		return c.repo.ClaimSlackWorkspaceChannel(ctx, req.WorkspaceID, req.ChannelID, req.ChannelName, req.AutoCreated)
+	}
+	saved, err := claim()
+	if saved || err != nil {
+		return saved, err
+	}
+	links, err := c.repo.ListSlackWorkspaceLinksByChannel(ctx, req.ChannelID)
+	if err != nil {
+		return false, err
+	}
+	if !c.learnTeams(ctx, append(links, model.SlackChannelLink{SlackWorkspaceLink: link}), noOrganisation) {
+		return false, nil
+	}
+	return claim()
 }
 
 func slackLinksWhere(links []model.SlackChannelLink, keep func(model.SlackChannelLink) bool) []model.SlackChannelLink {

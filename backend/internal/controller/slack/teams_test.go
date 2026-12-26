@@ -99,9 +99,9 @@ func TestHandleSlashCommandLearnsTheTeam(t *testing.T) {
 	}{
 		{"its own", "E1", nil, nil, false, true, "created"},
 		{"another", "E2", nil, nil, false, false, "not connected"},
-		{"Slack does not say", "", down, nil, false, false, "Connect Slack again"},
-		{"it cannot be kept", "E1", nil, down, false, false, "Connect Slack again"},
-		{"no token", "E1", nil, nil, true, false, "Connect Slack again"},
+		{"Slack does not say", "", down, nil, false, false, "connect Slack again"},
+		{"it cannot be kept", "E1", nil, down, false, true, "created"},
+		{"no token", "E1", nil, nil, true, false, "connect Slack again"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFlowFixture(t)
@@ -273,6 +273,10 @@ func TestSetWorkspaceChannelAnotherAccountHas(t *testing.T) {
 		f := newFlowFixture(t)
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T1"), nil)
 		f.repo.EXPECT().ClaimSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(tc.claimed, tc.err)
+		known := channelLink(7, 8, "T1", false)
+		known.EnterpriseID = new("")
+		f.slack.teamErr = down
+		f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C9").Return([]model.SlackChannelLink{known}, nil).MaxTimes(1)
 		if err := f.controller().SetWorkspaceChannel(context.Background(), req); !errors.Is(err, tc.want) {
 			t.Errorf("err = %v, want %v", err, tc.want)
 		}
@@ -287,6 +291,34 @@ func TestSetWorkspaceChannelAnotherAccountHas(t *testing.T) {
 	req.ChannelID = "C1"
 	if err := f.controller().SetWorkspaceChannel(context.Background(), req); err != nil {
 		t.Errorf("the channel it has: %v", err)
+	}
+}
+
+// A refusal because an organisation is not known is asked again once Slack has
+// said which it is, of the links there and of the workspace's own.
+func TestSetWorkspaceChannelLearnsTheOrganisation(t *testing.T) {
+	req := entity.SetWorkspaceSlackChannelRequest{WorkspaceID: 42, ChannelID: "C9", ChannelName: "ops", UserID: "u"}
+	f := newFlowFixture(t)
+	f.slack.team = "E1"
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T1"), nil)
+	gomock.InOrder(
+		f.repo.EXPECT().ClaimSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(false, nil),
+		f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C9").Return([]model.SlackChannelLink{{UserID: 8, SlackWorkspaceLink: teamLink(t, 7, "T2")}}, nil),
+		f.repo.EXPECT().ClaimSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(true, nil),
+	)
+	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), "T1", "E1").Return(nil)
+	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(7), "T2", "E1").Return(nil)
+	if err := f.controller().SetWorkspaceChannel(context.Background(), req); err != nil {
+		t.Errorf("err = %v", err)
+	}
+
+	f = newFlowFixture(t)
+	down := errors.New("database unavailable")
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T1"), nil)
+	f.repo.EXPECT().ClaimSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(false, nil)
+	f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C9").Return(nil, down)
+	if err := f.controller().SetWorkspaceChannel(context.Background(), req); !errors.Is(err, down) {
+		t.Errorf("a failed read: %v", err)
 	}
 }
 

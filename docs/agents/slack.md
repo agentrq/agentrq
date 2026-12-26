@@ -14,8 +14,9 @@
   channel shared with another organisation, or between teams of one, may name
   the other team. There the link's own bot in the text decides.
 - **`EnterpriseID` nil is not known, empty is none**: links saved before the
-  column was kept have nil until Slack is connected again. Never write one for
-  the other: beside an organisation-wide install, not known counts as taken.
+  column was kept have nil until Slack is connected again or it is learnt.
+  Never write one for the other: beside an organisation-wide install, not known
+  counts as taken, until the link's own token says which it is (`claimChannel`).
 - **A link with no `TeamID` is an old organisation-wide install** and takes no
   command: the first one in its channel asks Slack which team the link's own
   token is of and keeps the answer (`learnTeams`).

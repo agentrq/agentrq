@@ -175,15 +175,17 @@ func TestDeleteSlackWorkspaceLinkTo(t *testing.T) {
 	})
 }
 
-// Only a link without a team gets one, and its token stays as it is.
+// Only a link that lacks its team or its organisation gets them, and its token
+// stays as it is.
 func TestSetSlackWorkspaceTeam(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		slackLinks(t, db, model.SlackWorkspaceLink{WorkspaceID: 1, AccessToken: "sealed"}, model.SlackWorkspaceLink{WorkspaceID: 2, TeamID: "T1", AccessToken: "sealed"})
-		for ws, want := range map[int64]string{1: "E1", 2: "T1"} {
+		slackLinks(t, db, model.SlackWorkspaceLink{WorkspaceID: 1, AccessToken: "sealed"}, model.SlackWorkspaceLink{WorkspaceID: 2, TeamID: "T1", EnterpriseID: new(""), AccessToken: "sealed"},
+			model.SlackWorkspaceLink{WorkspaceID: 3, TeamID: "T1", AccessToken: "sealed"})
+		for ws, want := range map[int64]string{1: "E1", 2: "T1", 3: "E1"} {
 			if err := r.SetSlackWorkspaceTeam(context.Background(), ws, "E1", "E1"); err != nil {
 				t.Fatal(err)
 			}
-			if l, err := r.GetSlackWorkspaceLink(context.Background(), ws); err != nil || l.TeamID != want || l.AccessToken != "sealed" || (l.EnterpriseID != nil) != (ws == 1) {
+			if l, err := r.GetSlackWorkspaceLink(context.Background(), ws); err != nil || l.TeamID != want || l.AccessToken != "sealed" || l.EnterpriseID == nil || (*l.EnterpriseID == "E1") != (ws != 2) {
 				t.Errorf("link %d = %+v, %v", ws, l, err)
 			}
 		}

@@ -417,7 +417,7 @@ func (c *controller) SetWorkspaceChannel(ctx context.Context, req entity.SetWork
 		// It stays, even if another account has it too.
 		err = c.repo.SetSlackWorkspaceChannel(ctx, req.WorkspaceID, req.ChannelID, req.ChannelName, req.AutoCreated || link.AutoCreated)
 	} else {
-		saved, err = c.repo.ClaimSlackWorkspaceChannel(ctx, req.WorkspaceID, req.ChannelID, req.ChannelName, req.AutoCreated)
+		saved, err = c.claimChannel(ctx, link, req)
 	}
 	if errors.Is(err, base.ErrNotFound) {
 		return entity.ErrSlackNotAuthorized // disconnected meanwhile
@@ -701,13 +701,13 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 // HandleSlashCommand creates a new AgentRQ task inside the workspace the command's own Slack team connected to the channel.
 func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (string, bool, error) {
 	links, err := c.repo.ListSlackWorkspaceLinksByChannel(ctx, cmd.ChannelID)
-	c.learnTeams(ctx, links)
+	c.learnTeams(ctx, links, noTeam)
 	link, found, shared := commandLink(links, cmd)
 	if shared {
 		return "⚠️ Two AgentRQ accounts have linked this channel, so no task was created. Link one of the two workspaces to another channel in its settings.", true, nil
 	}
 	if !found && slices.ContainsFunc(links, noTeam) {
-		return "⚠️ AgentRQ cannot tell which Slack workspace linked this channel, so no task was created. Connect Slack again in the settings of the AgentRQ workspace.", true, nil
+		return "⚠️ AgentRQ could not find out which Slack workspace linked this channel, so no task was created. Try again. If it stays so, connect Slack again in the settings of the AgentRQ workspace.", true, nil
 	}
 	if err != nil || !found {
 		return "⚠️ This channel is not connected to any AgentRQ workspace. Please link it first in settings.", true, err
