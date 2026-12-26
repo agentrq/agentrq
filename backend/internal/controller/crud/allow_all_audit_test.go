@@ -17,8 +17,7 @@ import (
 
 // Every way an agent comes to run commands without asking is on record: a
 // task created so, and a trigger created so or switched. An update says so
-// when it changed the switch, or wrote where an allow-all trigger is: that
-// write can turn the switch back on.
+// whenever it wrote where the trigger is: that write can switch it.
 func TestAllowAllIsAudited(t *testing.T) {
 	t.Run("a task created with it", func(t *testing.T) {
 		lines := auditLines(t)
@@ -64,7 +63,7 @@ func TestAllowAllIsAudited(t *testing.T) {
 		{"a trigger left as it was", 1, "agent", true, true, nil},
 		{"a trigger moved with it", 2, "agent", true, true, true},
 		{"an assignee changed with it on", 1, "human", true, true, true},
-		{"an assignee changed with it off", 1, "human", false, false, nil},
+		{"an assignee changed with it off", 1, "human", false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := auditLines(t)

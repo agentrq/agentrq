@@ -3029,7 +3029,7 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 					// read is not added back, and one that could not be stored
 					// is asked about again.
 					if stored, err := ps.allowTool(ctx, rule); err != nil {
-						zlog.Error().Err(err).Str("tool", toolName).Msg("auto-allow rule not saved")
+						zlog.Error().Err(err).Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Str("tool", toolName).Msg("auto-allow rule not saved")
 					} else {
 						ps.autoAllowedTools = stored
 						ps.audited(ctx, audit.WorkspaceAutoAllowedToolsUpdate, taskID).Str("permission_request_id", requestID).Str("tool", toolName).

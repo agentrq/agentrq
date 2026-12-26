@@ -325,9 +325,10 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 		return nil, err
 	}
 	e := auditOwnedWrite(ctx, audit.WorkspaceEventTriggerUpdate, uid).Str("event_trigger_id", monoflake.ID(req.ID).String())
-	// A write of the place can turn allow-all on without naming it: the
-	// repository does so for a trigger moved since it was read.
-	if slices.Contains(changed, "AllowAllCommands") || updated.AllowAllCommands && slices.Contains(changed, "WorkspaceID") {
+	// A write of the place can switch allow-all without naming it: the
+	// repository does so for a trigger moved since it was read. Every write
+	// that names AllowAllCommands names the place too.
+	if slices.Contains(changed, "WorkspaceID") {
 		e = e.Bool("allow_all", updated.AllowAllCommands)
 	}
 	e.Msg("event trigger changed")
