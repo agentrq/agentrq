@@ -503,10 +503,10 @@ func (s *toolCallStatuses) update(err error) UpdateToolCallStatusFunc {
 	}
 }
 
-// A verdict whose task the caller got wrong lands on the task the request was
-// filed under, and moves its tool call row to the decision — even when that
-// row cannot be saved.
-func TestSendVerdict_FilesUnderTheRequestsOwnTask(t *testing.T) {
+// An answer naming a task that is not in the workspace never reaches another
+// task's request. A task that moved away still reaches its own, and its tool
+// call row moves to the decision, even when that row cannot be saved.
+func TestSendVerdict_ReachesTheNamedTasksOwnRequestOnly(t *testing.T) {
 	for _, tc := range []struct {
 		behavior, status string
 		err              error
@@ -519,7 +519,7 @@ func TestSendVerdict_FilesUnderTheRequestsOwnTask(t *testing.T) {
 			ps := permissionServer(t, &replies)
 			ss := namedSession(t, ps, "session-verdict")
 			ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
-				if id == 999 {
+				if id == 999 || id == 42 {
 					return entity.Task{}, entity.ErrNotFound
 				}
 				return entity.Task{ID: id}, nil
@@ -533,7 +533,11 @@ func TestSendVerdict_FilesUnderTheRequestsOwnTask(t *testing.T) {
 			}
 			fileID(ps, ss.ID(), 42, 701, "req-v").row = 5
 
-			if err := ps.SendPermissionVerdict(context.Background(), byID(999, "req-v", tc.behavior)); err != nil {
+			err := ps.SendPermissionVerdict(context.Background(), byID(999, "req-v", tc.behavior))
+			if !errors.Is(err, ErrAnswerElsewhere) || updatedTask != 0 || len(statuses.rows) != 0 {
+				t.Fatalf("naming another task returned %v, filed under %d, rows %v", err, updatedTask, statuses.rows)
+			}
+			if err := ps.SendPermissionVerdict(context.Background(), byID(42, "req-v", tc.behavior)); err != nil {
 				t.Fatalf("verdict failed: %v", err)
 			}
 			if updatedTask != 42 {

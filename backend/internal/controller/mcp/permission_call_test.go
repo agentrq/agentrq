@@ -826,17 +826,9 @@ func TestACallReadFromItsCardIsLockedAsItIsAsked(t *testing.T) {
 	})
 }
 
-// answerElsewhere writes on a card what another server, answering it, does.
-func (c *cards) answerElsewhere(t *testing.T, task, card int64, status string) {
-	t.Helper()
-	if err := c.ps.updateMessageMetadata(context.Background(), task, card, map[string]any{"status": status}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// An answer kept here for an agent that was away is out of date once its card
-// was answered on another server: that answer stays, and this one is neither
-// sent nor written over it.
+// Two servers over one store. An answer the first keeps for an agent that was
+// away is out of date once the card was answered on the second: that answer
+// stays, and the first neither sends nor writes its own.
 func TestAKeptAnswerYieldsToTheCard(t *testing.T) {
 	ctx := context.Background()
 	for name, back := range map[string]func(*cards){
@@ -845,22 +837,31 @@ func TestAKeptAnswerYieldsToTheCard(t *testing.T) {
 		"answered again": func(c *cards) { wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow"))) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := newCards(t)
+			first, second := newCards(t), newCards(t)
+			second.ps.getTask, second.ps.reply, second.ps.updateMessageMetadata = first.ps.getTask, first.ps.reply, first.ps.updateMessageMetadata
+
 			away := true
 			one := &fakeLink{id: "one"}
-			c.ps.AttachAgentLink(&raceLink{fakeLink: one, during: func() bool { return !away }})
-			c.ask("one", bash("r", "ls"))
-			if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); !errors.Is(err, ErrVerdictHeld) {
+			first.ps.AttachAgentLink(&raceLink{fakeLink: one, during: func() bool { return !away }})
+			first.ask("one", bash("r", "ls"))
+			if err := first.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); !errors.Is(err, ErrVerdictHeld) {
 				t.Fatalf("got %v, want the answer held", err)
 			}
-			c.answerElsewhere(t, 42, 701, "deny")
+
+			moved := attachLink(second.ps, "two")
+			second.ask("two", bash("r", "ls"))
+			if err := second.ps.SendPermissionVerdict(ctx, onCard(42, 701, "deny")); err != nil {
+				t.Fatal(err)
+			}
+			wantSent(t, moved, "r=deny")
+
 			away = false
-			two := attachLink(c.ps, "two")
-			back(c)
+			returned := attachLink(first.ps, "two")
+			back(first)
 			wantSent(t, one, "r=allow") // the try that failed
-			wantSent(t, two)
-			if got, _, _ := strings.Cut(c.statuses(42), " "); got != "deny" {
-				t.Errorf("the card says %q, want the answer given elsewhere", got)
+			wantSent(t, returned)
+			if got, _, _ := strings.Cut(first.statuses(42), " "); got != "deny" {
+				t.Errorf("the card says %q, want the answer given on the second server", got)
 			}
 		})
 	}

@@ -563,6 +563,11 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 // more than one card for. It is shown to the person as it is.
 const ErrAnswerOnCard err = "This task has more than one request with this id, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
 
+// ErrAnswerElsewhere refuses an answer that names only a request id and a task
+// that is not in the workspace and has no such request: another task's request
+// with the id is not the one the person saw. It is shown to the person as it is.
+const ErrAnswerElsewhere err = "This task is no longer in this workspace, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
+
 func errExpired(v entity.PermissionVerdict) error {
 	return fmt.Errorf("unknown request ID (expired): %s", v.RequestID)
 }
@@ -587,15 +592,6 @@ func (ps *WorkspaceServer) answeredCall(ctx context.Context, v entity.Permission
 
 func (ps *WorkspaceServer) callByRequestID(ctx context.Context, v entity.PermissionVerdict) (*permissionCall, error) {
 	taskID := v.TaskID
-	if taskID != 0 {
-		_, err := ps.taskRow(ctx, taskID)
-		if errors.Is(err, entity.ErrNotFound) {
-			zlog.Warn().Int64("task_id", taskID).Msg("the task of a verdict is not in the workspace; going by its request id alone")
-			taskID = 0
-		} else if err != nil {
-			return nil, fmt.Errorf("could not read a verdict's task: %w", err)
-		}
-	}
 	ps.awaitPosting(func(c *permissionCall) bool { return c.p.RequestID == v.RequestID })
 	// One with no card was shown to nobody, so no answer is for it.
 	open := ps.callsWhere(func(c *permissionCall) bool {
@@ -603,6 +599,15 @@ func (ps *WorkspaceServer) callByRequestID(ctx context.Context, v entity.Permiss
 	})
 	switch len(open) {
 	case 0:
+		if taskID != 0 {
+			_, err := ps.taskRow(ctx, taskID)
+			if errors.Is(err, entity.ErrNotFound) {
+				return nil, ErrAnswerElsewhere
+			}
+			if err != nil {
+				return nil, fmt.Errorf("could not read a verdict's task: %w", err)
+			}
+		}
 		if !nativeRequest(v.RequestID) {
 			return nil, errExpired(v)
 		}
