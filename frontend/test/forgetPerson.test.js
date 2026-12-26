@@ -183,16 +183,31 @@ describe('forgetPerson', () => {
 
     it('does not go on being the person before', async () => {
       localStorage.setItem(OWNER_KEY, 'alice')
+      localStorage.setItem(SIGNED_IN_KEY, 'alice')
+      // Room for one name of each only.
+      const tight = { ...full(), setItem: (k, v) => { if (localStorage.getItem(k)) throw new Error('QuotaExceededError'); localStorage.setItem(k, v) } }
+      await noteSignedIn({ id: 'bob' }, { env: { ...world().env, storage: tight } })
+      expect([localStorage.getItem(OWNER_KEY), localStorage.getItem(SIGNED_IN_KEY)]).toEqual(['bob', 'bob'])
+    })
+
+    it('is theirs where their name was never stored, until another tab has', async () => {
       await noteSignedIn({ id: 'bob' }, { env: { ...world().env, storage: full(OWNER_KEY) } })
-      expect(localStorage.getItem(OWNER_KEY)).toBeNull()
       expect(stillTheirs('bob')).toBe(true)
       expect(stillTheirs('alice')).toBe(false)
-
-      // Stored by another tab once there was room, and signed out in it.
       localStorage.setItem(OWNER_KEY, 'bob')
       expect(stillTheirs('bob')).toBe(true)
       localStorage.removeItem(OWNER_KEY)
       expect(stillTheirs('bob')).toBe(false)
+    })
+
+    it('is not taken back from a sign-out in another tab meanwhile', async () => {
+      const { env } = world()
+      await noteSignedIn({ id: 'alice' }, { env })
+      const again = noteSignedIn({ id: 'alice' }, { env })
+      localStorage.removeItem(OWNER_KEY)
+      localStorage.removeItem(SIGNED_IN_KEY)
+      await again
+      expect(localStorage.length).toBe(0)
     })
 
     it('is told by the owner alone', async () => {
@@ -528,37 +543,20 @@ describe('watchOtherTabs', () => {
     stop()
   })
 
-  it('stays with its person when somebody clears storage by hand', async () => {
+  it('takes storage cleared by hand for no sign-out, until it is told of one', async () => {
     const w = world()
     const leave = vi.fn()
     const stop = watchOtherTabs(leave, { env: w.env })
-    changed(null, null)
-    expect(localStorage.length).toBe(0)
-
     await noteSignedIn({ id: 'alice' }, { env: w.env })
     localStorage.clear()
+    expect(stillTheirs('alice')).toBe(false)
     changed(null, null)
-    await settle()
-    expect([localStorage.getItem(OWNER_KEY), localStorage.getItem(SIGNED_IN_KEY)]).toEqual(['alice', 'alice'])
+    expect(stillTheirs('alice')).toBe(true)
+    expect(localStorage.length).toBe(0)
     expect(leave).not.toHaveBeenCalled()
-    stop()
-  })
 
-  it('leaves storage to whoever is in it by the time it hears that it was cleared', async () => {
-    const w = world()
-    let left
-    const stop = watchOtherTabs(() => new Promise((resolve) => { left = resolve }), { env: w.env })
-    await noteSignedIn({ id: 'alice' }, { env: w.env })
-    localStorage.setItem(OWNER_KEY, 'bob')
-    changed(null, null)
-    expect(localStorage.getItem(OWNER_KEY)).toBe('bob')
-
-    // Signed out, and still leaving the page.
-    localStorage.clear()
     changed(null)
-    changed(null, null)
-    expect(localStorage.length).toBe(0)
-    left()
+    expect(stillTheirs('alice')).toBe(false)
     await settle()
     stop()
   })

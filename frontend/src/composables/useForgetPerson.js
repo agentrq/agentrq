@@ -228,15 +228,17 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   if (owner === person) await Promise.resolve(env.caches?.delete(PUSH_LAPSED_CACHE)).catch(() => {})
   // One the push service never answered for is tried again.
   if (await pushDropMarked(env.caches)) dropPushSubscription(env)
-  keepOwner(env, person)
-}
-
-function keepOwner({ storage }, person) {
-  // Full, it would go on naming the person before.
-  attempt(() => storage.setItem(OWNER_KEY, person))
-  if (browserOwner(storage) !== person) attempt(() => storage.removeItem(OWNER_KEY))
-  attempt(() => storage.setItem(SIGNED_IN_KEY, person))
-  lastShown.ownerKept = browserOwner(storage) === person
+  // Another tab signed them out, or somebody else in, while this one was at it.
+  if (owner === person && browserOwner(env.storage) !== person) return
+  for (const key of [OWNER_KEY, SIGNED_IN_KEY]) {
+    const store = () => attempt(() => { env.storage.setItem(key, person); return true })
+    // Full, it would go on naming the person before, whose name makes room.
+    if (!store()) {
+      attempt(() => env.storage.removeItem(key))
+      store()
+    }
+  }
+  lastShown.ownerKept = browserOwner(env.storage) === person
 }
 
 /**
@@ -246,20 +248,19 @@ function keepOwner({ storage }, person) {
  * @returns {() => void} stops watching
  */
 export function watchOtherTabs(leave, { win = globalThis.window, env } = {}) {
-  let leaving = false
   const onStorage = async (event) => {
     const mine = tabPerson
-    // All of it was cleared, by hand: they are still signed in, unless this tab
-    // hears of it late.
-    if (event.key === null && mine && !leaving && browserOwner((env ?? defaultEnv()).storage) === null) keepOwner(env ?? defaultEnv(), mine)
+    // All of it was cleared, by hand: no name there says nothing of a sign-out.
+    if (event.key === null) lastShown.ownerKept = false
     if (event.key !== SIGNED_IN_KEY || !mine || event.newValue === mine) return
     // Signed out there, or somebody else in, and not only the session's end.
-    if (browserOwner((env ?? defaultEnv()).storage) !== mine) forgetUnsaved()
-    leaving = true
+    if (browserOwner((env ?? defaultEnv()).storage) !== mine) {
+      forgetUnsaved()
+      lastShown.ownerKept = true
+    }
     try {
       await leave()
     } finally {
-      leaving = false
       // Not forgotten first: whoever signed in meanwhile is this tab's now.
       if (tabPerson === mine) tabPerson = null
       forgetPersonState()
