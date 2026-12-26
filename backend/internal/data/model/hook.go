@@ -102,6 +102,7 @@ type HookDelivery struct {
 type DueHookDelivery struct {
 	ID     int64
 	Status int16
+	Claims int32 // before the claim, which adds one
 	HookID int64
 }
 

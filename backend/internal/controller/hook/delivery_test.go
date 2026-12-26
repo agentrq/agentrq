@@ -1042,6 +1042,47 @@ func (r *takenAfterRouting) RouteHookDelivery(ctx context.Context, d model.HookD
 	return kept, err
 }
 
+// A worker that stalls past its lease before its first read works nothing:
+// the read would carry the new claim.
+func TestAWorkerThatLostItsClaimBeforeReadingDoesNothing(t *testing.T) {
+	ctx := context.Background()
+	for _, routed := range []bool{false, true} {
+		f := qSetup(t)
+		f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
+		id := f.receive(t)
+		if routed {
+			f.repo.fail["PublishHookDelivery"] = errBoom
+			f.ctl().drain(ctx)
+			delete(f.repo.fail, "PublishHookDelivery")
+			*f.clock = f.clock.Add(backoff[0])
+		}
+		before := f.delivery(t, id)
+		runs := f.run.calls
+		f.ctl().repo = &takenBeforeReading{Repository: f.repo, f: f}
+		f.ctl().drain(ctx)
+		if d := f.delivery(t, id); d.Status == model.HookDeliveryPublished || f.tasks(t) != 0 || f.run.calls != runs || d.Error != before.Error {
+			t.Errorf("routed %v: delivery = %+v, %d tasks, %d runs", routed, d, f.tasks(t), f.run.calls-runs)
+		}
+	}
+}
+
+type takenBeforeReading struct {
+	Repository
+	f qFixture
+}
+
+func (r *takenBeforeReading) GetHookDelivery(ctx context.Context, id int64) (model.HookDelivery, error) {
+	later := r.f.clock.Add(lease)
+	claim := r.Repository.ClaimHookDelivery
+	if d, err := r.Repository.GetHookDelivery(ctx, id); err == nil && d.Status == model.HookDeliveryRouted {
+		claim = r.Repository.ClaimRoutedHookDelivery
+	}
+	if ok, err := claim(ctx, id, later, later.Add(lease)); !ok || err != nil {
+		return model.HookDelivery{}, errBoom
+	}
+	return r.Repository.GetHookDelivery(ctx, id)
+}
+
 // stolen claims a delivery again just before it is published.
 type stolen struct {
 	Repository

@@ -435,22 +435,22 @@ func (c *controller) claim(ctx context.Context, d model.DueHookDelivery) bool {
 // a hook short but never a write.
 func (c *controller) work(stop context.Context, d model.DueHookDelivery) {
 	ctx := context.WithoutCancel(stop)
+	claims := d.Claims + 1 // ours
 	if d.Status == model.HookDeliveryRouted {
-		if routed, ok := c.routed(ctx, d.ID); ok {
+		if routed, ok := c.claimed(ctx, d.ID, claims); ok {
 			c.publish(ctx, stop, routed)
 		}
 		return
 	}
-	c.process(ctx, stop, d.ID)
+	c.process(ctx, stop, d.ID, claims)
 }
 
 // process runs a claimed delivery through its hook and commits the events it
 // routes. Whatever stops it short leaves the lease to expire, so another
 // attempt picks it up; a stop of this instance releases it at once.
-func (c *controller) process(ctx, stop context.Context, id int64) {
-	d, err := c.repo.GetHookDelivery(ctx, id)
-	if err != nil {
-		zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: read delivery")
+func (c *controller) process(ctx, stop context.Context, id int64, claims int32) {
+	d, ok := c.claimed(ctx, id, claims)
+	if !ok {
 		return
 	}
 	start := c.now()
@@ -539,20 +539,26 @@ func (c *controller) process(ctx, stop context.Context, id int64) {
 		c.received(ctx, d, model.HookDeliveryDuplicate)
 		return
 	}
-	// Read again for what routing wrote. Claimed since, another publishes it.
-	if routed, ok := c.routed(ctx, d.ID); ok && routed.Claims == d.Claims {
+	// Read again for what routing wrote.
+	if routed, ok := c.claimed(ctx, d.ID, claims); ok {
 		c.publish(ctx, stop, routed)
 	}
 }
 
-// routed reads a delivery whose events are waiting to be published.
-func (c *controller) routed(ctx context.Context, id int64) (model.HookDelivery, bool) {
+// claimed reads a delivery this worker claimed as its claims-th, and says
+// whether it is still its: claimed since, it is another's to work, and a read
+// after that would carry the other's claim past the fence on every write.
+func (c *controller) claimed(ctx context.Context, id int64, claims int32) (model.HookDelivery, bool) {
 	d, err := c.repo.GetHookDelivery(ctx, id)
 	if err != nil {
-		zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: read routed delivery")
+		zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: read delivery")
 		return d, false
 	}
-	return d, d.Status == model.HookDeliveryRouted
+	if d.Claims != claims {
+		zlog.Warn().Int64("delivery", id).Msg("hooks: lease lost")
+		return d, false
+	}
+	return d, true
 }
 
 // publish makes what a routed delivery's pending events set off, and marks it

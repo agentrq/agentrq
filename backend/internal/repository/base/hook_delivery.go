@@ -48,7 +48,7 @@ func (r *repository) CountQueuedHookDeliveries(ctx context.Context, registration
 func (r *repository) ListDueHookDeliveries(ctx context.Context, now time.Time, busyHooks []int64, limit int) ([]model.DueHookDelivery, error) {
 	var ds []model.DueHookDelivery
 	q := r.conn(ctx).Model(&model.HookDelivery{}).
-		Select("hook_deliveries.id, hook_deliveries.status, COALESCE(hook_registrations.hook_id, 0) AS hook_id").
+		Select("hook_deliveries.id, hook_deliveries.status, hook_deliveries.claims, COALESCE(hook_registrations.hook_id, 0) AS hook_id").
 		Joins("LEFT JOIN hook_registrations ON hook_registrations.id = hook_deliveries.registration_id").
 		Where("hook_deliveries.status IN ? AND hook_deliveries.next_attempt_at <= ?",
 			[]int16{model.HookDeliveryQueued, model.HookDeliveryProcessing, model.HookDeliveryRouted}, now)
