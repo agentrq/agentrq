@@ -186,7 +186,8 @@ export function databaseName(userId) {
 
 /**
  * The name `user`'s database goes by: `cacheKey` where the server gives one,
- * as it does for root, whose id is the same on every server.
+ * as it does for root, whose id is the same on every server. Empty, nothing
+ * is cached.
  */
 export function cacheUser(user) {
   return user?.cacheKey ?? user?.id;

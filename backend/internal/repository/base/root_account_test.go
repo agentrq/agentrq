@@ -228,44 +228,18 @@ func TestMoveRootAccount(t *testing.T) {
 	})
 }
 
-// A new server, before and after its root is made, gets one former id for
-// it, its own: nothing else changes, no hook runs, and it stays.
-func TestANewServersRootGetsAFormerID(t *testing.T) {
-	seen := map[string]bool{}
-	for _, made := range []bool{false, true} {
-		forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
-			rec := &hookRec{}
-			SetHooks([]addon.Hooks{rec.hooks()})
-			t.Cleanup(func() { SetHooks(nil) })
-			migrateAll(t, db)
-			seedAccount(t, db, otherUser, "b")
-			if err := db.Where("1 = 1").Delete(&model.AccountIDReset{}).Error; err != nil {
-				t.Fatal(err)
-			}
-			if made {
-				mustCreate(t, db, &model.User{ID: rootaccount.ID, Email: rootaccount.Email})
-			}
-			before := dump(t, db)
-			if err := MoveRootAccount(db); err != nil {
-				t.Fatal(err)
-			}
-			got := dump(t, db)
-			reset := got["AccountIDReset"]
-			if len(reset) != 1 || reset[0]["new_id"] != "1" || len(reset[0]["old_id"]) < 10 || seen[reset[0]["old_id"]] {
-				t.Fatalf("on record: %v, after %v", reset, seen)
-			}
-			seen[reset[0]["old_id"]] = true
-			again := maps.Clone(got)
-			delete(got, "AccountIDReset")
-			delete(before, "AccountIDReset")
-			if !reflect.DeepEqual(got, before) || rec.took() != "" {
-				t.Error("something else changed, or a hook ran")
-			}
-			if err := MoveRootAccount(db); err != nil || !reflect.DeepEqual(dump(t, db), again) {
-				t.Errorf("a second start changed something: %v", err)
-			}
-		})
-	}
+func TestMoveRootAccountLeavesAServerWithoutOne(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		migrateAll(t, db)
+		seedAccount(t, db, otherUser, "b")
+		before := dump(t, db)
+		if err := MoveRootAccount(db); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(dump(t, db), before) {
+			t.Error("a server with no root changed")
+		}
+	})
 }
 
 // Id 1 with another account, one deleted included, stops the start, root

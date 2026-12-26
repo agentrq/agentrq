@@ -186,8 +186,7 @@ type WorkspaceIDReset struct {
 }
 
 // AccountIDReset is an account that got NewID in place of OldID at At: the
-// server's root account, which is NewID everywhere since. A new server has
-// one too, whose OldID was never in use: moving rows by it moves none.
+// server's root account, which is NewID everywhere since.
 type AccountIDReset struct {
 	OldID int64
 	NewID int64

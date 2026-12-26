@@ -120,7 +120,7 @@ A workspace's owner can push its skills and memory to a branch of their own repo
 .agentrq/skills/<userId or teamWorkspaceId>/<name>/...
 ```
 
-Several workspaces, a team workspace's included, can sync to the same branch. Each push removes only what that workspace pushed before and no other workspace still pushes, and `plugin.json` lists them all. The root account's `<userId>` is not its id, 1, which every server has, but one of its own that never changes.
+Several workspaces, a team workspace's included, can sync to the same branch. Each push removes only what that workspace pushed before and no other workspace still pushes, and `plugin.json` lists them all. The root account is `00000000001` on every new server, so give each server's root a branch of its own.
 
 - **GitHub**: the admin's GitHub App, with Contents read and write, installed on the repository's owner and given that repository.
 - **GitLab**: a GitLab connection with the `api` scope. A connection made for imports reads only, so the tab offers **Connect GitLab** again to allow pushing.

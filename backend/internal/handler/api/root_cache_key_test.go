@@ -15,19 +15,30 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
-type accountNamer struct{ crud.Controller }
-
-func (accountNamer) AccountName(userID int64) string {
-	return "account " + monoflake.ID(userID).String()
+type accountNamer struct {
+	crud.Controller
+	name int64
 }
 
-// Root's id is every server's, so its answer names its cache.
+func (a accountNamer) AccountName(int64) string { return monoflake.ID(a.name).String() }
+
+// Root's id is every server's, so only the one it had before a move names
+// its cache; with none, it has no cache.
 func TestTheSignedInUsersCacheKey(t *testing.T) {
-	for user, want := range map[int64]any{rootaccount.ID: "account 00000000001", 42: nil} {
-		h := &handler{crud: accountNamer{}}
+	const former = int64(482467435371298817)
+	for _, tc := range []struct {
+		about      string
+		user, name int64
+		want       any
+	}{
+		{"a moved root", rootaccount.ID, former, monoflake.ID(former).String()},
+		{"a new server's root", rootaccount.ID, rootaccount.ID, ""},
+		{"anyone else", 42, 42, nil},
+	} {
+		h := &handler{crud: accountNamer{name: tc.name}}
 		app := fiber.New()
 		app.Get("/auth/user", func(c fiber.Ctx) error {
-			c.Locals("user_id", monoflake.ID(user).String())
+			c.Locals("user_id", monoflake.ID(tc.user).String())
 			return h.getAuthenticatedUser()(c)
 		})
 		status, raw := hookRequest(t, app, http.MethodGet, "/auth/user", nil, nil)
@@ -35,8 +46,8 @@ func TestTheSignedInUsersCacheKey(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &body); err != nil {
 			t.Fatal(err)
 		}
-		if status != http.StatusOK || body["cacheKey"] != want {
-			t.Errorf("account %d: %d, cacheKey %v, want %v", user, status, body["cacheKey"], want)
+		if status != http.StatusOK || body["cacheKey"] != tc.want {
+			t.Errorf("%s: %d, cacheKey %v, want %v", tc.about, status, body["cacheKey"], tc.want)
 		}
 	}
 }

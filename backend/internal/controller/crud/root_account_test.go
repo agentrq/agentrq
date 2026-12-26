@@ -99,8 +99,8 @@ func TestAProviderCannotSignAnyoneInAsRoot(t *testing.T) {
 	}
 }
 
-// Outside the database an account goes by the last id it had, and one that
-// never had another by its own.
+// Outside the database an account goes by the id it had before it was moved,
+// and one that never was by its own.
 func TestAnAccountsName(t *testing.T) {
 	const former = int64(482467435371298817)
 	c := &controller{}
