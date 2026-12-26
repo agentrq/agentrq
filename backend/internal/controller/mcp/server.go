@@ -2964,11 +2964,15 @@ func (ps *WorkspaceServer) sendClaimedVerdict(ctx context.Context, taskID int64,
 	// ctx may be the very connection that drops; the card is still to be closed.
 	ctx = context.WithoutCancel(ctx)
 	var refused error
+	given := false // a try reached the agent: no later one makes it a failure
 	for {
 		again, err := ps.answerRequest(ctx, taskID, requestID, behavior, origin, decidedBy)
 		switch {
 		case errors.Is(err, ErrRequestUnknown):
 			ps.releaseVerdict(requestID)
+			if given {
+				return refused
+			}
 			return err
 		case errors.Is(err, ErrRequestAnswered):
 			// Its caller's answer never counts, though the held one is given.
@@ -2976,8 +2980,13 @@ func (ps *WorkspaceServer) sendClaimedVerdict(ctx context.Context, taskID int64,
 		}
 		if err != nil {
 			again = ps.finishVerdict(requestID, "", false)
+		} else {
+			given = true
 		}
 		if !again {
+			if given {
+				err = nil
+			}
 			return cmp.Or(refused, err)
 		}
 		origin = verdictReplayed
@@ -3191,13 +3200,15 @@ func (ps *WorkspaceServer) claimVerdict(requestID string, origin verdictOrigin) 
 }
 
 // finishVerdict lets a claimed request go, and forgets it once answered. It
-// keeps the claim and reports true when the agent came back during the try and
-// told, the session that got the answer, is not where it waits now. One step
-// with the coming back, or an agent back in between would never be answered.
+// keeps the claim and reports true when told, the session that got the answer,
+// is not where the agent waits now: it came back during the try, or its turn
+// was taken over. One step with the coming back, or an agent back in between
+// would never be answered.
 func (ps *WorkspaceServer) finishVerdict(requestID, told string, answered bool) bool {
 	ps.verdictsInFlightMu.Lock()
 	defer ps.verdictsInFlightMu.Unlock()
-	if ps.verdictsInFlight[requestID] && ps.askedBy(requestID) != told {
+	owner := ps.askedBy(requestID)
+	if owner != told && (ps.verdictsInFlight[requestID] || answered && owner != "") {
 		ps.verdictsInFlight[requestID] = false
 		return true
 	}

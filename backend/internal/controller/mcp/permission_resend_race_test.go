@@ -293,6 +293,66 @@ func TestRuleAllowDueDuringAReplayIsAnsweredOnce(t *testing.T) {
 	})
 }
 
+// A turn taken over just as the old connection took the answer, its card not
+// closed yet, has the new one waiting on it: the answer is given there too.
+func TestNativeRequestTakenOverAsItsAnswerWasTakenIsAnsweredThereToo(t *testing.T) {
+	ctx := context.Background()
+	const requestID = "acp1:a:s1:t1"
+	ps, rec := raceServer(t, nil)
+	fresh := attachLink(ps, "acp1:b")
+	ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "acp1:a"}, during: func() bool {
+		ps.restoreRequest("acp1:b", 42, 7, cardMetadata{RequestID: requestID, ToolName: "Read"})
+		return true
+	}})
+	ps.HandleCustomNotification(ctx, "acp1:a", permissionNotification(requestID, "Read"))
+
+	if err := ps.SendPermissionVerdict(ctx, 42, requestID, "allow"); err != nil {
+		t.Errorf("SendPermissionVerdict returned %v, want the answer delivered", err)
+	}
+	if _, _, got := fresh.recorded(); !slices.Equal(got, []string{requestID + "=allow"}) {
+		t.Errorf("the new connection got %v, want one allow", got)
+	}
+	if got := ps.askedBy(requestID); got != "" {
+		t.Errorf("the request still waits on %q", got)
+	}
+	if n := rec.count("permission_manual_allow"); n != 1 {
+		t.Errorf("one decision was counted %d times", n)
+	}
+}
+
+// An answer a connection took is delivered, whatever the try for the agent
+// that came back meanwhile finds: the person is not told it failed.
+func TestAnswerTakenOnceIsNotReportedFailed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		closed bool   // whether the request is closed before the second try
+		held   string // what is left for the next connection
+	}{
+		"the new connection cannot be reached": {held: "allow"},
+		"the request is closed meanwhile":      {closed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			ps, _ := raceServer(t, nil)
+			ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-2"}, during: func() bool { return false }})
+			ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+				ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-o", "Read"))
+				if tc.closed {
+					ps.closeRequest(ctx, 42, "req-o")
+				}
+				return true
+			}})
+			ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-o", "Read"))
+
+			if err := ps.SendPermissionVerdict(ctx, 42, "req-o", "allow"); err != nil {
+				t.Errorf("SendPermissionVerdict returned %v, want the delivered answer reported", err)
+			}
+			if got := ps.undeliveredVerdicts["req-o"]; got != tc.held {
+				t.Errorf("the answer held is %q, want %q", got, tc.held)
+			}
+		})
+	}
+}
+
 // waitUntilAnswered waits for a request to be answered and forgotten.
 func waitUntilAnswered(t *testing.T, ps *WorkspaceServer, requestID string) {
 	t.Helper()
