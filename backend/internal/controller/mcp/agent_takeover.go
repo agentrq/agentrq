@@ -46,6 +46,7 @@ type cardMetadata struct {
 	Content       map[string]any `json:"content"`
 	TurnStartedAt string         `json:"turnStartedAt"`
 	Held          bool           `json:"heldForAgent"`
+	Expired       bool           `json:"expired"`
 	Native        bool           `json:"nativeAgent"`
 	Schema        map[string]any `json:"requestedSchema"`
 }
@@ -315,6 +316,10 @@ func (ps *WorkspaceServer) lastCard(ctx context.Context, t agentlink.CutTurn, me
 // another connection, until the agent has it.
 const messageMetadataHeld = "heldForAgent"
 
+// messageMetadataExpired marks a permission card closed because nobody waited on
+// it any more, a restart having forgotten its request.
+const messageMetadataExpired = "expired"
+
 // messageMetadataNative marks a question of a native agent's, whose turn another
 // connection can take over. An MCP agent's dies with its session.
 const messageMetadataNative = "nativeAgent"
@@ -475,17 +480,23 @@ func (ps *WorkspaceServer) CloseLeftTurns(ctx context.Context) {
 // here runs it, or one is still being told it: what it waits on is on its way,
 // or may be.
 func (ps *WorkspaceServer) turnMoves(ctx context.Context, taskID int64) bool {
+	moves, err := ps.readTurnMoves(ctx, taskID)
+	return err == nil && moves
+}
+
+// readTurnMoves is turnMoves, and whether that could be read.
+func (ps *WorkspaceServer) readTurnMoves(ctx context.Context, taskID int64) (bool, error) {
 	if ps.agentSessions == nil || taskID == 0 {
-		return false
+		return false, nil
 	}
 	if l, held := ps.linkHolding(taskID); held {
 		r, ok := l.(interface{ Replays(taskID int64) bool })
 		if !ok || !r.Replays(taskID) {
-			return false
+			return false, nil
 		}
 	}
 	_, marked, err := ps.agentSessions.Turn(ctx, taskID)
-	return err == nil && marked
+	return marked, err
 }
 
 // pendingQuestion is a task's question still waiting for an answer.
