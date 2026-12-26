@@ -108,6 +108,20 @@ describe('SettingsCategory', () => {
   })
 })
 
+describe('HelpText', () => {
+  it('shows the rest behind More, each about its own setting', async () => {
+    const el = mount(() => [h(SettingRow, { label: 'Port', help: 'Usually 587.', more: 'Or 465.' }), h(SettingsCategory, { title: 'Mail', help: 'How it goes out.', more: 'By SMTP.' }), h(SettingsPanel, { title: 'SMTP', help: 'A server.', more: 'Of your own.' })])
+    const more = [...el.querySelectorAll('[data-test="help-more"]')]
+    expect(more.map((b) => b.getAttribute('aria-label'))).toEqual(['More about Port', 'More about Mail', 'More about SMTP'])
+    expect(el.textContent).not.toContain('Or 465.')
+    more[0].click()
+    await nextTick()
+    expect(more[0].parentElement.textContent).toBe('Usually 587. Or 465. Less')
+    expect([more[0].getAttribute('aria-expanded'), more[0].getAttribute('aria-label')]).toEqual(['true', 'Less about Port'])
+    expect(el.textContent).not.toContain('By SMTP.')
+  })
+})
+
 describe('SettingRow', () => {
   const row = (props, slots = {}) => mount(() => h(SettingRow, { label: 'Port', ...props }, {
     default: (f) => h('input', { id: f.id, 'aria-describedby': f.describedBy, 'aria-invalid': f.invalid }),

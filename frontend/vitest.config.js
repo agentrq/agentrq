@@ -210,6 +210,7 @@ export default defineConfig({
         'src/composables/useTerminalFit.js',
         'src/composables/useTerminalRenderer.js',
         'src/composables/useClearContext.js',
+        'src/composables/useConfigRefusal.js',
         'src/composables/useMachineFormat.js',
         'src/composables/useMachines.js',
         'src/composables/useMachineDetail.js',

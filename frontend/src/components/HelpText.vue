@@ -20,7 +20,7 @@ const open = ref(false)
 
 <template>
   <p class="text-quiet text-pretty">
-    <span :id="id">{{ help }}<template v-if="open"> {{ more }}</template></span>
+    <span :id="id">{{ help }}{{ open ? ` ${more}` : '' }}</span>
     <!-- Taller under a finger than it looks. -->
     <template v-if="more">{{ ' ' }}<button type="button" data-test="help-more" :aria-expanded="open" :aria-label="`${open ? 'Less' : 'More'} about ${label}`" @click="open = !open"
       class="relative after:absolute after:-inset-x-3 after:-inset-y-3 font-medium text-ink underline underline-offset-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25">{{ open ? 'Less' : 'More' }}</button></template>

@@ -159,7 +159,7 @@
  * The operator's config: one vertical tab per block of the server's config,
  * each a form built from the block as the database holds it.
  */
-import { computed, nextTick, onMounted, provide, reactive, ref, watch } from 'vue'
+import { computed, onMounted, provide, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import LoadingState from '../components/LoadingState.vue'
@@ -176,7 +176,8 @@ import { configWords } from '../utils/adminConfigHelp'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
-import { refusedSetting, settingLabel, settingPlace } from '../utils/settingName'
+import { settingLabel } from '../utils/settingName'
+import { useConfigRefusal } from '../composables/useConfigRefusal'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
@@ -244,7 +245,6 @@ function licenseMail(addon) {
 }
 
 /** What an entry of each list is called, by the list's path. */
-const LISTS = { 'regions.list': { noun: 'region' }, ...adminConfig().lists }
 
 const title = (key) => TITLES[key] ?? settingLabel(key)
 
@@ -324,46 +324,26 @@ const stored = (key) => blocks.value.find((b) => b.key === key).value
 const dirty = (key) => key !== CLUSTER && key !== HISTORY && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
 const copy = (v) => JSON.parse(JSON.stringify(v))
 
-// The setting the last save was refused for, marked at its field until it is
-// changed or saved again: { path, message, holder, field }. holder is the object
-// the field is in, so the mark stays with a list entry that moves.
-const refusal = ref(null)
-provide('configRefusal', refusal)
-const valueAt = (steps) => steps.reduce((v, k) => v?.[k], drafts)
-watch(() => refusal.value && JSON.stringify(refusal.value.holder[refusal.value.field]), (now, was) => {
-  if (was !== null && now !== null) refusal.value = null
-})
+const refusal = useConfigRefusal((key) => drafts[key])
 
 /**
- * Marks the setting a refused save of the block key named, says where it is in
- * the page's own words, and goes to its field. An error that names none says
- * its block only when another tab was opened meanwhile.
+ * Says where the setting a refused save of the block key named is, and goes to
+ * its field. An error that names none says its block only when another tab was
+ * opened meanwhile.
  */
 async function showRefusal(key) {
-  const named = refusedSetting(error.value)
-  const place = named?.path.startsWith(`${key}.`) && settingPlace(named.path, drafts[key], LISTS)
-  if (!place) {
-    if (error.value && active.value !== key) error.value = `${title(key)}: ${error.value}`
-    return
+  const said = refusal.mark(error.value, key)
+  if (said) {
+    error.value = `${title(key)}, ${said}`
+    return refusal.goTo()
   }
-  const steps = named.path.split('.')
-  refusal.value = { ...named, field: steps.pop(), holder: valueAt(steps) }
-  error.value = `${title(key)}, ${place}: ${named.message}`
-  await nextTick()
-  const field = document.getElementById(`config-input-${named.path}`)
-  field?.focus()
-  field?.scrollIntoView?.({ block: 'center' })
+  if (error.value && active.value !== key) error.value = `${title(key)}: ${error.value}`
 }
 
 function reset(key) {
   drafts[key] = copy(stored(key))
   error.value = ''
-  forgetRefusal(key)
-}
-
-/** Takes the mark of the block key's refused save away; another block's stays. */
-function forgetRefusal(key) {
-  if (refusal.value?.path.startsWith(`${key}.`)) refusal.value = null
+  refusal.forget(key)
 }
 
 /** Runs one call, saying what went wrong; false once the session has ended. */
@@ -408,7 +388,7 @@ async function load() {
     return
   }
   for (const b of list) drafts[b.key] = copy(b.value)
-  refusal.value = null
+  refusal.forget()
   blocks.value = list
   appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
   signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
@@ -424,7 +404,7 @@ function closeReason() {
 async function save(key) {
   asking.value = false
   const { revision } = blocks.value.find((b) => b.key === key)
-  forgetRefusal(key)
+  refusal.forget(key)
   const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
   if (!saved) return showRefusal(key)
   reason.value = ''

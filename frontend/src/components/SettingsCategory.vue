@@ -16,6 +16,8 @@ defineProps({
   help: { type: String, default: '' },
   // The rest of the help, behind "More".
   more: { type: String, default: '' },
+  // Its heading is the page's own already: said to a screen reader alone.
+  untitled: Boolean,
 })
 const helpId = `category-${useId()}`
 </script>
@@ -24,7 +26,7 @@ const helpId = `category-${useId()}`
   <fieldset :aria-describedby="help ? helpId : undefined" data-test="settings-category"
     class="min-w-0 py-5 border-t border-line first:border-t-0 last:pb-0">
     <!-- Floated, or a browser draws a legend across its fieldset's border. -->
-    <legend class="float-left w-full"><h3 class="text-sm/6 font-bold text-ink">{{ title }}</h3></legend>
+    <legend :class="untitled ? 'sr-only' : 'float-left w-full'"><h3 class="text-sm/6 font-bold text-ink">{{ title }}</h3></legend>
     <div class="clear-both">
       <p v-if="name" data-test="setting-name" class="font-mono text-[10px]/4 text-quiet break-all">{{ name }}</p>
       <HelpText v-if="help" :key="help" data-test="setting-help" :id="helpId" class="text-xs/5" :help="help" :more="more" :label="title" />

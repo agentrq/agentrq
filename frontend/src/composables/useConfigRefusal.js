@@ -1,0 +1,53 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+import { nextTick, provide, ref, watch } from 'vue'
+import { adminConfig } from '../addons'
+import { refusedSetting, settingPlace } from '../utils/settingName'
+
+const LISTS = { 'regions.list': { noun: 'region' }, ...adminConfig().lists }
+
+/**
+ * The setting the last save of a config block was refused for, marked at its
+ * field by AdminConfigFields until it is changed or saved again: { path,
+ * message, holder, field }. holder is the object the field is in, so the mark
+ * stays with a list entry that moves. draftOf(key) is the block being edited.
+ */
+export function useConfigRefusal(draftOf) {
+  const refusal = ref(null)
+  provide('configRefusal', refusal)
+  watch(() => refusal.value && JSON.stringify(refusal.value.holder[refusal.value.field]), (now, was) => {
+    if (was !== null && now !== null) refusal.value = null
+  })
+
+  return {
+    /**
+     * Marks the setting the server's error for the block key names, and says it
+     * in the page's own words, as "Europe, Name: it must be set."; '' when it
+     * names none.
+     */
+    mark(error, key) {
+      const named = refusedSetting(error)
+      const place = named?.path.startsWith(`${key}.`) && settingPlace(named.path, draftOf(key), LISTS)
+      if (!place) return ''
+      const steps = named.path.split('.').slice(1)
+      refusal.value = { ...named, field: steps.pop(), holder: steps.reduce((v, k) => v[k], draftOf(key)) }
+      return `${place}: ${named.message}`
+    },
+
+    /** Goes to the field of the setting marked. */
+    async goTo() {
+      const { path } = refusal.value
+      await nextTick()
+      const field = document.getElementById(`config-input-${path}`)
+      field?.focus()
+      field?.scrollIntoView?.({ block: 'center' })
+    },
+
+    /** Takes the mark away, of any block or of the block key alone. */
+    forget(key) {
+      if (!key || refusal.value?.path.startsWith(`${key}.`)) refusal.value = null
+    },
+  }
+}

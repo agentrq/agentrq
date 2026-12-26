@@ -133,8 +133,8 @@ export const CONFIG_HELP = {
 
   pano: 'The Pano: markdown docs shared by every workspace of an account.',
   'pano.storage': { help: FILES, more: publicReads('pano') },
-  'pano.defaultTtlDays': { help: 'How long a doc lives after its last save when its writer does not say.', more: 'Never longer than the most days a doc may live. Left empty, as long as that.', unit: 'days', empty: 'The most' },
-  'pano.maxTtlDays': { help: 'The most a doc may live after its last save. A save asking for more is refused.', unit: 'days', empty: '365' },
+  'pano.defaultTtlDays': { help: 'How long a doc lives after its last save when its writer does not say.', more: 'Never longer than the most days a doc may live. Left empty, as long as that.', empty: 'The most' },
+  'pano.maxTtlDays': { help: 'The most a doc may live after its last save. A save asking for more is refused.', empty: '365' },
 
   hooks: 'Hooks turn requests from outside services, such as a CI, into events.',
   'hooks.storage': { help: FILES, more: 'In the bucket they are under hooks/. They are never public.' },

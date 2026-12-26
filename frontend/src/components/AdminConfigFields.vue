@@ -26,10 +26,10 @@
         <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" />
       </SettingsCategory>
 
-      <SettingsCategory v-else-if="isList(key, fields[key])" class="mt-4 first:mt-0" data-test="config-list" :title="list(key).label || label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more">
+      <SettingsCategory v-else-if="isList(key, fields[key])" class="mt-4 first:mt-0" data-test="config-list" :untitled="orderedKeys.length === 1 && !path.includes('.')" :title="list(key).label || label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more">
         <!-- Keyed by the entry, not its place: what is revealed or uploading stays with it. -->
         <SettingsEntry v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item" :name="entryName(key, item) || `New ${list(key).noun}`"
-          :note="entryName(key, item) && item.id !== entryName(key, item) ? item.id : ''" :open="isOpen(key, item, i)" @update:open="opened.set(entryKey(item, i), $event)">
+          :note="item.id === entryName(key, item) ? '' : item.id" :open="opened.get(entryKey(item, i))" @update:open="opened.set(entryKey(item, i), $event)">
           <AdminConfigFields :fields="item" :original="storedEntry(original[key], item)" :path="`${path}.${key}.${i}`"
             :renamed="renamed || isRenamed(item)" :order="Object.keys(list(key).fields ?? {})" />
           <button type="button" data-test="config-list-remove" @click="remove(key, i, $event)"
@@ -371,10 +371,9 @@ function list(key) {
 }
 const isList = (key, value) => Array.isArray(value) && !!list(key)
 
-// The entries opened and closed by hand or for a refusal, by entryKey. One not
-// stored yet starts open: it is there to be filled in.
+// Which entries are open, by entryKey: one just added, to be filled in, one
+// opened by hand and one a save was refused for.
 const opened = reactive(new Map())
-const isOpen = (key, item, i) => opened.get(entryKey(item, i)) ?? !Object.keys(storedEntry(props.original[key], item)).length
 
 const within = (value, holder) => value !== null && typeof value === 'object' && (toRaw(value) === toRaw(holder) || Object.values(value).some((v) => within(v, holder)))
 
@@ -405,8 +404,8 @@ async function remove(key, i, { currentTarget }) {
   ;(next.querySelector('[data-test="settings-entry-toggle"]') ?? next).focus()
 }
 
-/** What an entry is called in its heading. */
-const entryName = (key, item) => item[list(key).title ?? 'name']
+/** What an entry is called in its heading: by its name, or by its id without one. */
+const entryName = (key, item) => item[list(key).title ?? 'name'] || item.id
 
 const { addToast } = useToasts()
 
