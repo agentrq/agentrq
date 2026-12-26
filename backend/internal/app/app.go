@@ -66,6 +66,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ddos"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ratelimit"
+	"github.com/agentrq/agentrq/backend/internal/handler/authzanswer"
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
 	"github.com/agentrq/agentrq/backend/internal/handler/health"
 	handlermcp "github.com/agentrq/agentrq/backend/internal/handler/mcp"
@@ -568,7 +569,7 @@ func New(cfg Config) (*App, error) {
 	// The login page says there is no sign-in with a provider where accounts
 	// are kept that only one would open.
 	noProviders := signInAddOn == nil && unused.Accounts > 0
-	warnRootToken(cfg, signInAddOn, signInOff)
+	access.WarnRootToken(cfg.Auth.RootAccessToken, signInAddOn != nil, signInOff)
 	// And one answer to what that person may do, asked by every door a
 	// session opens; nil, without an add-on that gives it, says yes.
 	checker := authz.New(addOnAuthz(addOns), recheckEvery)
@@ -1442,13 +1443,13 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		// is not there, and an add-on failing too.
 		scope, objects := access.StreamQuestion(workspaceID)
 		if refused, err := checker.Allow(r.Context(), who, scope, objects...); err != nil {
-			authz.Answer(w, r, audit.RequestSourceAPI, userID, scope, refused, err)
+			authzanswer.Answer(w, r, audit.RequestSourceAPI, userID, scope, refused, err)
 			return
 		}
 		if workspaceID != 0 {
 			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
 				if checker != nil {
-					authz.NotFound(w)
+					authzanswer.NotFound(w)
 					return
 				}
 				http.Error(w, "Forbidden", http.StatusForbidden)

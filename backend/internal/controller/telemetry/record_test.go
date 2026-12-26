@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	telemetryrepo "github.com/agentrq/agentrq/backend/internal/repository/telemetry"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/glebarez/sqlite"
@@ -242,7 +243,7 @@ func TestRecordMCPClient(t *testing.T) {
 func TestWorker_FlushErrorDropsBatch(t *testing.T) {
 	db := openMemDB(t) // no telemetries table
 	c := &controller{
-		db:        &memDBConn{db: db},
+		repo:      telemetryrepo.New(&memDBConn{db: db}),
 		queue:     make(chan model.Telemetry, 10),
 		stop:      make(chan struct{}),
 		batchSize: 1,

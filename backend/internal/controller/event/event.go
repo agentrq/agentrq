@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
@@ -58,7 +59,7 @@ type (
 		Client audit.Client
 		// Task is the task to store, nil for an add-on's target; Announce
 		// tells of it once stored.
-		Task     *model.Task
+		Task     *entity.Task
 		Announce func(ctx context.Context)
 		// Make has the add-on make its work, nil for a task. Its error is
 		// logged already: the add-on refused, or could not.
@@ -134,7 +135,7 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 			toMake = append(toMake, w)
 			continue
 		}
-		tasks, stored = append(tasks, *w.Task), append(stored, w)
+		tasks, stored = append(tasks, mapper.FromTaskEntityToTaskModel(*w.Task)), append(stored, w)
 	}
 	if len(tasks) > 0 {
 		// Every trigger and step of an account's event is that account's.
@@ -246,7 +247,7 @@ func (c *controller) Prepare(ctx context.Context, ev entity.EventPublishedPayloa
 }
 
 // announce tells of a task an event made.
-func (c *controller) announce(ctx context.Context, task model.Task) {
+func (c *controller) announce(ctx context.Context, task entity.Task) {
 	c.pubsub.Publish(ctx, pubsub.PublishRequest{
 		PubSubID: entity.PubSubTopicCRUD,
 		Event: entity.CRUDEvent{
@@ -312,17 +313,17 @@ func (c *controller) prepareSteps(ctx context.Context, ev entity.EventPublishedP
 // triggeredTask is the task a trigger into a workspace makes of ev, false when
 // it makes none; kind is what the log calls the trigger's id. An error is a
 // read that failed, which may pass later.
-func (c *controller) triggeredTask(ctx context.Context, trigger model.EventTrigger, kind string, ev entity.EventPublishedPayload, faqText string) (model.Task, bool, error) {
+func (c *controller) triggeredTask(ctx context.Context, trigger model.EventTrigger, kind string, ev entity.EventPublishedPayload, faqText string) (entity.Task, bool, error) {
 	title := renderTitle(trigger.Title, ev)
 	if title == "" {
 		zlog.Warn().Int64(kind, trigger.ID).Msg("[event-consumer] rendered title is empty, skipping")
-		return model.Task{}, false, nil
+		return entity.Task{}, false, nil
 	}
 	body := renderTemplate(trigger.Body, ev.Payload, faqText)
 
 	ws, ok, err := c.targetWorkspace(ctx, trigger.WorkspaceID, kind, trigger.ID)
 	if !ok {
-		return model.Task{}, false, err
+		return entity.Task{}, false, err
 	}
 
 	// The ID is claimed before the body is built so the instruction can tell the
@@ -340,7 +341,7 @@ func (c *controller) triggeredTask(ctx context.Context, trigger model.EventTrigg
 			})
 		} else {
 			if !errors.Is(evErr, base.ErrNotFound) {
-				return model.Task{}, false, fmt.Errorf("read chained event: %w", evErr)
+				return entity.Task{}, false, fmt.Errorf("read chained event: %w", evErr)
 			}
 			zlog.Warn().Err(evErr).Int64("emitEventID", trigger.EmitEventID).Int64(kind, trigger.ID).
 				Msg("[event-consumer] failed to resolve chained event, on-completion publishEvent instruction omitted")
@@ -348,7 +349,7 @@ func (c *controller) triggeredTask(ctx context.Context, trigger model.EventTrigg
 	}
 
 	now := time.Now()
-	return model.Task{
+	return entity.Task{
 		ID:               taskID,
 		CreatedAt:        now,
 		UpdatedAt:        now,

@@ -5,16 +5,20 @@
 package authz
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
@@ -149,23 +153,23 @@ func TestWatch(t *testing.T) {
 	})
 }
 
-func TestAnswer(t *testing.T) {
-	r := httptest.NewRequest(http.MethodGet, "/x", nil)
-	workspace := Object{Type: addon.ObjectWorkspace, ID: 1}
-	for _, tc := range []struct {
-		o    Object
-		err  error
-		code int
-		body string
-	}{
-		{Object{}, ErrForbidden, http.StatusForbidden, ErrForbidden.Error()},
-		{workspace, ErrForbidden, http.StatusNotFound, "not found"},
-		{workspace, ErrUnavailable, http.StatusServiceUnavailable, ErrUnavailable.Error()},
+// A refusal's audit line names who was refused, for what and about what.
+func TestRefused(t *testing.T) {
+	var log bytes.Buffer
+	old := zlog.Logger
+	zlog.Logger = zerolog.New(&log)
+	t.Cleanup(func() { zlog.Logger = old })
+
+	for o, about := range map[Object]string{
+		{Type: addon.ObjectWorkspace, ID: 1}: `"object_type":"workspace","object_id":"` + monoflake.ID(1).String() + `"`,
+		{}:                                   "",
 	} {
-		w := httptest.NewRecorder()
-		Answer(w, r, audit.RequestSourceAPI, "u", "a:read", tc.o, tc.err)
-		if w.Code != tc.code || w.Body.String() != tc.body+"\n" {
-			t.Errorf("%v about %v: %d %s", tc.err, tc.o, w.Code, w.Body)
+		log.Reset()
+		Refused(httptest.NewRequest(http.MethodGet, "/x", nil), audit.RequestSourceAPI, "u", "a:read", o)
+		got := log.String()
+		if !strings.Contains(got, `"user_id":"u","scope":"a:read"`) || !strings.Contains(got, about) ||
+			strings.Contains(got, "object_") != (about != "") {
+			t.Errorf("refusing %+v logged %s", o, got)
 		}
 	}
 }

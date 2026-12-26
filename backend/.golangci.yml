@@ -77,10 +77,6 @@ linters:
             - "!$test"
             - "!**/internal/controller/crud/addon_skills.go"
             - "!**/internal/controller/crud/addons.go"
-            - "!**/internal/controller/crud/event.go"
-            - "!**/internal/controller/crud/skill.go"
-            - "!**/internal/controller/siteshare/tools.go"
-            - "!**/internal/controller/telemetry/telemetry.go"
           deny:
             - pkg: database/sql
               desc: "a controller runs no SQL: use a repository"
@@ -88,10 +84,93 @@ linters:
               desc: "a controller runs no SQL: use a repository"
             - pkg: gorm.io/gorm
               desc: "a controller runs no SQL: use a repository"
+        controller-models:
+          # A new controller file works on entities: a mapper turns each
+          # answer of a repository into one, and each entity into a row.
+          files:
+            - "**/internal/controller/**"
+            - "!$test"
+            - "!**/internal/controller/accountids/accountids.go"
+            - "!**/internal/controller/addonread/addonread.go"
+            - "!**/internal/controller/agentlaunch/agentlaunch.go"
+            - "!**/internal/controller/agentlaunch/signin.go"
+            - "!**/internal/controller/agenttask/agenttask.go"
+            - "!**/internal/controller/agenttask/messages.go"
+            - "!**/internal/controller/agenttask/notes.go"
+            - "!**/internal/controller/agenttask/plans.go"
+            - "!**/internal/controller/agenttask/sessions.go"
+            - "!**/internal/controller/agenttask/tool_calls.go"
+            - "!**/internal/controller/agentworkspace/agentworkspace.go"
+            - "!**/internal/controller/agentworkspace/memory.go"
+            - "!**/internal/controller/agentworkspace/notes.go"
+            - "!**/internal/controller/appadmin/appadmin.go"
+            - "!**/internal/controller/appconfig/adopt.go"
+            - "!**/internal/controller/appconfig/appconfig.go"
+            - "!**/internal/controller/appconfig/history.go"
+            - "!**/internal/controller/claudeterminal/claudeterminal.go"
+            - "!**/internal/controller/crud/a2ui_action.go"
+            - "!**/internal/controller/crud/account_deletion.go"
+            - "!**/internal/controller/crud/account_export.go"
+            - "!**/internal/controller/crud/account_setting.go"
+            - "!**/internal/controller/crud/account_skill.go"
+            - "!**/internal/controller/crud/addon_skills.go"
+            - "!**/internal/controller/crud/addons.go"
+            - "!**/internal/controller/crud/agent_activity.go"
+            - "!**/internal/controller/crud/crud.go"
+            - "!**/internal/controller/crud/elicitation.go"
+            - "!**/internal/controller/crud/event.go"
+            - "!**/internal/controller/crud/git_sync.go"
+            - "!**/internal/controller/crud/github.go"
+            - "!**/internal/controller/crud/gitlab.go"
+            - "!**/internal/controller/crud/machine.go"
+            - "!**/internal/controller/crud/machine_manage.go"
+            - "!**/internal/controller/crud/memory.go"
+            - "!**/internal/controller/crud/message_writers.go"
+            - "!**/internal/controller/crud/oauth_consent.go"
+            - "!**/internal/controller/crud/pano.go"
+            - "!**/internal/controller/crud/preset.go"
+            - "!**/internal/controller/crud/session.go"
+            - "!**/internal/controller/crud/skill.go"
+            - "!**/internal/controller/crud/skill_backfill.go"
+            - "!**/internal/controller/crud/skill_links.go"
+            - "!**/internal/controller/crud/snapshot.go"
+            - "!**/internal/controller/crud/task.go"
+            - "!**/internal/controller/crud/task_choice.go"
+            - "!**/internal/controller/crud/task_follow_up.go"
+            - "!**/internal/controller/crud/task_fork.go"
+            - "!**/internal/controller/crud/task_handoff.go"
+            - "!**/internal/controller/crud/task_latency.go"
+            - "!**/internal/controller/crud/user.go"
+            - "!**/internal/controller/crud/workflow.go"
+            - "!**/internal/controller/crud/workflow_text_controller.go"
+            - "!**/internal/controller/crud/workspace.go"
+            - "!**/internal/controller/crud/workspace_fork.go"
+            - "!**/internal/controller/event/event.go"
+            - "!**/internal/controller/hook/delivery.go"
+            - "!**/internal/controller/hook/hook.go"
+            - "!**/internal/controller/hook/registration.go"
+            - "!**/internal/controller/livestream/livestream.go"
+            - "!**/internal/controller/machine/auth.go"
+            - "!**/internal/controller/machine/kill.go"
+            - "!**/internal/controller/nodelease/nodelease.go"
+            - "!**/internal/controller/notification/notification.go"
+            - "!**/internal/controller/push/push.go"
+            - "!**/internal/controller/rekey/dev_key.go"
+            - "!**/internal/controller/rekey/rekey.go"
+            - "!**/internal/controller/siteshare/store.go"
+            - "!**/internal/controller/siteshare/tools.go"
+            - "!**/internal/controller/slack/slack.go"
+            - "!**/internal/controller/slack/teams.go"
+            - "!**/internal/controller/slackevents/slackevents.go"
+            - "!**/internal/controller/taskagent/taskagent.go"
+            - "!**/internal/controller/telemetry/telemetry.go"
+            - "!**/internal/controller/terminalaccess/terminalaccess.go"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/model
+              desc: "a controller works on entities: map the repository's answer"
         repositories:
           files:
             - "**/internal/repository/**"
-            - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq/backend/internal/data/entity
               desc: "a repository works on models, never entities"
@@ -293,7 +372,6 @@ linters:
             - "**/internal/service/cluster*/**"
             - "**/internal/service/pglisten/**"
             - "**/internal/service/hosts/**"
-            - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq/backend/internal/controller
               desc: "a service never calls a controller"
@@ -319,7 +397,6 @@ linters:
             - "**/internal/repository/cluster*/**"
             - "**/internal/repository/nodelease/**"
             - "**/internal/repository/slackevents/**"
-            - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq/backend/internal/data/entity
               desc: "a repository works on models, never entities"
@@ -334,6 +411,18 @@ linters:
     forbidigo:
       analyze-types: true
       forbid:
+        # A *gorm.DB handed around above the repositories runs no query there.
+        - pattern: ^gorm\.DB\.(Raw|Exec|Find|FindInBatches|First|FirstOrCreate|FirstOrInit|Last|Take|Create|CreateInBatches|Save|Update|Updates|UpdateColumn|UpdateColumns|Delete|Count|Pluck|Scan|ScanRows|Row|Rows|Association|AutoMigrate|Migrator)$
+          pkg: ^gorm\.io/gorm$
+          msg: "a query belongs in a repository"
+        # The same query through gorm's generic form, gorm.G[T](db).
+        - pattern: ^gorm\.G$
+          pkg: ^gorm\.io/gorm$
+          msg: "a query belongs in a repository"
+        # And the one db.DB() gives, which needs no import of database/sql.
+        - pattern: ^sql\.(DB|Tx|Conn|Stmt)\.(Exec|Query|QueryRow|Prepare)(Context)?$
+          pkg: ^database/sql$
+          msg: "a query belongs in a repository"
         - pattern: ^errors\.New$
           msg: "errors are constants: type err string; const ErrX err = \"...\", and fmt.Errorf(\"%w: ...\", ErrX, v) for detail"
 
@@ -343,3 +432,12 @@ linters:
       # its tests.
       - linters: [forbidigo]
         path: _test\.go
+      # The query ban is for the layers above the repositories and the
+      # add-ons' API. The files after it ran their queries before the ban: add
+      # none.
+      - linters: [forbidigo]
+        text: a query belongs in a repository
+        path-except: ^(internal/(app|controller|handler|mapper|service)/|addon/[^/]+\.go$)
+      - linters: [forbidigo]
+        text: a query belongs in a repository
+        path: ^internal/app/(migrate|team_skill_handover)\.go$

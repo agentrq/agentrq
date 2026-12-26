@@ -5,6 +5,8 @@
 package model
 
 import (
+	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -237,6 +239,58 @@ func TestFromTaskModelToTaskEntityMovesBucketLinks(t *testing.T) {
 	for _, atts := range [][]entity.Attachment{got.Attachments, got.Messages[0].Attachments} {
 		if len(atts) != 2 || atts[0].URL != "https://app/storage/artifacts/k" || atts[1].URL != "https://elsewhere/c" {
 			t.Errorf("attachments = %+v", atts)
+		}
+	}
+}
+
+// A task must come back from its entity as the row it was: a field the two
+// mappers leave out is lost when a controller hands a task on.
+func TestTaskRoundTripKeepsTheRow(t *testing.T) {
+	// Rows of their own, or worked out on a read: the row has no column here.
+	own := map[string]bool{"Messages": true, "ToolCalls": true, "ToolCallCount": true}
+	var want model.Task
+	v := reflect.ValueOf(&want).Elem()
+	for i := range v.NumField() {
+		f, name := v.Field(i), v.Type().Field(i).Name
+		if own[name] {
+			continue
+		}
+		switch f.Interface().(type) {
+		case time.Time:
+			f.Set(reflect.ValueOf(at))
+		case *time.Time:
+			f.Set(reflect.ValueOf(&at))
+		case datatypes.JSON:
+			f.Set(reflect.ValueOf(datatypes.JSON(`[{"id":"a","filename":"f","mimeType":"m"}]`)))
+		default:
+			switch f.Kind() {
+			case reflect.String:
+				f.SetString(name)
+			case reflect.Bool:
+				f.SetBool(true)
+			case reflect.Float64:
+				f.SetFloat(float64(i + 1))
+			case reflect.Int, reflect.Int16, reflect.Int64:
+				f.SetInt(int64(i + 1))
+			default:
+				t.Fatalf("%s is a %s: give it a value here", name, f.Type())
+			}
+		}
+	}
+	got := FromTaskEntityToTaskModel(FromTaskModelToTaskEntity(want))
+	got.Messages, got.ToolCalls = nil, nil
+	g := reflect.ValueOf(got)
+	for i := range v.NumField() {
+		name := v.Type().Field(i).Name
+		if name == "Attachments" {
+			var a, b []entity.Attachment
+			if err := errors.Join(json.Unmarshal(want.Attachments, &a), json.Unmarshal(got.Attachments, &b)); err != nil || !reflect.DeepEqual(a, b) {
+				t.Errorf("Attachments: %s became %s, %v", want.Attachments, got.Attachments, err)
+			}
+			continue
+		}
+		if !reflect.DeepEqual(v.Field(i).Interface(), g.Field(i).Interface()) {
+			t.Errorf("%s: %v became %v", name, v.Field(i).Interface(), g.Field(i).Interface())
 		}
 	}
 }

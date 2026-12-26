@@ -49,6 +49,13 @@ const (
 	ErrCommit err = "the commit failed"
 )
 
+// gorm's own errors, which some writes and reads answer unwrapped: named here
+// so that what reads a repository's answer need not import gorm.
+var (
+	ErrDuplicatedKey = gorm.ErrDuplicatedKey
+	ErrNoRow         = gorm.ErrRecordNotFound
+)
+
 type Repository interface {
 	// Workspace
 	CreateWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error)
