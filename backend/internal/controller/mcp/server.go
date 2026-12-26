@@ -790,6 +790,9 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	if t.Assignee == "human" {
 		return
 	}
+	if t.Status == "ongoing" {
+		ps.noteMessaged(t)
+	}
 	agentID := t.ChosenAgentID
 	switch {
 	case agentID == 0 && t.Status == "notstarted":

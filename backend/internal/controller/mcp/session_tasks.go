@@ -26,8 +26,8 @@ import (
 // allow-all may answer it is allowsAll's to say, which asks for more.
 
 // takenTask is a task a session set ongoing itself, the agent it named then (0:
-// none), which take up it was, and whether a helper, such as agentrq-ws, took it
-// up for some agent here.
+// none), which take up it was, and whether it was for some agent here rather than
+// its own: by a helper, such as agentrq-ws, or by a person's message.
 type takenTask struct {
 	id, agentID int64
 	n           uint64
@@ -85,7 +85,7 @@ func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, f
 	}
 	ps.sessionTasksMu.Lock()
 	defer ps.sessionTasksMu.Unlock()
-	if from != nil && (ps.placeLocked(sessID) != from.from || ps.takenSinceLocked(sessID, t.ID, from.takeUps)) {
+	if from != nil && (ps.placeLocked(sessID) != from.from || ps.takenSinceLocked(sessID, t.ID, from.takeUps, 0)) {
 		return
 	}
 	ps.sessionTasks[sessID] = t.ID
@@ -183,8 +183,22 @@ func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agent
 	return ps.surelyStillOn(ctx, sessID, t)
 }
 
-// helperTookLater reports whether a helper, such as agentrq-ws, set another task
-// ongoing after own was taken up that is still ongoing and may be this session's: its
+// noteMessaged notes an ongoing task a person's message was sent for: its agent
+// may turn to it at once, without setting it ongoing again.
+func (ps *WorkspaceServer) noteMessaged(t entity.Task) {
+	const person = "" // no session has this id
+	ps.sessionTasksMu.Lock()
+	defer ps.sessionTasksMu.Unlock()
+	if ps.sessionTaken == nil {
+		ps.sessionTaken = map[string][]takenTask{}
+	}
+	ps.takeUps++
+	ps.sessionTaken[person] = append(slices.DeleteFunc(ps.sessionTaken[person], func(k takenTask) bool { return k.id == t.ID }),
+		takenTask{id: t.ID, agentID: t.ChosenAgentID, n: ps.takeUps, helper: true})
+}
+
+// helperTookLater reports whether a helper, or a person's message, set another
+// task ongoing after own was taken up that is still ongoing and may be this session's: its
 // agent may be running that one now. True when that cannot be read.
 func (ps *WorkspaceServer) helperTookLater(ctx context.Context, sessID string, own takenTask) bool {
 	later := map[int64]bool{}
@@ -214,18 +228,22 @@ func (ps *WorkspaceServer) streamedSince(sessID string) {
 
 // takenByAnotherSince reports whether another session took a task up after this
 // one was first seen: then it is not one this session had before a reconnect.
-func (ps *WorkspaceServer) takenByAnotherSince(sessID string, taskID int64) bool {
+// An agent the task was moved from since does not count.
+func (ps *WorkspaceServer) takenByAnotherSince(sessID string, t entity.Task) bool {
 	ps.sessionTasksMu.RLock()
 	defer ps.sessionTasksMu.RUnlock()
 	since, seen := ps.sessionSince[sessID]
-	return seen && ps.takenSinceLocked(sessID, taskID, since)
+	return seen && ps.takenSinceLocked(sessID, t.ID, since, t.ChosenAgentID)
 }
 
 // takenSinceLocked reports whether another session than sessID took a task up
-// after take up since. The caller holds sessionTasksMu.
-func (ps *WorkspaceServer) takenSinceLocked(sessID string, taskID int64, since uint64) bool {
+// after take up since, for the agent agentID or one not known. The caller holds
+// sessionTasksMu.
+func (ps *WorkspaceServer) takenSinceLocked(sessID string, taskID int64, since uint64, agentID int64) bool {
 	for id, tasks := range ps.sessionTaken {
-		if id != sessID && slices.ContainsFunc(tasks, func(k takenTask) bool { return k.id == taskID && k.n > since && !k.helper }) {
+		if id != sessID && slices.ContainsFunc(tasks, func(k takenTask) bool {
+			return k.id == taskID && k.n > since && !k.helper && (agentID == 0 || k.agentID == 0 || k.agentID == agentID)
+		}) {
 			return true
 		}
 	}
@@ -249,7 +267,7 @@ func (ps *WorkspaceServer) allowsAllRequest(ctx context.Context, requestID strin
 // Without it a run left on allow-all would stop to ask after every restart.
 func (ps *WorkspaceServer) surelyStillOn(ctx context.Context, sessID string, t entity.Task) bool {
 	return t.Status == "ongoing" && ps.names(sessID, t) && !ps.attachedElsewhere(sessID, t.ChosenAgentID) &&
-		!ps.takenByAnotherSince(sessID, t.ID) && !ps.maybeOnAnother(ctx, sessID, t)
+		!ps.takenByAnotherSince(sessID, t) && !ps.maybeOnAnother(ctx, sessID, t)
 }
 
 // maybeOnAnother reports whether another ongoing task than t may be the

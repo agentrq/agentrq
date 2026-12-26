@@ -11,6 +11,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
+	mock_auth "github.com/agentrq/agentrq/backend/internal/service/mocks/auth"
+	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -302,6 +304,70 @@ func TestAReplyNeverTakesATaskFromAnotherSession(t *testing.T) {
 	b.replyTo(t, taskA)
 	if mine, theirs := b.ps.sessionTaken["sess-agent"], b.ps.sessionTaken["sess-two"]; len(mine) != 0 || len(theirs) != 1 {
 		t.Errorf("taken by this session %+v and by the other %+v, want only the other", mine, theirs)
+	}
+}
+
+// A person's message on another task may turn the agent to it at once: until
+// that is closed, or the agent says what it is on, the allow-all of the one it
+// took up before does not answer.
+func TestAMessageOnAnotherTaskStopsAllowAll(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		on      int64
+		then    func(*testing.T, *taskBoard)
+		unasked bool
+	}{
+		{"on another", taskB, nil, false},
+		{"on its own", taskA, nil, true},
+		{"on another, closed since", taskB, func(t *testing.T, b *taskBoard) { b.setStatus(t, taskB, "completed") }, true},
+		{"on another, its own set ongoing since", taskB, func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing") }, true},
+		{"on another agent's", taskB, func(_ *testing.T, b *taskBoard) { b.task(taskB).ChosenAgentID = agentID("codex") }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
+			b.ps.SetAgentSessions(&fakeSessions{})
+			tokens := mock_auth.NewMockTokenService(gomock.NewController(t))
+			tokens.EXPECT().ValidateToken(gomock.Any()).Return(nil, errNotTheRealThing).AnyTimes()
+			b.ps.tokenSvc = tokens
+			b.setStatus(t, taskB, "ongoing")
+			b.setStatus(t, taskB, "completed")
+			b.setStatus(t, taskA, "ongoing")
+			b.task(tc.on).Status = "ongoing"
+			b.ps.SendChannelNotification(context.Background(), tc.on, "and this?")
+			if tc.then != nil {
+				tc.then(t, b)
+			}
+			b.ps.sessionTasksMu.Lock()
+			b.ps.sessionTasks["sess-agent"] = taskA // closing B leaves it there or not; the rule is about A
+			b.ps.sessionTasksMu.Unlock()
+			b.runCommand(t)
+			if tc.unasked {
+				b.wantUnasked(t, taskA)
+				return
+			}
+			b.wantAsked(t, taskA)
+		})
+	}
+}
+
+// A message noted before any take up stops nothing by itself.
+func TestAMessageBeforeAnyTakeUp(t *testing.T) {
+	b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")))
+	b.ps.noteMessaged(*b.task(taskA))
+	b.runCommand(t)
+	b.wantUnasked(t, taskA)
+}
+
+// A task moved here from an agent that left is this one's, whoever took it up.
+func TestATaskMovedFromAnAgentThatLeft(t *testing.T) {
+	for from, trusted := range map[string]bool{"codex": true, "claude-code": false} {
+		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")))
+		b.ps.streamOpened(context.Background(), "sess-agent")
+		b.ps.takeUps++
+		b.ps.sessionTaken = map[string][]takenTask{"sess-gone": {{id: taskA, agentID: agentID(from), n: b.ps.takeUps}}}
+		if got := b.ps.surelyStillOn(context.Background(), "sess-agent", *b.task(taskA)); got != trusted {
+			t.Errorf("taken up by %s: trusted %v, want %v", from, got, trusted)
+		}
 	}
 }
 
