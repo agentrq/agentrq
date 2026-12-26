@@ -18,11 +18,11 @@ import {
   touchCacheEntry,
   withinSizeCap,
 } from './composables/useAttachmentCache'
-import { PERSON_CACHES } from './utils/personCaches'
+import { PERSON_CACHES, PUSH_LAPSED_CACHE } from './utils/personCaches'
 import { claimOpenPages, precacheProgressPlugin, precacheTotal } from './composables/usePwaUpdateProgress'
 import { appPath, openNotificationUrl } from './composables/useNotificationClick'
 import { refreshBadge } from './composables/useAppBadge'
-import { shouldShowPush } from './composables/usePushDisplay'
+import { pushContent, shouldShowPush } from './composables/usePushDisplay'
 
 claimOpenPages(self)
 
@@ -150,20 +150,24 @@ async function forgetWorkspace(workspaceId) {
   for (const url of attachmentUrlsForWorkspace(urls, workspaceId)) await cache.delete(url)
 }
 
-self.addEventListener('push', event => {
-  const data = event.data?.json() ?? {}
-  const title = data.title || 'AgentRQ'
-  const options = {
-    body: data.body || '',
+async function showPush(data) {
+  const lapsed = await caches.has(PUSH_LAPSED_CACHE).catch(() => false)
+  const { title, body, url, tag } = pushContent(data, lapsed, appPath(self.registration.scope))
+  if (!await shouldShowPush(self.clients, url, self.navigator.userAgent)) return
+  await self.registration.showNotification(title, {
+    body,
     icon: appPath(self.registration.scope, 'pwa-192x192.png'),
     badge: appPath(self.registration.scope, 'pwa-192x192.png'),
-    data: { url: data.url || appPath(self.registration.scope) },
-    tag: data.tag || 'agentrq',
+    data: { url },
+    tag,
     renotify: true,
-  }
+  })
+}
+
+self.addEventListener('push', event => {
+  const data = event.data?.json() ?? {}
   event.waitUntil(Promise.all([
-    shouldShowPush(self.clients, data.url, self.navigator.userAgent)
-      .then((show) => show && self.registration.showNotification(title, options)),
+    showPush(data),
     refreshBadge(fetch, self.registration.scope, self.navigator),
   ]))
 })

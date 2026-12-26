@@ -142,6 +142,7 @@ describe('the shell\'s streams and the session', () => {
   ])('says they are still signed in when the server %s', async (_, answer) => {
     await mount()
     fetch.mockImplementation(answer)
+    localStorage.setItem('agentrq:queued:w1:t1', '[{"id":1}]')
     const { useToasts } = await import('../src/composables/useToasts')
 
     await shell.signOut()
@@ -149,7 +150,46 @@ describe('the shell\'s streams and the session', () => {
     expect(nav.push).not.toHaveBeenCalledWith('/login')
     expect(reopenStreams).not.toHaveBeenCalled()
     expect(useToasts().toasts.value.at(-1).message).toContain('still signed in')
-    expect(localStorage.getItem('agentrq:signedIn')).toBe('u1')
+    expect(localStorage.getItem('agentrq:queued:w1:t1')).not.toBeNull()
+  })
+
+  const inBody = (text) => [...document.body.querySelectorAll('button')].find((b) => b.textContent.trim() === text)
+  const chooseLogOut = async () => {
+    await mount()
+    document.body.querySelector('button[aria-expanded] span.leading-4').closest('button').click()
+    await nextTick()
+    inBody('Log out').click()
+    await settle()
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0))
+
+  it('logs out at once with nothing queued', async () => {
+    await chooseLogOut()
+    expect(nav.push).toHaveBeenCalledWith('/login')
+  })
+
+  it.each([
+    ['[{"id":1}]', '1 unsent message still'],
+    ['[{"id":1},{"id":2}]', '2 unsent messages still'],
+  ])('asks before logging out deletes %s', async (queue, words) => {
+    localStorage.setItem('agentrq:queued:w1:t1', queue)
+    await chooseLogOut()
+    expect(document.body.querySelector('[role="dialog"]').textContent).toContain(words)
+    expect(nav.push).not.toHaveBeenCalledWith('/login')
+
+    inBody('Cancel').click()
+    await nextTick()
+    expect(localStorage.getItem('agentrq:queued:w1:t1')).not.toBeNull()
+
+    document.body.querySelector('button[aria-expanded] span.leading-4').closest('button').click()
+    await nextTick()
+    inBody('Log out').click()
+    await nextTick()
+    ;[...document.body.querySelector('[role="dialog"]').querySelectorAll('button')].at(-1).click()
+    await settle()
+
+    expect(nav.push).toHaveBeenCalledWith('/login')
+    expect(localStorage.getItem('agentrq:queued:w1:t1')).toBeNull()
   })
 
   it('signs out the same way for a page that asks, as after deleting the account', async () => {

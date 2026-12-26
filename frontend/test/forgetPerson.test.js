@@ -16,15 +16,18 @@ import {
   PERSON_SESSION_KEYS,
   SIGNED_IN_KEY,
   UNSENT_PREFIX,
+  countUnsent,
   forgetPerson,
   forgetStorage,
   forgetWorkerCaches,
   noteSignedIn,
   watchOtherTabs,
 } from '../src/composables/useForgetPerson'
+import { addShellParts } from '../src/shellParts'
 import { cachedUsers, openCache } from '../src/composables/useLocalCache'
 import { forgetPersonState, onForgetPerson, onSessionEnded, personEpoch, sessionEnded } from '../src/utils/personState'
 
+const LAPSED = 'agentrq-push-lapsed'
 const QUEUED = `${UNSENT_PREFIX}w1:t1`
 const PERSONS = ['agentrq.toastSilence', 'agentrq:sidebarCollapsedForks', 'agentrq:lastLaunch', 'stt_lang_w1', 'auto_title_w1', 'agentrq.cardPins.t1']
 const BROWSERS = ['theme', 'agentrq:tasks:view', 'local_cache_w1', 'local_cache_days_w1', 'iosHomeScreenHintShown', 'someone-elses-app']
@@ -37,6 +40,7 @@ function fill() {
 
 function world() {
   const deleted = []
+  const marks = new Set()
   const notification = { close: vi.fn() }
   const subscription = { unsubscribe: vi.fn(async () => true) }
   const registration = {
@@ -47,12 +51,17 @@ function world() {
   const env = {
     storage: localStorage,
     session: sessionStorage,
-    caches: { delete: vi.fn(async (name) => { deleted.push(name); return true }) },
+    caches: {
+      // 'agentrq-push-lapsed' is a mark, not a cache of anybody's.
+      delete: vi.fn(async (name) => { if (name === LAPSED) return marks.delete(name); deleted.push(name); return true }),
+      has: vi.fn(async (name) => marks.has(name)),
+      open: vi.fn(async (name) => { marks.add(name) }),
+    },
     factory: new IDBFactory(),
     serviceWorker: { getRegistration: vi.fn(async () => registration) },
     bridge,
   }
-  return { env, deleted, notification, subscription, bridge }
+  return { env, deleted, marks, notification, subscription, bridge, registration }
 }
 
 const held = (env) => cachedUsers(env.factory)
@@ -88,8 +97,8 @@ describe('forgetPerson', () => {
     expect(await held(w.env)).toEqual([])
     expect(w.notification.close).toHaveBeenCalled()
     expect(w.bridge.attachments.forgetAll).toHaveBeenCalled()
-    // The server was told first, by the app.
-    expect(w.subscription.unsubscribe).not.toHaveBeenCalled()
+    expect(w.subscription.unsubscribe).toHaveBeenCalled()
+    expect([...w.marks]).toEqual([])
   })
 
   it('on a session the server ended, keeps only unsent messages and whose they are', async () => {
@@ -105,7 +114,26 @@ describe('forgetPerson', () => {
     expect(localStorage.getItem(OWNER_KEY)).toBe('alice')
     expect(localStorage.getItem(SIGNED_IN_KEY)).toBeNull()
     expect(await held(w.env)).toEqual([])
-    expect(w.subscription.unsubscribe).toHaveBeenCalled()
+    // Kept for the same person, showing nothing meanwhile.
+    expect(w.subscription.unsubscribe).not.toHaveBeenCalled()
+    expect([...w.marks]).toEqual([LAPSED])
+  })
+
+  it('marks nothing where push was never turned on', async () => {
+    const w = world()
+    w.registration.pushManager.getSubscription.mockResolvedValue(null)
+    await forgetPerson({ env: w.env })
+    expect([...w.marks]).toEqual([])
+  })
+
+  it('counts the messages still queued', () => {
+    localStorage.setItem(`${UNSENT_PREFIX}w1:t1`, JSON.stringify([{ id: 1 }, { id: 2 }]))
+    localStorage.setItem(`${UNSENT_PREFIX}w1:t2`, JSON.stringify([{ id: 1 }]))
+    localStorage.setItem(`${UNSENT_PREFIX}w1:t3`, 'not json')
+    localStorage.setItem(`${UNSENT_PREFIX}w1:t4`, '{}')
+    localStorage.setItem('theme', 'dark')
+    expect(countUnsent()).toBe(3)
+    expect(countUnsent(null)).toBe(0)
   })
 
   // A signed-out visitor wrote it, on the way to another region.
@@ -220,6 +248,74 @@ describe('noteSignedIn', () => {
     await noteSignedIn({}, { env: w.env })
     await noteSignedIn(null, { env: w.env })
     expect(localStorage.getItem(OWNER_KEY)).toBeNull()
+  })
+})
+
+describe('push after a session the server ended', () => {
+  const lapse = async () => {
+    const w = world()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    await forgetPerson({ env: w.env })
+    return w
+  }
+
+  it('is the same person\'s again when they sign back in', async () => {
+    const w = await lapse()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    expect([...w.marks]).toEqual([])
+    expect(w.subscription.unsubscribe).not.toHaveBeenCalled()
+  })
+
+  it('is never another person\'s', async () => {
+    const w = await lapse()
+    await noteSignedIn({ id: 'bob' }, { env: w.env })
+    expect(w.subscription.unsubscribe).toHaveBeenCalled()
+    expect([...w.marks]).toEqual([])
+  })
+
+  it('goes where whose it was is no longer known', async () => {
+    const w = await lapse()
+    localStorage.clear()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    expect(w.subscription.unsubscribe).toHaveBeenCalled()
+    expect([...w.marks]).toEqual([])
+  })
+})
+
+describe('a cache storage that fails', () => {
+  it('does not stop anybody signing in', async () => {
+    const fail = async () => { throw new Error('gone') }
+    const env = { ...world().env, caches: { has: fail, delete: fail, open: fail } }
+    await expect(noteSignedIn({ id: 'alice' }, { env })).resolves.toBeUndefined()
+    await expect(noteSignedIn({ id: 'alice' }, { env })).resolves.toBeUndefined()
+    localStorage.clear()
+    await expect(noteSignedIn({ id: 'alice' }, { env })).resolves.toBeUndefined()
+    expect(localStorage.getItem(OWNER_KEY)).toBe('alice')
+  })
+})
+
+describe('what an add-on keeps of a person', () => {
+  const forgetTeams = vi.fn()
+  addShellParts([
+    { name: 'broken', forgetPerson: () => { throw new Error('no') } },
+    { name: 'teams-like', forgetPerson: forgetTeams },
+  ])
+  beforeEach(() => {
+    forgetTeams.mockClear()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it('is dropped with the rest, one failing part aside', () => {
+    forgetPersonState()
+    expect(forgetTeams).toHaveBeenCalledOnce()
+  })
+
+  it('is dropped when somebody else signs in with no sign-out before', async () => {
+    const w = world()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    forgetTeams.mockClear()
+    await noteSignedIn({ id: 'bob' }, { env: w.env })
+    expect(forgetTeams).toHaveBeenCalledOnce()
   })
 })
 

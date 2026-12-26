@@ -12,8 +12,9 @@
  * signing out, or anybody else signing in, deletes them.
  */
 
-import { PERSON_CACHES } from '../utils/personCaches'
+import { PERSON_CACHES, PUSH_LAPSED_CACHE } from '../utils/personCaches'
 import { forgetPersonState } from '../utils/personState'
+import { forgetInParts } from '../shellParts'
 import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
 import { GITLAB_RETURN_KEY } from '../utils/gitlabConnect'
 import { forgetEverything, tellShellToForgetAll } from './useCacheStorage'
@@ -110,15 +111,34 @@ async function closeNotifications({ serviceWorker }) {
   }
 }
 
-// Only the browser's own half: there is no session left to tell the server
-// with, and it drops the subscription when the next push to it is refused.
-async function dropPushSubscription({ serviceWorker }) {
+// Only the browser's own half: the server drops its row when the next push to
+// it is refused.
+async function dropPushSubscription({ serviceWorker, caches }) {
   try {
     const registration = await serviceWorker?.getRegistration()
     await (await registration?.pushManager?.getSubscription())?.unsubscribe()
+    await caches?.delete(PUSH_LAPSED_CACHE)
   } catch {
     // No push here.
   }
+}
+
+// A session the server ended keeps the subscription, so the same person has
+// push again on signing back in; meanwhile the worker shows nothing of theirs.
+async function lapsePushSubscription({ serviceWorker, caches }) {
+  try {
+    const registration = await serviceWorker?.getRegistration()
+    if (await registration?.pushManager?.getSubscription()) await caches?.open(PUSH_LAPSED_CACHE)
+  } catch {
+    // No push here.
+  }
+}
+
+/** How many queued messages are waiting to be sent: signing out deletes them. */
+export function countUnsent(storage = globalThis.localStorage) {
+  return attempt(() => Object.keys(storage)
+    .filter((key) => key.startsWith(UNSENT_PREFIX))
+    .reduce((n, key) => n + (attempt(() => JSON.parse(storage.getItem(key)).length) || 0), 0)) || 0
 }
 
 /** Who this tab shows, for telling a change in another tab from its own. */
@@ -143,8 +163,7 @@ export async function forgetPerson({ signedOut = false, userId, env = defaultEnv
     forgetWorkerCaches(env),
     forgetEverything({ userId: userId ?? owner ?? undefined, factory: env.factory, bridge: env.bridge }),
     closeNotifications(env),
-    // Signing out unsubscribes through the server first, in App.vue.
-    signedOut ? null : dropPushSubscription(env),
+    signedOut ? dropPushSubscription(env) : lapsePushSubscription(env),
   ])
 }
 
@@ -161,12 +180,18 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   if (owner !== person) {
     if (owner) {
       forgetStorage(env, { unsent: true })
+      forgetInParts()
       await Promise.all([closeNotifications(env), dropPushSubscription(env), tellShellToForgetAll(env.bridge)])
+    } else if (await Promise.resolve(env.caches?.has(PUSH_LAPSED_CACHE)).catch(() => false)) {
+      // Whose it was is no longer known.
+      await dropPushSubscription(env)
     }
     // With no owner recorded, the caches may still be an earlier person's.
     const others = (await cachedUsers(env.factory)).filter((id) => id !== person)
     await Promise.all([forgetWorkerCaches(env), ...others.map((id) => destroyCache({ userId: id, factory: env.factory }))])
   }
+  // Theirs again, if it was waiting for them.
+  if (owner === person) await Promise.resolve(env.caches?.delete(PUSH_LAPSED_CACHE)).catch(() => {})
   attempt(() => {
     env.storage.setItem(OWNER_KEY, person)
     env.storage.setItem(SIGNED_IN_KEY, person)

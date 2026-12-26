@@ -438,7 +438,7 @@
                 Install app
               </button>
 
-              <button @click="logout" role="menuitem" class="group/logout w-full flex items-center gap-2.5 px-[3px] py-1.5 rounded-lg text-[13px] text-gray-700 dark:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors">
+              <button @click="askLogout" role="menuitem" class="group/logout w-full flex items-center gap-2.5 px-[3px] py-1.5 rounded-lg text-[13px] text-gray-700 dark:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors">
                 <svg class="w-4 h-4 shrink-0 text-gray-400 dark:text-zinc-500 group-hover/logout:text-gray-600 dark:group-hover/logout:text-zinc-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" />
                 </svg>
@@ -538,6 +538,10 @@
 
     <!-- Removing a profile throws away its session, so it names the account it
          is about to sign out before it does. -->
+    <DeleteModal :show="unsentToLose > 0" title="Log out" confirm-label="Log out"
+                 :message="`Logging out deletes ${unsentToLose} unsent ${unsentToLose === 1 ? 'message' : 'messages'} still queued for an agent.`"
+                 @close="unsentToLose = 0" @confirm="confirmLogout" />
+
     <DeleteModal :show="!!profileToRemove"
                  title="Remove profile"
                  :taskTitle="profileToRemove ? profileTitle(profileToRemove) : ''"
@@ -619,7 +623,7 @@ import { watchOverlays } from './composables/useOverlayOpen'
 import ProfileList from './components/ProfileList.vue'
 import { cacheTaskEvent, cacheToolCallEvent, connectCache, sharedCache } from './composables/useCachedTasks'
 import { forgetCachedTask } from './composables/useCacheStorage'
-import { forgetPerson, noteSignedIn } from './composables/useForgetPerson'
+import { countUnsent, forgetPerson } from './composables/useForgetPerson'
 import { forgetPersonState, onForgetPerson, personEpoch } from './utils/personState'
 import { cacheUser } from './composables/useLocalCache'
 import { SWEEP_INTERVAL_MS, sweepIfDue, whenIdle } from './composables/useCacheRetention'
@@ -1329,27 +1333,36 @@ async function logout() {
   webmcp = null
   const userId = cacheUser(user.value)
   const forget = () => forgetPerson({ signedOut: true, userId })
-  // Unconditional, and before the request: a browser several people use must
-  // not leave one person's task titles readable by the next, and that has to
-  // hold even if the sign-out call itself fails. The push DELETE needs the
-  // cookie, so it too goes before; the two do not wait on each other.
-  await Promise.all([unsubscribePush(), forget()])
+  // Before the request: the push DELETE needs the cookie.
+  await unsubscribePush()
   // The header no other site's page can send, as on the login page.
   const res = await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
     .catch(() => null)
   if (!res?.ok) {
     // Saying otherwise would leave them signed in behind a sign-in page.
-    // Still theirs, so the other tabs' changes are still watched for.
-    await noteSignedIn(user.value)
+    // Nothing is deleted: it is all still theirs, unsent messages and all.
     notifyError('The server could not be reached, so you are still signed in. Try logging out again.')
     return
   }
   // Every stream still carries this person's session.
   reopenStreams()
+  // The server has confirmed: now what the browser keeps of theirs goes.
+  await forget()
   await router.push('/login')
   // What their pages held, and what was answered to them meanwhile.
   forgetPersonState()
   await forget()
+}
+
+// Logging out deletes the messages still queued, so it asks first when any are.
+const unsentToLose = ref(0)
+function askLogout() {
+  unsentToLose.value = countUnsent()
+  if (!unsentToLose.value) logout()
+}
+function confirmLogout() {
+  unsentToLose.value = 0
+  logout()
 }
 
 // What the shell itself holds for the person, forgotten with the rest.
@@ -1360,6 +1373,7 @@ const stopForgetting = onForgetPerson(() => {
   // Clears the icon's badge too: the next person's count is not this one's.
   taskOverview.value = new Map()
   overlay.value = null
+  unsentToLose.value = 0
   extensionSurfaces.dismiss?.()
   titleBarForks.cancelFork()
   if (sweepTimer) clearInterval(sweepTimer)
