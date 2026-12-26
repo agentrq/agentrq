@@ -193,6 +193,15 @@ func (c *accountsCheck) deletes() {
 		as, err := c.s.DeletedSince(c.db, since)
 		c.ids(fmt.Sprintf("DeletedSince %v", since), want, as, err)
 	}
+	// The server reads more than the ids: when each was deleted and cleared,
+	// and its address.
+	all, err := c.s.DeletedSince(c.db, time.Time{})
+	c.must("DeletedSince", err)
+	for _, a := range all {
+		want, err := c.s.Deleted(c.db, a.ID)
+		c.must("Deleted", err)
+		c.is("DeletedSince's account", want, a, nil)
+	}
 }
 
 func (c *accountsCheck) locks() {

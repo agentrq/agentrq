@@ -289,7 +289,9 @@ func init() {
     there, on a new database too. Once dropped it is never made again: with the
     add-on off, only root can sign in. In a cluster, stop the other instances
     before the start that moves them: one still running reads the table that
-    is gone, and fails until it restarts.
+    is gone, and fails until it restarts. An add-on that can put the accounts
+    back writes root's row too, made when `root_accounts` says, or the next
+    root sign-in makes root a second time.
   - `Messages`, each message saved on a task: a reply, an edit, or a card
     updated in place, which carries only the card.
   - `WorkspaceTools` and `SupervisorTools`, MCP tools on every workspace's
