@@ -272,6 +272,26 @@ func TestDeletedAccountsPassOnAFailure(t *testing.T) {
 	wantInjected(t, "ClearDeletedAccount", clear)
 }
 
+// No ids are no accounts, one that is not there is not deleted, and who was
+// deleted is not guessed where the record of it cannot be read.
+func TestAccountReadsWithNothingToRead(t *testing.T) {
+	db, r := crudDB(t)
+	migrateAll(t, db)
+	ctx := context.Background()
+	if us, err := r.SystemListUsers(ctx, nil); err != nil || len(us) != 0 {
+		t.Errorf("no ids: %+v, %v", us, err)
+	}
+	if err := r.DeleteAccount(ctx, 999, dbT0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("deleting an account that is not there: %v", err)
+	}
+	if err := db.Migrator().DropTable(&model.AccountDeletion{}); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := r.ListAccountsDeletedSince(ctx, dbT0); err == nil {
+		t.Errorf("with no record: %v", ids)
+	}
+}
+
 // A skill's write that cannot tell a new skill from an old one is not made.
 func TestSaveSkillPassesOnAFailure(t *testing.T) {
 	db, r := hooked(t, &hookRec{})

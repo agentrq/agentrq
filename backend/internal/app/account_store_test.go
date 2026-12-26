@@ -488,8 +488,8 @@ func TestEveryWayToMakeAnObjectIsHeardOf(t *testing.T) {
 	}
 }
 
-// A start that cannot tell where the accounts are, or record root's, stops:
-// it would take the accounts for gone.
+// A start that cannot tell where the accounts are, or record root's or the
+// deleted ones, stops: it would take the accounts for gone.
 func TestAStartThatCannotFindTheAccountsStops(t *testing.T) {
 	cfg := testConfig(t)
 	db, err := openMigratedDatabase(cfg.ConfigSvc)
@@ -519,7 +519,14 @@ func TestAStartThatCannotFindTheAccountsStops(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, failing = range []string{"find", "record"} {
+	if err := conn.Callback().Raw().Before("gorm:raw").Register("test:deletions", func(tx *gorm.DB) {
+		if failing == "deletions" && strings.HasPrefix(tx.Statement.SQL.String(), "INSERT INTO account_deletions") {
+			_ = tx.AddError(boom)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, failing = range []string{"find", "record", "deletions"} {
 		if err := migrateSchema(conn); !errors.Is(err, boom) {
 			t.Errorf("migrating, with no %s: %v", failing, err)
 		}

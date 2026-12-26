@@ -12,11 +12,8 @@
 - **Every change to an account takes `accounts.Share` before it touches the
   store**, so none lands while an add-on moves them. After it, on Postgres, it
   would deadlock with the mover.
-- **`account_deletions` holds who was deleted beside the store's own row**:
-  with the add-on off that row is not read, and a deleted account's tokens
-  would work again and its data never be deleted. A start copies in those
-  deleted on their row alone (`accounts.RecordDeletions`), and a clear writes
-  `cleared_at` to both.
+- **`account_deletions` holds who was deleted beside the store's own row**, or
+  with the add-on off their tokens work again and their data is never deleted.
 - **Only the account's row stays, with nothing of the person in it**: soft
   deleted, its email `<base62 id>@deleted`, neither name nor picture. An
   erasure request (GDPR, CCPA) covers the address, so no part of it is kept,

@@ -121,7 +121,7 @@ jobs:
           go test ./internal/repository/clusternotices/ ./internal/service/pglisten/ ./internal/controller/clusternotify/
           go test ./internal/repository/appadmins/ ./internal/repository/appconfigs/
           go test ./internal/repository/slackevents/ ./internal/controller/slackevents/ ./internal/handler/slack/
-          go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard|DeleteAccount|DeletedFiles|AccountsToClear|ClearDeletedAccount|AccountsDeletedSince|UpdateUser_|UsersTable|MoveRootAccount|AccountIDResets'
+          go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard|DeleteAccount|DeletedFiles|AccountsToClear|ClearDeletedAccount|AccountsDeletedSince|UpdateUser_|UsersTable|MoveRootAccount|AccountIDResets|IDResetsSince'
           go test ./internal/repository/accounts/ ./addon/addontest/
           # The server started in a test, as an add-on's tests start it.
           go test ./addon/servertest/
