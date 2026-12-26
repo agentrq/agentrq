@@ -98,8 +98,24 @@ function actionsIn(file, fn) {
   const start = new RegExp(`func (?:\\([^)]*\\) )?${fn}\\([^)]*\\) \\[\\](?:\\w+\\.)?ToolAction \\{`).exec(source)
   expect(start, `${fn} in ${file}`).not.toBeNull()
   const body = source.slice(start.index, source.indexOf('\n}\n', start.index))
-  // An action with two variants is named twice there and offered once.
-  return [...new Set([...body.matchAll(/NewToolAction\("(\w+)"/g)].map((m) => m[1])), 'help']
+  // An action with two variants is named twice there and offered once, and one
+  // built by a method of its own (`ps.saveSkillAction(`) is named inside that.
+  const names = [...body.matchAll(/NewToolAction\("(\w+)"|\w+\.([a-z]\w*Action)\(/g)].flatMap(([, name, method]) =>
+    name ? [name] : namedIn(dirname(file), method),
+  )
+  return [...new Set(names), 'help']
+}
+
+/** What a method answering one `ToolAction` names it: none, when it is handed the action to wrap. */
+function namedIn(dir, method) {
+  const source = readdirSync(join(REPO, dir))
+    .filter((name) => name.endsWith('.go') && !name.endsWith('_test.go'))
+    .map((name) => readFileSync(join(REPO, dir, name), 'utf-8').replaceAll('\r\n', '\n'))
+    .join('\n')
+  const start = new RegExp(`\\nfunc \\([^)]*\\) ${method}\\(`).exec(source)
+  expect(start, `${method} in ${dir}`).not.toBeNull()
+  const body = source.slice(start.index, source.indexOf('\n}\n', start.index))
+  return [...body.matchAll(/New(?:Typed)?ToolAction\("(\w+)"/g)].map((m) => m[1])
 }
 
 const WS = 'backend/internal/controller/mcp/'
