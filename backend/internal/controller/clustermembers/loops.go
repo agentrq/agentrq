@@ -7,6 +7,7 @@ package clustermembers
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -75,8 +76,13 @@ func (ms *membership) tick(ctx context.Context) {
 	if !ms.look(ctx) {
 		// The list set aside may have been right, the database's clock having
 		// stepped back: read again now, not a tick from now. Once, as a read
-		// in the moment of an early fence is set aside again.
+		// in the moment of an early fence is set aside again. A beat goes beside
+		// it: one after it would be late by a read, with a slow database near
+		// FenceAfter.
+		var beat sync.WaitGroup
+		beat.Go(func() { _ = ms.beat(ctx) })
 		ms.look(ctx)
+		beat.Wait()
 	}
 }
 

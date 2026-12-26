@@ -269,42 +269,54 @@ func TestAWaitForTheLockDoesNotDelayAFence(t *testing.T) {
 
 // A read set aside may have been right: the database's clock stepped back
 // while it was on its way. The tick reads again at once, and only once: that
-// read is judged, unless an early fence still holds it back.
+// read is judged, unless an early fence still holds it back. A beat goes
+// beside it, so it does not make the next one late.
 func TestATickReadsAgainAfterAListSetAside(t *testing.T) {
 	dbNow := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 	self, other := []model.ClusterStoredMember{{ID: "a"}}, []model.ClusterStoredMember{{ID: "b"}}
 	for name, c := range map[string]struct {
 		from, to []model.ClusterStoredMember
+		// switches says the first read is overtaken by the switch.
+		switches bool
 		early    time.Duration
+		reads    int
 		fenced   bool
 	}{
-		"joining":                {other, self, 0, true},
-		"left, and fenced early": {self, other, time.Hour, true},
+		"joining":                {other, self, true, 0, 2, true},
+		"left, and fenced early": {self, other, true, time.Hour, 2, true},
+		"nothing set aside":      {other, self, false, 0, 1, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			next := &model.ClusterMemberListRow{Epoch: 2, EffectiveAt: dbNow.Add(time.Second), Members: c.to}
 			repo := &viewRepo{view: model.ClusterMemberLists{Now: dbNow, Current: &model.ClusterMemberListRow{Epoch: 1, Members: c.from}, Next: next}}
 			ms := &membership{repo: repo, self: entity.ClusterMember{ID: "a"}, t: DefaultTimings, metrics: newFakeMetrics(), fencer: noFencer, watchdog: time.NewTimer(time.Hour)}
-			// The switch happens while the first read is on its way.
-			repo.during = func() {
-				ms.mu.Lock()
-				defer ms.mu.Unlock()
-				ms.switched, ms.switchedAt, ms.early = next.EffectiveAt, time.Now(), c.early
-				if c.early == 0 {
-					ms.unfenceLocked()
-				} else {
-					ms.fenceLocked(FenceNotListed)
-				}
-			}
 			ms.fenced.Store(c.early == 0)
 			defer func() {
 				ms.mu.Lock()
 				defer ms.mu.Unlock()
 				ms.disarmLocked()
 			}()
+			repo.during = func(read int) {
+				switch {
+				case read == 2:
+					waitMembers(t, 5*time.Second, "a beat beside the second read", func() bool { return repo.beats.Load() == 2 })
+				case c.switches:
+					ms.mu.Lock()
+					defer ms.mu.Unlock()
+					ms.switched, ms.switchedAt, ms.early = next.EffectiveAt, time.Now(), c.early
+					if c.early == 0 {
+						ms.unfenceLocked()
+					} else {
+						ms.fenceLocked(FenceNotListed)
+					}
+				}
+			}
 			ms.tick(context.Background())
-			if repo.reads != 2 {
-				t.Errorf("%d reads, want 2", repo.reads)
+			if repo.reads != c.reads {
+				t.Errorf("%d reads, want %d", repo.reads, c.reads)
+			}
+			if beats := repo.beats.Load(); beats != int32(c.reads) {
+				t.Errorf("%d beats for %d reads", beats, repo.reads)
 			}
 			if ms.fenced.Load() != c.fenced {
 				t.Errorf("fenced %v, want %v", ms.fenced.Load(), c.fenced)
@@ -314,22 +326,23 @@ func TestATickReadsAgainAfterAListSetAside(t *testing.T) {
 }
 
 // viewRepo answers every read of the lists with view, and calls during
-// while the first is on its way.
+// while each is on its way.
 type viewRepo struct {
 	membersrepo.Repository
 	view   model.ClusterMemberLists
-	during func()
+	during func(read int)
 	reads  int
+	beats  atomic.Int32
 }
 
 func (r *viewRepo) Beat(context.Context, model.ClusterInstanceRow, bool, time.Duration) (bool, error) {
+	r.beats.Add(1)
 	return true, nil
 }
 
 func (r *viewRepo) View(context.Context) (model.ClusterMemberLists, error) {
-	if r.reads++; r.reads == 1 {
-		r.during()
-	}
+	r.reads++
+	r.during(r.reads)
 	return r.view, nil
 }
 
