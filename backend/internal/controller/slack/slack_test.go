@@ -49,6 +49,9 @@ func (s *stubSlackService) PostThreadReply(ctx context.Context, token, channelID
 func (s *stubSlackService) UpdateMessage(ctx context.Context, token, channelID, ts string, blocks []slackapi.Block) error {
 	return nil
 }
+func (s *stubSlackService) TeamOf(ctx context.Context, token string) (string, string, error) {
+	return "", "", nil
+}
 func (s *stubSlackService) ExchangeCode(ctx context.Context, code, redirectURI string) (slacksvc.Installation, error) {
 	return slacksvc.Installation{}, nil
 }
@@ -158,7 +161,7 @@ func TestHandleSlashCommand_ChannelNotFound(t *testing.T) {
 		ListSlackWorkspaceLinksByChannel(gomock.Any(), "C123").
 		Return(nil, nil)
 
-	msg, ephemeral, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", Text: "some text"})
+	msg, ephemeral, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: "some text"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -191,13 +194,13 @@ func TestHandleSlashCommand_WorkspaceNotFound(t *testing.T) {
 
 	mockRepo.EXPECT().
 		ListSlackWorkspaceLinksByChannel(gomock.Any(), "C123").
-		Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: 1}}}, nil)
+		Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{TeamID: "T1", WorkspaceID: 1}}}, nil)
 
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), int64(1)).
 		Return(model.Workspace{}, fmt.Errorf("database unavailable"))
 
-	_, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", Text: "some text"})
+	_, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: "some text"})
 	if err == nil {
 		t.Fatal("expected error when workspace is not found")
 	}
@@ -231,7 +234,7 @@ func TestHandleSlashCommand_Success_Unquoted(t *testing.T) {
 
 	mockRepo.EXPECT().
 		ListSlackWorkspaceLinksByChannel(gomock.Any(), "C123").
-		Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: 42}}}, nil)
+		Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{TeamID: "T1", WorkspaceID: 42}}}, nil)
 
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), int64(42)).
@@ -241,7 +244,7 @@ func TestHandleSlashCommand_Success_Unquoted(t *testing.T) {
 		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
 		Return([]model.Task{}, nil)
 
-	msg, ephemeral, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", Text: "Write a binary search function"})
+	msg, ephemeral, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: "Write a binary search function"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -298,7 +301,7 @@ func TestHandleSlashCommand_Success_QuotedBoth(t *testing.T) {
 
 	mockRepo.EXPECT().
 		ListSlackWorkspaceLinksByChannel(gomock.Any(), "C123").
-		Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: 42}}}, nil)
+		Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{TeamID: "T1", WorkspaceID: 42}}}, nil)
 
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), int64(42)).
@@ -308,7 +311,7 @@ func TestHandleSlashCommand_Success_QuotedBoth(t *testing.T) {
 		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
 		Return([]model.Task{}, nil)
 
-	msg, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", Text: `"Task Title Here" "Description goes in second quotes here"`})
+	msg, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: `"Task Title Here" "Description goes in second quotes here"`})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -361,7 +364,7 @@ func TestHandleSlashCommand_Success_SmartQuotes(t *testing.T) {
 
 	mockRepo.EXPECT().
 		ListSlackWorkspaceLinksByChannel(gomock.Any(), "C123").
-		Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: 42}}}, nil)
+		Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{TeamID: "T1", WorkspaceID: 42}}}, nil)
 
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), int64(42)).
@@ -372,7 +375,7 @@ func TestHandleSlashCommand_Success_SmartQuotes(t *testing.T) {
 		Return([]model.Task{}, nil)
 
 	// Test iOS/macOS smart quotes normalization
-	msg, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", Text: `“Smart Title” “Smart Description”`})
+	msg, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: `“Smart Title” “Smart Description”`})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -416,7 +419,7 @@ func TestHandleSlashCommand_Success_Truncation(t *testing.T) {
 
 	mockRepo.EXPECT().
 		ListSlackWorkspaceLinksByChannel(gomock.Any(), "C123").
-		Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: 42}}}, nil)
+		Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{TeamID: "T1", WorkspaceID: 42}}}, nil)
 
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), int64(42)).
@@ -430,7 +433,7 @@ func TestHandleSlashCommand_Success_Truncation(t *testing.T) {
 	// Title is 108 characters. First 60 characters is "This is an extremely long title that spans over sixty charac"
 	expectedTruncatedTitle := "This is an extremely long title that spans over sixty charac..."
 
-	_, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", Text: fmt.Sprintf(`"%s" "Description"`, longTitle)})
+	_, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: fmt.Sprintf(`"%s" "Description"`, longTitle)})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

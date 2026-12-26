@@ -7,6 +7,7 @@ package slack
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -42,7 +43,10 @@ func (a Accounts) Command(ctx context.Context, cmd SlackCommand) (int64, error) 
 	if err != nil {
 		return 0, err
 	}
-	link, found, _ := commandLink(links, cmd.Teams)
+	link, found, shared := commandLink(links, cmd)
+	if i := slices.IndexFunc(links, noTeam); !found && !shared && i >= 0 {
+		link, found = links[i].SlackWorkspaceLink, true // its team is learnt where the command runs
+	}
 	if !found {
 		return 0, nil
 	}

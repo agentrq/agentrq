@@ -9,9 +9,11 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	zlog "github.com/rs/zerolog/log"
 )
 
 // errOtherTeam refuses a button pressed in a Slack team its workspace is not
@@ -22,9 +24,10 @@ const errOtherTeam err = "slack: the workspace is linked to another slack team"
 type SlackCommand struct {
 	ChannelID string
 	Text      string
-	// Teams are the ids the request names its Slack team by: the team, and
-	// its organisation, whose id an organisation-wide install is linked by.
-	Teams []string
+	// TeamID is the Slack team it was typed in, and EnterpriseID that team's
+	// organisation, if it has one: an organisation-wide install is linked by it.
+	TeamID       string
+	EnterpriseID string
 }
 
 // ofTeam reports whether what comes from teams counts for link. A link that
@@ -55,34 +58,74 @@ func (c *controller) mentionLink(ctx context.Context, p SlackEventPayload, threa
 	return model.SlackWorkspaceLink{}, false, err
 }
 
-// commandLink is the one of a channel's links a command from teams is for:
-// one of its team, or else one that has no team stored. Of several, an
-// archived workspace's goes last, then the one the channel was made for goes
-// first, then the oldest workspace's. When two accounts have linked the
-// channel and nothing tells which is right, it is neither's, and shared is
-// true.
-func commandLink(links []model.SlackChannelLink, teams []string) (link model.SlackWorkspaceLink, found, shared bool) {
-	own := slackLinksWhere(links, func(l model.SlackChannelLink) bool { return l.TeamID != "" && slices.Contains(teams, l.TeamID) })
-	rivals := own
-	if len(own) == 0 {
-		own = slackLinksWhere(links, func(l model.SlackChannelLink) bool { return l.TeamID == "" })
-		rivals = links // whichever team the link is of, it may not be this one
-	}
-	if len(own) == 0 {
-		return link, false, false
-	}
+// commandLink is the one of a channel's links cmd is for: one of its team. The
+// account the channel was made for has it, also while that workspace is
+// archived. Of several links, an archived workspace's goes last, then the one
+// the channel was made for goes first, then the oldest workspace's. When two
+// accounts have linked the channel and nothing tells which is right, it is
+// neither's, and shared is true.
+func commandLink(links []model.SlackChannelLink, cmd SlackCommand) (link model.SlackWorkspaceLink, found, shared bool) {
+	own := slackLinksWhere(links, func(l model.SlackChannelLink) bool {
+		return l.TeamID != "" && (l.TeamID == cmd.TeamID || l.TeamID == cmd.EnterpriseID)
+	})
 	active := func(l model.SlackChannelLink) bool { return l.ArchivedAt == nil }
 	made := func(l model.SlackChannelLink) bool { return l.AutoCreated }
+	if madeFor := slackLinksWhere(own, made); len(madeFor) > 0 {
+		own = slackLinksWhere(own, func(l model.SlackChannelLink) bool {
+			return slices.ContainsFunc(madeFor, func(m model.SlackChannelLink) bool { return m.UserID == l.UserID })
+		})
+	}
 	for _, better := range []func(model.SlackChannelLink) bool{active, made} {
 		if some := slackLinksWhere(own, better); len(some) > 0 {
 			own = some
-			rivals = slackLinksWhere(rivals, better)
 		}
 	}
-	if slices.ContainsFunc(rivals, func(l model.SlackChannelLink) bool { return l.UserID != own[0].UserID }) {
+	switch {
+	case len(own) == 0:
+		return link, false, false
+	case slices.ContainsFunc(own, func(l model.SlackChannelLink) bool { return l.UserID != own[0].UserID }):
 		return link, false, true
 	}
 	return own[0].SlackWorkspaceLink, true, false
+}
+
+// noTeam is true of a link saved without its team: an organisation-wide
+// install of an older release.
+func noTeam(l model.SlackChannelLink) bool { return l.TeamID == "" }
+
+// learnDeadline bounds asking Slack for teams: it waits 3 s for the answer to
+// a command.
+const learnDeadline = 2 * time.Second
+
+// learnTeams gives the links that have no team the one Slack says their own
+// token is of, and keeps it. One it cannot learn stays without.
+func (c *controller) learnTeams(ctx context.Context, links []model.SlackChannelLink) {
+	ctx, cancel := context.WithTimeout(ctx, learnDeadline)
+	defer cancel()
+	for i := range links {
+		if !noTeam(links[i]) {
+			continue
+		}
+		if err := c.learnTeam(ctx, &links[i].SlackWorkspaceLink); err != nil {
+			zlog.Warn().Err(err).Int64("workspaceID", links[i].WorkspaceID).Msg("[slack] the link's team is not known, and could not be learnt")
+		}
+	}
+}
+
+func (c *controller) learnTeam(ctx context.Context, link *model.SlackWorkspaceLink) error {
+	token, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
+	if err != nil {
+		return err
+	}
+	team, organisation, err := c.slack.TeamOf(ctx, token)
+	if err != nil {
+		return err
+	}
+	if err := c.repo.SetSlackWorkspaceTeam(ctx, link.WorkspaceID, team, organisation); err != nil {
+		return err
+	}
+	link.TeamID, link.EnterpriseID = team, &organisation
+	return nil
 }
 
 func slackLinksWhere(links []model.SlackChannelLink, keep func(model.SlackChannelLink) bool) []model.SlackChannelLink {
@@ -96,14 +139,22 @@ func slackLinksWhere(links []model.SlackChannelLink, keep func(model.SlackChanne
 }
 
 // countsFor reports whether the event counts for link: it names the link's
-// team, or it comes from a channel shared with another organisation and
-// mentions the link's own bot. Slack sends such an event once, naming only
-// one of the teams the app is installed in.
+// team, or it comes from a channel that team shares with another and mentions
+// the link's own bot. Slack sends such an event once, naming only one of the
+// teams the app is installed in.
 func (p SlackEventPayload) countsFor(link model.SlackWorkspaceLink) bool {
 	teams := []string{p.TeamID, p.ContextTeamID, p.ContextEnterpriseID}
+	orgs := []string{p.ContextEnterpriseID}
 	for _, a := range p.Authorizations {
 		teams = append(teams, a.TeamID, a.EnterpriseID)
+		orgs = append(orgs, a.EnterpriseID)
 	}
-	return ofTeam(link, teams) ||
-		p.IsExtSharedChannel && link.BotUserID != "" && strings.Contains(p.Event.Text, "<@"+link.BotUserID+">")
+	if ofTeam(link, teams) {
+		return true
+	}
+	// Shared with another organisation, or between teams of the link's own.
+	shared := p.IsExtSharedChannel || slices.ContainsFunc(orgs, func(org string) bool {
+		return org != "" && (link.EnterpriseID == nil || *link.EnterpriseID == org)
+	})
+	return shared && link.BotUserID != "" && strings.Contains(p.Event.Text, "<@"+link.BotUserID+">")
 }

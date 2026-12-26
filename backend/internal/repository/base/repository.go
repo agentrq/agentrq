@@ -407,6 +407,9 @@ type Repository interface {
 	// Slack integration
 	UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error
 	SetSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) error
+	// SetSlackWorkspaceTeam gives a link saved without its team that team, and
+	// leaves any other as it is.
+	SetSlackWorkspaceTeam(ctx context.Context, workspaceID int64, teamID, enterpriseID string) error
 	GetSlackWorkspaceLink(ctx context.Context, workspaceID int64) (model.SlackWorkspaceLink, error)
 	// ClaimSlackWorkspaceLink saves link, unless another account's workspace
 	// is linked to its channel in the same Slack team, in the organisation-wide
@@ -414,7 +417,9 @@ type Repository interface {
 	// answers false. Two teams may share a channel.
 	ClaimSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) (bool, error)
 	// ClaimSlackWorkspaceChannel is SetSlackWorkspaceChannel for a channel new
-	// to the link, under the rule of ClaimSlackWorkspaceLink.
+	// to the link, under the rule of ClaimSlackWorkspaceLink. Beside an
+	// organisation-wide install, a link whose organisation is not known may be
+	// of the same one: the channel is taken then too.
 	ClaimSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) (bool, error)
 	// ListSlackWorkspaceLinksByChannel lists the channel's links whose
 	// workspace is still there, the oldest workspace first.
@@ -2579,6 +2584,11 @@ func setSlackChannel(db *gorm.DB, workspaceID int64, channelID, name string, aut
 	return res.Error
 }
 
+func (r *repository) SetSlackWorkspaceTeam(ctx context.Context, workspaceID int64, teamID, enterpriseID string) error {
+	return r.conn(ctx).Model(&model.SlackWorkspaceLink{}).Where("workspace_id = ? AND team_id = ?", workspaceID, "").
+		Updates(map[string]any{"team_id": teamID, "enterprise_id": enterpriseID}).Error
+}
+
 func (r *repository) GetSlackWorkspaceLink(ctx context.Context, workspaceID int64) (model.SlackWorkspaceLink, error) {
 	return slackLinkOf(r.conn(ctx), workspaceID)
 }
@@ -2599,7 +2609,7 @@ const slackLinksLockKey int64 = 0x736c61636b6c6e // "slackln"
 
 func (r *repository) ClaimSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) (bool, error) {
 	return r.claimSlackChannel(ctx, func(tx *gorm.DB) (bool, error) {
-		if taken, err := slackChannelTaken(tx, link); taken || err != nil {
+		if taken, err := slackChannelTaken(tx, link, false); taken || err != nil {
 			return false, err
 		}
 		return true, tx.Save(&link).Error
@@ -2613,7 +2623,7 @@ func (r *repository) ClaimSlackWorkspaceChannel(ctx context.Context, workspaceID
 			return false, err
 		}
 		link.SlackChannelID = channelID
-		if taken, err := slackChannelTaken(tx, link); taken || err != nil {
+		if taken, err := slackChannelTaken(tx, link, true); taken || err != nil {
 			return false, err
 		}
 		return true, setSlackChannel(tx, workspaceID, channelID, name, autoCreated)
@@ -2639,13 +2649,20 @@ func (r *repository) claimSlackChannel(ctx context.Context, claim func(tx *gorm.
 	return claimed && err == nil, err
 }
 
-// slackChannelTaken reports whether another account has link's channel.
-func slackChannelTaken(tx *gorm.DB, link model.SlackWorkspaceLink) (bool, error) {
+// slackChannelTaken reports whether another account has link's channel; with
+// unknown, also when an organisation not known is all that leaves it open.
+func slackChannelTaken(tx *gorm.DB, link model.SlackWorkspaceLink, unknown bool) (bool, error) {
+	org := ""
+	if link.EnterpriseID != nil {
+		org = *link.EnterpriseID
+	}
 	var others int64
 	taken := slackLinksOn(tx, link.SlackChannelID).
 		Where("workspaces.user_id <> (SELECT user_id FROM workspaces WHERE id = ?)", link.WorkspaceID)
 	if link.TeamID != "" {
-		taken = taken.Where("slack_workspace_links.team_id IN ? OR slack_workspace_links.enterprise_id = ?", []string{link.TeamID, link.EnterpriseID, ""}, link.TeamID)
+		// An organisation-wide install has its organisation's id for a team.
+		taken = taken.Where("slack_workspace_links.team_id IN ? OR slack_workspace_links.enterprise_id = ? OR (? AND slack_workspace_links.enterprise_id IS NULL) OR (? AND slack_workspace_links.team_id = slack_workspace_links.enterprise_id)",
+			[]string{link.TeamID, org, ""}, link.TeamID, unknown && link.TeamID == org, unknown && link.EnterpriseID == nil)
 	}
 	err := taken.Count(&others).Error
 	return others > 0, err

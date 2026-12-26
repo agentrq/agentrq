@@ -54,19 +54,17 @@ func TestCommandLink(t *testing.T) {
 		{"one team, the channel made for the younger", []model.SlackChannelLink{link(1, 7, "T1", false), link(2, 8, "T1", true)}, []string{"T1", ""}, 2},
 		{"one team, two accounts, both by hand", []model.SlackChannelLink{link(1, 7, "T1", false), link(2, 8, "T1", false)}, []string{"T1", ""}, shared},
 		{"one team, one account, both by hand", []model.SlackChannelLink{link(1, 7, "T1", false), link(2, 7, "T1", false)}, []string{"T1", ""}, 1},
-		{"no team stored, alone", []model.SlackChannelLink{link(1, 7, "", false)}, []string{"T1", ""}, 1},
-		{"no team stored, one account's", []model.SlackChannelLink{link(1, 7, "", false), link(2, 7, "", false)}, []string{"T1", ""}, 1},
-		{"no team stored, two accounts'", []model.SlackChannelLink{link(1, 7, "", false), link(2, 8, "", false)}, []string{"T1", ""}, shared},
-		{"no team stored, beside another account's team", []model.SlackChannelLink{link(1, 7, "", false), link(2, 8, "T2", false)}, []string{"T3", ""}, shared},
-		{"no team stored, the channel made for it", []model.SlackChannelLink{link(1, 7, "", true), link(2, 8, "T2", false)}, []string{"T3", ""}, 1},
-		{"no team stored, beside its account's team", []model.SlackChannelLink{link(1, 7, "", false), link(2, 7, "T2", false)}, []string{"T1", ""}, 1},
-		{"no team stored, beside an archived one's", []model.SlackChannelLink{link(1, 7, "", false), archived(link(2, 8, "T2", false))}, []string{"T1", ""}, 1},
 		{"no team stored, beside its team's", []model.SlackChannelLink{link(1, 7, "", false), link(2, 8, "T2", false)}, []string{"T2", ""}, 2},
 		{"a request that names no team", []model.SlackChannelLink{link(1, 7, "T2", false)}, []string{"", ""}, 0},
-		{"another account's archived workspace", []model.SlackChannelLink{archived(link(1, 7, "T1", true)), link(2, 8, "T1", false)}, []string{"T1", ""}, 2},
+		{"another account's archived workspace", []model.SlackChannelLink{archived(link(1, 7, "T1", false)), link(2, 8, "T1", false)}, []string{"T1", ""}, 2},
+		{"the channel made for another account's archived workspace", []model.SlackChannelLink{archived(link(1, 7, "T1", true)), link(2, 8, "T1", false)}, []string{"T1", ""}, 1},
+		{"the channel made for an archived workspace of the account", []model.SlackChannelLink{archived(link(1, 7, "T1", true)), link(2, 7, "T1", false)}, []string{"T1", ""}, 2},
+		{"made for two accounts, one archived", []model.SlackChannelLink{archived(link(1, 7, "T1", true)), link(2, 8, "T1", true)}, []string{"T1", ""}, 2},
+		{"no team stored", []model.SlackChannelLink{link(1, 7, "", true)}, []string{"T1", "E1"}, 0},
+		{"a request that names no team, and no team stored", []model.SlackChannelLink{link(1, 7, "", true)}, []string{"", ""}, 0},
 		{"only an archived workspace", []model.SlackChannelLink{archived(link(1, 7, "T1", false))}, []string{"T1", ""}, 1},
 	} {
-		got, found, both := commandLink(tc.links, tc.teams)
+		got, found, both := commandLink(tc.links, SlackCommand{TeamID: tc.teams[0], EnterpriseID: tc.teams[1]})
 		if found != (tc.want > 0) || both != (tc.want == shared) || found && got.WorkspaceID != tc.want {
 			t.Errorf("%s: %d, found %v, shared %v; want %d", tc.name, got.WorkspaceID, found, both, tc.want)
 		}
@@ -80,9 +78,51 @@ func TestHandleSlashCommandInAChannelOfTwoAccounts(t *testing.T) {
 		return nil, nil
 	}
 	f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return([]model.SlackChannelLink{channelLink(1, 7, "T1", false), channelLink(2, 8, "T1", false)}, nil)
-	msg, ephemeral, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: "ship", Teams: []string{"T1", ""}})
+	msg, ephemeral, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: "ship", TeamID: "T1"})
 	if err != nil || !ephemeral || !strings.Contains(msg, "no task was created") {
 		t.Errorf("answered %q, %v, %v", msg, ephemeral, err)
+	}
+}
+
+// A link saved without its team gets the one Slack says its token is of, and
+// then counts for that team alone; one whose team is not learnt makes no task
+// and says what to do.
+func TestHandleSlashCommandLearnsTheTeam(t *testing.T) {
+	down := errors.New("unavailable")
+	for _, tc := range []struct {
+		name            string
+		team            string // Slack's answer
+		teamErr, setErr error
+		noToken         bool
+		wantTask        bool
+		says            string
+	}{
+		{"its own", "E1", nil, nil, false, true, "created"},
+		{"another", "E2", nil, nil, false, false, "not connected"},
+		{"Slack does not say", "", down, nil, false, false, "Connect Slack again"},
+		{"it cannot be kept", "E1", nil, down, false, false, "Connect Slack again"},
+		{"no token", "E1", nil, nil, true, false, "Connect Slack again"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.slack.team, f.slack.teamErr = tc.team, tc.teamErr
+			made := false
+			f.crud.createTaskFunc = func(context.Context, entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
+				made = true
+				return nil, nil
+			}
+			link := teamLink(t, 42, "")
+			if tc.noToken {
+				link.AccessToken = ""
+			}
+			f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return([]model.SlackChannelLink{{UserID: 100, SlackWorkspaceLink: link}}, nil)
+			f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), tc.team, tc.team).Return(tc.setErr).MaxTimes(1)
+			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil).MaxTimes(1)
+			msg, _, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: "ship", TeamID: "T1", EnterpriseID: "E1"})
+			if err != nil || made != tc.wantTask || !strings.Contains(msg, tc.says) {
+				t.Errorf("made %v, answered %q, %v", made, msg, err)
+			}
+		})
 	}
 }
 
@@ -93,7 +133,7 @@ func TestHandleSlashCommandOfAnotherTeamMakesNoTask(t *testing.T) {
 		return nil, nil
 	}
 	f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: 42, TeamID: "T1"}}}, nil)
-	_, ephemeral, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: "ship", Teams: []string{"T2", ""}})
+	_, ephemeral, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: "ship", TeamID: "T2"})
 	if err != nil || !ephemeral {
 		t.Errorf("answered ephemeral %v, %v", ephemeral, err)
 	}
@@ -121,6 +161,9 @@ func TestHandleSlackEventCountsForItsOwnTeam(t *testing.T) {
 		{"the install's organisation", `{"team_id":"T2","authorizations":[{"team_id":null,"enterprise_id":"E1"}]}`, "E1", true},
 		{"a shared channel, its own bot", `{"team_id":"T2","is_ext_shared_channel":true,"event":{"text":"<@B1> hi"}}`, "T1", true},
 		{"a shared channel, another bot", `{"team_id":"T2","is_ext_shared_channel":true,"event":{"text":"<@B2> hi"}}`, "T1", false},
+		{"shared inside the organisation, its own bot", `{"team_id":"T2","context_enterprise_id":"E1","event":{"text":"<@B1> hi"}}`, "T1", true},
+		{"shared inside the organisation, another bot", `{"team_id":"T2","context_enterprise_id":"E1","event":{"text":"<@B2> hi"}}`, "T1", false},
+		{"another organisation, its own bot", `{"team_id":"T2","authorizations":[{"team_id":"T2","enterprise_id":"E2"}],"event":{"text":"<@B1> hi"}}`, "T1", false},
 		{"its own bot, not a shared channel", `{"team_id":"T2","event":{"text":"<@B1> hi"}}`, "T1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,7 +178,7 @@ func TestHandleSlackEventCountsForItsOwnTeam(t *testing.T) {
 				t.Fatal(err)
 			}
 			link := teamLink(t, 42, tc.team)
-			link.BotUserID = "B1"
+			link.BotUserID, link.EnterpriseID = "B1", new("E1")
 			f.expectMentionThread(link, nil)
 			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
 			f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return([]model.SlackChannelLink{{UserID: 100, SlackWorkspaceLink: link}}, nil).MaxTimes(1)
@@ -296,10 +339,17 @@ func TestAccountsCommandIsOfItsOwnTeam(t *testing.T) {
 	f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return(links, nil).Times(2)
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
 	a := Accounts{Repository: f.repo}
-	if got, err := a.Command(context.Background(), SlackCommand{ChannelID: "C1", Teams: []string{"T1", ""}}); got != 100 || err != nil {
+	if got, err := a.Command(context.Background(), SlackCommand{ChannelID: "C1", TeamID: "T1"}); got != 100 || err != nil {
 		t.Errorf("its own team's: %d, %v", got, err)
 	}
-	if got, err := a.Command(context.Background(), SlackCommand{ChannelID: "C1", Teams: []string{"T3", ""}}); got != 0 || err != nil {
+	if got, err := a.Command(context.Background(), SlackCommand{ChannelID: "C1", TeamID: "T3"}); got != 0 || err != nil {
 		t.Errorf("another team's: %d, %v", got, err)
+	}
+
+	// A link whose team is not known: its account's instance learns it.
+	f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C2").Return([]model.SlackChannelLink{channelLink(42, 100, "", false)}, nil)
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
+	if got, err := a.Command(context.Background(), SlackCommand{ChannelID: "C2", TeamID: "T1"}); got != 100 || err != nil {
+		t.Errorf("a team not known: %d, %v", got, err)
 	}
 }

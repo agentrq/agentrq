@@ -385,8 +385,9 @@ func readCommand(r *http.Request, body []byte) (slashCommand, error) {
 		return slashCommand{}, errParseForm
 	}
 	return slashCommand{command: r.FormValue("command"), SlackCommand: slackctrl.SlackCommand{
-		ChannelID: r.FormValue("channel_id"),
-		Text:      r.FormValue("text"),
-		Teams:     []string{r.FormValue("team_id"), r.FormValue("enterprise_id")},
+		ChannelID:    r.FormValue("channel_id"),
+		Text:         r.FormValue("text"),
+		TeamID:       r.FormValue("team_id"),
+		EnterpriseID: r.FormValue("enterprise_id"),
 	}}, nil
 }

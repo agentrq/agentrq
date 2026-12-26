@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -134,7 +135,8 @@ type SlackBlockAction struct {
 	UserName         string
 	UserID           string
 	WorkspaceOwnerID string // base62 user ID of the workspace owner (resolved from workspace)
-	// Teams are the ids the press names its Slack team by, as SlackCommand's.
+	// Teams are the ids the press names its Slack team by: the team, and its
+	// organisation, whose id an organisation-wide install is linked by.
 	Teams []string
 }
 
@@ -529,7 +531,7 @@ func (c *controller) HandleOAuthCallback(ctx context.Context, workspaceID62 stri
 	link.AccessToken = encToken
 	link.TokenNonce = nonce
 	link.TeamID = in.TeamID
-	link.EnterpriseID = in.EnterpriseID
+	link.EnterpriseID = &in.EnterpriseID
 	link.BotUserID = in.BotUserID
 
 	// The channel it has already is kept, unless the link moves to another
@@ -699,9 +701,13 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 // HandleSlashCommand creates a new AgentRQ task inside the workspace the command's own Slack team connected to the channel.
 func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (string, bool, error) {
 	links, err := c.repo.ListSlackWorkspaceLinksByChannel(ctx, cmd.ChannelID)
-	link, found, shared := commandLink(links, cmd.Teams)
+	c.learnTeams(ctx, links)
+	link, found, shared := commandLink(links, cmd)
 	if shared {
 		return "⚠️ Two AgentRQ accounts have linked this channel, so no task was created. Link one of the two workspaces to another channel in its settings.", true, nil
+	}
+	if !found && slices.ContainsFunc(links, noTeam) {
+		return "⚠️ AgentRQ cannot tell which Slack workspace linked this channel, so no task was created. Connect Slack again in the settings of the AgentRQ workspace.", true, nil
 	}
 	if err != nil || !found {
 		return "⚠️ This channel is not connected to any AgentRQ workspace. Please link it first in settings.", true, err

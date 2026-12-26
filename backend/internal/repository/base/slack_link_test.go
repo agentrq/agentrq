@@ -31,12 +31,15 @@ func TestClaimSlackWorkspaceLink(t *testing.T) {
 	link := func(ws int64, team, channel string) model.SlackWorkspaceLink {
 		return model.SlackWorkspaceLink{WorkspaceID: ws, TeamID: team, SlackChannelID: channel}
 	}
-	inOrg := func(l model.SlackWorkspaceLink) model.SlackWorkspaceLink { l.EnterpriseID = "E1"; return l }
+	inOrg := func(l model.SlackWorkspaceLink) model.SlackWorkspaceLink { l.EnterpriseID = new("E1"); return l }
+	noOrg := func(l model.SlackWorkspaceLink) model.SlackWorkspaceLink { l.EnterpriseID = new(""); return l }
+	const unknownTeam, unknownInstall = "an organisation-wide install, beside a team whose organisation is not known", "a team whose organisation is not known, beside an organisation-wide install"
+	byHand := map[string]bool{unknownTeam: false, unknownInstall: false}
 	for _, tc := range []struct {
 		name  string
 		there []model.SlackWorkspaceLink
 		claim model.SlackWorkspaceLink
-		want  bool
+		want  bool // of a channel set by hand too, but for these
 	}{
 		{"a free channel", nil, link(3, "T1", "C1"), true},
 		{"another account's in the team", []model.SlackWorkspaceLink{link(1, "T1", "C1")}, link(3, "T1", "C1"), false},
@@ -48,6 +51,10 @@ func TestClaimSlackWorkspaceLink(t *testing.T) {
 		{"another team of the organisation", []model.SlackWorkspaceLink{inOrg(link(1, "T2", "C1"))}, inOrg(link(3, "T1", "C1")), true},
 		{"the account's own", []model.SlackWorkspaceLink{link(1, "T1", "C1")}, link(2, "T1", "C1"), true},
 		{"a deleted workspace's", []model.SlackWorkspaceLink{link(9, "T1", "C1")}, link(3, "T1", "C1"), true},
+		{"an organisation-wide install, beside a team of no organisation", []model.SlackWorkspaceLink{noOrg(link(1, "T1", "C1"))}, inOrg(link(3, "E1", "C1")), true},
+		{"a team of no organisation, beside an organisation-wide install", []model.SlackWorkspaceLink{inOrg(link(1, "E1", "C1"))}, noOrg(link(3, "T1", "C1")), true},
+		{unknownTeam, []model.SlackWorkspaceLink{link(1, "T1", "C1")}, inOrg(link(3, "E1", "C1")), true},
+		{unknownInstall, []model.SlackWorkspaceLink{inOrg(link(1, "E1", "C1"))}, link(3, "T1", "C1"), true},
 		{"another channel", []model.SlackWorkspaceLink{link(1, "T1", "C2")}, link(3, "T1", "C1"), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -64,12 +71,16 @@ func TestClaimSlackWorkspaceLink(t *testing.T) {
 					if err := r.UpsertSlackWorkspaceLink(context.Background(), before); err != nil {
 						t.Fatal(err)
 					}
+					wanted := tc.want
+					if differs, ok := byHand[tc.name]; ok && how == "channel" {
+						wanted = differs
+					}
 					got, err := claim()
-					if got != tc.want || err != nil {
-						t.Errorf("%s: claimed %v, %v; want %v", how, got, err, tc.want)
+					if got != wanted || err != nil {
+						t.Errorf("%s: claimed %v, %v; want %v", how, got, err, wanted)
 					}
 					saved, err := r.GetSlackWorkspaceLink(context.Background(), tc.claim.WorkspaceID)
-					if want := map[bool]string{true: "C1", false: "C0"}[tc.want]; err != nil || saved.SlackChannelID != want || saved.TeamID != tc.claim.TeamID {
+					if want := map[bool]string{true: "C1", false: "C0"}[wanted]; err != nil || saved.SlackChannelID != want || saved.TeamID != tc.claim.TeamID {
 						t.Errorf("%s: saved %+v, %v; want channel %s", how, saved, err, want)
 					}
 				}
@@ -159,6 +170,21 @@ func TestDeleteSlackWorkspaceLinkTo(t *testing.T) {
 			}
 			if own, other := countRows(db, &model.SlackWorkspaceLink{}, "workspace_id = 1"), countRows(db, &model.SlackWorkspaceLink{}, "workspace_id = 3"); own != tc.left || other != 1 {
 				t.Errorf("after %s: %d and %d links", tc.channel, own, other)
+			}
+		}
+	})
+}
+
+// Only a link without a team gets one, and its token stays as it is.
+func TestSetSlackWorkspaceTeam(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		slackLinks(t, db, model.SlackWorkspaceLink{WorkspaceID: 1, AccessToken: "sealed"}, model.SlackWorkspaceLink{WorkspaceID: 2, TeamID: "T1", AccessToken: "sealed"})
+		for ws, want := range map[int64]string{1: "E1", 2: "T1"} {
+			if err := r.SetSlackWorkspaceTeam(context.Background(), ws, "E1", "E1"); err != nil {
+				t.Fatal(err)
+			}
+			if l, err := r.GetSlackWorkspaceLink(context.Background(), ws); err != nil || l.TeamID != want || l.AccessToken != "sealed" || (l.EnterpriseID != nil) != (ws == 1) {
+				t.Errorf("link %d = %+v, %v", ws, l, err)
 			}
 		}
 	})

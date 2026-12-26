@@ -306,6 +306,7 @@ func TestWorkspaceHooks(t *testing.T) {
 		t.Errorf("archiving ran %q", got)
 	}
 
+	mustCreate(t, db, &model.SlackWorkspaceLink{WorkspaceID: 101, SlackChannelID: "C1", AccessToken: "enc"})
 	rec.fail = "WorkspaceIDReset"
 	if _, err := r.ResetWorkspaceID(ctx, 101, 102, 10); !errors.Is(err, errHook) {
 		t.Errorf("a refused reset: %v", err)
@@ -329,12 +330,18 @@ func TestWorkspaceHooks(t *testing.T) {
 	if n := countRows(db, &model.Workspace{}, "id = 102"); n != 1 {
 		t.Error("a refused delete deleted the workspace")
 	}
+	if n := countRows(db, &model.SlackWorkspaceLink{}, "workspace_id = 102"); n != 1 {
+		t.Error("a refused delete deleted the workspace's Slack link")
+	}
 	rec.fail = ""
 	if err := r.DeleteWorkspace(ctx, 102, 10); err != nil {
 		t.Fatal(err)
 	}
 	if got := rec.took(); got != "WorkspaceDeleting 102 10; TasksDeleted [1]; WorkspaceDeleted 102; after WorkspaceDeleting; after TasksDeleted; after WorkspaceDeleted" {
 		t.Errorf("deleting ran %q", got)
+	}
+	if n := countRows(db, &model.SlackWorkspaceLink{}, "1 = 1"); n != 0 {
+		t.Error("the deleted workspace's Slack link is left")
 	}
 }
 

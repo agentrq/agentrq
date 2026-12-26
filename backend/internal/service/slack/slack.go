@@ -18,6 +18,15 @@ import (
 	slackapi "github.com/slack-go/slack"
 )
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	errDisabled err = "slack: service disabled"
+	errNoTeam   err = "slack: the token names no team"
+)
+
 // Config holds Slack app credentials loaded from YAML config.
 type Config struct {
 	Enabled       bool   `yaml:"enabled"`
@@ -56,6 +65,9 @@ type Service interface {
 
 	// OAuth v2 Flow
 	ExchangeCode(ctx context.Context, code string, redirectURI string) (Installation, error)
+	// TeamOf is the team a bot token is of, as Installation has it, and that
+	// team's organisation.
+	TeamOf(ctx context.Context, token string) (teamID, enterpriseID string, err error)
 
 	// Security
 	VerifyRequest(r *http.Request, body []byte) error
@@ -225,6 +237,25 @@ func (s *service) ExchangeCode(ctx context.Context, code, redirectURI string) (I
 		in.TeamID = in.EnterpriseID
 	}
 	return in, nil
+}
+
+func (s *service) TeamOf(ctx context.Context, token string) (string, string, error) {
+	if !s.IsEnabled() {
+		return "", "", errDisabled
+	}
+	resp, err := slackapi.New(token).AuthTestContext(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("slack: auth test: %w", err)
+	}
+	// Only an organisation-wide install's link has no team stored.
+	team := resp.EnterpriseID
+	if team == "" {
+		team = resp.TeamID
+	}
+	if team == "" {
+		return "", "", errNoTeam
+	}
+	return team, resp.EnterpriseID, nil
 }
 
 // VerifyRequest validates a Slack webhook request using HMAC-SHA256.

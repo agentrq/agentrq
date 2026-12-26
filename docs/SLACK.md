@@ -102,7 +102,7 @@ Restart your backend server (`make dev`) to load the new settings.
    - **Automatic Provisioning (Recommended)**: If left blank, the app automatically creates a secure private channel named `agentrq-<workspace-name>` and invites the installer.
    - **Manual Provisioning**: Enter your preferred Slack Channel ID and Name manually in the input fields. A channel another account has already linked in the same Slack workspace is refused.
 
-Commands, replies and buttons count only for the Slack workspace you authorized. In a channel shared with another Slack workspace (Slack Connect), each side links its own AgentRQ workspace, and `/t` goes to the one of the side it was typed in.
+Commands, replies and buttons count only for the Slack workspace you authorized. In a channel shared with another Slack workspace (Slack Connect), each side links its own AgentRQ workspace, and `/t` goes to the one of the side it was typed in. A task's thread belongs to everyone in its channel: people of the other side can answer it by mentioning your app, and press its buttons.
 
 ---
 

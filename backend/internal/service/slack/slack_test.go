@@ -137,6 +137,9 @@ func TestADisabledServiceRefusesEveryCall(t *testing.T) {
 	if err := svc.UpdateMessage(ctx, "tok", "C1", "1.1", nil); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Errorf("UpdateMessage err = %v, want disabled", err)
 	}
+	if _, _, err := svc.TeamOf(ctx, "xoxb"); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Errorf("TeamOf err = %v, want disabled", err)
+	}
 	if _, err := svc.ExchangeCode(ctx, "code", "https://x/cb"); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Errorf("ExchangeCode err = %v, want disabled", err)
 	}
@@ -413,6 +416,23 @@ func TestExchangeCodeOfAnOrganisationWideInstall(t *testing.T) {
 	})
 	if in, err := New(enabledCfg).ExchangeCode(context.Background(), "code", "https://app/cb"); err != nil || in.TeamID != "E1" {
 		t.Errorf("team = %q, %v; want the organisation", in.TeamID, err)
+	}
+}
+
+func TestTeamOf(t *testing.T) {
+	for _, tc := range []struct{ name, answer, team, organisation, err string }{
+		{"an organisation's token", `{"ok":true,"team_id":"T1","enterprise_id":"E1"}`, "E1", "E1", ""},
+		{"a team's token", `{"ok":true,"team_id":"T1"}`, "T1", "", ""},
+		{"a token of no team", `{"ok":true}`, "", "", "names no team"},
+		{"a revoked token", `{"ok":false,"error":"token_revoked"}`, "", "", "token_revoked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.test": reply(tc.answer)})
+			team, organisation, err := New(enabledCfg).TeamOf(context.Background(), "xoxb")
+			if team != tc.team || organisation != tc.organisation || (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%q, %q, %v", team, organisation, err)
+			}
+		})
 	}
 }
 

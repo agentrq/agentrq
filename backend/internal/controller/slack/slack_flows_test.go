@@ -61,6 +61,9 @@ type fakeSlack struct {
 
 	exchangeErr error
 
+	team    string // of any token
+	teamErr error
+
 	posts   []string
 	replies []string
 	updates []string
@@ -117,6 +120,10 @@ func (f *fakeSlack) UpdateMessage(ctx context.Context, token, channelID, ts stri
 
 func (f *fakeSlack) ExchangeCode(ctx context.Context, code, redirectURI string) (slacksvc.Installation, error) {
 	return slacksvc.Installation{Token: "xoxb-installed", TeamID: "T1", EnterpriseID: "E1", BotUserID: "B1", InstallerID: "U_INSTALLER"}, f.exchangeErr
+}
+
+func (f *fakeSlack) TeamOf(ctx context.Context, token string) (string, string, error) {
+	return f.team, f.team, f.teamErr
 }
 
 func (f *fakeSlack) VerifyRequest(r *http.Request, body []byte) error { return nil }
@@ -833,7 +840,7 @@ func TestHandleOAuthCallbackProvisionsAChannelAndInvitesTheInstaller(t *testing.
 				t.Errorf("invites = %v", f.slack.invites)
 			}
 			if saved.WorkspaceID != 42 || saved.SlackChannelID != "C_NEW" || saved.SlackChannelName != channel ||
-				!saved.AutoCreated || saved.TeamID != "T1" || saved.EnterpriseID != "E1" || saved.BotUserID != "B1" {
+				!saved.AutoCreated || saved.TeamID != "T1" || saved.EnterpriseID == nil || *saved.EnterpriseID != "E1" || saved.BotUserID != "B1" {
 				t.Errorf("saved = %+v", saved)
 			}
 			token, err := security.Decrypt(saved.AccessToken, tokenKey32, saved.TokenNonce)
@@ -1065,14 +1072,14 @@ func TestHandleSlackEventFailures(t *testing.T) {
 // ─── HandleSlashCommand ────────────────────────────────────────────────────────
 
 func (f *flowFixture) expectSlashWorkspace() {
-	f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: 42}}}, nil)
+	f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: 42, TeamID: "T1"}}}, nil)
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
 }
 
 func TestHandleSlashCommandRefusesAnEmptyDescription(t *testing.T) {
 	f := newFlowFixture(t)
-	f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: 42}}}, nil)
-	msg, ephemeral, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: "   "})
+	f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: 42, TeamID: "T1"}}}, nil)
+	msg, ephemeral, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", TeamID: "T1", Text: "   "})
 	if err != nil || !ephemeral || !strings.Contains(msg, "cannot be empty") {
 		t.Fatalf("got (%q, %v, %v)", msg, ephemeral, err)
 	}
@@ -1084,7 +1091,7 @@ func TestHandleSlashCommandReportsACreateFailure(t *testing.T) {
 	f.crud.createTaskFunc = func(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
 		return nil, errors.New("quota exceeded")
 	}
-	msg, ephemeral, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: "do it"})
+	msg, ephemeral, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", TeamID: "T1", Text: "do it"})
 	if err == nil || !ephemeral || msg != "⚠️ Failed to create task: quota exceeded" {
 		t.Fatalf("got (%q, %v, %v)", msg, ephemeral, err)
 	}
@@ -1100,7 +1107,7 @@ func TestHandleSlashCommandKeepsAnUnclosedQuoteAsText(t *testing.T) {
 	for _, text := range []string{`"no closing quote`, `"only a title"`} {
 		f.expectSlashWorkspace()
 		f.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), int64(100)).Return(nil, nil)
-		if _, _, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: text}); err != nil {
+		if _, _, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", TeamID: "T1", Text: text}); err != nil {
 			t.Fatalf("HandleSlashCommand: %v", err)
 		}
 		if got.Task.Title != text || got.Task.Body != text {
@@ -1126,7 +1133,7 @@ func TestHandleSlashCommandCutsALongTitleByCharacters(t *testing.T) {
 				got = req
 				return &entity.CreateTaskResponse{}, nil
 			}
-			if _, _, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: text}); err != nil {
+			if _, _, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", TeamID: "T1", Text: text}); err != nil {
 				t.Fatalf("HandleSlashCommand: %v", err)
 			}
 			if got.Task.Title != want || !utf8.ValidString(got.Task.Title) {
@@ -1169,7 +1176,7 @@ func TestHandleSlashCommandHoldsTheAgentWhileItIsBusy(t *testing.T) {
 				}}}, nil
 			}
 
-			msg, ephemeral, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: "ship it"})
+			msg, ephemeral, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", TeamID: "T1", Text: "ship it"})
 			if err != nil || ephemeral || !strings.Contains(msg, "ship it") {
 				t.Fatalf("got (%q, %v, %v)", msg, ephemeral, err)
 			}

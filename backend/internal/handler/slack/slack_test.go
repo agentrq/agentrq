@@ -96,7 +96,7 @@ func (c *stubController) HandleOAuthCallback(ctx context.Context, workspaceID62,
 
 func (c *stubController) HandleSlashCommand(ctx context.Context, cmd slackctrl.SlackCommand) (string, bool, error) {
 	c.slashArgs = []string{cmd.ChannelID, cmd.Text}
-	c.slashTeams = cmd.Teams
+	c.slashTeams = []string{cmd.TeamID, cmd.EnterpriseID}
 	return c.slashMsg, c.slashEphemeral, c.slashErr
 }
 

@@ -11,15 +11,21 @@
   through any link its account still has on the thread's channel
   (`mentionLink`). No link there means disconnected: the mention is ignored.
 - **An event names only one of the installs that see it**, so a mention in a
-  shared channel may name the other side's team. There the link's own bot in
-  the text decides.
+  channel shared with another organisation, or between teams of one, may name
+  the other team. There the link's own bot in the text decides.
+- **`EnterpriseID` nil is not known, empty is none**: links saved before the
+  column was kept have nil until Slack is connected again. Never write one for
+  the other: beside an organisation-wide install, not known counts as taken.
+- **A link with no `TeamID` is an old organisation-wide install** and takes no
+  command: the first one in its channel asks Slack which team the link's own
+  token is of and keeps the answer (`learnTeams`).
 - **Save a channel with `ClaimSlackWorkspaceLink`**, never a check and then a
   save, or `ClaimSlackWorkspaceChannel` when no new token comes with it: a token
-  read and written back undoes `agentrq rekey`. The channel a link already has is saved without it: links from before
-  the rule may share one, and must keep working.
+  read and written back undoes `agentrq rekey`. The channel a link already has
+  is saved without it: older links may share one, and must keep working.
 - **Two accounts on one channel in one team: `/t` makes no task**, and says so,
-  unless the channel was made for one of them (`AutoCreated`). Picking either
-  would hand one account's task to the other.
+  unless the channel was made for one of them (`AutoCreated`), whose it stays
+  while that workspace is archived. Nothing else says which one is meant.
 - **`slackctrl.Accounts` and the controller pick a command's link with the same
   `commandLink`**, or a cluster runs it on the wrong owner.
 - **`channel_not_found` deletes the link only when it is the link's own
