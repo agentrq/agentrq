@@ -3042,7 +3042,9 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 					// The list as stored: a rule removed since this one was
 					// read is not added back, and one that could not be stored
 					// is asked about again.
-					if stored, err := ps.allowTool(ctx, rule); err == nil {
+					if stored, err := ps.allowTool(ctx, rule); err != nil {
+						zlog.Error().Err(err).Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Str("tool", toolName).Msg("auto-allow rule not saved")
+					} else {
 						ps.autoAllowedTools = stored
 						ps.audited(ctx, audit.WorkspaceAutoAllowedToolsUpdate, taskID).Str("permission_request_id", requestID).Str("tool", toolName).
 							Msg("tool allowed always")
@@ -3050,7 +3052,6 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 				}
 			}
 			ps.autoAllowedToolsMu.Unlock()
-			zlog.Info().Msg("auto-allow rule saved")
 		}
 	}
 

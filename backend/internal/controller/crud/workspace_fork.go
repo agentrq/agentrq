@@ -62,6 +62,9 @@ func (c *controller) ForkWorkspace(ctx context.Context, req entity.ForkWorkspace
 	m.ForkOfID = parent.ID
 
 	created, err := c.repository.CreateWorkspace(ctx, m)
+	if errors.Is(err, base.ErrWorkspaceArchived) {
+		return nil, entity.NewForkError(entity.ErrForkOfFork, "an archived workspace cannot be forked")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("create workspace: %w", err)
 	}

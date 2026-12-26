@@ -1388,6 +1388,8 @@ func metaJSON(m map[string]any) datatypes.JSON {
 	return datatypes.JSON(b)
 }
 
+// Of two cards with one request id the newest is marked: the older one was
+// answered before the agent asked again.
 func TestHandleMCPPermissionMarksTheCamelCaseRequest(t *testing.T) {
 	f := newFlowFixture(t)
 	f.expectPermissionLookups(t, []model.Message{
@@ -1397,7 +1399,7 @@ func TestHandleMCPPermissionMarksTheCamelCaseRequest(t *testing.T) {
 		{ID: 4, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "R1"})},
 		{ID: 5, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "R1"})},
 	}, nil)
-	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(4), gomock.Any()).Return(model.Message{}, nil)
+	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(5), gomock.Any()).Return(model.Message{}, nil)
 
 	if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "deny")); err != nil {
 		t.Fatalf("HandleMCPPermission: %v", err)
