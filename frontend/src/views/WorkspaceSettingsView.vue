@@ -878,7 +878,11 @@ async function handleLinkSlack() {
 // read at the click, for a page that has been open longer.
 async function connectSlack() {
   try {
-    window.location.assign((await getWorkspace(workspaceId.value)).workspace.slack.authUrl);
+    const { slack } = (await getWorkspace(workspaceId.value)).workspace;
+    if (slack?.authUrl) return window.location.assign(slack.authUrl);
+    // Switched off since the page was read.
+    await slackChanged();
+    notifyError('Slack is not available on this server right now.');
   } catch (err) {
     notifyError(err.message);
   }

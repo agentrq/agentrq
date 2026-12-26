@@ -64,6 +64,20 @@ describe('Add to Slack', () => {
     expect(window.location.hash).toBe('#read-at-the-click')
   })
 
+  it('stays, and says so, when Slack was switched off meanwhile', async () => {
+    for (const slack of [{ enabled: false }, undefined]) {
+      const el = await slackTab()
+      getWorkspace.mockResolvedValue({ workspace: { ...WORKSPACE, slack } })
+      el.querySelector('[data-test="slack-connect"]').click()
+      await settle()
+      expect(window.location.href).not.toContain('undefined')
+      expect(toasts.value.at(-1).message).toBe('Slack is not available on this server right now.')
+      expect(el.querySelector('[data-test="slack-connect"]')).toBeNull()
+      app.unmount()
+      getWorkspace.mockResolvedValue({ workspace: { ...WORKSPACE } })
+    }
+  })
+
   it('stays, and says why, when no link can be read', async () => {
     const el = await slackTab()
     getWorkspace.mockRejectedValue(new Error('Failed to fetch workspace'))
