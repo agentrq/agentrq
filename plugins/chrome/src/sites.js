@@ -68,27 +68,29 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
 
   // A call runs only on a site this browser still shares, whatever the server
   // asks: a Stop sharing pressed while offline has yet to reach it.
-  const runCall = async (frame) => {
+  const runCall = async (frame, account) => {
     const { callId, origin, tool } = frame
     // While a stop is owed there is no share to call: the server's calls are the
     // stopped one's, even when the site is shared again.
-    const owed = isOwed(await listStops(chrome), origin, socket.account())
+    const owed = isOwed(await listStops(chrome), origin, account)
     const share = owed ? undefined : (await listShares(chrome))[origin]
     // The server still lists it, so withdraw again now that it can hear; a stop
     // it is owed is the socket's to send.
     if (!share && !owed) socket.send({ type: 'withdraw', origin })
-    const result = !share
+    let result = !share
       ? { error: `${origin} is no longer shared` }
       : isPageTool(tool)
         ? await page.run(origin, tool, frame.arguments, share.lastUrl, () => stillShared(origin, share))
         : await siteCall(frame, share)
+    // Stopped while it ran: nothing of the site is sent any more.
+    if (share && !(await stillShared(origin, share))) result = { error: `${origin} is no longer shared` }
     socket.send(result.error ? { type: 'result', callId, error: result.error } : { type: 'result', callId, text: result.text ?? '', image: result.image })
   }
 
   const onFrame = (frame) => {
     const account = socket.account()
     if (frame.type === 'shares') run(() => reconcile(chrome, frame.shares, account))
-    else if (frame.type === 'call') run(() => runCall(frame))
+    else if (frame.type === 'call') run(() => runCall(frame, account))
     else if (frame.type === 'refused') {
       log.error(`AgentRQ: the server refused ${frame.origin}: ${frame.error}`)
       run(() => refused(chrome, frame.origin, frame.error, announced.get(frame.origin), frame.retry))
@@ -103,12 +105,16 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
       // Only now is it known whose stops this socket can deliver. Never opened
       // from here: a server that closes at once would be asked again at once.
       if (!(await inUse())) socket.close()
+      await arm()
     })
 
   const socket = createSocket({ chrome, fetchImpl, WebSocketImpl, timers, log, onFrame, onOpen, getServer: () => getServerUrl(chrome) })
 
   const arm = async () => {
-    if (!(await listStops(chrome)).some(isRecent)) await chrome.alarms.clear(STOPS_ALARM)
+    // An old one too while its account is here: the site may be shared again,
+    // and waits for it.
+    const waiting = (await listStops(chrome)).some((s) => isRecent(s) || sameAccount(s, socket.account()))
+    if (!waiting) await chrome.alarms.clear(STOPS_ALARM)
     else if (!(await chrome.alarms.get(STOPS_ALARM))) await chrome.alarms.create(STOPS_ALARM, STOPS_PERIOD)
   }
 
@@ -245,7 +251,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     if (name !== STOPS_ALARM) return
     run(arm)
     run(async () => {
-      await socket.ensure()
+      await openOrClose()
       await socket.deliver()
     })
   })
@@ -254,6 +260,6 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
 
   run(syncScripts)
   run(arm)
-  run(socket.ensure)
+  run(openOrClose)
   return { tabs, socket }
 }
