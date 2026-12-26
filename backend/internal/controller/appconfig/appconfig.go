@@ -14,13 +14,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 
 	zlog "github.com/rs/zerolog/log"
-	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/appconfigs"
@@ -52,23 +54,16 @@ var (
 // and a save that sends the mask back, or leaves the field out, keeps it.
 const SecretMask = "••••••••"
 
-// secretField names a setting that holds a secret: a password, a token, a
-// private, API or license key (the license block's is plain `key`), a client
-// or signing secret.
-var secretField = regexp.MustCompile(`(?i)secret|password|token|privatekey|apikey|licensekey|^key$`)
-
-// isSecret is a setting whose name says it holds a secret; a link is never
-// one, such as a sign-in provider's tokenUrl.
-func isSecret(key string) bool {
-	return secretField.MatchString(key) && !strings.HasSuffix(key, "Url")
-}
-
 type (
 	// Controller reads and writes the stored config.
 	Controller interface {
 		// Load seeds every block the database lacks from the yaml config,
-		// and returns that config with the stored blocks laid over it.
+		// brings the others and the settings add-ons adopt up to date, and
+		// returns that config with the stored blocks laid over it.
 		Load(ctx context.Context) (config.Service, error)
+		// AddOnsOn records that the server runs with the add-ons reading
+		// blocks on: from here on Load leaves what they adopted as it is.
+		AddOnsOn(ctx context.Context, blocks []string) error
 		List(ctx context.Context) ([]entity.AppConfiguration, error)
 		// Update replaces a block, once the config it makes passes Check. The
 		// config it replaces is kept in the history.
@@ -90,6 +85,12 @@ type (
 		Check func(config.Service) error
 		// AddOns are the add-ons' blocks, by key.
 		AddOns map[string]entity.AppConfigurationAddOn
+		// Adopts are the settings the add-ons take over, in or out of use.
+		Adopts []Adoption
+		// CheckAddOn, if set, refuses a config the add-on reading block would
+		// not start with. Unlike Check it runs in a transaction, so it never
+		// reads the database.
+		CheckAddOn func(block string, next config.Service) error
 		// AppURL, if set, is the web app's address under a config.
 		AppURL func(config.Service) string
 		// SignInURLs, if set, are the web app's addresses a sign-in finishes
@@ -111,6 +112,13 @@ type (
 		key    string
 		check  func(config.Service) error
 		addOns map[string]entity.AppConfigurationAddOn
+		adopts []Adoption
+		// taken are the adoptions the add-ons the server runs with have taken
+		// over, once AddOnsOn says.
+		taken atomic.Pointer[[]Adoption]
+		// checkAddOn is Params.CheckAddOn.
+		checkAddOn func(string, config.Service) error
+
 		appURL func(config.Service) string
 		signIn func(config.Service) []string
 		defURL func(config.Service) (string, bool)
@@ -123,7 +131,7 @@ func New(p Params) (Controller, error) {
 	if len(p.Key) != 32 {
 		return nil, fmt.Errorf("auth.secretsEncryptionKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
-	return &controller{db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
+	return &controller{db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, adopts: p.Adopts, checkAddOn: p.CheckAddOn, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -142,46 +150,113 @@ func (c *controller) yamlBlock(key string) (map[string]any, error) {
 }
 
 func (c *controller) Load(ctx context.Context) (config.Service, error) {
-	_, stored, err := c.stored(ctx)
+	var logs []func()
+	err := c.repo.Change(ctx, func(rows []model.AppConfiguration) (changed []model.AppConfiguration, err error) {
+		changed, logs, err = c.upToDate(ctx, rows)
+		return changed, err
+	})
 	if err != nil {
 		return nil, err
 	}
-	for _, key := range c.keys() {
-		block, err := c.yamlBlock(key)
-		if err != nil {
-			return nil, err
-		}
-		if val, ok := stored[key]; ok {
-			// A stored block takes the settings added to yaml since it was
-			// stored and drops the ones removed, so the admin page shows
-			// exactly the settings the server reads.
-			old, _ := decodeObject(val)
-			merged := reconcile(old, block)
-			if next, _ := json.Marshal(merged); bytes.Equal(next, val) {
-				continue
-			}
-			row := c.row(key, merged)
-			if err := c.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
-				return nil, fmt.Errorf("update config %s: %w", key, err)
-			}
-			zlog.Info().Str("block", key).Msg("config: brought the stored block up to date with yaml")
-			continue
-		}
-		row := c.row(key, block)
-		// Instances starting together seed alike; the first row stays.
-		if err := c.db.Conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
-			return nil, fmt.Errorf("seed config %s: %w", key, err)
-		}
-		zlog.Info().Str("block", key).Msg("config: stored the block from yaml and env vars")
+	for _, log := range logs {
+		log()
 	}
-	if _, stored, err = c.stored(ctx); err != nil {
+	_, stored, err := c.stored(ctx)
+	if err != nil {
 		return nil, err
 	}
 	return config.Overlay(c.base, stored)
 }
 
+// upToDate is the rows that bring the stored config up to date with yaml,
+// and the log lines to write once they are stored. A block not stored yet is
+// yaml's. A stored one takes the settings added to yaml since. Those removed
+// are set aside, for an add-on that adopts them, and stay in the row, unread,
+// for an older release run again: one missing there it takes from env vars.
+func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration) ([]model.AppConfiguration, []func(), error) {
+	stored, err := c.decrypt(rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	state, err := adoptions(stored)
+	if err != nil {
+		return nil, nil, err
+	}
+	aside := map[string]map[string]any{}
+	if raw, ok := stored[setAsideKey]; ok {
+		all, _ := decodeObject(raw)
+		for key, block := range all {
+			aside[key], _ = block.(map[string]any)
+		}
+	}
+
+	keys := c.keys()
+	was, yaml, blocks := map[string]map[string]any{}, map[string]map[string]any{}, map[string]map[string]any{}
+	for key, val := range stored {
+		if key != setAsideKey && key != adoptedKey {
+			was[key], _ = decodeObject(val)
+			blocks[key] = was[key]
+		}
+	}
+	for _, key := range keys {
+		if yaml[key], err = c.yamlBlock(key); err != nil {
+			return nil, nil, err
+		}
+		if _, ok := was[key]; !ok {
+			blocks[key] = yaml[key]
+			continue
+		}
+		if kept := setAside(aside[key], was[key], yaml[key]); len(kept) > 0 {
+			aside[key] = kept
+		}
+		blocks[key] = reconcile(was[key], yaml[key])
+	}
+	moved, skipped := c.adoptAll(blocks, aside, was, yaml, state)
+
+	var changed []model.AppConfiguration
+	var logs []func()
+	for _, key := range keys {
+		before := len(changed)
+		if changed = c.changedRow(changed, stored, key, withDropped(blocks[key], aside[key], yaml[key])); len(changed) == before {
+			continue
+		}
+		msg := "config: stored the block from yaml and env vars"
+		if _, ok := was[key]; ok {
+			msg = "config: brought the stored block up to date with yaml"
+		}
+		logs = append(logs, func() { zlog.Info().Str("block", key).Msg(msg) })
+	}
+	for _, a := range moved {
+		logs = append(logs, func() {
+			audit.SuccessFromContext(ctx, audit.AdminConfigAdopt).Str("block", a.Block).Str("setting", strings.Join(a.To, ".")).
+				Str("from", a.FromBlock+"."+strings.Join(a.From, ".")).Msg("config: the add-on's block took a setting over")
+		})
+	}
+	for setting, err := range skipped {
+		logs = append(logs, func() {
+			zlog.Warn().Err(err).Str("setting", setting).Msg("config: the add-on did not take the setting over: it keeps the one it has")
+		})
+	}
+	if len(aside) > 0 {
+		changed = c.changedRow(changed, stored, setAsideKey, aside)
+	}
+	if len(state) > 0 {
+		changed = c.changedRow(changed, stored, adoptedKey, state)
+	}
+	return changed, logs, nil
+}
+
+// changedRow is changed and, when block differs from the one stored under
+// key, its row.
+func (c *controller) changedRow(changed []model.AppConfiguration, stored map[string][]byte, key string, block any) []model.AppConfiguration {
+	if next, _ := json.Marshal(block); bytes.Equal(next, stored[key]) {
+		return changed
+	}
+	return append(changed, c.row(key, block))
+}
+
 func (c *controller) List(ctx context.Context) ([]entity.AppConfiguration, error) {
-	_, stored, err := c.stored(ctx)
+	rows, stored, err := c.stored(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +267,9 @@ func (c *controller) List(ctx context.Context) ([]entity.AppConfiguration, error
 	out := make([]entity.AppConfiguration, 0, len(stored))
 	for _, key := range c.keys() {
 		if val, ok := stored[key]; ok {
-			out = append(out, c.shown(key, val, cfg))
+			block := c.shown(key, val, cfg)
+			block.Revision = revision(rows, key)
+			out = append(out, block)
 		}
 	}
 	return out, nil
@@ -214,11 +291,36 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	if err != nil {
 		return nil, err
 	}
+	// A start may have moved settings into the block since the page was
+	// opened: its masked secrets would then stand for others.
+	rev := revision(rows, rq.Key)
+	if rq.Revision != "" && rq.Revision != rev {
+		return nil, &entity.AppConfigurationError{Message: errChangedSince.Error()}
+	}
 	old := map[string]any{}
 	if prev, ok := stored[rq.Key]; ok {
 		old, _ = decodeObject(prev)
 	}
-	keepSecrets(strip(rq.Key, block), old)
+	// A page opened before an upgrade still sends what yaml has dropped since:
+	// as it was, it stays in the row, and an edit to it would be lost.
+	raw, _ := c.decrypt(rows) // stored did already
+	row, _ := decodeObject(raw[rq.Key])
+	yaml, _ := c.yamlBlock(rq.Key) // a bad one stops config.Overlay
+	if takeDropped(strip(rq.Key, block), row, yaml) {
+		return nil, &entity.AppConfigurationError{Message: errDropped.Error()}
+	}
+	// One neither has is not stored: it would look like a dropped one, which
+	// no page shows and no save removes.
+	block = known(block, yaml)
+	// A page of a release that sent no revision may be as old.
+	for _, a := range c.adopts {
+		group := unit(yaml)(a)
+		sent, _ := at(block, group)
+		if has, _ := at(old, group); a.Block == rq.Key && rq.Revision == "" && mispaired(sent, has) {
+			return nil, &entity.AppConfigurationError{Message: errChangedSince.Error()}
+		}
+	}
+	keepSecrets(block, old)
 	val, _ := json.Marshal(block)
 	same := bytes.Equal(val, stored[rq.Key])
 	stored[rq.Key] = val
@@ -232,15 +334,17 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 
 	// A save that changes nothing makes no version.
 	if !same {
-		if err := c.replace(ctx, rows, []model.AppConfiguration{c.row(rq.Key, block)}, rq.AdminID, reason); err != nil {
+		row := c.blockRow(rows, rq.Key, block)
+		if err := c.replace(ctx, rows, []model.AppConfiguration{row}, rq.AdminID, reason); err != nil {
 			return nil, err
 		}
+		rev = row.Nonce
 	}
 	if c.saved != nil {
 		c.saved(rq.Key, next)
 	}
 	shown := c.shown(rq.Key, val, next)
-	shown.Changes = changes(old, block)
+	shown.Changes, shown.Revision = changes(old, block), rev
 	return &shown, nil
 }
 
@@ -250,7 +354,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 // it stands for, so the page shows the address in effect, and a save of the
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
-	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
+	out := entity.AppConfiguration{TakenOver: c.takenOver(key), Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
 	if key != "app" || c.defURL == nil {
 		return out
 	}
@@ -269,8 +373,8 @@ func (c *controller) shown(key string, val []byte, cfg config.Service) entity.Ap
 
 // keepSecrets gives each secret in old that block sends back as the mask, or
 // leaves out, its stored value; nested blocks alike, and each block in a list
-// alike the stored one with its id. A mask with nothing stored behind it is
-// unset. An empty string clears a secret.
+// alike the stored one it is (storedItems). A mask with nothing stored behind
+// it is unset. An empty string clears a secret.
 func keepSecrets(block, old map[string]any) {
 	for k, ov := range old {
 		if oldGroup, ok := ov.(map[string]any); ok {
@@ -284,38 +388,159 @@ func keepSecrets(block, old map[string]any) {
 					block[k] = group
 				}
 			}
-			continue
-		}
-		if v, present := block[k]; isSecret(k) && (!present || v == SecretMask) {
-			block[k] = ov
 		}
 	}
 	for k, v := range block {
-		if v == SecretMask {
-			block[k] = ""
+		ov, had := old[k]
+		_, wasGroup := ov.(map[string]any)
+		switch v := v.(type) {
+		case map[string]any:
+			if !wasGroup {
+				keepSecrets(v, nil)
+			}
+			continue
+		case []any:
+			oldList, _ := ov.([]any)
+			keepListSecrets(v, oldList)
 		}
-		if list, ok := v.([]any); ok {
-			oldList, _ := old[k].([]any)
-			for _, item := range list {
-				if item, ok := item.(map[string]any); ok {
-					keepSecrets(item, byID(oldList, item["id"]))
-				}
+		switch {
+		case v == SecretMask && (!had || wasGroup || !addon.IsSecret(k)):
+			block[k] = ""
+		case v == SecretMask:
+			block[k] = ov
+		case addon.IsSecret(k):
+			block[k] = typedLike(v, ov)
+		}
+	}
+	for k, ov := range old {
+		_, isGroup := ov.(map[string]any)
+		if _, present := block[k]; !present && !isGroup && addon.IsSecret(k) {
+			block[k] = ov
+		}
+	}
+}
+
+// keepListSecrets is keepSecrets for the blocks in a list, and in the lists
+// in it, each paired with the one in its place.
+func keepListSecrets(list, old []any) {
+	was := storedItems(old, list)
+	for i, item := range list {
+		switch item := item.(type) {
+		case map[string]any:
+			keepSecrets(item, was[i])
+		case []any:
+			var oldItem []any
+			if i < len(old) {
+				oldItem, _ = old[i].([]any)
+			}
+			keepListSecrets(item, oldItem)
+		}
+	}
+}
+
+// typedLike is v, sent for a secret stored as was, as the type was has: the
+// page, which can't tell a masked number, switch or list, sends a text. A
+// number not written as one, such as 0012345, stays the text it is.
+func typedLike(v, was any) any {
+	if _, ok := v.([]any); ok && was == nil {
+		return sentList(v, nil)
+	}
+	text, isText := v.(string)
+	switch was := was.(type) {
+	case []any:
+		return sentList(v, was)
+	case json.Number:
+		if n, err := strconv.ParseInt(text, 10, 64); isText && err == nil && strconv.FormatInt(n, 10) == text {
+			return json.Number(text)
+		}
+	case bool:
+		if isText && (text == "true" || text == "false") {
+			return text == "true"
+		}
+	}
+	return v
+}
+
+// sentList is what is sent for a secret list, was: as text, comma separated,
+// from the page, which can't tell a masked list from a text. A mask among its
+// items stands for those it had.
+func sentList(v any, was []any) any {
+	list, isList := v.([]any)
+	if text, ok := v.(string); ok {
+		isList = true
+		for _, item := range strings.Split(text, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				list = append(list, item)
 			}
 		}
 	}
-}
-
-// byID is the block in list whose id is id, or an empty one.
-func byID(list []any, id any) map[string]any {
+	if !isList {
+		return v
+	}
+	out := []any{}
 	for _, item := range list {
-		if item, ok := item.(map[string]any); ok && id != nil && item["id"] == id {
-			return item
+		if item == SecretMask {
+			out = append(out, was...)
+		} else {
+			out = append(out, item)
 		}
 	}
-	return map[string]any{}
+	return out
 }
 
-// masked is a block with each secret that is set replaced by the mask.
+// storedItems is, for each block in sent, the one in old it is: the one shown
+// to the page as it is, as ids may be missing or alike, else the one with its
+// id, else an empty one. Several shown alike are paired in order while all are
+// still sent; once one is not, nothing tells whose secret another has, and it
+// is none's.
+func storedItems(old, sent []any) []map[string]any {
+	shown := map[string][]map[string]any{}
+	for _, item := range old {
+		if block, ok := item.(map[string]any); ok {
+			val, _ := json.Marshal(block)
+			key := string(masked(val))
+			shown[key] = append(shown[key], block)
+		}
+	}
+	keys, left := make([]string, len(sent)), map[string]int{}
+	for i, item := range sent {
+		key, _ := json.Marshal(item)
+		keys[i] = string(key)
+		left[keys[i]]++
+	}
+	out := make([]map[string]any, len(sent))
+	for i, item := range sent {
+		block, _ := item.(map[string]any)
+		switch alike := shown[keys[i]]; {
+		case len(alike) == 0:
+			out[i] = byID(old, block["id"])
+		case len(alike) == 1:
+			out[i] = alike[0]
+		case len(alike) == left[keys[i]]:
+			out[i], shown[keys[i]] = alike[0], alike[1:]
+			left[keys[i]]--
+		}
+	}
+	return out
+}
+
+// byID is the block in list whose id is id, or an empty one when none is, or
+// more than one: the secret may be another's.
+func byID(list []any, id any) map[string]any {
+	var found []map[string]any
+	for _, item := range list {
+		if item, ok := item.(map[string]any); ok && id != nil && item["id"] == id {
+			found = append(found, item)
+		}
+	}
+	if len(found) != 1 {
+		return map[string]any{}
+	}
+	return found[0]
+}
+
+// masked is a block with each secret that is set replaced by the mask,
+// whatever its type: an env var of digits is read as a number.
 func masked(val []byte) json.RawMessage {
 	block, _ := decodeObject(val)
 	mask(block)
@@ -323,33 +548,82 @@ func masked(val []byte) json.RawMessage {
 	return out
 }
 
+// mask masks a block's secrets in place. A group is none itself: its settings
+// go by their own names.
 func mask(block map[string]any) {
 	for k, v := range block {
-		switch v := v.(type) {
-		case map[string]any:
-			mask(v)
-		case []any:
-			for _, item := range v {
-				if item, ok := item.(map[string]any); ok {
-					mask(item)
-				}
-			}
-		case string:
-			if v != "" && isSecret(k) {
+		if group, ok := v.(map[string]any); ok {
+			mask(group)
+			continue
+		}
+		if addon.IsSecret(k) {
+			if !unset(v) {
 				block[k] = SecretMask
 			}
+			continue
+		}
+		if list, ok := v.([]any); ok {
+			maskList(list)
 		}
 	}
 }
 
-// stored reads every row, and each block in them as decrypt gives it.
+// maskList masks the secrets of the blocks in a list, and in the lists in it.
+func maskList(list []any) {
+	for _, item := range list {
+		switch item := item.(type) {
+		case map[string]any:
+			mask(item)
+		case []any:
+			maskList(item)
+		}
+	}
+}
+
+// stored reads every row, and each block in them as decrypt gives it, with
+// the settings the server reads. The others, and the rows that are no block,
+// are among the rows alone.
 func (c *controller) stored(ctx context.Context) ([]model.AppConfiguration, map[string][]byte, error) {
 	rows, err := c.repo.List(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read config: %w", err)
 	}
 	blocks, err := c.decrypt(rows)
-	return rows, blocks, err
+	if err != nil {
+		return nil, nil, err
+	}
+	delete(blocks, setAsideKey)
+	delete(blocks, adoptedKey)
+	for _, key := range c.keys() {
+		if val, ok := blocks[key]; ok {
+			// A yaml block that can't be read stops config.Overlay, which
+			// every caller goes on to.
+			yaml, _ := c.yamlBlock(key)
+			block, _ := decodeObject(val)
+			blocks[key], _ = json.Marshal(known(block, yaml))
+		}
+	}
+	return rows, blocks, nil
+}
+
+// revision names the block key as it is stored now: its row's nonce, which is
+// new at every write and no secret.
+func revision(rows []model.AppConfiguration, key string) string {
+	for _, r := range rows {
+		if r.ConfigKey == key {
+			return r.Nonce
+		}
+	}
+	return ""
+}
+
+// blockRow is the row a block an admin changed is stored as, with the
+// settings its row in rows, read by stored, has and yaml no longer does.
+func (c *controller) blockRow(rows []model.AppConfiguration, key string, block map[string]any) model.AppConfiguration {
+	was, _ := c.decrypt(slices.DeleteFunc(slices.Clone(rows), func(r model.AppConfiguration) bool { return r.ConfigKey != key }))
+	old, _ := decodeObject(was[key])
+	yaml, _ := c.yamlBlock(key)
+	return c.row(key, withDropped(block, old, yaml))
 }
 
 // decrypt is each row's block, by key, without the fields kept in env vars.
@@ -372,7 +646,7 @@ func (c *controller) decrypt(rows []model.AppConfiguration) (map[string][]byte, 
 // row encrypts a block for the table. A block read from yaml or JSON always
 // encodes, and with the key's length checked in New, Encrypt fails only when
 // crypto/rand does, which since Go 1.24 crashes the process instead.
-func (c *controller) row(key string, block map[string]any) model.AppConfiguration {
+func (c *controller) row(key string, block any) model.AppConfiguration {
 	val, _ := json.Marshal(block)
 	cipher, nonce, _ := security.Encrypt(string(val), c.key)
 	return model.AppConfiguration{ConfigKey: key, Val: cipher, Nonce: nonce}
@@ -393,20 +667,24 @@ func decodeObject(raw []byte) (map[string]any, error) {
 }
 
 // reconcile is the stored block with yaml's settings: one only yaml has is
-// added with yaml's value, one yaml no longer has is dropped, and a group is
+// added with yaml's value, one yaml no longer has is left out, and a group is
 // reconciled alike. Every other stored value is kept.
 func reconcile(stored, yaml map[string]any) map[string]any {
-	out := make(map[string]any, len(yaml))
-	for k, yv := range yaml {
-		sv, ok := stored[k]
+	return fill(known(stored, yaml), yaml).(map[string]any)
+}
+
+// known is the stored block without the settings yaml no longer has.
+func known(stored, yaml map[string]any) map[string]any {
+	out := make(map[string]any, len(stored))
+	for k, sv := range stored {
+		yv, ok := yaml[k]
 		if !ok {
-			out[k] = yv
 			continue
 		}
 		sg, sIsGroup := sv.(map[string]any)
 		yg, yIsGroup := yv.(map[string]any)
 		if sIsGroup && yIsGroup {
-			sv = reconcile(sg, yg)
+			sv = known(sg, yg)
 		}
 		out[k] = sv
 	}

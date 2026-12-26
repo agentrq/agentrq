@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Publisher is a Service whose blobs anyone can also read, at a public URL.
@@ -112,7 +113,9 @@ var inlineTypes = map[string]bool{
 // uploaded as an attachment download rather than render.
 func SafeContentType(contentType string) string {
 	ct := strings.ToLower(strings.TrimSpace(contentType))
-	if inlineTypes[ct] || strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/") {
+	// No bucket takes a control character or an endless value in a header.
+	media := strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/")
+	if inlineTypes[ct] || media && len(ct) <= 255 && !strings.ContainsFunc(ct, unicode.IsControl) {
 		return ct
 	}
 	return octetStream

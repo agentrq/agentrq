@@ -79,7 +79,7 @@
                 The MCP servers are at <code class="font-mono font-semibold text-gray-900 dark:text-white">{{ current.env.host || 'mcp.<domain>' }}</code>.
                 That is set by <code class="font-mono">AGENTRQ_MCP_HOST</code> in the server's environment, read at every start, not here.
               </p>
-              <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" />
+              <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :taken-over="current.takenOver" />
               <StickyActions v-if="current.key !== REGIONS || current.env?.current">
                 <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missingRegion }}</p>
                 <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
@@ -297,7 +297,8 @@ function closeReason() {
 
 async function save(key) {
   asking.value = false
-  const saved = await act(() => updateAdminConfiguration(key, drafts[key], reason.value))
+  const { revision } = blocks.value.find((b) => b.key === key)
+  const saved = await act(() => updateAdminConfiguration(key, drafts[key], reason.value, revision))
   if (!saved) return
   reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))

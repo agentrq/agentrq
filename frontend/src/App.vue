@@ -683,7 +683,7 @@ const stopSidePanelToggle = window.agentrq?.sidePanel?.onToggle?.(() => sidePane
 const stopSidePanelOpen = window.agentrq?.sidePanel?.onOpen?.((url) => sidePanel.open(url))
 
 // The server's address, which the desktop app's page origin is not: a full
-// link to one of its Pano docs or tasks is told apart by it.
+// link to one of its pages is told apart by it.
 const desktopServerOrigin = ref('')
 if (platformStore.isDesktop) {
   api.serverOrigin().then((origin) => { desktopServerOrigin.value = origin }).catch(() => {})
@@ -736,9 +736,9 @@ async function onMarkdownLinkActivate(event) {
   // the session is; it then opens as any link to the app does.
   if (!platformStore.isDesktop && rehomeServerLink(event, serverOrigins.value)) return
 
-  // A full link to this server's Pano doc or task opens in the app: the
-  // browser it would leave for has no session, and shows the sign-in page.
-  const appPath = platformStore.isDesktop ? serverLinkFromEvent(event, serverOrigins.value) : ''
+  // A full link to a page of this server opens in the app: the side panel and
+  // the browser have no session, and show the sign-in page.
+  const appPath = platformStore.isDesktop ? serverLinkFromEvent(event, serverOrigins.value, router) : ''
   if (appPath) {
     event.preventDefault()
     router.push(appPath)
@@ -1326,7 +1326,8 @@ async function logout() {
   await Promise.all([unsubscribePush(), forgetEverything({ userId: cacheUser(user.value) })])
   // Clears the icon's badge too: the next person's count is not this one's.
   taskOverview.value = new Map()
-  await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST' })
+  // The header no other site's page can send, as on the login page.
+  await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
   // Every stream still carries this person's session.
   reopenStreams()
   router.push('/login')

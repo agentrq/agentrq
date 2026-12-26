@@ -414,6 +414,28 @@ func TestSendToUser_KeepsSubscriptionOnSuccess(t *testing.T) {
 	c.sendToUser(context.Background(), 7, 3, 0, PushTypeTaskCreate, pushPayload{Title: "hi", Body: "body"})
 }
 
+// An account the sign-in add-on keeps out is sent nothing, and keeps its
+// subscription for when it is let back in.
+func TestSendToUser_SkipsAnAccountKeptOut(t *testing.T) {
+	sent := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sent++
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	c, mockRepo := newPushTestController(t)
+	p256dh, auth := newTestSubscriptionKeys(t)
+	mockRepo.EXPECT().ListPushSubscriptionsByUserAndWorkspace(gomock.Any(), int64(7), int64(3)).
+		Return([]model.PushSubscription{{Endpoint: srv.URL, P256dh: p256dh, Auth: auth, Types: PushTypeTaskCreate}}, nil).Times(2)
+	for want, out := range []bool{true, false} {
+		c.keptOut = func(_ context.Context, userID int64) bool { return userID == 7 && out }
+		c.sendToUser(context.Background(), 7, 3, 0, PushTypeTaskCreate, pushPayload{Title: "hi"})
+		if sent != want {
+			t.Errorf("kept out %v: sent %d, want %d", out, sent, want)
+		}
+	}
+}
+
 // vapidSub returns the sub claim of the VAPID JWT in an Authorization header.
 func vapidSub(t *testing.T, header string) string {
 	t.Helper()

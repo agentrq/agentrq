@@ -728,7 +728,7 @@ func streamEventsReturns(t *testing.T, p *gonePeer, ch <-chan []byte, keepalive 
 	t.Helper()
 	done := make(chan struct{})
 	go func() {
-		streamEvents(bufio.NewWriter(p), errPathWorkspace, ch, keepalive)
+		streamEvents(bufio.NewWriter(p), errPathWorkspace, ch, nil, keepalive)
 		close(done)
 	}()
 	select {

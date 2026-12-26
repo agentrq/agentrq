@@ -2,8 +2,10 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
 
+import { routes } from '../src/app'
 import { panelLinkFromEvent, serverLinkFromEvent } from '../src/composables/useMarkdownLinks'
 
 /** Rendered message content, the way MarkdownBody draws it. */
@@ -111,31 +113,49 @@ describe('panelLinkFromEvent', () => {
 
 describe('serverLinkFromEvent', () => {
   const SERVER = 'https://app.agentrq.com'
-
-  it('opens a full link to a Pano doc on the server in the app', () => {
-    const link = message('<a href="https://app.agentrq.com/pano/0mz71gOQbjY">plan</a>').querySelector('a')
-    expect(serverLinkFromEvent(click(link), SERVER)).toBe('/pano/0mz71gOQbjY')
+  // The app's own route table, with a page as an add-on registers one.
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [...routes, { path: '/teams/:teamId/projects/:projectId', component: {} }],
   })
+  const link = (href) => message(`<a href="${href}">x</a>`).querySelector('a')
+  const followed = (href, origin = SERVER) => serverLinkFromEvent(click(link(href)), origin, router)
 
-  it('opens a full link to a task on the server in the app, keeping its query and hash', () => {
-    const link = message('<a href="https://app.agentrq.com/workspaces/w1/tasks/t1?m=2#end">task</a>').querySelector('a')
-    expect(serverLinkFromEvent(click(link), SERVER)).toBe('/workspaces/w1/tasks/t1?m=2#end')
-  })
-
-  it('leaves another server\'s Pano, and any other page, to the side panel', () => {
-    const body = message([
-      '<a id="other" href="https://agentrq.example.org/pano/abc">o</a>',
-      '<a id="page" href="https://app.agentrq.com/settings">s</a>',
-      '<a id="mail" href="mailto:hi@example.com">m</a>',
-    ].join(''))
-    for (const id of ['other', 'page', 'mail']) {
-      expect(serverLinkFromEvent(click(body.querySelector(`#${id}`)), SERVER), id).toBe('')
+  it('opens a full link to a page of the server in the app, keeping its query and hash', () => {
+    for (const path of [
+      '/pano/0mz71gOQbjY',
+      '/workspaces/w1/tasks/t1?m=2#end',
+      '/workspaces/w1',
+      '/settings',
+      '/teams/tm1/projects/p1',
+      '/teams/tm1/projects/p1?tab=issues',
+    ]) {
+      expect(followed(SERVER + path), path).toBe(path)
     }
   })
 
+  it('leaves what is no page of the app, and another server, to the side panel', () => {
+    // The router warns of each path it has no page for.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const href of [
+      `${SERVER}/storage/artifacts/a1`,
+      `${SERVER}/api/v1/auth/github/login`,
+      `${SERVER}/admin/config`,
+      // Signed-out pages would replace the app.
+      `${SERVER}/login`,
+      `${SERVER}/signup`,
+      `${SERVER}/license-locked`,
+      'https://agentrq.example.org/pano/abc',
+      'mailto:hi@example.com',
+    ]) {
+      expect(followed(href), href).toBe('')
+    }
+    warn.mockRestore()
+  })
+
   it('does nothing before the server\'s address is known, or for a click that is not a plain one', () => {
-    const link = message('<a href="https://app.agentrq.com/pano/abc">plan</a>').querySelector('a')
-    expect(serverLinkFromEvent(click(link), '')).toBe('')
-    expect(serverLinkFromEvent(click(link, { metaKey: true }), SERVER)).toBe('')
+    const doc = link(`${SERVER}/pano/abc`)
+    expect(serverLinkFromEvent(click(doc), '', router)).toBe('')
+    expect(serverLinkFromEvent(click(doc, { metaKey: true }), SERVER, router)).toBe('')
   })
 })

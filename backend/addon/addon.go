@@ -54,12 +54,22 @@ type AddOn struct {
 	// whose name holds secret, password, token, privateKey or apiKey: name a
 	// secret so.
 	Defaults []byte
+	// Adopts are the settings the add-on takes over from other blocks. Until
+	// the server has run with the add-on on, its block follows them, but for
+	// one an admin has changed there; from then on its block is its own. Of a
+	// group it takes the settings Defaults names; settings taken one by one
+	// from one group go into one group.
+	Adopts []Adoption
 	// Models are the add-on's tables, migrated with core's.
 	Models []any
 	// Hooks are the add-on's part in the server's own changes. They run
 	// whether the add-on is on or not, as its tables are there either way:
 	// its rows follow the server's even while it is off.
 	Hooks Hooks
+	// SignsIn says that Parts has Authn. One add-on that is on may: an admin
+	// cannot turn on a second. While one is on but does not run, by
+	// ErrNotLicensed or ErrDependencyOff, only root can sign in.
+	SignsIn bool
 	// Check refuses a config the add-on would not start with; nil accepts
 	// any. It runs whether the add-on is on or not, so an admin cannot save
 	// a block that would stop the next start.
@@ -134,6 +144,12 @@ type Host struct {
 	// UserID is the signed-in user's id, in a request to one of the add-on's
 	// routes.
 	UserID func(c fiber.Ctx) string
+	// Identity is who is signed in, in a request to one of the add-on's
+	// Parts.Routes, with the organization Authn.Authenticate answered.
+	Identity func(c fiber.Ctx) Identity
+	// SignIn is for the add-on whose Parts.Authn signs people in: the
+	// sessions, state and redirect checks the server keeps.
+	SignIn SignIn
 	// CanOpenWorkspace is nil when the user may open the workspace, by the
 	// check the server's own routes make, and an error when not, which a
 	// route answers as not found. A route that takes a workspace id makes it
@@ -334,6 +350,9 @@ type Host struct {
 type Parts struct {
 	// Routes registers routes on the signed-in /api/v1 router.
 	Routes func(r fiber.Router)
+	// Authn signs people in, in place of the server's own providers. One
+	// add-on's alone: the server refuses to start with two.
+	Authn *Authn
 	// Start begins the add-on's background work, until ctx ends.
 	Start func(ctx context.Context) error
 	// Stop waits for that work to finish, within ctx.
@@ -535,16 +554,19 @@ func check(a AddOn, before []AddOn) error {
 			return fmt.Errorf("%s and %s both read the %s block", b.Name, a.Name, a.Block)
 		}
 	}
+	def := map[string]any{}
 	if a.Defaults != nil {
 		// A map, not a bool: enabled may be a placeholder, which the
 		// environment fills in; the server checks it at start.
-		def := map[string]any{}
 		if err := yaml.Unmarshal(a.Defaults, &def); err != nil {
 			return fmt.Errorf("%s's defaults: %w", a.Name, err)
 		}
 		if def["enabled"] == true {
 			return fmt.Errorf("%s's defaults turn it on: an admin does that", a.Name)
 		}
+	}
+	if err := checkAdopts(a, def); err != nil {
+		return err
 	}
 	if a.LicenseURL != "" {
 		u, err := url.Parse(a.LicenseURL)

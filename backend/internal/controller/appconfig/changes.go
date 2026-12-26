@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // change is one setting a save changed, for the audit trail.
@@ -63,13 +65,16 @@ func diff(prefix string, before, after map[string]any, out *[]change) {
 // address, a user name. The trail shows only whether it is set.
 var personalField = regexp.MustCompile(`(?i)(email|user|from|login|recipient)`)
 
+// personalNumber names one that says so in digits too, unlike maxUsers.
+var personalNumber = regexp.MustCompile(`(?i)(email|username)$`)
+
 // shownValue is a setting's value as the trail may show it: under a secret's
 // key, whatever its type, only whether it is set; under a personal key, a
-// string the same way; any text holding an @ only what follows it (an
+// string or a user name of digits the same way; any text holding an @ only what follows it (an
 // address's domain, a URL's host past its credentials); a group or list as a
 // copy shown the same way.
 func shownValue(key string, v any) any {
-	if isSecret(key) {
+	if addon.IsSecret(key) {
 		return setOrNot(v)
 	}
 	switch v := v.(type) {
@@ -92,13 +97,17 @@ func shownValue(key string, v any) any {
 		if personalField.MatchString(key) {
 			return setOrNot(v)
 		}
+	case json.Number:
+		if personalNumber.MatchString(key) {
+			return SecretMask
+		}
 	}
 	return v
 }
 
 // setOrNot is whether a value is set: the mask, or "".
 func setOrNot(v any) any {
-	if s, ok := v.(string); v == nil || ok && s == "" {
+	if unset(v) {
 		return ""
 	}
 	return SecretMask

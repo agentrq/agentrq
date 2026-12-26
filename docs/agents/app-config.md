@@ -5,15 +5,35 @@
   `auth.secretsEncryptionKey`) only when its row is missing, then lays the rows
   over yaml. A new env var default does nothing on a server already running;
   a new *field* is added to the stored row with its yaml value at the next
-  start, and a field removed from yaml is dropped from it, so the admin page
-  lists exactly what the server reads.
+  start. A field removed from yaml is copied to the `_setAside` row, for an
+  add-on that `Adopts` it: moving a setting without one loses it.
+- **A field yaml no longer has stays in its row, and `stored` hides it.** An
+  older release run again fills one it misses from env vars, which would then
+  replace what an admin saved. So write a block only through `withDropped` or
+  `blockRow`, and never give a dropped field's name a new meaning.
+- **`_setAside` and `_adopted` are rows but no blocks**: `stored` leaves them
+  out, or they would be laid over the config.
+- **The config page saves a block with its `revision`**, its row's nonce: a
+  start can change an add-on's block under an open page, whose masked secret
+  would then stand for another client's.
+- **A config rollback puts `_adopted` back too** (`rollBackAdoptions`), or an
+  add-on's older copy looks like an admin's edit and stops following. `own`
+  stays: it says what a server did, not what the config was. Where yaml has
+  dropped the source, it is left alone, or the source undoes the rollback.
+- **`Load` runs in `appconfigs.Change`, under one lock**: row locks alone miss
+  the rows another instance is adding, and it would adopt from half a move. On
+  SQLite its first statement writes: an operator's own `_pragma` DSN has no
+  `_txlock=immediate`, and a read first ends in "database is locked".
 - **A renamed env var keeps its old name working** (`config.renamedEnv`), and
   two different values stop the start. A renamed *stored* field also needs its
-  rows rewritten before `reconcile`, which drops the old field and its value.
+  rows rewritten before `reconcile`, which leaves the old field out.
 - **A new block or setting needs no admin page work**: it is seeded and shows
   on `/admin/config`, whose forms are built from the stored JSON. A new
   startup check goes in `checkConfig` too, or an admin save can stop the next
   start.
+- **A secret is masked by its setting's name, never by its value's type**: an
+  env var of digits reads as a number. `keepsText` keeps one yaml would change
+  (`0012345` reads as 5349) as text.
 - **Every write to `_app_configurations` but `Load`'s goes through
   `appconfigs.Replace`**, which keeps the config it replaces in
   `_app_configuration_histories`: a write beside it loses a version. `Check`

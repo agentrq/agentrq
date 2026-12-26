@@ -191,7 +191,7 @@ func TestLoadPrefersTheStoredBlocks(t *testing.T) {
 }
 
 // A stored block gains the settings yaml added since, with yaml's value, and
-// loses the ones yaml dropped; a stored value is kept, in a group too. An
+// keeps the ones yaml dropped, unread; a stored value is kept, in a group too. An
 // up-to-date block is not written again.
 func TestLoadBringsStoredBlocksUpToDate(t *testing.T) {
 	ctx := context.Background()
@@ -217,7 +217,7 @@ func TestLoadBringsStoredBlocksUpToDate(t *testing.T) {
 	}
 	rows := plainRows(t, db)
 	for k, want := range map[string]string{
-		"auth":   `{"apiJwtSecret":"api","mcpJwtSecret":"mcp"}`,
+		"auth":   `{"apiJwtSecret":"api","jwtSecret":"jwt","mcpJwtSecret":"mcp"}`,
 		"smtp":   `{"host":"admin","port":2525,"tls":{"ca":"pem","on":true}}`,
 		"memory": `{"maxFileSize":1048576}`,
 	} {
@@ -225,8 +225,11 @@ func TestLoadBringsStoredBlocksUpToDate(t *testing.T) {
 			t.Errorf("%s = %s, want %s", k, rows[k], want)
 		}
 	}
-	if writes != 2 {
-		t.Errorf("%d writes, want 2: memory is up to date", writes)
+	if rows[setAsideKey] != `{"auth":{"jwtSecret":"jwt"}}` {
+		t.Errorf("set aside = %s", rows[setAsideKey])
+	}
+	if writes != 3 {
+		t.Errorf("%d writes, want 3, with what was set aside: memory is up to date", writes)
 	}
 	var auth struct {
 		APIJWTSecret string `yaml:"apiJwtSecret"`
@@ -290,7 +293,7 @@ func TestLoadErrors(t *testing.T) {
 		db := testDB(t)
 		db.Migrator().DropTable(&model.AppConfiguration{})
 		_, err := newTestController(t, db, testBase(t, baseYAML), nil).Load(ctx)
-		if err == nil || !strings.HasPrefix(err.Error(), "read config: ") {
+		if err == nil || !strings.HasPrefix(err.Error(), "take the config lock: ") {
 			t.Fatalf("Load: %v", err)
 		}
 	})
@@ -308,7 +311,7 @@ func TestLoadErrors(t *testing.T) {
 		db := testDB(t)
 		db.Callback().Create().Before("gorm:create").Register("refuse", func(tx *gorm.DB) { tx.AddError(errors.New("disk full")) })
 		_, err := newTestController(t, db, testBase(t, baseYAML), nil).Load(ctx)
-		if err == nil || err.Error() != "seed config auth: disk full" {
+		if err == nil || err.Error() != "store config auth: disk full" {
 			t.Fatalf("Load: %v", err)
 		}
 	})
@@ -321,7 +324,7 @@ func TestLoadErrors(t *testing.T) {
 		db.Callback().Create().Before("gorm:create").Register("refuse", func(tx *gorm.DB) { tx.AddError(errors.New("disk full")) })
 		changed := strings.Replace(baseYAML, "  port: 587", "  port: 587\n  from: me", 1)
 		_, err := newTestController(t, db, testBase(t, changed), nil).Load(ctx)
-		if err == nil || err.Error() != "update config smtp: disk full" {
+		if err == nil || err.Error() != "store config smtp: disk full" {
 			t.Fatalf("Load: %v", err)
 		}
 	})
@@ -363,7 +366,7 @@ func TestListAndUpdate(t *testing.T) {
 	ctx := context.Background()
 	db := testDB(t)
 	var checked config.Service
-	c := newTestController(t, db, testBase(t, baseYAML), func(svc config.Service) error {
+	c := newTestController(t, db, testBase(t, strings.Replace(baseYAML, "  jwtSecret: jwt\n", "  jwtSecret: jwt\n  n: null\n", 1)), func(svc config.Service) error {
 		checked = svc
 		var mem struct {
 			MaxFileSize int `yaml:"maxFileSize"`
@@ -388,7 +391,7 @@ func TestListAndUpdate(t *testing.T) {
 	for _, b := range list {
 		keys = append(keys, b.Key+"="+string(b.Value))
 	}
-	if got := strings.Join(keys, " "); got != `auth={"jwtSecret":"••••••••"} memory={"maxFileSize":1048576} smtp={"host":"mail","port":587}` {
+	if got := strings.Join(keys, " "); got != `auth={"jwtSecret":"••••••••","n":null} memory={"maxFileSize":1048576} smtp={"host":"mail","port":587}` {
 		t.Fatalf("List = %s", got)
 	}
 
@@ -489,14 +492,14 @@ webhooks:
 		t.Fatalf("left out: %s", got)
 	}
 	// A mask with nothing behind it is unset, never stored as the mask.
-	if got := update("smtp", `{"host":"mail3","otherToken":"••••••••"}`); got != `{"host":"mail3","otherToken":"","password":"pw$%#!","unsetToken":""}` {
+	if got := update("smtp", `{"host":"mail3","unsetToken":"••••••••"}`); got != `{"host":"mail3","password":"pw$%#!","unsetToken":""}` {
 		t.Fatalf("mask over nothing: %s", got)
 	}
 	// A new value replaces it; an empty one clears it.
-	if got := update("smtp", `{"password":"new-pw"}`); got != `{"otherToken":"","password":"new-pw","unsetToken":""}` {
+	if got := update("smtp", `{"password":"new-pw"}`); got != `{"password":"new-pw","unsetToken":""}` {
 		t.Fatalf("new value: %s", got)
 	}
-	if got := update("smtp", `{"password":""}`); got != `{"otherToken":"","password":"","unsetToken":""}` {
+	if got := update("smtp", `{"password":""}`); got != `{"password":"","unsetToken":""}` {
 		t.Fatalf("cleared: %s", got)
 	}
 	// Nested: kept when its group is sent masked, or left out.
@@ -526,13 +529,14 @@ auth:
     - id: okta
       clientSecret: ""
     - plain
+  other: []
 `
 	c := newTestController(t, db, testBase(t, yaml), nil)
 	if _, err := c.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
 	list, _ := c.List(ctx)
-	if got := string(list[0].Value); got != `{"oauth2Providers":[{"clientSecret":"••••••••","id":"gitlab","tokenUrl":"https://gl/token"},{"clientSecret":"","id":"okta"},"plain"]}` {
+	if got := string(list[0].Value); got != `{"oauth2Providers":[{"clientSecret":"••••••••","id":"gitlab","tokenUrl":"https://gl/token"},{"clientSecret":"","id":"okta"},"plain"],"other":[]}` {
 		t.Fatalf("List = %s", got)
 	}
 

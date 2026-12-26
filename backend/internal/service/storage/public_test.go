@@ -9,6 +9,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -25,6 +26,8 @@ func TestSafeContentType(t *testing.T) {
 		"text/xml; charset=utf-8":   octetStream,
 		"application/javascript":    octetStream,
 		"":                          octetStream,
+
+		"video/" + strings.Repeat("a", 250): octetStream,
 	} {
 		if got := SafeContentType(in); got != want {
 			t.Errorf("SafeContentType(%q) = %q, want %q", in, got, want)

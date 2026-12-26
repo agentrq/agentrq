@@ -241,6 +241,14 @@ claimed follow-up would rename it for good. Only agent tasks hold a lane, as
 the poller counts them; a fork asks for its source's agent (`HasRoomForFork`).
 With one agent the workspace is one lane, as before.
 
+**Creating, closing or noting on a task never moves an MCP session off its open
+task** (`session_tasks.go`): permission requests name no task, and would show up
+where nobody works.
+
+**Where a request is shown may be a guess; what allow-all answers is not**
+(`allowsAll`), or one task's setting approves another's commands. Loosen none of
+`surelyStillOn`, `reconnectGrace` included.
+
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the
 reply's own events name them (`MessageWriters`). The page keeps a reply's

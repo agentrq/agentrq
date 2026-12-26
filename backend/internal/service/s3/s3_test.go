@@ -23,6 +23,7 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
@@ -83,6 +84,16 @@ func TestS3(t *testing.T) {
 		_, err = s.Get(context.Background(), "ns", "key")
 		assert.ErrorIs(t, err, fs.ErrNotExist)
 		assert.ErrorAs(t, err, new(*types.NoSuchKey))
+
+		// Without s3:ListBucket a missing key is denied rather than absent. No
+		// other refusal is: a wrong clock is a 403 too.
+		for code, denied := range map[string]bool{"AccessDenied": true, "RequestTimeTooSkewed": false} {
+			mockS3.EXPECT().GetObject(gomock.Any(), gomock.Any()).Return(nil, &smithy.GenericAPIError{Code: code})
+			_, err = s.Get(context.Background(), "ns", "key")
+			assert.Error(t, err)
+			assert.Equal(t, denied, errors.Is(err, ErrAccessDenied), code)
+		}
+		assert.Equal(t, "s3: access denied", ErrAccessDenied.Error())
 
 		// A body that fails part way is an error, not a short file.
 		mockS3.EXPECT().GetObject(gomock.Any(), gomock.Any()).Return(&awss3.GetObjectOutput{

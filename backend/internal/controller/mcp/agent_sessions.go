@@ -442,12 +442,5 @@ func (ps *WorkspaceServer) held(taskID int64) bool {
 			return true
 		}
 	}
-	ps.sessionTasksMu.RLock()
-	defer ps.sessionTasksMu.RUnlock()
-	for _, id := range ps.sessionTasks {
-		if id == taskID {
-			return true
-		}
-	}
-	return false
+	return len(ps.sessionsOn(taskID)) > 0
 }

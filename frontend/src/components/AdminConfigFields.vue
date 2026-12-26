@@ -123,7 +123,7 @@
         <p class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ s.help }}</p>
         <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6"
           :class="off && 'opacity-60'">
-          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" />
+          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :taken-over="takenOver" />
         </div>
       </fieldset>
     </div>
@@ -161,6 +161,8 @@ const props = defineProps({
   path: { type: String, required: true },
   // Only these settings, in this order: one section of the block.
   only: { type: Array, default: null },
+  // The block's settings an add-on that is on has taken over.
+  takenOver: { type: Array, default: () => [] },
 })
 
 // The secret fields shown in the clear, by path, so a tab's are its own.
@@ -201,8 +203,15 @@ const isSecret = (key, value) => typeof value !== 'number' && isSecretSetting(ke
  */
 const settingPath = (key) => `${props.path}.${key}`.replace(/\.\d+(?=\.|$)/g, '')
 
+/** The path of the server's own setting an add-on's is edited like, or path. */
+const LIKE = Object.entries(adminConfig().like)
+function likePath(path) {
+  const [own, like] = LIKE.find(([p]) => `${path}.`.startsWith(`${p}.`)) ?? ['', '']
+  return like + path.slice(own.length)
+}
+
 /** The setting's one line of help, if it has one. */
-const help = (key) => CONFIG_HELP[settingPath(key)]
+const help = (key) => CONFIG_HELP[settingPath(key)] ?? CONFIG_HELP[likePath(settingPath(key))]
 
 /**
  * Settings shown right after another, rather than where the server's JSON,
@@ -238,12 +247,16 @@ const orderedKeys = computed(() => {
 
 /**
  * The first sign-in provider setting, which the notice that they move to
- * AgentRQ Pro goes above while the stored block has a provider set.
+ * AgentRQ Pro goes above while the stored block has a provider set that no
+ * add-on has taken over.
  */
 const signInMovesAbove = computed(() => {
   if (props.path !== 'auth') return ''
   const { google, github, oauth2Providers } = props.original
-  if (!google?.clientId && !github?.clientId && !oauth2Providers?.length) return ''
+  const taken = (path) => props.takenOver.some((p) => `${path}.`.startsWith(`${p}.`))
+  const left = (google?.clientId && !taken('google.clientId')) || (github?.clientId && !taken('github.clientId')) ||
+    (oauth2Providers?.length && !taken('oauth2Providers'))
+  if (!left) return ''
   return orderedKeys.value.find((k) => ['google', 'github', 'oauth2Providers'].includes(k))
 })
 
@@ -338,9 +351,9 @@ const URLS = {
   ],
 }
 
-const urls = computed(() => (props.only ? [] : URLS[props.path.replace(/\.\d+(?=\.|$)/g, '')]?.(props.fields) ?? []))
+const urls = computed(() => (props.only ? [] : URLS[likePath(props.path.replace(/\.\d+(?=\.|$)/g, ''))]?.(props.fields) ?? []))
 
-const list = (key) => LISTS[settingPath(key)]
+const list = (key) => LISTS[likePath(settingPath(key))]
 const isList = (key, value) => Array.isArray(value) && !!list(key)
 
 /** The stored block with item's id, which tells its set secrets apart. */

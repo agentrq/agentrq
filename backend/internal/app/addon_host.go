@@ -31,6 +31,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
@@ -67,7 +68,7 @@ type addOnPubSub interface {
 }
 
 // addOnServices are the server's services each add-on's host is made of.
-// Its methods take a pointer: two fields are set after the add-ons are built,
+// Its methods take a pointer: three fields are set after the add-ons are built,
 // and a copy would read them while an add-on already runs.
 type addOnServices struct {
 	cfg Config
@@ -93,6 +94,10 @@ type addOnServices struct {
 	// offer offers a task a person made to its agent: the REST handler,
 	// set once it is built.
 	offer handlerapi.TaskOfferer
+	// authn is the server's own check of a session, and sessions starts and
+	// ends them: the REST handler, set once it is built.
+	authn    auth.Authenticator
+	sessions handlerapi.AddOnSignIn
 }
 
 // addOnDataDir is the storage dir's folder that holds each add-on's own.
@@ -119,6 +124,8 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		LicenseKey:     licenseKey(s.cfg.LicenseSvc),
 		LicenseEdition: licenseEdition(s.cfg.LicenseSvc),
 		UserID:         signedInUserID,
+		Identity:       signedInIdentity,
+		SignIn:         s.signIn(),
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
 		},

@@ -120,6 +120,7 @@ type WorkspaceServer struct {
 	updateBody         UpdateTaskBodyFunc
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
+	getTaskRow         GetTaskFunc
 	workspaceNotes     WorkspaceNotesFunc
 	workspaceMission   WorkspaceNotesFunc
 	supervisor         func(context.Context) bool
@@ -165,8 +166,14 @@ type WorkspaceServer struct {
 	requestTools         map[string]string // requestID -> toolName
 	requestParamsMu      sync.RWMutex
 	requestParams        map[string]*agentlink.PermissionRequest
-	sessionTasksMu       sync.RWMutex
-	sessionTasks         map[string]int64 // sessionID -> taskID
+	startedAt            time.Time // when this server was made
+
+	sessionTasksMu sync.RWMutex
+	sessionTasks   map[string]int64        // sessionID -> taskID
+	sessionGuesses map[string]sessionGuess // sessionID -> the task its last request fell back to
+	sessionTaken   map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
+	takeUps        uint64
+	sessionSince   map[string]uint64 // sessionID -> takeUps when its stream first opened
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
@@ -518,6 +525,7 @@ func NewWorkspaceServer(
 		contentWorkspaceID:     contentWorkspaceID,
 		userID:                 userID,
 		done:                   make(chan struct{}),
+		startedAt:              time.Now(),
 		createTask:             createTask,
 		updateStatus:           updateStatus,
 		registerTaskAgent:      registerTaskAgent,
@@ -665,7 +673,7 @@ func NewWorkspaceServer(
 	streamOpts := &mcp.StreamableHTTPOptions{
 		CrossOriginProtection: cp,
 		TrustedHost:           hosts.IsOwnHost,
-		OnStreamOpen:          ps.deliverHeldVerdicts,
+		OnStreamOpen:          ps.streamOpened,
 		OnStreamChange: func(delta int64) {
 			if ps.openStreams != nil {
 				ps.openStreams.Add(delta)
@@ -784,6 +792,9 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	// an agent on it, and a not started one would even be claimed.
 	if t.Assignee == "human" {
 		return
+	}
+	if t.Status == "ongoing" {
+		ps.noteMessaged(t)
 	}
 	agentID := t.ChosenAgentID
 	switch {
@@ -1075,11 +1086,15 @@ func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID 
 	if len(ids) == 0 {
 		return 0
 	}
-	if t, err := ps.getTask(ctx, taskID); err != nil || !t.AllowAllCommands {
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
 		return 0
 	}
 	allowed := 0
 	for _, requestID := range ids {
+		if !ps.allowsAllRequest(ctx, requestID, t) {
+			continue
+		}
 		if err := ps.sendVerdict(ctx, taskID, requestID, "allow", verdictAutomatic, ""); err != nil {
 			zlog.Warn().Err(err).Str("request_id", requestID).Int64("task_id", taskID).
 				Msg("could not allow an approval the task was waiting on when allow-all was turned on")
@@ -1667,14 +1682,8 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 		}, nil, nil
 	}
 
-	// Update session-to-task mapping for context-aware routing (like permissions)
-	if req != nil && req.GetSession() != nil {
-		sessID := req.GetSession().ID()
-		ps.sessionTasksMu.Lock()
-		ps.sessionTasks[sessID] = created.ID
-		ps.sessionTasksMu.Unlock()
-	}
-
+	// The session stays on its own task: creating one is not working on it.
+	//
 	// No task.created here: the create callback's CRUD event is what reaches
 	// the live stream, once.
 	return &mcp.CallToolResult{
@@ -1736,14 +1745,9 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	}
 	if params.Status == "ongoing" {
 		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
-	}
-
-	// Update session-to-task mapping for context-aware routing (like permissions)
-	if req != nil && req.GetSession() != nil {
-		sessID := req.GetSession().ID()
-		ps.sessionTasksMu.Lock()
-		ps.sessionTasks[sessID] = taskID
-		ps.sessionTasksMu.Unlock()
+		ps.takeUp(req, updated)
+	} else {
+		ps.offerSessionTask(ctx, sessionIDOf(req), updated, true)
 	}
 
 	// Push SSE event to human subscribers
@@ -1831,6 +1835,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 		sent = ps.newCardSent(ctx, taskID, card.SurfaceID)
 	}
 
+	start := ps.beforeReply(ctx, req, taskID)
 	msgID, err := ps.reply(ps.withTaskAgent(ctx, req, taskID), params.TaskID, params.Text, atts, metadata)
 	if err != nil {
 		unsave()
@@ -1844,22 +1849,12 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 		ps.emitA2UIResource(ctx, params, msgID)
 		ps.emitA2UIComponents(ctx, metadata, msgID)
 	}
-	ps.noteSessionTask(req, taskID)
+	ps.startedByReply(req, start)
+	ps.followReply(ctx, sessionIDOf(req), taskID)
 
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: sent}},
 	}, nil, nil
-}
-
-// noteSessionTask maps the request's session to the task it replied in, for
-// context-aware routing (like permissions).
-func (ps *WorkspaceServer) noteSessionTask(req *mcp.CallToolRequest, taskID int64) {
-	if req != nil && req.GetSession() != nil {
-		sessID := req.GetSession().ID()
-		ps.sessionTasksMu.Lock()
-		ps.sessionTasks[sessID] = taskID
-		ps.sessionTasksMu.Unlock()
-	}
 }
 
 func (ps *WorkspaceServer) handleGetAttachment(ctx context.Context, req *mcp.CallToolRequest, params GetAttachmentParams) (*mcp.CallToolResult, any, error) {
@@ -2123,7 +2118,9 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 		}
 	}
 
-	resp, err := ps.askHuman(ctx, taskID, params.Message, metadata, timeout)
+	start := ps.beforeReply(ctx, req, taskID)
+	// The question starts the task as a reply does, whatever the answer.
+	resp, err := ps.askOnCard(ctx, taskID, params.Message, metadata, timeout, nil, nil, func() { ps.startedByReply(req, start) })
 	if errors.Is(err, errAskCancelled) || errors.Is(err, errAskStopping) {
 		return &mcp.CallToolResult{
 			IsError: true,
@@ -2150,12 +2147,13 @@ const errAskStopping err = "the server is restarting, so the question was closed
 // human's answer. A timeout is the answer "cancel", not an error; the error
 // is a failed post, errAskCancelled or errAskStopping.
 func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration) (elicitationResponse, error) {
-	return ps.askOnCard(ctx, taskID, message, metadata, timeout, nil, nil)
+	return ps.askOnCard(ctx, taskID, message, metadata, timeout, nil, nil, nil)
 }
 
 // askOnCard is askHuman, or with a card that already asks the question, of a
-// turn taken over, waits for the answer to that one.
-func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration, card *agentlink.TakenQuestion, reaches func() bool) (elicitationResponse, error) {
+// turn taken over, waits for the answer to that one. It calls posted, if given,
+// once its own card is up.
+func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration, card *agentlink.TakenQuestion, reaches func() bool, posted func()) (elicitationResponse, error) {
 	select {
 	case <-ps.stopping:
 		return elicitationResponse{}, errAskStopping
@@ -2186,6 +2184,9 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 		var err error
 		if msgID, err = ps.reply(ctx, monoflake.ID(taskID).String(), message, nil, metadata); err != nil {
 			return elicitationResponse{}, err
+		}
+		if posted != nil {
+			posted()
 		}
 	}
 	if metadata["mode"] == elicitModeA2UI {
@@ -2281,9 +2282,9 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 // paramTaskID is the task the agent says it is completing, copied out of that
 // task's own publishEvent instruction. It is preferred over session lookup
 // because it is the only source that names the run rather than reconstructing
-// it: the session→task map is mutated as a side effect by createTask, reply and
-// updateTaskStatus, so an agent that creates a follow-up task before publishing
-// would otherwise be resolved against that new task and lose its workflow.
+// it: the session→task map follows the task the agent last took up or replied
+// in, so an agent with two open would otherwise be resolved against the other
+// and lose its workflow.
 //
 // Falling back to session resolution keeps agents that omit the ID working, but
 // that path stays a guess — its last resort is "whichever task is ongoing" —
@@ -2381,14 +2382,8 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		task = t
 		header = "Next assigned task:"
 
-		// Associate session with the task ID for context-aware routing (like permissions)
-		if req != nil && req.GetSession() != nil {
-			sessID := req.GetSession().ID()
-			ps.sessionTasksMu.Lock()
-			ps.sessionTasks[sessID] = task.ID
-			ps.sessionTasksMu.Unlock()
-			zlog.Debug().Str("session_id", sessID).Int64("task_id", task.ID).Msg("Associated session with task in getTask")
-		}
+		// Not started yet: an agent still on a task is only looking ahead.
+		ps.offerSessionTask(ctx, sessionIDOf(req), task, false)
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
 		if id == 0 {
@@ -2637,7 +2632,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 			if ok {
 				task, err := ps.getTask(ctx, taskID)
-				if err == nil && task.AllowAllCommands {
+				if err == nil && ps.allowsAll(ctx, sessID, p, task) {
 					zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Msg("auto-allowing permission request (task level)")
 					go func() {
 						time.Sleep(100 * time.Millisecond) // Give session time to stabilize if needed
@@ -2694,43 +2689,30 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 // resolveTaskID finds which task a permission request/tool call belongs to:
 // first the payload's own taskID, then the session->task mapping, then (falling
-// back) the workspace's current ongoing/blocked task. Populates the session
-// mapping on the DB fallback so subsequent requests on the same session resolve
-// without another query.
+// back) the agent's open task in the database (fallbackTask).
 func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTaskID string) (int64, bool) {
 	if payloadTaskID != "" {
 		if id := monoflake.IDFromBase62(payloadTaskID); id != 0 {
-			if _, err := ps.getTask(ctx, id.Int64()); err == nil {
+			if _, err := ps.taskRow(ctx, id.Int64()); err == nil {
 				return id.Int64(), true
 			}
 		}
 	}
 
-	if sessID != "" {
-		ps.sessionTasksMu.RLock()
-		taskID, ok := ps.sessionTasks[sessID]
-		ps.sessionTasksMu.RUnlock()
-		if ok {
+	// One deleted since is none: a request sent there would reach nobody.
+	if taskID, ok := ps.mappedTask(sessID); ok {
+		if _, err := ps.taskRow(ctx, taskID); !errors.Is(err, entity.ErrNotFound) {
 			return taskID, true
 		}
 	}
-
-	if tasks, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}, Limit: 1}); err == nil {
-		for _, t := range tasks {
-			// Only cache under a real session key: a caller with no session
-			// would otherwise write an entry that every later sessionless
-			// caller reads back as its own task.
-			if sessID != "" {
-				ps.sessionTasksMu.Lock()
-				ps.sessionTasks[sessID] = t.ID
-				ps.sessionTasksMu.Unlock()
-			}
-			zlog.Debug().Str("session_id", sessID).Int64("task_id", t.ID).Msg("Session not found; resolved task from DB")
-			return t.ID, true
-		}
+	t, err := ps.fallbackTask(ctx, sessID)
+	if err != nil && !errors.Is(err, entity.ErrNotFound) {
+		zlog.Warn().Err(err).Str("session_id", sessID).Msg("could not look up the task a session is on")
 	}
-
-	return 0, false
+	if err == nil {
+		ps.rememberGuess(sessID, t)
+	}
+	return t.ID, err == nil
 }
 
 // toolCallInputPreviewMaxLen caps how much of a tool call's input preview gets
@@ -2946,6 +2928,17 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 		return fmt.Errorf("unknown request ID (expired): %s", requestID)
 	}
 
+	// An answer already given and not delivered yet stands: neither allow-all
+	// nor an extension may turn a person's deny into an allow.
+	if origin == verdictAutomatic || origin == verdictFromExtension {
+		ps.undeliveredVerdictsMu.RLock()
+		_, answered := ps.undeliveredVerdicts[requestID]
+		ps.undeliveredVerdictsMu.RUnlock()
+		if answered {
+			return fmt.Errorf("request already answered: %s", requestID)
+		}
+	}
+
 	var okTask bool
 	if taskID != 0 {
 		// Validate that the supplied taskID belongs to this workspace
@@ -2967,24 +2960,9 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 		ps.requestTaskIDsMu.RUnlock()
 	}
 
-	// Fallback to session-based lookup
+	// Else the task its session is on.
 	if !okTask {
-		ps.sessionTasksMu.RLock()
-		taskID, okTask = ps.sessionTasks[sessID]
-		ps.sessionTasksMu.RUnlock()
-	}
-
-	// Fallback: if still not found, query the DB
-	// for the first ongoing or blocked task in the workspace.
-	if !okTask {
-		if tasks, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}, Limit: 1}); err == nil {
-			for _, t := range tasks {
-				taskID = t.ID
-				okTask = true
-				zlog.Debug().Int64("task_id", taskID).Str("session_id", sessID).Msg("SendPermissionVerdict: resolved task from DB fallback")
-				break
-			}
-		}
+		taskID, okTask = ps.resolveTaskID(ctx, sessID, "")
 	}
 
 	effectiveBehavior := behavior
@@ -3145,7 +3123,7 @@ func (ps *WorkspaceServer) releaseVerdict(requestID string) {
 // was turned on for its task meanwhile: the switch answers only the requests
 // already waiting, and this one was not among them yet.
 func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, taskID int64, requestID string) {
-	if t, err := ps.getTask(ctx, taskID); err != nil || !t.AllowAllCommands {
+	if t, err := ps.getTask(ctx, taskID); err != nil || !ps.allowsAllRequest(ctx, requestID, t) {
 		return
 	}
 	if ps.sendVerdict(ctx, taskID, requestID, "allow", verdictAutomatic, "") == nil {
@@ -3187,6 +3165,33 @@ func (ps *WorkspaceServer) notifySession(ctx context.Context, sessID, method str
 		return true
 	}
 	return false
+}
+
+// streamOpened settles what waited for a session's push stream: the verdicts
+// held for it, and the requests it sent before the stream was back, when its
+// agent was not known yet and so no allow-all could answer.
+func (ps *WorkspaceServer) streamOpened(ctx context.Context, sessID string) {
+	// An answer is settled whole even when the stream drops again: cut between
+	// telling the agent and closing the card, the card would stay open for good.
+	ctx = context.WithoutCancel(ctx)
+	ps.streamedSince(sessID)
+	ps.deliverHeldVerdicts(ctx, sessID)
+	var waiting []string
+	ps.permissionRequestsMu.RLock()
+	for requestID, owner := range ps.permissionRequests {
+		if owner == sessID {
+			waiting = append(waiting, requestID)
+		}
+	}
+	ps.permissionRequestsMu.RUnlock()
+	for _, requestID := range waiting {
+		ps.requestTaskIDsMu.RLock()
+		taskID, filed := ps.requestTaskIDs[requestID]
+		ps.requestTaskIDsMu.RUnlock()
+		if filed {
+			ps.recheckAllowAll(ctx, taskID, requestID)
+		}
+	}
 }
 
 // deliverHeldVerdicts hands a session the verdicts it could not be given
@@ -3448,7 +3453,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 
 	if ok {
 		task, err := ps.getTask(ctx, taskID)
-		if err == nil && task.AllowAllCommands {
+		if err == nil && ps.allowsAll(ctx, sessionID, p, task) {
 			zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", sessionID).Msg("auto-allowing permission request (task level, custom notification)")
 			go func() {
 				time.Sleep(100 * time.Millisecond)

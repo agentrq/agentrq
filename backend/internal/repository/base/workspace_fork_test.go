@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,7 +225,7 @@ func TestMergeForkIntoParent_GivesTheParentTheForksPanoAssignees(t *testing.T) {
 		"- [ ] the parent's own → [@parent](" + path(wfParent, 100) + ` "ongoing")`
 	untouched := "- [ ] untouched → [@parent](" + path(wfParent, 100) + ` "ongoing")`
 	for _, r := range []any{
-		&model.PanoDoc{ID: 1, UserID: wfUser, Markdown: markdown, UpdatedAt: stamped, Version: 3},
+		&model.PanoDoc{ID: 1, UserID: wfUser, Markdown: markdown, Excerpt: markdown, UpdatedAt: stamped, Version: 3},
 		&model.PanoDoc{ID: 2, UserID: wfUser, Markdown: untouched, UpdatedAt: stamped, Version: 3},
 		&model.PanoDoc{ID: 3, UserID: wfUser + 1, Markdown: markdown, UpdatedAt: stamped, Version: 3},
 		&model.PanoDocTask{ID: 11, UserID: wfUser, DocID: 1, TaskID: 200, WorkspaceID: wfFork},
@@ -245,6 +246,10 @@ func TestMergeForkIntoParent_GivesTheParentTheForksPanoAssignees(t *testing.T) {
 	db.Order("id").Find(&docs)
 	if docs[0].Markdown != want {
 		t.Errorf("the fork's items read\n%s\nwant\n%s", docs[0].Markdown, want)
+	}
+	// The card's excerpt keeps the label: a longer one could overflow it.
+	if got, want := docs[0].Excerpt, strings.ReplaceAll(markdown, path(wfFork, 200), path(wfParent, 200)); got != want {
+		t.Errorf("the excerpt reads\n%s\nwant\n%s", got, want)
 	}
 	if docs[0].Version != 4 || !docs[0].UpdatedAt.Equal(stamped) {
 		t.Errorf("the rewritten doc has version %d and updated_at %v, want 4 and %v: a new version, in the same place on the board", docs[0].Version, docs[0].UpdatedAt, stamped)
