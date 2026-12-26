@@ -3151,6 +3151,13 @@ func (ps *WorkspaceServer) releaseVerdict(requestID string) {
 	delete(ps.verdictsInFlight, requestID)
 }
 
+// isFiled reports whether p is the request its id stands for now.
+func (ps *WorkspaceServer) isFiled(p *agentlink.PermissionRequest) bool {
+	ps.requestParamsMu.RLock()
+	defer ps.requestParamsMu.RUnlock()
+	return ps.requestParams[p.RequestID] == p
+}
+
 // awaitVerdict waits for a verdict being delivered for a request, if any: one
 // that failed is held by then.
 func (ps *WorkspaceServer) awaitVerdict(requestID string) {
@@ -3329,7 +3336,8 @@ func (ps *WorkspaceServer) rebindPermissionRequest(
 	ps.permissionResponsesMu.RLock()
 	_, alreadyAsked := ps.permissionResponses[p.RequestID]
 	ps.permissionResponsesMu.RUnlock()
-	if !alreadyAsked && !ps.wasAutoDecided(p.RequestID) {
+	autoDecided := ps.wasAutoDecided(p.RequestID)
+	if !alreadyAsked && !autoDecided {
 		return false
 	}
 
@@ -3356,7 +3364,8 @@ func (ps *WorkspaceServer) rebindPermissionRequest(
 	// agent never saw that answer — so it is answered again rather than left
 	// holding the question. Recognising the re-send without answering it would
 	// trade a double count for a stalled agent.
-	if !waiting && ps.wasAutoDecided(p.RequestID) {
+	// Only while this re-send is what is filed: the id may be another's by now.
+	if !waiting && autoDecided && ps.isFiled(&p) {
 		behavior, waiting = "allow", true
 	}
 

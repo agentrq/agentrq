@@ -6,11 +6,13 @@ package mcp
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
@@ -165,4 +167,63 @@ func TestStreamOpenedWhileItsAnswerFails(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A re-send that finds a request allowed by rule, which is forgotten before the
+// re-send is bound, is still allowed; but not when the id is another's by then.
+func TestResentAsItsAllowIsForgotten(t *testing.T) {
+	ctx := context.Background()
+	other := agentlink.PermissionRequest{RequestID: "req-f", ToolName: "Bash"}
+	for name, tc := range map[string]struct {
+		reused bool
+		want   []string
+	}{
+		"forgotten":           {want: []string{"req-f=allow"}},
+		"the id is another's": {reused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ps, _, _ := raceServer(t, []string{"Read"})
+			link := attachLink(ps, "sess-2")
+			ps.markAutoDecided("req-f")
+			if tc.reused && !ps.claimVerdict("req-f") {
+				t.Fatal("could not claim a request nobody is answering")
+			}
+
+			// Held here, the re-send has looked and is about to be bound.
+			ps.permissionRequestsMu.RLock()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-f", "Read"))
+			}()
+			for ps.permissionRequestsMu.TryRLock() {
+				ps.permissionRequestsMu.RUnlock()
+				runtime.Gosched()
+			}
+			ps.autoDecidedRequestsMu.Lock()
+			delete(ps.autoDecidedRequests, "req-f")
+			ps.autoDecidedRequestsMu.Unlock()
+			ps.permissionRequestsMu.RUnlock()
+
+			if tc.reused {
+				for ps.askedBy("req-f") != "sess-2" || !ps.hasParams("req-f") {
+					runtime.Gosched()
+				}
+				ps.requestParamsMu.Lock()
+				ps.requestParams["req-f"] = &other
+				ps.requestParamsMu.Unlock()
+				ps.releaseVerdict("req-f")
+			}
+			<-done
+			if _, _, got := link.recorded(); !slices.Equal(got, tc.want) {
+				t.Errorf("the connection got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func (ps *WorkspaceServer) hasParams(requestID string) bool {
+	ps.requestParamsMu.RLock()
+	defer ps.requestParamsMu.RUnlock()
+	return ps.requestParams[requestID] != nil
 }
