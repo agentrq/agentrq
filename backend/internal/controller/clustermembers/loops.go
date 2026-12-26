@@ -72,13 +72,24 @@ func (ms *membership) tick(ctx context.Context) {
 	if ms.beat(ctx) != nil {
 		return
 	}
+	if !ms.look(ctx) {
+		// The list set aside may have been right, the database's clock having
+		// stepped back: read again now, not a tick from now. Once, as a read
+		// in the moment of an early fence is set aside again.
+		ms.look(ctx)
+	}
+}
+
+// look reads the lists and judges this instance by them. It is false when
+// judge set them aside.
+func (ms *membership) look(ctx context.Context) bool {
 	sent := time.Now()
 	v, err := ms.Members(ctx)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("[cluster] read the live list")
-		return
+		return true
 	}
-	ms.judge(v, sent)
+	return ms.judge(v, sent)
 }
 
 // beat records this instance as live, at the database's now(). A beat that

@@ -16,8 +16,9 @@ import (
 // does it at that list's time, measured from the database's now: one that
 // fences fires at the switch or before it, less the time since the read was
 // sent; one that unfences fires at the switch or after it, never before. So
-// an account's old owner always stops before its new one starts.
-func (ms *membership) judge(v entity.ClusterMembers, sent time.Time) {
+// an account's old owner always stops before its new one starts. It is false
+// when v was set aside, as it would have undone a switch.
+func (ms *membership) judge(v entity.ClusterMembers, sent time.Time) bool {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	// Under the lock, so that waiting for it does not make a fence late.
@@ -29,7 +30,7 @@ func (ms *membership) judge(v entity.ClusterMembers, sent time.Time) {
 		// that shows the list waiting has a database clock behind the
 		// timer's, and is judged, as every instance's is. Known by its time,
 		// as a failover that lost a list gives its epoch to another.
-		return
+		return false
 	}
 	listed := v.Current.Has(ms.self)
 	if listed {
@@ -39,11 +40,11 @@ func (ms *membership) judge(v entity.ClusterMembers, sent time.Time) {
 	}
 	if v.Next == nil || v.Next.Has(ms.self) == listed {
 		ms.disarmLocked()
-		return
+		return true
 	}
 	epoch, at := v.Next.Epoch, v.Next.EffectiveAt
 	if ms.armed == epoch && ms.armedAt.Equal(at) {
-		return
+		return true
 	}
 	ms.disarmLocked()
 	ms.armed, ms.armedAt = epoch, at
@@ -64,6 +65,7 @@ func (ms *membership) judge(v entity.ClusterMembers, sent time.Time) {
 			ms.unfenceLocked()
 		}
 	})
+	return true
 }
 
 func (ms *membership) disarmLocked() {

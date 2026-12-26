@@ -134,11 +134,11 @@ serves, and the signed calls it accepts.
     `mu`**, the tick's repeated one too: one that lands after an unfence
     closes the instance for good. **A read sent before a switch never
     undoes it**, nor does one in the moment an early fence came ahead of the
-    list. Every other read is judged: a database clock that steps back must
-    be followed by every instance, or a new one serves beside an old one, so
-    never tell a stale read by the database's time alone. A list is known by
-    its time, never its number alone: after a failover that lost one, the
-    next takes that number.
+    list; one set aside is read again at once. Every other read is judged: a
+    database clock that steps back must be followed by every instance, or a
+    new one serves beside an old one, so never tell a stale read by the
+    database's time alone. A list is known by its time, never its number
+    alone: after a failover that lost one, the next takes that number.
     Fenced, it empties the owned set, refuses `Record`, lets go of every
     ACP link and MCP server here, again on each tick while fenced, as a
     request in flight at the fence may have made one, refuses a public request the proxy

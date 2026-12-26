@@ -267,6 +267,72 @@ func TestAWaitForTheLockDoesNotDelayAFence(t *testing.T) {
 	waitMembers(t, 500*time.Millisecond, "the fence", ms.fenced.Load)
 }
 
+// A read set aside may have been right: the database's clock stepped back
+// while it was on its way. The tick reads again at once, and only once: that
+// read is judged, unless an early fence still holds it back.
+func TestATickReadsAgainAfterAListSetAside(t *testing.T) {
+	dbNow := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	self, other := []model.ClusterStoredMember{{ID: "a"}}, []model.ClusterStoredMember{{ID: "b"}}
+	for name, c := range map[string]struct {
+		from, to []model.ClusterStoredMember
+		early    time.Duration
+		fenced   bool
+	}{
+		"joining":                {other, self, 0, true},
+		"left, and fenced early": {self, other, time.Hour, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			next := &model.ClusterMemberListRow{Epoch: 2, EffectiveAt: dbNow.Add(time.Second), Members: c.to}
+			repo := &viewRepo{view: model.ClusterMemberLists{Now: dbNow, Current: &model.ClusterMemberListRow{Epoch: 1, Members: c.from}, Next: next}}
+			ms := &membership{repo: repo, self: entity.ClusterMember{ID: "a"}, t: DefaultTimings, metrics: newFakeMetrics(), fencer: noFencer, watchdog: time.NewTimer(time.Hour)}
+			// The switch happens while the first read is on its way.
+			repo.during = func() {
+				ms.mu.Lock()
+				defer ms.mu.Unlock()
+				ms.switched, ms.switchedAt, ms.early = next.EffectiveAt, time.Now(), c.early
+				if c.early == 0 {
+					ms.unfenceLocked()
+				} else {
+					ms.fenceLocked(FenceNotListed)
+				}
+			}
+			ms.fenced.Store(c.early == 0)
+			defer func() {
+				ms.mu.Lock()
+				defer ms.mu.Unlock()
+				ms.disarmLocked()
+			}()
+			ms.tick(context.Background())
+			if repo.reads != 2 {
+				t.Errorf("%d reads, want 2", repo.reads)
+			}
+			if ms.fenced.Load() != c.fenced {
+				t.Errorf("fenced %v, want %v", ms.fenced.Load(), c.fenced)
+			}
+		})
+	}
+}
+
+// viewRepo answers every read of the lists with view, and calls during
+// while the first is on its way.
+type viewRepo struct {
+	membersrepo.Repository
+	view   model.ClusterMemberLists
+	during func()
+	reads  int
+}
+
+func (r *viewRepo) Beat(context.Context, model.ClusterInstanceRow, bool, time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (r *viewRepo) View(context.Context) (model.ClusterMemberLists, error) {
+	if r.reads++; r.reads == 1 {
+		r.during()
+	}
+	return r.view, nil
+}
+
 // A failover may lose the list an instance switched to, and the next one
 // published takes its epoch: that one is judged as any other. So is the
 // same list once the database's clock says it is far off again.
