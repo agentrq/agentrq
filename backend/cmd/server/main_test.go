@@ -168,6 +168,7 @@ func TestPostgresTLSFromTheEnv(t *testing.T) {
 func TestTheConfigIsLoadedWithTheServersLogger(t *testing.T) {
 	t.Setenv("ENV", "development")
 	t.Setenv("AGENTRQ_AUTH_JWT_SECRET", "a-test-secret")
+	t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "a-key-of-this-test-servers-own-x")
 	t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
 	svc, err := config.NewFS(bundled)
 	if err != nil {

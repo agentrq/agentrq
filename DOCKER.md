@@ -43,7 +43,7 @@ Open **http://localhost:2026** in your browser.
 | `AGENTRQ_REGION` | Optional. This server's region, such as `us`: it is then served at `us.app.<domain>` and `us.mcp.<domain>`; leave `AGENTRQ_BASE_URL` unset. See [Regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#regions-optional) |
 | `AGENTRQ_REGION_HOME` | Optional. `true` in the one region that also answers at `app.<domain>` and `mcp.<domain>` |
 | `AGENTRQ_AUTH_JWT_SECRET` | Signs people's sessions and what agents and MCP clients hold. Make one of your own with `openssl rand -hex 32`: a new server does not start without one |
-| `AGENTRQ_SECRETS_ENCRYPTION_KEY` | AES-256-GCM key for the secrets the server stores — must be **exactly 32 bytes**; [change it with `rekey`](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
+| `AGENTRQ_SECRETS_ENCRYPTION_KEY` | AES-256-GCM key for the secrets the server stores — must be **exactly 32 bytes**, from `openssl rand -hex 16`: a new server does not start without one; [change it with `rekey`](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Google OAuth2 Client Secret |
 
@@ -142,7 +142,7 @@ AGENTRQ_SQLITE_DSN=./_storage/agentrq.db
 
 # Make one of your own: openssl rand -hex 32
 AGENTRQ_AUTH_JWT_SECRET=
-# Make one: openssl rand -hex 16
+# Make one: openssl rand -hex 16. A new server does not start without one
 AGENTRQ_SECRETS_ENCRYPTION_KEY=
 # Root sign-in. Before v0.31.0 it is off unless this is true, and hides the Google
 # button: turn it off at /admin/config, under Auth, once Google works. Newer

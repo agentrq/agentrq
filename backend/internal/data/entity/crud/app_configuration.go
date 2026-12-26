@@ -22,6 +22,9 @@ type AppConfiguration struct {
 	// SecretsRenewed names the secrets the server made anew at its start, as
 	// they were blank or an example from a guide; never their values.
 	SecretsRenewed []string
+	// PublishedEncryptionKey, on the auth block, is a server that encrypts
+	// with the built-in key or a guide's example.
+	PublishedEncryptionKey bool
 	// Changes are the settings an update changed, before and after, with
 	// secrets masked: for the audit trail, never sent to the page.
 	Changes json.RawMessage

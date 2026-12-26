@@ -233,7 +233,8 @@ AGENTRQ_REGION_HOME=true       # in the home region only; false elsewhere
 - **Give each region secrets of its own** (`AGENTRQ_AUTH_JWT_SECRET`,
   `AGENTRQ_SECRETS_ENCRYPTION_KEY`, `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`), its
   own database and its own storage. `scripts/setup.sh production` asks for the
-  region, and generates fresh secrets on each run.
+  region, and generates fresh secrets on each run, keeping the encryption key an
+  existing `.env` has.
 - **`AGENTRQ_REGION` can't change once the region has accounts.** The server
   then refuses to start under another one. A server that ran with no region
   can be given one, and its accounts stay with it: make it the home region.
@@ -456,8 +457,10 @@ AGENTRQ_AUTH_ALLOWED_REDIRECT_DOMAINS=app.example.com,docs.example.com
 ### 3. Strong Secrets
 
 Make every secret yourself. A value from a guide does not count as one of your
-own: a new server does not start on such a `AGENTRQ_AUTH_JWT_SECRET`, or a blank
-one, and `/admin/config` does not save one.
+own: a new server does not start on such a `AGENTRQ_AUTH_JWT_SECRET` or
+`AGENTRQ_SECRETS_ENCRYPTION_KEY`, or a blank one, and `/admin/config` does not
+save such a JWT secret. A server that has run without an encryption key of its
+own keeps running; [give it one with `rekey`](ENCRYPTION_KEY.md).
 ```bash
 openssl rand -hex 32     # JWT secret
 openssl rand -hex 16     # Token key (32 bytes)

@@ -568,6 +568,8 @@ func TestTheOtherKeyGoesWhereTheKeyGoes(t *testing.T) {
 			return true
 		})
 	}
+	// The built-in key stands in for the current one only.
+	key = slices.DeleteFunc(key, func(name string) bool { return name == "built_in_key.go" })
 	if len(key) < 7 || !slices.Equal(key, other) {
 		t.Errorf("the key is used in %v, the other one in %v", key, other)
 	}
