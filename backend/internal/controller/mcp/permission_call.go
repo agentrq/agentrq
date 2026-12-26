@@ -29,6 +29,7 @@ type permissionCall struct {
 	// Under busy.
 	row    int64                    // its tool_calls row, 0 for none
 	answer entity.PermissionVerdict // no Behavior: none yet
+	marked bool                     // its card says that answer, written here
 
 	// Under the server's callsMu.
 	taskID  int64
@@ -212,6 +213,7 @@ func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, tas
 	if !filed {
 		zlog.Info().Str("request_id", p.RequestID).Str("session_id", sessionID).Msg("permission request asked again; its answer goes to the new session")
 		call.lock(nil)
+		ps.endIfSettled(ctx, call)
 	}
 	asked := false
 	switch _, asks := ps.waitsOn(call); {
@@ -363,6 +365,7 @@ func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCal
 		update["slack_user_name"] = call.answer.SlackUserName
 	}
 	ps.patchMessage(ctx, taskID, cardID, update)
+	call.marked = true
 }
 
 // hand gives an answer to the connection waiting for it, or to the one the call
@@ -393,7 +396,7 @@ func (ps *WorkspaceServer) hand(ctx context.Context, call *permissionCall, behav
 func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall, v entity.PermissionVerdict, origin verdictOrigin) error {
 	call.lock(nil)
 	defer call.unlock()
-	if call.end != callOpen || ps.replaced(call) {
+	if call.end != callOpen || ps.replaced(call) || ps.endIfSettled(ctx, call) {
 		return errAnswered(call)
 	}
 	// An answer the agent has not got yet stands: neither allow-all nor an
@@ -463,6 +466,29 @@ func (ps *WorkspaceServer) allowAlways(ctx context.Context, call *permissionCall
 		Msg("tool allowed always")
 }
 
+// endIfSettled ends a call whose card another server answered or closed, and
+// reports whether it did: what this one still holds, an answer included, is out
+// of date. The caller has its lock.
+func (ps *WorkspaceServer) endIfSettled(ctx context.Context, call *permissionCall) bool {
+	taskID, cardID := ps.cardPlace(call)
+	if call.end != callOpen || cardID == 0 || call.marked {
+		return false
+	}
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		return false // gone, or not readable: what is held here is all there is
+	}
+	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
+	if i < 0 {
+		return false
+	}
+	if status := cardOf(t.Messages[i]).Status; status == "" || status == "pending" {
+		return false
+	}
+	ps.endCall(call, callClosed)
+	return true
+}
+
 // closeCall ends a call nobody answers any more: its card and its row say
 // cancelled, and an answer kept for its agent goes with it. It waits for a
 // delivery under way.
@@ -520,7 +546,7 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 			return
 		}
 		switch {
-		case call.end != callOpen:
+		case call.end != callOpen || ps.endIfSettled(ctx, call):
 		case call.answer.Behavior != "":
 			_ = ps.giveAnswer(ctx, call)
 		default:
