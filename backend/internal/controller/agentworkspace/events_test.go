@@ -18,38 +18,61 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/event"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
-	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 )
 
-// An event is the owner's, found by name, and fires on the events topic with
+// An event is the owner's, found by name, and fires with
 // what the agent sent and the run its task belongs to; one the owner has not
 // got fires nothing.
 func TestPublishEvent(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
-	ps := mock_pubsub.NewMockService(ctrl)
-	c := New(Deps{Repo: repo, PubSub: ps}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{})
+	var events fakeEvents
+	c := New(Deps{Repo: repo, Events: &events}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{})
 	ctx := context.Background()
 	faq := []entity.EventFAQ{{Q: "Which build?", A: "The nightly."}}
 
 	repo.EXPECT().GetEventByName(ctx, "build.done", memUser).Return(model.Event{ID: 9, Name: "build.done"}, nil)
-	ps.EXPECT().Publish(ctx, pubsub.PublishRequest{
-		PubSubID: entity.PubSubTopicEvents,
-		Event:    entity.EventPublishedPayload{EventID: 9, Name: "build.done", Payload: "green", FAQ: faq, WorkflowID: 4, Depth: 2},
-	}).Return(&pubsub.PublishResponse{}, nil)
 	if err := c.PublishEvent(ctx, "build.done", "green", faq, entity.WorkflowRun{WorkflowID: 4, Depth: 2}); err != nil {
 		t.Fatal(err)
 	}
-
-	repo.EXPECT().GetEventByName(ctx, "nope", memUser).Return(model.Event{}, errRepo)
-	err := c.PublishEvent(ctx, "nope", "", nil, entity.WorkflowRun{})
-	if want := `event "nope" not found`; err == nil || !reflect.DeepEqual(err.Error(), want) {
-		t.Errorf("err = %v, want %q", err, want)
+	if want := []entity.EventPublishedPayload{{EventID: 9, Name: "build.done", Payload: "green", FAQ: faq, WorkflowID: 4, Depth: 2}}; !reflect.DeepEqual(events.got, want) {
+		t.Errorf("published %+v, want %+v", events.got, want)
 	}
+
+	// What failed is told, without its cause: only an event that is not there
+	// is worth no second try.
+	again := `event "nope" could not be published and nothing was made of it; publish it again`
+	for _, tc := range []struct {
+		read, publish error
+		want          string
+	}{
+		{read: base.ErrNotFound, want: `event "nope" not found`},
+		{read: errRepo, want: again},
+		{publish: errRepo, want: again},
+		{publish: event.ErrUnknown, want: `event "nope" may have been published, but the database gave no answer: do not publish it again, ask the human to check whether its tasks are there`},
+	} {
+		repo.EXPECT().GetEventByName(ctx, "nope", memUser).Return(model.Event{ID: 9}, tc.read)
+		events.err = tc.publish
+		if err := c.PublishEvent(ctx, "nope", "", nil, entity.WorkflowRun{}); err == nil || err.Error() != tc.want {
+			t.Errorf("read %v, publish %v: err = %v, want %q", tc.read, tc.publish, err, tc.want)
+		}
+	}
+}
+
+// fakeEvents keeps what is published, and refuses it with err.
+type fakeEvents struct {
+	got []entity.EventPublishedPayload
+	err error
+}
+
+func (f *fakeEvents) Publish(ev entity.EventPublishedPayload) error {
+	f.got = append(f.got, ev)
+	return f.err
 }
 
 // Publishing is a run, not audited: it is logged with the account, the
@@ -60,10 +83,9 @@ func TestPublishingAnEventIsLogged(t *testing.T) {
 	t.Cleanup(func() { log.Logger = old })
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
-	ps := mock_pubsub.NewMockService(ctrl)
-	c := New(Deps{Repo: repo, PubSub: ps}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{})
+	var events fakeEvents
+	c := New(Deps{Repo: repo, Events: &events}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{})
 	repo.EXPECT().GetEventByName(gomock.Any(), "build.done", memUser).Return(model.Event{ID: 9, Name: "build.done"}, nil).Times(2)
-	ps.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).Times(2)
 
 	for name, tc := range map[string]struct {
 		ctx      context.Context

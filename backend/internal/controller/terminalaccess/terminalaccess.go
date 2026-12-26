@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
@@ -104,7 +105,7 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 		if userErr != nil {
 			return machine.Attachment{}, userErr
 		}
-		who := auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}
+		who := mapper.FromUserModelToIdentity(userID, u)
 		var refusal error
 		if watch, refusal = l.Allowed(r, who, sess.WorkspaceID, m.ID); refusal != nil {
 			return machine.Attachment{}, refusal

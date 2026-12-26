@@ -44,11 +44,7 @@ func (s Store) Home(ctx context.Context, workspaceID int64) (int64, error) {
 // long: one that is slow to be stored is not taken for a later one.
 func (s Store) Connect(ctx context.Context, userID int64, browserID string) (entity.SiteBrowser, error) {
 	by := entity.SiteBrowser{UserID: userID, BrowserID: browserID, ConnectionID: s.IDs.NextID()}
-	return by, storeErr(s.Repo.ConnectSiteBrowser(ctx, row(by)))
-}
-
-func row(by entity.SiteBrowser) model.SiteBrowser {
-	return model.SiteBrowser{UserID: by.UserID, BrowserID: by.BrowserID, ConnectionID: by.ConnectionID}
+	return by, storeErr(s.Repo.ConnectSiteBrowser(ctx, mapper.FromSiteBrowserEntityToSiteBrowserModel(by)))
 }
 
 // storeErr is err as the socket knows it.
@@ -91,19 +87,19 @@ func (s Store) Delete(ctx context.Context, by entity.SiteBrowser, origin string)
 	if err != nil {
 		return 0, false, err
 	}
-	deleted, err := s.Repo.DeleteSiteShare(ctx, row(by), origin)
+	deleted, err := s.Repo.DeleteSiteShare(ctx, mapper.FromSiteBrowserEntityToSiteBrowserModel(by), origin)
 	return prev.WorkspaceID, deleted, storeErr(err)
 }
 
 // Forget makes a share of origin no longer the browser's, and ends none.
 func (s Store) Forget(ctx context.Context, by entity.SiteBrowser, origin string) error {
-	return storeErr(s.Repo.ForgetSiteShare(ctx, row(by), origin))
+	return storeErr(s.Repo.ForgetSiteShare(ctx, mapper.FromSiteBrowserEntityToSiteBrowserModel(by), origin))
 }
 
 // Revoke removes by's share sh only while it is still as listed: another
 // browser may have announced the site since.
 func (s Store) Revoke(ctx context.Context, by entity.SiteBrowser, sh entity.SiteShare) (bool, error) {
-	deleted, err := s.Repo.DeleteSiteShareAsFiled(ctx, row(by), sh.Origin, sh.WorkspaceID)
+	deleted, err := s.Repo.DeleteSiteShareAsFiled(ctx, mapper.FromSiteBrowserEntityToSiteBrowserModel(by), sh.Origin, sh.WorkspaceID)
 	return deleted, storeErr(err)
 }
 

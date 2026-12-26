@@ -1,0 +1,118 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package access
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+)
+
+func wholeAuthn() *addon.Authn {
+	return &addon.Authn{
+		Routes:       func(fiber.Router) {},
+		Authenticate: func(context.Context, string) (addon.Identity, error) { return addon.Identity{}, nil },
+		LoginPage:    func(context.Context) addon.LoginPage { return addon.LoginPage{} },
+	}
+}
+
+func newTestTokenService(t *testing.T) auth.TokenService {
+	t.Helper()
+	const secret = "a-test-secret-of-thirty-two-bytes"
+	return auth.NewTokenService(auth.TokenConfig{APISecret: secret, MCPSecret: secret})
+}
+
+type anyUser struct{ err error }
+
+func (u anyUser) FindUserByID(_ context.Context, id int64) (entity.User, error) {
+	return entity.User{ID: id, Email: "a@example.com"}, u.err
+}
+
+// What is sent waits a moment on an add-on that hangs, and then not at all for
+// a while: the emails of every account share two workers.
+func TestIsKeptOut(t *testing.T) {
+	var asked atomic.Int32
+	answer := func(context.Context) error { return addon.ErrNotSignedIn }
+	a := wholeAuthn()
+	a.Authenticate = func(ctx context.Context, _ string) (addon.Identity, error) {
+		asked.Add(1)
+		return addon.Identity{UserID: 3}, answer(ctx)
+	}
+	authn := NewAuthenticator(newTestTokenService(t), a, 0)
+	if IsKeptOut(nil, authn, anyUser{}, SendWait) != nil {
+		t.Error("asked without an add-on")
+	}
+	if IsKeptOut(a, authn, anyUser{err: errors.New("no database")}, SendWait)(context.Background(), 3) {
+		t.Error("kept out for an account that could not be read")
+	}
+	out := IsKeptOut(a, authn, anyUser{}, 50*time.Millisecond)
+	if !out(context.Background(), 3) {
+		t.Error("not kept out")
+	}
+	// A quick failure is no reason to stop asking.
+	answer = func(context.Context) error { return errors.New("down") }
+	if out(context.Background(), 3) {
+		t.Error("kept out by a failure")
+	}
+	answer = func(context.Context) error { return addon.ErrNotSignedIn }
+	if !out(context.Background(), 3) {
+		t.Error("not asked after a failure")
+	}
+	stuck := make(chan struct{})
+	defer close(stuck)
+	answer = func(context.Context) error { <-stuck; return nil }
+	asked.Store(0)
+	began := time.Now()
+	for range 20 {
+		if out(context.Background(), 3) {
+			t.Error("kept out by an add-on that hangs")
+		}
+	}
+	if took := time.Since(began); asked.Load() != 1 || took > 5*time.Second {
+		t.Errorf("asked %d times, for %v", asked.Load(), took)
+	}
+}
+
+// An open connection of an account the add-on keeps out is closed; who the
+// add-on lets in is told its organization.
+func TestKeptOutAndNewAuthenticator(t *testing.T) {
+	tokens := newTestTokenService(t)
+	// Without an add-on the session alone says who, and nothing is watched.
+	plain := NewAuthenticator(tokens, nil, 0)
+	person := auth.Identity{UserID: "00000000003", Email: "a@example.com"}
+	if who, err := plain.Identify(t.Context(), person); err != nil || who != person {
+		t.Errorf("without an add-on, identified as %+v, %v", who, err)
+	}
+	if plain.Watch(t.Context(), nil) != nil {
+		t.Error("watched without an add-on")
+	}
+	var out atomic.Bool
+	a := wholeAuthn()
+	a.Authenticate = func(context.Context, string) (addon.Identity, error) {
+		if out.Load() {
+			return addon.Identity{}, addon.ErrNotSignedIn
+		}
+		return addon.Identity{UserID: 3, OrganizationID: 7}, nil
+	}
+	authn := NewAuthenticator(tokens, a, time.Millisecond)
+	who, err := authn.Identify(t.Context(), auth.Identity{UserID: "00000000003", Email: "a@example.com"})
+	if err != nil || who.OrganizationID != 7 {
+		t.Errorf("identified as %+v, %v", who, err)
+	}
+	out.Store(true)
+	select {
+	case <-KeptOut(authn, anyUser{})(t.Context(), 3):
+	case <-time.After(5 * time.Second):
+		t.Error("the connection of one kept out stays open")
+	}
+}
