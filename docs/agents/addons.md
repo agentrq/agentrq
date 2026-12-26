@@ -160,6 +160,7 @@ are in agentrq-pro.
 - **A signed-in route is named by its scope**, or an add-on's `Authz` is never
   asked about it. A new door a session opens outside Fiber asks
   `service/authz` itself; a new write says in `namedInRequest` what else its
-  request names.
+  request names. **A route with a second id holds it to the path's first**, in
+  its query or in `checkInner`: only the first is asked about.
 - **A yes of `Authz` only narrows**: the queries still hold each person to their
   own, which is why one that does not run asks nothing.

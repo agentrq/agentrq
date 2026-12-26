@@ -193,6 +193,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handle(ctx, f)
+		if h.MayShare != nil {
+			// The pongs that came while the add-on was asked are not read yet.
+			_ = ws.SetReadDeadline(time.Now().Add(pongWait))
+		}
 	}
 }
 
@@ -313,6 +317,13 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 	}
 	if changed {
 		s.h.OnShare(s.userID, workspaceID, f.Origin)
+		if s.h.MayShare != nil {
+			// The extension forgets a refused share it does not know is made, and
+			// a later announce may be refused only because nothing answers.
+			if err := s.sendShares(ctx); err != nil {
+				log.Warn().Err(err).Int64("user_id", s.userID).Msg("[sitetools] shares")
+			}
+		}
 	}
 	return nil
 }

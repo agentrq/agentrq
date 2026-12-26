@@ -825,6 +825,11 @@ func TestRecheckingWithAFailingStore(t *testing.T) {
 	r := newRig(t, newMemStore(), func(h *Handler) { h.MayShare = allow })
 	ws, _ := r.dial(t)
 	send(t, ws, announce(origin, wsID, Tool{Name: "t", Description: "d"}))
+	// The browser is told it is made, once: a later refusal then leaves it.
+	if f := next(t, ws); f.Type != FrameShares || len(f.Shares) != 1 || f.Shares[0].Origin != origin {
+		t.Fatalf("got %+v", f)
+	}
+	send(t, ws, announce(origin, wsID, Tool{Name: "t", Description: "d"}))
 	barrier(t, ws)
 	if _, ok := r.store.get(origin); !ok {
 		t.Fatal("an allowed share was not made")
@@ -839,5 +844,41 @@ func TestRecheckingWithAFailingStore(t *testing.T) {
 		if _, ok := store.get(origin); ok == removed {
 			t.Errorf("failing from list %d: kept %v", n, ok)
 		}
+	}
+}
+
+// An add-on slower than the time a socket may stay silent, as when many sites
+// are announced at once, does not cost the browser its connection.
+func TestASlowAnswerKeepsTheSocket(t *testing.T) {
+	r := newRig(t, newMemStore(), func(h *Handler) {
+		h.PingPeriod = 500 * time.Millisecond // the socket ends after two without a pong
+		h.RecheckPeriod = time.Hour
+		h.MayShare = func(context.Context, *http.Request, int64, int64) error {
+			time.Sleep(1200 * time.Millisecond)
+			return nil
+		}
+	})
+	ws, _ := r.dial(t)
+	send(t, ws, announce("https://a.example.com", wsID, Tool{Name: "t", Description: "d"}))
+	if f := next(t, ws); f.Type != FrameShares || len(f.Shares) != 1 {
+		t.Fatalf("got %+v", f)
+	}
+	barrier(t, ws)
+}
+
+// A share is made though the browser could not be told so.
+func TestAShareIsMadeUnconfirmed(t *testing.T) {
+	const origin = "https://site.example.com"
+	store := newMemStore()
+	h := &Handler{
+		Hub: NewHub("instance-a", nil), Store: &failingList{memStore: store, n: 1}, OnShare: func(int64, int64, string) {},
+		MayShare: func(context.Context, *http.Request, int64, int64) error { return nil },
+	}
+	s := &socket{h: h, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}
+	if err := s.announce(t.Context(), announce(origin, wsID, Tool{Name: "t", Description: "d"})); err != nil {
+		t.Errorf("refused: %v", err)
+	}
+	if _, ok := store.get(origin); !ok {
+		t.Error("the share was not made")
 	}
 }

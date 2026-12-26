@@ -88,7 +88,7 @@ func (i *identifier) Identify(_ context.Context, who auth.Identity) (auth.Identi
 }
 
 func TestTerminalAllowed(t *testing.T) {
-	if terminalAllowed(nil, nil, nil) != nil {
+	if terminalAllowed(nil, nil) != nil {
 		t.Error("asked without an add-on")
 	}
 	var asked []addon.AuthzRequest
@@ -97,12 +97,12 @@ func TestTerminalAllowed(t *testing.T) {
 		asked = append(asked, r)
 		return answer, nil
 	}}, 0)
-	accounts := &accountsFake{email: "a@example.com"}
 	authn := &identifier{org: 7}
-	allowed := terminalAllowed(checker, authn, accounts)
+	allowed := terminalAllowed(checker, authn)
+	who := auth.Identity{UserID: monoflake.ID(3).String(), Email: "a@example.com"}
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
 
-	watch, err := allowed(r, 3, 70, 11)
+	watch, err := allowed(r, who, 70, 11)
 	if err != nil || watch == nil {
 		t.Fatalf("a yes: %v", err)
 	}
@@ -116,25 +116,21 @@ func TestTerminalAllowed(t *testing.T) {
 
 	// An open one is asked with the organization they are in by then.
 	asked, authn.org = nil, 8
-	if _, err := allowed(r, 3, 70, 11); err != nil || asked[0].OrganizationID != 8 {
+	if _, err := allowed(r, who, 70, 11); err != nil || asked[0].OrganizationID != 8 {
 		t.Errorf("moved: %v %+v", err, asked)
 	}
 	answer = false
-	if _, err := allowed(r, 3, 70, 11); !errors.Is(err, authz.ErrForbidden) {
+	if _, err := allowed(r, who, 70, 11); !errors.Is(err, authz.ErrForbidden) {
 		t.Errorf("a no: %v", err)
 	}
 	authn.err = auth.ErrUnavailable
-	if _, err := allowed(r, 3, 70, 11); !errors.Is(err, authz.ErrUnavailable) {
+	if _, err := allowed(r, who, 70, 11); !errors.Is(err, authz.ErrUnavailable) {
 		t.Errorf("who the person is, unanswered: %v", err)
 	}
 	// One kept out is answered as such, not as a question unanswered.
 	authn.err = addon.ErrNotSignedIn
-	if _, err := allowed(r, 3, 70, 11); !errors.Is(err, addon.ErrNotSignedIn) || errors.Is(err, authz.ErrUnavailable) {
+	if _, err := allowed(r, who, 70, 11); !errors.Is(err, addon.ErrNotSignedIn) || errors.Is(err, authz.ErrUnavailable) {
 		t.Errorf("kept out: %v", err)
-	}
-	accounts.err = entity.ErrNotFound
-	if _, err := allowed(r, 3, 70, 11); !errors.Is(err, entity.ErrNotFound) {
-		t.Errorf("no account: %v", err)
 	}
 }
 

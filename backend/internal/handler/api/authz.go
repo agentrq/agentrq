@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -73,9 +75,10 @@ func routeObject(pattern string) (addon.ObjectType, int) {
 func (h *handler) authzMiddleware() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		// A request no route serves is answered as such; only the web app's
-		// fallback, outside the API, has no name.
+		// fallback, outside the API, has no name. Root is never asked about, so
+		// nothing is looked up for them either.
 		route := c.Endpoint()
-		if route == nil || route.Name == "" || notAsked[route.Name] {
+		if route == nil || route.Name == "" || notAsked[route.Name] || SignedIn(c).IsRoot() {
 			return c.Next()
 		}
 		ctx, cancel := newContext(c)
@@ -142,13 +145,16 @@ func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string)
 	}
 	// The path as it was sent: Endpoint fills no parameters here.
 	var value string
-	if segments := strings.Split(c.Path(), "/"); at < len(segments) {
+	segments := strings.Split(c.Path(), "/")
+	if at < len(segments) {
 		value = segments[at]
 	}
 	userID := SignedIn(c).UserID
 	switch kind {
 	case addon.ObjectSkill:
-		rs, err := h.crud.GetSkill(ctx, entity.GetSkillRequest{UserID: userID, Name: value})
+		// Decoded as the handlers do; one that cannot be is "", no skill's name.
+		name, _ := url.PathUnescape(value)
+		rs, err := h.crud.GetSkill(ctx, entity.GetSkillRequest{UserID: userID, Name: name})
 		if err != nil {
 			return nil, err
 		}
@@ -160,7 +166,41 @@ func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string)
 		}
 		return SessionObjects(monoflake.IDFromBase62(rs.Session.WorkspaceID).Int64(), monoflake.IDFromBase62(rs.Session.MachineID).Int64()), nil
 	}
-	return []authz.Object{{Type: kind, ID: monoflake.IDFromBase62(value).Int64()}}, nil
+	id := monoflake.IDFromBase62(value).Int64()
+	// By the pattern: a trailing slash of a list's path is no id.
+	if inner := at + 2; strings.Count(pattern, "/") >= inner && inner < len(segments) {
+		if err := h.checkInner(ctx, userID, kind, id, monoflake.IDFromBase62(segments[inner]).Int64()); err != nil {
+			return nil, err
+		}
+	}
+	return []authz.Object{{Type: kind, ID: id}}, nil
+}
+
+// checkInner answers entity.ErrNotFound for a trigger that is not the event's
+// the path names, and a step that is not the workflow's. Their handlers find
+// them by their own id alone, so one of a refused event would be changed
+// through the path of another. What else a path names inside an object, its
+// query already holds to that object.
+func (h *handler) checkInner(ctx context.Context, userID string, kind addon.ObjectType, id, inner int64) error {
+	switch kind {
+	case addon.ObjectEvent:
+		rs, err := h.crud.GetEventTrigger(ctx, entity.GetEventTriggerRequest{ID: inner, UserID: userID})
+		if err != nil {
+			return err
+		}
+		if rs.EventTrigger.EventID != id {
+			return entity.ErrNotFound
+		}
+	case addon.ObjectWorkflow:
+		rs, err := h.crud.ListWorkflowSteps(ctx, entity.ListWorkflowStepsRequest{WorkflowID: id, UserID: userID})
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(rs.WorkflowSteps, func(s entity.WorkflowStep) bool { return s.ID == inner }) {
+			return entity.ErrNotFound
+		}
+	}
+	return nil
 }
 
 // SessionObjects are what a session is asked about: the workspace it works

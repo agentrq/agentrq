@@ -66,6 +66,9 @@ func (c *authzController) GetSkill(_ context.Context, rq entity.GetSkillRequest)
 	if c.missing != nil {
 		return nil, c.missing
 	}
+	if strings.Contains(rq.Name, "%") {
+		return nil, errors.New("asked by an encoded name")
+	}
 	return &entity.GetSkillResponse{Skill: entity.Skill{ID: 40}}, nil
 }
 
@@ -74,6 +77,44 @@ func (c *authzController) GetSession(context.Context, entity.GetSessionRequest) 
 		return nil, c.missing
 	}
 	return &entity.GetSessionResponse{Session: entity.SessionView{WorkspaceID: c.sessionWorkspace, MachineID: monoflake.ID(30).String()}}, nil
+}
+
+func (c *authzController) GetEventTrigger(_ context.Context, rq entity.GetEventTriggerRequest) (*entity.GetEventTriggerResponse, error) {
+	return &entity.GetEventTriggerResponse{EventTrigger: entity.EventTrigger{ID: rq.ID, EventID: 50}}, c.missing
+}
+
+func (c *authzController) ListWorkflowSteps(_ context.Context, rq entity.ListWorkflowStepsRequest) (*entity.ListWorkflowStepsResponse, error) {
+	if rq.WorkflowID != 60 {
+		return &entity.ListWorkflowStepsResponse{}, c.missing
+	}
+	return &entity.ListWorkflowStepsResponse{WorkflowSteps: []entity.WorkflowStep{{ID: 61}}}, c.missing
+}
+
+// A trigger and a step are looked up, as their handlers do not hold them to
+// the event and the workflow the path names. One that is another's is not
+// found, and one that cannot be looked up is not let through.
+func TestCheckInner(t *testing.T) {
+	down := errors.New("down")
+	for _, tc := range []struct {
+		kind      addon.ObjectType
+		id, inner int64
+		missing   error
+		want      error
+	}{
+		{addon.ObjectEvent, 50, 51, nil, nil},
+		{addon.ObjectEvent, 52, 51, nil, entity.ErrNotFound},
+		{addon.ObjectEvent, 50, 51, down, down},
+		{addon.ObjectWorkflow, 60, 61, nil, nil},
+		{addon.ObjectWorkflow, 60, 62, nil, entity.ErrNotFound},
+		{addon.ObjectWorkflow, 63, 61, nil, entity.ErrNotFound},
+		{addon.ObjectWorkflow, 60, 61, down, down},
+		{addon.ObjectWorkspace, 1, 2, down, nil},
+	} {
+		h := &handler{crud: &authzController{missing: tc.missing}}
+		if err := h.checkInner(t.Context(), "x", tc.kind, tc.id, tc.inner); !errors.Is(err, tc.want) {
+			t.Errorf("%s %d, %d inside: %v, want %v", tc.kind, tc.id, tc.inner, err, tc.want)
+		}
+	}
 }
 
 // The middleware asks about what the path names, and answers a no with 403
@@ -120,8 +161,9 @@ func TestAuthzMiddleware(t *testing.T) {
 	for path, want := range map[string][]authz.Object{
 		"/workspaces/" + monoflake.ID(10).String():       {workspace},
 		"/WorkSpaces/" + monoflake.ID(10).String() + "/": {workspace},
-		"/skills/tdd": {{Type: addon.ObjectSkill, ID: 40}},
-		"/sessions/x": {workspace, machine},
+		"/skills/tdd":           {{Type: addon.ObjectSkill, ID: 40}},
+		"/skills/pr%2Dreviewer": {{Type: addon.ObjectSkill, ID: 40}},
+		"/sessions/x":           {workspace, machine},
 	} {
 		if code := call(path); code != http.StatusOK || !slices.Equal(objects(), want) {
 			t.Errorf("%s: %d, asked about %v, want %v", path, code, objects(), want)

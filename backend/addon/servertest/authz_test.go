@@ -9,20 +9,26 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
+	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 // gate is an add-on that decides what a signed-in person may do.
@@ -351,5 +357,122 @@ func TestAnAddOnWithAnUnnamedRouteDoesNotStart(t *testing.T) {
 				t.Errorf("started with %v, want %q", err, want)
 			}
 		})
+	}
+}
+
+// created posts to a collection and answers the id of what it made.
+func (s *Server) created(userID int64, path, body string) string {
+	s.t.Helper()
+	code, answer := s.Call(userID, http.MethodPost, path, body)
+	var made map[string]struct {
+		ID string `json:"id"`
+	}
+	if code/100 != 2 || json.Unmarshal([]byte(answer), &made) != nil {
+		s.t.Fatalf("POST %s: %d %s", path, code, answer)
+	}
+	for _, m := range made {
+		return m.ID
+	}
+	return ""
+}
+
+// What a refused object holds is not reached through the path of another one:
+// the check is asked only about the object a path names first.
+func TestARefusedObjectIsNotReachedThroughAnother(t *testing.T) {
+	g := &gate{}
+	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}})
+	s.AddUser(alice, "Alice")
+	s.AddWorkspace(api, alice, "api")
+	s.AddWorkspace(web, alice, "web")
+	task, file := s.taskWithFile(alice, api)
+	trigger := `{"workspaceId":"` + b62(web) + `","title":"build"}`
+	closed, open := s.created(alice, "/events", `{"name":"closed"}`), s.created(alice, "/events", `{"name":"open"}`)
+	closedTrigger, openTrigger := s.created(alice, "/events/"+closed+"/triggers", trigger), s.created(alice, "/events/"+open+"/triggers", trigger)
+	closedFlow, openFlow := s.created(alice, "/workflows", `{"name":"closed"}`), s.created(alice, "/workflows", `{"name":"open"}`)
+	step := `{"eventId":"` + open + `","workspaceId":"` + b62(web) + `","title":"test"}`
+	closedStep, openStep := s.created(alice, "/workflows/"+closedFlow+"/steps", step), s.created(alice, "/workflows/"+openFlow+"/steps", step)
+
+	refused := []string{b62(api), closed, closedFlow}
+	g.refuse(func(r addon.AuthzRequest) bool { return slices.Contains(refused, b62(r.ObjectID)) }, nil)
+	through := func(path string) string { return strings.Replace(path, b62(api), b62(web), 1) }
+	for _, r := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{http.MethodGet, through(task), "", http.StatusNotFound},
+		{http.MethodDelete, through(task), "", http.StatusNotFound},
+		{http.MethodGet, through(file), "", http.StatusNotFound},
+		{http.MethodPatch, "/events/" + open + "/triggers/" + closedTrigger, trigger, http.StatusNotFound},
+		{http.MethodDelete, "/events/" + open + "/triggers/" + closedTrigger, "", http.StatusNotFound},
+		{http.MethodDelete, "/workflows/" + openFlow + "/steps/" + closedStep, "", http.StatusNotFound},
+		{http.MethodDelete, "/events/" + closed + "/triggers/" + closedTrigger, "", http.StatusForbidden},
+		{http.MethodDelete, "/workflows/" + closedFlow + "/steps/" + closedStep, "", http.StatusForbidden},
+		// HEAD runs what GET does.
+		{http.MethodHead, "/workspaces/" + b62(api), "", http.StatusForbidden},
+		// The allowed ones' own work, a list with a trailing slash too.
+		{http.MethodGet, "/events/" + open + "/triggers/", "", http.StatusOK},
+		{http.MethodPatch, "/events/" + open + "/triggers/" + openTrigger, trigger, http.StatusOK},
+		{http.MethodDelete, "/events/" + open + "/triggers/" + openTrigger, "", http.StatusNoContent},
+		{http.MethodGet, "/workflows/" + openFlow + "/steps/", "", http.StatusOK},
+		{http.MethodDelete, "/workflows/" + openFlow + "/steps/" + openStep, "", http.StatusNoContent},
+	} {
+		if code, body := s.Call(alice, r.method, r.path, r.body); code != r.want {
+			t.Errorf("%s %s: %d %s, want %d", r.method, r.path, code, body, r.want)
+		}
+	}
+	// Nothing refused was changed on the way.
+	g.refuse(nil, nil)
+	for path, id := range map[string]string{"/events/" + closed + "/triggers": closedTrigger, "/workflows/" + closedFlow + "/steps": closedStep} {
+		if _, body := s.Call(alice, http.MethodGet, path, ""); !strings.Contains(body, id) {
+			t.Errorf("GET %s lost %s: %s", path, id, body)
+		}
+	}
+}
+
+// Root is never asked about, and pays for no question: with the add-on on,
+// each door reads the database as often as without it.
+func TestRootPaysNothingForTheCheck(t *testing.T) {
+	paths := []string{"/workspaces/" + b62(api), "/skills/tdd", "/sessions/" + b62(sessionID), "/sessions/" + b62(sessionID) + "/terminal"}
+	reads := func(t *testing.T, o Options) map[string]int64 {
+		s := Start(t, o)
+		s.must(s.db.Create(&model.User{ID: alice, Name: "Root", Email: auth.RootEmail}).Error)
+		s.AddWorkspace(api, alice, "api")
+		s.addTerminal(alice)
+		s.must(s.db.Create(&model.Skill{ID: 77, UserID: alice, Name: "tdd"}).Error)
+		token, err := s.tokens.CreateToken(b62(alice), auth.RootEmail, "", "")
+		s.must(err)
+		// The least of a few tries: the server's own work reads as well.
+		count := func(path string) int64 {
+			least := int64(math.MaxInt64)
+			for range 5 {
+				var n atomic.Int64
+				r := httptest.NewRequest(http.MethodGet, Origin+"/api/v1"+path, nil)
+				r.AddCookie(&http.Cookie{Name: "at", Value: token})
+				s.FailDB(func(string, *gorm.DB) error { n.Add(1); return nil })
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, r)
+				s.FailDB(nil)
+				if w.Code == http.StatusForbidden || w.Code == http.StatusNotFound || w.Code >= 500 {
+					t.Fatalf("GET %s as root: %d %s", path, w.Code, w.Body)
+				}
+				least = min(least, n.Load())
+			}
+			return least
+		}
+		out := map[string]int64{}
+		for _, path := range paths {
+			out[path] = count(path)
+		}
+		return out
+	}
+	g := &gate{no: func(addon.AuthzRequest) bool { return true }}
+	var without, with map[string]int64
+	t.Run("without", func(t *testing.T) { without = reads(t, Options{}) })
+	t.Run("with", func(t *testing.T) { with = reads(t, Options{AddOns: []addon.AddOn{g.addOn()}}) })
+	if !maps.Equal(with, without) {
+		t.Errorf("root's reads with the add-on %v, without %v", with, without)
+	}
+	if got := g.questions(); len(got) != 0 {
+		t.Errorf("asked about root: %+v", got)
 	}
 }

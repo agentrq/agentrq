@@ -102,16 +102,11 @@ func asPerson(checker *authz.Checker, authn auth.Authenticator, r *http.Request,
 // terminalAllowed asks about a terminal a person is attaching to, as the
 // session's workspace and its machine, and answers the watch an open one
 // keeps; nil without an add-on that decides.
-func terminalAllowed(checker *authz.Checker, authn auth.Authenticator, accounts userFinder) func(r *http.Request, userID, workspaceID, machineID int64) (machine.Watch, error) {
+func terminalAllowed(checker *authz.Checker, authn auth.Authenticator) func(r *http.Request, who auth.Identity, workspaceID, machineID int64) (machine.Watch, error) {
 	if checker == nil {
 		return nil
 	}
-	return func(r *http.Request, userID, workspaceID, machineID int64) (machine.Watch, error) {
-		// A ticket names the person by id alone.
-		who, err := identityOf(r.Context(), accounts, userID)
-		if err != nil {
-			return nil, err
-		}
+	return func(r *http.Request, who auth.Identity, workspaceID, machineID int64) (machine.Watch, error) {
 		ask := asPerson(checker, authn, r, who, scopeTerminal, handlerapi.SessionObjects(workspaceID, machineID))
 		if err := ask(r.Context()); err != nil {
 			return nil, err

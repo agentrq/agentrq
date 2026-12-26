@@ -288,20 +288,24 @@ func newTestToken(t *testing.T, svc auth.TokenService, userID string) string {
 func TestLookupAsksTheAddOn(t *testing.T) {
 	const userID int64 = 3
 	tokens := newTestTokenService(t)
-	for _, refusal := range []error{nil, errors.New("no")} {
+	noAccount := errors.New("no such user")
+	for _, refusal := range []error{nil, errors.New("no"), noAccount} {
 		ctrl := gomock.NewController(t)
 		repo := mock_repository.NewMockRepository(ctrl)
 		repo.EXPECT().GetSession(gomock.Any(), int64(500), userID).
 			Return(model.Session{ID: 500, UserID: userID, MachineID: 11, WorkspaceID: 70}, nil)
 		repo.EXPECT().GetMachine(gomock.Any(), int64(11), userID).Return(model.Machine{ID: 11, UserID: userID}, nil)
-		if refusal == nil {
-			repo.EXPECT().SystemGetUser(gomock.Any(), userID).Return(model.User{Name: "Ada"}, nil)
+		// Read once, for the question and for the name shown.
+		var userErr error
+		if refusal == noAccount {
+			userErr = noAccount
 		}
+		repo.EXPECT().SystemGetUser(gomock.Any(), userID).Return(model.User{Name: "Ada", Email: "ada@example.com"}, userErr)
 		watched := false
 		l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens),
-			Allowed: func(_ *http.Request, user, workspace, mach int64) (machine.Watch, error) {
-				if user != userID || workspace != 70 || mach != 11 {
-					t.Errorf("asked about %d %d %d", user, workspace, mach)
+			Allowed: func(_ *http.Request, who auth.Identity, workspace, mach int64) (machine.Watch, error) {
+				if who.UserID != monoflake.ID(userID).String() || who.Email != "ada@example.com" || workspace != 70 || mach != 11 || userErr != nil {
+					t.Errorf("asked about %+v %d %d", who, workspace, mach)
 				}
 				return func(context.Context, <-chan struct{}) <-chan struct{} { watched = true; return nil }, refusal
 			}}

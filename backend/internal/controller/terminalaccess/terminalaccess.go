@@ -28,10 +28,10 @@ type Lookup struct {
 	Tokens auth.TokenService
 	// Authn says who a session stands for.
 	Authn auth.Authenticator
-	// Allowed asks whether userID may attach to a session in workspaceID on
+	// Allowed asks whether who may attach to a session in workspaceID on
 	// machineID, and answers the watch an open terminal keeps; nil without an
 	// add-on that decides.
-	Allowed func(r *http.Request, userID, workspaceID, machineID int64) (machine.Watch, error)
+	Allowed func(r *http.Request, who auth.Identity, workspaceID, machineID int64) (machine.Watch, error)
 }
 
 // viewer is the base62 id of who is asking, by whichever of the two credentials the
@@ -91,9 +91,15 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 		return machine.Attachment{}, err
 	}
 
+	u, userErr := l.Repo.SystemGetUser(r.Context(), userID)
 	var watch machine.Watch
 	if l.Allowed != nil {
-		if watch, err = l.Allowed(r, userID, sess.WorkspaceID, m.ID); err != nil {
+		// A ticket names the person by id alone, so who they are is read.
+		if userErr != nil {
+			return machine.Attachment{}, userErr
+		}
+		who := auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}
+		if watch, err = l.Allowed(r, who, sess.WorkspaceID, m.ID); err != nil {
 			return machine.Attachment{}, err
 		}
 	}
@@ -103,7 +109,7 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 	// contact details. A user with no name set is still someone, so they get
 	// a placeholder rather than an empty entry nobody can interpret.
 	name := "Someone"
-	if u, err := l.Repo.SystemGetUser(r.Context(), userID); err == nil && u.Name != "" {
+	if userErr == nil && u.Name != "" {
 		name = u.Name
 	}
 
