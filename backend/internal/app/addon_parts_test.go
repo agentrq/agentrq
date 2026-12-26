@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -103,8 +104,12 @@ func partsOn(t *testing.T) func(*Config) {
 // signedIn is a signed-in request of the account userID to a's server.
 func signedIn(t *testing.T, a *App, userID int64, method, path string, body any) (int, string) {
 	t.Helper()
+	email := "pins@example.com"
+	if userID == rootaccount.ID {
+		email = rootaccount.Email // as a sign-in makes root's session
+	}
 	token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).
-		CreateToken(monoflake.ID(userID).String(), "pins@example.com", "Pins", "")
+		CreateToken(monoflake.ID(userID).String(), email, "Pins", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +133,7 @@ func signedIn(t *testing.T, a *App, userID int64, method, path string, body any)
 func TestAnAddOnsPartsAreServed(t *testing.T) {
 	p := &parts{}
 	withAddOns(t, p.addOn())
-	a := newTestApp(t, partsOn(t), keepingAccounts(t))
+	a := newTestApp(t, partsOn(t), keepingAccounts(t), signingIn(t))
 	repo := testRepo(a)
 	ctx := context.Background()
 	if _, err := repo.CreateUser(ctx, model.User{ID: pinUserID, Email: "pins@example.com", Name: "Pins"}); err != nil {

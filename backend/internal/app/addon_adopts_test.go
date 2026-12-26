@@ -51,10 +51,19 @@ oauth2Providers: []
 	}
 }
 
-// withoutProviders is the server's own config as a release that dropped the
-// sign-in providers from auth has it.
-func withoutProviders(t *testing.T) config.Service {
+// withProviders is the server's own config as a release that signed people in
+// with providers itself had it.
+func withProviders(t *testing.T) config.Service {
 	t.Helper()
+	const at = "  allowedRedirectDomains: ${AGENTRQ_AUTH_ALLOWED_REDIRECT_DOMAINS:}\n"
+	const providers = `  google:
+    clientId: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID}
+    clientSecret: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET}
+  github:
+    clientId: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_ID}
+    clientSecret: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_SECRET}
+  oauth2Providers: []
+`
 	dir := filepath.Join("..", "..", "cmd", "server", "_config")
 	files := fstest.MapFS{}
 	for _, name := range []string{"base.yaml", "development.yaml"} {
@@ -63,12 +72,11 @@ func withoutProviders(t *testing.T) config.Service {
 			t.Fatal(err)
 		}
 		if name == "base.yaml" {
-			before, rest, ok := strings.Cut(string(raw), "\n  google:\n")
-			_, after, found := strings.Cut(rest, "\n  oauth2Providers: []\n")
-			if !ok || !found {
-				t.Fatal("base.yaml no longer has auth's providers")
+			before, after, ok := strings.Cut(string(raw), at)
+			if !ok {
+				t.Fatal("base.yaml no longer has auth.allowedRedirectDomains")
 			}
-			raw = []byte(before + "\n" + after)
+			raw = []byte(before + at + providers + after)
 		}
 		files["_config/"+name] = &fstest.MapFile{Data: raw}
 	}
@@ -217,10 +225,10 @@ func onlySignIn() []addon.AddOn { return []addon.AddOn{signInAddOn()} }
 // the loss Adopts prevents.
 func TestDroppedProvidersAreLostToAnAddOnThatAdoptsNone(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
+		u.start(withProviders, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
 		a := signInAddOn()
 		a.Adopts = nil
-		u.start(withoutProviders, []addon.AddOn{a}, func(cfg Config) {
+		u.start(bundledConfig, []addon.AddOn{a}, func(cfg Config) {
 			u.want(cfg, "auth", noProvider)
 			u.want(cfg, "authn", fromEnv)
 		})
@@ -240,13 +248,13 @@ func TestAnAddOnAdoptsTheProvidersOnUpgrade(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			onEachDatabase(t, func(u *upgrade) {
-				u.start(bundledConfig, nil, func(cfg Config) {
+				u.start(withProviders, nil, func(cfg Config) {
 					if tc.saved != "" {
 						u.save(cfg, "auth", tc.saved)
 					}
 				})
 				var first []model.AppConfiguration
-				u.start(withoutProviders, onlySignIn(), func(cfg Config) {
+				u.start(bundledConfig, onlySignIn(), func(cfg Config) {
 					u.want(cfg, "authn", tc.want)
 					u.want(cfg, "auth", noProvider)
 					for _, b := range mustList(u.t, cfg.AppConfig) {
@@ -261,7 +269,7 @@ func TestAnAddOnAdoptsTheProvidersOnUpgrade(t *testing.T) {
 						}
 					}
 				})
-				u.start(withoutProviders, onlySignIn(), func(cfg Config) {
+				u.start(bundledConfig, onlySignIn(), func(cfg Config) {
 					if !slices.Equal(u.rows(cfg), first) {
 						u.t.Error("the second start wrote to the config")
 					}
@@ -276,11 +284,11 @@ func TestAnAddOnAdoptsTheProvidersOnUpgrade(t *testing.T) {
 // kept them aside, through restarts, for one that adopts them later.
 func TestAnAddOnAdoptsProvidersSetAsideEarlier(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
+		u.start(withProviders, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
 		for range 2 {
-			u.start(withoutProviders, nil, func(cfg Config) { u.want(cfg, "auth", noProvider) })
+			u.start(bundledConfig, nil, func(cfg Config) { u.want(cfg, "auth", noProvider) })
 		}
-		u.start(withoutProviders, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", fromAdmin) })
+		u.start(bundledConfig, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", fromAdmin) })
 	})
 }
 
@@ -296,18 +304,18 @@ func TestAnOlderReleaseInBetweenKeepsTheAdminsProviders(t *testing.T) {
 		} {
 			t.Run(name+", "+change, func(t *testing.T) {
 				onEachDatabase(t, func(u *upgrade) {
-					u.start(bundledConfig, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
+					u.start(withProviders, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
 					// An admin's save on the newer release leaves them too.
-					u.start(withoutProviders, linked, func(cfg Config) {
+					u.start(bundledConfig, linked, func(cfg Config) {
 						u.save(cfg, "auth", `{"apiJwtSecret":"••••••••","mcpJwtSecret":"••••••••","rootLoginEnabled":true}`)
 					})
-					u.start(bundledConfig, nil, func(cfg Config) {
+					u.start(withProviders, nil, func(cfg Config) {
 						u.want(cfg, "auth", fromAdmin)
 						if tc.saved != "" {
 							u.save(cfg, "auth", tc.saved)
 						}
 					})
-					u.start(withoutProviders, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", tc.want) })
+					u.start(bundledConfig, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", tc.want) })
 				})
 			})
 		}
@@ -318,29 +326,29 @@ func TestAnOlderReleaseInBetweenKeepsTheAdminsProviders(t *testing.T) {
 // uses; from then on its block is its own, off again or not.
 func TestAnAddOnFollowsTheProvidersUntilItHasBeenOn(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, onlySignIn(), func(cfg Config) {
+		u.start(withProviders, onlySignIn(), func(cfg Config) {
 			u.want(cfg, "authn", fromEnv)
 			u.save(cfg, "auth", savedAuth)
 		})
 		// Changed while it was off; an admin turns it on, but this start
 		// ends before it serves, or its license does not cover it.
-		u.start(bundledConfig, onlySignIn(), func(cfg Config) {
+		u.start(withProviders, onlySignIn(), func(cfg Config) {
 			u.want(cfg, "authn", fromAdmin)
 			u.turn(cfg, true)
 			u.save(cfg, "auth", strings.Replace(savedAuth, "admin-id", "last-id", 1))
 		})
 		const last = "google last-id/admin-secret github gh-id/gh-secret okta/okta-secret"
-		u.start(bundledConfig, onlySignIn(), func(cfg Config) {
+		u.start(withProviders, onlySignIn(), func(cfg Config) {
 			u.want(cfg, "authn", last)
 			u.served(cfg)
 		})
 		// It has been on: what the old block says no longer counts.
-		u.start(bundledConfig, onlySignIn(), func(cfg Config) {
+		u.start(withProviders, onlySignIn(), func(cfg Config) {
 			u.save(cfg, "auth", strings.Replace(savedAuth, "admin-id", "stale-id", 1))
 			u.turn(cfg, false)
 		})
+		u.start(withProviders, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", last) })
 		u.start(bundledConfig, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", last) })
-		u.start(withoutProviders, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", last) })
 	})
 }
 
@@ -358,12 +366,12 @@ func TestASettingTheAddOnRefusesNeverStopsTheServer(t *testing.T) {
 	}
 	linked := []addon.AddOn{a}
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.save(cfg, "auth", strings.Replace(savedAuth, `"admin-secret"`, `""`, 1))
 		})
 		const others = "google env-id/env-secret github gh-id/gh-secret okta/okta-secret"
 		var first []model.AppConfiguration
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			if err := checkAddOns(cfg.ConfigSvc); err != nil {
 				u.t.Errorf("the server would not start: %v", err)
 			}
@@ -373,13 +381,13 @@ func TestASettingTheAddOnRefusesNeverStopsTheServer(t *testing.T) {
 		if !strings.Contains(u.log.String(), `"setting":"authn.google"`) {
 			u.t.Errorf("the log does not name it:\n%s", u.log)
 		}
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			if !slices.Equal(u.rows(cfg), first) {
 				u.t.Error("the next start wrote to the config")
 			}
 			u.save(cfg, "auth", savedAuth)
 		})
-		u.start(withoutProviders, linked, func(cfg Config) { u.want(cfg, "authn", fromAdmin) })
+		u.start(bundledConfig, linked, func(cfg Config) { u.want(cfg, "authn", fromAdmin) })
 	})
 }
 
@@ -387,9 +395,9 @@ func TestASettingTheAddOnRefusesNeverStopsTheServer(t *testing.T) {
 // both run with them, and leave the rows one start would.
 func TestTwoInstancesStartingTogetherAdoptOnce(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
+		u.start(withProviders, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
 		withAddOns(u.t, signInAddOn())
-		base, err := withAddOnDefaults(withoutProviders(u.t))
+		base, err := withAddOnDefaults(bundledConfig(u.t))
 		if err != nil {
 			u.t.Fatal(err)
 		}
@@ -433,9 +441,9 @@ func TestAServerThatListensMakesTheSettingsTheAddOnsOwn(t *testing.T) {
 	t.Setenv("AGENTRQ_STORAGE_DIR", t.TempDir())
 	ctx := context.Background()
 	u := &upgrade{t: t}
-	u.start(bundledConfig, onlySignIn(), func(cfg Config) { u.turn(cfg, true) })
+	u.start(withProviders, onlySignIn(), func(cfg Config) { u.turn(cfg, true) })
 
-	cfg, err := Load(bundledConfig(t))
+	cfg, err := Load(withProviders(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,7 +465,7 @@ func TestAServerThatListensMakesTheSettingsTheAddOnsOwn(t *testing.T) {
 	if err := a.Shutdown(stop); err != nil {
 		t.Fatal(err)
 	}
-	u.start(bundledConfig, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", noProvider) })
+	u.start(withProviders, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", noProvider) })
 }
 
 // lockedRecord never records the add-ons on.

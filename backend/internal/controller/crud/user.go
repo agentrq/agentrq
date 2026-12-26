@@ -305,30 +305,6 @@ func (c *controller) asSupervisor(ctx context.Context, bySupervisor bool, userID
 	return entity.WithAgentWorkspace(ctx, sup.ID), sup.ID, nil
 }
 
-func (c *controller) CreateUser(ctx context.Context, u entity.User) (entity.User, error) {
-	// Simple implementation if needed, but FindOrCreateUser is primary
-	newUser := model.User{
-		ID:        c.idgen.NextID(),
-		Email:     u.Email,
-		Name:      u.Name,
-		Picture:   u.Picture,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-	}
-	created, err := c.repository.CreateUser(ctx, newUser)
-	if err != nil {
-		return entity.User{}, err
-	}
-	return entity.User{
-		ID:        created.ID,
-		CreatedAt: created.CreatedAt,
-		UpdatedAt: created.UpdatedAt,
-		Email:     created.Email,
-		Name:      created.Name,
-		Picture:   created.Picture,
-	}, nil
-}
-
 // FindUserByID looks a user up by the id carried in a token subject.
 //
 // Refreshing a session mints a new access token, and that token carries the

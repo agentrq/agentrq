@@ -151,7 +151,7 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	t.Setenv("AGENTRQ_AUTH_ROOT_LOGIN_ENABLED", "true")
 	t.Setenv("AGENTRQ_AUTH_ROOT_ACCESS_TOKEN", "let-root-in")
 	t.Setenv("AGENTRQ_HOOKS_ALLOW_USER_HOOKS", "true")
-	cfg := testConfig(t, configure)
+	cfg := testConfig(t, configure, signingIn(t))
 	if err := cfg.ConfigSvc.Populate("hooks", &cfg.Hooks); err != nil {
 		t.Fatal(err)
 	}

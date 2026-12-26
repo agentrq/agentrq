@@ -12,8 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -82,52 +80,6 @@ func (r *createdRec) took() (objects []addon.Object, users []int64) {
 	return objects, users
 }
 
-// provider is a sign-in provider that signs in whoever email names.
-type provider struct {
-	url   string
-	email string
-}
-
-func newProvider(t *testing.T) *provider {
-	p := &provider{}
-	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/token" {
-			_, _ = w.Write([]byte(`{"access_token":"t","token_type":"bearer"}`))
-			return
-		}
-		_, _ = fmt.Fprintf(w, `{"sub":"s","email":%q,"email_verified":true,"name":"New"}`, p.email)
-	}))
-	t.Cleanup(idp.Close)
-	p.url = idp.URL
-	return p
-}
-
-func (p *provider) configure(cfg *Config) {
-	cfg.Auth.OAuth2Providers = []auth.OAuth2Provider{{ID: "acme", Name: "Acme", ClientID: "c", ClientSecret: "s",
-		AuthURL: p.url + "/authorize", TokenURL: p.url + "/token", UserInfoURL: p.url + "/userinfo"}}
-}
-
-// signIn signs email in to a, and answers the callback's response.
-func (p *provider) signIn(t *testing.T, a *App, email string) *httptest.ResponseRecorder {
-	t.Helper()
-	p.email = email
-	login := asRequest(a, http.MethodGet, "/api/v1/auth/oauth2/acme/login", "", nil)
-	to, err := url.Parse(login.Header().Get("Location"))
-	if err != nil || to.Query().Get("state") == "" {
-		t.Fatalf("login went to %v: %d %s", to, login.Code, login.Body)
-	}
-	return asRequest(a, http.MethodGet, "/api/v1/auth/oauth2/acme/callback?code=c&state="+url.QueryEscape(to.Query().Get("state")), "", func(r *http.Request) {
-		for _, c := range login.Result().Cookies() {
-			r.AddCookie(c)
-		}
-	})
-}
-
-func signedInTo(rec *httptest.ResponseRecorder) bool {
-	return strings.Contains(strings.Join(rec.Header().Values("Set-Cookie"), "\n"), "at=")
-}
-
 // keptOn runs fn on a new server with the accounts in the users table, then
 // with an add-on keeping them.
 func keptOn(t *testing.T, fn func(t *testing.T, configure func(*Config), store addon.Accounts, others ...addon.AddOn)) {
@@ -142,8 +94,8 @@ func keptOn(t *testing.T, fn func(t *testing.T, configure func(*Config), store a
 func TestAnAccountsLifeInEachStore(t *testing.T) {
 	keptOn(t, func(t *testing.T, configure func(*Config), store addon.Accounts, others ...addon.AddOn) {
 		rec := &createdRec{}
-		withAddOns(t, append(others, rec.addOn())...)
-		p := newProvider(t)
+		p := &provider{}
+		withAddOns(t, append(others, rec.addOn(), p.addOn())...)
 		a := newTestApp(t, configure, p.configure)
 		db := a.db.Conn(context.Background())
 		if got := db.Migrator().HasTable(addon.AccountsTable); got != (len(others) == 0) {
@@ -214,8 +166,8 @@ func withPostgres(t *testing.T, dsn string) func(*Config) {
 func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 	t.Setenv("AGENTRQ_AUTH_ROOT_LOGIN_ENABLED", "true")
 	t.Setenv("AGENTRQ_AUTH_ROOT_ACCESS_TOKEN", "let-root-in")
-	withAddOns(t, addontest.AccountsAddOn())
-	p := newProvider(t)
+	p := &provider{}
+	withAddOns(t, addontest.AccountsAddOn(), p.addOn())
 	cfg := testConfig(t, configure, p.configure)
 	cfg.InTest = true // or a start replaces the logger the test reads
 	log := captureLog(t)
@@ -343,11 +295,11 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 	log.Reset()
 	during(true, func(a *App) {
 		rootIn(a)
-		if got := log.String(); strings.Contains(got, "Turn it off for") || !strings.Contains(got, "turning it off brings nobody back") || !strings.Contains(got, "first make one start") {
+		if got := log.String(); !strings.Contains(got, "turning it off brings nobody back") || !strings.Contains(got, "first make one start") {
 			t.Errorf("a start with the license over:\n%s", got)
 		}
 	})
-	withAddOns(t, addontest.AccountsAddOn())
+	withAddOns(t, addontest.AccountsAddOn(), p.addOn())
 	// Turned on again, everybody is as they were.
 	during(true, func(a *App) {
 		if res := p.signIn(t, a, "ada@example.com"); !signedInTo(res) {
@@ -404,7 +356,7 @@ func TestAStartWithTwoAccountStoresStops(t *testing.T) {
 func TestEveryWayToMakeAnObjectIsHeardOf(t *testing.T) {
 	rec := &createdRec{}
 	withAddOns(t, rec.addOn())
-	a := newTestApp(t, func(cfg *Config) { cfg.Hooks.AllowUserHooks, cfg.InTest = true, true }, keepingAccounts(t))
+	a := newTestApp(t, func(cfg *Config) { cfg.Hooks.AllowUserHooks, cfg.InTest = true, true }, keepingAccounts(t), signingIn(t))
 	db := a.db.Conn(context.Background())
 	const user = int64(6_001)
 	if err := testAccounts().Create(db, addon.Account{ID: user, Email: "ada@example.com", Name: "Ada"}); err != nil {

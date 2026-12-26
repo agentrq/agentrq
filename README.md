@@ -223,7 +223,7 @@ AgentRQ follows a decoupled service-oriented architecture:
 - **MCP Server**: Integrated `mcp-go` SSE server that exposes tools and resources to AI models.
 - **CoreMCP (Supervisor)**: A global MCP server that allows agents to manage all workspaces, tasks, and statistics across the entire platform.
 - **Data Layer**: GORM with SQLite for persistent, user-scoped storage.
-- **Authentication**: Google OAuth2 integration with JWT-based session management.
+- **Authentication**: a root access token, with JWT-based session management. Google, GitHub and other providers come with [AgentRQ Pro](https://github.com/agentrq/agentrq-pro).
 - **Event Bus**: Internal pub/sub system for real-time SSE notifications.
 
 ### Frontend (Vue.js 3 / Vite)
@@ -412,20 +412,10 @@ README covers running it from source.
 - **Go** 1.27.1+
 - **Node.js** 18+ (with npm)
 - **OpenSSL** if `make dev` needs to generate a local JWT secret
-- **Google Cloud Console** (optional): An OAuth2 Client ID and Secret, for Google sign-in.
 
 ### Configuration
 1. Edit `backend/cmd/server/_config/base.yaml` (or `development.yaml`).
-2. To sign in with Google too, fill in your OAuth2 credentials:
-
-```yaml
-auth:
-  google:
-    clientId: "your-google-client-id"
-    clientSecret: "your-google-client-secret"
-```
-
-3. Set `AGENTRQ_AUTH_JWT_SECRET` to a stable random value (at least 32 characters) when starting the backend directly. Set `AGENTRQ_SECRETS_ENCRYPTION_KEY` too (exactly 32 bytes, from `openssl rand -hex 16`): a new server does not start without one. In the default development mode, `make dev` generates and reuses both if they are absent; it makes an encryption key only for a database with nothing in it.
+2. Set `AGENTRQ_AUTH_JWT_SECRET` to a stable random value (at least 32 characters) when starting the backend directly. Set `AGENTRQ_SECRETS_ENCRYPTION_KEY` too (exactly 32 bytes, from `openssl rand -hex 16`): a new server does not start without one. In the default development mode, `make dev` generates and reuses both if they are absent; it makes an encryption key only for a database with nothing in it.
 
 ### Running Locally
 Use the provided `Makefile` to start the full stack:

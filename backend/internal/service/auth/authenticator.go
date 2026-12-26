@@ -67,15 +67,14 @@ const (
 type Authenticator interface {
 	Authenticate(ctx context.Context, token string) (Identity, error)
 	// Recheck asks about someone let in before, whose token may have expired
-	// since, as before their session is renewed. nil without an add-on that
-	// signs people in.
+	// since, as before their session is renewed. nil while they may stay.
 	Recheck(ctx context.Context, who Identity) error
 	// Identify is Recheck with the answer: who with the organization the
 	// add-on puts them in.
 	Identify(ctx context.Context, who Identity) (Identity, error)
 	// Watch rechecks the person of an open connection every so often until ctx
-	// ends, and closes the channel once the add-on keeps them out. nil without
-	// an add-on.
+	// ends, and closes the channel once they are kept out. A nil channel keeps
+	// nobody out.
 	Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{}
 }
 
@@ -109,6 +108,46 @@ func (a sessionAuthenticator) Identify(_ context.Context, who Identity) (Identit
 
 func (a sessionAuthenticator) Watch(context.Context, func(context.Context) (Identity, error)) <-chan struct{} {
 	return nil
+}
+
+type rootAuthenticator struct{ own sessionAuthenticator }
+
+// NewRootAuthenticator is the Authenticator of a server no add-on signs people
+// in on: of the sessions NewAuthenticator accepts, it takes root's alone, and
+// keeps everyone else out as signed out, also one signed in before.
+func NewRootAuthenticator(tokens TokenService) Authenticator {
+	return rootAuthenticator{own: sessionAuthenticator{tokens}}
+}
+
+func (a rootAuthenticator) Authenticate(ctx context.Context, token string) (Identity, error) {
+	who, err := a.own.Authenticate(ctx, token)
+	if err != nil {
+		return Identity{}, err
+	}
+	return a.Identify(ctx, who)
+}
+
+func (a rootAuthenticator) Recheck(ctx context.Context, who Identity) error {
+	_, err := a.Identify(ctx, who)
+	return err
+}
+
+func (a rootAuthenticator) Identify(_ context.Context, who Identity) (Identity, error) {
+	if !who.IsRoot() {
+		return Identity{}, addon.ErrNotSignedIn
+	}
+	return who, nil
+}
+
+// Watch asks once: a connection is root's or it is not. A ticket made before
+// the add-on went names its person by id, and who they are is read here.
+func (a rootAuthenticator) Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{} {
+	if id, err := who(ctx); err == nil && id.IsRoot() {
+		return nil
+	}
+	out := make(chan struct{})
+	close(out)
+	return out
 }
 
 type addOnAuthenticator struct {

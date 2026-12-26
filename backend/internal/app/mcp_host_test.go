@@ -42,7 +42,7 @@ func mcpHostApp(t *testing.T, mcpHost string) (a *App, workspace int64, wsToken,
 		cfg.App.Domain = "example.com"
 		cfg.App.BaseURL = "https://agentrq.example.com"
 		cfg.MCP.Host = mcpHost
-	}, keepingAccounts(t))
+	}, keepingAccounts(t), signingIn(t))
 	repo := testRepo(a)
 	ctx := context.Background()
 	const user, ws = int64(4_320_001), int64(4_320_002)

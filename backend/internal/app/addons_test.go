@@ -105,11 +105,11 @@ func probeOn(t *testing.T) func(*Config) {
 func TestAnAddOnThatIsOnIsServed(t *testing.T) {
 	p := &probe{}
 	withAddOns(t, p.addOn())
-	a := newTestApp(t, probeOn(t))
+	a := newTestApp(t, probeOn(t), signingIn(t))
 	if code, body := signedInGet(t, a, "/api/v1/probe/ping"); code != 200 || body != "pong" {
 		t.Errorf("GET /probe/ping = %d %q", code, body)
 	}
-	if code, body := signedInGet(t, a, "/api/v1/auth/user"); code != 200 || !strings.Contains(body, `"addons":["probe"]`) {
+	if code, body := signedInGet(t, a, "/api/v1/auth/user"); code != 200 || !strings.Contains(body, `"addons":["probe","addontestsignin"]`) {
 		t.Errorf("GET /auth/user = %d %s", code, body)
 	}
 	// Another account's workspace, or none: not found, for the signed-in user.
@@ -155,11 +155,11 @@ func TestAnAddOnThatIsOffIsNotBuilt(t *testing.T) {
 	if !slices.ContainsFunc(migratedModels(), func(m any) bool { _, ok := m.(*probeItem); return ok }) {
 		t.Error("the add-on's table is not migrated")
 	}
-	a := newTestApp(t)
+	a := newTestApp(t, signingIn(t))
 	if code, _ := signedInGet(t, a, "/api/v1/probe/ping"); code != 404 {
 		t.Errorf("GET /probe/ping = %d, want 404", code)
 	}
-	if code, body := signedInGet(t, a, "/api/v1/auth/user"); code != 200 || !strings.Contains(body, `"addons":[]`) {
+	if code, body := signedInGet(t, a, "/api/v1/auth/user"); code != 200 || !strings.Contains(body, `"addons":["addontestsignin"]`) {
 		t.Errorf("GET /auth/user = %d %s", code, body)
 	}
 	if p.started.Load() != 0 || p.host.DB != nil {
