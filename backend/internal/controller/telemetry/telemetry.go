@@ -19,10 +19,10 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	telemetryrepo "github.com/agentrq/agentrq/backend/internal/repository/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/prometheus/client_golang/prometheus"
 	zlog "github.com/rs/zerolog/log"
-	"gorm.io/gorm/clause"
 )
 
 type (
@@ -60,7 +60,7 @@ type (
 	}
 
 	controller struct {
-		db        dbconn.DBConn
+		repo      telemetryrepo.Repository // nil with no database
 		pubsub    pubsub.Service
 		queue     chan model.Telemetry
 		stop      chan struct{}
@@ -103,7 +103,6 @@ func New(p Params) Controller {
 	}
 
 	c := &controller{
-		db:          p.DB,
 		pubsub:      p.PubSub,
 		queue:       make(chan model.Telemetry, 10000),
 		stop:        make(chan struct{}),
@@ -115,6 +114,9 @@ func New(p Params) Controller {
 		subActions:  maps.Clone(crudSubActions),
 		notStored:   maps.Clone(notStored),
 		addOnTools:  p.AddOnTools,
+	}
+	if p.DB != nil {
+		c.repo = telemetryrepo.New(p.DB)
 	}
 	c.addOnLabels = map[string]string{}
 	for _, a := range p.AddOnActions {
@@ -925,11 +927,11 @@ func (c *controller) recordMCPClient(id int64, name, version string) {
 		return
 	}
 
-	err := c.db.Conn(context.Background()).Clauses(clause.OnConflict{DoNothing: true}).Create(&model.MCPClient{
+	err := c.repo.AddMCPClient(context.Background(), model.MCPClient{
 		ID:      id,
 		Name:    column.Fit(name, 255),
 		Version: column.Fit(version, 64),
-	}).Error
+	})
 	if err != nil {
 		zlog.Error().Err(err).Int64("client_id", id).Msg("[telemetry] failed to record mcp client")
 		return
@@ -951,7 +953,7 @@ func (c *controller) worker() {
 		if len(buffer) == 0 {
 			return
 		}
-		if err := c.db.Conn(context.Background()).Create(&buffer).Error; err != nil {
+		if err := c.repo.AddRecords(context.Background(), buffer); err != nil {
 			zlog.Error().Err(err).Msg("[telemetry] flush error")
 		}
 		buffer = buffer[:0]
@@ -1000,7 +1002,7 @@ const addOnActionPrefix = "addon."
 // unknown. With no database, or storage off, nothing is stored to name.
 func (c *controller) registerAddOnActions(ctx context.Context) error {
 	c.addOnIDs = map[string]uint8{}
-	if c.db == nil || c.skipStorage {
+	if c.repo == nil || c.skipStorage {
 		return nil
 	}
 	var labels []string
@@ -1010,10 +1012,9 @@ func (c *controller) registerAddOnActions(ctx context.Context) error {
 		}
 	}
 	slices.Sort(labels)
-	db := c.db.Conn(ctx)
 	for range 5 {
-		var rows []model.TelemetryAddOnAction
-		if err := db.Order("id").Find(&rows).Error; err != nil {
+		rows, err := c.repo.AddOnActions(ctx)
+		if err != nil {
 			return err
 		}
 		next := 1
@@ -1038,7 +1039,7 @@ func (c *controller) registerAddOnActions(ctx context.Context) error {
 		if len(missing) == 0 {
 			return nil
 		}
-		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&missing).Error; err != nil {
+		if err := c.repo.AddAddOnActions(ctx, missing); err != nil {
 			return err
 		}
 	}
