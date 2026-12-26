@@ -232,6 +232,73 @@ func TestTwoInstancesRecurringRunConcurrently(t *testing.T) {
 	}
 }
 
+// A one-time task filed under a schedule of another workspace is no run of it:
+// both start in one minute, whichever is first.
+func TestOneTimeTaskUnderAScheduleLeavesItsRun(t *testing.T) {
+	for _, d := range dialects(t) {
+		for _, first := range []string{"schedule", "one-time"} {
+			t.Run(d.name+"/"+first+" first", func(t *testing.T) {
+				db := freshDB(t, d)
+				schedule := seedTemplate(t, db, 1, "* * * * *")
+				once := seedTemplate(t, db, 2, "0 9 1 1 *")
+				once.ParentID, once.WorkspaceID = schedule.ID, 20
+				if err := db.Select("ParentID", "WorkspaceID").Updates(&once).Error; err != nil {
+					t.Fatal(err)
+				}
+				order := []model.Task{schedule, once}
+				if first == "one-time" {
+					order = []model.Task{once, schedule}
+				}
+				in := newInstance(t, gomock.NewController(t), base.New(testConn{db}), 1, eventbus.New())
+				for _, task := range order {
+					in.s.spawn(context.Background(), task, spawnAt)
+				}
+
+				var runs, started int64
+				db.Model(&model.Task{}).Where("parent_id = ? AND id <> ?", schedule.ID, once.ID).Count(&runs)
+				db.Model(&model.Task{}).Where("id = ? AND status = ?", once.ID, "notstarted").Count(&started)
+				if runs != 1 || started != 1 {
+					t.Errorf("the schedule made %d runs and the one-time task started %d times, want one each", runs, started)
+				}
+			})
+		}
+	}
+}
+
+// An open task filed under a schedule, in its workspace, holds the next run
+// back as an open run does; once it is closed, the schedule goes on.
+func TestOpenTaskFiledUnderAScheduleHoldsItsRunBack(t *testing.T) {
+	for _, d := range dialects(t) {
+		for _, status := range []string{"notstarted", "ongoing"} {
+			t.Run(d.name+"/"+status, func(t *testing.T) {
+				db := freshDB(t, d)
+				schedule := seedTemplate(t, db, 1, "* * * * *")
+				// Dated off the minute, as a person or an agent files one.
+				filed := model.Task{ID: 2, UserID: 1, WorkspaceID: 10, ParentID: schedule.ID, Status: status, CreatedAt: spawnAt.Add(-90*time.Second + time.Millisecond)}
+				if err := db.Create(&filed).Error; err != nil {
+					t.Fatal(err)
+				}
+				in := newInstance(t, gomock.NewController(t), base.New(testConn{db}), 1, eventbus.New())
+				runs := func() (n int64) {
+					in.s.spawn(context.Background(), schedule, spawnAt)
+					db.Model(&model.Task{}).Where("parent_id = ? AND id <> ?", schedule.ID, filed.ID).Count(&n)
+					return n
+				}
+
+				if n := runs(); n != 0 {
+					t.Errorf("%d runs while the filed task is open, want it to hold the schedule back", n)
+				}
+				if err := db.Model(&filed).Update("status", "completed").Error; err != nil {
+					t.Fatal(err)
+				}
+				if n := runs(); n != 1 {
+					t.Errorf("%d runs once the filed task is closed, want 1", n)
+				}
+			})
+		}
+	}
+}
+
 func TestTwoInstancesOneTimeRun(t *testing.T) {
 	for _, d := range dialects(t) {
 		t.Run(d.name, func(t *testing.T) {

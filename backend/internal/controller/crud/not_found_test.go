@@ -23,6 +23,7 @@ const (
 	myEvent, theirEvent         = int64(11), int64(12)
 	myWorkflow, theirWorkflow   = int64(21), int64(22)
 	myTrigger                   = int64(31)
+	myTask, theirTask           = int64(41), int64(42)
 	noSuchID                    = int64(999)
 )
 
@@ -32,7 +33,7 @@ func newTwoAccountController(t *testing.T) *controller {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Task{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}, &model.Task{}, &model.TaskStateTransition{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	other := testUserID + 1
@@ -44,6 +45,8 @@ func newTwoAccountController(t *testing.T) *controller {
 		&model.Workflow{ID: myWorkflow, UserID: testUserID, Name: "mine"},
 		&model.Workflow{ID: theirWorkflow, UserID: other, Name: "theirs"},
 		&model.EventTrigger{ID: myTrigger, UserID: testUserID, EventID: myEvent, WorkspaceID: myWorkspace, Title: "t"},
+		&model.Task{ID: myTask, UserID: testUserID, WorkspaceID: myWorkspace},
+		&model.Task{ID: theirTask, UserID: other, WorkspaceID: theirWorkspace},
 	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatalf("create %T: %v", row, err)
@@ -67,6 +70,13 @@ func TestRequestIDs_NotTheCallersAreNotFound(t *testing.T) {
 	step := func(c *controller, workflow, event, workspace, emit int64) error {
 		_, err := c.CreateWorkflowStep(ctx, entity.CreateWorkflowStepRequest{UserID: testUserIDStr, WorkflowID: workflow, EventID: event, WorkspaceID: workspace, EmitEventID: emit, Title: "t"})
 		return err
+	}
+	child := func(c *controller, parent int64) error {
+		_, err := c.CreateTask(ctx, entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: myWorkspace, ParentID: parent, Title: "t"}})
+		return err
+	}
+	if err := child(newTwoAccountController(t), myTask); err != nil {
+		t.Errorf("under a task of the caller's own: %v", err)
 	}
 	for _, tc := range []struct {
 		name   string
@@ -95,6 +105,7 @@ func TestRequestIDs_NotTheCallersAreNotFound(t *testing.T) {
 			_, err := c.CreateTask(ctx, entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: myWorkspace, WorkflowID: id, Title: "t"}})
 			return err
 		}, "workflow not found"},
+		{"task's parent", theirTask, func(c *controller, id int64) error { return child(c, id) }, "parent task not found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newTwoAccountController(t)
@@ -143,6 +154,13 @@ func TestRequestIDs_FailedReadIsNotNotFound(t *testing.T) {
 			noWorkflow(e)
 		}, func(c Controller) error {
 			_, err := c.CreateTask(ctx, entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: 1, WorkflowID: 1}})
+			return err
+		}},
+		{"task under another", "parent task", func(e *testEnv) {
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+			e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(5), testUserID).Return(errDBDown)
+		}, func(c Controller) error {
+			_, err := c.CreateTask(ctx, entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: 1, ParentID: 5}})
 			return err
 		}},
 	} {
