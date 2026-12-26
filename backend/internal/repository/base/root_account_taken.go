@@ -81,14 +81,17 @@ func freeTakenKeys(tx *gorm.DB, oldID, newID int64) error {
 
 // inTable is err, naming the table of m.
 func inTable(tx *gorm.DB, m any, err error) error {
-	return fmt.Errorf("%s: %w", tableName(tx, m), err)
+	if table := tableName(tx, m); table != "" {
+		return fmt.Errorf("%s: %w", table, err)
+	}
+	return err
 }
 
-// tableName is the table of m, one of the server's models.
+// tableName is the table of m, one of the server's models; "" for no model.
 func tableName(tx *gorm.DB, m any) string {
 	stmt := &gorm.Statement{DB: tx}
 	if err := stmt.Parse(m); err != nil {
-		return fmt.Sprintf("%T", m)
+		return ""
 	}
 	return stmt.Schema.Table
 }
