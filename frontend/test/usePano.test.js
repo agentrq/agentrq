@@ -1033,6 +1033,15 @@ describe('one doc', () => {
     expect(d.busy.value).toBe(false);
   });
 
+  it('says the doc is gone when it was deleted right after a comment', async () => {
+    const api = fakeApi();
+    const d = usePanoDoc('d1', { api });
+    await d.load();
+    api.getPanoDoc.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+    await d.comment('looks good');
+    expect(d.error.value).toContain('does not exist');
+  });
+
   it('comments and reads the doc back', async () => {
     const api = fakeApi();
     const d = usePanoDoc('d1', { api });
