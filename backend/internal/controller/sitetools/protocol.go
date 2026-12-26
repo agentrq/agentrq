@@ -12,6 +12,7 @@ const (
 	FrameAnnounce = "announce"
 	FrameWithdraw = "withdraw"
 	FrameResult   = "result"
+	FramePing     = "ping" // every 20 s, the first after what is shared is announced
 	FrameCall     = "call"
 	FrameShares   = "shares"
 	FrameRefused  = "refused"
