@@ -240,7 +240,7 @@ func TestAllowOutstandingRequests(t *testing.T) {
 
 	t.Run("a second verdict while one is being delivered is refused", func(t *testing.T) {
 		rec, link, _, _ := setup(t)
-		if !rec.ps.claimVerdict("acp1:a:s1:t1", verdictFromHuman) {
+		if !rec.ps.claimVerdict("acp1:a:s1:t1", "allow", verdictFromHuman) {
 			t.Fatal("could not claim a request nobody is answering")
 		}
 		if err := rec.ps.SendPermissionVerdict(ctx, 42, "acp1:a:s1:t1", "deny"); err == nil || !strings.Contains(err.Error(), "(expired)") {

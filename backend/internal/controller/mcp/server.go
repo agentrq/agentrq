@@ -185,7 +185,7 @@ type WorkspaceServer struct {
 	// step for an answer to that card.
 	takingMu              sync.Mutex
 	verdictsInFlightMu    sync.Mutex
-	verdictsInFlight      map[string]bool // requestID of a verdict being delivered -> whether its agent came back meanwhile
+	verdictsInFlight      map[string]*verdictClaim // requestID -> a verdict being delivered
 	undeliveredVerdictsMu sync.RWMutex
 	undeliveredVerdicts   map[string]string // requestID -> verdict the agent never received
 	toolCallIDsMu         sync.RWMutex
@@ -2952,7 +2952,7 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 	// switched on can race, and both getting through answers the agent twice
 	// and leaves the card saying whichever wrote last. The second finds the
 	// request gone once the first has answered it.
-	if !ps.claimVerdict(requestID, origin) {
+	if !ps.claimVerdict(requestID, behavior, origin) {
 		return fmt.Errorf("request already being answered (expired): %s", requestID)
 	}
 	return ps.sendClaimedVerdict(ctx, taskID, requestID, behavior, origin, decidedBy)
@@ -2964,6 +2964,7 @@ func (ps *WorkspaceServer) sendClaimedVerdict(ctx context.Context, taskID int64,
 	// ctx may be the very connection that drops; the card is still to be closed.
 	ctx = context.WithoutCancel(ctx)
 	var refused error
+	given := false
 	for {
 		again, err := ps.answerRequest(ctx, taskID, requestID, behavior, origin, decidedBy)
 		switch {
@@ -2977,10 +2978,18 @@ func (ps *WorkspaceServer) sendClaimedVerdict(ctx context.Context, taskID int64,
 		if err != nil {
 			again = ps.finishVerdict(requestID, "", false)
 		}
-		if !again {
+		given = given || err == nil
+		switch {
+		case again:
+		case refused == nil && given:
+			return nil // one try reached the agent; a later one is held if it did not
+		default:
 			return cmp.Or(refused, err)
 		}
 		origin = verdictReplayed
+		if newer := ps.newerAnswer(requestID); newer != "" {
+			behavior, origin, decidedBy = newer, verdictFromHuman, ""
+		}
 	}
 }
 
@@ -3173,32 +3182,46 @@ func (ps *WorkspaceServer) answerRequest(ctx context.Context, taskID int64, requ
 	return ps.finishVerdict(requestID, told, true), nil
 }
 
+// verdictClaim is the right to answer a request, held by one verdict at a time.
+type verdictClaim struct {
+	cameBack bool   // its agent asked again, or got its stream back, meanwhile
+	newer    string // what a person answered meanwhile
+}
+
 // claimVerdict takes the right to answer a request, false while another
-// verdict for it is being delivered. A replay turned away is left to that one:
-// it was for an agent that came back, and nobody replays it a second time.
-func (ps *WorkspaceServer) claimVerdict(requestID string, origin verdictOrigin) bool {
+// verdict for it is being delivered. What is turned away is left to that one,
+// should it try again: nobody replays a verdict a second time, and a person's
+// deny must not lose to the allow under way.
+func (ps *WorkspaceServer) claimVerdict(requestID, behavior string, origin verdictOrigin) bool {
 	ps.verdictsInFlightMu.Lock()
 	defer ps.verdictsInFlightMu.Unlock()
-	if cameBack, busy := ps.verdictsInFlight[requestID]; busy {
-		ps.verdictsInFlight[requestID] = cameBack || origin == verdictReplayed
+	if claim := ps.verdictsInFlight[requestID]; claim != nil {
+		switch origin {
+		case verdictReplayed:
+			claim.cameBack = true
+		case verdictFromHuman:
+			claim.newer = behavior
+		}
 		return false
 	}
 	if ps.verdictsInFlight == nil {
-		ps.verdictsInFlight = make(map[string]bool)
+		ps.verdictsInFlight = make(map[string]*verdictClaim)
 	}
-	ps.verdictsInFlight[requestID] = false
+	ps.verdictsInFlight[requestID] = &verdictClaim{}
 	return true
 }
 
 // finishVerdict lets a claimed request go, and forgets it once answered. It
-// keeps the claim and reports true when the agent came back during the try and
-// told, the session that got the answer, is not where it waits now. One step
-// with the coming back, or an agent back in between would never be answered.
+// keeps the claim and reports true for another try: the agent came back and
+// told, the session that got the answer, is not where it waits now, or nobody
+// got it and a person answered anew. One step with the coming back, or an agent
+// back in between would never be answered.
 func (ps *WorkspaceServer) finishVerdict(requestID, told string, answered bool) bool {
 	ps.verdictsInFlightMu.Lock()
 	defer ps.verdictsInFlightMu.Unlock()
-	if ps.verdictsInFlight[requestID] && ps.askedBy(requestID) != told {
-		ps.verdictsInFlight[requestID] = false
+	claim := ps.verdictsInFlight[requestID]
+	if claim.cameBack && ps.askedBy(requestID) != told || !answered && claim.newer != "" {
+		claim.cameBack = false
 		return true
 	}
 	if answered {
@@ -3206,6 +3229,17 @@ func (ps *WorkspaceServer) finishVerdict(requestID, told string, answered bool) 
 	}
 	delete(ps.verdictsInFlight, requestID)
 	return false
+}
+
+// newerAnswer takes what a person answered while a claimed request was being
+// answered, "" for nothing.
+func (ps *WorkspaceServer) newerAnswer(requestID string) string {
+	ps.verdictsInFlightMu.Lock()
+	defer ps.verdictsInFlightMu.Unlock()
+	claim := ps.verdictsInFlight[requestID]
+	newer := claim.newer
+	claim.newer = ""
+	return newer
 }
 
 // releaseVerdict lets a claimed request go with nothing said to its agent.
@@ -3297,10 +3331,8 @@ func (ps *WorkspaceServer) streamOpened(ctx context.Context, sessID string) {
 func (ps *WorkspaceServer) deliverHeldVerdicts(ctx context.Context, sessID string) {
 	// One still being delivered may have missed the stream and not be held yet.
 	ps.verdictsInFlightMu.Lock()
-	for requestID := range ps.verdictsInFlight {
-		if ps.askedBy(requestID) == sessID {
-			ps.verdictsInFlight[requestID] = true
-		}
+	for requestID, claim := range ps.verdictsInFlight {
+		claim.cameBack = claim.cameBack || ps.askedBy(requestID) == sessID
 	}
 	ps.verdictsInFlightMu.Unlock()
 	ps.undeliveredVerdictsMu.RLock()
@@ -3429,6 +3461,14 @@ func (ps *WorkspaceServer) rebindRequest(sessionID string, p agentlink.Permissio
 		return false, false, false
 	}
 
+	claim := ps.verdictsInFlight[p.RequestID]
+	ps.requestParamsMu.RLock()
+	filed := ps.requestParams[p.RequestID]
+	ps.requestParamsMu.RUnlock()
+	if claim != nil && filed != nil && !filed.SameCall(p) {
+		return true, autoDecided, true // the verdict under way is for another call
+	}
+
 	ps.permissionRequestsMu.Lock()
 	ps.permissionRequests[p.RequestID] = sessionID
 	ps.permissionRequestsMu.Unlock()
@@ -3437,10 +3477,10 @@ func (ps *WorkspaceServer) rebindRequest(sessionID string, p agentlink.Permissio
 	ps.requestParams[p.RequestID] = &p
 	ps.requestParamsMu.Unlock()
 
-	if _, inFlight = ps.verdictsInFlight[p.RequestID]; inFlight {
-		ps.verdictsInFlight[p.RequestID] = true
+	if claim != nil {
+		claim.cameBack = true
 	}
-	return true, autoDecided, inFlight
+	return true, autoDecided, claim != nil
 }
 
 func (ps *WorkspaceServer) HandleCustomNotification(ctx context.Context, sessionID string, data []byte) {

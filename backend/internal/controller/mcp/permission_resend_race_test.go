@@ -130,7 +130,7 @@ func TestResentDuringARefusedAllowGetsTheHeldDeny(t *testing.T) {
 	if ps.SendPermissionVerdict(ctx, 42, "req-h", "deny") == nil {
 		t.Fatal("a deny to a connection that is gone was reported delivered")
 	}
-	if !ps.claimVerdict("req-h", verdictAutomatic) {
+	if !ps.claimVerdict("req-h", "allow", verdictAutomatic) {
 		t.Fatal("could not claim a request nobody is answering")
 	}
 	ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-h", "Read"))
@@ -154,7 +154,7 @@ func TestReplayTurnedAwayIsGivenByWhoeverHoldsTheClaim(t *testing.T) {
 		t.Fatal("a deny to a connection that is gone was reported delivered")
 	}
 	link := attachLink(ps, "sess-1")
-	if !ps.claimVerdict("req-t", verdictAutomatic) {
+	if !ps.claimVerdict("req-t", "allow", verdictAutomatic) {
 		t.Fatal("could not claim a request nobody is answering")
 	}
 	if ps.sendVerdict(ctx, 42, "req-t", "deny", verdictReplayed, "") == nil {
@@ -291,6 +291,117 @@ func TestRuleAllowDueDuringAReplayIsAnsweredOnce(t *testing.T) {
 			t.Errorf("the agent got %v, want one allow", got)
 		}
 	})
+}
+
+// A person who refuses while an allow is on its way is not overruled by that
+// allow's next try.
+func TestDenyDuringAnAllowIsWhatIsTriedNext(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		resent bool
+		want   []string // what the old connection is sent, and the new one
+	}{
+		"the agent asked again":         {resent: true, want: []string{"req-l=allow", "req-l=deny"}},
+		"the agent is where it was yet": {want: []string{"req-l=allow", "req-l=deny"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ps, _ := raceServer(t, nil)
+			fresh := attachLink(ps, "sess-2")
+			old := &raceLink{fakeLink: &fakeLink{id: "sess-1"}}
+			clicked := false
+			old.during = func() bool {
+				if clicked {
+					return true
+				}
+				clicked = true
+				if ps.SendPermissionVerdict(ctx, 42, "req-l", "deny") == nil {
+					t.Error("two verdicts for one request were delivered at a time")
+				}
+				if tc.resent {
+					ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-l", "Read"))
+				}
+				return false
+			}
+			ps.AttachAgentLink(old)
+			ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-l", "Read"))
+
+			if err := ps.SendPermissionVerdictFrom(ctx, 42, "req-l", "allow", "auto-reviewer"); err != nil {
+				t.Errorf("SendPermissionVerdictFrom returned %v, want an answer delivered", err)
+			}
+			_, _, got := old.recorded()
+			_, _, after := fresh.recorded()
+			if got = append(got, after...); !slices.Equal(got, tc.want) || tc.resent != (len(after) == 1) {
+				t.Errorf("the connections got %v, the new one %v, want %v", got, after, tc.want)
+			}
+		})
+	}
+}
+
+// A deny that arrives during an allow is held when nobody can be reached, after
+// one try of its own.
+func TestDenyDuringAnAllowIsHeldWhenNobodyIsReached(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := raceServer(t, nil)
+	link := &raceLink{fakeLink: &fakeLink{id: "sess-1"}}
+	tries := 0
+	link.during = func() bool {
+		if tries++; tries == 1 {
+			_ = ps.SendPermissionVerdict(ctx, 42, "req-m", "deny")
+		}
+		return tries > 5 // far more than there should be
+	}
+	ps.AttachAgentLink(link)
+	ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-m", "Read"))
+
+	if ps.SendPermissionVerdict(ctx, 42, "req-m", "allow") == nil {
+		t.Error("an answer that reached nobody was reported delivered")
+	}
+	if got := ps.undeliveredVerdicts["req-m"]; tries != 2 || got != "deny" {
+		t.Errorf("after %d tries the answer held is %q, want deny after 2", tries, got)
+	}
+}
+
+// An answer the agent took is reported given, though it came back since on a
+// connection that cannot be reached yet.
+func TestAnswerTakenThenHeldIsReportedGiven(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := raceServer(t, nil)
+	ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+		ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-k", "Read"))
+		return true
+	}})
+	ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-k", "Read"))
+
+	if err := ps.SendPermissionVerdict(ctx, 42, "req-k", "allow"); err != nil {
+		t.Errorf("SendPermissionVerdict returned %v for an answer the agent took", err)
+	}
+	if got := ps.undeliveredVerdicts["req-k"]; got != "allow" {
+		t.Errorf("the answer held for the new connection is %q, want allow", got)
+	}
+}
+
+// An answer under way is for the call it was given for, not for another that
+// comes under the same id.
+func TestAnswerUnderWayIsNotForAnotherCall(t *testing.T) {
+	ctx := context.Background()
+	for name, reached := range map[string]bool{"taken": true, "not taken": false} {
+		t.Run(name, func(t *testing.T) {
+			ps, _ := raceServer(t, nil)
+			other := attachLink(ps, "sess-2")
+			ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+				ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-o", "Bash"))
+				return reached
+			}})
+			ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-o", "Read"))
+
+			if err := ps.SendPermissionVerdict(ctx, 42, "req-o", "allow"); (err == nil) != reached {
+				t.Errorf("SendPermissionVerdict returned %v, want it delivered to be %v", err, reached)
+			}
+			if _, _, got := other.recorded(); len(got) != 0 {
+				t.Errorf("another call got %v, want nothing", got)
+			}
+		})
+	}
 }
 
 // waitUntilAnswered waits for a request to be answered and forgotten.
