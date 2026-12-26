@@ -9,13 +9,11 @@ package slack
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -72,7 +70,7 @@ func New(p Params) {
 	}
 	p.Mux.Handle(PathEvents, wrap(PathEvents, eventsHandler(p.SlackSvc, p.SlackCtrl, p.Events)))
 	p.Mux.Handle(PathInteractions, wrap(PathInteractions, interactionsHandler(p.SlackSvc, p.SlackCtrl)))
-	p.Mux.Handle("/slack/oauth/callback", oauthCallbackHandler(p.SlackSvc, p.SlackCtrl, p.TokenSvc, p.BaseURL))
+	p.Mux.Handle("/slack/oauth/callback", oauthCallbackHandler(p.TokenSvc, p.BaseURL))
 	p.Mux.Handle(PathCommands, wrap(PathCommands, commandHandler(p.SlackSvc, p.SlackCtrl)))
 }
 
@@ -209,47 +207,52 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 	})
 }
 
-// oauthCallbackHandler handles Slack's OAuth redirect callback.
-func oauthCallbackHandler(svc slacksvc.Service, ctrl slackctrl.Controller, tokenSvc auth.TokenService, baseURL string) http.Handler {
+// What the web app's /slack/callback page is told of a return that connects
+// nothing. It has a sentence for each, so a crafted link cannot put its own
+// words there.
+const (
+	returnCancelled = "cancelled"
+	returnExpired   = "expired"
+	returnFailed    = "failed"
+)
+
+// oauthCallbackHandler sends a person back from Slack on to the web app, which
+// finishes the connect with their session: this address gets no session it
+// could renew, and a browser that is not signed in has none.
+func oauthCallbackHandler(tokenSvc auth.TokenService, baseURL string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-
-		code := r.URL.Query().Get("code")
-		stateToken := r.URL.Query().Get("state") // JWT state token
-
-		if code == "" || stateToken == "" {
-			zlog.Warn().Msg("[slack/oauth] missing code or state parameter")
-			http.Error(w, "missing code or state parameter", http.StatusBadRequest)
-			return
-		}
-
-		// Validate state token and retrieve workspaceID62
-		workspaceID62, err := tokenSvc.ValidateOAuthStateToken(stateToken, "slack")
-		if err != nil {
-			zlog.Warn().Err(err).Msg("[slack/oauth] invalid state token")
-			http.Error(w, "invalid state parameter", http.StatusUnauthorized)
-			return
-		}
-
-		redirectURI := fmt.Sprintf("%s/slack/oauth/callback", baseURL)
-		// The person's browser, back from Slack: the state token stands for
-		// their session, and the controller names the workspace's owner.
-		ctx := audit.ContextWithClient(r.Context(), audit.ClientFromRequest(r, audit.ActorUser, audit.RequestSourceAPI, ""))
-		err = ctrl.HandleOAuthCallback(ctx, workspaceID62, code, redirectURI)
-		if err != nil {
-			zlog.Error().Err(err).Msg("[slack/oauth] HandleOAuthCallback error")
-			// Redirect back with a generic error query param to prevent information leakage
-			errorMsg := url.QueryEscape("failed to complete slack authorization")
-			http.Redirect(w, r, fmt.Sprintf("%s/workspaces/%s/settings?tab=slack&slack_error=%s", baseURL, workspaceID62, errorMsg), http.StatusTemporaryRedirect)
-			return
-		}
-
-		// Redirect back to settings page on success
-		http.Redirect(w, r, fmt.Sprintf("%s/workspaces/%s/settings?tab=slack", baseURL, workspaceID62), http.StatusTemporaryRedirect)
+		http.Redirect(w, r, baseURL+"/slack/callback?"+slackReturn(tokenSvc, r.URL.Query()).Encode(), http.StatusTemporaryRedirect)
 	})
+}
+
+// slackReturn is what the web app is told of Slack's return q: the workspace,
+// and what finishes the connect or why nothing does.
+func slackReturn(tokenSvc auth.TokenService, q url.Values) url.Values {
+	out := url.Values{}
+	state, err := tokenSvc.ValidateConnectStateToken(q.Get("state"), slackctrl.ConnectProvider)
+	if state.WorkspaceID != "" {
+		out.Set("workspace", state.WorkspaceID)
+	}
+	switch {
+	case q.Get("error") == "access_denied":
+		out.Set("error", returnCancelled)
+	case q.Get("error") != "":
+		zlog.Warn().Str("slackError", q.Get("error")).Msg("[slack/oauth] Slack refused a connect")
+		out.Set("error", returnFailed)
+	case err != nil:
+		zlog.Warn().Err(err).Msg("[slack/oauth] invalid state token")
+		out.Set("error", returnExpired)
+	case q.Get("code") == "":
+		out.Set("error", returnFailed)
+	default:
+		out.Set("code", q.Get("code"))
+		out.Set("state", q.Get("state"))
+	}
+	return out
 }
 
 // commandHandler handles Slack Slash Commands (e.g. /t).

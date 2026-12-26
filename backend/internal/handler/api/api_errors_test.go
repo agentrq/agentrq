@@ -609,6 +609,13 @@ type wsPathSlack struct {
 
 	set     *entity.SetWorkspaceSlackChannelRequest
 	removed *entity.RemoveWorkspaceSlackChannelRequest
+	connect *entity.ConnectSlackRequest
+	reader  string // who the config was read for
+}
+
+func (m *wsPathSlack) ConnectWorkspace(_ context.Context, req entity.ConnectSlackRequest) error {
+	m.connect = &req
+	return m.err
 }
 
 func (m *wsPathSlack) SetWorkspaceChannel(_ context.Context, req entity.SetWorkspaceSlackChannelRequest) error {
@@ -621,7 +628,8 @@ func (m *wsPathSlack) RemoveWorkspaceChannel(_ context.Context, req entity.Remov
 	return m.err
 }
 
-func (m *wsPathSlack) GetWorkspaceSlackConfig(context.Context, int64) (*entity.SlackConfig, error) {
+func (m *wsPathSlack) GetWorkspaceSlackConfig(_ context.Context, _ int64, userID string) (*entity.SlackConfig, error) {
+	m.reader = userID
 	return m.cfg, m.cfgErr
 }
 
@@ -809,6 +817,38 @@ func TestWorkspaceSlackChannel(t *testing.T) {
 		want := entity.SetWorkspaceSlackChannelRequest{WorkspaceID: 1, UserID: errPathUser, ChannelID: "C1", ChannelName: "#ops"}
 		if slack.set == nil || *slack.set != want {
 			t.Errorf("asked for %+v, want %+v", slack.set, want)
+		}
+	})
+
+	t.Run("connect", func(t *testing.T) {
+		body := `{"code":"c","state":"s"}`
+		for _, tc := range []struct {
+			name, path, body string
+			slack            *wsPathSlack
+			want             int
+		}{
+			{"a body that is not JSON", path, `{`, &wsPathSlack{}, http.StatusUnprocessableEntity},
+			{"no state", path, `{"code":"c"}`, &wsPathSlack{}, http.StatusUnprocessableEntity},
+			{"no code", path, `{"state":"s"}`, &wsPathSlack{}, http.StatusUnprocessableEntity},
+			{"a bad id", "/workspaces/!/slack", body, &wsPathSlack{}, http.StatusUnprocessableEntity},
+			{"slack not configured", path, body, nil, http.StatusBadRequest},
+			{"started by another account", path, body, &wsPathSlack{err: entity.ErrSlackConnectAccount}, http.StatusUnprocessableEntity},
+			{"connected", path, body, &wsPathSlack{}, http.StatusOK},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				h := &handler{}
+				if tc.slack != nil {
+					h.slackCtrl = tc.slack
+				}
+				resp, b := errPathDo(t, wsPathApp(h), http.MethodPost, tc.path, tc.body)
+				if resp.StatusCode != tc.want {
+					t.Fatalf("status = %d, want %d (body %s)", resp.StatusCode, tc.want, b)
+				}
+				want := entity.ConnectSlackRequest{WorkspaceID: 1, UserID: errPathUser, Code: "c", State: "s"}
+				if tc.want == http.StatusOK && *tc.slack.connect != want {
+					t.Errorf("asked for %+v, want %+v", *tc.slack.connect, want)
+				}
+			})
 		}
 	})
 

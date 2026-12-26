@@ -1765,6 +1765,43 @@ paths:
               schema: { $ref: '#/components/schemas/SimpleError' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: 'Slack is not authorized for the account yet, or another account has linked this channel in the same Slack team.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+    post:
+      tags: [Workspaces]
+      summary: Finish connecting this workspace to Slack
+      description: >
+        Slack returns from the workspace's `slack.authUrl` to
+        `<baseUrl>/slack/oauth/callback`, which goes on to `/slack/callback` in
+        the web app, and that page posts what Slack sent here. The state must
+        have been made for this account and workspace, within the last 15
+        minutes, and counts once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, state]
+              properties:
+                code: { type: string }
+                state: { type: string }
+      responses:
+        '200':
+          description: Connected
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+        '400':
+          description: Slack is not enabled for this deployment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'The state was used already, Slack was switched off, or another account has linked the channel.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: 'The state has expired, or is not for this account and workspace, or a field is missing.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '502': { description: 'Slack refused the code, or could not be reached.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     delete:
       tags: [Workspaces]
       summary: Unbind the Slack channel
@@ -4019,7 +4056,7 @@ components:
         channelName: { type: string }
         autoCreated: { type: boolean }
         clientId: { type: string }
-        authUrl: { type: string }
+        authUrl: { type: string, description: 'Where to add the app to Slack. For the account that reads it, once, within 15 minutes.' }
 
     NotificationSettings:
       type: object
