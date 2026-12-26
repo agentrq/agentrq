@@ -78,7 +78,7 @@ func TestInstancesAgreeOnRenewedSecrets(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer first.Close(context.Background())
-			if err := first.Conn(context.Background()).Create(&model.User{ID: 5, Email: "a@example.com"}).Error; err != nil {
+			if err := first.Conn(context.Background()).Create(&model.Workspace{ID: 6, UserID: 5, Name: "w"}).Error; err != nil {
 				t.Fatal(err)
 			}
 			type secrets struct {

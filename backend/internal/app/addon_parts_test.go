@@ -24,7 +24,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -129,8 +128,8 @@ func signedIn(t *testing.T, a *App, userID int64, method, path string, body any)
 func TestAnAddOnsPartsAreServed(t *testing.T) {
 	p := &parts{}
 	withAddOns(t, p.addOn())
-	a := newTestApp(t, partsOn(t))
-	repo := base.New(a.db)
+	a := newTestApp(t, partsOn(t), keepingAccounts(t))
+	repo := testRepo(a)
 	ctx := context.Background()
 	if _, err := repo.CreateUser(ctx, model.User{ID: pinUserID, Email: "pins@example.com", Name: "Pins"}); err != nil {
 		t.Fatal(err)
@@ -252,8 +251,8 @@ func TestAnAddOnsPartsAreServed(t *testing.T) {
 func TestAnOffAddOnsHooksRun(t *testing.T) {
 	p := &parts{}
 	withAddOns(t, p.addOn())
-	a := newTestApp(t)
-	repo := base.New(a.db)
+	a := newTestApp(t, keepingAccounts(t))
+	repo := testRepo(a)
 	ctx := context.Background()
 	if _, err := repo.CreateUser(ctx, model.User{ID: pinUserID, Email: "pins@example.com", Name: "Pins"}); err != nil {
 		t.Fatal(err)

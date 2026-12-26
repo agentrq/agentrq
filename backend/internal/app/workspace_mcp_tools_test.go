@@ -114,7 +114,7 @@ func agentTexts(t *testing.T, ag *pinAgent) (map[string]any, json.RawMessage, ma
 // of teams: its handshake, its tools' schemas and every help text are
 // core's own words.
 func TestWorkspaceMCP_NoTeamWordsWithTeamsOff(t *testing.T) {
-	initialize, toolsList, help := agentTexts(t, newPinEnvOn(t, newTestApp(t), "claude-code").agent)
+	initialize, toolsList, help := agentTexts(t, newPinEnvOn(t, newTestApp(t, keepingAccounts(t)), "claude-code").agent)
 	texts := map[string]string{"tools/list": string(toolsList)}
 	if b, err := json.Marshal(initialize); err != nil {
 		t.Fatal(err)
