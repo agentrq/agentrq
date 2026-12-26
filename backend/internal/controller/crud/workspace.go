@@ -228,21 +228,16 @@ func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorks
 	}
 
 	newID := c.idgen.NextID()
-	copied, err := c.copyWorkspaceAttachments(ctx, m, append([]int64{m.ID}, forkIDs...), newID, nil)
+	copied, seen, err := c.copyWorkspaceAttachments(ctx, m, forkIDs, newID)
+	if err != nil {
+		return nil, err
+	}
+	moved, err := c.repository.ResetWorkspaceID(ctx, m.ID, newID, uid)
 	if err != nil {
 		c.deleteAttachments(newID, copied)
 		return nil, err
 	}
-	if err := c.repository.ResetWorkspaceID(ctx, m.ID, newID, uid); err != nil {
-		c.deleteAttachments(newID, copied)
-		return nil, err
-	}
-	// A file attached since the copy had its link moved too. The originals of
-	// these stay: a link written after the move still names the old id.
-	if _, err := c.copyWorkspaceAttachments(context.WithoutCancel(ctx), m, append([]int64{newID}, forkIDs...), newID, copied); err != nil {
-		zlog.Error().Err(err).Int64("workspaceID", newID).Msg("workspace id reset: a file attached meanwhile was not copied")
-	}
-	c.deleteAttachments(m.ID, copied)
+	c.deleteAttachments(m.ID, append(copied, c.copyLateAttachments(m, newID, moved, seen)...))
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionWorkspaceResetID,
 		WorkspaceID:  newID,
@@ -254,41 +249,73 @@ func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorks
 	return &entity.ResetWorkspaceIDResponse{ID: newID, ForkIDs: forkIDs}, nil
 }
 
-// copyWorkspaceAttachments copies the files kept under a workspace's id to
-// newID, those the workspaces in ids list and done does not hold, and returns
-// those it copied, with an error too. A fork keeps none: its files are kept
-// under its parent.
-func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Workspace, ids []int64, newID int64, done []model.TaskAttachment) ([]model.TaskAttachment, error) {
+// copyWorkspaceAttachments copies the attachment files kept under a workspace's id,
+// its own tasks' and its forks', to newID and returns those it copied, and
+// all it saw listed. A fork keeps none: its files are kept under its parent.
+func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Workspace, forkIDs []int64, newID int64) ([]model.TaskAttachment, map[model.TaskAttachment]bool, error) {
+	seen := map[model.TaskAttachment]bool{}
 	if m.ForkOfID != 0 {
-		return nil, nil
-	}
-	skip := make(map[model.TaskAttachment]bool, len(done))
-	for _, a := range done {
-		skip[a] = true
+		return nil, seen, nil
 	}
 	var copied []model.TaskAttachment
-	for _, id := range ids {
+	for _, id := range append([]int64{m.ID}, forkIDs...) {
 		atts, err := c.repository.GetWorkspaceAttachments(ctx, id)
 		if err != nil {
-			return copied, err
+			c.deleteAttachments(newID, copied)
+			return nil, nil, err
 		}
 		for _, a := range atts {
-			if skip[a] {
-				continue
-			}
-			data, err := c.storage.LoadRaw(storage.AttachmentKey(m.ID, a.TaskID, a.ID))
+			seen[a] = true
+			ok, err := c.copyAttachment(m.ID, newID, a)
 			if err != nil {
-				// Kept under its bare id, from before keys named the
-				// workspace, which is found the same way under the new one.
-				continue
+				c.deleteAttachments(newID, copied)
+				return nil, nil, err
 			}
-			if _, err := storage.SaveAttachment(c.storage, newID, a.TaskID, a.ID, base64.StdEncoding.EncodeToString(data), a.MimeType); err != nil {
-				return copied, err
+			if ok {
+				copied = append(copied, a)
 			}
+		}
+	}
+	return copied, seen, nil
+}
+
+// copyLateAttachments copies the files of moved that were attached since seen
+// was listed, and returns those it copied. The rows have moved by now, so one
+// that fails is logged and the rest are still copied.
+func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved []model.TaskAttachment, seen map[model.TaskAttachment]bool) []model.TaskAttachment {
+	var copied []model.TaskAttachment
+	for _, a := range moved {
+		if m.ForkOfID != 0 || seen[a] {
+			continue
+		}
+		seen[a] = true
+		ok, err := c.copyAttachment(m.ID, newID, a)
+		if err != nil {
+			zlog.Error().Err(err).Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
+				Msg("workspace id reset: a file attached meanwhile was not copied")
+		}
+		if ok {
 			copied = append(copied, a)
 		}
 	}
-	return copied, nil
+	return copied
+}
+
+// copyAttachment copies one file from a workspace's id to another's, and
+// reports whether there was one to copy. A file from before keys named the
+// workspace is kept under its bare id, which the new id finds the same way.
+func (c *controller) copyAttachment(fromID, toID int64, a model.TaskAttachment) (bool, error) {
+	data, err := c.storage.LoadRaw(storage.AttachmentKey(fromID, a.TaskID, a.ID))
+	if storage.NoFile(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := storage.SaveAttachment(c.storage, toID, a.TaskID, a.ID, base64.StdEncoding.EncodeToString(data), a.MimeType); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // deleteAttachments deletes the files of atts kept under workspaceID.

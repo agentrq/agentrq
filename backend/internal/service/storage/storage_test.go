@@ -7,7 +7,9 @@ package storage
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"github.com/mustafaturan/monoflake"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -292,6 +294,35 @@ func TestWithFallback(t *testing.T) {
 	}
 	if link, err := SaveAttachment(s, 1, 2, "a", enc("x"), "text/plain"); err != nil || link != "" {
 		t.Errorf("plain primary: %q, %v", link, err)
+	}
+}
+
+// unreadable fails every load with err.
+type unreadable struct {
+	Service
+	err error
+}
+
+func (u unreadable) LoadRaw(string) ([]byte, error) { return nil, u.err }
+
+// A primary that fails to read is not taken for a fallback that holds no such
+// file; one that says it has none, or will not say, is.
+func TestWithFallback_LoadRawErrors(t *testing.T) {
+	down, none := errors.New("timed out"), fmt.Errorf("%w: flat", fs.ErrNotExist)
+	for name, tc := range map[string]struct{ primary, fallback, want error }{
+		"a failed read":       {down, none, down},
+		"a missing file":      {fs.ErrNotExist, none, none},
+		"a forbidden one":     {fs.ErrPermission, errInvalidID, errInvalidID},
+		"the fallback has it": {down, nil, nil},
+	} {
+		if _, err := WithFallback(unreadable{err: tc.primary}, unreadable{err: tc.fallback}).LoadRaw("id"); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+	}
+	for err, want := range map[error]bool{nil: false, down: false, none: true, fs.ErrPermission: true, errInvalidID: true} {
+		if NoFile(err) != want {
+			t.Errorf("NoFile(%v) = %v", err, !want)
+		}
 	}
 }
 

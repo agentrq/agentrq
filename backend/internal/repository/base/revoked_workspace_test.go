@@ -82,7 +82,7 @@ func TestResetWorkspaceID_RevokesASupervisorsOldID(t *testing.T) {
 		if err := db.Model(&model.Workspace{}).Where("id = ?", rsOld).UpdateColumn("name", model.SupervisorWorkspaceName).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
+		if _, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
 			t.Fatalf("reset: %v", err)
 		}
 		if got := revokedIDs(t, db); !slices.Equal(got, []int64{rsOld}) {
@@ -139,7 +139,7 @@ func TestResetWorkspaceID_FailsWhenTheRevocationCannotBeChecked(t *testing.T) {
 		if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err == nil {
+		if _, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err == nil {
 			t.Error("no workspaces table: want an error")
 		}
 	})

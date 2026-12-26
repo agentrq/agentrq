@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"go/types"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -127,7 +128,7 @@ func TestResetWorkspaceID_MovesEveryRowNamingTheWorkspace(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
+		if _, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
 			t.Fatalf("reset: %v", err)
 		}
 		var byMsg model.Message
@@ -213,7 +214,7 @@ func TestResetWorkspaceID_MovesEveryRowNamingTheWorkspace(t *testing.T) {
 
 func TestResetWorkspaceID_AnotherAccountsWorkspaceIsNotFound(t *testing.T) {
 	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
-		err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser+1)
+		_, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser+1)
 		if !errors.Is(err, ErrNotFound) {
 			t.Fatalf("a reset by another account returned %v, want ErrNotFound", err)
 		}
@@ -232,7 +233,7 @@ func TestResetWorkspaceID_AFailureAtAnyStepChangesNothing(t *testing.T) {
 		before := everyRow(t, db)
 		for step := 1; ; step++ {
 			ran := failNth(db, step)
-			err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser)
+			_, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser)
 			reached := *ran >= step
 			failNth(db, 0)
 			if !reached {
@@ -308,7 +309,7 @@ func TestResetWorkspaceID_MovesOnlyTheLinks(t *testing.T) {
 				&model.Task{ID: id, WorkspaceID: rsOld, UserID: rsUser, Attachments: datatypes.JSON(tc.stored)},
 				&model.Message{ID: id, TaskID: id, UserID: rsUser, Text: "see /" + from, Attachments: datatypes.JSON(tc.stored)})
 		}
-		if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
+		if _, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
 			t.Fatal(err)
 		}
 		for i, tc := range cases {
@@ -385,7 +386,7 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 func TestResetWorkspaceID_ASecondResetMovesEveryRowToo(t *testing.T) {
 	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
 		for _, move := range [][2]int64{{rsOld, rsNew}, {rsNew, rsNew + 1}} {
-			if err := repo.ResetWorkspaceID(context.Background(), move[0], move[1], rsUser); err != nil {
+			if _, err := repo.ResetWorkspaceID(context.Background(), move[0], move[1], rsUser); err != nil {
 				t.Fatalf("reset to %d: %v", move[1], err)
 			}
 			for _, m := range workspaceIDTables {
@@ -425,7 +426,7 @@ func TestResetWorkspaceID_MovesTheLinksInCards(t *testing.T) {
 			// No store made a link, so only the card changes.
 			&model.Message{ID: 2, TaskID: 1, UserID: rsUser, Attachments: datatypes.JSON(`[{"id":"a2"}]`),
 				Metadata: datatypes.JSON(`{"url":"` + storage.AttachmentRoute(rsOld, 1, "a2") + `"}`)})
-		if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
+		if _, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
 			t.Fatal(err)
 		}
 		var first, second model.Message
@@ -459,7 +460,7 @@ func TestResetWorkspaceID_MovesACardsLinkAsItIsRead(t *testing.T) {
 		mustCreate(t, db, &model.Message{ID: 1, TaskID: 1, UserID: rsUser,
 			Attachments: datatypes.JSON(`[{"id":"a1","url":"` + link(rsOld) + `"}]`),
 			Metadata:    datatypes.JSON(`{"saved":"` + link(rsOld) + `","read":"` + storedlink.Read(link(rsOld)) + `"}`)})
-		if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
+		if _, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
 			t.Fatal(err)
 		}
 		var msg model.Message
@@ -484,7 +485,7 @@ func TestResetWorkspaceID_LeavesAColumnThatIsNoJSON(t *testing.T) {
 				t.Fatal(err)
 			}
 			move := [][2]int64{{rsOld, rsNew}, {rsNew, rsNew + 1}}[i]
-			if err := repo.ResetWorkspaceID(context.Background(), move[0], move[1], rsUser); err != nil {
+			if _, err := repo.ResetWorkspaceID(context.Background(), move[0], move[1], rsUser); err != nil {
 				t.Fatalf("a reset with %q in the column: %v", column, err)
 			}
 			var got string
@@ -519,7 +520,12 @@ func TestResetWorkspaceID_KeepsAListWrittenMeanwhile(t *testing.T) {
 			}
 		}
 		done := make(chan error)
-		go func() { done <- repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser) }()
+		var moved []model.TaskAttachment
+		go func() {
+			var err error
+			moved, err = repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser)
+			done <- err
+		}()
 		select {
 		case err := <-done:
 			t.Fatalf("the reset did not wait: %v", err)
@@ -535,6 +541,26 @@ func TestResetWorkspaceID_KeepsAListWrittenMeanwhile(t *testing.T) {
 		}
 		if want := string(list(rsNew, "a1", "a2")); !sameJSON(task.Attachments, want) || !sameJSON(msg.Attachments, want) {
 			t.Errorf("the task holds %s and the message %s, want %s", task.Attachments, msg.Attachments, want)
+		}
+		// The file written meanwhile is among those returned, to be copied.
+		if !slices.Contains(moved, model.TaskAttachment{TaskID: 500, ID: "a2"}) {
+			t.Errorf("returned %+v, want the file written meanwhile", moved)
+		}
+	})
+}
+
+// The reset returns each file the tasks and messages list, for its blob to be
+// copied, and none of another workspace's.
+func TestResetWorkspaceID_ReturnsTheListedFiles(t *testing.T) {
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		mustCreate(t, db,
+			&model.Task{ID: 500, WorkspaceID: rsFork, UserID: rsUser, Attachments: datatypes.JSON(`[{"id":"a1","mimeType":"image/png"},{"filename":"no id"},null]`)},
+			&model.Message{ID: 1, TaskID: 500, Attachments: datatypes.JSON(`[{"id":"a2","mimeType":7}]`)},
+			&model.Task{ID: 600, WorkspaceID: rsOther, UserID: rsUser, Attachments: attachments(rsOther)})
+		got, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser)
+		want := []model.TaskAttachment{{TaskID: 500, ID: "a1", MimeType: "image/png"}, {TaskID: 500, ID: "a2"}}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("returned %+v, %v, want %+v", got, err, want)
 		}
 	})
 }

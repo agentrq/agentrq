@@ -190,6 +190,10 @@ func (s *service) Get(ctx context.Context, namespace, key string) ([]byte, error
 		if _, ok := errors.AsType[*types.NoSuchKey](err); ok {
 			return nil, fmt.Errorf("%w: %w", fs.ErrNotExist, err)
 		}
+		// Without s3:ListBucket a missing key is answered this way too.
+		if re, ok := errors.AsType[*awshttp.ResponseError](err); ok && re.HTTPStatusCode() == http.StatusForbidden {
+			return nil, fmt.Errorf("%w: %w", fs.ErrPermission, err)
+		}
 		return nil, err
 	}
 	defer o.Body.Close()

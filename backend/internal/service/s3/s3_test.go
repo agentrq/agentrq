@@ -84,6 +84,16 @@ func TestS3(t *testing.T) {
 		assert.ErrorIs(t, err, fs.ErrNotExist)
 		assert.ErrorAs(t, err, new(*types.NoSuchKey))
 
+		// Without s3:ListBucket a missing key is forbidden rather than absent.
+		for code, forbidden := range map[int]bool{http.StatusForbidden: true, http.StatusServiceUnavailable: false} {
+			mockS3.EXPECT().GetObject(gomock.Any(), gomock.Any()).Return(nil, &awshttp.ResponseError{ResponseError: &smithyhttp.ResponseError{
+				Response: &smithyhttp.Response{Response: &http.Response{StatusCode: code}}, Err: errors.New("get"),
+			}})
+			_, err = s.Get(context.Background(), "ns", "key")
+			assert.Error(t, err)
+			assert.Equal(t, forbidden, errors.Is(err, fs.ErrPermission), code)
+		}
+
 		// A body that fails part way is an error, not a short file.
 		mockS3.EXPECT().GetObject(gomock.Any(), gomock.Any()).Return(&awss3.GetObjectOutput{
 			Body: io.NopCloser(failingReader{}),

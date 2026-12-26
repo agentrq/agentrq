@@ -35,10 +35,16 @@ func (s *fallbackService) Load(id string) (string, error) {
 }
 
 func (s *fallbackService) LoadRaw(id string) ([]byte, error) {
-	if data, err := s.primary.LoadRaw(id); err == nil {
+	data, err := s.primary.LoadRaw(id)
+	if err == nil {
 		return data, nil
 	}
-	return s.fallback.LoadRaw(id)
+	old, oldErr := s.fallback.LoadRaw(id)
+	// A failed read of the primary is not the fallback's "no such file".
+	if oldErr != nil && !NoFile(err) {
+		return nil, err
+	}
+	return old, oldErr
 }
 
 func (s *fallbackService) Delete(id string) error {
@@ -126,6 +132,13 @@ func (e err) Error() string { return string(e) }
 // file: none is there, or none could be under that name.
 func holdsNone(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, errInvalidID) || errors.Is(err, syscall.ENAMETOOLONG)
+}
+
+// NoFile reports whether a load failed because no file is there to read,
+// rather than for a failure worth trying again: a bucket that will not say
+// whether it holds a key counts as none.
+func NoFile(err error) bool {
+	return holdsNone(err) || errors.Is(err, fs.ErrPermission)
 }
 
 // Remove deletes the file at key. One that is not there is removed already;
