@@ -166,9 +166,17 @@ func (r *repository) ReleaseMachine(ctx context.Context, id int64, instanceID st
 		Updates(map[string]any{"instance_id": "", "connected_at": nil}).Error
 }
 
-// CreateSession records a session the daemon has been asked to start.
-func (r *repository) CreateSession(ctx context.Context, s model.Session) (model.Session, error) {
-	if err := r.conn(ctx).Create(&s).Error; err != nil {
+// CreateSession records a session the daemon is about to be asked to start,
+// and runs the AgentStarting hooks. again is an agent started again after it
+// ended, which, like a sign-in, runs none.
+func (r *repository) CreateSession(ctx context.Context, s model.Session, again bool) (model.Session, error) {
+	err := r.change(ctx, func(tx *gorm.DB) error {
+		if err := tx.Create(&s).Error; err != nil || again || s.Kind == model.SessionKindACPLogin {
+			return err
+		}
+		return Hooks().AgentStarting(tx, addon.AgentSession{ID: s.ID, UserID: s.UserID, WorkspaceID: s.WorkspaceID, MachineID: s.MachineID})
+	})
+	if err != nil {
 		return model.Session{}, err
 	}
 	return s, nil
