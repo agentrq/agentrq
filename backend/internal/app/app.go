@@ -651,7 +651,6 @@ func New(cfg Config) (*App, error) {
 		DeliveryRetention: hookSettings.DeliveryRetention,
 		OnLabelRead:       clusterStats.HookLabelReads(),
 	})
-	hookCtrl.Start(appCtx)
 	// Agents read the docs add-ons let their account read too, by id: those
 	// shared with its teams.
 	agentPano := crud.WithPanoAccess(crudCtrl, addOnPanoAccess(addOns))
@@ -1193,6 +1192,9 @@ func New(cfg Config) (*App, error) {
 	if err := startAddOns(appCtx, appCancel, addOns); err != nil {
 		return nil, err
 	}
+	// Only now: a delivery waiting from before this start tells the listeners
+	// above of its tasks, and has the add-ons make their work.
+	hookCtrl.Start(appCtx)
 
 	if cluster != nil {
 		cluster.serve()

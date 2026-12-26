@@ -54,8 +54,9 @@ type (
 		// tells of it once stored.
 		Task     *model.Task
 		Announce func(ctx context.Context)
-		// Make has the add-on make its work, nil for a task.
-		Make func(ctx context.Context)
+		// Make has the add-on make its work, nil for a task. Its error is
+		// logged already: the add-on refused, or could not.
+		Make func(ctx context.Context) error
 	}
 
 	controller struct {
@@ -138,7 +139,7 @@ func (c *controller) processEvent(ctx context.Context, ev entity.EventPublishedP
 	}
 	for _, w := range works {
 		if w.Task == nil {
-			w.Make(ctx)
+			_ = w.Make(ctx) // logged there
 			continue
 		}
 		if _, err := c.repo.CreateTask(audit.ContextWithClient(ctx, w.Client), *w.Task); err != nil {
@@ -167,8 +168,8 @@ func (c *controller) Prepare(ctx context.Context, ev entity.EventPublishedPayloa
 		// through global triggers; inheriting the workflow would drag an
 		// unrelated pipeline into a graph that never declared it.
 		if trigger.TargetKind != "" {
-			works = append(works, Work{TriggerID: trigger.ID, Client: client, Make: func(ctx context.Context) {
-				c.fireTarget(audit.ContextWithClient(ctx, client), trigger, ev, faqText)
+			works = append(works, Work{TriggerID: trigger.ID, Client: client, Make: func(ctx context.Context) error {
+				return c.fireTarget(audit.ContextWithClient(ctx, client), trigger, ev, faqText)
 			}})
 			continue
 		}
@@ -288,23 +289,24 @@ func (c *controller) triggeredTask(ctx context.Context, trigger model.EventTrigg
 // fireTarget has the add-on whose target a trigger names make its work, as
 // the trigger's owner; it is skipped when no add-on that is on has the
 // target, or the add-on refuses.
-func (c *controller) fireTarget(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload, faqText string) {
+func (c *controller) fireTarget(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload, faqText string) error {
 	i := slices.IndexFunc(c.targets, func(t *addon.TriggerTarget) bool { return t.Kind == trigger.TargetKind })
 	if i < 0 {
-		return
+		return nil
 	}
 	title := renderTitle(trigger.Title, ev)
 	if title == "" {
 		zlog.Warn().Int64("triggerID", trigger.ID).Msg("[event-consumer] rendered title is empty, skipping")
-		return
+		return nil
 	}
 	t := addon.Trigger{ID: trigger.ID, UserID: trigger.UserID, EventID: trigger.EventID, TargetID: trigger.TargetID, Title: trigger.Title, Body: trigger.Body}
 	if err := c.targets[i].Fire(ctx, t, title, renderTemplate(trigger.Body, ev.Payload, faqText)); err != nil {
 		zlog.Info().Err(err).Int64("triggerID", trigger.ID).Str("target", trigger.TargetKind).Msg("[event-consumer] nothing made, skipping")
-		return
+		return err
 	}
 	fired(trigger, ev).Str("target_kind", trigger.TargetKind).
 		Str("target_id", monoflake.ID(trigger.TargetID).String()).Msg("[event-consumer] event trigger fired")
+	return nil
 }
 
 // fired is the log line of trigger fired by ev, naming the hook delivery
@@ -349,7 +351,7 @@ func (c *controller) targetWorkspace(ctx context.Context, id int64, kind string,
 // createWorkflowTask creates one task for a workflow step and, when the step
 // chains onward, arms that task to publish the next event.
 //
-// Mirrors createTriggeredTask, but stamps the workflow and its hop count onto
+// Like triggeredTask, but it also stores and announces the task, and stamps the workflow and its hop count onto
 // the task so the run keeps its identity across the task boundary.
 func (c *controller) createWorkflowTask(ctx context.Context, step model.WorkflowStep, ev entity.EventPublishedPayload, faqText string) {
 	title := renderTitle(step.Title, ev)

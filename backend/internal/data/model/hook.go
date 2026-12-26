@@ -128,6 +128,9 @@ type HookPendingEvent struct {
 	// event, so another attempt does not have them make it again. A task is
 	// not listed: it is stored as the delivery is marked published.
 	Made []int64 `json:"made,omitempty"`
+	// Failed counts, on a delivery's first event, the tries to publish it
+	// that failed, which spaces the next one out.
+	Failed int `json:"failed,omitempty"`
 }
 
 // HookPendingFAQ is a question about an event, answered up front.

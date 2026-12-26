@@ -42,6 +42,8 @@ only while `hooks.allowUserHooks` is on.
   task or makes it twice. An add-on's target cannot join that transaction, so
   each is noted in `pending` once made.
 - **A stop releases what it cuts short**, or it waits out the lease.
+- **The workers start after the listeners and the add-ons**, or a waiting
+  delivery is published with nobody told.
 - **A hook has at most half the workers**, and a worker takes the next due
   delivery as it ends; a batch waited on lets one slow hook hold up all.
 - **A run's 250 ms is CPU time** (Linux). Wall time fails a harmless hook on a

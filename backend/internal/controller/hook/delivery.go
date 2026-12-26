@@ -436,7 +436,7 @@ func (c *controller) claim(ctx context.Context, d model.DueHookDelivery) bool {
 func (c *controller) work(stop context.Context, d model.DueHookDelivery) {
 	ctx := context.WithoutCancel(stop)
 	if d.Status == model.HookDeliveryRouted {
-		c.publish(ctx, d.ID)
+		c.publish(ctx, stop, d.ID)
 		return
 	}
 	c.process(ctx, stop, d.ID)
@@ -489,9 +489,7 @@ func (c *controller) process(ctx, stop context.Context, id int64) {
 		c.fail(ctx, d, start, err.Error())
 		return
 	case err != nil && stop.Err() != nil:
-		if err := c.repo.ReleaseHookDelivery(ctx, d.ID, d.Claims, c.now()); err != nil {
-			zlog.Error().Err(err).Int64("delivery", d.ID).Msg("hooks: release delivery")
-		}
+		c.release(ctx, d)
 		return
 	case err != nil:
 		c.retry(ctx, d, start, err)
@@ -539,14 +537,14 @@ func (c *controller) process(ctx, stop context.Context, id int64) {
 		c.received(ctx, d, model.HookDeliveryDuplicate)
 		return
 	}
-	c.publish(ctx, d.ID)
+	c.publish(ctx, stop, d.ID)
 }
 
 // publish makes what a routed delivery's pending events set off, and marks it
 // published. Everything is read before anything is made. Add-ons make their
 // work first, each noted as it does; the tasks are stored with the mark, so a
 // stop or a failure at any point is retried without losing or doubling one.
-func (c *controller) publish(ctx context.Context, id int64) {
+func (c *controller) publish(ctx, stop context.Context, id int64) {
 	d, err := c.repo.GetHookDelivery(ctx, id)
 	if err != nil {
 		zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: read routed delivery")
@@ -568,7 +566,7 @@ func (c *controller) publish(ctx context.Context, id int64) {
 			continue // deleted since it was routed
 		}
 		if err != nil {
-			c.republish(ctx, d, fmt.Errorf("read event: %w", err))
+			c.republish(ctx, d, pending, "its event could not be read", err)
 			return
 		}
 		faq := make([]entity.EventFAQ, len(e.FAQ))
@@ -577,7 +575,7 @@ func (c *controller) publish(ctx context.Context, id int64) {
 		}
 		works, err := c.firer.Prepare(ctx, entity.EventPublishedPayload{EventID: ev.ID, Name: ev.Name, Subject: e.Subject, Payload: e.Payload, FAQ: faq, DeliveryID: d.ID})
 		if err != nil {
-			c.republish(ctx, d, err)
+			c.republish(ctx, d, pending, "what its event sets off could not be read", err)
 			return
 		}
 		fired = append(fired, ev.ID)
@@ -591,7 +589,12 @@ func (c *controller) publish(ctx context.Context, id int64) {
 		}
 	}
 	for _, m := range toMake {
-		m.work.Make(ctx)
+		// Work that fails while this instance stops may have failed for that:
+		// it is not noted, so the next to publish asks again.
+		if err := m.work.Make(ctx); err != nil && stop.Err() != nil {
+			c.release(ctx, d)
+			return
+		}
 		pending[m.event].Made = append(pending[m.event].Made, m.work.TriggerID)
 		d.Pending, _ = json.Marshal(pending) // plain structs
 		if !c.saveDelivery(ctx, d) {
@@ -609,7 +612,7 @@ func (c *controller) publish(ctx context.Context, id int64) {
 		return
 	}
 	if err != nil {
-		c.republish(ctx, d, fmt.Errorf("store tasks: %w", err))
+		c.republish(ctx, d, pending, "its tasks could not be stored", err)
 		return
 	}
 	for _, w := range stored {
@@ -627,13 +630,22 @@ func (c *controller) publish(ctx context.Context, id int64) {
 }
 
 // republish leaves a routed delivery to be published later, later each time,
-// with why in its log. Its events are kept until then, or until the retention
+// with why in its log; cause, which may name the server's insides, goes only
+// to the server's. Its events are kept until then, or until the retention
 // deletes it.
-func (c *controller) republish(ctx context.Context, d model.HookDelivery, cause error) {
-	zlog.Warn().Err(cause).Int64("delivery", d.ID).Msg("hooks: publish failed")
-	n := min(max(int(d.Claims), 1), len(backoff))
-	d.NextAttemptAt, d.Error = c.now().Add(backoff[n-1]), cause.Error()
+func (c *controller) republish(ctx context.Context, d model.HookDelivery, pending []model.HookPendingEvent, why string, cause error) {
+	zlog.Warn().Err(cause).Int64("delivery", d.ID).Msg("hooks: publish failed: " + why)
+	pending[0].Failed++                  // a routed delivery has one
+	d.Pending, _ = json.Marshal(pending) // plain structs
+	d.NextAttemptAt, d.Error = c.now().Add(backoff[min(pending[0].Failed, len(backoff))-1]), why
 	c.saveDelivery(ctx, d)
+}
+
+// release gives up a delivery this instance is too near its stop to finish.
+func (c *controller) release(ctx context.Context, d model.HookDelivery) {
+	if err := c.repo.ReleaseHookDelivery(ctx, d.ID, d.Claims, c.now()); err != nil {
+		zlog.Error().Err(err).Int64("delivery", d.ID).Msg("hooks: release delivery")
+	}
 }
 
 // retry queues a delivery for its next attempt, or fails it past the last.

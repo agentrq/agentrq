@@ -138,6 +138,8 @@ type firer struct {
 	addOns []int64
 	made   []int64
 	told   []entity.EventPublishedPayload
+	// makeErr is what every add-on's Make returns.
+	makeErr error
 	// during runs inside every add-on's Make.
 	during func()
 }
@@ -156,7 +158,7 @@ func (f *firer) Prepare(_ context.Context, ev entity.EventPublishedPayload) ([]e
 		f.told = append(f.told, ev)
 	}}}
 	for _, id := range f.addOns {
-		works = append(works, event.Work{TriggerID: id, Make: func(context.Context) {
+		works = append(works, event.Work{TriggerID: id, Make: func(context.Context) error {
 			f.mu.Lock()
 			f.made = append(f.made, id)
 			during := f.during
@@ -164,6 +166,9 @@ func (f *firer) Prepare(_ context.Context, ev entity.EventPublishedPayload) ([]e
 			if during != nil {
 				during()
 			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return f.makeErr
 		}})
 	}
 	return works, nil
@@ -838,7 +843,7 @@ func TestRoutedDeliveryRecovered(t *testing.T) {
 
 	f.events.getErr = errBoom
 	f.ctl().drain(ctx)
-	left(backoff[0], "read event: boom")
+	left(backoff[0], "its event could not be read")
 
 	// Not before it is due.
 	f.events.getErr = nil
@@ -849,13 +854,13 @@ func TestRoutedDeliveryRecovered(t *testing.T) {
 	*f.clock = f.clock.Add(backoff[0])
 	f.fire.err = errBoom
 	f.ctl().drain(ctx)
-	left(backoff[1], "boom")
+	left(backoff[1], "what its event sets off could not be read")
 
 	*f.clock = f.clock.Add(backoff[1])
 	f.fire.err = nil
 	f.repo.fail["PublishHookDelivery"] = errBoom
 	f.ctl().drain(ctx)
-	left(backoff[2], "store tasks: boom")
+	left(backoff[2], "its tasks could not be stored")
 
 	delete(f.repo.fail, "PublishHookDelivery")
 	*f.clock = f.clock.Add(backoff[2])
@@ -865,6 +870,57 @@ func TestRoutedDeliveryRecovered(t *testing.T) {
 	}
 	if events, actions := f.published(); len(events) != 2 || f.tasks(t) != 2 || slices.Index(actions, entity.ActionHookPublish) < 0 {
 		t.Errorf("published %d, telemetry %v", len(events), actions)
+	}
+}
+
+// However often the hook had to be run, or the delivery replayed, the first
+// failed publish is retried soon; and no log line carries the error itself.
+func TestAPublishIsSpacedOutByItsOwnFailures(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
+	id := f.receive(t)
+	if err := f.repo.db.Model(&model.HookDelivery{}).Where("id = ?", id).Update("claims", 40).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.repo.fail["PublishHookDelivery"] = errBoom
+	f.ctl().drain(ctx)
+	if d := f.delivery(t, id); !d.NextAttemptAt.Equal(start.Add(backoff[0])) || strings.Contains(d.Error, errBoom.Error()) {
+		t.Errorf("delivery = %+v", d)
+	}
+	for range len(backoff) + 2 {
+		*f.clock = f.clock.Add(backoff[len(backoff)-1])
+		f.ctl().drain(ctx)
+	}
+	if d := f.delivery(t, id); !d.NextAttemptAt.Equal(f.clock.Add(backoff[len(backoff)-1])) {
+		t.Errorf("delivery = %+v", d)
+	}
+}
+
+// An add-on's work that fails as this instance stops is asked for again by
+// the next; a refusal at any other time is not.
+func TestAnAddOnFailingDuringAStopIsAskedAgain(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	f.fire.addOns, f.fire.makeErr = []int64{7}, errBoom
+	f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
+	id := f.receive(t)
+	stopping, stop := context.WithCancel(ctx)
+	f.fire.during = stop
+	f.ctl().dispatch(stopping)
+	f.ctl().q.running.Wait()
+	d := f.delivery(t, id)
+	var pending []model.HookPendingEvent
+	_ = json.Unmarshal(d.Pending, &pending)
+	if d.Status != model.HookDeliveryRouted || len(pending[0].Made) != 0 || !d.NextAttemptAt.Equal(start) || f.tasks(t) != 0 {
+		t.Fatalf("delivery = %+v, pending %+v", d, pending)
+	}
+
+	// Refused while nothing is stopping: noted, and the tasks are stored.
+	f.fire.during = nil
+	f.ctl().drain(ctx)
+	if d = f.delivery(t, id); d.Status != model.HookDeliveryPublished || f.tasks(t) != 1 || !slices.Equal(f.fire.made, []int64{7, 7}) {
+		t.Errorf("delivery = %+v, made %v", d, f.fire.made)
 	}
 }
 
