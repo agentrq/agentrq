@@ -320,6 +320,7 @@ describe('deleting the account', () => {
 
   it('says the account is deleted even where the sign-in page does not open', async () => {
     useToasts().toasts.value = []
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {})
     const signOut = vi.fn(() => Promise.reject(new Error('no such chunk')))
     deleteAccount.mockResolvedValue()
     await open({ signOut })

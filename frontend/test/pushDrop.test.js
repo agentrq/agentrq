@@ -73,6 +73,22 @@ describe('finishPushDrop', () => {
     expect([...b.marks]).toEqual([])
   })
 
+  it('leaves a newer mark alone when the push service answers late', async () => {
+    vi.useFakeTimers()
+    let answer
+    const b = browser(() => new Promise((resolve) => { answer = resolve }))
+    const first = finishPushDrop(b)
+    await vi.advanceTimersByTimeAsync(PUSH_DROP_LIMIT_MS)
+    await expect(first).resolves.toBe(false)
+    b.held.sub.unsubscribe.mockResolvedValue(true)
+    await expect(finishPushDrop(b)).resolves.toBe(true)
+    // The next person's session ended meanwhile.
+    b.marks.add('agentrq-push-lapsed')
+    answer(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect([...b.marks]).toEqual(['agentrq-push-lapsed'])
+  })
+
   it('takes no turn where nothing waits', async () => {
     const locks = oneByOne()
     const b = browser()

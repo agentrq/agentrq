@@ -16,16 +16,9 @@ export const pushDropMarked = async (caches) => {
   }
 }
 
-async function drop({ registration, caches, unmarked }) {
-  // Looked at again once it is this one's turn: another tab may have dropped it
-  // and made the next person's own since.
-  if (!unmarked && !await pushDropMarked(caches)) return true
-  const { pushManager } = registration ?? {}
+async function letGo({ pushManager } = {}) {
   // `false` is also what one already dropped answers.
-  if (await (await pushManager?.getSubscription())?.unsubscribe() === false && await pushManager.getSubscription()) return false
-  await caches?.delete(PUSH_LAPSED_CACHE)
-  await caches?.delete(PUSH_DROP_CACHE)
-  return true
+  return await (await pushManager?.getSubscription())?.unsubscribe() !== false || !await pushManager.getSubscription()
 }
 
 /**
@@ -42,16 +35,21 @@ async function drop({ registration, caches, unmarked }) {
  */
 export async function finishPushDrop({ registration, caches, locks = globalThis.navigator?.locks, unmarked = false }) {
   if (!unmarked && !await pushDropMarked(caches)) return true
-  // The limit is on the work itself: a push service that never answers would
-  // keep the lock, and with it every later try.
   const run = async () => {
+    // Another tab may have dropped it, and made the next person's own, since.
+    if (!unmarked && !await pushDropMarked(caches)) return true
+    // Limited here, or a push service that never answers would keep the lock.
+    // One that answers late touches no mark: it may be a newer one by then.
     let timer
     const late = new Promise((resolve) => { timer = setTimeout(resolve, PUSH_DROP_LIMIT_MS, false) })
     try {
-      return await Promise.race([drop({ registration, caches, unmarked }), late])
+      if (!await Promise.race([letGo(registration), late])) return false
     } finally {
       clearTimeout(timer)
     }
+    await caches?.delete(PUSH_LAPSED_CACHE)
+    await caches?.delete(PUSH_DROP_CACHE)
+    return true
   }
   try {
     return await (locks ? locks.request(PUSH_DROP_CACHE, run) : run())

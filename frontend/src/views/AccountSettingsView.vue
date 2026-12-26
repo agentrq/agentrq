@@ -246,8 +246,9 @@ async function removeAccount() {
   }
   try {
     await signOut({ accountGone: true });
-  } catch {
-    // The sign-in page did not open. The account is gone all the same.
+  } catch (e) {
+    // The account is gone all the same.
+    console.error('Failed to sign out after deleting the account:', e);
   }
   deleting.value = false;
   // Last: signing out clears the messages on screen.

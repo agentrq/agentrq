@@ -64,10 +64,8 @@ export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () =
 
     const refreshed = await refreshOnce();
     if (refreshed?.ok) return fetchImpl(input, init);
-    // Only the server's own 401 says signed out. Any other answer, as while it
-    // restarts or from a proxy in front of it, says nothing of the session: the
-    // callers take a 401 for its end and forget the person. Each gets a body of
-    // its own.
+    // Only a 401 ends the session: the callers then forget the person. Each
+    // gets a body of its own.
     if (refreshed?.status === 401) return res;
     return refreshed?.status === 503 ? refreshed.clone() : unavailable();
   };
