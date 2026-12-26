@@ -270,8 +270,8 @@ func TestSetupScriptsKey(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			// The client id and secret, then no Slack and no Postgres.
-			answers := "\n\nnn" + c.answer
+			// No Slack and no Postgres.
+			answers := "nn" + c.answer
 			if c.env != "" {
 				answers = "y" + answers // overwrite it
 				if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(c.env+"\n"), 0o644); err != nil {
