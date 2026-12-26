@@ -7,7 +7,7 @@
  * settings actions do.
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { createPinia } from 'pinia'
 
@@ -16,10 +16,11 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }))
 
-const WORKSPACE = { id: 'w1', name: 'ops', slack: { enabled: true, installed: false } }
+const WORKSPACE = { id: 'w1', name: 'ops', slack: { enabled: true, installed: false, authUrl: '#read-with-the-page' } }
+const getWorkspace = vi.hoisted(() => vi.fn())
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
-  getWorkspace: () => Promise.resolve({ workspace: { ...WORKSPACE } }),
+  getWorkspace,
   getWorkspaceToken: () => Promise.resolve({ token: 't' }),
   fetchWorkspaces: () => Promise.resolve({ workspaces: [WORKSPACE] }),
   fetchMachines: () => Promise.resolve({ machines: [] }),
@@ -27,23 +28,56 @@ vi.mock('../src/api', async (importOriginal) => ({
 
 const { default: WorkspaceSettingsView } = await import('../src/views/WorkspaceSettingsView.vue')
 
+const { toasts } = (await import('../src/composables/useToasts')).useToasts()
+
 let app
-afterEach(() => app?.unmount())
+beforeEach(() => {
+  getWorkspace.mockReset().mockResolvedValue({ workspace: { ...WORKSPACE } })
+})
+afterEach(() => {
+  app?.unmount()
+  window.location.hash = ''
+})
+
+const settle = () => new Promise((r) => setTimeout(r, 30))
+
+async function slackTab() {
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  app = createApp({ render: () => h(WorkspaceSettingsView) })
+  app.use(createPinia())
+  app.component('RouterLink', { setup: (_, { slots }) => () => h('a', slots.default?.()) })
+  app.directive('click-outside', {})
+  app.mount(el)
+  await settle()
+  ;[...el.querySelectorAll('nav button')].find((b) => b.textContent.trim() === 'Slack').click()
+  await nextTick()
+  return el
+}
+
+describe('Add to Slack', () => {
+  it('leaves with a link read at the click', async () => {
+    const el = await slackTab()
+    getWorkspace.mockResolvedValue({ workspace: { ...WORKSPACE, slack: { ...WORKSPACE.slack, authUrl: '#read-at-the-click' } } })
+    el.querySelector('[data-test="slack-connect"]').click()
+    await settle()
+    expect(window.location.hash).toBe('#read-at-the-click')
+  })
+
+  it('stays, and says why, when no link can be read', async () => {
+    const el = await slackTab()
+    getWorkspace.mockRejectedValue(new Error('Failed to fetch workspace'))
+    el.querySelector('[data-test="slack-connect"]').click()
+    await settle()
+    expect(window.location.hash).toBe('')
+    expect(toasts.value.at(-1).message).toBe('Failed to fetch workspace')
+  })
+})
 
 describe('Slack manual link', () => {
   it('puts the Link Slack Channel button on the right', async () => {
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    app = createApp({ render: () => h(WorkspaceSettingsView) })
-    app.use(createPinia())
-    app.component('RouterLink', { setup: (_, { slots }) => () => h('a', slots.default?.()) })
-    app.directive('click-outside', {})
-    app.mount(el)
-    await new Promise((r) => setTimeout(r, 30))
-
+    const el = await slackTab()
     const button = (text) => [...el.querySelectorAll('button')].find((b) => b.textContent.trim() === text)
-    ;[...el.querySelectorAll('nav button')].find((b) => b.textContent.trim() === 'Slack').click()
-    await nextTick()
     button('Advanced Option: Link Slack Channel Manually').click()
     await nextTick()
 

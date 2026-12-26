@@ -464,14 +464,14 @@ func TestEveryColumnThatLooksSealedIsListed(t *testing.T) {
 // encrypting are the functions that encrypt, and the columns what each
 // encrypts is stored in: every one is in rekey.CoreColumns, or an add-on's.
 var encrypting = map[string]string{
-	"internal/app/addon_host.go:seal":                        "an add-on's Sealed columns",
-	"internal/controller/appadmin/appadmin.go:UpdateOIDC":    "_app_admin_oidc.client_secret",
-	"internal/controller/appadmin/appadmin.go:resealed":      "_app_admin_oidc.client_secret",
-	"internal/controller/appconfig/appconfig.go:row":         "_app_configurations.val",
-	"internal/controller/crud/gitlab.go:sealGitLabToken":     "gitlab_connections.access_token, refresh_token",
-	"internal/controller/hook/registration.go:apply":         "hook_registrations.inputs",
-	"internal/controller/rekey/rekey.go:one":                 "whatever it read",
-	"internal/controller/slack/slack.go:HandleOAuthCallback": "slack_workspace_links.access_token",
+	"internal/app/addon_host.go:seal":                     "an add-on's Sealed columns",
+	"internal/controller/appadmin/appadmin.go:UpdateOIDC": "_app_admin_oidc.client_secret",
+	"internal/controller/appadmin/appadmin.go:resealed":   "_app_admin_oidc.client_secret",
+	"internal/controller/appconfig/appconfig.go:row":      "_app_configurations.val",
+	"internal/controller/crud/gitlab.go:sealGitLabToken":  "gitlab_connections.access_token, refresh_token",
+	"internal/controller/hook/registration.go:apply":      "hook_registrations.inputs",
+	"internal/controller/rekey/rekey.go:one":              "whatever it read",
+	"internal/controller/slack/slack.go:ConnectWorkspace": "slack_workspace_links.access_token",
 }
 
 // A new call that encrypts says here where it stores, so a new column cannot

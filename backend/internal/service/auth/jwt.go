@@ -27,6 +27,9 @@ const (
 	errInvalidToken              err = "invalid token"
 )
 
+// ErrConnectStateExpired is a connect state that was good and is too old now.
+const ErrConnectStateExpired err = "connect state expired"
+
 type ctxKey uint8
 
 const (
@@ -68,6 +71,10 @@ const OAuthConsentTTL = 10 * time.Minute
 // BrowserTicketTTL is short for the terminal ticket's reason: it travels in a
 // URL, and every connect mints a new one.
 const BrowserTicketTTL = time.Minute
+
+// ConnectStateTTL is how long a connect may take from the click to the return,
+// signing in to the other service included.
+const ConnectStateTTL = 15 * time.Minute
 
 // TerminalTicketTTL is how long a terminal ticket is worth presenting.
 //
@@ -167,6 +174,20 @@ type StateClaims struct {
 	Region      string `json:"rgn,omitempty"`
 }
 
+// ConnectState is who started connecting a workspace to another service, and
+// which workspace. ID is the state's own, for it to count once.
+type ConnectState struct {
+	ID          string
+	UserID      string
+	WorkspaceID string
+}
+
+type connectStateClaims struct {
+	jwt.RegisteredClaims
+	WorkspaceID string `json:"ws"`
+	Region      string `json:"rgn,omitempty"`
+}
+
 // DynamicClientAudience marks a token minted by the RFC 7591 dynamic client
 // registration endpoint. The token itself IS the client_id: it carries the
 // client's registered redirect_uris so /oauth2/authorize can validate a
@@ -222,12 +243,14 @@ type TokenService interface {
 	CreateBrowserTicket(userID string) (string, error)
 	ValidateBrowserTicket(tokenStr string) (*Claims, error)
 	CreateOAuthStateToken(redirectURL, provider string) (string, error)
+	CreateConnectStateToken(userID, workspaceID, provider string) (string, error)
 	CreateClientRegistrationToken(redirectURIs []string, clientName string) (string, error)
 	CreateOAuthConsentToken(userID string, consent OAuthConsent) (string, error)
 	ValidateOAuthConsentToken(tokenStr, userID string, consent OAuthConsent) error
 	ValidateToken(tokenStr string) (*Claims, error)
 	ValidateSessionToken(tokenStr string) (*Claims, error)
 	ValidateOAuthStateToken(tokenStr, provider string) (redirectURL string, err error)
+	ValidateConnectStateToken(tokenStr, provider string) (ConnectState, error)
 	ValidateClientRegistrationToken(tokenStr string) (*ClientRegistrationClaims, error)
 	CreateMCPSessionToken(ctx context.Context, userID, workspaceID string, session MCPSession) (string, error)
 	ValidateMCPSessionToken(ctx context.Context, tokenStr, userID, workspaceID string) (*MCPSession, error)
@@ -602,6 +625,51 @@ func (s *tokenService) ValidateOAuthStateToken(tokenStr, provider string) (strin
 		return "", errInvalidStateToken
 	}
 	return claims.RedirectURL, nil
+}
+
+// connectAudience keeps a connect's state apart from a sign-in's.
+func connectAudience(provider string) string { return "connect:" + provider }
+
+// CreateConnectStateToken mints the state a person leaves for provider with, to
+// connect a workspace.
+func (s *tokenService) CreateConnectStateToken(userID, workspaceID, provider string) (string, error) {
+	claims := connectStateClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        rand.Text(),
+			Subject:   userID,
+			Audience:  jwt.ClaimStrings{connectAudience(provider)},
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(ConnectStateTTL)),
+		},
+		WorkspaceID: workspaceID,
+		Region:      s.region.ID,
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.apiSecret)
+}
+
+// ValidateConnectStateToken reads a state CreateConnectStateToken minted for
+// provider. One that is only too old is answered with ErrConnectStateExpired
+// and what it says, so that the person can be sent back to their workspace.
+func (s *tokenService) ValidateConnectStateToken(tokenStr, provider string) (ConnectState, error) {
+	claims := &connectStateClaims{}
+	_, err := jwt.ParseWithClaims(tokenStr, claims, func(token *jwt.Token) (interface{}, error) {
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, errInvalidStateToken
+		}
+		return s.apiSecret, nil
+	}, jwt.WithAudience(connectAudience(provider)))
+	expired := errors.Is(err, jwt.ErrTokenExpired) && !errors.Is(err, jwt.ErrTokenInvalidAudience)
+	if err != nil && !expired {
+		return ConnectState{}, err
+	}
+	if !s.region.accepts(claims.Region) {
+		return ConnectState{}, errInvalidStateToken
+	}
+	s.readSubject(&claims.RegisteredClaims)
+	state := ConnectState{ID: claims.ID, UserID: claims.Subject, WorkspaceID: claims.WorkspaceID}
+	if expired {
+		return state, ErrConnectStateExpired
+	}
+	return state, nil
 }
 
 // ValidateSessionToken accepts only a signed-in person's access token, the

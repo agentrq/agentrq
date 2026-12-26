@@ -37,6 +37,10 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"a locked title", fmt.Errorf("rename: %w", entity.ErrTaskTitleLocked), http.StatusConflict, "rename: " + entity.ErrTaskTitleLocked.Error()},
 		{"another task ongoing", entity.ErrAnotherTaskOngoing, http.StatusConflict, entity.ErrAnotherTaskOngoing.Error()},
 		{"a task past editing", entity.ErrTaskNotEditable, http.StatusConflict, entity.ErrTaskNotEditable.Error()},
+		{"Slack link used", entity.ErrSlackConnectUsed, http.StatusConflict, entity.ErrSlackConnectUsed.Error()},
+		{"Slack link expired", fmt.Errorf("%w: token is expired", entity.ErrSlackConnectExpired), http.StatusUnprocessableEntity, entity.ErrSlackConnectExpired.Error()},
+		{"Slack link of another account", entity.ErrSlackConnectAccount, http.StatusUnprocessableEntity, entity.ErrSlackConnectAccount.Error()},
+		{"Slack refuses", fmt.Errorf("%w: invalid_code", entity.ErrSlackConnectFailed), http.StatusBadGateway, entity.ErrSlackConnectFailed.Error()},
 		{"Slack channel taken", entity.ErrSlackChannelTaken, http.StatusConflict, entity.ErrSlackChannelTaken.Error()},
 		{"Slack not authorized", entity.ErrSlackNotAuthorized, http.StatusConflict, entity.ErrSlackNotAuthorized.Error()},
 		// The cause is the storage's own, and stays in the log.

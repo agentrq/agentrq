@@ -130,9 +130,20 @@ func FromErrorToStatus(err error) (int, string) {
 		msg = err.Error()
 	} else if errors.Is(err, entity.ErrTaskTitleLocked) || errors.Is(err, entity.ErrAnotherTaskOngoing) ||
 		errors.Is(err, entity.ErrTaskNotEditable) || errors.Is(err, entity.ErrSlackNotAuthorized) ||
-		errors.Is(err, entity.ErrSlackChannelTaken) {
+		errors.Is(err, entity.ErrSlackChannelTaken) || errors.Is(err, entity.ErrSlackConnectUsed) {
 		code = http.StatusConflict
 		msg = err.Error()
+	} else if errors.Is(err, entity.ErrSlackConnectExpired) {
+		// Without the cause, which is the token's own.
+		code = http.StatusUnprocessableEntity
+		msg = entity.ErrSlackConnectExpired.Error()
+	} else if errors.Is(err, entity.ErrSlackConnectAccount) {
+		code = http.StatusUnprocessableEntity
+		msg = err.Error()
+	} else if errors.Is(err, entity.ErrSlackConnectFailed) {
+		// Without the cause, which is Slack's own.
+		code = http.StatusBadGateway
+		msg = entity.ErrSlackConnectFailed.Error()
 	} else if errors.Is(err, entity.ErrFilesNotCopied) {
 		// Without the cause, which is the storage's own.
 		code = http.StatusConflict

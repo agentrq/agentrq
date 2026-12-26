@@ -363,21 +363,6 @@
                       </div>
                     </div>
 
-                    <!-- Error Alert Banner -->
-                    <div v-if="slackError" class="p-4 bg-red-50/50 dark:bg-red-950/15 border border-red-200 dark:border-red-900/50 rounded-sm text-red-700 dark:text-red-400 text-xs font-semibold flex items-center justify-between gap-4">
-                      <div class="flex items-center gap-2">
-                        <svg class="w-4 h-4 shrink-0 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                        </svg>
-                        <span>Slack connection failed: {{ slackError }}</span>
-                      </div>
-                      <button type="button" @click="slackError = ''" class="text-red-400 hover:text-red-600 transition-colors">
-                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-                        </svg>
-                      </button>
-                    </div>
-
                     <!-- Connection Status Banner -->
                     <div class="p-6 border rounded-sm flex items-center justify-between gap-6 shadow-sm"
                          :class="slackConfig && slackConfig.installed ? 'border-green-100 bg-green-50/20 dark:border-green-900/30 dark:bg-green-950/10' : 'border-gray-200 bg-gray-50/50 dark:border-zinc-800 dark:bg-zinc-900/30'">
@@ -440,7 +425,7 @@
                         </div>
                         
                         <div class="shrink-0">
-                          <a :href="slackConfig.authUrl"
+                          <a :href="slackConfig.authUrl" data-test="slack-connect" @click.exact.prevent="connectSlack"
                              class="inline-flex items-center gap-3 px-6 py-3 bg-[#4A154B] hover:bg-[#3B113B] text-white rounded-sm font-bold text-xs uppercase tracking-widest transition-all transform active:scale-95">
                             <svg class="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 127 127">
                               <path d="M27.2 80c0 7.3-5.9 13.2-13.2 13.2C6.7 93.2.8 87.3.8 80c0-7.3 5.9-13.2 13.2-13.2h13.2V80zm6.6 0c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V80zM47 27.2c-7.3 0-13.2-5.9-13.2-13.2C33.8 6.7 39.7.8 47 .8c7.3 0 13.2 5.9 13.2 13.2V27.2H47zm0 6.6c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H14c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33zM99.8 47c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H99.8V47zm-6.6 0c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V14c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33zM80 99.8c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V99.8H80zm0-6.6c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H80z"/>
@@ -781,7 +766,6 @@ const slackForm = ref({
   channelName: ''
 });
 const linkingSlack = ref(false);
-const slackError = ref('');
 const showManualForm = ref(false);
 const voiceLanguage = ref('auto');
 const INPUT_SEND_DELAY_OPTIONS = [
@@ -887,6 +871,16 @@ async function handleLinkSlack() {
     notifyError("Failed to link Slack channel: " + err.message);
   } finally {
     linkingSlack.value = false;
+  }
+}
+
+// The link is good for a while from when it was read, and once: a fresh one is
+// read at the click, for a page that has been open longer.
+async function connectSlack() {
+  try {
+    window.location.assign((await getWorkspace(workspaceId.value)).workspace.slack.authUrl);
+  } catch (err) {
+    notifyError(err.message);
   }
 }
 
@@ -1286,14 +1280,6 @@ onMounted(() => {
     router.replace(`/workspaces/${workspaceId.value}`);
   } else if (route.query.tab) {
     activeTab.value = route.query.tab;
-  }
-  // Parse slack_error from URL if present
-  const urlParams = new URLSearchParams(window.location.search);
-  if (urlParams.has('slack_error')) {
-    slackError.value = urlParams.get('slack_error');
-    // Clean up the URL query param without refreshing the page
-    const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname + window.location.hash;
-    window.history.replaceState({ path: cleanUrl }, '', cleanUrl);
   }
 });
 </script>

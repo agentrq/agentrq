@@ -76,6 +76,7 @@ describe('routes', () => {
       '/github/callback',
       // GitLab's return from approving the server's GitLab application.
       '/gitlab/callback',
+      '/slack/callback',
       '/workflows',
       '/workflows/:id',
       '/login',
@@ -207,6 +208,16 @@ describe('createAuthGuard', () => {
     })({ meta: {} })
 
     expect(destination).toBe('/login')
+  })
+
+  it('brings a person back to a connect they have to sign in to finish', async () => {
+    const to = { meta: { resume: true }, fullPath: '/slack/callback?workspace=w&code=c&state=s' }
+    const login = { path: '/login', query: { redirect_url: '/slack/callback?workspace=w&code=c&state=s' } }
+    expect(await createAuthGuard(async () => null)(to)).toEqual(login)
+    expect(await createAuthGuard(async () => { throw new Error('offline') })(to)).toEqual(login)
+    for (const service of ['github', 'gitlab', 'slack']) {
+      expect(routes.find((r) => r.path === `/${service}/callback`).meta.resume).toBe(true)
+    }
   })
 
   it('says that the server cannot tell who is signed in, and keeps the way back', async () => {

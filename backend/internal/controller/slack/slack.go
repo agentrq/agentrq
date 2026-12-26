@@ -63,6 +63,12 @@ type Params struct {
 	BaseURL       string
 }
 
+// ConnectProvider names Slack in the state of a connect.
+const ConnectProvider = "slack"
+
+// keepSpentStates outlasts a connect state, whatever the instances' clocks say.
+const keepSpentStates = time.Hour
+
 // Controller defines all Slack-related business operations.
 type Controller interface {
 	Start(ctx context.Context) error
@@ -76,10 +82,10 @@ type Controller interface {
 	// Channel assignment (called from API handler)
 	SetWorkspaceChannel(ctx context.Context, req entity.SetWorkspaceSlackChannelRequest) error
 	RemoveWorkspaceChannel(ctx context.Context, req entity.RemoveWorkspaceSlackChannelRequest) error
-	GetWorkspaceSlackConfig(ctx context.Context, workspaceID int64) (*entity.SlackConfig, error)
-
-	// OAuth callback
-	HandleOAuthCallback(ctx context.Context, workspaceID62 string, code string, redirectURI string) error
+	// GetWorkspaceSlackConfig's AuthURL is for userID alone to connect with.
+	GetWorkspaceSlackConfig(ctx context.Context, workspaceID int64, userID string) (*entity.SlackConfig, error)
+	// ConnectWorkspace finishes a connect the same account started.
+	ConnectWorkspace(ctx context.Context, req entity.ConnectSlackRequest) error
 
 	// Inbound Slack events
 	HandleSlackEvent(ctx context.Context, payload SlackEventPayload) error
@@ -459,7 +465,7 @@ func (c *controller) RemoveWorkspaceChannel(ctx context.Context, req entity.Remo
 	return nil
 }
 
-func (c *controller) GetWorkspaceSlackConfig(ctx context.Context, workspaceID int64) (*entity.SlackConfig, error) {
+func (c *controller) GetWorkspaceSlackConfig(ctx context.Context, workspaceID int64, userID string) (*entity.SlackConfig, error) {
 	if !c.slack.IsEnabled() {
 		return &entity.SlackConfig{Enabled: false}, nil
 	}
@@ -467,18 +473,16 @@ func (c *controller) GetWorkspaceSlackConfig(ctx context.Context, workspaceID in
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID)
 	installed := err == nil && link.AccessToken != ""
 
-	workspaceID62 := monoflake.ID(workspaceID).String()
-	state, err := c.tokenSvc.CreateOAuthStateToken(workspaceID62, "slack")
+	state, err := c.tokenSvc.CreateConnectStateToken(userID, monoflake.ID(workspaceID).String(), ConnectProvider)
 	if err != nil {
 		zlog.Error().Err(err).Int64("workspaceID", workspaceID).Msg("[slack] failed to generate oauth state token")
 		return nil, fmt.Errorf("failed to generate oauth state")
 	}
 
-	redirectURI := fmt.Sprintf("%s/slack/oauth/callback", c.baseURL)
 	authURL := fmt.Sprintf(
 		"https://slack.com/oauth/v2/authorize?client_id=%s&scope=groups:write,groups:read,chat:write,app_mentions:read,commands&redirect_uri=%s&state=%s",
 		c.slack.ClientID(),
-		url.QueryEscape(redirectURI),
+		url.QueryEscape(c.redirectURI()),
 		url.QueryEscape(state),
 	)
 
@@ -497,23 +501,54 @@ func (c *controller) GetWorkspaceSlackConfig(ctx context.Context, workspaceID in
 	return cfg, nil
 }
 
-// HandleOAuthCallback handles the dynamic Slack OAuth v2 redirect code exchange.
-// It exchanges the temporary code, encrypts the access token, auto-provisions a private channel,
-// and saves the credentials into GORM.
-func (c *controller) HandleOAuthCallback(ctx context.Context, workspaceID62 string, code string, redirectURI string) error {
-	workspaceID := monoflake.IDFromBase62(workspaceID62).Int64()
-	if workspaceID == 0 {
-		return fmt.Errorf("slack: invalid workspace ID state: %s", workspaceID62)
-	}
+// redirectURI is where Slack sends a person back to: the address the Slack app
+// was registered with.
+func (c *controller) redirectURI() string { return c.baseURL + "/slack/oauth/callback" }
 
+// startedConnect refuses a connect that req's account did not start, or not for
+// this workspace, or too long ago, and answers its state.
+func (c *controller) startedConnect(req entity.ConnectSlackRequest) (auth.ConnectState, error) {
+	state, err := c.tokenSvc.ValidateConnectStateToken(req.State, ConnectProvider)
+	switch {
+	case err != nil:
+		return state, fmt.Errorf("%w: %w", entity.ErrSlackConnectExpired, err)
+	case state.UserID != req.UserID:
+		return state, entity.ErrSlackConnectAccount
+	case state.WorkspaceID != monoflake.ID(req.WorkspaceID).String():
+		return state, entity.ErrSlackConnectExpired
+	}
+	return state, nil
+}
+
+// ConnectWorkspace exchanges the code Slack sent the person back with, encrypts
+// the access token, makes a private channel unless the workspace has one, and
+// saves the link. The state counts once, on whichever instance it comes back
+// to, and is spent only by the account that started.
+func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSlackRequest) error {
+	workspaceID := req.WorkspaceID
+	state, err := c.startedConnect(req)
+	if err != nil {
+		return err
+	}
+	if err := c.checkAccess(ctx, workspaceID, req.UserID); err != nil {
+		return err
+	}
 	ws, err := c.repo.SystemGetWorkspace(ctx, workspaceID)
 	if err != nil {
 		return fmt.Errorf("slack: workspace not found: %w", err)
 	}
-
-	in, err := c.slack.ExchangeCode(ctx, code, redirectURI)
+	now := time.Now()
+	first, err := c.repo.RedeemOAuthCode(ctx, model.OAuthCodeRedemption{CodeID: state.ID, RedeemedAt: now}, now.Add(-keepSpentStates))
 	if err != nil {
-		return fmt.Errorf("slack: oauth exchange failed: %w", err)
+		return fmt.Errorf("slack: failed to spend the connect state: %w", err)
+	}
+	if !first {
+		return entity.ErrSlackConnectUsed
+	}
+
+	in, err := c.slack.ExchangeCode(ctx, req.Code, c.redirectURI())
+	if err != nil {
+		return fmt.Errorf("%w: slack: oauth exchange failed: %w", entity.ErrSlackConnectFailed, err)
 	}
 
 	encToken, nonce, err := c.keys().Encrypt(in.Token)
@@ -553,12 +588,7 @@ func (c *controller) HandleOAuthCallback(ctx context.Context, workspaceID62 stri
 			return err
 		}
 	}
-	// The callback carries no session: the workspace's owner is named here.
-	e := audit.SuccessFromContext(ctx, audit.WorkspaceSlackConnect)
-	if client, ok := audit.ClientFromContext(ctx); !ok || client.UserID == "" {
-		e = e.Str("user_id", monoflake.ID(ws.UserID).String())
-	}
-	e.Str("workspace_id", monoflake.ID(workspaceID).String()).Str("slack_team_id", in.TeamID).Msg("slack connected")
+	audit.SuccessFromContext(ctx, audit.WorkspaceSlackConnect).Str("workspace_id", monoflake.ID(workspaceID).String()).Str("slack_team_id", in.TeamID).Msg("slack connected")
 
 	zlog.Info().Int64("workspaceID", workspaceID).Str("channel", link.SlackChannelName).Msg("[slack] successfully completed dynamic multi-tenant installation")
 	return nil
@@ -573,7 +603,7 @@ func (c *controller) linkNewChannel(ctx context.Context, link model.SlackWorkspa
 	for _, name := range []string{name, own} {
 		channelID, err := c.slack.CreatePrivateChannel(ctx, in.Token, name)
 		if err != nil {
-			return link, fmt.Errorf("slack: failed to auto-provision channel: %w", err)
+			return link, fmt.Errorf("%w: slack: failed to auto-provision channel: %w", entity.ErrSlackConnectFailed, err)
 		}
 		link.SlackChannelID = channelID
 		link.SlackChannelName = name

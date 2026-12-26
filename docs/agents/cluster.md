@@ -184,7 +184,8 @@ serves, and the signed calls it accepts.
   or none, or its own lookup failing or passing 500 ms, is a bare `503`
   before the handler, so nothing runs. Slack retries an event, but never a
   command or a button press: those show Slack's error. Off, `Wrap` is nil and the handlers are registered as they are.
-  `/slack/oauth/callback` carries the person's session and is never wrapped.
+  `/slack/oauth/callback` only sends the person's browser on to the web app,
+  so any instance answers it, and it is never wrapped.
   Both steps count in `agentrq_cluster_slack_requests_total{path, step,
   result}`.
 - **Release** (`POST /internal/v1/accounts/{id}/release`, `{id}` equal to the

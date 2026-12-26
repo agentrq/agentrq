@@ -308,8 +308,8 @@ describe('the navigate tool\'s map of the interface', () => {
 
   it('covers every page except sign-in', () => {
     const reached = new Set(DESCRIBED.map((path) => router.resolve(path).matched.at(-1).path));
-    // Where GitHub and GitLab return after a connect, with a one-time code: no page to send anyone to.
-    const NOT_DESTINATIONS = ['/github/callback', '/gitlab/callback'];
+    // Where GitHub, GitLab and Slack return after a connect, with a one-time code: no page to send anyone to.
+    const NOT_DESTINATIONS = ['/github/callback', '/gitlab/callback', '/slack/callback'];
     const pages = router.getRoutes().filter((r) => !r.meta?.public && r.components && !NOT_DESTINATIONS.includes(r.path)).map((r) => r.path);
 
     expect(pages.filter((p) => !reached.has(p))).toEqual([]);
