@@ -415,3 +415,19 @@ func TestAccountsDeletedAtInHooks(t *testing.T) {
 		}
 	})
 }
+
+// With the store unreadable, what the server recorded itself is still listed
+// beside the error.
+func TestDeletionsRecordedAreListedWithoutTheStore(t *testing.T) {
+	db, r := crudDB(t)
+	migrateAll(t, db)
+	if err := db.Create(&model.AccountDeletion{UserID: 7, DeletedAt: dbT0}).Error; err != nil {
+		t.Fatal(err)
+	}
+	failOn(t, db, "query", "users")
+	ids, err := r.ListAccountsDeletedSince(context.Background(), dbT0)
+	wantInjected(t, "ListAccountsDeletedSince", err)
+	if !slices.Equal(ids, []int64{7}) {
+		t.Errorf("listed %v", ids)
+	}
+}

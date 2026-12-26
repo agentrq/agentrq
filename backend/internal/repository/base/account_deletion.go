@@ -345,21 +345,19 @@ func (r *repository) ForgetDeletedFile(ctx context.Context, f model.DeletedFile)
 
 // ListAccountsDeletedSince lists the accounts deleted at since or later: those
 // the store has, an instance of an older version having written no
-// AccountDeletion, and those it cannot read now.
+// AccountDeletion, and those it cannot read now. With the store's error come
+// those the server recorded itself.
 func (r *repository) ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error) {
 	ids := []int64{}
 	if err := r.conn(ctx).Model(&model.AccountDeletion{}).Where("deleted_at >= ?", since).Pluck("user_id", &ids).Error; err != nil {
 		return nil, err
 	}
 	kept, err := r.accounts().DeletedSince(r.conn(ctx), since)
-	if err != nil {
-		return nil, err
-	}
 	for _, a := range kept {
 		ids = append(ids, a.ID)
 	}
 	slices.Sort(ids)
-	return slices.Compact(ids), nil
+	return slices.Compact(ids), err
 }
 
 // ListAccountsToClear lists the deleted accounts whose data is still there, or

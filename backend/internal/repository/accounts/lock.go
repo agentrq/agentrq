@@ -38,8 +38,8 @@ var holdWait = time.Minute
 // has just seen, and then locks the table too, as a release from before the
 // accounts' lock takes none; ErrHeld when another session keeps one of them.
 //
-// What such a release deleted since this start is then recorded, before a
-// mover takes the table away.
+// What such a release deleted since this start, and root if it made it, is
+// then recorded, before a mover takes the table away.
 func Hold(tx *gorm.DB) error {
 	if tx.Dialector.Name() == "postgres" {
 		return holdPostgres(tx)
@@ -51,7 +51,7 @@ func Hold(tx *gorm.DB) error {
 	if err != nil || !there {
 		return err
 	}
-	return RecordDeletions(tx)
+	return recordLate(tx)
 }
 
 func holdPostgres(tx *gorm.DB) error {
@@ -94,7 +94,15 @@ func holdPostgres(tx *gorm.DB) error {
 	if !there {
 		return nil
 	}
-	return RecordDeletions(tx)
+	return recordLate(tx)
+}
+
+// recordLate keeps what is read from the users table alone.
+func recordLate(tx *gorm.DB) error {
+	if err := RecordDeletions(tx); err != nil {
+		return err
+	}
+	return RecordRoot(tx)
 }
 
 // Share is what a change to an account takes before it touches the store, so

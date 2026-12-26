@@ -276,7 +276,7 @@ func TestChooseAndMigrate(t *testing.T) {
 		}
 		for range 2 {
 			must(t, Migrate(db))
-			must(t, db.AutoMigrate(&model.Workspace{}, &model.ServerRegion{}, &model.AccountDeletion{}))
+			must(t, db.AutoMigrate(&model.Workspace{}, &model.ServerRegion{}, &model.AccountDeletion{}, &model.RootAccount{}))
 		}
 		is("a new server", nil, Users())
 		any("a new server", false)
@@ -359,7 +359,7 @@ func TestMoveRoot(t *testing.T) {
 // those under way; changes do not wait for each other.
 func TestHold(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *gorm.DB) {
-		must(t, db.AutoMigrate(&model.User{}, &model.ServerRegion{}, &model.AccountDeletion{}))
+		must(t, db.AutoMigrate(&model.User{}, &model.ServerRegion{}, &model.AccountDeletion{}, &model.RootAccount{}))
 		change := func(id int64) error {
 			return db.Transaction(func(tx *gorm.DB) error {
 				if err := Share(tx); err != nil {
@@ -455,6 +455,20 @@ func TestHold(t *testing.T) {
 			t.Error("an older release signed up into the table that was moved")
 		}
 		must(t, db.Transaction(Hold)) // nothing left to lock or to record
+	})
+}
+
+// Root made after this start by a release without the accounts' store is on
+// record once the mover holds the accounts, before its row goes.
+func TestHoldRecordsRoot(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		must(t, db.AutoMigrate(&model.User{}, &model.ServerRegion{}, &model.AccountDeletion{}, &model.RootAccount{}))
+		must(t, db.Create(&model.User{ID: rootaccount.ID, Email: rootaccount.Email}).Error)
+		must(t, db.Transaction(Hold))
+		must(t, db.Migrator().DropTable(&model.User{}))
+		if a, err := WithRoot(Users()).Get(db, rootaccount.ID); err != nil || a.Email != rootaccount.Email {
+			t.Errorf("root after the move: %+v, %v", a, err)
+		}
 	})
 }
 

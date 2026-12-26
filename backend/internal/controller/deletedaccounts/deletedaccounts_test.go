@@ -226,3 +226,15 @@ func TestStartWithAScheduleThatDoesNotParse(t *testing.T) {
 		t.Error("went unsaid")
 	}
 }
+
+// A store that cannot be read does not hide what the server recorded itself.
+func TestLoadKeepsWhatWasRead(t *testing.T) {
+	r := &fakeRepo{deletedAt: map[int64]time.Time{1: ago(day)}, fail: map[string]error{"since": errors.New("store down")}}
+	c := newTest(r)
+	if err := c.Load(context.Background()); err == nil {
+		t.Error("the failure went unsaid")
+	}
+	if !c.Has(key(1)) {
+		t.Error("a recorded deletion was dropped")
+	}
+}
