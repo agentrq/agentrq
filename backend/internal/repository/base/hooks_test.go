@@ -83,6 +83,9 @@ func (r *hookRec) hooks() addon.Hooks {
 		ObjectCreated: func(tx *gorm.DB, o addon.Object) error {
 			return r.call(tx, "ObjectCreated", string(o.Type), " ", o.ID, " ", o.UserID)
 		},
+		AgentStarting: func(tx *gorm.DB, s addon.AgentSession) error {
+			return r.call(tx, "AgentStarting", s.ID, " ", s.UserID, " ", s.WorkspaceID, " ", s.MachineID)
+		},
 	}
 }
 

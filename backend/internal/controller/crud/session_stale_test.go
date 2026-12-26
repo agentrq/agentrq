@@ -130,7 +130,7 @@ func TestCreateSessionSaysWhoStartedIt(t *testing.T) {
 	for restart, want := range map[bool]entity.Actor{false: entity.ActorHuman, true: entity.ActorAgent} {
 		env := newMachineTelemetryEnv(t)
 		env.idgen.EXPECT().NextID().Return(int64(500)).AnyTimes()
-		env.repo.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(model.Session{ID: 500, UserID: testUserID, Kind: "claude-code"}, nil)
+		env.repo.EXPECT().CreateSession(gomock.Any(), gomock.Any(), restart).Return(model.Session{ID: 500, UserID: testUserID, Kind: "claude-code"}, nil)
 		if _, err := env.controller.CreateSession(t.Context(), entity.CreateSessionRequest{
 			UserID: testUserIDStr, MachineID: monoflake.ID(11).String(), WorkspaceID: monoflake.ID(70).String(), Kind: "claude-code", Restart: restart,
 		}); err != nil {

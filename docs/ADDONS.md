@@ -241,7 +241,7 @@ func init() {
   that names a license must name its email too.
 - `Hooks` run inside the transaction of the server's own change (a task's
   status, a task moved to another workspace, a deleted task, workspace or
-  Pano doc, …). A hook's error rolls the change back.
+  Pano doc, an agent's start, …). A hook's error rolls the change back.
   `TaskChanged` follows a change of status only, with the task as that
   change left it; `TaskMoved` follows a task moved by a person or by its fork
   merging into the parent, with the workspace it came from. They are set on
@@ -266,6 +266,13 @@ func init() {
   inside one, such as a task, runs none, and neither does a built-in hook,
   which is no one account's. An add-on that was not linked when some were
   made reads those from the server's tables when it starts.
+  `AgentStarting` follows the session of an agent about to be started on a
+  machine, before the machine is asked. An agent started again after it
+  ended runs none, and neither does an agent's sign-in.
+  A hook that refuses a change answers an `*addon.Refusal`: its status and
+  message are the answer of the server's REST API and of its MCP tools, and
+  so what the person or the agent reads. The REST API answers any other error
+  as an internal one, without its text.
   Each add-on's hooks run in the order the add-ons registered.
   An add-on others build on gives them a Go API of its own: Teams'
   (agentrq-pro's `teams` package) has the hooks its changes run and reads and

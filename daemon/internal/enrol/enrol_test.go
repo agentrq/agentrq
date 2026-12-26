@@ -89,6 +89,8 @@ func TestEnrolDistinguishesARejectedCodeFromAServerFault(t *testing.T) {
 		{"bad code", http.StatusBadRequest, `{"error":"code expired"}`, ErrCodeRejected},
 		{"unauthorised", http.StatusUnauthorized, `{"error":"unknown code"}`, ErrCodeRejected},
 		{"not found", http.StatusNotFound, ``, ErrCodeRejected},
+		{"forbidden", http.StatusForbidden, `{"error":{"message":"no more machines","code":403}}`, ErrRefused},
+		{"conflict", http.StatusConflict, `{"error":{"message":"no more machines","code":409}}`, ErrRefused},
 		{"server error", http.StatusInternalServerError, `{"error":"database down"}`, ErrServer},
 		{"bad gateway", http.StatusBadGateway, `<html>proxy</html>`, ErrServer},
 	}
@@ -126,6 +128,8 @@ func TestServerMessageFallsBackToRawText(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{`{"error":"a"}`, "a"},
 		{`{"message":"b"}`, "b"},
+		{`{"error":{"message":"c","code":403}}`, "c"},
+		{`{"error":{"code":403}}`, `{"error":{"code":403}}`},
 		{`plain text`, "plain text"},
 		{``, "no reason given"},
 		{`   `, "no reason given"},

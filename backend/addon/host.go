@@ -18,6 +18,8 @@ const ErrNotFound err = "not found"
 // workspace that takes no new task, a field that is not valid. Status is
 // the HTTP status the server's own REST API answers it with, and Message
 // what it says there. Host answers any other error as it is.
+//
+// A hook answers one too, to refuse a change with a text of its own.
 type Refusal struct {
 	Status  int
 	Message string
