@@ -562,6 +562,8 @@ func TestSendPermissionVerdict_ErrorPaths(t *testing.T) {
 			verdictServer{&fakeWorkspaceServer{}, mcpctrl.ErrBadDecider}, http.StatusBadRequest},
 		{"an extension asking to remember", `{"requestId":"r1","behavior":"allow"}`,
 			verdictServer{&fakeWorkspaceServer{}, mcpctrl.ErrExtensionCannotRemember}, http.StatusBadRequest},
+		{"an agent that takes nothing now", `{"requestId":"r1","behavior":"allow"}`,
+			verdictServer{&fakeWorkspaceServer{}, mcpctrl.ErrVerdictHeld}, http.StatusConflict},
 		{"any other failure", `{"requestId":"r1","behavior":"allow"}`,
 			verdictServer{&fakeWorkspaceServer{}, errPathDBDown}, http.StatusInternalServerError},
 		{"a verdict delivered", `{"requestId":"r1","behavior":"allow"}`, &fakeWorkspaceServer{}, http.StatusOK},
@@ -575,6 +577,9 @@ func TestSendPermissionVerdict_ErrorPaths(t *testing.T) {
 			resp, body := errPathDo(t, app, http.MethodPost, path, tc.body)
 			if resp.StatusCode != tc.want {
 				t.Fatalf("status = %d, want %d (body %s)", resp.StatusCode, tc.want, body)
+			}
+			if tc.want == http.StatusConflict && !strings.Contains(body, `"message":"`+mcpctrl.ErrVerdictHeld.Error()) {
+				t.Errorf("the person is not told what became of the answer: %s", body)
 			}
 		})
 	}
