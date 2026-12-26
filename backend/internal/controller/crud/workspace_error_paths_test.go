@@ -93,8 +93,8 @@ func TestWorkspaceWrites_PassOnFailures(t *testing.T) {
 	t.Run("auto-allowed tools", func(t *testing.T) {
 		e := newTestController(t)
 		notFound(e)
-		err := e.controller.UpdateWorkspaceAutoAllowedTools(ctx, entity.UpdateWorkspaceAutoAllowedToolsRequest{WorkspaceID: 1, Tools: []string{"x"}, UserID: testUserIDStr})
-		wantErrIs(t, "UpdateWorkspaceAutoAllowedTools", err, base.ErrNotFound)
+		_, err := e.controller.AllowWorkspaceTool(ctx, entity.AllowWorkspaceToolRequest{WorkspaceID: 1, Rule: "x", UserID: testUserIDStr})
+		wantErrIs(t, "AllowWorkspaceTool", err, base.ErrNotFound)
 	})
 	t.Run("update: a relative folder", func(t *testing.T) {
 		e := newTestController(t)
@@ -110,7 +110,7 @@ func TestWorkspaceWrites_PassOnFailures(t *testing.T) {
 	t.Run("update: the write", func(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-		e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).Return(model.Workspace{}, errDBDown)
+		e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Workspace{}, errDBDown)
 		_, err := e.controller.UpdateWorkspace(ctx, entity.UpdateWorkspaceRequest{UserID: testUserIDStr, Workspace: entity.Workspace{ID: 1, Name: "ws"}})
 		wantErrIs(t, "UpdateWorkspace", err, errDBDown)
 	})
@@ -132,7 +132,10 @@ func TestUpdateWorkspace_Icon(t *testing.T) {
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 			e.image.EXPECT().ResizeBase64("big", 32, 32).Return("small", tc.resizeErr)
 			var saved model.Workspace
-			e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Workspace) (model.Workspace, error) { saved = m; return m, nil })
+			e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Workspace, _ ...string) (model.Workspace, error) {
+				saved = m
+				return m, nil
+			})
 			e.repo.EXPECT().ListForks(gomock.Any(), int64(1), testUserID).Return(nil, nil)
 			if _, err := e.controller.UpdateWorkspace(context.Background(), entity.UpdateWorkspaceRequest{UserID: testUserIDStr, Workspace: entity.Workspace{ID: 1, Name: "renamed", Icon: "big"}}); err != nil {
 				t.Fatalf("UpdateWorkspace: %v", err)

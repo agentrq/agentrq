@@ -167,8 +167,8 @@ func (c *controller) UpdateRegistration(ctx context.Context, userID, id int64, r
 		if err := applyName(&reg, req.Name); err != nil {
 			return entity.HookRegistration{}, err
 		}
-		// The inputs read above may be encrypted again by now.
-		if err := c.repo.SetHookRegistrationSwitch(ctx, reg.ID, reg.UserID, reg.Name, reg.Enabled); err != nil {
+		reg, err = c.repo.UpdateHookRegistration(ctx, reg, changedRegistration(req)...)
+		if err != nil {
 			return entity.HookRegistration{}, err
 		}
 		auditRegistration(ctx, userID, reg)
@@ -186,17 +186,41 @@ func (c *controller) UpdateRegistration(ctx context.Context, userID, id int64, r
 	}
 	// Inputs not sent are kept, but not one an upgrade dropped; routes not
 	// sent are kept unchecked, though their event may be deleted since.
+	changed := changedRegistration(req)
 	if req.Inputs == nil {
 		req.Inputs = declaredInputs(manifestOf(h), old)
+		if len(req.Inputs) != len(old) {
+			changed = append(changed, "Inputs")
+		}
 	}
 	if err := c.apply(ctx, &reg, h, req, old); err != nil {
 		return entity.HookRegistration{}, err
 	}
-	if err := c.repo.UpdateHookRegistration(ctx, reg); err != nil {
+	reg, err = c.repo.UpdateHookRegistration(ctx, reg, changed...)
+	if err != nil {
 		return entity.HookRegistration{}, err
 	}
 	auditRegistration(ctx, userID, reg)
 	return c.toRegistrationOf(ctx, reg, h, "")
+}
+
+// changedRegistration names the fields req sends: the only ones an update
+// writes, so that a rename never turns a registration back on.
+func changedRegistration(req entity.HookRegistrationRequest) []string {
+	var changed []string
+	if req.Name != nil {
+		changed = append(changed, "Name")
+	}
+	if req.Enabled != nil {
+		changed = append(changed, "Enabled")
+	}
+	if req.Inputs != nil {
+		changed = append(changed, "Inputs")
+	}
+	if req.Routes != nil {
+		changed = append(changed, "Routes")
+	}
+	return changed
 }
 
 // auditRegistration logs a registration's change: which one, and whether it

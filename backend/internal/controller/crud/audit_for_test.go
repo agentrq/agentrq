@@ -86,6 +86,7 @@ func byUser(userID string, more map[string]any) map[string]any {
 
 func TestAudit_Workspaces(t *testing.T) {
 	returnIt := func(_ context.Context, w model.Workspace) (model.Workspace, error) { return w, nil }
+	savedIt := func(_ context.Context, w model.Workspace, _ ...string) (model.Workspace, error) { return w, nil }
 
 	t.Run("create", func(t *testing.T) {
 		l := captureAudit(t)
@@ -104,7 +105,7 @@ func TestAudit_Workspaces(t *testing.T) {
 		l := captureAudit(t)
 		e := newMachineTelemetryEnv(t)
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-		e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(returnIt)
+		e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(savedIt)
 		e.repo.EXPECT().ListForks(gomock.Any(), int64(1), testUserID).Return(nil, nil)
 		if _, err := e.controller.UpdateWorkspace(userCtx(testUserIDStr), entity.UpdateWorkspaceRequest{
 			UserID: testUserIDStr, Workspace: entity.Workspace{ID: 1, Name: "renamed"},
@@ -119,7 +120,7 @@ func TestAudit_Workspaces(t *testing.T) {
 		l := captureAudit(t)
 		e := newMachineTelemetryEnv(t)
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-		e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(returnIt)
+		e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(savedIt)
 		e.repo.EXPECT().ListForks(gomock.Any(), int64(1), testUserID).Return(nil, nil)
 		if _, err := e.controller.UpdateWorkspace(userCtx(testUserIDStr), entity.UpdateWorkspaceRequest{
 			UserID: testUserIDStr, Workspace: entity.Workspace{ID: 1, Name: "ws", AllowAllCommands: true},
@@ -251,7 +252,7 @@ func TestAudit_MachineSettings(t *testing.T) {
 			l := captureAudit(t)
 			e := newMachineTelemetryEnv(t)
 			e.repo.EXPECT().GetMachine(gomock.Any(), int64(9), testUserID).Return(model.Machine{ID: 9, UserID: testUserID, Enabled: true}, nil)
-			e.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Machine) (model.Machine, error) { return m, nil })
+			e.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Machine, _ ...string) (model.Machine, error) { return m, nil })
 			if _, err := e.controller.UpdateMachine(userCtx(testUserIDStr), entity.UpdateMachineRequest{
 				UserID: testUserIDStr, MachineID: b62(9), Name: strPtr("kitchen pi"), SetMaxSessions: true, MaxSessions: tc.limit,
 			}); err != nil {

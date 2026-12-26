@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/mustafaturan/monoflake"
@@ -62,16 +61,8 @@ func (b Tools) Get(ctx context.Context, workspaceID, userID int64, origin string
 }
 
 func (b Tools) AllowAlways(ctx context.Context, workspaceID, userID int64, origin, tool string) error {
-	r, err := b.Repo.GetSiteShare(ctx, workspaceID, userID, origin)
-	if err != nil {
-		return err
-	}
-	var names []string
-	_ = json.Unmarshal([]byte(r.AlwaysAllow), &names)
-	if slices.Contains(names, tool) {
-		return nil
-	}
-	if err := b.Repo.SetSiteShareAlwaysAllow(ctx, r.ID, append(names, tool)); err != nil {
+	added, err := b.Repo.AllowSiteTool(ctx, workspaceID, userID, origin, tool)
+	if err != nil || !added {
 		return err
 	}
 	auditSite(ctx, audit.WorkspaceSiteToolAlwaysAllow, workspaceID, userID, tool).Msg("site tool allowed always")
