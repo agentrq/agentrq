@@ -583,6 +583,11 @@ After the delay, live-update and agent event streams are ended, so their
 clients reconnect to another instance at once. Other requests get up to 15
 seconds to finish, and emails already queued are sent, before the process exits.
 
+In cluster mode, an instance that keeps answering `503` for its accounts after
+a database restart, or a jump of the database's clock, cannot read the list of
+live instances and stays closed until it can: restart that instance, or the
+database if that does not help.
+
 ### Database Health
 
 ```bash
