@@ -2964,12 +2964,15 @@ func (ps *WorkspaceServer) sendClaimedVerdict(ctx context.Context, taskID int64,
 	// ctx may be the very connection that drops; the card is still to be closed.
 	ctx = context.WithoutCancel(ctx)
 	var refused error
-	given := false
+	given := false // a try reached the agent: no later one makes it a failure
 	for {
 		again, err := ps.answerRequest(ctx, taskID, requestID, behavior, origin, decidedBy)
 		switch {
 		case errors.Is(err, ErrRequestUnknown):
 			ps.releaseVerdict(requestID)
+			if given {
+				return refused
+			}
 			return err
 		case errors.Is(err, ErrRequestAnswered):
 			// Its caller's answer never counts, though the held one is given.
@@ -2982,7 +2985,7 @@ func (ps *WorkspaceServer) sendClaimedVerdict(ctx context.Context, taskID int64,
 		switch {
 		case again:
 		case refused == nil && given:
-			return nil // one try reached the agent; a later one is held if it did not
+			return nil
 		default:
 			return cmp.Or(refused, err)
 		}
@@ -3212,15 +3215,17 @@ func (ps *WorkspaceServer) claimVerdict(requestID, behavior string, origin verdi
 }
 
 // finishVerdict lets a claimed request go, and forgets it once answered. It
-// keeps the claim and reports true for another try: the agent came back and
-// told, the session that got the answer, is not where it waits now, or nobody
-// got it and a person answered anew. One step with the coming back, or an agent
-// back in between would never be answered.
+// keeps the claim and reports true for another try: told, the session that got
+// the answer, is not where the agent waits now, since it came back during the
+// try or its turn was taken over, or nobody got it and a person answered anew.
+// One step with the coming back, or an agent back in between would never be
+// answered.
 func (ps *WorkspaceServer) finishVerdict(requestID, told string, answered bool) bool {
 	ps.verdictsInFlightMu.Lock()
 	defer ps.verdictsInFlightMu.Unlock()
 	claim := ps.verdictsInFlight[requestID]
-	if claim.cameBack && ps.askedBy(requestID) != told || !answered && claim.newer != "" {
+	owner := ps.askedBy(requestID)
+	if owner != told && (claim.cameBack || answered && owner != "") || !answered && claim.newer != "" {
 		claim.cameBack = false
 		return true
 	}
