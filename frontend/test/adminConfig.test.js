@@ -266,6 +266,26 @@ describe('AdminConfigView', () => {
     expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved SMTP. It takes effect when the server restarts.'])
   })
 
+  it('saves a block with the revision it was shown at, the last save\'s next', async () => {
+    const [smtp] = blocks()
+    const seen = serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ ...smtp, revision: 'r1' }] }, 200]],
+      [`PUT ${CONFIGS}/smtp`]: [[{ ...smtp, revision: 'r2' }, 200], [{ error: { message: 'the config was changed meanwhile', code: 422 } }, 422]],
+    })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    for (const host of ['one', 'two']) {
+      await type(q(el, 'config-smtp.host'), host)
+      q(el, 'config-save').click()
+      await giveReason()
+      await settle()
+      await nextTick()
+    }
+    expect(seen.slice(1).map((s) => JSON.parse(s.init.body).revision)).toEqual(['r1', 'r2'])
+    expect(el.textContent).toContain('the config was changed meanwhile')
+    expect(q(el, 'config-smtp.host').value).toBe('two')
+  })
+
   it('reads lists and numbers back, and resets an edit', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
     const el = await mount()
