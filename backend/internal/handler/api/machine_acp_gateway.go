@@ -30,8 +30,8 @@ const errAcpGatewayReply err = "machine: unreadable acp-gateway reply"
 // in agentrqd's own file, as custom agents do: these routes only relay the
 // machine page to it, and store nothing.
 func (h *handler) registerMachineAcpGatewayRoutes() {
-	h.router.Get(_routePathMachineAcpGateway, h.getMachineAcpGateway())
-	h.router.Put(_routePathMachineAcpGateway, h.setMachineAcpGateway())
+	h.router.Get(_routePathMachineAcpGateway, h.getMachineAcpGateway()).Name("machine_acp_gateway:read")
+	h.router.Put(_routePathMachineAcpGateway, h.setMachineAcpGateway()).Name("machine_acp_gateway:update")
 }
 
 // getMachineAcpGateway answers the machine's setting, or why there is none to

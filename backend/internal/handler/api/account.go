@@ -25,14 +25,14 @@ import (
 // path they work on the account's.
 func (h *handler) registerAccountRoutes() {
 	r := h.router.Group("/account")
-	r.Get("/settings", h.getAccountSettings())
-	r.Put("/settings", h.updateAccountSettings())
-	r.Get("/presets", h.listWorkspacePresets())
-	r.Post("/presets", h.createWorkspacePreset())
-	r.Put("/presets/:name", h.updateWorkspacePreset())
-	r.Delete("/presets/:name", h.deleteWorkspacePreset())
-	r.Get("/export", h.exportAccountData())
-	r.Delete("", h.deleteAccount())
+	r.Get("/settings", h.getAccountSettings()).Name("account_settings:read")
+	r.Put("/settings", h.updateAccountSettings()).Name("account_settings:update")
+	r.Get("/presets", h.listWorkspacePresets()).Name("account_preset:list")
+	r.Post("/presets", h.createWorkspacePreset()).Name("account_preset:create")
+	r.Put("/presets/:name", h.updateWorkspacePreset()).Name("account_preset:update")
+	r.Delete("/presets/:name", h.deleteWorkspacePreset()).Name("account_preset:delete")
+	r.Get("/export", h.exportAccountData()).Name("account:export")
+	r.Delete("", h.deleteAccount()).Name("account:delete")
 }
 
 // deleteAccount deletes the signed-in person's account and signs them out;

@@ -373,7 +373,7 @@ func (h *handler) registerPublicAuthRoutes() {
 
 func (h *handler) registerProtectedAuthRoutes() {
 	r := h.router.Group("/auth")
-	r.Get("/user", h.getAuthenticatedUser())
+	r.Get("/user", h.getAuthenticatedUser()).Name("auth_user:read")
 }
 
 // refreshCookiePath scopes the refresh cookie to the route that reads it.
@@ -1004,37 +1004,37 @@ func (h *handler) registerWorkspaceRoutes() error {
 	// Account-wide statistics are not under /workspaces: they are not scoped to
 	// one, and hanging them off the collection would read as "stats about the
 	// list of workspaces".
-	h.router.Get("/stats", h.getUserStats())
-	h.router.Get("/stats/latency", h.getTaskLatencyStats(false))
+	h.router.Get("/stats", h.getUserStats()).Name("stats:read")
+	h.router.Get("/stats/latency", h.getTaskLatencyStats(false)).Name("stats_latency:read")
 
 	r := h.router.Group("/workspaces")
-	r.Post("", h.createWorkspace())
-	r.Get("", h.listWorkspaces())
-	r.Post("/supervisor", h.ensureSupervisorWorkspace())
-	r.Get("/:id", h.getWorkspace())
-	r.Get("/:id/token", h.getWorkspaceToken())
-	r.Delete("/:id", h.deleteWorkspace())
-	r.Patch("/:id", h.updateWorkspace())
-	r.Post("/:id/archive", h.archiveWorkspace())
-	r.Post("/:id/forks", h.forkWorkspace())
-	r.Post("/:id/merge", h.mergeFork())
-	r.Post("/:id/unarchive", h.unarchiveWorkspace())
-	r.Post("/:id/reset-id", h.resetWorkspaceID())
-	r.Get("/:id/stats", h.getWorkspaceStats())
-	r.Get("/:id/stats/latency", h.getTaskLatencyStats(true))
-	r.Get("/:id/memories", h.listWorkspaceMemories())
-	r.Get("/:id/memories/:name", h.getWorkspaceMemory())
-	r.Get("/:id/presets", h.listWorkspacePresets())
-	r.Post("/:id/presets", h.createWorkspacePreset())
-	r.Put("/:id/presets/:name", h.updateWorkspacePreset())
-	r.Delete("/:id/presets/:name", h.deleteWorkspacePreset())
+	r.Post("", h.createWorkspace()).Name("workspace:create")
+	r.Get("", h.listWorkspaces()).Name("workspace:list")
+	r.Post("/supervisor", h.ensureSupervisorWorkspace()).Name("workspace:create")
+	r.Get("/:id", h.getWorkspace()).Name("workspace:read")
+	r.Get("/:id/token", h.getWorkspaceToken()).Name("workspace_token:read")
+	r.Delete("/:id", h.deleteWorkspace()).Name("workspace:delete")
+	r.Patch("/:id", h.updateWorkspace()).Name("workspace:update")
+	r.Post("/:id/archive", h.archiveWorkspace()).Name("workspace:archive")
+	r.Post("/:id/forks", h.forkWorkspace()).Name("workspace_fork:create")
+	r.Post("/:id/merge", h.mergeFork()).Name("workspace_fork:merge")
+	r.Post("/:id/unarchive", h.unarchiveWorkspace()).Name("workspace:unarchive")
+	r.Post("/:id/reset-id", h.resetWorkspaceID()).Name("workspace_id:reset")
+	r.Get("/:id/stats", h.getWorkspaceStats()).Name("workspace_stats:read")
+	r.Get("/:id/stats/latency", h.getTaskLatencyStats(true)).Name("workspace_stats_latency:read")
+	r.Get("/:id/memories", h.listWorkspaceMemories()).Name("workspace_memory:list")
+	r.Get("/:id/memories/:name", h.getWorkspaceMemory()).Name("workspace_memory:read")
+	r.Get("/:id/presets", h.listWorkspacePresets()).Name("workspace_preset:list")
+	r.Post("/:id/presets", h.createWorkspacePreset()).Name("workspace_preset:create")
+	r.Put("/:id/presets/:name", h.updateWorkspacePreset()).Name("workspace_preset:update")
+	r.Delete("/:id/presets/:name", h.deleteWorkspacePreset()).Name("workspace_preset:delete")
 	h.registerSkillRoutes(r)
 	h.registerGitSyncRoutes(r)
-	r.Put("/:id/slack", h.setWorkspaceSlackChannel())
-	r.Delete("/:id/slack", h.removeWorkspaceSlackChannel())
-	r.Post("/:id/agent/model", h.setAgentModel())
-	r.Post("/:id/agent/effort", h.setAgentEffort())
-	r.Post("/:id/agent/mode", h.setAgentMode())
+	r.Put("/:id/slack", h.setWorkspaceSlackChannel()).Name("workspace_slack:update")
+	r.Delete("/:id/slack", h.removeWorkspaceSlackChannel()).Name("workspace_slack:delete")
+	r.Post("/:id/agent/model", h.setAgentModel()).Name("workspace_agent_model:update")
+	r.Post("/:id/agent/effort", h.setAgentEffort()).Name("workspace_agent_effort:update")
+	r.Post("/:id/agent/mode", h.setAgentMode()).Name("workspace_agent_mode:update")
 	return nil
 }
 

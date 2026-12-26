@@ -73,9 +73,9 @@ func (r sentryRelay) accepts(envelope []byte) bool {
 // fails, and the relay only when the web app reports. Both take a signed-in
 // user: only their errors are reported.
 func (h *handler) registerSentryRoutes() {
-	h.router.Get("/sentry", h.sentryConfig())
+	h.router.Get("/sentry", h.sentryConfig()).Name("sentry:read")
 	if h.sentry.dsn != nil {
-		h.router.Post("/sentry", h.relaySentry())
+		h.router.Post("/sentry", h.relaySentry()).Name("sentry:create")
 	}
 }
 

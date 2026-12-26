@@ -17,16 +17,16 @@ import (
 )
 
 func (h *handler) registerEventRoutes() {
-	h.router.Post("/events", h.createEvent())
-	h.router.Get("/events", h.listEvents())
-	h.router.Get("/events/:id", h.getEvent())
-	h.router.Patch("/events/:id", h.updateEvent())
-	h.router.Delete("/events/:id", h.deleteEvent())
-	h.router.Post("/events/:id/triggers", h.createEventTrigger())
-	h.router.Get("/events/:id/triggers", h.listEventTriggers())
-	h.router.Patch("/events/:id/triggers/:triggerID", h.updateEventTrigger())
-	h.router.Delete("/events/:id/triggers/:triggerID", h.deleteEventTrigger())
-	h.router.Get("/events/:id/tasks", h.listTasksFromEvent())
+	h.router.Post("/events", h.createEvent()).Name("event:create")
+	h.router.Get("/events", h.listEvents()).Name("event:list")
+	h.router.Get("/events/:id", h.getEvent()).Name("event:read")
+	h.router.Patch("/events/:id", h.updateEvent()).Name("event:update")
+	h.router.Delete("/events/:id", h.deleteEvent()).Name("event:delete")
+	h.router.Post("/events/:id/triggers", h.createEventTrigger()).Name("event_trigger:create")
+	h.router.Get("/events/:id/triggers", h.listEventTriggers()).Name("event_trigger:list")
+	h.router.Patch("/events/:id/triggers/:triggerID", h.updateEventTrigger()).Name("event_trigger:update")
+	h.router.Delete("/events/:id/triggers/:triggerID", h.deleteEventTrigger()).Name("event_trigger:delete")
+	h.router.Get("/events/:id/tasks", h.listTasksFromEvent()).Name("event_task:list")
 }
 
 func (h *handler) createEvent() fiber.Handler {

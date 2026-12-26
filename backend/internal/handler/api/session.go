@@ -31,10 +31,10 @@ const (
 )
 
 func (h *handler) registerSessionRoutes() {
-	h.router.Get(_routePathMachineSessions, h.listSessions())
-	h.router.Get(_routePathSession, h.getSession())
-	h.router.Delete(_routePathSession, h.killSession())
-	h.router.Post(_routePathSessionTerminalTicket, h.terminalTicket())
+	h.router.Get(_routePathMachineSessions, h.listSessions()).Name("machine_session:list")
+	h.router.Get(_routePathSession, h.getSession()).Name("session:read")
+	h.router.Delete(_routePathSession, h.killSession()).Name("session:delete")
+	h.router.Post(_routePathSessionTerminalTicket, h.terminalTicket()).Name("session_terminal:create")
 }
 
 // terminalTicket mints the credential a page presents to the terminal socket.

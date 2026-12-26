@@ -74,6 +74,9 @@ type AddOn struct {
 	// cannot turn on a second. While one is on but does not run, by
 	// ErrNotLicensed or ErrDependencyOff, only root can sign in.
 	SignsIn bool
+	// Authorizes says that Parts has Authz. One add-on that is on may: an
+	// admin cannot turn on a second.
+	Authorizes bool
 	// Check refuses a config the add-on would not start with; nil accepts
 	// any. It runs whether the add-on is on or not, so an admin cannot save
 	// a block that would stop the next start.
@@ -159,6 +162,9 @@ type Host struct {
 	// route answers as not found. A route that takes a workspace id makes it
 	// before it reads or writes anything of that workspace's.
 	CanOpenWorkspace func(ctx context.Context, userID string, workspaceID int64) error
+	// Authorize asks what Authz answers, for a request that names more
+	// objects than its path does; true without an add-on that has Authz.
+	Authorize func(ctx context.Context, r AuthzRequest) (bool, error)
 	// Request is the context a request to one of the add-on's routes runs
 	// in, as the server's own routes make it: the request's deadline, the
 	// signed-in caller, so Caller reads it, and its audit client, so an
@@ -347,11 +353,15 @@ type Host struct {
 // Parts are what an add-on adds to the server. Their zero value adds
 // nothing.
 type Parts struct {
-	// Routes registers routes on the signed-in /api/v1 router.
+	// Routes registers routes on the signed-in /api/v1 router. Name each with
+	// its scope, as in r.Get(path, h).Name("project:read").
 	Routes func(r fiber.Router)
 	// Authn signs people in, in place of the server's own providers. One
 	// add-on's alone: the server refuses to start with two.
 	Authn *Authn
+	// Authz decides what a signed-in person may do. One add-on's alone: the
+	// server refuses to start with two.
+	Authz *Authz
 	// Start begins the add-on's background work, until ctx ends.
 	Start func(ctx context.Context) error
 	// Stop waits for that work to finish, within ctx.

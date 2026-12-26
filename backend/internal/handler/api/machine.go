@@ -44,13 +44,13 @@ func (h *handler) registerPublicMachineRoutes() {
 
 // registerMachineRoutes exposes the routes a signed-in person uses.
 func (h *handler) registerMachineRoutes() {
-	h.router.Post(_routePathMachineCodes, h.createEnrolmentCode())
-	h.router.Get(_routePathMachines, h.listMachines())
-	h.router.Get(_routePathMachines+"/:id", h.getMachine())
-	h.router.Patch(_routePathMachines+"/:id", h.updateMachine())
-	h.router.Delete(_routePathMachines+"/:id", h.deleteMachine())
-	h.router.Post(_routePathMachineUpdate, h.approveMachineUpdate())
-	h.router.Post(_routePathMachineRestart, h.restartDaemon())
+	h.router.Post(_routePathMachineCodes, h.createEnrolmentCode()).Name("machine_code:create")
+	h.router.Get(_routePathMachines, h.listMachines()).Name("machine:list")
+	h.router.Get(_routePathMachines+"/:id", h.getMachine()).Name("machine:read")
+	h.router.Patch(_routePathMachines+"/:id", h.updateMachine()).Name("machine:update")
+	h.router.Delete(_routePathMachines+"/:id", h.deleteMachine()).Name("machine:delete")
+	h.router.Post(_routePathMachineUpdate, h.approveMachineUpdate()).Name("machine_daemon:update")
+	h.router.Post(_routePathMachineRestart, h.restartDaemon()).Name("machine_daemon:restart")
 	h.registerMachineCustomAgentRoutes()
 	h.registerMachineAcpGatewayRoutes()
 }

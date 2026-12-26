@@ -29,9 +29,9 @@ const (
 // machine offers, an API key kept there, and the agent's own login run there
 // as a session whose output the page reads.
 func (h *handler) registerAgentSignInRoutes() {
-	h.router.Get(_routePathAgentSignIn, h.listAgentSignIn())
-	h.router.Put(_routePathAgentSignInKey, h.saveAgentKey())
-	h.router.Post(_routePathStartSignIn, h.startAgentSignIn())
+	h.router.Get(_routePathAgentSignIn, h.listAgentSignIn()).Name("machine_agent_sign_in:list")
+	h.router.Put(_routePathAgentSignInKey, h.saveAgentKey()).Name("machine_agent_key:update")
+	h.router.Post(_routePathStartSignIn, h.startAgentSignIn()).Name("workspace_agent_sign_in:create")
 }
 
 // listAgentSignIn answers how an agent can be signed in on a machine, or the

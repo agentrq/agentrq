@@ -19,9 +19,9 @@ import (
 // session cookie, so a connect is always finished by the account it is for.
 func (h *handler) registerGitHubRoutes() {
 	r := h.router.Group("/github")
-	r.Get("", h.getGitHubConnection())
-	r.Post("/installations", h.connectGitHub())
-	r.Delete("/installations/:id", h.disconnectGitHub())
+	r.Get("", h.getGitHubConnection()).Name("github_connection:read")
+	r.Post("/installations", h.connectGitHub()).Name("github_installation:create")
+	r.Delete("/installations/:id", h.disconnectGitHub()).Name("github_installation:delete")
 }
 
 func (h *handler) getGitHubConnection() fiber.Handler {
