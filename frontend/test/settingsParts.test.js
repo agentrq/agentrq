@@ -35,9 +35,9 @@ describe('SettingsPanel', () => {
   const panel = (props, slots = {}) => q(mount(() => h(SettingsPanel, { title: 'Storage', ...props }, { default: () => 'fields', ...slots })), 'settings-panel')
 
   it('is named by its title, and says its help and intro under it', () => {
-    const el = panel({ help: 'Where files go.' }, { intro: () => h('p', 'A note.') })
+    const el = panel({ help: 'Where files go.', name: 'storage' }, { intro: () => h('p', 'A note.') })
     expect(document.getElementById(el.getAttribute('aria-labelledby')).textContent).toBe('Storage')
-    expect(el.querySelector('header').textContent).toBe('StorageWhere files go.A note.')
+    expect(el.querySelector('header').textContent).toBe('StoragestorageWhere files go.A note.')
     expect(panel({}).querySelector('header p'), 'no empty line without help').toBeNull()
   })
 
@@ -54,6 +54,15 @@ describe('SettingsPanel', () => {
     q(el, 'sticky-actions').querySelector('button').click()
     expect(onSubmit).toHaveBeenCalledTimes(1)
     expect(el.querySelector('form').noValidate, 'the page says what is wrong, not the browser').toBe(true)
+  })
+
+  it('is no form without actions, and never answers to a form inside it', () => {
+    const onSubmit = vi.fn()
+    const submit = (form) => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    expect(panel({ onSubmit }).querySelector('form')).toBeNull()
+    const el = panel({ onSubmit }, { default: () => h('form', { id: 'inner' }), actions: () => 'Save' })
+    submit(el.querySelector('#inner'))
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 
   it('leaves the focus in the field while a button is pressed, and lets a message be selected', () => {
@@ -76,9 +85,10 @@ describe('StickyActions', () => {
 
 describe('SettingsCategory', () => {
   it('is a group named by a heading and described by its help', () => {
-    const group = mount(() => h(SettingsCategory, { title: 'Uploads', help: 'What people attach.' }, () => 'rows')).querySelector('fieldset')
+    const group = mount(() => h(SettingsCategory, { title: 'Uploads', name: 'files.uploads', help: 'What people attach.' }, () => 'rows')).querySelector('fieldset')
     expect(group.firstElementChild.tagName, 'a legend names its fieldset only as the first child').toBe('LEGEND')
     expect(group.querySelector('legend h3').textContent).toBe('Uploads')
+    expect(q(group, 'setting-name').textContent).toBe('files.uploads')
     expect(describedBy(group)).toEqual(['What people attach.'])
   })
 
@@ -113,6 +123,12 @@ describe('SettingRow', () => {
     expect(q(el, 'field-error').getAttribute('role'), 'said aloud with the cursor already in the field').toBe('alert')
     expect(q(el, 'setting-name').textContent).toBe('smtp.port')
     expect(q(el, 'field-error').nextElementSibling.textContent, 'what puts the error right follows it').toBe('Reload')
+  })
+
+  it('keeps a switch beside its label where the panel is narrow', () => {
+    const columns = (props) => q(row(props), 'setting-row').className
+    expect(columns({ beside: true })).toContain(' grid-cols-[minmax(0,1fr)_auto]')
+    expect(columns({})).not.toContain(' grid-cols-')
   })
 
   it('makes an id of its own, and shows nothing it was not given', () => {

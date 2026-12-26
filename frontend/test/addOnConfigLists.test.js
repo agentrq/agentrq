@@ -154,17 +154,17 @@ describe('a list an add-on describes', () => {
 
   it('goes to the first field of an entry just added, and says a long name in full', async () => {
     const { el } = await open({ sources: [source('one')] })
-    expect(q(el, 'config-list-item').querySelector('span').title).toBe('ONE')
+    expect(q(el, 'config-list-item').querySelector('h4').title).toBe('ONE')
     await click(q(el, 'config-list-add'))
     await nextTick()
     expect(document.activeElement).toBe(field(el, 'sources.1.id'))
-    expect(qa(el, 'config-list-item')[1].querySelector('span').hasAttribute('title')).toBe(false)
+    expect(qa(el, 'config-list-item')[1].querySelector('h4').hasAttribute('title')).toBe(false)
   })
 
-  it('stands in a block the add-on names, its settings in the order the add-on gives', async () => {
+  it('stands in a block the add-on names, its settings in the order the add-on gives, those with a heading last', async () => {
     const { el } = await open({ sources: [], enabled: true, area: 'a', hub: { key: 'h' }, zone: 'z' })
-    const all = [...q(el, 'config-panel').querySelectorAll('legend span:first-child, label')].map((e) => e.textContent.trim())
-    expect(all).toEqual(['Enabled', 'Zone', 'Hub', 'Key', 'Mirrored sources', 'Area'])
+    const all = [...q(el, 'config-panel').querySelectorAll('legend, label')].map((e) => e.textContent.trim())
+    expect(all).toEqual(['Enabled', 'Zone', 'Area', 'Hub', 'Key', 'Mirrored sources'])
     expect(q(el, 'config-tab-mirrors').textContent.trim()).toBe('Mirroring')
     expect(q(el, 'config-panel').querySelector('h2').textContent).toBe('Mirroring')
   })
@@ -178,12 +178,12 @@ describe('a list an add-on describes', () => {
     // An entry before it goes: the mark moves up with its own.
     await click(qa(el, 'config-list-remove')[0])
     expect(marked(el)).toEqual(['config-mirrors.sources.0.host'])
-    expect(field(el, 'sources.0.host').closest('[data-test="config-list-item"]').querySelector('span').textContent).toBe('TWO')
+    expect(field(el, 'sources.0.host').closest('[data-test="config-list-item"]').querySelector('h4').textContent).toBe('TWO')
 
     // Its own entry goes: the next one, with the same value, is not marked.
     await click(qa(el, 'config-list-remove')[0])
     expect(marked(el)).toEqual([])
-    expect(q(el, 'config-field-error')).toBeNull()
+    expect(q(el, 'field-error')).toBeNull()
   })
 
   it('orders a group inside a list entry as the add-on says, by a path with no positions', async () => {
@@ -205,8 +205,8 @@ describe('a list an add-on describes', () => {
     const { el, save } = await open({ sources: [source('one')] })
     const list = q(el, 'config-list')
     expect(list.querySelector('legend').textContent).toContain('Mirrored sources')
-    expect(q(list, 'config-help').textContent).toBe('The places mirrored.')
-    expect(q(el, 'config-list-item').querySelector('span').textContent).toBe('ONE')
+    expect(q(list, 'setting-help').textContent).toBe('The places mirrored.')
+    expect(q(el, 'config-list-item').querySelector('h4').textContent).toBe('ONE')
     expect(q(el, 'config-list-remove').getAttribute('aria-label')).toBe('Remove ONE')
     expect(field(el, 'sources.0.password').type).toBe('password')
     expect(field(el, 'sources.0.password').placeholder).toContain('Set.')
@@ -216,7 +216,7 @@ describe('a list an add-on describes', () => {
     expect(q(el, 'config-list-item').textContent).toContain('Its host name.')
 
     await click(q(el, 'config-list-add'))
-    expect(qa(el, 'config-list-item')[1].querySelector('span').textContent).toBe('New source')
+    expect(qa(el, 'config-list-item')[1].querySelector('h4').textContent).toBe('New source')
     expect(qa(el, 'config-list-remove')[1].getAttribute('aria-label')).toBe('Remove new source')
     // A new one has every field, in the order described.
     const ids = [...qa(el, 'config-list-item')[1].querySelectorAll('input[id]')].map((i) => i.id.split('.').at(-1))
@@ -241,7 +241,7 @@ describe('a list an add-on describes', () => {
     const { el } = await open({ sources: ['plain', source('one')] })
     expect(qa(el, 'config-list-item')).toHaveLength(2)
     await click(qa(el, 'config-list-remove')[0])
-    expect(q(el, 'config-list-item').querySelector('span').textContent).toBe('ONE')
+    expect(q(el, 'config-list-item').querySelector('h4').textContent).toBe('ONE')
   })
 
   it('shows each entry\'s callback addresses, filled from its fields', async () => {

@@ -23,7 +23,11 @@ const props = defineProps({
   error: { type: String, default: '' },
   // The control's id, when the page needs to know it; one is made otherwise.
   id: { type: String, default: '' },
+  // A switch, which stays beside its label where the panel is narrow.
+  beside: Boolean,
 })
+
+const COLUMNS = '@min-[40rem]/settings:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]'
 
 const made = useId()
 const id = computed(() => props.id || `setting-${made}`)
@@ -37,12 +41,12 @@ const describedBy = computed(() => [
 
 <template>
   <div data-test="setting-row"
-    class="grid gap-x-10 gap-y-2 py-2.5 @min-[40rem]/settings:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+    class="grid gap-x-10 gap-y-2 py-2.5" :class="[beside && 'grid-cols-[minmax(0,1fr)_auto]', COLUMNS]">
     <!-- Beside its control, the label's line is centred on the control's 42px. -->
     <div class="min-w-0 @min-[40rem]/settings:pt-[9px]">
       <label :for="id" class="block text-sm/6 font-medium text-ink">{{ label }}</label>
       <p v-if="name" data-test="setting-name" class="font-mono text-[10px]/4 text-quiet break-all">{{ name }}</p>
-      <p v-if="help" :id="helpId" class="text-xs/5 text-quiet text-pretty">{{ help }}</p>
+      <p v-if="help" :id="helpId" data-test="setting-help" class="text-xs/5 text-quiet text-pretty">{{ help }}</p>
     </div>
     <div class="min-w-0">
       <slot :id="id" :describedBy="describedBy" :invalid="!!error" />
