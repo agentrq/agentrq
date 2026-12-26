@@ -36,6 +36,14 @@ var fastMembers = Timings{
 	Stale:      time.Minute,
 }
 
+// handMembers are fastMembers for a member driven by hand: a busy machine
+// takes longer between two steps than the loops' Tick and Live allow.
+func handMembers() Timings {
+	t := fastMembers
+	t.Tick, t.Live = 10*time.Second, time.Minute
+	return t
+}
+
 const errFlaky err = "flaky: refused"
 
 // membersLockKey is the repository's members lock, which tests look for

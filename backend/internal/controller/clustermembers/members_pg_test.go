@@ -285,12 +285,12 @@ func TestFenceWhenBeatsFail(t *testing.T) {
 // one in force, and nothing else.
 func TestCleanupDeletesOnlyStaleRows(t *testing.T) {
 	dsn := freshPostgres(t)
-	timings := fastMembers
-	timings.Stale = 2 * time.Second
+	timings := handMembers()
+	timings.Stale = 30 * time.Minute
 	a := newMember(t, dsn, "a", timings)
 	db := a.pool.DB
 	if _, err := db.Exec(`INSERT INTO cluster_instances (instance_id, upstream_addr, internal_addr, started_at, last_seen) VALUES
-('stale', 's:1', 's:2', now() - interval '1 hour', now() - interval '3 seconds'),
+('stale', 's:1', 's:2', now() - interval '1 hour', now() - interval '1 hour'),
 ('quiet', 'q:1', 'q:2', now() - interval '1 hour', now() - interval '1 second')`); err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestCleanupDeletesOnlyStaleRows(t *testing.T) {
 // earliest waiting one.
 func TestMembersAnswersCurrentAndNext(t *testing.T) {
 	dsn := freshPostgres(t)
-	a := newMember(t, dsn, "a", fastMembers)
+	a := newMember(t, dsn, "a", handMembers())
 	ctx := context.Background()
 	v, err := a.Members(ctx)
 	if err != nil || v.Current != nil || v.Next != nil || v.Now.IsZero() {
@@ -402,7 +402,7 @@ func TestMembersAnswersCurrentAndNext(t *testing.T) {
 // and publishes nothing.
 func TestFailuresDropTheLock(t *testing.T) {
 	dsn := freshPostgres(t)
-	a := newMember(t, dsn, "a", fastMembers)
+	a := newMember(t, dsn, "a", handMembers())
 	ctx := context.Background()
 	db := a.pool.DB
 	exec := func(q string) {
@@ -412,6 +412,15 @@ func TestFailuresDropTheLock(t *testing.T) {
 		}
 	}
 	lists := func() int { return len(readLists(t, db)) }
+	// lead is a.lead once a dropped session's lock is free: the server lets
+	// go of it a moment after the drop, and a try before then takes nothing.
+	lead := func() {
+		t.Helper()
+		if !a.holding.Load() {
+			waitFor(t, "the lock free", func() bool { n, _ := lockHolders(t, db); return n == 0 })
+		}
+		a.lead(ctx)
+	}
 
 	// No session, or one that cannot lock: no lock.
 	a.pool.failConn.Store(true)
@@ -442,7 +451,7 @@ func TestFailuresDropTheLock(t *testing.T) {
 		}
 		was := lists()
 		exec(q)
-		a.lead(ctx)
+		lead()
 		exec(undo)
 		if a.holding.Load() || lists() != was {
 			t.Errorf("%s: holding %v, lists %d then %d", name, a.holding.Load(), was, lists())
@@ -458,7 +467,7 @@ func TestFailuresDropTheLock(t *testing.T) {
 	failing("the commit refused", `CREATE CONSTRAINT TRIGGER refuse AFTER INSERT ON cluster_member_lists DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse()`, `DROP TRIGGER refuse ON cluster_member_lists`)
 
 	// A first list, then a broken newest one.
-	a.lead(ctx)
+	lead()
 	if !a.holding.Load() || lists() != 1 {
 		t.Fatalf("no first list: holding %v, %d lists", a.holding.Load(), lists())
 	}
@@ -469,7 +478,7 @@ func TestFailuresDropTheLock(t *testing.T) {
 	// The cleanup's deletes, each refused.
 	cleanup := func(name, q, undo string) {
 		t.Helper()
-		a.lead(ctx)
+		lead()
 		if !a.holding.Load() {
 			t.Fatalf("%s: no lock", name)
 		}
@@ -485,12 +494,13 @@ func TestFailuresDropTheLock(t *testing.T) {
 	cleanup("the lists' delete refused", `CREATE TRIGGER refuse BEFORE DELETE ON cluster_member_lists FOR EACH STATEMENT EXECUTE FUNCTION refuse()`, `DROP TRIGGER refuse ON cluster_member_lists`)
 
 	// A session that dies under the holder: the next lead fails, and lets go.
-	a.lead(ctx)
+	lead()
 	_, pids := lockHolders(t, db)
 	if len(pids) != 1 {
 		t.Fatalf("%d sessions hold the lock", len(pids))
 	}
-	exec(`SELECT pg_terminate_backend(` + strconv.Itoa(pids[0]) + `)`)
+	// With a timeout it answers once the session is gone, not once signalled.
+	exec(`SELECT pg_terminate_backend(` + strconv.Itoa(pids[0]) + `, 10000)`)
 	a.lead(ctx)
 	if a.holding.Load() {
 		t.Error("held the lock of a dead session")
@@ -499,9 +509,7 @@ func TestFailuresDropTheLock(t *testing.T) {
 	// A list is never published empty: with no live instance, nothing.
 	exec(`DELETE FROM cluster_member_lists`)
 	exec(`UPDATE cluster_instances SET last_seen = now() - interval '1 hour'`)
-	// Under load a call can pass its tick and drop the lock: lead again
-	// until one holds it through, then nothing was published.
-	waitFor(t, "a lead that holds the lock", func() bool { a.lead(ctx); return a.holding.Load() })
+	lead()
 	if lists() != 0 || !a.holding.Load() {
 		t.Errorf("an empty list: %d lists, holding %v", lists(), a.holding.Load())
 	}
@@ -584,10 +592,13 @@ func TestDrainStopsAtItsContext(t *testing.T) {
 // instance gone.
 func TestRefuseALiveInstanceWithTheSameID(t *testing.T) {
 	dsn := freshPostgres(t)
-	live := startMember(t, dsn, "x1", fastMembers)
+	// x1 counts as live however long a busy machine keeps its loop from beating.
+	patient := fastMembers
+	patient.Live = time.Minute
+	live := startMember(t, dsn, "x1", patient)
 	waitMembers(t, 5*time.Second, "x1 beats", live.started.Load)
 	start := func(self entity.ClusterMember) error {
-		ms, err := join(context.Background(), membersPool(t, dsn), self, fastMembers, newFakeMetrics())
+		ms, err := join(context.Background(), membersPool(t, dsn), self, patient, newFakeMetrics())
 		if ms != nil {
 			ms.watchdog.Stop()
 		}
@@ -707,7 +718,7 @@ func TestATakenIDFencesAndNeverFlaps(t *testing.T) {
 // with the database's clock.
 func TestInstancesAnswersTheLiveBeats(t *testing.T) {
 	dsn := freshPostgres(t)
-	a := newMember(t, dsn, "a", fastMembers)
+	a := newMember(t, dsn, "a", handMembers())
 	ctx := context.Background()
 	if err := a.beat(ctx); err != nil {
 		t.Fatal(err)
