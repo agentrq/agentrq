@@ -553,7 +553,7 @@ func TestTheOtherKeyGoesWhereTheKeyGoes(t *testing.T) {
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			if call, ok := n.(*ast.CallExpr); ok {
-				if fun := types.ExprString(call.Fun); fun == "security.SecretFingerprint" || fun == "keepTokenKeys" {
+				if types.ExprString(call.Fun) == "security.SecretFingerprint" {
 					return false
 				}
 			}
