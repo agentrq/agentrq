@@ -321,6 +321,8 @@ describe('serveOpenedAttachment', () => {
     const down = { status: 502 }
     await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl: answers(down), caches: store('cached') })).resolves.toBe('cached')
     await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl: answers(down), caches: store() })).resolves.toBe(down)
+    const renewed = answers({ status: 401 }, { ok: true, status: 200 }, down)
+    await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl: renewed, caches: store('cached') })).resolves.toBe('cached')
   })
 
   it('renews an aged-out session and asks again', async () => {

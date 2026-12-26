@@ -199,7 +199,11 @@ export async function touchCacheEntry({ cacheName, request, response, storage = 
  *   cache within its budget
  */
 export async function serveOpenedAttachment(request, { cacheNames, fetchImpl = fetch, caches = globalThis.caches, waitUntil = () => {}, afterStore = async () => {} }) {
-  const kept = (answer) => {
+  const kept = async (answer) => {
+    if (answer.status >= 500) {
+      const cache = await caches.open(cacheNames[0]);
+      return (await cache.match(request.url)) ?? answer;
+    }
     if (answer.status === 200 && withinSizeCap(answer)) {
       waitUntil(touchCacheEntry({ cacheName: cacheNames[0], request: request.url, response: answer.clone(), storage: caches })
         .then(() => afterStore(cacheNames[0])));
@@ -209,14 +213,10 @@ export async function serveOpenedAttachment(request, { cacheNames, fetchImpl = f
   let response;
   try {
     response = await fetchImpl(request);
-    if (response.status >= 500) {
-      const cache = await caches.open(cacheNames[0]);
-      return (await cache.match(request.url)) ?? response;
-    }
-    if (response.status !== 401) return kept(response);
+    if (response.status !== 401) return await kept(response);
     const refreshUrl = `${request.url.split('/api/v1/')[0]}/api/v1/auth/refresh`;
     const refresh = await fetchImpl(refreshUrl, { method: 'POST', credentials: 'same-origin' });
-    if (refresh.ok) return kept(await fetchImpl(request));
+    if (refresh.ok) return await kept(await fetchImpl(request));
     if (refresh.status === 401) await Promise.all(cacheNames.map((name) => caches.delete(name)));
     return response;
   } catch {

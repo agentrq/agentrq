@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { onForgetPerson } from '../utils/personState'
+import { PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from '../utils/personCaches'
 import { ref } from 'vue'
 import { API_BASE_URL } from '../api'
 
@@ -23,12 +24,24 @@ async function fetchVAPIDPublicKey() {
   return data.publicKey || null
 }
 
+// One still waiting to be dropped is somebody else's: it goes before theirs is
+// made, or a later sign-in would take theirs for it.
+async function finishDrop(registration) {
+  if (!await Promise.resolve(globalThis.caches?.has(PUSH_DROP_CACHE)).catch(() => false)) return true
+  const old = await registration.pushManager.getSubscription()
+  if (old && (await old.unsubscribe()) === false) return false
+  await caches.delete(PUSH_DROP_CACHE)
+  await caches.delete(PUSH_LAPSED_CACHE)
+  return true
+}
+
 async function getOrCreateBrowserSubscription(publicKey) {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') return null
   try {
     const reg = await getServiceWorkerRegistration()
+    if (!await finishDrop(reg)) return null
     const existing = await reg.pushManager.getSubscription()
     if (existing) return existing
     return await reg.pushManager.subscribe({
