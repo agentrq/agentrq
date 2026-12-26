@@ -48,6 +48,10 @@ func idTime(id int64) (time.Time, bool) {
 	return idEpoch.Add(since), true
 }
 
+// agentParents is from when a task an agent made can have files and a parent
+// that is not its schedule.
+var agentParents = time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+
 // flatClaim is who names one flat file: the account of the earliest row that
 // does, and whether another's does too.
 type flatClaim struct {
@@ -99,7 +103,7 @@ func (r *repository) ClaimFlatAttachments(ctx context.Context, files []model.Fla
 
 	claims := map[string]flatClaim{}
 	for _, q := range []*gorm.DB{
-		r.conn(ctx).Unscoped().Model(&model.Task{}).Select("id, parent_id, user_id, created_at, attachments"),
+		r.conn(ctx).Unscoped().Model(&model.Task{}).Select("id, parent_id, user_id, created_by, created_at, attachments"),
 		r.conn(ctx).Unscoped().Model(&model.Message{}).Select("messages.id, tasks.user_id, messages.created_at, messages.attachments").
 			Joins("JOIN tasks ON tasks.id = messages.task_id"),
 	} {
@@ -116,7 +120,9 @@ func (r *repository) ClaimFlatAttachments(ctx context.Context, files []model.Fla
 
 	records := make([]model.FlatAttachment, 0, len(saved))
 	nobody := -queued // those go, so are not kept
-	for id, at := range saved {
+	// In one order, so two servers starting at once never wait for each other.
+	for _, id := range slices.Sorted(maps.Keys(saved)) {
+		at := saved[id]
 		c, named := claims[id]
 		rec := model.FlatAttachment{ID: id}
 		if named {
@@ -153,7 +159,7 @@ func (r *repository) removeQueuedFlat(ctx context.Context, wanted map[string]tim
 			}
 		}
 	}
-	return len(ids), keepFiles(r.conn(ctx), time.Now().UTC(), map[string][]string{model.FileStoreAttachments: slices.Collect(maps.Keys(ids))})
+	return len(ids), keepFiles(r.conn(ctx), time.Now().UTC(), map[string][]string{model.FileStoreAttachments: slices.Sorted(maps.Keys(ids))})
 }
 
 // claimRows adds to claims what the rows q reads name of wanted.
@@ -165,9 +171,9 @@ func claimRows(q *gorm.DB, wanted map[string]time.Time, claims map[string]flatCl
 	defer rows.Close()
 	for rows.Next() {
 		var row struct {
-			ID, ParentID, UserID int64
-			CreatedAt            time.Time
-			Attachments          string
+			ID, ParentID, UserID   int64
+			CreatedBy, Attachments string
+			CreatedAt              time.Time
 		}
 		if err := q.ScanRows(rows, &row); err != nil {
 			return err
@@ -187,6 +193,9 @@ func claimRows(q *gorm.DB, wanted map[string]time.Time, claims map[string]flatCl
 				made = t
 			}
 			parent, _ := idTime(row.ParentID)
+			if row.CreatedBy == "agent" && !made.Before(agentParents) {
+				parent = time.Time{} // not a scheduler's to say
+			}
 			c, named := claims[a.ID]
 			shared := c.shared || named && c.userID != row.UserID
 			if !named || made.Before(c.made) {

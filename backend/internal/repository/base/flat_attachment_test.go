@@ -126,6 +126,12 @@ func TestClaimFlatAttachments_Schedules(t *testing.T) {
 			run   = mintedID(dbT0, 2) // only a run is left of its schedule
 			both  = mintedID(dbT0, 3) // a run's, and another account's parent says so too
 			old   = mintedID(dbT0, 4) // a run of a task made long after the file
+			early = mintedID(dbT0, 5) // a run of an agent's schedule
+			since = mintedID(dbT0, 6) // an agent's task, its parent later than tasks could have one
+		)
+		var (
+			// After agentParents, which is after dbT0.
+			now = id(60*day, 30)
 		)
 		mustCreate(t, db,
 			&model.Task{ID: id(0, 20), UserID: 10, WorkspaceID: 1, CreatedAt: dbT0.Add(day), Attachments: named(fired)},
@@ -133,8 +139,10 @@ func TestClaimFlatAttachments_Schedules(t *testing.T) {
 			&model.Task{ID: id(2*time.Hour, 23), ParentID: id(0, 24), UserID: 20, WorkspaceID: 2, CreatedAt: dbT0.Add(2 * time.Hour), Attachments: named(both)},
 			&model.Task{ID: id(day, 25), ParentID: id(0, 26), UserID: 10, WorkspaceID: 1, CreatedAt: dbT0.Add(day), Attachments: named(both)},
 			&model.Task{ID: id(day, 27), ParentID: id(day/2, 28), UserID: 10, WorkspaceID: 1, CreatedAt: dbT0.Add(day), Attachments: named(old)},
+			&model.Task{ID: id(day, 29), ParentID: id(0, 31), UserID: 10, WorkspaceID: 1, CreatedBy: "agent", CreatedAt: dbT0.Add(day), Attachments: named(early)},
+			&model.Task{ID: now, ParentID: id(0, 32), UserID: 10, WorkspaceID: 1, CreatedBy: "agent", CreatedAt: dbT0.Add(60 * day), Attachments: named(since)},
 		)
-		ids := []string{fired, run, both, old}
+		ids := []string{fired, run, both, old, early, since}
 		var files []model.FlatFile
 		for _, f := range ids {
 			files = append(files, model.FlatFile{ID: f, Saved: dbT0})
@@ -142,7 +150,7 @@ func TestClaimFlatAttachments_Schedules(t *testing.T) {
 		if err := r.ClaimFlatAttachments(ctx, files); err != nil {
 			t.Fatal(err)
 		}
-		want := []int64{10, 10, 0, 0}
+		want := []int64{10, 10, 0, 0, 10, 0}
 		if got := ownersOf(t, r, ids...); !slices.Equal(got, want) {
 			t.Errorf("owners %v, want %v", got, want)
 		}
@@ -297,6 +305,40 @@ func TestCountRuns(t *testing.T) {
 		n, err := r.CountRuns(context.Background(), 1, 10)
 		if err != nil || n != 1 {
 			t.Errorf("%d runs, %v: want the account's one, wherever it is", n, err)
+		}
+	})
+}
+
+// Two servers starting on one database at once both record the older files.
+func TestClaimFlatAttachments_TwoStartsAtOnce(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite takes one writer at a time")
+		}
+		migrateAll(t, db)
+		var files []model.FlatFile
+		var queued []model.DeletedFile
+		for i := range 2000 {
+			id := mintedID(dbT0, int64(i))
+			files = append(files, model.FlatFile{ID: id, Saved: dbT0})
+			queued = append(queued, model.DeletedFile{Store: model.FileStoreAttachments, StorageKey: "w-a/b/" + id, CreatedAt: dbT0})
+		}
+		for range 5 {
+			for _, m := range []any{&model.FlatAttachment{}, &model.DeletedFile{}} {
+				if err := db.Where("1 = 1").Delete(m).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.CreateInBatches(queued, 500).Error; err != nil {
+				t.Fatal(err)
+			}
+			errs := make(chan error, 2)
+			for range 2 {
+				go func() { errs <- r.ClaimFlatAttachments(context.Background(), files) }()
+			}
+			if err := errors.Join(<-errs, <-errs); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 }
