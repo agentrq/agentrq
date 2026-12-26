@@ -13,10 +13,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/handler/authzanswer"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 
 	"github.com/gorilla/websocket"
@@ -432,6 +434,9 @@ func TestAnOpenTerminalClosesForAPersonKeptOut(t *testing.T) {
 
 // An add-on's no keeps a terminal shut, and closes one that is open.
 func TestATerminalTheAddOnRefuses(t *testing.T) {
+	// The other doors' answer for what is not there, which this one's must be.
+	notThere := httptest.NewRecorder()
+	authzanswer.NotFound(notThere)
 	for want, err := range map[int]error{
 		http.StatusNotFound:           authz.ErrForbidden, // as one that is not there
 		http.StatusServiceUnavailable: fmt.Errorf("%w: down", authz.ErrUnavailable),
@@ -441,6 +446,9 @@ func TestATerminalTheAddOnRefuses(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 		if w.Code != want {
 			t.Errorf("%v: %d, want %d", err, w.Code, want)
+		}
+		if want == http.StatusNotFound && (w.Body.String() != notThere.Body.String() || !reflect.DeepEqual(w.Header(), notThere.Header())) {
+			t.Errorf("refused: %q %v, want %q %v", w.Body, w.Header(), notThere.Body, notThere.Header())
 		}
 	}
 
