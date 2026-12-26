@@ -1,0 +1,20 @@
+7[r8[?25h[?25l[?2004h[?2031h[?1004h
+[38;2;255;107;128m─────────────────────────────────────────────[m
+  [38;2;255;107;128;1mWARNING: Loading development channels[m
+
+  --dangerously-load-development-channels
+  is for local channel development only. Do
+  not use this option to run channels you
+  have downloaded off the internet.
+
+  Please use --channels to run a list of
+  approved channels.
+
+  [38;2;168;168;168mChannels: server:agentrq-workspace[m
+
+  [38;2;177;185;249m❯ [5G[38;2;168;168;168m1. [38;2;177;185;249mI am using this for local[m
+[8G[38;2;177;185;249mdevelopment[m
+    [38;2;168;168;168m2. [mExit
+
+  [38;2;168;168;168menter to confirm · [22Gesc to cancel[m
+[3G[5A[>0q[?u]7501;?[c

@@ -43,6 +43,16 @@ func TestDevChannelPrompt(t *testing.T) {
 		// terminal does: it repaints the menu over the first paint.
 		{"repainted for a viewer", 100, recording(t, "testdata/devchannel-repaint.bin"),
 			[]string{"server:agentrq-workspace"}, true},
+		// Claude Code 2.1.358 on a 45×16 terminal, as a phone's: the title is
+		// off the top and the choice is on two rows.
+		{"a phone's terminal", 45, recording(t, "testdata/devchannel-narrow.bin"),
+			[]string{"server:agentrq-workspace"}, true},
+		{"Exit first and selected", 100,
+			[]byte("WARNING: Loading development channels\r\nChannels: server:agentrq-workspace\r\n\r\n❯ 1. Exit\r\n  2. I am using this for local development\r\n\r\nEnter to confirm"),
+			[]string{"server:agentrq-workspace"}, false},
+		{"choices without numbers", 100,
+			[]byte("WARNING: Loading development channels\r\nChannels: server:agentrq-workspace\r\n\r\n❯ I am using this for local development\r\n  Exit"),
+			[]string{"server:agentrq-workspace"}, true},
 		{"wrapped by the terminal", 40,
 			[]byte("WARNING: Loading development channels\r\nChannels: server:a-very-long-workspace-server-name\r\n\r\n❯ 1. I am using this for local development\r\n  2. Exit"),
 			[]string{"server:a-very-long-workspace-server-name"}, true},
@@ -67,7 +77,11 @@ func TestDevChannelPrompt(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			s := NewScreen(c.cols, 30)
+			rows := 30
+			if c.cols == 45 {
+				rows = 16 // as recorded
+			}
+			s := NewScreen(c.cols, rows)
 			if _, err := s.Write(c.out); err != nil {
 				t.Fatal(err)
 			}

@@ -33,15 +33,30 @@ func (s *Screen) ModelSwitchPrompt() bool {
 // a non-breaking space, which \s does not match.
 var choiceSelected = regexp.MustCompile(`^❯[\s\x{00A0}]*\d+\.[\s\x{00A0}]`)
 
+// confirming reports whether the last lines with any text, up to a blank one,
+// are the "Enter to confirm" Claude Code ends a question with: a narrow
+// terminal wraps it.
+func confirming(lines []string) bool {
+	last := ""
+	for i := len(lines) - 1; i >= 0 && (lines[i] != "" || last == ""); i-- {
+		last = lines[i]
+	}
+	return strings.HasPrefix(strings.ToLower(last), "enter to confirm")
+}
+
 // Asking reports whether Claude Code shows a question waiting for a person:
-// one of its numbered choices selected, as a permission or a switch asks.
+// one of its numbered choices selected, as a permission or a switch asks, or
+// one without numbers, as "Trust this folder?", over an "Enter to confirm".
 func (s *Screen) Asking() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, line := range s.linesLocked() {
-		if choiceSelected.MatchString(strings.TrimSpace(line)) {
+	lines := s.linesLocked()
+	marked := false
+	for _, line := range lines {
+		if choiceSelected.MatchString(line) {
 			return true
 		}
+		marked = marked || strings.HasPrefix(line, "❯")
 	}
-	return false
+	return marked && confirming(lines)
 }
