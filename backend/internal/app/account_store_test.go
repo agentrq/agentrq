@@ -334,6 +334,20 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 			}
 		})
 	}
+	// Its license over, an add-on that also signs people in is on and not
+	// built. No line of the start says to turn it off.
+	lapsed := addontest.AccountsAddOn()
+	lapsed.SignsIn = true
+	lapsed.Build = func(addon.Host) (addon.Parts, error) { return addon.Parts{}, addon.ErrNotLicensed }
+	withAddOns(t, lapsed)
+	log.Reset()
+	during(true, func(a *App) {
+		rootIn(a)
+		if got := log.String(); strings.Contains(got, "Turn it off for") || !strings.Contains(got, "turning it off brings nobody back") || !strings.Contains(got, "first make one start") {
+			t.Errorf("a start with the license over:\n%s", got)
+		}
+	})
+	withAddOns(t, addontest.AccountsAddOn())
 	// Turned on again, everybody is as they were.
 	during(true, func(a *App) {
 		if res := p.signIn(t, a, "ada@example.com"); !signedInTo(res) {
