@@ -14,7 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 
-	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -29,8 +29,6 @@ type daemonRecorder interface {
 	RecordAvailableVersion(ctx context.Context, req entity.RecordAvailableVersionRequest) error
 	RecordMachineVersion(ctx context.Context, req entity.RecordMachineVersionRequest) error
 	ReconcileSessions(ctx context.Context, req entity.ReconcileSessionsRequest) (*entity.ReconcileSessionsResponse, error)
-	StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error)
-	StartedAgain(ctx context.Context, sessionID string) error
 	RecordForkDirectory(ctx context.Context, req entity.RecordForkDirectoryRequest) error
 	RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) error
 	RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error)
@@ -52,7 +50,7 @@ type notifier func(userID string, evt eventbus.Event)
 // newer daemon is ignored: dropping the socket over one would turn every
 // addition to the protocol into a breaking change for daemons already in the
 // field, and would take the machine's other sessions down with it.
-func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, again *startAgain) func(context.Context, *machine.Session, wire.Frame) error {
+func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, again *agentlaunch.Restarter) func(context.Context, *machine.Session, wire.Frame) error {
 	return func(ctx context.Context, s *machine.Session, f wire.Frame) error {
 		if f.Type != wire.TypeControl {
 			// Terminal traffic. Copied to whoever is watching and not read:
@@ -168,21 +166,11 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 		// Only a terminal state ends a session. Writing an end time for
 		// "running" would make every session look finished the moment it
 		// started.
-		var ended *entity.SessionView
-		var unread error
 		if machine.SessionTerminal(st.State) {
 			now := time.Now()
 			req.EndedAt = &now
-			ended, unread = again.ended(ctx, rec, s.Identity, int64(st.SessionID))
-			req.Again = ended != nil
 		}
-		// Recording the end deletes the row, which may be one to start again:
-		// left, the next heartbeat ends it either way.
-		if unread != nil {
-			zlog.Warn().Err(unread).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not read whether the session starts again")
-		} else if err := rec.UpdateSessionState(ctx, req); err != nil {
-			zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not record session state")
-		}
+		ended := again.RecordState(ctx, s.Identity, int64(st.SessionID), req, rec.UpdateSessionState)
 		// The folder a daemon made for a fork is the fork's from now on.
 		if st.State == machine.SessionRunning && st.Dir != "" {
 			if err := rec.RecordForkDirectory(ctx, entity.RecordForkDirectoryRequest{
@@ -193,7 +181,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 		}
 		announceSession(notify, s.Identity, req, st)
 		if ended != nil {
-			again.start(rec, s.Identity, *ended, notify)
+			again.Start(s.Identity, *ended, sessionAnnouncer(notify, s.Identity))
 		}
 		return nil
 	}
@@ -289,7 +277,7 @@ func recordActivity(ctx context.Context, rec daemonRecorder, machineID int64, ac
 //
 // scoped is a daemon whose list is this machine's alone; see
 // wire.CapabilityProfileSessions.
-func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, scoped bool, send func(wire.Frame) error, notify notifier, again *startAgain, running []uint64) {
+func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, scoped bool, send func(wire.Frame) error, notify notifier, again *agentlaunch.Restarter, running []uint64) {
 	ids := make([]int64, 0, len(running))
 	for _, sid := range running {
 		ids = append(ids, int64(sid))
@@ -299,8 +287,8 @@ func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, sco
 		UserID:    id.UserID,
 		Running:   ids,
 		Scoped:    scoped,
-		TokenKey:  again.tokenKey(),
-		InUse:     again.inUse,
+		TokenKey:  again.TokenKey(),
+		InUse:     again.InUse,
 	})
 	if err != nil {
 		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not reconcile sessions")
@@ -313,33 +301,9 @@ func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, sco
 	for _, sid := range res.Stop {
 		zlog.Warn().Int64("machine_id", id.MachineID).Int64("session", sid).
 			Msg("[machine] stopping a session the server would not take back")
-		stopOnMachine(id, sid, send)
+		machine.StopSession(id.MachineID, sid, send)
 	}
-	for _, v := range res.Stale {
-		if !stopOnMachine(id, monoflake.IDFromBase62(v.ID).Int64(), send) {
-			continue
-		}
-		if _, said := again.stopped.LoadOrStore(v.ID, true); !said {
-			audit.SuccessFromContext(ctx, audit.MachineTerminalStop).Str("user_id", monoflake.ID(id.UserID).String()).
-				Str("workspace_id", v.WorkspaceID).Str("machine_id", v.MachineID).Str("session_id", v.ID).
-				Str("cause", "secret_replaced").Msg("terminal stopped, the secret of its token was replaced")
-		}
-	}
-	for _, v := range res.Ended {
-		again.start(rec, id, v, notify)
-	}
-}
-
-// stopOnMachine asks the daemon on the socket to kill one of its sessions.
-func stopOnMachine(id machine.Identity, sid int64, send func(wire.Frame) error) bool {
-	// Neither can fail: a plain struct, and a control message with its op.
-	body, _ := json.Marshal(wire.KillSession{SessionID: uint64(sid)})
-	frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpKillSession, Body: body})
-	if err := send(frame); err != nil {
-		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not stop a session; asked again at the next heartbeat")
-		return false
-	}
-	return true
+	again.Reconciled(ctx, id, res, send, sessionAnnouncer(notify, id))
 }
 
 // recordAvailable stores what a daemon says it could update to.
@@ -382,6 +346,14 @@ func announceVersion(notify notifier, id machine.Identity, version string) {
 			"online":  true,
 		},
 	})
+}
+
+// sessionAnnouncer announces the states of a machine's sessions that no frame
+// of its daemon carried.
+func sessionAnnouncer(notify notifier, id machine.Identity) agentlaunch.Announce {
+	return func(sessionID string, st wire.SessionState) {
+		announceSession(notify, id, entity.UpdateSessionStateRequest{SessionID: sessionID}, st)
+	}
 }
 
 // announceSession tells the browser a session changed state.

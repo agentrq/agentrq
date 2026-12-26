@@ -1080,7 +1080,7 @@ func New(cfg Config) (*App, error) {
 			// Workspace 0: a machine belongs to an account, not a workspace,
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
-		}, newStartAgain(cfg, launcher.StartAgain)),
+		}, newRestarter(cfg, crudCtrl, launcher)),
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
@@ -1248,6 +1248,16 @@ func newLauncher(cfg Config, d hosts.Deployment, c agentlaunch.Crud, agents agen
 		ACPEnabled: func(v string) bool { return v == "1" },
 		License:    cfg.LicenseSvc,
 	}
+}
+
+// newRestarter builds what starts agents again after their secret is replaced.
+func newRestarter(cfg Config, sessions agentlaunch.RestartSessions, l *agentlaunch.Launcher) *agentlaunch.Restarter {
+	return agentlaunch.NewRestarter(agentlaunch.RestarterParams{
+		Config: cfg.AppConfig, Secret: cfg.Auth.MCPJWTSecret, Sessions: sessions, Launch: l.StartAgain,
+		Fingerprint: func(secret string) string {
+			return security.SecretFingerprint(cfg.Auth.SecretsEncryptionKey, secret)
+		},
+	})
 }
 
 // idgenNodeFor is the configured node id, or else one derived from this

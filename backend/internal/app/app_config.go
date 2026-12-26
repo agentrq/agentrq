@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	"github.com/agentrq/agentrq/backend/internal/controller/rekey"
@@ -92,7 +93,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 		err = rekey.CheckKeyLost(context.Background(), sealed.New(db))
 	}
 	if err == nil {
-		err = keepTokenKeys(context.Background(), stored, security.Keys{Current: yamlCfg.Auth.SecretsEncryptionKey, Other: yamlCfg.Auth.SecretsEncryptionOtherKey}, base.New(db))
+		err = agentlaunch.KeepTokenKeys(context.Background(), stored, security.Keys{Current: yamlCfg.Auth.SecretsEncryptionKey, Other: yamlCfg.Auth.SecretsEncryptionOtherKey}, base.New(db))
 	}
 	if err == nil {
 		cfgSvc, err = stored.Load(context.Background())

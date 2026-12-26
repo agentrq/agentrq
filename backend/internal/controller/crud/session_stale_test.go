@@ -208,6 +208,27 @@ func TestRecordStopAsked(t *testing.T) {
 	}
 }
 
+// A person's stop is kept, and drops one of the same agent waiting to be
+// started. A sign-in runs no agent, so one waiting to be started still is.
+func TestKeepStopped(t *testing.T) {
+	env := newMachineTelemetryEnv(t)
+	user, workspace := monoflake.ID(77).String(), monoflake.ID(105).String()
+	waiting := []model.Session{{ID: 1, Kind: "claude-code"}, {ID: 2, Kind: "acp-gateway", Agent: "codex-acp"}}
+	env.repo.EXPECT().RecordStopAsked(gomock.Any(), int64(9), int64(77)).Return(nil).Times(3)
+	for kind, tc := range map[string]struct {
+		agent string
+		gone  int64
+	}{
+		"claude-code": {gone: 1},
+		"acp-gateway": {agent: "codex-acp", gone: 2},
+	} {
+		env.repo.EXPECT().RestartingSessions(gomock.Any(), int64(105), int64(77)).Return(waiting, nil)
+		env.repo.EXPECT().DeleteSessionStartedAgain(gomock.Any(), tc.gone).Return(nil)
+		env.controller.KeepStopped(t.Context(), user, entity.SessionView{ID: monoflake.ID(9).String(), WorkspaceID: workspace, Kind: kind, Agent: tc.agent})
+	}
+	env.controller.KeepStopped(t.Context(), user, entity.SessionView{ID: monoflake.ID(9).String(), WorkspaceID: workspace, Kind: model.SessionKindACPLogin})
+}
+
 // A server that has yet to restart signs with a replaced secret: to it, none
 // is of the former one, so it keeps and names nothing.
 func TestOnlyTheStoredSecretMakesASessionStale(t *testing.T) {
