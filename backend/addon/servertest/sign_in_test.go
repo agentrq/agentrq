@@ -934,7 +934,7 @@ func TestAnUnlicensedSignInAddOnLetsRootInAlone(t *testing.T) {
 // The login page is told what the add-on offers, whatever providers the
 // server's own config has, and those providers' routes are gone.
 func TestTheLoginPageOffersTheAddOnsProviders(t *testing.T) {
-	const own = "google: {clientId: ''}\ngithub: {clientId: own-id, clientSecret: own-secret}\nrootLoginEnabled: true"
+	const own = "google: {clientId: ''}\ngithub: {clientId: own-id, clientSecret: own-secret}\nrootAccessToken: " + rootToken + "\nrootLoginEnabled: true"
 	s := (&signer{}).start(t, map[string]string{"auth": own})
 	var page struct {
 		Root   bool `json:"rootLoginEnabled"`
