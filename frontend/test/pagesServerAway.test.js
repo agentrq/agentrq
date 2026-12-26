@@ -125,6 +125,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(Math, 'random').mockReturnValue(0)
+  // A call not mocked above would fail in its own time, and trip the breaker every read waits on.
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
   failure = null
   cache.tasks = []
   cache.paint = false
@@ -137,6 +139,7 @@ afterEach(() => {
   app?.unmount()
   el?.remove()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 

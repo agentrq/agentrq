@@ -1071,7 +1071,7 @@
     <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed">{{ goneCopy.text }}</p>
   </div>
   <div v-else class="h-full flex flex-col items-center justify-center bg-transparent">
-    <div v-if="failed" data-test="task-failed" role="alert" class="m-4 p-8 flex flex-col items-center text-center">
+    <div v-if="failed" data-test="task-failed" class="m-4 p-8 flex flex-col items-center text-center">
       <p class="text-lg font-bold text-gray-800 dark:text-zinc-200 tracking-tight">The task didn't load</p>
       <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 mb-4 max-w-[420px] leading-relaxed">{{ failed }}</p>
       <button type="button" data-test="task-retry" :class="CHAT_SECONDARY_BUTTON" @click="load()">Try again</button>
@@ -2035,8 +2035,8 @@ onUnmounted(() => clearTimeout(switching));
 function loadFailed(err) {
   dropOtherTask();
   // One on screen stays, with what is being written in it.
-  if (task.value) notifyError("Failed to load task context: " + err.message);
-  else failed.value = err.message;
+  if (!task.value) failed.value = err.message;
+  notifyError("Failed to load task context: " + err.message);
 }
 
 // The task last asked for: until its answer is in, the one on screen is another.
