@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -55,7 +56,7 @@ func TestCheckAddOnAuthn(t *testing.T) {
 		withAddOns(t, addon.AddOn{Name: "sso", Block: "sso", SignsIn: tc.signsIn, Build: func(addon.Host) (addon.Parts, error) {
 			return addon.Parts{Authn: tc.authn}, nil
 		}})
-		_, err := buildAddOns(addOnsOn(t, "sso"), func(addon.AddOn) (addon.Host, error) { return addon.Host{}, nil })
+		_, _, err := buildAddOns(addOnsOn(t, "sso"), func(addon.AddOn) (addon.Host, error) { return addon.Host{}, nil })
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
@@ -92,7 +93,7 @@ func TestOneAddOnSignsPeopleIn(t *testing.T) {
 		}
 	}
 	both := addOnsOn(t, "first", "second")
-	_, atStart := buildAddOns(both, nil)
+	_, _, atStart := buildAddOns(both, nil)
 	for when, err := range map[string]error{"a save": checkConfig(both), "start": atStart} {
 		if err == nil || !strings.Contains(err.Error(), "add-on second: first already signs people in") {
 			t.Errorf("%s: %v", when, err)
@@ -124,7 +125,7 @@ func TestAddOnAuthn(t *testing.T) {
 	if _, err := authn.Authenticate(context.Background(), newTestToken(t, tokens, "00000000003")); !errors.Is(err, auth.ErrUnavailable) || errors.Is(err, addon.ErrNotSignedIn) {
 		t.Errorf("a person: %v", err)
 	}
-	root, _ := tokens.CreateToken("00000000001", auth.RootEmail, "Root", "")
+	root, _ := tokens.CreateToken("00000000001", rootaccount.Email, "Root", "")
 	if _, err := authn.Authenticate(context.Background(), root); err != nil {
 		t.Errorf("root: %v", err)
 	}

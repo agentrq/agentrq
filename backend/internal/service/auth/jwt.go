@@ -143,6 +143,11 @@ type TokenConfig struct {
 	// base62 id, was deleted: every token of it is then refused, whatever
 	// its kind, though it has not expired. Nil refuses none.
 	AccountDeleted func(userID string) bool
+	// CurrentAccount is the id now, in base62, of the account a token
+	// names: a token root got before its id became the fixed one names the
+	// former, and goes on working. Any other id is answered as it is. Nil
+	// reads every id as it is.
+	CurrentAccount func(userID string) string
 }
 
 type Claims struct {
@@ -237,6 +242,7 @@ type tokenService struct {
 	sessionKey []byte
 	region     Region
 	deleted    func(userID string) bool
+	current    func(userID string) string
 }
 
 func NewTokenService(cfg TokenConfig) TokenService {
@@ -251,6 +257,15 @@ func NewTokenService(cfg TokenConfig) TokenService {
 		sessionKey: deriveKey([]byte(cfg.MCPSecret), mcpSessionKeyLabel),
 		region:     cfg.Region,
 		deleted:    cfg.AccountDeleted,
+		current:    cfg.CurrentAccount,
+	}
+}
+
+// readSubject is the one place a verified token's account is read: its id
+// now. Call it only once the signature holds.
+func (s *tokenService) readSubject(claims *jwt.RegisteredClaims) {
+	if s.current != nil {
+		claims.Subject = s.current(claims.Subject)
 	}
 }
 
@@ -445,12 +460,15 @@ func (s *tokenService) ValidateOAuthConsentToken(tokenStr, userID string, consen
 			return nil, fmt.Errorf("unexpected signing method")
 		}
 		return s.mcpSecret, nil
-	}, jwt.WithAudience(OAuthConsentAudience), jwt.WithSubject(userID))
+	}, jwt.WithAudience(OAuthConsentAudience))
 	if err != nil {
 		return err
 	}
 
 	claims := token.Claims.(*OAuthConsentClaims)
+	if s.readSubject(&claims.RegisteredClaims); claims.Subject != userID {
+		return jwt.ErrTokenInvalidSubject
+	}
 	if claims.OAuthConsent != consent || !s.region.accepts(claims.Region) {
 		return errConsentForAnotherRequest
 	}
@@ -631,6 +649,7 @@ func (s *tokenService) validate(secret []byte, tokenStr string) (*Claims, error)
 		if err := s.region.check(claims); err != nil {
 			return nil, err
 		}
+		s.readSubject(&claims.RegisteredClaims)
 		if s.deleted != nil && s.deleted(claims.Subject) {
 			return nil, ErrAccountDeleted
 		}

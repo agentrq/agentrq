@@ -134,14 +134,16 @@ func (h *Handler) OwnerOnly(c fiber.Ctx) error {
 }
 
 // Members serves MembersPath on routes: the live list of instances, as
-// the database holds it, read by members.
-func Members(routes fiber.Router, members MembersFunc) {
+// the database holds it, read by members, and the accounts that got a new
+// id, which do not change while the server runs.
+func Members(routes fiber.Router, members MembersFunc, former []entity.FormerAccount) {
 	routes.Get(strings.TrimPrefix(MembersPath, Prefix), func(c fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
 		m, err := members(c.Context())
 		if err != nil {
 			return c.Status(fiber.StatusServiceUnavailable).Send(mapper.FromClusterErrorToHTTPResponse(ErrorMembersUnavailable))
 		}
+		m.FormerAccounts = former
 		return c.Send(mapper.FromClusterMembersToHTTPResponse(m))
 	})
 }

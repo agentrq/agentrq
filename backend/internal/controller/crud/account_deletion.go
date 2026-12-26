@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -71,6 +72,11 @@ func (c *controller) DeleteAccount(ctx context.Context, req entity.DeleteAccount
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if uid <= 0 {
 		return errInvalidAccount
+	}
+	if uid == rootaccount.ID {
+		// Its row would keep the id root signs in with, and its tokens
+		// refused with it.
+		return &entity.AccountDeletionError{Message: "The root account belongs to the server and cannot be deleted"}
 	}
 	if req.Confirmation != entity.AccountDeletionPhrase {
 		return &entity.AccountDeletionError{Message: "Type " + entity.AccountDeletionPhrase + " to delete your account"}

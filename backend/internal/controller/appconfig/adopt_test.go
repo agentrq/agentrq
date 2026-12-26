@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -121,7 +122,7 @@ func TestAnAdoptionIsOwnedSettingBySetting(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The copy, a secret among it, is gone once it tells nothing.
-		if got := plainRows(t, db)[adoptedKey]; got != `{"authn":{"google":{"own":true}}}` {
+		if got := plainRows(t, db)[adoptedKey]; got != `{"authn":{"":{"own":true},"google":{"own":true}},"other":{"":{"own":true}}}` {
 			t.Fatalf("adopted = %s", got)
 		}
 	}
@@ -132,11 +133,11 @@ func TestAnAdoptionIsOwnedSettingBySetting(t *testing.T) {
 		t.Errorf("authn = %s", got)
 	}
 
-	// None that adopts anything is on: nothing is even read.
-	if err := (&controller{adopts: []Adoption{adoptGoogle}}).AddOnsOn(ctx, []string{"other"}); err != nil {
-		t.Error(err)
-	}
+	// None is on, nor was: nothing is written.
 	fresh := testDB(t)
+	if err := adopting(t, fresh, withGoogle+authnBlock, adoptGoogle).AddOnsOn(ctx, nil); err != nil || len(plainRows(t, fresh)) != 0 {
+		t.Error(plainRows(t, fresh), err)
+	}
 	if err := adopting(t, fresh, withGoogle+authnBlock, adoptGoogle).AddOnsOn(ctx, []string{"authn"}); err != nil || plainRows(t, fresh)[adoptedKey] == "" {
 		t.Errorf("before any adoption: %v", err)
 	}
@@ -1362,6 +1363,191 @@ func TestSame(t *testing.T) {
 	} {
 		if got := same(object(t, tc.a)["v"], object(t, tc.b)["v"]); got != tc.want {
 			t.Errorf("same(%s, %s) = %v", tc.a, tc.b, got)
+		}
+	}
+}
+
+// Add-ons an env var turns on are held back only while what they refuse is so:
+// one that refused another held back itself is on, and none is let on that
+// keeps another off.
+func TestHoldingBackSeveral(t *testing.T) {
+	const yaml = "\nauth:\n  secretsEncryptionKey: key\n  google: x\n" +
+		"ran:\n  enabled: true\none:\n  enabled: false\n  google: null\ntwo:\n  enabled: false\n  google: null\nthree:\n  enabled: false\n  google: null\n"
+	names := []string{"one", "two", "three"}
+	for name, tc := range map[string]struct {
+		// refuses says whether the add-on refuses to run beside those on.
+		refuses func(block string, on map[string]bool) bool
+		on      string
+	}{
+		"none refuses": {func(string, map[string]bool) bool { return false }, "one two three"},
+		"all refuse":   {func(string, map[string]bool) bool { return true }, ""},
+		"the first refuses one that is refused": {func(b string, on map[string]bool) bool {
+			return b == "one" && on["two"] || b == "two"
+		}, "one three"},
+		"let on, one is needed by another": {func(b string, on map[string]bool) bool {
+			return b == "one" && !on["two"] || b == "two" && on["three"] || b == "three"
+		}, "one two"},
+		"two that refuse each other": {func(b string, on map[string]bool) bool {
+			return b == "one" && on["two"] || b == "two" && on["one"]
+		}, "one three"},
+		"one makes another that is on refuse": {func(b string, on map[string]bool) bool {
+			return b == "one" && on["two"] || b == "two" || b == "ran" && on["one"]
+		}, "three"},
+		"one that has been on refuses whatever is off": {func(b string, on map[string]bool) bool { return b == "ran" }, "one two three"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addOns, adopts := map[string]entity.AppConfigurationAddOn{"ran": {Name: "ran"}}, []Adoption{}
+			for _, b := range names {
+				addOns[b] = entity.AppConfigurationAddOn{Name: b, EnabledEnv: "AGENTRQ_" + strings.ToUpper(b)}
+				adopts = append(adopts, Adoption{FromBlock: "auth", From: []string{"google"}, Block: b, To: []string{"google"}})
+			}
+			running := func(cfg config.Service) map[string]bool {
+				on := map[string]bool{"ran": true}
+				for _, b := range names {
+					var block struct{ Enabled bool }
+					if err := cfg.Populate(b, &block); err != nil {
+						t.Fatal(err)
+					}
+					on[b] = block.Enabled
+				}
+				return on
+			}
+			c, err := New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, yaml), Key: testKey, Check: func(config.Service) error { return nil }, Adopts: adopts, AddOns: addOns,
+				CheckAddOn: func(b string, cfg config.Service) error {
+					if on := running(cfg); on[b] && tc.refuses(b, on) {
+						return fmt.Errorf("%s refuses", b)
+					}
+					return nil
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := c.Load(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var on []string
+			for _, b := range names {
+				if running(cfg)[b] {
+					on = append(on, b)
+				}
+			}
+			if got := strings.Join(on, " "); got != tc.on {
+				t.Errorf("on: %q, want %q", got, tc.on)
+			}
+			c.AddOnsBuilt(nil)
+			for _, b := range names {
+				if reason := c.(*controller).addOn(b).OffReason; (reason == "") != slices.Contains(on, b) {
+					t.Errorf("%s is off for %q", b, reason)
+				}
+			}
+			if name == "one makes another that is on refuse" {
+				if got := c.(*controller).addOn("one").OffReason; got != "with it on, ran refuses its settings: ran refuses" {
+					t.Errorf("one is off for %q", got)
+				}
+			}
+		})
+	}
+}
+
+// A server that runs without an add-on it ran with before records that it is
+// off again, whether or not it was built with it.
+func TestAnAddOnOffAgainIsRecorded(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	start := func(on ...string) {
+		t.Helper()
+		c := adopting(t, db, withGoogle+authnBlock)
+		mustLoad(t, c)
+		if err := c.AddOnsOn(ctx, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct {
+		on   []string
+		want string
+	}{
+		{[]string{"authn"}, `{"authn":{"":{"own":true}}}`},
+		{nil, `{"authn":{"":{"off":true,"own":true}}}`},
+		{[]string{"authn"}, `{"authn":{"":{"own":true}}}`},
+	} {
+		start(step.on...)
+		if got := plainRows(t, db)[adoptedKey]; got != step.want {
+			t.Fatalf("with %v on, adopted = %s, want %s", step.on, got, step.want)
+		}
+		// Recorded, it is written no more: a new nonce fails a save in flight.
+		var before, after model.AppConfiguration
+		db.First(&before, "config_key = ?", adoptedKey)
+		start(step.on...)
+		db.First(&after, "config_key = ?", adoptedKey)
+		if before.Nonce == "" || before.Nonce != after.Nonce {
+			t.Fatalf("with %v on again, the record was written again", step.on)
+		}
+	}
+}
+
+// One not running that is still turned on, by what is stored or by its env var,
+// keeps its record: only turning it off marks it off again.
+func TestAnAddOnOnButNotRunningStaysRecordedAsOn(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct{ yaml, env string }{
+		"by what is stored": {strings.Replace(authnBlock, "enabled: false", "enabled: true", 1), ""},
+		"by its env var":    {authnBlock, "AGENTRQ_AUTHN_ENABLED"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.env != "" {
+				t.Setenv(tc.env, "true")
+			}
+			db := testDB(t)
+			for _, on := range [][]string{{"authn"}, nil} {
+				c, err := New(Params{DB: dbConn{db}, Base: testBase(t, withGoogle+tc.yaml), Key: testKey, Check: func(config.Service) error { return nil },
+					AddOns: map[string]entity.AppConfigurationAddOn{"authn": {Name: "authn", EnabledEnv: tc.env}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				mustLoad(t, c)
+				if err := c.AddOnsOn(ctx, on); err != nil {
+					t.Fatal(err)
+				}
+				if got, want := plainRows(t, db)[adoptedKey], `{"authn":{"":{"own":true}}}`; got != want {
+					t.Fatalf("with %v running, adopted = %s, want %s", on, got, want)
+				}
+			}
+		})
+	}
+}
+
+// One that refuses the config now stored is not recorded as on, and the log
+// says so.
+func TestAnAddOnThatRefusesWhatIsStoredIsNotRecorded(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	refuses := false
+	c, err := New(Params{DB: dbConn{db}, Base: testBase(t, withGoogle+authnBlock), Key: testKey, Check: func(config.Service) error { return nil },
+		CheckAddOn: func(string, config.Service) error {
+			if refuses {
+				return errors.New("half a client")
+			}
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustLoad(t, c)
+	var log bytes.Buffer
+	before := zlog.Logger
+	zlog.Logger = zerolog.New(&log)
+	defer func() { zlog.Logger = before }()
+	refuses = true
+	if err := c.AddOnsOn(ctx, []string{"authn"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := plainRows(t, db)[adoptedKey]; ok {
+		t.Errorf("recorded: %s", got)
+	}
+	for _, want := range []string{`"block":"authn"`, "half a client", "not recorded"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log lacks %s: %s", want, log.String())
 		}
 	}
 }

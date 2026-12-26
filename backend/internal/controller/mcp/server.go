@@ -173,7 +173,9 @@ type WorkspaceServer struct {
 	sessionGuesses map[string]sessionGuess // sessionID -> the task its last request fell back to
 	sessionTaken   map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
 	takeUps        uint64
-	sessionSince   map[string]uint64 // sessionID -> takeUps when its stream first opened
+	takenForgot    uint64            // the latest take up no longer in sessionTaken
+	helperForgot   uint64            // the latest of those by a helper or a person's message
+	sessionSince   map[string]uint64 // sessionID -> takeUps when it was first seen
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
@@ -2632,7 +2634,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 			if ok {
 				task, err := ps.getTask(ctx, taskID)
-				if err == nil && ps.allowsAll(ctx, sessID, p, task) {
+				if err == nil && ps.allowsAll(ctx, sessID, p, task) && !waitedForHuman(task, p.RequestID) {
 					zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Msg("auto-allowing permission request (task level)")
 					go func() {
 						time.Sleep(100 * time.Millisecond) // Give session time to stabilize if needed
@@ -3123,7 +3125,7 @@ func (ps *WorkspaceServer) releaseVerdict(requestID string) {
 // was turned on for its task meanwhile: the switch answers only the requests
 // already waiting, and this one was not among them yet.
 func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, taskID int64, requestID string) {
-	if t, err := ps.getTask(ctx, taskID); err != nil || !ps.allowsAllRequest(ctx, requestID, t) {
+	if t, err := ps.getTask(ctx, taskID); err != nil || waitedForHuman(t, requestID) || !ps.allowsAllRequest(ctx, requestID, t) {
 		return
 	}
 	if ps.sendVerdict(ctx, taskID, requestID, "allow", verdictAutomatic, "") == nil {
@@ -3453,7 +3455,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 
 	if ok {
 		task, err := ps.getTask(ctx, taskID)
-		if err == nil && ps.allowsAll(ctx, sessionID, p, task) {
+		if err == nil && ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
 			zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", sessionID).Msg("auto-allowing permission request (task level, custom notification)")
 			go func() {
 				time.Sleep(100 * time.Millisecond)

@@ -12,13 +12,14 @@
       :data-test="sideBySide ? 'config-side-by-side' : undefined">
       <!-- The URLs this block's app is registered with, at the provider. -->
       <div v-if="urls.length" data-test="config-urls" class="flex flex-col gap-3 py-5 first:pt-0 last:pb-0">
-        <div v-for="u in urls" :key="u.label" data-test="config-callback-url"
+        <div v-for="u in urls" :key="u.label + u.url" data-test="config-callback-url"
           class="rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 py-2.5">
           <p class="text-xs/5 font-semibold text-gray-900 dark:text-white">{{ u.label }}</p>
           <p class="text-xs/5 text-gray-500 dark:text-zinc-400">{{ u.hint }}</p>
           <div class="mt-1.5 flex items-center gap-2">
             <code class="min-w-0 flex-1 break-all font-mono text-xs/5 text-gray-900 dark:text-zinc-100">{{ u.url }}</code>
-            <button type="button" data-test="config-callback-copy" :disabled="u.url.includes('<id>')" @click="copy(u)"
+            <!-- A <field> in it is one the entry has yet to fill in. -->
+            <button type="button" data-test="config-callback-copy" :disabled="u.url.includes('<')" @click="copy(u)"
               class="shrink-0 rounded-lg border border-gray-200 dark:border-white/10 inline-flex items-center justify-center gap-1.5 min-w-[6.5rem] px-3 py-1.5 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-50">
               <CopiedIcon v-if="copied === u.url" class="w-3.5 h-3.5 text-gray-900 dark:text-white" />
               <span aria-live="polite">{{ copied === u.url ? 'Copied' : 'Copy' }}</span>
@@ -46,7 +47,7 @@
           </legend>
           <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6">
-            <AdminConfigFields :fields="fields[key]" :original="original[key]" :path="`${path}.${key}`" />
+            <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" />
           </div>
         </fieldset>
 
@@ -57,16 +58,18 @@
           </legend>
           <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           <div class="clear-both mt-4 flex flex-col gap-4">
-            <div v-for="(item, i) in fields[key]" :key="i" data-test="config-list-item"
+            <!-- Keyed by the entry, not its place: what is revealed or uploading stays with it. -->
+            <div v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item"
               class="rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6">
               <div class="mb-5 flex items-center justify-between gap-4">
-                <span class="min-w-0 truncate text-sm/6 font-semibold text-gray-900 dark:text-white">{{ item.name || `New ${list(key).noun}` }}</span>
-                <button type="button" data-test="config-list-remove" @click="fields[key].splice(i, 1)"
-                  :aria-label="`Remove ${item.name || `new ${list(key).noun}`}`" :class="['shrink-0 pointer-coarse:min-h-11', CHAT_DANGER_BUTTON]">
+                <span class="min-w-0 truncate text-sm/6 font-semibold text-gray-900 dark:text-white">{{ entryName(key, item) || `New ${list(key).noun}` }}</span>
+                <button type="button" data-test="config-list-remove" @click="remove(key, i, $event)"
+                  :aria-label="`Remove ${entryName(key, item) || `new ${list(key).noun}`}`" :class="['shrink-0 pointer-coarse:min-h-11', CHAT_DANGER_BUTTON]">
                   Remove
                 </button>
               </div>
-              <AdminConfigFields :fields="item" :original="storedItem(key, item)" :path="`${path}.${key}.${i}`" />
+              <AdminConfigFields :fields="item" :original="storedEntry(original[key], item)" :path="`${path}.${key}.${i}`"
+                :renamed="renamed || isRenamed(item)" />
             </div>
             <button type="button" data-test="config-list-add" @click="fields[key].push(list(key).item(fields[key]))"
               class="self-start pointer-coarse:min-h-11 rounded-lg border border-dashed border-gray-300 dark:border-white/15 px-3 py-2 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/5">
@@ -83,7 +86,11 @@
           </div>
 
           <div v-if="typeof fields[key] === 'boolean'" class="@xl:pt-0.5">
-            <ToggleSwitch :id="inputId(key)" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="help(key) ? helpId(key) : undefined" />
+            <ToggleSwitch v-if="!byEnv(key)" :id="inputId(key)" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="help(key) ? helpId(key) : undefined" />
+            <template v-else>
+              <ToggleSwitch :id="inputId(key)" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="[help(key) && helpId(key), `${helpId(key)}-env`].filter(Boolean).join(' ')" />
+              <p :id="`${helpId(key)}-env`" data-test="config-by-env" class="mt-1.5 text-xs/5 text-gray-500 dark:text-zinc-400">Set by <code class="font-mono break-all">{{ enabledEnv }}</code></p>
+            </template>
           </div>
 
           <div v-else class="flex min-w-0 gap-2 self-start">
@@ -123,12 +130,46 @@
         <p class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ s.help }}</p>
         <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6"
           :class="off && 'opacity-60'">
-          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :taken-over="takenOver" />
+          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :taken-over="takenOver" :enabled-env="enabledEnv" />
         </div>
       </fieldset>
     </div>
   </div>
 </template>
+
+<script>
+import { adminConfig } from '../addons'
+import { isBlock } from '../utils/configEntries'
+import { isSecretSetting } from '../utils/secretFields'
+
+const hasSecret = (fields) => Object.entries(fields).some(([k, v]) => (isBlock(v) ? hasSecret(v) : isSecretSetting(k)))
+
+// The lists and callback addresses add-ons describe for their own blocks, less
+// what the page cannot read: it says so, and a broken description never takes
+// the page down with it.
+const OWN_LISTS = {}
+for (const [path, own] of Object.entries(adminConfig().lists)) {
+  const say = (what) => console.error(`adminConfig.lists['${path}']: ${what}`)
+  if (!isBlock(own)) {
+    say('is not a description')
+    continue
+  }
+  const fields = isBlock(own.fields) ? own.fields : {}
+  const secrets = Array.isArray(own.secrets) ? own.secrets : []
+  if (fields !== own.fields) say('names no fields')
+  if (secrets !== own.secrets && own.secrets !== undefined) say('secrets is not a list')
+  for (const key of secrets.filter((k) => !isSecretSetting(k))) say(`the server masks a secret by its name, and sends ${key} as it is`)
+  if (!('id' in fields) && (secrets.length || hasSecret(fields))) say("the server keeps a secret by its entry's id, which the fields do not name")
+  OWN_LISTS[path] = { ...own, fields, secrets }
+}
+
+const CALLBACKS = {}
+for (const [path, own] of Object.entries(adminConfig().callbacks)) {
+  const addresses = Array.isArray(own) ? own.filter((c) => typeof c?.path === 'string') : null
+  if (addresses) CALLBACKS[path] = addresses
+  if (addresses?.length !== own?.length || !addresses) console.error(`adminConfig.callbacks['${path}']: not a list of addresses, each with a path`)
+}
+</script>
 
 <script setup>
 /**
@@ -138,15 +179,15 @@
  * under its name. A setting added to the server appears here as
  * it is, with no change to the page. Edits are made in place on `fields`.
  */
-import { computed, inject, reactive, ref } from 'vue'
+import { computed, inject, nextTick, reactive, ref } from 'vue'
 import CopiedIcon from './CopiedIcon.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
-import { isSecretSetting, noAutofill, SECRET_MASK } from '../utils/secretFields'
+import { noAutofill, SECRET_MASK } from '../utils/secretFields'
+import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
 import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP, SIGN_IN_ASK, SIGN_IN_MOVES } from '../utils/adminConfigHelp'
 import { PRO_EMAIL, proMailto } from '../proEntries'
-import { adminConfig } from '../addons'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
 import { COPIED_MS } from '../composables/useMarkdownLinks'
@@ -163,7 +204,16 @@ const props = defineProps({
   only: { type: Array, default: null },
   // The block's settings an add-on that is on has taken over.
   takenOver: { type: Array, default: () => [] },
+  // The env var that turned the block's add-on on when the server started: its
+  // switch is shown on and can't be changed, whatever is stored.
+  enabledEnv: { type: String, default: '' },
+  // In a list entry whose id is another than it had, whose set secrets the
+  // server would not find: they show as unset, and are not sent as kept.
+  renamed: { type: Boolean, default: false },
 })
+
+/** The block's own switch, while an env var holds it on. */
+const byEnv = (key) => key === 'enabled' && !!props.enabledEnv
 
 // The secret fields shown in the clear, by path, so a tab's are its own.
 const revealed = reactive(new Set())
@@ -194,8 +244,13 @@ function generate(key) {
   revealed.add(`${props.path}.${key}`)
 }
 
-/** A text setting whose name says it is a secret: hidden until revealed. */
-const isSecret = (key, value) => typeof value !== 'number' && isSecretSetting(key)
+const { like } = adminConfig()
+
+/** A setting an add-on's list names as a secret, by its setting path. */
+const LISTED_SECRETS = new Set(Object.entries(OWN_LISTS).flatMap(([path, l]) => l.secrets.map((k) => `${path}.${k}`)))
+
+/** A text setting that is a secret, by its name or its list: hidden until revealed. */
+const isSecret = (key, value) => typeof value !== 'number' && (isSecretSetting(key) || LISTED_SECRETS.has(settingPath(key)))
 
 /**
  * A setting's path with no list positions, as CONFIG_HELP and LISTS name it:
@@ -204,7 +259,7 @@ const isSecret = (key, value) => typeof value !== 'number' && isSecretSetting(ke
 const settingPath = (key) => `${props.path}.${key}`.replace(/\.\d+(?=\.|$)/g, '')
 
 /** The path of the server's own setting an add-on's is edited like, or path. */
-const LIKE = Object.entries(adminConfig().like)
+const LIKE = Object.entries(like)
 function likePath(path) {
   const [own, like] = LIKE.find(([p]) => `${path}.`.startsWith(`${p}.`)) ?? ['', '']
   return like + path.slice(own.length)
@@ -230,7 +285,7 @@ const SECTIONS = adminConfig().sections
 
 const sectioned = computed(() => (props.only ? null : SECTIONS[props.path]))
 const sections = computed(() => sectioned.value?.sections.filter((s) => s.keys.some((k) => k in props.fields)) ?? [])
-const off = computed(() => (sections.value.length && props.fields.enabled === false ? sectioned.value.off : ''))
+const off = computed(() => (sections.value.length && props.fields.enabled === false && !props.enabledEnv ? sectioned.value.off : ''))
 
 const orderedKeys = computed(() => {
   if (props.only) return props.only.filter((k) => k in props.fields)
@@ -281,7 +336,7 @@ const defaultBaseUrl = inject('configDefaultBaseUrl', { value: '' })
  * region, the address it stands for.
  */
 function placeholder(key) {
-  if (props.fields[key] === SECRET_MASK) return 'Set. Type a new value to replace it'
+  if (props.fields[key] === SECRET_MASK) return props.renamed ? '' : 'Set. Type a new value to replace it'
   if (settingPath(key) === 'app.baseUrl' && defaultBaseUrl.value) return `${defaultBaseUrl.value} (this region's address)`
   return ''
 }
@@ -351,16 +406,43 @@ const URLS = {
   ],
 }
 
-const urls = computed(() => (props.only ? [] : URLS[likePath(props.path.replace(/\.\d+(?=\.|$)/g, ''))]?.(props.fields) ?? []))
+/**
+ * A callback address an add-on describes, each {field} of its path filled from
+ * fields; signIn for one a sign-in finishes at. A secret is never filled in.
+ */
+function ownCallback({ path, label = 'Callback URL', hint, signIn }, fields) {
+  // By name alone: a secret written as a number is one too.
+  const hidden = (k) => isSecretSetting(k) || LISTED_SECRETS.has(settingPath(k)) || (fields[k] ?? '') === ''
+  const filled = path.replace(/\{(\w+)\}/g, (_, k) => (hidden(k) ? `<${k}>` : fields[k]))
+  return signIn ? signInCallbacks(filled, hint) : [{ label, hint, url: at(filled) }]
+}
 
-const list = (key) => LISTS[likePath(settingPath(key))]
+const urls = computed(() => {
+  if (props.only) return []
+  const path = props.path.replace(/\.\d+(?=\.|$)/g, '')
+  return CALLBACKS[path]?.flatMap((c) => ownCallback(c, props.fields)) ?? URLS[likePath(path)]?.(props.fields) ?? []
+})
+
+/** The editor of a list: an add-on's own description of it, or else core's. */
+function list(key) {
+  const path = settingPath(key)
+  const own = OWN_LISTS[path]
+  return own ? { ...own, item: () => JSON.parse(JSON.stringify(own.fields)) } : LISTS[likePath(path)]
+}
 const isList = (key, value) => Array.isArray(value) && !!list(key)
 
-/** The stored block with item's id, which tells its set secrets apart. */
-function storedItem(key, item) {
-  const stored = props.original?.[key]
-  return (Array.isArray(stored) && stored.find((o) => o && item.id && o.id === item.id)) || {}
+/** Takes entry i out of a list. */
+async function remove(key, i, { currentTarget }) {
+  const entries = currentTarget.closest('[data-test="config-list-item"]').parentElement
+  props.fields[key].splice(i, 1)
+  await nextTick()
+  // The button went with its entry: focus goes to what is now in its place.
+  const next = entries.children[i]
+  ;(next.querySelector('[data-test="config-list-remove"]') ?? next).focus()
 }
+
+/** What an entry is called in its heading. */
+const entryName = (key, item) => item[list(key).title ?? 'name']
 
 const { addToast } = useToasts()
 
@@ -411,7 +493,6 @@ const TILE = 'flex items-start justify-between gap-4 rounded-lg border border-gr
 const SIDE_BY_SIDE = new Set(['telemetry'])
 const sideBySide = computed(() => SIDE_BY_SIDE.has(props.path))
 
-const isGroup = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** "maxRequestsPerSecond" as "Max requests per second". */
 function label(key) {

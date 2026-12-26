@@ -41,7 +41,7 @@ func DiscoverOIDC(ctx context.Context, client *http.Client, issuer string) (OIDC
 	}
 	// url.Parse took it above, so a request for it is always made.
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(issuer, "/")+"/.well-known/openid-configuration", nil)
-	resp, err := client.Do(req)
+	resp, err := ProviderClient(client).Do(req)
 	if err != nil {
 		return OIDCEndpoints{}, fmt.Errorf("the issuer's discovery document %w: %w", ErrIssuerUnread, err)
 	}

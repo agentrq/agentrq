@@ -138,8 +138,13 @@ describe('add-on slots', () => {
   })
 
   it('reads every bundled add-on\'s admin config, on or off', () => {
-    expect(adminConfig([notes, boards])).toEqual({ features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' }, like: { 'boards.google': 'auth.google' } })
-    expect(adminConfig([{ name: 'x', adminConfig: {} }])).toEqual({ features: [], sections: {}, help: {}, like: {} })
+    const boardLists = { 'boards.sources': { noun: 'source', fields: { id: '' } } }
+    const callbacks = { 'boards.hub': [{ path: '/hub', hint: 'h' }] }
+    expect(adminConfig([notes, boards, { name: 'y', adminConfig: { lists: boardLists, callbacks } }])).toEqual({
+      features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' }, like: { 'boards.google': 'auth.google' },
+      lists: boardLists, callbacks,
+    })
+    expect(adminConfig([{ name: 'x', adminConfig: {} }])).toEqual({ features: [], sections: {}, help: {}, like: {}, lists: {}, callbacks: {} })
     // The bundle's: none.
     expect(adminConfig()).toEqual(adminConfig([]))
   })

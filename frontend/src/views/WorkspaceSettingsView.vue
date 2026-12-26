@@ -537,8 +537,8 @@
                       <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Only needed if this workspace's MCP token has been compromised. The workspace gets a new ID, which revokes every token issued for the old one.</p>
                       <p class="text-[11px] text-amber-700 dark:text-amber-400 mt-2 font-semibold">A running agent stops working until you start it again. Links to this workspace and its tasks change too.</p>
                     </div>
-                    <button type="button" @click="showResetIdConfirm = true" :class="['whitespace-nowrap', SECONDARY_BUTTON]">
-                      Reset ID
+                    <button type="button" @click="showResetIdConfirm = true" :disabled="resetting.has(workspaceId)" :class="['whitespace-nowrap', SECONDARY_BUTTON]">
+                      {{ resetting.has(workspaceId) ? 'Resetting…' : 'Reset ID' }}
                     </button>
                   </div>
                 </div>
@@ -615,7 +615,17 @@
       :message="`Give '${workspace?.name}' a new ID? Do this only if its MCP token has been compromised. Every token issued for it is revoked: a running agent stops working until you start it again, and links to this workspace and its tasks change too.`"
       confirmLabel="Reset ID"
       @close="showResetIdConfirm = false"
-      @confirm="doResetId"
+      @confirm="doResetId(false)"
+    />
+    <!-- A file the storage will not hand over must not keep a leaked token
+         alive, so the reset can leave it behind. -->
+    <DeleteModal
+      :show="skipFilesFor === workspaceId"
+      title="Some Files Could Not Be Copied"
+      message="Nothing was changed, so you can try again later. Resetting anyway revokes every MCP token and leaves those files out, along with any not yet tried if the storage stops answering: this workspace can no longer open them, though links copied earlier may still work."
+      confirmLabel="Reset anyway"
+      @close="skipFilesFor = ''"
+      @confirm="doResetId(true)"
     />
     <DeleteModal
       :show="showDeleteConfirm"
@@ -628,7 +638,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed, watch } from 'vue';
+import { ref, reactive, onMounted, computed, watch } from 'vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
@@ -753,6 +763,11 @@ const iconError = ref('');
 const showArchiveConfirm = ref(false);
 const showDeleteConfirm = ref(false);
 const showResetIdConfirm = ref(false);
+// The workspace whose reset was refused over files. The page may show another
+// by the time the answer arrives, which must not be the one reset.
+const skipFilesFor = ref('');
+// Copying the files can take a while, and a second reset would race the first.
+const resetting = reactive(new Set());
 const slackConfig = ref(null);
 
 const browserLanguageLabel = `Use Browser Language (${browserLanguageName()})`;
@@ -1133,16 +1148,25 @@ async function doDelete() {
   }
 }
 
-async function doResetId() {
+async function doResetId(skipUncopiedFiles) {
   showResetIdConfirm.value = false;
+  skipFilesFor.value = '';
+  const asked = workspaceId.value;
+  const name = workspace.value?.name;
+  resetting.add(asked);
   try {
-    const { id } = await resetWorkspaceId(workspaceId.value);
+    const { id } = await resetWorkspaceId(asked, { skipUncopiedFiles });
     // Its tasks are kept under the old id, which no longer exists.
-    await clearWorkspaceData(sharedCache(), workspaceId.value);
+    await clearWorkspaceData(sharedCache(), asked);
     notifySuccess("Workspace ID reset. Start its agent again.");
-    router.replace(`/workspaces/${id}`);
+    if (workspaceId.value === asked) router.replace(`/workspaces/${id}`);
   } catch (err) {
-    notifyError("Reset failed: " + err.message);
+    // 409 is a file that could not be copied.
+    if (err.status === 409 && !skipUncopiedFiles && workspaceId.value === asked) skipFilesFor.value = asked;
+    // Said beside the dialog too, which is not seen once the page has moved on.
+    notifyError(`Reset of '${name}' failed: ${err.message}`);
+  } finally {
+    resetting.delete(asked);
   }
 }
 

@@ -1098,3 +1098,40 @@ func TestAgentModelsEntity(t *testing.T) {
 		t.Error("a snapshot with no config option was offered as selectable")
 	}
 }
+
+// Someone whose access token has expired signs out too: without it the refresh
+// cookie stays, and the next person at the computer is back in with it.
+// Another site's form carries no cookie, and removes none.
+func TestLogout_NeedsNoLiveSession(t *testing.T) {
+	app := fiber.New()
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "a", MCPSecret: "m"})
+	if _, err := New(Params{Crud: &authPathCrud{}, TokenSvc: tokens, Router: app.Group(_routeBasePath)}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, cookie, site string
+		cleared            bool
+	}{
+		{"expired access token", "at=expired", "same-origin", true},
+		{"no cookie left", "", "same-origin", true},
+		{"another site's form", "", "cross-site", false},
+	} {
+		req := httptest.NewRequest(http.MethodPost, _routeBasePath+"/auth/logout", nil)
+		if tc.cookie != "" {
+			req.Header.Set("Cookie", tc.cookie)
+		}
+		req.Header.Set("Sec-Fetch-Site", tc.site)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cleared := map[string]bool{}
+		for _, c := range resp.Cookies() {
+			cleared[c.Name] = c.Value == "" && c.Expires.Before(time.Now())
+		}
+		if resp.StatusCode != http.StatusNoContent || cleared["at"] != tc.cleared || cleared["rt"] != tc.cleared {
+			t.Errorf("%s: status %d, cookies %q", tc.name, resp.StatusCode, resp.Header.Values("Set-Cookie"))
+		}
+	}
+}

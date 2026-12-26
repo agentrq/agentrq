@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -323,6 +324,23 @@ func lookupEnv(placeholder string) string {
 		return def
 	}
 	return val
+}
+
+// ErrNotTrueOrFalse is an env var that turns something on set to a value that
+// says neither. The value is never named: a secret may have been put there.
+const ErrNotTrueOrFalse err = "it is neither true nor false"
+
+// EnvSwitch is whether an env var turns something on: unset or empty does not.
+func EnvSwitch(name string) (bool, error) {
+	val, _ := envValue(name)
+	if val = strings.TrimSpace(val); val == "" {
+		return false, nil
+	}
+	on, err := strconv.ParseBool(val)
+	if err != nil {
+		return false, ErrNotTrueOrFalse
+	}
+	return on, nil
 }
 
 // envValue is a variable's value, and whether it is set. One pair of

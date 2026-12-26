@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
@@ -56,9 +57,6 @@ func (h *handler) SignIn() addon.SignIn {
 // signed-in ones too, come first and stay the server's.
 func (h *handler) registerAddOnAuthRoutes(r fiber.Router) {
 	r.Get("/user", h.authMiddleware(), h.getAuthenticatedUser())
-	// Open to all, so the cookies always go: of a person the add-on refuses or
-	// cannot answer about, and of one whose access token has expired.
-	r.Post("/logout", h.logout())
 	// What the add-on changes is audited as the person's, from their address.
 	r.Use(func(c fiber.Ctx) error {
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
@@ -91,22 +89,16 @@ func (h *handler) addOnCallbackURL(c fiber.Ctx, path string) string {
 	return h.baseURL + path
 }
 
-// isRootEmail is whether email is root's, however it is written.
-func isRootEmail(email string) bool {
-	return strings.EqualFold(strings.TrimSpace(email), auth.RootEmail)
-}
-
 func (h *handler) addOnAccount(ctx context.Context, p addon.Person) (addon.User, error) {
 	if strings.TrimSpace(p.Email) == "" {
 		return addon.User{}, errNoEmail
-	}
-	if isRootEmail(p.Email) {
-		return addon.User{}, addon.ErrRootAccount
 	}
 	rs, err := h.crud.FindOrCreateUser(ctx, entity.FindOrCreateUserRequest{
 		Email: p.Email, Name: p.Name, Picture: p.Picture, SignUpRegion: p.SignUpRegion,
 	})
 	switch {
+	case errors.Is(err, entity.ErrRootAccountEmail):
+		return addon.User{}, addon.ErrRootAccount
 	case errors.Is(err, entity.ErrNoAccountInRegion):
 		return addon.User{}, addon.ErrNoAccountInRegion
 	case errors.Is(err, entity.ErrLicenseUserLimit):
@@ -129,7 +121,7 @@ func (h *handler) startAddOnSession(c fiber.Ctx, s addon.NewSession) error {
 	if err != nil {
 		return err
 	}
-	if isRootEmail(account.Email) || isRootEmail(s.User.Email) {
+	if rootaccount.IsEmail(account.Email) || rootaccount.IsEmail(s.User.Email) {
 		return addon.ErrRootAccount
 	}
 	token, err := h.tokenSvc.CreateToken(monoflake.ID(account.ID).String(), s.User.Email, s.User.Name, s.User.Picture)

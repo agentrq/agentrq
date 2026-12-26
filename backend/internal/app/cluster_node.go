@@ -52,6 +52,9 @@ type clusterNode struct {
 	// says whether it is fenced.
 	accounts   clusteraccounts.Controller
 	instanceID string
+	// formerAccounts are the accounts that got a new id, which the live
+	// list's answer names to the cluster proxy.
+	formerAccounts []entity.FormerAccount
 }
 
 // clusterHeld is what an instance holds for an account in its own memory,
@@ -155,7 +158,7 @@ func (n *clusterNode) joinMembers(ctx context.Context, repo membersrepo.Reposito
 		return err
 	}
 	n.members = ms
-	internalapi.Members(n.routes, ms.Members)
+	internalapi.Members(n.routes, ms.Members, n.formerAccounts)
 	return nil
 }
 

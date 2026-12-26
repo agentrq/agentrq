@@ -6,8 +6,11 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -87,8 +90,24 @@ func newTaskBoard(t *testing.T, tasks ...entity.Task) *taskBoard {
 	ps.reply = func(_ context.Context, chatID, _ string, _ []entity.Attachment, metadata any) (int64, error) {
 		if metadata != nil {
 			b.asked = append(b.asked, chatID)
+			raw, _ := json.Marshal(metadata)
+			if on := b.task(monoflake.IDFromBase62(chatID).Int64()); on != nil {
+				on.Messages = append(on.Messages, entity.Message{ID: 700, CreatedAt: time.Now(), MetadataJSON: raw})
+			}
 		}
 		return 700, nil
+	}
+	ps.updateMessageMetadata = func(_ context.Context, taskID, messageID int64, metadata any) error {
+		on := b.task(taskID)
+		for i, m := range on.Messages {
+			if m.ID == messageID {
+				card := map[string]any{}
+				_ = json.Unmarshal(m.MetadataJSON, &card)
+				maps.Copy(card, metadata.(map[string]any))
+				on.Messages[i].MetadataJSON, _ = json.Marshal(card)
+			}
+		}
+		return nil
 	}
 	ps.recordToolCall = func(_ context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
 		b.calls.add(tc)
