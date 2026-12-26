@@ -292,6 +292,9 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 		return err
 	}
 	if err := s.mayShare(ctx, workspaceID); err != nil {
+		if errors.Is(err, authz.ErrUnavailable) && s.made(ctx, workspaceID, f.Origin) {
+			return nil
+		}
 		return err
 	}
 	s.mu.Lock()
@@ -317,15 +320,22 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 	}
 	if changed {
 		s.h.OnShare(s.userID, workspaceID, f.Origin)
-		if s.h.MayShare != nil {
-			// The extension forgets a refused share it does not know is made, and
-			// a later announce may be refused only because nothing answers.
-			if err := s.sendShares(ctx); err != nil {
-				log.Warn().Err(err).Int64("user_id", s.userID).Msg("[sitetools] shares")
-			}
-		}
 	}
 	return nil
+}
+
+// made is whether the site is shared into workspaceID already. Such a share
+// stays as it is while the add-on does not answer: the extension withdraws one
+// it is told is refused before it knows it is made.
+func (s *socket) made(ctx context.Context, workspaceID int64, origin string) bool {
+	ctx, cancel := context.WithTimeout(ctx, storeWait)
+	defer cancel()
+	home, err := s.h.Store.Home(ctx, workspaceID)
+	if err != nil {
+		return false
+	}
+	shares, err := s.h.Store.ListForUser(ctx, s.userID)
+	return err == nil && slices.ContainsFunc(shares, func(sh Share) bool { return sh.Origin == origin && sh.WorkspaceID == home })
 }
 
 // mayShare asks about a share into workspaceID, and about the workspace it

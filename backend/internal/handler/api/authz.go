@@ -104,6 +104,10 @@ func (h *handler) authzMiddleware() fiber.Handler {
 			c.Set(_headerContentType, _mimeJSON)
 			return c.Status(http.StatusServiceUnavailable).Send(mapper.FromMessageToHTTPResponse(authz.ErrUnavailable.Error(), http.StatusServiceUnavailable))
 		}
+		if err := h.checkInner(ctx, SignedIn(c).UserID, route.Path, c.Path()); err != nil {
+			c.Set(_headerContentType, _mimeJSON)
+			return sendSkillError(c, err)
+		}
 		return c.Next()
 	}
 }
@@ -145,8 +149,7 @@ func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string)
 	}
 	// The path as it was sent: Endpoint fills no parameters here.
 	var value string
-	segments := strings.Split(c.Path(), "/")
-	if at < len(segments) {
+	if segments := strings.Split(c.Path(), "/"); at < len(segments) {
 		value = segments[at]
 	}
 	userID := SignedIn(c).UserID
@@ -166,14 +169,7 @@ func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string)
 		}
 		return SessionObjects(monoflake.IDFromBase62(rs.Session.WorkspaceID).Int64(), monoflake.IDFromBase62(rs.Session.MachineID).Int64()), nil
 	}
-	id := monoflake.IDFromBase62(value).Int64()
-	// By the pattern: a trailing slash of a list's path is no id.
-	if inner := at + 2; strings.Count(pattern, "/") >= inner && inner < len(segments) {
-		if err := h.checkInner(ctx, userID, kind, id, monoflake.IDFromBase62(segments[inner]).Int64()); err != nil {
-			return nil, err
-		}
-	}
-	return []authz.Object{{Type: kind, ID: id}}, nil
+	return []authz.Object{{Type: kind, ID: monoflake.IDFromBase62(value).Int64()}}, nil
 }
 
 // checkInner answers entity.ErrNotFound for a trigger that is not the event's
@@ -181,24 +177,30 @@ func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string)
 // them by their own id alone, so one of a refused event would be changed
 // through the path of another. What else a path names inside an object, its
 // query already holds to that object.
-func (h *handler) checkInner(ctx context.Context, userID string, kind addon.ObjectType, id, inner int64) error {
-	switch kind {
-	case addon.ObjectEvent:
-		rs, err := h.crud.GetEventTrigger(ctx, entity.GetEventTriggerRequest{ID: inner, UserID: userID})
-		if err != nil {
-			return err
-		}
-		if rs.EventTrigger.EventID != id {
-			return entity.ErrNotFound
-		}
-	case addon.ObjectWorkflow:
-		rs, err := h.crud.ListWorkflowSteps(ctx, entity.ListWorkflowStepsRequest{WorkflowID: id, UserID: userID})
+func (h *handler) checkInner(ctx context.Context, userID, pattern, path string) error {
+	step := strings.HasPrefix(pattern, _routeBasePath+"/workflows/:id/steps/:")
+	if !step && !strings.HasPrefix(pattern, _routeBasePath+"/events/:id/triggers/:") {
+		return nil
+	}
+	// "", "api", "v1", the collection, its object, "steps" or "triggers", the id.
+	segments := strings.Split(path, "/")
+	outer, inner := monoflake.IDFromBase62(segments[4]).Int64(), monoflake.IDFromBase62(segments[6]).Int64()
+	if step {
+		rs, err := h.crud.ListWorkflowSteps(ctx, entity.ListWorkflowStepsRequest{WorkflowID: outer, UserID: userID})
 		if err != nil {
 			return err
 		}
 		if !slices.ContainsFunc(rs.WorkflowSteps, func(s entity.WorkflowStep) bool { return s.ID == inner }) {
 			return entity.ErrNotFound
 		}
+		return nil
+	}
+	rs, err := h.crud.GetEventTrigger(ctx, entity.GetEventTriggerRequest{ID: inner, UserID: userID})
+	if err != nil {
+		return err
+	}
+	if rs.EventTrigger.EventID != outer {
+		return entity.ErrNotFound
 	}
 	return nil
 }

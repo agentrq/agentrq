@@ -92,27 +92,33 @@ func (c *authzController) ListWorkflowSteps(_ context.Context, rq entity.ListWor
 
 // A trigger and a step are looked up, as their handlers do not hold them to
 // the event and the workflow the path names. One that is another's is not
-// found, and one that cannot be looked up is not let through.
+// found, and one that cannot be looked up is not let through. An add-on's own
+// route inside an event is its own to check.
 func TestCheckInner(t *testing.T) {
 	down := errors.New("down")
+	const trigger, step = "/events/:id/triggers/:triggerID", "/workflows/:id/steps/:stepID"
 	for _, tc := range []struct {
-		kind      addon.ObjectType
-		id, inner int64
-		missing   error
-		want      error
+		pattern      string
+		outer, inner int64
+		missing      error
+		want         error
 	}{
-		{addon.ObjectEvent, 50, 51, nil, nil},
-		{addon.ObjectEvent, 52, 51, nil, entity.ErrNotFound},
-		{addon.ObjectEvent, 50, 51, down, down},
-		{addon.ObjectWorkflow, 60, 61, nil, nil},
-		{addon.ObjectWorkflow, 60, 62, nil, entity.ErrNotFound},
-		{addon.ObjectWorkflow, 63, 61, nil, entity.ErrNotFound},
-		{addon.ObjectWorkflow, 60, 61, down, down},
-		{addon.ObjectWorkspace, 1, 2, down, nil},
+		{trigger, 50, 51, nil, nil},
+		{trigger, 52, 51, nil, entity.ErrNotFound},
+		{trigger, 50, 51, down, down},
+		{step, 60, 61, nil, nil},
+		{step, 60, 62, nil, entity.ErrNotFound},
+		{step, 63, 61, nil, entity.ErrNotFound},
+		{step, 60, 61, down, down},
+		{"/events/:id/shares/:shareId", 52, 51, down, nil},
+		{"/workflows/:id/steps", 60, 0, down, nil},
+		{"/workspaces/:id/tasks/:taskID", 1, 2, down, nil},
 	} {
 		h := &handler{crud: &authzController{missing: tc.missing}}
-		if err := h.checkInner(t.Context(), "x", tc.kind, tc.id, tc.inner); !errors.Is(err, tc.want) {
-			t.Errorf("%s %d, %d inside: %v, want %v", tc.kind, tc.id, tc.inner, err, tc.want)
+		names := strings.Split(tc.pattern, "/")
+		path := _routeBasePath + "/" + names[1] + "/" + monoflake.ID(tc.outer).String() + "/" + names[3] + "/" + monoflake.ID(tc.inner).String()
+		if err := h.checkInner(t.Context(), "x", _routeBasePath+tc.pattern, path); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", path, err, tc.want)
 		}
 	}
 }
@@ -140,6 +146,8 @@ func TestAuthzMiddleware(t *testing.T) {
 	api.Get("/sessions/:id", ok).Name("session:read")
 	api.Get("/auth/user", ok).Name("auth_user:read")
 	api.Get("/unnamed", ok)
+	api.Get("/workspaces", ok).Name("workspace:list")
+	api.Delete("/events/:id/triggers/:triggerID", ok).Name("event_trigger:delete")
 
 	call := func(path string) int {
 		t.Helper()
@@ -168,6 +176,14 @@ func TestAuthzMiddleware(t *testing.T) {
 		if code := call(path); code != http.StatusOK || !slices.Equal(objects(), want) {
 			t.Errorf("%s: %d, asked about %v, want %v", path, code, objects(), want)
 		}
+	}
+	if code := call("/workspaces"); code != http.StatusOK || !slices.Equal(objects(), []authz.Object{{}}) {
+		t.Errorf("a list: %d, asked about %v, want one question about no object", code, objects())
+	}
+	// Another event's trigger is not found, though the event may be changed.
+	res, err := app.Test(httptest.NewRequest(http.MethodDelete, "/api/v1/events/"+monoflake.ID(52).String()+"/triggers/"+monoflake.ID(51).String(), nil))
+	if err != nil || res.StatusCode != http.StatusNotFound {
+		t.Errorf("another event's trigger: %v %v", res, err)
 	}
 	// A session that works in no workspace is its machine's alone.
 	ctrl.sessionWorkspace = ""

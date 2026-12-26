@@ -825,11 +825,6 @@ func TestRecheckingWithAFailingStore(t *testing.T) {
 	r := newRig(t, newMemStore(), func(h *Handler) { h.MayShare = allow })
 	ws, _ := r.dial(t)
 	send(t, ws, announce(origin, wsID, Tool{Name: "t", Description: "d"}))
-	// The browser is told it is made, once: a later refusal then leaves it.
-	if f := next(t, ws); f.Type != FrameShares || len(f.Shares) != 1 || f.Shares[0].Origin != origin {
-		t.Fatalf("got %+v", f)
-	}
-	send(t, ws, announce(origin, wsID, Tool{Name: "t", Description: "d"}))
 	barrier(t, ws)
 	if _, ok := r.store.get(origin); !ok {
 		t.Fatal("an allowed share was not made")
@@ -860,25 +855,47 @@ func TestASlowAnswerKeepsTheSocket(t *testing.T) {
 	})
 	ws, _ := r.dial(t)
 	send(t, ws, announce("https://a.example.com", wsID, Tool{Name: "t", Description: "d"}))
-	if f := next(t, ws); f.Type != FrameShares || len(f.Shares) != 1 {
-		t.Fatalf("got %+v", f)
-	}
 	barrier(t, ws)
 }
 
-// A share is made though the browser could not be told so.
-func TestAShareIsMadeUnconfirmed(t *testing.T) {
+// An add-on that does not answer about a site shared already leaves it, a
+// fork's too, and says nothing: the extension withdraws what is refused.
+func TestAnUnansweredShareStaysAsItIs(t *testing.T) {
 	const origin = "https://site.example.com"
-	store := newMemStore()
-	h := &Handler{
-		Hub: NewHub("instance-a", nil), Store: &failingList{memStore: store, n: 1}, OnShare: func(int64, int64, string) {},
-		MayShare: func(context.Context, *http.Request, int64, int64) error { return nil },
-	}
-	s := &socket{h: h, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}
-	if err := s.announce(t.Context(), announce(origin, wsID, Tool{Name: "t", Description: "d"})); err != nil {
-		t.Errorf("refused: %v", err)
-	}
-	if _, ok := store.get(origin); !ok {
-		t.Error("the share was not made")
+	fork := monoflake.ID(71).String()
+	for name, tc := range map[string]struct {
+		into, fails string
+		stored      int64
+		answer      error
+		want        error
+	}{
+		"shared there":         {wsID, "", testWorkspace, authz.ErrUnavailable, nil},
+		"shared into a fork":   {fork, "", testWorkspace, authz.ErrUnavailable, nil},
+		"shared elsewhere":     {wsID, "", 72, authz.ErrUnavailable, authz.ErrUnavailable},
+		"never shared":         {wsID, "", 0, authz.ErrUnavailable, authz.ErrUnavailable},
+		"a no":                 {wsID, "", testWorkspace, authz.ErrForbidden, authz.ErrForbidden},
+		"the store fails":      {wsID, "ListForUser", testWorkspace, authz.ErrUnavailable, authz.ErrUnavailable},
+		"the store fails, too": {wsID, "Home", testWorkspace, authz.ErrUnavailable, authz.ErrUnavailable},
+	} {
+		store := newMemStore()
+		store.parents = map[int64]int64{71: testWorkspace}
+		if tc.stored != 0 {
+			store.shares[origin] = Share{UserID: testUser, WorkspaceID: tc.stored, Origin: origin, BrowserID: "b2"}
+		}
+		h := &Handler{Store: store, MayShare: func(context.Context, *http.Request, int64, int64) error {
+			if tc.fails != "" {
+				store.mu.Lock()
+				store.fail[tc.fails] = true
+				store.mu.Unlock()
+			}
+			return tc.answer
+		}}
+		s := &socket{h: h, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}
+		if err := s.announce(t.Context(), announce(origin, tc.into, Tool{Name: "t", Description: "d"})); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+		if _, ok := store.get(origin); ok != (tc.stored != 0) {
+			t.Errorf("%s: the share changed", name)
+		}
 	}
 }

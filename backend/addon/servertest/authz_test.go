@@ -407,6 +407,8 @@ func TestARefusedObjectIsNotReachedThroughAnother(t *testing.T) {
 		{http.MethodDelete, "/workflows/" + openFlow + "/steps/" + closedStep, "", http.StatusNotFound},
 		{http.MethodDelete, "/events/" + closed + "/triggers/" + closedTrigger, "", http.StatusForbidden},
 		{http.MethodDelete, "/workflows/" + closedFlow + "/steps/" + closedStep, "", http.StatusForbidden},
+		// A refused event does not tell what it holds.
+		{http.MethodDelete, "/events/" + closed + "/triggers/" + openTrigger, "", http.StatusForbidden},
 		// HEAD runs what GET does.
 		{http.MethodHead, "/workspaces/" + b62(api), "", http.StatusForbidden},
 		// The allowed ones' own work, a list with a trailing slash too.
