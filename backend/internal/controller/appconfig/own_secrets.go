@@ -6,9 +6,14 @@ package appconfig
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
@@ -20,8 +25,7 @@ const (
 )
 
 // ownSecrets are the settings, by block, that have to be the operator's own.
-// A server that already runs with an example keeps it, and is told to replace
-// it: refusing it would lock everybody out.
+// A new server is refused without; one that has run before makes new ones.
 var ownSecrets = map[string][]string{"auth": {"apiJwtSecret", "mcpJwtSecret"}}
 
 // notOwn are the ownSecrets of the block key that it has a value for that is
@@ -31,30 +35,6 @@ func notOwn(key string, block map[string]any) []string {
 	for _, field := range ownSecrets[key] {
 		if v, ok := block[field]; ok && (v == nil || !security.UsableJWTSecret(fmt.Sprint(v))) {
 			out = append(out, field)
-		}
-	}
-	return out
-}
-
-// secretsToReplace are the stored blocks' secrets that are not the operator's
-// own, by block.
-func secretsToReplace(stored map[string][]byte) map[string][]string {
-	out := map[string][]string{}
-	for key := range ownSecrets {
-		block, _ := decodeObject(stored[key])
-		if fields := notOwn(key, block); len(fields) > 0 {
-			out[key] = fields
-		}
-	}
-	return out
-}
-
-// without are the fields that are not in others.
-func without(fields, others []string) []string {
-	var out []string
-	for _, f := range fields {
-		if !slices.Contains(others, f) {
-			out = append(out, f)
 		}
 	}
 	return out
@@ -83,9 +63,9 @@ func (c *controller) checkNewServer(ctx context.Context) error {
 	return nil
 }
 
-// fillUnsetSecrets takes yaml's secret where none is stored. No server ran on
-// that: releases before v0.29.0 stored a blank one and then refused to start,
-// and would go on refusing once the operator set it.
+// fillUnsetSecrets takes yaml's secret where none is stored, rather than a
+// random one: releases before v0.29.0 stored a blank one and then refused to
+// start, and the operator may have set it since.
 func fillUnsetSecrets(key string, block, yaml map[string]any) {
 	for _, field := range ownSecrets[key] {
 		if v, ok := block[field]; ok && (v == nil || v == "") && security.UsableJWTSecret(fmt.Sprint(yaml[field])) && yaml[field] != nil {
@@ -112,4 +92,38 @@ func keepOwnSecrets(key string, block, current map[string]any) {
 			block[field] = v
 		}
 	}
+}
+
+// renewSecrets puts a random secret in blocks wherever one is not the
+// operator's own, and names the settings it did. Load stores them under the
+// lock every instance takes, so all that start from then on run with the first
+// one's; one still running keeps the former until it restarts.
+func renewSecrets(blocks map[string]map[string]any) []string {
+	var renewed []string
+	for _, key := range slices.Sorted(maps.Keys(ownSecrets)) {
+		for _, field := range notOwn(key, blocks[key]) {
+			random := make([]byte, 48) // as Generate on the config page
+			rand.Read(random)          // never fails
+			blocks[key][field] = base64.RawURLEncoding.EncodeToString(random)
+			renewed = append(renewed, key+"."+field)
+		}
+	}
+	return renewed
+}
+
+// afterRenewal is who has to do what once a secret is a new one.
+var afterRenewal = map[string]string{
+	"auth.apiJwtSecret": "Everybody signs in again. ",
+	"auth.mcpJwtSecret": "Start every agent again, and connect every MCP client again. ",
+}
+
+func logRenewed(ctx context.Context, settings []string) {
+	var after string
+	for _, s := range settings {
+		after += afterRenewal[s]
+	}
+	audit.SuccessFromContext(ctx, audit.AdminConfigSecretRotate).Strs("settings", settings).
+		Msg("config: the server made and stored a new " + strings.Join(settings, " and ") + ", as a blank secret, or an example from a guide, does not count as one of your own. " +
+			"Restart every other instance that is still running. " + after +
+			"See https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#replace-a-secret")
 }

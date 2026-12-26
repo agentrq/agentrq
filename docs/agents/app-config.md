@@ -27,8 +27,9 @@
 - **A renamed env var keeps its old name working** (`config.renamedEnv`), and
   two different values stop the start. A renamed *stored* field also needs its
   rows rewritten before `reconcile`, which leaves the old field out.
-- **A new server refuses an example or blank JWT secret; one that has run only
-  says so** (`own_secrets.go`), or everybody is locked out. New means no config
+- **A new server refuses an example or blank JWT secret; one that has run makes
+  itself a new one** (`renewSecrets`), by the stored value, never a mark that it
+  was done: a backup put back holds the example again. New means no config
   row, account or workspace: before v0.16.0 no config was stored. It is asked
   before `Change` writes anything, or a second start would pass. A blank stored
   one takes the env var's (`fillUnsetSecrets`): older releases stored it, then

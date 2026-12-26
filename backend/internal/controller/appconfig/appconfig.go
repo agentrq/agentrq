@@ -62,7 +62,8 @@ type (
 		// Load seeds every block the database lacks from the yaml config,
 		// brings the others and the settings add-ons adopt up to date, and
 		// returns that config with the stored blocks laid over it. It refuses
-		// a new server whose secrets are blank or an example from a guide.
+		// a new server whose secrets are blank or an example from a guide, and
+		// gives one that has run before new ones.
 		Load(ctx context.Context) (config.Service, error)
 		// AddOnsOn records that the server runs with the add-ons reading
 		// blocks on: from here on Load leaves what they adopted as it is.
@@ -135,10 +136,9 @@ type (
 		signIn func(config.Service) []string
 		defURL func(config.Service) (string, bool)
 		saved  func(key string, next config.Service)
-		// runsOn are the secrets this process started with that are not the
-		// operator's own, by block. Load alone writes it, before anything else
-		// reads it.
-		runsOn map[string][]string
+		// renewed are the secrets this process made at its start, as
+		// block.setting. Load alone writes it, before anything else reads it.
+		renewed []string
 	}
 )
 
@@ -172,7 +172,7 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	var logs []func()
 	err := c.repo.Change(ctx, func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
 		up, err := c.settled(ctx, rows)
-		logs = up.logs
+		logs, c.renewed = up.logs, up.renewed
 		return up.changed, err
 	})
 	if err != nil {
@@ -189,7 +189,6 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.runsOn = secretsToReplace(stored)
 	return c.overlay(stored)
 }
 
@@ -271,6 +270,7 @@ type update struct {
 	logs    []func()
 	refused map[string]string
 	mayHold []string
+	renewed []string
 }
 
 // upToDate brings the stored config up to date with yaml. A block not stored
@@ -317,6 +317,7 @@ func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration
 		fillUnsetSecrets(key, blocks[key], yaml[key])
 	}
 	moved, skipped := c.adoptAll(blocks, aside, was, yaml, state)
+	renewed := renewSecrets(blocks)
 	refused, mayHold := c.judge(blocks, state)
 
 	var changed []model.AppConfiguration
@@ -331,6 +332,9 @@ func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration
 			msg = "config: brought the stored block up to date with yaml"
 		}
 		logs = append(logs, func() { zlog.Info().Str("block", key).Msg(msg) })
+	}
+	if len(renewed) > 0 {
+		logs = append(logs, func() { logRenewed(ctx, renewed) })
 	}
 	for _, a := range moved {
 		logs = append(logs, func() {
@@ -349,7 +353,7 @@ func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration
 	if len(state) > 0 {
 		changed = c.changedRow(changed, stored, adoptedKey, state)
 	}
-	return update{changed, logs, refused, mayHold}, nil
+	return update{changed, logs, refused, mayHold, renewed}, nil
 }
 
 // changedRow is changed and, when block differs from the one stored under
@@ -501,8 +505,11 @@ func (c *controller) checkEnabled(key string, block, old map[string]any) error {
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
 	out := entity.AppConfiguration{TakenOver: c.takenOver(key), Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
-	out.SecretsToReplace = secretsToReplace(map[string][]byte{key: val})[key]
-	out.SecretsReplaced = without(c.runsOn[key], out.SecretsToReplace)
+	for _, field := range ownSecrets[key] {
+		if slices.Contains(c.renewed, key+"."+field) {
+			out.SecretsRenewed = append(out.SecretsRenewed, field)
+		}
+	}
 	if key != "app" || c.defURL == nil {
 		return out
 	}

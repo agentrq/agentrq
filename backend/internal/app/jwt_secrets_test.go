@@ -7,20 +7,23 @@ package app
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
 
 const exampleSecret = "CHANGE-ME-TO-A-LONG-RANDOM-SECRET-32-CHARS-MIN"
 
 // The bundled config on a real database: an empty one is refused, twice, and
-// one with an account from before the config was stored starts as before.
+// one with an account from before the config was stored gets secrets of its own,
+// which it keeps although the env var still holds the example.
 func TestAnExampleSecretStopsOnlyANewServer(t *testing.T) {
 	for name, useDB := range configDatabases(t) {
 		t.Run(name, func(t *testing.T) {
@@ -42,57 +45,74 @@ func TestAnExampleSecretStopsOnlyANewServer(t *testing.T) {
 				t.Fatal(err)
 			}
 			db.Close(context.Background())
+			var api, mcp string
 			for range 2 {
 				cfg, err := Load(bundledConfig(t))
 				if err != nil {
 					t.Fatalf("a server with an account: %v", err)
 				}
-				if cfg.Auth.APIJWTSecret != exampleSecret || cfg.Auth.MCPJWTSecret != exampleSecret {
-					t.Error("it does not run with the secrets it has")
+				if !security.UsableJWTSecret(cfg.Auth.APIJWTSecret) || !security.UsableJWTSecret(cfg.Auth.MCPJWTSecret) || cfg.Auth.APIJWTSecret == cfg.Auth.MCPJWTSecret {
+					t.Error("it does not run with secrets of its own")
 				}
+				if api != "" && (cfg.Auth.APIJWTSecret != api || cfg.Auth.MCPJWTSecret != mcp) {
+					t.Error("the next start runs with others")
+				}
+				api, mcp = cfg.Auth.APIJWTSecret, cfg.Auth.MCPJWTSecret
 				cfg.DB.Close(context.Background())
 			}
 		})
 	}
 }
 
-// One line, whichever secret it is about, that never shows one.
-func TestTheAppSaysWhichSecretToReplace(t *testing.T) {
-	for _, tc := range []struct{ api, mcp, want string }{
-		{exampleSecret, exampleSecret, "auth.apiJwtSecret and auth.mcpJwtSecret"},
-		{exampleSecret, "own", "auth.apiJwtSecret"},
-		{"own", "  ", "auth.mcpJwtSecret"},
-		{"own", "own", ""},
-	} {
-		t.Run(tc.want, func(t *testing.T) {
-			withAddOns(t, signInAddOn())
-			cfg := testConfig(t, func(cfg *Config) {
-				cfg.InTest = true // keeps the logger the test set
-				cfg.Auth.RootAccessToken = testRootToken
-				cfg.Auth.APIJWTSecret, cfg.Auth.MCPJWTSecret = tc.api, tc.mcp
-			})
-			// The start stops right after, as in TestTheAppSaysTheRootTokenClosesTheAdminPages.
-			if err := os.WriteFile(filepath.Join(cfg.Storage.StorageDir, addOnFilesDir), nil, 0o600); err != nil {
+// Several instances that start at once on one database, each on a connection
+// of its own, all run with the secrets the first of them made.
+func TestInstancesAgreeOnRenewedSecrets(t *testing.T) {
+	for name, useDB := range configDatabases(t) {
+		t.Run(name, func(t *testing.T) {
+			setConfigEnv(t)
+			useDB(t)
+			t.Setenv("AGENTRQ_AUTH_JWT_SECRET", exampleSecret)
+			base := bundledConfig(t)
+			first, err := openMigratedDatabase(base)
+			if err != nil {
 				t.Fatal(err)
 			}
-			log := captureLog(t)
-			if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "add-on teams files") {
-				t.Fatalf("New = %v, want it stopped at the add-on files", err)
+			defer first.Close(context.Background())
+			if err := first.Conn(context.Background()).Create(&model.User{ID: 5, Email: "a@example.com"}).Error; err != nil {
+				t.Fatal(err)
 			}
-			var lines []string
-			for line := range strings.Lines(log.String()) {
-				if strings.Contains(line, `"settings":`) {
-					lines = append(lines, line)
+			type secrets struct {
+				API string `yaml:"apiJwtSecret"`
+				MCP string `yaml:"mcpJwtSecret"`
+			}
+			got := make([]secrets, 6)
+			var wg sync.WaitGroup
+			for i := range got {
+				db, err := openMigratedDatabase(base) // SQLite's can't be migrated by several at once
+				if err != nil {
+					t.Fatal(err)
 				}
+				defer db.Close(context.Background())
+				wg.Go(func() {
+					c, err := appconfig.New(appconfig.Params{DB: db, Base: base, Key: testTokenKey, Check: func(config.Service) error { return nil }})
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					svc, err := c.Load(context.Background())
+					if err == nil {
+						err = svc.Populate("auth", &got[i])
+					}
+					if err != nil {
+						t.Error(err)
+					}
+				})
 			}
-			if tc.want == "" {
-				if len(lines) != 0 {
-					t.Errorf("logged %s", lines)
+			wg.Wait()
+			for _, auth := range got {
+				if !security.UsableJWTSecret(auth.API) || !security.UsableJWTSecret(auth.MCP) || auth != got[0] {
+					t.Error("the instances run with different secrets, or an example")
 				}
-				return
-			}
-			if len(lines) != 1 || !strings.Contains(lines[0], `{"level":"error","settings":`) || !strings.Contains(lines[0], `"message":"Replace `+tc.want+`: a blank secret`) || strings.Contains(log.String(), exampleSecret) {
-				t.Errorf("logged %s", log)
 			}
 		})
 	}

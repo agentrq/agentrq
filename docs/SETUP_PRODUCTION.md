@@ -459,14 +459,20 @@ openssl rand -hex 24     # Root access token, which the admin sign-in needs
 
 #### Replace a secret
 
-A server that has run before keeps the secrets it has, and says at every start,
-and on `/admin/config`, if one is blank or from a guide. `AGENTRQ_AUTH_JWT_SECRET`
-set two of them at the first start and is not read again:
+`AGENTRQ_AUTH_JWT_SECRET` sets two secrets at the first start and is not read
+again:
 
 - **Api jwt secret** signs the sessions of people.
 - **Mcp jwt secret** signs what agents and MCP clients hold.
 
-To replace one, or both at once (if the admin pages are closed, set
+A server that has run before v0.29.0 on a secret that is blank or from a guide
+makes a new one by itself at its first start on v0.29.0, and stores it. The log
+and `/admin/config` say which; the table below says who does what then. A
+secret of your own is left as it is. With several instances, restart every one:
+one still running keeps the former secret until then. Going back to v0.28.8
+keeps the new one.
+
+To replace one yourself, or both at once (if the admin pages are closed, set
 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` to a token of your own and restart first):
 
 1. Open `/admin/config`, under Auth, and press **Generate** beside it.
