@@ -44,7 +44,7 @@ const contractUser = int64(482467435371298817)
 // signedInApp is the app main builds and what signs a request in to it.
 func signedInApp(t *testing.T) (http.Handler, func(*http.Request)) {
 	t.Helper()
-	a := newTestApp(t, keepingAccounts(t))
+	a := newTestApp(t, keepingAccounts(t), signingIn(t))
 	db, err := gorm.Open(sqlite.Open(os.Getenv("AGENTRQ_SQLITE_DSN")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -108,13 +108,9 @@ func number(t *testing.T, raw []byte, path string) float64 {
 // contractSkippedGets are listed GETs this test does not call: a redirect to
 // a provider that is not configured here, or a stream that never ends.
 var contractSkippedGets = map[string]string{
-	"/auth/google/login":    "redirects to a provider",
-	"/auth/google/callback": "a provider's callback",
-	"/auth/github/login":    "redirects to a provider",
-	"/auth/github/callback": "a provider's callback",
-	"/browser/connect":      "a WebSocket",
-	"/events/stream":        "an endless stream",
-	"/push/subscription":    "needs a push endpoint registered first",
+	"/browser/connect":   "a WebSocket",
+	"/events/stream":     "an endless stream",
+	"/push/subscription": "needs a push endpoint registered first",
 }
 
 func TestOpenAPIContract(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -115,8 +116,8 @@ func TestAddOnStart(t *testing.T) {
 	}
 }
 
-// An add-on's callback is where core's own provider would be sent back to: at
-// the host the person came to, or else the app's address.
+// An add-on's callback is at the host the person came to, or else at the app's
+// address.
 func TestAddOnCallbackURL(t *testing.T) {
 	h := &handler{
 		baseURL: "https://us.app.example.com/base", regions: usAndEU, domain: "example.com",
@@ -137,7 +138,7 @@ func TestAddOnCallbackURL(t *testing.T) {
 }
 
 // Where a person goes after signing in is checked at both ends, and a state
-// the server made for its own provider is no add-on's.
+// the server made for another use is no add-on's.
 func TestAddOnStateIsItsOwn(t *testing.T) {
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "a", MCPSecret: "m"})
 	h := &handler{tokenSvc: tokens, basePath: "/base", regions: usAndEU}
@@ -149,15 +150,18 @@ func TestAddOnStateIsItsOwn(t *testing.T) {
 		})
 		return started, err
 	}
-	for to, want := range map[string]string{"/base/x": "/base/x", "https://evil.test/": "/base/"} {
+	// The last reads in a browser as another site.
+	for to, want := range map[string]string{"/base/x": "/base/x", "https://evil.test/": "/base/", "/\t/evil.com": "/base/"} {
 		state, _ := tokens.CreateOAuthStateToken(to, startedHere("addon:google"))
 		if started, err := finish(state); err != nil || started.RedirectURL != want {
 			t.Errorf("going to %s: %+v, %v", to, started, err)
 		}
 	}
 	own, _ := tokens.CreateOAuthStateToken("/base/x", startedHere("google"))
-	if started, err := finish(own); err != addon.ErrSignInExpired {
-		t.Errorf("the server's own state: %+v, %v", started, err)
+	for name, state := range map[string]string{"another use's state": own, "no state": "", "a forged one": "forged-not-a-jwt"} {
+		if started, err := finish(state); err != addon.ErrSignInExpired {
+			t.Errorf("%s: %+v, %v", name, started, err)
+		}
 	}
 	if got := in.RedirectURL("https://evil.test/"); got != "/base/" {
 		t.Errorf("RedirectURL let %q through", got)
@@ -185,6 +189,44 @@ func TestTheLoginPageOutlastsTheAddOn(t *testing.T) {
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || resp.StatusCode != http.StatusOK || !got.Root || got.Google != tc.google {
 			t.Errorf("%s: %d %+v %v", name, resp.StatusCode, got, err)
+		}
+	}
+}
+
+// The login page lists the add-on's providers besides Google and GitHub: never
+// null, and never anything but what a button needs.
+func TestAuthConfigListsTheAddOnsProviders(t *testing.T) {
+	get := func(h *handler) string {
+		resp := during(t, httptest.NewRequest(http.MethodGet, "/", nil), h.authConfig())
+		var body struct {
+			Google    bool            `json:"googleLoginEnabled"`
+			GitHub    bool            `json:"githubLoginEnabled"`
+			Providers json.RawMessage `json:"oauth2Providers"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%v %v %s", body.Google, body.GitHub, body.Providers)
+	}
+	if got := get(&handler{}); got != "false false []" {
+		t.Errorf("without an add-on: %s", got)
+	}
+	h := &handler{addOnAuthn: &addon.Authn{LoginPage: func(context.Context) addon.LoginPage {
+		return addon.LoginPage{GitHub: true, Providers: []addon.LoginProvider{{ID: "gitlab", Name: "GitLab", IconURL: "https://x/i"}}}
+	}}}
+	if got, want := get(h), `false true [{"id":"gitlab","name":"GitLab","iconUrl":"https://x/i"}]`; got != want {
+		t.Errorf("with one: %s, want %s", got, want)
+	}
+}
+
+// The login page is told only that there is no sign-in with a provider.
+func TestAuthConfigSaysThereIsNoProviderSignIn(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		h := &handler{noProviders: want}
+		resp := during(t, httptest.NewRequest(http.MethodGet, "/", nil), h.authConfig())
+		var body map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || body["providerSignInUnavailable"] != want {
+			t.Errorf("%v: %v %v", want, body["providerSignInUnavailable"], err)
 		}
 	}
 }

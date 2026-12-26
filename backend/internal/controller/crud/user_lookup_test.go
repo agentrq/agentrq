@@ -48,29 +48,6 @@ func TestFindOrCreateUser_PassesOnWriteFailures(t *testing.T) {
 	})
 }
 
-func TestCreateUser(t *testing.T) {
-	e := newTestController(t)
-	e.idgen.EXPECT().NextID().Return(int64(7))
-	var saved model.User
-	e.repo.EXPECT().CreateUser(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, u model.User) (model.User, error) { saved = u; return u, nil })
-	got, err := e.controller.CreateUser(context.Background(), entity.User{Email: "a@example.com", Name: "A", Picture: "p"})
-	if err != nil {
-		t.Fatalf("CreateUser: %v", err)
-	}
-	if saved.ID != 7 || saved.CreatedAt.IsZero() || saved.UpdatedAt.IsZero() {
-		t.Errorf("saved %+v, want id 7 and both timestamps", saved)
-	}
-	if got.ID != 7 || got.Email != "a@example.com" || got.Name != "A" || got.Picture != "p" || !got.CreatedAt.Equal(saved.CreatedAt) {
-		t.Errorf("CreateUser = %+v", got)
-	}
-
-	e = newTestController(t)
-	e.idgen.EXPECT().NextID().Return(int64(8))
-	e.repo.EXPECT().CreateUser(gomock.Any(), gomock.Any()).Return(model.User{}, errDBDown)
-	_, err = e.controller.CreateUser(context.Background(), entity.User{Email: "b@example.com"})
-	wantErrIs(t, "CreateUser", err, errDBDown)
-}
-
 func TestFindUserByIDAndEmail(t *testing.T) {
 	now := time.Now()
 	stored := model.User{ID: testUserID, CreatedAt: now, UpdatedAt: now, Email: "a@example.com", Name: "A", Picture: "p"}

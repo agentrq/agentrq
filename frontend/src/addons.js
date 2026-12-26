@@ -68,10 +68,10 @@
  *   sign-up pages and never the admins': `offered(config)` says whether it
  *   has any now, from the server's answer to GET /auth/config, since nobody
  *   is signed in to ask which add-ons are on; `component` draws its buttons
- *   after the server's own, given `config`, `redirect` (where to go after,
+ *   after the login page's own, given `config`, `redirect` (where to go after,
  *   checked, or null), `region` (the id signed up in, or undefined) and
  *   `signUp`.
- * - `adminConfig`: `{ features, sections, help, lists, callbacks, like }` for
+ * - `adminConfig`: `{ features, sections, help, lists, callbacks }` for
  *   the server config's blocks: `features` are listed under Features,
  *   `sections[block]` is `{ off, sections: [{ title, help, keys }] }`,
  *   `help[path]` a line of help. A path holds no position in a list.
@@ -84,8 +84,6 @@
  *   each entry of a list: `[{ path, hint, label?, signIn? }]`, a `{field}` in
  *   `path` filled from the block; `signIn` shows it at every address a sign-in
  *   finishes at, under its own labels.
- *   `like[path]` names the server's own setting one is edited like, with its
- *   list editor, callback URLs and help, where the add-on describes none.
  *   Every bundled add-on's, on or off: the admin turns it on there.
  * - `shortcutGroups`: `[{ scope, title, shortcuts: [{ id, key, label, hint? }] }]`.
  * - `triggerTargets`: where else an event's trigger may create its work, see
@@ -239,7 +237,6 @@ export function adminConfig(all = registeredAddOns()) {
     help: Object.assign({}, ...parts.map((c) => c.help ?? {})),
     lists: Object.assign({}, ...parts.map((c) => c.lists ?? {})),
     callbacks: Object.assign({}, ...parts.map((c) => c.callbacks ?? {})),
-    like: Object.assign({}, ...parts.map((c) => c.like ?? {})),
   }
 }
 

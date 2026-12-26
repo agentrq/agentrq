@@ -45,12 +45,11 @@ func checkAddOnAuthn(a addon.AddOn, authn *addon.Authn) error {
 	return nil
 }
 
-// addOnAuthn is the add-on that signs people in; nil when the server does. One
-// that is on but could not be built still takes the server's place, with root
-// alone let in: falling back would let in the people it keeps out. It answers
-// for nobody rather than refuse them, so their sessions are there once it runs
-// again. off says so, for the login page to. moved says the accounts are no
-// longer the server's, so that turning the add-on off brings nobody back.
+// addOnAuthn is the add-on that signs people in; nil when none is on, and only
+// root signs in. One that is on but could not be built answers for nobody
+// rather than refuse them, so their sessions are there once it runs again. off
+// says so, for the login page to. moved says the accounts are no longer the
+// server's.
 func addOnAuthn(c config.Service, built []builtAddOn, moved bool) (authn *addon.Authn, off bool) {
 	for _, b := range built {
 		if b.parts.Authn != nil {
@@ -59,7 +58,7 @@ func addOnAuthn(c config.Service, built []builtAddOn, moved bool) (authn *addon.
 	}
 	for _, a := range addon.Registered() {
 		if on, _ := addon.Enabled(c, a); on && a.SignsIn {
-			back := "Turn it off for the server's own sign-in"
+			back := "Run it, with a license that covers it"
 			if moved {
 				back = "An add-on took the accounts, so turning it off brings nobody back. " + rootOnlyWayBack
 			}

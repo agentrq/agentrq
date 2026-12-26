@@ -4,6 +4,7 @@
 
 import { test, expect } from '@playwright/test'
 import { createTask, createWorkspace, nextResponse, unique, watchTraffic } from '../lib/app.js'
+import { canRestartBackend, restartBackend } from '../lib/mcp.js'
 import { signInAs } from '../lib/users.js'
 
 const theme = (page, dark) => page.evaluate((d) => {
@@ -28,6 +29,16 @@ async function shots(page, name) {
 // A person of their own deletes their account, never the run's: the button
 // waits for the sentence, the account's other session stops working too, and
 // the same address signs up again as somebody new, with nothing.
+// Only a sign-in add-on lets in anyone but root, so the server restarts with the
+// QA build's stand-in on for this check.
+test.beforeEach(async () => {
+  test.skip(!canRestartBackend(), 'the backend is not this run\'s to restart')
+  await restartBackend({ AGENTRQ_QA_SIGNIN: 'true' })
+})
+test.afterEach(async () => {
+  if (canRestartBackend()) await restartBackend()
+})
+
 test('a person deletes their account, and every session of it stops', async ({ browser }) => {
   const email = `${unique('leaver')}@example.com`
   const context = await browser.newContext()

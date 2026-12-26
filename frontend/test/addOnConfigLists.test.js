@@ -27,12 +27,9 @@ const { mirrors } = vi.hoisted(() => ({
           secrets: ['password'],
           fields: { id: '', label: '', host: '', password: '', paths: ['main'], iconUrl: '' },
         },
-        // Its own, where it is also like one of core's.
-        'mirrors.peers': { noun: 'peer', fields: { id: '', name: '', token: '' } },
         'mirrors.nested': { noun: 'gate', fields: { id: '', name: '', auth: { apiKey: '' } } },
         'mirrors.nested.headers': { noun: 'header', fields: { id: '', token: '' } },
       },
-      like: { 'mirrors.peers': 'auth.oauth2Providers', 'mirrors.hub': 'auth.google' },
       callbacks: {
         'mirrors.sources': [
           { path: '/api/v1/mirrors/{id}/done', hint: 'Register this at the source.', signIn: true },
@@ -199,16 +196,70 @@ describe('a list an add-on describes', () => {
     expect(addresses(el).map(([, url]) => url)).toEqual(['https://app.example/feeds/1?token=<token>&k=<password>'])
   })
 
-  it('shows a group\'s callback address, in place of the one it is like', async () => {
+  it('shows a group\'s callback address', async () => {
     const { el } = await open({ hub: { clientId: 'c', clientSecret: MASK } })
     expect(addresses(el)).toEqual([['Callback URL', 'https://app.example/mirrors/hub', false]])
   })
+})
 
-  it('is its own where it is also like one of the server\'s', async () => {
-    const { el } = await open({ peers: [{ id: 'p', name: 'P', token: MASK }] })
-    await click(q(el, 'config-list-add'))
-    expect(qa(el, 'config-list-item')[1].querySelector('span').textContent).toBe('New peer')
-    expect(qa(el, 'config-list-item')[1].querySelectorAll('input[id]')).toHaveLength(3)
+describe('a sign-in address an add-on\'s list shows', () => {
+  it('is at the web app\'s own where the server names none', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'mirrors', value: { sources: [source('one')] }, addon: { name: 'mirrors' } }] }, 200]] })
+    const el = await mount(AdminConfigView)
+    await click(q(el, 'config-tab-mirrors'))
+    expect(addresses(el).map(([label, url]) => [label, url])).toContainEqual(['Callback URL', `${window.location.origin}/api/v1/mirrors/one/done`])
+  })
+
+  it('follows a save that changes where sign-ins finish', async () => {
+    const block = { key: 'mirrors', value: { sources: [source('one')] }, addon: { name: 'mirrors' } }
+    serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ ...block, appUrl: 'https://app.example', signInUrls: ['https://app.example'] }] }, 200]],
+      [`PUT ${CONFIGS}/mirrors`]: [[{ ...block, appUrl: 'https://app.example', signInUrls: ['https://app.example', 'https://other.example'] }, 200]],
+    })
+    const el = await mount(AdminConfigView)
+    await click(q(el, 'config-tab-mirrors'))
+    expect(addresses(el)).toHaveLength(2)
+    await type(field(el, 'sources.0.label'), 'Uno')
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    await nextTick()
+    expect(addresses(el).map(([, url]) => url)).toContain('https://other.example/api/v1/mirrors/one/done')
+  })
+})
+
+describe('an icon in an add-on\'s list', () => {
+  it('is uploaded into the entry, or says why not', async () => {
+    const { el } = await open({ sources: [source('one')] })
+    const replies = [
+      [{ url: 'https://cdn.example/login-icons/abc' }, 201],
+      [{ error: { message: 'the icon must be a PNG', code: 422 } }, 422],
+      [{ error: 'admin session required' }, 401],
+    ]
+    serve({ 'POST /admin/v1/login-icons': replies })
+    expect(q(el, 'config-icon-preview')).toBeNull()
+    const input = q(el, 'config-upload-mirrors.sources.0.iconUrl').querySelector('input[type=file]')
+    const pick = async (files) => {
+      Object.defineProperty(input, 'files', { value: files, configurable: true })
+      input.dispatchEvent(new Event('change'))
+      await settle()
+      await nextTick()
+    }
+
+    await pick([])
+    expect(field(el, 'sources.0.iconUrl').value).toBe('')
+
+    await pick([new File(['png'], 'i.png', { type: 'image/png' })])
+    expect(field(el, 'sources.0.iconUrl').value).toBe('https://cdn.example/login-icons/abc')
+    expect(q(el, 'config-icon-preview').getAttribute('src')).toBe('https://cdn.example/login-icons/abc')
+    expect(q(el, 'config-upload-error')).toBeNull()
+
+    await pick([new File(['x'], 'i.svg', { type: 'image/svg+xml' })])
+    expect(q(el, 'config-upload-error').textContent).toBe('the icon must be a PNG')
+
+    await pick([new File(['x'], 'i.png', { type: 'image/png' })])
+    expect(q(el, 'config-upload-error').textContent).toBe('The admin session has ended. Sign in again to upload.')
+    expect(field(el, 'sources.0.iconUrl').value).toBe('https://cdn.example/login-icons/abc')
   })
 })
 

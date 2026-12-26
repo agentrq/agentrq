@@ -29,6 +29,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -442,12 +443,25 @@ func TestOnlyASessionIsRead(t *testing.T) {
 		}
 	})
 	t.Run("without it", func(t *testing.T) {
-		s := Start(t, Options{AddOns: keeping(), Config: limited})
+		s := Start(t, Options{AddOns: keeping(addontest.SignInAddOn()), Config: limited})
 		s.AddUser(alice, "Alice")
 		s.AddWorkspace(api, alice, "api")
 		s.addTerminal(alice)
 		check(t, s)
 	})
+}
+
+// A session the test server makes for root is root's: it holds with no add-on
+// signing anyone in, as nobody else's does.
+func TestTheSessionMadeForRootIsRoots(t *testing.T) {
+	s := Start(t, Options{AddOns: keeping()})
+	s.AddUser(addon.RootAccountID, "Root")
+	s.AddUser(alice, "Alice")
+	for id, want := range map[int64]int{addon.RootAccountID: http.StatusOK, alice: http.StatusUnauthorized} {
+		if status, body := s.Call(id, http.MethodGet, "/auth/user", ""); status != want {
+			t.Errorf("account %d: %d %s", id, status, body)
+		}
+	}
 }
 
 // Root signs in with its token whatever an add-on does: always without one, and
@@ -608,15 +622,21 @@ func TestAPersonKeptOutLosesTheirSession(t *testing.T) {
 // and whether it carries a cookie or not.
 func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
 	const formType = "application/x-www-form-urlencoded"
-	for name, start := range map[string]func(t *testing.T) *Server{
-		"the server signs in": func(t *testing.T) *Server { return Start(t, Options{AddOns: keeping()}) },
-		"an add-on signs in":  func(t *testing.T) *Server { return (&signer{}).start(t, nil) },
+	for name, tc := range map[string]struct {
+		start func(t *testing.T) *Server
+		who   int64
+		name  string
+		email string
+	}{
+		"only root signs in": {func(t *testing.T) *Server {
+			return Start(t, Options{AddOns: keeping(), Config: map[string]string{"auth": "rootAccessToken: " + rootToken}})
+		}, rootaccount.ID, "Root", rootaccount.Email},
+		"an add-on signs in": {func(t *testing.T) *Server { return (&signer{}).start(t, nil) }, 7700101, "Carol", "carol@example.com"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := start(t)
-			const carol = 7700101
-			s.AddUser(carol, "Carol")
-			at, err := s.tokens.CreateToken(b62(carol), "", "", "")
+			s, carol := tc.start(t), tc.who
+			s.AddUser(carol, tc.name)
+			at, err := s.tokens.CreateToken(b62(carol), tc.email, "", "")
 			s.must(err)
 			rt, err := s.tokens.CreateRefreshToken(b62(carol))
 			s.must(err)
