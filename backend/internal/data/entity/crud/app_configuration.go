@@ -14,6 +14,9 @@ import (
 type AppConfiguration struct {
 	Key   string
 	Value json.RawMessage
+	// TakenOver are the block's settings that an add-on the server runs with
+	// has taken over, a dot between a path's parts.
+	TakenOver []string
 	// Revision names the block as it is stored, new at every change.
 	Revision string
 	// Changes are the settings an update changed, before and after, with

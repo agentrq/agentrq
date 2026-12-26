@@ -20,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/app"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 )
 
 // The web app and the config defaults are built into the binary, so the
@@ -32,6 +33,13 @@ var bundled embed.FS
 func webApp() fs.FS {
 	web, _ := fs.Sub(bundled, "public")
 	return web
+}
+
+// load is app.Load, with the lines it logs, an audit line among them, carrying
+// the server's fields. app.New sets the logger again, once the license is read.
+func load(cfgSvc config.Service) (app.Config, error) {
+	svclog.Setup(cfgSvc, false)
+	return app.Load(cfgSvc)
 }
 
 func main() {
@@ -47,7 +55,7 @@ func main() {
 	}
 
 	// The database the yaml names holds the rest of the config.
-	cfg, err := app.Load(cfgSvc)
+	cfg, err := load(cfgSvc)
 	if err != nil {
 		zlog.Fatal().Err(err).Msg("config")
 	}

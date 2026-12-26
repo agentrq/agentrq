@@ -17,6 +17,7 @@ vi.mock('vue-router', () => ({
 vi.mock('../addons/index.js', async () => ({ default: [(await import('./addOnFixture.js')).boards] }))
 
 import AdminConfigView from '../src/views/AdminConfigView.vue'
+import { boards as fixture } from './addOnFixture.js'
 import { CONFIG_HELP } from '../src/utils/adminConfigHelp'
 import { giveReason } from './configReason'
 
@@ -82,6 +83,23 @@ describe('settings an add-on took over', () => {
     await giveReason()
     await settle()
     expect(JSON.parse(seen.find((s) => s.init.method === 'PUT').init.body).value).toEqual({ ...value, providers: [{ ...provider, name: 'Okta EU' }] })
+  })
+})
+
+describe('the sign-in notice in a section an add-on gives the auth block', () => {
+  afterEach(() => delete fixture.adminConfig.sections.auth)
+
+  it('leaves out a provider taken over', async () => {
+    fixture.adminConfig.sections.auth = { sections: [{ title: 'Sign-in', help: 'Who signs people in.', keys: ['google'] }] }
+    for (const [takenOver, notices] of [[undefined, 1], [['google'], 0]]) {
+      serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'auth', value: { google: { clientId: 'g' } }, takenOver }] }, 200]] })
+      const el = await mount()
+      q(el, 'config-tab-auth').click()
+      await nextTick()
+      expect([takenOver, qa(el, 'config-section').length, qa(el, 'config-sign-in-moves').length]).toEqual([takenOver, 1, notices])
+      apps.splice(0).forEach((app) => app.unmount())
+      document.body.innerHTML = ''
+    }
   })
 })
 
