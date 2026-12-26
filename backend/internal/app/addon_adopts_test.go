@@ -460,6 +460,20 @@ func TestAServerThatListensMakesTheSettingsTheAddOnsOwn(t *testing.T) {
 	u.start(bundledConfig, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", noProvider) })
 }
 
+// lockedRecord never records the add-ons on.
+type lockedRecord struct{ appconfig.Controller }
+
+func (lockedRecord) AddOnsOn(context.Context, []string) error {
+	return errors.New("database is locked")
+}
+
+// A server that listens is never stopped for a record it cannot write.
+func TestAFailedRecordIsNoErrorToTheServer(t *testing.T) {
+	if err := recordAddOnsOn(context.Background(), lockedRecord{}, nil)(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestOnListening(t *testing.T) {
 	var ran []string
 	step := func(name string, err error) func() error {
