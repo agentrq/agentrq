@@ -405,28 +405,30 @@ type (
 	// CreatedBy: "human" | "agent"
 	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked"
 	Task struct {
-		ID                    int64
-		CreatedAt             time.Time
-		UpdatedAt             time.Time
-		UserID                int64
-		WorkspaceID           int64
-		CreatedBy             string
-		Assignee              string
-		Status                string
-		Title                 string
-		Body                  string
-		Response              string
-		ReplyText             string
-		Attachments           []Attachment
-		Messages              []Message
-		ToolCalls             []ToolCall
-		ToolCallCount         int64
-		CronSchedule          string
-		ParentID              int64
-		SortOrder             float64
-		AllowAllCommands      bool
-		GivenBackAt           *time.Time
-		ClearContext          bool
+		ID               int64
+		CreatedAt        time.Time
+		UpdatedAt        time.Time
+		UserID           int64
+		WorkspaceID      int64
+		CreatedBy        string
+		Assignee         string
+		Status           string
+		Title            string
+		Body             string
+		Response         string
+		ReplyText        string
+		Attachments      []Attachment
+		Messages         []Message
+		ToolCalls        []ToolCall
+		ToolCallCount    int64
+		CronSchedule     string
+		ParentID         int64
+		SortOrder        float64
+		AllowAllCommands bool
+		GivenBackAt      *time.Time
+		ClearContext     bool
+		// TriggerID is the event that caused this task, 0 for none.
+		TriggerID             int64
 		EventID               int64
 		WorkflowID            int64
 		WorkflowDepth         int
