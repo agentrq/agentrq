@@ -7,13 +7,11 @@ package mcp
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
 
@@ -273,86 +271,6 @@ func TestAnswerGivenAgainStillClosesItsCard(t *testing.T) {
 	if len(cards) != 1 || cards[0]["status"] != "allow" || cards[0]["decidedBy"] != "auto-reviewer" {
 		t.Errorf("the card was moved to %v, want one allow by auto-reviewer", cards)
 	}
-}
-
-// Another call under an id in use is a new question: the person approves what
-// they read, and a rule allows only what it matches.
-func TestAnotherCallUnderTheSameIDIsAskedAnew(t *testing.T) {
-	ctx := context.Background()
-	t.Run("the earlier was asked", func(t *testing.T) {
-		ps, _ := raceServer(t, nil)
-		asked, closed := 0, []string{}
-		ps.reply = func(context.Context, string, string, []entity.Attachment, any) (int64, error) {
-			asked++
-			return int64(700 + asked), nil
-		}
-		ps.updateMessageMetadata = func(_ context.Context, _, msgID int64, metadata any) error {
-			closed = append(closed, fmt.Sprint(msgID, " ", metadata.(map[string]any)["status"]))
-			return nil
-		}
-		link := attachLink(ps, "sess-1")
-		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-o", "Read"))
-		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-o", "Bash"))
-		if asked != 2 || !slices.Equal(closed, []string{"701 cancelled"}) {
-			t.Fatalf("asked %d times and moved cards to %v, want a second card and the first cancelled", asked, closed)
-		}
-		if err := ps.SendPermissionVerdict(ctx, 42, "req-o", "deny"); err != nil {
-			t.Errorf("SendPermissionVerdict returned %v, want the answer delivered", err)
-		}
-		if _, _, got := link.recorded(); !slices.Equal(got, []string{"req-o=deny"}) || closed[len(closed)-1] != "702 deny" {
-			t.Errorf("the agent got %v and the cards %v, want the second denied", got, closed)
-		}
-	})
-	t.Run("the earlier was allowed by a rule, a moment ago", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			ps, _ := raceServer(t, []string{"Read"})
-			link := attachLink(ps, "sess-1")
-			ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-p", "Read"))
-			ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-p", "Bash"))
-			time.Sleep(time.Second)
-			synctest.Wait()
-			if _, _, got := link.recorded(); len(got) != 0 {
-				t.Errorf("the agent got %v for a call nobody allowed", got)
-			}
-			if got := ps.askedBy("req-p"); got != "sess-1" {
-				t.Errorf("the request waits on %q, want sess-1", got)
-			}
-		})
-	})
-}
-
-// A request is closed only after the verdict on its way has gone, which then
-// stands: the card is not marked cancelled over it.
-func TestClosingWaitsForTheVerdictOnItsWay(t *testing.T) {
-	ctx := context.Background()
-	synctest.Test(t, func(t *testing.T) {
-		ps, _ := raceServer(t, nil)
-		var statuses []any
-		ps.updateMessageMetadata = func(_ context.Context, _, _ int64, metadata any) error {
-			statuses = append(statuses, metadata.(map[string]any)["status"])
-			return nil
-		}
-		closed := false
-		ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
-			go func() {
-				ps.ClosePermissionRequest(ctx, "req-w")
-				closed = true
-			}()
-			synctest.Wait()
-			if closed {
-				t.Error("the request was closed while its verdict was on its way")
-			}
-			return true
-		}})
-		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-w", "Read"))
-		if err := ps.SendPermissionVerdict(ctx, 42, "req-w", "allow"); err != nil {
-			t.Errorf("SendPermissionVerdict returned %v, want the answer delivered", err)
-		}
-		synctest.Wait()
-		if !closed || !slices.Equal(statuses, []any{"allow"}) {
-			t.Errorf("closed is %v and the card went to %v, want it closed and left on allow", closed, statuses)
-		}
-	})
 }
 
 // A rule's allow that comes due while a re-send is being answered leaves it to

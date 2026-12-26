@@ -8,7 +8,6 @@ import (
 	"context"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -415,28 +414,6 @@ func TestPermissions(t *testing.T) {
 			t.Fatalf("the earlier request was answered %s, want %s", got.Result, answerCancelled)
 		}
 		rec.permissionRequests(t, 2)
-		if !l.DeliverVerdict(ctx, id, "allow") {
-			t.Fatal("the verdict for the newer request was refused")
-		}
-		if got := a.answerTo(6); string(got.Result) != answerApproved {
-			t.Fatalf("the newer request was answered %s, want %s", got.Result, answerApproved)
-		}
-	})
-
-	t.Run("another call under the same id closes the earlier card first", func(t *testing.T) {
-		rec, a, l := midTurn(t, agentOpts{})
-		a.request(5, methodRequestPermission, request)
-		id := rec.permissionRequests(t, 1)[0].RequestID
-		a.request(6, methodRequestPermission, strings.Replace(request, `"toolCallId":"call-2"`, `"toolCallId":"call-2","title":"another command"`, 1))
-		if got := a.answerTo(5); string(got.Result) != answerCancelled {
-			t.Fatalf("the earlier request was answered %s, want %s", got.Result, answerCancelled)
-		}
-		asked := rec.permissionRequests(t, 2)
-		rec.read(func() {
-			if asked[0].SameCall(asked[1]) || !slices.Equal(rec.closed, []string{id}) {
-				t.Fatalf("closed %v for %+v, want the earlier card closed for another call", rec.closed, asked)
-			}
-		})
 		if !l.DeliverVerdict(ctx, id, "allow") {
 			t.Fatal("the verdict for the newer request was refused")
 		}

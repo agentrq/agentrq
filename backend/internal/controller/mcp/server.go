@@ -185,7 +185,7 @@ type WorkspaceServer struct {
 	// step for an answer to that card.
 	takingMu              sync.Mutex
 	verdictsInFlightMu    sync.Mutex
-	verdictsInFlight      map[string]*verdictClaim // requestID -> a verdict being delivered
+	verdictsInFlight      map[string]bool // requestID of a verdict being delivered -> whether its agent came back meanwhile
 	undeliveredVerdictsMu sync.RWMutex
 	undeliveredVerdicts   map[string]string // requestID -> verdict the agent never received
 	toolCallIDsMu         sync.RWMutex
@@ -2648,7 +2648,11 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 			if isAutoAllowed {
 				zlog.Info().Str("request_id", p.RequestID).Str("tool", p.ToolName).Msg("auto-allowing permission request")
-				ps.allowSoon(0, p.RequestID)
+				go func() {
+					time.Sleep(100 * time.Millisecond) // Give session time to stabilize if needed
+					_ = ps.sendVerdict(context.Background(), 0, p.RequestID, "allow", verdictAutomatic, "")
+				}()
+				ps.markAutoDecided(p.RequestID)
 				ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", clientIdentityFromRequest(req))
 				if ok {
 					ps.persistToolCall(ctx, taskID, p, "auto_allowed")
@@ -2660,7 +2664,11 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 				task, err := ps.getTask(ctx, taskID)
 				if err == nil && ps.allowsAll(ctx, sessID, p, task) && !waitedForHuman(task, p.RequestID) {
 					zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Msg("auto-allowing permission request (task level)")
-					ps.allowSoon(taskID, p.RequestID)
+					go func() {
+						time.Sleep(100 * time.Millisecond) // Give session time to stabilize if needed
+						_ = ps.sendVerdict(context.Background(), taskID, p.RequestID, "allow", verdictAutomatic, "")
+					}()
+					ps.markAutoDecided(p.RequestID)
 					ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", clientIdentityFromRequest(req))
 					ps.persistToolCall(ctx, taskID, p, "auto_allowed")
 					return nil, nil
@@ -3165,26 +3173,20 @@ func (ps *WorkspaceServer) answerRequest(ctx context.Context, taskID int64, requ
 	return ps.finishVerdict(requestID, told, true), nil
 }
 
-// verdictClaim is the right to answer a request, held by one verdict at a time.
-type verdictClaim struct {
-	cameBack bool          // its agent asked again, or got its stream back, meanwhile
-	done     chan struct{} // closed as the claim is let go
-}
-
 // claimVerdict takes the right to answer a request, false while another
 // verdict for it is being delivered. A replay turned away is left to that one:
 // it was for an agent that came back, and nobody replays it a second time.
 func (ps *WorkspaceServer) claimVerdict(requestID string, origin verdictOrigin) bool {
 	ps.verdictsInFlightMu.Lock()
 	defer ps.verdictsInFlightMu.Unlock()
-	if claim := ps.verdictsInFlight[requestID]; claim != nil {
-		claim.cameBack = claim.cameBack || origin == verdictReplayed
+	if cameBack, busy := ps.verdictsInFlight[requestID]; busy {
+		ps.verdictsInFlight[requestID] = cameBack || origin == verdictReplayed
 		return false
 	}
 	if ps.verdictsInFlight == nil {
-		ps.verdictsInFlight = make(map[string]*verdictClaim)
+		ps.verdictsInFlight = make(map[string]bool)
 	}
-	ps.verdictsInFlight[requestID] = &verdictClaim{done: make(chan struct{})}
+	ps.verdictsInFlight[requestID] = false
 	return true
 }
 
@@ -3195,14 +3197,14 @@ func (ps *WorkspaceServer) claimVerdict(requestID string, origin verdictOrigin) 
 func (ps *WorkspaceServer) finishVerdict(requestID, told string, answered bool) bool {
 	ps.verdictsInFlightMu.Lock()
 	defer ps.verdictsInFlightMu.Unlock()
-	if claim := ps.verdictsInFlight[requestID]; claim.cameBack && ps.askedBy(requestID) != told {
-		claim.cameBack = false
+	if ps.verdictsInFlight[requestID] && ps.askedBy(requestID) != told {
+		ps.verdictsInFlight[requestID] = false
 		return true
 	}
 	if answered {
 		ps.cleanupRequest(requestID)
 	}
-	ps.releaseLocked(requestID)
+	delete(ps.verdictsInFlight, requestID)
 	return false
 }
 
@@ -3210,45 +3212,7 @@ func (ps *WorkspaceServer) finishVerdict(requestID, told string, answered bool) 
 func (ps *WorkspaceServer) releaseVerdict(requestID string) {
 	ps.verdictsInFlightMu.Lock()
 	defer ps.verdictsInFlightMu.Unlock()
-	ps.releaseLocked(requestID)
-}
-
-// releaseLocked ends a claim. The caller holds verdictsInFlightMu.
-func (ps *WorkspaceServer) releaseLocked(requestID string) {
-	close(ps.verdictsInFlight[requestID].done)
 	delete(ps.verdictsInFlight, requestID)
-}
-
-// closeUnanswered closes a request once no verdict for it is on its way, so
-// one given for it cannot reach another call that comes under the same id.
-func (ps *WorkspaceServer) closeUnanswered(ctx context.Context, taskID int64, requestID string) {
-	for !ps.claimVerdict(requestID, verdictFromHuman) {
-		ps.verdictsInFlightMu.Lock()
-		claim := ps.verdictsInFlight[requestID]
-		ps.verdictsInFlightMu.Unlock()
-		if claim != nil {
-			<-claim.done
-		}
-	}
-	defer ps.releaseVerdict(requestID)
-	ps.closeRequest(ctx, taskID, requestID)
-}
-
-// allowSoon answers a request nobody is asked about, once its session had time
-// to settle. Another call may come under its id by then: that one is not its.
-func (ps *WorkspaceServer) allowSoon(taskID int64, requestID string) {
-	ps.markAutoDecided(requestID)
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		if !ps.claimVerdict(requestID, verdictAutomatic) {
-			return
-		}
-		if !ps.wasAutoDecided(requestID) {
-			ps.releaseVerdict(requestID)
-			return
-		}
-		_ = ps.sendClaimedVerdict(context.Background(), taskID, requestID, "allow", verdictAutomatic, "")
-	}()
 }
 
 // recheckAllowAll answers a request whose card was just posted, when allow-all
@@ -3333,8 +3297,10 @@ func (ps *WorkspaceServer) streamOpened(ctx context.Context, sessID string) {
 func (ps *WorkspaceServer) deliverHeldVerdicts(ctx context.Context, sessID string) {
 	// One still being delivered may have missed the stream and not be held yet.
 	ps.verdictsInFlightMu.Lock()
-	for requestID, claim := range ps.verdictsInFlight {
-		claim.cameBack = claim.cameBack || ps.askedBy(requestID) == sessID
+	for requestID := range ps.verdictsInFlight {
+		if ps.askedBy(requestID) == sessID {
+			ps.verdictsInFlight[requestID] = true
+		}
 	}
 	ps.verdictsInFlightMu.Unlock()
 	ps.undeliveredVerdictsMu.RLock()
@@ -3412,12 +3378,6 @@ func (ps *WorkspaceServer) rebindPermissionRequest(
 	// or a rule answered for them. Both mean this re-send is the same request
 	// arriving again, not a new one — and deciding it again would report a
 	// second approval and write a second tool_calls row for one tool call.
-	if ps.asksOther(p) {
-		ps.requestTaskIDsMu.RLock()
-		taskID := ps.requestTaskIDs[p.RequestID]
-		ps.requestTaskIDsMu.RUnlock()
-		ps.closeUnanswered(context.WithoutCancel(ctx), taskID, p.RequestID)
-	}
 	known, autoDecided, inFlight := ps.rebindRequest(sessionID, p)
 	if !known {
 		return false
@@ -3477,21 +3437,10 @@ func (ps *WorkspaceServer) rebindRequest(sessionID string, p agentlink.Permissio
 	ps.requestParams[p.RequestID] = &p
 	ps.requestParamsMu.Unlock()
 
-	claim := ps.verdictsInFlight[p.RequestID]
-	if claim != nil {
-		claim.cameBack = true
+	if _, inFlight = ps.verdictsInFlight[p.RequestID]; inFlight {
+		ps.verdictsInFlight[p.RequestID] = true
 	}
-	return true, autoDecided, claim != nil
-}
-
-// asksOther reports whether a request is for another call than the one filed
-// under its id: an agent may use an id twice, and a person approves what they
-// read.
-func (ps *WorkspaceServer) asksOther(p agentlink.PermissionRequest) bool {
-	ps.requestParamsMu.RLock()
-	defer ps.requestParamsMu.RUnlock()
-	filed := ps.requestParams[p.RequestID]
-	return filed != nil && !filed.SameCall(p)
+	return true, autoDecided, inFlight
 }
 
 func (ps *WorkspaceServer) HandleCustomNotification(ctx context.Context, sessionID string, data []byte) {
@@ -3612,8 +3561,12 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 
 	if isAutoAllowed {
 		zlog.Info().Str("request_id", p.RequestID).Str("tool", p.ToolName).Msg("auto-allowing permission request (via custom notification)")
-		ps.allowSoon(0, p.RequestID)
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			_ = ps.sendVerdict(context.Background(), 0, p.RequestID, "allow", verdictAutomatic, "")
+		}()
 		// No mcp.Request here (custom out-of-band notification), so client identity is unknown.
+		ps.markAutoDecided(p.RequestID)
 		ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", clientIdentity{})
 		if ok {
 			ps.persistToolCall(ctx, taskID, p, "auto_allowed")
@@ -3627,7 +3580,11 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 		task, err := ps.getTask(ctx, taskID)
 		if err == nil && ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
 			zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", sessionID).Msg("auto-allowing permission request (task level, custom notification)")
-			ps.allowSoon(taskID, p.RequestID)
+			go func() {
+				time.Sleep(100 * time.Millisecond)
+				_ = ps.sendVerdict(context.Background(), taskID, p.RequestID, "allow", verdictAutomatic, "")
+			}()
+			ps.markAutoDecided(p.RequestID)
 			ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", clientIdentity{})
 			ps.persistToolCall(ctx, taskID, p, "auto_allowed")
 			return

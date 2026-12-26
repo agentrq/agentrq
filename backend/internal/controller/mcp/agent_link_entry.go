@@ -39,13 +39,12 @@ func (ps *WorkspaceServer) HandlePermissionRequest(ctx context.Context, linkID s
 
 // ClosePermissionRequest marks a request the agent withdrew, or one nobody
 // answered in time, as cancelled — the card and its tool call — and forgets
-// it, as a Stop does for the requests a stopped task was waiting on. A verdict
-// on its way to the agent goes first: the engine may file another call next.
+// it, as a Stop does for the requests a stopped task was waiting on.
 func (ps *WorkspaceServer) ClosePermissionRequest(ctx context.Context, requestID string) {
 	ps.requestTaskIDsMu.RLock()
 	taskID := ps.requestTaskIDs[requestID]
 	ps.requestTaskIDsMu.RUnlock()
-	ps.closeUnanswered(ctx, taskID, requestID)
+	ps.closeRequest(ctx, taskID, requestID)
 }
 
 // RecordToolCall records a call a native agent ran without asking, as its
