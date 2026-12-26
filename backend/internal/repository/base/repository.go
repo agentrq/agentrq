@@ -44,6 +44,9 @@ const (
 	// ErrLeaseLost is a write to a hook delivery that another worker has
 	// claimed since.
 	ErrLeaseLost err = "another worker claimed the delivery"
+	// ErrCommit is a change whose commit failed. Its reply alone may be lost,
+	// so what it wrote may be stored.
+	ErrCommit err = "the commit failed"
 )
 
 type Repository interface {
@@ -82,6 +85,7 @@ type Repository interface {
 	// once the task's row is written; an error from store creates nothing.
 	CreateTaskStoring(ctx context.Context, t model.Task, store func(tx *gorm.DB, t model.Task) error) (model.Task, error)
 	CreateTask(ctx context.Context, t model.Task) (model.Task, error)
+	CreateTasks(ctx context.Context, tasks []model.Task) error
 	// CreateTaskWithMessages writes a task and its messages together, or
 	// neither.
 	CreateTaskWithMessages(ctx context.Context, t model.Task, msgs []model.Message) (model.Task, error)
@@ -1129,6 +1133,33 @@ func (r *repository) CreateTaskStoring(ctx context.Context, t model.Task, store 
 		return model.Task{}, err
 	}
 	return t, nil
+}
+
+// CreateTasks stores every one of tasks, or none; which of the two is not
+// known when the error is ErrCommit.
+func (r *repository) CreateTasks(ctx context.Context, tasks []model.Task) error {
+	var written bool
+	err := r.change(ctx, func(tx *gorm.DB) error {
+		err := createTasks(tx, tasks)
+		written = err == nil
+		return err
+	})
+	// SQLite runs in the server, so the reply to its commit is never lost: an
+	// error is a refusal. A look could even find the tasks of a refused one, as
+	// its transaction may stay open on the connection.
+	if err != nil && written && r.conn(ctx).Dialector.Name() != "sqlite" {
+		return errors.Join(ErrCommit, err)
+	}
+	return err
+}
+
+func createTasks(tx *gorm.DB, tasks []model.Task) error {
+	for _, t := range tasks {
+		if err := createTask(tx, t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // createTask writes a new task's row and its first state in tx.

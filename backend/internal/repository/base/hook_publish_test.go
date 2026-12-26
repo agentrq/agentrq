@@ -6,13 +6,17 @@ package base
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -80,6 +84,118 @@ func TestPublishHookDeliveryStoresTheTasksWithTheMark(t *testing.T) {
 				t.Errorf("delivery = %+v, %d tasks, %d states", got, tasks(), states)
 			}
 		})
+	}
+}
+
+// An event's tasks are stored together: one that cannot be leaves none.
+func TestCreateTasksStoresAllOrNone(t *testing.T) {
+	ctx := context.Background()
+	for name, r := range publishRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			count := func(of any) (n int64) {
+				r.db.Conn(ctx).Model(of).Count(&n)
+				return n
+			}
+			task := func(id int64) model.Task {
+				return model.Task{ID: id, Status: "notstarted", CreatedAt: t0, UpdatedAt: t0}
+			}
+			if err := r.CreateTasks(ctx, []model.Task{task(100), task(100)}); err == nil || count(&model.Task{}) != 0 {
+				t.Fatalf("clash = %v, %d tasks", err, count(&model.Task{}))
+			}
+			if err := r.CreateTasks(ctx, []model.Task{task(100), task(101)}); err != nil {
+				t.Fatal(err)
+			}
+			if tasks, states := count(&model.Task{}), count(&model.TaskStateTransition{}); tasks != 2 || states != 2 {
+				t.Errorf("%d tasks, %d states", tasks, states)
+			}
+		})
+	}
+}
+
+// lostCommit is a database whose commits land and are answered with an error.
+type lostCommit struct{ gorm.ConnPool }
+
+func (p lostCommit) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+	tx, err := p.ConnPool.(gorm.TxBeginner).BeginTx(ctx, opts)
+	return &lostCommitTx{tx}, err
+}
+
+type lostCommitTx struct{ *sql.Tx }
+
+func (tx *lostCommitTx) Commit() error {
+	return errors.Join(errors.New("connection reset"), tx.Tx.Commit())
+}
+
+type connOf struct{ db *gorm.DB }
+
+func (c connOf) Conn(ctx context.Context) *gorm.DB { return c.db.WithContext(ctx) }
+func (connOf) Close(context.Context)               {}
+
+// Only a commit that failed leaves in doubt whether the tasks are stored: one
+// that could not be written has stored none.
+func TestCreateTasksTellsAFailedCommitApart(t *testing.T) {
+	ctx := context.Background()
+	for name, r := range publishRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			db := r.db.Conn(ctx).Session(&gorm.Session{NewDB: true, Context: ctx})
+			db.Statement.ConnPool = lostCommit{db.Statement.ConnPool}
+			if name == "sqlite" {
+				// SQLite itself loses no reply, so here it stands in for a
+				// database that can.
+				db.Dialector = pgNamed{db.Dialector}
+			}
+			lost := &repository{db: connOf{db}, accounts: r.accounts}
+			task := model.Task{ID: 100, Status: "notstarted", CreatedAt: t0, UpdatedAt: t0}
+
+			if err := lost.CreateTasks(ctx, []model.Task{task}); !errors.Is(err, ErrCommit) {
+				t.Fatalf("lost reply = %v", err)
+			}
+			if _, err := r.SystemGetTask(ctx, 100); err != nil {
+				t.Errorf("the task is not stored: %v", err)
+			}
+			if err := lost.CreateTasks(ctx, []model.Task{task}); err == nil || errors.Is(err, ErrCommit) {
+				t.Errorf("clash = %v", err)
+			}
+		})
+	}
+}
+
+// A commit SQLite refuses stores nothing and is not in doubt. A look for its
+// tasks could find them: without WAL, a reader has the commit refused and its
+// transaction left open on the connection.
+func TestCreateTasksRefusedBySQLiteAreNotInDoubt(t *testing.T) {
+	ctx := context.Background()
+	open := func(dsn string) *gorm.DB {
+		db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if sqlDB, err := db.DB(); err == nil {
+				_ = sqlDB.Close()
+			}
+		})
+		return db
+	}
+	file := "file:" + filepath.Join(t.TempDir(), "a.db") + "?_pragma=journal_mode(DELETE)&_pragma=busy_timeout(50)"
+	db, other := open(file), open(file)
+	if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}); err != nil {
+		t.Fatal(err)
+	}
+	reader := other.Begin()
+	defer reader.Rollback()
+	var n int64
+	if err := reader.Model(&model.Task{}).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	r := New(&mockDB{db: db}).(*repository)
+	err := r.CreateTasks(ctx, []model.Task{{ID: 100, Status: "notstarted", CreatedAt: t0, UpdatedAt: t0}})
+	if err == nil || errors.Is(err, ErrCommit) {
+		t.Errorf("a refused commit = %v", err)
+	}
+	if err := reader.Model(&model.Task{}).Count(&n).Error; err != nil || n != 0 {
+		t.Errorf("%d tasks are stored, %v", n, err)
 	}
 }
 

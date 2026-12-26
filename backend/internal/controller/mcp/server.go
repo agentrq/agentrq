@@ -1988,6 +1988,11 @@ func findAttachment(task entity.Task, id string) (entity.Attachment, bool) {
 	return entity.Attachment{}, false
 }
 
+// publishReadTimeout ends the reads before a publish. A database gone silent
+// would hold them for minutes, and an agent that gave up on its answer
+// publishes again.
+const publishReadTimeout = 10 * time.Second
+
 func (ps *WorkspaceServer) handlePublishEvent(ctx context.Context, req *mcp.CallToolRequest, params PublishEventParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "publishEvent", clientIdentityFromRequest(req))
 	if params.Name == "" {
@@ -2000,7 +2005,17 @@ func (ps *WorkspaceServer) handlePublishEvent(ctx context.Context, req *mcp.Call
 	for i, f := range params.FAQ {
 		faq[i] = entity.EventFAQ{Q: f.Q, A: f.A}
 	}
-	run := ps.currentWorkflowRun(ctx, req, params.TaskID)
+	// Of the reads: the publish itself has an end of its own.
+	ctx, cancel := context.WithTimeout(ctx, publishReadTimeout)
+	defer cancel()
+	run, err := ps.currentWorkflowRun(ctx, req, params.TaskID)
+	if err != nil {
+		zlog.Error().Err(err).Msg("[events] event not published: its task could not be read")
+		return &mcp.CallToolResult{
+			IsError: true,
+			Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to publish event: event %q could not be published and nothing was made of it; publish it again", params.Name)}},
+		}, nil, nil
+	}
 	if err := ps.publishEvent(ctx, params.Name, params.Payload, faq, run); err != nil {
 		return &mcp.CallToolResult{
 			IsError: true,
@@ -2291,23 +2306,36 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 // Falling back to session resolution keeps agents that omit the ID working, but
 // that path stays a guess — its last resort is "whichever task is ongoing" —
 // so it can return a different run rather than none.
-func (ps *WorkspaceServer) currentWorkflowRun(ctx context.Context, req *mcp.CallToolRequest, paramTaskID string) WorkflowRunContext {
+//
+// An error is a task that is there and could not be read: published without
+// its run, the event would stop the workflow with nobody told.
+func (ps *WorkspaceServer) currentWorkflowRun(ctx context.Context, req *mcp.CallToolRequest, paramTaskID string) (WorkflowRunContext, error) {
 	sessID := ""
 	if req != nil && req.GetSession() != nil {
 		sessID = req.GetSession().ID()
 	}
 	if sessID == "" && paramTaskID == "" {
-		return WorkflowRunContext{}
+		return WorkflowRunContext{}, nil
+	}
+	if id := monoflake.IDFromBase62(paramTaskID); id != 0 {
+		// resolveTaskID would take one it cannot read for one that is gone,
+		// and guess another.
+		if _, err := ps.taskRow(ctx, id.Int64()); err != nil && !errors.Is(err, entity.ErrNotFound) {
+			return WorkflowRunContext{}, err
+		}
 	}
 	taskID, ok := ps.resolveTaskID(ctx, sessID, paramTaskID)
 	if !ok {
-		return WorkflowRunContext{}
+		return WorkflowRunContext{}, nil
 	}
 	task, err := ps.getTask(ctx, taskID)
-	if err != nil {
-		return WorkflowRunContext{}
+	if errors.Is(err, entity.ErrNotFound) {
+		return WorkflowRunContext{}, nil
 	}
-	return WorkflowRunContext{WorkflowID: task.WorkflowID, Depth: task.WorkflowDepth}
+	if err != nil {
+		return WorkflowRunContext{}, err
+	}
+	return WorkflowRunContext{WorkflowID: task.WorkflowID, Depth: task.WorkflowDepth}, nil
 }
 
 func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.CallToolRequest, params any) (*mcp.CallToolResult, any, error) {
