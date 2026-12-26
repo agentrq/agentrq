@@ -1,0 +1,291 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * The lists and callback addresses an add-on describes in its own adminConfig,
+ * drawn on the operator's config page from that description alone.
+ */
+
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { createApp, h, nextTick } from 'vue'
+
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useRoute: () => ({ path: '/admin/config', query: {} }),
+}))
+// Declared by the mock, which runs before the page is imported.
+const { mirrors } = vi.hoisted(() => ({
+  mirrors: {
+    name: 'mirrors',
+    adminConfig: {
+      lists: {
+        'mirrors.sources': {
+          noun: 'source',
+          label: 'Mirrored sources',
+          title: 'label',
+          secrets: ['password'],
+          fields: { id: '', label: '', host: '', password: '', paths: ['main'], iconUrl: '' },
+        },
+        // Its own, where it is also like one of core's.
+        'mirrors.peers': { noun: 'peer', fields: { id: '', name: '', token: '' } },
+        'mirrors.nested': { noun: 'gate', fields: { id: '', name: '', auth: { apiKey: '' } } },
+      },
+      like: { 'mirrors.peers': 'auth.oauth2Providers', 'mirrors.hub': 'auth.google' },
+      callbacks: {
+        'mirrors.sources': [
+          { path: '/api/v1/mirrors/{id}/done', hint: 'Register this at the source.', signIn: true },
+          { path: '/mirrors/{id}/events', hint: 'Where the source posts.', label: 'Events URL' },
+        ],
+        'mirrors.hub': [{ path: '/mirrors/hub', hint: 'Register this at the hub.' }],
+      },
+      help: { 'mirrors.sources': 'The places mirrored.', 'mirrors.sources.host': 'Its host name.' },
+    },
+  },
+}))
+vi.mock('../addons/index.js', () => ({ default: [mirrors] }))
+
+import AdminConfigView from '../src/views/AdminConfigView.vue'
+import { giveReason } from './configReason'
+
+const CONFIGS = '/admin/v1/configurations'
+const MASK = '••••••••'
+const RouterLink = { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) }
+
+function serve(replies) {
+  const seen = []
+  vi.stubGlobal('fetch', vi.fn((url, init = {}) => {
+    seen.push({ url, init })
+    const [body, status] = replies[`${init.method || 'GET'} ${url}`]?.shift() ?? [{ error: { message: 'not found' } }, 404]
+    return Promise.resolve(new Response(body === undefined ? null : JSON.stringify(body), { status }))
+  }))
+  return seen
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0))
+const apps = []
+afterEach(() => {
+  apps.splice(0).forEach((app) => app.unmount())
+  document.body.innerHTML = ''
+  vi.unstubAllGlobals()
+})
+
+async function mount() {
+  const el = document.createElement('div')
+  document.body.append(el)
+  const app = createApp({ render: () => h(AdminConfigView) })
+  app.component('RouterLink', RouterLink)
+  app.mount(el)
+  apps.push(app)
+  await settle()
+  await nextTick()
+  return el
+}
+
+const q = (el, t) => el.querySelector(`[data-test="${t}"]`)
+const qa = (el, t) => [...el.querySelectorAll(`[data-test="${t}"]`)]
+async function type(input, value) {
+  input.value = value
+  input.dispatchEvent(new Event('input'))
+  await nextTick()
+}
+async function click(button) {
+  button.click()
+  await nextTick()
+}
+
+const source = (id, more = {}) => ({ id, label: id.toUpperCase(), host: `${id}.example`, password: MASK, paths: ['main'], iconUrl: '', ...more })
+
+/** The page with the mirrors block holding value, and what saving it sends. */
+async function open(value) {
+  const block = { key: 'mirrors', value, addon: { name: 'mirrors' } }
+  const seen = serve({
+    [`GET ${CONFIGS}`]: [[{
+      configurations: [
+        { key: 'app', value: { baseUrl: '' }, appUrl: 'https://app.example', signInUrls: ['https://app.example', 'https://us.app.example'] },
+        block,
+      ],
+    }, 200]],
+    [`PUT ${CONFIGS}/mirrors`]: [[block, 200]],
+  })
+  const el = await mount()
+  await click(q(el, 'config-tab-mirrors'))
+  return {
+    el,
+    async save() {
+      q(el, 'config-save').click()
+      await giveReason()
+      await settle()
+      return JSON.parse(seen.find((s) => s.init.method === 'PUT').init.body).value
+    },
+  }
+}
+
+const field = (el, path) => q(el, `config-mirrors.${path}`)
+const addresses = (el) => qa(el, 'config-callback-url').map((u) => [u.querySelector('p').textContent, u.querySelector('code').textContent, u.querySelector('button').disabled])
+
+describe('a list an add-on describes', () => {
+  it('is edited block by block, each named by its title field and its secret hidden', async () => {
+    const { el, save } = await open({ sources: [source('one')] })
+    const list = q(el, 'config-list')
+    expect(list.querySelector('legend').textContent).toContain('Mirrored sources')
+    expect(q(list, 'config-help').textContent).toBe('The places mirrored.')
+    expect(q(el, 'config-list-item').querySelector('span').textContent).toBe('ONE')
+    expect(q(el, 'config-list-remove').getAttribute('aria-label')).toBe('Remove ONE')
+    expect(field(el, 'sources.0.password').type).toBe('password')
+    expect(field(el, 'sources.0.password').placeholder).toContain('Set.')
+    expect(field(el, 'sources.0.password').value).toBe('')
+    expect(q(el, 'config-reveal-mirrors.sources.0.password')).not.toBeNull()
+    expect(q(el, 'config-upload-mirrors.sources.0.iconUrl')).not.toBeNull()
+    expect(q(el, 'config-list-item').textContent).toContain('Its host name.')
+
+    await click(q(el, 'config-list-add'))
+    expect(qa(el, 'config-list-item')[1].querySelector('span').textContent).toBe('New source')
+    expect(qa(el, 'config-list-remove')[1].getAttribute('aria-label')).toBe('Remove new source')
+    // A new one has every field, in the order described.
+    const ids = [...qa(el, 'config-list-item')[1].querySelectorAll('input[id]')].map((i) => i.id.split('.').at(-1))
+    expect(ids).toEqual(['id', 'label', 'host', 'password', 'paths', 'iconUrl'])
+    await type(field(el, 'sources.1.paths'), 'main, next')
+    await click(q(el, 'config-list-add'))
+    // Each of them is a copy: none shares a list with another or the description.
+    expect(field(el, 'sources.2.paths').value).toBe('main')
+    expect(mirrors.adminConfig.lists['mirrors.sources'].fields.paths).toEqual(['main'])
+    await click(qa(el, 'config-list-remove')[2])
+
+    expect((await save()).sources).toEqual([source('one'), { id: '', label: '', host: '', password: '', paths: ['main', 'next'], iconUrl: '' }])
+  })
+
+  it('still opens a list holding what is no block, saved by hand', async () => {
+    const { el } = await open({ sources: ['plain', source('one')] })
+    expect(qa(el, 'config-list-item')).toHaveLength(2)
+    await click(qa(el, 'config-list-remove')[0])
+    expect(q(el, 'config-list-item').querySelector('span').textContent).toBe('ONE')
+  })
+
+  it('shows each entry\'s callback addresses, filled from its fields', async () => {
+    const { el } = await open({ sources: [source('one')] })
+    const hint = 'Add this one too: this region also signs people in at this address, where desktop apps and browser extensions start.'
+    expect(addresses(el)).toEqual([
+      ['Callback URL', 'https://app.example/api/v1/mirrors/one/done', false],
+      ['Callback URL at us.app.example', 'https://us.app.example/api/v1/mirrors/one/done', false],
+      ['Events URL', 'https://app.example/mirrors/one/events', false],
+    ])
+    expect(el.textContent).toContain('Register this at the source.')
+    expect(el.textContent).toContain(hint)
+    // Until the entry has what the path names, it can't be copied.
+    await type(field(el, 'sources.0.id'), '')
+    expect(addresses(el).map(([, url, disabled]) => [url.split('.example')[1], disabled])).toEqual([
+      ['/api/v1/mirrors/<id>/done', true], ['/api/v1/mirrors/<id>/done', true], ['/mirrors/<id>/events', true],
+    ])
+  })
+
+  it('shows a group\'s callback address, in place of the one it is like', async () => {
+    const { el } = await open({ hub: { clientId: 'c', clientSecret: MASK } })
+    expect(addresses(el)).toEqual([['Callback URL', 'https://app.example/mirrors/hub', false]])
+  })
+
+  it('is its own where it is also like one of the server\'s', async () => {
+    const { el } = await open({ peers: [{ id: 'p', name: 'P', token: MASK }] })
+    await click(q(el, 'config-list-add'))
+    expect(qa(el, 'config-list-item')[1].querySelector('span').textContent).toBe('New peer')
+    expect(qa(el, 'config-list-item')[1].querySelectorAll('input[id]')).toHaveLength(3)
+  })
+})
+
+describe('the secret of an entry in an add-on\'s list', () => {
+  const two = () => ({ sources: [source('one'), source('two')] })
+
+  it('stays with the entry that has its id, whatever else changes', async () => {
+    const { el, save } = await open(two())
+    await type(field(el, 'sources.1.label'), 'Second')
+    await click(qa(el, 'config-list-remove')[0])
+    expect((await save()).sources).toEqual([source('two', { label: 'Second' })])
+  })
+
+  it('is not taken over by one renamed to a removed entry\'s id', async () => {
+    const { el, save } = await open(two())
+    await click(qa(el, 'config-list-remove')[0])
+    await type(field(el, 'sources.0.id'), 'one')
+    expect(field(el, 'sources.0.password').placeholder).toBe('')
+    expect((await save()).sources).toEqual([source('two', { id: 'one', password: '' })])
+  })
+
+  it('comes back once the id is its own again', async () => {
+    const { el, save } = await open(two())
+    await type(field(el, 'sources.0.id'), 'on')
+    expect(field(el, 'sources.0.password').placeholder).toBe('')
+    await type(field(el, 'sources.0.id'), 'one')
+    expect(field(el, 'sources.0.password').placeholder).toContain('Set.')
+    await type(field(el, 'sources.0.label'), 'x')
+    expect((await save()).sources[0].password).toBe(MASK)
+  })
+
+  it('typed anew stays typed under another id, and emptied is none there', async () => {
+    const { el, save } = await open(two())
+    await type(field(el, 'sources.0.password'), 'fresh')
+    await type(field(el, 'sources.0.id'), 'uno')
+    expect(field(el, 'sources.0.password').value).toBe('fresh')
+    await type(field(el, 'sources.1.id'), 'dos')
+    await type(field(el, 'sources.1.password'), 'typed')
+    await type(field(el, 'sources.1.password'), '')
+    expect((await save()).sources.map((s) => s.password)).toEqual(['fresh', ''])
+  })
+
+  it('is never given to a new entry that takes its id', async () => {
+    const { el, save } = await open({ sources: [source('one')] })
+    await click(q(el, 'config-list-remove'))
+    await click(q(el, 'config-list-add'))
+    await type(field(el, 'sources.0.id'), 'one')
+    await type(field(el, 'sources.0.password'), 'x')
+    await type(field(el, 'sources.0.password'), '')
+    expect((await save()).sources[0].password).toBe('')
+  })
+
+  it('in a group of the entry follows the id too', async () => {
+    const gate = { id: 'g', name: 'G', auth: { apiKey: MASK } }
+    const { el, save } = await open({ nested: [gate] })
+    await type(field(el, 'nested.0.id'), 'h')
+    expect((await save()).nested).toEqual([{ ...gate, id: 'h', auth: { apiKey: '' } }])
+  })
+
+  it('stays hidden when the entry before it, shown, is removed', async () => {
+    const { el } = await open(two())
+    await type(field(el, 'sources.1.password'), 'typed')
+    await click(q(el, 'config-reveal-mirrors.sources.0.password'))
+    await click(qa(el, 'config-list-remove')[0])
+    expect([field(el, 'sources.0.password').value, field(el, 'sources.0.password').type]).toEqual(['typed', 'password'])
+  })
+
+  it('and an icon uploading go with their entry, not its place', async () => {
+    let done
+    const { el } = await open(two())
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((r) => { done = r })))
+    const input = q(el, 'config-upload-mirrors.sources.1.iconUrl').querySelector('input')
+    Object.defineProperty(input, 'files', { value: [new File(['x'], 'i.png')] })
+    input.dispatchEvent(new Event('change'))
+    await click(qa(el, 'config-list-remove')[0])
+    done(new Response(JSON.stringify({ url: '/storage/i.png' }), { status: 200 }))
+    await settle()
+    await nextTick()
+    expect(field(el, 'sources.0.iconUrl').value).toBe('/storage/i.png')
+  })
+})
+
+describe('a list an add-on describes wrongly', () => {
+  it('is said once, in the console', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const lists = mirrors.adminConfig.lists
+    mirrors.adminConfig.lists = { 'mirrors.bad': { noun: 'bad', secrets: ['passphrase'], fields: { name: '' } }, 'mirrors.none': { noun: 'none' } }
+    try {
+      vi.resetModules()
+      await import('../src/components/AdminConfigFields.vue')
+      expect(said.mock.calls.map(([m]) => m)).toEqual([
+        "adminConfig.lists['mirrors.bad']: the server masks a secret by its name, and sends passphrase as it is",
+        "adminConfig.lists['mirrors.bad']: the server keeps a secret by its entry's id, which the fields do not name",
+      ])
+    } finally {
+      mirrors.adminConfig.lists = lists
+      said.mockRestore()
+    }
+  })
+})
