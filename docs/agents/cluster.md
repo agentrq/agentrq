@@ -133,7 +133,9 @@ serves, and the signed calls it accepts.
     for accounts nobody else takes. **Every call of the fencer is under
     `mu`**, the tick's repeated one too: one that lands after an unfence
     closes the instance for good. **A read that shows a list still waiting
-    never undoes the switch to it**: it was read just before.
+    never undoes the switch to it**: it was read just before. A list is
+    known by its time, never its number alone: after a failover that lost
+    one, the next takes that number.
     Fenced, it empties the owned set, refuses `Record`, lets go of every
     ACP link and MCP server here, again on each tick while fenced, as a
     request in flight at the fence may have made one, refuses a public request the proxy

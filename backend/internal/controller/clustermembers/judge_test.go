@@ -229,6 +229,29 @@ func TestAnotherListWithTheSameEpochIsJudged(t *testing.T) {
 	}
 }
 
+// A failover may lose a waiting list, and the next one published takes its
+// epoch with a later time: the switch is armed for that time, not the lost
+// one's, or a joining instance would serve before its list is in force.
+func TestAReplacedWaitingListIsArmedAnew(t *testing.T) {
+	self, other := entity.ClusterMember{ID: "a"}, entity.ClusterMember{ID: "b"}
+	dbNow := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	view := func(at time.Duration) entity.ClusterMembers {
+		return entity.ClusterMembers{Now: dbNow, Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{other}},
+			Next: &entity.ClusterMemberList{Epoch: 2, EffectiveAt: dbNow.Add(at), Members: []entity.ClusterMember{self}}}
+	}
+	ms := &membership{self: self, t: DefaultTimings, metrics: newFakeMetrics(), fencer: noFencer}
+	ms.fenced.Store(true)
+	ms.judge(view(50*time.Millisecond), 0)
+	ms.judge(view(time.Hour), 0)
+	time.Sleep(200 * time.Millisecond)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	defer ms.disarmLocked()
+	if !ms.fenced.Load() || !ms.armedAt.Equal(dbNow.Add(time.Hour)) {
+		t.Errorf("fenced %v, armed for %s", ms.fenced.Load(), ms.armedAt)
+	}
+}
+
 // Who sees an instance fenced, or serving, finds the fencer and the count
 // already so.
 func TestFencedIsSetLast(t *testing.T) {

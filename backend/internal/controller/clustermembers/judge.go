@@ -37,12 +37,12 @@ func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 		ms.disarmLocked()
 		return
 	}
-	if ms.armed == v.Next.Epoch {
+	epoch, at := v.Next.Epoch, v.Next.EffectiveAt
+	if ms.armed == epoch && ms.armedAt.Equal(at) {
 		return
 	}
 	ms.disarmLocked()
-	epoch, at := v.Next.Epoch, v.Next.EffectiveAt
-	ms.armed = epoch
+	ms.armed, ms.armedAt = epoch, at
 	wait := v.Next.EffectiveAt.Sub(v.Now)
 	if listed {
 		wait -= took
@@ -50,7 +50,7 @@ func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 	ms.switchAt = time.AfterFunc(max(wait, 0), func() {
 		ms.mu.Lock()
 		defer ms.mu.Unlock()
-		if ms.armed != epoch {
+		if ms.armed != epoch || !ms.armedAt.Equal(at) {
 			return
 		}
 		ms.armed, ms.switched = 0, at

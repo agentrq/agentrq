@@ -140,6 +140,9 @@ type membership struct {
 	// this instance, as it leaves it out, or unfence it, as it names it
 	// while the list in force does not; 0 for none.
 	armed int64
+	// armedAt is that list's EffectiveAt, which tells it from another with
+	// its epoch, as a failover that lost a list gives it one.
+	armedAt time.Time
 	// switched is the EffectiveAt of the last list a switch timer acted on.
 	switched time.Time
 	switchAt *time.Timer
