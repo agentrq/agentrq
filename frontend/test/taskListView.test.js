@@ -428,7 +428,10 @@ describe('Assign to agent, Deny and Allow', () => {
   const handed = (id) => ({ ...task(id), assignee: 'human', createdBy: 'agent' })
   const asking = (id) => ({
     ...task(id, 'w1', 'ongoing'),
-    messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', request_id: 'r1' } }],
+    messages: [
+      { id: 'm1', metadata: { type: 'permission_request', status: 'pending', request_id: 'r1' } },
+      { id: 'm2', metadata: { type: 'permission_request', status: 'cancelled', request_id: 'r1' } },
+    ],
   })
   const views = {
     'the sidebar list': {
@@ -483,7 +486,7 @@ describe('Assign to agent, Deny and Allow', () => {
         expect(btn.textContent.trim()).toBe('Allow')
         btn.click()
         await settle()
-        expect(sendPermissionVerdict).toHaveBeenCalledWith('w1', 'p1', 'r1', 'allow')
+        expect(sendPermissionVerdict).toHaveBeenCalledWith('w1', 'p1', 'r1', 'allow', 'm1')
       })
     })
   }

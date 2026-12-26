@@ -157,6 +157,7 @@ describe('pendingRequests', () => {
       {
         workspaceId: 'ws1',
         taskId: 't1',
+        messageId: 'm2',
         requestId: 'req-1',
         toolName: 'Bash',
         description: 'delete everything',
@@ -216,6 +217,7 @@ describe('pendingRequests', () => {
     expect(request).toEqual({
       workspaceId: 'ws1',
       taskId: 't1',
+      messageId: '',
       requestId: 'r',
       toolName: '',
       description: '',
@@ -441,6 +443,21 @@ describe('createToolCallReview', () => {
 
     expect(review).toHaveBeenCalledTimes(1)
     expect(dispatcher.reviewed()).toBe(1)
+  })
+
+  // An agent may use a request id again for another call, which has a card of
+  // its own: skipped as seen, nobody would have reviewed it.
+  it('reviews another call under a request id it has seen', async () => {
+    const { dispatcher, sendVerdict } = build({
+      reviewers: [{ owner: 'guardrail', id: 'shell', review: (r) => (r.toolName === 'Bash' ? 'deny' : undefined) }],
+    })
+    const card = (id, status, toolName) => ({ id, metadata: { type: 'permission_request', status, requestId: 'r', toolName } })
+
+    await dispatcher.handle(streamEvent({ messages: [card('m1', 'pending', 'Read')] }))
+    await dispatcher.handle(streamEvent({ messages: [card('m1', 'cancelled', 'Read'), card('m2', 'pending', 'Bash')] }))
+
+    expect(sendVerdict).toHaveBeenCalledTimes(1)
+    expect(sendVerdict.mock.calls[0][0]).toMatchObject({ messageId: 'm2', requestId: 'r' })
   })
 
   /**

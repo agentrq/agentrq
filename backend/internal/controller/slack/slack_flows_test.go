@@ -457,7 +457,7 @@ func TestOnMessageCreatedPostsButtonsForAPendingPermissionRequest(t *testing.T) 
 	if len(f.slack.replies) != 2 {
 		t.Fatalf("replies = %v, want the text and the buttons", f.slack.replies)
 	}
-	allow := "task_permission:" + monoflake.ID(42).String() + ":" + monoflake.ID(9).String() + ":R1:allow"
+	allow := "task_permission:" + monoflake.ID(42).String() + ":" + monoflake.ID(9).String() + ":" + monoflake.ID(1).String() + ":allow"
 	if !strings.Contains(f.slack.replies[1], "bash ls -la") || !strings.Contains(f.slack.replies[1], allow) {
 		t.Errorf("buttons = %q", f.slack.replies[1])
 	}
@@ -1401,6 +1401,9 @@ func TestHandleMCPPermissionFailedVerdicts(t *testing.T) {
 			f := newFlowFixture(t)
 			f.mcp.verdictErr = tt.verdictErr
 			f.expectPermissionLookups(t)
+			if tt.name == "expired" {
+				f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(nil, nil)
+			}
 
 			err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "allow"))
 			if !errors.Is(err, tt.verdictErr) {
@@ -1413,13 +1416,69 @@ func TestHandleMCPPermissionFailedVerdicts(t *testing.T) {
 	}
 }
 
-func TestHandleMCPPermissionLabelsAnUnknownBehaviorDone(t *testing.T) {
-	f := newFlowFixture(t)
-	f.expectPermissionLookups(t)
-	if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "allow_always")); err != nil {
-		t.Fatalf("HandleMCPPermission: %v", err)
+// A click that comes too late leaves the message saying what became of the
+// request, whoever clicked: the buttons' own message names the card.
+func TestHandleMCPPermissionTooLate(t *testing.T) {
+	expired := "⚠️ This permission request has expired (agent was restarted)."
+	card := func(id int64, more map[string]any) model.Message {
+		m := map[string]any{"type": "permission_request", "requestId": "R1"}
+		maps.Copy(m, more)
+		return model.Message{ID: id, Metadata: metaJSON(m)}
 	}
-	if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 Done" {
+	other := card(4, map[string]any{"status": "deny", "slack_message_ts": "4.4"}) // of the same request id
+	for name, tt := range map[string]struct {
+		card map[string]any
+		err  error
+		want string
+	}{
+		"allowed in Slack":     {map[string]any{"status": "allow", "decided_in_slack": true, "slack_user_id": "U1", "slack_message_ts": "5.5"}, nil, "✅ Allowed by <@U1>"},
+		"allowed on the web":   {map[string]any{"status": "allow_always", "slack_message_ts": "5.5"}, nil, "✅ Allowed by operator (via Web UI)"},
+		"denied on the web":    {map[string]any{"status": "deny", "slack_message_ts": "5.5"}, nil, "❌ Denied by operator (via Web UI)"},
+		"closed":               {map[string]any{"status": "cancelled", "slack_message_ts": "5.5"}, nil, "🚫 Closed: the agent no longer waits for an answer."},
+		"nobody waits":         {map[string]any{"status": "pending", "slack_message_ts": "5.5"}, nil, expired},
+		"card without buttons": {map[string]any{"status": "deny"}, nil, expired},
+		"unreadable":           {nil, errors.New("database unavailable"), expired},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.mcp.verdictErr = errors.New("unknown request ID (expired): R1")
+			f.expectPermissionLookups(t)
+			f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return([]model.Message{{ID: 3}, other, card(5, tt.card)}, tt.err)
+			if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "deny")); !errors.Is(err, f.mcp.verdictErr) {
+				t.Fatalf("err = %v", err)
+			}
+			if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 "+tt.want {
+				t.Errorf("updates = %v, want %q", f.slack.updates, tt.want)
+			}
+		})
+	}
+}
+
+// A button of before cards were named, whose coordinates were never saved, has
+// only its request id; a button of now has the card.
+func TestHandleMCPPermissionTooLateFindsItsCardByID(t *testing.T) {
+	f := newFlowFixture(t)
+	f.mcp.verdictErr = errors.New("unknown request ID (expired): ")
+	f.expectPermissionLookups(t)
+	f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return([]model.Message{
+		{ID: 5, Metadata: metaJSON(map[string]any{"type": "permission_request", "status": "deny"})}}, nil)
+	action := permissionAction(42, "allow")
+	action.ActionID, action.Value = postedButton(t, 5, "allow")
+	_ = f.controller().HandleMCPPermission(context.Background(), action)
+	if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 ❌ Denied by operator (via Web UI)" {
+		t.Errorf("updates = %v", f.slack.updates)
+	}
+}
+
+// A request that is closed unanswered loses its buttons.
+func TestOnMessageUpdatedClosesTheButtons(t *testing.T) {
+	f := newFlowFixture(t)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+	msg := entity.Message{ID: 1, Metadata: map[string]any{"type": "permission_request", "status": "cancelled", "slack_channel_id": "C1", "slack_message_ts": "5.5"}}
+	if err := f.controller().OnMessageUpdated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 🚫 Closed: the agent no longer waits for an answer." {
 		t.Errorf("updates = %v", f.slack.updates)
 	}
 }
