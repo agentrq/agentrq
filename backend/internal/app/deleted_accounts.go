@@ -10,7 +10,6 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
-	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
@@ -43,8 +42,8 @@ func warnOnlyRoot(store addon.Accounts) {
 
 // warnAccountsUnused says how many accounts are kept and cannot sign in, where
 // no add-on signs people in.
-func warnAccountsUnused(db *gorm.DB) {
-	n, err := accounts.Others(db)
+func warnAccountsUnused(ctx context.Context, db dbconn.DBConn) {
+	n, err := accounts.Others(db.Conn(ctx))
 	switch {
 	case err != nil:
 		zlog.Warn().Err(err).Msg("[app] could not count the accounts that cannot sign in")

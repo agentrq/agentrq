@@ -191,12 +191,12 @@ func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 
 // A count that fails is said, and stops nothing.
 func TestWarnAccountsUnusedSaysAFailedCount(t *testing.T) {
-	db := newTestApp(t).db.Conn(context.Background())
-	if err := db.Migrator().DropTable(addon.AccountsTable); err != nil {
+	db := newTestApp(t).db
+	if err := db.Conn(context.Background()).Migrator().DropTable(addon.AccountsTable); err != nil {
 		t.Fatal(err)
 	}
 	log := captureLog(t)
-	warnAccountsUnused(db)
+	warnAccountsUnused(context.Background(), db)
 	if !strings.Contains(log.String(), "could not count the accounts") {
 		t.Errorf("logged %q", log)
 	}

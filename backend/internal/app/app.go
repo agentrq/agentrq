@@ -567,7 +567,7 @@ func New(cfg Config) (*App, error) {
 		warnOnlyRoot(kept.Store())
 	}
 	if signInAddOn == nil && kept.Store() == accounts.Users() {
-		warnAccountsUnused(db.Conn(appCtx))
+		warnAccountsUnused(appCtx, db)
 	}
 	warnRootToken(cfg, signInAddOn, signInOff)
 	// And one answer to what that person may do, asked by every door a
