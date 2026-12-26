@@ -53,8 +53,8 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 	}{
 		{"the task it set ongoing", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
 			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing") }, taskA, true},
-		{"its own once blocked", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
-			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.setStatus(t, taskA, "blocked") }, taskA, true},
+		{"its own once blocked, which parks it", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
+			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.setStatus(t, taskA, "blocked") }, taskA, false},
 		{"its own named after it", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
 			func(t *testing.T, b *taskBoard) {
 				b.setStatus(t, taskA, "ongoing")
@@ -119,7 +119,7 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 			func(t *testing.T, b *taskBoard) {
 				b.setStatus(t, taskB, "ongoing")
 				b.setStatus(t, taskB, "blocked")
-			}, taskB, true},
+			}, taskB, false},
 		{"an earlier one it replied in, the later blocked", []entity.Task{allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted")},
 			func(t *testing.T, b *taskBoard) {
 				b.setStatus(t, taskA, "ongoing")
@@ -320,6 +320,9 @@ func TestAMessageOnAnotherTaskStopsAllowAll(t *testing.T) {
 	}{
 		{"on another", taskB, nil, false},
 		{"on its own", taskA, nil, true},
+		{"on another, then on its own", taskB, func(_ *testing.T, b *taskBoard) {
+			b.ps.SendChannelNotification(context.Background(), taskA, "carry on")
+		}, false},
 		{"on another, closed since", taskB, func(t *testing.T, b *taskBoard) { b.setStatus(t, taskB, "completed") }, true},
 		{"on another, its own set ongoing since", taskB, func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing") }, true},
 		{"on another agent's", taskB, func(_ *testing.T, b *taskBoard) { b.task(taskB).ChosenAgentID = agentID("codex") }, true},
@@ -612,6 +615,17 @@ func TestAQuestionThatStartsATaskTakesItUp(t *testing.T) {
 	if taken := b.ps.sessionTaken["sess-agent"]; len(taken) != 1 || taken[0].id != taskA {
 		t.Errorf("taken %+v, want task %d", taken, taskA)
 	}
+}
+
+// A task parked as blocked approves nothing for a task the agent was handed
+// and has not set ongoing yet.
+func TestABlockedTaskApprovesNothingForTheNextOne(t *testing.T) {
+	b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
+	b.setStatus(t, taskA, "ongoing")
+	b.setStatus(t, taskA, "blocked")
+	b.getNext(t)
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
 }
 
 // A request sent before the session's stream was back is answered once it is:

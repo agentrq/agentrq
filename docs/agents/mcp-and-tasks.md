@@ -241,23 +241,13 @@ claimed follow-up would rename it for good. Only agent tasks hold a lane, as
 the poller counts them; a fork asks for its source's agent (`HasRoomForFork`).
 With one agent the workspace is one lane, as before.
 
-**Creating, closing or noting on a task never takes an MCP session off the one
-it works on** (`session_tasks.go`). Claude Code's permission requests name no
-task and belong to the session's, or they show up where nobody works. Only
-`updateStatus` ongoing, or a reply in an open task of that agent's, moves a
-session that has one open. A reply starts a not started agent task, so it counts.
-The fallback for a session with none is a guess: it never replaces a task the
-agent names itself, and is never the human's, unless an agent set it ongoing,
-nor one another attached agent is on. A task the agent only created is never it,
-even with nothing open: that request is not relayed.
+**Creating, closing or noting on a task never moves an MCP session off its open
+task** (`session_tasks.go`): permission requests name no task, and would show up
+where nobody works.
 
-**Where a request is shown and whether allow-all answers it are two questions**
-(`allowsAll`). Allow-all counts only for a task the request names, or one the
-session itself set ongoing last, while it is open and not handed on. Anything else is
-a guess, and the person is asked: read off the task alone, one task's setting
-approves another's commands. The one guess trusted, so that a run survives a
-restart, is `surelyStillOn`; loosen none of its conditions, among them
-`reconnectGrace`: right after a start, the first of two sessions back looks alone.
+**Where a request is shown may be a guess; what allow-all answers is not**
+(`allowsAll`), or one task's setting approves another's commands. Loosen none of
+`surelyStillOn`, `reconnectGrace` included.
 
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the

@@ -66,8 +66,7 @@ func (ps *WorkspaceServer) mappedTask(sessID string) (int64, bool) {
 	return id, ok
 }
 
-// takeUp puts a session on the task it set ongoing, noting the agent that has
-// it: naming another later is what hands it on. No other session has it any
+// takeUp puts a session on the task it set ongoing. No other session has it any
 // more, unless this one is only an agent's helper.
 func (ps *WorkspaceServer) takeUp(req *mcp.CallToolRequest, t entity.Task) {
 	ps.takeUpFrom(req, t, nil)
@@ -130,10 +129,8 @@ func (ps *WorkspaceServer) beforeReply(ctx context.Context, req *mcp.CallToolReq
 	return start
 }
 
-// startedByReply takes up a task the agent started by replying in it, as setting
-// it ongoing would, when the session had nothing else open and took up nothing
-// meanwhile. Otherwise the reply may be only a note, and the task is not surely
-// what runs. It never names the agent on the task, which would hold it for it.
+// startedByReply takes up a task a reply started, only for a session with nothing
+// else open, or it may be a note. Never named: a named task waits for its agent.
 func (ps *WorkspaceServer) startedByReply(req *mcp.CallToolRequest, start replyStart) {
 	if start.idle {
 		ps.takeUpFrom(req, start.task, &start)
@@ -150,10 +147,8 @@ func (ps *WorkspaceServer) idle(ctx context.Context, sessID string, t entity.Tas
 	return !keeps && !ps.maybeOnAnother(ctx, sessID, t)
 }
 
-// allowsAll reports whether a task's allow-all answers a session's request: the
-// request names the task, or the session set it ongoing itself, and it is
-// still open and with that agent. Any other task a request is shown on is a
-// guess, or one the agent only passed by, and there the person is asked.
+// allowsAll: only for a task the request names or the session set ongoing, else a
+// guess would approve one task's commands by another's setting.
 func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agentlink.PermissionRequest, t entity.Task) bool {
 	if !t.AllowAllCommands {
 		return false
@@ -165,9 +160,8 @@ func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agent
 	ps.sessionTasksMu.RLock()
 	taken := slices.Clone(ps.sessionTaken[sessID])
 	ps.sessionTasksMu.RUnlock()
-	// The last one it still has is what runs: back on an earlier one, it may
-	// still run something for the later. One parked as blocked counts too, but
-	// answers nothing while another may be what the agent went back to.
+	// Only the last one still held, and ongoing: a blocked one is parked, and the
+	// agent may be running another.
 	for _, k := range slices.Backward(taken) {
 		on, err := t, error(nil)
 		if k.id != t.ID {
@@ -177,8 +171,7 @@ func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agent
 			return false
 		}
 		if err == nil && k.stillHas(on) {
-			return k.id == t.ID && !ps.helperTookLater(ctx, sessID, k) &&
-				(t.Status == "ongoing" || !ps.maybeOnAnother(ctx, sessID, t))
+			return k.id == t.ID && t.Status == "ongoing" && !ps.helperTookLater(ctx, sessID, k)
 		}
 	}
 	return ps.surelyStillOn(ctx, sessID, t)
@@ -266,12 +259,9 @@ func (ps *WorkspaceServer) allowsAllRequest(ctx context.Context, requestID strin
 // on trust: long enough for every agent to reconnect.
 const reconnectGrace = 2 * time.Minute
 
-// surelyStillOn reports whether a session that has no open task it set ongoing,
-// as after a reconnect or a restart, can only be on t: t is ongoing, names its agent, and
-// is the only such task, and no other session of that agent is attached.
-// Without it a run left on allow-all would stop to ask after every reconnect.
-// Not in the first reconnectGrace of this server: after a restart the first of
-// two sessions back looks like the only one until the other is.
+// surelyStillOn is the one task taken on trust, so a run on allow-all survives a
+// reconnect. Loosen none of it: each condition is a way another task's command
+// would be approved.
 func (ps *WorkspaceServer) surelyStillOn(ctx context.Context, sessID string, t entity.Task) bool {
 	return time.Since(ps.startedAt) >= reconnectGrace && t.Status == "ongoing" && ps.names(sessID, t) && !ps.attachedElsewhere(sessID, t.ChosenAgentID) &&
 		!ps.takenByAnotherSince(sessID, t) && !ps.maybeOnAnother(ctx, sessID, t)
