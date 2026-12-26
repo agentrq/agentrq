@@ -858,6 +858,15 @@ type (
 
 	DeleteTaskResponse struct{}
 
+	// FinishedTasksRequest names the account's tasks that are completed or
+	// rejected and that nobody has touched since Before; Most is how many of
+	// them to delete.
+	FinishedTasksRequest struct {
+		UserID int64
+		Before time.Time
+		Most   int
+	}
+
 	UpdateMessageMetadataRequest struct {
 		WorkspaceID int64
 		TaskID      int64

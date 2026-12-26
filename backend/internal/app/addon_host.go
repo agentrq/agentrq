@@ -192,6 +192,12 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		CreateTask: func(ctx context.Context, t addon.NewTask, store func(tx *gorm.DB, t addon.Task) error) (addon.Task, error) {
 			return createAddOnTask(ctx, s.workspaces, t, store)
 		},
+		CountFinishedTasks: func(ctx context.Context, userID int64, before time.Time) (int64, error) {
+			return s.workspaces.CountFinishedTasks(ctx, entity.FinishedTasksRequest{UserID: userID, Before: before})
+		},
+		DeleteFinishedTasks: func(ctx context.Context, userID int64, before time.Time, most int) (int, error) {
+			return s.workspaces.DeleteFinishedTasks(ctx, entity.FinishedTasksRequest{UserID: userID, Before: before, Most: most})
+		},
 		AgentNames:   s.agentNames,
 		Emit:         s.Emit,
 		Live:         s.live,

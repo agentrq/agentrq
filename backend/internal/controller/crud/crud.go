@@ -390,6 +390,8 @@ type TaskController interface {
 	GetGlobalTaskStats(ctx context.Context, userID string) (*entity.GlobalTaskStatsResponse, error)
 	GetTaskOverview(ctx context.Context, userID string) (*entity.GetTaskOverviewResponse, error)
 	DeleteTask(ctx context.Context, req entity.DeleteTaskRequest) (*entity.DeleteTaskResponse, error)
+	CountFinishedTasks(ctx context.Context, req entity.FinishedTasksRequest) (int64, error)
+	DeleteFinishedTasks(ctx context.Context, req entity.FinishedTasksRequest) (int, error)
 	GetAttachment(ctx context.Context, req entity.GetAttachmentRequest) (*entity.GetAttachmentResponse, error)
 	GetWorkspaceTaskCounts(ctx context.Context, req entity.GetWorkspaceTaskCountsRequest) (map[string]int64, error)
 }

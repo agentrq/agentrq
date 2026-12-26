@@ -100,6 +100,10 @@ are in agentrq-pro.
 - **`Host` answers core's refusals as `*addon.Refusal`**, through
   `FromErrorToStatus`, the REST API's own mapping: an add-on cannot read
   core's error types, and would answer a limit with a 500.
+- **`DeleteFinishedTasks` reads each task again once its row is held**
+  (`heldFinishedTask`): a message never touches its task's row, so a task
+  listed as untouched may have one by then. It compares the times in Go, as
+  SQLite compares them as text.
 - **The add-ons are built before the crud controller**, which runs their
   parts; `addOnServices` reads the controller lazily for the host.
 - **An add-on's tool name, and a trigger target's kind, is checked at start**
