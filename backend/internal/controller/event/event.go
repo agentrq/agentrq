@@ -142,9 +142,11 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 			if !errors.Is(err, base.ErrCommit) {
 				return fmt.Errorf("store tasks: %w", err)
 			}
+			// Asked before the looks, which outlast the deadline themselves.
+			cutOff := storeCtx.Err() != nil
 			if err := c.settle(ctx, tasks[0].ID, err); err != nil {
-				if storeCtx.Err() != nil {
-					// Cut off, not refused: the database may still finish it.
+				if cutOff {
+					// Not refused: the database may still finish it.
 					return errors.Join(ErrUnknown, err)
 				}
 				return err

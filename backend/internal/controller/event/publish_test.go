@@ -108,6 +108,10 @@ func TestPublishEndsWhatGetsNoAnswer(t *testing.T) {
 		return ctx.Err()
 	}
 	answers := func(context.Context) error { return nil }
+	breaks := func(context.Context) error {
+		time.Sleep(publishTimeout - time.Second)
+		return errRead
+	}
 	slow := func(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
@@ -121,11 +125,12 @@ func TestPublishEndsWhatGetsNoAnswer(t *testing.T) {
 		look, want        error
 		told, made        int
 	}{
-		"the read":                        {read: silent, store: answers, fire: answers, want: context.DeadlineExceeded},
-		"the commit, which stored them":   {read: answers, store: silent, fire: answers, told: 1, made: 3},
-		"the commit, which may land yet":  {read: answers, store: silent, fire: answers, look: base.ErrNotFound, want: ErrUnknown},
-		"the add-ons, after the tasks":    {read: answers, store: answers, fire: slow, told: 1, made: 3},
-		"the commit and then the add-ons": {read: answers, store: silent, fire: slow, told: 1, made: 3},
+		"the read":                                      {read: silent, store: answers, fire: answers, want: context.DeadlineExceeded},
+		"the commit, which stored them":                 {read: answers, store: silent, fire: answers, told: 1, made: 3},
+		"the commit, which may land yet":                {read: answers, store: silent, fire: answers, look: base.ErrNotFound, want: ErrUnknown},
+		"the looks, after a commit that failed in time": {read: answers, store: breaks, fire: answers, look: base.ErrNotFound, want: errRead},
+		"the add-ons, after the tasks":                  {read: answers, store: answers, fire: slow, told: 1, made: 3},
+		"the commit and then the add-ons":               {read: answers, store: silent, fire: slow, told: 1, made: 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			told, made := 0, 0
