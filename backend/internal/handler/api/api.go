@@ -521,6 +521,11 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 
 	user, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(claims.Subject).Int64())
 	if errors.Is(err, entity.ErrNotFound) {
+		// With the add-on that signs people in not running, nobody but root can
+		// be read, so the session is not over: it holds again once that runs.
+		if h.addOnSignInOff {
+			return auth.ErrUnavailable
+		}
 		// A token that outlived the account it names.
 		h.clearSession(c)
 		return addon.ErrNotSignedIn
