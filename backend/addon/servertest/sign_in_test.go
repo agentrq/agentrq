@@ -653,6 +653,7 @@ func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
 					{"Origin": Origin, "Sec-Fetch-Site": "same-origin"},
 					{"Origin": Origin},
 					{"Origin": "http://proxied.test", "X-Requested-With": "fetch"},
+					{"Origin": "tauri://localhost", "Sec-Fetch-Site": "cross-site", "X-Requested-With": "fetch"},
 				} {
 					if w := post("/auth/logout", from); w.Header().Get("Set-Cookie") == "" {
 						t.Errorf("signing out with no access token left, %v: %d %v", from, w.Code, w.Header())
@@ -660,6 +661,23 @@ func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An add-on's sign-out may run on the way back from its provider, another
+// site, once the access token has expired: it removes the cookies all the same.
+func TestAnAddOnsSignOutBackFromAnotherSiteEndsTheSession(t *testing.T) {
+	s := (&signer{}).start(t, nil)
+	r := httptest.NewRequest(http.MethodGet, Origin+"/api/v1/auth/bye", nil)
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	removed := map[string]bool{}
+	for _, c := range w.Result().Cookies() {
+		removed[c.Name] = c.Value == ""
+	}
+	if !removed["at"] || !removed["rt"] {
+		t.Errorf("signed out through the add-on: %d, removed %v", w.Code, removed)
 	}
 }
 

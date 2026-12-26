@@ -482,23 +482,29 @@ func (h *handler) signIn(c fiber.Ctx, accessToken string, userID int64, method, 
 // clearSession expires both halves. The refresh cookie has to be cleared at the
 // path it was set on; a deletion at "/" would not match it and would leave the
 // session renewable after signing out.
-//
-// Another site's form can be sent to a public route that ends here, and would
-// sign the person out though it carries neither cookie. The person's own
-// request may carry none either: the refresh cookie is not sent to /logout.
 func (h *handler) clearSession(c fiber.Ctx) {
-	if c.Cookies(_accessCookie) == "" && c.Cookies(_refreshCookie) == "" && h.fromAnotherSite(c) {
-		return
-	}
 	expired := time.Now().Add(-1 * time.Hour)
 	h.setSession(c, _accessCookie, "", expired, "/")
 	h.setSession(c, _refreshCookie, "", expired, h.refreshCookiePath())
+}
+
+// anotherSitesForm reports whether another site's page posted to /refresh or
+// /logout: it carries neither cookie, and answering it by removing them would
+// sign the person out. Their own request may carry none either, as the refresh
+// cookie is not sent to /logout, but the app's names itself with a header no
+// other site can send.
+func (h *handler) anotherSitesForm(c fiber.Ctx) bool {
+	return c.Cookies(_accessCookie) == "" && c.Cookies(_refreshCookie) == "" &&
+		c.Get(fiber.HeaderXRequestedWith) == "" && h.fromAnotherSite(c)
 }
 
 // refreshSession answers the web app's refresh of its session.
 func (h *handler) refreshSession() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
+		if h.anotherSitesForm(c) {
+			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
+		}
 		switch err := h.renewSession(c); {
 		case errors.Is(err, addon.ErrNotSignedIn):
 			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
@@ -560,7 +566,9 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 
 func (h *handler) logout() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		h.endSession(c)
+		if !h.anotherSitesForm(c) {
+			h.endSession(c)
+		}
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }

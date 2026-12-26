@@ -132,8 +132,10 @@ are in agentrq-pro.
   sessions for good over a license that lapsed.
 - **With a sign-in add-on, `/auth/logout` is public**, or a person it refuses,
   or cannot answer about, leaves their session in the browser.
-- **`clearSession` skips another site's request that carries no session
-  cookie**, a form it would sign the person out with. Never refuse
+- **`/auth/refresh` and `/auth/logout` leave the cookies alone for another
+  site's request that carries none** (`anotherSitesForm`), a form it would sign
+  the person out with. Not in `clearSession`: an add-on's `End` may run on the
+  way back from another site, and must always remove them. Never refuse
   `/auth/refresh` over its headers: a browser that sends others than expected
   would sign people out.
 - **The rate limiter asks the server's own check, never the add-on**: it runs on
