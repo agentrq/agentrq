@@ -55,6 +55,16 @@ an OAuth token names only the account, and counts as its supervisor. Take the
 account's supervisor for a launch token's caller and what its fork does is
 recorded as the parent's.
 
+**Through this server nobody turns allow-all on for a supervisor workspace's
+tasks or its forks'; the person does, in the app.** `refuseAllowAll`
+(controller/crud) asks `PersonSetsAllowAll`, on the mark `WithAccountServer`
+puts on every call here, add-ons' tools included. A new action that stores
+allow-all, or makes something that carries it (a trigger, a step), must call it,
+or the rule holds on one path only. The name is what makes a workspace the
+supervisor, so a rename to or from it is refused here too. `PersonSetsAllowAll`
+counts a fork whose parent is gone, `IsSupervisorWorkspace` does not: each
+answers unknown with a refusal.
+
 **Adding a *resource* or *prompt* trips none of the above.** Those parity
 tests match only `mcp.AddTool(s.server, &mcp.Tool{Name: "..."` — an
 `AddResource`/`AddPrompt` call is invisible to them. Cover a new one with its

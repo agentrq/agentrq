@@ -63,6 +63,7 @@ type Repository interface {
 	CheckWorkspaceAccess(ctx context.Context, id int64, userID int64) (bool, error)
 	HasObject(ctx context.Context, kind addon.ObjectType, id, userID int64, now time.Time) (bool, error)
 	IsSupervisorWorkspace(ctx context.Context, id int64, userID int64) (bool, error)
+	PersonSetsAllowAll(ctx context.Context, id int64, userID int64) (bool, error)
 	ListWorkspacesByActivity(ctx context.Context, userID int64) ([]model.Workspace, error)
 	RedeemOAuthCode(ctx context.Context, redemption model.OAuthCodeRedemption, expired time.Time) (bool, error)
 	ListWorkspaces(ctx context.Context, userID int64, includeArchived bool) ([]model.Workspace, error)
@@ -588,14 +589,36 @@ func (r *repository) IsSupervisorWorkspace(ctx context.Context, id int64, userID
 }
 
 func isSupervisor(tx *gorm.DB, id, userID int64) (bool, error) {
-	w, err := supervisorFields(tx, id, userID)
-	if err == nil && w.ForkOfID != 0 {
-		w, err = supervisorFields(tx, w.ForkOfID, userID)
+	root, found, err := forkRoot(tx, id, userID)
+	return found && root.IsSupervisor(), err
+}
+
+// PersonSetsAllowAll reports whether only a person turns on allow-all for a
+// workspace's tasks: a supervisor's, or a fork's of one. A fork whose parent
+// is gone counts, since it can no longer be told what it was a fork of.
+func (r *repository) PersonSetsAllowAll(ctx context.Context, id int64, userID int64) (bool, error) {
+	root, found, err := forkRoot(r.conn(ctx), id, userID)
+	return err == nil && (!found || root.IsSupervisor()), err
+}
+
+// maxForkDepth ends forkRoot's walk on rows that name each other. A fork of a
+// fork is refused, so one step is what there is.
+const maxForkDepth = 8
+
+// forkRoot is the workspace a fork, or a fork of one, was made from, and the
+// workspace itself when it is no fork; not found when any on the way is gone.
+func forkRoot(tx *gorm.DB, id, userID int64) (model.Workspace, bool, error) {
+	for range maxForkDepth {
+		w, err := supervisorFields(tx, id, userID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.Workspace{}, false, nil
+		}
+		if err != nil || w.ForkOfID == 0 {
+			return w, err == nil, err
+		}
+		id = w.ForkOfID
 	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
-	}
-	return err == nil && w.IsSupervisor(), err
+	return model.Workspace{}, false, nil
 }
 
 // supervisorFields reads what model.Workspace.IsSupervisor looks at, and not

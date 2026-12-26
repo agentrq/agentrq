@@ -585,6 +585,11 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 		// If resize fails, we don't update/store the icon.
 	}
 	m.UpdatedAt = time.Now()
+	// The name says which workspace is the supervisor, and so whose allow-all
+	// refuseAllowAll leaves to the person.
+	if entity.ByAccountServer(ctx) && before.IsSupervisor() != m.IsSupervisor() {
+		return nil, entity.ErrPersonNamesSupervisor
+	}
 	if err := c.refuseInheritedChange(ctx, before, m); err != nil {
 		return nil, err
 	}

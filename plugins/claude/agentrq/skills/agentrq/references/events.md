@@ -10,7 +10,7 @@ An event is a named signal a workspace publishes; a trigger is a standing instru
 - `createTrigger` — When this event fires, create a task in this workspace. `{{EVENT_PAYLOAD}}` and `{{EVENT_FAQ}}` are substituted in the body, only `{{EVENT_SUBJECT}}` (a hook's one-line subject) in the title; `emitEventId` chains a second event to the task's completion
 - `listTriggers` — List the triggers attached to an event
 - `getTrigger` — Get an event trigger by ID
-- `updateTrigger` — Rewrite a trigger. Every field is written as given, so send the ones to keep as well
+- `updateTrigger` — Rewrite a trigger. Every field is written as given, so send the ones to keep as well. `allowAllCommands` into a supervisor workspace is turned on only by the person
 - `deleteTrigger` — Delete a trigger, leaving its event in place
 - `listTasks` — List the tasks an event has spawned, to see whether a wired-up system is running
 

@@ -82,6 +82,12 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 	if err != nil {
 		return nil, err
 	}
+	// Only what was asked for: the workspace's own default is the person's.
+	if req.Task.AllowAllCommands {
+		if err := c.refuseAllowAll(ctx, w.ID, userID); err != nil {
+			return nil, err
+		}
+	}
 	// A title is optional here, for the interface's sake: the browser names an
 	// untitled task afterwards. MCP and Slack still insist on one, each before
 	// it gets here.
@@ -973,6 +979,11 @@ func (c *controller) updateTaskAllowAllCommands(ctx context.Context, req entity.
 	if err != nil {
 		return nil, err
 	}
+	if req.AllowAllCommands {
+		if err := c.refuseAllowAll(ctx, m.WorkspaceID, uid); err != nil {
+			return nil, err
+		}
+	}
 
 	m.AllowAllCommands = req.AllowAllCommands
 	m.UpdatedAt = time.Now()
@@ -993,7 +1004,7 @@ func (c *controller) updateTaskAllowAllCommands(ctx context.Context, req entity.
 		UserID:       updated.UserID,
 		ResourceType: entity.ResourceTask,
 		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Actor:        actorOf(ctx),
 	})
 
 	return &entity.UpdateTaskAllowAllCommandsResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil

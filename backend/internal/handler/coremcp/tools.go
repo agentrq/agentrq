@@ -8,6 +8,7 @@ import (
 	"context"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
@@ -110,6 +111,7 @@ func (s *WorkspaceServer) workspaceActions() []mcpevent.ToolAction {
 			WithExample(`{"id": "0ZzhYQG2qtl"}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("update", "Update a workspace: only the fields sent change.", s.handleUpdateWorkspace).
+			WithDetails("Neither the supervisor workspace's name nor that name for another workspace is changed here. " + string(entity.ErrPersonNamesSupervisor)).
 			WithExample(`{"id": "0ZzhYQG2qtl", "description": "Writes and publishes the release notes."}`),
 		mcpevent.NewToolAction("stats", "Get a workspace's statistics over 7 or 30 days.", s.handleGetWorkspaceStats).
 			WithExample(`{"id": "0ZzhYQG2qtl", "range": "7d"}`).
@@ -167,14 +169,14 @@ func (s *WorkspaceServer) eventsActions() []mcpevent.ToolAction {
 			ReadOnly(),
 		s.triggerAction(mcpevent.NewToolAction("createTrigger", "React to an event: when it fires, create a task in a workspace.", s.handleCreateEventTrigger),
 			mcpevent.NewToolAction("createTrigger", "React to an event: when it fires, create a task in a workspace, or make an add-on's work in its target.", s.handleCreateTargetEventTrigger)).
-			WithDetails("The body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; the title only {{EVENT_SUBJECT}}, a hook's one-line subject such as Jira issue ABC-1234. emitEventId chains a second event to the task's completion. A cron schedule is at most hourly." + s.targetsDetails()).
+			WithDetails("The body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; the title only {{EVENT_SUBJECT}}, a hook's one-line subject such as Jira issue ABC-1234. emitEventId chains a second event to the task's completion. A cron schedule is at most hourly. " + allowAllHelp + s.targetsDetails()).
 			WithExample(`{"eventId": "0kEvt7hQx2M", "workspaceId": "0ZzhYQG2qtl", "title": "Write the release notes", "body": "{{EVENT_PAYLOAD}}", "emitEventId": "0kEvt9notes"}`),
 		mcpevent.NewToolAction("getTrigger", "Get an event trigger.", s.handleGetEventTrigger).
 			WithExample(`{"triggerId": "0kTrg3aB9cD"}`).
 			ReadOnly(),
 		s.triggerAction(mcpevent.NewToolAction("updateTrigger", "Rewrite an event trigger.", s.handleUpdateEventTrigger),
 			mcpevent.NewToolAction("updateTrigger", "Rewrite an event trigger.", s.handleUpdateTargetEventTrigger)).
-			WithDetails("Every field is written as given, so send the ones to keep as well." + s.targetsDetails()).
+			WithDetails("Every field is written as given, so send the ones to keep as well. " + allowAllHelp + s.targetsDetails()).
 			WithExample(`{"triggerId": "0kTrg3aB9cD", "workspaceId": "0ZzhYQG2qtl", "title": "Write the release notes", "body": "{{EVENT_PAYLOAD}}"}`),
 		mcpevent.NewToolAction("deleteTrigger", "Delete an event trigger, leaving its event in place.", s.handleDeleteEventTrigger).
 			WithExample(`{"triggerId": "0kTrg3aB9cD"}`),
@@ -205,7 +207,7 @@ func (s *WorkspaceServer) workflowsActions() []mcpevent.ToolAction {
 			WithExample(`{"workflowId": "0kWfl5mN2pQ"}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("createStep", "Add a step: when its event fires, create a task in a workspace.", s.handleCreateWorkflowStep).
-			WithDetails("The body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; emitEventId hands off to the next step when the task completes.").
+			WithDetails("The body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; emitEventId hands off to the next step when the task completes. " + allowAllHelp).
 			WithExample(`{"workflowId": "0kWfl5mN2pQ", "eventId": "0kEvt7hQx2M", "workspaceId": "0ZzhYQG2qtl", "title": "Write the release notes", "emitEventId": "0kEvt9notes"}`),
 		mcpevent.NewToolAction("deleteStep", "Delete a workflow step.", s.handleDeleteWorkflowStep).
 			WithExample(`{"workflowId": "0kWfl5mN2pQ", "stepId": "0kStp1xY2zA"}`),

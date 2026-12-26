@@ -1892,6 +1892,20 @@ func GetCallingSupervisor(ctx context.Context) int64 {
 	return id
 }
 
+const accountServerKey contextKey = "account_server"
+
+// WithAccountServer says a request came in through the account-wide MCP
+// server, whichever token it carries.
+func WithAccountServer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, accountServerKey, true)
+}
+
+// ByAccountServer is whether WithAccountServer marked the request.
+func ByAccountServer(ctx context.Context) bool {
+	by, _ := ctx.Value(accountServerKey).(bool)
+	return by
+}
+
 // SupervisorWorkspaceName is the name of an account's supervisor workspace, as
 // model.SupervisorWorkspaceName.
 const SupervisorWorkspaceName = "supervisor"
@@ -3479,6 +3493,14 @@ const ErrAnotherTaskOngoing err = "another task is already ongoing in this works
 // ErrTaskNotEditable refuses an edit of a task that is neither scheduled nor
 // not started. Its text is shown to the person as it is.
 const ErrTaskNotEditable err = "only chronic or not started tasks can be edited"
+
+// ErrPersonSetsAllowAll refuses the account-wide MCP server allow-all for a
+// task of a supervisor workspace or of a fork of one.
+const ErrPersonSetsAllowAll err = "Allow all for this task is changed by the person, in AgentRQ."
+
+// ErrPersonNamesSupervisor refuses that server a rename that makes a workspace
+// the supervisor, or no longer the supervisor.
+const ErrPersonNamesSupervisor err = "The supervisor workspace's name is changed by the person, in AgentRQ."
 
 // ErrFilesNotCopied stops a workspace id reset that would leave a file's link
 // dead. Its text is shown to the person as it is.
