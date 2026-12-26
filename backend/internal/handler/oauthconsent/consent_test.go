@@ -6,6 +6,7 @@ package oauthconsent
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
 var errSigningKeyUnavailable = errors.New("signing key unavailable")
@@ -681,5 +683,16 @@ func TestConsentSaysWhenAWorkspaceIsRefused(t *testing.T) {
 	w := oauthconsenttest.AllowWorkspace(handlerFor(newTokens(), req), authorizeGET(), "ws-a")
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), ErrWorkspaceRefused.Error()) || len(o.decision) != 0 {
 		t.Errorf("answered %d %q, recorded %v", w.Code, w.Body.String(), o.decision)
+	}
+}
+
+// An add-on that cannot answer whether the app may be let in is no error of
+// the server's.
+func TestAllowUnanswered(t *testing.T) {
+	var o outcome
+	req := newRequest(&o)
+	req.Issue = func(string) (string, error) { return "", fmt.Errorf("%w: down", authz.ErrUnavailable) }
+	if w := oauthconsenttest.Allow(handlerFor(newTokens(), req), authorizeGET()); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("answered %d, want 503: %s", w.Code, w.Body)
 	}
 }

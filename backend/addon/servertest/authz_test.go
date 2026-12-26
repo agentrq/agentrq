@@ -319,6 +319,16 @@ func TestAnOpenStreamIsClosedOnANo(t *testing.T) {
 	}
 }
 
+// An add-on that says it decides and gives no check does not start.
+func TestAnAddOnWithoutItsCheckDoesNotStart(t *testing.T) {
+	_, err := tryStart(t, Options{AddOns: []addon.AddOn{{Name: "gate", Block: "gate", Authorizes: true, Build: func(addon.Host) (addon.Parts, error) {
+		return addon.Parts{}, nil
+	}}}})
+	if err == nil || !strings.Contains(err.Error(), "Authorizes and Parts.Authz go together") {
+		t.Errorf("started with %v", err)
+	}
+}
+
 // An add-on whose route no one could be asked about keeps the server from
 // starting, and says which route.
 func TestAnAddOnWithAnUnnamedRouteDoesNotStart(t *testing.T) {

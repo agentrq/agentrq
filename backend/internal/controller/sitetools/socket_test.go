@@ -803,3 +803,41 @@ func TestOnlyTheShareRefusedIsRemoved(t *testing.T) {
 		t.Error("the refused share is still there")
 	}
 }
+
+// failingList fails the nth ListForUser and those after it.
+type failingList struct {
+	*memStore
+	n int
+}
+
+func (f *failingList) ListForUser(ctx context.Context, userID int64) ([]Share, error) {
+	if f.n--; f.n <= 0 {
+		return nil, errStore
+	}
+	return f.memStore.ListForUser(ctx, userID)
+}
+
+// An allowed share is made, and a store that fails while refused ones are
+// looked for or listed again stops there.
+func TestRecheckingWithAFailingStore(t *testing.T) {
+	const origin = "https://site.example.com"
+	allow := func(context.Context, *http.Request, int64, int64) error { return nil }
+	r := newRig(t, newMemStore(), func(h *Handler) { h.MayShare = allow })
+	ws, _ := r.dial(t)
+	send(t, ws, announce(origin, wsID, Tool{Name: "t", Description: "d"}))
+	barrier(t, ws)
+	if _, ok := r.store.get(origin); !ok {
+		t.Fatal("an allowed share was not made")
+	}
+
+	for n, removed := range map[int]bool{1: false, 3: true} {
+		store := newMemStore()
+		store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1"}
+		h := &Handler{Store: &failingList{memStore: store, n: n}, OnUnshare: func(int64, int64, string) {},
+			MayShare: func(context.Context, *http.Request, int64, int64) error { return authz.ErrForbidden }}
+		(&socket{h: h, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}).revoke(t.Context())
+		if _, ok := store.get(origin); ok == removed {
+			t.Errorf("failing from list %d: kept %v", n, ok)
+		}
+	}
+}
