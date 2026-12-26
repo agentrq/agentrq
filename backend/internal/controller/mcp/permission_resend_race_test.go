@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
@@ -183,26 +184,99 @@ func TestReplayThatWaitedGivesNoOldAnswer(t *testing.T) {
 	})
 }
 
-// A request repeated on the connection that is just being answered is not
-// asked about again.
+// An agent that asks again on the connection that has just taken the answer is
+// asked about again, and never left with nobody to answer it.
 func TestRepeatedOnTheConnectionBeingAnswered(t *testing.T) {
 	ctx := context.Background()
 	synctest.Test(t, func(t *testing.T) {
 		ps, _, cards := raceServer(t, nil)
 		link := &raceLink{fakeLink: &fakeLink{id: "sess-1"}}
+		first := true
 		link.during = func() bool {
-			go ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-p", "Read"))
-			synctest.Wait()
+			if first {
+				first = false
+				go ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-p", "Read"))
+				synctest.Wait()
+			}
 			return true
 		}
 		ps.AttachAgentLink(link)
 		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-p", "Read"))
-		if err := ps.SendPermissionVerdict(ctx, 42, "req-p", "allow"); err != nil {
-			t.Errorf("SendPermissionVerdict returned %v, want it delivered", err)
-		}
+		_ = ps.SendPermissionVerdict(ctx, 42, "req-p", "allow")
 		synctest.Wait()
-		if *cards != 1 {
-			t.Errorf("the person was asked %d times, want once", *cards)
+		if *cards != 2 || ps.askedBy("req-p") != "sess-1" {
+			t.Errorf("asked %d times and it waits on %q, want a second card for sess-1", *cards, ps.askedBy("req-p"))
+		}
+		if err := ps.SendPermissionVerdict(ctx, 42, "req-p", "deny"); err != nil {
+			t.Errorf("the second answer returned %v, want it delivered", err)
+		}
+	})
+}
+
+// Of two re-sends that wait for one verdict, only the last has an agent behind
+// it: that one gets the answer, or the one card.
+func TestResentTwiceWhileItsAnswerIsInFlight(t *testing.T) {
+	ctx := context.Background()
+	for name, taken := range map[string]bool{"not taken": false, "taken": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ps, _, cards := raceServer(t, nil)
+				last := attachLink(ps, "sess-3")
+				ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+					for _, sess := range []string{"sess-2", "sess-3"} {
+						go ps.HandleCustomNotification(ctx, sess, permissionNotification("req-w", "Read"))
+						synctest.Wait()
+					}
+					return taken
+				}})
+				ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-w", "Read"))
+				_ = ps.SendPermissionVerdict(ctx, 42, "req-w", "allow")
+				synctest.Wait()
+
+				want, wantCards, wantOwner := []string{"req-w=allow"}, 1, ""
+				if taken {
+					want, wantCards, wantOwner = nil, 2, "sess-3"
+				}
+				if _, _, got := last.recorded(); !slices.Equal(got, want) {
+					t.Errorf("the last connection got %v, want %v", got, want)
+				}
+				if owner := ps.askedBy("req-w"); *cards != wantCards || owner != wantOwner {
+					t.Errorf("asked %d times and it waits on %q, want %d and %q", *cards, owner, wantCards, wantOwner)
+				}
+			})
+		})
+	}
+}
+
+// A native request whose turn moves on while it waits puts up no card: the
+// connection the turn went to asks for itself.
+func TestResentByALinkWhoseTurnMovesIsNotAsked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ps, _, _ := raceServer(t, nil)
+		asked := 0
+		ps.reply = func(ctx context.Context, _, _ string, _ []entity.Attachment, _ any) (int64, error) {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			asked++
+			return int64(700 + asked), nil
+		}
+		p := agentlink.PermissionRequest{RequestID: "req-t", ToolName: "Read", Description: "read a file", InputPreview: `{"file_path":"/tmp/x"}`}
+		ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "link-1"}, during: func() bool {
+			ctx, move := context.WithCancelCause(context.Background())
+			go ps.HandlePermissionRequest(ctx, "link-1", p)
+			synctest.Wait()
+			move(agentlink.ErrTurnMoves)
+			return true
+		}})
+		ps.HandlePermissionRequest(context.Background(), "link-1", p)
+		if asked != 1 {
+			t.Fatalf("asked %d times to begin with, want once", asked)
+		}
+		_ = ps.SendPermissionVerdict(context.Background(), 42, "req-t", "deny")
+		synctest.Wait()
+		if asked != 1 {
+			t.Errorf("asked %d times, want no card from the link that was left", asked)
 		}
 	})
 }
