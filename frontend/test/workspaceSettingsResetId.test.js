@@ -163,6 +163,7 @@ describe('resetting a workspace id', () => {
     expect(button(card, 'Resetting…').disabled).toBe(true)
     route.params.id = 'w3'
     await settle()
+    expect(button(el.querySelector('[data-test=reset-id-card]'), 'Reset ID').disabled).toBe(false)
     answer({ id: 'w2' })
     await settle()
     expect(replace).not.toHaveBeenCalled()

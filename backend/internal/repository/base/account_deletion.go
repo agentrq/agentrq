@@ -250,6 +250,15 @@ func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[
 		Attachments         string
 	}
 	var ofTasks, ofMessages []row
+	// An id reset told to skip a file left it under the id the workspace had.
+	var resets []model.WorkspaceIDReset
+	if err := tx.Where("user_id = ?", userID).Find(&resets).Error; err != nil {
+		return nil, err
+	}
+	former := map[int64]int64{}
+	for _, r := range resets {
+		former[r.NewID] = r.OldID
+	}
 	if err := tx.Model(&model.Task{}).Select("id AS task_id, workspace_id, attachments").
 		Where("user_id = ?", userID).Scan(&ofTasks).Error; err != nil {
 		return nil, err
@@ -269,6 +278,9 @@ func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[
 		}
 		for _, a := range atts {
 			keys[model.FileStoreAttachments] = append(keys[model.FileStoreAttachments], storage.AttachmentKeys(ws, rw.TaskID, a.ID, a.URL)...)
+			for old := former[ws]; old != 0; old = former[old] {
+				keys[model.FileStoreAttachments] = append(keys[model.FileStoreAttachments], storage.AttachmentKey(old, rw.TaskID, a.ID))
+			}
 		}
 	}
 	return keys, nil
