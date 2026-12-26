@@ -1988,6 +1988,11 @@ func findAttachment(task entity.Task, id string) (entity.Attachment, bool) {
 	return entity.Attachment{}, false
 }
 
+// publishReadTimeout ends the reads before a publish. A database gone silent
+// would hold them for minutes, and an agent that gave up on its answer
+// publishes again.
+const publishReadTimeout = 10 * time.Second
+
 func (ps *WorkspaceServer) handlePublishEvent(ctx context.Context, req *mcp.CallToolRequest, params PublishEventParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "publishEvent", clientIdentityFromRequest(req))
 	if params.Name == "" {
@@ -2000,6 +2005,9 @@ func (ps *WorkspaceServer) handlePublishEvent(ctx context.Context, req *mcp.Call
 	for i, f := range params.FAQ {
 		faq[i] = entity.EventFAQ{Q: f.Q, A: f.A}
 	}
+	// Of the reads: the publish itself has an end of its own.
+	ctx, cancel := context.WithTimeout(ctx, publishReadTimeout)
+	defer cancel()
 	run, err := ps.currentWorkflowRun(ctx, req, params.TaskID)
 	if err != nil {
 		zlog.Error().Err(err).Msg("[events] event not published: its task could not be read")

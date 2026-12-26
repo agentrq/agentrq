@@ -99,34 +99,48 @@ func TestPublishAnswersForWhatItMade(t *testing.T) {
 	}
 }
 
-// A database, or an add-on, that never answers does not keep the agent
-// waiting: one that gives up on its answer publishes again.
+// A database, or an add-on, that does not answer does not keep the agent
+// waiting: one that gives up on its answer publishes again. An add-on's work
+// still gets done, and a commit cut off is never said to have failed.
 func TestPublishEndsWhatGetsNoAnswer(t *testing.T) {
 	silent := func(ctx context.Context) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}
 	answers := func(context.Context) error { return nil }
+	slow := func(ctx context.Context) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Minute):
+			return nil
+		}
+	}
 	for name, tc := range map[string]struct {
 		read, store, fire func(context.Context) error
 		look, want        error
-		told              int
+		told, made        int
 	}{
-		"the read":                       {read: silent, store: answers, fire: answers, want: context.DeadlineExceeded},
-		"the commit, which stored them":  {read: answers, store: silent, fire: answers, told: 1},
-		"the commit, which did not":      {read: answers, store: silent, fire: answers, look: base.ErrNotFound, want: base.ErrCommit},
-		"the add-on, after the tasks":    {read: answers, store: answers, fire: silent, told: 1},
-		"the commit and then the add-on": {read: answers, store: silent, fire: silent, told: 1},
+		"the read":                        {read: silent, store: answers, fire: answers, want: context.DeadlineExceeded},
+		"the commit, which stored them":   {read: answers, store: silent, fire: answers, told: 1, made: 3},
+		"the commit, which may land yet":  {read: answers, store: silent, fire: answers, look: base.ErrNotFound, want: ErrUnknown},
+		"the add-ons, after the tasks":    {read: answers, store: answers, fire: slow, told: 1, made: 3},
+		"the commit and then the add-ons": {read: answers, store: silent, fire: slow, told: 1, made: 3},
 	} {
 		t.Run(name, func(t *testing.T) {
+			told, made := 0, 0
 			synctest.Test(t, func(t *testing.T) {
 				c, repo, ps, ids := newTestController(t)
-				c.targets = []*addon.TriggerTarget{{Kind: "box", Fire: func(ctx context.Context, _ addon.Trigger, _, _ string) error { return tc.fire(ctx) }}}
+				c.targets = []*addon.TriggerTarget{{Kind: "box", Fire: func(ctx context.Context, _ addon.Trigger, _, _ string) error {
+					err := tc.fire(ctx)
+					if err == nil {
+						made++
+					}
+					return err
+				}}}
+				box := model.EventTrigger{ID: 1, EventID: 42, UserID: 100, TargetKind: "box", TargetID: 7, Title: "an issue"}
 				repo.EXPECT().SystemListEventTriggersByEventID(gomock.Any(), int64(42)).DoAndReturn(func(ctx context.Context, _ int64) ([]model.EventTrigger, error) {
-					return []model.EventTrigger{
-						{ID: 1, EventID: 42, UserID: 100, TargetKind: "box", TargetID: 7, Title: "an issue"},
-						{ID: 2, EventID: 42, UserID: 100, WorkspaceID: 20, Title: "a task"},
-					}, tc.read(ctx)
+					return []model.EventTrigger{box, box, box, {ID: 2, EventID: 42, UserID: 100, WorkspaceID: 20, Title: "a task"}}, tc.read(ctx)
 				})
 				repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(20)).Return(model.Workspace{ID: 20, UserID: 100}, nil).MaxTimes(1)
 				ids.EXPECT().NextID().Return(int64(111)).MaxTimes(1)
@@ -137,7 +151,6 @@ func TestPublishEndsWhatGetsNoAnswer(t *testing.T) {
 					return nil
 				}).MaxTimes(1)
 				repo.EXPECT().SystemGetTask(gomock.Any(), int64(111)).Return(model.Task{}, tc.look).AnyTimes()
-				told := 0
 				ps.EXPECT().Publish(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
 					told++
 					return nil, nil
@@ -145,13 +158,17 @@ func TestPublishEndsWhatGetsNoAnswer(t *testing.T) {
 
 				start := time.Now()
 				err := c.Publish(entity.EventPublishedPayload{EventID: 42})
-				if !errors.Is(err, tc.want) || (tc.want == nil && err != nil) || told != tc.told {
-					t.Errorf("err %v, told of %d tasks; want %v, %d", err, told, tc.want, tc.told)
+				if !errors.Is(err, tc.want) || (tc.want == nil && err != nil) || errors.Is(err, ErrUnknown) != errors.Is(tc.want, ErrUnknown) {
+					t.Errorf("err %v, want %v", err, tc.want)
 				}
 				if waited := time.Since(start); waited < publishTimeout || waited > 45*time.Second {
 					t.Errorf("the agent waited %v", waited)
 				}
+				time.Sleep(time.Hour) // for the add-ons' work
 			})
+			if told != tc.told || made != tc.made {
+				t.Errorf("told of %d tasks and made %d add-on works; want %d, %d", told, made, tc.told, tc.made)
+			}
 		})
 	}
 }

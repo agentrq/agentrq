@@ -265,6 +265,16 @@ func TestCurrentWorkflowRun(t *testing.T) {
 	}
 	res, _, _ := ps.handlePublishEvent(ctx, nil, PublishEventParams{Name: "built", TaskID: named})
 	wantToolError(t, res, `event "built" could not be published and nothing was made of it; publish it again`)
+
+	// No read waits for ever on a database gone silent.
+	ps.getTaskRow = func(ctx context.Context, _ int64) (entity.Task, error) {
+		if end, ok := ctx.Deadline(); !ok || time.Until(end) > publishReadTimeout {
+			t.Errorf("the task is read with the deadline %v, %v", end, ok)
+		}
+		return entity.Task{}, context.DeadlineExceeded
+	}
+	res, _, _ = ps.handlePublishEvent(ctx, nil, PublishEventParams{Name: "built", TaskID: named})
+	wantToolError(t, res, `publish it again`)
 }
 
 // A cursor before the start reads from the start, and one past the end reads

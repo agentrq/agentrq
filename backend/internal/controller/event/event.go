@@ -109,9 +109,10 @@ const (
 	lookTimeout = time.Second
 )
 
-// publishTimeout ends the reads and the store of a publish, and each add-on's
-// work: a connection that broke unnoticed answers nothing for minutes, and an
-// agent that gives up on its answer, often after one, publishes again.
+// publishTimeout ends the reads and the store of a publish, and then the wait
+// for the add-ons' work: a connection that broke unnoticed answers nothing for
+// minutes, and an agent that gives up on its answer, often after one,
+// publishes again.
 const publishTimeout = 15 * time.Second
 
 // Publish answers only once the tasks are stored: made after the answer, a
@@ -142,6 +143,10 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 				return fmt.Errorf("store tasks: %w", err)
 			}
 			if err := c.settle(ctx, tasks[0].ID, err); err != nil {
+				if storeCtx.Err() != nil {
+					// Cut off, not refused: the database may still finish it.
+					return errors.Join(ErrUnknown, err)
+				}
 				return err
 			}
 		}
@@ -150,10 +155,17 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 		w.Announce(ctx)
 	}
 	// After the tasks, so that a failure to store them means nothing was made.
-	for _, w := range toMake {
-		makeCtx, cancel := context.WithTimeout(ctx, publishTimeout)
-		_ = w.Make(makeCtx) // logged there
-		cancel()
+	made := make(chan struct{})
+	go func() {
+		defer close(made)
+		for _, w := range toMake {
+			_ = w.Make(ctx) // logged there
+		}
+	}()
+	select {
+	case <-made:
+	case <-time.After(publishTimeout):
+		zlog.Warn().Int64("eventID", ev.EventID).Msg("[event-consumer] an add-on's work goes on after the answer")
 	}
 	return nil
 }
