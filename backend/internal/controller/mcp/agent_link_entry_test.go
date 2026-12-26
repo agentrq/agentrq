@@ -43,12 +43,7 @@ func newEntryServer(t *testing.T) *entryRecorder {
 	ps, _ := newLinkServer(t)
 	rec := &entryRecorder{ps: ps, posts: make(chan postedMessage, 8)}
 	ps.idgen = &fakeIDs{}
-	ps.requestTools = make(map[string]string)
-	ps.requestParams = make(map[string]*agentlink.PermissionRequest)
 	ps.sessionTasks = make(map[string]int64)
-	ps.permissionResponses = make(map[string]int64)
-	ps.toolCallIDs = make(map[string]int64)
-	ps.undeliveredVerdicts = make(map[string]string)
 	ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) { return entity.Task{ID: taskID}, nil }
 	ps.listTasks = func(ctx context.Context, filter ListTasksFilter) ([]entity.Task, error) { return nil, nil }
 	ps.updateMessageMetadata = func(ctx context.Context, taskID, messageID int64, metadata any) error { return nil }
@@ -94,7 +89,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		if md["type"] != "permission_request" || md["requestId"] != "acp1:a:s1:t1" || md["status"] != "pending" {
 			t.Fatalf("card metadata was %v, want a pending permission_request for acp1:a:s1:t1", md)
 		}
-		if got := rec.ps.permissionRequests["acp1:a:s1:t1"]; got != "acp1:a" {
+		if got := rec.ps.askedBy("acp1:a:s1:t1"); got != "acp1:a" {
 			t.Fatalf("the request was filed under %q, want the link acp1:a", got)
 		}
 	})
@@ -105,8 +100,8 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 			RequestID: "acp1:a:s1:t7", TaskID: task42, ToolName: "Execute", RuleName: "git status",
 			Description: "git status", InputPreview: "{}",
 		})
-		name := rec.ps.requestTools["acp1:a:s1:t7"]
-		if rule := rec.ps.buildAutoAllowRule(name, rec.ps.requestParams["acp1:a:s1:t7"]); rule != "git status" {
+		p := callNamed(rec.ps, "acp1:a:s1:t7").p
+		if rule := rec.ps.buildAutoAllowRule(p.AutoAllowName(), &p); rule != "git status" {
 			t.Fatalf("allow always would save %q, want the title git status", rule)
 		}
 		rec.ps.autoAllowedTools = []string{"git status"}
@@ -128,7 +123,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 			RequestID: "acp1:a:s1:t3", TaskID: task42, ToolName: "Bash", InputPreview: "{}",
 		})
 
-		if got := rec.ps.toolCallIDs["acp1:a:s1:t3"]; got != 900 {
+		if got := callNamed(rec.ps, "acp1:a:s1:t3").row; got != 900 {
 			t.Fatalf("the request's tool call was %d, want 900", got)
 		}
 	})
@@ -168,7 +163,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 			RequestID: "acp1:a:s1:t5", TaskID: task42, ToolName: "Bash", InputPreview: "{}", ToolCallRowID: 901,
 		})
 
-		if got := rec.ps.toolCallIDs["acp1:a:s1:t5"]; got != 901 {
+		if got := callNamed(rec.ps, "acp1:a:s1:t5").row; got != 901 {
 			t.Fatalf("the request's tool call was %d, want the link's row 901", got)
 		}
 		if want := []string{"901|pending"}; !slices.Equal(statuses, want) {
@@ -291,11 +286,8 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		if len(toolCalls) != 1 || toolCalls[0] != "901=cancelled" {
 			t.Fatalf("tool call updates were %v, want [901=cancelled]", toolCalls)
 		}
-		if _, ok := rec.ps.permissionRequests["acp1:a:s1:t5"]; ok {
+		if callNamed(rec.ps, "acp1:a:s1:t5") != nil {
 			t.Fatal("the withdrawn request is still known, want it forgotten")
-		}
-		if _, ok := rec.ps.requestTaskIDs["acp1:a:s1:t5"]; ok {
-			t.Fatal("the withdrawn request still names its task, want it forgotten")
 		}
 	})
 

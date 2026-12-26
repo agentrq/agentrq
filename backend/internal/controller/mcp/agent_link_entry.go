@@ -34,17 +34,16 @@ const ErrBadQuestion err = "a question needs a message, and a form schema or a u
 // HandlePermissionRequest relays a native agent's permission request through
 // the same path a gateway's permission_request notification takes.
 func (ps *WorkspaceServer) HandlePermissionRequest(ctx context.Context, linkID string, p agentlink.PermissionRequest) {
-	ps.relayPermissionRequest(ctx, linkID, p)
+	ps.relayPermissionRequest(ctx, linkID, p, clientIdentity{})
 }
 
 // ClosePermissionRequest marks a request the agent withdrew, or one nobody
 // answered in time, as cancelled — the card and its tool call — and forgets
 // it, as a Stop does for the requests a stopped task was waiting on.
 func (ps *WorkspaceServer) ClosePermissionRequest(ctx context.Context, requestID string) {
-	ps.requestTaskIDsMu.RLock()
-	taskID := ps.requestTaskIDs[requestID]
-	ps.requestTaskIDsMu.RUnlock()
-	ps.closeRequest(ctx, taskID, requestID)
+	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.p.RequestID == requestID }) {
+		ps.closeCall(ctx, call, callClosed)
+	}
 }
 
 // RecordToolCall records a call a native agent ran without asking, as its

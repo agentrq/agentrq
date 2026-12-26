@@ -332,8 +332,8 @@ type verdictLink struct {
 	delivered chan string
 }
 
-func (l verdictLink) DeliverVerdict(_ context.Context, requestID, behavior string) bool {
-	l.delivered <- requestID + "=" + behavior
+func (l verdictLink) DeliverVerdict(_ context.Context, p agentlink.PermissionRequest, behavior string) bool {
+	l.delivered <- p.RequestID + "=" + behavior
 	return true
 }
 
@@ -446,10 +446,10 @@ func TestNotificationMiddleware_AsksAboutTheRest(t *testing.T) {
 	if replies != 1 {
 		t.Errorf("the person was asked %d times, want once", replies)
 	}
-	if got := ps.permissionRequests["req-ask"]; got != "session-ask" {
+	if got := ps.askedBy("req-ask"); got != "session-ask" {
 		t.Errorf("the request is bound to %q, want session-ask", got)
 	}
-	if got := ps.toolCallIDs["req-ask"]; got != 77 {
+	if got := callNamed(ps, "req-ask").row; got != 77 {
 		t.Errorf("the request's tool call is %d, want 77", got)
 	}
 }
@@ -459,15 +459,16 @@ func TestNotificationMiddleware_AsksAboutTheRest(t *testing.T) {
 func TestNotificationMiddleware_RebindsARequestAlreadyAsked(t *testing.T) {
 	replies := 0
 	ps := permissionServer(t, &replies)
-	ps.permissionResponses["req-again"] = 701
+	p := agentlink.PermissionRequest{RequestID: "req-again", ToolName: "Write"}
+	fileAsked(ps, "session-old", 42, 701, p)
 	ss := namedSession(t, ps, "session-new")
 
-	relayThroughMiddleware(t, ps, middlewareRequest(ss, agentlink.PermissionRequest{RequestID: "req-again", ToolName: "Write"}))
+	relayThroughMiddleware(t, ps, middlewareRequest(ss, p))
 
 	if replies != 0 {
 		t.Errorf("the person was asked again (%d replies)", replies)
 	}
-	if got := ps.permissionRequests["req-again"]; got != "session-new" {
+	if got := ps.askedBy("req-again"); got != "session-new" {
 		t.Errorf("the request is bound to %q, want session-new", got)
 	}
 }
@@ -519,7 +520,7 @@ func TestSendVerdict_FilesUnderTheRequestsOwnTask(t *testing.T) {
 			ss := namedSession(t, ps, "session-verdict")
 			ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
 				if id == 999 {
-					return entity.Task{}, errNotTheRealThing
+					return entity.Task{}, entity.ErrNotFound
 				}
 				return entity.Task{ID: id}, nil
 			}
@@ -530,12 +531,9 @@ func TestSendVerdict_FilesUnderTheRequestsOwnTask(t *testing.T) {
 				updatedTask = taskID
 				return nil
 			}
-			ps.permissionRequests["req-v"] = ss.ID()
-			ps.requestTaskIDs["req-v"] = 42
-			ps.toolCallIDs["req-v"] = 5
-			ps.permissionResponses["req-v"] = 701
+			fileID(ps, ss.ID(), 42, 701, "req-v").row = 5
 
-			if err := ps.SendPermissionVerdict(context.Background(), 999, "req-v", tc.behavior); err != nil {
+			if err := ps.SendPermissionVerdict(context.Background(), byID(999, "req-v", tc.behavior)); err != nil {
 				t.Fatalf("verdict failed: %v", err)
 			}
 			if updatedTask != 42 {
@@ -566,9 +564,8 @@ func TestSendVerdict_AllowAlwaysWritesEachRuleOnce(t *testing.T) {
 	}
 
 	for _, req := range []struct{ id, tool string }{{"req-read", "Read"}, {"req-glob", "Glob"}, {"req-grep", "Grep"}} {
-		ps.permissionRequests[req.id] = ss.ID()
-		ps.requestTools[req.id] = req.tool
-		if err := ps.SendPermissionVerdict(context.Background(), 42, req.id, "allow_always"); err != nil {
+		fileAsked(ps, ss.ID(), 0, 0, agentlink.PermissionRequest{RequestID: req.id, ToolName: req.tool})
+		if err := ps.SendPermissionVerdict(context.Background(), byID(42, req.id, "allow_always")); err != nil {
 			t.Fatalf("%s: verdict failed: %v", req.id, err)
 		}
 	}
@@ -606,8 +603,8 @@ func TestHandleCustomNotification_DropsABodyThatIsNotJSON(t *testing.T) {
 
 	ps.HandleCustomNotification(context.Background(), "session-1", []byte(`{"method":`))
 
-	if len(ps.permissionRequests) != 0 || replies != 0 {
-		t.Errorf("a malformed notification was acted on: %v, %d replies", ps.permissionRequests, replies)
+	if len(ps.calls) != 0 || replies != 0 {
+		t.Errorf("a malformed notification was acted on: %v, %d replies", ps.calls, replies)
 	}
 }
 
@@ -666,13 +663,12 @@ func TestPush_ToASessionWithNoStream(t *testing.T) {
 
 	ctx := context.Background()
 	ps.SendChannelNotification(ctx, 7, "dropped")
-	ps.permissionRequests["req-1"] = session
-	ps.requestTaskIDs["req-1"] = 42
-	if err := ps.SendPermissionVerdict(ctx, 42, "req-1", "allow"); err == nil {
+	fileID(ps, session, 42, 0, "req-1")
+	if err := ps.SendPermissionVerdict(ctx, byID(42, "req-1", "allow")); err == nil {
 		t.Fatal("a verdict to a session with no stream was reported delivered")
 	}
-	if ps.undeliveredVerdicts["req-1"] != "allow" {
-		t.Fatalf("the verdict was not held: %v", ps.undeliveredVerdicts)
+	if keptAnswer(ps, "req-1") != "allow" {
+		t.Fatalf("the verdict was not held: %q", keptAnswer(ps, "req-1"))
 	}
 
 	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
@@ -705,9 +701,7 @@ func TestPush_ToASessionWithNoStream(t *testing.T) {
 	// The verdict is let go once it is written, which can be after the line
 	// has arrived here.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		ps.undeliveredVerdictsMu.RLock()
-		_, stillHeld := ps.undeliveredVerdicts["req-1"]
-		ps.undeliveredVerdictsMu.RUnlock()
+		stillHeld := callNamed(ps, "req-1") != nil
 		if !stillHeld {
 			break
 		}
@@ -732,17 +726,17 @@ func TestDeliverHeldVerdicts_OnlyThatSessions(t *testing.T) {
 	replies := 0
 	ps := permissionServer(t, &replies)
 	sessID := connectedServer(t, ps, "agent")
-	ps.permissionRequests["mine"] = sessID
-	ps.permissionRequests["theirs"] = "another-session"
-	ps.undeliveredVerdicts["mine"] = "deny"
-	ps.undeliveredVerdicts["theirs"] = "allow"
+	fileID(ps, sessID, 0, 0, "mine")
+	fileID(ps, "another-session", 0, 0, "theirs")
+	callNamed(ps, "mine").answer.Behavior = "deny"
+	callNamed(ps, "theirs").answer.Behavior = "allow"
 
-	ps.deliverHeldVerdicts(context.Background(), sessID)
+	ps.streamOpened(context.Background(), sessID)
 
-	if _, held := ps.undeliveredVerdicts["mine"]; held {
+	if callNamed(ps, "mine") != nil {
 		t.Error("this session's verdict is still held")
 	}
-	if ps.undeliveredVerdicts["theirs"] != "allow" {
+	if keptAnswer(ps, "theirs") != "allow" {
 		t.Error("another session's verdict was handed over")
 	}
 }

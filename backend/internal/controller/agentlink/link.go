@@ -27,8 +27,9 @@ type Link interface {
 	// ReleaseTask forgets the session the link holds for the task, which
 	// went to another agent: handed back, it starts afresh.
 	ReleaseTask(ctx context.Context, taskID int64)
-	// DeliverVerdict answers a permission request the link raised.
-	DeliverVerdict(ctx context.Context, requestID, behavior string) bool
+	// DeliverVerdict answers a permission request the link raised; false when
+	// it waits on none, or on another call under p's id.
+	DeliverVerdict(ctx context.Context, p PermissionRequest, behavior string) bool
 	// SetModel switches the model of one of the link's ACP sessions.
 	SetModel(ctx context.Context, acpSessionID, configID, modelID string) bool
 	// SetEffort switches the reasoning level of one of the link's ACP sessions.

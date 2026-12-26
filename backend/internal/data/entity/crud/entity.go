@@ -3686,3 +3686,18 @@ const (
 	PathChildStep
 	PathChildTrigger
 )
+
+// PermissionVerdict is an answer to a tool call an agent asked about.
+type PermissionVerdict struct {
+	TaskID int64
+	// CardID is the message id of the card that was answered, and names the
+	// call. A client from before it was sent names only RequestID, which an
+	// agent may use again.
+	CardID    int64
+	RequestID string
+	Behavior  string // allow, allow_always or deny
+	// DecidedBy names the desktop extension that decided, "" for the person.
+	DecidedBy string
+	// Who pressed the button, for an answer given in Slack.
+	SlackUserID, SlackUserName string
+}

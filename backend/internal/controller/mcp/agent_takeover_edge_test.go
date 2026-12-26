@@ -6,7 +6,9 @@ package mcp
 import (
 	"context"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -16,20 +18,19 @@ import (
 // replayingLink holds task 42, whose turn it is still being told.
 type replayingLink struct {
 	*fakeLink
-	waits bool   // the request is waited on by now
-	asked func() // called once, as an answer looks whether the turn is being replayed
+	waits atomic.Bool // the request is waited on by now
+	asked func()      // called as an answer looks whether the turn is being replayed
 }
 
 func (l *replayingLink) Holds(int64) bool { return true }
 func (l *replayingLink) Replays(int64) bool {
-	if asked := l.asked; asked != nil {
-		l.asked = nil
-		asked()
+	if l.asked != nil {
+		l.asked()
 	}
 	return true
 }
-func (l *replayingLink) DeliverVerdict(ctx context.Context, id, behavior string) bool {
-	return l.waits && l.fakeLink.DeliverVerdict(ctx, id, behavior)
+func (l *replayingLink) DeliverVerdict(ctx context.Context, p agentlink.PermissionRequest, behavior string) bool {
+	return l.waits.Load() && l.fakeLink.DeliverVerdict(ctx, p, behavior)
 }
 
 func noWait(string) {}
@@ -93,7 +94,7 @@ func TestOneCardForOneQuestion(t *testing.T) {
 func TestAnswerDuringTheReplay(t *testing.T) {
 	ctx := context.Background()
 	const id = "acp1:old:s1:c1"
-	server := func() (*moving, *replayingLink) {
+	server := func(t *testing.T) (*moving, *replayingLink) {
 		m := newMoving(t)
 		m.says(5, 1, "agent", lsCard)
 		m.says(6, 1, "agent", whichOne)
@@ -103,8 +104,8 @@ func TestAnswerDuringTheReplay(t *testing.T) {
 	}
 
 	t.Run("before the request", func(t *testing.T) {
-		m, _ := server()
-		if err := m.ps.SendPermissionVerdict(ctx, 42, id, "allow"); err != nil {
+		m, _ := server(t)
+		if err := m.ps.SendPermissionVerdict(ctx, byID(42, id, "allow")); err != nil {
 			t.Fatal(err)
 		}
 		if _, got := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, noWait); got != "allow" {
@@ -112,41 +113,40 @@ func TestAnswerDuringTheReplay(t *testing.T) {
 		}
 	})
 
-	t.Run("as the request arrives", func(t *testing.T) {
-		m, l := server()
-		// The verdict found no link waiting, and the request is filed meanwhile.
-		l.asked = func() {
-			m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) { l.waits = true })
-		}
-		if err := m.ps.SendPermissionVerdict(ctx, 42, id, "allow"); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, got := l.recorded(); !slices.Equal(got, []string{id + "=allow"}) || m.card(t, 5)["heldForAgent"] != nil {
-			t.Fatalf("verdicts %q, card %v; want it delivered, not held", got, m.card(t, 5))
-		}
-	})
-
-	t.Run("to a request asked anew by then", func(t *testing.T) {
-		m, l := server()
-		m.ps.restoreRequest("", 42, 5, cardOf(m.msgs[0]))
-		l.waits = true
-		deliver := m.ps.getTask
-		m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
-			m.ps.permissionRequestsMu.Lock()
-			m.ps.permissionRequests["acp1:old:s1:c1"] = "acp1:new"
-			m.ps.permissionRequestsMu.Unlock()
-			return deliver(ctx, id)
-		}
-		if err := m.ps.SendPermissionVerdict(ctx, 42, id, "deny"); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, got := l.recorded(); !slices.Equal(got, []string{id + "=deny"}) {
-			t.Fatalf("verdicts %q, want it delivered", got)
-		}
-	})
+	// Whichever comes first, the agent has the answer once: from the link, or
+	// off the card.
+	for name, look := range map[string]int{"just after the request arrives": 1, "just before the request arrives": 2} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, l := server(t)
+				taken := make(chan string, 1)
+				l.asked = func() {
+					if look--; look != 0 {
+						return
+					}
+					go func() {
+						_, got := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) { l.waits.Store(true) })
+						taken <- got
+					}()
+					synctest.Wait()
+				}
+				if err := m.ps.SendPermissionVerdict(ctx, byID(42, id, "allow")); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				_, _, sent := l.recorded()
+				if got := <-taken; len(sent) == 1 == (got == "allow") {
+					t.Errorf("the link was sent %q and the request answered %q; want one of them", sent, got)
+				}
+				if c := m.card(t, 5); c["status"] != "allow" || c["heldForAgent"] != nil {
+					t.Errorf("card %v; want it allowed, not held", c)
+				}
+			})
+		})
+	}
 
 	t.Run("to a question just waited on again", func(t *testing.T) {
-		m, _ := server()
+		m, _ := server(t)
 		ch := m.ps.awaitAnswer("q1")
 		if !m.ps.HoldElicitationAnswer(ctx, 42, "q1", "decline", nil) || (<-ch).Action != "decline" || m.card(t, 6)["status"] != "pending" {
 			t.Fatalf("card %v; want the answer handed to who waits", m.card(t, 6))
@@ -162,8 +162,8 @@ func TestMarkLeftBehindAnMCPAgent(t *testing.T) {
 	t.Run("its approvals are refused by a Stop", func(t *testing.T) {
 		m := newMoving(t)
 		l := attachLink(m.ps, "sess-1")
-		m.ps.permissionRequests["req-7"], m.ps.requestTaskIDs["req-7"] = "sess-1", 42
-		m.ps.requestTaskIDs["acp1:old:s1:c1"] = 42
+		fileID(m.ps, "sess-1", 42, 0, "req-7")
+		fileID(m.ps, "", 42, 0, "acp1:old:s1:c1")
 		o := m.ps.SendCancelNotification(ctx, 42)
 		if _, _, got := l.recorded(); o.Stopped || o.ApprovalsDenied != 1 || !slices.Equal(got, []string{"req-7=deny"}) {
 			t.Fatalf("outcome %+v, verdicts %q; want its one request refused", o, got)
@@ -181,8 +181,8 @@ func TestMarkLeftBehindAnMCPAgent(t *testing.T) {
 
 	t.Run("a verdict it missed is kept for it, not on the card", func(t *testing.T) {
 		m := newMoving(t)
-		m.ps.permissionRequests["req-7"] = "gone"
-		if m.ps.SendPermissionVerdict(ctx, 42, "req-7", "allow") == nil || m.ps.undeliveredVerdicts["req-7"] != "allow" {
+		fileID(m.ps, "gone", 0, 0, "req-7")
+		if m.ps.SendPermissionVerdict(ctx, byID(42, "req-7", "allow")) == nil || keptAnswer(m.ps, "req-7") != "allow" {
 			t.Fatal("the verdict was not remembered for the session to come back")
 		}
 	})

@@ -554,15 +554,13 @@ func TestCheckAutoAllow(t *testing.T) {
 // button would look broken.
 func TestAllowAlwaysSavesNoRuleForAnUnsafeCommand(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	ps.permissionRequests["req-u1"] = "sess-1"
-	ps.requestTools["req-u1"] = "Bash"
-	ps.requestParams["req-u1"] = &agentlink.PermissionRequest{
+	fileAsked(ps, "sess-1", 0, 0, agentlink.PermissionRequest{
 		RequestID:    "req-u1",
 		ToolName:     "Bash",
 		InputPreview: `{"command":"git log $(git rev-parse HEAD)"}`,
-	}
+	})
 
-	_ = ps.SendPermissionVerdict(context.Background(), 42, "req-u1", "allow_always")
+	_ = ps.SendPermissionVerdict(context.Background(), byID(42, "req-u1", "allow_always"))
 
 	if len(ps.autoAllowedTools) != 0 {
 		t.Errorf("no rule should have been saved, got %v", ps.autoAllowedTools)

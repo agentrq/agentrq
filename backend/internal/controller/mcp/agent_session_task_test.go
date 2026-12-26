@@ -240,15 +240,14 @@ func TestAllowOutstandingRequests(t *testing.T) {
 
 	t.Run("a second verdict while one is being delivered is refused", func(t *testing.T) {
 		rec, link, _, _ := setup(t)
-		if !rec.ps.claimVerdict("acp1:a:s1:t1") {
-			t.Fatal("could not claim a request nobody is answering")
+		call := callNamed(rec.ps, "acp1:a:s1:t1")
+		if err := rec.ps.SendPermissionVerdict(ctx, byID(42, "acp1:a:s1:t1", "deny")); err != nil {
+			t.Fatalf("SendPermissionVerdict returned %v, want it delivered", err)
 		}
-		if err := rec.ps.SendPermissionVerdict(ctx, 42, "acp1:a:s1:t1", "deny"); err == nil || !strings.Contains(err.Error(), "(expired)") {
-			t.Fatalf("SendPermissionVerdict returned %v, want it refused as expired", err)
-		}
-		rec.ps.releaseVerdict("acp1:a:s1:t1")
-		if err := rec.ps.SendPermissionVerdict(ctx, 42, "acp1:a:s1:t1", "deny"); err != nil {
-			t.Fatalf("SendPermissionVerdict returned %v once released, want it delivered", err)
+		// It found the call open, and had to wait for the first one.
+		err := rec.ps.answerCall(ctx, call, byID(42, "acp1:a:s1:t1", "allow"), verdictFromHuman)
+		if err == nil || !strings.Contains(err.Error(), "(expired)") {
+			t.Fatalf("the second verdict returned %v, want it refused as expired", err)
 		}
 		if _, _, verdicts := link.recorded(); !slices.Equal(verdicts, []string{"acp1:a:s1:t1=deny"}) {
 			t.Fatalf("the link got %v, want one deny", verdicts)
