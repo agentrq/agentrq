@@ -150,34 +150,22 @@ func addAccountTelemetry(tx *gorm.DB, table string, oldID, newID int64) error {
 // histograms are not added up in SQL. A row with none to add to is left for
 // the move.
 func addAccountLatencies(tx *gorm.DB, table string, oldID, newID int64) error {
+	// The rows both ids hold are found by a join: a list of one id's periods
+	// would pass the databases' limits on parameters.
 	var src []model.TaskLatencyRollup
-	if err := tx.Table(table).Where(map[string]any{"user_id": oldID}).Scan(&src).Error; err != nil || len(src) == 0 {
+	if err := tx.Raw("SELECT o.* FROM "+table+" o JOIN "+table+" n "+
+		"ON n.period_start = o.period_start AND n.workspace_id = o.workspace_id AND n.metric = o.metric "+
+		"WHERE o.user_id = ? AND n.user_id = ?", oldID, newID).Scan(&src).Error; err != nil {
 		return err
 	}
-	type key struct {
-		periodStart, workspaceID int64
-		metric                   uint8
-	}
-	periods := make([]int64, 0, len(src))
 	for _, row := range src {
-		periods = append(periods, row.PeriodStart)
-	}
-	var dst []model.TaskLatencyRollup
-	if err := tx.Table(table).Where(map[string]any{"user_id": newID, "period_start": periods}).Scan(&dst).Error; err != nil {
-		return err
-	}
-	held := make(map[key]model.TaskLatencyRollup, len(dst))
-	for _, row := range dst {
-		held[key{row.PeriodStart, row.WorkspaceID, row.Metric}] = row
-	}
-	for _, row := range src {
-		into, ok := held[key{row.PeriodStart, row.WorkspaceID, row.Metric}]
-		if !ok {
-			continue
+		where := map[string]any{"user_id": newID, "period_start": row.PeriodStart, "workspace_id": row.WorkspaceID, "metric": row.Metric}
+		var into model.TaskLatencyRollup
+		if err := tx.Table(table).Where(where).Take(&into).Error; err != nil {
+			return err
 		}
 		stats := tasklatency.Decode(into.Count, into.Sum, into.Min, into.Max, into.Histogram)
 		stats.Merge(tasklatency.Decode(row.Count, row.Sum, row.Min, row.Max, row.Histogram))
-		where := map[string]any{"user_id": newID, "period_start": row.PeriodStart, "workspace_id": row.WorkspaceID, "metric": row.Metric}
 		if err := tx.Table(table).Where(where).Updates(map[string]any{
 			"count": stats.Count, "sum": stats.Sum, "min": stats.Min, "max": stats.Max, "histogram": tasklatency.EncodeHist(stats.Hist),
 		}).Error; err != nil {
