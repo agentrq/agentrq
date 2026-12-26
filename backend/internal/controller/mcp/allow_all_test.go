@@ -288,40 +288,6 @@ func TestAllowAllNeverOverridesAHeldDeny(t *testing.T) {
 	}
 }
 
-// The next task is held for the agent it was handed to, or the poller would
-// give it to another too, but not for one gone since.
-func TestTheNextTaskIsHeldForItsAgent(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		before, after func(*testing.T, *taskBoard)
-		want          bool
-	}{
-		{"just handed", nil, nil, true},
-		{"while on another", func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing") }, nil, true},
-		{"gone since", nil, func(_ *testing.T, b *taskBoard) { delete(b.ps.streaming, "sess-agent") }, false},
-		{"started another", nil, func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing") }, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := boardBesideCodex(t, agentTask(taskB, "notstarted"), agentTask(taskA, "completed"))
-			store := &fakeSessions{}
-			b.ps.SetAgentSessions(store)
-			if tc.before != nil {
-				tc.before(t, b)
-			}
-			b.getNext(t)
-			if tc.after != nil {
-				tc.after(t, b)
-			}
-			if got := b.ps.handedOut(taskB); got != tc.want || store.named[taskB] != "" {
-				t.Errorf("held %v and named %q, want %v and nobody", got, store.named[taskB], tc.want)
-			}
-			if tc.want && !b.ps.held(taskB) {
-				t.Error("the poller may give it to another agent")
-			}
-		})
-	}
-}
-
 // Another session that took the task up while a reply, or a question's card,
 // was being posted keeps it.
 func TestAReplyNeverTakesATaskFromAnotherSession(t *testing.T) {
@@ -336,6 +302,51 @@ func TestAReplyNeverTakesATaskFromAnotherSession(t *testing.T) {
 	b.replyTo(t, taskA)
 	if mine, theirs := b.ps.sessionTaken["sess-agent"], b.ps.sessionTaken["sess-two"]; len(mine) != 0 || len(theirs) != 1 {
 		t.Errorf("taken by this session %+v and by the other %+v, want only the other", mine, theirs)
+	}
+}
+
+// A list of ongoing tasks as long as one can be may be cut: another task of the
+// agent's may be missing from it.
+func TestAListThatMayBeCutTrustsNothing(t *testing.T) {
+	for n, asked := range map[int]bool{maybeOnLimit - 1: false, maybeOnLimit: true} {
+		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")))
+		list := b.ps.listTasks
+		b.ps.listTasks = func(ctx context.Context, f ListTasksFilter) ([]entity.Task, error) {
+			tasks, err := list(ctx, f)
+			for i := len(tasks); i < n; i++ {
+				tasks = append(tasks, entity.Task{ID: int64(1000 + i), Status: "ongoing", Assignee: "human"})
+			}
+			return tasks, err
+		}
+		b.runCommand(t)
+		if asked {
+			b.wantAsked(t, taskA)
+			continue
+		}
+		b.wantUnasked(t, taskA)
+	}
+}
+
+// The stream may drop again while what waited for it is answered: the card is
+// closed all the same.
+func TestAStreamThatDropsAgainStillClosesTheCard(t *testing.T) {
+	b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")))
+	delete(b.ps.streaming, "sess-agent")
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+	b.ps.streaming["sess-agent"] = 1
+	var closed error
+	calls := 0
+	b.ps.updateMessageMetadata = func(ctx context.Context, _, _ int64, _ any) error {
+		calls++
+		closed = ctx.Err()
+		return closed
+	}
+	ctx, drop := context.WithCancel(context.Background())
+	drop()
+	b.ps.streamOpened(ctx, "sess-agent")
+	if calls == 0 || closed != nil {
+		t.Errorf("card updated %d times, err %v; want it closed", calls, closed)
 	}
 }
 
@@ -386,6 +397,7 @@ func TestATaskAHelperTookUpLater(t *testing.T) {
 			b.cliSets(t, taskB)
 			b.task(taskB).ChosenAgentID = agentID("codex")
 		}, true},
+		{"the same one", func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.cliSets(t, taskA) }, true},
 		{"taken up before", func(t *testing.T, b *taskBoard) { b.cliSets(t, taskB); b.setStatus(t, taskA, "ongoing") }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

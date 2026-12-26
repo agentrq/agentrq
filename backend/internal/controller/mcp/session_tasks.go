@@ -88,7 +88,6 @@ func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, f
 	if from != nil && (ps.placeLocked(sessID) != from.from || ps.takenSinceLocked(sessID, t.ID, from.takeUps)) {
 		return
 	}
-	delete(ps.sessionHanded, sessID)
 	ps.sessionTasks[sessID] = t.ID
 	ps.takeUps++
 	taken.n = ps.takeUps
@@ -177,22 +176,22 @@ func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agent
 			return false
 		}
 		if err == nil && k.stillHas(on) {
-			return k.id == t.ID && !ps.helperTookLater(ctx, sessID, k.n) &&
+			return k.id == t.ID && !ps.helperTookLater(ctx, sessID, k) &&
 				(t.Status == "ongoing" || !ps.maybeOnAnother(ctx, sessID, t))
 		}
 	}
 	return ps.surelyStillOn(ctx, sessID, t)
 }
 
-// helperTookLater reports whether a helper, such as agentrq-ws, set a task
-// ongoing after take up n that is still ongoing and may be this session's: its
+// helperTookLater reports whether a helper, such as agentrq-ws, set another task
+// ongoing after own was taken up that is still ongoing and may be this session's: its
 // agent may be running that one now. True when that cannot be read.
-func (ps *WorkspaceServer) helperTookLater(ctx context.Context, sessID string, n uint64) bool {
+func (ps *WorkspaceServer) helperTookLater(ctx context.Context, sessID string, own takenTask) bool {
 	later := map[int64]bool{}
 	ps.sessionTasksMu.RLock()
 	for id, tasks := range ps.sessionTaken {
 		for _, k := range tasks {
-			if id != sessID && k.helper && k.n > n {
+			if id != sessID && k.helper && k.id != own.id && k.n > own.n {
 				later[k.id] = true
 			}
 		}
@@ -259,12 +258,15 @@ func (ps *WorkspaceServer) maybeOnAnother(ctx context.Context, sessID string, t 
 	return ps.maybeOn(ctx, sessID, func(o entity.Task) bool { return o.ID != t.ID })
 }
 
+// maybeOnLimit is how many ongoing tasks are read: a list that long may be cut.
+const maybeOnLimit = 100
+
 // maybeOn reports whether an ongoing task among which names the session's agent,
 // or is an agent's and names none, and so may be this one's. True when that
-// cannot be read.
+// cannot be read whole.
 func (ps *WorkspaceServer) maybeOn(ctx context.Context, sessID string, which func(entity.Task) bool) bool {
-	ongoing, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}})
-	return err != nil || slices.ContainsFunc(ongoing, func(o entity.Task) bool {
+	ongoing, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}, Limit: maybeOnLimit})
+	return err != nil || len(ongoing) >= maybeOnLimit || slices.ContainsFunc(ongoing, func(o entity.Task) bool {
 		return which(o) && (ps.names(sessID, o) || o.Assignee != "human" && o.ChosenAgentID == 0)
 	})
 }
@@ -336,33 +338,6 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 		return
 	}
 	ps.offerSessionTask(ctx, sessID, t, false)
-}
-
-// noteHanded notes the next task a session was handed, which stays on its own
-// while that is open, so that the poller does not give it to another agent
-// before it is started. Never named on the task: it would wait for an agent
-// that left.
-func (ps *WorkspaceServer) noteHanded(sessID string, t entity.Task) {
-	ps.sessionTasksMu.Lock()
-	defer ps.sessionTasksMu.Unlock()
-	if ps.sessionHanded == nil {
-		ps.sessionHanded = map[string]int64{}
-	}
-	ps.sessionHanded[sessID] = t.ID
-}
-
-// handedOut reports whether an attached session was handed a task it has not
-// started yet.
-func (ps *WorkspaceServer) handedOut(taskID int64) bool {
-	var to []string
-	ps.sessionTasksMu.RLock()
-	for sessID, id := range ps.sessionHanded {
-		if id == taskID {
-			to = append(to, sessID)
-		}
-	}
-	ps.sessionTasksMu.RUnlock()
-	return slices.ContainsFunc(to, ps.isStreaming)
 }
 
 // offerSessionTask gives a session whose own task is not open one that passed

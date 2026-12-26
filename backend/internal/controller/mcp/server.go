@@ -171,7 +171,6 @@ type WorkspaceServer struct {
 	sessionGuesses       map[string]sessionGuess // sessionID -> the task its last request fell back to
 	sessionTaken         map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
 	takeUps              uint64
-	sessionHanded        map[string]int64  // sessionID -> the next task it was handed, until it takes one up
 	sessionSince         map[string]uint64 // sessionID -> takeUps when its stream first opened
 
 	requestTaskIDsMu      sync.RWMutex
@@ -2378,7 +2377,6 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		header = "Next assigned task:"
 
 		// Not started yet: an agent still on a task is only looking ahead.
-		ps.noteHanded(sessionIDOf(req), task)
 		ps.offerSessionTask(ctx, sessionIDOf(req), task, false)
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
@@ -3167,6 +3165,9 @@ func (ps *WorkspaceServer) notifySession(ctx context.Context, sessID, method str
 // held for it, and the requests it sent before the stream was back, when its
 // agent was not known yet and so no allow-all could answer.
 func (ps *WorkspaceServer) streamOpened(ctx context.Context, sessID string) {
+	// An answer is settled whole even when the stream drops again: cut between
+	// telling the agent and closing the card, the card would stay open for good.
+	ctx = context.WithoutCancel(ctx)
 	ps.streamedSince(sessID)
 	ps.deliverHeldVerdicts(ctx, sessID)
 	var waiting []string
