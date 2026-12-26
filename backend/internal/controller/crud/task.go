@@ -1164,6 +1164,8 @@ func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID
 	// A schedule and its runs name the same files. One kept flat, from before
 	// each task had its own, has no other copy, so deleting either leaves it.
 	sharedIDs := map[string]bool{}
+	// A moved task's files stay under the workspace their links name.
+	links := map[string]string{}
 	scheduled := t.ParentID != 0 || t.CronSchedule != ""
 	if !scheduled && len(t.Attachments) > 0 {
 		// Its schedule may have been removed since it ran. A count that
@@ -1178,6 +1180,7 @@ func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID
 				if a.ID != "" {
 					attachmentIDs = append(attachmentIDs, a.ID)
 					sharedIDs[a.ID] = scheduled
+					links[a.ID] = a.URL
 				}
 			}
 		}
@@ -1189,6 +1192,7 @@ func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID
 				for _, a := range mAtts {
 					if a.ID != "" {
 						attachmentIDs = append(attachmentIDs, a.ID)
+						links[a.ID] = a.URL
 					}
 				}
 			}
@@ -1226,6 +1230,11 @@ func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID
 					flatUID = 0 // nobody's flat file is deleted
 				}
 				storage.DeleteAttachment(c.storage, flatUID, wsID, taskID, id)
+			}
+		}
+		for _, id := range attachmentIDs {
+			for _, key := range storage.AttachmentKeys(w.ContentID(), taskID, id, links[id])[1:] {
+				_ = c.storage.Delete(key)
 			}
 		}
 	}

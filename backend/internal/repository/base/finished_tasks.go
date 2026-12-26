@@ -20,10 +20,15 @@ import (
 // finishedStatuses are the statuses of a task nobody works on any more.
 var finishedStatuses = []string{"completed", "rejected"}
 
+// under are the tasks sitting under one: its runs, which link its files, and
+// its sub-tasks. Only those made after it, as every real one is: a ring of
+// parents would otherwise keep itself for good.
+const under = "SELECT 1 FROM tasks c WHERE c.parent_id = tasks.id AND c.id > tasks.id"
+
 // finishedTasks is the user's finished tasks untouched since before: neither
 // the row, nor a message, a tool call or the plan, which touch no row but
-// their own. One a doc is linked to stays as long as the doc: the doc shows
-// the task's status and ticks its item by it.
+// their own. One a doc is linked to stays as long as the doc, which ticks its
+// item by the task's status, and one with a task under it as long as that does.
 func finishedTasks(db *gorm.DB, userID int64, before time.Time) *gorm.DB {
 	// SQLite compares times as text, which holds only in the zone they were
 	// written in: the server's own.
@@ -34,7 +39,8 @@ func finishedTasks(db *gorm.DB, userID int64, before time.Time) *gorm.DB {
 		Where("NOT EXISTS (SELECT 1 FROM tool_calls c WHERE c.task_id = tasks.id AND c.created_at >= ?)", before).
 		// A plan's time is written in UTC, unlike the others.
 		Where("NOT EXISTS (SELECT 1 FROM task_plans p WHERE p.id = tasks.id AND p.updated_at >= ?)", before.UTC()).
-		Where("NOT EXISTS (SELECT 1 FROM pano_doc_tasks d WHERE d.task_id = tasks.id)")
+		Where("NOT EXISTS (SELECT 1 FROM pano_doc_tasks d WHERE d.task_id = tasks.id)").
+		Where("NOT EXISTS (" + under + ")")
 }
 
 // editedAfter is how old a finished task's last change is when an edit in
@@ -83,12 +89,11 @@ func (r *repository) DeleteFinishedTask(ctx context.Context, workspaceID, taskID
 	})
 }
 
-// heldFinishedTask keeps every change to the task waiting until tx ends, a
-// new message and tool call of its too, which on Postgres need its row; then
-// it reads whether the task is as DeleteFinishedTask says. The times are
-// compared here and not by the database: SQLite compares them as text. On
-// Postgres it takes a row at once or not at all, so nobody and it ever wait
-// for each other: whoever holds one is touching the task.
+// heldFinishedTask holds every row the deletion takes until tx ends, then
+// reads whether the task is as DeleteFinishedTask says. Times are compared
+// here: SQLite compares them as text. On Postgres each row is taken at once
+// or not at all: waiting for one, in any order, deadlocks with an answered
+// card, a workspace's id reset or a person's deletion.
 func heldFinishedTask(tx *gorm.DB, workspaceID, taskID, userID int64, before time.Time) error {
 	if tx.Name() != "postgres" {
 		// SQLite locks no row; see heldMessage.
@@ -106,13 +111,24 @@ func heldFinishedTask(tx *gorm.DB, workspaceID, taskID, userID int64, before tim
 	if err != nil {
 		return err
 	}
-	var messages []int64
-	err = tx.Clauses(now).Model(&model.Message{}).Where("task_id = ?", taskID).Pluck("id", &messages).Error
-	if heldByAnother(err) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
+	for _, rows := range []struct {
+		of   *gorm.DB
+		into any
+	}{
+		{tx.Select("id").Where("task_id = ?", taskID), &[]model.Message{}},
+		{tx.Select("id").Where("task_id = ?", taskID), &[]model.ToolCall{}},
+		{tx.Select("id").Where("task_id = ?", taskID), &[]model.TaskStateTransition{}},
+		{tx.Select("task_id").Where("task_id = ?", taskID), &[]model.SlackTaskThread{}},
+		{tx.Select("id").Where("id = ?", taskID), &[]model.TaskPlan{}},
+		{tx.Select("id").Where("id = ?", taskID), &[]model.TaskAgentSession{}},
+	} {
+		err := rows.of.Clauses(now).Find(rows.into).Error
+		if heldByAnother(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
 	}
 	touched := []time.Time{t.UpdatedAt}
 	// Ids grow with time, so the last one is the newest.
@@ -128,12 +144,15 @@ func heldFinishedTask(tx *gorm.DB, workspaceID, taskID, userID int64, before tim
 	if err := tx.Select("id", "updated_at").Where("id = ?", taskID).Limit(1).Find(&plan).Error; err != nil {
 		return err
 	}
-	var docs int64
+	var docs, subs int64
 	if err := tx.Model(&model.PanoDocTask{}).Where("task_id = ?", taskID).Count(&docs).Error; err != nil {
 		return err
 	}
+	if err := tx.Model(&model.Task{}).Where("parent_id = ? AND id > ?", taskID, taskID).Count(&subs).Error; err != nil {
+		return err
+	}
 	touched = append(touched, last.CreatedAt, call.CreatedAt, plan.UpdatedAt)
-	if docs > 0 || !slices.Contains(finishedStatuses, t.Status) || slices.ContainsFunc(touched, func(at time.Time) bool { return !at.Before(before) }) {
+	if docs > 0 || subs > 0 || !slices.Contains(finishedStatuses, t.Status) || slices.ContainsFunc(touched, func(at time.Time) bool { return !at.Before(before) }) {
 		return ErrNotFound
 	}
 	return nil

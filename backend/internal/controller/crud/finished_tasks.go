@@ -51,6 +51,10 @@ func (c *controller) DeleteFinishedTasks(ctx context.Context, req entity.Finishe
 	if err := checkFinishedBefore(req.Before); err != nil {
 		return rs, err
 	}
+	// None tried would answer as none left.
+	if req.Most <= 0 {
+		return rs, fmt.Errorf("finished tasks are tried some at a time, not %d", req.Most)
+	}
 	var failed []error
 	for left := req.Most; left > 0; {
 		tasks, err := c.repository.ListFinishedTasks(ctx, req.UserID, req.Before, rs.Last, min(finishedTasksBatch, left))

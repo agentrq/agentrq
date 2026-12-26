@@ -1772,11 +1772,15 @@ func (r *repository) ListMessages(ctx context.Context, taskID int64) ([]model.Me
 
 func (r *repository) UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error {
 	return r.change(ctx, func(tx *gorm.DB) error {
-		if err := tx.Model(&model.Message{}).Where("id = ? AND task_id = ?", messageID, taskID).Update("metadata", metadata).Error; err != nil {
-			return err
+		res := tx.Model(&model.Message{}).Where("id = ? AND task_id = ?", messageID, taskID).Update("metadata", metadata)
+		if res.Error != nil {
+			return res.Error
 		}
-		if err := messageEdited(tx, taskID); err != nil {
-			return err
+		// A message that is not the task's changes nothing of it.
+		if res.RowsAffected > 0 {
+			if err := messageEdited(tx, taskID); err != nil {
+				return err
+			}
 		}
 		if !hasRequestStatus(metadata) {
 			return nil

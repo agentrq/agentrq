@@ -82,6 +82,13 @@ func TestDeleteFinishedTasks(t *testing.T) {
 	list(9, 3, 10)
 	call("a server that stops deletes no more", 9, 3, 0, 9, context.Canceled)
 
+	// None tried must not read as none left, which a Last of 0 says.
+	for _, most := range []int{0, -1} {
+		if rs, err := e.controller.DeleteFinishedTasks(context.Background(), entity.FinishedTasksRequest{UserID: testUserID, Before: before, Most: most}); err == nil || rs.Deleted != 0 {
+			t.Errorf("at most %d: %+v, %v", most, rs, err)
+		}
+	}
+
 	e.repo.EXPECT().CountFinishedTasks(gomock.Any(), testUserID, before).Return(int64(7), nil)
 	if n, err := e.controller.CountFinishedTasks(context.Background(), entity.FinishedTasksRequest{UserID: testUserID, Before: before}); n != 7 || err != nil {
 		t.Errorf("counted %d, %v", n, err)

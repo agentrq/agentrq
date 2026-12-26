@@ -61,20 +61,24 @@ func TestFinishedTasksOfAnAddOn(t *testing.T) {
 					stays = append(stays, id)
 				}
 			}
+			// Moved since, its file stays under the workspace its link names.
+			moved := made(alice, api, "completed", old)
+			s.must(s.DB().Model(&model.Task{ID: moved}).UpdateColumn("workspace_id", closed).Error)
+			goes = append(goes, moved)
 			s.must(s.DB().Model(&model.Workspace{ID: closed}).UpdateColumn("archived_at", time.Now()).Error)
 			events, err := h.Events(ctx)
 			s.must(err)
 
-			if n, err := h.CountFinishedTasks(ctx, alice, before); err != nil || n != 3 {
-				t.Errorf("counted %d, %v, want 3", n, err)
+			if n, err := h.CountFinishedTasks(ctx, alice, before); err != nil || n != 4 {
+				t.Errorf("counted %d, %v, want 4", n, err)
 			}
 			if n, _, err := h.DeleteFinishedTasks(ctx, alice, time.Now(), 0, 10); err == nil || n != 0 {
 				t.Errorf("today's tasks: deleted %d, %v", n, err)
 			}
 			after := int64(0)
-			for i, want := range []int{2, 1} {
+			for i, want := range []int{2, 2, 0} {
 				var n int
-				if n, after, err = h.DeleteFinishedTasks(ctx, alice, before, after, 2); err != nil || n != want || (after == 0) != (i == 1) {
+				if n, after, err = h.DeleteFinishedTasks(ctx, alice, before, after, 2); err != nil || n != want || (after == 0) != (i == 2) {
 					t.Errorf("deleted %d up to %d, %v, want %d", n, after, err, want)
 				}
 			}

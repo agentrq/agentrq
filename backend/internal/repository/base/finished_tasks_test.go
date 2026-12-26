@@ -229,6 +229,54 @@ func TestWhoHoldsTheTasksFirstIsNotWaitedFor(t *testing.T) {
 	})
 }
 
+// A person deleting the same task takes its rows first and the task last, the
+// other way round: the deletion of an old task takes all of them at once or
+// leaves it, or the two deadlock.
+func TestDeleteFinishedTask_GivesWayToAPersonsDeletion(t *testing.T) {
+	for _, row := range []any{&model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.SlackTaskThread{}} {
+		forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+			if db.Name() != "postgres" {
+				t.Skip("SQLite has one writer")
+			}
+			migrateAll(t, db)
+			seedFinished(t, db)
+			mustCreate(t, db, &model.TaskAgentSession{ID: 1, UpdatedAt: ftOld.Local()})
+			mustCreate(t, db, &model.SlackTaskThread{TaskID: 1, WorkspaceID: delUser})
+			// No message: nothing is locked before what the person holds.
+			if err := db.Where("task_id = 1").Delete(&model.Message{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			key := "task_id = 1"
+			switch row.(type) {
+			case *model.TaskPlan, *model.TaskAgentSession:
+				key = "id = 1"
+			}
+			tx := db.Begin()
+			defer tx.Rollback()
+			if err := tx.Where(key).Delete(row).Error; err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- r.DeleteFinishedTask(context.Background(), delUser, 1, delUser, ftBefore) }()
+			select {
+			case err := <-done:
+				done <- err
+			case <-time.After(300 * time.Millisecond):
+			}
+			if err := tx.Where("id = 1").Delete(&model.Task{}).Error; err != nil {
+				// Foreign keys keep a task with tool calls: the person's own
+				// statement is refused at once, which is no deadlock.
+				if strings.Contains(err.Error(), "deadlock") {
+					t.Errorf("%T: the person's deletion: %v", row, err)
+				}
+			}
+			if err := <-done; !errors.Is(err, ErrNotFound) {
+				t.Errorf("%T: deleting a task being deleted: %v", row, err)
+			}
+		})
+	}
+}
+
 // An edit in place of a message counts as touching its finished task, and
 // moves no task still worked on or just finished.
 func TestAnEditOfAMessageTouchesItsFinishedTask(t *testing.T) {
@@ -272,6 +320,76 @@ func TestAnEditOfAMessageTouchesItsFinishedTask(t *testing.T) {
 		}
 		if got := finishedIDs(t, r, 0, 20); len(got) != 0 {
 			t.Errorf("to be deleted: %v", got)
+		}
+	})
+}
+
+// An update that names no message of the task leaves the task as it is.
+func TestAnEditOfNoMessageTouchesNothing(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		seedFinished(t, db)
+		all := rowsByTable(t, db)
+		// Message 20 is task 2's.
+		for _, message := range []int64{999, 20} {
+			if err := r.UpdateMessageMetadata(context.Background(), 1, message, []byte("{}")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if left := rowsByTable(t, db); !slices.Equal(left, all) {
+			t.Error("an update of no message changed something")
+		}
+	})
+}
+
+// A task stays while others sit under it, as a former schedule's runs link its
+// files, and goes a round after them. A schedule's own old runs go, a ring of
+// parents comes apart, and a parent that is gone keeps nothing.
+func TestAFinishedTaskWaitsForThoseUnderIt(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		for _, task := range []struct {
+			id, parent int64
+			status     string
+		}{
+			{1, 0, "completed"}, {2, 1, "completed"}, // a former schedule and its run
+			{3, 0, "completed"}, {4, 3, "notstarted"}, // a sub-task still to do
+			{5, 0, "cron"}, {6, 5, "completed"}, {7, 5, "rejected"}, // a live schedule
+			{8, 10, "completed"}, {9, 8, "completed"}, {10, 9, "completed"}, // a ring
+			{11, 11, "completed"}, {12, 99, "completed"}, // its own parent, and a gone one
+		} {
+			mustCreate(t, db, &model.Task{ID: task.id, ParentID: task.parent, UserID: delUser, WorkspaceID: delUser, Title: "t", Status: task.status, CreatedAt: ftOld.Add(time.Duration(task.id) * -time.Second).Local(), UpdatedAt: ftOld.Local()})
+		}
+		for _, round := range [][]int64{{2, 6, 7, 10, 11, 12}, {1, 9}, {8}, {}} {
+			if n, err := r.CountFinishedTasks(ctx, delUser, ftBefore); err != nil || n != int64(len(round)) {
+				t.Errorf("counted %d, %v, want those of %v", n, err, round)
+			}
+			listed := finishedIDs(t, r, 0, 20)
+			if !slices.Equal(listed, round) {
+				t.Errorf("listed %v, want %v", listed, round)
+			}
+			// Asked for each by name, only those listed go.
+			for id := int64(1); id <= 12; id++ {
+				if slices.Contains(listed, id) {
+					continue
+				}
+				if err := r.DeleteFinishedTask(ctx, delUser, id, delUser, ftBefore); !errors.Is(err, ErrNotFound) {
+					t.Errorf("deleting task %d out of its round: %v", id, err)
+				}
+			}
+			for _, id := range listed {
+				if err := r.DeleteFinishedTask(ctx, delUser, id, delUser, ftBefore); err != nil {
+					t.Errorf("deleting task %d: %v", id, err)
+				}
+			}
+		}
+		var left []int64
+		if err := db.Model(&model.Task{}).Order("id").Pluck("id", &left).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(left, []int64{3, 4, 5}) {
+			t.Errorf("the tasks left are %v", left)
 		}
 	})
 }
@@ -331,7 +449,7 @@ func TestDeleteFinishedTask_IsAllOrNothing(t *testing.T) {
 	for _, read := range []struct {
 		table string
 		nth   int
-	}{{"tasks", 1}, {"messages", 1}, {"messages", 2}, {"tool_calls", 1}, {"task_plans", 1}, {"pano_doc_tasks", 1}} {
+	}{{"tasks", 1}, {"messages", 1}, {"messages", 2}, {"tool_calls", 1}, {"tool_calls", 2}, {"task_plans", 1}, {"task_plans", 2}, {"pano_doc_tasks", 1}, {"tasks", 2}} {
 		name, reads := "fail_"+read.table, 0
 		failing := func(tx *gorm.DB) {
 			if tx.Statement.Table != read.table {
