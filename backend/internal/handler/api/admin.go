@@ -7,6 +7,7 @@ package api
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,13 +31,15 @@ const (
 	// _adminAudience marks an admin token, so no other token of the server's
 	// could pass for one even if it shared the key.
 	_adminAudience = "agentrq-admin"
-	// _adminLoginWindow is how often one client may try the root token: every
-	// try counts, right or wrong, since it is the only place it is accepted.
+	// _adminLoginWindow is how often one client may try the root token at each
+	// of the two places that accept it, here and rootLogin. Here every try
+	// counts, right or wrong; there the right token gives its try back.
 	_adminLoginWindow = 10 * time.Minute
+	_errOtherSite     = "sign-in from another site refused: reload the page and try again"
 )
 
-// loginAttempts remembers each client's last admin sign-in attempt. The zero
-// value is ready to use.
+// loginAttempts remembers each client's last try of the root token at one
+// sign-in. The zero value is ready to use.
 type loginAttempts struct {
 	mu        sync.Mutex
 	last      map[string]time.Time
@@ -67,11 +70,43 @@ func (l *loginAttempts) allow(key string, now time.Time, window time.Duration) (
 	return true, 0
 }
 
+// giveBack forgets key's last attempt.
+func (l *loginAttempts) giveBack(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.last, key)
+}
+
 // clientIP names the client the sign-in throttle counts tries for: the peer,
 // which clientip's middleware has already replaced with the client a trusted
 // proxy names. No header is read here.
 func clientIP(c fiber.Ctx) string {
 	return c.RequestCtx().RemoteIP().String()
+}
+
+// fromAnotherSite reports whether another site's page sent the request, for the
+// two sign-ins that take the root token. Browsers send Sec-Fetch-Site to HTTPS
+// and localhost only; without it the Origin must be the server's own. Behind a
+// proxy that changes the Host the server may not know its own, so its page can
+// also say so with X-Requested-With, which CORS lets no other site send. A
+// request with neither header, as from a script, is from no site.
+func (h *handler) fromAnotherSite(c fiber.Ctx) bool {
+	site, origin := c.Get("Sec-Fetch-Site"), c.Get(fiber.HeaderOrigin)
+	switch {
+	case site == "same-origin", site == "none", site == "" && origin == "":
+		return false
+	case site == "" && c.Get(fiber.HeaderXRequestedWith) != "":
+		return false
+	}
+	return !h.isOwnOrigin(c, origin)
+}
+
+// isOwnOrigin reports whether origin is the one c was addressed at, or one the
+// web app is configured at.
+func (h *handler) isOwnOrigin(c fiber.Ctx, origin string) bool {
+	origin = strings.ToLower(origin)
+	_, host, ok := strings.Cut(origin, "://")
+	return ok && (host == strings.ToLower(c.Host()) || slices.Contains(h.deployment.AppOrigins(), origin))
 }
 
 // registerAdminRoutes adds the operator's routes, apart from the users' API:
@@ -223,7 +258,12 @@ func (h *handler) startAdminSession(c fiber.Ctx, s entity.AdminSession, method s
 // as the admin cookie and returned for scripts to send as a bearer.
 func (h *handler) adminLogin() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if ok, wait := h.adminLogins.allow(clientIP(c), time.Now(), _adminLoginWindow); !ok {
+		// Another site's page could otherwise use up its visitor's try.
+		if h.fromAnotherSite(c) {
+			auditFailedAs(c, audit.AdminLogin, audit.ActorSysSuperAdmin, "cross_site").Msg("admin sign-in refused")
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": _errOtherSite})
+		}
+		if ok, wait := h.adminLogins.allow(audit.ClientKey(clientIP(c)), time.Now(), _adminLoginWindow); !ok {
 			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(wait.Seconds())+1))
 			auditFailedAs(c, audit.AdminLogin, audit.ActorSysSuperAdmin, "rate_limited").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "too many attempts"})

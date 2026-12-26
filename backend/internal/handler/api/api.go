@@ -171,6 +171,7 @@ type (
 		rootLoginEnabled bool
 		rootToken        string
 		adminLogins      loginAttempts
+		rootLogins       loginAttempts
 		redirectDomains  []string
 		redirectHosts    map[string]struct{}
 		router           fiber.Router
@@ -637,10 +638,27 @@ func (h *handler) authConfig() fiber.Handler {
 }
 
 func (h *handler) rootLogin() fiber.Handler {
+	// Spaces around the token never count, as the login page drops them.
+	rootToken := strings.TrimSpace(h.rootToken)
 	return func(c fiber.Ctx) error {
 		if !h.rootLoginEnabled {
 			signInFailed(c, _methodRoot, "", "disabled")
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "root login disabled"})
+		}
+
+		// Another site's page could otherwise use up its visitor's tries.
+		if h.fromAnotherSite(c) {
+			signInFailed(c, _methodRoot, "", "cross_site")
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": _errOtherSite})
+		}
+
+		// The admin sign-in's rule, on a count of its own: neither uses up the
+		// other's. An IPv6 client is its /64, which it can pick addresses from.
+		client := audit.ClientKey(clientIP(c))
+		if ok, wait := h.rootLogins.allow(client, time.Now(), _adminLoginWindow); !ok {
+			signInFailed(c, _methodRoot, "", "rate_limited")
+			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(wait.Seconds())+1))
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "too many attempts"})
 		}
 
 		type RootLoginRequest struct {
@@ -652,10 +670,12 @@ func (h *handler) rootLogin() fiber.Handler {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
 		}
 
-		if h.rootToken == "" || !security.SecureCompare(req.RootToken, h.rootToken) {
+		if rootToken == "" || !security.SecureCompare(strings.TrimSpace(req.RootToken), rootToken) {
 			signInFailed(c, _methodRoot, "", "invalid_token")
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid root token"})
 		}
+		// The right token is no guess, even if the server fails below.
+		h.rootLogins.giveBack(client)
 
 		// Issue JWT for root user
 		dbUser, err := h.crud.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{
