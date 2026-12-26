@@ -262,6 +262,7 @@ func TestSkipStaticHandler(t *testing.T) {
 		{"/index.html", true, "and so is the shell, so its base path can be injected"},
 		{"/api/v1/workspaces", true, "the API is not static content"},
 		{"/mcp", true, "neither is the MCP endpoint"},
+		{"/admin/v1/addons/notes/export.csv", true, "nor the admin API, whose route may end in a file's name"},
 		{"/assets/index-a1b2c3.js", false, "a hashed asset is a real file"},
 		{"/favicon.ico", false, "so is the favicon"},
 		{"/robots.txt", false, "and robots.txt"},

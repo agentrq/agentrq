@@ -142,7 +142,7 @@ func (h *handler) getAdminSession() fiber.Handler {
 		id, _ := c.Locals("user_id").(string)
 		role, _ := c.Locals(_localAuditActor).(string)
 		c.Set(_headerContentType, _mimeJSON)
-		return c.Send(mapper.FromAdminSessionToHTTPResponse(id, role))
+		return c.Send(mapper.FromAdminSessionToHTTPResponse(id, role, h.addOns))
 	}
 }
 

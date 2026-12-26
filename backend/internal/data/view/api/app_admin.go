@@ -12,6 +12,8 @@ type (
 		ID string `json:"id"`
 		// Role is sys_superadmin or sys_admin.
 		Role string `json:"role"`
+		// AddOns are those that are on, whose admin pages the web app shows.
+		AddOns []string `json:"addons,omitempty"`
 	}
 
 	AppAdmin struct {

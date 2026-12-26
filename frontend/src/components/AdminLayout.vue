@@ -49,7 +49,7 @@
         <div v-if="!narrow" class="p-2">
           <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Admin</span>
         </div>
-        <router-link v-for="item in ADMIN_PAGES" :key="item.to" :to="item.to" @click="menuOpen = false"
+        <router-link v-for="item in pages" :key="item.to" :to="item.to" @click="menuOpen = false"
           :title="narrow ? item.label : undefined" :aria-label="item.label"
           class="flex items-center gap-2.5 py-1.5 text-xs transition-all duration-150 rounded-md"
           :class="[narrow ? 'justify-center px-2' : 'px-2', route.path === item.to
@@ -93,6 +93,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import LicenseStatusNote from './LicenseStatusNote.vue'
+import { adminPagesOn, bundledAdminPages, readAdminSession } from '../addOnRegistry'
 import { adminLogout, fetchAdminLicense } from '../api'
 
 /** The operator's pages, in sidebar order. Linked from nowhere else. */
@@ -106,6 +107,9 @@ defineProps({
   /** The page fills the surface and scrolls its own parts. */
   fill: { type: Boolean, default: false },
 })
+
+// The add-ons' come last, so none of the others moves once they are read.
+const pages = computed(() => [...ADMIN_PAGES, ...adminPagesOn()])
 
 const route = useRoute()
 const menuOpen = ref(false)
@@ -130,6 +134,8 @@ async function loadLicense() {
   if (license.value?.setupRequired && route.path !== SETUP) router.replace(SETUP)
 }
 onMounted(loadLicense)
+// Not read, the menu stays as it is.
+onMounted(() => { if (bundledAdminPages().length) readAdminSession().catch(() => {}) })
 // For a page that changed the license: it takes effect at once.
 defineExpose({ loadLicense })
 
