@@ -5,9 +5,14 @@
 package stream
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 )
+
+// devChannelChoice is the warning's first choice with the marker on it, read
+// from the marker so that another choice selected above it is not taken for it.
+var devChannelChoice = regexp.MustCompile(`^❯[\s\x{00A0}]*(?:\d+\.[\s\x{00A0}]*)?I am using this for local development`)
 
 // DevChannelPrompt reports whether Claude Code's "Loading development
 // channels" warning is on screen — its title, then its channel list, then its
@@ -18,11 +23,14 @@ import (
 // own, which [Screen.linesLocked] cannot join, so every row up to the blank one
 // after "Channels:" is read as part of it. A layout with no such blank row reads
 // the menu as channels too, which no session matches.
+//
+// On a phone-sized terminal the title has scrolled off, so the warning's last
+// line stands in for it, and the choice is wrapped the same way.
 func (s *Screen) DevChannelPrompt() (channels []string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lines := s.linesLocked()
-	warned, listed := false, false
+	warned, listed := confirming(lines), false
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
 		switch {
@@ -38,7 +46,7 @@ func (s *Screen) DevChannelPrompt() (channels []string, ok bool) {
 				i++
 				channels = append(channels, channelFields(lines[i])...)
 			}
-		case strings.HasPrefix(line, "❯") && strings.Contains(line, "I am using this for local development"):
+		case devChannelChoice.MatchString(strings.Join(lines[i:], " ")):
 			return channels, true
 		}
 	}
