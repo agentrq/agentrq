@@ -469,7 +469,7 @@ func takeDropped(block, old, yaml map[string]any) bool {
 		}
 		if !inYAML {
 			was := map[string]any{k: sent}
-			keepSecrets(was, map[string]any{k: ov})
+			keepSecrets(was, map[string]any{k: ov}, false)
 			changed = changed || !same(was[k], ov)
 			delete(block, k)
 			continue

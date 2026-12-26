@@ -7,6 +7,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -336,5 +337,51 @@ func TestRunningNamesTheProReleaseWhenLicensed(t *testing.T) {
 		if got := Running("v0.28.0", tc.licensed); got != tc.want {
 			t.Errorf("pro %q, licensed %v: %s, want %s", tc.pro, tc.licensed, got, tc.want)
 		}
+	}
+}
+
+// A secret from an env var is the text it was written as, while a number yaml
+// reads exactly stays one, and other settings are typed as before.
+func TestASecretFromEnvKeepsItsText(t *testing.T) {
+	t.Setenv("T_LONG", "123456789012345678901234567890")
+	t.Setenv("T_ZEROS", "0012345")
+	t.Setenv("T_EXACT", "5")
+	t.Setenv("T_NULL", "null")
+	t.Setenv("T_EMPTY", "")
+	s, err := NewFS(fstest.MapFS{
+		"_config/base.yaml": {Data: []byte(`
+b:
+  clientSecret: ${T_ZEROS}
+  apiKey: ${T_LONG}
+  maxTokens: ${T_EXACT}
+  password: ${T_EMPTY}
+  key: ${T_NULL}
+  tokens:
+    - ${T_ZEROS}
+    - a: ${T_LONG}
+  secret:
+    inner: ${T_ZEROS}
+  tokenUrl: ${T_ZEROS}
+  list:
+    - token: ${T_ZEROS}
+      port: ${T_ZEROS}
+`)},
+		"_config/development.yaml": {Data: nil},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]any{}
+	if err := s.Populate("b", &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"clientSecret": "0012345", "apiKey": "123456789012345678901234567890", "maxTokens": 5, "password": nil, "key": "null",
+		"tokens": []any{"0012345", map[string]any{"a": "123456789012345678901234567890"}},
+		"secret": map[string]any{"inner": "0012345"}, "tokenUrl": 5349,
+		"list": []any{map[string]any{"token": "0012345", "port": 5349}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %#v\nwant %#v", got, want)
 	}
 }

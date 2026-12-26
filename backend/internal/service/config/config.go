@@ -5,6 +5,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 const (
@@ -253,7 +256,7 @@ func parse(raw []byte) (map[string]any, error) {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil, err
 	}
-	expandNode(&doc)
+	expandNode(&doc, false)
 
 	cfg := map[string]any{}
 	if doc.Kind == 0 {
@@ -265,9 +268,13 @@ func parse(raw []byte) (map[string]any, error) {
 	return cfg, nil
 }
 
-func expandNode(n *yaml.Node) {
-	for _, c := range n.Content {
-		expandNode(c)
+// expandNode fills in the placeholders under n, secret when a setting's name
+// above it says it holds one.
+func expandNode(n *yaml.Node, secret bool) {
+	for i, c := range n.Content {
+		// A mapping lists each key, then its value.
+		isValue := n.Kind == yaml.MappingNode && i%2 == 1
+		expandNode(c, secret || isValue && addon.IsSecret(n.Content[i-1].Value))
 	}
 	if n.Kind != yaml.ScalarNode || !strings.Contains(n.Value, "$") {
 		return
@@ -276,7 +283,25 @@ func expandNode(n *yaml.Node) {
 	if n.Style == 0 {
 		// An unquoted value is typed by what it expands to, e.g. a port.
 		n.Tag = ""
+		if secret && !keepsText(n) {
+			n.Tag = "!!str"
+		}
 	}
+}
+
+// keepsText is whether a value reads back as it was written once yaml has
+// typed it: 0012345 is the number 5349, and a long one is rounded, which for
+// a secret is another secret.
+func keepsText(n *yaml.Node) bool {
+	if n.Value == "" {
+		return true // unset
+	}
+	var v any
+	if err := n.Decode(&v); err != nil || v == nil {
+		return false
+	}
+	text, _ := json.Marshal(v)
+	return string(text) == n.Value
 }
 
 // lookupEnv resolves VAR or VAR:default. A renamed variable that is unset or

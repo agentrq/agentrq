@@ -50,7 +50,7 @@ func diff(prefix string, before, after map[string]any, out *[]change) {
 		b, a := before[k], after[k]
 		bg, bIsGroup := b.(map[string]any)
 		ag, aIsGroup := a.(map[string]any)
-		if bIsGroup && aIsGroup {
+		if bIsGroup && aIsGroup && !addon.IsSecret(k) {
 			diff(prefix+k+".", bg, ag, out)
 			continue
 		}
@@ -100,7 +100,7 @@ func shownValue(key string, v any) any {
 
 // setOrNot is whether a value is set: the mask, or "".
 func setOrNot(v any) any {
-	if s, ok := v.(string); v == nil || ok && s == "" {
+	if unset(v) {
 		return ""
 	}
 	return SecretMask

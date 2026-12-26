@@ -1,0 +1,202 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package appconfig
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
+)
+
+const providersYAML = `
+auth:
+  google:
+    clientSecret: ${T_GOOGLE_SECRET}
+  github:
+    clientSecret: ${T_GITHUB_SECRET}
+  oauth2Providers:
+    - id: gitlab
+      clientSecret: ${T_GITLAB_SECRET}
+`
+
+const maskedProviders = `{"github":{"clientSecret":"••••••••"},"google":{"clientSecret":"••••••••"},"oauth2Providers":[{"clientSecret":"••••••••","id":"gitlab"}]}`
+
+// clientSecrets are the secrets a server started with cfg signs people in
+// with: Google's, GitHub's and the listed provider's.
+func clientSecrets(t *testing.T, cfg config.Service) [3]string {
+	t.Helper()
+	type client struct {
+		ClientSecret string `yaml:"clientSecret"`
+	}
+	var auth struct {
+		Google          client   `yaml:"google"`
+		GitHub          client   `yaml:"github"`
+		OAuth2Providers []client `yaml:"oauth2Providers"`
+	}
+	if err := cfg.Populate("auth", &auth); err != nil {
+		t.Fatal(err)
+	}
+	return [3]string{auth.Google.ClientSecret, auth.GitHub.ClientSecret, auth.OAuth2Providers[0].ClientSecret}
+}
+
+func shownBlock(t *testing.T, c Controller, key string) string {
+	t.Helper()
+	list, err := c.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range list {
+		if b.Key == key {
+			return string(b.Value)
+		}
+	}
+	t.Fatalf("no block %s", key)
+	return ""
+}
+
+// A client secret from an env var is masked whatever yaml reads it as, and
+// the server uses it as it was written, before and after the page saves it
+// unchanged.
+func TestASecretFromEnvIsMaskedAndExactWhateverItReadsAs(t *testing.T) {
+	ctx := context.Background()
+	for _, secret := range []string{"123456", "0012345", "0089", "123456789012345678901234567890", "18446744073709551615",
+		"true", "True", "1.50", "1e5", "1e+06", "0x1f", "1_000", "null", "~", ".inf", "2024-01-01", "abc"} {
+		t.Run(secret, func(t *testing.T) {
+			for _, name := range []string{"T_GOOGLE_SECRET", "T_GITHUB_SECRET", "T_GITLAB_SECRET"} {
+				t.Setenv(name, secret)
+			}
+			db := testDB(t)
+			c := newTestController(t, db, testBase(t, providersYAML), nil)
+			want := [3]string{secret, secret, secret}
+			cfg, err := c.Load(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := clientSecrets(t, cfg); got != want {
+				t.Fatalf("the server uses %q, want %q", got, want)
+			}
+			if got := shownBlock(t, c, "auth"); got != maskedProviders {
+				t.Fatalf("shown = %s", got)
+			}
+
+			row := plainRows(t, db)["auth"]
+			got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "auth", Value: json.RawMessage(maskedProviders)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got.Value) != maskedProviders || string(got.Changes) != "[]" {
+				t.Fatalf("saved unchanged: %s, changes %s", got.Value, got.Changes)
+			}
+			if after := plainRows(t, db)["auth"]; after != row {
+				t.Fatalf("saved unchanged, stored %s, was %s", after, row)
+			}
+			if cfg, err = c.Load(ctx); err != nil || clientSecrets(t, cfg) != want {
+				t.Fatalf("after the save the server uses %q (%v)", clientSecrets(t, cfg), err)
+			}
+		})
+	}
+}
+
+// One saved on the page is masked too, sent as text or as a number, and so
+// is each version a rollback puts back.
+func TestASecretSavedAsDigitsIsNeverShown(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	c := newTestController(t, db, testBase(t, providersYAML), nil)
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, sent := range []string{`"0012345"`, `123450099`} {
+		value := strings.ReplaceAll(maskedProviders, `"••••••••"`, sent)
+		got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "auth", Value: json.RawMessage(value)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got.Value) != maskedProviders || strings.Contains(string(got.Changes), "12345") || !strings.Contains(string(got.Changes), "google.clientSecret") {
+			t.Fatalf("saved %s: shown %s, changes %s", sent, got.Value, got.Changes)
+		}
+		if shown := shownBlock(t, c, "auth"); shown != maskedProviders {
+			t.Fatalf("saved %s, shown %s", sent, shown)
+		}
+		if row := plainRows(t, db)["auth"]; row != value {
+			t.Fatalf("stored %s, want %s", row, value)
+		}
+	}
+	versions := histories(t, c).Histories
+	back, err := c.Rollback(ctx, entity.RollbackAppConfigurationRequest{Reason: "why", Version: versions[0].Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(back.Changes), "12345") {
+		t.Fatalf("the rollback shows a secret: %s", back.Changes)
+	}
+	cfg, err := c.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := clientSecrets(t, cfg); got != [3]string{"0012345", "0012345", "0012345"} {
+		t.Fatalf("rolled back to %q", got)
+	}
+}
+
+// The mask goes by the setting's name: a switch, a list, a list of blocks and
+// a group under one are secret, and what is unset stays as it is.
+func TestASecretOfAnyTypeIsMaskedAndKept(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	yaml := `
+addon:
+  tokens: [7001, 7002]
+  passwords: [{id: a, value: 7003}]
+  secret: {pem: 7004, deep: {on: false, url: 7005}, none: ""}
+  apiKey: false
+  privateKey: 0
+  noToken: null
+  noTokens: []
+  limit: 7
+`
+	const shown = `{"apiKey":"••••••••","limit":7,"noToken":null,"noTokens":[],"passwords":"••••••••","privateKey":"••••••••","secret":{"deep":{"on":"••••••••","url":"••••••••"},"none":"","pem":"••••••••"},"tokens":"••••••••"}`
+	c := newTestController(t, db, testBase(t, yaml), nil)
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := shownBlock(t, c, "addon"); got != shown {
+		t.Fatalf("shown = %s", got)
+	}
+	row := plainRows(t, db)["addon"]
+	update := func(value string) *entity.AppConfiguration {
+		t.Helper()
+		got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "addon", Value: json.RawMessage(value)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(got.Value)+string(got.Changes), "700") {
+			t.Fatalf("a secret sent back: %s, changes %s", got.Value, got.Changes)
+		}
+		return got
+	}
+	// Saved as shown, or left out: every one is kept as it was.
+	update(shown)
+	if got := plainRows(t, db)["addon"]; got != row {
+		t.Fatalf("saved unchanged: %s, was %s", got, row)
+	}
+	update(`{"limit":7,"noToken":null,"noTokens":[],"secret":{"none":""}}`)
+	if got := plainRows(t, db)["addon"]; got != row {
+		t.Fatalf("left out: %s, was %s", got, row)
+	}
+	// One in a group changed: the others are kept, and the trail names the
+	// group alone.
+	got := update(strings.Replace(shown, `"pem":"••••••••"`, `"pem":"new"`, 1))
+	if want := strings.Replace(row, `"pem":7004`, `"pem":"new"`, 1); plainRows(t, db)["addon"] != want {
+		t.Fatalf("stored %s, want %s", plainRows(t, db)["addon"], want)
+	}
+	if string(got.Changes) != `[{"field":"secret","before":"••••••••","after":"••••••••"}]` {
+		t.Fatalf("changes = %s", got.Changes)
+	}
+}

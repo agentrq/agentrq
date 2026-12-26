@@ -314,7 +314,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 			return nil, &entity.AppConfigurationError{Message: errChangedSince.Error()}
 		}
 	}
-	keepSecrets(block, old)
+	keepSecrets(block, old, false)
 	val, _ := json.Marshal(block)
 	same := bytes.Equal(val, stored[rq.Key])
 	stored[rq.Key] = val
@@ -368,23 +368,25 @@ func (c *controller) shown(key string, val []byte, cfg config.Service) entity.Ap
 // keepSecrets gives each secret in old that block sends back as the mask, or
 // leaves out, its stored value; nested blocks alike, and each block in a list
 // alike the stored one with its id. A mask with nothing stored behind it is
-// unset. An empty string clears a secret.
-func keepSecrets(block, old map[string]any) {
+// unset. An empty string clears a secret. Every setting of a group whose name
+// says it holds secrets is one: inSecret is whether block is such a group.
+func keepSecrets(block, old map[string]any, inSecret bool) {
 	for k, ov := range old {
+		secret := inSecret || addon.IsSecret(k)
 		if oldGroup, ok := ov.(map[string]any); ok {
 			group, ok := block[k].(map[string]any)
 			if _, present := block[k]; !present {
 				group, ok = map[string]any{}, true
 			}
 			if ok {
-				keepSecrets(group, oldGroup)
+				keepSecrets(group, oldGroup, secret)
 				if len(group) > 0 {
 					block[k] = group
 				}
 			}
 			continue
 		}
-		if v, present := block[k]; addon.IsSecret(k) && (!present || v == SecretMask) {
+		if v, present := block[k]; secret && (!present || v == SecretMask) {
 			block[k] = ov
 		}
 	}
@@ -396,7 +398,7 @@ func keepSecrets(block, old map[string]any) {
 			oldList, _ := old[k].([]any)
 			for _, item := range list {
 				if item, ok := item.(map[string]any); ok {
-					keepSecrets(item, byID(oldList, item["id"]))
+					keepSecrets(item, byID(oldList, item["id"]), false)
 				}
 			}
 		}
@@ -413,28 +415,33 @@ func byID(list []any, id any) map[string]any {
 	return map[string]any{}
 }
 
-// masked is a block with each secret that is set replaced by the mask.
+// masked is a block with each secret that is set replaced by the mask,
+// whatever its type: an env var of digits is read as a number.
 func masked(val []byte) json.RawMessage {
 	block, _ := decodeObject(val)
-	mask(block)
+	mask(block, false)
 	out, _ := json.Marshal(block)
 	return out
 }
 
-func mask(block map[string]any) {
+// mask masks a block's secrets in place, inSecret as in keepSecrets.
+func mask(block map[string]any, inSecret bool) {
 	for k, v := range block {
-		switch v := v.(type) {
-		case map[string]any:
-			mask(v)
-		case []any:
-			for _, item := range v {
-				if item, ok := item.(map[string]any); ok {
-					mask(item)
-				}
-			}
-		case string:
-			if v != "" && addon.IsSecret(k) {
+		secret := inSecret || addon.IsSecret(k)
+		if group, ok := v.(map[string]any); ok {
+			mask(group, secret)
+			continue
+		}
+		if secret {
+			if !unset(v) {
 				block[k] = SecretMask
+			}
+			continue
+		}
+		list, _ := v.([]any)
+		for _, item := range list {
+			if item, ok := item.(map[string]any); ok {
+				mask(item, false)
 			}
 		}
 	}
