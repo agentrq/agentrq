@@ -146,9 +146,9 @@ func TestObjectCreatedHook(t *testing.T) {
 			return err
 		}, &model.Hook{}, 15, addon.ObjectHook},
 		{"hook registration", func() error { return r.CreateHookRegistration(ctx, model.HookRegistration{ID: 16, UserID: 10}) }, &model.HookRegistration{}, 16, addon.ObjectHookRegistration},
-		{"skill", func() error { _, _, err := r.ReplaceSkill(ctx, skill, file, nil); return err }, &model.Skill{}, 20, addon.ObjectSkill},
+		{"skill", func() error { _, _, err := r.ReplaceSkill(ctx, skill, true, file, nil); return err }, &model.Skill{}, 20, addon.ObjectSkill},
 		{"skill by a file", func() error {
-			_, _, _, err := r.UpsertSkillFile(ctx, added, model.SkillFile{ID: 41, Path: "SKILL.md", SHA256: "1"}, nil, nil)
+			_, _, _, err := r.UpsertSkillFile(ctx, added, true, model.SkillFile{ID: 41, Path: "SKILL.md", SHA256: "1"}, nil, nil)
 			return err
 		}, &model.Skill{}, 21, addon.ObjectSkill},
 		{"skills copied", func() error {
@@ -180,9 +180,9 @@ func TestObjectCreatedHook(t *testing.T) {
 	}
 
 	for name, again := range map[string]func() error{
-		"skill": func() error { _, _, err := r.ReplaceSkill(ctx, skill, file, nil); return err },
+		"skill": func() error { _, _, err := r.ReplaceSkill(ctx, skill, false, file, nil); return err },
 		"skill by a file": func() error {
-			_, _, _, err := r.UpsertSkillFile(ctx, added, model.SkillFile{ID: 42, Path: "a.md", SHA256: "2"}, nil, nil)
+			_, _, _, err := r.UpsertSkillFile(ctx, added, false, model.SkillFile{ID: 42, Path: "a.md", SHA256: "2"}, nil, nil)
 			return err
 		},
 		"hook":          func() error { _, err := r.CreateHook(ctx, model.Hook{ID: 15, UserID: 10, Name: "h"}); return err },
@@ -307,15 +307,15 @@ func TestAccountReadsWithNothingToRead(t *testing.T) {
 	}
 }
 
-// A skill's write that cannot tell a new skill from an old one is not made.
+// A skill's write that fails is passed on, a new one or not.
 func TestSaveSkillPassesOnAFailure(t *testing.T) {
 	db, r := hooked(t, &hookRec{})
-	failOn(t, db, "query", "skills")
-	_, _, err := r.ReplaceSkill(context.Background(), model.Skill{ID: 20, UserID: 10, Name: "ship"}, nil, nil)
-	wantInjected(t, "ReplaceSkill", err)
-	if err := saveSkill(db, &model.Skill{ID: 20}); !errors.Is(err, errInjected) {
-		t.Errorf("saveSkill: %v", err)
-	}
+	failOn(t, db, "create", "skills")
+	_, _, err := r.ReplaceSkill(context.Background(), model.Skill{ID: 20, UserID: 10, Name: "ship"}, true, nil, nil)
+	wantInjected(t, "a new skill", err)
+	failOn(t, db, "update", "skills")
+	_, _, err = r.ReplaceSkill(context.Background(), model.Skill{ID: 20, UserID: 10, Name: "ship"}, false, nil, nil)
+	wantInjected(t, "a skill that is there", err)
 }
 
 // With the add-on that keeps the accounts off, what a deleted account left is

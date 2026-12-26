@@ -146,7 +146,7 @@ func TestHookRegistrations(t *testing.T) {
 	}
 
 	up := model.HookRegistration{ID: 1, UserID: 7, Name: "ci2", Enabled: false, Inputs: "i2", Routes: `{"push":5}`, TokenHash: "ignored"}
-	if err := r.UpdateHookRegistration(ctx, up); err != nil {
+	if _, err := r.UpdateHookRegistration(ctx, up, "Name", "Enabled", "Inputs", "Routes"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.SetHookRegistrationTokenHash(ctx, 1, 7, "h9"); err != nil {
@@ -157,7 +157,7 @@ func TestHookRegistrations(t *testing.T) {
 		t.Errorf("updated = %+v, %v", got, err)
 	}
 	up.UserID = 8
-	if err := r.UpdateHookRegistration(ctx, up); !errors.Is(err, ErrNotFound) {
+	if _, err := r.UpdateHookRegistration(ctx, up); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update of another account's: err = %v", err)
 	}
 	if err := r.SetHookRegistrationTokenHash(ctx, 1, 8, "x"); !errors.Is(err, ErrNotFound) {

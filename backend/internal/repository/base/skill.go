@@ -171,15 +171,15 @@ func (r *repository) SearchSkills(ctx context.Context, userID int64, q string, f
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 
-// ReplaceSkill writes a skill and exactly the given files, creating the skill
-// when s.ID is not stored yet, and turns it on in the workspaces on names. It
-// returns the storage ids of the files it dropped, for the caller to purge
-// after the commit.
-func (r *repository) ReplaceSkill(ctx context.Context, s model.Skill, files []model.SkillFile, on []model.WorkspaceSkill) (model.Skill, []string, error) {
+// ReplaceSkill writes a skill and exactly the given files, a new skill with
+// create and otherwise over the one that is still there, turns it on in the
+// workspaces on names, and returns it as stored. It returns the storage ids of
+// the files it dropped, for the caller to purge after the commit.
+func (r *repository) ReplaceSkill(ctx context.Context, s model.Skill, create bool, files []model.SkillFile, on []model.WorkspaceSkill) (model.Skill, []string, error) {
 	var dropped []string
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		var err error
-		dropped, err = replaceSkill(tx, &s, files, on)
+		dropped, err = replaceSkill(tx, &s, create, files, on)
 		return err
 	})
 	if err != nil {
@@ -188,25 +188,31 @@ func (r *repository) ReplaceSkill(ctx context.Context, s model.Skill, files []mo
 	return s, dropped, nil
 }
 
-// saveSkill writes the skill's row, a new one when there is none, which the
-// ObjectCreated hooks then hear of.
-func saveSkill(tx *gorm.DB, s *model.Skill) error {
-	stored := int64(1)
-	if len(hooks.objectCreated) > 0 {
-		if err := tx.Model(&model.Skill{}).Where("id = ?", s.ID).Count(&stored).Error; err != nil {
+// saveSkill writes the skill's row: a new one with create, which the
+// ObjectCreated hooks then hear of, and otherwise the named fields over the
+// row that is still there, or ErrNotFound. It leaves s as stored.
+func saveSkill(tx *gorm.DB, s *model.Skill, create bool, columns []string) error {
+	if create {
+		if err := tx.Create(s).Error; err != nil {
 			return err
 		}
+		return objectCreated(tx, addon.ObjectSkill, s.ID, s.UserID)
 	}
-	if err := tx.Save(s).Error; err != nil || stored > 0 {
+	stored, err := updateRowIn(tx, *s, owned(s.ID, s.UserID), skillColumns, columns)
+	if err != nil {
 		return err
 	}
-	return objectCreated(tx, addon.ObjectSkill, s.ID, s.UserID)
+	*s = stored
+	return nil
 }
 
 // replaceSkill is ReplaceSkill inside tx.
-func replaceSkill(tx *gorm.DB, s *model.Skill, files []model.SkillFile, on []model.WorkspaceSkill) ([]string, error) {
+func replaceSkill(tx *gorm.DB, s *model.Skill, create bool, files []model.SkillFile, on []model.WorkspaceSkill) ([]string, error) {
 	var dropped []string
-	if err := saveSkill(tx, s); err != nil {
+	// The content and where it came from: the switch that turns it off is
+	// not the writer's.
+	content := []string{"Description", "SourceType", "SourceRepo", "SourceRef", "SourceCommit", "SourcePath", "LocallyModified"}
+	if err := saveSkill(tx, s, create, content); err != nil {
 		return nil, err
 	}
 	if err := tx.Model(&model.SkillFile{}).Where("skill_id = ?", s.ID).Pluck("storage_id", &dropped).Error; err != nil {
@@ -229,17 +235,17 @@ func replaceSkill(tx *gorm.DB, s *model.Skill, files []model.SkillFile, on []mod
 	return dropped, recount(tx, s)
 }
 
-// UpsertSkillFile writes one file of a skill, creating the skill when s.ID is
-// not stored yet, turns it on in the workspaces on names, and returns the
+// UpsertSkillFile writes one file of a skill, a new skill with create and
+// otherwise the named fields over the one that is still there, turns it on in the workspaces on names, and returns the
 // skill, the file as stored and the storage id of the content it replaced
 // ("" for a new file). Each write moves the file to its next version. With
 // expect, the write is made only on that version, 0 being no file yet:
 // another is ErrVersionConflict, as is a write that loses a race.
-func (r *repository) UpsertSkillFile(ctx context.Context, s model.Skill, f model.SkillFile, on []model.WorkspaceSkill, expect *int64) (model.Skill, model.SkillFile, string, error) {
+func (r *repository) UpsertSkillFile(ctx context.Context, s model.Skill, create bool, f model.SkillFile, on []model.WorkspaceSkill, expect *int64, columns ...string) (model.Skill, model.SkillFile, string, error) {
 	var replaced string
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		var err error
-		replaced, err = upsertSkillFile(tx, &s, &f, on, expect)
+		replaced, err = upsertSkillFile(tx, &s, create, &f, on, expect, columns)
 		return err
 	})
 	if err != nil {
@@ -250,9 +256,9 @@ func (r *repository) UpsertSkillFile(ctx context.Context, s model.Skill, f model
 
 // upsertSkillFile is UpsertSkillFile inside tx: it returns the storage id
 // of the content f replaced.
-func upsertSkillFile(tx *gorm.DB, s *model.Skill, f *model.SkillFile, on []model.WorkspaceSkill, expect *int64) (string, error) {
+func upsertSkillFile(tx *gorm.DB, s *model.Skill, create bool, f *model.SkillFile, on []model.WorkspaceSkill, expect *int64, columns []string) (string, error) {
 	var replaced string
-	if err := saveSkill(tx, s); err != nil {
+	if err := saveSkill(tx, s, create, columns); err != nil {
 		return "", err
 	}
 	var old model.SkillFile
@@ -307,11 +313,11 @@ func turnOn(tx *gorm.DB, skillID int64, on []model.WorkspaceSkill) error {
 }
 
 // DeleteSkillFile removes one file and returns the storage id of its content.
-func (r *repository) DeleteSkillFile(ctx context.Context, s model.Skill, path string) (model.Skill, string, error) {
+func (r *repository) DeleteSkillFile(ctx context.Context, s model.Skill, path string, columns ...string) (model.Skill, string, error) {
 	var storageID string
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		storageID, err = deleteSkillFile(tx, &s, path)
+		storageID, err = deleteSkillFile(tx, &s, path, columns)
 		return err
 	})
 	if err != nil {
@@ -321,7 +327,7 @@ func (r *repository) DeleteSkillFile(ctx context.Context, s model.Skill, path st
 }
 
 // deleteSkillFile is DeleteSkillFile inside tx.
-func deleteSkillFile(tx *gorm.DB, s *model.Skill, path string) (string, error) {
+func deleteSkillFile(tx *gorm.DB, s *model.Skill, path string, columns []string) (string, error) {
 	var f model.SkillFile
 	err := tx.Where("skill_id = ? AND path = ?", s.ID, path).First(&f).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -333,7 +339,7 @@ func deleteSkillFile(tx *gorm.DB, s *model.Skill, path string) (string, error) {
 	if err := tx.Delete(&f).Error; err != nil {
 		return "", err
 	}
-	if err := tx.Save(s).Error; err != nil {
+	if err := saveSkill(tx, s, false, columns); err != nil {
 		return "", err
 	}
 	return f.StorageID, recount(tx, s)

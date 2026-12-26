@@ -80,7 +80,7 @@ func TestUpdateEventTrigger_IntoATarget(t *testing.T) {
 	b := &boxes{}
 	withAddOns(e, AddOns{Triggers: []*addon.TriggerTarget{b.target()}})
 	e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(500), testUserID).Return(model.EventTrigger{ID: 500, EventID: 100, WorkspaceID: 1}, nil)
-	e.repo.EXPECT().UpdateEventTrigger(gomock.Any(), int64(500), testUserID, gomock.Any()).DoAndReturn(func(_ context.Context, _, _ int64, m model.EventTrigger) (model.EventTrigger, error) {
+	e.repo.EXPECT().UpdateEventTrigger(gomock.Any(), int64(500), testUserID, gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _, _ int64, m model.EventTrigger, _ ...string) (model.EventTrigger, error) {
 		if m.TargetKind != "box" || m.TargetID != 7 || m.Assignee != "" {
 			t.Errorf("stored %+v", m)
 		}

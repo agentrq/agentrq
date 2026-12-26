@@ -407,9 +407,9 @@ func (c *controller) CountRunningAgents(ctx context.Context, userID string) (int
 
 // UpdateMachine renames a machine or flips its kill switch.
 //
-// Only the fields that were sent are touched. Without that, renaming a machine
-// would silently re-enable one somebody had deliberately turned off — the kind
-// of bug that is discovered by a machine coming back to life.
+// Only the fields that were sent are written, over a machine that is still
+// there. Without that, renaming a machine would silently re-enable one somebody
+// had turned off, or bring back one somebody had removed.
 func (c *controller) UpdateMachine(ctx context.Context, req entity.UpdateMachineRequest) (*entity.UpdateMachineResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	id := monoflake.IDFromBase62(req.MachineID).Int64()
@@ -433,18 +433,22 @@ func (c *controller) UpdateMachine(ctx context.Context, req entity.UpdateMachine
 	// already disabled has not turned anything off, and counting it would
 	// make the number mean "how often was this asked for" instead.
 	wasEnabled := m.Enabled
+	var changed []string
 	if req.Name != nil {
 		m.Name = trim(*req.Name, 128)
+		changed = append(changed, "Name")
 	}
 	if req.Enabled != nil {
 		m.Enabled = *req.Enabled
+		changed = append(changed, "Enabled")
 	}
 	if req.SetMaxSessions {
 		m.MaxSessions = req.MaxSessions
+		changed = append(changed, "MaxSessions")
 	}
 	m.UpdatedAt = time.Now()
 
-	updated, err := c.repository.UpdateMachine(ctx, m)
+	updated, err := c.repository.UpdateMachine(ctx, m, changed...)
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +461,7 @@ func (c *controller) UpdateMachine(ctx context.Context, req entity.UpdateMachine
 	e.Msg("machine settings changed")
 	// A rename is not counted — it says nothing about whether machines are
 	// being used. The kill switch is, in both directions.
-	if wasEnabled != updated.Enabled {
+	if req.Enabled != nil && wasEnabled != updated.Enabled {
 		action := entity.ActionMachineEnable
 		if !updated.Enabled {
 			action = entity.ActionMachineDisable
@@ -470,7 +474,7 @@ func (c *controller) UpdateMachine(ctx context.Context, req entity.UpdateMachine
 			Actor:        entity.ActorHuman,
 		})
 	}
-	if !sameLimit(limitWas, updated.MaxSessions) {
+	if req.SetMaxSessions && !sameLimit(limitWas, updated.MaxSessions) {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionMachineSessionLimitSet,
 			UserID:       uid,

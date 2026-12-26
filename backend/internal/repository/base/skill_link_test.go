@@ -38,29 +38,29 @@ func TestUpsertSkillFile_Versions(t *testing.T) {
 		t.Fatalf("a seeded file is version %d, want 1", v)
 	}
 
-	_, f, replaced, err := r.UpsertSkillFile(ctx, s, model.SkillFile{ID: 50, Path: "notes.md", StorageID: "skill-50"}, nil, nil)
+	_, f, replaced, err := r.UpsertSkillFile(ctx, s, false, model.SkillFile{ID: 50, Path: "notes.md", StorageID: "skill-50"}, nil, nil)
 	if err != nil || f.Version != 2 || f.ID != 12 || replaced != "skill-12" {
 		t.Fatalf("a write with no version: %+v, %q, %v; want version 2 of file 12, replacing skill-12", f, replaced, err)
 	}
 	for name, expect := range map[string]*int64{"a stale version": ptr(1), "no file yet": ptr(0)} {
-		if _, _, _, err := r.UpsertSkillFile(ctx, s, model.SkillFile{ID: 51, Path: "notes.md", StorageID: "skill-51"}, nil, expect); !errors.Is(err, ErrVersionConflict) {
+		if _, _, _, err := r.UpsertSkillFile(ctx, s, false, model.SkillFile{ID: 51, Path: "notes.md", StorageID: "skill-51"}, nil, expect); !errors.Is(err, ErrVersionConflict) {
 			t.Errorf("a write on %s: %v, want ErrVersionConflict", name, err)
 		}
 	}
-	if _, f, _, err = r.UpsertSkillFile(ctx, s, model.SkillFile{ID: 52, Path: "notes.md", StorageID: "skill-52"}, nil, ptr(2)); err != nil || f.Version != 3 {
+	if _, f, _, err = r.UpsertSkillFile(ctx, s, false, model.SkillFile{ID: 52, Path: "notes.md", StorageID: "skill-52"}, nil, ptr(2)); err != nil || f.Version != 3 {
 		t.Errorf("a write on the version there is: %+v, %v; want version 3", f, err)
 	}
 	if v := fileVersion(t, r, "notes.md"); v != 3 {
 		t.Errorf("the file is version %d after two writes and two refusals, want 3", v)
 	}
 
-	if _, _, _, err := r.UpsertSkillFile(ctx, s, model.SkillFile{ID: 53, Path: "new.md", StorageID: "skill-53"}, nil, ptr(4)); !errors.Is(err, ErrVersionConflict) {
+	if _, _, _, err := r.UpsertSkillFile(ctx, s, false, model.SkillFile{ID: 53, Path: "new.md", StorageID: "skill-53"}, nil, ptr(4)); !errors.Is(err, ErrVersionConflict) {
 		t.Errorf("a write naming a version of a file that is not there: %v, want ErrVersionConflict", err)
 	}
 	if _, err := r.GetSkillFile(ctx, 1, "new.md"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("the refused new file was stored: %v", err)
 	}
-	if _, f, replaced, err = r.UpsertSkillFile(ctx, s, model.SkillFile{ID: 54, Path: "new.md", StorageID: "skill-54"}, nil, ptr(0)); err != nil || f.Version != 1 || replaced != "" {
+	if _, f, replaced, err = r.UpsertSkillFile(ctx, s, false, model.SkillFile{ID: 54, Path: "new.md", StorageID: "skill-54"}, nil, ptr(0)); err != nil || f.Version != 1 || replaced != "" {
 		t.Errorf("a new file on version 0: %+v, %q, %v; want version 1, replacing nothing", f, replaced, err)
 	}
 }
@@ -80,7 +80,7 @@ func TestUpsertSkillFile_LosesARace(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, err := r.UpsertSkillFile(context.Background(), s, model.SkillFile{ID: 50, Path: "notes.md", StorageID: "skill-50"}, nil, nil)
+	_, _, _, err := r.UpsertSkillFile(context.Background(), s, false, model.SkillFile{ID: 50, Path: "notes.md", StorageID: "skill-50"}, nil, nil)
 	if !errors.Is(err, ErrVersionConflict) {
 		t.Errorf("a write that lost the race: %v, want ErrVersionConflict", err)
 	}

@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -452,7 +454,7 @@ func (c *controller) UnarchiveWorkspace(ctx context.Context, req entity.Unarchiv
 		return err
 	}
 	m.ArchivedAt = nil
-	updated, err := c.repository.UpdateWorkspace(ctx, m)
+	updated, err := c.repository.UpdateWorkspace(ctx, m, "ArchivedAt")
 	if err == nil {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionWorkspaceUpdate,
@@ -582,12 +584,13 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 		return nil, err
 	}
 
-	updated, err := c.repository.UpdateWorkspace(ctx, m)
+	changed := changedSettings(before, m)
+	updated, err := c.repository.UpdateWorkspace(ctx, m, changed...)
 	if err != nil {
 		return nil, err
 	}
 	e := auditedFor(ctx, audit.WorkspaceUpdate, updated.UserID).Str("workspace_id", monoflake.ID(updated.ID).String())
-	if updated.AllowAllCommands != before.AllowAllCommands {
+	if slices.Contains(changed, "AllowAllCommands") {
 		e = e.Bool("allow_all", updated.AllowAllCommands)
 	}
 	e.Msg("workspace changed")
@@ -614,6 +617,33 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 	}, nil
 }
 
+// changedSettings names the settings that differ between a workspace as read
+// and as asked for: the only ones an update writes, so that it puts back
+// nothing that changed, and was not asked for, in between.
+func changedSettings(before, after model.Workspace) []string {
+	var changed []string
+	for _, f := range []struct {
+		column  string
+		changed bool
+	}{
+		{"Name", before.Name != after.Name},
+		{"Description", before.Description != after.Description},
+		{"AllowAllCommands", before.AllowAllCommands != after.AllowAllCommands},
+		{"ClearContextDefault", before.ClearContextDefault != after.ClearContextDefault},
+		{"SelfLearningLoopNote", before.SelfLearningLoopNote != after.SelfLearningLoopNote},
+		{"InputSendDelaySeconds", before.InputSendDelaySeconds != after.InputSendDelaySeconds},
+		{"WorkingDirectory", before.WorkingDirectory != after.WorkingDirectory},
+		{"NotificationSettings", !reflect.DeepEqual(normalizeSetting(before.NotificationSettings), normalizeSetting(after.NotificationSettings))},
+		{"AutoAllowedTools", !reflect.DeepEqual(normalizeSetting(before.AutoAllowedTools), normalizeSetting(after.AutoAllowedTools))},
+		{"Icon", before.Icon != after.Icon},
+	} {
+		if f.changed {
+			changed = append(changed, f.column)
+		}
+	}
+	return changed
+}
+
 func (c *controller) UpdateWorkspaceAutoAllowedTools(ctx context.Context, req entity.UpdateWorkspaceAutoAllowedToolsRequest) error {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	m, err := c.repository.GetWorkspace(ctx, req.WorkspaceID, uid)
@@ -630,7 +660,7 @@ func (c *controller) UpdateWorkspaceAutoAllowedTools(ctx context.Context, req en
 	b, _ := json.Marshal(req.Tools)
 	m.AutoAllowedTools = datatypes.JSON(b)
 	m.UpdatedAt = time.Now()
-	_, err = c.repository.UpdateWorkspace(ctx, m)
+	_, err = c.repository.UpdateWorkspace(ctx, m, "AutoAllowedTools")
 	if err == nil {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionWorkspaceUpdate,

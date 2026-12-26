@@ -897,6 +897,9 @@ type (
 		ChosenEffort     string
 		ChosenMode       string
 		UserID           string
+		// KeepRunSettings writes the title, body and schedule alone: the
+		// assignee, the switches and the agent choice above are not read.
+		KeepRunSettings bool
 	}
 
 	UpdateScheduledTaskResponse struct {
