@@ -24,7 +24,7 @@ jobs:
           set -euo pipefail
           uses=$(find .github -name '*.yml' -o -name '*.yaml' | xargs yq -N \
             '.. | select(tag == "!!map" and has("uses")) | .uses | filename + ": " + . + " # " + line_comment')
-          bad=$(grep -vE ': (\./.*|[^@ ]+@[0-9a-f]{40} # v[0-9].*)$' <<< "$uses" || true)
+          bad=$(grep -vE '^[^:]+: (\./[^ ]* # .*|[^@ ]+@[0-9a-f]{40} # v[0-9].*)$' <<< "$uses" || true)
           if [ -n "$bad" ]; then
             echo "::error::Pin each action to a full commit: uses: owner/action@<40 characters> # v1.2.3"
             echo "$bad"
