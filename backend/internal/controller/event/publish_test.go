@@ -27,6 +27,7 @@ import (
 func TestPublishAnswersForWhatItMade(t *testing.T) {
 	errStore := errors.New("the connection broke")
 	errCommit := errors.Join(base.ErrCommit, errStore)
+	errSilent := errors.New("no answer before the look's time is up")
 	everything := []string{"tasks", "told", "add-on"}
 	for name, tc := range map[string]struct {
 		list, store error
@@ -42,6 +43,8 @@ func TestPublishAnswersForWhatItMade(t *testing.T) {
 		"the commit failed":                   {store: errCommit, looks: []error{base.ErrNotFound}, want: errStore},
 		"the commit's reply was lost":         {store: errCommit, looks: []error{nil}, made: everything},
 		"and the database came back":          {store: errCommit, looks: []error{errRead, errRead, nil}, made: everything},
+		"and the commit landed late":          {store: errCommit, looks: []error{base.ErrNotFound, base.ErrNotFound, nil}, made: everything},
+		"and a look got no answer":            {store: errCommit, looks: []error{errSilent, nil}, made: everything},
 		"and it did not":                      {store: errCommit, looks: []error{errRead}, want: ErrUnknown},
 	} {
 		// In a bubble, where waiting takes no time.
@@ -66,9 +69,13 @@ func TestPublishAnswersForWhatItMade(t *testing.T) {
 					return tc.store
 				}).MaxTimes(1)
 				looks := 0
-				repo.EXPECT().SystemGetTask(gomock.Any(), int64(111)).DoAndReturn(func(context.Context, int64) (model.Task, error) {
+				repo.EXPECT().SystemGetTask(gomock.Any(), int64(111)).DoAndReturn(func(ctx context.Context, _ int64) (model.Task, error) {
 					looks++
-					return model.Task{}, tc.looks[min(looks, len(tc.looks))-1]
+					err := tc.looks[min(looks, len(tc.looks))-1]
+					if err == errSilent {
+						<-ctx.Done()
+					}
+					return model.Task{}, err
 				}).AnyTimes()
 				ps.EXPECT().Publish(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
 					made = append(made, "told")
