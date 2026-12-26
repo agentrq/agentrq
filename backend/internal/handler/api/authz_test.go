@@ -167,6 +167,13 @@ func TestAddOnRoutesMustBeAskable(t *testing.T) {
 		"unnamed, core's path":   {func(r fiber.Router) { r.Get("/core", ok); r.Get("/x", ok).Name("x:read") }, "the route GET /api/v1/core has no name"},
 		"unnamed, on every verb": {func(r fiber.Router) { r.All("/a", ok) }, "has no name"},
 		"part of a segment":      {func(r fiber.Router) { r.Get("/pano/:id.md", ok).Name("a:read") }, "with part of a segment"},
+		"a server's route again": {func(r fiber.Router) { r.Get("/later", ok).Name("a:read") }, `the route GET /api/v1/later is taken, and naming it "a:read" would rename it`},
+		"a path the server has":  {func(r fiber.Router) { r.Get("/core", ok).Name("a:read") }, ""},
+		"a mounted app": {func(r fiber.Router) {
+			sub := fiber.New()
+			sub.Get("/x", ok)
+			r.Use("/notes", sub)
+		}, "an app is mounted at /api/v1/notes"},
 	} {
 		app := fiber.New()
 		h := &handler{router: app.Group("/api/v1")}
@@ -181,5 +188,58 @@ func TestAddOnRoutesMustBeAskable(t *testing.T) {
 	h := &handler{router: fiber.New()}
 	if err := h.addAddOnRoutes(nil, []AddOnRoutes{{AddOn: "drafts", Add: func(r fiber.Router) { r.Get("/a", ok) }}}); err != nil {
 		t.Error(err)
+	}
+}
+
+type identified struct {
+	auth.Authenticator
+	org int64
+	err error
+}
+
+func (i *identified) Identify(_ context.Context, who auth.Identity) (auth.Identity, error) {
+	who.OrganizationID = i.org
+	return who, i.err
+}
+
+// An open stream is asked about with the organization the person is in by
+// then, not the one they had when it opened.
+func TestStreamRecheck(t *testing.T) {
+	var asked []addon.AuthzRequest
+	answer := true
+	authn := &identified{org: 9}
+	h := &handler{authn: authn}
+	app := fiber.New()
+	var recheck func(context.Context) error
+	app.Get("/x", func(c fiber.Ctx) error {
+		recheck = h.streamRecheck(c, auth.Identity{UserID: monoflake.ID(5).String(), OrganizationID: 1}, 10)
+		return nil
+	}).Name("workspace_stream:read")
+	open := func() {
+		t.Helper()
+		if _, err := app.Test(httptest.NewRequest(http.MethodGet, "/x", nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open()
+	if recheck != nil {
+		t.Fatal("asked again without an add-on")
+	}
+	h.authz = authz.New(&addon.Authz{Check: func(_ context.Context, r addon.AuthzRequest) (bool, error) {
+		asked = append(asked, r)
+		return answer, nil
+	}}, 0)
+	open()
+	want := addon.AuthzRequest{UserID: 5, OrganizationID: 9, Scope: "workspace_stream:read", ObjectType: addon.ObjectWorkspace, ObjectID: 10}
+	if err := recheck(t.Context()); err != nil || len(asked) != 1 || asked[0] != want {
+		t.Errorf("asked %+v %v", asked, err)
+	}
+	answer = false
+	if err := recheck(t.Context()); !errors.Is(err, authz.ErrForbidden) {
+		t.Errorf("a no: %v", err)
+	}
+	authn.err = auth.ErrUnavailable
+	if err := recheck(t.Context()); !errors.Is(err, auth.ErrUnavailable) {
+		t.Errorf("who they are, unanswered: %v", err)
 	}
 }

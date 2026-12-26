@@ -17,6 +17,8 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
 const (
@@ -604,4 +606,86 @@ func TestTheSocketClosesForAPersonKeptOut(t *testing.T) {
 	if ne, ok := err.(interface{ Timeout() bool }); err == nil || ok && ne.Timeout() {
 		t.Errorf("the socket stayed open: %v", err)
 	}
+}
+
+// A share an add-on refuses is neither made nor kept, and one it cannot answer
+// about is left.
+func TestASharedSiteIsAskedAbout(t *testing.T) {
+	store := newMemStore()
+	const before, kept, other = "https://before.example.com", "https://kept.example.com", "https://other.example.com"
+	for origin, s := range map[string]Share{
+		before: {UserID: testUser, WorkspaceID: testWorkspace, Origin: before, BrowserID: "b1"},
+		kept:   {UserID: testUser, WorkspaceID: 71, Origin: kept, BrowserID: "b1"},
+		// Another browser's share is its own socket's to ask about.
+		other: {UserID: testUser, WorkspaceID: testWorkspace, Origin: other, BrowserID: "b2"},
+	} {
+		store.shares[origin] = s
+	}
+	var mu sync.Mutex
+	answers := map[int64]error{}
+	answer := func(workspaceID int64, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		answers[workspaceID] = err
+	}
+	answer(testWorkspace, authz.ErrForbidden)
+	answer(71, authz.ErrUnavailable)
+	r := newRig(t, store, func(h *Handler) {
+		h.RecheckPeriod = 10 * time.Millisecond
+		h.MayShare = func(_ context.Context, req *http.Request, userID, workspaceID int64) error {
+			if req.URL.Query().Get("browser") != "b1" || userID != testUser {
+				t.Errorf("asked for %d, %s", userID, req.URL)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			return answers[workspaceID]
+		}
+	})
+	ws, first := r.dial(t)
+	if len(first.Shares) != 3 {
+		t.Fatalf("shares: %+v", first.Shares)
+	}
+	// The one made before the no is removed at once, and the browser told.
+	if f := next(t, ws); f.Type != FrameRefused || f.Origin != before || f.Error != authz.ErrForbidden.Error() {
+		t.Fatalf("got %+v", f)
+	}
+	if f := next(t, ws); f.Type != FrameShares || len(f.Shares) != 2 {
+		t.Fatalf("got %+v", f)
+	}
+	if _, unshared := r.hooks(); len(unshared) != 1 || unshared[0] != (hookCall{testUser, testWorkspace, before}) {
+		t.Errorf("unshared %+v", unshared)
+	}
+
+	for _, want := range []error{authz.ErrForbidden, authz.ErrUnavailable} {
+		origin, workspace := "https://new.example.com", wsID
+		if want == authz.ErrUnavailable {
+			workspace = monoflake.ID(71).String()
+		}
+		send(t, ws, announce(origin, workspace, Tool{Name: "t", Description: "d"}))
+		if f := next(t, ws); f.Type != FrameRefused || f.Error != want.Error() {
+			t.Errorf("got %+v, want %v", f, want)
+		}
+		if _, ok := store.get(origin); ok {
+			t.Errorf("shared, though %v", want)
+		}
+	}
+	for _, origin := range []string{kept, other} {
+		if _, ok := store.get(origin); !ok {
+			t.Errorf("%s was removed", origin)
+		}
+	}
+
+	// A store that fails leaves the share for the next time.
+	store.mu.Lock()
+	store.fail["Delete"] = true
+	store.mu.Unlock()
+	answer(71, authz.ErrForbidden)
+	time.Sleep(50 * time.Millisecond)
+	if _, ok := store.get(kept); !ok {
+		t.Fatal("removed, though the store failed")
+	}
+	store.mu.Lock()
+	store.fail["Delete"] = false
+	store.mu.Unlock()
+	eventually(t, func() bool { _, ok := store.get(kept); return !ok })
 }

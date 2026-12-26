@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/mustafaturan/monoflake"
-
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
@@ -28,6 +26,7 @@ const (
 	scopeAccountStream   = "stream:read"
 	scopeWorkspaceStream = "workspace_stream:read"
 	scopeTerminal        = "session_terminal:attach"
+	scopeSiteShare       = "workspace_site:share"
 )
 
 // checkOneAuthorizes refuses a config with two add-ons on that decide what a
@@ -79,6 +78,27 @@ func streamQuestion(workspaceID int64) (string, []authz.Object) {
 	return scopeWorkspaceStream, []authz.Object{{Type: addon.ObjectWorkspace, ID: workspaceID}}
 }
 
+// asPerson asks, on a door outside the REST routes, whether who may do what
+// scope names to the objects. Who they are is asked afresh, as the add-on that
+// signs people in may have moved them since the door opened. A no is audited
+// as r's.
+func asPerson(checker *authz.Checker, authn auth.Authenticator, r *http.Request, who auth.Identity, scope string, objects []authz.Object) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		now, err := authn.Identify(ctx, who)
+		if errors.Is(err, auth.ErrUnavailable) {
+			return fmt.Errorf("%w: %w", authz.ErrUnavailable, err)
+		}
+		if err != nil {
+			return err
+		}
+		refused, err := checker.Allow(ctx, now, scope, objects...)
+		if errors.Is(err, authz.ErrForbidden) {
+			authz.Refused(r, audit.RequestSourceAPI, now.UserID, scope, refused)
+		}
+		return err
+	}
+}
+
 // terminalAllowed asks about a terminal a person is attaching to, as the
 // session's workspace and its machine, and answers the watch an open one
 // keeps; nil without an add-on that decides.
@@ -87,29 +107,31 @@ func terminalAllowed(checker *authz.Checker, authn auth.Authenticator, accounts 
 		return nil
 	}
 	return func(r *http.Request, userID, workspaceID, machineID int64) (machine.Watch, error) {
-		// Asked afresh each time: a ticket names the person by id alone.
-		ask := func(ctx context.Context) (authz.Object, error) {
-			who, err := identityOf(ctx, accounts, userID)
-			if err != nil {
-				return authz.Object{}, err
-			}
-			if who, err = authn.Identify(ctx, who); err != nil {
-				return authz.Object{}, fmt.Errorf("%w: %w", authz.ErrUnavailable, err)
-			}
-			return checker.Allow(ctx, who, scopeTerminal, handlerapi.SessionObjects(workspaceID, machineID)...)
-		}
-		if refused, err := ask(r.Context()); err != nil {
-			if errors.Is(err, authz.ErrForbidden) {
-				authz.Refused(r, audit.RequestSourceAPI, monoflake.ID(userID).String(), scopeTerminal, refused)
-			}
+		// A ticket names the person by id alone.
+		who, err := identityOf(r.Context(), accounts, userID)
+		if err != nil {
 			return nil, err
 		}
-		return func(ctx context.Context, also <-chan struct{}) <-chan struct{} {
-			return checker.Watch(ctx, also, func(ctx context.Context) error {
-				_, err := ask(ctx)
-				return err
-			})
-		}, nil
+		ask := asPerson(checker, authn, r, who, scopeTerminal, handlerapi.SessionObjects(workspaceID, machineID))
+		if err := ask(r.Context()); err != nil {
+			return nil, err
+		}
+		return func(ctx context.Context, also <-chan struct{}) <-chan struct{} { return checker.Watch(ctx, also, ask) }, nil
+	}
+}
+
+// shareAllowed asks about a website a person shares into a workspace from the
+// extension; nil without an add-on that decides.
+func shareAllowed(checker *authz.Checker, authn auth.Authenticator, accounts userFinder) func(ctx context.Context, r *http.Request, userID, workspaceID int64) error {
+	if checker == nil {
+		return nil
+	}
+	return func(ctx context.Context, r *http.Request, userID, workspaceID int64) error {
+		who, err := identityOf(ctx, accounts, userID)
+		if err != nil {
+			return err
+		}
+		return asPerson(checker, authn, r, who, scopeSiteShare, []authz.Object{{Type: addon.ObjectWorkspace, ID: workspaceID}})(ctx)
 	}
 }
 

@@ -16,14 +16,12 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
@@ -882,7 +880,7 @@ func (h *handler) sseEvents() fiber.Handler {
 
 		ch := h.bus.Subscribe(workspaceID, userID)
 		who, _ := c.Locals(_localIdentity).(auth.Identity)
-		scope := c.Endpoint().Name
+		recheck := h.streamRecheck(c, who, workspaceID)
 
 		// Use Fiber's streaming response
 		c.RequestCtx().SetBodyStreamWriter(func(w *bufio.Writer) {
@@ -892,10 +890,7 @@ func (h *handler) sseEvents() fiber.Handler {
 			// The mux's stream does the same; a trailing slash or another
 			// letter case in the address ends up here.
 			keptOut := auth.AuthenticatorOr(h.authn, h.tokenSvc).Watch(ctx, func(context.Context) (auth.Identity, error) { return who, nil })
-			keptOut = h.authz.Watch(ctx, keptOut, func(ctx context.Context) error {
-				_, err := h.authz.Allow(ctx, who, scope, authz.Object{Type: addon.ObjectWorkspace, ID: workspaceID})
-				return err
-			})
+			keptOut = h.authz.Watch(ctx, keptOut, recheck)
 			streamEvents(w, workspaceIDParam, ch, keptOut, 30*time.Second)
 		})
 		return nil

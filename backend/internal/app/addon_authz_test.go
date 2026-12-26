@@ -70,13 +70,15 @@ func (a accountsFake) FindUserByID(context.Context, int64) (entity.User, error) 
 	return entity.User{Email: a.email}, a.err
 }
 
+// identifier answers who the person is, in organization org.
 type identifier struct {
 	auth.Authenticator
+	org int64
 	err error
 }
 
-func (i identifier) Identify(_ context.Context, who auth.Identity) (auth.Identity, error) {
-	who.OrganizationID = 7
+func (i *identifier) Identify(_ context.Context, who auth.Identity) (auth.Identity, error) {
+	who.OrganizationID = i.org
 	return who, i.err
 }
 
@@ -91,7 +93,7 @@ func TestTerminalAllowed(t *testing.T) {
 		return answer, nil
 	}}, 0)
 	accounts := &accountsFake{email: "a@example.com"}
-	authn := &identifier{}
+	authn := &identifier{org: 7}
 	allowed := terminalAllowed(checker, authn, accounts)
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
 
@@ -107,6 +109,11 @@ func TestTerminalAllowed(t *testing.T) {
 	close(also)
 	<-watch(t.Context(), also)
 
+	// An open one is asked with the organization they are in by then.
+	asked, authn.org = nil, 8
+	if _, err := allowed(r, 3, 70, 11); err != nil || asked[0].OrganizationID != 8 {
+		t.Errorf("moved: %v %+v", err, asked)
+	}
 	answer = false
 	if _, err := allowed(r, 3, 70, 11); !errors.Is(err, authz.ErrForbidden) {
 		t.Errorf("a no: %v", err)
@@ -115,8 +122,35 @@ func TestTerminalAllowed(t *testing.T) {
 	if _, err := allowed(r, 3, 70, 11); !errors.Is(err, authz.ErrUnavailable) {
 		t.Errorf("who the person is, unanswered: %v", err)
 	}
+	// One kept out is answered as such, not as a question unanswered.
+	authn.err = addon.ErrNotSignedIn
+	if _, err := allowed(r, 3, 70, 11); !errors.Is(err, addon.ErrNotSignedIn) || errors.Is(err, authz.ErrUnavailable) {
+		t.Errorf("kept out: %v", err)
+	}
 	accounts.err = entity.ErrNotFound
 	if _, err := allowed(r, 3, 70, 11); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("no account: %v", err)
+	}
+}
+
+func TestShareAllowed(t *testing.T) {
+	if shareAllowed(nil, nil, nil) != nil {
+		t.Error("asked without an add-on")
+	}
+	var asked []addon.AuthzRequest
+	checker := authz.New(&addon.Authz{Check: func(_ context.Context, r addon.AuthzRequest) (bool, error) {
+		asked = append(asked, r)
+		return false, nil
+	}}, 0)
+	accounts := &accountsFake{email: "a@example.com"}
+	allowed := shareAllowed(checker, &identifier{org: 7}, accounts)
+	r := httptest.NewRequest(http.MethodGet, "/x", nil)
+	want := addon.AuthzRequest{UserID: 3, OrganizationID: 7, Scope: "workspace_site:share", ObjectType: addon.ObjectWorkspace, ObjectID: 70}
+	if err := allowed(t.Context(), r, 3, 70); !errors.Is(err, authz.ErrForbidden) || len(asked) != 1 || asked[0] != want {
+		t.Errorf("a no: %v, asked %+v", err, asked)
+	}
+	accounts.err = entity.ErrNotFound
+	if err := allowed(t.Context(), r, 3, 70); !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("no account: %v", err)
 	}
 }

@@ -1070,6 +1070,9 @@ func New(cfg Config) (*App, error) {
 		KeptOut:   keptOut(authn, crudCtrl),
 		OnShare:   countSiteShare(crudCtrl, true),
 		OnUnshare: countSiteShare(crudCtrl, false),
+		MayShare:  shareAllowed(checker, authn, crudCtrl),
+		// As the streams and terminals are asked again.
+		RecheckPeriod: recheckEvery,
 	})
 
 	// Native ACP v1, for acp-gateway in native mode.
@@ -1439,10 +1442,9 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		ticker := time.NewTicker(streamPingInterval)
 		defer ticker.Stop()
 		keptOut := authn.Watch(r.Context(), func(context.Context) (auth.Identity, error) { return who, nil })
-		keptOut = checker.Watch(r.Context(), keptOut, func(ctx context.Context) error {
-			_, err := checker.Allow(ctx, who, scope, objects...)
-			return err
-		})
+		if checker != nil {
+			keptOut = checker.Watch(r.Context(), keptOut, asPerson(checker, authn, r, who, scope, objects))
+		}
 
 		for {
 			select {

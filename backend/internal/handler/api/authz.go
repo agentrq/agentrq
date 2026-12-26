@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
@@ -87,8 +89,11 @@ func (h *handler) authzMiddleware() fiber.Handler {
 		refused, err := h.authz.Allow(ctx, SignedIn(c), route.Name, objects...)
 		switch {
 		case errors.Is(err, authz.ErrForbidden):
-			auditFailed(c, audit.AuthAccessDecide, "not_allowed").Str("scope", route.Name).
-				Str("object_type", string(refused.Type)).Str("object_id", monoflake.ID(refused.ID).String()).Msg("request refused")
+			line := auditFailed(c, audit.AuthAccessDecide, "not_allowed").Str("scope", route.Name)
+			if refused.Type != "" {
+				line = line.Str("object_type", string(refused.Type)).Str("object_id", monoflake.ID(refused.ID).String())
+			}
+			line.Msg("request refused")
 			c.Set(_headerContentType, _mimeJSON)
 			return c.Status(http.StatusForbidden).Send(mapper.FromMessageToHTTPResponse(authz.ErrForbidden.Error(), http.StatusForbidden))
 		case err != nil:
@@ -97,6 +102,33 @@ func (h *handler) authzMiddleware() fiber.Handler {
 			return c.Status(http.StatusServiceUnavailable).Send(mapper.FromMessageToHTTPResponse(authz.ErrUnavailable.Error(), http.StatusServiceUnavailable))
 		}
 		return c.Next()
+	}
+}
+
+// streamRecheck is the question about who's open event stream of a workspace,
+// asked while it is open: with who they are then, and a no audited. All it
+// keeps of c is copied, c being another request's by the time it is asked.
+func (h *handler) streamRecheck(c fiber.Ctx, who auth.Identity, workspaceID int64) func(ctx context.Context) error {
+	if h.authz == nil {
+		return nil
+	}
+	scope := c.Endpoint().Name
+	authn := auth.AuthenticatorOr(h.authn, h.tokenSvc)
+	r := &http.Request{
+		RemoteAddr: net.JoinHostPort(c.RequestCtx().RemoteIP().String(), "0"),
+		Header:     http.Header{"User-Agent": {strings.Clone(c.Get(fiber.HeaderUserAgent))}},
+	}
+	who.UserID = strings.Clone(who.UserID)
+	return func(ctx context.Context) error {
+		now, err := authn.Identify(ctx, who)
+		if err != nil {
+			return err
+		}
+		refused, err := h.authz.Allow(ctx, now, scope, authz.Object{Type: addon.ObjectWorkspace, ID: workspaceID})
+		if errors.Is(err, authz.ErrForbidden) {
+			authz.Refused(r, audit.RequestSourceAPI, now.UserID, scope, refused)
+		}
+		return err
 	}
 }
 
@@ -149,34 +181,60 @@ type AddOnRoutes struct {
 
 // addAddOnRoutes adds them after the server's own. With app, the server's, it
 // refuses a route no one could be asked about: one with no name for a scope,
-// or whose object is only a part of a segment.
+// one whose object is only a part of a segment, or a mounted app, whose routes
+// are listed only later. A route of the server's is never renamed.
 func (h *handler) addAddOnRoutes(app *fiber.App, routes []AddOnRoutes) error {
 	for _, r := range routes {
-		before := map[string]int{}
-		if app != nil {
-			for _, route := range app.GetRoutes(true) {
-				before[route.Method+" "+route.Path]++
-			}
-		}
-		r.Add(h.router)
 		if app == nil {
+			r.Add(h.router)
 			continue
 		}
-		for _, route := range app.GetRoutes(true) {
-			key := route.Method + " " + route.Path
-			// A method's routes are listed as they were added, so those past
-			// the count from before are this add-on's.
-			if before[key] > 0 {
-				before[key]--
-				continue
+		all, served := app.GetRoutes(), app.GetRoutes(true)
+		r.Add(h.router)
+		// Only a mounted app has no handler of its own.
+		added, _ := newRoutes(all, app.GetRoutes())
+		for _, route := range added {
+			if len(route.Handlers) == 0 {
+				return fmt.Errorf("add-on %s: an app is mounted at %s: add its routes one by one, each named by its scope", r.AddOn, route.Path)
 			}
+		}
+		added, renamed := newRoutes(served, app.GetRoutes(true))
+		for _, route := range renamed {
+			return fmt.Errorf("add-on %s: the route %s %s is taken, and naming it %q would rename it: use another path", r.AddOn, route.Method, route.Path, route.Name)
+		}
+		for _, route := range added {
 			if route.Name == "" {
-				return fmt.Errorf("add-on %s: the route %s has no name: name it by its scope, as in .Name(\"project:read\")", r.AddOn, key)
+				return fmt.Errorf("add-on %s: the route %s %s has no name: name it by its scope, as in .Name(\"project:read\")", r.AddOn, route.Method, route.Path)
 			}
 			if _, at := routeObject(route.Path); at > 0 && !wholeParam.MatchString(strings.Split(route.Path, "/")[at]) {
-				return fmt.Errorf("add-on %s: the route %s names its object with part of a segment: make the segment one parameter, such as :id", r.AddOn, key)
+				return fmt.Errorf("add-on %s: the route %s %s names its object with part of a segment: make the segment one parameter, such as :id", r.AddOn, route.Method, route.Path)
 			}
 		}
 	}
 	return nil
+}
+
+// newRoutes are the routes of after that before lacks, and those of before
+// that after names otherwise. A method's routes are listed as they were added,
+// and Fiber makes one of a method's last path added again, so a new name there
+// is that route's.
+func newRoutes(before, after []fiber.Route) (added, renamed []fiber.Route) {
+	names := map[string][]string{}
+	for _, route := range before {
+		key := route.Method + " " + route.Path
+		names[key] = append(names[key], route.Name)
+	}
+	for _, route := range after {
+		key := route.Method + " " + route.Path
+		was := names[key]
+		if len(was) == 0 {
+			added = append(added, route)
+			continue
+		}
+		names[key] = was[1:]
+		if route.Name != was[0] {
+			renamed = append(renamed, route)
+		}
+	}
+	return added, renamed
 }

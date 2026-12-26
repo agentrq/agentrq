@@ -478,21 +478,23 @@ hold each person to what is theirs, so a yes opens nothing they refuse.
 - **Root is never asked about**, nor is reading who is signed in or signing out.
 - **Beside the REST API**, the check is asked about the event streams
   (`stream:read`, `workspace_stream:read`), a terminal
-  (`session_terminal:attach`), and allowing an app into a workspace
-  (`workspace_token:read`) or the account (`supervisor_token:create`). An open
-  stream or terminal is asked about again, and closes within a minute of a no;
-  an error leaves it open. The Chrome extension's socket is asked about once,
-  as its ticket is made (`browser_ticket:create`).
+  (`session_terminal:attach`), a website shared into a workspace from the
+  Chrome extension (`workspace_site:share`), and allowing an app into a
+  workspace (`workspace_token:read`) or the account (`supervisor_token:create`).
+  An open stream or terminal is asked about again, with the organization the
+  person is in by then, and closes within a minute of a no; a share is removed
+  the same way. An error leaves them as they are.
 - MCP and agent tokens, machine enrolment, public webhooks, the public links of
   files and the admins' pages are not asked about.
 - While the add-on is on but does not run, without its license or an add-on it
   needs, nothing is asked: everyone can do what they could without it.
 - **An add-on names each of its signed-in routes by its scope**, with Fiber's
   `Name`, as in `r.Get("/notes", list).Name("note:list")`, whether or not any
-  add-on decides. The server does not start with one unnamed. A route under a
-  prefix above is asked about that object, so its parameter must be a whole
-  segment. Middleware added with `Use` that answers a request itself is not
-  asked about.
+  add-on decides. The server does not start with one unnamed, with a mounted
+  `*fiber.App`, or with one that names a route of the server's again. A route
+  under a prefix above is asked about that object, so its parameter must be a
+  whole segment. Middleware added with `Use` that answers a request itself is
+  not asked about.
 - A route whose request names several objects asks about the rest itself, with
   `h.Authorize(ctx, addon.AuthzRequest{...})`.
 

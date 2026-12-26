@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -195,10 +196,51 @@ func TestAnAddOnRefusesOneWorkspace(t *testing.T) {
 		t.Errorf("audit lines %q", got)
 	}
 
+	// A website is shared into the workspace the check allows, and not the
+	// one it refuses.
+	code, ticket := s.Call(alice, http.MethodPost, "/browser/ticket", "")
+	var issued struct{ Ticket string }
+	if err := json.Unmarshal([]byte(ticket), &issued); err != nil || code/100 != 2 {
+		t.Fatalf("a browser ticket: %d %s", code, ticket)
+	}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	ws, _, err := (&websocket.Dialer{}).Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/browser/connect?browser=b1&ticket="+url.QueryEscape(issued.Ticket),
+		http.Header{"Host": {strings.TrimPrefix(Origin, "http://")}})
+	s.must(err)
+	defer ws.Close()
+	answer := func() (frame struct{ Type, Origin, Error string }) {
+		_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+		s.must(ws.ReadJSON(&frame))
+		return frame
+	}
+	answer() // the shares
+	for _, share := range []struct {
+		origin    string
+		workspace int64
+	}{{"https://no.example.com", api}, {"https://not-a-site", 0}} {
+		s.must(ws.WriteJSON(map[string]any{"type": "announce", "origin": share.origin, "workspaceId": b62(share.workspace), "tools": []any{}}))
+		if f := answer(); f.Type != "refused" || f.Origin != share.origin || share.workspace == api && f.Error != "you are not allowed to do this" {
+			t.Errorf("sharing into %s: %+v", b62(share.workspace), f)
+		}
+	}
+
 	// The terminal's machine is asked about after its workspace.
 	g.refuse(refuses(addon.ObjectMachine, machineID), nil)
 	if got := at("/api/v1/sessions/"+b62(sessionID)+"/terminal", token); got.StatusCode != http.StatusForbidden {
 		t.Errorf("a terminal on a refused machine: %d", got.StatusCode)
+	}
+
+	// A refusal about no object names none.
+	g.refuse(func(r addon.AuthzRequest) bool { return r.ObjectType == "" }, nil)
+	s.Call(alice, http.MethodGet, "/workspaces", "")
+	lines := s.Log()
+	last := len(lines) - 1
+	for last >= 0 && lines[last]["action"] != "auth.access.decide" {
+		last--
+	}
+	if last < 0 || lines[last]["scope"] != "workspace:list" || lines[last]["object_type"] != nil || lines[last]["object_id"] != nil {
+		t.Errorf("the audit line of a refused list: %v", lines[max(last, 0)])
 	}
 
 	// The account's doors, which name no object.
@@ -270,6 +312,10 @@ func TestAnOpenStreamIsClosedOnANo(t *testing.T) {
 			t.Errorf("%s was not closed: %v", path, err)
 		}
 		res.Body.Close()
+	}
+	// Each was closed once, and says so.
+	if got := s.audited("auth.access.decide"); len(got) != 3 {
+		t.Errorf("audit lines of the closed streams: %q", got)
 	}
 }
 
