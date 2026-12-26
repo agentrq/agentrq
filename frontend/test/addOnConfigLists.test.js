@@ -192,6 +192,15 @@ describe('a list an add-on describes', () => {
     expect(ids).toEqual(['user', 'apiKey', 'extra'])
   })
 
+  // jsdom lays nothing out: the hidden input of an upload is absolute, and is
+  // held by the panel that scrolls, not by the page.
+  it("keeps an upload's hidden input inside the panel that scrolls", async () => {
+    const { el } = await open({ sources: [source('one')] })
+    const panel = q(el, 'config-panel')
+    expect(panel.querySelector('input[type="file"].sr-only')).not.toBeNull()
+    expect([...panel.classList]).toEqual(expect.arrayContaining(['relative', 'overflow-y-auto']))
+  })
+
   it('is edited block by block, each named by its title field and its secret hidden', async () => {
     const { el, save } = await open({ sources: [source('one')] })
     const list = q(el, 'config-list')

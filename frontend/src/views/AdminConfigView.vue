@@ -78,8 +78,10 @@
           </div>
 
           <section v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
-            class="flex-1 min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm">
-            <!-- The panel scrolls; its Cancel and Save stay at its bottom. -->
+            class="relative flex-1 min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm">
+            <!-- The panel scrolls; its Cancel and Save stay at its bottom. It is
+                 relative, or a field's hidden file input makes the whole page
+                 scroll, the title with it. -->
             <div class="p-4 sm:p-8 flex flex-col gap-6 min-h-full">
             <header class="pb-6 border-b border-gray-100 dark:border-zinc-800">
               <div class="flex items-start justify-between gap-4">
