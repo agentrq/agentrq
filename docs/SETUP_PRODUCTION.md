@@ -5,7 +5,7 @@
 ## Pre-Deployment Checklist
 
 - [ ] Public domain registered and DNS configured
-- [ ] Google OAuth2 credentials created
+- [ ] Google OAuth2 credentials created (optional)
 - [ ] PostgreSQL database (external or Docker Compose service)
 - [ ] Backup strategy planned
 - [ ] Ports 80 and 443 of the server reachable from the internet (it obtains its own certificate)
@@ -21,9 +21,12 @@ bash scripts/setup.sh production
 Will prompt you for:
 - Domain name
 - Email for Let's Encrypt
-- Google OAuth credentials
 - PostgreSQL connection details (optional)
 - Slack integration (optional)
+
+It also makes the root access token, which signs you in, and prints it. Google
+sign-in is optional: add its client to `.env` before the first start, or on
+`/admin/config`, under Auth.
 
 ### Where the settings live
 
@@ -332,7 +335,7 @@ any domain that is not on the internet.
 2. In two directories of this checkout, `us` and `eu`, copy
    `docker-compose.yml` and run `bash ../scripts/setup.sh production` in each
    (it writes `.env` where it is run), with
-   domain `example.test`, leaving the Google prompts empty: region `us`, home,
+   domain `example.test`: region `us`, home,
    in one, and `eu`, not home, in the other. It turns on the server's own TLS,
    with `PORT=80`.
 
@@ -416,18 +419,21 @@ each other's updates.
 
 ## Security Hardening
 
-### 1. Disable Root Login
+### 1. Root Sign-in
 
-Only while people sign in another way. From the next minor release a server
-without AgentRQ Pro has no other: keep it on there, with a strong token.
+A server without an add-on that signs people in always has root sign-in on, so
+its token is what keeps it: make a long one of your own
+(`openssl rand -hex 24`) and keep it secret.
 
-Before the first start, make sure in `.env`:
+With such an add-on (AgentRQ Pro's), turn root sign-in off once people sign in
+through it. Before the first start, make sure in `.env`:
 ```env
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
 ```
 
 After it the stored setting wins, so turn off **Root login enabled** at
-`/admin/config`, under Auth, and restart.
+`/admin/config`, under Auth, and restart. Before v0.31.0 the setting counts
+without an add-on too: keep it on there unless people sign in another way.
 
 While it is on, an address that sent a wrong token waits 10 minutes before it
 may try again. The admin sign-in has the same wait, after a right token too.
@@ -697,7 +703,7 @@ Every file is kept at a key that names its workspace and task, or its account an
 
 **Admins.** Whoever signs in to `/admin/login` with the root access token is the superadmin. To let others use the admin pages without that token, open `/admin/admins` as the superadmin, turn on **OIDC Config** with your identity provider's issuer URL, client ID and client secret, and add each person's email under **Admin Users**. Register `<AGENTRQ_BASE_URL>/auth/admin/oidc/callback` with the provider first (in a home region, also the same path at `app.<domain>`; the page lists every address to register). The issuer must publish an OpenID Connect discovery document with a userinfo endpoint, and its userinfo must say `email_verified`: an email it has not verified is refused. Microsoft Entra ID does not send that, so it cannot be used here directly. Only an email on the list can sign in, and deleting an admin signs them out at once and erases their email address, leaving a record with only their id and dates. An admin can do everything the superadmin can, except add or delete admins and change the provider. These settings take effect without a restart, and turning the provider off or replacing it signs out everyone it signed in. Keep the root access token set to a value of your own: it signs the admin sessions, so without one nobody can sign in, the admins who use your provider included. Every admin line of the audit log carries the admin's role (`actor`) and id (`user_id`); the superadmin's id is `00000000001`.
 
-> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
+> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. The upgrade turns that sign-in on by itself. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
 
 **Sign-in providers.** Besides Google and GitHub, any OAuth2 provider whose userinfo endpoint answers with the OpenID Connect claims (`email`, `email_verified`, `name`, `picture`) can be added on `/admin/config`, under Auth. Its callback URL is `<baseUrl>/api/v1/auth/oauth2/<id>/callback`, and in a home region also the same path at `app.<domain>` ([step 5](#5-sign-in-providers)); and a sign-in whose email the provider has not verified is refused. An icon uploaded for its button is cropped square and resized to a 40×40 PNG, kept under `login-icons/` in the bucket when `AGENTRQ_S3_BUCKET` is set, and in the storage directory otherwise. A new provider shows on the sign-in page once the server restarts.
 

@@ -116,7 +116,7 @@
               No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.
             </p>
 
-            <a v-if="!admin && googleLoginEnabled && (authConfig?.addOnSignIn || !rootLoginEnabled)" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"
+            <a v-if="!admin && showGoogle" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"
               class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
               <svg width="20" height="20" viewBox="0 0 24 24">
                 <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
@@ -157,7 +157,7 @@
               Continue with {{ adminOidc.name }}
             </a>
 
-            <div v-if="admin ? adminOidc : rootLoginEnabled" class="relative py-4">
+            <div v-if="admin ? adminOidc : rootLoginEnabled && anyProvider" class="relative py-4">
               <div class="absolute inset-0 flex items-center">
                 <div class="w-full border-t border-gray-100 dark:border-zinc-800"></div>
               </div>
@@ -167,7 +167,8 @@
             </div>
 
             <p v-if="rootClosed" data-test="root-closed" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center wrap-anywhere">
-              {{ admin ? 'The admin pages are' : 'Root sign-in is' }} closed until this server's operator sets AGENTRQ_AUTH_ROOT_ACCESS_TOKEN to a value of their own, such as one made with <code class="font-mono text-xs whitespace-nowrap text-gray-900 dark:text-zinc-50">openssl rand -hex 24</code>.
+              <template v-if="admin || anyProvider">{{ admin ? 'The admin pages are' : 'Root sign-in is' }} closed until this server's operator sets AGENTRQ_AUTH_ROOT_ACCESS_TOKEN to a value of their own, such as one made with <code class="font-mono text-xs whitespace-nowrap text-gray-900 dark:text-zinc-50">openssl rand -hex 24</code>.</template>
+              <template v-else>Nobody can sign in: AGENTRQ_AUTH_ROOT_ACCESS_TOKEN is not set, or is a public example. Set it to a secret (<code class="font-mono text-xs whitespace-nowrap text-gray-900 dark:text-zinc-50">openssl rand -hex 24</code>) and restart.</template>
             </p>
 
             <form v-else-if="admin || rootLoginEnabled" @submit.prevent="admin ? submitAdminLogin() : submitRootLogin()" class="space-y-4">
@@ -245,8 +246,10 @@ const allowedRedirectDomains = ref([])
 const redirect = computed(() => loginRedirect(rawRedirect, window.location.origin, allowedRedirectDomains.value))
 const rootLoginEnabled = ref(false)
 const githubLoginEnabled = ref(false)
-// Shown unless the server says Google has no client: an older one says nothing.
-const googleLoginEnabled = ref(true)
+// Null from a server older than the desktop app that says nothing.
+const googleLoginEnabled = ref(null)
+// Such a server has its Google button hidden while root login is on.
+const showGoogle = computed(() => googleLoginEnabled.value ?? !rootLoginEnabled.value)
 // Sign-in providers the operator added, each { id, name, iconUrl }.
 const oauth2Providers = ref([])
 // Icons that failed to load, such as in the desktop app, show a key instead.
@@ -260,8 +263,9 @@ const adminOidc = ref(null)
 // The server has no usable root access token, so nothing it opens can be used.
 const rootClosed = ref(false)
 const loadingConfig = ref(true)
+const anyProvider = computed(() => showGoogle.value || githubLoginEnabled.value || oauth2Providers.value.length > 0 || addOnSignIns.value.length > 0)
 // A server with no provider and no root sign-in: nothing to offer but why.
-const noSignIn = computed(() => !props.admin && !rootLoginEnabled.value && !rootClosed.value && !googleLoginEnabled.value && !githubLoginEnabled.value && !oauth2Providers.value.length && !addOnSignIns.value.length)
+const noSignIn = computed(() => !props.admin && !rootLoginEnabled.value && !rootClosed.value && !anyProvider.value)
 
 // The desktop app is one profile at one server's address: another region is
 // reached by moving the profile there, never by leaving for the browser.
