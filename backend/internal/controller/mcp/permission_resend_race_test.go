@@ -156,3 +156,82 @@ func TestReplayWaitsAndGivesTheNewestAnswerHeld(t *testing.T) {
 		}
 	})
 }
+
+// A replay that waited while the person's answer was given has nothing left to
+// give: what waits under the id by then is a new question.
+func TestReplayThatWaitedGivesNoOldAnswer(t *testing.T) {
+	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		ps, _, _ := raceServer(t, nil)
+		link := attachLink(ps, "sess-1")
+		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-n", "Read"))
+		if !ps.claimVerdict("req-n") {
+			t.Fatal("could not claim a request nobody is answering")
+		}
+		go func() { _ = ps.sendVerdict(ctx, 42, "req-n", "allow", verdictReplayed, "") }()
+		synctest.Wait()
+		ps.cleanupRequest("req-n") // the verdict under way was taken
+		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-n", "Read"))
+		ps.releaseVerdict("req-n")
+		synctest.Wait()
+		if _, _, got := link.recorded(); len(got) != 0 {
+			t.Errorf("the new question got %v, want nobody's answer", got)
+		}
+		if waits := ps.askedBy("req-n"); waits != "sess-1" {
+			t.Errorf("the new question waits on %q, want sess-1", waits)
+		}
+	})
+}
+
+// A request repeated on the connection that is just being answered is not
+// asked about again.
+func TestRepeatedOnTheConnectionBeingAnswered(t *testing.T) {
+	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		ps, _, cards := raceServer(t, nil)
+		link := &raceLink{fakeLink: &fakeLink{id: "sess-1"}}
+		link.during = func() bool {
+			go ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-p", "Read"))
+			synctest.Wait()
+			return true
+		}
+		ps.AttachAgentLink(link)
+		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-p", "Read"))
+		if err := ps.SendPermissionVerdict(ctx, 42, "req-p", "allow"); err != nil {
+			t.Errorf("SendPermissionVerdict returned %v, want it delivered", err)
+		}
+		synctest.Wait()
+		if *cards != 1 {
+			t.Errorf("the person was asked %d times, want once", *cards)
+		}
+	})
+}
+
+// A request whose connection drops while it waits is still asked about.
+func TestResentThenDroppedIsStillAsked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ps, _, _ := raceServer(t, nil)
+		asked := 0
+		ps.reply = func(ctx context.Context, _, _ string, _ []entity.Attachment, _ any) (int64, error) {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			asked++
+			return int64(700 + asked), nil
+		}
+		ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+			ctx, drop := context.WithCancel(context.Background())
+			go ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-q", "Read"))
+			synctest.Wait()
+			drop()
+			return true
+		}})
+		ctx := context.Background()
+		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-q", "Read"))
+		_ = ps.SendPermissionVerdict(ctx, 42, "req-q", "deny")
+		synctest.Wait()
+		if asked != 2 || ps.askedBy("req-q") != "sess-2" {
+			t.Errorf("asked %d times and it waits on %q, want a card for sess-2", asked, ps.askedBy("req-q"))
+		}
+	})
+}

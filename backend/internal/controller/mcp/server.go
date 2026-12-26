@@ -2608,6 +2608,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 		zlog.Debug().Str("method", method).Msg("MCP incoming")
 		if method == "notifications/claude/channel/permission_request" {
 			ps.emitTelemetry(ctx, ActionMCPNotification, "permission_request", clientIdentityFromRequest(req))
+			ctx = context.WithoutCancel(ctx) // as relayPermissionRequest does
 			params := req.GetParams()
 			var p agentlink.PermissionRequest
 			b, _ := json.Marshal(params)
@@ -2968,11 +2969,14 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 		ps.undeliveredVerdictsMu.RLock()
 		kept, answered := ps.undeliveredVerdicts[requestID]
 		ps.undeliveredVerdictsMu.RUnlock()
-		if answered && origin != verdictReplayed {
+		switch {
+		case answered && origin != verdictReplayed:
 			return fmt.Errorf("request already answered: %s", requestID)
-		}
-		if answered {
+		case answered:
 			behavior = kept // maybe a newer one than the caller read
+		case origin == verdictReplayed && !ps.wasAutoDecided(requestID):
+			// Given while this waited; what is filed now is a new question.
+			return fmt.Errorf("no answer held (expired): %s", requestID)
 		}
 	}
 
@@ -3337,6 +3341,7 @@ func (ps *WorkspaceServer) rebindPermissionRequest(
 	}
 
 	ps.permissionRequestsMu.Lock()
+	before := ps.permissionRequests[p.RequestID]
 	ps.permissionRequests[p.RequestID] = sessionID
 	ps.permissionRequestsMu.Unlock()
 
@@ -3345,11 +3350,12 @@ func (ps *WorkspaceServer) rebindPermissionRequest(
 	ps.requestParamsMu.Unlock()
 
 	// A verdict on its way may be going to the connection the agent left. It is
-	// waited for: one that failed is held by then, to be given here, and after
-	// one that was taken there, by nobody, this is a request like any new one.
+	// waited for: one that failed is held by then, to be given here. After one
+	// that was taken this is a request like any new one, unless it was taken
+	// on this very connection.
 	ps.awaitVerdict(p.RequestID)
 	if !ps.decidedOrAsked(p.RequestID) {
-		return false
+		return before == sessionID
 	}
 
 	zlog.Info().Str("request_id", p.RequestID).Str("session_id", sessionID).
@@ -3374,7 +3380,7 @@ func (ps *WorkspaceServer) rebindPermissionRequest(
 		zlog.Info().Str("request_id", p.RequestID).Str("behavior", behavior).
 			Msg("delivering the verdict the agent missed while it was away")
 		// verdictReplayed: this decision was counted when it was first made.
-		_ = ps.sendVerdict(context.WithoutCancel(ctx), taskID, p.RequestID, behavior, verdictReplayed, "")
+		_ = ps.sendVerdict(ctx, taskID, p.RequestID, behavior, verdictReplayed, "")
 	}
 
 	return true
@@ -3478,6 +3484,8 @@ func formatAttachments(atts []entity.Attachment) string {
 // human: the auto-allow rules, a task's allow-all, the card and the tool_calls
 // row. A gateway's custom notification and a native link both come here.
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest) {
+	// The request may drop while it waits for a verdict; the agent still asks.
+	ctx = context.WithoutCancel(ctx)
 
 	// The same request arriving again means the agent reconnected while
 	// waiting for an answer, not that it wants to ask twice.
