@@ -28,6 +28,7 @@ var (
 
 // fakeCrud answers what a launch or a stop reads, and keeps what it writes.
 type fakeCrud struct {
+	stopAsked    []string
 	workspace    entity.Workspace
 	workspaceErr error
 	parent       entity.Workspace
@@ -132,6 +133,10 @@ func (f *fakeCrud) UpdateSessionState(_ context.Context, req entity.UpdateSessio
 func (f *fakeCrud) RecordTelemetry(_ context.Context, rq entity.RecordTelemetryRequest) error {
 	f.counted = append(f.counted, rq)
 	return f.telemetryErr
+}
+
+func (f *fakeCrud) RecordStopAsked(_ context.Context, _, sessionID string) {
+	f.stopAsked = append(f.stopAsked, sessionID)
 }
 
 func (f *fakeCrud) RecordSessionKill(_ context.Context, req entity.RecordSessionKillRequest) {
@@ -671,6 +676,9 @@ func TestStop_KillsTheRunningSessionAndCountsIt(t *testing.T) {
 	}
 	if len(crud.killed) != 1 || crud.killed[0] != (entity.RecordSessionKillRequest{UserID: "user-1", WorkspaceID: workspace1, SessionID: session9, Kind: "claude-code"}) {
 		t.Errorf("killed %+v", crud.killed)
+	}
+	if !slices.Equal(crud.stopAsked, []string{session9}) {
+		t.Errorf("asked to stop %v, or it would be started again", crud.stopAsked)
 	}
 }
 

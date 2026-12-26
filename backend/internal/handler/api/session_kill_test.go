@@ -32,11 +32,16 @@ type killCrud struct {
 	session entity.SessionView
 	// kills records what the handler asked to be counted, so the test can
 	// check it was counted once and with the right scope.
-	kills []entity.RecordSessionKillRequest
+	kills     []entity.RecordSessionKillRequest
+	stopAsked []string
 }
 
 func (k *killCrud) GetSession(_ context.Context, _ entity.GetSessionRequest) (*entity.GetSessionResponse, error) {
 	return &entity.GetSessionResponse{Session: k.session}, nil
+}
+
+func (k *killCrud) RecordStopAsked(_ context.Context, userID, sessionID string) {
+	k.stopAsked = append(k.stopAsked, userID+" "+sessionID)
 }
 
 func (k *killCrud) RecordSessionKill(_ context.Context, req entity.RecordSessionKillRequest) {
@@ -83,6 +88,9 @@ func TestKillSessionCountsTheStop(t *testing.T) {
 		"session_id": monoflake.ID(500).String(), "workspace_id": monoflake.ID(70).String(), "machine_id": monoflake.ID(11).String()})
 	if len(c.kills) != 1 {
 		t.Fatalf("counted %d stops, want exactly 1", len(c.kills))
+	}
+	if len(c.stopAsked) != 1 || c.stopAsked[0] != "user-1 "+monoflake.ID(500).String() {
+		t.Errorf("asked to stop %v, or it would be started again", c.stopAsked)
 	}
 	got := c.kills[0]
 	if got.UserID != "user-1" {

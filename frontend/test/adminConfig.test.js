@@ -379,7 +379,7 @@ describe('AdminConfigView', () => {
 
   it('says which secrets the server made anew, on every tab, and who does what', async () => {
     for (const [secretsRenewed, want] of [
-      [['apiJwtSecret', 'mcpJwtSecret', 'later'], /^The server made a new Api jwt secret and Mcp jwt secret at its start\. .*Everybody signs in again\. Start every agent again, .*Who does what now$/],
+      [['apiJwtSecret', 'mcpJwtSecret', 'later'], /^The server made a new Api jwt secret and Mcp jwt secret at its start\. .*Everybody signs in again\. The agents of a machine start again by themselves .*Who does what now$/],
       [['mcpJwtSecret'], /^The server made a new Mcp jwt secret at its start\. (?!.*signs in)/],
       [undefined, undefined],
     ]) {

@@ -85,6 +85,9 @@ func Load(cfgSvc config.Service) (Config, error) {
 		Saved: func(key string, next config.Service) { licenseSaved(lic, key, next) },
 	})
 	if err == nil {
+		err = keepTokenKeys(context.Background(), stored, base.New(db))
+	}
+	if err == nil {
 		cfgSvc, err = stored.Load(context.Background())
 	}
 	var cfg Config

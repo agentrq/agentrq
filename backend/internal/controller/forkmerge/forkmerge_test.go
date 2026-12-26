@@ -7,6 +7,7 @@ package forkmerge
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +33,7 @@ var userID = monoflake.ID(100).String()
 // fakeCrud is a fork whose agent may be running, and records the order the
 // merge does things in.
 type fakeCrud struct {
+	stopAsked []string
 	mu        sync.Mutex
 	checkErr  error
 	session   *entity.SessionView
@@ -45,6 +47,10 @@ type fakeCrud struct {
 	steps     []string
 	folders   []string // machines that ran the fork
 	foldErr   error
+}
+
+func (c *fakeCrud) RecordStopAsked(_ context.Context, _, sessionID string) {
+	c.stopAsked = append(c.stopAsked, sessionID)
 }
 
 func (f *fakeCrud) step(s string) {
@@ -197,6 +203,9 @@ func TestMerge_KillsTheAgentFirst(t *testing.T) {
 	}
 	if len(d.frames) != 1 || d.frames[0].Op != wire.OpKillSession || !strings.Contains(string(d.frames[0].Body), `500`) {
 		t.Errorf("frames = %+v, want one kill of session 500", d.frames)
+	}
+	if !slices.Equal(c.stopAsked, []string{forkSession().ID}) {
+		t.Errorf("asked to stop %v, or it would be started again", c.stopAsked)
 	}
 	if len(s.removed) != 1 || s.removed[0] != forkID {
 		t.Errorf("removed = %v", s.removed)

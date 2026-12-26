@@ -178,6 +178,7 @@ func (h *handler) killSession() fiber.Handler {
 		}
 
 		machineID := monoflake.IDFromBase62(rs.Session.MachineID).Int64()
+		h.crud.RecordStopAsked(ctx, userID, rs.Session.ID)
 		if err := machinectrl.KillSession(h.machineRegistry, machineID, rs.Session.ID); err != nil {
 			status, msg := http.StatusBadGateway, err.Error()
 			switch {

@@ -46,6 +46,7 @@ type (
 		UpdateSessionState(ctx context.Context, req entity.UpdateSessionStateRequest) error
 		RecordTelemetry(ctx context.Context, rq entity.RecordTelemetryRequest) error
 		RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
+		RecordStopAsked(ctx context.Context, userID, sessionID string)
 		RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error
 		CountRunningAgents(ctx context.Context, userID string) (int, error)
 	}
@@ -76,6 +77,11 @@ type (
 		// ACPEnabled says whether this server offers native ACP of a version
 		// ("1"). Nil offers none.
 		ACPEnabled func(version string) bool
+		// TokenKey is the fingerprint of the secret Tokens signs with, kept
+		// on each session.
+		TokenKey string
+		// AgainWait and AgainPoll are StartAgain's; zero, its defaults.
+		AgainWait, AgainPoll time.Duration
 		// License limits the agents one account runs at once; nil, none.
 		License license.Limiter
 
@@ -341,6 +347,11 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 		Effort:      rq.Effort,
 		Cols:        rq.Cols,
 		Rows:        rq.Rows,
+
+		Autocompact:     rq.Autocompact,
+		Mode:            rq.Mode,
+		AllowUnverified: rq.AllowUnverified,
+		TokenKey:        l.TokenKey,
 	})
 	if err != nil {
 		return nil, err
@@ -503,6 +514,7 @@ func (l *Launcher) Stop(ctx context.Context, rq StopRequest) (*entity.SessionVie
 // the stop once the request is on its way.
 func (l *Launcher) stopSession(ctx context.Context, userID string, session *entity.SessionView) error {
 	machineID := monoflake.IDFromBase62(session.MachineID).Int64()
+	l.Crud.RecordStopAsked(ctx, userID, session.ID)
 	if err := machinectrl.KillSession(l.Machines, machineID, session.ID); err != nil {
 		switch {
 		case errors.Is(err, machinectrl.ErrNoConnections):

@@ -733,7 +733,7 @@ type (
 		Kind        string `gorm:"type:varchar(32)"`
 		WorkspaceID int64  `gorm:"index:idx_sessions_workspace_id"`
 
-		Status   string `gorm:"type:varchar(16)"` // starting|running|exited|killed|failed
+		Status   string `gorm:"type:varchar(16)"` // starting|running|away|again|exited|killed|failed
 		ExitCode *int
 		// Restored marks a session re-spawned after a daemon update. Surfaced
 		// in the UI so nobody wonders why their scrollback is empty: what is
@@ -761,6 +761,19 @@ type (
 		LastOutputAt  *time.Time
 		UsageLimited  bool
 		UsageResetsAt *time.Time
+
+		// Autocompact, Mode and AllowUnverified are the rest of what the
+		// launch asked for, to start the agent again with. Blank on a row
+		// from before they were kept.
+		Autocompact     string `gorm:"type:varchar(16)"`
+		Mode            string `gorm:"type:varchar(128)"`
+		AllowUnverified bool   `gorm:"default:false"`
+		// TokenKey is the fingerprint of the secret the agent's token is
+		// signed with (security.SecretFingerprint). Under another secret
+		// the agent is refused, and is started again.
+		TokenKey string `gorm:"type:varchar(16)"`
+		// StopAsked is a session somebody asked to stop: never started again.
+		StopAsked bool `gorm:"default:false"`
 	}
 
 	// SessionActivity is what a heartbeat said of one session's terminal,

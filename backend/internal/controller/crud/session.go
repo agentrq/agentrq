@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 
 	machinerules "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -25,6 +27,9 @@ type SessionController interface {
 	GetSession(ctx context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error)
 	ListSessions(ctx context.Context, req entity.ListSessionsRequest) (*entity.ListSessionsResponse, error)
 	ReconcileSessions(ctx context.Context, req entity.ReconcileSessionsRequest) (*entity.ReconcileSessionsResponse, error)
+	StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error)
+	RecordStopAsked(ctx context.Context, userID, sessionID string)
+	StartedAgain(ctx context.Context, sessionID string) error
 	MarkStaleSessionsAway(ctx context.Context) (int64, error)
 	DeleteExpiredAwaySessions(ctx context.Context) (int64, error)
 	DeleteFinishedSessions(ctx context.Context) (int64, error)
@@ -56,6 +61,10 @@ func toSessionView(s model.Session) entity.SessionView {
 		StartedAt: s.StartedAt,
 		EndedAt:   s.EndedAt,
 		CreatedAt: s.CreatedAt,
+
+		Autocompact:     s.Autocompact,
+		Mode:            s.Mode,
+		AllowUnverified: s.AllowUnverified,
 	}
 	if s.WorkspaceID != 0 {
 		v.WorkspaceID = monoflake.ID(s.WorkspaceID).String()
@@ -91,6 +100,11 @@ func (c *controller) CreateSession(ctx context.Context, req entity.CreateSession
 		Status:      machinerules.SessionStarting,
 		Cols:        int(req.Cols),
 		Rows:        int(req.Rows),
+
+		Autocompact:     req.Autocompact,
+		Mode:            req.Mode,
+		AllowUnverified: req.AllowUnverified,
+		TokenKey:        req.TokenKey,
 	}
 	created, err := c.repository.CreateSession(ctx, m)
 	if err != nil {
@@ -141,7 +155,11 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 			}
 		}
 	}
-	if err := c.repository.UpdateSessionState(ctx, id, req.MachineID, req.Status, req.ExitCode, req.EndedAt, req.Restored); err != nil {
+	status := req.Status
+	if req.Again {
+		status = machinerules.SessionAgain
+	}
+	if err := c.repository.UpdateSessionState(ctx, id, req.MachineID, status, req.ExitCode, req.EndedAt, req.Restored); err != nil {
 		return err
 	}
 	if counted != nil {
@@ -160,7 +178,7 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 			Actor: entity.ActorAgent,
 		})
 	}
-	if !machinerules.SessionTerminal(req.Status) {
+	if !machinerules.SessionTerminal(req.Status) || req.Again {
 		return nil
 	}
 	// Best effort: a row that outlives its session is untidy, and failing the
@@ -366,7 +384,30 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 	if req.MachineID == 0 {
 		return nil, fmt.Errorf("invalid machine id")
 	}
-	if err := c.repository.ReconcileSessions(ctx, req.MachineID, req.Running, time.Now().Add(-machinerules.StartGrace)); err != nil {
+	// Read before the rows of those that ended are deleted, and those to start
+	// again kept from it, so a server that stops here still knows of them.
+	var stale []model.Session
+	if req.TokenKey != "" {
+		var err error
+		if stale, err = c.repository.StaleSessions(ctx, req.MachineID, req.TokenKey); err != nil {
+			return nil, err
+		}
+	}
+	startedAfter := time.Now().Add(-machinerules.StartGrace)
+	var ended []model.Session
+	for _, s := range stale {
+		if slices.Contains(req.Running, s.ID) || s.StopAsked || (s.Status == machinerules.SessionStarting && s.CreatedAt.After(startedAfter)) {
+			continue
+		}
+		if s.Status != machinerules.SessionAgain {
+			now := time.Now()
+			if err := c.repository.UpdateSessionState(ctx, s.ID, s.MachineID, machinerules.SessionAgain, nil, &now, false); err != nil {
+				return nil, err
+			}
+		}
+		ended = append(ended, s)
+	}
+	if err := c.repository.ReconcileSessions(ctx, req.MachineID, req.Running, startedAfter); err != nil {
 		return nil, err
 	}
 	rows, err := c.repository.SessionsOnMachine(ctx, req.MachineID, req.Running)
@@ -378,6 +419,14 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 		byID[s.ID] = s
 	}
 	out := &entity.ReconcileSessionsResponse{}
+	for _, s := range stale {
+		if slices.Contains(req.Running, s.ID) {
+			out.Stale = append(out.Stale, toSessionView(s))
+		}
+	}
+	for _, s := range ended {
+		out.Ended = append(out.Ended, toSessionView(s))
+	}
 	for _, id := range req.Running {
 		s, ok := byID[id]
 		if !ok && req.Scoped {
@@ -404,9 +453,44 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 		}
 		s.Status = machinerules.SessionRunning
 		out.Resumed = append(out.Resumed, toSessionView(s))
+		if req.TokenKey != "" && s.TokenKey != "" && s.TokenKey != req.TokenKey {
+			out.Stale = append(out.Stale, toSessionView(s))
+		}
 		c.emitSessionWake(ctx, s, entity.ActionMachineSessionResume)
 	}
 	return out, nil
+}
+
+// StaleSession is the session, about to end on its machine, if it is to start
+// again: its token is signed with another secret than this server's, and
+// nobody asked it to stop. Nil otherwise.
+func (c *controller) StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error) {
+	stale, err := c.repository.StaleSessions(ctx, req.MachineID, req.TokenKey)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range stale {
+		if s.ID == req.SessionID && !s.StopAsked {
+			v := toSessionView(s)
+			return &v, nil
+		}
+	}
+	return nil, nil
+}
+
+// StartedAgain forgets a session whose agent was started again, or could not
+// be.
+func (c *controller) StartedAgain(ctx context.Context, sessionID string) error {
+	return c.repository.DeleteSessionStartedAgain(ctx, monoflake.IDFromBase62(sessionID).Int64())
+}
+
+// RecordStopAsked keeps that somebody asked a session to stop, before its
+// machine is told, so it is not started again. Best effort, like the stop.
+func (c *controller) RecordStopAsked(ctx context.Context, userID, sessionID string) {
+	err := c.repository.RecordStopAsked(ctx, monoflake.IDFromBase62(sessionID).Int64(), monoflake.IDFromBase62(userID).Int64())
+	if err != nil {
+		zlog.Warn().Err(err).Str("session", sessionID).Msg("[session] could not record that it was asked to stop")
+	}
 }
 
 // mayResume reports whether an away session may run again: its workspace is

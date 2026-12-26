@@ -28,6 +28,8 @@ type daemonRecorder interface {
 	RecordAvailableVersion(ctx context.Context, req entity.RecordAvailableVersionRequest) error
 	RecordMachineVersion(ctx context.Context, req entity.RecordMachineVersionRequest) error
 	ReconcileSessions(ctx context.Context, req entity.ReconcileSessionsRequest) (*entity.ReconcileSessionsResponse, error)
+	StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error)
+	StartedAgain(ctx context.Context, sessionID string) error
 	RecordForkDirectory(ctx context.Context, req entity.RecordForkDirectoryRequest) error
 	RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) error
 	RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error)
@@ -49,7 +51,7 @@ type notifier func(userID string, evt eventbus.Event)
 // newer daemon is ignored: dropping the socket over one would turn every
 // addition to the protocol into a breaking change for daemons already in the
 // field, and would take the machine's other sessions down with it.
-func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier) func(context.Context, *machine.Session, wire.Frame) error {
+func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, again *startAgain) func(context.Context, *machine.Session, wire.Frame) error {
 	return func(ctx context.Context, s *machine.Session, f wire.Frame) error {
 		if f.Type != wire.TypeControl {
 			// Terminal traffic. Copied to whoever is watching and not read:
@@ -84,7 +86,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier) fun
 			}
 			s.SetCapabilities(hello.Capabilities)
 			sendSessionLimit(ctx, rec, s.Identity, s.Send, nil)
-			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, hello.Sessions)
+			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, again, hello.Sessions)
 			announceVersion(notify, s.Identity, hello.Version)
 			return nil
 		case wire.OpUpdateAvailable:
@@ -102,7 +104,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier) fun
 				return nil
 			}
 			recordMetrics(ctx, rec, s.Identity.MachineID, hb)
-			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, hb.Sessions)
+			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, again, hb.Sessions)
 			recordActivity(ctx, rec, s.Identity.MachineID, hb.Activity, time.Now())
 			var limits *entity.MachineSessionLimitResponse
 			if hb.Caps != nil {
@@ -165,9 +167,12 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier) fun
 		// Only a terminal state ends a session. Writing an end time for
 		// "running" would make every session look finished the moment it
 		// started.
+		var ended *entity.SessionView
 		if machine.SessionTerminal(st.State) {
 			now := time.Now()
 			req.EndedAt = &now
+			ended = again.ended(ctx, rec, s.Identity, int64(st.SessionID))
+			req.Again = ended != nil
 		}
 		if err := rec.UpdateSessionState(ctx, req); err != nil {
 			zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not record session state")
@@ -181,6 +186,9 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier) fun
 			}
 		}
 		announceSession(notify, s.Identity, req, st)
+		if ended != nil {
+			again.start(rec, s.Identity, *ended, notify)
+		}
 		return nil
 	}
 }
@@ -275,7 +283,7 @@ func recordActivity(ctx context.Context, rec daemonRecorder, machineID int64, ac
 //
 // scoped is a daemon whose list is this machine's alone; see
 // wire.CapabilityProfileSessions.
-func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, scoped bool, send func(wire.Frame) error, notify notifier, running []uint64) {
+func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, scoped bool, send func(wire.Frame) error, notify notifier, again *startAgain, running []uint64) {
 	ids := make([]int64, 0, len(running))
 	for _, sid := range running {
 		ids = append(ids, int64(sid))
@@ -285,6 +293,7 @@ func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, sco
 		UserID:    id.UserID,
 		Running:   ids,
 		Scoped:    scoped,
+		TokenKey:  again.tokenKey(),
 	})
 	if err != nil {
 		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not reconcile sessions")
@@ -295,14 +304,36 @@ func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, sco
 		announceSession(notify, id, entity.UpdateSessionStateRequest{SessionID: v.ID}, wire.SessionState{State: v.Status})
 	}
 	for _, sid := range res.Stop {
-		// Neither can fail: a plain struct, and a control message with its op.
-		body, _ := json.Marshal(wire.KillSession{SessionID: uint64(sid)})
-		frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpKillSession, Body: body})
 		zlog.Warn().Int64("machine_id", id.MachineID).Int64("session", sid).
 			Msg("[machine] stopping a session the server would not take back")
-		if err := send(frame); err != nil {
-			zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not stop a session; asked again at the next heartbeat")
+		stopOnMachine(id, sid, send)
+	}
+	if len(res.Stale)+len(res.Ended) == 0 {
+		return
+	}
+	if !again.inUse(ctx) {
+		for _, v := range res.Ended {
+			startedAgain(ctx, rec, v)
 		}
+		return
+	}
+	for _, v := range res.Stale {
+		zlog.Info().Int64("machine_id", id.MachineID).Str("session", v.ID).Str("workspace_id", v.WorkspaceID).
+			Msg("[machine] stopping an agent to start it again: its token is signed with the former secret")
+		stopOnMachine(id, monoflake.IDFromBase62(v.ID).Int64(), send)
+	}
+	for _, v := range res.Ended {
+		again.start(rec, id, v, notify)
+	}
+}
+
+// stopOnMachine asks the daemon on the socket to kill one of its sessions.
+func stopOnMachine(id machine.Identity, sid int64, send func(wire.Frame) error) {
+	// Neither can fail: a plain struct, and a control message with its op.
+	body, _ := json.Marshal(wire.KillSession{SessionID: uint64(sid)})
+	frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpKillSession, Body: body})
+	if err := send(frame); err != nil {
+		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not stop a session; asked again at the next heartbeat")
 	}
 }
 

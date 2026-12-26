@@ -2853,14 +2853,29 @@ type (
 		// server has no row of stopped: from an older daemon it may be
 		// another profile's, another account's.
 		Scoped bool
+		// TokenKey is the fingerprint of the secret this server signs
+		// agents' tokens with; blank looks for no agent signed with another.
+		TokenKey string
 	}
 
 	// ReconcileSessionsResponse is what the server decided about the
 	// sessions the daemon named. Resumed were away and are running again;
 	// Stop are those it would not take back, which the daemon is to kill.
+	// Stale are running with a token this server refuses, and Ended were and
+	// have ended: both are to start again.
 	ReconcileSessionsResponse struct {
 		Resumed []SessionView
 		Stop    []int64
+		Stale   []SessionView
+		Ended   []SessionView
+	}
+
+	// StaleSessionRequest asks whether a session about to end is to start
+	// again. MachineID is the socket's, TokenKey as in ReconcileSessions.
+	StaleSessionRequest struct {
+		MachineID int64
+		SessionID int64
+		TokenKey  string
 	}
 
 	// ActiveSessionRequest asks whether a workspace already has an agent
@@ -3069,6 +3084,11 @@ type (
 		StartedAt *time.Time `json:"startedAt,omitempty"`
 		EndedAt   *time.Time `json:"endedAt,omitempty"`
 		CreatedAt time.Time  `json:"createdAt"`
+		// Autocompact, Mode and AllowUnverified are the rest of what the
+		// launch asked for, to start the agent again with; no page reads them.
+		Autocompact     string `json:"-"`
+		Mode            string `json:"-"`
+		AllowUnverified bool   `json:"-"`
 	}
 
 	CreateSessionRequest struct {
@@ -3081,6 +3101,12 @@ type (
 		Effort      string
 		Cols        uint16
 		Rows        uint16
+
+		Autocompact     string
+		Mode            string
+		AllowUnverified bool
+		// TokenKey is the fingerprint of the secret its token is signed with.
+		TokenKey string
 	}
 
 	// RecordSessionAskingRequest is a daemon saying whether a session's agent
@@ -3181,6 +3207,9 @@ type (
 		// Restored marks a session re-spawned after an update, so the UI can
 		// say why the scrollback is empty.
 		Restored bool
+		// Again keeps the row of a session that ended, until its agent has
+		// been started again (StartedAgain).
+		Again bool
 	}
 
 	// TerminalTicketResponse is the credential a page presents when it opens

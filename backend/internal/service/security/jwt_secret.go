@@ -5,6 +5,9 @@
 package security
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strings"
 )
@@ -26,4 +29,12 @@ var publishedJWTSecrets = []string{
 // UsableRootToken does a root token.
 func UsableJWTSecret(secret string) bool {
 	return UsableRootToken(secret) && !slices.Contains(publishedJWTSecrets, strings.ToLower(strings.TrimSpace(secret)))
+}
+
+// SecretFingerprint tells one secret from another without holding it, to
+// know later which one a token was signed with.
+func SecretFingerprint(secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("agentrq token key"))
+	return hex.EncodeToString(mac.Sum(nil)[:8])
 }

@@ -27,3 +27,10 @@ func TestUsableJWTSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestSecretFingerprint(t *testing.T) {
+	a := SecretFingerprint("own-1")
+	if len(a) != 16 || a != SecretFingerprint("own-1") || a == SecretFingerprint("own-2") {
+		t.Errorf("fingerprints: %q, %q", a, SecretFingerprint("own-2"))
+	}
+}

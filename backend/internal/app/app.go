@@ -95,6 +95,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/region"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/scheduler"
+	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/backend/internal/service/server"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
@@ -1060,7 +1061,7 @@ func New(cfg Config) (*App, error) {
 			// Workspace 0: a machine belongs to an account, not a workspace,
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
-		}),
+		}, newStartAgain(cfg, launcher.StartAgain)),
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
@@ -1217,6 +1218,7 @@ func newLauncher(cfg Config, d hosts.Deployment, c agentlaunch.Crud, agents agen
 		Machines: machines,
 		Tokens:   tokens,
 		URLs:     d,
+		TokenKey: security.SecretFingerprint(cfg.Auth.MCPJWTSecret),
 		// Only v1 exists on this server yet; v2 stays off.
 		ACPEnabled: func(v string) bool { return v == "1" },
 		License:    cfg.LicenseSvc,

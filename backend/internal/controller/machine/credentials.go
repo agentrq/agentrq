@@ -187,6 +187,9 @@ const (
 	// Not live: it blocks no launch or merge, and only the server makes it
 	// running again, when that machine names it.
 	SessionAway = "away"
+	// SessionAgain is a session that has ended, kept until its agent is
+	// started again in a new one.
+	SessionAgain = "again"
 )
 
 // SessionTerminal reports whether a session can still change.
