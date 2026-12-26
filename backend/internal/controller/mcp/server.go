@@ -2991,7 +2991,11 @@ func (ps *WorkspaceServer) sendClaimedVerdict(ctx context.Context, taskID int64,
 		}
 		origin = verdictReplayed
 		if newer := ps.newerAnswer(requestID); newer != "" {
+			if given && decidedBy != "" {
+				ps.unsign(ctx, taskID, requestID)
+			}
 			behavior, origin, decidedBy = newer, verdictFromHuman, ""
+			refused = fmt.Errorf("%w: %s", ErrRequestAnswered, requestID)
 		}
 	}
 }
@@ -3187,8 +3191,10 @@ func (ps *WorkspaceServer) answerRequest(ctx context.Context, taskID int64, requ
 
 // verdictClaim is the right to answer a request, held by one verdict at a time.
 type verdictClaim struct {
+	call     *agentlink.PermissionRequest // what it answers
+	behavior string
 	cameBack bool   // its agent asked again, or got its stream back, meanwhile
-	newer    string // what a person answered meanwhile
+	newer    string // what a person answered otherwise meanwhile
 }
 
 // claimVerdict takes the right to answer a request, false while another
@@ -3203,14 +3209,17 @@ func (ps *WorkspaceServer) claimVerdict(requestID, behavior string, origin verdi
 		case verdictReplayed:
 			claim.cameBack = true
 		case verdictFromHuman:
-			claim.newer = behavior
+			claim.newer = ""
+			if behavior != claim.behavior {
+				claim.newer = behavior
+			}
 		}
 		return false
 	}
 	if ps.verdictsInFlight == nil {
 		ps.verdictsInFlight = make(map[string]*verdictClaim)
 	}
-	ps.verdictsInFlight[requestID] = &verdictClaim{}
+	ps.verdictsInFlight[requestID] = &verdictClaim{call: ps.filedCall(requestID), behavior: behavior}
 	return true
 }
 
@@ -3224,6 +3233,15 @@ func (ps *WorkspaceServer) finishVerdict(requestID, told string, answered bool) 
 	ps.verdictsInFlightMu.Lock()
 	defer ps.verdictsInFlightMu.Unlock()
 	claim := ps.verdictsInFlight[requestID]
+	if filed := ps.filedCall(requestID); claim.call != nil && filed != nil && !filed.SameCall(*claim.call) {
+		// Closed meanwhile, and another call filed under the id: this answer,
+		// held or given, is not for it.
+		ps.undeliveredVerdictsMu.Lock()
+		delete(ps.undeliveredVerdicts, requestID)
+		ps.undeliveredVerdictsMu.Unlock()
+		delete(ps.verdictsInFlight, requestID)
+		return false
+	}
 	owner := ps.askedBy(requestID)
 	if owner != told && (claim.cameBack || answered && owner != "") || !answered && claim.newer != "" {
 		claim.cameBack = false
@@ -3243,8 +3261,28 @@ func (ps *WorkspaceServer) newerAnswer(requestID string) string {
 	defer ps.verdictsInFlightMu.Unlock()
 	claim := ps.verdictsInFlight[requestID]
 	newer := claim.newer
-	claim.newer = ""
+	if newer != "" {
+		claim.behavior, claim.newer = newer, ""
+	}
 	return newer
+}
+
+// unsign takes an extension's name off a card it answered, once a person
+// overrules it: updates are merged, and a card with no name says the person.
+func (ps *WorkspaceServer) unsign(ctx context.Context, taskID int64, requestID string) {
+	ps.permissionResponsesMu.RLock()
+	msgID, ok := ps.permissionResponses[requestID]
+	ps.permissionResponsesMu.RUnlock()
+	if ok {
+		_ = ps.updateMessageMetadata(ctx, taskID, msgID, map[string]any{"decidedBy": nil})
+	}
+}
+
+// filedCall is what the request filed under an id asks, nil for none.
+func (ps *WorkspaceServer) filedCall(requestID string) *agentlink.PermissionRequest {
+	ps.requestParamsMu.RLock()
+	defer ps.requestParamsMu.RUnlock()
+	return ps.requestParams[requestID]
 }
 
 // releaseVerdict lets a claimed request go with nothing said to its agent.
@@ -3467,10 +3505,7 @@ func (ps *WorkspaceServer) rebindRequest(sessionID string, p agentlink.Permissio
 	}
 
 	claim := ps.verdictsInFlight[p.RequestID]
-	ps.requestParamsMu.RLock()
-	filed := ps.requestParams[p.RequestID]
-	ps.requestParamsMu.RUnlock()
-	if claim != nil && filed != nil && !filed.SameCall(p) {
+	if filed := ps.filedCall(p.RequestID); claim != nil && filed != nil && !filed.SameCall(p) {
 		return true, autoDecided, true // the verdict under way is for another call
 	}
 

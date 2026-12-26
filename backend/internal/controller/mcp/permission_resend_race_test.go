@@ -7,6 +7,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -325,13 +326,108 @@ func TestDenyDuringAnAllowIsWhatIsTriedNext(t *testing.T) {
 			ps.AttachAgentLink(old)
 			ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-l", "Read"))
 
-			if err := ps.SendPermissionVerdictFrom(ctx, 42, "req-l", "allow", "auto-reviewer"); err != nil {
-				t.Errorf("SendPermissionVerdictFrom returned %v, want an answer delivered", err)
+			if err := ps.SendPermissionVerdictFrom(ctx, 42, "req-l", "allow", "auto-reviewer"); !errors.Is(err, ErrRequestAnswered) {
+				t.Errorf("SendPermissionVerdictFrom returned %v, want the allow reported as overruled", err)
 			}
 			_, _, got := old.recorded()
 			_, _, after := fresh.recorded()
 			if got = append(got, after...); !slices.Equal(got, tc.want) || tc.resent != (len(after) == 1) {
 				t.Errorf("the connections got %v, the new one %v, want %v", got, after, tc.want)
+			}
+		})
+	}
+}
+
+// The card says who decided last: the extension's name goes when a person
+// overrules its answer, though that one was given already.
+func TestDenyAfterAnExtensionsAllowIsThePersons(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := raceServer(t, nil)
+	card := map[string]any{}
+	ps.updateMessageMetadata = func(_ context.Context, _, _ int64, metadata any) error {
+		maps.Copy(card, metadata.(map[string]any)) // merged, as the repository does
+		return nil
+	}
+	attachLink(ps, "sess-2")
+	ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+		ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-x", "Read"))
+		_ = ps.SendPermissionVerdict(ctx, 42, "req-x", "deny")
+		return true
+	}})
+	ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-x", "Read"))
+	_ = ps.SendPermissionVerdictFrom(ctx, 42, "req-x", "allow", "auto-reviewer")
+
+	if card["status"] != "deny" || card["decidedBy"] != nil {
+		t.Errorf("the card says %v, want a deny by the person", card)
+	}
+}
+
+// The same answer given twice is one decision, and tried once.
+func TestSameAnswerTwiceIsCountedOnce(t *testing.T) {
+	ctx := context.Background()
+	ps, rec := raceServer(t, nil)
+	link := &raceLink{fakeLink: &fakeLink{id: "sess-1"}}
+	link.during = func() bool {
+		_ = ps.SendPermissionVerdict(ctx, 42, "req-y", "allow")
+		return len(link.verdicts) > 1
+	}
+	ps.AttachAgentLink(link)
+	ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-y", "Read"))
+	_ = ps.SendPermissionVerdict(ctx, 42, "req-y", "allow")
+
+	if n := rec.count("permission_manual_allow"); n != 1 || len(link.verdicts) != 1 {
+		t.Errorf("one decision was counted %d times and tried %d times, want once", n, len(link.verdicts))
+	}
+}
+
+// A person who changes their mind twice is held to the last answer, though it
+// is the one they began with.
+func TestLastOfThreeAnswersIsTheOneGiven(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := raceServer(t, nil)
+	link := &raceLink{fakeLink: &fakeLink{id: "sess-1"}}
+	clicks := []string{"allow", "deny"}
+	link.during = func() bool {
+		if len(clicks) == 0 {
+			return true
+		}
+		_ = ps.SendPermissionVerdict(ctx, 42, "req-v", clicks[0])
+		clicks = clicks[1:]
+		return false
+	}
+	ps.AttachAgentLink(link)
+	ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-v", "Read"))
+	_ = ps.SendPermissionVerdict(ctx, 42, "req-v", "deny")
+
+	if _, _, got := link.recorded(); !slices.Equal(got, []string{"req-v=deny", "req-v=allow", "req-v=deny"}) {
+		t.Errorf("the agent was sent %v, want the last deny to be the end of it", got)
+	}
+}
+
+// A request stopped while its answer is on its way may leave its id to another
+// call, which neither gets that answer nor is forgotten with it.
+func TestAnswerToAStoppedRequestIsNotForTheNextCall(t *testing.T) {
+	ctx := context.Background()
+	for name, reached := range map[string]bool{"taken": true, "not taken": false} {
+		t.Run(name, func(t *testing.T) {
+			ps, _ := raceServer(t, nil)
+			next := attachLink(ps, "sess-2")
+			ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+				ps.closeRequest(ctx, 42, "req-z")
+				ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-z", "Bash"))
+				return reached
+			}})
+			ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-z", "Read"))
+			_ = ps.SendPermissionVerdict(ctx, 42, "req-z", "allow")
+
+			if _, _, got := next.recorded(); len(got) != 0 {
+				t.Errorf("the next call got %v, want nothing", got)
+			}
+			if got, held := ps.askedBy("req-z"), ps.undeliveredVerdicts["req-z"]; got != "sess-2" || held != "" {
+				t.Errorf("the next call waits on %q with %q held, want sess-2 and nothing", got, held)
+			}
+			if err := ps.SendPermissionVerdict(ctx, 42, "req-z", "deny"); err != nil {
+				t.Errorf("the next call's own answer returned %v, want it delivered", err)
 			}
 		})
 	}
@@ -393,7 +489,7 @@ func TestNativeRequestTakenOverAsItsAnswerWasTakenIsAnsweredThereToo(t *testing.
 	ps, rec := raceServer(t, nil)
 	fresh := attachLink(ps, "acp1:b")
 	ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "acp1:a"}, during: func() bool {
-		ps.restoreRequest("acp1:b", 42, 7, cardMetadata{RequestID: requestID, ToolName: "Read"})
+		ps.restoreRequest("acp1:b", 42, 7, cardMetadata{RequestID: requestID, ToolName: "Read", Description: "read a file", InputPreview: `{"file_path":"/tmp/x"}`})
 		return true
 	}})
 	ps.HandleCustomNotification(ctx, "acp1:a", permissionNotification(requestID, "Read"))
