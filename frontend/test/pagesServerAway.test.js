@@ -62,6 +62,7 @@ const api = {
   fetchTaskOverview: answers({ workspaces: [{ workspaceId: 'w1', tasks: [TASK], counts: { notstarted: 1 } }] }),
   fetchWorkspaceSession: answers({ id: 's1', kind: 'claude-code', status: 'running' }),
   updateScheduledTask: vi.fn(async () => ({ task: TASK })),
+  respondToTask: vi.fn(async () => ({ task: TASK })),
   fetchGlobalTaskStats: answers({ pendingTasks: 0 }),
   fetchEvents: answers({ events: [{ id: 'e1', name: 'shipped' }] }),
   fetchWorkflows: answers({ workflows: [{ id: 'f1', name: 'release' }] }),
@@ -103,12 +104,12 @@ let app
 let el
 let pinia
 
-async function open(name, at, { props = {}, child = stub } = {}) {
+async function open(name, at, { props = {}, child = stub, keep = false } = {}) {
   Object.assign(route, { params: {}, query: {}, ...at, fullPath: at.path })
   el = document.createElement('div')
   document.body.append(el)
   app = createApp({ render: () => h(views[name], props) })
-  pinia = createPinia()
+  if (!keep) pinia = createPinia()
   app.use(pinia)
   app.component('RouterLink', { setup: (_, { slots }) => () => h('a', {}, slots.default?.()) })
   app.component('RouterView', child)
@@ -238,6 +239,49 @@ describe('what a page waits for beside its content', () => {
     expect(api.fetchGlobalTasks.mock.calls.map(([q]) => q.offset)).toEqual([50])
   })
 
+  it('keeps the button of a newer load more when an older one ends', async () => {
+    const page = (n) => ({ tasks: Array.from({ length: 10 }, (_, i) => ({ ...TASK, id: `${n}-${i}` })) })
+    const late = []
+    api.fetchGlobalTasks.mockImplementation(({ offset }) => (offset === 0 ? Promise.resolve(page(0)) : new Promise((resolve) => { late.push(() => resolve(page(offset))) })))
+    await open('list', PAGES.list.at)
+    const more = async () => { [...el.querySelectorAll('button')].find((b) => /load/i.test(b.textContent))?.click(); await pass() }
+    await more()
+    route.params = { filter: 'completed' }
+    await pass()
+    await more()
+    expect(late.length).toBe(2)
+    late[0]()
+    await pass()
+    await more()
+    expect(late.length).toBe(2)
+    api.fetchGlobalTasks.mockImplementation(async () => { if (failure) throw failure; return structuredClone({ tasks: [TASK] }) })
+  })
+
+  it('keeps the home page\'s list up when it is opened again', async () => {
+    await open('home', { path: '/' })
+    app.unmount()
+    el.remove()
+    failure = away()
+    await open('home', { path: '/' }, { keep: true })
+    expect(PAGES.home.shown()).toBe(true)
+    expect(el.textContent).not.toContain(SERVER_AWAY)
+  })
+
+  it('sends nothing of the task opened meanwhile, whose turn never ended', async () => {
+    const working = { ...TASK, status: 'ongoing', assignee: 'agent', messages: [{ id: 'm1', sender: 'human', text: 'go on', createdAt: '2026-12-01T00:00:00Z' }] }
+    api.getWorkspace.mockResolvedValueOnce({ workspace: { ...WORKSPACE, agentConnected: true, agentSupportsStop: true } })
+    api.getTask.mockResolvedValueOnce({ task: working })
+    localStorage.setItem('agentrq:queued:w1:t2', JSON.stringify([{ id: 'q1', text: 'for later', atts: [] }]))
+    await open('task', PAGES.task.at)
+    expect(el.textContent).toContain('go on')
+    failure = away()
+    route.params = { id: 'w1', taskId: 't2' }
+    await pass(10)
+    expect(el.textContent).not.toContain('go on')
+    expect(api.respondToTask).not.toHaveBeenCalled()
+    expect(localStorage.getItem('agentrq:queued:w1:t2')).toContain('for later')
+  })
+
   it('fills the home page\'s cards', async () => {
     failure = away()
     await open('home', { path: '/' })
@@ -280,6 +324,17 @@ describe('a new or edited task', () => {
     await pass()
     expect([on('task-yolo'), on('task-clear-context')]).toEqual([true, true])
     api.getWorkspace.mockImplementation(async () => { if (failure) throw failure; return structuredClone({ workspace: WORKSPACE }) })
+  })
+
+  it('is opened without the session, whose clear context it then keeps as it was', async () => {
+    api.fetchWorkspaceSession.mockImplementation(async () => { throw away() })
+    api.getTask.mockResolvedValueOnce({ task: { ...TASK, clearContext: true, cronSchedule: '0 9 * * *' } })
+    await open('form', { path: '/workspaces/w1/tasks/t1/edit', params: { id: 'w1', taskId: 't1' } })
+    expect(field('#taskForm').style.display).toBe('')
+    field('#taskForm').dispatchEvent(new Event('submit', { cancelable: true }))
+    await pass()
+    expect(api.updateScheduledTask.mock.calls[0][7]).toBe(true)
+    api.fetchWorkspaceSession.mockImplementation(async () => { if (failure) throw failure; return null })
   })
 
   it('knows of the session it can clear once the server is back', async () => {

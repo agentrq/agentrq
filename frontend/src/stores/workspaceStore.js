@@ -32,6 +32,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   // may write: an older reply landing last would undo the change.
   let latestFetch = 0;
   let latestAnswer = null;
+  async function newerAnswer() {
+    for (let last; last !== latestAnswer;) await (last = latestAnswer);
+  }
 
   // `rethrow` is for a page that tries again: it does so out here, so leaving
   // the page drops its next try and never an answer. Overtaken by a newer
@@ -44,12 +47,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       latestAnswer = answer;
       const res = await answer;
       if (fetchId !== latestFetch) {
-        if (rethrow) for (let last; last !== latestAnswer;) await (last = latestAnswer);
+        if (rethrow) await newerAnswer();
         return;
       }
       const list = res.workspaces || [];
       workspaces.value = list.sort(byName);
     } catch (err) {
+      if (rethrow && fetchId !== latestFetch) return newerAnswer();
       if (rethrow) throw err;
       if (fetchId === latestFetch) console.error('Failed to fetch workspaces:', err);
     } finally {

@@ -871,6 +871,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
   async function reloadEditing() {
     try {
       doc.value = (await api.getPanoDoc(id)).doc
+      error.value = ''
     } catch (err) {
       throw new Error(loadError(err))
     }

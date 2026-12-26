@@ -242,7 +242,8 @@ const workspaceStore = useWorkspaceStore();
 const workspaces = computed(() => workspaceStore.workspaces);
 const showArchived = ref(false);
 const searchQuery = ref('');
-const loadingWorkspaces = ref(true);
+// Only with none to show: the shell's list stays up while it is read again.
+const loadingWorkspaces = ref(workspaceStore.workspaces.length === 0);
 const error = ref(null);
 
 const globalStats = ref({

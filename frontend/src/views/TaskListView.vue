@@ -591,10 +591,12 @@ const fetchNext = async () => {
 const loadMore = async () => {
   if (loading.value || loadingMore.value || firstPageDue) return;
   loadingMore.value = true;
+  const gen = generation;
   try {
     await fetchNext();
   } finally {
-    loadingMore.value = false;
+    // The list was read again meanwhile: the flag is a newer load's.
+    if (gen === generation) loadingMore.value = false;
   }
 };
 

@@ -109,6 +109,19 @@ describe('workspaceStore', () => {
       expect(store.workspaces.map(w => w.id)).toEqual(['b'])
     })
 
+    it('takes the newer read\'s answer for a page whose own one fails', async () => {
+      const answers = []
+      fetchWorkspaces.mockImplementation(() => new Promise((resolve, reject) => { answers.push({ resolve, reject }) }))
+      const store = useWorkspaceStore()
+      const page = store.fetchWorkspaces({ rethrow: true })
+      const shell = store.fetchWorkspaces()
+      answers[0].reject(new Error('one failed'))
+      answers[1].resolve({ workspaces: [ws('a', 'alpha')] })
+      await expect(page).resolves.toBeUndefined()
+      await shell
+      expect(store.workspaces.map(w => w.id)).toEqual(['a'])
+    })
+
     it('hands a failure to a page that asks for it, and still ends loading', async () => {
       const away = new TypeError('Failed to fetch')
       fetchWorkspaces.mockRejectedValueOnce(away)

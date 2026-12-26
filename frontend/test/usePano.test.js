@@ -1033,6 +1033,18 @@ describe('one doc', () => {
     expect(d.busy.value).toBe(false);
   });
 
+  it('forgets an earlier error once the latest version is loaded', async () => {
+    const api = fakeApi();
+    const d = usePanoDoc('d1', { api });
+    await d.load();
+    d.startEditing();
+    api.getPanoDoc.mockRejectedValueOnce(Object.assign(new Error('boom'), { status: 500 }));
+    await d.load({ quiet: true });
+    expect(d.error.value).toBe('boom');
+    await d.reloadEditing();
+    expect(d.error.value).toBe('');
+  });
+
   it('says the doc is gone when it was deleted right after a comment', async () => {
     const api = fakeApi();
     const d = usePanoDoc('d1', { api });

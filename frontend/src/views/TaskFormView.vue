@@ -184,6 +184,10 @@ const {
   offered: clearContextOffered,
   load: loadClearContext,
 } = useClearContext({ workspaceId, read });
+const sessionKnown = ref(false);
+// Only ever true when the icon was there to be pressed: the option is hidden
+// when nothing could act on it. Until that is known, what is set stays set.
+const clearContextWanted = () => (clearContextOffered.value || !sessionKnown.value) && opts.clearContext.value;
 const taskId = route.params.taskId;
 const isEditMode = computed(() => !!taskId);
 const formReady = ref(!taskId);
@@ -308,12 +312,10 @@ onMounted(async () => {
     // always be created without an on-completion trigger.
     read(() => fetchEvents()).then((res) => { opts.events.value = res.events ?? []; }, () => {});
     read(() => fetchWorkflows()).then((res) => { opts.workflows.value = res.workflows ?? []; }, () => {});
-    const [wsRes] = await Promise.all([
-      read(() => getWorkspace(workspaceId)),
-      // Alongside the rest rather than after: it decides one icon, and the
-      // form must not wait on it. It swallows its own failures.
-      loadClearContext(),
-    ]);
+    // Alongside the rest rather than after: it decides one icon, and the
+    // form must not wait on it. It swallows its own failures.
+    loadClearContext().then(() => { sessionKnown.value = true; });
+    const wsRes = await read(() => getWorkspace(workspaceId));
     workspace.value = wsRes.workspace;
 
     if (isEditMode.value) {
@@ -357,9 +359,7 @@ async function submitHumanTask() {
       opts.assignee.value, opts.attachments.value,
       status, opts.cronSchedule.value, opts.allowAllCommands.value,
       opts.selectedEventId.value, opts.selectedWorkflowId.value,
-      // Only ever true when the icon was there to be pressed: the option is
-      // hidden when nothing could act on it.
-      clearContextOffered.value && opts.clearContext.value,
+      clearContextWanted(),
       '', opts.chosen()
     );
     if (!title) nameUntitledTask(workspaceId, res?.task?.id, newTask.value.body);
@@ -383,7 +383,7 @@ async function submitEditProtocol() {
       // Sent on edit as well as create, so the icon is not a control that
       // looks like it saved and did not. Still only offered where there is a
       // terminal to act on it.
-      clearContextOffered.value && opts.clearContext.value,
+      clearContextWanted(),
       opts.chosen()
     );
     notifySuccess('Task Updated');
