@@ -108,29 +108,32 @@ func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, f
 // takenKept is how many take ups are remembered, of all sessions together.
 const takenKept = 500
 
-// forgetOldestLocked keeps the take ups at takenKept, one more having been
-// added. Only the oldest goes: a session's own list then answers as before, or
-// holds nothing, and takenSinceLocked stops it being trusted. The caller holds
-// sessionTasksMu.
+// forgetOldestLocked keeps the take ups at takenKept, but for the task a live
+// session is on, or a long run would start asking. A session's list loses its
+// oldest first, so what is left of it answers as before; what is lost is in
+// takenForgot and helperForgot. The caller holds sessionTasksMu.
 func (ps *WorkspaceServer) forgetOldestLocked() {
-	count, oldest, first := 0, "", ps.takeUps+1
-	for sessID, tasks := range ps.sessionTaken {
-		if len(tasks) == 0 { // its task was taken up by another
-			delete(ps.sessionTaken, sessID)
-			continue
+	for {
+		count, oldest, first := 0, "", takenTask{n: ps.takeUps + 1}
+		for sessID, tasks := range ps.sessionTaken {
+			if len(tasks) == 0 { // its task was taken up by another
+				delete(ps.sessionTaken, sessID)
+				continue
+			}
+			count += len(tasks)
+			// A list is in the order it was taken up.
+			if tasks[0].n < first.n && (ps.sessionTasks[sessID] != tasks[0].id || !ps.isStreaming(sessID)) {
+				oldest, first = sessID, tasks[0]
+			}
 		}
-		count += len(tasks)
-		if tasks[0].n < first { // a list is in the order it was taken up
-			oldest, first = sessID, tasks[0].n
+		if count <= takenKept || first.id == 0 {
+			return
 		}
-	}
-	if count <= takenKept {
-		return
-	}
-	ps.takenForgot = first
-	ps.sessionTaken[oldest] = slices.Delete(ps.sessionTaken[oldest], 0, 1)
-	if len(ps.sessionTaken[oldest]) == 0 {
-		delete(ps.sessionTaken, oldest)
+		ps.takenForgot = max(ps.takenForgot, first.n)
+		if first.helper {
+			ps.helperForgot = max(ps.helperForgot, first.n)
+		}
+		ps.sessionTaken[oldest] = slices.Delete(ps.sessionTaken[oldest], 0, 1)
 	}
 }
 
@@ -288,8 +291,9 @@ func (ps *WorkspaceServer) helperTookLater(ctx context.Context, sessID string, o
 			}
 		}
 	}
+	forgot := own.n < ps.helperForgot // which task that was is not known
 	ps.sessionTasksMu.RUnlock()
-	return len(later) > 0 && ps.maybeOn(ctx, sessID, func(t entity.Task) bool { return later[t.ID] })
+	return (forgot || len(later) > 0) && ps.maybeOn(ctx, sessID, func(t entity.Task) bool { return t.ID != own.id && (forgot || later[t.ID]) })
 }
 
 // streamedSince notes a session whose stream opened.

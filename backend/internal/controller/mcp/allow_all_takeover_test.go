@@ -7,6 +7,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -139,6 +140,83 @@ func TestASessionIsNotTrustedPastWhatIsForgotten(t *testing.T) {
 	b.ps.streamedSince("sess-new")
 	if b.ps.takenByAnotherSince("sess-new", *b.task(taskA)) {
 		t.Error("a session first seen since is not trusted")
+	}
+}
+
+// A live session keeps the task it is on, however many are taken up since, and
+// its other ones go. A later task that may be its own is still not forgotten.
+func TestALongRunKeepsItsAllowAll(t *testing.T) {
+	for name, tc := range map[string]struct {
+		later   func(*testing.T, *taskBoard)
+		unasked bool
+	}{
+		"nothing else": {func(*testing.T, *taskBoard) {}, true},
+		"its stream down meanwhile": {func(_ *testing.T, b *taskBoard) {
+			b.ps.streaming["sess-agent"] = 0
+			b.forgetAll()
+			b.ps.streaming["sess-agent"] = 1
+		}, false},
+		"a helper's task, since forgotten": {func(t *testing.T, b *taskBoard) { b.cliSets(t, taskB) }, false},
+		"a later one of its own, still open": {func(t *testing.T, b *taskBoard) {
+			b.setStatus(t, taskB, "ongoing")
+			b.replyTo(t, taskA)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newTaskBoard(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
+			b.setStatus(t, taskA, "ongoing")
+			tc.later(t, b)
+			b.forgetAll()
+			b.forgetAll()
+			if n, _ := b.remembered(); n > takenKept {
+				t.Errorf("remembered %d, want at most %d", n, takenKept)
+			}
+			b.runCommand(t)
+			if tc.unasked {
+				b.wantUnasked(t, taskA)
+				return
+			}
+			b.wantAsked(t, taskA)
+		})
+	}
+}
+
+// Nor is a helper's task once only other sessions' take ups are remembered.
+func TestAHelpersTaskForgottenAmongOtherSessions(t *testing.T) {
+	b := newTaskBoard(t, allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted"))
+	b.setStatus(t, taskA, "ongoing")
+	b.cliSets(t, taskB)
+	other := callOn(namedSession(t, b.ps, "sess-two"))
+	for i := range takenKept + 1 {
+		b.ps.takeUp(other, entity.Task{ID: int64(1000 + i)})
+	}
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// What may not be forgotten never holds up the rest.
+func TestOnlyTasksInHandAreRemembered(t *testing.T) {
+	b := newTaskBoard(t)
+	b.ps.sessionTaken = map[string][]takenTask{}
+	for i := range takenKept + 1 {
+		id := "sess-" + strconv.Itoa(i)
+		b.ps.takeUps++
+		b.ps.streaming[id], b.ps.sessionTasks[id] = 1, int64(i+1)
+		b.ps.sessionTaken[id] = []takenTask{{id: int64(i + 1), n: b.ps.takeUps}}
+	}
+	b.ps.forgetOldestLocked()
+	if n, _ := b.remembered(); n != takenKept+1 {
+		t.Errorf("remembered %d, want every one of the %d in hand", n, takenKept+1)
+	}
+	b.ps.sessionTasks["sess-7"], b.ps.sessionTasks["sess-3"] = 0, 0
+	b.ps.forgetOldestLocked()
+	if _, kept := b.ps.sessionTaken["sess-3"]; kept || b.ps.takenForgot != 4 {
+		t.Errorf("forgot up to %d, want the oldest not in hand, 4", b.ps.takenForgot)
+	}
+	b.ps.sessionTasks["sess-0"] = 0
+	b.ps.takeUp(callOn(b.ss), entity.Task{ID: 9000})
+	if b.ps.takenForgot != 4 {
+		t.Errorf("forgot up to %d once an older one went, want 4 still", b.ps.takenForgot)
 	}
 }
 

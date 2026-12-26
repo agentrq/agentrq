@@ -174,6 +174,7 @@ type WorkspaceServer struct {
 	sessionTaken   map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
 	takeUps        uint64
 	takenForgot    uint64            // the latest take up no longer in sessionTaken
+	helperForgot   uint64            // the latest of those by a helper or a person's message
 	sessionSince   map[string]uint64 // sessionID -> takeUps when it was first seen
 
 	requestTaskIDsMu      sync.RWMutex
