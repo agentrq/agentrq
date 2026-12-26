@@ -416,18 +416,21 @@ each other's updates.
 
 ## Security Hardening
 
-### 1. Disable Root Login
+### 1. Root Sign-in
 
-Only while people sign in another way. From the next minor release a server
-without AgentRQ Pro has no other: keep it on there, with a strong token.
+A server without an add-on that signs people in always has root sign-in on, so
+its token is what keeps it: make a long one of your own
+(`openssl rand -hex 24`) and keep it secret.
 
-Before the first start, make sure in `.env`:
+With such an add-on (AgentRQ Pro's), turn root sign-in off once people sign in
+through it. Before the first start, make sure in `.env`:
 ```env
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
 ```
 
 After it the stored setting wins, so turn off **Root login enabled** at
-`/admin/config`, under Auth, and restart.
+`/admin/config`, under Auth, and restart. Up to v0.29.0 the setting counts
+without an add-on too: keep it on there unless people sign in another way.
 
 While it is on, an address that sent a wrong token waits 10 minutes before it
 may try again. The admin sign-in has the same wait, after a right token too.

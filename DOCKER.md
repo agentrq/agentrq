@@ -144,10 +144,10 @@ AGENTRQ_SQLITE_DSN=./_storage/agentrq.db
 AGENTRQ_AUTH_JWT_SECRET=
 # Make one: openssl rand -hex 16
 AGENTRQ_SECRETS_ENCRYPTION_KEY=
-# Read at the first start only: after it, turn off Root login enabled at
-# /admin/config, under Auth, and restart.
+# Root sign-in. Up to v0.29.0 it is off unless this is true; newer servers have
+# it on anyway unless an add-on signs people in. Read at the first start only.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
-# Signs in to /admin/login too. Make one of your own: openssl rand -hex 24
+# Signs in as root and to /admin/login. Make one of your own: openssl rand -hex 24
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 
 AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com

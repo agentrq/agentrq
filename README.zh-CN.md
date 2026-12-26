@@ -232,7 +232,7 @@ AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=your-client-secret
 注意：
 
 - `AGENTRQ_SECRETS_ENCRYPTION_KEY` 必须正好是 32 bytes。服务器运行过后不要修改它，否则已存储的设置无法解密，服务器会拒绝启动。v0.28.2 及更早版本中名为 `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`。
-- 本地可以临时开启 root login，生产环境应关闭。`AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` 仅在首次启动时读取；之后请在 `/admin/config` 的 Auth 中关闭 **Root login enabled** 并重启。
+- 使用 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` 以 root 身份登录。在没有负责登录的扩展时，root 登录始终开启；`AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` 只在扩展负责登录时生效（v0.29.0 及更早版本中它始终生效），且仅在首次启动时读取。
 - Google OAuth 回调地址本地通常是 `http://localhost:2026/api/v1/auth/google/callback`。
 
 ### 源码开发
@@ -297,7 +297,7 @@ npm run dev
 | `AGENTRQ_DOMAIN` | 域名，不带协议，例如 `localhost` |
 | `AGENTRQ_AUTH_JWT_SECRET` | 签发用户会话以及智能体和 MCP 客户端令牌的密钥，用 `openssl rand -hex 32` 生成，仅在首次启动时读取 |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | 服务器所存储机密的加密密钥，必须正好 32 bytes |
-| `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | 是否启用 root login，建议仅本地初始化使用 |
+| `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | 仅在扩展负责登录时决定是否启用 root login（v0.29.0 及更早版本始终生效） |
 | `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | root login 与管理页面（`/admin/login`）使用的访问令牌。必须设为你自己的值，例如 `openssl rand -hex 24` 的输出；未设置前两者都不可用 |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Google OAuth2 Client Secret |

@@ -46,17 +46,12 @@ fi
 echo -e "${GREEN}✓ Generating secrets...${NC}"
 JWT_SECRET=$(openssl rand -hex 32)
 TOKEN_KEY=$(openssl rand -hex 16)  # 32 bytes
-ROOT_TOKEN=$(openssl rand -hex 24)  # signs in to the admin pages, at /admin/login
+ROOT_TOKEN=$(openssl rand -hex 24)  # signs in, to the app and to /admin/login
 
 echo -e "${GREEN}✓ Secrets generated${NC}"
 echo ""
 
 # Collect user input
-echo -e "${YELLOW}Configure Authentication${NC}"
-read -p "Google OAuth Client ID: " GOOGLE_CLIENT_ID
-read -sp "Google OAuth Client Secret: " GOOGLE_CLIENT_SECRET
-echo
-
 if [ "$ENV_TYPE" = "production" ]; then
     echo ""
     echo -e "${YELLOW}Configure Production Environment${NC}"
@@ -159,12 +154,10 @@ AGENTRQ_REGION_HOME=$REGION_HOME
 # Authentication
 AGENTRQ_AUTH_JWT_SECRET=$JWT_SECRET
 AGENTRQ_SECRETS_ENCRYPTION_KEY=$TOKEN_KEY
-AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
+# Images up to v0.29.0 leave root sign-in off without this. Newer ones have it
+# on anyway unless an add-on signs people in.
+AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=$ROOT_TOKEN
-
-# Google OAuth
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET
 
 # TLS
 AGENTRQ_SSL_ENABLED=$SSL_ENABLED
@@ -235,7 +228,8 @@ if [ "$ENV_TYPE" = "local" ]; then
     echo "  2. Open your browser:"
     echo -e "     ${GREEN}http://localhost:2026${NC}"
     echo ""
-    echo "  3. Sign in with Google OAuth"
+    echo "  3. Sign in with your root access token, also in .env:"
+    echo -e "     ${GREEN}$ROOT_TOKEN${NC}"
 else
     echo -e "${YELLOW}Next steps:${NC}"
     echo "  1. Verify .env file and adjust as needed"
@@ -261,6 +255,9 @@ else
         echo "     from .env, and list every region on the setup's Regions step."
         echo "     Enter the same list in every region, then restart each region's server."
     fi
+    echo ""
+    echo "Sign in with your root access token, also in .env:"
+    echo -e "  ${GREEN}$ROOT_TOKEN${NC}"
 fi
 
 echo ""
