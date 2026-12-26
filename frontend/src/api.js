@@ -811,7 +811,7 @@ export async function sendPermissionVerdict(workspaceId, taskId, requestId, beha
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ requestId, behavior })
   });
-  if (!res.ok) throw new Error('Failed to send verdict');
+  if (!res.ok) throw await refusal(res, 'Failed to send verdict');
   return res;
 }
 

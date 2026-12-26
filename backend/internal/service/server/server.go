@@ -128,7 +128,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	start := time.Now()
-	sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
+	sw := newStatusResponseWriter(w, r)
 
 	defer func() {
 		duration := time.Since(start)
@@ -219,7 +219,7 @@ func (s *service) Run() error {
 		if err != nil {
 			return fmt.Errorf("listen: %w", err)
 		}
-		return s.serve(ln)
+		return s.serve(stallListener{ln})
 	}
 
 	// ── SSL / HTTPS by ACME HTTP-01 ───────────────────────────────────────
@@ -292,23 +292,14 @@ func (s *service) Run() error {
 		sslAddr = ":443"
 	}
 
-	ln, err := tls.Listen("tcp", sslAddr, tlsConfig)
+	ln, err := net.Listen("tcp", sslAddr)
 	if err != nil {
 		return fmt.Errorf("TLS listener setup failed: %w", err)
 	}
 
 	zlog.Info().Str("addr", sslAddr).Str("domain", domain).Msg("starting secure unified server")
-	s.server = newTLSServer(s, writeStallTimeout)
-	return s.serve(ln)
-}
-
-// writeStallTimeout is how long one write to an HTTP/2 connection may take.
-const writeStallTimeout = time.Minute
-
-// newTLSServer is the HTTPS server. A stream's write deadline cannot free an
-// HTTP/2 connection whose socket is stuck, its reset being behind that write.
-func newTLSServer(h http.Handler, stall time.Duration) *http.Server {
-	return &http.Server{Handler: h, HTTP2: &http.HTTP2Config{WriteByteTimeout: stall}}
+	s.server = &http.Server{Handler: s, ConnContext: withStallConn}
+	return s.serve(tls.NewListener(stallListener{ln}, tlsConfig))
 }
 
 // logRedirectError logs why the port-80 server stopped, unless it was shut
@@ -581,6 +572,15 @@ func (s *service) certificateCoversDomains(cert *x509.Certificate, domains []str
 type statusResponseWriter struct {
 	http.ResponseWriter
 	status int
+	conn   *stallConn // the connection of an HTTP/2 request
+}
+
+func newStatusResponseWriter(w http.ResponseWriter, r *http.Request) *statusResponseWriter {
+	sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
+	if r.ProtoMajor == 2 {
+		sw.conn, _ = r.Context().Value(stallConnKey{}).(*stallConn)
+	}
+	return sw
 }
 
 func (w *statusResponseWriter) WriteHeader(status int) {
@@ -599,8 +599,15 @@ func (w *statusResponseWriter) FlushError() error {
 	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
-// Unwrap lets http.ResponseController set the write deadline.
-func (w *statusResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+// SetWriteDeadline limits the connection too when it speaks HTTP/2: what ends
+// one stream there waits behind the write its socket is stuck on. A download
+// sets no deadline, so a connection that carries only those has no limit.
+func (w *statusResponseWriter) SetWriteDeadline(t time.Time) error {
+	if w.conn != nil && !t.IsZero() {
+		w.conn.limitStalls(time.Until(t))
+	}
+	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(t)
+}
 
 // Hijack hands the raw connection to a caller that needs it.
 //

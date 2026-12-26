@@ -1057,8 +1057,7 @@ func (s *httpSession) close() {
 }
 
 // streamWriteTimeout is the time each streamWriteChunk of a write has, or a
-// client that stops reading holds every later message to it. Linux wakes a
-// blocked writer late, so a client needs about 25 KB/s in the worst case.
+// client that stops reading holds every later message to it.
 var streamWriteTimeout = time.Minute
 
 const streamWriteChunk = 64 << 10

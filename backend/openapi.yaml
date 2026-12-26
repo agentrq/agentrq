@@ -2552,6 +2552,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '409':
+          description: |
+            The agent is not reachable right now. The answer is kept, and the
+            agent gets it when it is back.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '410':
           description: |
             The request expired — usually the server restarted. The agent has

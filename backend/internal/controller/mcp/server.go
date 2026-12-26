@@ -2901,6 +2901,11 @@ const ErrBadDecider err = "decidedBy must be an extension name"
 // the extension, since the rules stay behind when it is uninstalled.
 const ErrExtensionCannotRemember err = "an extension may answer a request, not write a standing rule"
 
+// ErrVerdictHeld means the agent could not be told the answer now: its
+// connection is gone, or has stopped taking what it is sent. It is shown to
+// the person as it is.
+const ErrVerdictHeld err = "The agent is not reachable right now. Your answer is kept, and the agent gets it when it is back."
+
 // SendPermissionVerdict hands a human decision to the agent that asked for it.
 //
 // The request is only forgotten once the agent has actually been told. A
@@ -3096,7 +3101,7 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 			held = true
 		default:
 			ps.rememberUndeliveredVerdict(requestID, effectiveBehavior)
-			return fmt.Errorf("session %s not found", sessID)
+			return ErrVerdictHeld
 		}
 	}
 
