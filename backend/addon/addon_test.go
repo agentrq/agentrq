@@ -152,6 +152,30 @@ func TestEnabledReadsTheBlock(t *testing.T) {
 	}
 }
 
+// The variable alone turns the add-on on: a default that stored its value
+// would leave the add-on on once the variable is gone.
+func TestRegisterChecksTheVariableThatTurnsItOn(t *testing.T) {
+	for name, tc := range map[string]struct{ env, defaults, want string }{
+		"plain":          {"AGENTRQ_NOTES_ENABLED", "enabled: false\n", ""},
+		"no enabled":     {"AGENTRQ_NOTES_ENABLED", "greeting: hi\n", ""},
+		"no defaults":    {"AGENTRQ_NOTES_ENABLED", "", ""},
+		"none named":     {"", "enabled: ${AGENTRQ_NOTES_ENABLED:false}\n", ""},
+		"another's name": {"NOTES_ENABLED", "enabled: false\n", `notes is turned on by "NOTES_ENABLED", which is not a variable's name`},
+		"lower case":     {"AGENTRQ_notes", "enabled: false\n", "not a variable's name"},
+		"no name":        {"AGENTRQ_", "enabled: false\n", "not a variable's name"},
+		"placeholder":    {"AGENTRQ_NOTES_ENABLED", "enabled: ${AGENTRQ_NOTES_ENABLED:false}\n", "notes is turned on by AGENTRQ_NOTES_ENABLED, so its defaults' enabled must be false"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := valid()
+			a.EnabledEnv, a.Defaults = tc.env, []byte(tc.defaults)
+			err := check(a, nil)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("check = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestTablePrefix(t *testing.T) {
 	if got := TablePrefix("webhook"); got != "addon_webhook_" {
 		t.Errorf("TablePrefix = %q", got)

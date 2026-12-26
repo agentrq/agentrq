@@ -539,10 +539,11 @@ func New(cfg Config) (*App, error) {
 		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey,
 		authn: auth.NewAuthenticator(tokenSvc),
 	}
-	addOns, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
+	addOns, addOnsOff, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
 	if err != nil {
 		return nil, err
 	}
+	addOnsBuilt(cfg.AppConfig, addOnsOff)
 	// One check of a session for every reader of its cookie.
 	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns)
 	authn := newAuthenticator(tokenSvc, signInAddOn, recheckEvery)

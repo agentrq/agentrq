@@ -36,6 +36,7 @@ func fromAppConfigurationEntityToView(e entity.AppConfiguration) view.AppConfigu
 		v.AddOn = &view.AppConfigurationAddOn{
 			Name: e.AddOn.Name, License: e.AddOn.License, LicenseURL: e.AddOn.LicenseURL,
 			LicenseEmail: e.AddOn.LicenseEmail, LicenseSubject: e.AddOn.LicenseSubject,
+			EnabledEnv: e.AddOn.EnabledEnv, OffReason: e.AddOn.OffReason,
 		}
 	}
 	return v
