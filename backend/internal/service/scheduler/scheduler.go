@@ -20,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
 	"github.com/robfig/cron/v3"
 
@@ -58,6 +59,7 @@ func (s *scheduler) Start(ctx context.Context) {
 }
 
 func (s *scheduler) tick(ctx context.Context) {
+	defer recovery.Log("scheduler: reading the schedules")
 	crons, err := s.repo.SystemListTasksByStatus(ctx, "cron")
 	if err != nil {
 		zlog.Error().Err(err).Msg("scheduler: failed to list crons")
@@ -92,6 +94,7 @@ func (s *scheduler) tick(ctx context.Context) {
 // instance ticks that minute, so both ways of starting it let exactly one
 // instance through and leave the others with nothing to do or announce.
 func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) {
+	defer recovery.Log("scheduler: starting a scheduled task")
 	// A run is the server's work for the schedule's owner, and so is every
 	// write it causes.
 	ctx = audit.ContextWithClient(ctx, audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceScheduler,

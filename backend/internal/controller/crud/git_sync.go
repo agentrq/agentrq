@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitsync"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 	"github.com/mustafaturan/fq"
 	"github.com/mustafaturan/monoflake"
@@ -294,11 +295,19 @@ func (c *controller) GitSyncJoined(ctx context.Context, userID int64) (bool, err
 	if _, seen := c.gitSyncJoined.LoadOrStore(userID, struct{}{}); seen {
 		return false, nil
 	}
+	// A check that failed, or that a panic cut short, is made again at the
+	// next join.
+	checked := false
+	defer func() {
+		if !checked {
+			c.gitSyncJoined.Delete(userID)
+		}
+	}()
 	failed, err := c.hasFailedGitSync(ctx, userID)
 	if err != nil {
-		c.gitSyncJoined.Delete(userID)
 		return false, err
 	}
+	checked = true
 	if !failed {
 		return false, nil
 	}
@@ -361,7 +370,8 @@ func (c *controller) runGitSync(ctx context.Context) {
 
 // handleGitSync pushes every synced workspace, and add-on's sync, the
 // account reaches whose skills or memory changed since its last push.
-func (c *controller) handleGitSync(ctx context.Context, userID int64) error {
+func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error) {
+	defer recovery.Into(&err, "git sync: pushing for an account")
 	select {
 	case <-time.After(c.gitSyncDelay):
 	case <-ctx.Done():
@@ -383,7 +393,7 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) error {
 		return err
 	}
 	for _, row := range rows {
-		c.pushGitSync(ctx, row)
+		pushEach(func() { c.pushGitSync(ctx, row) })
 	}
 	for _, a := range c.gitSyncAddOns {
 		if a.Targets == nil {
@@ -394,10 +404,16 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) error {
 			return err
 		}
 		for _, t := range targets {
-			c.pushGitJob(ctx, addOnGitJob(a, t))
+			pushEach(func() { c.pushGitJob(ctx, addOnGitJob(a, t)) })
 		}
 	}
 	return nil
+}
+
+// pushEach runs one workspace's push; a panic in it leaves the others to run.
+func pushEach(push func()) {
+	defer recovery.Log("git sync: pushing a workspace")
+	push()
 }
 
 // pushGitSync pushes row's workspace, unless nothing changed since its last
@@ -409,8 +425,16 @@ func (c *controller) pushGitSync(ctx context.Context, row model.WorkspaceGitSync
 
 // pushGitJob pushes a workspace's sync, or an add-on's, as pushGitSync
 // does.
-func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) gitSyncJob {
+func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) (out gitSyncJob) {
 	row := job.WorkspaceGitSync
+	// A push a panic cuts short is recorded as failed: the page would go on
+	// showing the last good one, and no join would try it again.
+	defer recovery.Log("git sync: pushing a workspace", func() {
+		failed, now := job.WorkspaceGitSync, time.Now()
+		failed.LastSyncedAt, failed.LastError = &now, gitSyncError(recovery.ErrPanicked)
+		out = c.recordGitPush(ctx, job, failed)
+		c.emitGitSyncPush(ctx, job, entity.GitSyncPushFailed)
+	})
 	snapshot, message := c.gitSnapshot, "Sync skills and memory from AgentRQ"
 	if job.addOn != nil {
 		snapshot = func(ctx context.Context, _ model.WorkspaceGitSync, want func(string) bool) (gitsync.Snapshot, string, error) {
@@ -457,6 +481,11 @@ func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) gitSyncJob 
 			c.emitGitSyncPush(ctx, job, entity.GitSyncPushSuccess)
 		}
 	}
+	return c.recordGitPush(ctx, job, row)
+}
+
+// recordGitPush stores how job's push went, row, and answers job with it.
+func (c *controller) recordGitPush(ctx context.Context, job gitSyncJob, row model.WorkspaceGitSync) gitSyncJob {
 	job.WorkspaceGitSync = row
 	record := func() error { return c.repository.RecordWorkspaceGitSync(ctx, row) }
 	if job.addOn != nil {
@@ -519,7 +548,10 @@ func (c *controller) tripGitBreaker(row model.WorkspaceGitSync, asked time.Durat
 	}
 	c.gitBreakers[gitBreakerKey(row)] = b
 	c.gitBreakerMu.Unlock()
-	time.AfterFunc(b.wait, func() { c.GitSyncChanged(context.Background(), row.UserID) })
+	time.AfterFunc(b.wait, func() {
+		defer recovery.Log("git sync: queueing after a wait")
+		c.GitSyncChanged(context.Background(), row.UserID)
+	})
 }
 
 func (c *controller) closeGitBreaker(row model.WorkspaceGitSync) {

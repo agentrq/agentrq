@@ -11,6 +11,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -80,6 +81,7 @@ func (c *controller) sweep() {
 }
 
 func (c *controller) sweepOnce() {
+	defer recovery.Log("[cluster] sweeping old notices")
 	ctx, cancel := context.WithTimeout(c.ctx, c.t.CallTimeout)
 	defer cancel()
 	rows, err := c.repo.Sweep(ctx, c.t.SweepAge)

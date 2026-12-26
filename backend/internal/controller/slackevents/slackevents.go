@@ -17,6 +17,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	repo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -105,6 +106,7 @@ func (c *controller) Start(ctx context.Context) {
 // sweep deletes the claims older than keep. A failure is only logged: the
 // next sweep deletes them.
 func (c *controller) sweep(ctx context.Context) {
+	defer recovery.Log("[slack/events] sweeping old event claims")
 	n, err := c.repo.Sweep(ctx, c.now().Add(-c.keep))
 	if err != nil {
 		zlog.Warn().Err(err).Msg("[slack/events] sweeping old event claims failed")

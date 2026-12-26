@@ -50,7 +50,7 @@ func newCards(t *testing.T, allowed ...string) *cards {
 		}
 		return entity.Task{ID: id, Status: "ongoing", Messages: slices.Clone(msgs)}, nil
 	}
-	c.ps.reply = func(_ context.Context, chatID, _ string, _ []entity.Attachment, metadata any) (int64, error) {
+	c.ps.reply = func(_ context.Context, chatID, text string, _ []entity.Attachment, metadata any) (int64, error) {
 		if c.posting != nil {
 			c.posting()
 		}
@@ -62,7 +62,7 @@ func newCards(t *testing.T, allowed ...string) *cards {
 		task := monoflake.IDFromBase62(chatID).Int64()
 		id := int64(701 + len(c.msgs[42]) + len(c.msgs[43]))
 		raw, _ := json.Marshal(metadata)
-		c.msgs[task] = append(c.msgs[task], entity.Message{ID: id, Sender: "agent", CreatedAt: time.Now(), MetadataJSON: raw})
+		c.msgs[task] = append(c.msgs[task], entity.Message{ID: id, Sender: "agent", Text: text, CreatedAt: time.Now(), MetadataJSON: raw})
 		return id, nil
 	}
 	c.ps.updateMessageMetadata = func(_ context.Context, task, id int64, metadata any) error {

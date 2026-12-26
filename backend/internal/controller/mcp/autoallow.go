@@ -98,6 +98,14 @@ func (ps *WorkspaceServer) buildAutoAllowRule(toolName string, params *agentlink
 	return toolName
 }
 
+// autoAllows is checkAutoAllow under its lock, freed by a defer: a panic while
+// reading an agent's command must not leave the list locked.
+func (ps *WorkspaceServer) autoAllows(toolName, inputPreview string) bool {
+	ps.autoAllowedToolsMu.RLock()
+	defer ps.autoAllowedToolsMu.RUnlock()
+	return ps.checkAutoAllow(toolName, inputPreview)
+}
+
 // checkAutoAllow determines if a tool request is automatically permitted based on stored patterns.
 //
 // Matching priority:

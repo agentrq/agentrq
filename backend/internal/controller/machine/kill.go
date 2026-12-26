@@ -12,6 +12,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -72,6 +73,7 @@ func StopAll(r *Registry, sessions []model.MachineSession, machineIDs []int64) {
 		_ = KillSession(r, s.MachineID, monoflake.ID(s.ID).String())
 	}
 	time.AfterFunc(dropDelay, func() {
+		defer recovery.Log("[machine] dropping a connection")
 		for _, id := range machineIDs {
 			r.Drop(id)
 		}

@@ -30,11 +30,11 @@ func AddOnActions(t addon.Tool, count func(ctx context.Context, req *mcp.CallToo
 			count(ctx, req)
 			ctx, tc, err := call(ctx, req)
 			if err != nil {
-				return toolError("%s", err.Error()), nil, nil
+				return toolError("%v", err), nil, nil
 			}
 			text, err := a.Run(ctx, tc, p)
 			if err != nil {
-				return toolError("%s", err.Error()), nil, nil
+				return toolError("%v", err), nil, nil
 			}
 			return textResult("%s", text), nil, nil
 		})

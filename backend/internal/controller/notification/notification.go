@@ -14,6 +14,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 	"github.com/agentrq/agentrq/backend/storedlink"
 	zlog "github.com/rs/zerolog/log"
@@ -119,6 +120,7 @@ func (c *controller) Start(ctx context.Context) error {
 }
 
 func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
+	defer recovery.Log("[notification] handling an event")
 	switch event.ResourceType {
 	case entity.ResourceTask:
 		c.handleTaskEvent(ctx, event)

@@ -14,6 +14,8 @@ import (
 
 	"github.com/gorilla/websocket"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // bridgeSubprotocol names the control protocol this endpoint shares with
@@ -365,6 +367,7 @@ func (c *connection) attach(ws *websocket.Conn, peerReceived int64, resumed bool
 }
 
 func (c *connection) reader(ws *websocket.Conn) {
+	defer recovery.Log("acp: reading from an agent", c.fail)
 	ws.SetReadLimit(c.timing.readLimit)
 	_ = ws.SetReadDeadline(time.Now().Add(c.timing.pong))
 	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(c.timing.pong)) })
@@ -421,9 +424,7 @@ func (c *connection) handleControl(frame []byte) {
 	switch ctl.Kind {
 	case "ack":
 		if ctl.Received != nil {
-			c.mu.Lock()
-			c.sent.ack(*ctl.Received)
-			c.mu.Unlock()
+			c.acked(*ctl.Received)
 		}
 	case "bye":
 		c.End(errBridgeBye)
@@ -432,10 +433,21 @@ func (c *connection) handleControl(frame []byte) {
 	}
 }
 
+func (c *connection) acked(received int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sent.ack(received)
+}
+
+// fail ends the connection after a panic in its work: what the engine holds
+// may be half changed, and only this connection has it.
+func (c *connection) fail() { c.End(recovery.ErrPanicked) }
+
 // writer is the socket's only writer, as gorilla requires; WriteControl is
 // the one call allowed from elsewhere. Once out is closed it sends the close
 // End asked for, after everything queued before it.
 func (c *connection) writer(ws *websocket.Conn, out chan []byte) {
+	defer recovery.Log("acp: writing to an agent", c.fail)
 	ping := time.NewTicker(c.timing.ping)
 	acks := time.NewTicker(c.timing.ack)
 	defer func() {
@@ -517,6 +529,7 @@ func (c *connection) releaseLocked() {
 // expireGrace ends the connection, unless the grace timer of detach gen was
 // overtaken by a resume after it had already fired.
 func (c *connection) expireGrace(gen int) {
+	defer recovery.Log("acp: ending a connection after its grace")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ws != nil || c.graceGen != gen {
@@ -541,6 +554,7 @@ func (c *connection) setStateLocked(attached bool) {
 }
 
 func (c *connection) dispatchState() {
+	defer recovery.Log("acp: telling of a connection", c.fail)
 	told := false
 	for {
 		select {

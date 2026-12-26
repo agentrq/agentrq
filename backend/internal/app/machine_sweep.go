@@ -12,6 +12,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // machineSweepInterval is how often the agents of machines away too long are
@@ -56,6 +57,7 @@ func sweepWait(every, jitter time.Duration) time.Duration {
 }
 
 func sweepMachines(ctx context.Context, m machineSweeper) {
+	defer recovery.Log("sweeping machine sessions")
 	marked, err := m.MarkStaleSessionsAway(ctx)
 	if err != nil {
 		zlog.Error().Err(err).Msg("machines: marking the sessions of stale machines away failed; retried at the next sweep")

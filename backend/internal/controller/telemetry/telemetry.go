@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	telemetryrepo "github.com/agentrq/agentrq/backend/internal/repository/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/prometheus/client_golang/prometheus"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -328,6 +329,7 @@ func (c *controller) Start(ctx context.Context) error {
 }
 
 func (c *controller) recordCRUD(event entity.CRUDEvent) {
+	defer recovery.Log("[telemetry] counting an event")
 	// A team skill changed by an agent is sent for its team's pages, and is
 	// counted already as the skills tool call that made it.
 	if event.ResourceType == entity.ResourceTeamSkill && event.Origin == entity.OriginMCP {
@@ -777,6 +779,7 @@ var subActionIDByToolName = map[string]uint8{
 }
 
 func (c *controller) recordMCP(event mcp.MCPEvent) {
+	defer recovery.Log("[telemetry] counting an MCP call")
 	var action mcpAction
 	switch event.Action {
 	case mcp.ActionMCPToolCall:
@@ -953,9 +956,7 @@ func (c *controller) worker() {
 		if len(buffer) == 0 {
 			return
 		}
-		if err := c.repo.AddRecords(context.Background(), buffer); err != nil {
-			zlog.Error().Err(err).Msg("[telemetry] flush error")
-		}
+		c.write(buffer)
 		buffer = buffer[:0]
 	}
 
@@ -980,6 +981,14 @@ func (c *controller) worker() {
 				}
 			}
 		}
+	}
+}
+
+// write stores a batch. One that panics is dropped, not tried again for ever.
+func (c *controller) write(batch []model.Telemetry) {
+	defer recovery.Log("[telemetry] writing a batch")
+	if err := c.repo.AddRecords(context.Background(), batch); err != nil {
+		zlog.Error().Err(err).Msg("[telemetry] flush error")
 	}
 }
 

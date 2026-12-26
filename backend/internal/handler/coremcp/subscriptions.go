@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -111,6 +112,7 @@ func (l *TaskListeners) run() {
 // notify tells the listens following the URIs c changed. The mcp package sends
 // to one listen at a time, each within its own deadline.
 func (l *TaskListeners) notify(c taskChange) {
+	defer recovery.Log("coremcp: telling listens a task changed")
 	uris := []string{taskURI(c.workspaceID, c.taskID), workspaceTasksURI(c.workspaceID)}
 	if c.delegatedByWorkspaceID != 0 {
 		uris = append(uris, delegatedTasksURI(c.delegatedByWorkspaceID))
@@ -191,7 +193,11 @@ func (s *WorkspaceServer) listen(ctx context.Context, method string, req mcp.Req
 		defer stop()
 	}
 	if id := entity.GetCallingSupervisor(ctx); id != 0 {
-		go s.endWithWorkspace(ctx, cancel, id)
+		go func() {
+			// Ended: a listen nothing checks any more would outlast its launch.
+			defer recovery.Log("coremcp: checking a listen", cancel)
+			s.endWithWorkspace(ctx, cancel, id)
+		}()
 	}
 	return next(ctx, method, req)
 }

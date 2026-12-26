@@ -25,7 +25,9 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/clustermetrics"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/gofiber/fiber/v3"
+	fiberrecover "github.com/gofiber/fiber/v3/middleware/recover"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -133,6 +135,10 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 		accounts:   accounts,
 		instanceID: cl.InstanceID,
 	}
+	// fasthttp recovers nothing, unlike the public listener's net/http.
+	n.internal.Use(fiberrecover.New(fiberrecover.Config{EnableStackTrace: true, StackTraceHandler: func(_ fiber.Ctx, v any) {
+		recovery.Report("cluster: an internal request", v)
+	}}))
 	n.record = clusteraccount.New(owned, clients.Trusted, accounts.Fenced)
 	_, n.routes = internalapi.New(internalapi.Params{Router: n.internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: refusedBy(m), Release: accounts.Release, Fenced: accounts.Fenced})
 	return n, nil

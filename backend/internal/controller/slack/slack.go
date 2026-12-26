@@ -27,6 +27,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
@@ -1183,6 +1184,7 @@ func (c *controller) Start(ctx context.Context) error {
 }
 
 func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
+	defer recovery.Log("[slack] handling an event")
 	if event.Origin == entity.OriginSlack && event.ResourceType == entity.ResourceMessage {
 		zlog.Debug().Interface("event", event).Msg("[slack] skipping message event originating from slack to prevent echoing")
 		return
@@ -1195,11 +1197,12 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 				task := c.fromModelTaskToEntity(t)
 				posted := make(chan struct{})
 				c.threads.Store(task.ID, posted)
-				go func() {
+				// Deferred, so that a panic leaves no message waiting on the thread.
+				recovery.Go("[slack] telling of a task created", func() {
 					defer close(posted)
 					defer c.threads.Delete(task.ID)
 					c.OnTaskCreated(ctx, task)
-				}()
+				})
 			} else {
 				unread(err, "task", event.ResourceID)
 			}
@@ -1209,7 +1212,7 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 			w, err := c.repo.SystemGetWorkspace(ctx, event.ResourceID)
 			if err == nil {
 				workspace := c.fromModelWorkspaceToEntity(w)
-				go c.OnWorkspaceCreated(ctx, workspace)
+				recovery.Go("[slack] telling of a workspace created", func() { c.OnWorkspaceCreated(ctx, workspace) })
 			} else {
 				unread(err, "workspace", event.ResourceID)
 			}
@@ -1224,12 +1227,12 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 					task := c.fromModelTaskToEntity(t)
 					// Of a task just created: its thread is still being posted.
 					posted, _ := c.threads.Load(task.ID)
-					go func() {
+					recovery.Go("[slack] telling of a message created", func() {
 						if posted, ok := posted.(chan struct{}); ok {
 							<-posted
 						}
 						c.OnMessageCreated(ctx, message, task)
-					}()
+					})
 				} else {
 					unread(err, "task", m.TaskID)
 				}
@@ -1243,7 +1246,7 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 				if err == nil {
 					message := c.fromModelMessageToEntity(m)
 					task := c.fromModelTaskToEntity(t)
-					go c.OnMessageUpdated(ctx, message, task)
+					recovery.Go("[slack] telling of a message updated", func() { c.OnMessageUpdated(ctx, message, task) })
 				} else {
 					unread(err, "task", m.TaskID)
 				}
@@ -1253,7 +1256,7 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 		}
 	case entity.ResourceSession:
 		if event.Action == entity.ActionSessionAsking {
-			go c.onAgentAsking(ctx, event.WorkspaceID)
+			recovery.Go("[slack] telling of an agent asking", func() { c.onAgentAsking(ctx, event.WorkspaceID) })
 		}
 	}
 }

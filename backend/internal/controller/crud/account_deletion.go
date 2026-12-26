@@ -22,6 +22,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -145,6 +146,7 @@ func (c *controller) runFileRemovals(ctx context.Context) {
 }
 
 func (c *controller) removeDeletedFiles(ctx context.Context) {
+	defer recovery.Log("accounts: removing a deleted account's files")
 	if err := c.RemoveDeletedFiles(ctx); err != nil {
 		zlog.Warn().Err(err).Msg("Could not remove every file of a deleted account; tried again daily")
 	}
@@ -196,6 +198,7 @@ func (c *controller) runAccountDeletions(ctx context.Context) {
 // shutdown cuts short, the daily job does, which also runs soon after each
 // start.
 func (c *controller) finishAccountDeletion(ctx context.Context, userID int64) bool {
+	defer recovery.Log("accounts: deleting an account's data")
 	for attempt := 1; ; attempt++ {
 		err := c.ClearDeletedAccount(ctx, userID)
 		if err == nil {
