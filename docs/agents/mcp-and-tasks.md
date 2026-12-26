@@ -83,6 +83,12 @@ fetch (Claude Code) at five minutes and by proxies sooner. A call that named a
 aborts a call with no response or progress for five minutes, and a comment is
 neither.
 
+Each 64 KiB written to a stream has a minute to be taken (`streamWriteTimeout`),
+so a connection that has stopped taking anything is given up rather than holding
+every later message to its session. It limits progress, not a message's size or
+an idle stream. A `ResponseWriter` wrapper on the way has to pass on `Unwrap`
+(for the deadline) and `FlushError`, or the limit and the error are both lost.
+
 coremcp is stateless and does serve 2026-07-28 — it pushes nothing, so it has
 no stream to lose. The two servers differ on purpose; see
 [coremcp-and-supervisor.md](coremcp-and-supervisor.md).
