@@ -110,7 +110,7 @@ async function mount({ query = {}, config = {}, rootLogin = { ok: true } } = {})
   vi.stubGlobal('fetch', vi.fn((url) => Promise.resolve(
     url.endsWith('/auth/config')
       ? { json: () => Promise.resolve(config) }
-      : { ok: rootLogin.ok, json: () => Promise.resolve({}) },
+      : { headers: new Headers(), json: () => Promise.resolve({}), ...rootLogin },
   )))
   const el = document.createElement('div')
   document.body.appendChild(el)
@@ -122,9 +122,9 @@ async function mount({ query = {}, config = {}, rootLogin = { ok: true } } = {})
 
 const links = (el) => [...el.querySelectorAll('a[href*="/auth/"]')].map((a) => a.getAttribute('href'))
 
-async function signInWithToken(el) {
+async function signInWithToken(el, token = 'root-token') {
   const input = el.querySelector('input[type=password]')
-  input.value = 'root-token'
+  input.value = token
   input.dispatchEvent(new Event('input'))
   el.querySelector('form').dispatchEvent(new Event('submit'))
   await settle()
@@ -242,6 +242,37 @@ describe('the login page', () => {
   it('shows no message for a code it does not know', async () => {
     const el = await mount({ query: { error: 'anything at all' } })
     expect(el.querySelector('[role=alert]')).toBeNull()
+  })
+
+  it('says how long to wait once root sign-in has no tries left', async () => {
+    const el = await mount({
+      config: { rootLoginEnabled: true },
+      rootLogin: { ok: false, status: 429, headers: new Headers({ 'Retry-After': '540' }), json: () => Promise.resolve({ error: 'too many attempts' }) },
+    })
+    await signInWithToken(el)
+    expect(el.textContent).toContain('Too many attempts. Try again in 9 minutes.')
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('sends a pasted token without the spaces around it, and never an empty one', async () => {
+    const el = await mount({ config: { rootLoginEnabled: true } })
+    const sent = () => fetch.mock.calls.filter(([url]) => url.endsWith('/auth/root/login')).map(([, init]) => init.body)
+    const header = () => fetch.mock.calls.at(-1)[1].headers['X-Requested-With']
+    await signInWithToken(el, '   ')
+    expect(sent()).toEqual([])
+    await signInWithToken(el, ' root-token\t')
+    expect(sent()).toEqual(['{"rootToken":"root-token"}'])
+    // Over plain HTTP the server knows its own page by it.
+    expect(header()).toBe('fetch')
+  })
+
+  it('says why a root-token sign-in failed', async () => {
+    const el = await mount({
+      config: { rootLoginEnabled: true },
+      rootLogin: { ok: false, status: 401, json: () => Promise.resolve({ error: 'invalid root token' }) },
+    })
+    await signInWithToken(el)
+    expect(el.textContent).toContain('invalid root token')
   })
 
   it('opens the app after a root-token sign-in with nowhere to return to', async () => {

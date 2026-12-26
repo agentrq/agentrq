@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
@@ -56,6 +58,62 @@ func addOnBlocks() map[string]entity.AppConfigurationAddOn {
 	return out
 }
 
+// addOnAdoptions are the settings the add-ons take over from other blocks.
+func addOnAdoptions() []appconfig.Adoption {
+	var out []appconfig.Adoption
+	for _, a := range addon.Registered() {
+		for _, d := range a.Adopts {
+			out = append(out, appconfig.Adoption{FromBlock: d.Block, From: strings.Split(d.Path, "."), Block: a.Block, To: strings.Split(d.To, ".")})
+		}
+	}
+	return out
+}
+
+// takenOver is whether an add-on that is on adopts the setting at path of
+// block, by itself or in a group.
+func takenOver(on []builtAddOn, block, path string) bool {
+	return slices.ContainsFunc(addon.Registered(), func(a addon.AddOn) bool {
+		return slices.Contains(addOnNames(on), a.Name) && slices.ContainsFunc(a.Adopts, func(d addon.Adoption) bool {
+			return d.Block == block && strings.HasPrefix(path+".", d.Path+".")
+		})
+	})
+}
+
+// A write of the workers may hold the lock recordAddOnsOn needs, where an
+// operator's SQLite DSN has no busy timeout.
+const (
+	recordTries = 5
+	recordRetry = 100 * time.Millisecond
+)
+
+// recordAddOnsOn is what records, once the server listens, that it runs with
+// the built add-ons on; nil with no stored config.
+func recordAddOnsOn(ctx context.Context, stored appconfig.Controller, built []builtAddOn) func() error {
+	if stored == nil {
+		return nil
+	}
+	var blocks []string
+	for _, a := range addon.Registered() {
+		if slices.Contains(addOnNames(built), a.Name) {
+			blocks = append(blocks, a.Block)
+		}
+	}
+	return func() error {
+		err := stored.AddOnsOn(ctx, blocks)
+		for range recordTries - 1 {
+			if err == nil {
+				return nil
+			}
+			time.Sleep(recordRetry)
+			err = stored.AddOnsOn(ctx, blocks)
+		}
+		if err != nil {
+			zlog.Error().Err(err).Msg("config: could not record that the add-ons are on: until a start does, their settings go on following the ones they took over")
+		}
+		return nil
+	}
+}
+
 // addOnModels are the add-ons' tables, migrated whether an add-on is on or
 // not, so turning it on needs no migration.
 func addOnModels() []any {
@@ -94,10 +152,18 @@ func checkAddOns(c config.Service) error {
 		if err := checkFilesLike(a); err != nil {
 			return err
 		}
-		if a.Check != nil {
-			if err := a.Check(c); err != nil {
-				return err
-			}
+		if err := checkAddOnBlock(a.Block, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkAddOnBlock is the own check of the add-on that reads block.
+func checkAddOnBlock(block string, c config.Service) error {
+	for _, a := range addon.Registered() {
+		if a.Block == block && a.Check != nil {
+			return a.Check(c)
 		}
 	}
 	return checkOneSignsIn(c)

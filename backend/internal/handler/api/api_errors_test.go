@@ -14,8 +14,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
@@ -158,6 +160,152 @@ func TestRootLogin_ErrorPaths(t *testing.T) {
 				t.Errorf("a refused sign-in set a session: %s", setCookies(resp))
 			}
 		})
+	}
+}
+
+// Root sign-in has the admin sign-in's limit and gives its answer, on a count
+// of its own: using up either leaves the other open.
+func TestRootLogin_HasTheAdminSignInsLimitOnItsOwnCount(t *testing.T) {
+	const right, wrong = `{"rootToken":"s3cret"}`, `{"rootToken":"guess"}`
+	const root, admin = "/auth/root/login", "/auth/admin/login"
+	for _, tc := range []struct{ name, used, open string }{
+		{"root sign-in used up", root, admin},
+		{"the admin sign-in used up", admin, root},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &handler{rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{}}
+			app := authPathApp(h)
+			h.registerAdminRoutes(app)
+
+			if resp, body := errPathDo(t, app, http.MethodPost, tc.used, wrong); resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("a first wrong try answered %d %s, want 401", resp.StatusCode, body)
+			}
+			resp, body := errPathDo(t, app, http.MethodPost, tc.used, right)
+			if resp.StatusCode != http.StatusTooManyRequests || body != `{"error":"too many attempts"}` || setCookies(resp) != "" {
+				t.Errorf("the right token after the limit answered %d %s with cookies %q, want 429 and none", resp.StatusCode, body, setCookies(resp))
+			}
+			if after, _ := strconv.Atoi(resp.Header.Get("Retry-After")); after < 590 || after > 601 {
+				t.Errorf("Retry-After = %q, want about ten minutes", resp.Header.Get("Retry-After"))
+			}
+			if resp, body := errPathDo(t, app, http.MethodPost, tc.open, right); resp.StatusCode != http.StatusOK {
+				t.Errorf("%s answered %d %s, want 200: it has a count of its own", tc.open, resp.StatusCode, body)
+			}
+		})
+	}
+}
+
+// The limit ends: once the window since the last try has passed, the right
+// token signs in, and gives its try back, so the next sign-in need not wait.
+func TestRootLogin_OpensAgainAfterTheWindow(t *testing.T) {
+	h := &handler{rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{}}
+	app := authPathApp(h)
+	for _, tc := range []struct {
+		ago  time.Duration
+		want int
+	}{
+		{_adminLoginWindow - time.Minute, http.StatusTooManyRequests},
+		{_adminLoginWindow, http.StatusOK},
+		{0, http.StatusOK},
+	} {
+		if tc.ago > 0 {
+			h.rootLogins.last = map[string]time.Time{"0.0.0.0": time.Now().Add(-tc.ago)}
+		}
+		if resp, body := errPathDo(t, app, http.MethodPost, "/auth/root/login", `{"rootToken":"s3cret"}`); resp.StatusCode != tc.want {
+			t.Errorf("%v after the last try: %d %s, want %d", tc.ago, resp.StatusCode, body, tc.want)
+		}
+	}
+}
+
+// The right token is not made to wait for the server's own failure.
+func TestRootLogin_GivesTheTryBackWhenTheServerFails(t *testing.T) {
+	const right = `{"rootToken":"s3cret"}`
+	for name, h := range map[string]*handler{
+		"the user cannot be synced":    {crud: &authPathCrud{err: errors.New("db down")}, tokenSvc: &authPathTokens{}},
+		"the session cannot be signed": {crud: &authPathCrud{}, tokenSvc: &authPathTokens{tokenErr: errors.New("no key")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h.rootLoginEnabled, h.rootToken = true, "s3cret"
+			app := authPathApp(h)
+			if resp, body := errPathDo(t, app, http.MethodPost, "/auth/root/login", right); resp.StatusCode != http.StatusInternalServerError {
+				t.Fatalf("answered %d %s, want 500", resp.StatusCode, body)
+			}
+			h.crud, h.tokenSvc = &authPathCrud{}, &authPathTokens{}
+			if resp, body := errPathDo(t, app, http.MethodPost, "/auth/root/login", right); resp.StatusCode != http.StatusOK {
+				t.Errorf("once the server is well: %d %s, want 200", resp.StatusCode, body)
+			}
+		})
+	}
+}
+
+// Another site's page cannot use up the tries of the person reading it, over
+// plain HTTP either, where browsers send no Sec-Fetch-Site.
+func TestRootLogin_RefusesAnotherSitesPageWithoutCountingIt(t *testing.T) {
+	type headers map[string]string
+	for _, tc := range []struct {
+		name string
+		sent headers
+		want int
+	}{
+		{"another site", headers{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.test"}, http.StatusForbidden},
+		{"another subdomain", headers{"Sec-Fetch-Site": "same-site", "Origin": "https://blog.example.com"}, http.StatusForbidden},
+		{"another site, over plain HTTP", headers{"Origin": "http://evil.test"}, http.StatusForbidden},
+		{"the login page", headers{"Sec-Fetch-Site": "same-origin", "Origin": "https://app.example.com"}, http.StatusOK},
+		{"the login page, over plain HTTP at any host", headers{"Origin": "http://192.168.1.10", "X-Requested-With": "fetch"}, http.StatusOK},
+		{"typed by the person", headers{"Sec-Fetch-Site": "none"}, http.StatusOK},
+		{"a script", nil, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := authPathApp(&handler{rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{}})
+			try := func(sent headers) int {
+				req := httptest.NewRequest(http.MethodPost, "/auth/root/login", strings.NewReader(`{"rootToken":"s3cret"}`))
+				req.Header.Set("Content-Type", "application/json")
+				for k, v := range sent {
+					req.Header.Set(k, v)
+				}
+				resp, err := app.Test(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return resp.StatusCode
+			}
+			if got := try(tc.sent); got != tc.want {
+				t.Fatalf("answered %d, want %d", got, tc.want)
+			}
+			if tc.want == http.StatusForbidden {
+				if got := try(nil); got != http.StatusOK {
+					t.Errorf("the person's own try after it answered %d, want 200", got)
+				}
+			}
+		})
+	}
+}
+
+// Spaces around the token count on neither side, and a token of nothing else
+// is none.
+func TestRootLogin_IgnoresSpacesAroundTheToken(t *testing.T) {
+	for _, tc := range []struct {
+		configured, sent string
+		want             int
+	}{
+		{"s3cret ", "s3cret", http.StatusOK},
+		{"s3cret", " s3cret ", http.StatusOK},
+		{"  ", "", http.StatusUnauthorized},
+		{"  ", "  ", http.StatusUnauthorized},
+	} {
+		app := authPathApp(&handler{rootLoginEnabled: true, rootToken: tc.configured, crud: &authPathCrud{}, tokenSvc: &authPathTokens{}})
+		if resp, body := errPathDo(t, app, http.MethodPost, "/auth/root/login", `{"rootToken":"`+tc.sent+`"}`); resp.StatusCode != tc.want {
+			t.Errorf("%q against %q: %d %s, want %d", tc.sent, tc.configured, resp.StatusCode, body, tc.want)
+		}
+	}
+}
+
+// Off, root sign-in says so to every try rather than asking anyone to wait.
+func TestRootLogin_CountsNoTryWhileItIsOff(t *testing.T) {
+	app := authPathApp(&handler{rootToken: "s3cret"})
+	for range 2 {
+		if resp, body := errPathDo(t, app, http.MethodPost, "/auth/root/login", `{"rootToken":"s3cret"}`); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("answered %d %s, want 403", resp.StatusCode, body)
+		}
 	}
 }
 

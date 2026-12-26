@@ -19,7 +19,6 @@
  * here, not a navigation — which also means the answer can differ by platform
  * without the markdown differing.
  */
-import { classifyLink } from './useTaskLinks';
 import { APP_LINK_ATTR } from '../utils/textLinks';
 
 /** Where `renderMarkdown` parks the URL, and what the click handler looks for. */
@@ -292,25 +291,28 @@ export function panelLinkFromEvent(event) {
 }
 
 /**
- * The in-app path a click on a full link to this server's Pano doc or task
- * asked for, or '' when the click is not one.
+ * The in-app path a click on a full link to a page of this server asked for,
+ * or '' when the click is not one.
  *
  * In the desktop app the page's origin is not the server's, so a link like
- * `https://app.agentrq.com/pano/…` would otherwise leave for the browser, which
- * has no `at` cookie and shows the sign-in page. Links are recognised exactly
- * as the task's Links panel recognises them.
+ * `https://app.agentrq.com/pano/…` would otherwise leave for the side panel or
+ * the browser, which have no `at` cookie and show the sign-in page. The router
+ * says what is a page, so an add-on's pages (a team's project) are too. A
+ * `meta.signedOut` page is left out: it would take the whole app's place.
  *
  * @param {MouseEvent} event
  * @param {string|string[]} origin the server's origin, from `serverOrigin()`,
  *   or every origin of it (`ownOrigins`)
+ * @param {{ resolve: (path: string) => { matched: unknown[], meta: object } }} router
  * @returns {string}
  */
-export function serverLinkFromEvent(event, origin) {
+export function serverLinkFromEvent(event, origin, router) {
   const url = messageLinkFromEvent(event);
-  const origins = [].concat(origin).filter(Boolean);
-  if (!url || !origins.length) return '';
-  const link = classifyLink({ href: url.href }, origins);
-  return link?.kind === 'pano' || link?.kind === 'task' ? link.to : '';
+  if (!url || ![].concat(origin).includes(url.origin)) return '';
+  const to = url.pathname + url.search + url.hash;
+  // The server's files and API are no page, and match no route.
+  const { matched, meta } = router.resolve(to);
+  return matched.length && !meta.signedOut ? to : '';
 }
 
 /**

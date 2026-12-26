@@ -7,12 +7,17 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
 
 const (
@@ -76,7 +81,7 @@ func TestWarnSignInMoves(t *testing.T) {
 			defer cfg.DB.Close(context.Background())
 
 			log := captureLog(t)
-			warnSignInMoves(cfg)
+			warnSignInMoves(cfg, nil)
 
 			got := log.String()
 			if len(tc.want) == 0 {
@@ -128,23 +133,85 @@ func saveAuth(t *testing.T, cfg Config, settings string) {
 	}
 }
 
-// The server itself logs it as it starts, once, and only with a provider set.
-// The start stops right after, at Sentry's DSN, so nothing it runs in the
-// background still logs when the test puts the logger back.
+// Only the providers no add-on that is on has taken over are named.
+func TestTheWarningLeavesOutProvidersTakenOver(t *testing.T) {
+	var all Config
+	all.Auth.Google.ClientID, all.Auth.GitHub.ClientID, all.Auth.OAuth2Providers = "g", "gh", []auth.OAuth2Provider{{Name: "Okta"}}
+	from := func(block string, paths ...string) (out []addon.Adoption) {
+		for _, p := range paths {
+			out = append(out, addon.Adoption{Block: block, Path: p, To: strings.Split(p, ".")[0]})
+		}
+		return out
+	}
+	on := []builtAddOn{{name: "authn"}}
+	for name, tc := range map[string]struct {
+		adopts []addon.Adoption
+		on     []builtAddOn
+		want   string
+	}{
+		"all":                {from("auth", "google", "github", "oauth2Providers"), on, ""},
+		"linked, not on":     {from("auth", "google", "github", "oauth2Providers"), []builtAddOn{{name: "other"}}, `["Google","GitHub","Okta"]`},
+		"only Google":        {from("auth", "google"), on, `["GitHub","Okta"]`},
+		"only GitHub":        {from("auth", "github"), on, `["Google","Okta"]`},
+		"only the others":    {from("auth", "oauth2Providers"), on, `["Google","GitHub"]`},
+		"another block's":    {from("admin", "google", "github"), on, `["Google","GitHub","Okta"]`},
+		"another setting":    {from("auth", "google.clientSecret"), on, `["Google","GitHub","Okta"]`},
+		"none, an add-on on": {nil, on, `["Google","GitHub","Okta"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := signInAddOn()
+			a.Defaults = []byte("enabled: false\ngoogle: {clientId: null}\ngithub: {clientId: null}\noauth2Providers: []\n")
+			a.Adopts = tc.adopts
+			withAddOns(t, a)
+			log := captureLog(t)
+			warnSignInMoves(all, tc.on)
+			if tc.want == "" && log.Len() > 0 || !strings.Contains(log.String(), tc.want) {
+				t.Errorf("logged %q, want it to name %s", log, tc.want)
+			}
+		})
+	}
+}
+
+// The server itself logs it as it starts, once, and only with a provider set
+// that no add-on it runs with has taken over: one that is off, or that its
+// license does not cover, signs nobody in. The start stops right after, at a
+// folder it cannot make, so nothing it runs in the background still logs when
+// the test puts the logger back.
 func TestTheAppWarnsThatSignInMoves(t *testing.T) {
-	for id, want := range map[string]int{"": 0, "google-cid": 1} {
-		t.Run("client id "+id, func(t *testing.T) {
+	for name, tc := range map[string]struct {
+		id          string
+		on, licence bool
+		want        int
+	}{
+		"no provider":             {"", false, true, 0},
+		"the add-on off":          {"google-cid", false, true, 1},
+		"the add-on on":           {"google-cid", true, true, 0},
+		"the add-on not licensed": {"google-cid", true, false, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := signInAddOn()
+			if !tc.licence {
+				a.Build = func(addon.Host) (addon.Parts, error) { return addon.Parts{}, addon.ErrNotLicensed }
+			}
+			withAddOns(t, a)
 			cfg := testConfig(t, func(cfg *Config) {
 				cfg.InTest = true // keeps the logger the test set
-				cfg.Sentry = SentryConfig{Enabled: true, DSN: "not a dsn"}
-				cfg.Auth.Google.ClientID, cfg.Auth.GitHub.ClientID, cfg.Auth.OAuth2Providers = id, "", nil
+				cfg.Auth.Google.ClientID, cfg.Auth.GitHub.ClientID, cfg.Auth.OAuth2Providers = tc.id, "", nil
+				svc, err := config.Overlay(cfg.ConfigSvc, map[string][]byte{"authn": fmt.Appendf(nil, "enabled: %t", tc.on)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg.ConfigSvc = svc
 			})
-			log := captureLog(t)
-			if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "sentry.dsn") {
-				t.Fatalf("New = %v, want it stopped at sentry.dsn", err)
+			if err := os.WriteFile(filepath.Join(cfg.Storage.StorageDir, addOnFilesDir), nil, 0o600); err != nil {
+				t.Fatal(err)
 			}
-			if got := strings.Count(log.String(), auth.SignInMovesNotice); got != want {
-				t.Errorf("logged %d times, want %d: %s", got, want, log)
+			log := captureLog(t)
+			if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "add-on teams files") {
+				t.Fatalf("New = %v, want it stopped at the add-on files", err)
+			}
+			if got := strings.Count(log.String(), auth.SignInMovesNotice); got != tc.want {
+				t.Errorf("logged %d times, want %d: %s", got, tc.want, log)
 			}
 		})
 	}

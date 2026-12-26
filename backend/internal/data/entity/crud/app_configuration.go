@@ -14,6 +14,8 @@ import (
 type AppConfiguration struct {
 	Key   string
 	Value json.RawMessage
+	// Revision names the block as it is stored, new at every change.
+	Revision string
 	// Changes are the settings an update changed, before and after, with
 	// secrets masked: for the audit trail, never sent to the page.
 	Changes json.RawMessage
@@ -45,12 +47,14 @@ type AppConfigurationAddOn struct {
 }
 
 // UpdateAppConfigurationRequest replaces the block Key with Value, a JSON
-// object, for AdminID, who gives the Reason.
+// object, for AdminID, who gives the Reason. Revision, if set, is the one the
+// change was made to: another by now refuses it.
 type UpdateAppConfigurationRequest struct {
-	Key     string
-	Value   json.RawMessage
-	Reason  string
-	AdminID int64
+	Key      string
+	Value    json.RawMessage
+	Revision string
+	Reason   string
+	AdminID  int64
 }
 
 // AppConfigurationHistories are the versions of the config that were

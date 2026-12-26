@@ -21,6 +21,13 @@
 - **A stored client secret is never kept for another issuer or client ID**, or
   the old provider's would be sent to the new one.
 - **No root token, no admin sign-in at all**: it signs the sessions.
+- **Root sign-in (`rootLogin`) takes the same token, so it has the admin
+  sign-in's limit on tries**, on a count of its own: with one count, signing in
+  as root would lock the admin pages for ten minutes. Counts are in memory, one
+  per instance. Only root sign-in gives the right token's try back. Both
+  count an IPv6 client by its /64, and refuse another site's post before
+  counting it (`fromAnotherSite`), or its page locks its visitor out. Never
+  go by the Host alone: a proxy may change it, and an admin would be refused.
 - **A row is never removed.** Deleting one sets `deleted_at`, once, and makes
   the email `<base62 id>@deleted`, which keeps no part of the address (GDPR,
   CCPA) and frees it; the audit log's ids keep naming a row.

@@ -115,8 +115,8 @@ func TestAnIPv6NetworkIsOneClient(t *testing.T) {
 		"2001:db8:1:2::1": "2001:db8:1:2::/64", "203.0.113.7": "203.0.113.7",
 		"::ffff:203.0.113.7": "::ffff:203.0.113.7", "not an address": "not an address",
 	} {
-		if got := refusalKey(ip); got != key {
-			t.Errorf("refusalKey(%q) = %q, want %q", ip, got, key)
+		if got := ClientKey(ip); got != key {
+			t.Errorf("ClientKey(%q) = %q, want %q", ip, got, key)
 		}
 	}
 }

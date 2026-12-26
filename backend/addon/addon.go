@@ -54,6 +54,12 @@ type AddOn struct {
 	// whose name holds secret, password, token, privateKey or apiKey: name a
 	// secret so.
 	Defaults []byte
+	// Adopts are the settings the add-on takes over from other blocks. Until
+	// the server has run with the add-on on, its block follows them, but for
+	// one an admin has changed there; from then on its block is its own. Of a
+	// group it takes the settings Defaults names; settings taken one by one
+	// from one group go into one group.
+	Adopts []Adoption
 	// Models are the add-on's tables, migrated with core's.
 	Models []any
 	// Hooks are the add-on's part in the server's own changes. They run
@@ -543,16 +549,19 @@ func check(a AddOn, before []AddOn) error {
 			return fmt.Errorf("%s and %s both read the %s block", b.Name, a.Name, a.Block)
 		}
 	}
+	def := map[string]any{}
 	if a.Defaults != nil {
 		// A map, not a bool: enabled may be a placeholder, which the
 		// environment fills in; the server checks it at start.
-		def := map[string]any{}
 		if err := yaml.Unmarshal(a.Defaults, &def); err != nil {
 			return fmt.Errorf("%s's defaults: %w", a.Name, err)
 		}
 		if def["enabled"] == true {
 			return fmt.Errorf("%s's defaults turn it on: an admin does that", a.Name)
 		}
+	}
+	if err := checkAdopts(a, def); err != nil {
+		return err
 	}
 	if a.LicenseURL != "" {
 		u, err := url.Parse(a.LicenseURL)

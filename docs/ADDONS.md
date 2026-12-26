@@ -44,6 +44,35 @@ func init() {
   environment as in the server's own yaml. The admin config page shows every
   field in clear except one whose name contains `secret`, `password`,
   `token`, `privateKey` or `apiKey`: name a secret field that way.
+- `Adopts` lists the settings the add-on takes over from another block, each
+  `{Block: "auth", Path: "google", To: "google"}`: a setting or a whole group,
+  to one `Defaults` has. The server copies it at every start, the add-on on or
+  off, so turning the add-on on uses what was in use last. A setting an admin
+  changed in the add-on's block is kept. Once the server has run with the
+  add-on on, the block is the add-on's own and is never copied over again,
+  even while it is off. A setting a release drops is set aside, encrypted, and
+  is adopted from there too: by a server that skipped the releases in between,
+  or that links the add-on later. A value `Check` refuses is not taken over,
+  and the log says so: the add-on keeps the one it has, the server starts, and
+  the value is tried again at each start, once the add-on has been on only
+  where it had nothing.
+  Where the old setting was never filled in, or has only yaml's defaults and
+  not the client the add-on has, the add-on keeps its `Defaults`.
+  Of a group only the settings `Defaults` names are taken over; the log names
+  any other that has a value. Settings of one group listed one by one must go
+  into one group, so a client id is never parted from its secret.
+  Settings of one group are taken over, refused or kept together, as a client
+  id and its secret are one client: an admin's change to one keeps them all.
+  Add `Adopts` in the release that
+  adds the setting: later, one filled in from an env var that has changed since
+  can't be told from an admin's, and is kept, as the log says too.
+  In the web app's part, `adminConfig.like` has such a setting edited as the
+  server's own is: `{ 'authn.oauth2Providers': 'auth.oauth2Providers' }`.
+  A setting dropped also stays in the database for an older
+  release: going back to one signs in with what an admin saved, and a change
+  made there is adopted at the next upgrade, until the add-on has been on. Only
+  a release from before the setting existed drops it: a later one then fills it
+  from env vars again.
 - `Build` runs only when the add-on is on. `Parts` adds routes under the
   signed-in `/api/v1`, after the server's own, so a path the server already
   serves stays the server's; and work started and stopped with the server.
@@ -366,6 +395,16 @@ shell, page modes, its REST calls and the WebMCP tools that mirror them, and
 more. The app shows an add-on only when the server has it on: while it is
 off, a page of it shows what an unknown path does, and none of its parts are
 drawn.
+
+`signIn`, `{ offered, component }`, is its place on the login and sign-up
+pages, after the server's own buttons; the root token form and the admins'
+page stay the server's. Nobody is signed in there, so the app cannot tell
+which add-ons are on: `offered(config)` says whether the add-on has a way in,
+from the server's public answer to `GET /api/v1/auth/config`. An add-on can't
+add to that answer yet, nor serve a route to someone signed out, so for now a
+button can only follow what the server says of itself. `component` is
+given that `config`, `redirect` (where to go after, already checked, or null),
+`region` (the id of the region signed up in, if any) and `signUp`.
 
 The signed-in user (`/auth/user`) carries both lists: `addons`, the add-ons
 the server has on, and `linkedAddons`, every add-on it has, on or off. The

@@ -40,6 +40,10 @@ versions, each with when, by which admin and why it was replaced. The **History*
 tab lists them and rolls one back, which is a new version itself and also takes
 effect at the next restart. A script that saves a block sends the reason too:
 `PUT /admin/v1/configurations/<block>` with `{"value": {...}, "reason": "..."}`.
+Add the block's `revision` from `GET /admin/v1/configurations` to have the save
+refused if the block has changed since. Without it, a setting an add-on took
+over can't change a client beside a secret sent back masked. A setting the
+server does not have is ignored.
 
 These stay in env vars and are never stored: the database (`AGENTRQ_POSTGRES_*`,
 `AGENTRQ_SQLITE_*`), the node id (`AGENTRQ_NODE_ID`), the server's own region
@@ -395,6 +399,13 @@ AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
 After it the stored setting wins, so turn off **Root login enabled** at
 `/admin/config`, under Auth, and restart.
 
+While it is on, an address that sent a wrong token waits 10 minutes before it
+may try again. The admin sign-in has the same wait, after a right token too.
+Each keeps a count of its own, so using one leaves the other open. An IPv6
+client counts by its /64 network. In cluster mode every instance counts for
+itself. Behind a proxy, set `AGENTRQ_TRUSTED_PROXIES` (see
+[Client addresses](#client-addresses)), or everyone shares one count.
+
 ### 2. Where a Sign-in May Return To
 
 `/login?redirect_url=<address>` sends the person back to that address once they
@@ -735,7 +746,7 @@ reverse proxy in front all the same, it must:
 
 ### Client addresses
 
-The DDoS guard, the rate limiter and the admin sign-in throttle count each client by address. The server believes a proxy's client-address header only from the proxies in `AGENTRQ_TRUSTED_PROXIES` (comma-separated CIDRs or addresses). It is empty by default: no header is believed, and each client is the address that connected. That is right when clients connect to the server directly, and a client can never choose its own address by sending a header.
+The DDoS guard, the rate limiter and the limits on root sign-in and the admin sign-in count each client by address. The server believes a proxy's client-address header only from the proxies in `AGENTRQ_TRUSTED_PROXIES` (comma-separated CIDRs or addresses). It is empty by default: no header is believed, and each client is the address that connected. That is right when clients connect to the server directly, and a client can never choose its own address by sending a header.
 
 Behind a proxy, list the address the proxy connects from, or every client behind it shares one limit. The server logs `no proxy is trusted` once when it sees that. A blocked client then blocks everybody.
 

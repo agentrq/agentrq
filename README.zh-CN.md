@@ -229,7 +229,7 @@ AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=your-client-secret
 注意：
 
 - `AGENTRQ_SECRETS_ENCRYPTION_KEY` 必须正好是 32 bytes。服务器运行过后不要修改它，否则已存储的设置无法解密，服务器会拒绝启动。v0.28.2 及更早版本中名为 `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`。
-- 本地可以临时开启 root login，生产环境应关闭。
+- 本地可以临时开启 root login，生产环境应关闭。`AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` 仅在首次启动时读取；之后请在 `/admin/config` 的 Auth 中关闭 **Root login enabled** 并重启。
 - Google OAuth 回调地址本地通常是 `http://localhost:2026/api/v1/auth/google/callback`。
 
 ### 源码开发
