@@ -616,3 +616,17 @@ func TestRecordForkDirectory(t *testing.T) {
 		}
 	})
 }
+
+// A parent archived between the read and the write is refused as one already
+// archived is.
+func TestForkWorkspace_ParentArchivedMeanwhile(t *testing.T) {
+	env := newTestController(t)
+	env.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: 1, UserID: testUserID, Name: "p"}, nil)
+	env.idgen.EXPECT().NextID().Return(int64(2))
+	env.repo.EXPECT().CreateWorkspace(gomock.Any(), gomock.Any()).Return(model.Workspace{}, base.ErrWorkspaceArchived)
+
+	_, err := env.controller.ForkWorkspace(context.Background(), entity.ForkWorkspaceRequest{WorkspaceID: 1, UserID: testUserIDStr})
+	if !errors.Is(err, entity.ErrForkOfFork) {
+		t.Errorf("fork = %v, want the fork refusal", err)
+	}
+}

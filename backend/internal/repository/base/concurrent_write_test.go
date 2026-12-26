@@ -243,6 +243,20 @@ func TestAWriteBringsNothingBack(t *testing.T) {
 				t.Errorf("fork of a workspace that is gone = %v, want ErrNotFound", err)
 			}
 		}},
+		{"a fork is not made of a workspace archived since it was read", func(t *testing.T, db *gorm.DB, r Repository) {
+			read := cwMust[model.Workspace](t)(r.GetWorkspace(ctx, cwWorkspace, cwUser))
+			archived := read
+			now := time.Now()
+			archived.ArchivedAt = &now
+			cwMust[model.Workspace](t)(r.ArchiveWorkspace(ctx, archived))
+
+			fork := read
+			fork.ID, fork.ForkOfID = 102, cwWorkspace
+			if _, err := r.CreateWorkspace(ctx, fork); !errors.Is(err, ErrWorkspaceArchived) {
+				t.Errorf("fork = %v, want ErrWorkspaceArchived", err)
+			}
+			cwNone(t, db, &model.Workspace{}, "id = ?", 102)
+		}},
 		{"a deleted workflow and its steps are not written back", func(t *testing.T, db *gorm.DB, r Repository) {
 			cwCreate(t, db, &model.Workflow{ID: 3, UserID: cwUser, Name: "release"})
 			read := cwMust[model.Workflow](t)(r.GetWorkflow(ctx, 3, cwUser))

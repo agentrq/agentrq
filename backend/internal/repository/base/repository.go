@@ -512,6 +512,9 @@ func (r *repository) conn(ctx context.Context) *gorm.DB {
 
 // ── Workspaces ──────────────────────────────────────────────────────────────────
 
+// ErrWorkspaceArchived refuses a fork of a workspace that is archived.
+const ErrWorkspaceArchived err = "the workspace is archived"
+
 // CreateWorkspace stores a new workspace as given. GORM leaves a zero value
 // out of the INSERT when its column has a default, and reads the default back
 // into p, so a false ClearContextDefault would become the column's true; it
@@ -525,6 +528,10 @@ func (r *repository) CreateWorkspace(ctx context.Context, p model.Workspace) (mo
 			parent, err := lockWorkspace(tx, p.ForkOfID, p.UserID)
 			if err != nil {
 				return err
+			}
+			// Archived since the caller read it.
+			if parent.ArchivedAt != nil {
+				return ErrWorkspaceArchived
 			}
 			p.TakeForkSettings(parent)
 		}
