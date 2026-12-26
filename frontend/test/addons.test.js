@@ -14,7 +14,7 @@ const fetchUser = vi.fn()
 vi.mock('../src/api', () => ({ fetchUser: () => fetchUser() }))
 
 const {
-  addOnApi, addOnIsOn, agentTextOf, memorySources, skillGroups, skillGroupsOn, workspaceTextNotices, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, textLinks, onAddOns, pageRoutes, registeredAddOns, shortcutGroups,
+  accountSettingsTabs, addOnApi, addOnIsOn, agentTextOf, memorySources, skillGroups, skillGroupsOn, workspaceTextNotices, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, textLinks, onAddOns, pageRoutes, registeredAddOns, shortcutGroups,
   triggerTargets, useAddOns, whileOn, workspaceSettingsTabs,
 } = await import('../src/addons')
 const { bundledAddOns } = await import('../src/addOnRegistry')
@@ -72,6 +72,11 @@ describe('add-ons', () => {
     const kept = { name: 'notes', workspaceSettingsTabs: [{ ...notes.workspaceSettingsTabs[0], keepId: true }] }
     expect(workspaceSettingsTabs([kept])).toEqual([{ id: 'main', label: 'Notes', icon: 'M0 0', component: Panel }])
     expect(workspaceSettingsTabs([])).toEqual([])
+  })
+
+  it('gives an account settings tab an id of the add-on\'s own, and leaves the rest of it', () => {
+    const tab = { id: 'main', label: 'Notes', icon: 'M0 0', after: 'profile', component: Panel }
+    expect(accountSettingsTabs([board, { name: 'notes', accountSettingsTabs: [tab] }])).toEqual([{ ...tab, id: 'addon-notes-main' }])
   })
 
   it('reads the user once, and shows none until then or if it cannot', async () => {

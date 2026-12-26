@@ -283,7 +283,10 @@ The web app side is an object, `{ name, ...slots }`, `name` the server
 add-on's. Its slots are listed in `frontend/src/addons.js`: a workspace
 settings tab (`workspaceSettingsTabs`, each `{ id, label, icon, component }`,
 the component given `workspaceId` and `isFork`, and its address in `?tab=`
-`addon-<name>-<id>`, or `id` itself with `keepId`), pages, parts of the app's
+`addon-<name>-<id>`, or `id` itself with `keepId`), an account settings tab
+(`accountSettingsTabs`, each `{ id, label, icon, component, after? }`, drawn
+after the built-in tab `after` names, or else after every one of them but the
+Danger Zone, and `addon-<name>-<id>` in `?tab=`), pages, parts of the app's
 shell, page modes, its REST calls and the WebMCP tools that mirror them, and
 more. The app shows an add-on only when the server has it on: while it is
 off, a page of it shows what an unknown path does, and none of its parts are
