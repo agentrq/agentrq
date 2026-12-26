@@ -44,10 +44,8 @@ Open **http://localhost:2026** in your browser.
 | `AGENTRQ_REGION_HOME` | Optional. `true` in the one region that also answers at `app.<domain>` and `mcp.<domain>` |
 | `AGENTRQ_AUTH_JWT_SECRET` | Signs people's sessions and what agents and MCP clients hold. Make one of your own with `openssl rand -hex 32`: a new server does not start without one |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | AES-256-GCM key for the secrets the server stores — must be **exactly 32 bytes**, and never change. `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
-| `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |
-| `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Google OAuth2 Client Secret |
 
-> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. The upgrade turns that sign-in on by itself. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
+> **Signing in with Google, GitHub and other providers** is part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) from v0.31.0: without it, a server signs in with the root access token only. Upgrading a server whose people signed in with a provider deletes nothing: their accounts and data stay, and their agents and tokens go on working. To sign them in again, run the agentrq-pro image, add a Pro license and set `AGENTRQ_AUTHN_ENABLED=true`. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider and MCP sign-in are not affected.
 
 ### Optional — TLS (built-in Let's Encrypt)
 
@@ -144,15 +142,11 @@ AGENTRQ_SQLITE_DSN=./_storage/agentrq.db
 AGENTRQ_AUTH_JWT_SECRET=
 # Make one: openssl rand -hex 16
 AGENTRQ_SECRETS_ENCRYPTION_KEY=
-# Root sign-in. Before v0.31.0 it is off unless this is true, and hides the Google
-# button: turn it off at /admin/config, under Auth, once Google works. Newer
-# servers have it on anyway unless an add-on signs people in. Read once.
+# Root sign-in. Images before v0.31.0 leave it off unless this is true; newer ones
+# have it on anyway unless an add-on signs people in. Read once.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 # Signs in as root and to /admin/login. Make one of your own: openssl rand -hex 24
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
-
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=
 ```
 
 ## Production (with TLS)
@@ -186,7 +180,7 @@ If deploying behind a reverse proxy that enforces a path constraint (e.g. `https
 
 ## Full Setup Guide
 
-See [SETUP.md](https://github.com/agentrq/agentrq/blob/main/SETUP.md) for the complete self-hosting guide including Google OAuth2 setup, production configuration, and MCP client connection instructions.
+See [SETUP.md](https://github.com/agentrq/agentrq/blob/main/SETUP.md) for the complete self-hosting guide including production configuration and MCP client connection instructions.
 
 ## Source
 

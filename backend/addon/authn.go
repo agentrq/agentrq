@@ -27,9 +27,9 @@ const (
 	ErrRootAccount err = "root signs in with the root access token only"
 )
 
-// Authn signs people in, in place of the server's own Google, GitHub and
-// OAuth2 sign-in: those routes are then not there, and the add-on's answer at
-// their paths. All three functions are needed, and AddOn.SignsIn.
+// Authn signs people in. The server itself signs root in alone: without one,
+// a session that is not root's is refused. All three functions are needed, and
+// AddOn.SignsIn.
 //
 // Signing in with the root access token stays the server's, and a root
 // session holds whatever the add-on answers. So do the sessions themselves:

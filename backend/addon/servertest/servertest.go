@@ -13,7 +13,9 @@
 // shell has. Only what paces its people is off (app.Config.InTest): a test's
 // calls come all at once. GitHub and GitLab are stood in for in memory (Repos),
 // and any other host reached over http.DefaultTransport fails the test.
-// Host.HTTPClient has a transport of its own, and still reaches out.
+// Host.HTTPClient has a transport of its own, and still reaches out. As on a
+// real server, only root's session holds unless an add-on signs people in:
+// list addontest.SignInAddOn(), or one of yours, to sign others in.
 //
 // A server takes the process's add-on registry, environment, logger and
 // default transport for as long as its test runs: such tests cannot run in

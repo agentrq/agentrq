@@ -33,4 +33,4 @@
   the email `<base62 id>@deleted`, which keeps no part of the address (GDPR,
   CCPA) and frees it; the audit log's ids keep naming a row.
 - **The provider takes effect at once**, on every instance: it is read from
-  the database at each sign-in, not at start as the users' providers are.
+  the database at each sign-in, not at start as an add-on's are.
