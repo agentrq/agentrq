@@ -145,7 +145,7 @@ func TestARollbackPutsAVersionBackAsANewOne(t *testing.T) {
 	db := testDB(t)
 	var saved []string
 	c, err := New(Params{DB: dbConn{db}, Base: testBase(t, baseYAML), Key: testKey, Check: func(config.Service) error { return nil },
-		Saved: func(key string, _ config.Service) { saved = append(saved, key) }})
+		Saved: func(key string, _ config.Service) bool { saved = append(saved, key); return false }})
 	if err != nil {
 		t.Fatal(err)
 	}

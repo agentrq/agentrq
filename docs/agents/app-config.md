@@ -39,6 +39,11 @@
   one takes the env var's (`fillUnsetSecrets`): older releases stored it, then
   refused to start for good. A secret
   shown in a guide or script joins `publishedJWTSecrets`.
+- **What waits for a restart is this process's own answer**: `Load` keeps the
+  blocks it gave the server, and `List` names the settings stored since that
+  differ, never their values. A setting that takes effect at a save must say so
+  through `Params.Saved`, or the page asks for a restart nobody needs. Another
+  instance is not told of the save, so it goes on saying that it waits.
 - **A new block or setting needs no admin page work**: it is seeded and shows
   on `/admin/config`, whose forms are built from the stored JSON. A new
   startup check goes in `checkConfig` too, or an admin save can stop the next
