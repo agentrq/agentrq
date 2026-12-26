@@ -106,7 +106,7 @@ step 5.
 | What you see | What to do |
 |---|---|
 | `rekey` was stopped, or its output is lost | Run it again. It changed everything or nothing |
-| The server does not start and says `cannot decrypt it with auth.secretsEncryptionKey` | It has only one of the two keys, or a wrong one. Check both values, and that both reach the container (see [Before you start](#before-you-start)). To run as before, set the old key as `AGENTRQ_SECRETS_ENCRYPTION_KEY` and the new one as `AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY` |
+| The server does not start and says `cannot decrypt it with auth.secretsEncryptionKey` | What is stored was encrypted with another key. If `AGENTRQ_SECRETS_ENCRYPTION_KEY` was changed by mistake, put the earlier value back, or empty it if there was none. After restoring a backup from before a change of the key, see [Backups](#backups). While changing the key, check both values, and that both reach the container (see [Before you start](#before-you-start)); to run as before, set the old key as `AGENTRQ_SECRETS_ENCRYPTION_KEY` and the new one as `AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY` |
 | The server does not start and says `32 bytes, not` and a number | The key is not 32 characters long |
 | The server does not start and says that `what this server has stored was encrypted with a key of its own` | Its key no longer reaches it. Set the key it has run with; with that key lost, set a new one and connect Slack and GitLab again |
 | `an env var is set to different values under its new and old names` | Remove `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` |
@@ -127,8 +127,13 @@ with an example.
 ## Backups
 
 A backup opens only with the key it was made under: keep the old key for as
-long as you keep those backups. To restore one, set that key as
-`AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY`, start the server and run `rekey`.
+long as you keep those backups. To restore one made before a change of the key,
+keep the new key as `AGENTRQ_SECRETS_ENCRYPTION_KEY` and set the backup's key as
+`AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY`, on every instance and standby. Remove
+`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` if it is there, and with Docker Compose check
+that both keys reach the server (see [Before you start](#before-you-start)).
+Start, run `rekey` once, then remove the backup's key everywhere, restart, and
+check as in step 5 of [One server](#one-server).
 
 A new key protects the copies of the database made from now on, not one that
 someone already has. If that may be the case, also replace the secrets the

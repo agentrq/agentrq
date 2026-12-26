@@ -816,7 +816,11 @@ func (c *controller) decrypt(rows []model.AppConfiguration) (map[string][]byte, 
 	for _, r := range rows {
 		plain, err := c.sealKeys().Decrypt(r.Val, r.Nonce)
 		if err != nil {
-			return nil, fmt.Errorf("config %s: cannot decrypt it with auth.secretsEncryptionKey: %w: set AGENTRQ_SECRETS_ENCRYPTION_KEY to the key this server has run with", r.ConfigKey, err)
+			tried := "auth.secretsEncryptionKey"
+			if c.other != "" {
+				tried += " or auth.secretsEncryptionOtherKey"
+			}
+			return nil, fmt.Errorf("config %s: cannot decrypt it with %s: %w: it was encrypted with another key. If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back, or empty it if there was none. If a backup from before a key change was restored, keep the new key, set AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY to the backup's key, start the server and run agentrq rekey", r.ConfigKey, tried, err)
 		}
 		block, err := decodeObject([]byte(plain))
 		if err != nil {
