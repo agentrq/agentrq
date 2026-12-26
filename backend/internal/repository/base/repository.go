@@ -2055,15 +2055,12 @@ func (r *repository) SystemListTasksByStatus(ctx context.Context, status string)
 	return tasks, err
 }
 
-// SystemCheckTaskExists reports whether the schedule parentID has a run in
-// status. A run is dated on the whole minute it was scheduled for; a task only
-// filed under the schedule is not, and is left out.
 func (r *repository) SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error) {
-	var made []time.Time
+	var count int64
 	err := r.conn(ctx).Model(&model.Task{}).
 		Where("workspace_id = ? AND parent_id = ? AND status = ?", workspaceID, parentID, status).
-		Pluck("created_at", &made).Error
-	return slices.ContainsFunc(made, func(at time.Time) bool { return at.Equal(at.Truncate(time.Minute)) }), err
+		Count(&count).Error
+	return count > 0, err
 }
 
 // CountRuns counts the account's runs of the schedule parentID, in whichever
