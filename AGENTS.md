@@ -157,7 +157,7 @@ area they belong to — while adding a route, or a single API call.
 - **A change writes only the columns it changed, and only to a row still
   there.** Never `Save` a row read earlier: it puts back a switch turned off
   since, and inserts a deleted row again.
-- **No statement answers `*`.** A column a newer release adds then fails an
+- **No statement a running server makes answers `*`.** A column a newer release adds then fails an
   older one's cached Postgres statements. GORM names a model's columns
   (`QueryFields`); `clause.Returning{}`, a `.Scan` without `Select` and
   `table.*` do not.

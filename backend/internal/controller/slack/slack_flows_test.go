@@ -466,6 +466,28 @@ func TestOnMessageCreatedPostsButtonsForAPendingPermissionRequest(t *testing.T) 
 	}
 }
 
+// A request answered on the web before the buttons' coordinates were saved
+// had no buttons to replace then, so they are replaced now.
+func TestOnMessageCreatedReplacesButtonsAnsweredMeanwhile(t *testing.T) {
+	f := newFlowFixture(t)
+	f.expectThreadAndLink(t)
+	f.slack.replyTS = []string{"2.1", "2.2"}
+	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(1), gomock.Any()).Return(model.Message{Metadata: metaJSON(map[string]any{
+		"type": "permission_request", "status": "deny", "slack_channel_id": "C1", "slack_message_ts": "2.2",
+	})}, nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+
+	msg := entity.Message{ID: 1, Sender: "agent", Text: "may I?", Metadata: map[string]any{
+		"type": "permission_request", "status": "pending", "requestId": "R1",
+	}}
+	if err := f.controller().OnMessageCreated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
+		t.Fatalf("OnMessageCreated: %v", err)
+	}
+	if len(f.slack.updates) != 1 || !strings.HasPrefix(f.slack.updates[0], "C1/2.2 ❌ Denied") {
+		t.Errorf("updates = %v", f.slack.updates)
+	}
+}
+
 // structMetadata is permission-request metadata that is not a map, as a
 // caller holding a typed value would pass it.
 type structMetadata struct {

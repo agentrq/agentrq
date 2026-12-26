@@ -162,6 +162,35 @@ func TestMergeMessageMetadata(t *testing.T) {
 			}
 		})
 
+		// Each of two answers must see the other, or both record a wait that
+		// is over. Postgres only shows it: SQLite has one writer.
+		t.Run("two questions answered at once", func(t *testing.T) {
+			if err := db.Where("task_id = ?", taskID).Delete(&model.Message{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			for round := range int64(30) {
+				ids := []int64{200 + 2*round, 201 + 2*round}
+				for _, id := range ids {
+					message(id, `{"type":"permission_request"}`)
+					if _, err := r.MergeMessageMetadata(ctx, taskID, id, set("status", "pending")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var wg sync.WaitGroup
+				for _, id := range ids {
+					wg.Go(func() {
+						if _, err := r.MergeMessageMetadata(ctx, taskID, id, set("status", "allow")); err != nil {
+							t.Errorf("answer %d: %v", id, err)
+						}
+					})
+				}
+				wg.Wait()
+				if s := states(); s[len(s)-1] != fmt.Sprint(model.TaskStateOngoing) {
+					t.Fatalf("round %d: still waiting after both answers: %v", round, s)
+				}
+			}
+		})
+
 		// Two changes at once: each reads the card the other left.
 		t.Run("changes at once", func(t *testing.T) {
 			message(11, `{"first":true}`)

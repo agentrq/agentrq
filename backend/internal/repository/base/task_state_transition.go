@@ -188,7 +188,8 @@ func hasRequestStatus(metadata []byte) bool {
 // only, so nothing that reads the status behaves differently for it.
 func syncNeedsInput(tx *gorm.DB, taskID int64) error {
 	var t model.Task
-	err := tx.Select("id, user_id, workspace_id, status, title, created_at, updated_at").Where("id = ?", taskID).Take(&t).Error
+	// Locked, or two cards answered at once each count the other as pending.
+	err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select("id, user_id, workspace_id, status, title, created_at, updated_at").Where("id = ?", taskID).Take(&t).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}

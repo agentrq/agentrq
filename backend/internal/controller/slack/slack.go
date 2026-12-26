@@ -291,12 +291,21 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 			} else if ts != "" {
 				// Kept on the card, so its verdict can replace the buttons. Only
 				// these keys: the card may have been answered since msg was read.
-				if _, updateErr := c.repo.MergeMessageMetadata(ctx, task.ID, msg.ID, func(card map[string]any) error {
+				stored, updateErr := c.repo.MergeMessageMetadata(ctx, task.ID, msg.ID, func(card map[string]any) error {
 					card["slack_channel_id"] = thread.SlackChannelID
 					card["slack_message_ts"] = ts
 					return nil
-				}); updateErr != nil {
+				})
+				if updateErr != nil {
 					zlog.Error().Err(updateErr).Int64("messageID", msg.ID).Msg("[slack] failed to update message metadata with slack details")
+					return nil
+				}
+				// An answer given before the coordinates were saved found no
+				// buttons to replace.
+				var card map[string]any
+				if json.Unmarshal(stored.Metadata, &card) == nil {
+					msg.Metadata = card
+					return c.OnMessageUpdated(ctx, msg, task)
 				}
 			}
 		}
@@ -1216,11 +1225,11 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 	}
 }
 
-// unread logs a post a failed read lost. A row that is not there is none: a
+// unread logs what a failed read kept from Slack. A row that is not there is none: a
 // task with no thread, a workspace with no channel.
 func unread(err error, what string, id int64) {
 	if err != nil && !errors.Is(err, base.ErrNotFound) {
-		zlog.Error().Err(err).Int64("id", id).Msg("[slack] failed to get " + what + ": message not posted")
+		zlog.Error().Err(err).Int64("id", id).Msg("[slack] failed to get " + what + ": Slack not updated")
 	}
 }
 

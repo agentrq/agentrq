@@ -1114,7 +1114,8 @@ func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID 
 // patchMessage merges metadata into a message's. One that fails leaves its
 // card as it was, and is logged.
 func (ps *WorkspaceServer) patchMessage(ctx context.Context, taskID, msgID int64, metadata map[string]any) {
-	if err := ps.updateMessageMetadata(ctx, taskID, msgID, metadata); err != nil {
+	// Not found: the task was deleted, and its card with it.
+	if err := ps.updateMessageMetadata(ctx, taskID, msgID, metadata); err != nil && !errors.Is(err, entity.ErrNotFound) {
 		zlog.Error().Err(err).Int64("taskID", taskID).Int64("messageID", msgID).Msg("failed to update the message's card")
 	}
 }
