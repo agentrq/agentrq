@@ -223,8 +223,6 @@ var routeScopes = map[string]string{
 // route that writes must be listed here, and one that names something in
 // docs/ADDONS.md too, as not asked yet.
 var namedInRequest = map[string]string{
-	"POST /auth/logout": "",
-
 	"PUT /account/settings":         "",
 	"POST /account/presets":         "",
 	"PUT /account/presets/:name":    "",

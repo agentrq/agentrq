@@ -25,9 +25,9 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
-// notAsked are the scopes no add-on is asked about: reading who is signed in,
-// and signing out, work whatever it would answer.
-var notAsked = map[string]bool{"auth_user:read": true, "auth_session:delete": true}
+// notAsked are the scopes no add-on is asked about: reading who is signed in
+// works whatever it would answer. Signing out is public, behind no check.
+var notAsked = map[string]bool{"auth_user:read": true}
 
 // kindSession marks a path that names a session, which is asked about as its
 // workspace and its machine.
