@@ -436,7 +436,9 @@ func (c *controller) claim(ctx context.Context, d model.DueHookDelivery) bool {
 func (c *controller) work(stop context.Context, d model.DueHookDelivery) {
 	ctx := context.WithoutCancel(stop)
 	if d.Status == model.HookDeliveryRouted {
-		c.publish(ctx, stop, d.ID)
+		if routed, ok := c.routed(ctx, d.ID); ok {
+			c.publish(ctx, stop, routed)
+		}
 		return
 	}
 	c.process(ctx, stop, d.ID)
@@ -537,19 +539,27 @@ func (c *controller) process(ctx, stop context.Context, id int64) {
 		c.received(ctx, d, model.HookDeliveryDuplicate)
 		return
 	}
-	c.publish(ctx, stop, d.ID)
+	// Read again for what routing wrote. Claimed since, another publishes it.
+	if routed, ok := c.routed(ctx, d.ID); ok && routed.Claims == d.Claims {
+		c.publish(ctx, stop, routed)
+	}
+}
+
+// routed reads a delivery whose events are waiting to be published.
+func (c *controller) routed(ctx context.Context, id int64) (model.HookDelivery, bool) {
+	d, err := c.repo.GetHookDelivery(ctx, id)
+	if err != nil {
+		zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: read routed delivery")
+		return d, false
+	}
+	return d, d.Status == model.HookDeliveryRouted
 }
 
 // publish makes what a routed delivery's pending events set off, and marks it
 // published. Everything is read before anything is made. Add-ons make their
 // work first, each noted as it does; the tasks are stored with the mark, so a
 // stop or a failure at any point is retried without losing or doubling one.
-func (c *controller) publish(ctx, stop context.Context, id int64) {
-	d, err := c.repo.GetHookDelivery(ctx, id)
-	if err != nil {
-		zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: read routed delivery")
-		return
-	}
+func (c *controller) publish(ctx, stop context.Context, d model.HookDelivery) {
 	var pending []model.HookPendingEvent
 	_ = json.Unmarshal(d.Pending, &pending) // written by RouteHookDelivery
 	type addOnWork struct {
@@ -606,7 +616,7 @@ func (c *controller) publish(ctx, stop context.Context, id int64) {
 		// Every trigger of an account's event is that account's.
 		wctx = audit.ContextWithClient(ctx, stored[0].Client)
 	}
-	err = c.repo.PublishHookDelivery(wctx, d, tasks)
+	err := c.repo.PublishHookDelivery(wctx, d, tasks)
 	if errors.Is(err, base.ErrLeaseLost) {
 		zlog.Warn().Int64("delivery", d.ID).Msg("hooks: lease lost before publishing")
 		return

@@ -996,6 +996,52 @@ func TestPublishOutlastingItsLease(t *testing.T) {
 	}
 }
 
+// A worker whose lease ended as it routed leaves the delivery to the one that
+// claimed it, whether that one has published it yet or not.
+func TestADeliveryTakenOverAfterRoutingIsNotPublishedAgain(t *testing.T) {
+	ctx := context.Background()
+	for _, published := range []bool{false, true} {
+		f := qSetup(t)
+		f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
+		id := f.receive(t)
+		f.ctl().repo = &takenAfterRouting{Repository: f.repo, f: f, published: published}
+		f.repo.fail["PublishHookDelivery"] = errBoom // a publish would leave its mark
+		f.ctl().drain(ctx)
+		want := int16(model.HookDeliveryRouted)
+		if published {
+			want = model.HookDeliveryPublished
+		}
+		if d := f.delivery(t, id); d.Status != want || d.Error != "" || f.tasks(t) != 0 {
+			t.Errorf("published %v: delivery = %+v, %d tasks", published, d, f.tasks(t))
+		}
+	}
+}
+
+type takenAfterRouting struct {
+	Repository
+	f         qFixture
+	published bool
+}
+
+func (r *takenAfterRouting) RouteHookDelivery(ctx context.Context, d model.HookDelivery, events []model.HookPendingEvent) ([]model.HookPendingEvent, error) {
+	kept, err := r.Repository.RouteHookDelivery(ctx, d, events)
+	later := r.f.clock.Add(lease)
+	if ok, cerr := r.Repository.ClaimRoutedHookDelivery(ctx, d.ID, later, later.Add(lease)); !ok || cerr != nil {
+		return nil, errBoom
+	}
+	if r.published {
+		d, gerr := r.Repository.GetHookDelivery(ctx, d.ID)
+		if gerr != nil {
+			return nil, gerr
+		}
+		d.Status, d.Pending = model.HookDeliveryPublished, nil
+		if uerr := r.Repository.UpdateHookDelivery(ctx, d); uerr != nil {
+			return nil, uerr
+		}
+	}
+	return kept, err
+}
+
 // stolen claims a delivery again just before it is published.
 type stolen struct {
 	Repository
