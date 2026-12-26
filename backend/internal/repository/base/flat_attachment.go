@@ -193,7 +193,8 @@ func claimRows(q *gorm.DB, wanted map[string]time.Time, claims map[string]flatCl
 				made = t
 			}
 			parent, _ := idTime(row.ParentID)
-			if row.CreatedBy == "agent" && !made.Before(agentParents) {
+			// A run is dated on the whole minute it was scheduled for.
+			if row.CreatedBy == "agent" && !made.Before(agentParents) && !row.CreatedAt.Equal(row.CreatedAt.Truncate(time.Minute)) {
 				parent = time.Time{} // not a scheduler's to say
 			}
 			c, named := claims[a.ID]

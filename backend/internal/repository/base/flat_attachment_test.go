@@ -128,6 +128,7 @@ func TestClaimFlatAttachments_Schedules(t *testing.T) {
 			old   = mintedID(dbT0, 4) // a run of a task made long after the file
 			early = mintedID(dbT0, 5) // a run of an agent's schedule
 			since = mintedID(dbT0, 6) // an agent's task, its parent later than tasks could have one
+			gone  = mintedID(dbT0, 7) // an agent's run, its schedule deleted
 		)
 		var (
 			// After agentParents, which is after dbT0.
@@ -140,9 +141,10 @@ func TestClaimFlatAttachments_Schedules(t *testing.T) {
 			&model.Task{ID: id(day, 25), ParentID: id(0, 26), UserID: 10, WorkspaceID: 1, CreatedAt: dbT0.Add(day), Attachments: named(both)},
 			&model.Task{ID: id(day, 27), ParentID: id(day/2, 28), UserID: 10, WorkspaceID: 1, CreatedAt: dbT0.Add(day), Attachments: named(old)},
 			&model.Task{ID: id(day, 29), ParentID: id(0, 31), UserID: 10, WorkspaceID: 1, CreatedBy: "agent", CreatedAt: dbT0.Add(day), Attachments: named(early)},
-			&model.Task{ID: now, ParentID: id(0, 32), UserID: 10, WorkspaceID: 1, CreatedBy: "agent", CreatedAt: dbT0.Add(60 * day), Attachments: named(since)},
+			&model.Task{ID: now, ParentID: id(0, 32), UserID: 10, WorkspaceID: 1, CreatedBy: "agent", CreatedAt: dbT0.Add(60*day + time.Second), Attachments: named(since)},
+			&model.Task{ID: id(60*day, 33), ParentID: id(0, 34), UserID: 10, WorkspaceID: 1, CreatedBy: "agent", CreatedAt: dbT0.Add(60 * day), Attachments: named(gone)},
 		)
-		ids := []string{fired, run, both, old, early, since}
+		ids := []string{fired, run, both, old, early, since, gone}
 		var files []model.FlatFile
 		for _, f := range ids {
 			files = append(files, model.FlatFile{ID: f, Saved: dbT0})
@@ -150,7 +152,7 @@ func TestClaimFlatAttachments_Schedules(t *testing.T) {
 		if err := r.ClaimFlatAttachments(ctx, files); err != nil {
 			t.Fatal(err)
 		}
-		want := []int64{10, 10, 0, 0, 10, 0}
+		want := []int64{10, 10, 0, 0, 10, 0, 10}
 		if got := ownersOf(t, r, ids...); !slices.Equal(got, want) {
 			t.Errorf("owners %v, want %v", got, want)
 		}
