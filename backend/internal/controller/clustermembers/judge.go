@@ -92,7 +92,8 @@ func (ms *membership) lapse() {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	if ms.since(ms.lastBack) < ms.t.FenceAfter {
-		// A beat landed as the timer fired, while this waited for the lock.
+		// A beat landed as the timer fired, while this waited for the lock:
+		// it set the timer again.
 		return
 	}
 	ms.lapseLocked()
@@ -130,7 +131,7 @@ func (ms *membership) fenceLocked(reason string) {
 }
 
 func (ms *membership) unfenceLocked() {
-	if !ms.fenced.Load() || ms.lapsed {
+	if !ms.fenced.Load() || ms.lapsed || ms.overdueLocked() {
 		return
 	}
 	ms.fencer.Unfence()

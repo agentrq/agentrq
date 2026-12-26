@@ -337,6 +337,33 @@ func TestABeatAsTheWatchdogFires(t *testing.T) {
 	}
 }
 
+// A switch armed to unfence before the machine slept does not: a list
+// published since may leave the instance out.
+func TestAnUnfenceArmedBeforeASleep(t *testing.T) {
+	inSync(t, func(ms *membership, r *clockRepo, _ *fakeMetrics) {
+		r.set(func() {
+			r.lists.Current = &model.ClusterMemberListRow{Epoch: 2, Members: []model.ClusterStoredMember{{ID: "b"}}}
+			r.lists.Next = &model.ClusterMemberListRow{Epoch: 3, EffectiveAt: time.Now().Add(3 * time.Second), Members: []model.ClusterStoredMember{{ID: "a"}}}
+		})
+		time.Sleep(600 * time.Millisecond) // read, fenced and armed
+		r.set(func() { r.failReads = true })
+		sleepFor(ms, r, time.Minute)
+		time.Sleep(time.Minute)
+		if !ms.fenced.Load() {
+			t.Error("it serves by a list read before the sleep")
+		}
+	})
+	// Nor when a beat lands before anything else runs, its doubt overdue.
+	metrics := newFakeMetrics()
+	ms := &membership{t: DefaultTimings, metrics: metrics, fencer: noFencer}
+	ms.fenced.Store(true)
+	ms.lastBack = ms.now()
+	ms.doubt = &doubt{from: stampOf(time.Now().Add(-time.Minute)), within: ms.t.Lead}
+	if ms.switchLocked(); !ms.fenced.Load() {
+		t.Error("it serves though a list without it may be in force")
+	}
+}
+
 // The clock since boot goes on, and not backwards.
 func TestSinceBoot(t *testing.T) {
 	first := sinceBoot()

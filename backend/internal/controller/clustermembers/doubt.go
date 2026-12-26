@@ -58,7 +58,6 @@ func (ms *membership) beaten(b model.ClusterBeat, sent stamp) {
 		// Sent before the machine slept: its row is stale by now.
 		return
 	}
-	ms.watchdog.Reset(ms.t.FenceAfter)
 	ms.lapsed = false
 	gone := !b.StartedAt.Equal(ms.last.StartedAt)
 	// The row's age when this beat replaced it, by the database's clock and
@@ -73,6 +72,7 @@ func (ms *membership) beaten(b model.ClusterBeat, sent stamp) {
 		ms.doubtLocked(ms.lastSent, within)
 	}
 	ms.last, ms.lastSent, ms.lastBack = b, sent, ms.now()
+	ms.watchdog.Reset(ms.t.FenceAfter)
 }
 
 // doubtLocked raises a doubt, or raises it again, keeping the earlier time.
@@ -126,20 +126,28 @@ func (ms *membership) readLocked(sent stamp) {
 func (ms *membership) watch(context.Context) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	if ms.fenced.Load() {
-		return
-	}
+	fenced := ms.fenced.Load()
 	switch {
 	case ms.since(ms.lastBack) >= ms.t.FenceAfter:
+		// Fenced too: a switch armed to unfence must not.
 		ms.lapseLocked()
-		// Suspended, most likely: ask the database now, not at the next tick.
-		signal(ms.wake)
+		if !fenced {
+			// Suspended, most likely: ask the database now, not at the next tick.
+			signal(ms.wake)
+		}
+	case fenced:
 	case ms.leaving && ms.since(ms.armedSent) >= ms.armedFor:
 		ms.switchLocked()
-	case ms.doubt != nil && ms.since(ms.doubt.from) >= ms.doubt.within-ms.t.Tick/5:
+	case ms.overdueLocked():
 		ms.disarmLocked()
 		ms.fenceLocked(FenceUnread)
 	}
+}
+
+// overdueLocked is whether a list that leaves this instance out may be in
+// force by now, or before watch's next turns.
+func (ms *membership) overdueLocked() bool {
+	return ms.doubt != nil && ms.since(ms.doubt.from) >= ms.doubt.within-ms.t.Tick/5
 }
 
 // unseen is how long after a read was sent a list it did not show may be in
