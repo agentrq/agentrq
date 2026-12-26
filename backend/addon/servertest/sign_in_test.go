@@ -451,6 +451,19 @@ func TestOnlyASessionIsRead(t *testing.T) {
 	})
 }
 
+// A session the test server makes for root is root's: it holds with no add-on
+// signing anyone in, as nobody else's does.
+func TestTheSessionMadeForRootIsRoots(t *testing.T) {
+	s := Start(t, Options{AddOns: keeping()})
+	s.AddUser(addon.RootAccountID, "Root")
+	s.AddUser(alice, "Alice")
+	for id, want := range map[int64]int{addon.RootAccountID: http.StatusOK, alice: http.StatusUnauthorized} {
+		if status, body := s.Call(id, http.MethodGet, "/auth/user", ""); status != want {
+			t.Errorf("account %d: %d %s", id, status, body)
+		}
+	}
+}
+
 // Root signs in with its token whatever an add-on does: always without one, and
 // as long as root login is on with one. The add-on is not asked about root's
 // session.

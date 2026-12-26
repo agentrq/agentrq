@@ -375,7 +375,12 @@ func (s *Server) AddWorkspace(id, userID int64, name string) {
 // SignIn makes r a request of the account's, as its browser sends it.
 func (s *Server) SignIn(r *http.Request, userID int64) {
 	s.t.Helper()
-	token, err := s.tokens.CreateToken(monoflake.ID(userID).String(), "", "", "")
+	// Root's session names it, as its sign-in's does: no add-on is asked.
+	email := ""
+	if userID == addon.RootAccountID {
+		email = rootaccount.Email
+	}
+	token, err := s.tokens.CreateToken(monoflake.ID(userID).String(), email, "", "")
 	s.must(err)
 	r.AddCookie(&http.Cookie{Name: "at", Value: token})
 }
