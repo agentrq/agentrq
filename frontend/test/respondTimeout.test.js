@@ -4,7 +4,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-import { RESPOND_BYTES_PER_SECOND, RESPOND_TIMED_OUT, RESPOND_TIMEOUT_MS, respondToTask } from '../src/api';
+import { RESPOND_BYTES_PER_SECOND, RESPOND_NO_ANSWER, RESPOND_TIMED_OUT, RESPOND_TIMEOUT_MS, getTask, respondToTask } from '../src/api';
 
 // A request the browser never sends: it answers only its abort, as fetch does.
 function hang() {
@@ -31,6 +31,18 @@ describe('respondToTask', () => {
 
     await vi.advanceTimersByTimeAsync(RESPOND_TIMEOUT_MS);
     await failed;
+  });
+
+  // Sent again it is taken once, so there is nothing to check first.
+  it('says no more than that of a message with a key, which it sends along', async () => {
+    const fetchMock = hang();
+    const sent = respondToTask('w', 't', 'text', 'hello', [], 'k1');
+    const failed = expect(sent).rejects.toThrow(RESPOND_NO_ANSWER);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).response).toEqual({ action: 'text', text: 'hello', attachments: [], clientKey: 'k1' });
+
+    await vi.advanceTimersByTimeAsync(RESPOND_TIMEOUT_MS);
+    await failed;
+    await expect(sent).rejects.not.toThrow(RESPOND_TIMED_OUT);
   });
 
   it('waits a second longer for every chunk an attachment adds', async () => {
@@ -97,5 +109,25 @@ describe('respondToTask', () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))));
     await expect(respondToTask('w', 't', 'text', 'hi')).rejects.toThrow('Failed to fetch');
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('getTask', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('gives up in time where something waits on it', async () => {
+    vi.useFakeTimers();
+    hang();
+    const failed = expect(getTask('w', 't', { limitMs: 1000 })).rejects.toThrow(RESPOND_NO_ANSWER);
+    await vi.advanceTimersByTimeAsync(1000);
+    await failed;
+  });
+
+  it('says what the server refused with', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('{}', { status: 404 }))));
+    await expect(getTask('w', 't', { limitMs: 1000 })).rejects.toMatchObject({ status: 404 });
   });
 });

@@ -351,6 +351,12 @@ func (h *handler) respondToTask() fiber.Handler {
 			return c.Send(e)
 		}
 
+		if rs.Duplicate {
+			// Told when it first came.
+			c.Status(http.StatusOK)
+			return c.Send(mapper.FromRespondToTaskResponseEntityToHTTPResponse(rs))
+		}
+
 		// Notify LLM of the human's response via MCP channel
 		srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
 		content := fmt.Sprintf("[Response to task %s] action=%s", monoflake.ID(rq.TaskID).String(), rq.Action)

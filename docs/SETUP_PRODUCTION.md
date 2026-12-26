@@ -577,6 +577,22 @@ After the delay, live-update and agent event streams are ended, so their
 clients reconnect to another instance at once. Other requests get up to 15
 seconds to finish, and emails already queued are sent, before the process exits.
 
+### Closed instances in cluster mode
+
+An instance that may have been left out of the list of live instances, and
+cannot read that list to check, answers `503` for its accounts until a read
+works, for example after a database restart or a jump of its clock. `/readyz`
+does not show it: watch for `agentrq_cluster_fenced` staying at 1. The log line
+`[cluster] read the live list` says why the read fails. Fix that; if only one
+instance is stuck, restart it, and if it stays closed, stop it: the others take
+its accounts.
+
+Two instances can serve one account for a few seconds when the database's
+clock is set forward, or the machine of an instance is paused (a virtual
+machine by its host, or any machine that does not run Linux), or the database
+is too slow to commit. Let NTP slew the database's clock rather than step it,
+and stop an instance before pausing its machine.
+
 ### Database Health
 
 ```bash

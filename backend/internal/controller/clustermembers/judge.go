@@ -18,13 +18,17 @@ import (
 // sent; one that unfences fires at the switch or after it, never before. So
 // an account's old owner always stops before its new one starts. It is false
 // when v was set aside, as it would have undone a switch.
-func (ms *membership) judge(v entity.ClusterMembers, sent time.Time) bool {
+func (ms *membership) judge(v entity.ClusterMembers, sent stamp) bool {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	// Under the lock, so that waiting for it does not make a fence late.
-	took := time.Since(sent)
+	took := ms.since(sent)
+	if sent.mono.Before(ms.readSent.mono) {
+		// One sent after it was judged already: ask's reads take longer.
+		return true
+	}
 	if v.Next != nil && v.Next.EffectiveAt.Equal(ms.switched) &&
-		(sent.Before(ms.switchedAt) || v.Next.EffectiveAt.Sub(v.Now) <= ms.early) {
+		(sent.mono.Before(ms.switchedAt) || v.Next.EffectiveAt.Sub(v.Now) <= ms.early) {
 		// Judged by, it would undo the switch: it was sent before it, or in
 		// the moment a fence came ahead of the list's time. Any other read
 		// that shows the list waiting has a database clock behind the
@@ -32,6 +36,7 @@ func (ms *membership) judge(v entity.ClusterMembers, sent time.Time) bool {
 		// as a failover that lost a list gives its epoch to another.
 		return false
 	}
+	ms.readLocked(sent)
 	listed := v.Current.Has(ms.self)
 	if listed {
 		ms.unfenceLocked()
@@ -47,42 +52,60 @@ func (ms *membership) judge(v entity.ClusterMembers, sent time.Time) bool {
 		return true
 	}
 	ms.disarmLocked()
-	ms.armed, ms.armedAt = epoch, at
-	wait, early := v.Next.EffectiveAt.Sub(v.Now), time.Duration(0)
+	wait := at.Sub(v.Now)
+	ms.armed, ms.armedAt, ms.leaving, ms.armedSent, ms.armedFor = epoch, at, listed, sent, wait
+	ms.armedEarly = 0
 	if listed {
-		wait, early = wait-took, took
+		wait, ms.armedEarly = wait-took, took
 	}
 	ms.switchAt = time.AfterFunc(max(wait, 0), func() {
 		ms.mu.Lock()
 		defer ms.mu.Unlock()
-		if ms.armed != epoch || !ms.armedAt.Equal(at) {
-			return
-		}
-		ms.armed, ms.switched, ms.switchedAt, ms.early = 0, at, time.Now(), early
-		if listed {
-			ms.fenceLocked(FenceNotListed)
-		} else {
-			ms.unfenceLocked()
+		if ms.armed == epoch && ms.armedAt.Equal(at) {
+			ms.switchLocked()
 		}
 	})
 	return true
+}
+
+// switchLocked acts on the armed list, its time having come.
+func (ms *membership) switchLocked() {
+	leaving := ms.leaving
+	ms.switched, ms.switchedAt, ms.early = ms.armedAt, time.Now(), ms.armedEarly
+	ms.disarmLocked()
+	if leaving {
+		ms.fenceLocked(FenceNotListed)
+	} else {
+		ms.unfenceLocked()
+	}
 }
 
 func (ms *membership) disarmLocked() {
 	if ms.switchAt != nil {
 		ms.switchAt.Stop()
 	}
-	ms.armed, ms.switchAt = 0, nil
+	ms.armed, ms.switchAt, ms.leaving = 0, nil, false
 }
 
-// fence is the heartbeat watchdog's: it also disarms a switch, so a timer
-// armed to unfence never does while the beats fail. Only a read after a
-// beat that lands unfences again.
-func (ms *membership) fence(reason string) {
+// lapse is the heartbeat watchdog's.
+func (ms *membership) lapse() {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
+	if ms.since(ms.lastBack) < ms.t.FenceAfter {
+		// A beat landed as the timer fired, while this waited for the lock:
+		// it set the timer again.
+		return
+	}
+	ms.lapseLocked()
+}
+
+// lapseLocked fences as the beats failed for FenceAfter. It also disarms a
+// switch, so a timer armed to unfence never does while they fail. Only a
+// read after a beat that lands unfences again.
+func (ms *membership) lapseLocked() {
+	ms.lapsed = true
 	ms.disarmLocked()
-	ms.fenceLocked(reason)
+	ms.fenceLocked(FenceHeartbeat)
 }
 
 // sweep fences again while fenced, under mu: a switch that unfenced between
@@ -108,7 +131,7 @@ func (ms *membership) fenceLocked(reason string) {
 }
 
 func (ms *membership) unfenceLocked() {
-	if !ms.fenced.Load() {
+	if !ms.fenced.Load() || ms.lapsed || ms.overdueLocked() {
 		return
 	}
 	ms.fencer.Unfence()

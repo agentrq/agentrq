@@ -19,7 +19,6 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
@@ -45,8 +44,8 @@ func staticMCPPost(a *App, url, token, session, body string) (int, string, strin
 // its tasks, and cannot use the other's session. The same on the mcp. host,
 // where CoreMCP takes every other path, as on a local server.
 func TestStaticMCPURLServesTheTokensWorkspace(t *testing.T) {
-	a := newTestApp(t, func(cfg *Config) { cfg.App.Domain = "example.com" })
-	repo := base.New(a.db)
+	a := newTestApp(t, func(cfg *Config) { cfg.App.Domain = "example.com" }, keepingAccounts(t))
+	repo := testRepo(a)
 	ctx := context.Background()
 	const user, wsA, wsB, taskA, taskB = int64(4_300_001), int64(4_300_002), int64(4_300_003), int64(4_300_004), int64(4_300_005)
 	if _, err := repo.CreateUser(ctx, model.User{ID: user, Email: "static@example.com", Name: "Static"}); err != nil {
@@ -145,8 +144,8 @@ func TestStaticMCPURLServesTheTokensWorkspace(t *testing.T) {
 // is left to refuse: at once, with the session it had open, and the new id's
 // token works.
 func TestStaticMCPURLRefusesATokenFromBeforeAReset(t *testing.T) {
-	a := newTestApp(t, signingIn(t))
-	repo := base.New(a.db)
+	a := newTestApp(t, keepingAccounts(t), signingIn(t))
+	repo := testRepo(a)
 	ctx := context.Background()
 	const user, ws = int64(4_310_001), int64(4_310_002)
 	if _, err := repo.CreateUser(ctx, model.User{ID: user, Email: "reset@example.com", Name: "Reset"}); err != nil {
@@ -203,8 +202,8 @@ func TestNativeACPIsServedAtTheOriginOfTheMCPURL(t *testing.T) {
 		"a local server": {"localhost", "localhost"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			a := newTestApp(t, func(cfg *Config) { cfg.App.Domain = c.domain })
-			repo := base.New(a.db)
+			a := newTestApp(t, func(cfg *Config) { cfg.App.Domain = c.domain }, keepingAccounts(t))
+			repo := testRepo(a)
 			const user, ws = int64(4_320_001), int64(4_320_002)
 			if _, err := repo.CreateUser(t.Context(), model.User{ID: user, Email: "native@example.com", Name: "Native"}); err != nil {
 				t.Fatal(err)

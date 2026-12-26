@@ -21,7 +21,7 @@ func TestAServerInARegionMakesAnAccountOnlyForASignUp(t *testing.T) {
 	withAddOns(t, p.addOn())
 	a := newTestApp(t, p.configure, func(cfg *Config) {
 		cfg.App.Domain, cfg.App.BaseURL, cfg.App.CookieSecure, cfg.Regions = "example.com", defaultBaseURL, "true", regionConfig("eu", false)
-	})
+	}, keepingAccounts(t))
 	get := func(target string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "https://eu.app.example.com"+target, nil)
@@ -65,7 +65,7 @@ func TestARegionWithNoListYetMakesAnAccountAtSignIn(t *testing.T) {
 	withAddOns(t, p.addOn())
 	a := newTestApp(t, p.configure, func(cfg *Config) {
 		cfg.App.Domain, cfg.App.BaseURL, cfg.App.CookieSecure, cfg.Regions = "example.com", defaultBaseURL, "true", region.Config{Current: "us"}
-	})
+	}, keepingAccounts(t))
 	get := func(target string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "https://us.app.example.com"+target, nil)

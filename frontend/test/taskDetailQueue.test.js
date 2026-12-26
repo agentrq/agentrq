@@ -69,6 +69,8 @@ const usageFooter = (id) => ({
 let toolCalls = []
 // What the task says before anybody types, when not the usual one message.
 let opening = null
+// A read of the task that the server has not answered yet.
+let reading = null
 
 /** A task whose agent is mid-turn: somebody spoke, and no footer has landed. */
 const workingTask = () => ({
@@ -87,7 +89,7 @@ const stopTask = vi.fn(() => Promise.resolve({ stopped: true }))
 const recordTelemetry = vi.fn(() => Promise.resolve())
 vi.mock('../src/api', () => ({
   getWorkspace: () => Promise.resolve({ workspace }),
-  getTask: () => Promise.resolve({ task: workingTask() }),
+  getTask: () => reading ?? Promise.resolve({ task: workingTask() }),
   fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   respondToTask: (...args) => respondToTask(...args),
@@ -113,6 +115,7 @@ vi.mock('../src/api', () => ({
 
 const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
 const { useToasts } = await import('../src/composables/useToasts')
+const { lastShown } = await import('../src/utils/personState')
 
 /** Let the page's own load() and any delivery resolve. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
@@ -202,6 +205,7 @@ async function mount() {
 beforeEach(() => {
   toolCalls = []
   opening = null
+  reading = null
   workspace = WORKSPACE
   while (mounted.length) mounted.pop().unmount()
   document.body.innerHTML = ''
@@ -641,6 +645,17 @@ describe('when the turn ends', () => {
     expect(respondToTask.mock.calls[0].slice(0, 3)).toEqual(['ws1', 't1', 'text'])
   })
 
+  it('closes the box of the one that leaves, and offers it again if its send fails', async () => {
+    respondToTask.mockRejectedValueOnce(new Error('no answer from the server in time'))
+    const { send, click, endTheTurn, buttonsSaying } = await mount()
+    await send('first thought')
+    await click('Edit')
+    await endTheTurn()
+
+    expect(buttonsSaying('Save')).toHaveLength(0)
+    expect(buttonsSaying('Edit')).toHaveLength(1)
+  })
+
   it('sends the edited text rather than what was first typed', async () => {
     const { el, send, click, endTheTurn } = await mount()
     await send('first thought')
@@ -677,31 +692,197 @@ describe('when the turn ends', () => {
   // A send the browser never got out, on a plain-HTTP server whose six
   // connections were all held, used to take the message off the queue and
   // lose it without a word.
-  it('puts the message back in the composer, and says so, when its send fails', async () => {
-    respondToTask.mockRejectedValueOnce(new Error('the server did not answer in time'))
-    const { send, endTheTurn, queuedBubbles, composer } = await mount()
+  it('keeps the message queued, and says so, when its send fails', async () => {
+    respondToTask.mockRejectedValueOnce(new Error('no answer from the server in time'))
+    const { send, endTheTurn, composer, text } = await mount()
     await send('first thought')
     await endTheTurn()
 
-    expect(queuedBubbles()).toHaveLength(0)
-    expect(composer().value).toBe('first thought')
-    expect(useToasts().toasts.value.at(-1).message).toBe('Failed to deliver message: the server did not answer in time')
+    expect(text()).toContain('Not sent yet · Send Now tries again')
+    expect(composer().value).toBe('')
+    expect(useToasts().toasts.value.at(-1).message)
+      .toBe('Failed to deliver message: no answer from the server in time. It is kept in its task\'s queue.')
   })
 
-  // The send can fail long after it left, with the next message half written.
-  it('puts it back in front of what was typed since, losing neither', async () => {
-    let fail
-    respondToTask.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
-    const { send, endTheTurn, composer } = await mount()
+  it('sends it again on Send Now, under the same key', async () => {
+    respondToTask.mockRejectedValueOnce(new Error('no answer from the server in time'))
+    const { send, click, endTheTurn, text } = await mount()
     await send('first thought')
     await endTheTurn()
+    opening = [fromHuman('h1'), usageFooter('u1')]
+    await click('Send Now')
+
+    const [one, two] = respondToTask.mock.calls
+    expect(two).toEqual(one)
+    expect(one[5]).toBeTruthy()
+    expect(text()).not.toContain('Not sent yet')
+  })
+
+  it('offers nothing to press while it is on its way, and leaves a new draft alone', async () => {
+    let fail
+    respondToTask.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+    const { send, endTheTurn, composer, buttonsSaying, text } = await mount()
+    await send('first thought')
+    await endTheTurn()
+    expect(text()).toContain('Sending…')
+    expect(buttonsSaying('Edit')).toHaveLength(0)
 
     composer().value = 'a new draft'
     composer().dispatchEvent(new Event('input'))
-    fail(new Error('the server did not answer in time'))
+    fail(new Error('no answer from the server in time'))
     await settle()
 
-    expect(composer().value).toBe('first thought\n\na new draft')
+    expect(composer().value).toBe('a new draft')
+    expect(buttonsSaying('Edit')).toHaveLength(1)
+  })
+
+  it('leaves it queued when its second look finds the agent at work again', async () => {
+    respondToTask.mockRejectedValueOnce(new Error('no answer from the server in time'))
+    const { send, click, endTheTurn, text } = await mount()
+    await send('first thought')
+    await endTheTurn()
+    opening = [fromHuman('h1'), usageFooter('u1'), { ...fromHuman('h2'), createdAt: '2026-09-22T07:02:00Z' }]
+    await click('Send Now')
+
+    expect(respondToTask).toHaveBeenCalledTimes(1)
+    expect(text()).toContain('Queued · sends when the agent finishes')
+  })
+
+  // The server took it and only its answer was lost: the next one's turn.
+  it('drops one that turns out to have arrived, and sends the one after it', async () => {
+    respondToTask.mockRejectedValueOnce(new Error('no answer from the server in time'))
+    const { send, click, endTheTurn, queuedBubbles } = await mount()
+    await send('first thought')
+    await send('second thought')
+    await endTheTurn()
+    const key = respondToTask.mock.calls[0][5]
+    opening = [{ ...fromHuman('h1'), clientKey: key }, usageFooter('u1')]
+    await click('Send Now')
+
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['first thought', 'second thought'])
+    expect(queuedBubbles()).toHaveLength(0)
+  })
+
+  it('says so of one the server refused, and sends the one after it', async () => {
+    respondToTask.mockRejectedValueOnce(Object.assign(new Error('Failed to respond to task'), { status: 413 }))
+    const { send, endTheTurn, text } = await mount()
+    await send('first thought')
+    await send('second thought')
+    await endTheTurn()
+
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['first thought', 'second thought'])
+    expect(text()).toContain('Not accepted · Edit it, or Send Now tries again')
+  })
+
+  // Another tab was sending it, and crashed: this one's to send.
+  describe('what another tab never finished sending', () => {
+    const overdue = async () => {
+      const overdueAt = Date.now() + 1000
+      localStorage.setItem('agentrq:queued:ws1:t1', JSON.stringify([{ id: 1, key: 'k1', text: 'left', atts: [], overdueAt }]))
+      await mount()
+      expect(respondToTask).not.toHaveBeenCalled()
+      await new Promise((resolve) => { setTimeout(resolve, overdueAt - Date.now() + 50) })
+      await settle()
+    }
+
+    it('goes from here where the agent is free', async () => {
+      opening = [fromHuman('h1'), usageFooter('u1')]
+      await overdue()
+      expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['left'])
+    })
+
+    it('waits for the turn that is running', async () => {
+      await overdue()
+      expect(respondToTask).not.toHaveBeenCalled()
+    })
+
+    it('waits while the task is still being read, which says nothing of its agent', async () => {
+      reading = new Promise(() => {})
+      await overdue()
+      expect(respondToTask).not.toHaveBeenCalled()
+    })
+  })
+
+  it('closes the box of one deleted in another tab', async () => {
+    const { send, click, buttonsSaying } = await mount()
+    await send('first thought')
+    await click('Edit')
+    const key = 'agentrq:queued:ws1:t1'
+    localStorage.removeItem(key)
+    window.dispatchEvent(new StorageEvent('storage', { key }))
+    await settle()
+    await send('second thought')
+
+    expect(buttonsSaying('Save')).toHaveLength(0)
+    expect(buttonsSaying('Edit')).toHaveLength(1)
+  })
+
+  it('drops one as soon as the thread shows it, answered or not', async () => {
+    respondToTask.mockImplementationOnce(() => new Promise(() => {}))
+    const { send, endTheTurn, text } = await mount()
+    await send('first thought')
+    await endTheTurn()
+    const key = respondToTask.mock.calls[0][5]
+    events.value = [...events.value, { type: 'respond.ack', payload: { ...workingTask(), messages: [fromHuman('h1'), usageFooter('u1'), { ...fromHuman('h2'), clientKey: key }] } }]
+    await settle()
+
+    expect(text()).not.toContain('Sending…')
+  })
+
+  // Written with no turn running, it goes at once, and is as safe as the rest.
+  it('keeps a message sent at once until the server has it, and queues it when that fails', async () => {
+    opening = [fromHuman('h1'), usageFooter('u1')]
+    let fail
+    respondToTask.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+    const { send, text } = await mount()
+    await send('right away')
+    expect(localStorage.getItem('agentrq:queued:ws1:t1')).toContain('right away')
+    expect(text()).not.toContain('right away')
+
+    fail(new Error('no answer from the server in time'))
+    await settle()
+    expect(text()).toContain('right away')
+    expect(text()).toContain('Not sent yet')
+  })
+
+  // "wait, don't" must not reach the agent before what it takes back.
+  it('sends two that could not be sent in the order they were written', async () => {
+    opening = [fromHuman('h1'), usageFooter('u1')]
+    respondToTask.mockRejectedValueOnce(new Error('away')).mockRejectedValueOnce(new Error('away'))
+    const { send, text } = await mount()
+    await send('delete the branch')
+    await send("wait, don't")
+
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['delete the branch', 'delete the branch'])
+    expect(text().indexOf('delete the branch')).toBeLessThan(text().indexOf("wait, don't"))
+  })
+
+  it('sends the one just written after an older one, where no turn holds it', async () => {
+    opening = [fromHuman('h1'), usageFooter('u1')]
+    respondToTask.mockRejectedValueOnce(new Error('away'))
+    const { send, queuedBubbles } = await mount()
+    await send('first')
+    respondToTask.mockResolvedValue({ task: { ...workingTask(), messages: opening } })
+    await send('second')
+
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['first', 'first', 'second'])
+    expect(queuedBubbles()).toHaveLength(0)
+    respondToTask.mockReset().mockImplementation(() => Promise.resolve({ task: workingTask() }))
+  })
+
+  it('gives back to the composer what the browser would not queue', async () => {
+    opening = [fromHuman('h1'), usageFooter('u1')]
+    Object.assign(lastShown, { person: 'u1', ownerKept: true })
+    localStorage.setItem('agentrq:owner', 'u1')
+    const { send, composer } = await mount()
+    // Cleared by hand in this tab, which tells it nothing.
+    localStorage.removeItem('agentrq:owner')
+    await send('typed after')
+    Object.assign(lastShown, { person: null, ownerKept: false })
+
+    expect(respondToTask).not.toHaveBeenCalled()
+    expect(composer().value).toBe('typed after')
+    expect(useToasts().toasts.value.at(-1).message).toContain('reload the page')
   })
 
   it('sends nothing when nothing was queued', async () => {

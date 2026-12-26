@@ -187,7 +187,7 @@ func (g *signer) routes(r fiber.Router) {
 
 func (g *signer) start(t *testing.T, config map[string]string) *Server {
 	t.Helper()
-	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}, Config: config, Hosts: map[string]http.Handler{
+	s := Start(t, Options{AddOns: keeping(g.addOn()), Config: config, Hosts: map[string]http.Handler{
 		idHost: provider(&g.email),
 		pushHost: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			g.push <- struct{}{}
@@ -443,7 +443,7 @@ func TestOnlyASessionIsRead(t *testing.T) {
 		}
 	})
 	t.Run("without it", func(t *testing.T) {
-		s := Start(t, Options{AddOns: []addon.AddOn{addontest.SignInAddOn()}, Config: limited})
+		s := Start(t, Options{AddOns: keeping(addontest.SignInAddOn()), Config: limited})
 		s.AddUser(alice, "Alice")
 		s.AddWorkspace(api, alice, "api")
 		s.addTerminal(alice)
@@ -480,9 +480,7 @@ func TestRootLoginStaysTheServers(t *testing.T) {
 				t.Fatalf("root login: %d", status)
 			}
 			// Kept out by the add-on, were it asked.
-			var root model.User
-			s.must(s.db.First(&root, "email = ?", rootaccount.Email).Error)
-			g.keepOut(nil, root.ID)
+			g.keepOut(nil, rootaccount.ID)
 			for range 2 { // before and after a refresh
 				if got, asked := s.at()("/api/v1/auth/user", session(b)), g.askedAbout(session(b)); got.StatusCode != http.StatusOK || asked != 0 {
 					t.Errorf("root's session: %d, the add-on asked %d times", got.StatusCode, asked)
@@ -614,16 +612,17 @@ func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
 	for name, tc := range map[string]struct {
 		start func(t *testing.T) *Server
 		who   int64
+		name  string
 		email string
 	}{
 		"only root signs in": {func(t *testing.T) *Server {
-			return Start(t, Options{Config: map[string]string{"auth": "rootAccessToken: " + rootToken}})
-		}, rootaccount.ID, rootaccount.Email},
-		"an add-on signs in": {func(t *testing.T) *Server { return (&signer{}).start(t, nil) }, 7700101, "carol@example.com"},
+			return Start(t, Options{AddOns: keeping(), Config: map[string]string{"auth": "rootAccessToken: " + rootToken}})
+		}, rootaccount.ID, "Root", rootaccount.Email},
+		"an add-on signs in": {func(t *testing.T) *Server { return (&signer{}).start(t, nil) }, 7700101, "Carol", "carol@example.com"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, carol := tc.start(t), tc.who
-			s.must(s.db.Create(&model.User{ID: carol, Name: "Carol", Email: tc.email}).Error)
+			s.AddUser(carol, tc.name)
 			at, err := s.tokens.CreateToken(b62(carol), tc.email, "", "")
 			s.must(err)
 			rt, err := s.tokens.CreateRefreshToken(b62(carol))
@@ -914,7 +913,7 @@ func mailbox(t *testing.T) (mails <-chan string, port int) {
 // says.
 func TestAnUnlicensedSignInAddOnLetsRootInAlone(t *testing.T) {
 	sso := (&signer{unlicensed: true}).addOn()
-	s := Start(t, Options{AddOns: []addon.AddOn{sso}, Config: map[string]string{
+	s := Start(t, Options{AddOns: keeping(sso), Config: map[string]string{
 		"auth": "github: {clientId: own-id, clientSecret: own-secret}\nrootAccessToken: " + rootToken + "\nrootLoginEnabled: false",
 	}})
 	s.AddUser(alice, "Alice")
@@ -1018,8 +1017,9 @@ func TestWhatAnAddOnsSignInRefuses(t *testing.T) {
 		t.Errorf("audit lines %q", got)
 	}
 
-	// Root's address, however the provider writes it.
-	s.must(s.db.Create(&model.User{ID: 9, Email: rootaccount.Email}).Error)
+	// Root's address, however the provider writes it. Root's account is there,
+	// for a sign-in that did not refuse it to find.
+	s.AddUser(addon.RootAccountID, "Root")
 	in := s.Host("signer").SignIn
 	if who, err := in.Authenticate(context.Background(), "not.a.token"); err == nil || who != (addon.Identity{}) {
 		t.Errorf("an invalid token is %+v, %v", who, err)

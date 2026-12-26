@@ -188,7 +188,7 @@ describe('TaskDetailView: quoting and copying a selection', () => {
     // A text area shows CRLF as LF; what is sent is the draft itself.
     el.querySelector('form').dispatchEvent(new Event('submit'))
     await settle()
-    expect(respondToTask).toHaveBeenCalledWith('ws1', 't1', 'text', '> first line\r\n> second line\r\n\r\n', expect.anything())
+    expect(respondToTask).toHaveBeenCalledWith('ws1', 't1', 'text', '> first line\r\n> second line\r\n\r\n', expect.anything(), expect.any(String))
   })
 
   it('copies the selected text and counts it', async () => {

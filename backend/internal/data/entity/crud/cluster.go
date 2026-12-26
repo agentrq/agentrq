@@ -59,6 +59,16 @@ type ClusterNotice struct {
 	CRUD CRUDEvent
 }
 
+// ClusterBeat is an instance's heartbeat as its membership judges it.
+type ClusterBeat struct {
+	// Changed is false when another live instance holds the row.
+	Changed bool
+	// StartedAt changes when a beat found the instance's row gone.
+	StartedAt time.Time
+	// SeenAt is the beat's own time, by the database's clock.
+	SeenAt time.Time
+}
+
 // ClusterMembers is the cluster's live list as the database holds it: its
 // clock, the list in force (nil before the first takes effect) and the next
 // one published, nil when none is waiting.

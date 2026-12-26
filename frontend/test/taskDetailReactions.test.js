@@ -185,7 +185,7 @@ describe('the react button', () => {
     pick('React 🎉').click()
     await settle()
 
-    expect(respondToTask).toHaveBeenCalledWith('ws1', 't1', 'text', '🎉', [])
+    expect(respondToTask).toHaveBeenCalledWith('ws1', 't1', 'text', '🎉', [], expect.any(String))
     expect(recordTelemetry).toHaveBeenCalledWith('ui_message_react', 'ws1')
     expect(reactButtons()).toHaveLength(1)
   })

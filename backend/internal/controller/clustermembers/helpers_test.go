@@ -149,20 +149,18 @@ func ownedFencer(owned ownedaccounts.Controller) Fencer {
 // flakyDB is a membership pool whose calls fail on demand.
 type flakyDB struct {
 	*sql.DB
-	failExec, failQuery, failBegin, failConn atomic.Bool
+	failBeats, failQuery, failBegin, failConn atomic.Bool
 	// oldServer makes the server version read say Postgres 13.
 	oldServer atomic.Bool
 }
 
-func (f *flakyDB) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
-	if f.failExec.Load() {
-		return nil, errFlaky
-	}
-	return f.DB.ExecContext(ctx, q, args...)
-}
-
 func (f *flakyDB) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
-	if f.failQuery.Load() {
+	// A beat reads its row back: failBeats fails it, failQuery every read.
+	fail := &f.failQuery
+	if strings.HasPrefix(q, "INSERT INTO cluster_instances") {
+		fail = &f.failBeats
+	}
+	if fail.Load() {
 		done, cancel := context.WithCancel(ctx)
 		cancel()
 		return f.DB.QueryRowContext(done, q, args...)
@@ -330,6 +328,9 @@ func waitMembers(t *testing.T, within time.Duration, what string, cond func() bo
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// stampOf is t on both clocks.
+func stampOf(t time.Time) stamp { return stamp{t, sinceBoot() - time.Since(t)} }
 
 // waitFor waits for cond, named what, for as long as the test may run: a
 // loaded machine only makes it slower, never a failure. What must happen
