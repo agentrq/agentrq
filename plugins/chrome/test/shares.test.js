@@ -125,3 +125,10 @@ test('a refusal stands while the site offers the refused tools, and clears when 
   await clearRefusalIfChanged(chrome, GH, [tool])
   assert.equal(await lastRefusal(chrome, GH), null)
 })
+
+test('a page’s tools remembered as its site is stopped do not bring the share back', async () => {
+  const chrome = fakeChrome()
+  await share(chrome, GH, 'ws1', `${GH}/a`)
+  await Promise.all([unshare(chrome, GH), remember(chrome, GH, `${GH}/b`, [tool])])
+  assert.deepEqual(await listShares(chrome), {})
+})

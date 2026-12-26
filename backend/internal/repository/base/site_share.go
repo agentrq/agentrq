@@ -18,7 +18,8 @@ import (
 // earlier one. The always-allowed tools survive only while the workspace stays
 // the same: approvals given for one workspace do not carry to another. The
 // browser is added to the holders in the same statement, so that two
-// announcing at once are both kept.
+// announcing at once are both kept, after the browser of a row older than the
+// holders.
 func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare) (model.SiteShare, error) {
 	s.Holders = "," + s.BrowserID + ","
 	err := r.conn(ctx).Clauses(clause.OnConflict{
@@ -27,7 +28,9 @@ func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare) (mo
 			clause.Assignment{Column: clause.Column{Name: "always_allow"}, Value: gorm.Expr(
 				"CASE WHEN site_shares.workspace_id = excluded.workspace_id THEN site_shares.always_allow ELSE '[]' END")},
 			clause.Assignment{Column: clause.Column{Name: "holders"}, Value: gorm.Expr(
-				"CASE WHEN site_shares.holders LIKE '%' || excluded.holders || '%' THEN site_shares.holders ELSE site_shares.holders || excluded.holders END")}),
+				"CASE WHEN site_shares.holders LIKE '%' || excluded.holders || '%' THEN site_shares.holders" +
+					" WHEN site_shares.holders = '' AND site_shares.browser_id <> excluded.browser_id THEN ',' || site_shares.browser_id || ',' || excluded.holders" +
+					" ELSE site_shares.holders || excluded.holders END")}),
 	}).Create(&s).Error
 	if err != nil {
 		return model.SiteShare{}, err
@@ -35,6 +38,25 @@ func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare) (mo
 	var got model.SiteShare
 	err = r.conn(ctx).Where("user_id = ? AND origin = ?", s.UserID, s.Origin).First(&got).Error
 	return got, err
+}
+
+// UpdateSiteShare is UpsertSiteShare for a browser that had the share before:
+// it makes none, and reports whether there was one to update. One that is in
+// another workspace, and that the browser never had, was made after its own
+// ended, and is left. One statement, so a share cannot end in between.
+func (r *repository) UpdateSiteShare(ctx context.Context, s model.SiteShare) (bool, error) {
+	holder := "," + s.BrowserID + ","
+	res := r.conn(ctx).Model(&model.SiteShare{}).
+		Where("user_id = ? AND origin = ?", s.UserID, s.Origin).
+		Where("browser_id = ? OR holders LIKE ? OR (workspace_id = ? AND fork_workspace_id = ?)", s.BrowserID, "%"+holder+"%", s.WorkspaceID, s.ForkWorkspaceID).
+		Updates(map[string]any{
+			"workspace_id": s.WorkspaceID, "fork_workspace_id": s.ForkWorkspaceID, "browser_id": s.BrowserID,
+			"instance_id": s.InstanceID, "last_url": s.LastURL, "tools": s.Tools,
+			"always_allow": gorm.Expr("CASE WHEN workspace_id = ? THEN always_allow ELSE '[]' END", s.WorkspaceID),
+			"holders": gorm.Expr("CASE WHEN holders LIKE ? THEN holders WHEN holders = '' AND browser_id <> ? THEN ',' || browser_id || ',' || ? ELSE holders || ? END",
+				"%"+holder+"%", s.BrowserID, holder, holder),
+		})
+	return res.RowsAffected > 0, res.Error
 }
 
 // DeleteSiteShare removes the user's share of origin for a browser that

@@ -543,8 +543,8 @@ people.
 
 A fork is asked about as itself; what it reads from the workspace it forked
 from (memory, skills, files) is not asked about that workspace. A website
-shared into a fork is filed under that workspace, so sharing it asks about
-both, and the later questions about the parent alone.
+shared into a fork is filed under that workspace, so sharing it, and the later
+questions, ask about both.
 
 ## Testing one
 

@@ -123,6 +123,7 @@ func TestARefusedSiteShareEndsNoOtherBrowsers(t *testing.T) {
 	a.done()
 
 	b, _ := connect(t, s, server, "b")
+	b.send("announce", site, b62(999)) // waits, naming another workspace than b was told
 	b.send("announce", site, b62(999))
 	b.refused(site)
 	b.send("withdraw", site, "")
@@ -159,5 +160,36 @@ func TestASiteShareIntoAFork(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("the share into a refused fork was left")
 		}
+	}
+}
+
+// Stop sharing in one browser holds in another that had the share, and holds
+// when the server hears of it only from what the browser no longer announces.
+func TestAStoppedSiteShareStaysStopped(t *testing.T) {
+	const both, offline = "https://both.example.com", "https://offline.example.com"
+	s, _, server := twoWorkspaces(t)
+	a, _ := connect(t, s, server, "a")
+	a.send("announce", both, b62(api))
+	a.send("announce", offline, b62(api))
+	a.done()
+	b, _ := connect(t, s, server, "b")
+	b.send("announce", both, b62(api))
+	b.done()
+
+	a.send("withdraw", both, "")
+	a.done()
+	b.send("announce", both, b62(api))
+	if got := b.listed(); got[both] != "" || got[offline] == "" {
+		t.Fatalf("after another browser's stop: %v", got)
+	}
+
+	a, got := connect(t, s, server, "a")
+	if got[both] != "" || got[offline] == "" {
+		t.Fatalf("on the next connect: %v", got)
+	}
+	a.send("ping", "", "")
+	a.done()
+	if _, got := connect(t, s, server, "c"); len(got) != 0 {
+		t.Fatalf("a share stopped offline was left: %v", got)
 	}
 }

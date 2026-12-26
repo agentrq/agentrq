@@ -7,6 +7,9 @@ package base
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -198,6 +201,10 @@ func TestSiteShareRepository_EveryStatementFailure(t *testing.T) {
 			_, err := r.UpsertSiteShare(ctx, share(2, ssUser, ssWS2, ssOrigin))
 			return err
 		}},
+		{"update", func(r Repository) error {
+			_, err := r.UpdateSiteShare(ctx, share(2, ssUser, ssWS2, ssOrigin))
+			return err
+		}},
 		{"delete", func(r Repository) error {
 			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-1")
 			return err
@@ -315,4 +322,103 @@ func TestDeleteSiteShareAsFiled(t *testing.T) {
 	if ok, err := r.DeleteSiteShareAsFiled(ctx, ssUser, ssOrigin, "browser-1", ssWS); err != nil || !ok {
 		t.Errorf("delete as filed = %v, %v; want true", ok, err)
 	}
+}
+
+// Every browser that has had a share stays among its holders, however many
+// announce it at once, and so does the one of a row older than the holders:
+// one lost could not end it.
+func TestUpsertSiteShare_KeepsEveryHolder(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if err := db.AutoMigrate(&model.SiteShare{}); err != nil {
+			t.Fatal(err)
+		}
+		by := func(browser string) model.SiteShare {
+			s := share(1, ssUser, ssWS, ssOrigin)
+			s.BrowserID = browser
+			return s
+		}
+		for _, tc := range []struct{ browser, want string }{{"b-1", ",b-1,"}, {"b-10", ",b-1,,b-10,"}} {
+			upsert(t, r, by("b-1"))
+			if err := db.Model(&model.SiteShare{}).Where("1 = 1").Update("holders", "").Error; err != nil {
+				t.Fatal(err)
+			}
+			if got := upsert(t, r, by(tc.browser)); got.Holders != tc.want {
+				t.Fatalf("an old row after %s: %s, want %s", tc.browser, got.Holders, tc.want)
+			}
+		}
+		var wg sync.WaitGroup
+		for i := range 8 {
+			wg.Go(func() {
+				if _, err := r.UpsertSiteShare(context.Background(), by(fmt.Sprintf("at-once-%d", i))); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		holders := upsert(t, r, by("b-1")).Holders
+		for i := range 8 {
+			if want := fmt.Sprintf(",at-once-%d,", i); !strings.Contains(holders, want) {
+				t.Errorf("holders %s, want %s", holders, want)
+			}
+		}
+	})
+}
+
+// A share had before is updated as an upsert would, and never made: not once
+// it has ended, and not in place of one made elsewhere since.
+func TestUpdateSiteShare(t *testing.T) {
+	ctx := context.Background()
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if err := db.AutoMigrate(&model.SiteShare{}); err != nil {
+			t.Fatal(err)
+		}
+		by := func(browser string, workspace int64) model.SiteShare {
+			s := share(9, ssUser, workspace, ssOrigin)
+			s.BrowserID, s.LastURL = browser, ssOrigin+"/"+browser
+			return s
+		}
+		if ok, err := r.UpdateSiteShare(ctx, by("b-1", ssWS)); ok || err != nil {
+			t.Fatalf("made one: %v, %v", ok, err)
+		}
+		first := upsert(t, r, share(1, ssUser, ssWS, ssOrigin)) // browser-1's
+		upsert(t, r, share(2, ssOther, ssWS, ssOrigin))
+		if err := r.SetSiteShareAlwaysAllow(ctx, first.ID, []string{"search"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range []struct {
+			browser   string
+			workspace int64
+			old       bool // a row older than the holders
+			ok        bool
+			holders   string
+			allow     string
+		}{
+			{browser: "b-2", workspace: ssWS2, holders: ",browser-1,", allow: `["search"]`},
+			{browser: "b-2", workspace: ssWS, ok: true, holders: ",browser-1,,b-2,", allow: `["search"]`},
+			{browser: "b-2", workspace: ssWS, ok: true, holders: ",browser-1,,b-2,", allow: `["search"]`},
+			{browser: "b-3", workspace: ssWS, old: true, ok: true, holders: ",b-2,,b-3,", allow: `["search"]`},
+			{browser: "b-3", workspace: ssWS, old: true, ok: true, holders: ",b-3,", allow: `["search"]`},
+			{browser: "b-3", workspace: ssWS2, ok: true, holders: ",b-3,", allow: "[]"},
+		} {
+			if step.old {
+				if err := db.Model(&model.SiteShare{}).Where("id = ?", first.ID).Update("holders", "").Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			ok, err := r.UpdateSiteShare(ctx, by(step.browser, step.workspace))
+			var got model.SiteShare
+			if err := db.First(&got, first.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if ok != step.ok || err != nil || got.Holders != step.holders || got.AlwaysAllow != step.allow {
+				t.Fatalf("%+v: %v, %v, %+v", step, ok, err, got)
+			}
+			if ok && (got.BrowserID != step.browser || got.WorkspaceID != step.workspace || got.LastURL != ssOrigin+"/"+step.browser) {
+				t.Fatalf("%+v: %+v", step, got)
+			}
+		}
+		if got, err := r.GetSiteShare(ctx, ssWS, ssOther, ssOrigin); err != nil || got.BrowserID != "browser-1" {
+			t.Errorf("another account's share: %+v, %v", got, err)
+		}
+	})
 }

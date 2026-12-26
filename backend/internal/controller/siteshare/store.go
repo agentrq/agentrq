@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -39,7 +40,7 @@ func (s Store) Home(ctx context.Context, workspaceID int64) (int64, error) {
 	return w.ContentID(), nil
 }
 
-func (s Store) Upsert(ctx context.Context, sh entity.SiteShare) (int64, bool, error) {
+func (s Store) Upsert(ctx context.Context, sh entity.SiteShare, made bool) (int64, bool, error) {
 	home, err := s.Home(ctx, sh.WorkspaceID)
 	if err != nil {
 		return 0, false, err
@@ -52,9 +53,16 @@ func (s Store) Upsert(ctx context.Context, sh entity.SiteShare) (int64, bool, er
 	if err != nil {
 		return 0, false, err
 	}
-	// The id is kept on conflict, so a fresh one is only used by a new row.
-	_, err = s.Repo.UpsertSiteShare(ctx, mapper.FromSiteShareEntityToSiteShareModel(s.IDs.NextID(), sh))
-	if err != nil {
+	if made {
+		updated, err := s.Repo.UpdateSiteShare(ctx, mapper.FromSiteShareEntityToSiteShareModel(0, sh))
+		if err != nil {
+			return 0, false, err
+		}
+		if !updated {
+			return 0, false, sitetools.ErrEnded
+		}
+	} else if _, err := s.Repo.UpsertSiteShare(ctx, mapper.FromSiteShareEntityToSiteShareModel(s.IDs.NextID(), sh)); err != nil {
+		// The id is kept on conflict, so a fresh one is only used by a new row.
 		return 0, false, err
 	}
 	return home, !found || prev.WorkspaceID != sh.WorkspaceID, nil
