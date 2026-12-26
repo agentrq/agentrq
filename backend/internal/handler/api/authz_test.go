@@ -243,3 +243,36 @@ func TestStreamRecheck(t *testing.T) {
 		t.Errorf("who they are, unanswered: %v", err)
 	}
 }
+
+// A route that names no object is asked about once, about none; and the API's
+// own constructor adds the check and refuses an add-on's unnamed route.
+func TestNewWithAnAddOnThatDecides(t *testing.T) {
+	asked := 0
+	checker := authz.New(&addon.Authz{Check: func(_ context.Context, r addon.AuthzRequest) (bool, error) {
+		asked++
+		return r.ObjectType == "", nil
+	}}, 0)
+	h := &handler{authz: checker}
+	app := fiber.New()
+	app.Use(h.authzMiddleware())
+	app.Get("/api/v1/tasks", func(c fiber.Ctx) error { return nil }).Name("task:list")
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/tasks", nil))
+	if err != nil || res.StatusCode != http.StatusOK || asked != 1 {
+		t.Errorf("a list: %v %v, asked %d times", res, err, asked)
+	}
+
+	params := func(route func(fiber.Router)) Params {
+		app := fiber.New()
+		return Params{
+			Router: app.Group(_routeBasePath), Root: app, Authz: checker,
+			AddOnAuthn:  &addon.Authn{Routes: func(fiber.Router) {}},
+			AddOnRoutes: []AddOnRoutes{{AddOn: "drafts", Add: route}},
+		}
+	}
+	if _, err := New(params(func(r fiber.Router) { r.Get("/drafts", func(c fiber.Ctx) error { return nil }).Name("draft:list") })); err != nil {
+		t.Errorf("a named route: %v", err)
+	}
+	if _, err := New(params(func(r fiber.Router) { r.Get("/drafts", func(c fiber.Ctx) error { return nil }) })); err == nil {
+		t.Error("an unnamed route was taken")
+	}
+}

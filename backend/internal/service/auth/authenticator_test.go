@@ -311,3 +311,11 @@ func TestOnlyTheAuthenticatorValidatesSessions(t *testing.T) {
 		t.Error("found no caller at all: the test looks in the wrong place")
 	}
 }
+
+// Without an add-on a person is who their session says.
+func TestIdentifyWithoutAnAddOn(t *testing.T) {
+	who := Identity{UserID: "u", Email: "a@example.com"}
+	if got, err := NewAuthenticator(nil).Identify(t.Context(), who); err != nil || got != who {
+		t.Errorf("identified %+v %v", got, err)
+	}
+}

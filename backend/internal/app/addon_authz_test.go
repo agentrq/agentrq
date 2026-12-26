@@ -7,10 +7,15 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -174,5 +179,50 @@ func TestHostAuthorize(t *testing.T) {
 	accounts.err = entity.ErrNotFound
 	if ok, err := ask(t.Context(), rq); ok || !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("no account: %v %v", ok, err)
+	}
+}
+
+// A stream of a workspace the add-on refuses does not open, and an open one is
+// closed once refused.
+func TestEventsHandlerAsksTheAddOn(t *testing.T) {
+	tokens := newTestTokenService(t)
+	var answer atomic.Bool
+	checker := authz.New(&addon.Authz{Check: func(context.Context, addon.AuthzRequest) (bool, error) { return answer.Load(), nil }}, 10*time.Millisecond)
+	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), auth.NewAuthenticator(tokens), checker))
+	defer srv.Close()
+	for _, allowed := range []bool{false, true} {
+		answer.Store(allowed)
+		resp, cancel, _ := connect(t, srv, "/", newTestToken(t, tokens, "user-1"), 3*time.Second)
+		if !allowed {
+			if resp.StatusCode != http.StatusForbidden {
+				t.Errorf("a refused stream answered %d", resp.StatusCode)
+			}
+		} else {
+			answer.Store(false)
+			if _, err := io.ReadAll(resp.Body); err != nil {
+				t.Errorf("the stream was not closed: %v", err)
+			}
+		}
+		resp.Body.Close()
+		cancel()
+	}
+}
+
+func TestBuildAddOnsRefusesOneWithoutItsCheck(t *testing.T) {
+	withAddOns(t, addon.AddOn{Name: "iam", Block: "iam", Authorizes: true, Build: probeBuild})
+	_, err := buildAddOns(addOnsOn(t, "iam"), func(addon.AddOn) (addon.Host, error) { return addon.Host{}, nil })
+	if err == nil || !strings.Contains(err.Error(), "go together") {
+		t.Errorf("built with %v", err)
+	}
+}
+
+// The account's stream names no workspace.
+func TestStreamQuestion(t *testing.T) {
+	if scope, objects := streamQuestion(0); scope != scopeAccountStream || objects != nil {
+		t.Errorf("the account's stream is asked as %s %v", scope, objects)
+	}
+	want := authz.Object{Type: addon.ObjectWorkspace, ID: 7}
+	if scope, objects := streamQuestion(7); scope != scopeWorkspaceStream || len(objects) != 1 || objects[0] != want {
+		t.Errorf("a workspace's stream is asked as %s %v", scope, objects)
 	}
 }

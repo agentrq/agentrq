@@ -159,3 +159,12 @@ func TestAnswer(t *testing.T) {
 		}
 	}
 }
+
+// A question not answered stops at its object.
+func TestAllowStopsAtAnUnansweredQuestion(t *testing.T) {
+	c := New(&addon.Authz{Check: func(context.Context, addon.AuthzRequest) (bool, error) { return false, errors.New("down") }}, 0)
+	o := Object{Type: addon.ObjectWorkspace, ID: 1}
+	if refused, err := c.Allow(t.Context(), who, "a:read", o, o); !errors.Is(err, ErrUnavailable) || refused != o {
+		t.Errorf("answered %+v %v", refused, err)
+	}
+}
