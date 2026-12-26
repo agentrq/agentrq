@@ -170,7 +170,7 @@ func TestMoveRootAccountOntoRowsOfItsNewID(t *testing.T) {
 		one := rootaccount.ID
 		// A free name is the next one, cut to fit its column.
 		long := strings.Repeat("h", 64)
-		mustCreate(t, db, &model.Event{ID: 77, UserID: one, Name: "a-2"})
+		mustCreate(t, db, &model.Event{ID: 77, UserID: one, Name: "a_2"})
 		for _, id := range []int64{one, oldRoot} {
 			if err := db.Model(&model.Hook{}).Where("user_id = ?", id).UpdateColumn("name", long).Error; err != nil {
 				t.Fatal(err)
@@ -190,8 +190,8 @@ func TestMoveRootAccountOntoRowsOfItsNewID(t *testing.T) {
 		for what, tc := range map[string]struct {
 			got, want []string
 		}{
-			"events":    {names(&model.Event{}), []string{"a", "a-2", "a-3"}},
-			"workflows": {names(&model.Workflow{}), []string{"a", "a-2"}},
+			"events":    {names(&model.Event{}), []string{"a", "a_2", "a_3"}},
+			"workflows": {names(&model.Workflow{}), []string{"a", "a_2"}},
 			"hooks":     {names(&model.Hook{}), []string{strings.Repeat("h", 62) + "-2", long}},
 			"presets":   {names(&model.Preset{}), []string{"a", "a-2"}},
 			"memories":  {names(&model.Memory{}), []string{"memory-2.md", "memory.md"}},

@@ -26,9 +26,11 @@ type takenKey struct {
 	// by are the key's other columns, but for a renamed row's name.
 	by []string
 	// size, when set, is that of the name column: the moved row is kept under
-	// a free name, ending in ext. Without it the new id's row is kept and the
+	// a free name, numbered after sep and ending in ext, that the server takes
+	// for a name of its kind. Without it the new id's row is kept and the
 	// moved one dropped, as for a setting.
 	size int
+	sep  string
 	ext  string
 }
 
@@ -39,12 +41,12 @@ var takenKeys = []takenKey{
 	{model: &model.GitLabConnection{}},
 	{model: &model.GitHubInstallation{}, by: []string{"installation_id"}},
 	{model: &model.SiteShare{}, by: []string{"origin"}},
-	{model: &model.Event{}, size: 140},
-	{model: &model.Workflow{}, size: 140},
-	{model: &model.Hook{}, size: 64},
-	{model: &model.Preset{}, by: []string{"workspace_id"}, size: 64},
-	{model: &model.Memory{}, by: []string{"workspace_id"}, size: 32, ext: ".md"},
-	{model: &model.Skill{}, by: []string{"workspace_id", "team_workspace_id"}, size: 64},
+	{model: &model.Event{}, size: 129, sep: "_"},
+	{model: &model.Workflow{}, size: 129, sep: "_"},
+	{model: &model.Hook{}, size: 64, sep: "-"},
+	{model: &model.Preset{}, by: []string{"workspace_id"}, size: 64, sep: "-"},
+	{model: &model.Memory{}, by: []string{"workspace_id"}, size: 32, sep: "-", ext: ".md"},
+	{model: &model.Skill{}, by: []string{"workspace_id", "team_workspace_id"}, size: 64, sep: "-"},
 }
 
 // freeTakenKeys leaves oldID no row that would take a unique key of newID's
@@ -125,11 +127,11 @@ func (k takenKey) free(tx *gorm.DB, oldID, newID int64) error {
 	return nil
 }
 
-// numbered is name with -n before its ending, cut to fit the column.
+// numbered is name with sep and n before its ending, cut to fit.
 func (k takenKey) numbered(name string, n int) string {
-	suffix := fmt.Sprintf("-%d%s", n, k.ext)
+	suffix := fmt.Sprintf("%s%d%s", k.sep, n, k.ext)
 	stem := column.Fit(strings.TrimSuffix(name, k.ext), k.size-len(suffix))
-	return strings.TrimRight(stem, "-") + suffix
+	return strings.TrimRight(stem, k.sep) + suffix
 }
 
 // addAccountTelemetry adds oldID's rollup rows into newID's of the same

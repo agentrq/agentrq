@@ -398,8 +398,15 @@ The former id is in the server's log at the move, and in the `old_id` column
 of the `account_id_resets` table.
 
 If you go back to an older version after the move, do not delete root's account
-there. The upgrade after that does not start until you give the deleted account
-in the `users` table, the one with id 1, another id.
+there: the upgrade after that does not start. Restore a backup from before the
+deletion. Without one:
+
+1. On the older version, give `apiJwtSecret` and `mcpJwtSecret` of the `auth`
+   block on `/admin/config` new values, so no session or agent of the deleted
+   account is taken for the new root's. This signs everybody out, agents too.
+2. Stop the server, and give account 1 another id in the `users` table and in
+   every column named `user_id` or ending in `_user_id`.
+3. Upgrade.
 
 Root's machines stay connected; there is no need to enrol them again.
 

@@ -12,6 +12,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/schema"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -21,7 +22,7 @@ import (
 
 // ErrRootIDTaken stops a start on a database where another account has
 // root's id, which no server gives out.
-const ErrRootIDTaken err = "account id 1 is the root account's, but another account in the users table has it: give that account another id, or restore a backup, before starting"
+const ErrRootIDTaken err = "account id 1 is the root account's, but another account in the users table has it: before starting, restore a backup from before that, or follow \"The root account's id\" in the production setup guide"
 
 // namesAccount is whether a column holds an account's id, by its name. A
 // test fails on an id column that neither this nor its own list knows.
@@ -81,8 +82,10 @@ func MoveRootAccount(conn *gorm.DB) error {
 		if err := rekeyAgentNotes(tx, rootaccount.ID); err != nil {
 			return inTable(tx, &model.AgentNote{}, err)
 		}
-		if err := tx.Create(&model.AccountIDReset{OldID: oldID, NewID: rootaccount.ID, ResetAt: time.Now().UTC()}).Error; err != nil {
-			return err
+		// Over the record of an earlier move from the same id, which only a
+		// hand edit brings back.
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&model.AccountIDReset{OldID: oldID, NewID: rootaccount.ID, ResetAt: time.Now().UTC()}).Error; err != nil {
+			return inTable(tx, &model.AccountIDReset{}, err)
 		}
 		if err := Hooks().AccountIDReset(tx, oldID, rootaccount.ID); err != nil {
 			return fmt.Errorf("an add-on's tables: %w", err)
