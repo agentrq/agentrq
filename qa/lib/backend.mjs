@@ -9,7 +9,7 @@
 // end of the run.
 
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const dataDir = process.env.QA_DATA_DIR
@@ -36,6 +36,7 @@ let restarting = false
 
 // What a test changes in the server's environment until its next restart.
 const changed = join(dataDir, 'backend.env.json')
+rmSync(changed, { force: true })
 
 function start() {
   const env = { ...process.env, ...(existsSync(changed) ? JSON.parse(readFileSync(changed, 'utf8')) : {}) }

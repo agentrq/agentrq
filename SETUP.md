@@ -61,7 +61,7 @@ AGENTRQ_AUTH_JWT_SECRET=
 # Up to v0.28.2 it is named AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY.
 # Make one: openssl rand -hex 16
 AGENTRQ_SECRETS_ENCRYPTION_KEY=
-# Root sign-in. Up to v0.29.0 it is off unless this is true, and hides the Google
+# Root sign-in. Before v0.31.0 it is off unless this is true, and hides the Google
 # button: turn it off at /admin/config, under Auth, once Google works. Newer
 # servers have it on anyway unless an add-on signs people in. Read once.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
@@ -69,8 +69,8 @@ AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 
 # ── Google OAuth2 ────────────────────────────────────────
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=your-client-secret
+AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=
+AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=
 
 # ── SMTP (optional) ─────────────────────────────────────
 AGENTRQ_SMTP_ENABLED=false
@@ -199,7 +199,7 @@ AGENTRQ_POSTGRES_SSL_ROOT_CERT=/path/to/ca.pem
 # ── Authentication ───────────────────────────────────────
 # Another than the local one. Make one of your own: openssl rand -hex 32
 AGENTRQ_AUTH_JWT_SECRET=
-# Counts only while an add-on signs people in (up to v0.29.0, always). Read at
+# Counts only while an add-on signs people in (before v0.31.0, always). Read at
 # the first start only: later, change Root login enabled at /admin/config,
 # under Auth, and restart.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
@@ -231,9 +231,9 @@ docker run -d \
 
 ## Google OAuth2 Setup
 
-> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
+> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. The upgrade turns that sign-in on by itself. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
 
-This is required for user authentication. Follow these steps:
+Optional: the root access token signs you in without it. To add Google:
 
 1. Go to [Google Cloud Console → APIs & Services → Credentials](https://console.cloud.google.com/apis/credentials)
 2. Click **+ Create Credentials** → **OAuth 2.0 Client ID**
@@ -400,10 +400,10 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_POSTGRES_SSL_ROOT_CERT` | No | — | CA file to check the server's certificate with; empty uses the system's CAs |
 | `AGENTRQ_AUTH_JWT_SECRET` | Yes | — | Signs people's sessions and what agents and MCP clients hold: `openssl rand -hex 32`. Read at the first start only |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; never change it). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
-| `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Counts only while an add-on signs people in: without one, root sign-in is always on (up to v0.29.0 it counts always). After a wrong token its address waits 10 minutes: behind a proxy, set `AGENTRQ_TRUSTED_PROXIES`, or everyone waits. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |
+| `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Counts only while an add-on signs people in: without one, root sign-in is always on (before v0.31.0 it counts always). After a wrong token its address waits 10 minutes: behind a proxy, set `AGENTRQ_TRUSTED_PROXIES`, or everyone waits. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |
 | `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | Yes | — | Signs in as root, and to the admin pages. Both stay closed until it is a value of your own, such as one from `openssl rand -hex 24`; an example from a guide does not count |
-| `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Yes | — | Google OAuth2 Client ID |
-| `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Yes | — | Google OAuth2 Client Secret |
+| `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | No | — | Google OAuth2 Client ID |
+| `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | No | — | Google OAuth2 Client Secret |
 | `AGENTRQ_SMTP_ENABLED` | No | `false` | Enable email notifications |
 | `AGENTRQ_SMTP_HOST` | If SMTP | — | SMTP server host |
 | `AGENTRQ_SMTP_PORT` | If SMTP | `587` | SMTP server port |

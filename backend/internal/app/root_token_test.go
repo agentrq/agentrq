@@ -249,6 +249,24 @@ func TestTheRootTokenHasNoDefault(t *testing.T) {
 	}
 }
 
+// A provider's client id draws its button on the login page, so a made-up one
+// in an env file is a button that fails at the provider.
+func TestNoGuideSetsAProviderClient(t *testing.T) {
+	value := regexp.MustCompile(`(?m)^\s*AGENTRQ_ACCOUNTS_OAUTH2_CLI_(?:GOOGLE|GITHUB)_CLIENT_(?:ID|SECRET)=[ \t]*your\S*`)
+	for _, file := range []string{
+		".env.example", "backend/cmd/server/_config/.env.example", "README.md", "README.zh-CN.md", "DOCKER.md", "SETUP.md",
+		"docs/SETUP_PRODUCTION.md", "docs/SETUP_QUICK_START.md",
+	} {
+		b, err := os.ReadFile("../../../" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range value.FindAllString(string(b), -1) {
+			t.Errorf("%s sets a placeholder client: %q", file, m)
+		}
+	}
+}
+
 // An example value in a guide or an env file ends up in somebody's server.
 func TestNoGuideShowsARootToken(t *testing.T) {
 	value := regexp.MustCompile(`(?m)^\s*(?:-\s+|-e\s+)?AGENTRQ_AUTH_ROOT_ACCESS_TOKEN\s*[=:][ \t]*(\S+)`)
