@@ -90,20 +90,29 @@ func HasRoot(s addon.Accounts) bool { return s == Users() }
 // each account gets with its first sign-in.
 func Any(db *gorm.DB) (bool, error) {
 	var ids []int64
-	err := db.Transaction(func(tx *gorm.DB) error {
-		// Or a mover drops the table between the look and the read.
-		if err := Share(tx); err != nil {
-			return err
-		}
-		there, err := hasTable(tx, addon.AccountsTable)
+	look := func(db *gorm.DB) error {
+		there, err := hasTable(db, addon.AccountsTable)
 		if err != nil {
 			return err
 		}
 		if there {
-			return tx.Model(&model.User{}).Limit(1).Pluck("id", &ids).Error
+			return db.Model(&model.User{}).Limit(1).Pluck("id", &ids).Error
 		}
-		return tx.Model(&model.Workspace{}).Limit(1).Pluck("id", &ids).Error
-	})
+		return db.Model(&model.Workspace{}).Limit(1).Pluck("id", &ids).Error
+	}
+	var err error
+	// A transaction on SQLite takes the one write lock, for two reads.
+	if db.Dialector.Name() != "postgres" {
+		err = look(db)
+	} else {
+		err = db.Transaction(func(tx *gorm.DB) error {
+			// Or a mover drops the table between the look and the read.
+			if err := Share(tx); err != nil {
+				return err
+			}
+			return look(tx)
+		})
+	}
 	return len(ids) > 0, err
 }
 

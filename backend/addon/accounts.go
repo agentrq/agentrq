@@ -99,6 +99,8 @@ const AccountsTable = "users"
 // deleted; one that is not is left out. It reads on db, which may be a hook's
 // transaction, such as WorkspaceDeleting's or AccountDeleted's, and answers
 // whichever store keeps the accounts, also once the add-on that does is off.
+// What a release from before this deletes while it still runs is recorded at
+// the next start, move of the accounts or clearing.
 func AccountsDeletedAt(db *gorm.DB, ids []int64) (map[int64]time.Time, error) {
 	var ds []model.AccountDeletion
 	if err := db.Where("user_id IN ?", ids).Find(&ds).Error; err != nil {

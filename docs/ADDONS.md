@@ -257,7 +257,9 @@ func init() {
     every server and is never in the add-on's table: the server answers for it.
     One add-on's alone; two refuse to start.
     To take over the accounts a server has, `Build` opens a transaction, calls
-    `Host.LockAccounts` in it first, copies `addon.AccountsTable` with every id
+    `Host.LockAccounts` in it first, reads and writes accounts on that
+    transaction alone (another connection would wait for the lock, and the
+    start never end), copies `addon.AccountsTable` with every id
     as it is, the deleted accounts too and root's row left out, then drops that
     table. When the table is not there, they are moved already. The server
     refuses to start while an add-on keeps the accounts and that table is still

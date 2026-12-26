@@ -40,10 +40,10 @@ func open(t *testing.T, d gorm.Dialector) *gorm.DB {
 	return db
 }
 
-// eachDB runs fn on an empty SQLite file and, when AGENTRQ_TEST_POSTGRES_DSN
-// names a Postgres, on an empty database of it.
 var errBoom = errors.New("boom")
 
+// eachDB runs fn on an empty SQLite file and, when AGENTRQ_TEST_POSTGRES_DSN
+// names a Postgres, on an empty database of it.
 func eachDB(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
 	t.Helper()
 	t.Run("sqlite", func(t *testing.T) { fn(t, emptySQLite(t)) })
@@ -597,5 +597,24 @@ func TestHoldAndItsWaiters(t *testing.T) {
 				t.Errorf("Any with no %s: %v", failing, err)
 			}
 		}
+	})
+}
+
+// Asking whether anyone is here only reads, so a write under way does not hold
+// it up.
+func TestAnyBesideAWrite(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		must(t, db.AutoMigrate(&model.User{}))
+		must(t, db.Transaction(func(tx *gorm.DB) error {
+			if err := Users().Create(tx, addon.Account{ID: 5, Email: "ada@example.com"}); err != nil {
+				return err
+			}
+			started := time.Now()
+			has, err := Any(db)
+			if err != nil || has || time.Since(started) > 2*time.Second {
+				t.Errorf("anyone here = %v, %v after %v", has, err, time.Since(started))
+			}
+			return nil
+		}))
 	})
 }
