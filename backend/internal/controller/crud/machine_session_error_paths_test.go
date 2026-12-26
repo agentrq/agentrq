@@ -125,7 +125,7 @@ func TestSessions_PassOnFailures(t *testing.T) {
 	env := newTestController(t)
 
 	env.idgen.EXPECT().NextID().Return(int64(9))
-	env.repo.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(model.Session{}, errDBDown)
+	env.repo.EXPECT().CreateSession(gomock.Any(), gomock.Any(), false).Return(model.Session{}, errDBDown)
 	_, err := env.controller.CreateSession(ctx, entity.CreateSessionRequest{UserID: testUserBase62, MachineID: monoflake.ID(3).String()})
 	wantErrIs(t, "CreateSession", err, errDBDown)
 

@@ -172,6 +172,42 @@ func TestObjectCreatedHook(t *testing.T) {
 	}
 }
 
+// An agent's session runs AgentStarting in its transaction, and a refusal
+// leaves no session. One started again, and a sign-in, run none.
+func TestAgentStartingHook(t *testing.T) {
+	rec := &hookRec{fail: "AgentStarting"}
+	db, r := hooked(t, rec)
+	ctx := context.Background()
+	s := model.Session{ID: 50, UserID: 10, WorkspaceID: 100, MachineID: 12, Kind: "claude-code", Status: "starting"}
+	there := func(id int64) int64 { return countRows(db, &model.Session{}, "id = ?", id) }
+
+	if _, err := r.CreateSession(ctx, s, false); !errors.Is(err, errHook) || there(50) != 0 {
+		t.Errorf("refused: %v, %d rows", err, there(50))
+	}
+	if got := rec.took(); got != "AgentStarting 50 10 100 12" {
+		t.Errorf("refused, it ran %q", got)
+	}
+	// The hook still refuses: neither of these asks it.
+	again, login := s, s
+	again.ID, login.ID, login.Kind = 51, 52, model.SessionKindACPLogin
+	if _, err := r.CreateSession(ctx, again, true); err != nil || there(51) != 1 {
+		t.Errorf("started again: %v, %d rows", err, there(51))
+	}
+	if _, err := r.CreateSession(ctx, login, false); err != nil || there(52) != 1 {
+		t.Errorf("sign-in: %v, %d rows", err, there(52))
+	}
+	if got := rec.took(); got != "" {
+		t.Errorf("an agent started again or a sign-in ran %q", got)
+	}
+	rec.fail = ""
+	if got, err := r.CreateSession(ctx, s, false); err != nil || got.ID != 50 || there(50) != 1 {
+		t.Errorf("let start: %v, %d rows", err, there(50))
+	}
+	if got := rec.took(); got != "AgentStarting 50 10 100 12; after AgentStarting" {
+		t.Errorf("let start, it ran %q", got)
+	}
+}
+
 // What an add-on does itself runs the others' hooks through Hooks.
 func TestHooksOfWhatIsCreated(t *testing.T) {
 	rec := &hookRec{}
