@@ -82,6 +82,12 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 	if err != nil {
 		return nil, err
 	}
+	// Only what was asked for: the workspace's own default is the person's.
+	if req.Task.AllowAllCommands {
+		if err := c.refuseAllowAll(ctx, w.ID, userID); err != nil {
+			return nil, err
+		}
+	}
 	// A title is optional here, for the interface's sake: the browser names an
 	// untitled task afterwards. MCP and Slack still insist on one, each before
 	// it gets here.
@@ -973,6 +979,11 @@ func (c *controller) updateTaskAllowAllCommands(ctx context.Context, req entity.
 	if err != nil {
 		return nil, err
 	}
+	if req.AllowAllCommands {
+		if err := c.refuseAllowAll(ctx, m.WorkspaceID, uid); err != nil {
+			return nil, err
+		}
+	}
 
 	m.AllowAllCommands = req.AllowAllCommands
 	m.UpdatedAt = time.Now()
@@ -993,7 +1004,7 @@ func (c *controller) updateTaskAllowAllCommands(ctx context.Context, req entity.
 		UserID:       updated.UserID,
 		ResourceType: entity.ResourceTask,
 		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Actor:        actorOf(ctx),
 	})
 
 	return &entity.UpdateTaskAllowAllCommandsResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
@@ -1357,21 +1368,39 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	if m.Status != "cron" && m.Status != "notstarted" {
 		return nil, entity.ErrTaskNotEditable
 	}
+	if req.Keep.CronSchedule {
+		req.CronSchedule = m.CronSchedule
+	}
+	// Each run copies the task's allow-all, which was given for one.
+	if m.AllowAllCommands && schedule.Repeats(req.CronSchedule) && !schedule.Repeats(m.CronSchedule) {
+		if err := c.refuseAllowAll(ctx, m.WorkspaceID, uid); err != nil {
+			return nil, err
+		}
+	}
 
-	if req.CronSchedule == "" {
+	var columns []string
+	switch {
+	case req.Keep.CronSchedule:
+	case req.CronSchedule == "":
 		m.Status = "notstarted"
 		m.CronSchedule = ""
-	} else {
+		columns = append(columns, "Status", "CronSchedule")
+	default:
 		if err := validateCronForContext(ctx, req.CronSchedule); err != nil {
 			return nil, err
 		}
 		m.Status = "cron"
 		m.CronSchedule = req.CronSchedule
+		columns = append(columns, "Status", "CronSchedule")
 	}
-
-	m.Title = req.Title
-	m.Body = req.Body
-	columns := []string{"Status", "CronSchedule", "Title", "Body"}
+	if !req.Keep.Title {
+		m.Title = req.Title
+		columns = append(columns, "Title")
+	}
+	if !req.Keep.Body {
+		m.Body = req.Body
+		columns = append(columns, "Body")
+	}
 	var choice entity.Task
 	if !req.KeepRunSettings {
 		columns = append(columns, assign(&m, req.Assignee)...)

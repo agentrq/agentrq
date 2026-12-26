@@ -37,6 +37,8 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"a locked title", fmt.Errorf("rename: %w", entity.ErrTaskTitleLocked), http.StatusConflict, "rename: " + entity.ErrTaskTitleLocked.Error()},
 		{"another task ongoing", entity.ErrAnotherTaskOngoing, http.StatusConflict, entity.ErrAnotherTaskOngoing.Error()},
 		{"a task past editing", entity.ErrTaskNotEditable, http.StatusConflict, entity.ErrTaskNotEditable.Error()},
+		{"allow-all, the person's", entity.ErrPersonSetsAllowAll, http.StatusForbidden, entity.ErrPersonSetsAllowAll.Error()},
+		{"the supervisor's name, the person's", entity.ErrPersonNamesSupervisor, http.StatusForbidden, entity.ErrPersonNamesSupervisor.Error()},
 		{"Slack link used", entity.ErrSlackConnectUsed, http.StatusConflict, entity.ErrSlackConnectUsed.Error()},
 		{"Slack switched off", entity.ErrSlackConnectOff, http.StatusConflict, entity.ErrSlackConnectOff.Error()},
 		{"Slack link expired", fmt.Errorf("%w: token is expired", entity.ErrSlackConnectExpired), http.StatusUnprocessableEntity, entity.ErrSlackConnectExpired.Error()},

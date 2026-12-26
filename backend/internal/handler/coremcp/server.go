@@ -396,13 +396,13 @@ type UpdateTaskBodyParams struct {
 }
 
 type UpdateScheduledTaskParams struct {
-	WorkspaceID  string `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
-	TaskID       string `json:"taskId" jsonschema:"The task's ID (base62)."`
-	Title        string `json:"title,omitempty" jsonschema:"The task's new title."`
-	Body         string `json:"body,omitempty" jsonschema:"The task's new body."`
-	CronSchedule string `json:"cronSchedule,omitempty" jsonschema:"The task's new 5-field cron schedule."`
-	IsOneTime    bool   `json:"isOneTime,omitempty" jsonschema:"Ignored: the schedule says whether it is one-time."`
-	Verbose      bool   `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
+	WorkspaceID  string  `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
+	TaskID       string  `json:"taskId" jsonschema:"The task's ID (base62)."`
+	Title        *string `json:"title,omitempty" jsonschema:"The task's new title. Leave it out to keep the title."`
+	Body         *string `json:"body,omitempty" jsonschema:"The task's new body. Leave it out to keep the body."`
+	CronSchedule *string `json:"cronSchedule,omitempty" jsonschema:"The task's new 5-field cron schedule. Leave it out to keep the schedule; an empty one removes it."`
+	IsOneTime    bool    `json:"isOneTime,omitempty" jsonschema:"Ignored: the schedule says whether it is one-time."`
+	Verbose      bool    `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
 }
 
 // DeleteTaskParams removes a task outright, attachments and messages with it.
@@ -955,6 +955,14 @@ func (s *WorkspaceServer) handleUpdateTaskBody(ctx context.Context, req *mcp.Cal
 	return taskChanged(args.Verbose, res.Task, 0, func() []byte { return apiMapper.FromUpdateTaskBodyResponseEntityToHTTPResponse(res) }), nil, nil
 }
 
+// sentText is a field as it was sent, "" when it was left out.
+func sentText(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
 func (s *WorkspaceServer) handleUpdateScheduledTask(ctx context.Context, req *mcp.CallToolRequest, args UpdateScheduledTaskParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "updateScheduledTask", parseID(args.WorkspaceID))
 	userID := getUserID(ctx)
@@ -962,11 +970,12 @@ func (s *WorkspaceServer) handleUpdateScheduledTask(ctx context.Context, req *mc
 		UserID:       userID,
 		WorkspaceID:  parseID(args.WorkspaceID),
 		TaskID:       parseID(args.TaskID),
-		Title:        args.Title,
-		Body:         args.Body,
-		CronSchedule: args.CronSchedule,
+		Title:        sentText(args.Title),
+		Body:         sentText(args.Body),
+		CronSchedule: sentText(args.CronSchedule),
 		// This tool sets no more than these: the rest is left as stored.
 		KeepRunSettings: true,
+		Keep:            entity.KeptSchedule{Title: args.Title == nil, Body: args.Body == nil, CronSchedule: args.CronSchedule == nil},
 	})
 	if err != nil {
 		return errorResponse(err), nil, nil

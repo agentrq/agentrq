@@ -39,6 +39,10 @@ const respondHelp = "text posts a reply, which sets an agent's blocked, complete
 // respondAnswersNone is said by the help and by the refusal.
 const respondAnswersNone = "respond never answers a permission request: the person does, on its card in AgentRQ."
 
+// allowAllHelp is who turns allow-all on where a supervisor works, as every
+// action that takes it tells it; the refusal is the server's own sentence.
+const allowAllHelp = "In a supervisor workspace, or a fork of one, turning allow-all on is refused: " + string(entity.ErrPersonSetsAllowAll) + " Turning it off always works."
+
 // awaitingReplyHelp is the rule replyState follows, as list, listAll and get
 // tell it.
 const awaitingReplyHelp = "Each task has awaitingReply: true while a question or permission request of its agent is still pending, " +
@@ -77,7 +81,7 @@ func (s *WorkspaceServer) taskActions() []mcpevent.ToolAction {
 			WithExample(`{"status": "ongoing"}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("create", "Create a task in a workspace, assigned to the human unless assignee says otherwise.", s.handleCreateTask).
-			WithDetails("Write the full context into body: the receiving agent has nothing else. cronSchedule makes it a scheduled task: a recurring one runs at most hourly, a one-time one fixes dom and month. The task records the supervisor workspace as its createdByWorkspaceId, which list and listAll filter on.").
+			WithDetails("Write the full context into body: the receiving agent has nothing else. cronSchedule makes it a scheduled task: a recurring one runs at most hourly, a one-time one fixes dom and month. The task records the supervisor workspace as its createdByWorkspaceId, which list and listAll filter on. " + allowAllHelp).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "title": "Release v0.9.20", "body": "Tag main and publish the release notes.", "assignee": "agent"}`),
 		mcpevent.NewToolAction("get", "Get a task.", s.handleGetTask).
 			WithDetails("The agent's tool calls, most of a busy task's size, are left out unless includeToolCalls is true; toolCallCount says how many there are. messagesSince keeps only the messages created after it. To follow up on a reply, messages is more efficient still. " + awaitingReplyHelp).
@@ -105,10 +109,12 @@ func (s *WorkspaceServer) taskActions() []mcpevent.ToolAction {
 		mcpevent.NewToolAction("updateAssignee", "Hand a task to the agent or the human.", s.handleUpdateTaskAssignee).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "assignee": "agent"}`),
 		mcpevent.NewToolAction("updateAllowAll", "Let a task's agent run every command without asking, or stop it.", s.handleUpdateTaskAllowAll).
+			WithDetails(allowAllHelp).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "allowAll": false}`),
 		mcpevent.NewToolAction("updateBody", "Replace a not started task's body, its description; refused once the task has started.", s.handleUpdateTaskBody).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "body": "Also update the changelog."}`),
-		mcpevent.NewToolAction("updateSchedule", "Change a scheduled task's title, body or schedule.", s.handleUpdateScheduledTask).
+		mcpevent.NewToolAction("updateSchedule", "Change a scheduled task's title, body or schedule: only the fields sent change.", s.handleUpdateScheduledTask).
+			WithDetails("In a supervisor workspace, or a fork of one, a task that has allow-all is not made a repeating one: each run would have it too. " + string(entity.ErrPersonSetsAllowAll)).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "cronSchedule": "0 9 * * 1"}`),
 		mcpevent.NewToolAction("delete", "Delete a task, with its messages and attachments. This cannot be undone.", s.handleDeleteTask).
 			WithDetails("To stop a scheduled task without losing its history, updateStatus it to rejected instead.").

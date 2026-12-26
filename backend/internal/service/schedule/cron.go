@@ -45,3 +45,16 @@ func ValidateCronGranularity(schedule string) error {
 
 	return ValidateCronSyntax(schedule)
 }
+
+// OneTime reports whether a 5-field schedule runs once: only when BOTH
+// day-of-month and month are fixed (e.g. "0 9 1 1 *"), matching the frontend
+// contract (useCron.js and the task-form generators). A fixed month with a
+// wildcard day-of-month (e.g. "0 9 * 6 *", every day in June) repeats.
+func OneTime(schedule string) bool {
+	parts := strings.Fields(schedule)
+	return len(parts) == 5 && parts[2] != "*" && parts[3] != "*"
+}
+
+// Repeats reports whether schedule makes a task of each run; no schedule, and
+// one that runs once, as the task itself, do not.
+func Repeats(schedule string) bool { return schedule != "" && !OneTime(schedule) }
