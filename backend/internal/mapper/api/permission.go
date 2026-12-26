@@ -11,10 +11,10 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
-// FromHTTPRequestToPermissionVerdictEntity reads the task from the path and the
+// FromHTTPRequestToSendPermissionVerdictRequestEntity reads the task from the path and the
 // answer from the body; nil when the body cannot be read, or names a card by
 // something that is no id.
-func FromHTTPRequestToPermissionVerdictEntity(c fiber.Ctx) *entity.PermissionVerdict {
+func FromHTTPRequestToSendPermissionVerdictRequestEntity(c fiber.Ctx) *entity.PermissionVerdict {
 	var rq view.SendPermissionVerdictRequest
 	if err := c.Bind().Body(&rq); err != nil {
 		return nil

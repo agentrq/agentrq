@@ -815,13 +815,13 @@ func TestThePageIsToldWhatTheStartMadeOfAnAddOn(t *testing.T) {
 		linked := switched()
 		linked[0].Build = func(addon.Host) (addon.Parts, error) {
 			if licensed != nil {
-				return addon.Parts{}, fmt.Errorf("the server runs as agplv3: %w", addon.ErrNotLicensed)
+				return addon.Parts{}, fmt.Errorf("authn: the server runs as agplv3: %w. Ask for a license", addon.ErrNotLicensed)
 			}
 			return addon.Parts{}, nil
 		}
 		u.start(withProviders, linked, func(cfg Config) {
 			got := u.started(cfg)
-			if got.OffReason != "the server runs as agplv3: not licensed" || got.EnabledEnv != authnEnv {
+			if got.OffReason != "the server runs as agplv3. Ask for a license" || got.EnabledEnv != authnEnv {
 				u.t.Errorf("unlicensed: %+v", got)
 			}
 			// Its settings go on following: it was never on.

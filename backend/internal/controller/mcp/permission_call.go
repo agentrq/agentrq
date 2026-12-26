@@ -94,10 +94,11 @@ func (ps *WorkspaceServer) outstandingCalls(taskID int64) []*permissionCall {
 }
 
 // fileCall is the open call that p asks again, now waited on by session, or a
-// new one, locked for its caller. ask counts the times it was asked. older are
-// other calls of the session under p's id: it could not tell their answers from
-// this one's.
-func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.PermissionRequest) (call *permissionCall, ask int, older []*permissionCall) {
+// new one, locked for its caller. ask counts the times it was asked, and filed
+// says that the call is new: one read from its card was never asked here. older
+// are other calls of the session under p's id: it could not tell their answers
+// from this one's.
+func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.PermissionRequest) (call *permissionCall, ask int, filed bool, older []*permissionCall) {
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
 	for _, c := range ps.calls {
@@ -114,13 +115,14 @@ func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.Pe
 		call = &permissionCall{p: p, busy: make(chan struct{}, 1), taskID: taskID}
 		call.busy <- struct{}{}
 		ps.calls = append(ps.calls, call)
+		filed = true
 	}
 	if call.taskID == 0 {
 		call.taskID = taskID
 	}
 	call.session = session
 	call.asks++
-	return call, call.asks, older
+	return call, call.asks, filed, older
 }
 
 // waitsOn is the connection waiting for a call's answer, and how often the call
@@ -202,12 +204,12 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 // fileAndAsk handles one asking; true when the call it asked again was closed
 // meanwhile, and it is a new question now.
 func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, taskID int64, p agentlink.PermissionRequest, client clientIdentity) (anew bool) {
-	call, ask, older := ps.fileCall(sessionID, taskID, p)
+	call, ask, filed, older := ps.fileCall(sessionID, taskID, p)
 	for _, c := range older {
 		// Even as the connection ends: its card would stay open for good.
 		ps.closeCall(context.WithoutCancel(ctx), c)
 	}
-	if ask > 1 {
+	if !filed {
 		zlog.Info().Str("request_id", p.RequestID).Str("session_id", sessionID).Msg("permission request asked again; its answer goes to the new session")
 		call.lock(nil)
 	}
