@@ -10,15 +10,18 @@ import "time"
 // with the WebMCP tools its page last registered. One origin is shared into
 // at most one workspace per account.
 type SiteShare struct {
-	ID          int64  `gorm:"primaryKey;autoIncrement:false"`
-	UserID      int64  `gorm:"not null;uniqueIndex:idx_site_shares_user_origin"`
-	WorkspaceID int64  `gorm:"not null;index"`
-	Origin      string `gorm:"type:varchar(255);not null;uniqueIndex:idx_site_shares_user_origin"`
-	BrowserID   string `gorm:"type:varchar(64);not null"`
-	InstanceID  string `gorm:"type:varchar(128)"`
-	LastURL     string `gorm:"type:text"`
-	Tools       string `gorm:"type:text;not null;default:'[]'"` // JSON []sitetools.Tool
-	AlwaysAllow string `gorm:"type:text;not null;default:'[]'"` // JSON []string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID          int64 `gorm:"primaryKey;autoIncrement:false"`
+	UserID      int64 `gorm:"not null;uniqueIndex:idx_site_shares_user_origin"`
+	WorkspaceID int64 `gorm:"not null;index"`
+	// ForkWorkspaceID is the fork the site was shared into, filed under its
+	// parent in WorkspaceID; zero when it was shared into WorkspaceID.
+	ForkWorkspaceID int64  `gorm:"not null;default:0"`
+	Origin          string `gorm:"type:varchar(255);not null;uniqueIndex:idx_site_shares_user_origin"`
+	BrowserID       string `gorm:"type:varchar(64);not null"`
+	InstanceID      string `gorm:"type:varchar(128)"`
+	LastURL         string `gorm:"type:text"`
+	Tools           string `gorm:"type:text;not null;default:'[]'"` // JSON []sitetools.Tool
+	AlwaysAllow     string `gorm:"type:text;not null;default:'[]'"` // JSON []string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }

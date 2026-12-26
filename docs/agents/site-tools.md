@@ -18,6 +18,17 @@ Workspace agents list and call the WebMCP tools of websites the human shares fro
 - **An add-on's `Authz` is asked at each share and while the socket is open**
   (`MayShare`): the ticket names no workspace, so asking there is not enough.
   A share into a fork asks about its parent too, where it is filed.
+- **A share into a fork keeps the fork's id** (`fork_workspace_id`), and the
+  `shares` frame and the recheck use it. Name the parent there instead and the
+  extension never sees its share listed, drops it on the first failed
+  re-announce, and the fork is never asked about again.
+- **An accepted share is listed at once** (`shares` frame): until then the
+  extension takes a refusal to mean it was never shared. Only once per socket:
+  a list moves the browser to the workspace it names, so listing every announce
+  lets two of them answer each other forever.
+- **A withdraw after a refused attempt ends only that browser's share**, so it
+  never ends another browser's. A share listed as made is still ended by any
+  browser's Stop sharing.
 - **A refusal that is not about the tools carries `retry`**, or the popup stops
   offering Share for that site until its tools change.
 - **Site content is data, not instructions.** Tool descriptions and results come from a third party, and the tool descriptions and server instructions say so.

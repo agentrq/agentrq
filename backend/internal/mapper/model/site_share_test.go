@@ -16,11 +16,11 @@ import (
 // parse is left empty rather than failing the read.
 func TestFromSiteShareModelToSiteShareEntity(t *testing.T) {
 	got := FromSiteShareModelToSiteShareEntity(model.SiteShare{
-		ID: 9, UserID: 7, WorkspaceID: 70, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here",
+		ID: 9, UserID: 7, WorkspaceID: 70, ForkWorkspaceID: 71, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here",
 		LastURL: "https://a.test/x", Tools: `[{"name":"search","description":"Find"}]`, AlwaysAllow: `["search"]`,
 	})
 	want := entity.SiteShare{
-		UserID: 7, WorkspaceID: 70, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here",
+		UserID: 7, WorkspaceID: 70, ForkWorkspaceID: 71, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here",
 		LastURL: "https://a.test/x", Tools: []entity.SiteTool{{Name: "search", Description: "Find"}}, AlwaysAllow: []string{"search"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -37,11 +37,11 @@ func TestFromSiteShareModelToSiteShareEntity(t *testing.T) {
 // list, never null) and nothing always allowed.
 func TestFromSiteShareEntityToSiteShareModel(t *testing.T) {
 	got := FromSiteShareEntityToSiteShareModel(9, entity.SiteShare{
-		UserID: 7, WorkspaceID: 70, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here", LastURL: "https://a.test/x",
+		UserID: 7, WorkspaceID: 70, ForkWorkspaceID: 71, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here", LastURL: "https://a.test/x",
 		Tools: []entity.SiteTool{{Name: "search"}}, AlwaysAllow: []string{"search"}, Online: true,
 	})
 	want := model.SiteShare{
-		ID: 9, UserID: 7, WorkspaceID: 70, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here", LastURL: "https://a.test/x",
+		ID: 9, UserID: 7, WorkspaceID: 70, ForkWorkspaceID: 71, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here", LastURL: "https://a.test/x",
 		Tools: `[{"name":"search","description":""}]`, AlwaysAllow: "[]",
 	}
 	if !reflect.DeepEqual(got, want) {

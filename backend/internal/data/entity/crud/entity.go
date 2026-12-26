@@ -3449,7 +3449,10 @@ func (v SessionView) SharesAgent(o SessionView) bool {
 // SiteShare is one site shared into a workspace from the Chrome extension,
 // with the WebMCP tools its page last registered.
 type SiteShare struct {
-	UserID, WorkspaceID           int64
+	UserID, WorkspaceID int64
+	// ForkWorkspaceID is the fork it was shared into, filed under its parent
+	// in WorkspaceID; zero otherwise.
+	ForkWorkspaceID               int64
 	Origin, BrowserID, InstanceID string
 	LastURL                       string
 	Tools                         []SiteTool

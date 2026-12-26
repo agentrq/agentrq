@@ -15,7 +15,7 @@ import (
 // that does not parse is left empty.
 func FromSiteShareModelToSiteShareEntity(m model.SiteShare) entity.SiteShare {
 	e := entity.SiteShare{
-		UserID: m.UserID, WorkspaceID: m.WorkspaceID, Origin: m.Origin,
+		UserID: m.UserID, WorkspaceID: m.WorkspaceID, ForkWorkspaceID: m.ForkWorkspaceID, Origin: m.Origin,
 		BrowserID: m.BrowserID, InstanceID: m.InstanceID, LastURL: m.LastURL,
 	}
 	_ = json.Unmarshal([]byte(m.Tools), &e.Tools)
@@ -32,14 +32,15 @@ func FromSiteShareEntityToSiteShareModel(id int64, e entity.SiteShare) model.Sit
 	}
 	b, _ := json.Marshal(tools)
 	return model.SiteShare{
-		ID:          id,
-		UserID:      e.UserID,
-		WorkspaceID: e.WorkspaceID,
-		Origin:      e.Origin,
-		BrowserID:   e.BrowserID,
-		InstanceID:  e.InstanceID,
-		LastURL:     e.LastURL,
-		Tools:       string(b),
-		AlwaysAllow: "[]",
+		ID:              id,
+		UserID:          e.UserID,
+		WorkspaceID:     e.WorkspaceID,
+		ForkWorkspaceID: e.ForkWorkspaceID,
+		Origin:          e.Origin,
+		BrowserID:       e.BrowserID,
+		InstanceID:      e.InstanceID,
+		LastURL:         e.LastURL,
+		Tools:           string(b),
+		AlwaysAllow:     "[]",
 	}
 }

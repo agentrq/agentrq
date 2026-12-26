@@ -9,6 +9,7 @@ package siteshare
 
 import (
 	"context"
+	"errors"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -43,7 +44,10 @@ func (s Store) Upsert(ctx context.Context, sh entity.SiteShare) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	sh.WorkspaceID = home
+	sh.ForkWorkspaceID = 0
+	if home != sh.WorkspaceID {
+		sh.ForkWorkspaceID, sh.WorkspaceID = sh.WorkspaceID, home
+	}
 	prev, found, err := s.find(ctx, sh.UserID, sh.Origin)
 	if err != nil {
 		return false, err
@@ -56,12 +60,12 @@ func (s Store) Upsert(ctx context.Context, sh entity.SiteShare) (bool, error) {
 	return !found || prev.WorkspaceID != sh.WorkspaceID, nil
 }
 
-func (s Store) Delete(ctx context.Context, userID int64, origin string) (int64, bool, error) {
+func (s Store) Delete(ctx context.Context, userID int64, origin, browserID string) (int64, bool, error) {
 	prev, _, err := s.find(ctx, userID, origin)
 	if err != nil {
 		return 0, false, err
 	}
-	deleted, err := s.Repo.DeleteSiteShare(ctx, userID, origin)
+	deleted, err := s.Repo.DeleteSiteShare(ctx, userID, origin, browserID)
 	return prev.WorkspaceID, deleted, err
 }
 
@@ -72,7 +76,18 @@ func (s Store) ListForUser(ctx context.Context, userID int64) ([]entity.SiteShar
 	}
 	out := make([]entity.SiteShare, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, mapper.FromSiteShareModelToSiteShareEntity(r))
+		sh := mapper.FromSiteShareModelToSiteShareEntity(r)
+		// A fork merged or deleted since leaves the share to its parent.
+		if sh.ForkWorkspaceID != 0 {
+			home, err := s.Home(ctx, sh.ForkWorkspaceID)
+			if err != nil && !errors.Is(err, base.ErrNotFound) {
+				return nil, err
+			}
+			if home != sh.WorkspaceID {
+				sh.ForkWorkspaceID = 0
+			}
+		}
+		out = append(out, sh)
 	}
 	return out, nil
 }

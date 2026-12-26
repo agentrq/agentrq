@@ -149,13 +149,20 @@ func TestDeleteSiteShare(t *testing.T) {
 	r := New(&mockDB{db: siteShareDB(t)})
 	upsert(t, r, share(1, ssUser, ssWS, ssOrigin))
 
-	if ok, err := r.DeleteSiteShare(ctx, ssOther, ssOrigin); err != nil || ok {
+	if ok, err := r.DeleteSiteShare(ctx, ssOther, ssOrigin, ""); err != nil || ok {
 		t.Errorf("another user's delete = %v, %v; want false", ok, err)
 	}
-	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin); err != nil || !ok {
+	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-2"); err != nil || ok {
+		t.Errorf("another browser's delete = %v, %v; want false", ok, err)
+	}
+	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-1"); err != nil || !ok {
+		t.Errorf("its browser's delete = %v, %v; want true", ok, err)
+	}
+	upsert(t, r, share(2, ssUser, ssWS, ssOrigin))
+	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, ""); err != nil || !ok {
 		t.Errorf("delete = %v, %v; want true", ok, err)
 	}
-	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin); err != nil || ok {
+	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, ""); err != nil || ok {
 		t.Errorf("delete of a missing row = %v, %v; want false", ok, err)
 	}
 }
@@ -185,7 +192,7 @@ func TestSiteShareRepository_EveryStatementFailure(t *testing.T) {
 			return err
 		}},
 		{"delete", func(r Repository) error {
-			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin)
+			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "b1")
 			return err
 		}},
 		{"list workspace", func(r Repository) error {
@@ -253,5 +260,18 @@ func TestDeleteWorkspace_DeletesItsSiteShares(t *testing.T) {
 	}
 	if len(left) != 1 || left[0].WorkspaceID != ssWS2 {
 		t.Errorf("left behind: %+v", left)
+	}
+}
+
+// A share made again says which fork it was made into, or none.
+func TestUpsertSiteShare_TakesTheLatestFork(t *testing.T) {
+	r := New(&mockDB{db: siteShareDB(t)})
+	forked := share(1, ssUser, ssWS, ssOrigin)
+	forked.ForkWorkspaceID = ssWS2
+	if got := upsert(t, r, forked); got.ForkWorkspaceID != ssWS2 {
+		t.Fatalf("got %+v", got)
+	}
+	if got := upsert(t, r, share(2, ssUser, ssWS, ssOrigin)); got.ForkWorkspaceID != 0 {
+		t.Fatalf("got %+v", got)
 	}
 }
