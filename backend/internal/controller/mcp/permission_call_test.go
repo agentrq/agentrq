@@ -825,3 +825,43 @@ func TestACallReadFromItsCardIsLockedAsItIsAsked(t *testing.T) {
 		c.want(t, 42, "pending")
 	})
 }
+
+// answerElsewhere writes on a card what another server, answering it, does.
+func (c *cards) answerElsewhere(t *testing.T, task, card int64, status string) {
+	t.Helper()
+	if err := c.ps.updateMessageMetadata(context.Background(), task, card, map[string]any{"status": status}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An answer kept here for an agent that was away is out of date once its card
+// was answered on another server: that answer stays, and this one is neither
+// sent nor written over it.
+func TestAKeptAnswerYieldsToTheCard(t *testing.T) {
+	ctx := context.Background()
+	for name, back := range map[string]func(*cards){
+		"asked again":    func(c *cards) { c.ask("two", bash("r", "ls")) },
+		"stream reopens": func(c *cards) { c.ps.streamOpened(ctx, "one") },
+		"answered again": func(c *cards) { wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow"))) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t)
+			away := true
+			one := &fakeLink{id: "one"}
+			c.ps.AttachAgentLink(&raceLink{fakeLink: one, during: func() bool { return !away }})
+			c.ask("one", bash("r", "ls"))
+			if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); !errors.Is(err, ErrVerdictHeld) {
+				t.Fatalf("got %v, want the answer held", err)
+			}
+			c.answerElsewhere(t, 42, 701, "deny")
+			away = false
+			two := attachLink(c.ps, "two")
+			back(c)
+			wantSent(t, one, "r=allow") // the try that failed
+			wantSent(t, two)
+			if got, _, _ := strings.Cut(c.statuses(42), " "); got != "deny" {
+				t.Errorf("the card says %q, want the answer given elsewhere", got)
+			}
+		})
+	}
+}
