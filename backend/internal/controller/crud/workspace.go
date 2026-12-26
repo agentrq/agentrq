@@ -203,7 +203,7 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 	if len(attachments) > 0 {
 		for _, id := range c.fileIDs(ctx, uid, req.ID) {
 			for _, a := range attachments {
-				storage.DeleteAttachment(c.storage, id, a.TaskID, a.ID)
+				storage.DeleteAttachment(c.storage, uid, id, a.TaskID, a.ID)
 			}
 		}
 	}

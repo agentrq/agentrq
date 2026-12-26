@@ -7,6 +7,7 @@ package clustermembers
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -68,19 +69,33 @@ func (ms *membership) Drain(ctx context.Context) {
 // Fenced, it first fences again, which sweeps what a request in flight at
 // the fence may have left.
 func (ms *membership) tick(ctx context.Context) {
-	if ms.fenced.Load() {
-		ms.fencer.Fence()
-	}
+	ms.sweep()
 	if ms.beat(ctx) != nil {
 		return
 	}
+	if !ms.look(ctx) {
+		// The list set aside may have been right, the database's clock having
+		// stepped back: read again now, not a tick from now. Once, as a read
+		// in the moment of an early fence is set aside again. A beat goes beside
+		// it: one after it would be late by a read, with a slow database near
+		// FenceAfter.
+		var beat sync.WaitGroup
+		beat.Go(func() { _ = ms.beat(ctx) })
+		ms.look(ctx)
+		beat.Wait()
+	}
+}
+
+// look reads the lists and judges this instance by them. It is false when
+// judge set them aside.
+func (ms *membership) look(ctx context.Context) bool {
 	sent := time.Now()
 	v, err := ms.Members(ctx)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("[cluster] read the live list")
-		return
+		return true
 	}
-	ms.judge(v, time.Since(sent))
+	return ms.judge(v, sent)
 }
 
 // beat records this instance as live, at the database's now(). A beat that

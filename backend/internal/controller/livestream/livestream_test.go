@@ -87,7 +87,7 @@ func TestTaskEventOfADelete(t *testing.T) {
 	const workspace, task = int64(42), int64(9)
 	evt, ws, err := TaskEvent(context.Background(), nil, nil, entity.CRUDEvent{Action: entity.ActionTaskDelete, ResourceType: entity.ResourceTask, WorkspaceID: workspace, ResourceID: task})
 	b, _ := json.Marshal(evt)
-	if err != nil || ws != workspace || string(b) != `{"type":"task.deleted","payload":{"id":"`+monoflake.ID(task).String()+`"}}` {
+	if err != nil || ws != workspace || string(b) != `{"type":"task.deleted","payload":{"id":"`+monoflake.ID(task).String()+`","workspaceId":"`+monoflake.ID(workspace).String()+`"}}` {
 		t.Fatalf("delete: %s in %d, %v", b, ws, err)
 	}
 	for _, ev := range []entity.CRUDEvent{

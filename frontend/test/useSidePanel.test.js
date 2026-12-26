@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { forgetPersonState } from '../src/utils/personState'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -312,5 +313,28 @@ describe('useSidePanel', () => {
     expect(panel.state.open).toBe(true)
     panel.close()
     localStorage.removeItem(SIDE_PANEL_STORAGE_KEY)
+  })
+})
+
+describe('the panel and the person it belongs to', () => {
+  it('forgets the page it shows and reopens none, keeping its width', () => {
+    resetSidePanelForTests()
+    const storage = { getItem: () => null, setItem: vi.fn() }
+    const panel = useSidePanel({ storage })
+    panel.open('https://example.test/private')
+    panel.remember('https://example.test/private')
+    panel.setWidth(420, 2000)
+
+    forgetPersonState()
+
+    expect(panel.state.open).toBe(false)
+    expect(panel.state.url).toBe('')
+    panel.open()
+    expect(JSON.parse(storage.setItem.mock.lastCall[1])).toMatchObject({ page: '', width: 420 })
+  })
+
+  it('has nothing to forget before it is first used', () => {
+    resetSidePanelForTests()
+    expect(() => forgetPersonState()).not.toThrow()
   })
 })

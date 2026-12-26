@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { onForgetPerson } from '../utils/personState'
 import { computed, ref } from 'vue';
 
 import { useExtensionSurfaces } from './useExtensionSurfaces';
@@ -51,6 +52,8 @@ const shared = ref([]);
 
 /** Which read is current, so a slow answer cannot overwrite a newer one. */
 let reading = 0;
+
+onForgetPerson(() => resetRenderers());
 
 export function resetRenderers() {
   shared.value = [];

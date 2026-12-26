@@ -13,6 +13,7 @@ export const ADMIN_BASE_URL = `${cleanBase}/admin/v1`;
 import { createAuthedFetch } from './composables/useAuthedFetch';
 import { apiBreaker } from './utils/circuitBreaker';
 import { watchForLock } from './utils/licenseLock';
+import { onForgetPerson, sessionEnded } from './utils/personState';
 import { tooManyAttempts } from './utils/tooManyAttempts';
 
 /**
@@ -29,6 +30,7 @@ import { tooManyAttempts } from './utils/tooManyAttempts';
 export const apiFetch = createAuthedFetch({
   fetchImpl: watchForLock(apiBreaker.wrap((input, init) => fetch(input, init))),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
+  onSessionEnded: sessionEnded,
 });
 
 // A failed read, with the status a page tells "gone" from "not now" by.
@@ -74,6 +76,7 @@ export async function fetchUser() {
 export function forgetUser() {
   _userCache = _userFetchPromise = null;
 }
+onForgetPerson(forgetUser);
 
 
 export async function createWorkspace(name, description, icon = '', selfLearningLoopNote = '', workingDirectory = '') {

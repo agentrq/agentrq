@@ -448,12 +448,48 @@ AGENTRQ_AUTH_ALLOWED_REDIRECT_DOMAINS=app.example.com,docs.example.com
 
 ### 3. Strong Secrets
 
-Verify secrets are strong (32+ characters):
+Make every secret yourself. A value from a guide does not count as one of your
+own: a new server does not start on such a `AGENTRQ_AUTH_JWT_SECRET`, or a blank
+one, and `/admin/config` does not save one.
 ```bash
-openssl rand -base64 32  # JWT secret
+openssl rand -hex 32     # JWT secret
 openssl rand -hex 16     # Token key (32 bytes)
 openssl rand -hex 24     # Root access token, which the admin sign-in needs
 ```
+
+#### Replace a secret
+
+`AGENTRQ_AUTH_JWT_SECRET` sets two secrets at the first start and is not read
+again:
+
+- **Api jwt secret** signs the sessions of people.
+- **Mcp jwt secret** signs what agents and MCP clients hold.
+
+A server that has run before v0.29.0 on a secret that is blank or from a guide
+makes a new one by itself at its first start on v0.29.0, and stores it. The log
+and `/admin/config` say which; the table below says who does what then. A
+secret of your own is left as it is. With several instances, restart every one:
+one still running keeps the former secret until then. Going back to v0.28.8
+keeps the new one.
+
+To replace one yourself, or both at once (if the admin pages are closed, set
+`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` to a token of your own and restart first):
+
+1. Open `/admin/config`, under Auth, and press **Generate** beside it.
+2. Save, with a reason.
+3. Restart every instance of the server.
+
+| | After a new Api jwt secret | After a new Mcp jwt secret |
+|---|---|---|
+| People, and root | Sign in again | Nothing to do |
+| Admins | Nothing to do | Nothing to do |
+| Machines (`agentrqd`) | Nothing to do | Nothing to do: they reconnect by themselves |
+| Agents, the supervisor's too | Nothing to do | Start each one again, from its workspace or with **Restart this session** on the machine's page. **Restart daemon** does not bring them back |
+| MCP clients that signed in | Nothing to do | Sign in again. If the client is refused with `invalid redirect_uri`, as hosted ones are, remove it there and add it again |
+| MCP clients and scripts with a workspace token in their config | Nothing to do | Put a new token there, from the workspace |
+
+A rollback of the config never brings back a secret that is blank or from a
+guide: it keeps the one in use.
 
 ### 4. Backup Strategy
 
@@ -639,7 +675,7 @@ An attachment's upload type is kept only when a browser cannot run it; anything 
 
 **Retention.** The daily cleanup deletes local attachments, in `artifacts/` and flat in the storage directory where they were kept before, once they pass `AGENTRQ_APP_ATTACHMENT_RETENTION`. With S3, add a lifecycle rule that expires `artifacts/` after the same period. Pano docs need no rule: the server deletes each one, with its files, from either store within the hour after it expires.
 
-**Switching** does not move files already saved. Attachments kept flat in the storage directory before this layout are still found there, whichever store is in use, but have no public link. Copy skills' `w-*` directories from `<storage dir>/skills/` to `skills/` in the bucket, or re-import them.
+**Switching** does not move files already saved. Attachments kept flat in the storage directory before this layout are still found there, whichever store is in use, but have no public link. Each is checked against its account, so leave them where they are: one copied into the bucket by hand is not read from it alone. Copy skills' `w-*` directories from `<storage dir>/skills/` to `skills/` in the bucket, or re-import them.
 
 ### Memory and Skill Limits
 

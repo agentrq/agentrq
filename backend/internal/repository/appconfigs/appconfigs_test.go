@@ -357,3 +357,35 @@ func TestAFailedChangeWritesNothing(t *testing.T) {
 type postgresNamed struct{ gorm.Dialector }
 
 func (postgresNamed) Name() string { return "postgres" }
+
+// Unused is true until something is stored, and does not need the accounts'
+// table, which an add-on may have moved.
+func TestUnused(t *testing.T) {
+	ctx := context.Background()
+	for name, row := range map[string]any{
+		"config": &model.AppConfiguration{ConfigKey: "smtp"}, "account": &model.User{ID: 1, Email: "a@example.com"}, "workspace": &model.Workspace{ID: 1, Name: "w"},
+	} {
+		db := sqliteDB(t)
+		if _, err := New(gormConn{db}).Unused(ctx); err == nil {
+			t.Fatal("no error where the workspaces can't be read")
+		}
+		if err := db.AutoMigrate(&model.Workspace{}); err != nil {
+			t.Fatal(err)
+		}
+		if unused, err := New(gormConn{db}).Unused(ctx); err != nil || !unused {
+			t.Fatalf("without the accounts' table: %v, %v", unused, err)
+		}
+		if err := db.AutoMigrate(&model.User{}); err != nil {
+			t.Fatal(err)
+		}
+		if unused, err := New(gormConn{db}).Unused(ctx); err != nil || !unused {
+			t.Fatalf("empty: %v, %v", unused, err)
+		}
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if unused, err := New(gormConn{db}).Unused(ctx); err != nil || unused {
+			t.Errorf("with one %s: %v, %v", name, unused, err)
+		}
+	}
+}

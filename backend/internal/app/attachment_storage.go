@@ -19,8 +19,9 @@ const attachmentS3Namespace = "artifacts"
 // newAttachmentStorage stores attachments under dir/artifacts, read
 // publicly at urlBase, unless artifacts.storage asks for S3, where they are
 // public in the bucket. Either way they are keyed by storage.AttachmentKey.
-// Those saved before that, flat in dir, are still found there.
-func newAttachmentStorage(c config.Service, dir, urlBase string) (storage.Service, error) {
+// Those saved before that, flat in dir, are still found there, each by the
+// account flatOwner says it is.
+func newAttachmentStorage(c config.Service, dir, urlBase string, flatOwner func(id string) int64) (storage.Service, error) {
 	legacy, err := storage.New(dir)
 	if err != nil {
 		return nil, err
@@ -35,5 +36,5 @@ func newAttachmentStorage(c config.Service, dir, urlBase string) (storage.Servic
 	if err != nil {
 		return nil, err
 	}
-	return storage.WithFallback(svc, legacy), nil
+	return storage.WithFlatOwners(svc, legacy, flatOwner), nil
 }

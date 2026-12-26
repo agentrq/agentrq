@@ -22,6 +22,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -122,14 +123,26 @@ func TestACPTokenAuth(t *testing.T) {
 
 	forbidden := map[string]*fakeACPWorkspaces{
 		"a token for a workspace the user lost access to is forbidden": {noAccess: true},
-		"a failed access check is forbidden":                           {accessErr: errors.New("database unavailable")},
-		"a workspace that cannot be read is forbidden":                 {getErr: errors.New("workspace not found")},
+		"a workspace that is not there is forbidden":                   {getErr: dataerr.ErrNotFound},
 	}
 	for name, ws := range forbidden {
 		t.Run(name, func(t *testing.T) {
 			a := acpTokenAuth{tokens: tokens, workspaces: ws}
 			if _, _, err := a.resolve(ctx, access(t)); !errors.Is(err, errACPForbidden) {
 				t.Fatalf("resolve returned %v, want %v", err, errACPForbidden)
+			}
+		})
+	}
+
+	unavailable := map[string]*fakeACPWorkspaces{
+		"a failed access check refuses nothing":       {accessErr: errors.New("database unavailable")},
+		"a workspace that cannot be read, neither is": {getErr: errors.New("database unavailable")},
+	}
+	for name, ws := range unavailable {
+		t.Run(name, func(t *testing.T) {
+			a := acpTokenAuth{tokens: tokens, workspaces: ws}
+			if _, _, err := a.resolve(ctx, access(t)); !errors.Is(err, errACPUnavailable) {
+				t.Fatalf("resolve returned %v, want %v", err, errACPUnavailable)
 			}
 		})
 	}
@@ -150,6 +163,7 @@ func TestACPTokenAuth(t *testing.T) {
 			{&fakeACPWorkspaces{}, "not a token", acpv1.ErrUnauthorized},
 			{&fakeACPWorkspaces{noAccess: true}, access(t), acpv1.ErrForbidden},
 			{&fakeACPWorkspaces{archived: true}, access(t), acpv1.ErrArchived},
+			{&fakeACPWorkspaces{accessErr: errors.New("database unavailable")}, access(t), acpv1.ErrUnavailable},
 		} {
 			if _, _, err := (acpV1Auth{acpTokenAuth{tokens: tokens, workspaces: c.ws}}).WorkspaceForToken(ctx, c.token); !errors.Is(err, c.want) {
 				t.Errorf("WorkspaceForToken returned %v, want %v", err, c.want)

@@ -37,7 +37,7 @@ cp .env.example .env
 # 2. Edit .env and fill in:
 #    - AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID
 #    - AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET
-#    - Generate JWT_SECRET: openssl rand -base64 32
+#    - Generate JWT_SECRET: openssl rand -hex 32
 #    - Generate TOKEN_KEY: openssl rand -hex 16
 #    - Generate ROOT_ACCESS_TOKEN, for /admin/login: openssl rand -hex 24
 

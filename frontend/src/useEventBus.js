@@ -5,6 +5,7 @@
 import { ref, onUnmounted, unref, getCurrentInstance, watch } from 'vue';
 import { API_BASE_URL, apiFetch } from './api';
 import { apiBreaker, spread } from './utils/circuitBreaker';
+import { sessionEnded } from './utils/personState';
 
 // Shared across all useEventBus instances — ensures only one auth check fires at a time
 // regardless of how many SSE connections error simultaneously.
@@ -95,12 +96,9 @@ function createStream(url) {
   }
 
   function unauthorized() {
-    console.warn('Not authenticated. Stopping EventSource reconnection and redirecting to login.');
-    const loginPath = basePath() ? `${basePath()}/login` : '/login';
-    const isPublicPage = [...subscribers].some((sub) => sub.isPublicPage());
-    if (window.location.pathname !== loginPath && !isPublicPage) {
-      window.location.href = loginPath;
-    }
+    console.warn('Not authenticated. Stopping EventSource reconnection.');
+    // The app goes to the login page from there, without a reload.
+    if (![...subscribers].some((sub) => sub.isPublicPage())) sessionEnded();
   }
 
   function watchLeader(armed) {

@@ -28,6 +28,7 @@ func Migrated() []any {
 		&AccountDeletion{},
 		&RootAccount{},
 		&DeletedFile{},
+		&FlatAttachment{},
 		&SlackWorkspaceLink{},
 		&SlackTaskThread{},
 		&SlackEventClaim{},
