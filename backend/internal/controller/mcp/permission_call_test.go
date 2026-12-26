@@ -571,3 +571,182 @@ func TestStopAsAnAnswerArrives(t *testing.T) {
 		c.want(t, 42, "allow")
 	})
 }
+
+// A request of an agent with no task is on no card, so an answer that names only
+// its id is never for it.
+func TestAnAnswerByRequestIDIsForACard(t *testing.T) {
+	ctx := context.Background()
+	c := newCards(t)
+	c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
+	one, loose := attachLink(c.ps, "one"), attachLink(c.ps, "loose")
+	raw, _ := json.Marshal(map[string]any{"type": messageTypePermission, "requestId": "1", "toolName": "Bash", "description": "run", "inputPreview": "ls", "status": "pending"})
+	c.msgs[42] = []entity.Message{{ID: 701, MetadataJSON: raw}} // from before a restart
+	c.ask("loose", bash("1", "make"))
+
+	wantExpired(t, c.ps.SendPermissionVerdict(ctx, byID(42, "1", "allow")))
+	wantSent(t, loose)
+	c.ask("one", bash("1", "ls"))
+	if err := c.ps.SendPermissionVerdict(ctx, byID(42, "1", "allow")); err != nil {
+		t.Fatal(err)
+	}
+	wantSent(t, loose)
+	wantSent(t, one, "1=allow")
+	c.want(t, 42, "allow")
+}
+
+// A turn may be taken over as its card is still being posted: the card has one
+// call, which the new connection waits on.
+func TestTakenRequestAsItsCardIsPosted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		c := newCards(t)
+		old, now := attachLink(c.ps, "acp1:old"), attachLink(c.ps, "acp1:new")
+		var id string
+		post := c.ps.reply
+		c.ps.reply = func(ctx context.Context, chatID, text string, a []entity.Attachment, metadata any) (int64, error) {
+			card, err := post(ctx, chatID, text, a, metadata)
+			go func() {
+				turn := agentlink.CutTurn{TaskID: 42, StartedAt: time.Now().Add(-time.Hour)}
+				id, _ = c.ps.TakenRequest(ctx, "acp1:new", turn, "s1:c1", bash("", "ls"), noWait)
+			}()
+			synctest.Wait()
+			return card, err
+		}
+		c.ask("acp1:old", inTask(bash("acp1:old:s1:c1", "ls"), 42))
+		synctest.Wait()
+		if n := len(c.ps.calls); n != 1 || id != "acp1:old:s1:c1" {
+			t.Fatalf("%d calls for one card, taken as %q", n, id)
+		}
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); err != nil {
+			t.Fatal(err)
+		}
+		wantSent(t, old)
+		wantSent(t, now, "acp1:old:s1:c1=allow")
+	})
+}
+
+// A call filed only to look at an answered card is waited for, and the card then
+// read again: taken for one that waits, its answer would never be handed over.
+func TestTakenRequestAsItsAnsweredCardIsLookedAt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		m := newMoving(t)
+		m.says(5, 1, "agent", strings.Replace(lsCard, `"pending"`, `"allow","heldForAgent":true`, 1))
+		looked, _ := m.ps.cardCall(ctx, 42, 5)
+		var got string
+		go func() {
+			_, got = m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) { t.Error("it waits on an answered card") })
+		}()
+		synctest.Wait()
+		m.ps.endCall(looked, callClosed)
+		looked.unlock()
+		synctest.Wait()
+		if got != "allow" {
+			t.Errorf("took %q, want the allow kept on the card", got)
+		}
+	})
+}
+
+// A connection that asks again for a call the one it left has just replaced is
+// asked anew; so is one that goes back to the call it replaced itself.
+func TestAskedAgainAsItIsReplaced(t *testing.T) {
+	for _, session := range []string{"two", "one"} {
+		t.Run(session, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := newCards(t)
+				links := map[string]*fakeLink{"one": attachLink(c.ps, "one"), "two": attachLink(c.ps, "two")}
+				c.ask("one", bash("r", "ls"))
+				mark := c.ps.updateMessageMetadata
+				c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, metadata any) error {
+					c.ps.updateMessageMetadata = mark
+					go c.ask(session, bash("r", "ls"))
+					synctest.Wait()
+					return mark(ctx, task, id, metadata)
+				}
+				c.ask("one", bash("r", "make"))
+				synctest.Wait()
+				waits := slices.IndexFunc(c.msgs[42], func(m entity.Message) bool {
+					return cardOf(m).Status == "pending" && cardOf(m).InputPreview == "ls"
+				})
+				if waits < 0 {
+					t.Fatalf("no card waits for the request asked last: %s", c.statuses(42))
+				}
+				if err := c.ps.SendPermissionVerdict(context.Background(), onCard(42, c.msgs[42][waits].ID, "allow")); err != nil {
+					t.Fatal(err)
+				}
+				wantSent(t, links[session], "r=allow")
+			})
+		})
+	}
+}
+
+// A connection that asks something else as it takes a call over waits for that
+// one alone: the call it left is not asked anew.
+func TestReplacedAfterItWasAskedAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCards(t)
+		attachLink(c.ps, "one")
+		attachLink(c.ps, "two")
+		c.ask("two", bash("r", "ls"))
+		c.ask("one", bash("r", "make"))
+		mark := c.ps.updateMessageMetadata
+		c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, metadata any) error {
+			c.ps.updateMessageMetadata = mark
+			go c.ask("one", bash("r", "test"))
+			synctest.Wait()
+			return mark(ctx, task, id, metadata)
+		}
+		c.ask("one", bash("r", "ls"))
+		synctest.Wait()
+		c.want(t, 42, "cancelled cancelled pending")
+	})
+}
+
+// A connection on no task asks in the one its agent likely works on. Back on
+// another task, the agent goes on with that card, unless the one that asked is
+// still here: then they are two agents.
+func TestAskedAgainOnAnotherTaskThanTheGuessed(t *testing.T) {
+	for _, tt := range []struct {
+		name               string
+		streaming          map[string]int
+		guessed, itsOwn    string
+		answeredOn, onCard int64
+	}{
+		{"left", nil, "allow", "", 42, 701},
+		{"still here", map[string]int{"early": 1}, "pending", "allow", 43, 702},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newCards(t)
+			c.ps.sessionTasks["late"], c.ps.streaming = 43, tt.streaming
+			late := attachLink(c.ps, "late")
+			c.ask("early", bash("r", "ls"))
+			c.want(t, 42, "pending")
+			c.ask("late", bash("r", "ls"))
+			if err := c.ps.SendPermissionVerdict(context.Background(), onCard(tt.answeredOn, tt.onCard, "allow")); err != nil {
+				t.Fatal(err)
+			}
+			wantSent(t, late, "r=allow")
+			c.want(t, 42, tt.guessed)
+			c.want(t, 43, tt.itsOwn)
+		})
+	}
+}
+
+// The card a native agent's request replaces is closed even as the agent's
+// connection ends.
+func TestReplacedAsTheConnectionEnds(t *testing.T) {
+	c := newCards(t)
+	attachLink(c.ps, "one")
+	mark := c.ps.updateMessageMetadata
+	c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, metadata any) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return mark(ctx, task, id, metadata)
+	}
+	ctx, cut := context.WithCancel(context.Background())
+	c.ps.HandlePermissionRequest(ctx, "one", bash("r", "ls"))
+	cut()
+	c.ps.HandlePermissionRequest(ctx, "one", bash("r", "make"))
+	c.want(t, 42, "cancelled pending")
+}

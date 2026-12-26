@@ -1086,7 +1086,7 @@ func (ps *WorkspaceServer) patchMessage(ctx context.Context, taskID, msgID int64
 // showing as waiting on someone.
 func (ps *WorkspaceServer) closeOutstandingRequests(ctx context.Context, taskID int64) {
 	for _, call := range ps.outstandingCalls(taskID) {
-		ps.closeCall(ctx, call, callClosed)
+		ps.closeCall(ctx, call)
 	}
 }
 

@@ -554,7 +554,7 @@ func TestCheckAutoAllow(t *testing.T) {
 // button would look broken.
 func TestAllowAlwaysSavesNoRuleForAnUnsafeCommand(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	fileAsked(ps, "sess-1", 0, 0, agentlink.PermissionRequest{
+	fileAsked(ps, "sess-1", 42, 700, agentlink.PermissionRequest{
 		RequestID:    "req-u1",
 		ToolName:     "Bash",
 		InputPreview: `{"command":"git log $(git rev-parse HEAD)"}`,

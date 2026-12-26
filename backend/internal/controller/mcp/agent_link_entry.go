@@ -32,9 +32,10 @@ const ErrWorkspaceArchived err = "workspace is archived and read-only"
 const ErrBadQuestion err = "a question needs a message, and a form schema or a url"
 
 // HandlePermissionRequest relays a native agent's permission request through
-// the same path a gateway's permission_request notification takes.
+// the same path a gateway's permission_request notification takes. Whole even as
+// its connection ends: the card of a call it replaces would stay open for good.
 func (ps *WorkspaceServer) HandlePermissionRequest(ctx context.Context, linkID string, p agentlink.PermissionRequest) {
-	ps.relayPermissionRequest(ctx, linkID, p, clientIdentity{})
+	ps.relayPermissionRequest(context.WithoutCancel(ctx), linkID, p, clientIdentity{})
 }
 
 // ClosePermissionRequest marks a request the agent withdrew, or one nobody
@@ -42,7 +43,7 @@ func (ps *WorkspaceServer) HandlePermissionRequest(ctx context.Context, linkID s
 // it, as a Stop does for the requests a stopped task was waiting on.
 func (ps *WorkspaceServer) ClosePermissionRequest(ctx context.Context, requestID string) {
 	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.p.RequestID == requestID }) {
-		ps.closeCall(ctx, call, callClosed)
+		ps.closeCall(ctx, call)
 	}
 }
 

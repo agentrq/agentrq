@@ -134,7 +134,6 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 		if call == nil {
 			return "", ""
 		}
-		call.lock(nil)
 		if call.end == callOpen {
 			defer call.unlock()
 			return ps.takeCall(ctx, linkID, call, c, p, wait)
@@ -180,38 +179,55 @@ func (ps *WorkspaceServer) moveCall(c *permissionCall, session string) {
 	c.asks++
 }
 
-// cardCall is the open call of a card, and what the card says. One this server
-// does not know is filed from the card, with no connection waiting; nil when the
-// card cannot be read. The caller ends a call whose card is not pending.
+// cardCall is the call of a card, locked for the caller, and what the card says.
+// It may have ended while it was waited for. One this server does not know is
+// filed from the card, with no connection waiting; nil when the card cannot be
+// read. The caller ends a call whose card is not pending before it unlocks it.
 func (ps *WorkspaceServer) cardCall(ctx context.Context, taskID, cardID int64) (*permissionCall, cardMetadata) {
+	ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == taskID })
+	call, c, filed := ps.fileCardCall(ctx, taskID, cardID)
+	if call != nil && !filed {
+		call.lock(nil)
+	}
+	return call, c
+}
+
+// fileCardCall is cardCall before it waits: filed says that the call is new, and
+// locked already.
+func (ps *WorkspaceServer) fileCardCall(ctx context.Context, taskID, cardID int64) (call *permissionCall, c cardMetadata, filed bool) {
 	ps.takingMu.Lock()
 	defer ps.takingMu.Unlock()
 	// Looked for before the card is read: a call that ended has said so on it.
 	if known := ps.callsWhere(func(c *permissionCall) bool { return c.cardID == cardID }); len(known) > 0 {
-		return known[0], cardMetadata{Status: "pending"}
+		return known[0], cardMetadata{Status: "pending"}, false
 	}
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
-		return nil, cardMetadata{}
+		return nil, cardMetadata{}, false
 	}
 	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
 	if i < 0 {
-		return nil, cardMetadata{}
+		return nil, cardMetadata{}, false
 	}
-	c := cardOf(t.Messages[i])
-	call := &permissionCall{busy: make(chan struct{}, 1), taskID: taskID, cardID: cardID, p: agentlink.PermissionRequest{
+	c = cardOf(t.Messages[i])
+	call = &permissionCall{busy: make(chan struct{}, 1), taskID: taskID, cardID: cardID, p: agentlink.PermissionRequest{
 		RequestID: c.RequestID, TaskID: monoflake.ID(taskID).String(),
 		ToolName: c.ToolName, Description: c.Description, InputPreview: c.InputPreview, RuleName: c.Description}}
+	call.busy <- struct{}{}
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
 	ps.calls = append(ps.calls, call)
-	return call, c
+	return call, c, true
 }
 
-// pendingCall is cardCall for a card that still waits, else nil.
+// pendingCall is cardCall, unlocked, for a card that still waits, else nil.
 func (ps *WorkspaceServer) pendingCall(ctx context.Context, taskID, cardID int64) *permissionCall {
 	call, c := ps.cardCall(ctx, taskID, cardID)
-	if call != nil && c.Status != "pending" {
+	if call == nil {
+		return nil
+	}
+	defer call.unlock()
+	if c.Status != "pending" {
 		ps.endCall(call, callClosed)
 		return nil
 	}
@@ -551,7 +567,7 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 		case c.Type == messageTypePermission && nativeRequest(c.RequestID): // an MCP agent waits on its own
 			asked = true
 			if call := ps.pendingCall(ctx, t.TaskID, m.ID); call != nil {
-				ps.closeCall(ctx, call, callClosed)
+				ps.closeCall(ctx, call)
 			}
 		case c.Type == messageTypeElicitation && !ps.awaitsAnswer(c.RequestID):
 			update(m.ID, map[string]any{"status": "cancel"})
