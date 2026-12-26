@@ -15,9 +15,9 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 	"github.com/mustafaturan/monoflake"
-	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/audit"
 )
@@ -398,7 +398,7 @@ var ErrDuplicateName = fmt.Errorf("name already exists")
 
 // isUniqueConstraintErr reports whether err is a unique-index violation.
 //
-// gorm.ErrDuplicatedKey is the real check: both drivers here open with
+// base.ErrDuplicatedKey is the real check: both drivers here open with
 // TranslateError, which converts the driver's own error into that sentinel.
 // The text matching below is only a fallback for a connection opened without
 // translation — which is exactly how an early version of this function's test
@@ -407,7 +407,7 @@ func isUniqueConstraintErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, gorm.ErrDuplicatedKey) {
+	if errors.Is(err, base.ErrDuplicatedKey) {
 		return true
 	}
 	msg := strings.ToLower(err.Error())

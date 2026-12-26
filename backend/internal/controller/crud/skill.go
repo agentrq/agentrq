@@ -25,7 +25,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
-	"gorm.io/gorm"
 )
 
 // SkillController manages an account's skills, and which of its workspaces
@@ -421,7 +420,7 @@ func (c *controller) SaveSkillFile(ctx context.Context, req entity.SaveSkillFile
 	saved, stored, replaced, err := c.repository.UpsertSkillFile(ctx, s, !exists, f, on, req.Version, changed...)
 	if err != nil {
 		_ = c.skillStorage.Delete(f.StorageID)
-		if errors.Is(err, gorm.ErrDuplicatedKey) {
+		if errors.Is(err, base.ErrDuplicatedKey) {
 			return nil, skillErr(SkillConflict, "skill %q was created by someone else a moment ago; try again", name)
 		}
 		if errors.Is(err, base.ErrVersionConflict) {

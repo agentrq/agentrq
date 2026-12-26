@@ -12,7 +12,6 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
-	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -51,7 +50,7 @@ func (b Tools) List(ctx context.Context, workspaceID, userID int64) ([]entity.Si
 
 func (b Tools) Get(ctx context.Context, workspaceID, userID int64, origin string) (entity.SiteShare, bool, error) {
 	r, err := b.Repo.GetSiteShare(ctx, workspaceID, userID, origin)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, base.ErrNoRow) {
 		return entity.SiteShare{}, false, nil
 	}
 	if err != nil {
