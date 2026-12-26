@@ -22,6 +22,7 @@ import (
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/handler/authmd"
+	"github.com/agentrq/agentrq/backend/internal/handler/authzanswer"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
@@ -672,7 +673,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 
 		// The app is given the whole account, which no REST route does.
 		if refused, err := h.authz.Allow(r.Context(), who, scopeSupervisorToken); err != nil {
-			authz.Answer(w, r, audit.RequestSourceCoreMCP, userID, scopeSupervisorToken, refused, err)
+			authzanswer.Answer(w, r, audit.RequestSourceCoreMCP, userID, scopeSupervisorToken, refused, err)
 			return
 		}
 

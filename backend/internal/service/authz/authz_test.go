@@ -7,8 +7,6 @@ package authz
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -17,7 +15,6 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
@@ -147,27 +144,6 @@ func TestWatch(t *testing.T) {
 		time.Sleep(2 * recheckEvery)
 		open("its connection ended")
 	})
-}
-
-func TestAnswer(t *testing.T) {
-	r := httptest.NewRequest(http.MethodGet, "/x", nil)
-	workspace := Object{Type: addon.ObjectWorkspace, ID: 1}
-	for _, tc := range []struct {
-		o    Object
-		err  error
-		code int
-		body string
-	}{
-		{Object{}, ErrForbidden, http.StatusForbidden, ErrForbidden.Error()},
-		{workspace, ErrForbidden, http.StatusNotFound, "not found"},
-		{workspace, ErrUnavailable, http.StatusServiceUnavailable, ErrUnavailable.Error()},
-	} {
-		w := httptest.NewRecorder()
-		Answer(w, r, audit.RequestSourceAPI, "u", "a:read", tc.o, tc.err)
-		if w.Code != tc.code || w.Body.String() != tc.body+"\n" {
-			t.Errorf("%v about %v: %d %s", tc.err, tc.o, w.Code, w.Body)
-		}
-	}
 }
 
 // A question not answered stops at its object.
