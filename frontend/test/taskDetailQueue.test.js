@@ -705,6 +705,7 @@ describe('when the turn ends', () => {
     const { send, click, endTheTurn, text } = await mount()
     await send('first thought')
     await endTheTurn()
+    opening = [fromHuman('h1'), usageFooter('u1')]
     await click('Send Now')
 
     const [one, two] = respondToTask.mock.calls
@@ -731,6 +732,18 @@ describe('when the turn ends', () => {
     expect(buttonsSaying('Edit')).toHaveLength(1)
   })
 
+  it('leaves it queued when its second look finds the agent at work again', async () => {
+    respondToTask.mockRejectedValueOnce(new Error('no answer from the server in time'))
+    const { send, click, endTheTurn, text } = await mount()
+    await send('first thought')
+    await endTheTurn()
+    opening = [fromHuman('h1'), usageFooter('u1'), { ...fromHuman('h2'), createdAt: '2026-09-22T07:02:00Z' }]
+    await click('Send Now')
+
+    expect(respondToTask).toHaveBeenCalledTimes(1)
+    expect(text()).toContain('Queued · sends when the agent finishes')
+  })
+
   // The server took it and only its answer was lost: the next one's turn.
   it('drops one that turns out to have arrived, and sends the one after it', async () => {
     respondToTask.mockRejectedValueOnce(new Error('no answer from the server in time'))
@@ -744,6 +757,31 @@ describe('when the turn ends', () => {
 
     expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['first thought', 'second thought'])
     expect(queuedBubbles()).toHaveLength(0)
+  })
+
+  it('says so of one the server refused, and sends the one after it', async () => {
+    respondToTask.mockRejectedValueOnce(Object.assign(new Error('Failed to respond to task'), { status: 413 }))
+    const { send, endTheTurn, text } = await mount()
+    await send('first thought')
+    await send('second thought')
+    await endTheTurn()
+
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['first thought', 'second thought'])
+    expect(text()).toContain('Not accepted · Edit it, or Send Now tries again')
+  })
+
+  it('closes the box of one deleted in another tab', async () => {
+    const { send, click, buttonsSaying } = await mount()
+    await send('first thought')
+    await click('Edit')
+    const key = 'agentrq:queued:ws1:t1'
+    localStorage.removeItem(key)
+    window.dispatchEvent(new StorageEvent('storage', { key }))
+    await settle()
+    await send('second thought')
+
+    expect(buttonsSaying('Save')).toHaveLength(0)
+    expect(buttonsSaying('Edit')).toHaveLength(1)
   })
 
   it('drops one as soon as the thread shows it, answered or not', async () => {

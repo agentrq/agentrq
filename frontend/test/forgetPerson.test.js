@@ -23,6 +23,7 @@ import {
   noteSignedIn,
   watchOtherTabs,
 } from '../src/composables/useForgetPerson'
+import { useQueuedMessages } from '../src/composables/useQueuedMessages'
 import { addShellParts } from '../src/shellParts'
 import { cachedUsers, openCache } from '../src/composables/useLocalCache'
 import { forgetPersonState, onForgetPerson, onSessionEnded, personEpoch, sessionEnded } from '../src/utils/personState'
@@ -137,6 +138,19 @@ describe('forgetPerson', () => {
     localStorage.setItem('theme', 'dark')
     expect(countUnsent()).toBe(3)
     expect(countUnsent(null)).toBe(0)
+  })
+
+  it('counts those storage would not take, once, and deletes them with the rest', async () => {
+    const target = () => ({ workspaceId: 'w1', taskId: 't1' })
+    useQueuedMessages({ target, storage: null }).enqueue({ text: 'too big' })
+    localStorage.setItem(QUEUED, JSON.stringify([{ id: 1 }]))
+    expect(countUnsent()).toBe(1)
+    expect(countUnsent(null)).toBe(1)
+
+    await forgetPerson({ env: world().env })
+    expect(countUnsent()).toBe(1)
+    await forgetPerson({ signedOut: true, env: world().env })
+    expect(countUnsent()).toBe(0)
   })
 
   // A signed-out visitor wrote it, on the way to another region.
@@ -431,6 +445,24 @@ describe('watchOtherTabs', () => {
     expect(w.deleted).toEqual(['attachment-cache', 'api-cache'])
     stop()
     off()
+  })
+
+  // The page being left queues what was waiting in it, after the other tab
+  // cleared storage: nothing clears it again before the next person.
+  it.each([['ended the session', 'alice', 1], ['signed them out', null, 0], ['signed somebody else in', 'bob', 0]])('stores what a page left behind only where another tab %s', async (_, owner, kept) => {
+    const w = world()
+    const queue = useQueuedMessages({ target: () => ({ workspaceId: 'w1', taskId: 't1' }) })
+    const stop = watchOtherTabs(() => queue.enqueue({ text: 'was waiting' }), { env: w.env })
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    if (owner) localStorage.setItem(OWNER_KEY, owner)
+    else localStorage.removeItem(OWNER_KEY)
+
+    changed(owner === 'bob' ? 'bob' : null)
+    await settle()
+
+    expect(countUnsent()).toBe(kept)
+    expect(!!localStorage.getItem(QUEUED)).toBe(!!kept)
+    stop()
   })
 
   it('forgets them even where their page cannot be left', async () => {

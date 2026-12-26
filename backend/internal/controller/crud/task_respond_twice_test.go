@@ -52,8 +52,9 @@ func TestRespondToTask_TheSameMessageTwice(t *testing.T) {
 		}
 	})
 
-	t.Run("the second writes nothing, its files included", func(t *testing.T) {
+	t.Run("the second writes nothing, its files included, and counts for no limit", func(t *testing.T) {
 		e := setup(t)
+		e.controller.(*controller).limiter = &denyMessageLimiter{}
 		e.repo.EXPECT().HasMessage(gomock.Any(), int64(10), "k1").Return(true, nil)
 		e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(latest, nil)
 		if rs, err := respond(e); err != nil || !rs.Duplicate || rs.Reopened || rs.Task.Status != "ongoing" {

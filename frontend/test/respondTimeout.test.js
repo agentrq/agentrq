@@ -4,7 +4,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-import { RESPOND_BYTES_PER_SECOND, RESPOND_NO_ANSWER, RESPOND_TIMED_OUT, RESPOND_TIMEOUT_MS, respondToTask } from '../src/api';
+import { RESPOND_BYTES_PER_SECOND, RESPOND_NO_ANSWER, RESPOND_TIMED_OUT, RESPOND_TIMEOUT_MS, getTask, respondToTask } from '../src/api';
 
 // A request the browser never sends: it answers only its abort, as fetch does.
 function hang() {
@@ -109,5 +109,25 @@ describe('respondToTask', () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))));
     await expect(respondToTask('w', 't', 'text', 'hi')).rejects.toThrow('Failed to fetch');
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('getTask', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('gives up in time where something waits on it', async () => {
+    vi.useFakeTimers();
+    hang();
+    const failed = expect(getTask('w', 't', { limitMs: 1000 })).rejects.toThrow(RESPOND_NO_ANSWER);
+    await vi.advanceTimersByTimeAsync(1000);
+    await failed;
+  });
+
+  it('says what the server refused with', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('{}', { status: 404 }))));
+    await expect(getTask('w', 't', { limitMs: 1000 })).rejects.toMatchObject({ status: 404 });
   });
 });

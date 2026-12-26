@@ -4,7 +4,7 @@
 
 import { getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue';
 import { randomHex } from '../utils/hooks';
-import { onForgetPerson, personEpoch } from '../utils/personState';
+import { personEpoch } from '../utils/personState';
 
 /**
  * The messages of a task the server has not accepted yet, held in the browser.
@@ -46,16 +46,44 @@ export function queueStorageKey(workspaceId, taskId) {
   return `${KEY_PREFIX}:${workspaceId}:${taskId}`;
 }
 
-/** The keys of the messages on their way from this tab. */
-const sending = reactive(new Set());
+/** The messages on their way from this tab, by key, with the queue each is in. */
+const sending = reactive(new Map());
+
+// How long another tab's send is taken to be on its way: as long as one waits
+// for its answer. Past it, that tab crashed: one closed says so.
+const SENT_FOR_MS = 35000;
+
+// No longer on its way, and queued like any other.
+const LANDED = { direct: undefined, sentAt: undefined };
+
+// What the server will refuse again however often it is sent: malformed, too
+// large, not valid.
+const REFUSED = [400, 413, 422];
 
 // Queues storage would not take: attachments are carried as base64, so one can
 // be larger than the quota allows. Kept here they still outlive their page.
+// They stay when only the session ended, as the ones in storage do, and go with
+// those: see forgetStorage.
 const unsaved = new Map();
-onForgetPerson(() => unsaved.clear());
+let signedOutElsewhere = false;
 
 /** How many messages are held only in memory. */
 export const countUnsaved = () => [...unsaved.values()].reduce((n, items) => n + items.length, 0);
+/** Whether memory, not storage, has all of a queue. */
+export const isUnsaved = (key) => unsaved.has(key);
+
+/**
+ * From here on storage is nobody's or somebody else's: a page being left still
+ * queues what was waiting in it, and must not leave that behind for them.
+ */
+export function storeNoMore() {
+  signedOutElsewhere = true;
+}
+
+export function forgetUnsaved() {
+  unsaved.clear();
+  signedOutElsewhere = false;
+}
 
 // Every queue on screen, told of a change made anywhere, in another tab too.
 const listeners = new Set();
@@ -109,15 +137,26 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
     }
   }
 
-  function write(key, items) {
+  function store(key, items) {
     try {
       if (items.length === 0) storage.removeItem(key);
       else storage.setItem(key, JSON.stringify(items));
-      unsaved.delete(key);
+      return true;
     } catch {
-      if (items.length === 0) unsaved.delete(key);
-      else unsaved.set(key, items);
+      return false;
     }
+  }
+
+  function write(key, items) {
+    if (!signedOutElsewhere && store(key, items)) {
+      unsaved.delete(key);
+      return;
+    }
+    if (items.length === 0) unsaved.delete(key);
+    else unsaved.set(key, items);
+    // The files are what does not fit: the rest still outlives a reload. Never
+    // the copy from before, which would bring back what was edited or deleted.
+    if (!signedOutElsewhere && !store(key, items.filter((m) => m.atts.length === 0))) store(key, []);
   }
 
   /** Change a queue as it is now: another tab, or the last person's sign-out, may have been at it. */
@@ -130,13 +169,27 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
     changed(key);
   }
 
+  const has = (key, item) => read(key).some((m) => m.key === item.key);
   const without = (key) => (items) => (items.some((m) => m.key === key) ? items.filter((m) => m.key !== key) : items);
   const patch = (key, fields) => (items) => (items.some((m) => m.key === key) ? items.map((m) => (m.key === key ? { ...m, ...fields } : m)) : items);
+
+  // Looks again once what another tab is sending should have been answered.
+  const now = ref(0);
+  let timer;
+  function show(items) {
+    queued.value = items;
+    now.value = Date.now();
+    clearTimeout(timer);
+    if (items.some((m) => now.value - m.sentAt < SENT_FOR_MS)) timer = setTimeout(() => show(queued.value), SENT_FOR_MS);
+  }
+
+  /** Whether a message is on its way, from this tab or another. */
+  const underWay = (m) => sending.has(m.key) || now.value - m.sentAt < SENT_FOR_MS;
 
   function load() {
     loadedTarget = target();
     loadedKey = queueStorageKey(loadedTarget.workspaceId, loadedTarget.taskId);
-    queued.value = read(loadedKey);
+    show(read(loadedKey));
   }
 
   load();
@@ -148,20 +201,26 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
     load
   );
 
-  const refresh = (key) => { if (key === loadedKey) queued.value = read(key); };
+  const refresh = (key) => { if (key === loadedKey) show(read(key)); };
   const onStorage = (event) => { if (event.key) refresh(event.key); };
+  // What this page was sending is for the next one to look after.
+  const onPageHide = () => sending.forEach((queue, key) => update(queue, patch(key, LANDED)));
   listeners.add(refresh);
-  globalThis.addEventListener?.('storage', onStorage);
+  globalThis.addEventListener('storage', onStorage);
+  globalThis.addEventListener('pagehide', onPageHide);
   if (getCurrentScope()) {
     onScopeDispose(() => {
+      clearTimeout(timer);
       listeners.delete(refresh);
-      globalThis.removeEventListener?.('storage', onStorage);
+      globalThis.removeEventListener('storage', onStorage);
+      globalThis.removeEventListener('pagehide', onPageHide);
     });
   }
 
-  // Past the highest id there, so that no two of a queue share one.
+  // Past the highest id there, so that no two of a queue share one, and never
+  // that of one that has left: a page may still be editing it.
   const message = (items, { text, atts = [] }) => ({
-    id: items.reduce((high, m) => Math.max(high, m.id), 0) + 1, key: randomHex(), text, atts,
+    id: items.reduce((high, m) => Math.max(high, m.id + 1), Date.now()), key: randomHex(), text, atts,
   });
 
   /** Hold a message rather than sending it. */
@@ -203,7 +262,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
   function promote(id) {
     update(loadedKey, (items) => {
       const chosen = items.find((m) => m.id === id);
-      return chosen ? [chosen, ...items.filter((m) => m.id !== id)] : items;
+      return chosen ? [{ ...chosen, refused: undefined }, ...items.filter((m) => m.id !== id)] : items;
     });
   }
 
@@ -212,14 +271,16 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
    *
    * One, not all of them: each starts a turn of its own, so the next goes when
    * that turn ends. Everything still queued therefore stays editable until its
-   * own moment comes. None while one is on its way.
+   * own moment comes. None while one is on its way. One the server refused is
+   * passed over until it is edited or promoted, or it would hold up the rest.
    *
    * @returns {{item: object, target: object} | null}
    */
   function next() {
     const items = queued.value;
-    if (!items.length || items.some((m) => sending.has(m.key))) return null;
-    return { item: items[0], target: loadedTarget };
+    const item = items.find((m) => !m.refused);
+    if (!item || items.some(underWay)) return null;
+    return { item, target: loadedTarget };
   }
 
   /** A message to send at once, ahead of what its task has queued. */
@@ -247,16 +308,19 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
    * @param {object} deps
    * @param {(to: object, item: object) => Promise<{task: object}>} deps.post
    * @param {(to: object) => Promise<{task: object}>} deps.look  reads the task
+   * @param {(task: object) => boolean} [deps.idle]  whether the agent is free,
+   *   by the task as just read
    * @param {Array} [deps.messages]  its thread as it is known now
-   * @returns {Promise<{task?: object, error?: Error, already?: boolean}>} the
-   *   task as answered, the error when it stays queued, and whether it turned
-   *   out to have arrived earlier; nothing once its writer has signed out
+   * @returns {Promise<{task?: object, error?: Error, next?: boolean}>} the task
+   *   as read or answered, the error when it stays queued, and whether this one
+   *   started no turn, so that the one after it need not wait; nothing once its
+   *   writer has signed out
    */
-  async function send(item, to, { post, look, messages }) {
+  async function send(item, to, { post, look, idle, messages }) {
     const key = queueStorageKey(to.workspaceId, to.taskId);
     const writer = personEpoch();
     const left = () => writer !== personEpoch();
-    sending.add(item.key);
+    sending.set(item.key, key);
     try {
       let thread = messages;
       if (item.tried) {
@@ -265,23 +329,29 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
         thread = task.messages ?? [];
         if (arrived(item, thread)) {
           update(key, without(item.key));
-          return { task, already: true };
+          return { task, next: true };
         }
+        // A turn began meanwhile: sent now, it would wait in the gateway,
+        // where it cannot be changed. That turn's end sends it.
+        if (!idle(task)) return { task };
       }
       // Another tab has sent it, or it was deleted there.
-      if (!read(key).some((m) => m.key === item.key)) return {};
+      if (!has(key, item)) return {};
       // Kept before it goes: the tab may be closed before the answer.
-      update(key, patch(item.key, { tried: true, alike: thread && alike(item, thread) }));
+      update(key, patch(item.key, { tried: true, sentAt: Date.now(), alike: thread && alike(item, thread) }));
       const { task } = await post(to, item);
       update(key, without(item.key));
       return left() ? {} : { task };
     } catch (error) {
-      update(key, patch(item.key, { direct: undefined }));
-      return left() ? {} : { error };
+      // The thread has shown it since: only its answer was lost.
+      if (!has(key, item)) return {};
+      const refused = REFUSED.includes(error.status);
+      update(key, patch(item.key, { ...LANDED, refused }));
+      return left() ? {} : { error, next: refused };
     } finally {
       sending.delete(item.key);
     }
   }
 
-  return { queued, sending, enqueue, edit, remove, promote, next, put, settle, send };
+  return { queued, underWay, enqueue, edit, remove, promote, next, put, settle, send };
 }

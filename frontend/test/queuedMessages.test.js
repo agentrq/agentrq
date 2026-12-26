@@ -2,11 +2,13 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { effectScope, ref, nextTick } from 'vue'
 
 import {
   countUnsaved,
+  forgetUnsaved,
+  storeNoMore,
   queueStorageKey,
   useQueuedMessages,
 } from '../src/composables/useQueuedMessages'
@@ -34,7 +36,7 @@ let queue
 
 beforeEach(() => {
   // What storage refused is held for the person, past the test that wrote it.
-  forgetPersonState()
+  forgetUnsaved()
   storage = fakeStorage()
   target = ref(TASK_A)
   queue = useQueuedMessages({ target: () => target.value, storage })
@@ -180,9 +182,10 @@ const texts = (key) => stored(key).map((m) => m.text)
 describe('sending', () => {
   const post = vi.fn()
   const look = vi.fn()
+  const idle = vi.fn(() => true)
   const sendNext = (messages) => {
     const { item, target: to } = queue.next()
-    return queue.send(item, to, { post, look, messages })
+    return queue.send(item, to, { post, look, idle, messages })
   }
   beforeEach(() => {
     post.mockReset().mockResolvedValue({ task: { id: 'task-a' } })
@@ -249,7 +252,7 @@ describe('sending', () => {
     const task = { messages: [human('first', { clientKey: key })] }
     look.mockResolvedValueOnce({ task })
 
-    expect(await sendNext([])).toEqual({ task, already: true })
+    expect(await sendNext([])).toEqual({ task, next: true })
     expect(look).toHaveBeenCalledWith(TASK_A)
     expect(post).toHaveBeenCalledTimes(1)
     expect(queue.queued.value).toEqual([])
@@ -284,7 +287,7 @@ describe('sending', () => {
     }
 
     it('takes one more of the same for the one it sent', async () => {
-      expect((await again([human('go on')], [human('go on'), human('go on')])).already).toBe(true)
+      expect((await again([human('go on')], [human('go on'), human('go on')])).next).toBe(true)
     })
 
     it('sends again when there is no more of them than before', async () => {
@@ -304,8 +307,52 @@ describe('sending', () => {
 
     it('tells messages of files alone by their names', async () => {
       const files = [{ filename: 'a.png' }]
-      expect((await again([], [{ sender: 'human', attachments: files }], files, '')).already).toBe(true)
+      expect((await again([], [{ sender: 'human', attachments: files }], files, '')).next).toBe(true)
     })
+  })
+
+  it('waits for the turn that began while it looked', async () => {
+    post.mockRejectedValueOnce(new Error('no answer'))
+    queue.enqueue({ text: 'first' })
+    await sendNext([])
+    const task = { messages: [human('something else')] }
+    look.mockResolvedValueOnce({ task })
+    idle.mockReturnValueOnce(false)
+    expect(await sendNext([])).toEqual({ task })
+    expect(idle).toHaveBeenCalledWith(task)
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(texts()).toEqual(['first'])
+  })
+
+  it('does not call it failed when the thread showed it before the answer was given up on', async () => {
+    const { answer, reject } = held()
+    post.mockReturnValueOnce(answer)
+    queue.enqueue({ text: 'first' })
+    const sent = sendNext([])
+    queue.settle(TASK_A, [human('first', { clientKey: queue.queued.value[0].key })])
+    reject(new Error('no answer'))
+    expect(await sent).toEqual({})
+  })
+
+  // Too large, say: tried again at every turn's end, it would hold up the rest.
+  it('passes over one the server refused, until it is asked for or rewritten', async () => {
+    post.mockRejectedValueOnce(Object.assign(new Error('too large'), { status: 413 }))
+    queue.enqueue({ text: 'first' })
+    queue.enqueue({ text: 'second' })
+    expect(await sendNext([])).toMatchObject({ error: { status: 413 }, next: true })
+    expect(queue.next().item.text).toBe('second')
+
+    const [{ id }] = queue.queued.value
+    queue.promote(id)
+    expect(queue.next().item.text).toBe('first')
+  })
+
+  it('keeps one the server could not take just now next in line', async () => {
+    post.mockRejectedValueOnce(Object.assign(new Error('failed'), { status: 503 }))
+    queue.enqueue({ text: 'first' })
+    queue.enqueue({ text: 'second' })
+    expect((await sendNext([])).next).toBe(false)
+    expect(queue.next().item.text).toBe('first')
   })
 
   it('sends nothing another tab has sent or deleted meanwhile', async () => {
@@ -397,6 +444,43 @@ describe('a message rewritten', () => {
     queue.edit(item.id, 'better')
     expect(queue.queued.value[0].key).not.toBe(item.key)
     expect(queue.queued.value[0].tried).toBeUndefined()
+  })
+})
+
+describe('a message another tab is sending', () => {
+  const underWay = () => queue.queued.value.map(queue.underWay)
+  const theirs = (fields) => storage.setItem(KEY_A, JSON.stringify([{ id: 1, key: 'k1', text: 'first', atts: [], tried: true, ...fields }]))
+  const tell = () => window.dispatchEvent(new StorageEvent('storage', { key: KEY_A }))
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('is on its way here too, and taken for given up on once its answer is overdue', () => {
+    theirs({ sentAt: Date.now() })
+    tell()
+    expect(underWay()).toEqual([true])
+    expect(queue.next()).toBeNull()
+
+    vi.advanceTimersByTime(40000)
+    expect(underWay()).toEqual([false])
+    expect(queue.next().item.text).toBe('first')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('is free again as soon as that tab says it failed', () => {
+    theirs({ sentAt: Date.now() })
+    tell()
+    theirs({})
+    tell()
+    expect(underWay()).toEqual([false])
+  })
+
+  it('is left for the next page when this one is closed', async () => {
+    const item = queue.put(TASK_A, { text: 'now' })
+    queue.send(item, TASK_A, { post: () => new Promise(() => {}), messages: [] })
+    await nextTick()
+    expect(stored()[0]).toMatchObject({ direct: true, sentAt: Date.now() })
+    window.dispatchEvent(new Event('pagehide'))
+    expect(stored()[0]).toEqual({ id: item.id, key: item.key, text: 'now', atts: [], tried: true, alike: 0 })
   })
 })
 
@@ -505,12 +589,43 @@ describe('a storage that will not cooperate', () => {
     expect(countUnsaved()).toBe(1)
 
     full.removeItem = full.setItem
-    page().remove(1)
+    page().remove(page().queued.value[0].id)
     expect(countUnsaved()).toBe(0)
 
+    // The session's end leaves what is unsent; its writer's does not.
     page().enqueue({ text: 'again' })
     forgetPersonState()
+    expect(countUnsaved()).toBe(1)
+    forgetUnsaved()
     expect(page().queued.value).toEqual([])
+  })
+
+  // The old copy left there would bring back, and send, what was deleted.
+  it('keeps in storage what fits of a queue that does not', () => {
+    const small = fakeStorage()
+    const setItem = small.setItem
+    small.setItem = (key, value) => {
+      if (value.length > 300) throw new Error('QuotaExceededError')
+      setItem(key, value)
+    }
+    const page = useQueuedMessages({ target: () => TASK_A, storage: small })
+    const kept = () => (JSON.parse(small.getItem(KEY_A)) ?? []).map((m) => m.text)
+    page.enqueue({ text: 'first' })
+    page.enqueue({ text: 'big', atts: [{ filename: 'a', data: 'x'.repeat(300) }] })
+    expect(kept()).toEqual(['first'])
+    page.remove(page.queued.value[0].id)
+    expect(kept()).toEqual([])
+    expect(page.queued.value.map((m) => m.text)).toEqual(['big'])
+  })
+
+  it('writes nothing for a page being left after its writer signed out elsewhere', () => {
+    storeNoMore()
+    queue.put(TASK_A, { text: 'was waiting' })
+    expect(storage.data.size).toBe(0)
+    expect(countUnsaved()).toBe(1)
+    forgetUnsaved()
+    queue.enqueue({ text: 'the next person' })
+    expect(storage.data.size).toBe(1)
   })
 
   it('still queues in memory when there is no storage at all', () => {

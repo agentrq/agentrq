@@ -20,7 +20,7 @@ import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
 import { GITLAB_RETURN_KEY } from '../utils/gitlabConnect'
 import { forgetEverything, tellShellToForgetAll } from './useCacheStorage'
 import { cachedUsers, cacheUser, destroyCache } from './useLocalCache'
-import { countUnsaved } from './useQueuedMessages'
+import { countUnsaved, forgetUnsaved, isUnsaved, storeNoMore } from './useQueuedMessages'
 import { SIDE_PANEL_STORAGE_KEY } from './useSidePanel'
 
 /** Whose data this browser holds. Kept when a session expires. */
@@ -86,6 +86,7 @@ function attempt(run) {
  */
 export function forgetStorage({ storage, session }, { gone }) {
   if (gone) {
+    forgetUnsaved()
     attempt(() => {
       const prefixes = [...PERSON_PREFIXES, UNSENT_PREFIX]
       for (const key of Object.keys(storage)) {
@@ -153,9 +154,10 @@ async function lapsePushSubscription({ serviceWorker, caches }) {
 
 /** How many queued messages are waiting to be sent: signing out deletes them. */
 export function countUnsent(storage = globalThis.localStorage) {
-  return attempt(() => Object.keys(storage)
-    .filter((key) => key.startsWith(UNSENT_PREFIX))
-    .reduce((n, key) => n + (attempt(() => JSON.parse(storage.getItem(key)).length) || 0), countUnsaved())) || 0
+  const stored = attempt(() => Object.keys(storage)
+    .filter((key) => key.startsWith(UNSENT_PREFIX) && !isUnsaved(key))
+    .reduce((n, key) => n + (attempt(() => JSON.parse(storage.getItem(key)).length) || 0), 0))
+  return countUnsaved() + (stored ?? 0)
 }
 
 /** Who this tab shows, for telling a change in another tab from its own. */
@@ -239,9 +241,13 @@ export function watchOtherTabs(leave, { win = globalThis.window, env } = {}) {
   const onStorage = async (event) => {
     const mine = tabPerson
     if (event.key !== SIGNED_IN_KEY || !mine || event.newValue === mine) return
+    // Signed out there, or somebody else in, and not only the session's end.
+    const gone = attempt(() => (env ?? defaultEnv()).storage.getItem(OWNER_KEY)) !== mine
+    if (gone) storeNoMore()
     try {
       await leave()
     } finally {
+      if (gone) forgetUnsaved()
       // Not forgotten first: whoever signed in meanwhile is this tab's now.
       if (tabPerson === mine) tabPerson = null
       forgetPersonState()

@@ -1321,7 +1321,7 @@ const {
 // is in here too, until the server has it.
 const {
   queued: queuedMessages,
-  sending: sendingKeys,
+  underWay: messageUnderWay,
   enqueue: queueMessage,
   edit: editQueuedMessage,
   remove: removeQueuedMessage,
@@ -1726,21 +1726,23 @@ const busyElapsed = computed(() => formatElapsed(
 // Everything queued for this task, as bubbles the thread can render. Only the
 // first goes when the turn ends, so only the first can say so.
 // One sent at once is no more than sent, until its send fails.
-const queuedBubbles = computed(() => queuedMessages.value.filter((m) => !(m.direct && sendingKeys.has(m.key))).map((m, i) => ({
+const queuedBubbles = computed(() => queuedMessages.value.filter((m) => !(m.direct && messageUnderWay(m))).map((m) => ({
   id: `__queued-${m.id}__`,
   sender: 'human',
   text: m.text,
   attachments: m.atts,
   _queued: true,
   _queuedId: m.id,
-  _queuedNext: i === 0,
-  _sending: sendingKeys.has(m.key),
+  _queuedNext: m === queuedMessages.value.find((q) => !q.refused),
+  _sending: messageUnderWay(m),
   _tried: !!m.tried,
+  _refused: !!m.refused,
 })));
 
 // Says what it is waiting for.
 function queuedLabel(m) {
   if (m._sending) return 'Sending…';
+  if (m._refused) return 'Not accepted · Edit it, or Send Now tries again';
   if (!m._queuedNext) return 'Queued · sends after the one before it';
   if (m._tried && !agentWorking.value) return 'Not sent yet · Send Now tries again';
   return 'Queued · sends when the agent finishes';
@@ -2312,10 +2314,20 @@ async function deliverReply(text, atts, target) {
 // a copy from this device may lack messages that look like the one being sent.
 const threadOf = (to) => (to.taskId === answered && to.taskId === task.value?.id ? task.value.messages ?? [] : undefined);
 
+// How long a second try waits to read the thread first.
+const LOOK_LIMIT_MS = 30000;
+
 async function deliverMessage(item, to) {
-  const { task: answer, error, already } = await sendMessage(item, to, {
+  const viewing = () => String(to.taskId) === String(taskId.value);
+  const { task: answer, error, next } = await sendMessage(item, to, {
     post: () => respondToTask(to.workspaceId, to.taskId, 'text', item.text, item.atts, item.key),
-    look: () => getTask(to.workspaceId, to.taskId),
+    look: () => getTask(to.workspaceId, to.taskId, { limitMs: LOOK_LIMIT_MS }),
+    // Left meanwhile, it waits for its task to be opened again.
+    idle: (fresh) => {
+      if (!viewing()) return false;
+      task.value = applyTaskUpdate(task.value, fresh);
+      return !agentWorking.value;
+    },
     messages: threadOf(to),
   });
   if (error) notifyError(`Failed to deliver message: ${error.message}. It is kept in its task's queue.`);
@@ -2323,10 +2335,10 @@ async function deliverMessage(item, to) {
   // this would paint another task's thread over the current one. Merged, not
   // assigned: the answer was built before a turn that ended at once revised
   // its footer, and assigning it put the working banner back (#1350).
-  if (!answer || String(to.taskId) !== String(taskId.value)) return;
-  task.value = applyTaskUpdate(task.value, answer);
-  // It had its turn when it arrived: the next one need not wait for another.
-  if (already && !agentWorking.value) await sendNextQueued();
+  if (!viewing()) return;
+  if (answer) task.value = applyTaskUpdate(task.value, answer);
+  // It started no turn whose end would send the next one.
+  if (next && !agentWorking.value) await sendNextQueued();
 }
 
 // What the thread shows is sent, whoever's answer was lost.
@@ -2439,8 +2451,12 @@ function cancelEditingQueued() {
   editingQueuedId.value = null;
 }
 
+// The one being rewritten has left: sent, or deleted in another tab.
+watch(queuedMessages, (items) => {
+  if (!items.some((m) => m.id === editingQueuedId.value)) editingQueuedId.value = null;
+});
+
 function discardQueued(m) {
-  if (editingQueuedId.value === m._queuedId) editingQueuedId.value = null;
   removeQueuedMessage(m._queuedId);
 }
 

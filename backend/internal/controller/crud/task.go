@@ -547,10 +547,6 @@ func reopenedByMessage(m model.Task) bool {
 
 func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
-	if c.limiter != nil && !c.limiter.AllowMessage(uid) {
-		return nil, fmt.Errorf("rate limit exceeded")
-	}
-
 	w, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID)
 	if err != nil {
 		return nil, err
@@ -571,6 +567,11 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		} else if sent {
 			return c.respondedAlready(ctx, req, m, uid)
 		}
+	}
+	// Only a new message counts: refusing one the task has would tell its
+	// sender that it failed.
+	if c.limiter != nil && !c.limiter.AllowMessage(uid) {
+		return nil, fmt.Errorf("rate limit exceeded")
 	}
 
 	createMsg := false

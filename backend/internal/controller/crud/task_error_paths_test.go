@@ -156,6 +156,7 @@ func TestRespondToTask_Failures(t *testing.T) {
 
 	t.Run("rate limited", func(t *testing.T) {
 		e := newTestController(t)
+		reads(e)
 		e.controller.(*controller).limiter = &denyMessageLimiter{}
 		_, err := e.controller.RespondToTask(context.Background(), req("allow", ""))
 		wantErrText(t, "RespondToTask", err, "rate limit exceeded")
