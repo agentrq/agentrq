@@ -127,7 +127,7 @@ func recordAddOnsOn(ctx context.Context, stored appconfig.Controller, built []bu
 			err = stored.AddOnsOn(ctx, blocks)
 		}
 		if err != nil {
-			zlog.Error().Err(err).Msg("config: could not record that the add-ons are on: until a start does, their settings go on following the ones they took over")
+			zlog.Error().Err(err).Msg("config: could not record that the add-ons are on: until a start does, their settings go on following the ones they took over, and one never recorded may be held off where it should stop the start")
 		}
 		return nil
 	}

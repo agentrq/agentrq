@@ -54,14 +54,9 @@ type AddOn struct {
 	// whose name holds secret, password, token, privateKey or apiKey: name a
 	// secret so.
 	Defaults []byte
-	// EnabledEnv, if set, names the env var that turns the add-on on, such as
-	// AGENTRQ_NOTES_ENABLED. True when the server starts, the add-on is on
-	// whatever its block's stored enabled says, which stays as it is: the
-	// config the add-on is given has it on, and the admin page shows it as set
-	// by the variable. Unset, empty or false, the stored enabled decides. A
-	// value that is neither is logged and ignored. The variable alone turns the
-	// add-on on, so Defaults may not fill enabled in from it, or from another:
-	// stored, it would outlive the variable.
+	// EnabledEnv names an env var, such as AGENTRQ_NOTES_ENABLED, that true at
+	// start has the add-on on whatever is stored, which stays. Defaults may not
+	// fill enabled in from a variable: stored, it would outlive this one.
 	EnabledEnv string
 	// Adopts are the settings the add-on takes over from other blocks. Until
 	// the server has run with the add-on on, its block follows them, but for

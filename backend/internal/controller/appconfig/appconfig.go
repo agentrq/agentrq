@@ -124,7 +124,10 @@ type (
 		// ranBefore is whether the server last ran with an add-on on, for
 		// AddOnsOn to write otherwise. Load writes it, as held.
 		ranBefore bool
-		adopts    []Adoption
+		// left are the server's settings an add-on refused and has nothing for,
+		// by block: not taken over, though it is on. Load writes it, as held.
+		left   map[string][]string
+		adopts []Adoption
 		// checkAddOn is Params.CheckAddOn.
 		checkAddOn func(string, config.Service) error
 
@@ -162,7 +165,7 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	var logs []func()
 	err := c.repo.Change(ctx, func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
 		up, err := c.settled(rows)
-		logs = up.logs
+		logs, c.left = up.logs, up.left
 		return up.changed, err
 	})
 	if err != nil {
@@ -260,6 +263,7 @@ type update struct {
 	logs    []func()
 	refused map[string]string
 	mayHold []string
+	left    map[string][]string
 }
 
 // upToDate brings the stored config up to date with yaml. A block not stored
@@ -338,7 +342,7 @@ func (c *controller) upToDate(rows []model.AppConfiguration) (update, error) {
 	if len(state) > 0 {
 		changed = c.changedRow(changed, stored, adoptedKey, state)
 	}
-	return update{changed, logs, refused, mayHold}, nil
+	return update{changed, logs, refused, mayHold, c.leftBehind(blocks, yaml, state)}, nil
 }
 
 // changedRow is changed and, when block differs from the one stored under
@@ -425,6 +429,14 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	next, err := c.overlay(stored)
 	if err == nil {
 		err = c.check(next)
+	}
+	// One held off is off in that check: left refused, it would stay so.
+	if _, held := c.held[rq.Key]; held && err == nil {
+		blocks := map[string]map[string]any{}
+		for key, val := range stored {
+			blocks[key], _ = decodeObject(val)
+		}
+		err = c.refusedOn(rq.Key, blocks)
 	}
 	if err != nil {
 		return nil, &entity.AppConfigurationError{Message: err.Error()}
@@ -743,7 +755,7 @@ func (c *controller) AddOnsBuilt(tookOver map[string][]string, off map[string]st
 	c.built.Lock()
 	defer c.built.Unlock()
 	for key, a := range c.addOns {
-		a.TookOver, a.OffReason = tookOver[key], off[key]
+		a.TookOver, a.OffReason = slices.DeleteFunc(slices.Clone(tookOver[key]), func(path string) bool { return slices.Contains(c.left[key], path) }), off[key]
 		if reason, ok := c.held[key]; ok {
 			a.OffReason = reason
 		}

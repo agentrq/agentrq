@@ -519,6 +519,82 @@ func TestAnAddOnHeldBackCopiesNothingItRefuses(t *testing.T) {
 	})
 }
 
+// A save of one held off that it would still refuse is refused, with why: it
+// would look saved and leave the add-on off.
+func TestASaveOfAnAddOnHeldBackIsCheckedAsOn(t *testing.T) {
+	const saved = `{"enabled":false,"google":{"clientId":"half-id","clientSecret":""},"github":{"clientId":"%s","clientSecret":""},"oauth2Providers":[]}`
+	linked := pickySwitched()
+	onEachDatabase(t, func(u *upgrade) {
+		u.start(bundledConfig, linked, func(cfg Config) { u.save(cfg, "authn", fmt.Sprintf(saved, "")) })
+		u.t.Setenv(authnEnv, "true")
+		u.start(bundledConfig, linked, func(cfg Config) {
+			before := u.rows(cfg)
+			_, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "authn", Value: json.RawMessage(fmt.Sprintf(saved, "another"))})
+			var refused *entity.AppConfigurationError
+			if !errors.As(err, &refused) || !strings.Contains(err.Error(), "authn.google needs both") {
+				u.t.Errorf("a save it still refuses: %v", err)
+			}
+			if !slices.Equal(u.rows(cfg), before) {
+				u.t.Error("it was stored")
+			}
+		})
+	})
+}
+
+// A sign-in setting the add-on refused, and has nothing for, was not taken
+// over: the page goes on saying it will move.
+func TestWhatAnAddOnRefusedWasNotTakenOver(t *testing.T) {
+	linked := pickySwitched()
+	onEachDatabase(t, func(u *upgrade) {
+		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID", "")
+		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET", "")
+		u.start(bundledConfig, nil, func(cfg Config) {
+			u.save(cfg, "auth", strings.Replace(savedAuth, `"admin-secret"`, `""`, 1))
+		})
+		u.t.Setenv(authnEnv, "true")
+		u.start(bundledConfig, linked, func(cfg Config) {
+			u.wantOn(cfg, false, true, authnEnv)
+			built, off, err := buildAddOns(cfg.ConfigSvc, noHost)
+			if err != nil {
+				u.t.Fatal(err)
+			}
+			addOnsBuilt(cfg.AppConfig, built, off)
+			if got, want := u.authnBlock(cfg).AddOn.TookOver, []string{"auth.github", "auth.oauth2Providers"}; !slices.Equal(got, want) {
+				u.t.Errorf("took over %v, want %v", got, want)
+			}
+		})
+	})
+}
+
+// While the variable holds an add-on on, a rollback leaves enabled as it is, as
+// a save must.
+func TestARollbackLeavesEnabledUnderTheVariable(t *testing.T) {
+	block := func(enabled bool, id string) string {
+		return fmt.Sprintf(`{"enabled":%t,"google":{"clientId":"%s","clientSecret":"secret"},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`, enabled, id)
+	}
+	onEachDatabase(t, func(u *upgrade) {
+		u.start(bundledConfig, switched(), func(cfg Config) {
+			u.save(cfg, "authn", block(false, "first"))
+			u.save(cfg, "authn", block(true, "second"))
+		})
+		u.t.Setenv(authnEnv, "true")
+		u.start(bundledConfig, switched(), func(cfg Config) {
+			past, err := cfg.AppConfig.Histories(context.Background())
+			if err != nil || len(past.Histories) == 0 {
+				u.t.Fatal(past, err)
+			}
+			if _, err := cfg.AppConfig.Rollback(context.Background(), entity.RollbackAppConfigurationRequest{Version: past.Histories[0].Version, Reason: "why"}); err != nil {
+				u.t.Fatal(err)
+			}
+		})
+		u.t.Setenv(authnEnv, "")
+		u.start(bundledConfig, switched(), func(cfg Config) {
+			u.want(cfg, "authn", "google first/secret github /")
+			u.wantOn(cfg, true, true, "")
+		})
+	})
+}
+
 // An add-on that has been on is relied on: one that then refuses its settings
 // stops the start, with the reason, and is never quietly off. Its rollback to
 // such settings is refused.

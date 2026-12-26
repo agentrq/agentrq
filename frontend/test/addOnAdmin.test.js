@@ -98,7 +98,7 @@ describe('an add-on an env var turned on', () => {
     const enabled = () => q(el, 'config-boards.enabled')
     expect([enabled().getAttribute('aria-checked'), enabled().disabled]).toEqual(['true', true])
     expect(q(el, 'config-by-env').textContent).toBe('Set by AGENTRQ_BOARDS_ENABLED')
-    expect(enabled().getAttribute('aria-describedby')).toBe(q(el, 'config-by-env').id)
+    expect(enabled().getAttribute('aria-describedby').split(' ').at(-1)).toBe(q(el, 'config-by-env').id)
     expect(q(el, 'config-addon-env').textContent).toContain('Turned on by AGENTRQ_BOARDS_ENABLED in the server\'s environment')
     expect(q(el, 'config-addon-env').textContent).toContain('Without the variable it is off')
     // On, so its settings apply now.
@@ -114,6 +114,13 @@ describe('an add-on an env var turned on', () => {
     await settle()
     expect(JSON.parse(seen.at(-1).init.body).value).toEqual({ enabled: false, maxPerTeam: 5 })
     expect(enabled().getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('reads the switch\'s help out too, where it has one', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'smtp', value: { enabled: false }, addon }] }, 200]] })
+    const el = await mount()
+    const described = q(el, 'config-smtp.enabled').getAttribute('aria-describedby').split(' ')
+    expect(described.map((id) => el.querySelector(`[id="${id}"]`).textContent)).toEqual([CONFIG_HELP['smtp.enabled'], 'Set by AGENTRQ_BOARDS_ENABLED'])
   })
 
   it('says it stays on without the variable when it is saved on', async () => {

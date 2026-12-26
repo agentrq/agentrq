@@ -132,6 +132,9 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 			current, _ = decodeObject(val)
 		}
 		c.rollBackAdoptions(state, then, was, raw, key, old, current)
+		if c.enabledEnv(key) != "" {
+			delete(old, "enabled") // as a save: the env var holds it on
+		}
 		// As at a start: a setting added since that version keeps its value,
 		// and one the server no longer reads stays as it is, unread.
 		block := reconcile(old, reconcile(current, yaml))

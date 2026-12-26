@@ -904,3 +904,57 @@ func TestAnAddOnAnEnvVarTurnedOn(t *testing.T) {
 		t.Errorf("a save without enabled = %+v, %v", got, err)
 	}
 }
+
+// An add-on an env var turns on, held off: a save it would still refuse is
+// refused, what it refused and lacks is not taken over, and a rollback leaves
+// enabled to the save that can change it.
+func TestAnAddOnHeldOff(t *testing.T) {
+	ctx := context.Background()
+	yaml := strings.Replace(withGoogle+authnBlock, "clientId: env", "clientId: null", 1)
+	google := Adoption{FromBlock: "auth", From: []string{"google"}, Block: "authn", To: []string{"google"}}
+	c, err := New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, yaml), Key: testKey, Check: func(config.Service) error { return nil },
+		AddOns: map[string]entity.AppConfigurationAddOn{"authn": {Name: "authn", EnabledEnv: "AGENTRQ_AUTHN_ENABLED"}}, Adopts: []Adoption{google},
+		CheckAddOn: func(_ string, cfg config.Service) error {
+			var b struct {
+				Enabled bool
+				Google  struct {
+					ClientSecret string `yaml:"clientSecret"`
+				}
+			}
+			if err := cfg.Populate("authn", &b); err != nil || !b.Enabled || b.Google.ClientSecret != "" {
+				return err
+			}
+			return errors.New("google needs a secret")
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.AddOnsBuilt(map[string][]string{"authn": {"auth.google"}}, nil)
+	if got := c.(*controller).addOn("authn"); len(got.TookOver) != 0 || got.OffReason != "google needs a secret" {
+		t.Errorf("held off = %+v", got)
+	}
+	save := func(id, secret string) error {
+		_, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "authn", Value: json.RawMessage(`{"google":{"clientId":"` + id + `","clientSecret":"` + secret + `"}}`)})
+		return err
+	}
+	var refused *entity.AppConfigurationError
+	if err := save("a", ""); !errors.As(err, &refused) || !strings.Contains(err.Error(), "google needs a secret") {
+		t.Errorf("a save it still refuses: %v", err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := save(id, "s"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past, err := c.Histories(ctx)
+	if err != nil || len(past.Histories) == 0 {
+		t.Fatal(past, err)
+	}
+	got, err := c.Rollback(ctx, entity.RollbackAppConfigurationRequest{Version: past.Histories[0].Version, Reason: "why"})
+	if err != nil || strings.Contains(string(got.Changes), "enabled") || !strings.Contains(string(got.Changes), "google.clientId") {
+		t.Errorf("Rollback = %v, %v", got, err)
+	}
+}

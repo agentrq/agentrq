@@ -184,6 +184,18 @@ func (c *controller) refusedOn(block string, blocks map[string]map[string]any) e
 	return c.checkAddOn(block, c.overlaid(on))
 }
 
+// leftBehind is the server's settings each add-on refused and has nothing for.
+func (c *controller) leftBehind(blocks, yaml map[string]map[string]any, state map[string]map[string]adopted) map[string][]string {
+	left := map[string][]string{}
+	for _, a := range c.adopts {
+		def, _ := at(yaml[a.Block], a.To)
+		if cur, _ := at(blocks[a.Block], a.To); state[a.Block][strings.Join(a.To, ".")].Refused && blank(cur, def) {
+			left[a.Block] = append(left[a.Block], a.FromBlock+"."+strings.Join(a.From, "."))
+		}
+	}
+	return left
+}
+
 // setting is where the setting goes, its block first.
 func (a Adoption) setting() string { return a.Block + "." + strings.Join(a.To, ".") }
 

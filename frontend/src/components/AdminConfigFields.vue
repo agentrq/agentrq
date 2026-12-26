@@ -85,7 +85,7 @@
           <div v-if="typeof fields[key] === 'boolean'" class="@xl:pt-0.5">
             <ToggleSwitch v-if="!byEnv(key)" :id="inputId(key)" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="help(key) ? helpId(key) : undefined" />
             <template v-else>
-              <ToggleSwitch :id="inputId(key)" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="`${helpId(key)}-env`" />
+              <ToggleSwitch :id="inputId(key)" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="[help(key) && helpId(key), `${helpId(key)}-env`].filter(Boolean).join(' ')" />
               <p :id="`${helpId(key)}-env`" data-test="config-by-env" class="mt-1.5 text-xs/5 text-gray-500 dark:text-zinc-400">Set by <code class="font-mono break-all">{{ enabledEnv }}</code></p>
             </template>
           </div>
