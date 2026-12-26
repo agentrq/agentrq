@@ -68,12 +68,14 @@ func TestFinishedTasksOfAnAddOn(t *testing.T) {
 			if n, err := h.CountFinishedTasks(ctx, alice, before); err != nil || n != 3 {
 				t.Errorf("counted %d, %v, want 3", n, err)
 			}
-			if n, err := h.DeleteFinishedTasks(ctx, alice, time.Now(), 10); err == nil || n != 0 {
+			if n, _, err := h.DeleteFinishedTasks(ctx, alice, time.Now(), 0, 10); err == nil || n != 0 {
 				t.Errorf("today's tasks: deleted %d, %v", n, err)
 			}
-			for _, want := range []int{2, 1, 0} {
-				if n, err := h.DeleteFinishedTasks(ctx, alice, before, 2); err != nil || n != want {
-					t.Errorf("deleted %d, %v, want %d", n, err, want)
+			after := int64(0)
+			for i, want := range []int{2, 1} {
+				var n int
+				if n, after, err = h.DeleteFinishedTasks(ctx, alice, before, after, 2); err != nil || n != want || (after == 0) != (i == 1) {
+					t.Errorf("deleted %d up to %d, %v, want %d", n, after, err, want)
 				}
 			}
 			var left []int64

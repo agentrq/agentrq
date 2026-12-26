@@ -65,7 +65,7 @@ func seedFinished(t *testing.T, db *gorm.DB) {
 		mustCreate(t, db, &model.TaskStateTransition{ID: 10 * task.id, TaskID: task.id, UserID: task.user, WorkspaceID: task.user, CreatedAt: ftOld.Local()})
 	}
 	for id, at := range map[int64]time.Time{1: ftOld, 11: ftBefore} {
-		mustCreate(t, db, &model.TaskPlan{ID: id, CreatedAt: ftOld.Local(), UpdatedAt: at.Local(), Content: "[]"})
+		mustCreate(t, db, &model.TaskPlan{ID: id, CreatedAt: ftOld.Local(), UpdatedAt: at.UTC(), Content: "[]"})
 	}
 	mustCreate(t, db, &model.PanoDocTask{ID: 120, UserID: delUser, DocID: 1, TaskID: 12, WorkspaceID: delUser, CreatedAt: ftOld.Local()})
 }
@@ -141,9 +141,8 @@ func TestDeleteFinishedTask_LeavesEveryOtherRow(t *testing.T) {
 	})
 }
 
-// A task touched between being listed and being deleted stays, whoever got
-// its row first.
-func TestDeleteFinishedTask_WaitsForWhoTouchesIt(t *testing.T) {
+// A task somebody is writing to as it is deleted stays.
+func TestDeleteFinishedTask_GivesWayToAMessage(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
 		seedFinished(t, db)
@@ -155,7 +154,11 @@ func TestDeleteFinishedTask_WaitsForWhoTouchesIt(t *testing.T) {
 		go func() { done <- r.DeleteFinishedTask(context.Background(), delUser, 1, delUser, ftBefore) }()
 		select {
 		case err := <-done:
-			t.Errorf("deleted while a message was being written: %v", err)
+			// On Postgres, at once.
+			if !errors.Is(err, ErrNotFound) {
+				t.Errorf("while a message was being written: %v", err)
+			}
+			done <- err
 		case <-time.After(300 * time.Millisecond):
 		}
 		if err := tx.Commit().Error; err != nil {
@@ -171,7 +174,7 @@ func TestDeleteFinishedTask_WaitsForWhoTouchesIt(t *testing.T) {
 }
 
 // Whoever answers a card of the task holds the message, then writes to the
-// task. The deletion waits for them and gives way: neither fails.
+// task. The deletion gives way, and neither fails.
 func TestDeleteFinishedTask_GivesWayToAnAnswer(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
@@ -181,7 +184,7 @@ func TestDeleteFinishedTask_GivesWayToAnAnswer(t *testing.T) {
 			go func() { done <- r.DeleteFinishedTask(context.Background(), delUser, 1, delUser, ftBefore) }()
 			select {
 			case err := <-done:
-				t.Errorf("deleted while its card was answered: %v", err)
+				done <- err
 			case <-time.After(300 * time.Millisecond):
 			}
 			return model.Message{ID: 99, TaskID: 1, UserID: delUser, Sender: "human", CreatedAt: time.Now()}, []byte("true"), nil
@@ -198,13 +201,41 @@ func TestDeleteFinishedTask_GivesWayToAnAnswer(t *testing.T) {
 	})
 }
 
+// A workspace's id reset holds every task and then their messages: neither a
+// deletion nor an edit that holds a message waits for it, which would end in a
+// deadlock.
+func TestWhoHoldsTheTasksFirstIsNotWaitedFor(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite has one writer")
+		}
+		migrateAll(t, db)
+		seedFinished(t, db)
+		ctx := context.Background()
+		tx := db.Begin()
+		defer tx.Rollback()
+		if err := tx.Model(&model.Task{}).Where("id = 1").UpdateColumn("workspace_id", 5).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore); !errors.Is(err, ErrNotFound) {
+			t.Errorf("deleting: %v", err)
+		}
+		if err := r.EditMessage(ctx, 1, 10, func(model.Message) (string, []byte, error) { return "new", []byte("{}"), nil }); err != nil {
+			t.Errorf("editing: %v", err)
+		}
+		if err := tx.Model(&model.Message{}).Where("task_id = 1").UpdateColumn("by_workspace_id", 5).Error; err != nil {
+			t.Errorf("the reset: %v", err)
+		}
+	})
+}
+
 // An edit in place of a message counts as touching its finished task, and
 // moves no task still worked on or just finished.
 func TestAnEditOfAMessageTouchesItsFinishedTask(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
 		ctx := context.Background()
-		recent := time.Now().Add(-time.Hour).Truncate(time.Second)
+		recent := time.Now().Add(-30 * time.Minute).Truncate(time.Second)
 		edits := map[string]func(task, message int64) error{
 			"EditMessage": func(task, message int64) error {
 				return r.EditMessage(ctx, task, message, func(model.Message) (string, []byte, error) { return "new", []byte("{}"), nil })

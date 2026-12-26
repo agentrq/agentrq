@@ -195,8 +195,9 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		CountFinishedTasks: func(ctx context.Context, userID int64, before time.Time) (int64, error) {
 			return s.workspaces.CountFinishedTasks(ctx, entity.FinishedTasksRequest{UserID: userID, Before: before})
 		},
-		DeleteFinishedTasks: func(ctx context.Context, userID int64, before time.Time, most int) (int, error) {
-			return s.workspaces.DeleteFinishedTasks(ctx, entity.FinishedTasksRequest{UserID: userID, Before: before, Most: most})
+		DeleteFinishedTasks: func(ctx context.Context, userID int64, before time.Time, after int64, most int) (int, int64, error) {
+			rs, err := s.workspaces.DeleteFinishedTasks(ctx, entity.FinishedTasksRequest{UserID: userID, Before: before, After: after, Most: most})
+			return rs.Deleted, rs.Last, err
 		},
 		AgentNames:   s.agentNames,
 		Emit:         s.Emit,

@@ -103,12 +103,14 @@ are in agentrq-pro.
 - **`DeleteFinishedTasks` reads each task again once its row is held**
   (`heldFinishedTask`): a message never touches its task's row, so a task
   listed as untouched may have one by then. It compares the times in Go, as
-  SQLite compares them as text. It locks the messages before the task, the
-  order a card's answer takes them in: the other way round deadlocks.
+  SQLite compares them as text.
+  On Postgres it takes each row at once or leaves the task (`NOWAIT`): an
+  answered card takes the message first, a workspace's id reset the task
+  first, so waiting in any order deadlocks with one of them.
 - **A finished task with a link to a Pano doc is never deleted as old**: the
   doc ticks its item by the task's status, and would untick finished work.
 - **An edit in place of a message is written on its task only when the task
-  finished over a day ago** (`messageEdited`): on every edit, a moving card
+  last changed over an hour ago** (`messageEdited`): on every edit, a moving card
   would reorder the lists and wake the supervisor.
 - **The add-ons are built before the crud controller**, which runs their
   parts; `addOnServices` reads the controller lazily for the host.
