@@ -22,7 +22,8 @@ type TriggerTarget struct {
 	// Check refuses a trigger before it is saved; its error is the answer.
 	Check func(ctx context.Context, t Trigger) error
 	// Fire makes the trigger's work, as its event fires, with the title and
-	// body filled in from the event.
+	// body filled in from the event. The agent that published it is answered
+	// only once Fire returns, so it waits on nothing outside the server.
 	Fire func(ctx context.Context, t Trigger, title, body string) error
 	// Made is what an event's triggers made in the add-on, which listing
 	// the event's tasks adds under Key; nil lists nothing.

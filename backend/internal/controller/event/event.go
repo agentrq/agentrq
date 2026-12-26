@@ -40,7 +40,8 @@ type (
 		// Start deletes the triggers and steps whose workspace is gone.
 		Start(ctx context.Context)
 		// Publish makes what an event an agent published sets off. Its tasks
-		// are stored, all of them or with an error none, before it returns.
+		// are stored, all of them or with an error none, before it returns; with
+		// ErrUnknown, all or none.
 		Publish(ev entity.EventPublishedPayload) error
 		// Prepare says what a published event sets off, its workflow's steps
 		// and its global triggers, for the caller to make: everything, or an
@@ -123,15 +124,19 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 		if err := c.repo.CreateTasks(audit.ContextWithClient(ctx, stored[0].Client), tasks); err != nil {
 			// Only the commit's reply may be lost: told of a failure, the agent
 			// would publish again and have every task twice.
-			if _, readErr := c.repo.SystemGetTask(ctx, tasks[0].ID); readErr != nil {
+			_, readErr := c.repo.SystemGetTask(ctx, tasks[0].ID)
+			if errors.Is(readErr, base.ErrNotFound) {
 				return fmt.Errorf("store tasks: %w", err)
+			}
+			if readErr != nil {
+				return errors.Join(ErrUnknown, err, readErr)
 			}
 		}
 	}
 	for _, w := range stored {
 		w.Announce(ctx)
 	}
-	// After the tasks, so that an error always means nothing was made.
+	// After the tasks, so that a failure to store them means nothing was made.
 	for _, w := range toMake {
 		_ = w.Make(ctx) // logged there
 	}

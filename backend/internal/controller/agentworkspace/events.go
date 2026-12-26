@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/event"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/mustafaturan/monoflake"
@@ -56,5 +57,8 @@ func (c Controller) PublishEvent(ctx context.Context, eventName string, payload 
 // The cause, which may name the server's insides, goes only to its log.
 func notPublished(eventName string, cause error) error {
 	zlog.Error().Err(cause).Msg("[events] event not published")
+	if errors.Is(cause, event.ErrUnknown) {
+		return fmt.Errorf("event %q may or may not have been published: look for the tasks it sets off, and publish it again only if there are none", eventName)
+	}
 	return fmt.Errorf("event %q could not be published and nothing was made of it; publish it again", eventName)
 }

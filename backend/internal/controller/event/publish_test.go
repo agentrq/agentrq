@@ -20,8 +20,8 @@ import (
 )
 
 // An event into a workspace and into an add-on: what Publish answers, and what
-// was made by then. An error always means nothing was made, so the agent can
-// publish again.
+// was made by then. An error means nothing was made, so the agent can publish
+// again, unless it is ErrUnknown.
 func TestPublishAnswersForWhatItMade(t *testing.T) {
 	errStore := errors.New("the connection broke")
 	for name, tc := range map[string]struct {
@@ -32,7 +32,7 @@ func TestPublishAnswersForWhatItMade(t *testing.T) {
 		"stored":                     {made: []string{"tasks", "told", "add-on"}},
 		"triggers unread":            {list: errRead, want: errRead},
 		"tasks refused":              {store: errStore, look: base.ErrNotFound, want: errStore},
-		"refused, and cannot look":   {store: errStore, look: errRead, want: errStore},
+		"refused, and cannot look":   {store: errStore, look: errRead, want: ErrUnknown},
 		"stored, the answer is lost": {store: errStore, made: []string{"tasks", "told", "add-on"}},
 	} {
 		t.Run(name, func(t *testing.T) {
