@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -254,6 +255,16 @@ type keyless struct {
 	key string
 }
 
+// withoutKey drops a disk's path whole, as it need not spell the key with
+// slashes, and takes the key out of any other error's text.
+func withoutKey(err error, key string) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err
+	}
+	return keyless{err, key}
+}
+
 func (k keyless) Error() string { return strings.ReplaceAll(k.err.Error(), k.key, "<key>") }
 
 func (k keyless) Unwrap() error { return k.err }
@@ -267,7 +278,7 @@ func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) err
 		if first == nil {
 			return nil
 		}
-		return fmt.Errorf("%d %s removals failed, listed in deleted_files; the first: %w", left, store, keyless{first, firstKey})
+		return fmt.Errorf("%d %s removals failed, listed in deleted_files; the first: %w", left, store, withoutKey(first, firstKey))
 	}
 	for {
 		files, err := c.repository.ListDeletedFiles(ctx, store, after, deletedFilesPage)

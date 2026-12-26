@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/url"
 	"slices"
@@ -489,5 +490,20 @@ func TestASignInRemovesThePictureItReplaces(t *testing.T) {
 				t.Errorf("%v, removed %v, want %v", err, e.avatars.keys, tc.remove)
 			}
 		})
+	}
+}
+
+// A removal's error names neither the key nor the disk's path to it, however
+// the disk spells the path.
+func TestWithoutKey(t *testing.T) {
+	refused := errors.New("refused")
+	for name, err := range map[string]error{
+		"a disk":   &fs.PathError{Op: "remove", Path: `C:\srv\w-a\b\c`, Err: refused},
+		"a bucket": &url.Error{Op: "Delete", URL: "https://bucket.example/w-a/b/c", Err: refused},
+	} {
+		got := withoutKey(err, "w-a/b/c")
+		if !errors.Is(got, refused) || strings.Contains(got.Error(), "w-a") {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
