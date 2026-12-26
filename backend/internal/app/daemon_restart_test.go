@@ -17,9 +17,8 @@ import (
 	"time"
 
 	"github.com/mustafaturan/monoflake"
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -78,20 +77,18 @@ func printOf(secret string) string { return security.SecretFingerprint("row-key"
 
 // againOn is a server signing with "new" while stored is what is stored, and
 // the launches it makes.
-func againOn(stored storedSecret, launchErr error) (*startAgain, chan entity.SessionView) {
+func againOn(stored storedSecret, rec *recordedState, launchErr error) (*agentlaunch.Restarter, chan entity.SessionView) {
 	launched := make(chan entity.SessionView, 4)
-	return &startAgain{
-		key:         printOf("new"),
-		fingerprint: printOf,
-		secret:      func(ctx context.Context) (string, error) { return agentSecret(ctx, stored) },
-		launch: func(_ context.Context, userID string, s entity.SessionView) error {
+	return agentlaunch.NewRestarter(agentlaunch.RestarterParams{
+		Config: stored, Fingerprint: printOf, Secret: "new", Sessions: rec,
+		Launch: func(_ context.Context, userID string, s entity.SessionView) error {
 			if userID != monoflake.ID(5).String() {
 				return errors.New("launched for " + userID)
 			}
 			launched <- s
 			return launchErr
 		},
-	}, launched
+	}), launched
 }
 
 // A machine's agents of the former secret are stopped where they run and
@@ -112,8 +109,8 @@ func TestAgentsOfTheFormerSecretStartAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			buf := captureLog(t)
 			logs := buf.String
-			again, launched := againOn(tc.stored, nil)
 			rec := &recordedState{settled: make(chan string, 4), decided: entity.ReconcileSessionsResponse{Stale: []entity.SessionView{runs}, Ended: []entity.SessionView{ended}}}
+			again, launched := againOn(tc.stored, rec, nil)
 			var killed []uint64
 			send := func(f wire.Frame) error {
 				c, _ := wire.ParseControl(f)
@@ -183,9 +180,9 @@ func TestAnEndedAgentOfTheFormerSecretStartsAgain(t *testing.T) {
 		"this server has the former": {state: "killed", stale: stale, stored: "newer"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			again, launched := againOn(storedSecret{secret: tc.stored}, tc.launchErr)
 			events := make(chan map[string]any, 4)
 			rec := &recordedState{stale: tc.stale, err: tc.recErr, settled: make(chan string, 4)}
+			again, launched := againOn(storedSecret{secret: tc.stored}, rec, tc.launchErr)
 			handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec,
 				func(_ string, e eventbus.Event) { events <- e.Payload.(map[string]any) }, again)
 			if err := handle(t.Context(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 5}}, frame(tc.state)); err != nil {
@@ -237,7 +234,7 @@ func TestAnEndIsNotRecordedWhileItIsUnknownWhetherTheAgentStartsAgain(t *testing
 			rec: recordedState{stale: &entity.SessionView{ID: monoflake.ID(9).String()}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			again, launched := againOn(tc.stored, nil)
+			again, launched := againOn(tc.stored, &tc.rec, nil)
 			events := make(chan map[string]any, 4)
 			handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), &tc.rec,
 				func(_ string, e eventbus.Event) { events <- e.Payload.(map[string]any) }, again)
@@ -251,74 +248,19 @@ func TestAnEndIsNotRecordedWhileItIsUnknownWhetherTheAgentStartsAgain(t *testing
 	}
 }
 
-// A kept session that was started again, and cannot be forgotten, is only said.
-func TestAForgetThatFailsIsLogged(t *testing.T) {
-	lines := make(logLines, 8)
-	old := zlog.Logger
-	zlog.Logger = zerolog.New(lines)
-	t.Cleanup(func() { zlog.Logger = old })
-	again, _ := againOn(storedSecret{secret: "new"}, nil)
-	rec := &recordedState{settled: make(chan string, 1), err: errors.New("no database")}
-	again.start(rec, machine.Identity{MachineID: 11, UserID: 5}, entity.SessionView{ID: monoflake.ID(3).String()}, nil)
-	for deadline := time.After(5 * time.Second); ; {
-		select {
-		case line := <-lines:
-			if strings.Contains(line, "could not forget a session") {
-				return
-			}
-		case <-deadline:
-			t.Fatal("not said")
-		}
+// The server reads the stored secret under the name its own config does, or it
+// would take every agent for one of a former secret.
+func TestTheRestarterReadsTheSecretTheServerSignsWith(t *testing.T) {
+	stored, err := storedSecret{secret: "former"}.Stored(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-// logLines hands each log line to a test that reads while another goroutine
-// still writes.
-type logLines chan string
-
-func (l logLines) Write(p []byte) (int, error) {
-	l <- string(p)
-	return len(p), nil
-}
-
-// The sessions from before get the stored secret's key, and none when that
-// cannot be read. A server without a stored config starts nothing again.
-func TestTokenKeysAreKeptBeforeTheSecretIsReplaced(t *testing.T) {
+	var cfg Config
+	if err := stored.Populate("auth", &cfg.Auth); err != nil || cfg.Auth.MCPJWTSecret != "former" {
+		t.Fatalf("the server signs with %q, %v", cfg.Auth.MCPJWTSecret, err)
+	}
 	var filled filledKeys
-	if err := keepTokenKeys(t.Context(), storedSecret{secret: "former"}, security.Keys{Current: "row-key"}, &filled); err != nil || !reflect.DeepEqual(filled, filledKeys{printOf("former"), ""}) {
+	if err := agentlaunch.KeepTokenKeys(t.Context(), storedSecret{secret: "former"}, security.Keys{Current: "row-key"}, &filled); err != nil || !reflect.DeepEqual(filled, filledKeys{printOf(cfg.Auth.MCPJWTSecret), ""}) {
 		t.Errorf("filled %v, %v", filled, err)
 	}
-	filled = nil
-	if err := keepTokenKeys(t.Context(), storedSecret{secret: "former"}, security.Keys{Current: "next-key", Other: "row-key"}, &filled); err != nil || !reflect.DeepEqual(filled, filledKeys{security.SecretFingerprint("next-key", "former"), printOf("former")}) {
-		t.Errorf("filled with both keys %v, %v", filled, err)
-	}
-	if err := keepTokenKeys(t.Context(), storedSecret{err: errors.New("no database")}, security.Keys{Current: "row-key"}, &filled); err == nil || len(filled) != 2 {
-		t.Errorf("filled %v, %v", filled, err)
-	}
-	none := newStartAgain(Config{}, nil)
-	ended, err := none.ended(t.Context(), nil, machine.Identity{}, 1)
-	if none != nil || none.tokenKey() != "" || ended != nil || err != nil {
-		t.Error("a server without a stored config starts agents again")
-	}
 }
-
-// An env var of digits is stored as a number. However that reads, it is what
-// the server signs with, so it is what the stored secret must read as.
-func TestAStoredSecretOfDigitsIsReadAsTheServersOwn(t *testing.T) {
-	base, err := configOf("auth: {}\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	digits := "3141592653589793"
-	stored, err := config.Overlay(base, map[string][]byte{"auth": []byte(`{"mcpJwtSecret":` + digits + `}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := agentSecret(t.Context(), aStored{stored}); err != nil || got != digits {
-		t.Errorf("read %q, %v", got, err)
-	}
-}
-
-type aStored struct{ config.Service }
-
-func (a aStored) Stored(context.Context) (config.Service, error) { return a.Service, nil }
