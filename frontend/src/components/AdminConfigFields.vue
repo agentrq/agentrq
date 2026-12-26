@@ -11,8 +11,9 @@
       <div v-for="u in urls" :key="u.label + u.url" data-test="config-callback-url" class="py-2.5">
         <p class="text-sm/6 font-medium text-ink">{{ u.label }}</p>
         <p class="text-xs/5 text-quiet text-pretty">{{ u.hint }}</p>
-        <div class="mt-1 flex items-center gap-3">
-          <code class="min-w-0 break-all font-mono text-xs/5 text-ink">{{ u.url }}</code>
+        <!-- As wide as a row's name and field, so the buttons end where the fields do. -->
+        <div class="mt-1 flex items-center gap-3 max-w-[48.5rem]">
+          <code class="min-w-0 flex-1 break-all font-mono text-xs/5 text-ink">{{ u.url }}</code>
           <!-- A <field> in it is one the entry has yet to fill in. -->
           <button type="button" data-test="config-callback-copy" :disabled="u.url.includes('<')" @click="copy(u)" :class="SECONDARY_BUTTON" class="shrink-0 min-w-27">
             <CopiedIcon v-if="copied === u.url" class="w-3.5 h-3.5" />
@@ -44,9 +45,9 @@
         </button>
       </SettingsCategory>
 
-      <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :help="help(key)" :error="refused(key)" :beside="typeof fields[key] === 'boolean'">
+      <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :help="help(key)" :error="refused(key)" announced :beside="typeof fields[key] === 'boolean'">
         <template #default="f">
-          <div v-if="typeof fields[key] === 'boolean'" class="min-h-[42px] pointer-coarse:min-h-11 flex items-center">
+          <div v-if="typeof fields[key] === 'boolean'" class="self-start min-h-[42px] pointer-coarse:min-h-11 flex items-center">
             <ToggleSwitch v-if="!byEnv(key)" :id="f.id" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="f.describedBy" :aria-invalid="f.invalid || undefined" />
             <ToggleSwitch v-else :id="f.id" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="[f.describedBy, `${f.id}-env`].filter(Boolean).join(' ')" />
           </div>
