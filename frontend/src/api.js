@@ -1008,7 +1008,7 @@ export async function setWorkspaceSlackChannel(id, channelId, channelName) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ channelId, channelName })
   });
-  if (!res.ok) throw new Error('Failed to set workspace Slack channel');
+  if (!res.ok) throw await responseError(res, 'Failed to set workspace Slack channel');
   return res.json();
 }
 

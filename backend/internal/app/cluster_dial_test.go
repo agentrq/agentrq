@@ -337,7 +337,7 @@ ON CONFLICT (instance_id) DO UPDATE SET last_seen = now()`, peerPublic.addr(), p
 	})
 
 	// The Slack lookup.
-	body := "command=%2Ft&channel_id=" + testSlackChannel + "&text=ship"
+	body := "command=%2Ft&team_id=T1&channel_id=" + testSlackChannel + "&text=ship"
 	ts, sig := signSlack(body)
 	ask, _ := json.Marshal(map[string]string{"path": "/slack/commands", "contentType": "application/x-www-form-urlencoded", "timestamp": ts, "signature": sig, "body": base64.StdEncoding.EncodeToString([]byte(body))})
 	if code, got := proxyCall(t, internal, http.MethodPost, internalapi.SlackAccountPath, "", ask); code != http.StatusOK || got != `{"account":"`+testClusterAccount+`"}` {
