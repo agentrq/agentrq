@@ -7,9 +7,9 @@
   are far larger. A server whose root has another id is moved at its start by
   `base.MoveRootAccount`, under the migration lock and in one transaction.
 - **Root may have no row in `users`** (`accounts.WithRoot`), when an add-on
-  keeps the accounts. `root_accounts` then says when it was made, copied from
-  `users` at every start: without it `AccountName` would be the same on every
-  server.
+  keeps the accounts. `root_accounts` then holds when it was made, copied from
+  `users` at every start: its one row is what two first sign-ins at once cannot
+  both make, or root would get two supervisor workspaces.
 - **A column that names an account is `user_id` or ends in `_user_id`, and
   is an integer**: that is how the move finds it. Any other name fails
   `TestEveryAccountIDColumnIsKnown`, and a row it missed would be nobody's.
