@@ -12,6 +12,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 
@@ -24,7 +25,6 @@ const ErrList err = "list"
 
 // Pool is the pool the repository uses: *sql.DB.
 type Pool interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
 	Conn(ctx context.Context) (*sql.Conn, error)
@@ -38,9 +38,9 @@ type Repository interface {
 	// lock, as two instances creating one table at once can fail.
 	Migrate(ctx context.Context) error
 	// Beat upserts row at the database's now(); restart, on a process's
-	// first beat, restarts started_at. changed is false when another
+	// first beat, restarts started_at. Nothing is changed when another
 	// instance beat under row's id, at other addresses, within live.
-	Beat(ctx context.Context, row model.ClusterInstanceRow, restart bool, live time.Duration) (changed bool, err error)
+	Beat(ctx context.Context, row model.ClusterInstanceRow, restart bool, live time.Duration) (model.ClusterBeat, error)
 	// View reads the database's clock, the list in force and the one
 	// waiting, in one statement.
 	View(ctx context.Context) (model.ClusterMemberLists, error)
@@ -82,14 +82,16 @@ func (r *repository) Migrate(ctx context.Context) error {
 	return tx.Commit()
 }
 
-func (r *repository) Beat(ctx context.Context, row model.ClusterInstanceRow, restart bool, live time.Duration) (bool, error) {
-	res, err := r.db.ExecContext(ctx, sqlMembersBeat, row.InstanceID, row.UpstreamAddr, row.InternalAddr, row.Draining, restart, live.Seconds())
-	if err != nil {
-		return false, err
+func (r *repository) Beat(ctx context.Context, row model.ClusterInstanceRow, restart bool, live time.Duration) (model.ClusterBeat, error) {
+	b := model.ClusterBeat{Changed: true}
+	err := r.db.QueryRowContext(ctx, sqlMembersBeat, row.InstanceID, row.UpstreamAddr, row.InternalAddr, row.Draining, restart, live.Seconds()).Scan(&b.StartedAt, &b.SeenAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.ClusterBeat{}, nil
 	}
-	// The driver reads the count from the command tag: it never fails.
-	n, _ := res.RowsAffected()
-	return n != 0, nil
+	if err != nil {
+		return model.ClusterBeat{}, err
+	}
+	return b, nil
 }
 
 func (r *repository) TryLock(ctx context.Context, quiet time.Duration) (Lock, error) {

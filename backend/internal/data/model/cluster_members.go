@@ -17,6 +17,17 @@ type ClusterInstanceRow struct {
 	Draining bool
 }
 
+// ClusterBeat is what a beat's statement answers: the row it wrote.
+type ClusterBeat struct {
+	// Changed is false when another live instance holds the row.
+	Changed bool
+	// StartedAt is this process's first beat, or a later one that found its
+	// row gone, as a database restart leaves it.
+	StartedAt time.Time
+	// SeenAt is the beat's own time.
+	SeenAt time.Time
+}
+
 // ClusterStoredMember is a member as a list's jsonb holds it. The json
 // names are stored: they must never change.
 type ClusterStoredMember struct {
