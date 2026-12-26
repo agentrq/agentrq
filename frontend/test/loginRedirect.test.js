@@ -109,7 +109,7 @@ async function mount({ query = {}, config = {}, answer, rootLogin = { ok: true }
   route.query = query
   vi.stubGlobal('fetch', vi.fn((url) => Promise.resolve(
     url.endsWith('/auth/config')
-      ? answer ?? { json: () => Promise.resolve(config) }
+      ? answer ?? { ok: true, json: () => Promise.resolve(config) }
       : { headers: new Headers(), json: () => Promise.resolve({}), ...rootLogin },
   )))
   const el = document.createElement('div')
@@ -281,6 +281,12 @@ describe('the login page', () => {
     expect(el.querySelector('input[type=password]')).not.toBeNull()
     expect(links(el)).toEqual([])
     expect(el.querySelector('[data-test="no-sign-in"]')).toBeNull()
+  })
+
+  it('takes no config from an error answer', async () => {
+    const el = await mount({ answer: { ok: false, status: 500, json: () => Promise.resolve({ error: 'failed' }) } })
+    expect(el.querySelector('input[type=password]')).not.toBeNull()
+    expect(el.querySelector('a[href*="/auth/google"]')).toBeNull()
   })
 
   it('asks a restarting server again, and says so meanwhile', async () => {

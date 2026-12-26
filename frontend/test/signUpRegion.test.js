@@ -56,7 +56,7 @@ let router
 let assign
 
 async function open(path, config = inUS) {
-  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ json: () => Promise.resolve(config) })))
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve(config) })))
   router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -165,6 +165,12 @@ describe('the sign-in page with regions', () => {
     const link = el.querySelector('[data-test="other-page"] a')
     expect(text(link)).toBe('Create an account')
     expect(link.getAttribute('href')).toBe('/signup?redirect_url=https://us.app.test/invite')
+  })
+
+  it('links to no sign-up where no account can be made', async () => {
+    const el = await open('/login', { ...inUS, googleLoginEnabled: false, githubLoginEnabled: false, rootLoginEnabled: true })
+    expect(el.querySelector('input[type=password]')).not.toBeNull()
+    expect(el.querySelector('[data-test="other-page"]')).toBeNull()
   })
 
   it('offers someone with no account here a sign-up here, or the other regions', async () => {
