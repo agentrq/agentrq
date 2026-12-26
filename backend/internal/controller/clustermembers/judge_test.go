@@ -156,6 +156,34 @@ func TestASwitchDuringASweepServes(t *testing.T) {
 	}
 }
 
+// A read that still shows a list waiting, judged after the switch to that
+// list, does not undo it: an old owner would serve again, and a new one
+// would drop what it had just taken.
+func TestAReadFromBeforeTheSwitchKeepsIt(t *testing.T) {
+	self, other := entity.ClusterMember{ID: "a"}, entity.ClusterMember{ID: "b"}
+	dbNow := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct{ from, to entity.ClusterMember }{"leaving": {self, other}, "joining": {other, self}} {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			count := func() { calls.Add(1) }
+			ms := &membership{self: self, metrics: newFakeMetrics(), fencer: funcFencer{fence: count, unfence: count}}
+			ms.fenced.Store(c.from != self)
+			next := &entity.ClusterMemberList{Epoch: 2, EffectiveAt: dbNow.Add(50 * time.Millisecond), Members: []entity.ClusterMember{c.to}}
+			before := entity.ClusterMembers{Now: dbNow, Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{c.from}}, Next: next}
+			fenced := c.to != self
+			ms.judge(before, 0)
+			waitMembers(t, 5*time.Second, "the switch", func() bool { return ms.fenced.Load() == fenced })
+			ms.judge(before, 0)
+			if ms.fenced.Load() != fenced || calls.Load() != 1 {
+				t.Errorf("fenced %v after the read, want %v; %d switches", ms.fenced.Load(), fenced, calls.Load())
+			}
+			// In force, the list is judged as ever, and so is the next one.
+			ms.judge(entity.ClusterMembers{Now: dbNow, Current: next, Next: &entity.ClusterMemberList{Epoch: 3, EffectiveAt: dbNow, Members: []entity.ClusterMember{c.from}}}, 0)
+			waitMembers(t, 5*time.Second, "the next switch", func() bool { return ms.fenced.Load() != fenced })
+		})
+	}
+}
+
 // Who sees an instance fenced, or serving, finds the fencer and the count
 // already so.
 func TestFencedIsSetLast(t *testing.T) {
@@ -173,50 +201,6 @@ func TestFencedIsSetLast(t *testing.T) {
 	if !atUnfence || ms.fenced.Load() {
 		t.Errorf("serving before its fencer let it: %v, now fenced %v", !atUnfence, ms.fenced.Load())
 	}
-}
-
-// An instance whose beats land but whose reads of the lists fail would not
-// know that a list leaves it out: it fences after FenceAfter, before a list
-// published since its last read can be in force.
-func TestFenceWhenReadsFail(t *testing.T) {
-	r := &readsRepository{}
-	ms, err := newMembership(context.Background(), Params{Repository: r, Self: entity.ClusterMember{ID: "a"}, Timings: fastMembers, Metrics: newFakeMetrics(), Fencer: noFencer})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ms.watchdog.Stop() })
-	ctx := context.Background()
-	ms.tick(ctx)
-	if ms.fenced.Load() {
-		t.Fatal("fenced, though listed")
-	}
-	r.fail.Store(true)
-	waitMembers(t, 5*time.Second, "fenced on failing reads", func() bool { ms.tick(ctx); return ms.fenced.Load() })
-	r.fail.Store(false)
-	ms.tick(ctx)
-	if ms.fenced.Load() {
-		t.Error("fenced, though it reads the lists again")
-	}
-}
-
-// readsRepository names instance a in force; fail fails its reads, never
-// its beats.
-type readsRepository struct {
-	membersrepo.Repository
-	fail atomic.Bool
-}
-
-func (*readsRepository) ServerVersion(context.Context) (int, error) { return 140000, nil }
-func (*readsRepository) Migrate(context.Context) error              { return nil }
-func (*readsRepository) Beat(context.Context, model.ClusterInstanceRow, bool, time.Duration) (bool, error) {
-	return true, nil
-}
-
-func (r *readsRepository) View(context.Context) (model.ClusterMemberLists, error) {
-	if r.fail.Load() {
-		return model.ClusterMemberLists{}, errFlaky
-	}
-	return model.ClusterMemberLists{Current: &model.ClusterMemberListRow{Epoch: 1, Members: []model.ClusterStoredMember{{ID: "a"}}}}, nil
 }
 
 // Postgres before 14 is refused, naming its version.

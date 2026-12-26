@@ -20,6 +20,11 @@ import (
 func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
+	if v.Next != nil && v.Next.Epoch == ms.switched {
+		// Read before that list's time, or in the moment a fence comes ahead
+		// of it: judged by, it would undo the switch.
+		return
+	}
 	listed := v.Current.Has(ms.self)
 	if listed {
 		ms.unfenceLocked()
@@ -46,7 +51,7 @@ func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 		if ms.armed != epoch {
 			return
 		}
-		ms.armed = 0
+		ms.armed, ms.switched = 0, epoch
 		if listed {
 			ms.fenceLocked(FenceNotListed)
 		} else {
@@ -62,8 +67,8 @@ func (ms *membership) disarmLocked() {
 	ms.armed, ms.switchAt = 0, nil
 }
 
-// fence is the watchdog's: it also disarms a switch, so a timer armed to
-// unfence never does while the beats or the reads fail. Only a read after a
+// fence is the heartbeat watchdog's: it also disarms a switch, so a timer
+// armed to unfence never does while the beats fail. Only a read after a
 // beat that lands unfences again.
 func (ms *membership) fence(reason string) {
 	ms.mu.Lock()

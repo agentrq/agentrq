@@ -168,7 +168,7 @@ func TestListFollowsTheLiveSet(t *testing.T) {
 	// as a slow disk makes it, is in force all the same, and not counted.
 	// Stopped, the four publish no more, so the counts are final.
 	answered, unanswered := map[int64]int{}, map[int64]bool{}
-	for _, m := range []*testMember{a, b, c, d} {
+	for _, m := range append(all, d) {
 		m.halt()
 		if got := m.metrics.published(); got != len(m.log.answered) {
 			t.Errorf("%s counted %d lists, published %v", m.self.ID, got, m.log.answered)

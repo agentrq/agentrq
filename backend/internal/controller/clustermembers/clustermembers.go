@@ -56,8 +56,7 @@ type Timings struct {
 	Live time.Duration
 	// Lead is how far after its publication a list takes effect.
 	Lead time.Duration
-	// FenceAfter is how long beats, or reads of the lists, may fail before
-	// the instance fences.
+	// FenceAfter is how long beats may fail before the instance fences.
 	FenceAfter time.Duration
 	// Cleanup is how often the publisher deletes stale beats and lists.
 	Cleanup time.Duration
@@ -140,7 +139,9 @@ type membership struct {
 	// armed is the epoch of the waiting list whose switch timer will fence
 	// this instance, as it leaves it out, or unfence it, as it names it
 	// while the list in force does not; 0 for none.
-	armed    int64
+	armed int64
+	// switched is the epoch of the last list a switch timer acted on.
+	switched int64
 	switchAt *time.Timer
 	watchdog *time.Timer
 
@@ -184,7 +185,7 @@ func newMembership(ctx context.Context, p Params) (*membership, error) {
 		return nil, fmt.Errorf("%w: %w", ErrFirstHeartbeat, err)
 	}
 	ms.started.Store(true)
-	// Fenced already, so it fires to no effect until a tick is whole.
+	// Fenced already, so it fires to no effect until a beat lands.
 	ms.watchdog = time.AfterFunc(ms.t.FenceAfter, func() { ms.fence(FenceHeartbeat) })
 	ms.fenced.Store(true)
 	ms.fencer.Fence()

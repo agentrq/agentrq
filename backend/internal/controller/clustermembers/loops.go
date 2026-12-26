@@ -78,17 +78,11 @@ func (ms *membership) tick(ctx context.Context) {
 		zlog.Warn().Err(err).Msg("[cluster] read the live list")
 		return
 	}
-	// Only now, not once the beat landed: an instance that cannot read the
-	// lists would not know that one leaves it out. FenceAfter and a read's
-	// time are less than Lead, so it fences before that list is in force.
-	ms.mu.Lock()
-	ms.watchdog.Reset(ms.t.FenceAfter)
-	ms.mu.Unlock()
 	ms.judge(v, time.Since(sent))
 }
 
 // beat records this instance as live, at the database's now(). A beat that
-// fails is counted; FenceAfter without a beat and a read fences the instance.
+// fails is counted; FenceAfter of them fences the instance.
 func (ms *membership) beat(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, ms.t.Tick)
 	defer cancel()
@@ -99,8 +93,13 @@ func (ms *membership) beat(ctx context.Context) error {
 		// Its row went stale, and another instance took the id: beat no more
 		// over it, and let the watchdog fence this one.
 		zlog.Error().Str("instance", ms.self.ID).Msg("[cluster] another live instance took this instance id: fencing; give every instance its own idgen.node (AGENTRQ_NODE_ID)")
+		return err
 	case err != nil:
 		zlog.Warn().Err(err).Msg("[cluster] a heartbeat failed")
+		return err
 	}
-	return err
+	ms.mu.Lock()
+	ms.watchdog.Reset(ms.t.FenceAfter)
+	ms.mu.Unlock()
+	return nil
 }

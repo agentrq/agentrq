@@ -122,7 +122,7 @@ func New(registerer prometheus.Registerer, l Labels) *Metrics {
 	})
 	m.fences = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "agentrq_cluster_fences_total",
-		Help: "Times this instance fenced itself, dropping every account it owned, by reason: not_listed, out of the list in force; heartbeat, its heartbeats or its reads of the lists failing.",
+		Help: "Times this instance fenced itself, dropping every account it owned, by reason: not_listed, out of the list in force; heartbeat, its heartbeats failing.",
 	}, []string{"reason"})
 	for _, reason := range l.FenceReasons {
 		m.fences.WithLabelValues(reason)

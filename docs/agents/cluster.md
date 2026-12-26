@@ -128,11 +128,12 @@ serves, and the signed calls it accepts.
     address, it waits for the list that sends traffic there. Timers armed from the `next` it read switch it at that
     list's `effectiveAt`: a fence never late (less the read's time), an
     unfence never early, so an old owner stops before a new one starts. It
-    also fences 3 s after its last beat and read of the lists both landed,
-    which disarms an unfence: beating on without reading, it would miss the
-    list that leaves it out. **Every call of the fencer is under `mu`**, the
-    tick's repeated one too: one that lands after an unfence closes the
-    instance for good.
+    also fences 3 s after its last beat landed, which disarms an unfence.
+    Failing reads alone never fence it: still listed, it would answer 503
+    for accounts nobody else takes. **Every call of the fencer is under
+    `mu`**, the tick's repeated one too: one that lands after an unfence
+    closes the instance for good. **A read that shows a list still waiting
+    never undoes the switch to it**: it was read just before.
     Fenced, it empties the owned set, refuses `Record`, lets go of every
     ACP link and MCP server here, again on each tick while fenced, as a
     request in flight at the fence may have made one, refuses a public request the proxy
