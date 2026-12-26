@@ -126,19 +126,14 @@ func (r *repository) DeleteSiteShare(ctx context.Context, userID int64, origin, 
 	return err == nil && len(ended) > 0, err
 }
 
-// ForgetSiteShare is for a browser told that its share of origin ended or
-// moved: it has none any more, not the one another browser has now either, and
-// what it announces next is new.
+// ForgetSiteShare is for a browser about to be told that its share of origin
+// ended or moved: the one another browser has now is not its own. What it had
+// stays out of date until it withdraws it, as it may never hear.
 func (r *repository) ForgetSiteShare(ctx context.Context, userID int64, origin, browserID string) error {
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		holder := "," + browserID + ","
-		err := tx.Model(&model.SiteShare{}).Where("user_id = ? AND origin = ? AND browser_id <> ? AND holders LIKE ?", userID, origin, browserID, "%"+holder+"%").
-			UpdateColumn("holders", gorm.Expr("REPLACE(holders, ?, '')", holder)).Error
-		if err != nil {
-			return err
-		}
-		return tx.Where("user_id = ? AND origin = ? AND browser_id = ?", userID, origin, browserID).Delete(&model.SiteShareEnd{}).Error
-	})
+	holder := "," + browserID + ","
+	return r.conn(ctx).Model(&model.SiteShare{}).
+		Where("user_id = ? AND origin = ? AND browser_id <> ? AND holders LIKE ?", userID, origin, browserID, "%"+holder+"%").
+		UpdateColumn("holders", gorm.Expr("REPLACE(holders, ?, '')", holder)).Error
 }
 
 // DeleteSiteShareAsFiled removes the user's share of origin only while it is

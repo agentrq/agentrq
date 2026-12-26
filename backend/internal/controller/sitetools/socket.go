@@ -52,8 +52,8 @@ type Store interface {
 	// never had the share accepted leaves it. One browserID announced last is
 	// deleted only while it is filed on one of instances.
 	Delete(ctx context.Context, userID int64, origin, browserID string, instances []string) (workspaceID int64, deleted bool, err error)
-	// Forget is for a browser told that its share is over: another browser's
-	// is not its own, and what it announces next is new.
+	// Forget is for a browser about to be told that its share is over: another
+	// browser's is not its own, and its withdraw ends none.
 	Forget(ctx context.Context, userID int64, origin, browserID string) error
 	// Revoke removes s only while it is still that browser's, in that
 	// workspace and on that instance.
@@ -91,6 +91,8 @@ type Handler struct {
 	announceWait time.Duration
 	// listWait is how long a browser may take to read a list and withdraw.
 	listWait time.Duration
+	// stopWait is how long a stop that fails is tried again at once.
+	stopWait time.Duration
 }
 
 const (
@@ -98,6 +100,8 @@ const (
 	storeWait = 10 * time.Second
 	// maxFrame fits the largest result plus its envelope.
 	maxFrame = MaxResult + 64<<10
+	// maxOrigin is what the column holds.
+	maxOrigin = 255
 )
 
 const (
@@ -244,12 +248,12 @@ func keepalive(ctx context.Context, keptOut <-chan struct{}, conn *wsConn, every
 
 // socket is one connection's state.
 type socket struct {
-	h                      *Handler
-	r                      *http.Request
-	conn                   *wsConn
-	userID                 int64
-	browserID              string
-	announceWait, listWait time.Duration
+	h                                *Handler
+	r                                *http.Request
+	conn                             *wsConn
+	userID                           int64
+	browserID                        string
+	announceWait, listWait, stopWait time.Duration
 	// mu holds what the browser shares and withdraws apart from what revoke
 	// removes, which it decides on a list that may be old by then.
 	mu sync.Mutex
@@ -294,7 +298,7 @@ func newSocket(h *Handler, r *http.Request, conn *wsConn, userID int64, browserI
 	return &socket{h: h, r: r, conn: conn, userID: userID, browserID: browserID,
 		accepted: map[string]bool{}, unclaimed: map[string]bool{}, greeted: map[string]string{},
 		ended: map[string]past{}, withdrawn: map[string]past{}, last: map[string]string{},
-		announceWait: cmp.Or(h.announceWait, defaultAnnounceWait), listWait: cmp.Or(h.listWait, defaultListWait)}
+		announceWait: cmp.Or(h.announceWait, defaultAnnounceWait), listWait: cmp.Or(h.listWait, defaultListWait), stopWait: cmp.Or(h.stopWait, storeWait)}
 }
 
 func (s *socket) handle(ctx context.Context, f Frame) {
@@ -311,13 +315,21 @@ func (s *socket) handle(ctx context.Context, f Frame) {
 		delete(s.unanswered, f.Origin)
 		delete(s.accepted, f.Origin)
 		delete(s.ended, f.Origin)
-		if err := s.end(ctx, f.Origin); err != nil {
+		err := s.end(ctx, f.Origin)
+		// Tried for a while: a browser that shares nothing else has closed the
+		// socket, and sends no ping.
+		for until := time.Now().Add(s.stopWait); err != nil && time.Now().Before(until); err = s.end(ctx, f.Origin) {
+			time.Sleep(s.stopWait / 20)
+		}
+		if err != nil {
 			s.refuse(f.Origin, err)
 		}
+		before := s.withdrawn[f.Origin].workspaceID
 		// Timed once it is ended, which may take longer than the wait.
 		maps.DeleteFunc(s.withdrawn, func(_ string, p past) bool { return time.Since(p.at) >= s.announceWait })
 		if checkOrigin(f.Origin) == nil {
-			s.withdrawn[f.Origin] = past{time.Now(), s.last[f.Origin]}
+			// Withdrawn twice, it is still the same share.
+			s.withdrawn[f.Origin] = past{time.Now(), cmp.Or(s.last[f.Origin], before)}
 		}
 		delete(s.last, f.Origin)
 	case FramePing:
@@ -395,6 +407,9 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 	if s.ended[f.Origin].workspaceID != f.WorkspaceID {
 		delete(s.ended, f.Origin) // it has read the list
 	}
+	if checkOrigin(f.Origin) == nil {
+		s.last[f.Origin] = f.WorkspaceID
+	}
 	delete(s.unanswered, f.Origin)
 	delete(s.unclaimed, f.Origin)
 	s.mu.Unlock()
@@ -448,7 +463,6 @@ func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 		s.announced = map[string]int{}
 	}
 	s.announced[f.Origin]++
-	s.last[f.Origin] = f.WorkspaceID
 	known, made := s.accepted[f.Origin]
 	// One left unanswered was shared already.
 	made = made || again
@@ -756,7 +770,7 @@ func errTryAgain(err error) error {
 // https://host[:port], or http://localhost[:port], and nothing after.
 func checkOrigin(origin string) error {
 	u, err := url.Parse(origin)
-	if err != nil || u.Hostname() == "" || origin != u.Scheme+"://"+u.Host || u.Host != strings.ToLower(u.Host) {
+	if err != nil || len(origin) > maxOrigin || u.Hostname() == "" || origin != u.Scheme+"://"+u.Host || u.Host != strings.ToLower(u.Host) {
 		return errNotAnOrigin
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "localhost") {

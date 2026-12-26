@@ -156,7 +156,6 @@ func (m *memStore) Forget(_ context.Context, _ int64, origin, browserID string) 
 	if m.fail["Forget"] {
 		return errStore
 	}
-	delete(m.ends, origin+" "+browserID)
 	delete(m.holders, origin+" "+browserID)
 	return nil
 }
@@ -214,8 +213,8 @@ func newRig(t *testing.T, store *memStore, opts ...func(*Handler)) *rig {
 	h := &Handler{
 		Hub:   r.hub,
 		Store: store,
-		// A test shares again at once.
-		announceWait: time.Nanosecond,
+		// A test shares again at once, and has a stop fail.
+		announceWait: time.Nanosecond, stopWait: time.Nanosecond,
 		Auth: func(req *http.Request) (int64, error) {
 			if req.URL.Query().Get("ticket") != "good" {
 				return 0, errors.New("bad ticket")
@@ -1521,6 +1520,8 @@ func TestAToldBrowserEndsNoOthersShare(t *testing.T) {
 	if f := next(t, ws); f.Type != FrameRefused || f.Error != errStopped.Error() {
 		t.Fatalf("got %+v", f)
 	}
+	// Until it withdraws, it may not have heard: what it says moves nothing.
+	listedIn(t, ws, announce(origin, wsID), origin, elsewhere)
 	quiet(t, ws, Frame{Type: FrameWithdraw, Origin: origin})
 	if s, _ := store.get(origin); s.WorkspaceID != 71 {
 		t.Fatalf("the other browser's share: %+v", s)
@@ -1582,13 +1583,83 @@ func TestAnAnnounceOnItsWayAtAStop(t *testing.T) {
 	}
 }
 
+// A browser that shares nothing else closes the socket as it stops a site. A
+// store that fails then, and not for long, does not leave the site shared.
+func TestAFailedStopHoldsWithoutTheBrowser(t *testing.T) {
+	const origin = "https://site.example.com"
+	store := newMemStore()
+	r := newRig(t, store, func(h *Handler) { h.stopWait = 10 * time.Second })
+	ws, _ := r.dial(t)
+	listedIn(t, ws, announce(origin, wsID), origin, wsID)
+	fail := func(on bool) {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		store.fail["Delete"] = on
+	}
+	fail(true)
+	send(t, ws, Frame{Type: FrameWithdraw, Origin: origin})
+	ws.Close()
+	time.Sleep(50 * time.Millisecond)
+	if _, ok := store.get(origin); !ok {
+		t.Fatal("ended while the store fails")
+	}
+	fail(false)
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, ok := store.get(origin); !ok {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the stopped site was left shared")
+		}
+	}
+}
+
+// The share withdrawn is the last one announced, taken or not, and stays so
+// when the browser withdraws it twice.
+func TestTheShareWithdrawnIsTheLastAnnounced(t *testing.T) {
+	const origin = "https://site.example.com"
+	for name, tc := range map[string]struct {
+		unanswered bool
+		withdraws  int
+		into       string
+		want       bool
+	}{
+		"not answered about": {unanswered: true, withdraws: 1, into: elsewhere},
+		"withdrawn twice":    {withdraws: 2, into: wsID},
+		"then into another":  {withdraws: 2, into: elsewhere, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newMemStore()
+			var answer error
+			s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: store, announceWait: time.Hour, OnShare: func(int64, int64, string) {}, OnUnshare: func(int64, int64, string) {},
+				MayShare: func(context.Context, *http.Request, int64, int64) error { return answer }}, nil, &wsConn{closed: true}, testUser, "b1")
+			s.handle(t.Context(), announce(origin, wsID))
+			if tc.unanswered {
+				answer = authz.ErrUnavailable
+				s.handle(t.Context(), announce(origin, elsewhere))
+				answer = nil
+			}
+			for range tc.withdraws {
+				s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: origin})
+			}
+			s.handle(t.Context(), announce(origin, tc.into))
+			if got, ok := store.get(origin); ok != tc.want {
+				t.Errorf("shared %v %+v, want %v", ok, got, tc.want)
+			}
+		})
+	}
+}
+
 // What a browser withdraws is not kept: not what is no site, nor for longer
 // than an announce may be on its way.
 func TestWithdrawsAreNotKept(t *testing.T) {
 	s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: newMemStore(), announceWait: time.Nanosecond}, nil, &wsConn{closed: true}, testUser, "b1")
-	s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: strings.Repeat("x", 1000)})
-	if len(s.withdrawn) != 0 {
-		t.Errorf("kept what is no origin")
+	for _, origin := range []string{"x", "https://" + strings.Repeat("x", maxOrigin)} {
+		s.handle(t.Context(), announce(origin, wsID))
+		s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: origin})
+		if len(s.withdrawn)+len(s.last) != 0 {
+			t.Errorf("kept what is no origin")
+		}
 	}
 	for i := range 5 {
 		s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: "https://" + strings.Repeat("a", i+1) + ".example.com"})

@@ -76,7 +76,7 @@ func (s Store) Delete(ctx context.Context, userID int64, origin, browserID strin
 	return prev.WorkspaceID, deleted, err
 }
 
-// Forget leaves the browser no share of origin, and ends none.
+// Forget makes a share of origin no longer the browser's, and ends none.
 func (s Store) Forget(ctx context.Context, userID int64, origin, browserID string) error {
 	return s.Repo.ForgetSiteShare(ctx, userID, origin, browserID)
 }
