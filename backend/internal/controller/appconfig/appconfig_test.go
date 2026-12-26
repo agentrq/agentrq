@@ -957,4 +957,11 @@ func TestAnAddOnHeldOff(t *testing.T) {
 	if err != nil || strings.Contains(string(got.Changes), "enabled") || !strings.Contains(string(got.Changes), "google.clientId") {
 		t.Errorf("Rollback = %v, %v", got, err)
 	}
+	// Nor is one to a version it refuses, which undoes other settings too.
+	if past, err = c.Histories(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Rollback(ctx, entity.RollbackAppConfigurationRequest{Version: past.Histories[len(past.Histories)-1].Version, Reason: "why"}); err != nil {
+		t.Errorf("a rollback to a version it refuses: %v", err)
+	}
 }

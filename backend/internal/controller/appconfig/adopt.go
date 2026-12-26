@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	zlog "github.com/rs/zerolog/log"
 )
 
 // Two rows beside the blocks, encrypted like them, which are no block: they
@@ -52,11 +53,13 @@ type Adoption struct {
 // source's value and Copied is the one it kept: where that is nothing, it is
 // tried again even once the add-on has been on. Unset is the source's value
 // where nobody has set it, which nothing tells once yaml has dropped it.
+// In the order of their names, as decrypt gives a row back: otherwise every
+// start finds it changed and writes it.
 type adopted struct {
 	Copied  any  `json:"copied,omitempty"`
+	Off     bool `json:"off,omitempty"`
 	Own     bool `json:"own,omitempty"`
 	Refused bool `json:"refused,omitempty"`
-	Off     bool `json:"off,omitempty"`
 	Unset   any  `json:"unset,omitempty"`
 }
 
@@ -364,6 +367,7 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 	if len(blocks) == 0 && !c.ranBefore {
 		return nil
 	}
+	unrecorded := map[string]error{}
 	own := func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
 		stored, err := c.decrypt(rows)
 		if err != nil {
@@ -384,7 +388,14 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 		}
 		// One that refuses what is stored loaded something else: another
 		// instance, still without its env var, has stored this since.
-		ran := slices.DeleteFunc(slices.Clone(blocks), func(block string) bool { return c.refusedOn(block, config) != nil })
+		clear(unrecorded)
+		ran := slices.DeleteFunc(slices.Clone(blocks), func(block string) bool {
+			err := c.refusedOn(block, config)
+			if err != nil {
+				unrecorded[block] = err
+			}
+			return err != nil
+		})
 		for _, block := range ran {
 			if state[block] == nil {
 				state[block] = map[string]adopted{}
@@ -413,6 +424,9 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 				}
 			}
 		}
+		if len(state) == 0 {
+			return nil, nil
+		}
 		return c.changedRow(nil, stored, adoptedKey, state), nil
 	}
 	// Every start with the add-on on comes here, and most find it recorded:
@@ -421,10 +435,15 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 	if err != nil {
 		return fmt.Errorf("read config: %w", err)
 	}
-	if changed, err := own(rows); err != nil || len(changed) == 0 {
-		return err
+	changed, err := own(rows)
+	if err == nil && len(changed) > 0 {
+		err = c.repo.Change(ctx, own)
 	}
-	return c.repo.Change(ctx, own)
+	for block, reason := range unrecorded {
+		zlog.Warn().Str("block", block).Err(reason).
+			Msg("config: the add-on refuses the config now stored, so it is not recorded as on: a later start may hold it off rather than stop")
+	}
+	return err
 }
 
 // rollBackAdoptions gives state what the adoptions into block had copied in a

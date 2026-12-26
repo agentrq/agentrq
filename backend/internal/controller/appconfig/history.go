@@ -151,6 +151,8 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 	if len(changed) == 0 {
 		return nil, &entity.AppConfigurationError{Message: errSameAsCurrent.Error()}
 	}
+	// A held add-on is not checked as on, as a save of its block is: a rollback
+	// undoes other settings too, and must not fail for it.
 	next, err := c.overlay(stored)
 	if err == nil {
 		err = c.check(next)

@@ -1399,12 +1399,55 @@ func TestAnAddOnOffAgainIsRecorded(t *testing.T) {
 		want string
 	}{
 		{[]string{"authn"}, `{"authn":{"":{"own":true}}}`},
-		{nil, `{"authn":{"":{"own":true,"off":true}}}`},
+		{nil, `{"authn":{"":{"off":true,"own":true}}}`},
 		{[]string{"authn"}, `{"authn":{"":{"own":true}}}`},
 	} {
 		start(step.on...)
 		if got := plainRows(t, db)[adoptedKey]; got != step.want {
 			t.Fatalf("with %v on, adopted = %s, want %s", step.on, got, step.want)
+		}
+		// Recorded, it is written no more: a new nonce fails a save in flight.
+		var before, after model.AppConfiguration
+		db.First(&before, "config_key = ?", adoptedKey)
+		start(step.on...)
+		db.First(&after, "config_key = ?", adoptedKey)
+		if before.Nonce == "" || before.Nonce != after.Nonce {
+			t.Fatalf("with %v on again, the record was written again", step.on)
+		}
+	}
+}
+
+// One that refuses the config now stored is not recorded as on, and the log
+// says so.
+func TestAnAddOnThatRefusesWhatIsStoredIsNotRecorded(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	refuses := false
+	c, err := New(Params{DB: dbConn{db}, Base: testBase(t, withGoogle+authnBlock), Key: testKey, Check: func(config.Service) error { return nil },
+		CheckAddOn: func(string, config.Service) error {
+			if refuses {
+				return errors.New("half a client")
+			}
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustLoad(t, c)
+	var log bytes.Buffer
+	before := zlog.Logger
+	zlog.Logger = zerolog.New(&log)
+	defer func() { zlog.Logger = before }()
+	refuses = true
+	if err := c.AddOnsOn(ctx, []string{"authn"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := plainRows(t, db)[adoptedKey]; ok {
+		t.Errorf("recorded: %s", got)
+	}
+	for _, want := range []string{`"block":"authn"`, "half a client", "not recorded"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log lacks %s: %s", want, log.String())
 		}
 	}
 }
