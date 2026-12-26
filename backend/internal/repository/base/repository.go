@@ -243,6 +243,7 @@ type Repository interface {
 	// workspace. Unique on (user, origin): one site, one workspace.
 	UpsertSiteShare(ctx context.Context, s model.SiteShare, made bool) (model.SiteShare, error)
 	DeleteSiteShare(ctx context.Context, userID int64, origin, browserID string) (bool, error)
+	ForgetSiteShare(ctx context.Context, userID int64, origin, browserID string) error
 	DeleteSiteShareAsFiled(ctx context.Context, userID int64, origin, browserID string, workspaceID int64) (bool, error)
 	ListSiteSharesForWorkspace(ctx context.Context, workspaceID, userID int64) ([]model.SiteShare, error)
 	ListSiteSharesForUser(ctx context.Context, userID int64) ([]model.SiteShare, error)
@@ -803,6 +804,10 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 		return err
 	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.SiteShare{}).Error; err != nil {
+		return err
+	}
+	// Made into a fork, a share is its parent's from now on.
+	if err := tx.Model(&model.SiteShare{}).Where("fork_workspace_id = ?", id).UpdateColumn("fork_workspace_id", 0).Error; err != nil {
 		return err
 	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.ForkFolder{}).Error; err != nil {

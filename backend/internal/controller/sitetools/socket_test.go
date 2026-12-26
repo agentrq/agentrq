@@ -48,6 +48,7 @@ type memStore struct {
 	gone    int64            // a workspace that has no row
 	holders map[string]bool  // "origin browser" that has had it accepted
 	ends    map[string]int64 // "origin browser" not told that its share there is over
+	slow    time.Duration    // what Delete takes
 }
 
 func newMemStore() *memStore {
@@ -133,6 +134,7 @@ func (m *memStore) Delete(_ context.Context, userID int64, origin, browserID str
 	if m.fail["Delete"] {
 		return 0, false, errStore
 	}
+	time.Sleep(m.slow)
 	s, ok := m.shares[origin]
 	if ok = ok && (s.BrowserID == browserID || m.holders[origin+" "+browserID]); ok {
 		m.end(origin)
@@ -140,6 +142,17 @@ func (m *memStore) Delete(_ context.Context, userID int64, origin, browserID str
 	}
 	delete(m.ends, origin+" "+browserID)
 	return s.WorkspaceID, ok, nil
+}
+
+func (m *memStore) Forget(_ context.Context, _ int64, origin, browserID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail["Forget"] {
+		return errStore
+	}
+	delete(m.ends, origin+" "+browserID)
+	delete(m.holders, origin+" "+browserID)
+	return nil
 }
 
 func (m *memStore) Revoke(_ context.Context, s Share) (bool, error) {
@@ -1474,6 +1487,109 @@ func TestAnEndedShareIsRefusedAtAPing(t *testing.T) {
 			quiet(t, ws, Frame{Type: FrameWithdraw, Origin: origin})
 			listedIn(t, ws, announce(origin, wsID), origin, wsID)
 		})
+	}
+}
+
+// Told that its share was moved, a browser withdraws the one it still showed.
+// That ends nothing of the browser that moved it.
+func TestAToldBrowserEndsNoOthersShare(t *testing.T) {
+	const origin = "https://both.example.com"
+	store := newMemStore()
+	store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2"}
+	store.holders[origin+" b1"] = true
+	if _, _, err := store.Upsert(t.Context(), Share{UserID: testUser, WorkspaceID: 71, Origin: origin, BrowserID: "b2"}, false); err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, store, func(h *Handler) { h.listWait = time.Nanosecond })
+	ws, _ := r.dial(t)
+	listedIn(t, ws, announce(origin, wsID), origin, elsewhere)
+	fail := func(on bool) {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		store.fail["Forget"] = on
+	}
+	fail(true)
+	quiet(t, ws, Frame{Type: FramePing}) // told once that is stored
+	fail(false)
+	send(t, ws, Frame{Type: FramePing})
+	if f := next(t, ws); f.Type != FrameRefused || f.Error != errStopped.Error() {
+		t.Fatalf("got %+v", f)
+	}
+	quiet(t, ws, Frame{Type: FrameWithdraw, Origin: origin})
+	if s, _ := store.get(origin); s.WorkspaceID != 71 {
+		t.Fatalf("the other browser's share: %+v", s)
+	}
+}
+
+// One that has followed the list, to where the add-on does not answer yet, is
+// told nothing, and its Stop sharing ends the share.
+func TestABrowserThatFollowedKeepsItsStop(t *testing.T) {
+	const origin = "https://both.example.com"
+	store := newMemStore()
+	store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2"}
+	store.holders[origin+" b1"] = true
+	if _, _, err := store.Upsert(t.Context(), Share{UserID: testUser, WorkspaceID: 71, Origin: origin, BrowserID: "b2"}, false); err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, store, func(h *Handler) {
+		h.listWait = time.Nanosecond
+		h.MayShare = func(_ context.Context, _ *http.Request, _, workspaceID int64) error {
+			if workspaceID == 71 {
+				return authz.ErrUnavailable
+			}
+			return nil
+		}
+	})
+	ws, _ := r.dial(t)
+	listedIn(t, ws, announce(origin, wsID), origin, elsewhere)
+	quiet(t, ws, announce(origin, elsewhere))
+	quiet(t, ws, Frame{Type: FramePing})
+	quiet(t, ws, Frame{Type: FrameWithdraw, Origin: origin})
+	if s, ok := store.get(origin); ok {
+		t.Fatalf("still shared: %+v", s)
+	}
+}
+
+// An announce on its way as the person stops the site shares nothing, however
+// long the stop takes. One into another workspace is the person's next share.
+func TestAnAnnounceOnItsWayAtAStop(t *testing.T) {
+	const origin = "https://site.example.com"
+	for name, tc := range map[string]struct {
+		into string
+		want int64
+	}{"the same share": {into: wsID}, "another": {into: elsewhere, want: 71}} {
+		t.Run(name, func(t *testing.T) {
+			store := newMemStore()
+			store.slow = 300 * time.Millisecond
+			r := newRig(t, store, func(h *Handler) { h.announceWait = 250 * time.Millisecond })
+			ws, _ := r.dial(t)
+			listedIn(t, ws, announce(origin, wsID), origin, wsID)
+			send(t, ws, Frame{Type: FrameWithdraw, Origin: origin})
+			send(t, ws, announce(origin, tc.into))
+			if f := next(t, ws); f.Type != FrameShares {
+				t.Fatalf("got %+v, want the list", f)
+			}
+			if s, _ := store.get(origin); s.WorkspaceID != tc.want {
+				t.Errorf("shared into %d, want %d", s.WorkspaceID, tc.want)
+			}
+		})
+	}
+}
+
+// What a browser withdraws is not kept: not what is no site, nor for longer
+// than an announce may be on its way.
+func TestWithdrawsAreNotKept(t *testing.T) {
+	s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: newMemStore(), announceWait: time.Nanosecond}, nil, &wsConn{closed: true}, testUser, "b1")
+	s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: strings.Repeat("x", 1000)})
+	if len(s.withdrawn) != 0 {
+		t.Errorf("kept what is no origin")
+	}
+	for i := range 5 {
+		s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: "https://" + strings.Repeat("a", i+1) + ".example.com"})
+		time.Sleep(time.Microsecond)
+	}
+	if len(s.withdrawn) > 1 || len(s.last) != 0 {
+		t.Errorf("kept %v, %v", s.withdrawn, s.last)
 	}
 }
 

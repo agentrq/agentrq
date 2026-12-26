@@ -76,6 +76,11 @@ func (s Store) Delete(ctx context.Context, userID int64, origin, browserID strin
 	return prev.WorkspaceID, deleted, err
 }
 
+// Forget leaves the browser no share of origin, and ends none.
+func (s Store) Forget(ctx context.Context, userID int64, origin, browserID string) error {
+	return s.Repo.ForgetSiteShare(ctx, userID, origin, browserID)
+}
+
 // Revoke removes sh only while it is still as listed: another browser may
 // have announced the site since.
 func (s Store) Revoke(ctx context.Context, sh entity.SiteShare) (bool, error) {

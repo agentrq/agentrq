@@ -51,6 +51,9 @@ type Store interface {
 	// Delete reports the workspace the deleted share was in. A browser that
 	// never had the share accepted leaves it.
 	Delete(ctx context.Context, userID int64, origin, browserID string) (workspaceID int64, deleted bool, err error)
+	// Forget is for a browser told that its share is over: another browser's
+	// is not its own, and what it announces next is new.
+	Forget(ctx context.Context, userID int64, origin, browserID string) error
 	// Revoke removes s only while it is still that browser's and in that
 	// workspace.
 	Revoke(ctx context.Context, s Share) (deleted bool, err error)
@@ -261,23 +264,32 @@ type socket struct {
 	// under mu, and whether each was listed since: the browser then knows it as
 	// made.
 	accepted map[string]bool
-	// ended is when an announce was last found out of date, by origin, under
-	// mu. The browser drops a share it knows as made once it reads the list,
-	// and withdraws it; one that does not is told at a ping.
-	ended map[string]time.Time
-	// withdrawn is when each origin was, under mu: an announce already on its
-	// way then is not a new share.
-	withdrawn map[string]time.Time
+	// ended are the last announces found out of date, by origin, under mu. The
+	// browser drops or moves a share it knows as made once it reads the list,
+	// and says so; one that does not is told at a ping.
+	ended map[string]past
+	// withdrawn are the origins withdrawn within announceWait, under mu: an
+	// announce of the same share already on its way then is not a new one.
+	withdrawn map[string]past
+	// last is the workspace each origin was last announced for, under mu.
+	last map[string]string
 	// unclaimed are the shares the browser has not announced since it was told
 	// of them on connecting, or stopped and could not be ended, under mu. The
 	// Store leaves those it never had.
 	unclaimed map[string]bool
 }
 
+// past is what was over at a time: a share into workspaceID, or "" for one the
+// browser has not announced on this socket.
+type past struct {
+	at          time.Time
+	workspaceID string
+}
+
 func newSocket(h *Handler, r *http.Request, conn *wsConn, userID int64, browserID string) *socket {
 	return &socket{h: h, r: r, conn: conn, userID: userID, browserID: browserID,
 		accepted: map[string]bool{}, unclaimed: map[string]bool{},
-		ended: map[string]time.Time{}, withdrawn: map[string]time.Time{},
+		ended: map[string]past{}, withdrawn: map[string]past{}, last: map[string]string{},
 		announceWait: cmp.Or(h.announceWait, defaultAnnounceWait), listWait: cmp.Or(h.listWait, defaultListWait)}
 }
 
@@ -295,10 +307,15 @@ func (s *socket) handle(ctx context.Context, f Frame) {
 		delete(s.unanswered, f.Origin)
 		delete(s.accepted, f.Origin)
 		delete(s.ended, f.Origin)
-		s.withdrawn[f.Origin] = time.Now()
 		if err := s.end(ctx, f.Origin); err != nil {
 			s.refuse(f.Origin, err)
 		}
+		// Timed once it is ended, which may take longer than the wait.
+		maps.DeleteFunc(s.withdrawn, func(_ string, p past) bool { return time.Since(p.at) >= s.announceWait })
+		if checkOrigin(f.Origin) == nil {
+			s.withdrawn[f.Origin] = past{time.Now(), s.last[f.Origin]}
+		}
+		delete(s.last, f.Origin)
 	case FramePing:
 		// It has announced all it shares by now: the rest was stopped while it
 		// had no connection, or when the store failed.
@@ -316,12 +333,24 @@ func (s *socket) settle(ctx context.Context) {
 	for origin := range s.unclaimed {
 		_ = s.end(ctx, origin) // asked again at the next ping
 	}
-	for origin, at := range s.ended {
-		if time.Since(at) > s.listWait {
+	for origin, p := range s.ended {
+		if time.Since(p.at) > s.listWait && s.forget(ctx, origin) {
 			delete(s.ended, origin)
 			s.refuse(origin, errStopped)
 		}
 	}
+}
+
+// forget leaves this browser no share of origin, so that the withdraw it
+// answers a refusal with ends no other browser's; s.mu is held.
+func (s *socket) forget(ctx context.Context, origin string) bool {
+	ctx, cancel := context.WithTimeout(ctx, storeWait)
+	defer cancel()
+	err := s.h.Store.Forget(ctx, s.userID, origin, s.browserID)
+	if err != nil {
+		log.Warn().Err(err).Int64("user_id", s.userID).Msg("[sitetools] forget")
+	}
+	return err == nil // else at the next ping
 }
 
 // end removes the share of origin, if this browser has had it; s.mu is held.
@@ -342,10 +371,13 @@ func (s *socket) end(ctx context.Context, origin string) error {
 
 func (s *socket) announce(ctx context.Context, f Frame) error {
 	s.mu.Lock()
-	if time.Since(s.withdrawn[f.Origin]) < s.announceWait {
+	if p := s.withdrawn[f.Origin]; time.Since(p.at) < s.announceWait && (p.workspaceID == "" || p.workspaceID == f.WorkspaceID) {
 		defer s.mu.Unlock()
-		s.outOfDate(ctx, f.Origin)
+		s.outOfDate(ctx, &f)
 		return nil
+	}
+	if s.ended[f.Origin].workspaceID != f.WorkspaceID {
+		delete(s.ended, f.Origin) // it has read the list
 	}
 	delete(s.unanswered, f.Origin)
 	delete(s.unclaimed, f.Origin)
@@ -400,6 +432,7 @@ func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 		s.announced = map[string]int{}
 	}
 	s.announced[f.Origin]++
+	s.last[f.Origin] = f.WorkspaceID
 	known, made := s.accepted[f.Origin]
 	// One left unanswered was shared already.
 	made = made || again
@@ -414,7 +447,7 @@ func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 	}, made)
 	if errors.Is(err, ErrEnded) {
 		delete(s.unanswered, f.Origin)
-		s.outOfDate(ctx, f.Origin)
+		s.outOfDate(ctx, f)
 		return nil
 	}
 	if err != nil {
@@ -444,10 +477,10 @@ func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 	return nil
 }
 
-// outOfDate answers an announce of a share that is over with what is shared;
+// outOfDate answers f, an announce of a share that is over with what is shared;
 // s.mu is held.
-func (s *socket) outOfDate(ctx context.Context, origin string) {
-	s.ended[origin] = time.Now()
+func (s *socket) outOfDate(ctx context.Context, f *Frame) {
+	s.ended[f.Origin] = past{time.Now(), f.WorkspaceID}
 	if err := s.sendShares(ctx); err != nil {
 		log.Warn().Err(err).Int64("user_id", s.userID).Msg("[sitetools] shares")
 	}

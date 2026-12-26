@@ -8,7 +8,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
+	"slices"
 	"strings"
 
 	"gorm.io/gorm"
@@ -19,7 +19,7 @@ import (
 
 // ErrSiteShareEnded is an announce of a share that was ended or moved in
 // another browser, by one that has not been told.
-var ErrSiteShareEnded = errors.New("the site's share has ended")
+const ErrSiteShareEnded err = "the site's share has ended"
 
 // UpsertSiteShare stores the share of s.Origin for s.UserID, replacing any
 // earlier one. The always-allowed tools survive only while the workspace stays
@@ -29,8 +29,9 @@ var ErrSiteShareEnded = errors.New("the site's share has ended")
 // holders.
 //
 // It is ErrSiteShareEnded, and nothing is stored, when the browser names a
-// share that ended or moved without its knowing, or with made, for one known
-// to be shared already, when there is none any more.
+// share that ended or moved without its knowing. So it is with made, for a
+// site shared there already, when it no longer is and the browser has not had
+// the share it is now.
 func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare, made bool) (model.SiteShare, error) {
 	s.Holders = "," + s.BrowserID + ","
 	var got model.SiteShare
@@ -42,7 +43,7 @@ func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare, mad
 			return err
 		}
 		moved := len(prev) > 0 && sharedInto(prev[0]) != sharedInto(s)
-		if made && len(prev) == 0 {
+		if made && (len(prev) == 0 || prev[0].WorkspaceID != s.WorkspaceID && !slices.Contains(holders(prev[0]), s.BrowserID)) {
 			return ErrSiteShareEnded
 		}
 		var untold []model.SiteShareEnd
@@ -50,7 +51,7 @@ func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare, mad
 			return err
 		}
 		if len(untold) > 0 {
-			if (moved || len(prev) == 0) && untold[0].WorkspaceID == sharedInto(s) {
+			if (moved || len(prev) == 0) && slices.ContainsFunc(untold, func(e model.SiteShareEnd) bool { return e.WorkspaceID == sharedInto(s) }) {
 				return ErrSiteShareEnded
 			}
 			if err := tx.Delete(&untold).Error; err != nil {
@@ -83,12 +84,17 @@ func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare, mad
 // sharedInto is the workspace the browsers that have s announce.
 func sharedInto(s model.SiteShare) int64 { return cmp.Or(s.ForkWorkspaceID, s.WorkspaceID) }
 
+// holders are the browsers that have s.
+func holders(s model.SiteShare) []string {
+	return append(strings.FieldsFunc(s.Holders, func(r rune) bool { return r == ',' }), s.BrowserID)
+}
+
 // endForOthers notes for each browser that has s, but browserID, that it is
-// over. One not told of an earlier end still announces that one.
+// over, beside what else it has not been told.
 func endForOthers(tx *gorm.DB, s model.SiteShare, browserID string) error {
 	var ends []model.SiteShareEnd
-	for _, holder := range append(strings.Split(s.Holders, ","), s.BrowserID) {
-		if holder != "" && holder != browserID {
+	for _, holder := range holders(s) {
+		if holder != browserID {
 			ends = append(ends, model.SiteShareEnd{UserID: s.UserID, Origin: s.Origin, BrowserID: holder, WorkspaceID: sharedInto(s)})
 		}
 	}
@@ -117,6 +123,21 @@ func (r *repository) DeleteSiteShare(ctx context.Context, userID int64, origin, 
 		return tx.Where("user_id = ? AND origin = ? AND browser_id = ?", userID, origin, browserID).Delete(&model.SiteShareEnd{}).Error
 	})
 	return err == nil && len(ended) > 0, err
+}
+
+// ForgetSiteShare is for a browser told that its share of origin ended or
+// moved: it has none any more, not the one another browser has now either, and
+// what it announces next is new.
+func (r *repository) ForgetSiteShare(ctx context.Context, userID int64, origin, browserID string) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		holder := "," + browserID + ","
+		err := tx.Model(&model.SiteShare{}).Where("user_id = ? AND origin = ? AND browser_id <> ? AND holders LIKE ?", userID, origin, browserID, "%"+holder+"%").
+			UpdateColumn("holders", gorm.Expr("REPLACE(holders, ?, '')", holder)).Error
+		if err != nil {
+			return err
+		}
+		return tx.Where("user_id = ? AND origin = ? AND browser_id = ?", userID, origin, browserID).Delete(&model.SiteShareEnd{}).Error
+	})
 }
 
 // DeleteSiteShareAsFiled removes the user's share of origin only while it is

@@ -215,6 +215,7 @@ func TestSiteShareRepository_EveryStatementFailure(t *testing.T) {
 			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-1")
 			return err
 		}},
+		{"forget", func(r Repository) error { return r.ForgetSiteShare(ctx, ssUser, ssOrigin, "browser-2") }},
 		{"delete of another's too", func(r Repository) error {
 			theirs := share(2, ssUser, ssWS, ssOrigin)
 			theirs.BrowserID = "browser-2"
@@ -387,6 +388,8 @@ type ssStep struct {
 	made    bool
 	want    int64 // where the site is shared then, 0 for not
 	refused bool  // ErrSiteShareEnded
+	forget  bool  // told of the end instead
+	gone    int64 // instead, this fork is deleted
 }
 
 // A browser not told that its share was ended or moved in another one changes
@@ -396,7 +399,7 @@ func TestSiteShareEnds(t *testing.T) {
 	ctx := context.Background()
 	const a, b, c, one, two, three = "b-a", "b-b", "b-c", ssWS, ssWS2, int64(498041479541817999)
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.SiteShare{}, &model.SiteShareEnd{}); err != nil {
+		if err := db.AutoMigrate(model.Migrated()...); err != nil {
 			t.Fatal(err)
 		}
 		both := []ssStep{{browser: a, into: one, want: one}, {browser: b, into: one, want: one}}
@@ -409,7 +412,17 @@ func TestSiteShareEnds(t *testing.T) {
 				{browser: a, into: two, want: two}, {browser: a, into: one, want: one}},
 			"moved twice": {{browser: b, into: two, want: two}, {browser: b, into: three, want: three},
 				{browser: a, into: one, want: three, refused: true}, {browser: a, into: three, want: three}},
-			"moved and back": {{browser: b, into: two, want: two}, {browser: b, into: one, want: one}, {browser: a, into: one, want: one}},
+			"moved, then stopped, and known only from a list": {{browser: b, into: two, want: two}, {browser: b},
+				{browser: a, into: two, refused: true}, {browser: a, into: one, refused: true}},
+			"moved, and told": {{browser: b, into: two, want: two}, {browser: a, forget: true, want: two}, {browser: a, want: two},
+				{browser: a, into: one, want: one}},
+			"moved, and the last to announce told": {{browser: b, forget: true, want: one}, {browser: b}},
+			"stopped, and told":                    {{browser: a}, {browser: b, forget: true}, {browser: b, into: one, want: one}},
+			"moved into a fork that is gone": {{browser: b, into: one, fork: two, want: one}, {gone: two, want: one},
+				{browser: a, into: one, want: one}},
+			"made, and moved":             {{browser: b, into: two, want: two}, {browser: c, into: one, made: true, want: two, refused: true}},
+			"made, and moved into a fork": {{browser: b, into: one, fork: two, want: one}, {browser: c, into: one, made: true, want: one}},
+			"moved and back":              {{browser: b, into: two, want: two}, {browser: b, into: one, want: one}, {browser: a, into: one, want: one}},
 			"moved into a fork": {{browser: b, into: one, fork: two, want: one}, {browser: a, into: one, want: one, refused: true},
 				{browser: a, into: one, fork: two, want: one}},
 			"moved, then stopped":                     {{browser: b, into: two, want: two}, {browser: b}, {browser: a, into: one, refused: true}},
@@ -429,7 +442,16 @@ func TestSiteShareEnds(t *testing.T) {
 				upsert(t, r, theirs)
 				for n, step := range append(slices.Clone(both), steps...) {
 					var err error
-					if step.into == 0 {
+					if step.gone != 0 {
+						err = db.Transaction(func(tx *gorm.DB) error {
+							if err := tx.Create(&model.Workspace{ID: step.gone, UserID: ssUser, Name: "fork", ForkOfID: one}).Error; err != nil {
+								return err
+							}
+							return deleteWorkspaceRows(tx, step.gone, ssUser)
+						})
+					} else if step.forget {
+						err = r.ForgetSiteShare(ctx, ssUser, ssOrigin, step.browser)
+					} else if step.into == 0 {
 						_, err = r.DeleteSiteShare(ctx, ssUser, ssOrigin, step.browser)
 					} else {
 						s := share(int64(n+1), ssUser, step.into, ssOrigin)

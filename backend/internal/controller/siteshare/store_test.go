@@ -242,3 +242,11 @@ func TestStoreRevoke(t *testing.T) {
 		t.Fatalf("Revoke = %v, %v", deleted, err)
 	}
 }
+
+func TestStoreForget(t *testing.T) {
+	s, repo, _ := newStore(t)
+	repo.EXPECT().ForgetSiteShare(gomock.Any(), int64(7), "https://a.com", "b1").Return(errRepo)
+	if err := s.Forget(context.Background(), 7, "https://a.com", "b1"); !errors.Is(err, errRepo) {
+		t.Fatal(err)
+	}
+}

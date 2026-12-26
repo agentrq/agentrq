@@ -37,6 +37,6 @@ type SiteShareEnd struct {
 	Origin    string `gorm:"type:varchar(255);primaryKey"`
 	BrowserID string `gorm:"type:varchar(64);primaryKey"`
 	// WorkspaceID is the one the browser announces: a fork's own.
-	WorkspaceID int64     `gorm:"not null;index"`
+	WorkspaceID int64     `gorm:"primaryKey;autoIncrement:false;index"`
 	CreatedAt   time.Time `gorm:"not null"`
 }
