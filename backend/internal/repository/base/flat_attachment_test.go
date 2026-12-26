@@ -315,6 +315,18 @@ func TestCountRuns(t *testing.T) {
 	})
 }
 
+func TestCheckTaskOwner(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		mustCreate(t, db, &model.Task{ID: 1, UserID: 10, WorkspaceID: 1}, &model.Task{ID: 2, UserID: 20, WorkspaceID: 2})
+		for id, want := range map[int64]error{1: nil, 2: ErrNotFound, 3: ErrNotFound} {
+			if err := r.CheckTaskOwner(context.Background(), id, 10); !errors.Is(err, want) {
+				t.Errorf("task %d: %v, want %v", id, err, want)
+			}
+		}
+	})
+}
+
 // Two servers starting on one database at once both record the older files.
 func TestClaimFlatAttachments_TwoStartsAtOnce(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
