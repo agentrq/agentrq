@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -25,13 +26,20 @@ const ErrSiteShareEnded err = "the site's share has ended"
 // latest: nothing is stored.
 const ErrSiteConnectionOld err = "the browser has connected again since"
 
+// maxSiteConnectDelay is more than a connect can be stored late by: a stored
+// id further ahead than this is from a clock that ran ahead, and is replaced.
+const maxSiteConnectDelay = time.Minute
+
 // ConnectSiteBrowser makes a connection its browser's latest. It is
-// ErrSiteConnectionOld when a later one is, ids being in the order of time.
+// ErrSiteConnectionOld when a later one is, ids being in the order of time:
+// they hold their milliseconds from bit 23 up.
 func (r *repository) ConnectSiteBrowser(ctx context.Context, by model.SiteBrowser) error {
 	res := r.conn(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}, {Name: "browser_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"connection_id", "updated_at"}),
-		Where:     clause.Where{Exprs: []clause.Expression{gorm.Expr("site_browsers.connection_id < excluded.connection_id")}},
+		Where: clause.Where{Exprs: []clause.Expression{gorm.Expr(
+			"site_browsers.connection_id < excluded.connection_id OR site_browsers.connection_id > excluded.connection_id + ?",
+			maxSiteConnectDelay.Milliseconds()<<23)}},
 	}).Create(&by)
 	if res.Error == nil && res.RowsAffected == 0 {
 		return ErrSiteConnectionOld

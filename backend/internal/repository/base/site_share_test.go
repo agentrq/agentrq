@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
@@ -586,6 +587,39 @@ func TestSiteBrowser_OnlyTheLatestConnectionWrites(t *testing.T) {
 				if !errors.Is(err, ErrSiteConnectionOld) {
 					t.Errorf("%+v: write %d: %v", by, n, err)
 				}
+			}
+		}
+	})
+}
+
+// An id from a clock that ran ahead does not refuse the browser for as long as
+// it was ahead. One made a little later than this connection still does.
+func TestConnectSiteBrowser_AfterAClockThatRanAhead(t *testing.T) {
+	ctx := context.Background()
+	ids, err := idgen.New(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if err := db.AutoMigrate(&model.SiteBrowser{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			ahead time.Duration
+			want  error
+		}{{3 * time.Hour, nil}, {61 * time.Second, nil}, {59 * time.Second, ErrSiteConnectionOld}} {
+			by := model.SiteBrowser{UserID: ssUser, BrowserID: tc.ahead.String(), ConnectionID: ids.NextID()}
+			early := by
+			early.ConnectionID += tc.ahead.Milliseconds() << 23
+			if err := r.ConnectSiteBrowser(ctx, early); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.ConnectSiteBrowser(ctx, by); !errors.Is(err, tc.want) {
+				t.Errorf("%s ahead: %v, want %v", tc.ahead, err, tc.want)
+			}
+			// What the clock that ran ahead numbered writes no more.
+			if _, err := r.DeleteSiteShare(ctx, early, ssOrigin); tc.want == nil && !errors.Is(err, ErrSiteConnectionOld) {
+				t.Errorf("%s ahead, a write by the replaced one: %v", tc.ahead, err)
 			}
 		}
 	})
