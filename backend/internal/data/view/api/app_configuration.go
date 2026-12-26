@@ -23,6 +23,9 @@ type (
 		// SecretsRenewed names the secrets the server made anew at its start, as
 		// they were blank or an example from a guide; never their values.
 		SecretsRenewed []string `json:"secretsRenewed,omitempty"`
+		// PublishedEncryptionKey, on the auth block, is a server that encrypts
+		// with the built-in key or a guide's example.
+		PublishedEncryptionKey bool `json:"publishedEncryptionKey,omitempty"`
 		// Env is the block's settings set in env vars, which a save can't
 		// change; absent for most blocks.
 		Env map[string]any `json:"env,omitempty"`

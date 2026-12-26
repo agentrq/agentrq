@@ -126,7 +126,7 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			oidc.ClientSecret, oidc.Nonce = seal("oidc")
 			db := cfg.DB.Conn(ctx)
 			// An agent that keeps running throughout.
-			agent := model.Session{ID: 1, UserID: 1, MachineID: 1, WorkspaceID: 1, Status: "running", TokenKey: newStartAgain(cfg, nil).tokenKey()}
+			agent := model.Session{ID: 1, UserID: 1, MachineID: 1, WorkspaceID: 1, Status: "running", TokenKey: newRestarter(cfg, nil, nil).TokenKey()}
 			for _, row := range []any{&link, &conn, &oidc, &model.HookRegistration{ID: 1, Name: "h", Inputs: hookInputs, Routes: "{}"}, &vaultItem{ID: 1, Secret: vaulted}, &agent} {
 				if err := db.Create(row).Error; err != nil {
 					t.Fatal(err)
@@ -136,7 +136,7 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			// Its secret is the same one, so no start is to start it again.
 			keepsRunning := func(cfg Config) {
 				t.Helper()
-				key := newStartAgain(cfg, nil).tokenKey()
+				key := newRestarter(cfg, nil, nil).TokenKey()
 				stale, err := base.New(cfg.DB).StaleSessions(ctx, 1, 1, key, time.Time{})
 				var got model.Session
 				if err == nil {
@@ -568,6 +568,8 @@ func TestTheOtherKeyGoesWhereTheKeyGoes(t *testing.T) {
 			return true
 		})
 	}
+	// The built-in key stands in for the current one only.
+	key = slices.DeleteFunc(key, func(name string) bool { return name == "built_in_key.go" })
 	if len(key) < 7 || !slices.Equal(key, other) {
 		t.Errorf("the key is used in %v, the other one in %v", key, other)
 	}

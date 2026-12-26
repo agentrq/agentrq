@@ -31,6 +31,9 @@ const (
 	// ErrForeignAddOn is an add-on's sealed value in a database this server
 	// is built without the add-on for.
 	ErrForeignAddOn err = "the database holds encrypted values of an add-on this server is built without, so nothing was changed: run the command with the server that has the add-on"
+	// ErrKeyLost is a server started without the key of its own that it ran
+	// with.
+	ErrKeyLost err = "AGENTRQ_SECRETS_ENCRYPTION_KEY is not set, and what this server has stored was encrypted with a key of its own: set that key, or if it is lost, a new one from openssl rand -hex 16, and connect Slack and GitLab again"
 	// ErrUndeclaredColumn is an add-on's sealed value in a column its Sealed
 	// does not name.
 	ErrUndeclaredColumn err = "an add-on of this server keeps an encrypted value in a column it does not declare, so nothing was changed: upgrade the server"

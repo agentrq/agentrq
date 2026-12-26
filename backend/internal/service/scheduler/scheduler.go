@@ -188,6 +188,11 @@ func (s *scheduler) startOneTime(ctx context.Context, t model.Task, at time.Time
 	t.Body = s.runBody(ctx, t, t.ID)
 	t.CreatedAt = at
 	t.UpdatedAt = time.Now()
+	if t.ParentID != 0 {
+		// Filed under a task, it is no run of it: a whole minute would take
+		// the parent's own run of that minute in idx_tasks_cron_run.
+		t.CreatedAt = t.UpdatedAt
+	}
 
 	started, err := s.repo.SystemStartOneTimeTask(ctx, t)
 	if err != nil {

@@ -188,6 +188,39 @@ linters:
           deny:
             - pkg: gorm.io/gorm
               desc: "SQL belongs in a repository"
+        # A file in app that works on data is doing more than wiring: its
+        # decisions belong in a controller.
+        app-entities:
+          files:
+            - "**/internal/app/**"
+            - "!$test"
+            - "!**/internal/app/acp.go"
+            - "!**/internal/app/addon_events.go"
+            - "!**/internal/app/addon_host.go"
+            - "!**/internal/app/addon_parts.go"
+            - "!**/internal/app/addons.go"
+            - "!**/internal/app/allow_all.go"
+            - "!**/internal/app/app.go"
+            - "!**/internal/app/cluster.go"
+            - "!**/internal/app/cluster_crud.go"
+            - "!**/internal/app/cluster_node.go"
+            - "!**/internal/app/cluster_wiring.go"
+            - "!**/internal/app/daemon_frames.go"
+            - "!**/internal/app/site_shares.go"
+            - "!**/internal/app/skill_store.go"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/entity
+              desc: "app wires only: work on entities belongs in a controller"
+        app-models:
+          files:
+            - "**/internal/app/**"
+            - "!$test"
+            - "!**/internal/app/addon_host.go"
+            - "!**/internal/app/app.go"
+            - "!**/internal/app/migrate.go"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/model
+              desc: "app wires only: rows belong in a repository"
         addon-api:
           # The add-ons' public package hands the work to the layers.
           files:

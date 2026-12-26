@@ -43,6 +43,26 @@ func TestKillSession(t *testing.T) {
 	}
 }
 
+func TestStopSession(t *testing.T) {
+	var sent []wire.Frame
+	var sendErr error
+	send := func(f wire.Frame) error {
+		sent = append(sent, f)
+		return sendErr
+	}
+	if !StopSession(1, 500, send) {
+		t.Error("the kill was not sent")
+	}
+	ctl, err := wire.ParseControl(sent[0])
+	if err != nil || ctl.Op != wire.OpKillSession || !strings.Contains(string(ctl.Body), "500") {
+		t.Errorf("sent %+v, %v; want a kill of session 500", ctl, err)
+	}
+	sendErr = errors.New("socket closed")
+	if StopSession(1, 500, send) {
+		t.Error("a kill that could not be sent counted as sent")
+	}
+}
+
 func TestRemoveForkDir(t *testing.T) {
 	if err := RemoveForkDir(nil, 1, 20); !errors.Is(err, ErrNoConnections) {
 		t.Errorf("no registry: err = %v", err)

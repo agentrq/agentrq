@@ -96,6 +96,9 @@ type Repository interface {
 	ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error)
 	ListTasksInWorkspaces(ctx context.Context, req TaskFilter, workspaceIDs []int64) ([]model.Task, error)
 	CountRuns(ctx context.Context, parentID, userID int64) (int64, error)
+	// CheckTaskOwner answers ErrNotFound unless the task is the account's, in
+	// whichever workspace it is.
+	CheckTaskOwner(ctx context.Context, taskID, userID int64) error
 	CountTasks(ctx context.Context, req TaskFilter, userID int64) (int64, error)
 	ListTaskChanges(ctx context.Context, req TaskChangesFilter, userID, excludeWorkspaceID int64) ([]model.Task, error)
 	CountNewMessages(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (map[int64]int, error)
@@ -2052,12 +2055,15 @@ func (r *repository) SystemListTasksByStatus(ctx context.Context, status string)
 	return tasks, err
 }
 
+// SystemCheckTaskExists reports whether the schedule parentID has a run in
+// status. A run is dated on the whole minute it was scheduled for; a task only
+// filed under the schedule is not, and is left out.
 func (r *repository) SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error) {
-	var count int64
+	var made []time.Time
 	err := r.conn(ctx).Model(&model.Task{}).
 		Where("workspace_id = ? AND parent_id = ? AND status = ?", workspaceID, parentID, status).
-		Count(&count).Error
-	return count > 0, err
+		Pluck("created_at", &made).Error
+	return slices.ContainsFunc(made, func(at time.Time) bool { return at.Equal(at.Truncate(time.Minute)) }), err
 }
 
 // CountRuns counts the account's runs of the schedule parentID, in whichever
@@ -2066,6 +2072,15 @@ func (r *repository) CountRuns(ctx context.Context, parentID, userID int64) (int
 	var count int64
 	err := r.conn(ctx).Model(&model.Task{}).Where("parent_id = ? AND user_id = ?", parentID, userID).Count(&count).Error
 	return count, err
+}
+
+func (r *repository) CheckTaskOwner(ctx context.Context, taskID, userID int64) error {
+	var count int64
+	err := r.conn(ctx).Model(&model.Task{}).Where("id = ? AND user_id = ?", taskID, userID).Count(&count).Error
+	if err == nil && count == 0 {
+		return ErrNotFound
+	}
+	return err
 }
 
 // SystemCreateCronRun creates t, a scheduled run of the cron t.ParentID, unless

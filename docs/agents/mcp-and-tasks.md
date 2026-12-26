@@ -187,6 +187,9 @@ scheduled minute, not the clock's, so `idx_tasks_cron_run` (parent_id,
 created_at) admits one. A one-time run is the template itself, started only
 while it is still `cron`. Undo either and every instance spawns the run.
 
+That whole minute is also what marks a run: a task only filed under a schedule
+is dated off it, or it takes the run's place or holds the schedule back.
+
 ## CRUD task controller (`backend/internal/controller/crud/task.go`)
 
 - Cron validation also lives here for the REST API path (same rules).
