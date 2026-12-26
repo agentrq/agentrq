@@ -368,8 +368,7 @@ func (c *controller) shown(key string, val []byte, cfg config.Service) entity.Ap
 // keepSecrets gives each secret in old that block sends back as the mask, or
 // leaves out, its stored value; nested blocks alike, and each block in a list
 // alike the stored one it is (storedItem). A mask with nothing stored behind it is
-// unset. An empty string clears a secret. The page edits a masked list as text,
-// comma separated, not knowing it is one.
+// unset. An empty string clears a secret.
 func keepSecrets(block, old map[string]any) {
 	for k, ov := range old {
 		if oldGroup, ok := ov.(map[string]any); ok {
@@ -389,12 +388,10 @@ func keepSecrets(block, old map[string]any) {
 			continue
 		}
 		v, present := block[k]
-		_, wasList := ov.([]any)
-		text, isText := v.(string)
 		if !present || v == SecretMask {
 			block[k] = ov
-		} else if wasList && isText {
-			block[k] = splitList(text)
+		} else if was, ok := ov.([]any); ok {
+			block[k] = sentList(v, was)
 		}
 	}
 	for k, v := range block {
@@ -412,22 +409,38 @@ func keepSecrets(block, old map[string]any) {
 	}
 }
 
-// splitList is a list as the page has it typed, comma separated.
-func splitList(text string) []any {
+// sentList is what is sent for a secret list, was: as text, comma separated,
+// from the page, which can't tell a masked list from a text. A mask among its
+// items stands for those it had.
+func sentList(v any, was []any) any {
+	list, isList := v.([]any)
+	if text, ok := v.(string); ok {
+		isList = true
+		for _, item := range strings.Split(text, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				list = append(list, item)
+			}
+		}
+	}
+	if !isList {
+		return v
+	}
 	out := []any{}
-	for _, item := range strings.Split(text, ",") {
-		if item = strings.TrimSpace(item); item != "" {
+	for _, item := range list {
+		if item == SecretMask {
+			out = append(out, was...)
+		} else {
 			out = append(out, item)
 		}
 	}
 	return out
 }
 
-// storedItem is the block in list that item, sent as its i-th, is: the one
-// with its id, or, for one without, the i-th if item is what the page was
-// shown of it. An empty one if there is none.
+// storedItem is the block in list that item, sent as its i-th, is: the i-th if
+// item is what the page was shown of it, as ids may be missing or alike, else
+// the one with its id. An empty one if there is none.
 func storedItem(list []any, i int, item map[string]any) map[string]any {
-	if item["id"] == nil && i < len(list) {
+	if i < len(list) {
 		if old, ok := list[i].(map[string]any); ok {
 			val, _ := json.Marshal(old)
 			if sent, _ := json.Marshal(item); bytes.Equal(sent, masked(val)) {

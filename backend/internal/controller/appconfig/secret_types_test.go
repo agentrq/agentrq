@@ -192,7 +192,8 @@ addon:
 		t.Fatalf("left out: %s, was %s", got, row)
 	}
 	// A list typed over is a list again, as the page edits any other one.
-	for typed, want := range map[string]string{`"c, d,"`: `["c","d"]`, `""`: `[]`, `["e"]`: `["e"]`} {
+	for typed, want := range map[string]string{`"c, d,"`: `["c","d"]`, `""`: `[]`, `["e"]`: `["e"]`, `5`: `5`,
+		`["••••••••","t2"]`: `[7001,7002,"t2"]`, `"t0, ••••••••"`: `["t0",7001,7002]`} {
 		update(strings.Replace(shown, `"tokens":"••••••••"`, `"tokens":`+typed, 1))
 		if want := strings.Replace(row, `[7001,7002]`, want, 1); plainRows(t, db)["addon"] != want {
 			t.Fatalf("typed %s: stored %s, want %s", typed, plainRows(t, db)["addon"], want)
@@ -200,6 +201,24 @@ addon:
 		if _, err := c.Rollback(ctx, entity.RollbackAppConfigurationRequest{Reason: "why", Version: histories(t, c).Histories[0].Version}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Blocks of one id, or an empty one, each keep their own secret when saved as
+// shown.
+func TestSecretsInAListWithIDsAlikeAreKeptAsShown(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	c := newTestController(t, db, testBase(t, `addon: {list: [{id: "", n: a, token: ta}, {id: "", n: b, token: 2}, {id: x, n: c, token: tc}, {id: x, n: d, token: 4}]}`), nil)
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	row := plainRows(t, db)["addon"]
+	if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "addon", Value: json.RawMessage(shownBlock(t, c, "addon"))}); err != nil {
+		t.Fatal(err)
+	}
+	if got := plainRows(t, db)["addon"]; got != row {
+		t.Fatalf("saved unchanged: %s, was %s", got, row)
 	}
 }
 
