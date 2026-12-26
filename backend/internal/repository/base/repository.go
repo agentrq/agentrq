@@ -22,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
+	"github.com/agentrq/agentrq/backend/storedlink"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -935,13 +936,97 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		// A public attachment link names its file, kept under the content
 		// workspace: this one, for its own tasks and its forks'.
 		workspaces := tx.Model(&model.Workspace{}).Select("id").Where("id = ? OR fork_of_id = ?", newID, newID)
-		replace := gorm.Expr("REPLACE(attachments, ?, ?)", storage.AttachmentPrefix(oldID), storage.AttachmentPrefix(newID))
-		if err := tx.Model(&model.Task{}).Where("workspace_id IN (?)", workspaces).UpdateColumn("attachments", replace).Error; err != nil {
+		if err := moveAttachmentLinks(tx, &model.Task{}, "id, id AS task_id, attachments",
+			tx.Where("workspace_id IN (?)", workspaces), oldID, newID); err != nil {
 			return err
 		}
 		tasks := tx.Model(&model.Task{}).Select("id").Where("workspace_id IN (?)", workspaces)
-		return tx.Model(&model.Message{}).Where("task_id IN (?)", tasks).UpdateColumn("attachments", replace).Error
+		return moveAttachmentLinks(tx, &model.Message{}, "id, task_id, attachments, metadata",
+			tx.Where("task_id IN (?)", tasks), oldID, newID)
 	})
+}
+
+// moveAttachmentLinks moves the links of the files listed in the rows of m's
+// table that match, from the workspace oldID to newID: in the list, and in
+// the card a message draws them in. columns are those it reads of each. Not
+// in SQL: a list is jsonb on Postgres, which has no text functions, and text
+// on SQLite, where REPLACE changes a file's name too.
+func moveAttachmentLinks(tx *gorm.DB, m any, columns string, match *gorm.DB, oldID, newID int64) error {
+	var rows []struct {
+		ID, TaskID            int64
+		Attachments, Metadata []byte
+	}
+	// NO KEY UPDATE: a list written meanwhile waits, a new message does not.
+	if err := tx.Model(m).Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select(columns).
+		Where(match).Where("attachments IS NOT NULL").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, rw := range rows {
+		list, links := movedLinks(rw.Attachments, rw.TaskID, oldID, newID)
+		moved := map[string]any{}
+		if list != nil {
+			moved["attachments"] = list
+		}
+		if card := movedCard(rw.Metadata, links); card != nil {
+			moved["metadata"] = card
+		}
+		if len(moved) == 0 {
+			continue
+		}
+		if err := tx.Model(freshModel(m)).Where("id = ?", rw.ID).UpdateColumns(moved).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// movedLinks is an attachments column of the task's with each file's link
+// moved from the workspace oldID to newID, all else as it was; nil when no
+// link was under oldID, or the column is no list of files. links pairs each
+// link a card may hold for one of the files with what it becomes.
+func movedLinks(column []byte, taskID, oldID, newID int64) (list datatypes.JSON, links []string) {
+	var files []map[string]json.RawMessage
+	if json.Unmarshal(column, &files) != nil {
+		return nil, nil
+	}
+	from, to := "/"+storage.AttachmentPrefix(oldID), "/"+storage.AttachmentPrefix(newID)
+	changed := false
+	for _, f := range files {
+		var id, link string
+		// A file without one, or with one that is no text, has "".
+		_ = json.Unmarshal(f["id"], &id)
+		_ = json.Unmarshal(f["url"], &link)
+		switch {
+		case link == "" && id != "":
+			// Where a card reads a file the store makes no link of.
+			links = append(links, storage.AttachmentRoute(oldID, taskID, id), storage.AttachmentRoute(newID, taskID, id))
+		case strings.Contains(link, from):
+			moved := strings.Replace(link, from, to, 1)
+			// The second pair is a card's updated since the bucket's links moved.
+			links = append(links, link, moved, storedlink.Read(link), storedlink.Read(moved))
+			f["url"], _ = json.Marshal(moved)
+			changed = true
+		}
+	}
+	if changed {
+		list, _ = json.Marshal(files) // every value was decoded from JSON
+	}
+	return list, links
+}
+
+// movedCard is a message's metadata with each link that is a whole string in
+// it replaced as links pairs them, nil when it holds none.
+func movedCard(metadata []byte, links []string) datatypes.JSON {
+	quoted := make([]string, len(links))
+	for i, link := range links {
+		b, _ := json.Marshal(link)
+		quoted[i] = string(b)
+	}
+	moved := strings.NewReplacer(quoted...).Replace(string(metadata))
+	if moved == string(metadata) {
+		return nil
+	}
+	return datatypes.JSON(moved)
 }
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────

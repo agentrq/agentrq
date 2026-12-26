@@ -66,6 +66,12 @@ func AttachmentPrefix(workspaceID int64) string {
 	return "w-" + monoflake.ID(workspaceID).String() + "/"
 }
 
+// AttachmentRoute is where the API serves an attachment of a task to its
+// signed-in owner: its link when the store makes no public one.
+func AttachmentRoute(workspaceID, taskID int64, id string) string {
+	return "/api/v1/workspaces/" + monoflake.ID(workspaceID).String() + "/tasks/" + monoflake.ID(taskID).String() + "/attachments/" + id
+}
+
 // SaveAttachment saves an attachment of a task and returns its public URL, or
 // "" when svc keeps blobs to be read through the server only.
 func SaveAttachment(svc Service, workspaceID, taskID int64, id, dataBase64, contentType string) (string, error) {

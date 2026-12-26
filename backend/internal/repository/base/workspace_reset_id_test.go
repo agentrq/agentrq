@@ -7,6 +7,7 @@ package base
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/types"
 	"reflect"
 	"sort"
@@ -16,7 +17,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
-	"github.com/glebarez/sqlite"
+	"github.com/agentrq/agentrq/backend/storedlink"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -29,20 +30,27 @@ const (
 	rsOther = int64(710000000000000003)
 )
 
-// resetDB is a database with every table a reset touches, holding a
-// workspace with one row in each of them, a fork, and another workspace. No
-// add-on is registered: what the add-ons' rows hear of a reset is their
-// WorkspaceIDReset hook's (TestWorkspaceHooks).
-func resetDB(t *testing.T) (*gorm.DB, Repository) {
+// forEachResetDB runs fn on each of forEachDB's databases, with every table
+// there is, holding a workspace with one row in each table a reset touches,
+// a fork, and another workspace. No add-on is registered: what the add-ons'
+// rows hear of a reset is their WorkspaceIDReset hook's (TestWorkspaceHooks).
+func forEachResetDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, repo Repository)) {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	tables := append([]any{&model.Workspace{}, &model.Message{}, &model.SkillShare{}, &model.PanoDoc{}, &model.WorkspaceIDReset{}}, resetTables()...)
-	if err := db.AutoMigrate(tables...); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	forEachDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		// One transaction, so that SQLite waits for the disk once.
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			migrateAll(t, tx)
+			seedReset(t, tx)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		fn(t, db, repo)
+	})
+}
+
+func seedReset(t *testing.T, db *gorm.DB) {
+	t.Helper()
 	past := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	for _, w := range []model.Workspace{
 		{ID: rsOld, UserID: rsUser, Name: "app", CreatedAt: past, UpdatedAt: past},
@@ -60,6 +68,9 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 		if id := row.Elem().FieldByName("ID"); id.IsValid() && id.Kind() == reflect.Int64 {
 			id.SetInt(int64(i + 1))
 		}
+		if task := row.Elem().FieldByName("TaskID"); task.IsValid() && task.Kind() == reflect.Int64 {
+			task.SetInt(1) // Postgres holds some to a task there is
+		}
 		if err := db.Create(row.Interface()).Error; err != nil {
 			t.Fatalf("seed %T: %v", m, err)
 		}
@@ -74,7 +85,6 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 			t.Fatalf("seed %T: %v", r, err)
 		}
 	}
-	return db, New(&mockDB{db: db})
 }
 
 func ptrTo[T any](v T) *T { return &v }
@@ -85,166 +95,237 @@ func attachments(workspaceID int64) datatypes.JSON {
 }
 
 func TestResetWorkspaceID_MovesEveryRowNamingTheWorkspace(t *testing.T) {
-	db, repo := resetDB(t)
-	past := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if err := db.Model(&model.Task{}).Where("id = ?", 1).UpdateColumns(map[string]any{"attachments": attachments(rsOld), "updated_at": past}).Error; err != nil {
-		t.Fatal(err)
-	}
-	// A fork's files are kept under its parent; another workspace's are not.
-	for _, task := range []model.Task{
-		{ID: 500, WorkspaceID: rsFork, UserID: rsUser, Attachments: attachments(rsOld)},
-		{ID: 600, WorkspaceID: rsOther, UserID: rsUser, Attachments: attachments(rsOther)},
-		// Another workspace's task that this one delegated to it.
-		{ID: 700, WorkspaceID: rsOther, UserID: rsUser, CreatedByWorkspaceID: rsOld},
-	} {
-		if err := db.Create(&task).Error; err != nil {
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		past := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		if err := db.Model(&model.Task{}).Where("id = ?", 1).UpdateColumns(map[string]any{"attachments": attachments(rsOld), "updated_at": past}).Error; err != nil {
 			t.Fatal(err)
 		}
-	}
-	for _, msg := range []model.Message{
-		{ID: 1, TaskID: 1, Attachments: attachments(rsOld)},
-		{ID: 2, TaskID: 500, Attachments: attachments(rsOld)},
-		{ID: 3, TaskID: 600, Attachments: attachments(rsOther)},
-		// Its agent's message, and its status change, on another's task.
-		{ID: 4, TaskID: 700, UserID: rsUser, ByWorkspaceID: rsOld},
-	} {
-		if err := db.Create(&msg).Error; err != nil {
+		// A fork's files are kept under its parent; another workspace's are not.
+		for _, task := range []model.Task{
+			{ID: 500, WorkspaceID: rsFork, UserID: rsUser, Attachments: attachments(rsOld)},
+			{ID: 600, WorkspaceID: rsOther, UserID: rsUser, Attachments: attachments(rsOther)},
+			// Another workspace's task that this one delegated to it.
+			{ID: 700, WorkspaceID: rsOther, UserID: rsUser, CreatedByWorkspaceID: rsOld},
+		} {
+			if err := db.Create(&task).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, msg := range []model.Message{
+			{ID: 1, TaskID: 1, Attachments: attachments(rsOld)},
+			{ID: 2, TaskID: 500, Attachments: attachments(rsOld)},
+			{ID: 3, TaskID: 600, Attachments: attachments(rsOther)},
+			// Its agent's message, and its status change, on another's task.
+			{ID: 4, TaskID: 700, UserID: rsUser, ByWorkspaceID: rsOld},
+		} {
+			if err := db.Create(&msg).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if err := db.Create(&model.TaskStateTransition{ID: 900, TaskID: 700, UserID: rsUser, WorkspaceID: rsOther, ByWorkspaceID: rsOld}).Error; err != nil {
 			t.Fatal(err)
 		}
-	}
 
-	if err := db.Create(&model.TaskStateTransition{ID: 900, TaskID: 700, UserID: rsUser, WorkspaceID: rsOther, ByWorkspaceID: rsOld}).Error; err != nil {
-		t.Fatal(err)
-	}
+		if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
+			t.Fatalf("reset: %v", err)
+		}
+		var byMsg model.Message
+		db.First(&byMsg, 4)
+		var byMove model.TaskStateTransition
+		db.First(&byMove, 900)
+		if byMsg.ByWorkspaceID != rsNew || byMove.ByWorkspaceID != rsNew {
+			t.Errorf("its agent's message and status change are put down to %d and %d, want the new id %d", byMsg.ByWorkspaceID, byMove.ByWorkspaceID, rsNew)
+		}
 
-	if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
-		t.Fatalf("reset: %v", err)
-	}
-	var byMsg model.Message
-	db.First(&byMsg, 4)
-	var byMove model.TaskStateTransition
-	db.First(&byMove, 900)
-	if byMsg.ByWorkspaceID != rsNew || byMove.ByWorkspaceID != rsNew {
-		t.Errorf("its agent's message and status change are put down to %d and %d, want the new id %d", byMsg.ByWorkspaceID, byMove.ByWorkspaceID, rsNew)
-	}
-
-	var w model.Workspace
-	if err := db.First(&w, rsNew).Error; err != nil {
-		t.Fatalf("the workspace is not under its new id: %v", err)
-	}
-	if w.Name != "app" || !w.UpdatedAt.Equal(past) {
-		t.Errorf("the workspace under the new id is %q updated at %v, want app updated at %v", w.Name, w.UpdatedAt, past)
-	}
-	var n int64
-	db.Model(&model.Workspace{}).Where("id = ?", rsOld).Count(&n)
-	if n != 0 {
-		t.Errorf("%d workspaces are still under the old id, want 0", n)
-	}
-	var fork model.Workspace
-	db.First(&fork, rsFork)
-	if fork.ForkOfID != rsNew {
-		t.Errorf("the fork is a fork of %d, want the new id %d", fork.ForkOfID, rsNew)
-	}
-	for _, m := range resetTables() {
-		if c := countIn(t, db, m, rsNew); c != 1 {
-			t.Errorf("%d rows of %T name the new id, want 1", c, m)
+		var w model.Workspace
+		if err := db.First(&w, rsNew).Error; err != nil {
+			t.Fatalf("the workspace is not under its new id: %v", err)
 		}
-		if c := countIn(t, db, m, rsOld); c != 0 {
-			t.Errorf("%d rows of %T still name the old id, want 0", c, m)
-		}
-	}
-	// The log records it, for an add-on that was not there.
-	if log, err := repo.ListWorkspaceIDResets(context.Background(), time.Now().Add(-time.Minute)); err != nil || len(log) != 1 || log[0].OldID != rsOld || log[0].NewID != rsNew || log[0].UserID != rsUser {
-		t.Errorf("the reset log %+v, %v", log, err)
-	}
-	if log, err := repo.ListWorkspaceIDResets(context.Background(), time.Now().Add(time.Minute)); err != nil || len(log) != 0 {
-		t.Errorf("the reset log after now %+v, %v", log, err)
-	}
-	var share model.SkillShare
-	db.First(&share, 1)
-	if share.TargetWorkspaceID != rsNew {
-		t.Errorf("the skill share targets %d, want the new id %d", share.TargetWorkspaceID, rsNew)
-	}
-	var docs []model.PanoDoc
-	db.Order("id").Find(&docs)
-	if docs[0].CreatedByWorkspaceID != rsNew || docs[0].UpdatedByWorkspaceID != rsNew || docs[1].CreatedByWorkspaceID != rsOther || docs[1].UpdatedByWorkspaceID != rsNew {
-		t.Errorf("the Pano docs were written by %d/%d and %d/%d, want %d/%d and %d/%d",
-			docs[0].CreatedByWorkspaceID, docs[0].UpdatedByWorkspaceID, docs[1].CreatedByWorkspaceID, docs[1].UpdatedByWorkspaceID,
-			rsNew, rsNew, rsOther, rsNew)
-	}
-
-	var delegated model.Task
-	db.First(&delegated, 700)
-	if delegated.CreatedByWorkspaceID != rsNew {
-		t.Errorf("the delegated task names %d as its delegator, want the new id %d", delegated.CreatedByWorkspaceID, rsNew)
-	}
-
-	var task model.Task
-	db.First(&task, 1)
-	if !task.UpdatedAt.Equal(past) {
-		t.Errorf("the task was updated at %v, want it left at %v: a reset must not reorder tasks", task.UpdatedAt, past)
-	}
-	for id, want := range map[int64]datatypes.JSON{1: attachments(rsNew), 500: attachments(rsNew), 600: attachments(rsOther)} {
-		var tk model.Task
-		db.First(&tk, id)
-		if string(tk.Attachments) != string(want) {
-			t.Errorf("task %d's attachments are %s, want %s", id, tk.Attachments, want)
-		}
-	}
-	for id, want := range map[int64]datatypes.JSON{1: attachments(rsNew), 2: attachments(rsNew), 3: attachments(rsOther)} {
-		var msg model.Message
-		db.First(&msg, id)
-		if string(msg.Attachments) != string(want) {
-			t.Errorf("message %d's attachments are %s, want %s", id, msg.Attachments, want)
-		}
-	}
-}
-
-func TestResetWorkspaceID_AnotherAccountsWorkspaceIsNotFound(t *testing.T) {
-	db, repo := resetDB(t)
-	err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser+1)
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("a reset by another account returned %v, want ErrNotFound", err)
-	}
-	if c := countIn(t, db, &model.Task{}, rsOld); c != 1 {
-		t.Errorf("%d tasks are under the old id, want the 1 left where it was", c)
-	}
-}
-
-func TestResetWorkspaceID_AFailureAtAnyStepChangesNothing(t *testing.T) {
-	errDB := errors.New("database unavailable")
-	for step := 1; ; step++ {
-		db, repo := resetDB(t)
-		seen := 0
-		if err := db.Callback().Update().Before("gorm:update").Register("fail_nth_update", func(tx *gorm.DB) {
-			if seen++; seen == step {
-				_ = tx.AddError(errDB)
-			}
-		}); err != nil {
-			t.Fatal(err)
-		}
-		err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser)
-		if seen < step {
-			if err != nil {
-				t.Fatalf("a reset with no failure returned %v", err)
-			}
-			if step < 3 {
-				t.Fatalf("the reset ran only %d updates", seen)
-			}
-			return
-		}
-		if !errors.Is(err, errDB) {
-			t.Fatalf("a reset failing at update %d returned %v, want %v", step, err, errDB)
-		}
-		if c := countIn(t, db, &model.Memory{}, rsOld); c != 1 {
-			t.Fatalf("after a failure at update %d, %d memories are under the old id, want 1: the transaction must roll back", step, c)
+		if w.Name != "app" || !w.UpdatedAt.Equal(past) {
+			t.Errorf("the workspace under the new id is %q updated at %v, want app updated at %v", w.Name, w.UpdatedAt, past)
 		}
 		var n int64
 		db.Model(&model.Workspace{}).Where("id = ?", rsOld).Count(&n)
-		if n != 1 {
-			t.Fatalf("after a failure at update %d the workspace is gone from its old id", step)
+		if n != 0 {
+			t.Errorf("%d workspaces are still under the old id, want 0", n)
 		}
+		var fork model.Workspace
+		db.First(&fork, rsFork)
+		if fork.ForkOfID != rsNew {
+			t.Errorf("the fork is a fork of %d, want the new id %d", fork.ForkOfID, rsNew)
+		}
+		for _, m := range resetTables() {
+			if c := countIn(t, db, m, rsNew); c != 1 {
+				t.Errorf("%d rows of %T name the new id, want 1", c, m)
+			}
+			if c := countIn(t, db, m, rsOld); c != 0 {
+				t.Errorf("%d rows of %T still name the old id, want 0", c, m)
+			}
+		}
+		// The log records it, for an add-on that was not there.
+		if log, err := repo.ListWorkspaceIDResets(context.Background(), time.Now().Add(-time.Minute)); err != nil || len(log) != 1 || log[0].OldID != rsOld || log[0].NewID != rsNew || log[0].UserID != rsUser {
+			t.Errorf("the reset log %+v, %v", log, err)
+		}
+		if log, err := repo.ListWorkspaceIDResets(context.Background(), time.Now().Add(time.Minute)); err != nil || len(log) != 0 {
+			t.Errorf("the reset log after now %+v, %v", log, err)
+		}
+		var share model.SkillShare
+		db.First(&share, 1)
+		if share.TargetWorkspaceID != rsNew {
+			t.Errorf("the skill share targets %d, want the new id %d", share.TargetWorkspaceID, rsNew)
+		}
+		var docs []model.PanoDoc
+		db.Order("id").Find(&docs)
+		if docs[0].CreatedByWorkspaceID != rsNew || docs[0].UpdatedByWorkspaceID != rsNew || docs[1].CreatedByWorkspaceID != rsOther || docs[1].UpdatedByWorkspaceID != rsNew {
+			t.Errorf("the Pano docs were written by %d/%d and %d/%d, want %d/%d and %d/%d",
+				docs[0].CreatedByWorkspaceID, docs[0].UpdatedByWorkspaceID, docs[1].CreatedByWorkspaceID, docs[1].UpdatedByWorkspaceID,
+				rsNew, rsNew, rsOther, rsNew)
+		}
+
+		var delegated model.Task
+		db.First(&delegated, 700)
+		if delegated.CreatedByWorkspaceID != rsNew {
+			t.Errorf("the delegated task names %d as its delegator, want the new id %d", delegated.CreatedByWorkspaceID, rsNew)
+		}
+
+		var task model.Task
+		db.First(&task, 1)
+		if !task.UpdatedAt.Equal(past) {
+			t.Errorf("the task was updated at %v, want it left at %v: a reset must not reorder tasks", task.UpdatedAt, past)
+		}
+		for id, want := range map[int64]datatypes.JSON{1: attachments(rsNew), 500: attachments(rsNew), 600: attachments(rsOther)} {
+			var tk model.Task
+			db.First(&tk, id)
+			if !sameJSON(tk.Attachments, string(want)) {
+				t.Errorf("task %d's attachments are %s, want %s", id, tk.Attachments, want)
+			}
+		}
+		for id, want := range map[int64]datatypes.JSON{1: attachments(rsNew), 2: attachments(rsNew), 3: attachments(rsOther)} {
+			var msg model.Message
+			db.First(&msg, id)
+			if !sameJSON(msg.Attachments, string(want)) {
+				t.Errorf("message %d's attachments are %s, want %s", id, msg.Attachments, want)
+			}
+		}
+	})
+}
+
+func TestResetWorkspaceID_AnotherAccountsWorkspaceIsNotFound(t *testing.T) {
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser+1)
+		if !errors.Is(err, ErrNotFound) {
+			t.Fatalf("a reset by another account returned %v, want ErrNotFound", err)
+		}
+		if c := countIn(t, db, &model.Task{}, rsOld); c != 1 {
+			t.Errorf("%d tasks are under the old id, want the 1 left where it was", c)
+		}
+	})
+}
+
+// Whichever statement fails, every table is as it was.
+func TestResetWorkspaceID_AFailureAtAnyStepChangesNothing(t *testing.T) {
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		mustCreate(t, db,
+			&model.Task{ID: 500, WorkspaceID: rsFork, UserID: rsUser, Attachments: attachments(rsOld)},
+			&model.Message{ID: 1, TaskID: 500, Attachments: attachments(rsOld)})
+		before := everyRow(t, db)
+		for step := 1; ; step++ {
+			ran := failNth(db, step)
+			err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser)
+			reached := *ran >= step
+			failNth(db, 0)
+			if !reached {
+				if err != nil {
+					t.Fatalf("a reset with no failure returned %v", err)
+				}
+				// Its last statements are the task's links and the message's.
+				if step <= len(workspaceIDTables)+4 {
+					t.Fatalf("the reset ran only %d statements", step-1)
+				}
+				return
+			}
+			if !errors.Is(err, errInjected) {
+				t.Fatalf("a reset failing at statement %d returned %v, want %v", step, err, errInjected)
+			}
+			if after := everyRow(t, db); !reflect.DeepEqual(after, before) {
+				t.Fatalf("a reset failing at statement %d left\n%v, want\n%v", step, after, before)
+			}
+		}
+	})
+}
+
+// everyRow is every table's rows as text, sorted.
+func everyRow(t *testing.T, db *gorm.DB) map[string][]string {
+	t.Helper()
+	out := map[string][]string{}
+	for _, m := range model.Migrated() {
+		var rows []map[string]any
+		if err := db.Unscoped().Model(m).Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		name := reflect.TypeOf(m).Elem().Name()
+		for _, row := range rows {
+			out[name] = append(out[name], fmt.Sprint(row))
+		}
+		sort.Strings(out[name])
 	}
+	return out
+}
+
+// A task's and a message's attachments come out the same on both databases:
+// the link of each file kept under the old id moves, and nothing else that
+// reads like it.
+func TestResetWorkspaceID_MovesOnlyTheLinks(t *testing.T) {
+	link := func(workspaceID int64, id string) string {
+		return "https://files.example/" + storage.AttachmentKey(workspaceID, 7, id)
+	}
+	from, to := storage.AttachmentPrefix(rsOld), storage.AttachmentPrefix(rsNew)
+	file := func(name, url string) string {
+		return `{"id":"a1","filename":"` + name + `","mimeType":"text/plain","data":"","url":"` + url + `"}`
+	}
+	unnamed := `{"id":"a2","filename":"b.png","mimeType":"image/png","data":""}`
+	cases := []struct{ name, stored, want string }{
+		{"no column", "", ""},
+		{"null", `null`, `null`},
+		{"an empty list", `[]`, `[]`},
+		{"one", `[` + file("a.png", link(rsOld, "a1")) + `]`, `[` + file("a.png", link(rsNew, "a1")) + `]`},
+		{"several, in their order",
+			`[` + file("a.png", link(rsOld, "a1")) + `,` + unnamed + `,` + file("c", link(rsOther, "a3")) + `,` + file("d", link(rsOld, "a4")) + `]`,
+			`[` + file("a.png", link(rsNew, "a1")) + `,` + unnamed + `,` + file("c", link(rsOther, "a3")) + `,` + file("d", link(rsNew, "a4")) + `]`},
+		{"a name that reads like a link",
+			`[` + file("/"+from+"a.png", link(rsOld, "a1")) + `,` + file("https://files.example/"+from+"7/a1", "") + `]`,
+			`[` + file("/"+from+"a.png", link(rsNew, "a1")) + `,` + file("https://files.example/"+from+"7/a1", "") + `]`},
+		{"a link that only ends in the old id's", `[` + file("a", "https://files.example/x"+from+"7/a1") + `]`, `[` + file("a", "https://files.example/x"+from+"7/a1") + `]`},
+		{"special characters, and a key of no file's", `[{"filename":"<é&\"\\>.png","url":"/` + from + `7/a1","size":12345678901234567890}]`, `[{"filename":"<é&\"\\>.png","url":"/` + to + `7/a1","size":12345678901234567890}]`},
+		{"a link that is no text", `[{"id":"/` + from + `","url":7}]`, `[{"id":"/` + from + `","url":7}]`},
+		{"no list of files", `{"url":"/` + from + `7/a1"}`, `{"url":"/` + from + `7/a1"}`},
+	}
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		for i, tc := range cases {
+			id := int64(1000 + i)
+			mustCreate(t, db,
+				&model.Task{ID: id, WorkspaceID: rsOld, UserID: rsUser, Attachments: datatypes.JSON(tc.stored)},
+				&model.Message{ID: id, TaskID: id, UserID: rsUser, Text: "see /" + from, Attachments: datatypes.JSON(tc.stored)})
+		}
+		if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
+			t.Fatal(err)
+		}
+		for i, tc := range cases {
+			var task model.Task
+			var msg model.Message
+			if err := errors.Join(db.First(&task, 1000+i).Error, db.First(&msg, 1000+i).Error); err != nil {
+				t.Fatal(err)
+			}
+			same := func(got datatypes.JSON) bool { return string(got) == tc.want || sameJSON(got, tc.want) }
+			if !same(task.Attachments) || !same(msg.Attachments) {
+				t.Errorf("%s: the task holds %s and the message %s, want %s", tc.name, task.Attachments, msg.Attachments, tc.want)
+			}
+			if msg.Text != "see /"+from {
+				t.Errorf("%s: the message reads %q", tc.name, msg.Text)
+			}
+		}
+	})
 }
 
 // Every column naming a workspace must move with it, or a reset leaves the
@@ -302,21 +383,158 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 // the new id back into the model it is given, so a shared model left the
 // tables keyed by workspace_id matching nothing on the next reset.
 func TestResetWorkspaceID_ASecondResetMovesEveryRowToo(t *testing.T) {
-	for _, run := range []string{"first", "second"} {
-		db, repo := resetDB(t)
-		if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
-			t.Fatalf("%s reset: %v", run, err)
-		}
-		for _, m := range workspaceIDTables {
-			if c := countIn(t, db, m, rsNew); c != 1 {
-				t.Errorf("%s reset: %d rows of %T name the new id, want 1", run, c, m)
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		for _, move := range [][2]int64{{rsOld, rsNew}, {rsNew, rsNew + 1}} {
+			if err := repo.ResetWorkspaceID(context.Background(), move[0], move[1], rsUser); err != nil {
+				t.Fatalf("reset to %d: %v", move[1], err)
+			}
+			for _, m := range workspaceIDTables {
+				if c := countIn(t, db, m, move[1]); c != 1 {
+					t.Errorf("reset to %d: %d rows of %T name it, want 1", move[1], c, m)
+				}
 			}
 		}
-	}
+	})
 }
 
 // resetTables are the tables a reset moves by workspace_id: the server's.
 // An add-on's are its WorkspaceIDReset hook's to move.
 func resetTables() []any {
 	return append([]any{}, workspaceIDTables...)
+}
+
+// A card's media is a link stored in its message: it moves with the file's,
+// whether a store made it or it is the API's own route, and only where it is
+// the whole of a string.
+func TestResetWorkspaceID_MovesTheLinksInCards(t *testing.T) {
+	public := func(workspaceID int64) string {
+		return "https://files.example/" + storage.AttachmentKey(workspaceID, 1, "a1")
+	}
+	card := func(link, route, forks string) datatypes.JSON {
+		return datatypes.JSON(`{"type":"a2ui","messages":[{"url":"` + link + `"},{"url":"` + route + `"},{"url":"` + forks + `"},` +
+			`{"text":"see ` + public(rsOld) + `"},{"text":"\"` + public(rsOld) + `\" it was"},{"url":"` + public(rsOld) + `x"}]}`)
+	}
+	forks := storage.AttachmentRoute(rsFork, 1, "a2")
+	files := func(link string) datatypes.JSON {
+		return datatypes.JSON(`[{"id":"a1","url":"` + link + `"},{"id":"a2"},null]`)
+	}
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		mustCreate(t, db,
+			&model.Message{ID: 1, TaskID: 1, UserID: rsUser, Attachments: files(public(rsOld)),
+				Metadata: card(public(rsOld), storage.AttachmentRoute(rsOld, 1, "a2"), forks)},
+			// No store made a link, so only the card changes.
+			&model.Message{ID: 2, TaskID: 1, UserID: rsUser, Attachments: datatypes.JSON(`[{"id":"a2"}]`),
+				Metadata: datatypes.JSON(`{"url":"` + storage.AttachmentRoute(rsOld, 1, "a2") + `"}`)})
+		if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
+			t.Fatal(err)
+		}
+		var first, second model.Message
+		if err := errors.Join(db.First(&first, 1).Error, db.First(&second, 2).Error); err != nil {
+			t.Fatal(err)
+		}
+		if want := card(public(rsNew), storage.AttachmentRoute(rsNew, 1, "a2"), forks); !sameJSON(first.Metadata, string(want)) {
+			t.Errorf("the card holds %s, want %s", first.Metadata, want)
+		}
+		if want := files(public(rsNew)); !sameJSON(first.Attachments, string(want)) {
+			t.Errorf("its files are %s, want %s", first.Attachments, want)
+		}
+		if want := `{"url":"` + storage.AttachmentRoute(rsNew, 1, "a2") + `"}`; !sameJSON(second.Metadata, want) {
+			t.Errorf("the card of a file with no link holds %s, want %s", second.Metadata, want)
+		}
+		if string(second.Attachments) == "" || !sameJSON(second.Attachments, `[{"id":"a2"}]`) {
+			t.Errorf("its files are %s, want them as they were", second.Attachments)
+		}
+	})
+}
+
+// A card updated since a bucket's links moved holds the link as it is read,
+// the list still the one saved: both move.
+func TestResetWorkspaceID_MovesACardsLinkAsItIsRead(t *testing.T) {
+	storedlink.SetMoves(storedlink.Move{From: "https://bucket.example/artifacts", To: "https://app.example/storage/artifacts"})
+	t.Cleanup(func() { storedlink.SetMoves() })
+	link := func(workspaceID int64) string {
+		return "https://bucket.example/artifacts/" + storage.AttachmentKey(workspaceID, 1, "a1")
+	}
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		mustCreate(t, db, &model.Message{ID: 1, TaskID: 1, UserID: rsUser,
+			Attachments: datatypes.JSON(`[{"id":"a1","url":"` + link(rsOld) + `"}]`),
+			Metadata:    datatypes.JSON(`{"saved":"` + link(rsOld) + `","read":"` + storedlink.Read(link(rsOld)) + `"}`)})
+		if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
+			t.Fatal(err)
+		}
+		var msg model.Message
+		if err := db.First(&msg, 1).Error; err != nil {
+			t.Fatal(err)
+		}
+		if want := `{"saved":"` + link(rsNew) + `","read":"` + storedlink.Read(link(rsNew)) + `"}`; !sameJSON(msg.Metadata, want) {
+			t.Errorf("the card holds %s, want %s", msg.Metadata, want)
+		}
+	})
+}
+
+// SQLite keeps what is no JSON in a list's column too: it is left as it is,
+// and stops no reset.
+func TestResetWorkspaceID_LeavesAColumnThatIsNoJSON(t *testing.T) {
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		if db.Name() == "postgres" {
+			t.Skip("jsonb holds JSON only")
+		}
+		for i, column := range []string{"", "not json"} {
+			if err := db.Exec("UPDATE tasks SET attachments = ? WHERE id = ?", column, 1).Error; err != nil {
+				t.Fatal(err)
+			}
+			move := [][2]int64{{rsOld, rsNew}, {rsNew, rsNew + 1}}[i]
+			if err := repo.ResetWorkspaceID(context.Background(), move[0], move[1], rsUser); err != nil {
+				t.Fatalf("a reset with %q in the column: %v", column, err)
+			}
+			var got string
+			if err := db.Raw("SELECT attachments FROM tasks WHERE id = 1").Scan(&got).Error; err != nil || got != column {
+				t.Errorf("the column is %q, %v, want %q", got, err, column)
+			}
+		}
+	})
+}
+
+// A list written while a reset runs keeps what was written: the reset waits
+// for it, and moves the links it then holds.
+func TestResetWorkspaceID_KeepsAListWrittenMeanwhile(t *testing.T) {
+	list := func(workspaceID int64, ids ...string) datatypes.JSON {
+		files := make([]string, len(ids))
+		for i, id := range ids {
+			files[i] = `{"id":"` + id + `","url":"/` + storage.AttachmentKey(workspaceID, 500, id) + `"}`
+		}
+		return datatypes.JSON("[" + strings.Join(files, ",") + "]")
+	}
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite has one writer")
+		}
+		// A fork's task: no earlier step of the reset writes its row.
+		mustCreate(t, db, &model.Task{ID: 500, WorkspaceID: rsFork, UserID: rsUser, Attachments: list(rsOld, "a1")},
+			&model.Message{ID: 1, TaskID: 500, Attachments: list(rsOld, "a1")})
+		tx := db.Begin()
+		for _, m := range []any{&model.Task{ID: 500}, &model.Message{ID: 1}} {
+			if err := tx.Model(m).UpdateColumn("attachments", list(rsOld, "a1", "a2")).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		done := make(chan error)
+		go func() { done <- repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser) }()
+		select {
+		case err := <-done:
+			t.Fatalf("the reset did not wait: %v", err)
+		case <-time.After(500 * time.Millisecond):
+		}
+		if err := errors.Join(tx.Commit().Error, <-done); err != nil {
+			t.Fatal(err)
+		}
+		var task model.Task
+		var msg model.Message
+		if err := errors.Join(db.First(&task, 500).Error, db.First(&msg, 1).Error); err != nil {
+			t.Fatal(err)
+		}
+		if want := string(list(rsNew, "a1", "a2")); !sameJSON(task.Attachments, want) || !sameJSON(msg.Attachments, want) {
+			t.Errorf("the task holds %s and the message %s, want %s", task.Attachments, msg.Attachments, want)
+		}
+	})
 }
