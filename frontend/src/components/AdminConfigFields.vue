@@ -123,7 +123,7 @@
         <p class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ s.help }}</p>
         <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6"
           :class="off && 'opacity-60'">
-          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" />
+          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :taken-over="takenOver" />
         </div>
       </fieldset>
     </div>

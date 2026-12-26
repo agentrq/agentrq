@@ -413,6 +413,13 @@ func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
 			t.Errorf("%s: authn = %s, want %s", when, got, want)
 		}
 	}
+	// The page is told of a provider taken over, never of a refused one.
+	taken := func(want string) {
+		t.Helper()
+		if got := strings.Join(c.takenOver("auth"), " "); got != want {
+			t.Errorf("taken over: %q, want %q", got, want)
+		}
+	}
 	mustLoad(t, c)
 	mustSave(t, c, "auth", `{"google":{"id":"g","secret":"gs"},"github":{"id":"gh","secret":""}}`)
 	const googleOnly = `{"enabled":false,"github":{"id":null,"secret":null},"google":{"id":"g","secret":"gs"}}`
@@ -421,6 +428,7 @@ func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("once on", googleOnly)
+	taken("google.id google.secret")
 	mustSave(t, c, "auth", `{"google":{"id":"stale","secret":"stale"},"github":{"id":"gh","secret":"ghs"}}`)
 	want("mended", `{"enabled":false,"github":{"id":"gh","secret":"ghs"},"google":{"id":"g","secret":"gs"}}`)
 	mustSave(t, c, "auth", `{"google":{"id":"stale","secret":"stale"},"github":{"id":"x","secret":"y"}}`)
@@ -428,6 +436,7 @@ func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("its own from then on", `{"enabled":false,"github":{"id":"gh","secret":"ghs"},"google":{"id":"g","secret":"gs"}}`)
+	taken("google.id google.secret github.id github.secret")
 }
 
 // A refusal says nothing of the settings beside the refused one: an admin's
@@ -1353,6 +1362,30 @@ func TestSame(t *testing.T) {
 	} {
 		if got := same(object(t, tc.a)["v"], object(t, tc.b)["v"]); got != tc.want {
 			t.Errorf("same(%s, %s) = %v", tc.a, tc.b, got)
+		}
+	}
+}
+
+// A group kept for a value at a setting with no old one says so, where another
+// of its settings had one that was not taken over.
+func TestAGroupKeptForASettingWithNoSourceIsWarnedOf(t *testing.T) {
+	var log bytes.Buffer
+	old := zlog.Logger
+	zlog.Logger = zerolog.New(&log)
+	t.Cleanup(func() { zlog.Logger = old })
+	const yaml = "\nauth:\n  secretsEncryptionKey: key\n  google: {id: src}\nauthn:\n  enabled: false\n  google: {id: null, tenant: null}\n"
+	db := testDB(t)
+	before := adopting(t, db, yaml)
+	mustLoad(t, before)
+	mustSave(t, before, "authn", `{"enabled":false,"google":{"id":null,"tenant":"mine"}}`)
+	var adopts []Adoption
+	for _, path := range [][]string{{"google", "id"}, {"google", "tenant"}} {
+		adopts = append(adopts, Adoption{FromBlock: "auth", From: path, Block: "authn", To: path})
+	}
+	mustLoad(t, adopting(t, db, yaml, adopts...))
+	for _, want := range []string{`"setting":"authn.google.tenant"`, errOwnValue.Error()} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log lacks %s: %s", want, &log)
 		}
 	}
 }

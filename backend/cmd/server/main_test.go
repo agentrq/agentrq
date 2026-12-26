@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/app"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -159,6 +161,44 @@ func TestPostgresTLSFromTheEnv(t *testing.T) {
 			t.Errorf("tls = %+v, fallbacks = %d", cfg.TLSConfig, len(cfg.Fallbacks))
 		}
 	})
+}
+
+// The lines a start writes as it reads its config, an adopted setting's audit
+// line among them, carry the server's fields.
+func TestTheConfigIsLoadedWithTheServersLogger(t *testing.T) {
+	t.Setenv("ENV", "development")
+	t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
+	svc, err := config.NewFS(bundled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr, logger := os.Stderr, zlog.Logger
+	os.Stderr = out
+	t.Cleanup(func() {
+		os.Stderr, zlog.Logger = stderr, logger
+		out.Close()
+	})
+	cfg, err := load(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DB.Close(context.Background())
+	written, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(written), "config: stored the block") {
+		t.Fatalf("no config line in the log: %s", written)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(written)), "\n") {
+		if !strings.Contains(line, `"service":{"name":`) || !strings.Contains(line, `"deployment":{`) {
+			t.Errorf("a line without the server's fields: %s", line)
+		}
+	}
 }
 
 // writeCA writes a self-signed CA certificate, in a folder whose name has a

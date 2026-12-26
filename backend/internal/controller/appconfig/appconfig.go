@@ -113,9 +113,9 @@ type (
 		check  func(config.Service) error
 		addOns map[string]entity.AppConfigurationAddOn
 		adopts []Adoption
-		// addOnsOn are the blocks of the add-ons the server runs with, once
-		// AddOnsOn says.
-		addOnsOn atomic.Pointer[[]string]
+		// taken are the adoptions the add-ons the server runs with have taken
+		// over, once AddOnsOn says.
+		taken atomic.Pointer[[]Adoption]
 		// checkAddOn is Params.CheckAddOn.
 		checkAddOn func(string, config.Service) error
 
