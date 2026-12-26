@@ -106,10 +106,7 @@ func TestServerHandlers_ReportAFailingStore(t *testing.T) {
 		{"getWorkspace", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
 			return srv.handleGetWorkspace(ctx, nil, GetWorkspaceParams{ID: ws})
 		}},
-		{"updateWorkspace, finding it", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
-			return srv.handleUpdateWorkspace(ctx, nil, UpdateWorkspaceParams{ID: ws})
-		}},
-		{"updateWorkspace, saving it", &updateFailingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
+		{"updateWorkspace", &updateFailingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
 			return srv.handleUpdateWorkspace(ctx, nil, UpdateWorkspaceParams{ID: ws})
 		}},
 		{"getWorkspaceStats", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
@@ -178,6 +175,7 @@ func toolText(res *mcp.CallToolResult) string {
 type workspaceRecorder struct {
 	mockServerCrud
 	created, updated entity.Workspace
+	keep             entity.KeptSettings
 }
 
 func (r *workspaceRecorder) CreateWorkspace(ctx context.Context, req entity.CreateWorkspaceRequest) (*entity.CreateWorkspaceResponse, error) {
@@ -186,7 +184,7 @@ func (r *workspaceRecorder) CreateWorkspace(ctx context.Context, req entity.Crea
 }
 
 func (r *workspaceRecorder) UpdateWorkspace(ctx context.Context, req entity.UpdateWorkspaceRequest) (*entity.UpdateWorkspaceResponse, error) {
-	r.updated = req.Workspace
+	r.updated, r.keep = req.Workspace, req.Keep
 	return r.mockServerCrud.UpdateWorkspace(ctx, req)
 }
 
@@ -228,6 +226,17 @@ func TestWorkspaceTools_StoreEveryOptionalField(t *testing.T) {
 			t.Fatalf("update failed: %s", toolText(res))
 		}
 		check(t, rec.updated, name)
+		// The rest is left as stored: nothing was read to be sent back.
+		want := entity.KeptSettings{AllowAllCommands: true, ClearContextDefault: true, InputSendDelaySeconds: true, WorkingDirectory: true}
+		if rec.keep != want || rec.updated.ID != testWorkspace {
+			t.Errorf("asked to keep %+v of %d, want %+v", rec.keep, rec.updated.ID, want)
+		}
+		if res, _, _ = srv.handleUpdateWorkspace(authedContext(), nil, UpdateWorkspaceParams{ID: base62(testWorkspace)}); res.IsError {
+			t.Fatalf("update of nothing failed: %s", toolText(res))
+		}
+		if want.Name, want.Description, want.SelfLearningLoopNote = true, true, true; rec.keep != want {
+			t.Errorf("asked to keep %+v, want everything", rec.keep)
+		}
 	})
 }
 

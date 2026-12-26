@@ -322,9 +322,9 @@ type (
 		Tasks []Task
 	}
 
-	UpdateWorkspaceAutoAllowedToolsRequest struct {
+	AllowWorkspaceToolRequest struct {
 		WorkspaceID int64
-		Tools       []string
+		Rule        string
 		UserID      string
 	}
 
@@ -335,6 +335,15 @@ type (
 		ChannelName string
 		AutoCreated bool
 		UserID      string
+	}
+
+	// ConnectSlackRequest finishes connecting a workspace to Slack with the
+	// code and state Slack sent the person back with.
+	ConnectSlackRequest struct {
+		WorkspaceID int64
+		UserID      string
+		Code        string
+		State       string
 	}
 
 	// RemoveWorkspaceSlackChannelRequest removes the Slack channel assignment from a workspace.
@@ -897,6 +906,9 @@ type (
 		ChosenEffort     string
 		ChosenMode       string
 		UserID           string
+		// KeepRunSettings writes the title, body and schedule alone: the
+		// assignee, the switches and the agent choice above are not read.
+		KeepRunSettings bool
 	}
 
 	UpdateScheduledTaskResponse struct {
@@ -3457,6 +3469,22 @@ const ErrSlackNotAuthorized err = "Slack integration must be authorized first"
 // ErrSlackChannelTaken refuses a workspace a Slack channel another account has
 // linked. Its text is shown to the person as it is, and never says whose.
 const ErrSlackChannelTaken err = "This Slack channel is already linked to another account. Please choose another channel."
+
+// These refuse to finish connecting Slack. Their texts are shown to the person
+// as they are.
+const (
+	// ErrSlackConnectExpired is a state too old, or not one for the workspace.
+	ErrSlackConnectExpired err = "This Slack link has expired or is not valid. Choose Add to Slack to start again."
+	// ErrSlackConnectAccount is a state another account started with.
+	ErrSlackConnectAccount err = "This Slack connection was started by another account. Sign in to that account, or choose Add to Slack in a workspace of this one."
+	// ErrSlackConnectUsed is a state that counted already.
+	ErrSlackConnectUsed err = "This Slack link was used already. If Slack is not connected, choose Add to Slack to start again."
+	// ErrSlackConnectOff is Slack switched off while the person was there. The
+	// state is not spent.
+	ErrSlackConnectOff err = "Slack was switched off on this server, so nothing was connected. Ask the server's admin."
+	// ErrSlackConnectFailed is Slack refusing, or not answering.
+	ErrSlackConnectFailed err = "Slack did not finish the connection. Choose Add to Slack to try again."
+)
 
 // ForkError is one of the Err* kinds above with the sentence a person sees.
 type ForkError struct {

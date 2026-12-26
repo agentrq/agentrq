@@ -21,6 +21,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
 func openDB(t *testing.T, d gorm.Dialector) *gorm.DB {
@@ -184,7 +185,7 @@ func TestCheckAccounts(t *testing.T) {
 func TestMoveAccounts(t *testing.T) {
 	db := sqliteDB(t)
 	add := AccountsAddOn()
-	if err := Migrate(db); err != nil {
+	if err := errors.Join(Migrate(db), db.AutoMigrate(&model.User{})); err != nil {
 		t.Fatal(err)
 	}
 	host := addon.Host{DB: func(context.Context) *gorm.DB { return db }, LockAccounts: func(*gorm.DB) error { return nil }}

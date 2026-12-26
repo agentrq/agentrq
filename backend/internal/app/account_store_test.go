@@ -80,17 +80,13 @@ func (r *createdRec) took() (objects []addon.Object, users []int64) {
 	return objects, users
 }
 
-// keptOn runs fn on a new server with the accounts in the users table, then
-// with an add-on keeping them.
+// keptOn runs fn on a new server with an add-on keeping the accounts.
 func keptOn(t *testing.T, fn func(t *testing.T, configure func(*Config), store addon.Accounts, others ...addon.AddOn)) {
-	t.Run("users", func(t *testing.T) { fn(t, func(*Config) {}, accounts.Users()) })
-	t.Run("add-on", func(t *testing.T) {
-		fn(t, overlaid(t, map[string]string{"addontest": "enabled: true\n"}), accounts.WithRoot(addontest.Accounts{}), addontest.AccountsAddOn())
-	})
+	fn(t, overlaid(t, map[string]string{"addontest": "enabled: true\n"}), accounts.WithRoot(addontest.Accounts{}), addontest.AccountsAddOn())
 }
 
-// Signing up, being the account and deleting it are the same whichever store
-// keeps the accounts.
+// Signing up, being the account and deleting it, with an add-on keeping the
+// accounts.
 func TestAnAccountsLifeInEachStore(t *testing.T) {
 	keptOn(t, func(t *testing.T, configure func(*Config), store addon.Accounts, others ...addon.AddOn) {
 		rec := &createdRec{}
@@ -98,8 +94,8 @@ func TestAnAccountsLifeInEachStore(t *testing.T) {
 		withAddOns(t, append(others, rec.addOn(), p.addOn())...)
 		a := newTestApp(t, configure, p.configure)
 		db := a.db.Conn(context.Background())
-		if got := db.Migrator().HasTable(addon.AccountsTable); got != (len(others) == 0) {
-			t.Fatalf("the users table is there: %v", got)
+		if db.Migrator().HasTable(addon.AccountsTable) {
+			t.Fatal("the server made a users table")
 		}
 
 		if res := p.signIn(t, a, "Ada@example.com"); !signedInTo(res) {
@@ -145,6 +141,23 @@ func TestAnAccountsLifeInEachStore(t *testing.T) {
 			t.Errorf("the second account: %+v, %v", again, err)
 		}
 	})
+}
+
+// oldUsers makes the users table an earlier release kept the accounts in,
+// with an account under each address and its supervisor workspace, and
+// answers their ids.
+func oldUsers(t *testing.T, db *gorm.DB, emails ...string) []int64 {
+	t.Helper()
+	var ids []int64
+	for i, email := range emails {
+		id := int64(5_001 + i)
+		ids = append(ids, id)
+		seedOldUsers(t, db, model.User{ID: id, Email: email, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+		if err := db.Create(&model.Workspace{ID: id + 100, UserID: id, Name: model.SupervisorWorkspaceName}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ids
 }
 
 // A server whose accounts an add-on moved, on every database, and then runs
@@ -216,21 +229,13 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 		if code, body := signedIn(t, a, rootaccount.ID, http.MethodPost, "/api/v1/workspaces", map[string]any{"workspace": map[string]any{"name": "mine"}}); code != 201 {
 			t.Fatalf("create a workspace: %d %s", code, body)
 		}
-		for email, id := range map[string]*int64{"ada@example.com": &ada, "bob@example.com": &bob, "carl@example.com": &carl} {
-			if res := p.signIn(t, a, email); !signedInTo(res) {
-				t.Fatalf("%s: %d %s", email, res.Code, res.Body)
-			}
-			u, err := accounts.Users().ByEmail(a.db.Conn(context.Background()), email)
-			if err != nil {
-				t.Fatal(err)
-			}
-			*id = u.ID
-		}
-		if code, body := signedIn(t, a, carl, "DELETE", "/api/v1/account", map[string]any{"confirmation": "DELETE ALL MY DATA"}); code != 204 {
-			t.Fatalf("Carl's DELETE /account = %d %s", code, body)
-		}
-		// As a version before this one left it: on his row alone.
-		if err := a.db.Conn(context.Background()).Where("1 = 1").Delete(&model.AccountDeletion{}).Error; err != nil {
+		// The people of an earlier release, Carl deleted there on his row
+		// alone, as one before account_deletions left it.
+		db := a.db.Conn(context.Background())
+		ids := oldUsers(t, db, "ada@example.com", "bob@example.com", "carl@example.com")
+		ada, bob, carl = ids[0], ids[1], ids[2]
+		if err := db.Model(&model.User{}).Where("id = ?", carl).UpdateColumns(map[string]any{
+			"email": model.DeletedEmail(carl), "deleted_at": time.Now()}).Error; err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -253,15 +258,16 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 			t.Fatalf("Bob's DELETE /account = %d %s", code, body)
 		}
 	})
-	const onlyRoot = "only root can sign in: an add-on took the accounts"
+	const onlyRoot = "accounts other than root are kept and not used"
 	if strings.Contains(log.String(), onlyRoot) {
 		t.Error("warned with everybody able to sign in")
 	}
 	for range 2 { // and the start after it makes no users table either
 		log.Reset()
 		during(false, func(a *App) {
-			if !strings.Contains(log.String(), onlyRoot) {
-				t.Errorf("a start with only root said nothing of it:\n%s", log)
+			// Ada alone: Bob and Carl are deleted.
+			if got := log.String(); !strings.Contains(got, onlyRoot) || !strings.Contains(got, `"accounts":1`) || !strings.Contains(got, "first make one start") {
+				t.Errorf("a start with only root said nothing of it:\n%s", got)
 			}
 			if a.db.Conn(context.Background()).Migrator().HasTable(addon.AccountsTable) {
 				t.Fatal("the users table is back")
@@ -341,7 +347,14 @@ func TestAStartWithTwoAccountStoresStops(t *testing.T) {
 			Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{Accounts: addontest.Accounts{}}, nil }}
 	}
 	withAddOns(t, keeps("one"), keeps("two"))
-	if _, err := New(testConfig(t, overlaid(t, map[string]string{"one": "enabled: true\n"}))); !errors.Is(err, accounts.ErrNotMoved) {
+	old := testConfig(t, overlaid(t, map[string]string{"one": "enabled: true\n"}))
+	db, err := openMigratedDatabase(old.ConfigSvc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedOldUsers(t, db.Conn(context.Background()), model.User{ID: 5, Email: "a@example.com"})
+	db.Close(context.Background())
+	if _, err := New(old); !errors.Is(err, accounts.ErrNotMoved) {
 		t.Errorf("beside the users table: %v, want ErrNotMoved", err)
 	}
 	both := overlaid(t, map[string]string{"one": "enabled: true\n", "two": "enabled: true\n"})
@@ -475,7 +488,7 @@ func TestAStartThatCannotFindTheAccountsStops(t *testing.T) {
 	ctx := context.Background()
 	defer db.Close(ctx)
 	conn, boom := db.Conn(ctx), errors.New("boom")
-	if err := accounts.Users().Create(conn, addon.Account{ID: rootaccount.ID, Email: rootaccount.Email}); err != nil {
+	if err := errors.Join(conn.AutoMigrate(&model.User{}), conn.Create(&model.User{ID: rootaccount.ID, Email: rootaccount.Email}).Error); err != nil {
 		t.Fatal(err)
 	}
 	var failing string
@@ -507,6 +520,10 @@ func TestAStartThatCannotFindTheAccountsStops(t *testing.T) {
 			t.Errorf("migrating, with no %s: %v", failing, err)
 		}
 	}
+	// And where an add-on would keep them, before it does.
+	withAddOns(t, addon.AddOn{Name: "one", Block: "one", Defaults: []byte("enabled: false\n"),
+		Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{Accounts: addontest.Accounts{}}, nil }})
+	overlaid(t, map[string]string{"one": "enabled: true\n"})(&cfg)
 	failing = "find"
 	cfg.DB = db
 	if _, err := New(cfg); !errors.Is(err, boom) || !strings.HasPrefix(err.Error(), "accounts: ") {

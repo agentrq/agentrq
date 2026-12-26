@@ -452,7 +452,8 @@ func TestUpdateWorkspace_WritesInheritedSettingsToForks(t *testing.T) {
 	parent.InputSendDelaySeconds = 5
 	parent.AutoAllowedTools = datatypes.JSON(`["Bash"]`)
 	parent.NotificationSettings = datatypes.JSON(`{"taskCreated":true}`)
-	if _, err := repo.UpdateWorkspace(context.Background(), parent); err != nil {
+	if _, err := repo.UpdateWorkspace(context.Background(), parent, "Name", "AllowAllCommands", "ClearContextDefault",
+		"SelfLearningLoopNote", "InputSendDelaySeconds", "AutoAllowedTools", "NotificationSettings"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -473,7 +474,7 @@ func TestUpdateWorkspace_WritesInheritedSettingsToForks(t *testing.T) {
 
 	// Saving a fork writes nothing to anyone else.
 	fork.AllowAllCommands = false
-	if _, err := repo.UpdateWorkspace(context.Background(), fork); err != nil {
+	if _, err := repo.UpdateWorkspace(context.Background(), fork, "AllowAllCommands"); err != nil {
 		t.Fatal(err)
 	}
 	db.First(&parent, wfParent)

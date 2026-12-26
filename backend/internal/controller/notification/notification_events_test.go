@@ -361,18 +361,16 @@ func TestEnqueueEmail_QueueFailureIsLogged(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mq := mock_memq.NewMockService(ctrl)
 	repo := mock_repository.NewMockRepository(ctrl)
-	// The recipient decodes to some ID; when no user has it, the recipient is
-	// used as given.
-	repo.EXPECT().SystemGetUser(gomock.Any(), gomock.Any()).Return(model.User{}, errors.New("not found"))
+	repo.EXPECT().SystemGetUser(gomock.Any(), int64(7)).Return(model.User{Email: "someone@example.com"}, nil)
 	mq.EXPECT().AddTask(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, req memq.AddTaskRequest) error {
 		if got := req.Task.Val.(emailTask).To; got != "someone@example.com" {
-			t.Errorf("To = %q, want the recipient as given", got)
+			t.Errorf("To = %q, want the account's address", got)
 		}
 		return errors.New("queue full")
 	})
 
 	c := &controller{repo: repo, memq: mq}
-	c.enqueueEmail("someone@example.com", "s", "b")
+	c.enqueueEmail(7, "s", "b")
 	logs.waitFor(t, "failed to enqueue email")
 }
 

@@ -373,10 +373,12 @@ type Parts struct {
 	// Routes registers routes on the signed-in /api/v1 router. Name each with
 	// its scope, as in r.Get(path, h).Name("project:read").
 	Routes func(r fiber.Router)
-	// Accounts keeps the server's accounts, in place of its own table. One
-	// add-on's alone: the server refuses to start with two.
+	// Accounts keeps the server's accounts but root's; without it only root
+	// has one. One add-on's alone: the server refuses to start with two.
 	Accounts Accounts
-	// Authn signs people in; without it only root can. One add-on's alone: the server refuses to start with two.
+	// Authn signs people in; without it only root can, and without Accounts
+	// too nobody else has an account to sign in to. One add-on's alone: the
+	// server refuses to start with two.
 	Authn *Authn
 	// Authz decides what a signed-in person may do. One add-on's alone: the
 	// server refuses to start with two.

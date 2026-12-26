@@ -626,17 +626,20 @@ func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
 		start func(t *testing.T) *Server
 		who   int64
 		name  string
-		email string
 	}{
 		"only root signs in": {func(t *testing.T) *Server {
-			return Start(t, Options{AddOns: keeping(), Config: map[string]string{"auth": "rootAccessToken: " + rootToken}})
-		}, rootaccount.ID, "Root", rootaccount.Email},
-		"an add-on signs in": {func(t *testing.T) *Server { return (&signer{}).start(t, nil) }, 7700101, "Carol", "carol@example.com"},
+			return Start(t, Options{Config: map[string]string{"auth": "rootAccessToken: " + rootToken}})
+		}, rootaccount.ID, "Root"},
+		"an add-on signs in": {func(t *testing.T) *Server { return (&signer{}).start(t, nil) }, 7700101, "Carol"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, carol := tc.start(t), tc.who
 			s.AddUser(carol, tc.name)
-			at, err := s.tokens.CreateToken(b62(carol), tc.email, "", "")
+			email := strings.ToLower(tc.name) + "@example.com"
+			if carol == rootaccount.ID {
+				email = rootaccount.Email
+			}
+			at, err := s.tokens.CreateToken(b62(carol), email, "", "")
 			s.must(err)
 			rt, err := s.tokens.CreateRefreshToken(b62(carol))
 			s.must(err)

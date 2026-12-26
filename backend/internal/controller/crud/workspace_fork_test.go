@@ -363,8 +363,12 @@ func TestUpdateWorkspace_KeepsTheSettingsNotSent(t *testing.T) {
 	stored := forkWorkspace()
 	env.repo.EXPECT().GetWorkspace(gomock.Any(), fkFork, testUserID).Return(stored, nil)
 	var saved model.Workspace
-	env.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, m model.Workspace) (model.Workspace, error) { saved = m; return m, nil })
+	// And only the name is written.
+	env.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), "Name").DoAndReturn(
+		func(_ context.Context, m model.Workspace, _ ...string) (model.Workspace, error) {
+			saved = m
+			return m, nil
+		})
 	_, err := env.controller.UpdateWorkspace(context.Background(), entity.UpdateWorkspaceRequest{
 		UserID:    testUserIDStr,
 		Workspace: entity.Workspace{ID: fkFork, Name: "renamed"},
@@ -384,8 +388,8 @@ func TestUpdateWorkspace_KeepsTheSettingsNotSent(t *testing.T) {
 func TestUpdateWorkspace_ForkEditsItsOwnFields(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
 	env.repo.EXPECT().GetWorkspace(gomock.Any(), fkFork, testUserID).Return(forkWorkspace(), nil)
-	env.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, m model.Workspace) (model.Workspace, error) { return m, nil })
+	env.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, m model.Workspace, _ ...string) (model.Workspace, error) { return m, nil })
 	rq := updateRequest(forkWorkspace())
 	rq.Workspace.Name = "renamed"
 	rq.Workspace.Description = "mine"
@@ -402,8 +406,8 @@ func TestUpdateWorkspace_ForkEditsItsOwnFields(t *testing.T) {
 func TestUpdateWorkspace_ParentNamesItsForks(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
 	env.repo.EXPECT().GetWorkspace(gomock.Any(), fkParent, testUserID).Return(parentWorkspace(), nil)
-	env.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, m model.Workspace) (model.Workspace, error) { return m, nil })
+	env.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, m model.Workspace, _ ...string) (model.Workspace, error) { return m, nil })
 	env.repo.EXPECT().ListForks(gomock.Any(), fkParent, testUserID).Return([]model.Workspace{{ID: 21}, {ID: 22}}, nil)
 	rq := updateRequest(parentWorkspace())
 	rq.Workspace.AllowAllCommands = false
@@ -416,32 +420,17 @@ func TestUpdateWorkspace_ParentNamesItsForks(t *testing.T) {
 	}
 }
 
-func TestUpdateWorkspaceAutoAllowedTools_ForkWritesItsParent(t *testing.T) {
-	env := newMachineTelemetryEnv(t)
-	env.repo.EXPECT().GetWorkspace(gomock.Any(), fkFork, testUserID).Return(forkWorkspace(), nil)
-	env.repo.EXPECT().GetWorkspace(gomock.Any(), fkParent, testUserID).Return(parentWorkspace(), nil)
-	env.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, m model.Workspace) (model.Workspace, error) {
-			if m.ID != fkParent || string(m.AutoAllowedTools) != `["Bash","Edit"]` {
-				t.Errorf("saved workspace %d with tools %s, want the parent %d with [\"Bash\",\"Edit\"]", m.ID, m.AutoAllowedTools, fkParent)
-			}
-			return m, nil
+func TestAllowWorkspaceTool_ForkWritesItsParent(t *testing.T) {
+	for _, want := range []error{nil, base.ErrNotFound} {
+		env := newMachineTelemetryEnv(t)
+		env.repo.EXPECT().GetWorkspace(gomock.Any(), fkFork, testUserID).Return(forkWorkspace(), nil)
+		env.repo.EXPECT().AllowWorkspaceTool(gomock.Any(), fkParent, testUserID, "Edit").Return(parentWorkspace(), want)
+		_, err := env.controller.AllowWorkspaceTool(context.Background(), entity.AllowWorkspaceToolRequest{
+			WorkspaceID: fkFork, UserID: testUserIDStr, Rule: "Edit",
 		})
-	err := env.controller.UpdateWorkspaceAutoAllowedTools(context.Background(), entity.UpdateWorkspaceAutoAllowedToolsRequest{
-		WorkspaceID: fkFork, UserID: testUserIDStr, Tools: []string{"Bash", "Edit"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	env = newMachineTelemetryEnv(t)
-	env.repo.EXPECT().GetWorkspace(gomock.Any(), fkFork, testUserID).Return(forkWorkspace(), nil)
-	env.repo.EXPECT().GetWorkspace(gomock.Any(), fkParent, testUserID).Return(model.Workspace{}, base.ErrNotFound)
-	err = env.controller.UpdateWorkspaceAutoAllowedTools(context.Background(), entity.UpdateWorkspaceAutoAllowedToolsRequest{
-		WorkspaceID: fkFork, UserID: testUserIDStr, Tools: []string{"Bash"},
-	})
-	if !errors.Is(err, base.ErrNotFound) {
-		t.Fatalf("with the parent gone, UpdateWorkspaceAutoAllowedTools returned %v, want %v", err, base.ErrNotFound)
+		if !errors.Is(err, want) {
+			t.Errorf("AllowWorkspaceTool = %v, want %v", err, want)
+		}
 	}
 }
 

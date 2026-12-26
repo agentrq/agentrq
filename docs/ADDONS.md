@@ -131,7 +131,7 @@ func init() {
   - `Mail`, a plain text email to any address, which says whether it went
     (`ErrMailOff` when the server sends none); `MailOn` says whether it does.
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
-    pictures (a picture an add-on reads from `users` itself is passed through
+    pictures (a picture an add-on reads from a table of accounts itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
     `Seats`, the license's user limit and the accounts taken. They answer from
     wherever the accounts are kept: read them there, never from the `users`
@@ -286,10 +286,10 @@ func init() {
     transaction alone (another connection would wait for the lock, and the
     start never end), copies `addon.AccountsTable` with every id
     as it is, the deleted accounts too and root's row left out, then drops that
-    table. When the table is not there, they are moved already. The server
-    refuses to start while an add-on keeps the accounts and that table is still
-    there, on a new database too. Once dropped it is never made again: with the
-    add-on off, only root can sign in. In a cluster, stop the other instances
+    table. When the table is not there, they are moved already, or there were
+    none: the server no longer makes it. The server refuses to start while an
+    add-on keeps the accounts and that table is still there. With the add-on
+    off, only root has an account. In a cluster, stop the other instances
     before the start that moves them: one still running reads the table that
     is gone, and fails until it restarts. An add-on that can put the accounts
     back writes root's row too, made when `root_accounts` says, or the next
@@ -421,6 +421,8 @@ The server itself signs in root alone, and without a running add-on of this
 kind a session that is not root's is refused everywhere. An add-on with
 `Parts.Authn` signs everyone else in, through routes of its own. One add-on may
 do this, and says so with `AddOn.SignsIn`, so an admin cannot turn on a second.
+The server keeps no account but root's, so their accounts need an add-on with
+`Parts.Accounts`, this one or another: without it nobody else gets one.
 
 ```go
 Authn: &addon.Authn{
@@ -481,8 +483,9 @@ func callback(c fiber.Ctx) error {
 - While the add-on is on but does not run, without its license or an add-on it
   needs, only root can sign in, and the login page and the start log say why.
   Everyone else gets a 503, and their session works again once it runs.
-  Workspaces still send their owners push and email notifications. Turned off,
-  the add-on leaves only root able to sign in, and notified.
+  Workspaces still send their owners push notifications, but email only root:
+  the others' addresses are with the add-on that keeps them. Turned off, the
+  add-on leaves only root able to sign in, and notified.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token
   while `auth.rootLoginEnabled` is on, and always while no add-on is signing
@@ -640,8 +643,9 @@ These are for an add-on's tests:
   for a test of the add-on's queries. The test makes the add-on's, and those
   of an add-on it reads. `addontest.CheckAccounts` fails a test where a
   `Parts.Accounts` is not what `addon.Accounts` says, and
-  `addontest.AccountsAddOn` is an add-on that keeps the accounts: turn it on in
-  a `servertest` server to see yours work with the `users` table gone.
+  `addontest.AccountsAddOn` is an add-on that keeps the accounts. Without one
+  there is only root, so turn it on in a `servertest` server that makes any
+  other account.
 - `backend/addon/servertest` starts the whole server in the test, with the
   add-ons it names on, for a test of what the server answers:
 

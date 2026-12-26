@@ -72,13 +72,19 @@ func must(t *testing.T, err error) {
 	}
 }
 
+// oldRow is an account as an earlier release wrote it in the users table.
+func oldRow(db *gorm.DB, a addon.Account) error {
+	u := ToModel(a)
+	return db.Create(&u).Error
+}
+
 // Every store with rows is what addon.Accounts says, an add-on's with root's
 // account around it too.
 func TestStores(t *testing.T) {
-	for name, s := range map[string]addon.Accounts{"users": Users(), "add-on": addontest.Accounts{}, "add-on with root": WithRoot(addontest.Accounts{})} {
+	for name, s := range map[string]addon.Accounts{"add-on": addontest.Accounts{}, "add-on with root": WithRoot(addontest.Accounts{})} {
 		t.Run(name, func(t *testing.T) {
 			eachDB(t, func(t *testing.T, db *gorm.DB) {
-				must(t, errors.Join(db.AutoMigrate(&model.User{}), addontest.Accounts{}.Migrate(db)))
+				must(t, addontest.Accounts{}.Migrate(db))
 				addontest.CheckAccounts(t, db, s)
 			})
 		})
@@ -87,7 +93,7 @@ func TestStores(t *testing.T) {
 
 func TestStoresPassOnAFailure(t *testing.T) {
 	db := emptySQLite(t) // no table of either
-	for name, s := range map[string]addon.Accounts{"users": Users(), "add-on": WithRoot(addontest.Accounts{})} {
+	for name, s := range map[string]addon.Accounts{"add-on": WithRoot(addontest.Accounts{})} {
 		_, get := s.Get(db, 5)
 		_, list := s.List(db, []int64{1, 5})
 		_, count := s.CountEmails(db, []string{"a"})
@@ -202,7 +208,7 @@ func TestRecordRoot(t *testing.T) {
 			t.Errorf("no root, made %v", got)
 		}
 		made := time.Date(2026, 1, 2, 3, 4, 5, 678000, time.UTC)
-		must(t, Users().Create(db, addon.Account{ID: 1, Email: rootaccount.Email, CreatedAt: made}))
+		must(t, oldRow(db, addon.Account{ID: 1, Email: rootaccount.Email, CreatedAt: made}))
 		for range 2 {
 			if got := at(); !got.Equal(made) {
 				t.Errorf("made %v, want %v", got, made)
@@ -256,9 +262,40 @@ func TestRootOnly(t *testing.T) {
 	}
 }
 
-// A database from its first start to the day its accounts moved: which store
-// it has, and that the table is made once and never again.
-func TestChooseAndMigrate(t *testing.T) {
+// A new database gets no users table, and root's account alone.
+func TestANewDatabaseHasNoUsersTable(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		for range 2 {
+			must(t, Upgrade(db))
+			must(t, db.AutoMigrate(&model.Workspace{}, &model.AccountDeletion{}, &model.RootAccount{}))
+		}
+		if s, err := Choose(db, nil); err != nil || s != RootOnly() {
+			t.Errorf("the store: %#v, %v", s, err)
+		}
+		kept := addontest.Accounts{}
+		if s, err := Choose(db, kept); err != nil || s != WithRoot(kept) {
+			t.Errorf("with an add-on keeping the accounts: %#v, %v", s, err)
+		}
+		if has, err := Any(db); err != nil || has {
+			t.Errorf("anyone here = %v, %v", has, err)
+		}
+		must(t, db.Create(&model.Workspace{ID: 1, UserID: 1}).Error)
+		if k, err := Unused(db); err != nil || k != (Kept{}) {
+			t.Errorf("with root alone, unused: %+v, %v", k, err)
+		}
+		if id, err := MoveRoot(db); id != 0 || err != nil {
+			t.Errorf("MoveRoot: %d, %v", id, err)
+		}
+		must(t, errors.Join(RecordDeletions(db), RecordRoot(db)))
+		if db.Migrator().HasTable(addon.AccountsTable) {
+			t.Error("the users table was made")
+		}
+	})
+}
+
+// A database with the users table of an earlier release: kept, counted, and
+// moved by an add-on, after which the table is never made again.
+func TestAnEarlierDatabaseKeepsItsUsers(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *gorm.DB) {
 		kept := addontest.Accounts{}
 		is := func(when string, byAddOn, want addon.Accounts) {
@@ -268,49 +305,121 @@ func TestChooseAndMigrate(t *testing.T) {
 				t.Errorf("%s: %#v, %v, want %#v", when, got, err, want)
 			}
 		}
-		any := func(when string, want bool) {
+		unused := func(when string, want Kept) {
+			t.Helper()
+			if got, err := Unused(db); err != nil || got != want {
+				t.Errorf("%s, unused: %+v, %v, want %+v", when, got, err, want)
+			}
+		}
+		anyone := func(when string, want bool) {
 			t.Helper()
 			if got, err := Any(db); err != nil || got != want {
 				t.Errorf("%s: anyone here = %v, %v", when, got, err)
 			}
 		}
-		for range 2 {
-			must(t, Migrate(db))
-			must(t, db.AutoMigrate(&model.Workspace{}, &model.ServerRegion{}, &model.AccountDeletion{}, &model.RootAccount{}))
-		}
-		is("a new server", nil, Users())
-		any("a new server", false)
+		must(t, db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.ServerRegion{}, &model.AccountDeletion{}, &model.RootAccount{}))
+		anyone("an empty table", false)
+		// Root signed in since the upgrade, and has a workspace only.
+		must(t, db.Create(&model.Workspace{ID: 7, UserID: 1}).Error)
+		anyone("an empty table and a workspace", true)
 		if _, err := Choose(db, kept); !errors.Is(err, ErrNotMoved) {
 			t.Errorf("an add-on beside the table: %v, want ErrNotMoved", err)
 		}
-		must(t, Users().Create(db, addon.Account{ID: 1, Email: rootaccount.Email}))
+		is("with no add-on", nil, RootOnly())
+		must(t, oldRow(db, addon.Account{ID: 1, Email: rootaccount.Email}))
+		unused("root alone", Kept{})
 		at := time.Now().UTC().Truncate(time.Millisecond)
-		must(t, Users().Create(db, addon.Account{ID: 5, Email: "deleted-5", DeletedAt: &at}))
-		must(t, Users().Create(db, addon.Account{ID: 6, Email: "ada@example.com"}))
-		any("with accounts", true)
+		must(t, oldRow(db, addon.Account{ID: 5, Email: "deleted-5", DeletedAt: &at}))
+		must(t, oldRow(db, addon.Account{ID: 6, Email: "ada@example.com"}))
+		must(t, oldRow(db, addon.Account{ID: 8, Email: "bob@example.com"}))
+		anyone("with accounts", true)
+		unused("with people", Kept{Accounts: 2})
 
 		must(t, kept.Migrate(db))
 		must(t, addontest.MoveAccounts(db, Hold))
 		must(t, addontest.MoveAccounts(db, Hold))
-		must(t, Migrate(db))
+		must(t, Upgrade(db))
 		if db.Migrator().HasTable(addon.AccountsTable) {
 			t.Error("the table an add-on dropped was made again")
 		}
 		is("after the move", kept, WithRoot(kept))
 		is("with the add-on off", nil, RootOnly())
-		if n, err := kept.Count(db); err != nil || n != 1 {
-			t.Errorf("accounts moved: %d, %v, want Ada's alone", n, err)
+		if n, err := kept.Count(db); err != nil || n != 2 {
+			t.Errorf("accounts moved: %d, %v, want Ada's and Bob's", n, err)
 		}
 		if a, err := kept.Deleted(db, 5); err != nil || !a.DeletedAt.Equal(at) {
 			t.Errorf("the deleted account moved: %+v, %v", a, err)
 		}
-		any("moved, with no workspace", false)
-		must(t, db.Create(&model.Workspace{ID: 1, UserID: 6}).Error)
-		any("moved, with a workspace", true)
+		must(t, db.Where("id = 7").Delete(&model.Workspace{}).Error)
+		anyone("moved, with no workspace", false)
+		unused("moved, with no workspace", Kept{})
+		// A deleted account's workspace, still there to be cleared, is nobody's
+		// to come back to.
+		for id, owner := range map[int64]int64{1: 6, 2: 6, 3: 8, 4: 1, 5: 5} {
+			must(t, db.Create(&model.Workspace{ID: id, UserID: owner, Name: fmt.Sprint(id)}).Error)
+		}
+		anyone("moved, with a workspace", true)
+		unused("moved", Kept{Accounts: 2, Moved: true})
 		if id, err := MoveRoot(db); id != 0 || err != nil {
 			t.Errorf("MoveRoot with no table: %d, %v", id, err)
 		}
 	})
+}
+
+// A users table from before account deletion gets the columns and the index it
+// lacks, and keeps its rows; one that has some of them gets the rest.
+func TestUpgrade(t *testing.T) {
+	// The table as v0.28.3 and older made it.
+	type oldUser struct {
+		ID        int64 `gorm:"primaryKey;autoIncrement:false"`
+		CreatedAt time.Time
+		UpdatedAt time.Time
+		Email     string `gorm:"type:varchar(255);uniqueIndex:idx_users_email"`
+		Name      string `gorm:"type:varchar(255)"`
+		Picture   string `gorm:"type:text"`
+	}
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		must(t, db.Table("users").AutoMigrate(&oldUser{}))
+		made := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		must(t, db.Table("users").Create(&oldUser{ID: 5, CreatedAt: made, UpdatedAt: made, Email: "ada@example.com", Name: "Ada", Picture: "p"}).Error)
+		upgraded := func(when string) {
+			t.Helper()
+			for range 2 {
+				must(t, Upgrade(db))
+			}
+			m := db.Migrator()
+			if !m.HasColumn(&model.User{}, "DeletedAt") || !m.HasColumn(&model.User{}, "ClearedAt") || !m.HasIndex(&model.User{}, deletedAtIndex) {
+				t.Errorf("%s: the table lacks a column or the index", when)
+			}
+			var u model.User
+			must(t, db.Where("id = 5").Take(&u).Error)
+			if u.Email != "ada@example.com" || u.Name != "Ada" || u.Picture != "p" || !u.CreatedAt.Equal(made) || u.DeletedAt.Valid || u.ClearedAt != nil {
+				t.Errorf("%s: the row is %+v", when, u)
+			}
+		}
+		upgraded("an old table")
+		// A start stopped part way leaves some of them.
+		must(t, db.Exec("DROP INDEX "+deletedAtIndex).Error)
+		upgraded("without the index")
+		must(t, db.Migrator().DropColumn(&model.User{}, "ClearedAt"))
+		upgraded("without a column")
+	})
+}
+
+// A step that fails stops the start.
+func TestUpgradeFails(t *testing.T) {
+	for _, sql := range []string{"ALTER TABLE", "CREATE INDEX"} {
+		db := emptySQLite(t)
+		must(t, db.Exec("CREATE TABLE users (id bigint)").Error)
+		must(t, db.Callback().Raw().Before("gorm:raw").Register("test:fail", func(tx *gorm.DB) {
+			if strings.HasPrefix(tx.Statement.SQL.String(), sql) {
+				_ = tx.AddError(errBoom)
+			}
+		}))
+		if err := Upgrade(db); !errors.Is(err, errBoom) {
+			t.Errorf("with %s failing: %v", sql, err)
+		}
+	}
 }
 
 // A database that does not answer is not one whose accounts moved: that would
@@ -320,10 +429,11 @@ func TestAFailedReadIsNotAMissingTable(t *testing.T) {
 	sqlDB, err := db.DB()
 	must(t, err)
 	must(t, sqlDB.Close())
-	_, choose := Choose(db, nil)
+	_, choose := Choose(db, addontest.Accounts{})
 	_, anyone := Any(db)
 	_, root := MoveRoot(db)
-	for what, err := range map[string]error{"Choose": choose, "Any": anyone, "MoveRoot": root, "Migrate": Migrate(db), "RecordRoot": RecordRoot(db), "RecordDeletions": RecordDeletions(db)} {
+	_, unused := Unused(db)
+	for what, err := range map[string]error{"Choose": choose, "Any": anyone, "MoveRoot": root, "Unused": unused, "Upgrade": Upgrade(db), "RecordRoot": RecordRoot(db), "RecordDeletions": RecordDeletions(db)} {
 		if err == nil {
 			t.Errorf("%s on a closed database worked", what)
 		}
@@ -340,7 +450,7 @@ func TestMoveRoot(t *testing.T) {
 			}
 		}
 		is("no root", 0)
-		must(t, Users().Create(db, addon.Account{ID: 77, Email: rootaccount.Email}))
+		must(t, oldRow(db, addon.Account{ID: 77, Email: rootaccount.Email}))
 		is("root with another id", 77)
 		is("root moved", 0)
 		must(t, db.Model(&model.User{}).Where("id = 1").UpdateColumn("email", "ada@example.com").Error)
@@ -352,6 +462,11 @@ func TestMoveRoot(t *testing.T) {
 	must(t, db.Exec("CREATE TABLE users (id bigint)").Error)
 	if _, err := MoveRoot(db); err == nil {
 		t.Error("a table with no address was read")
+	}
+	db = emptySQLite(t)
+	must(t, db.Exec("CREATE TABLE users (email text)").Error)
+	if _, err := MoveRoot(db); err == nil {
+		t.Error("a table with no id was read")
 	}
 }
 
@@ -365,7 +480,7 @@ func TestHold(t *testing.T) {
 				if err := Share(tx); err != nil {
 					return err
 				}
-				return Users().Create(tx, addon.Account{ID: id, Email: fmt.Sprint(id)})
+				return oldRow(tx, addon.Account{ID: id, Email: fmt.Sprint(id)})
 			})
 		}
 		waits := func(what string, run func() error, until func(started func()) error) {
@@ -397,7 +512,7 @@ func TestHold(t *testing.T) {
 				if err := Share(tx); err != nil {
 					return err
 				}
-				if err := Users().Create(tx, addon.Account{ID: 2, Email: "2"}); err != nil {
+				if err := oldRow(tx, addon.Account{ID: 2, Email: "2"}); err != nil {
 					return err
 				}
 				started()
@@ -420,7 +535,7 @@ func TestHold(t *testing.T) {
 
 		// A release from before the lock takes no Share: it still waits, and
 		// what it deleted is on record once the mover holds the accounts.
-		old := func(id int64) error { return Users().Create(db, addon.Account{ID: id, Email: fmt.Sprint(id)}) }
+		old := func(id int64) error { return oldRow(db, addon.Account{ID: id, Email: fmt.Sprint(id)}) }
 		at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 		must(t, db.Model(&model.User{}).Where("id = 2").UpdateColumn("deleted_at", at).Error)
 		waits("an older release's sign-up", func() error { return old(4) }, func(started func()) error {
@@ -466,7 +581,7 @@ func TestHoldRecordsRoot(t *testing.T) {
 		must(t, db.Create(&model.User{ID: rootaccount.ID, Email: rootaccount.Email}).Error)
 		must(t, db.Transaction(Hold))
 		must(t, db.Migrator().DropTable(&model.User{}))
-		if a, err := WithRoot(Users()).Get(db, rootaccount.ID); err != nil || a.Email != rootaccount.Email {
+		if a, err := RootOnly().Get(db, rootaccount.ID); err != nil || a.Email != rootaccount.Email {
 			t.Errorf("root after the move: %+v, %v", a, err)
 		}
 	})
@@ -479,9 +594,9 @@ func TestRecordDeletions(t *testing.T) {
 		must(t, db.AutoMigrate(&model.User{}, &model.AccountDeletion{}))
 		at := time.Date(2026, 1, 2, 3, 4, 5, 678000, time.UTC)
 		later := at.Add(time.Hour)
-		must(t, Users().Create(db, addon.Account{ID: 5, Email: "ada@example.com"}))
-		must(t, Users().Create(db, addon.Account{ID: 6, Email: "deleted-6", DeletedAt: &at, ClearedAt: &later}))
-		must(t, Users().Create(db, addon.Account{ID: 7, Email: "deleted-7", DeletedAt: &at}))
+		must(t, oldRow(db, addon.Account{ID: 5, Email: "ada@example.com"}))
+		must(t, oldRow(db, addon.Account{ID: 6, Email: "deleted-6", DeletedAt: &at, ClearedAt: &later}))
+		must(t, oldRow(db, addon.Account{ID: 7, Email: "deleted-7", DeletedAt: &at}))
 		must(t, db.Create(&model.AccountDeletion{UserID: 7, DeletedAt: later}).Error)
 		for range 2 {
 			must(t, RecordDeletions(db))
@@ -498,11 +613,11 @@ func TestRecordDeletions(t *testing.T) {
 
 func TestCurrent(t *testing.T) {
 	c := &Current{}
-	if c.Store() != Users() {
+	if c.Store() != RootOnly() {
 		t.Errorf("before any is set: %#v", c.Store())
 	}
-	c.Set(RootOnly())
-	if c.Store() != RootOnly() {
+	c.Set(WithRoot(addontest.Accounts{}))
+	if c.Store() != WithRoot(addontest.Accounts{}) {
 		t.Errorf("the one set: %#v", c.Store())
 	}
 }
@@ -546,7 +661,7 @@ func TestHoldAndItsWaiters(t *testing.T) {
 			t.Skip("SQLite has one writer at a time")
 		}
 		must(t, db.AutoMigrate(&model.User{}, &model.ServerRegion{}, &model.AccountDeletion{}, &model.Workspace{}))
-		must(t, Users().Create(db, addon.Account{ID: 5, Email: "ada@example.com"}))
+		must(t, oldRow(db, addon.Account{ID: 5, Email: "ada@example.com"}))
 		notYet := func(what string, done chan error) {
 			t.Helper()
 			select {
@@ -618,9 +733,9 @@ func TestHoldAndItsWaiters(t *testing.T) {
 // it up.
 func TestAnyBesideAWrite(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *gorm.DB) {
-		must(t, db.AutoMigrate(&model.User{}))
+		must(t, db.AutoMigrate(&model.User{}, &model.Workspace{}))
 		must(t, db.Transaction(func(tx *gorm.DB) error {
-			if err := Users().Create(tx, addon.Account{ID: 5, Email: "ada@example.com"}); err != nil {
+			if err := oldRow(tx, addon.Account{ID: 5, Email: "ada@example.com"}); err != nil {
 				return err
 			}
 			started := time.Now()
@@ -709,6 +824,16 @@ func TestHoldGivesUp(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A mover that cannot record who was deleted does not go on: the table it
+// takes away is the only place that says.
+func TestHoldFailsWithItsRecord(t *testing.T) {
+	db := emptySQLite(t)
+	must(t, db.AutoMigrate(&model.User{}, &model.ServerRegion{}))
+	if err := db.Transaction(Hold); err == nil {
+		t.Error("held with nowhere to record deletions")
+	}
 }
 
 // A mover that cannot take SQLite's write lock does not go on.

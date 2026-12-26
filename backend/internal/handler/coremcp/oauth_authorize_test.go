@@ -59,6 +59,12 @@ func (authorizeTokenSvc) ValidateBrowserTicket(tokenStr string) (*auth.Claims, e
 func (authorizeTokenSvc) CreateOAuthStateToken(redirectURL, provider string) (string, error) {
 	return "", nil
 }
+func (authorizeTokenSvc) CreateConnectStateToken(userID, workspaceID, provider string) (string, error) {
+	return "", nil
+}
+func (authorizeTokenSvc) ValidateConnectStateToken(tokenStr, provider string) (auth.ConnectState, error) {
+	return auth.ConnectState{}, nil
+}
 func (authorizeTokenSvc) CreateClientRegistrationToken(redirectURIs []string, clientName string) (string, error) {
 	return "", nil
 }

@@ -13,15 +13,16 @@ import (
 	"github.com/agentrq/agentrq/backend/addon/addontest"
 )
 
-// The browser checks' stand-in for a sign-in add-on, for what only a person who
-// is not root does, such as deleting their account. Only a QA build has it, and
-// only where a check asks.
+// The browser checks' stand-in for a sign-in add-on and the accounts it keeps,
+// for what only a person who is not root does, such as deleting their account.
+// Only a QA build has it, and only where a check asks.
 func init() {
 	const env = "AGENTRQ_QA_SIGNIN"
 	if os.Getenv(env) == "" {
 		return
 	}
-	a := addontest.SignInAddOn()
-	a.EnabledEnv = env
-	addon.Register(a)
+	for _, a := range []addon.AddOn{addontest.SignInAddOn(), addontest.AccountsAddOn()} {
+		a.EnabledEnv = env
+		addon.Register(a)
+	}
 }

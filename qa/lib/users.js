@@ -8,11 +8,12 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { dataDir, jwtSecret } from './settings.js'
 
-// A second person, for what takes two (teams). The run's server signs people
-// in only as root, or through Google and GitHub, which a run cannot reach. So
-// the person is a row in the run's own database, signed in with a session the
-// server itself would have minted: its claims, signed with its secret. The
-// server, the page and every call after are the real ones.
+// A second person, for what takes two (teams). The run's server knows only
+// root. So the person is a row in the table of the stand-in accounts add-on,
+// which runs with AGENTRQ_QA_SIGNIN, signed in with a session the server itself
+// would have minted: its claims, signed with its secret. The server, the page
+// and every call after are the real ones.
+const ACCOUNTS = 'addon_addontest_accounts'
 
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 
@@ -38,8 +39,8 @@ function pgUserId(email, name) {
   const psql = (sql, vars) => execFileSync('psql', ['-h', process.env.QA_POSTGRES_HOST, '-U', 'postgres', '-d', 'agentrq', '-tAq', '-v', 'ON_ERROR_STOP=1',
     ...Object.entries(vars).flatMap(([k, v]) => ['-v', `${k}=${v}`])], { input: sql, env: { ...process.env, PGPASSWORD: 'postgres' } }).toString().trim()
   const id = (BigInt(Date.now()) << 22n) | BigInt(randomInt(1 << 22))
-  return BigInt(psql(`INSERT INTO users (id, created_at, updated_at, email, name, picture) VALUES (:'id', now(), now(), :'email', :'name', '')
-    ON CONFLICT DO NOTHING; SELECT id FROM users WHERE email = :'email';`, { id, email, name }))
+  return BigInt(psql(`INSERT INTO ${ACCOUNTS} (id, created_at, updated_at, email, name, picture) VALUES (:'id', now(), now(), :'email', :'name', '')
+    ON CONFLICT DO NOTHING; SELECT id FROM ${ACCOUNTS} WHERE email = :'email';`, { id, email, name }))
 }
 
 /** Creates the person (once per email) and signs `context` in as them. */
@@ -53,13 +54,13 @@ export async function signInAs(context, { email, name }) {
   try {
     db.exec('PRAGMA busy_timeout = 5000')
     // Ids are int64s past a JS number: read and written as BigInts.
-    const find = db.prepare('SELECT id FROM users WHERE email = ?')
+    const find = db.prepare(`SELECT id FROM ${ACCOUNTS} WHERE email = ?`)
     find.setReadBigInts(true)
     let row = find.get(email)
     if (!row) {
       const id = (BigInt(Date.now()) << 22n) | BigInt(randomInt(1 << 22))
       const now = new Date().toISOString().replace('T', ' ').replace('Z', '+00:00')
-      const insert = db.prepare('INSERT INTO users (id, created_at, updated_at, email, name, picture) VALUES (?, ?, ?, ?, ?, ?)')
+      const insert = db.prepare(`INSERT INTO ${ACCOUNTS} (id, created_at, updated_at, email, name, picture) VALUES (?, ?, ?, ?, ?, ?)`)
       insert.setReadBigInts(true)
       insert.run(id, now, now, email, name, '')
       row = { id }

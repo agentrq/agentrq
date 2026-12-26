@@ -2029,7 +2029,7 @@ func TestEngine(t *testing.T) {
 						t.Fatalf("ended %v at once, want the grace window waited out", rec.ended)
 					}
 				})
-				rec.wait(t, func() bool { return len(rec.ended) == 1 })
+				rec.wait(t, func() bool { return len(rec.ended) == 1 && len(rec.replies) == 1 })
 				rec.read(func() {
 					if !slices.Equal(rec.ended, []int64{42}) || !slices.Equal(rec.replies, []string{"42|" + noteSessionEnded}) || rec.endedUnnamed {
 						t.Fatalf("ended %v (unnamed %v) and replies %q, want 42 blocked in the agent's name with the session-ended note", rec.ended, rec.endedUnnamed, rec.replies)

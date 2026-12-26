@@ -127,8 +127,8 @@ func TestSendPermissionVerdict_UndeliverableVerdictIsKept(t *testing.T) {
 
 	// No MCP server, so there is no session to deliver to — the same situation
 	// as an agent that reconnected since asking.
-	if err := ps.SendPermissionVerdict(context.Background(), 42, "req-1", "allow"); err == nil {
-		t.Fatal("expected an error when the session is gone")
+	if err := ps.SendPermissionVerdict(context.Background(), 42, "req-1", "allow"); err != ErrVerdictHeld {
+		t.Fatalf("got %v, want the person told that the answer is held", err)
 	}
 
 	if got := ps.undeliveredVerdicts["req-1"]; got != "allow" {

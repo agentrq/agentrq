@@ -6,9 +6,8 @@
 - **Root's account id is `rootaccount.ID`, 1, on every server.** Generated ids
   are far larger. A server whose root has another id is moved at its start by
   `base.MoveRootAccount`, under the migration lock and in one transaction.
-- **With an add-on keeping the accounts, root has no row in `users`**
-  (`accounts.WithRoot`), only one in `root_accounts`, or two first sign-ins at
-  once make it twice.
+- **Root is in `root_accounts` alone** (`accounts.WithRoot`), in no table of
+  accounts, or two first sign-ins at once make it twice.
 - **A column that names an account is `user_id` or ends in `_user_id`, and
   is an integer**: that is how the move finds it. Any other name fails
   `TestEveryAccountIDColumnIsKnown`, and a row it missed would be nobody's.

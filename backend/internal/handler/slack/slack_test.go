@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
@@ -54,10 +53,6 @@ type stubController struct {
 	permissions   chan slackctrl.SlackBlockAction
 	permissionErr error
 
-	oauthErr  error
-	oauthArgs []string
-	oauthCtx  context.Context
-
 	slashMsg       string
 	slashEphemeral bool
 	slashErr       error
@@ -88,12 +83,6 @@ func (c *stubController) HandleMCPPermission(ctx context.Context, action slackct
 	return c.permissionErr
 }
 
-func (c *stubController) HandleOAuthCallback(ctx context.Context, workspaceID62, code, redirectURI string) error {
-	c.oauthArgs = []string{workspaceID62, code, redirectURI}
-	c.oauthCtx = ctx
-	return c.oauthErr
-}
-
 func (c *stubController) HandleSlashCommand(ctx context.Context, cmd slackctrl.SlackCommand) (string, bool, error) {
 	c.slashArgs = []string{cmd.ChannelID, cmd.Text}
 	c.slashTeams = []string{cmd.TeamID, cmd.EnterpriseID}
@@ -106,11 +95,14 @@ type stubTokenService struct {
 	err           error
 }
 
-func (s *stubTokenService) ValidateOAuthStateToken(tokenStr, provider string) (string, error) {
+func (s *stubTokenService) ValidateConnectStateToken(tokenStr, provider string) (auth.ConnectState, error) {
 	if provider != "slack" {
-		return "", errors.New("wrong provider " + provider)
+		return auth.ConnectState{}, errors.New("wrong provider " + provider)
 	}
-	return s.workspaceID62, s.err
+	if s.err != nil && !errors.Is(s.err, auth.ErrConnectStateExpired) {
+		return auth.ConnectState{}, s.err
+	}
+	return auth.ConnectState{WorkspaceID: s.workspaceID62}, s.err
 }
 
 type fixture struct {
@@ -414,69 +406,38 @@ func TestInteractionsLogsAControllerFailure(t *testing.T) {
 
 // ─── /slack/oauth/callback ─────────────────────────────────────────────────────
 
-func TestOAuthCallbackRejectsBadRequests(t *testing.T) {
-	tests := []struct {
-		name     string
-		method   string
-		query    string
-		stateErr error
-		want     int
-	}{
-		{"not a GET", http.MethodPost, "?code=c&state=s", nil, http.StatusMethodNotAllowed},
-		{"no code", http.MethodGet, "?state=s", nil, http.StatusBadRequest},
-		{"no state", http.MethodGet, "?code=c", nil, http.StatusBadRequest},
-		{"state does not validate", http.MethodGet, "?code=c&state=s", errors.New("expired"), http.StatusUnauthorized},
+func TestOAuthCallbackAcceptsOnlyAGet(t *testing.T) {
+	if rr := newFixture().serve(httptest.NewRequest(http.MethodPost, "/slack/oauth/callback?code=c&state=s", nil)); rr.Code != http.StatusMethodNotAllowed {
+		t.Errorf("code = %d, want 405", rr.Code)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+}
+
+// Slack's return goes on to the web app, with what finishes the connect or a
+// code for why nothing does, and never Slack's own words.
+func TestOAuthCallbackGoesOnToTheWebApp(t *testing.T) {
+	for _, tc := range []struct {
+		name, query string
+		stateErr    error
+		want        url.Values
+	}{
+		{"a code", "?code=a%26b&state=s", nil, url.Values{"workspace": {"W62"}, "code": {"a&b"}, "state": {"s"}}},
+		{"cancelled", "?error=access_denied&state=s", nil, url.Values{"workspace": {"W62"}, "error": {"cancelled"}}},
+		{"refused by Slack", "?error=invalid_scope&state=s", nil, url.Values{"workspace": {"W62"}, "error": {"failed"}}},
+		{"no code", "?state=s", nil, url.Values{"workspace": {"W62"}, "error": {"failed"}}},
+		{"too late", "?code=c&state=s", auth.ErrConnectStateExpired, url.Values{"workspace": {"W62"}, "error": {"expired"}}},
+		{"no state of ours", "?code=c", errors.New("invalid"), url.Values{"error": {"expired"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture()
-			f.token.err = tt.stateErr
-			rr := f.serve(httptest.NewRequest(tt.method, "/slack/oauth/callback"+tt.query, nil))
-			if rr.Code != tt.want {
-				t.Errorf("code = %d, want %d", rr.Code, tt.want)
+			f.token.err = tc.stateErr
+			rr := f.serve(httptest.NewRequest(http.MethodGet, "/slack/oauth/callback"+tc.query, nil))
+			if rr.Code != http.StatusTemporaryRedirect {
+				t.Fatalf("code = %d, want 307", rr.Code)
 			}
-			if f.ctrl.oauthArgs != nil {
-				t.Errorf("controller was called with %v", f.ctrl.oauthArgs)
+			if want := baseURL + "/slack/callback?" + tc.want.Encode(); rr.Header().Get("Location") != want {
+				t.Errorf("Location = %q, want %q", rr.Header().Get("Location"), want)
 			}
 		})
-	}
-}
-
-func TestOAuthCallbackCompletesAndReturnsToSettings(t *testing.T) {
-	f := newFixture()
-	rr := f.serve(httptest.NewRequest(http.MethodGet, "/slack/oauth/callback?code=the-code&state=jwt", nil))
-	if rr.Code != http.StatusTemporaryRedirect {
-		t.Fatalf("code = %d, want 307", rr.Code)
-	}
-	if loc := rr.Header().Get("Location"); loc != baseURL+"/workspaces/W62/settings?tab=slack" {
-		t.Errorf("Location = %q", loc)
-	}
-	want := []string{"W62", "the-code", baseURL + "/slack/oauth/callback"}
-	if strings.Join(f.ctrl.oauthArgs, " ") != strings.Join(want, " ") {
-		t.Errorf("controller args = %v, want %v", f.ctrl.oauthArgs, want)
-	}
-	// Audited as the person's, from their address.
-	if c, ok := audit.ClientFromContext(f.ctrl.oauthCtx); !ok || c.Actor != audit.ActorUser || c.RequestSource != audit.RequestSourceAPI || c.IP == "" {
-		t.Errorf("the controller's context carries the client %+v (%v), want the person's, with an address", c, ok)
-	}
-}
-
-func TestOAuthCallbackReturnsToSettingsWithAGenericError(t *testing.T) {
-	f := newFixture()
-	f.ctrl.oauthErr = errors.New("slack: failed to encrypt token: key is secret-ish detail")
-	rr := f.serve(httptest.NewRequest(http.MethodGet, "/slack/oauth/callback?code=c&state=jwt", nil))
-	if rr.Code != http.StatusTemporaryRedirect {
-		t.Fatalf("code = %d, want 307", rr.Code)
-	}
-	loc, err := url.Parse(rr.Header().Get("Location"))
-	if err != nil {
-		t.Fatalf("Location: %v", err)
-	}
-	if loc.Path != "/workspaces/W62/settings" || loc.Query().Get("tab") != "slack" {
-		t.Errorf("Location = %q", loc)
-	}
-	if got := loc.Query().Get("slack_error"); got != "failed to complete slack authorization" {
-		t.Errorf("slack_error = %q, want the generic message only", got)
 	}
 }
 

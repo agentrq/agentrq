@@ -33,26 +33,34 @@ import (
 
 func newContractChecker(t *testing.T) *apitest.Checker {
 	t.Helper()
+	server, signIn := signedInApp(t)
+	// newTestApp works from cmd/server.
+	return apitest.New(t, server, signIn, "../../openapi.yaml")
+}
+
+// contractUser is the account signedInApp signs in.
+const contractUser = int64(482467435371298817)
+
+// signedInApp is the app main builds and what signs a request in to it.
+func signedInApp(t *testing.T) (http.Handler, func(*http.Request)) {
+	t.Helper()
 	a := newTestApp(t, keepingAccounts(t), signingIn(t))
 	db, err := gorm.Open(sqlite.Open(os.Getenv("AGENTRQ_SQLITE_DSN")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const userID = int64(482467435371298817)
-	if err := testAccounts().Create(db, addon.Account{ID: userID, Email: "contract@example.com", Name: "Contract"}); err != nil {
+	if err := testAccounts().Create(db, addon.Account{ID: contractUser, Email: "contract@example.com", Name: "Contract"}); err != nil {
 		t.Fatal(err)
 	}
 	if sqlDB, err := db.DB(); err == nil {
 		sqlDB.Close()
 	}
 	token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).
-		CreateToken(monoflake.ID(userID).String(), "contract@example.com", "Contract", "")
+		CreateToken(monoflake.ID(contractUser).String(), "contract@example.com", "Contract", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	signIn := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "at", Value: token}) }
-	// newTestApp works from cmd/server.
-	return apitest.New(t, a.server.(http.Handler), signIn, "../../openapi.yaml")
+	return a.server.(http.Handler), func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "at", Value: token}) }
 }
 
 // field reads a string at a dotted path of a JSON object, such as "task.id".
@@ -234,6 +242,7 @@ func TestOpenAPIContract(t *testing.T) {
 	// server has: whatever it answers must be documented.
 	// Slack never authorized: a conflict with the account's state.
 	c.Expect(http.StatusConflict, http.MethodPut, "/workspaces/"+ws+"/slack", map[string]any{"channelId": "C123", "channelName": "contract"})
+	c.Expect(http.StatusUnprocessableEntity, http.MethodPost, "/workspaces/"+ws+"/slack", map[string]any{"code": "c", "state": "not-one-of-ours"})
 	c.Call(http.MethodDelete, "/workspaces/"+ws+"/slack", nil)
 	c.Call(http.MethodPut, "/workspaces/"+ws+"/git-sync", map[string]any{"provider": "github", "repo": "acme/contract"})
 	c.Call(http.MethodDelete, "/workspaces/"+ws+"/git-sync", nil)

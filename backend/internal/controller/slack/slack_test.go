@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -130,12 +131,17 @@ type mockTokenSvc struct {
 	auth.TokenService
 }
 
-func (m *mockTokenSvc) CreateOAuthStateToken(redirectURL, provider string) (string, error) {
-	return redirectURL, nil
+// A state reads "<provider>.<user>.<workspace>", and is its own ID.
+func (m *mockTokenSvc) CreateConnectStateToken(userID, workspaceID, provider string) (string, error) {
+	return provider + "." + userID + "." + workspaceID, nil
 }
 
-func (m *mockTokenSvc) ValidateOAuthStateToken(tokenStr, provider string) (string, error) {
-	return tokenStr, nil
+func (m *mockTokenSvc) ValidateConnectStateToken(tokenStr, provider string) (auth.ConnectState, error) {
+	part := strings.Split(tokenStr, ".")
+	if len(part) != 3 || part[0] != provider {
+		return auth.ConnectState{}, errors.New("no state of " + provider)
+	}
+	return auth.ConnectState{ID: tokenStr, UserID: part[1], WorkspaceID: part[2]}, nil
 }
 
 func TestHandleSlashCommand_ChannelNotFound(t *testing.T) {

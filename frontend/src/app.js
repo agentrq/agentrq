@@ -132,8 +132,11 @@ export const routes = [
   { path: '/sessions/:id', component: () => import('./views/SessionTerminalView.vue'), meta: { remount: true } },
 
   // GitHub's return from installing the GitHub App, for private skill imports.
-  { path: '/github/callback', component: () => import('./views/GitHubCallbackView.vue') },
-  { path: '/gitlab/callback', component: () => import('./views/GitLabCallbackView.vue') },
+  // `meta.resume`: someone who has to sign in first comes back to it after, as
+  // the browser a connect returns to may not be the one it started in.
+  { path: '/github/callback', component: () => import('./views/GitHubCallbackView.vue'), meta: { resume: true } },
+  { path: '/gitlab/callback', component: () => import('./views/GitLabCallbackView.vue'), meta: { resume: true } },
+  { path: '/slack/callback', component: () => import('./views/SlackCallbackView.vue'), meta: { resume: true } },
   { path: '/workflows', component: () => import('./views/WorkflowsView.vue') },
   { path: '/workflows/:id', component: () => import('./views/WorkflowDetailView.vue'), meta: { remount: true } },
 
@@ -198,15 +201,16 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
     // A sign-in leaves a public page without a reload, perhaps as someone else.
     if (from?.meta.public) forgetUser()
 
+    const signIn = to.meta.resume ? { path: '/login', query: { redirect_url: BASE_PATH + to.fullPath } } : '/login'
     try {
       const user = await fetchUserFn()
-      if (!user) return '/login'
+      if (!user) return signIn
       if (user.license?.locked) {
         lockMessage.value = user.license.message
         return LOCKED_PATH
       }
     } catch (err) {
-      if (err?.status !== 503) return '/login'
+      if (err?.status !== 503) return signIn
       return { path: '/login', query: { error: SIGN_IN_UNAVAILABLE, redirect_url: BASE_PATH + to.fullPath } }
     }
     onSignedIn()

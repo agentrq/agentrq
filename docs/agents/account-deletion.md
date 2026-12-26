@@ -4,11 +4,14 @@
 > `repository/accounts`, `controller/deletedaccounts` or the `users` table, and
 > when adding a table.
 
-- **Only `repository/accounts` names the `users` table**: an add-on may keep
-  the accounts in a table of its own, and `users` is gone then. Anything else
-  goes through `addon.Accounts`, or `TestOnlyTheStoreNamesUsers` fails.
-- **A dropped `users` is never made again** (`accounts.Migrate`): empty, it
-  would give everybody a second account.
+- **The server keeps no account but root** (`accounts.RootOnly`); any other is
+  in the table of the add-on that keeps them. Read them through
+  `addon.Accounts`.
+- **An earlier release's `users` table is named only in
+  `repository/accounts/upgrade.go` and `lock.go`**, or
+  `TestOnlyTheUpgradeNamesUsers` fails. The server never makes it and never
+  drops it: made anew it stops an add-on's start, and dropped it takes the
+  accounts from whoever turns the add-on on or goes back a version.
 - **Every change to an account takes `accounts.Share` before it touches the
   store**, so none lands while an add-on moves them. After it, on Postgres, it
   would deadlock with the mover.

@@ -10,3 +10,9 @@ package api
 type SlackEventEnvelope struct {
 	EventID string `json:"event_id"`
 }
+
+// ConnectSlackRequest is what Slack returned the person with.
+type ConnectSlackRequest struct {
+	Code  string `json:"code"`
+	State string `json:"state"`
+}

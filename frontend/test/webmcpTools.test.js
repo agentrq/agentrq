@@ -139,6 +139,8 @@ describe('parity with the interface', () => {
     connectGitHub: 'finishes a GitHub install in the person\'s browser, with GitHub\'s one-time code',
     // Likewise GitLab's, on its way back from approving the application.
     connectGitLab: 'finishes a GitLab connect in the person\'s browser, with GitLab\'s one-time code',
+    // Likewise Slack's, on its way back from adding the app.
+    connectSlack: 'finishes a Slack connect in the person\'s browser, with Slack\'s one-time code',
     // The fetch every function here goes through, exported for the event
     // stream's sign-in check, which must renew a session the same way.
     apiFetch: 'the fetch the functions here go through, not an action',
