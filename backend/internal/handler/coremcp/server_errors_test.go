@@ -7,6 +7,7 @@ package coremcp
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -106,10 +107,7 @@ func TestServerHandlers_ReportAFailingStore(t *testing.T) {
 		{"getWorkspace", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
 			return srv.handleGetWorkspace(ctx, nil, GetWorkspaceParams{ID: ws})
 		}},
-		{"updateWorkspace, finding it", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
-			return srv.handleUpdateWorkspace(ctx, nil, UpdateWorkspaceParams{ID: ws})
-		}},
-		{"updateWorkspace, saving it", &updateFailingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
+		{"updateWorkspace", &updateFailingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
 			return srv.handleUpdateWorkspace(ctx, nil, UpdateWorkspaceParams{ID: ws})
 		}},
 		{"getWorkspaceStats", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
@@ -178,6 +176,7 @@ func toolText(res *mcp.CallToolResult) string {
 type workspaceRecorder struct {
 	mockServerCrud
 	created, updated entity.Workspace
+	patch            *entity.WorkspacePatch
 }
 
 func (r *workspaceRecorder) CreateWorkspace(ctx context.Context, req entity.CreateWorkspaceRequest) (*entity.CreateWorkspaceResponse, error) {
@@ -186,7 +185,7 @@ func (r *workspaceRecorder) CreateWorkspace(ctx context.Context, req entity.Crea
 }
 
 func (r *workspaceRecorder) UpdateWorkspace(ctx context.Context, req entity.UpdateWorkspaceRequest) (*entity.UpdateWorkspaceResponse, error) {
-	r.updated = req.Workspace
+	r.updated, r.patch = req.Workspace, req.Patch
 	return r.mockServerCrud.UpdateWorkspace(ctx, req)
 }
 
@@ -227,7 +226,12 @@ func TestWorkspaceTools_StoreEveryOptionalField(t *testing.T) {
 		if res.IsError {
 			t.Fatalf("update failed: %s", toolText(res))
 		}
-		check(t, rec.updated, name)
+		// What was sent, and nothing read before: the rest is left as stored.
+		if !reflect.DeepEqual(rec.updated, entity.Workspace{ID: testWorkspace}) || rec.patch == nil {
+			t.Fatalf("asked %+v with patch %v, want the id and a patch", rec.updated, rec.patch)
+		}
+		check(t, entity.Workspace{Description: *rec.patch.Description, Name: *rec.patch.Name,
+			SelfLearningLoopNote: *rec.patch.SelfLearningLoopNote, NotificationSettings: rec.patch.NotificationSettings}, name)
 	})
 }
 

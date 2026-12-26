@@ -151,6 +151,9 @@ area they belong to — while adding a route, or a single API call.
 - **An add-on's tables are named `addon_<add-on>_<table, plural>`**, set by
   the model's `TableName`; `addon.Register` refuses any other, so an add-on
   never collides with a core table or another add-on's.
+- **A change writes only the columns it changed, and only to a row still
+  there.** Never `Save` a row read earlier: it puts back a switch turned off
+  since, and inserts a deleted row again.
 - **SQL text is constant; values go through `?`.** Never paste request input
   into a query, an ORDER BY, a column or a table name. A test in the
   repository fails on SQL built at run time outside a short reviewed list.

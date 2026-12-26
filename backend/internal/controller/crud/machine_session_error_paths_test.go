@@ -97,7 +97,7 @@ func TestUpdateMachine_Failures(t *testing.T) {
 	wantErrIs(t, "UpdateMachine", err, base.ErrNotFound)
 
 	env.repo.EXPECT().GetMachine(gomock.Any(), int64(5), uid).Return(model.Machine{ID: 5, UserID: uid}, nil)
-	env.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any()).Return(model.Machine{}, errDBDown)
+	env.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Machine{}, errDBDown)
 	_, err = env.controller.UpdateMachine(t.Context(), req)
 	wantErrIs(t, "UpdateMachine", err, errDBDown)
 }

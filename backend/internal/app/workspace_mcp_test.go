@@ -89,7 +89,8 @@ func (env *pinEnv) setWorkspace(t *testing.T, change func(*model.Workspace)) {
 		t.Fatal(err)
 	}
 	change(&ws)
-	if _, err := env.repo.UpdateWorkspace(ctx, ws); err != nil {
+	if _, err := env.repo.UpdateWorkspace(ctx, ws, "Name", "Description", "AllowAllCommands", "ClearContextDefault", "SelfLearningLoopNote",
+		"InputSendDelaySeconds", "NotificationSettings", "AutoAllowedTools", "WorkingDirectory", "Icon", "ArchivedAt"); err != nil {
 		t.Fatal(err)
 	}
 }

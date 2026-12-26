@@ -90,8 +90,7 @@ type Repository interface {
 	CreateHookRegistration(ctx context.Context, reg model.HookRegistration) error
 	GetHookRegistration(ctx context.Context, id, userID int64) (model.HookRegistration, error)
 	ListHookRegistrations(ctx context.Context, userID int64) ([]model.HookRegistration, error)
-	UpdateHookRegistration(ctx context.Context, reg model.HookRegistration) error
-	SetHookRegistrationSwitch(ctx context.Context, id, userID int64, name string, enabled bool) error
+	UpdateHookRegistration(ctx context.Context, reg model.HookRegistration, columns ...string) (model.HookRegistration, error)
 	SetHookRegistrationTokenHash(ctx context.Context, id, userID int64, hash string) error
 	DeleteHookRegistration(ctx context.Context, id, userID int64) error
 	GetHookRegistrationByID(ctx context.Context, id int64) (model.HookRegistration, error)

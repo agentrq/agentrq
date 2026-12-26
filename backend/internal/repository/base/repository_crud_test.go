@@ -609,7 +609,7 @@ func TestRepository_Events_StatementFailures(t *testing.T) {
 			_, err := r.CreateEventTrigger(ctx, model.EventTrigger{ID: 9, UserID: crudUser})
 			return err
 		}},
-		{"update trigger: read", "query", "event_triggers", func(r Repository) error {
+		{"update trigger: read back", "query", "event_triggers", func(r Repository) error {
 			_, err := r.UpdateEventTrigger(ctx, 2, crudUser, model.EventTrigger{})
 			return err
 		}},
@@ -630,7 +630,7 @@ func TestRepository_Events_StatementFailures(t *testing.T) {
 			_, err := r.ListWorkflowsByUser(ctx, crudUser)
 			return err
 		}},
-		{"update workflow: read", "query", "workflows", func(r Repository) error {
+		{"update workflow: read back", "query", "workflows", func(r Repository) error {
 			_, err := r.UpdateWorkflow(ctx, model.Workflow{ID: 3, UserID: crudUser})
 			return err
 		}},
@@ -682,7 +682,7 @@ func TestRepository_EventTriggers(t *testing.T) {
 	}
 	got, err := repo.UpdateEventTrigger(ctx, 2, crudUser, model.EventTrigger{
 		WorkspaceID: crudWS, Title: "new", Body: "b", Assignee: "agent", CronSchedule: "0 * * * *", AllowAllCommands: true, EmitEventID: 7,
-	})
+	}, "WorkspaceID", "Title", "Body", "Assignee", "CronSchedule", "AllowAllCommands", "EmitEventID")
 	if err != nil {
 		t.Fatalf("UpdateEventTrigger: %v", err)
 	}
@@ -720,7 +720,7 @@ func TestRepository_Workflows(t *testing.T) {
 	if _, err := repo.UpdateWorkflow(ctx, model.Workflow{ID: 3, UserID: crudOther}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("UpdateWorkflow(another user's) = %v, want ErrNotFound", err)
 	}
-	updated, err := repo.UpdateWorkflow(ctx, model.Workflow{ID: 3, UserID: crudUser, Name: "ship", Description: "d", StartEventID: 1, Layout: []byte(`{}`)})
+	updated, err := repo.UpdateWorkflow(ctx, model.Workflow{ID: 3, UserID: crudUser, Name: "ship", Description: "d", StartEventID: 1, Layout: []byte(`{}`)}, "Name", "Description", "StartEventID", "Layout")
 	if err != nil {
 		t.Fatalf("UpdateWorkflow: %v", err)
 	}

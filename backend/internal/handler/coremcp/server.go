@@ -593,35 +593,21 @@ func (s *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.CallT
 func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.CallToolRequest, args UpdateWorkspaceParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "updateWorkspace", parseID(args.ID))
 	userID := getUserID(ctx)
-	existing, err := s.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{
-		UserID: userID,
-		ID:     parseID(args.ID),
-	})
-	if err != nil {
-		return errorResponse(err), nil, nil
-	}
-
-	workspace := existing.Workspace
-	if args.Name != nil {
-		workspace.Name = *args.Name
-	}
-	if args.Description != nil {
-		workspace.Description = *args.Description
-	}
-	if args.SelfLearningLoopNote != nil {
-		workspace.SelfLearningLoopNote = *args.SelfLearningLoopNote
-	}
+	// Only what was sent: a workspace read here and sent back whole would
+	// turn on again what was switched off in between.
+	patch := entity.WorkspacePatch{Name: args.Name, Description: args.Description, SelfLearningLoopNote: args.SelfLearningLoopNote}
 	if args.NotificationSettings != nil {
 		b, _ := json.Marshal(args.NotificationSettings)
 		var ns entity.NotificationSettings
 		if err := json.Unmarshal(b, &ns); err == nil {
-			workspace.NotificationSettings = &ns
+			patch.NotificationSettings = &ns
 		}
 	}
 
 	res, err := s.crud.UpdateWorkspace(ctx, entity.UpdateWorkspaceRequest{
 		UserID:    userID,
-		Workspace: workspace,
+		Workspace: entity.Workspace{ID: parseID(args.ID)},
+		Patch:     &patch,
 	})
 	if err != nil {
 		return errorResponse(err), nil, nil
@@ -944,27 +930,15 @@ func (s *WorkspaceServer) handleUpdateTaskBody(ctx context.Context, req *mcp.Cal
 func (s *WorkspaceServer) handleUpdateScheduledTask(ctx context.Context, req *mcp.CallToolRequest, args UpdateScheduledTaskParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "updateScheduledTask", parseID(args.WorkspaceID))
 	userID := getUserID(ctx)
-	// The update replaces every field, and this tool sets only some: the rest
-	// (who the runs are for, their commands, clearing the context, and the
-	// agent, model and effort they run on) are kept as the task has them.
-	cur, err := s.crud.GetTask(ctx, entity.GetTaskRequest{UserID: userID, WorkspaceID: parseID(args.WorkspaceID), TaskID: parseID(args.TaskID)})
-	if err != nil {
-		return errorResponse(err), nil, nil
-	}
 	res, err := s.crud.UpdateScheduledTask(ctx, entity.UpdateScheduledTaskRequest{
-		UserID:           userID,
-		WorkspaceID:      parseID(args.WorkspaceID),
-		TaskID:           parseID(args.TaskID),
-		Title:            args.Title,
-		Body:             args.Body,
-		CronSchedule:     args.CronSchedule,
-		Assignee:         cur.Task.Assignee,
-		AllowAllCommands: cur.Task.AllowAllCommands,
-		ClearContext:     cur.Task.ClearContext,
-		ChosenAgent:      cur.Task.ChosenAgent,
-		ChosenModel:      cur.Task.ChosenModel,
-		ChosenEffort:     cur.Task.ChosenEffort,
-		ChosenMode:       cur.Task.ChosenMode,
+		UserID:       userID,
+		WorkspaceID:  parseID(args.WorkspaceID),
+		TaskID:       parseID(args.TaskID),
+		Title:        args.Title,
+		Body:         args.Body,
+		CronSchedule: args.CronSchedule,
+		// This tool sets no more than these: the rest is left as stored.
+		KeepRunSettings: true,
 	})
 	if err != nil {
 		return errorResponse(err), nil, nil

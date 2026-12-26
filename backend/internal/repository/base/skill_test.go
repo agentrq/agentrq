@@ -40,7 +40,7 @@ func skillDB(t *testing.T) *gorm.DB {
 // seedSkill stores account skill 1 with SKILL.md and notes.md, on in skWS.
 func seedSkill(t *testing.T, r Repository) model.Skill {
 	t.Helper()
-	s, _, err := r.ReplaceSkill(context.Background(), model.Skill{ID: 1, UserID: skUser, Name: "tdd", Description: "d"}, []model.SkillFile{
+	s, _, err := r.ReplaceSkill(context.Background(), model.Skill{ID: 1, UserID: skUser, Name: "tdd", Description: "d"}, true, []model.SkillFile{
 		{ID: 11, Path: "SKILL.md", SizeBytes: 10, StorageID: "skill-11"},
 		{ID: 12, Path: "notes.md", SizeBytes: 5, StorageID: "skill-12"},
 	}, []model.WorkspaceSkill{{ID: 21, UserID: skUser, WorkspaceID: skWS}})
@@ -102,15 +102,15 @@ func TestSkillRepository_EveryStatementFailure(t *testing.T) {
 		call func(r Repository, s, legacy model.Skill) error
 	}{
 		{"replace", func(r Repository, s, _ model.Skill) error {
-			_, _, err := r.ReplaceSkill(ctx, s, []model.SkillFile{{ID: 13, Path: "SKILL.md", StorageID: "skill-13"}}, on())
+			_, _, err := r.ReplaceSkill(ctx, s, false, []model.SkillFile{{ID: 13, Path: "SKILL.md", StorageID: "skill-13"}}, on())
 			return err
 		}},
 		{"upsert existing", func(r Repository, s, _ model.Skill) error {
-			_, _, _, err := r.UpsertSkillFile(ctx, s, model.SkillFile{ID: 14, Path: "notes.md", StorageID: "skill-14"}, on(), nil)
+			_, _, _, err := r.UpsertSkillFile(ctx, s, false, model.SkillFile{ID: 14, Path: "notes.md", StorageID: "skill-14"}, on(), nil)
 			return err
 		}},
 		{"upsert new", func(r Repository, s, _ model.Skill) error {
-			_, _, _, err := r.UpsertSkillFile(ctx, s, model.SkillFile{ID: 15, Path: "more.md", StorageID: "skill-15"}, on(), nil)
+			_, _, _, err := r.UpsertSkillFile(ctx, s, false, model.SkillFile{ID: 15, Path: "more.md", StorageID: "skill-15"}, on(), nil)
 			return err
 		}},
 		// s is no link, so it is "still a link to 0" for these two.
@@ -189,7 +189,7 @@ func TestSearchSkills_FiltersByWorkspaceAndSwitch(t *testing.T) {
 	ctx := context.Background()
 	seedSkill(t, r)
 	seedLegacySkill(t, db)
-	if _, _, err := r.ReplaceSkill(ctx, model.Skill{ID: 3, UserID: skUser, Name: "review", Description: "100%_off"}, nil, nil); err != nil {
+	if _, _, err := r.ReplaceSkill(ctx, model.Skill{ID: 3, UserID: skUser, Name: "review", Description: "100%_off"}, true, nil, nil); err != nil {
 		t.Fatalf("seed review: %v", err)
 	}
 
