@@ -124,6 +124,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(Math, 'random').mockReturnValue(0)
   failure = null
   cache.tasks = []
   cache.paint = false
@@ -313,7 +314,66 @@ describe('what a page waits for beside its content', () => {
   })
 })
 
+describe('an answer that comes late', () => {
+  const later = () => {
+    let settle
+    const promise = new Promise((resolve, reject) => { settle = { resolve, reject } })
+    return { promise, ...settle }
+  }
+  const page = (id) => ({ tasks: Array.from({ length: 10 }, (_, i) => ({ ...TASK, id: `${id}-${i}`, title: `${id} task ${i}` })) })
+  const more = () => [...el.querySelectorAll('button')].find((b) => /load/i.test(b.textContent))
+
+  it('never shows the task left again under the address of the one gone back to', async () => {
+    await open('task', PAGES.task.at)
+    const other = later()
+    api.getTask.mockImplementationOnce(() => other.promise)
+    route.params = { id: 'w1', taskId: 't2' }
+    await pass()
+    route.params = { id: 'w1', taskId: 't1' }
+    await pass()
+    other.resolve({ task: { ...TASK, id: 't2', title: 'The other one' } })
+    await pass()
+    expect(el.textContent).toContain('Ship it')
+    expect(el.textContent).not.toContain('The other one')
+  })
+
+  it.each([
+    ['feed', 'fulfilled'], ['feed', 'rejected'], ['board', 'fulfilled'], ['board', 'rejected'],
+  ])('leaves no page of the workspace before in the %s (%s)', async (name, outcome) => {
+    const late = later()
+    api.fetchTasks.mockImplementation((id, { offset }) => (offset ? late.promise : Promise.resolve(page(id))))
+    const props = reactive({ workspaceId: 'w1' })
+    await open(name, PAGES.board.at, { props: name === 'feed' ? props : {} })
+    more().click()
+    await pass()
+    props.workspaceId = 'w2'
+    route.params = { id: 'w2' }
+    await pass()
+    expect(el.textContent).toContain('w2 task 1')
+    if (outcome === 'fulfilled') late.resolve(page('late'))
+    else late.reject(away())
+    await pass()
+    expect(el.textContent).not.toContain('late task')
+    expect(useToasts().toasts.value).toEqual([])
+    api.fetchTasks.mockImplementation(async () => { if (failure) throw failure; return structuredClone({ tasks: [TASK] }) })
+  })
+})
+
 describe('a new or edited task', () => {
+  it('leaves a switch off that was turned off by hand before the workspace was read', async () => {
+    api.getWorkspace.mockImplementation(async () => { if (failure) throw failure; return { workspace: { ...WORKSPACE, allowAllCommands: true } } })
+    failure = away()
+    await open('form', { path: '/workspaces/w1/tasks/new', params: { id: 'w1' } })
+    const yolo = () => field('[data-test="task-yolo"]')
+    yolo().click()
+    await nextTick()
+    yolo().click()
+    await back()
+    await pass()
+    expect(yolo().classList.contains('bg-gray-900')).toBe(false)
+    api.getWorkspace.mockImplementation(async () => { if (failure) throw failure; return structuredClone({ workspace: WORKSPACE }) })
+  })
+
   it('takes the workspace\'s other default when one switch is on already', async () => {
     api.getWorkspace.mockImplementation(async () => { if (failure) throw failure; return { workspace: { ...WORKSPACE, clearContextDefault: true } } })
     failure = away()
@@ -439,6 +499,17 @@ describe('an answer', () => {
     await pass(10)
     expect(field('[data-test="workspace-error"]')).toBeNull()
     expect(field('h1').textContent).toContain('ops')
+  })
+
+  it('says a task is gone, and asks no more', async () => {
+    api.getTask.mockRejectedValueOnce(Object.assign(new Error('Failed'), { status: 404 }))
+    await open('task', PAGES.task.at)
+    expect(el.textContent).toContain('This task does not exist, or it was deleted.')
+    await pass(60000)
+    expect(api.getTask).toHaveBeenCalledTimes(1)
+    route.params = { id: 'w1', taskId: 't1b' }
+    await pass(10)
+    expect(el.textContent).toContain('Ship it')
   })
 
   it('ends the page behind an ended session at once', async () => {

@@ -305,6 +305,12 @@ function handleDrop(e) {
   }
 }
 
+// The switches set by hand before the workspace's defaults are read: on or off,
+// they stay as they were set.
+const switches = [opts.allowAllCommands, opts.clearContext];
+const setByHand = new Set();
+const stopNoting = switches.map((s) => watch(s, () => setByHand.add(s), { flush: 'sync' }));
+
 onMounted(async () => {
   bodyInput.value?.focus();
   try {
@@ -336,10 +342,11 @@ onMounted(async () => {
       bodyInput.value?.focus();
       document.title = `Edit Task | ${workspace.value?.name || 'Workspace'} | AgentRQ`;
     } else {
-      // The form is in use while this is waited for: what was switched on stays.
-      const on = [opts.allowAllCommands, opts.clearContext].filter((option) => option.value);
+      // The form is in use while this is waited for.
+      const kept = [...setByHand].map((s) => [s, s.value]);
+      for (const stop of stopNoting) stop();
       opts.applyWorkspaceDefaults(wsRes.workspace);
-      for (const option of on) option.value = true;
+      for (const [s, value] of kept) s.value = value;
       document.title = `New Task | ${workspace.value?.name || 'Workspace'} | AgentRQ`;
     }
   } catch (err) {

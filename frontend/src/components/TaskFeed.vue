@@ -306,7 +306,11 @@ const loadingTasks = ref(false);
 const loadingMore = ref(null);
 const PAGE_SIZE = 10;
 
+// Which list this is: an answer to a page of the one before is not for it.
+let shownList = 0;
+
 async function fetchGroup(category, isLoadMore = false) {
+  const mine = shownList;
   if (!isLoadMore) {
     if (category === 'ongoing') { ongoingTasks.value = []; ongoingOffset.value = 0; ongoingHasMore.value = false; }
     if (category === 'notstarted') { notStartedTasks.value = []; notStartedOffset.value = 0; notStartedHasMore.value = false; }
@@ -327,36 +331,43 @@ async function fetchGroup(category, isLoadMore = false) {
     const fetch = () => fetchTasks(props.workspaceId, { ...query, limit: PAGE_SIZE, offset });
     return isLoadMore ? fetch() : read(fetch);
   };
+  const stale = () => isLoadMore && mine !== shownList;
   try {
     let res;
     if (category === 'ongoing') {
       res = await list({ status: 'ongoing,blocked' });
+      if (stale()) return;
       ongoingTasks.value = isLoadMore ? [...ongoingTasks.value, ...res.tasks] : res.tasks;
       ongoingHasMore.value = res.tasks.length === PAGE_SIZE;
       ongoingOffset.value += res.tasks.length;
     } else if (category === 'notstarted') {
       res = await list({ status: 'notstarted' });
+      if (stale()) return;
       notStartedTasks.value = isLoadMore ? [...notStartedTasks.value, ...res.tasks] : res.tasks;
       notStartedHasMore.value = res.tasks.length === PAGE_SIZE;
       notStartedOffset.value += res.tasks.length;
     } else if (category === 'scheduled') {
       res = await list({ status: 'cron' });
+      if (stale()) return;
       scheduledTasks.value = isLoadMore ? [...scheduledTasks.value, ...res.tasks] : res.tasks;
       scheduledHasMore.value = res.tasks.length === PAGE_SIZE;
       scheduledOffset.value += res.tasks.length;
     } else if (category === 'pending') {
       res = await list({ filter: 'pending_approval' });
+      if (stale()) return;
       pendingTasks.value = isLoadMore ? [...pendingTasks.value, ...res.tasks] : res.tasks;
       pendingHasMore.value = res.tasks.length === PAGE_SIZE;
       pendingOffset.value += res.tasks.length;
     } else if (category === 'completed') {
       res = await list({ status: 'completed,rejected' });
+      if (stale()) return;
       completedTasks.value = isLoadMore ? [...completedTasks.value, ...res.tasks] : res.tasks;
       completedHasMore.value = res.tasks.length === PAGE_SIZE;
       completedOffset.value += res.tasks.length;
     }
     emitUpdatedTasks();
   } catch (err) {
+    if (stale()) return;
     notifyError(`Failed to fetch ${category} tasks: ` + err.message);
   }
 }
@@ -373,6 +384,7 @@ async function loadMoreGroup(category) {
 
 async function loadAllForFilter() {
   abandon();
+  shownList += 1;
   loadingTasks.value = true;
   const f = props.filter;
   if (f === 'active') {

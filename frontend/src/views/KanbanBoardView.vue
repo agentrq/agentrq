@@ -397,10 +397,11 @@ function onSpinUpDone({ task, fork, failedStep }) {
  */
 async function paintFromCache() {
   if (inMode.value) return;
+  const mine = shownBoard;
   const cached = isGlobal.value
     ? await readAllCachedTasks(sharedCache())
     : await readCachedTasks(sharedCache(), workspaceId.value);
-  if (shouldPaintCache(tasks.value, cached)) tasks.value = cached;
+  if (mine === shownBoard && shouldPaintCache(tasks.value, cached)) tasks.value = cached;
 }
 
 // A live event that lands while a column is being read is newer than the
@@ -410,7 +411,11 @@ const reads = freshReads();
 const { read, abandon, waiting } = useServerWait();
 const { read: readNames, abandon: abandonNames } = useServerWait();
 
+// Which board this is: a later page of the one before is not for it.
+let shownBoard = 0;
+
 async function loadColumn(colId, isLoadMore = false) {
+  const mine = shownBoard;
   // A later page has its button to try again with.
   const wait = (fetch) => (isLoadMore ? fetch() : read(fetch));
   try {
@@ -426,6 +431,7 @@ async function loadColumn(colId, isLoadMore = false) {
       // what the local copy should hold. A teammate's tasks are never in it.
       cacheTasks(sharedCache(), res.tasks || []);
     }
+    if (mine !== shownBoard) return;
     const fetched = res.tasks || [];
     if (!isLoadMore) {
       // Drop any locally-known tasks for this column that no longer exist server-side.
@@ -435,6 +441,7 @@ async function loadColumn(colId, isLoadMore = false) {
     offsets.value[colId] = offset + fetched.length;
     hasMore.value[colId] = fetched.length === PAGE_SIZE;
   } catch (err) {
+    if (mine !== shownBoard) return;
     if (inMode.value && pageMode.lost(err)) return pageMode.leave();
     notifyError(`Failed to load ${colId} tasks: ` + err.message);
   }
@@ -442,10 +449,12 @@ async function loadColumn(colId, isLoadMore = false) {
 
 async function loadAll() {
   abandon();
+  const mine = (shownBoard += 1);
   loading.value = true;
   // Stale first: an empty board fills from the local copy, then each column
   // replaces its own tasks as the server answers for it.
   await paintFromCache();
+  if (mine !== shownBoard) return;
   if (tasks.value.length > 0) loading.value = false;
   await loadColumns();
   loading.value = false;

@@ -1196,7 +1196,8 @@ const modeWorkspace = ref(null);
 const modeOwner = ref(null);
 // A task the mode no longer shows, such as a share withdrawn while it was open.
 const gone = ref(false);
-const goneCopy = computed(() => mode.value?.copy?.gone || { title: '', text: '' });
+const goneCopy = computed(() => mode.value?.copy?.gone
+  || { title: 'Task not found', text: 'This task does not exist, or it was deleted.' });
 const workspace = computed(() => (inMode.value
   ? modeWorkspace.value
   : workspaceStore.getWorkspace(workspaceId.value) || localWorkspace.value));
@@ -2022,9 +2023,13 @@ function dropOtherTask() {
 }
 watch(waiting, dropOtherTask);
 
+// The task last asked for: until its answer is in, the one on screen is another.
+let asked;
 async function load() {
   dropOtherTask();
   abandon();
+  asked = taskId.value;
+  gone.value = false;
   if (inMode.value) return loadModeTask();
   try {
     // The first frame, and only the first frame. Everything below replaces
@@ -2062,7 +2067,9 @@ async function load() {
     });
   } catch(err) {
     console.error(err);
-    notifyError("Failed to load task context: " + err.message);
+    // One already on screen stays, with what is being written in it.
+    if (err.status === 404 && !task.value) gone.value = true;
+    else notifyError("Failed to load task context: " + err.message);
   }
 }
 
@@ -2080,7 +2087,8 @@ watch(() => route.params.taskId, (newTaskId, oldTaskId) => {
   replyAttachments.value = [];
   isDescriptionCollapsed.value = true;
 
-  if (newTaskId && newTaskId !== task.value?.id) {
+  // Straight back to the one still shown, too: the other's answer is on its way.
+  if (newTaskId && (newTaskId !== task.value?.id || newTaskId !== asked)) {
     disconnect();
     stateTransitions.value = [];
     panoDocs.value = [];

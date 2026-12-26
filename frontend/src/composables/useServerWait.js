@@ -35,7 +35,8 @@ export function retryDelay(attempt, random = Math.random) {
  * and nothing that must happen may be put behind one.
  *
  * The API's breaker sets the pace: a try while it is open would be refused
- * without reaching the server, and its recovery wakes every read at once.
+ * without reaching the server, and its recovery wakes every read at once. In a
+ * hidden tab the next try waits until somebody looks at it.
  */
 export function useServerWait({ breaker = apiBreaker } = {}) {
   const waits = ref(0)
@@ -53,6 +54,22 @@ export function useServerWait({ breaker = apiBreaker } = {}) {
       }
       const timer = setTimeout(wake, ms)
       const stopListening = breaker.onRecover(wake)
+      sleepers.add(wake)
+    })
+  }
+
+  function shown() {
+    if (document.visibilityState !== 'hidden') return undefined
+    return new Promise((resolve) => {
+      const look = () => {
+        if (document.visibilityState !== 'hidden') wake()
+      }
+      const wake = () => {
+        document.removeEventListener('visibilitychange', look)
+        sleepers.delete(wake)
+        resolve()
+      }
+      document.addEventListener('visibilitychange', look)
       sleepers.add(wake)
     })
   }
@@ -85,6 +102,7 @@ export function useServerWait({ breaker = apiBreaker } = {}) {
         waits.value += 1
       }
       await pause(Math.max(retryDelay(attempt), breaker.retryIn()))
+      if (!abandoned()) await shown()
       if (abandoned()) return never()
     }
   }

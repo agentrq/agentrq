@@ -2,9 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { apiBreaker, createCircuitBreaker } from '../src/utils/circuitBreaker'
+import { apiBreaker, createCircuitBreaker, spread } from '../src/utils/circuitBreaker'
 
 const res = (status, retryAfter) => ({
   status,
@@ -26,6 +26,29 @@ function rig(...answers) {
 }
 
 const networkError = () => new TypeError('Failed to fetch')
+
+// No spread, but where a test asks for one.
+beforeEach(() => { vi.spyOn(Math, 'random').mockReturnValue(0) })
+afterEach(() => { vi.restoreAllMocks() })
+
+describe('spread', () => {
+  it('is never earlier than asked, and later by as long again or 15 s at most', () => {
+    expect([0, 0.5, 1].map((r) => spread(4000, () => r))).toEqual([4000, 6000, 8000])
+    expect(spread(60000, () => 1)).toBe(75000)
+    expect(spread(0, () => 1)).toBe(0)
+  })
+
+  it('sends pages that lost the server together back at different moments', async () => {
+    const waits = []
+    for (const r of [0, 0.25, 0.5, 1]) {
+      const breaker = createCircuitBreaker({ now: () => 0, random: () => r })
+      const call = breaker.wrap(async () => res(502))
+      for (let i = 0; i < 3; i += 1) await call('/x')
+      waits.push(breaker.retryIn())
+    }
+    expect(waits).toEqual([5000, 6250, 7500, 10000])
+  })
+})
 
 describe('createCircuitBreaker', () => {
   it('tells who waits for it when the server answers again, and only after a trip', async () => {

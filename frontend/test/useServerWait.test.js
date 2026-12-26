@@ -138,6 +138,37 @@ describe('useServerWait', () => {
     expect(waiting.value).toBe(false)
   })
 
+  it('waits in a hidden tab until somebody looks, whatever wakes it', async () => {
+    const seen = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const breaker = fakeBreaker()
+    const { read, waiting } = useServerWait({ breaker })
+    const fetch = vi.fn().mockRejectedValueOnce(down()).mockResolvedValue('back')
+    const answer = read(fetch)
+    await vi.advanceTimersByTimeAsync(0)
+    breaker.recover()
+    await vi.advanceTimersByTimeAsync(600000)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(waiting.value).toBe(true)
+    seen.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await expect(answer).resolves.toBe('back')
+  })
+
+  it('drops a read of a hidden tab with its page', async () => {
+    const seen = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const { read, abandon } = useServerWait({ breaker: fakeBreaker() })
+    const fetch = vi.fn().mockRejectedValue(down())
+    read(fetch)
+    await vi.advanceTimersByTimeAsync(60000)
+    abandon()
+    seen.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('stops with its page, on the app\'s own breaker', async () => {
     const fetch = vi.fn().mockRejectedValue(down())
     const app = createApp({ setup() { useServerWait().read(fetch); return () => h('div') } })

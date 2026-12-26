@@ -4,7 +4,7 @@
 
 import { ref, onUnmounted, unref, getCurrentInstance, watch } from 'vue';
 import { API_BASE_URL, apiFetch } from './api';
-import { apiBreaker } from './utils/circuitBreaker';
+import { apiBreaker, spread } from './utils/circuitBreaker';
 
 // Shared across all useEventBus instances — ensures only one auth check fires at a time
 // regardless of how many SSE connections error simultaneously.
@@ -235,7 +235,7 @@ function createConnection(url, sink) {
       // no reconnect before the cooldown is over.
       const busyFor = apiBreaker.retryIn();
       if (busyFor > 0) {
-        reconnectIn(Math.max(reconnectDelay, busyFor));
+        reconnectIn(Math.max(spread(reconnectDelay), busyFor));
         return;
       }
 
@@ -247,7 +247,7 @@ function createConnection(url, sink) {
         return;
       }
 
-      reconnectIn(reconnectDelay);
+      reconnectIn(spread(reconnectDelay));
     };
 
     eventSource.onmessage = (e) => {

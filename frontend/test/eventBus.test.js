@@ -75,6 +75,8 @@ const useEventBus = (...args) => {
 }
 
 beforeEach(() => {
+  // No spread, but where a test asks for one.
+  vi.spyOn(Math, 'random').mockReturnValue(0)
   FakeEventSource.instances = []
   vi.stubGlobal('EventSource', FakeEventSource)
   // One tab alone, as in a browser without BroadcastChannel: tabs sharing
@@ -581,6 +583,17 @@ describe('useEventBus', () => {
   })
 
   describe('reconnection', () => {
+    it('spreads the retries of pages that lost the server together', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(Math, 'random').mockReturnValue(1)
+      useEventBus().connect()
+      FakeEventSource.last().fail()
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(FakeEventSource.instances).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(FakeEventSource.instances).toHaveLength(2)
+    })
+
     it('retries after a second, then backs off', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const bus = useEventBus()
