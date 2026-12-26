@@ -108,6 +108,20 @@ describe('the shell\'s streams and the session', () => {
     expect(nav.push).toHaveBeenCalledWith('/login')
   })
 
+  it('reads the user again after a sign-in, not the one before', async () => {
+    const { fetchUser } = await import('../src/api')
+    nav.route.path = '/login'
+    nav.route.meta = { public: true }
+    await mount()
+    fetchUser.mockClear()
+
+    nav.route.path = '/'
+    nav.route.meta = {}
+    await nextTick()
+
+    expect(fetchUser).toHaveBeenNthCalledWith(1, { fresh: true })
+  })
+
   it.each(['/login', '/signup', '/join', '/admin/login'])('reopens every stream when a sign-in leaves %s', async (path) => {
     nav.route.path = path
     nav.route.meta = { public: true }

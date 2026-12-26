@@ -114,13 +114,15 @@ export async function requestPersistence(manager = globalThis.navigator?.storage
  */
 export async function clearWorkspaceData(db, workspaceId, options = {}) {
   const { KeyRange = globalThis.IDBKeyRange, manager, worker } = options;
-  if (!db || !workspaceId) return { cleared: false, reclaimed: null };
+  if (!workspaceId) return { cleared: false, reclaimed: null };
 
   // The attachment bytes live in the service worker's cache, which only it can
-  // reach. Told, not awaited: a clear that the worker has not finished is still
-  // a clear, and on a build with no worker there is nothing there to clear.
+  // reach, and are kept with no database too. Told, not awaited: a clear that
+  // the worker has not finished is still a clear, and on a build with no worker
+  // there is nothing there to clear.
   tellWorkerToForget(workspaceId, worker);
   tellShellToForget(workspaceId, options.bridge);
+  if (!db) return { cleared: false, reclaimed: null };
 
   const before = await estimateUsage(manager);
   const cleared = await clearWorkspace(db, workspaceId, KeyRange);

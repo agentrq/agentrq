@@ -237,6 +237,15 @@ describe('clearWorkspaceData', () => {
     db.close()
   })
 
+  it('has the attachment bytes forgotten where there is no database', async () => {
+    const postMessage = vi.fn()
+    const forgetWorkspace = vi.fn()
+    await clearWorkspaceData(null, 'ws1', { worker: { controller: { postMessage } }, bridge: { attachments: { forgetWorkspace } } })
+
+    expect(postMessage).toHaveBeenCalledWith({ type: 'FORGET_WORKSPACE', workspaceId: 'ws1' })
+    expect(forgetWorkspace).toHaveBeenCalledWith('ws1')
+  })
+
   it('reports nothing cleared when there is nothing to clear from', async () => {
     expect(await clearWorkspaceData(null, 'ws1', { KeyRange: IDBKeyRange })).toEqual({
       cleared: false,

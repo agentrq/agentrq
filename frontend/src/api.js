@@ -42,7 +42,9 @@ export async function fetchWorkspaces(includeArchived = false) {
 let _userCache = null;
 let _userFetchPromise = null;
 
-export async function fetchUser() {
+// fresh reads the user again, whose session is not the one read before.
+export async function fetchUser({ fresh = false } = {}) {
+  if (fresh) _userCache = _userFetchPromise = null;
   if (_userCache) return _userCache;
   if (_userFetchPromise) return _userFetchPromise;
 
