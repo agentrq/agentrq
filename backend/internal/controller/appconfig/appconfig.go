@@ -367,7 +367,7 @@ func (c *controller) shown(key string, val []byte, cfg config.Service) entity.Ap
 
 // keepSecrets gives each secret in old that block sends back as the mask, or
 // leaves out, its stored value; nested blocks alike, and each block in a list
-// alike the stored one it is (storedItem). A mask with nothing stored behind it is
+// alike the stored one it is (storedItems). A mask with nothing stored behind it is
 // unset. An empty string clears a secret.
 func keepSecrets(block, old map[string]any) {
 	for k, ov := range old {
@@ -400,9 +400,10 @@ func keepSecrets(block, old map[string]any) {
 		}
 		if list, ok := v.([]any); ok {
 			oldList, _ := old[k].([]any)
+			was := storedItems(oldList, list)
 			for i, item := range list {
 				if item, ok := item.(map[string]any); ok {
-					keepSecrets(item, storedItem(oldList, list, i, item))
+					keepSecrets(item, was[i])
 				}
 			}
 		}
@@ -436,34 +437,40 @@ func sentList(v any, was []any) any {
 	return out
 }
 
-// storedItem is the block in old that sent[i], item, is: the one shown to the
-// page as item is, as ids may be missing or alike, else the one with its id.
-// Of several shown alike it is the i-th while none was added or removed; after
-// that nothing tells whose secret it is, and it is none's.
-func storedItem(old, sent []any, i int, item map[string]any) map[string]any {
-	var alike []map[string]any
-	want, _ := json.Marshal(item)
-	for at, o := range old {
-		block, ok := o.(map[string]any)
-		if !ok {
-			continue
+// storedItems is, for each block in sent, the one in old it is: the one shown
+// to the page as it is, as ids may be missing or alike, else the one with its
+// id, else an empty one. Several shown alike are paired in order while all are
+// still sent; once one is not, nothing tells whose secret another has, and it
+// is none's.
+func storedItems(old, sent []any) []map[string]any {
+	shown := map[string][]map[string]any{}
+	for _, item := range old {
+		if block, ok := item.(map[string]any); ok {
+			val, _ := json.Marshal(block)
+			key := string(masked(val))
+			shown[key] = append(shown[key], block)
 		}
-		val, _ := json.Marshal(block)
-		if !bytes.Equal(want, masked(val)) {
-			continue
-		}
-		if at == i && len(old) == len(sent) {
-			return block
-		}
-		alike = append(alike, block)
 	}
-	switch len(alike) {
-	case 0:
-		return byID(old, item["id"])
-	case 1:
-		return alike[0]
+	keys, left := make([]string, len(sent)), map[string]int{}
+	for i, item := range sent {
+		key, _ := json.Marshal(item)
+		keys[i] = string(key)
+		left[keys[i]]++
 	}
-	return map[string]any{}
+	out := make([]map[string]any, len(sent))
+	for i, item := range sent {
+		block, _ := item.(map[string]any)
+		switch alike := shown[keys[i]]; {
+		case len(alike) == 0:
+			out[i] = byID(old, block["id"])
+		case len(alike) == 1:
+			out[i] = alike[0]
+		case len(alike) == left[keys[i]]:
+			out[i], shown[keys[i]] = alike[0], alike[1:]
+			left[keys[i]]--
+		}
+	}
+	return out
 }
 
 // byID is the block in list whose id is id, or an empty one.

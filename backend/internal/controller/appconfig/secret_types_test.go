@@ -224,6 +224,9 @@ func TestSecretsInAListWithIDsAlikeAreKeptAsShown(t *testing.T) {
 	// so it has none. Those that differ keep theirs, wherever they are now.
 	for _, tc := range []struct{ stored, sent, want string }{
 		{`[{"token":"A"},{"token":"B"}]`, `[{"token":"••••••••"}]`, `[{"token":""}]`},
+		{`[{"token":"A"},{"token":"B"}]`, `[{"token":"••••••••"},{"token":"C"}]`, `[{"token":""},{"token":"C"}]`},
+		{`[{"id":"x","token":"A"},{"id":"x","token":"B"}]`, `[{"id":"x","token":"••••••••"},{"id":"x","token":"C"}]`, `[{"id":"x","token":""},{"id":"x","token":"C"}]`},
+		{`[{"token":"A"},{"token":"B"},{"token":"D"}]`, `[{"token":"C"},{"token":"••••••••"},{"token":"••••••••"},{"token":"••••••••"}]`, `[{"token":"C"},{"token":"A"},{"token":"B"},{"token":"D"}]`},
 		{`[{"n":"a","token":"A"},{"n":"b","token":"B"}]`, `[{"n":"b","token":"••••••••"}]`, `[{"n":"b","token":"B"}]`},
 	} {
 		for _, list := range []string{tc.stored, tc.sent} {
