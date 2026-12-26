@@ -105,7 +105,7 @@ const forkOfAPI = int64(77)
 func twoWorkspaces(t *testing.T) (*Server, *gate, string) {
 	t.Helper()
 	g := &gate{}
-	s := Start(t, Options{AddOns: []addon.AddOn{addontest.SignInAddOn(), g.addOn()}})
+	s := Start(t, Options{AddOns: []addon.AddOn{addontest.SignInAddOn(), addontest.AccountsAddOn(), g.addOn()}})
 	s.AddUser(alice, "Alice")
 	s.AddWorkspace(api, alice, "api")
 	s.must(s.DB().Create(&model.Workspace{ID: forkOfAPI, UserID: alice, Name: "api-fork", ForkOfID: api}).Error)

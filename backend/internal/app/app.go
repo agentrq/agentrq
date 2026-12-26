@@ -406,9 +406,6 @@ func New(cfg Config) (*App, error) {
 	}
 	// Where the accounts are kept: an add-on's own store once it is built.
 	kept := &accounts.Current{}
-	if err := chooseAccounts(appCtx, db, kept, nil); err != nil {
-		return nil, err
-	}
 	repo := base.NewWithAccounts(db, kept.Store)
 	taskAgentCtrl, err := startTaskAgents(appCtx, repo)
 	if err != nil {
@@ -560,15 +557,11 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("deleted accounts: %w", err)
 	}
 	// One check of a session for every reader of its cookie.
-	moved := kept.Store() != accounts.Users()
-	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns, moved)
+	unused := unusedAccounts(db.Conn(appCtx), kept.Store())
+	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns, unused.Moved)
 	authn := access.NewAuthenticator(tokenSvc, signInAddOn, recheckEvery)
-	if !signInOff {
-		warnOnlyRoot(kept.Store())
-	}
-	if signInAddOn == nil && kept.Store() == accounts.Users() {
-		warnAccountsUnused(db.Conn(appCtx))
-	}
+	warnUnused(unused, signInOff)
+	accountsUnused(cfg.AppConfig, unused.Accounts)
 	warnRootToken(cfg, signInAddOn, signInOff)
 	// And one answer to what that person may do, asked by every door a
 	// session opens; nil, without an add-on that gives it, says yes.

@@ -398,6 +398,21 @@ describe('AdminConfigView', () => {
     }
   })
 
+  it('says on every tab how many accounts are kept and not used, and how to bring them back', async () => {
+    for (const [unusedAccounts, want] of [
+      [1, /^1 account other than root is kept and not used\. Only root can sign in\. .*agentrq-pro image, add a Pro license and set AGENTRQ_AUTHN_ENABLED=true\.$/],
+      [50, /^50 accounts other than root are kept and not used\./],
+      [undefined, undefined],
+    ]) {
+      serve({ [`GET ${CONFIGS}`]: [[{ configurations: [blocks()[0], { ...blocks()[1], unusedAccounts }] }, 200]] })
+      const el = await mount()
+      await openTab(el, 'smtp')
+      const said = q(el, 'config-unused-accounts')?.textContent.replace(/\s+/g, ' ').trim()
+      if (!want) expect(said).toBeUndefined()
+      else expect(said).toMatch(want)
+    }
+  })
+
   it('generates a 32-character Prometheus token, under Monitoring, and saves it', async () => {
     const prometheus = { key: 'prometheus', value: { enabled: false, token: '' } }
     const seen = serve({

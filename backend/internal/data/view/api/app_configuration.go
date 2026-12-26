@@ -20,6 +20,9 @@ type (
 		// SecretsRenewed names the secrets the server made anew at its start, as
 		// they were blank or an example from a guide; never their values.
 		SecretsRenewed []string `json:"secretsRenewed,omitempty"`
+		// UnusedAccounts is how many accounts besides root are kept and
+		// cannot sign in, on the auth block; absent for none.
+		UnusedAccounts int64 `json:"unusedAccounts,omitempty"`
 		// Env is the block's settings set in env vars, which a save can't
 		// change; absent for most blocks.
 		Env map[string]any `json:"env,omitempty"`

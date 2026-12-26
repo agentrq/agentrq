@@ -209,7 +209,7 @@ func TestSkillLinks_FailedWrites(t *testing.T) {
 // of the user's that does not hold its skills back: a link to it is
 // converted only then. No agent sees a link not yet converted.
 func TestLinkedSkills_ReadOnlyThroughASharingTeam(t *testing.T) {
-	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx := context.Background()
 		seedSkillLinkTeams(t, db)
 		for _, row := range []any{
@@ -327,11 +327,7 @@ func seedSkillLinkTeams(t *testing.T, db *gorm.DB) {
 		&linkTeamShare{ID: 4, TeamID: 1, WorkspaceID: 999, UserID: 11},
 		&linkTeamShare{ID: 5, TeamID: 1, WorkspaceID: 105, UserID: 10, HideSkills: true},
 	}
-	for _, row := range rows {
-		if err := db.Create(row).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
+	mustCreate(t, db, rows...)
 }
 
 // On a server without the Teams add-on's tables, which never had Teams, no

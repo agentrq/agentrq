@@ -19,6 +19,9 @@ type AppConfiguration struct {
 	// SecretsRenewed names the secrets the server made anew at its start, as
 	// they were blank or an example from a guide; never their values.
 	SecretsRenewed []string
+	// UnusedAccounts is how many accounts besides root are kept and cannot
+	// sign in, on the auth block.
+	UnusedAccounts int64
 	// Changes are the settings an update changed, before and after, with
 	// secrets masked: for the audit trail, never sent to the page.
 	Changes json.RawMessage

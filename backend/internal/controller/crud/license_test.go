@@ -154,10 +154,10 @@ func TestCountRunningAgents(t *testing.T) {
 	}
 }
 
-// Seats are counted, and signing up is refused, the same whichever store
-// keeps the accounts, over a real database.
+// Seats are counted, and signing up is refused, over a real database with an
+// add-on keeping the accounts.
 func TestSeatsInEachStore(t *testing.T) {
-	for name, store := range map[string]addon.Accounts{"users": accounts.Users(), "add-on": accounts.WithRoot(addontest.Accounts{})} {
+	for name, store := range map[string]addon.Accounts{"add-on": accounts.WithRoot(addontest.Accounts{})} {
 		t.Run(name, func(t *testing.T) {
 			db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
 			if err != nil {

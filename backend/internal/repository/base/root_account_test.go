@@ -127,7 +127,11 @@ type tableDump map[string][]map[string]string
 func dump(t *testing.T, db *gorm.DB) tableDump {
 	t.Helper()
 	out := tableDump{}
-	for _, m := range model.Migrated() {
+	models := model.Migrated()
+	if db.Migrator().HasTable(&model.User{}) {
+		models = append(models, &model.User{})
+	}
+	for _, m := range models {
 		rows := tableRows(t, db, m)
 		slices.SortFunc(rows, func(a, b map[string]string) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
 		out[reflect.TypeOf(m).Elem().Name()] = rows
@@ -135,10 +139,20 @@ func dump(t *testing.T, db *gorm.DB) tableDump {
 	return out
 }
 
+// migrateOld makes every table of a server an earlier release set up, its
+// users table among them, which the move of root's id rewrites.
+func migrateOld(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	migrateAll(t, db)
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // seedRoot gives root, at id, and another account a row in every table.
 func seedRoot(t *testing.T, db *gorm.DB, id int64) {
 	t.Helper()
-	migrateAll(t, db)
+	migrateOld(t, db)
 	seedAccount(t, db, id, "a")
 	seedAccount(t, db, otherUser, "b")
 	if err := db.Model(&model.User{}).Where("id = ?", id).UpdateColumn("email", rootaccount.Email).Error; err != nil {
@@ -231,7 +245,7 @@ func TestMoveRootAccount(t *testing.T) {
 
 func TestMoveRootAccountLeavesAServerWithoutOne(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
-		migrateAll(t, db)
+		migrateOld(t, db)
 		seedAccount(t, db, otherUser, "b")
 		before := dump(t, db)
 		if err := MoveRootAccount(db); err != nil {

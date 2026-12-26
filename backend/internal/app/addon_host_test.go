@@ -466,7 +466,7 @@ func TestAddOnLockUser(t *testing.T) {
 	if err := db.Create(&model.User{ID: 7, Email: "a@example.com"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	h, err := (&addOnServices{storageDir: t.TempDir(), accounts: accounts.Users}).host(addon.AddOn{Name: "teams"})
+	h, err := (&addOnServices{storageDir: t.TempDir(), accounts: accounts.RootOnly}).host(addon.AddOn{Name: "teams"})
 	if err != nil {
 		t.Fatal(err)
 	}

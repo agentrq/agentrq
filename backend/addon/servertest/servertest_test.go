@@ -68,7 +68,7 @@ func probe() addon.AddOn {
 // start is a server with the probe on, Alice's workspace api and Bob's web.
 func start(t testing.TB, o Options) *Server {
 	t.Helper()
-	o.AddOns = append(o.AddOns, addontest.SignInAddOn(), probe())
+	o.AddOns = append(o.AddOns, addontest.SignInAddOn(), addontest.AccountsAddOn(), probe())
 	s := Start(t, o)
 	s.AddUser(alice, "Alice")
 	s.AddUser(bob, "Bob")
@@ -161,7 +161,7 @@ func TestTheProcessIsGivenBack(t *testing.T) {
 		if os.Getenv("AGENTRQ_BASE_URL") != "" || slices.Contains(s.Host("probe").Origins, shells) {
 			t.Error("the shell's variables reached the server")
 		}
-		if len(addon.Registered()) != 2 { // the probe and the sign-in
+		if len(addon.Registered()) != 3 { // the probe, the sign-in and the accounts
 			t.Error("the server has add-ons a test did not ask for")
 		}
 	})
@@ -409,7 +409,7 @@ func TestTheHostsRefusals(t *testing.T) {
 func TestAnAddOnKeepsTheAccounts(t *testing.T) {
 	for name, postgres := range map[string]bool{"sqlite": false, "postgres": true} {
 		t.Run(name, func(t *testing.T) {
-			s := start(t, Options{AddOns: []addon.AddOn{addontest.AccountsAddOn()}, Postgres: postgres})
+			s := start(t, Options{Postgres: postgres})
 			if s.DB().Migrator().HasTable(addon.AccountsTable) {
 				t.Fatal("the users table is there")
 			}

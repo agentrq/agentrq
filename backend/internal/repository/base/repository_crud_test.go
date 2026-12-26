@@ -26,7 +26,7 @@ const (
 
 var crudTables = []any{
 	&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{},
-	&model.TaskStateTransition{}, &model.TaskLatency{}, &model.PanoDocTask{}, &model.User{},
+	&model.TaskStateTransition{}, &model.TaskLatency{}, &model.PanoDocTask{},
 	&model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{},
 	&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{},
 	&model.Telemetry{}, &model.Memory{},
@@ -49,15 +49,17 @@ func crudDB(t *testing.T) (*gorm.DB, Repository) {
 	if err := db.AutoMigrate(crudTables...); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	return db, New(&mockDB{db: db})
+	return db, keptByAddOn(t, db)
 }
 
+// mustCreate writes rows; an account where the database's accounts are: the
+// users table of an earlier release where the test made it, an add-on's else.
 func mustCreate(t *testing.T, db *gorm.DB, rows ...any) {
 	t.Helper()
 	for _, r := range rows {
 		create := func() error { return db.Create(r).Error }
-		if u, ok := r.(*model.User); ok {
-			create = func() error { return storeOf(db).Create(db, accounts.FromModel(*u)) }
+		if u, ok := r.(*model.User); ok && !db.Migrator().HasTable(&model.User{}) {
+			create = func() error { return keptAccounts.Create(db, accounts.FromModel(*u)) }
 		}
 		if err := create(); err != nil {
 			t.Fatalf("seed %T: %v", r, err)
@@ -401,7 +403,7 @@ func TestRepository_CountQueries_SecondStatementFails(t *testing.T) {
 }
 
 func TestRepository_Users(t *testing.T) {
-	eachStore(t, testUsers)
+	withKept(t, testUsers)
 }
 
 func testUsers(t *testing.T, in func(*gorm.DB, Repository) Repository) {
