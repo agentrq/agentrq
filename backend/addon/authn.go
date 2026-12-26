@@ -132,7 +132,9 @@ type SignIn struct {
 	// cookies removed, when there is none that holds.
 	Refresh func(c fiber.Ctx) error
 	// End signs the person out: it removes the session's cookies and, when
-	// someone was signed in, counts it and writes its audit line.
+	// someone was signed in, counts it and writes its audit line. It does so for
+	// any request, another site's too: a route that calls it checks first that
+	// the person asked, as by a state on the way back from a provider.
 	End func(c fiber.Ctx)
 	// Refuse writes the audit line of a sign-in that failed and sends the
 	// person back to the login page, which says why.

@@ -132,7 +132,7 @@ are in agentrq-pro.
   sessions for good over a license that lapsed.
 - **With a sign-in add-on, `/auth/logout` is public**, or a person it refuses,
   or cannot answer about, leaves their session in the browser.
-- **`/auth/refresh` and `/auth/logout` leave the cookies alone for another
+- **A refresh and `/auth/logout` leave the cookies alone for another
   site's request that carries none** (`anotherSitesForm`), a form it would sign
   the person out with. Not in `clearSession`: an add-on's `End` may run on the
   way back from another site, and must always remove them. Never refuse

@@ -381,7 +381,8 @@ func callback(c fiber.Ctx) error {
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token
   while `auth.rootLoginEnabled` is on, and its session is never asked about.
-- `h.SignIn.End(c)` signs a person out from a route of the add-on's.
+- `h.SignIn.End(c)` signs a person out from a route of the add-on's. It does so
+  for any request, another site's too, so check first that the person asked.
 
 The web app side is an object, `{ name, ...slots }`, `name` the server
 add-on's. Its slots are listed in `frontend/src/addons.js`: a workspace

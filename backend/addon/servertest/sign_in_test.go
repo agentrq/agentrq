@@ -630,7 +630,11 @@ func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
 				return w
 			}
 
-			for _, path := range []string{"/auth/refresh", "/auth/logout"} {
+			paths := []string{"/auth/refresh", "/auth/logout"}
+			if name == "an add-on signs in" {
+				paths = append(paths, "/auth/refresh/again") // the add-on's own
+			}
+			for _, path := range paths {
 				for _, from := range []map[string]string{
 					{"Origin": "https://evil.test", "Sec-Fetch-Site": "cross-site"},
 					{"Origin": "http://evil.test"}, // over plain HTTP

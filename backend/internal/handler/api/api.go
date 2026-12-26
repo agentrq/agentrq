@@ -488,8 +488,8 @@ func (h *handler) clearSession(c fiber.Ctx) {
 	h.setSession(c, _refreshCookie, "", expired, h.refreshCookiePath())
 }
 
-// anotherSitesForm reports whether another site's page posted to /refresh or
-// /logout: it carries neither cookie, and answering it by removing them would
+// anotherSitesForm reports whether another site's page posted to a refresh or
+// to /logout: it carries neither cookie, and answering it by removing them would
 // sign the person out. Their own request may carry none either, as the refresh
 // cookie is not sent to /logout, but the app's names itself with a header no
 // other site can send.
@@ -502,9 +502,6 @@ func (h *handler) anotherSitesForm(c fiber.Ctx) bool {
 func (h *handler) refreshSession() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-		if h.anotherSitesForm(c) {
-			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
-		}
 		switch err := h.renewSession(c); {
 		case errors.Is(err, addon.ErrNotSignedIn):
 			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
@@ -530,7 +527,9 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 		// Missing or expired is the ordinary end of a session, not a fault.
 		// Clearing both cookies stops the client retrying with a credential
 		// that will never work again.
-		h.clearSession(c)
+		if !h.anotherSitesForm(c) {
+			h.clearSession(c)
+		}
 		return addon.ErrNotSignedIn
 	}
 
