@@ -1073,7 +1073,10 @@ func New(cfg Config) (*App, error) {
 			// Workspace 0: a machine belongs to an account, not a workspace,
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
-		}, newStartAgain(cfg, launcher.StartAgain)),
+		}, agentlaunch.NewRestarter(agentlaunch.RestarterParams{
+			Config: cfg.AppConfig, Key: cfg.Auth.SecretsEncryptionKey, Secret: cfg.Auth.MCPJWTSecret,
+			Sessions: crudCtrl, Launch: launcher.StartAgain,
+		})),
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.

@@ -3461,10 +3461,6 @@ const TaskReopenedNotice = "This reply reopened the task (now ongoing); mark it 
 // ClaudeCodeKind is the session kind that runs Claude Code in a terminal.
 const ClaudeCodeKind = "claude-code"
 
-// ACPLoginKind is the kind of a session signing an agent in, which runs no
-// agent.
-const ACPLoginKind = "acp-login"
-
 // SeveralAgents lets a workspace run several agents at once, one of each, in
 // place of one agent in all. On since each task goes to its own agent and
 // each agent has a lane of its own; a var so a test can take the old gate.

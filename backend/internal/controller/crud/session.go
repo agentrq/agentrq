@@ -29,6 +29,7 @@ type SessionController interface {
 	ReconcileSessions(ctx context.Context, req entity.ReconcileSessionsRequest) (*entity.ReconcileSessionsResponse, error)
 	StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error)
 	RecordStopAsked(ctx context.Context, userID, sessionID string)
+	KeepStopped(ctx context.Context, userID string, s entity.SessionView)
 	StartedAgain(ctx context.Context, sessionID string) error
 	ClaimRestart(ctx context.Context, sessionID, holder string, hold time.Duration) (bool, error)
 	ReleaseRestart(ctx context.Context, sessionID, holder string)
@@ -553,6 +554,17 @@ func (c *controller) RecordStopAsked(ctx context.Context, userID, sessionID stri
 	err := c.repository.RecordStopAsked(ctx, monoflake.IDFromBase62(sessionID).Int64(), monoflake.IDFromBase62(userID).Int64())
 	if err != nil {
 		zlog.Warn().Err(err).Str("session", sessionID).Msg("[session] could not record that it was asked to stop")
+	}
+}
+
+// KeepStopped keeps a session its owner asked to stop from being started again,
+// and drops one of the same agent still waiting to be: it may not have been
+// forgotten yet when this one started. A sign-in runs no agent, so one waiting
+// still is.
+func (c *controller) KeepStopped(ctx context.Context, userID string, s entity.SessionView) {
+	c.RecordStopAsked(ctx, userID, s.ID)
+	if s.Kind != model.SessionKindACPLogin {
+		c.ForgetRestarts(ctx, userID, s.WorkspaceID, entity.SessionAgent(s.Kind, s.Agent))
 	}
 }
 

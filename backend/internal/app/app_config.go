@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
@@ -85,7 +86,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 		Saved: func(key string, next config.Service) { licenseSaved(lic, key, next) },
 	})
 	if err == nil {
-		err = keepTokenKeys(context.Background(), stored, yamlCfg.Auth.SecretsEncryptionKey, base.New(db))
+		err = agentlaunch.KeepTokenKeys(context.Background(), stored, yamlCfg.Auth.SecretsEncryptionKey, base.New(db))
 	}
 	if err == nil {
 		cfgSvc, err = stored.Load(context.Background())

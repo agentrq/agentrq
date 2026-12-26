@@ -32,16 +32,28 @@ func KillSession(r *Registry, machineID int64, sessionID string) error {
 	if _, err := r.Get(machineID); err != nil {
 		return err
 	}
-	// Neither can fail: a plain struct, and a control message with its op.
-	body, _ := json.Marshal(wire.KillSession{
-		SessionID: uint64(monoflake.IDFromBase62(sessionID).Int64()),
-	})
-	frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpKillSession, Body: body})
-	if err := r.Send(machineID, frame); err != nil {
+	if err := r.Send(machineID, killFrame(monoflake.IDFromBase62(sessionID).Int64())); err != nil {
 		zlog.Error().Err(err).Str("session", sessionID).Msg("[session] could not reach the machine")
 		return ErrUnreachable
 	}
 	return nil
+}
+
+// StopSession asks a daemon to kill one of its sessions, through send, which
+// writes to the socket it is on, and says whether it was asked.
+func StopSession(machineID, sessionID int64, send func(wire.Frame) error) bool {
+	if err := send(killFrame(sessionID)); err != nil {
+		zlog.Warn().Err(err).Int64("machine_id", machineID).Msg("[machine] could not stop a session; asked again at the next heartbeat")
+		return false
+	}
+	return true
+}
+
+func killFrame(sessionID int64) wire.Frame {
+	// Neither can fail: a plain struct, and a control message with its op.
+	body, _ := json.Marshal(wire.KillSession{SessionID: uint64(sessionID)})
+	frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpKillSession, Body: body})
+	return frame
 }
 
 // dropDelay is how long a machine keeps its socket once told to stop its
