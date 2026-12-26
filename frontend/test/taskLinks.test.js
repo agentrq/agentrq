@@ -161,6 +161,20 @@ describe('classifyLink', () => {
     expect(classifyLink({ href: 'https://other.example/teams/tm1/boards/B-42' }, origin, paths).kind).toBe('external')
   })
 
+  it('names an add-on\'s page as the add-on knows it, before the link\'s text', () => {
+    const names = { 'B-42': 'Crash on save', '0kP3aRt7Qwz': 'Website' }
+    const paths = [{ ...boards.linkPaths[0], pattern: /^\/teams\/([^/]+)\/boards\/([^/]+)\/?$/, name: (m) => names[m[2]] || '' }]
+    // A bare URL, a bare key and a link written otherwise all take the page's name.
+    for (const text of [undefined, 'B-42', 'this issue']) {
+      expect(classifyLink({ href: '/teams/tm1/boards/B-42', text }, origin, paths)).toMatchObject({ code: 'B-42', name: 'Crash on save', label: 'Crash on save' })
+    }
+    // An opaque id gives way to it.
+    expect(classifyLink({ href: '/teams/tm1/boards/0kP3aRt7Qwz' }, origin, paths)).toMatchObject({ code: '', name: 'Website', label: 'Website' })
+    // Until the add-on knows it, the link's text stands in.
+    expect(classifyLink({ href: '/teams/tm1/boards/B-7', text: 'Login' }, origin, paths)).toMatchObject({ code: 'B-7', name: 'Login', label: 'Login' })
+    expect(classifyLink({ href: '/teams/tm1/boards/0mQ4bSu8Rxa' }, origin, paths)).toMatchObject({ code: '0mQ4bSu8Rxa', name: '', label: '0mQ4bSu8Rxa' })
+  })
+
   it('treats a task path on another server as external', () => {
     expect(classifyLink({ href: 'https://other.example/workspaces/w1/tasks/t2' }, origin))
       .toMatchObject({ kind: 'external', label: 't2', site: 'other.example' })

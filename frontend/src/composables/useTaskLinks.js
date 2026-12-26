@@ -208,7 +208,7 @@ function trackerLink(url, text) {
  * @param {{ href: string, text?: string }} link
  * @param {string|string[]} origin this server's origin, or every origin of it
  *   (useServerOrigins); a relative link is resolved against the first
- * @param {Array<{ kind: string, pattern: RegExp }>} linkPaths the add-ons' pages of this server, as src/addons.js's `linkPaths` gives them
+ * @param {Array<{ kind: string, pattern: RegExp, mark?: string, name?: (m: RegExpMatchArray) => string }>} linkPaths the add-ons' pages of this server, as src/addons.js's `linkPaths` gives them
  */
 export function classifyLink(link, origin, linkPaths = []) {
   const origins = [].concat(origin);
@@ -256,14 +256,16 @@ export function classifyLink(link, origin, linkPaths = []) {
       }
     }
     // An add-on's path keeps its team, so it is read before the prefix is dropped.
-    for (const { kind, pattern, mark } of linkPaths) {
+    for (const { kind, pattern, mark, name: pageName } of linkPaths) {
       const page = url.pathname.match(pattern);
       if (!page) continue;
       const id = page.at(-1);
-      const found = { kind, key: page.slice(1).join('/'), to, label: text || id };
+      // The page's name as the add-on knows it now, before what the link was written as.
+      const name = pageName?.(page) || (text === id ? '' : text);
+      const found = { kind, key: page.slice(1).join('/'), to, label: name || id };
       // Drawn with a mark, it leads with its key (`ENG-12`), its title after;
       // an opaque id (a project's) gives way to the title (`code` empty).
-      if (mark) Object.assign(found, { mark, code: text && OPAQUE_ID.test(id) ? '' : id, name: text === id ? '' : text });
+      if (mark) Object.assign(found, { mark, code: name && OPAQUE_ID.test(id) ? '' : id, name });
       return found;
     }
     const pano = path.match(PANO_PATH);

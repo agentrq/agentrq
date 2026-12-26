@@ -71,11 +71,13 @@
  * - `shortcutGroups`: `[{ scope, title, shortcuts: [{ id, key, label, hint? }] }]`.
  * - `triggerTargets`: where else an event's trigger may create its work, see
  *   `triggerTargets` below.
- * - `linkPaths`: `[{ kind, pattern, mark? }]`, its pages a task's Links panel
- *   lists: a link to this server whose path (a page mode's prefix included)
- *   `pattern` matches goes in the group `kind` (one of useTaskLinks'
- *   LINK_GROUPS), keyed by its captures and named by the last one, unless it
- *   has a title. With `mark` (a key of useTaskLinks' LINK_MARKS, such as
+ * - `linkPaths`: `[{ kind, pattern, mark?, name? }]`, its pages a task's Links
+ *   panel lists: a link to this server whose path (a page mode's prefix
+ *   included) `pattern` matches goes in the group `kind` (one of useTaskLinks'
+ *   LINK_GROUPS), keyed by its captures and named by `name(match)`, else the
+ *   link's own text, else the last capture. `name` gives the page's title as
+ *   the add-on knows it, '' until it does, from reactive state so the panel
+ *   draws it once read. With `mark` (a key of useTaskLinks' LINK_MARKS, such as
  *   `agentrq`) its chip draws that mark, then the last capture, then the
  *   title muted.
  * - `textLinks`: `[{ pattern, resolve, load? }]`, bare text in messages
