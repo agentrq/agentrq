@@ -36,6 +36,16 @@ var fastMembers = Timings{
 	Stale:      time.Minute,
 }
 
+// handMembers are fastMembers for a member a test drives by hand, with no
+// loop to keep it: Tick limits each call, and three of them how long the
+// lock's session may sit idle, and Live how old a beat may be. The loops'
+// values are shorter than a busy machine takes between two of a test's steps.
+func handMembers() Timings {
+	t := fastMembers
+	t.Tick, t.Live = 10*time.Second, time.Minute
+	return t
+}
+
 const errFlaky err = "flaky: refused"
 
 // membersLockKey is the repository's members lock, which tests look for
