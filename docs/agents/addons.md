@@ -31,6 +31,13 @@ are in agentrq-pro.
 - **Build runs only when it is on**, at start: the config is read once, so
   turning one on or off takes a restart, like any other block. **Start runs
   last in `New`**: an earlier failure would leave its work running unstopped.
+- **`EnabledEnv` is laid over every config made (`overlay`), never stored**:
+  stored, it outlives the variable; skipped, a save passes an add-on that
+  looks off.
+- **An add-on turned off at the last start is held off if its `Check` refuses
+  once its variable turns it on** (`settled`); one that was on, built or not,
+  stops the start, or a sign-in check goes quietly. Instances share that record (`ranKey`), so their
+  variables must match.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
 - **Its routes are described in its own `openapi.yaml`, never in
@@ -133,8 +140,8 @@ are in agentrq-pro.
   (`addOnAuthn`), never the server's own providers: those would let in the
   people it keeps out. The rest get a 503 and not a 401, which would end their
   sessions for good over a license that lapsed.
-- **With a sign-in add-on, `/auth/logout` is public**, or a person it refuses,
-  or cannot answer about, leaves their session in the browser.
+- **`/auth/logout` is public**, or a person whose access token has expired, or
+  whom a sign-in add-on refuses, leaves their session in the browser.
 - **A refresh and `/auth/logout` leave the cookies alone for another
   site's request that carries none** (`anotherSitesForm`), a form it would sign
   the person out with. Not in `clearSession`: an add-on's `End` may run on the

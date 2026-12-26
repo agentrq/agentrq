@@ -282,12 +282,12 @@ func TestBuildAddOns(t *testing.T) {
 		t.Fatal(err)
 	}
 	withAddOns(t, addon.AddOn{Name: "on", Block: "on", Build: probeBuild}, addon.AddOn{Name: "off", Block: "off", Build: probeBuild})
-	built, err := buildAddOns(svc, noHost)
+	built, _, err := buildAddOns(svc, noHost)
 	if err != nil || len(built) != 1 || built[0].name != "on" {
 		t.Fatalf("built %v, %v", built, err)
 	}
 	withAddOns(t, addon.AddOn{Name: "broken", Block: "broken", Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{}, failing }})
-	if _, err := buildAddOns(svc, noHost); !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on broken: ") {
+	if _, _, err := buildAddOns(svc, noHost); !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on broken: ") {
 		t.Errorf("a build that fails: %v", err)
 	}
 	// One the license does not cover stays off, and the server starts.
@@ -295,7 +295,7 @@ func TestBuildAddOns(t *testing.T) {
 		return addon.Parts{}, fmt.Errorf("the server runs as agplv3: %w", addon.ErrNotLicensed)
 	}
 	withAddOns(t, addon.AddOn{Name: "broken", Block: "broken", Build: unlicensed}, addon.AddOn{Name: "on", Block: "on", Build: probeBuild})
-	if built, err := buildAddOns(svc, noHost); err != nil || len(built) != 1 || built[0].name != "on" {
+	if built, _, err := buildAddOns(svc, noHost); err != nil || len(built) != 1 || built[0].name != "on" {
 		t.Errorf("an unlicensed add-on: built %v, %v", built, err)
 	}
 	// So does one that needs another add-on which is off.
@@ -303,26 +303,26 @@ func TestBuildAddOns(t *testing.T) {
 		return addon.Parts{}, fmt.Errorf("it needs teams on: %w", addon.ErrDependencyOff)
 	}
 	withAddOns(t, addon.AddOn{Name: "broken", Block: "broken", Build: needsOther}, addon.AddOn{Name: "on", Block: "on", Build: probeBuild})
-	if built, err := buildAddOns(svc, noHost); err != nil || len(built) != 1 || built[0].name != "on" {
+	if built, _, err := buildAddOns(svc, noHost); err != nil || len(built) != 1 || built[0].name != "on" {
 		t.Errorf("an add-on whose dependency is off: built %v, %v", built, err)
 	}
 	withAddOns(t, addon.AddOn{Name: "listy", Block: "listy", Build: probeBuild})
-	if _, err := buildAddOns(svc, noHost); err == nil {
+	if _, _, err := buildAddOns(svc, noHost); err == nil {
 		t.Error("an enabled that is not a bool was built")
 	}
 	// The add-ons' checks run at start too, not only when a block is saved:
 	// a stored config was never checked for an add-on linked after it.
 	withAddOns(t, addon.AddOn{Name: "picky", Block: "on", Build: probeBuild, Check: func(addon.Config) error { return failing }})
-	if _, err := buildAddOns(svc, noHost); !errors.Is(err, failing) {
+	if _, _, err := buildAddOns(svc, noHost); !errors.Is(err, failing) {
 		t.Errorf("a check that refuses: %v", err)
 	}
 	withAddOns(t, addon.AddOn{Name: "machines", Block: "machines", Build: probeBuild})
-	if _, err := buildAddOns(svc, noHost); err == nil {
+	if _, _, err := buildAddOns(svc, noHost); err == nil {
 		t.Error("an add-on reading a core block was built")
 	}
 	// A host that cannot be made stops the start.
 	withAddOns(t, addon.AddOn{Name: "on", Block: "on", Build: probeBuild})
-	if _, err := buildAddOns(svc, func(addon.AddOn) (addon.Host, error) { return addon.Host{}, failing }); !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on on: ") {
+	if _, _, err := buildAddOns(svc, func(addon.AddOn) (addon.Host, error) { return addon.Host{}, failing }); !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on on: ") {
 		t.Errorf("a host that cannot be made: %v", err)
 	}
 	if names := addOnNames(nil); names == nil || len(names) != 0 {

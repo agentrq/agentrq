@@ -357,6 +357,9 @@ func (h *handler) registerPublicAuthRoutes() {
 	// so this route cannot sit behind the middleware that checks it. It
 	// authenticates with the refresh cookie instead.
 	r.Post("/refresh", h.refreshSession())
+	// Public too, so the cookies always go: of a person whose access token has
+	// expired, and of one a sign-in add-on refuses or cannot answer about.
+	r.Post("/logout", h.logout())
 	if h.addOnAuthn != nil {
 		h.registerAddOnAuthRoutes(r)
 		return
@@ -372,7 +375,6 @@ func (h *handler) registerPublicAuthRoutes() {
 func (h *handler) registerProtectedAuthRoutes() {
 	r := h.router.Group("/auth")
 	r.Get("/user", h.getAuthenticatedUser())
-	r.Post("/logout", h.logout())
 }
 
 // refreshCookiePath scopes the refresh cookie to the route that reads it.

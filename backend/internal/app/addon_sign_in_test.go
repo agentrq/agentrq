@@ -56,7 +56,7 @@ func TestCheckAddOnAuthn(t *testing.T) {
 		withAddOns(t, addon.AddOn{Name: "sso", Block: "sso", SignsIn: tc.signsIn, Build: func(addon.Host) (addon.Parts, error) {
 			return addon.Parts{Authn: tc.authn}, nil
 		}})
-		_, err := buildAddOns(addOnsOn(t, "sso"), func(addon.AddOn) (addon.Host, error) { return addon.Host{}, nil })
+		_, _, err := buildAddOns(addOnsOn(t, "sso"), func(addon.AddOn) (addon.Host, error) { return addon.Host{}, nil })
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
@@ -93,7 +93,7 @@ func TestOneAddOnSignsPeopleIn(t *testing.T) {
 		}
 	}
 	both := addOnsOn(t, "first", "second")
-	_, atStart := buildAddOns(both, nil)
+	_, _, atStart := buildAddOns(both, nil)
 	for when, err := range map[string]error{"a save": checkConfig(both), "start": atStart} {
 		if err == nil || !strings.Contains(err.Error(), "add-on second: first already signs people in") {
 			t.Errorf("%s: %v", when, err)

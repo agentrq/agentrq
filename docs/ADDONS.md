@@ -46,6 +46,22 @@ func init() {
   `token`, `privateKey` or `apiKey`, whatever its type: name a secret field
   that way, and never a limit or a switch, whose value the page could not show.
   A group is no field: each setting in it goes by its own name.
+- `EnabledEnv` names an env var that turns the add-on on, such as
+  `AGENTRQ_NOTES_ENABLED`. True when the server starts, the add-on is on
+  whatever an admin saved, and the saved value stays as it is; unset, empty or
+  false, the saved value decides, so an admin can still turn it on and off. A
+  value that is neither true nor false is logged and ignored. While the variable
+  turns it on, the config the add-on and its `Check` read says `enabled: true`,
+  and the admin config page shows the switch on, names the variable, and refuses
+  to change it. `Defaults` must then leave `enabled` false, with no placeholder:
+  stored, the variable's value would outlive it. When `Check` refuses the block
+  of an add-on with `Adopts` that was off when the server last ran, the server
+  starts without it, on the settings it has used so far, and the admin config
+  page shows why until it is mended. In any other add-on the refusal stops the
+  start, as it does when an admin turned it on. Set the variable alike on every
+  instance: what the last one to start ran with counts for all.
+  Without `EnabledEnv`, a placeholder in `Defaults` only fills `enabled` in the
+  first time the block is stored.
 - `Adopts` lists the settings the add-on takes over from another block, each
   `{Block: "auth", Path: "google", To: "google"}`: a setting or a whole group,
   to one `Defaults` has. The server copies it at every start, the add-on on or
@@ -69,7 +85,10 @@ func init() {
   adds the setting: later, one filled in from an env var that has changed since
   can't be told from an admin's, and is kept, as the log says too.
   In the web app's part, `adminConfig.like` has such a setting edited as the
-  server's own is: `{ 'authn.oauth2Providers': 'auth.oauth2Providers' }`.
+  server's own is: `{ 'authn.oauth2Providers': 'auth.oauth2Providers' }`,
+  with its list editor, its callback URLs to copy, and its help where the add-on
+  gives none. While the add-on is on, the page no longer says that a provider it
+  adopts moves to AgentRQ Pro.
   A setting dropped also stays in the database for an older
   release: going back to one signs in with what an admin saved, and a change
   made there is adopted at the next upgrade, until the add-on has been on. Only
@@ -80,7 +99,8 @@ func init() {
   serves stays the server's; and work started and stopped with the server.
   `Build` answering `addon.ErrNotLicensed`, or `addon.ErrDependencyOff` when
   an add-on it needs is not on, wrapped with why, leaves the add-on off and
-  the server starting; any other error stops the start.
+  the server starting, and the admin config page shows that error on the
+  add-on's block; any other error stops the start.
 - `Host` gives:
   - `Config`, `DB` and `NextID` (ids unique across instances).
   - `Origin`, the web app's address: start the add-on's links with it.

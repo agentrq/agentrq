@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 func testConfig() Config {
@@ -318,5 +320,22 @@ func TestProjects(t *testing.T) {
 	s = newTest(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{`)) })
 	if _, err := s.Projects(context.Background(), "a"); err == nil || !strings.Contains(err.Error(), "could not be read") {
 		t.Errorf("garbled: %v", err)
+	}
+}
+
+// A GitLab behind a proxy that sends people on to plain http would show the
+// access token to the network: Go keeps it on a redirect to the same host.
+func TestRedirectToPlainHTTPIsRefused(t *testing.T) {
+	srv := httptest.NewTLSServer(http.RedirectHandler("http://gitlab.invalid/", http.StatusTemporaryRedirect))
+	defer srv.Close()
+	s := New(testConfig(), "https://agentrq.example/").(*service)
+	// The client New made, trusting the test server.
+	s.base, s.client.Transport = srv.URL, srv.Client().Transport
+
+	if _, err := s.Username(context.Background(), "t0ken"); !errors.Is(err, auth.ErrPlainHTTPRedirect) {
+		t.Errorf("who connected: err = %v", err)
+	}
+	if _, err := s.Exchange(context.Background(), "c0de"); !errors.Is(err, auth.ErrPlainHTTPRedirect) {
+		t.Errorf("code: err = %v", err)
 	}
 }
