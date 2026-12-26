@@ -156,6 +156,7 @@ func TestRespondToTask_Failures(t *testing.T) {
 
 	t.Run("rate limited", func(t *testing.T) {
 		e := newTestController(t)
+		reads(e)
 		e.controller.(*controller).limiter = &denyMessageLimiter{}
 		_, err := e.controller.RespondToTask(context.Background(), req("allow", ""))
 		wantErrText(t, "RespondToTask", err, "rate limit exceeded")
@@ -190,7 +191,7 @@ func TestRespondToTask_Failures(t *testing.T) {
 		e := newTestController(t)
 		reads(e)
 		e.idgen.EXPECT().NextID().Return(int64(101))
-		e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(errDBDown)
+		e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(model.Task{}, errDBDown)
 		_, err := e.controller.RespondToTask(context.Background(), req("reject", ""))
 		wantErrIs(t, "RespondToTask", err, errDBDown)
 	})
@@ -206,8 +207,7 @@ func TestRespondToTask_Failures(t *testing.T) {
 		e := newTestController(t)
 		reads(e)
 		e.idgen.EXPECT().NextID().Return(int64(101))
-		e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
-		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any()).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "notstarted", Title: "written"}, nil)
+		e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "notstarted", Title: "written"}, nil)
 		e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{}, errDBDown)
 		resp, err := e.controller.RespondToTask(context.Background(), req("text", "hello"))
 		if err != nil {

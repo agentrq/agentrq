@@ -29,7 +29,7 @@ import (
 func editRepos(t *testing.T) map[string]*repository {
 	t.Helper()
 	open := func(d gorm.Dialector) *repository {
-		db, err := gorm.Open(d, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		db, err := gorm.Open(d, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent), TranslateError: true})
 		if err != nil {
 			t.Fatalf("open db: %v", err)
 		}
