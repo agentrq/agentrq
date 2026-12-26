@@ -19,7 +19,8 @@ const ErrNotFound err = "not found"
 // the HTTP status the server's own REST API answers it with, and Message
 // what it says there. Host answers any other error as it is.
 //
-// A hook answers one too, to refuse a change with a text of its own.
+// A hook answers one too, to refuse a change with a text of its own. A
+// Status that is no error's, such as none, is answered as 403.
 type Refusal struct {
 	Status  int
 	Message string
