@@ -164,7 +164,7 @@ describe('the reason dialog', () => {
   it('keeps the reason through a save that is refused', async () => {
     const { el } = await editSmtp({ [SMTP]: [[{ error: { message: 'smtp.host: unknown' } }, 422], [{ key: 'smtp', value: { host: 'mail2' } }]] })
     await giveReason('new relay')
-    expect(q(el, 'config-error').textContent).toContain('smtp.host: unknown')
+    expect(q(el, 'config-error').textContent.trim()).toBe('Host: unknown.')
     await click(q(el, 'config-save'))
     expect(reasonPart().value).toBe('new relay')
     await click(reasonPart('confirm'))

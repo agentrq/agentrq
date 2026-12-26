@@ -162,7 +162,7 @@
  * The operator's config: one vertical tab per block of the server's config,
  * each a form built from the block as the database holds it.
  */
-import { computed, onMounted, provide, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, provide, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import LoadingState from '../components/LoadingState.vue'
@@ -179,6 +179,7 @@ import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
+import { refusedSetting, settingLabel, settingPlace } from '../utils/settingName'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
@@ -222,14 +223,15 @@ const REPLACE_SECRET_GUIDE = 'https://github.com/agentrq/agentrq/blob/main/docs/
 
 /** What each of them is called on its field, and what a new one asks of people. */
 const SECRETS = {
-  apiJwtSecret: { name: 'Api jwt secret', after: 'Everybody signs in again.' },
-  mcpJwtSecret: { name: 'Mcp jwt secret', after: 'The agents of a machine start again by themselves once it connects. Start any other agent again, and connect every MCP client again.' },
+  apiJwtSecret: { name: 'API JWT secret', after: 'Everybody signs in again.' },
+  mcpJwtSecret: { name: 'MCP JWT secret', after: 'The agents of a machine start again by themselves once it connects. Start any other agent again, and connect every MCP client again.' },
 }
 
 /** The names a block is known by, where its key does not read as one. */
 const TITLES = {
   cluster: 'Cluster mode', ddos: 'DDoS', mcp: 'MCP', pubsub: 'Pub/Sub', ratelimit: 'Rate limit',
   prometheus: 'Prometheus', s3: 'S3', sentry: 'Sentry', sentryFrontend: 'Sentry (frontend)', smtp: 'SMTP', ssl: 'SSL', webPush: 'Web push', githubApp: 'GitHub App', gitlabApp: 'GitLab app',
+  ...adminConfig().titles,
 }
 
 // licenseMail is the mail link that asks an add-on's licensor for another
@@ -240,11 +242,10 @@ function licenseMail(addon) {
   return `mailto:${addon.licenseEmail}${subject}`
 }
 
-function title(key) {
-  if (TITLES[key]) return TITLES[key]
-  const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
+/** What an entry of each list is called, by the list's path. */
+const LISTS = { 'regions.list': { noun: 'region' }, ...adminConfig().lists }
+
+const title = (key) => TITLES[key] ?? settingLabel(key)
 
 /**
  * The sidebar's categories, in order. The add-ons' blocks are listed under
@@ -313,6 +314,31 @@ const stored = (key) => blocks.value.find((b) => b.key === key).value
 const dirty = (key) => key !== CLUSTER && key !== HISTORY && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
 const copy = (v) => JSON.parse(JSON.stringify(v))
 
+// The setting the last save was refused for, marked at its field until it is
+// changed or saved again.
+const refusal = ref(null)
+provide('configRefusal', refusal)
+const valueAt = (path) => path.split('.').reduce((v, k) => v?.[k], drafts)
+watch(() => refusal.value && JSON.stringify(valueAt(refusal.value.path)), (now, was) => {
+  if (was !== null && now !== null) refusal.value = null
+})
+
+/**
+ * Marks the setting a refused save of the block key named, says where it is in
+ * the page's own words, and goes to its field.
+ */
+async function showRefusal(key) {
+  const named = refusedSetting(error.value)
+  const place = named?.path.startsWith(`${key}.`) && settingPlace(named.path, drafts[key], LISTS)
+  if (!place) return
+  refusal.value = named
+  error.value = `${place}: ${named.message}`
+  await nextTick()
+  const field = document.getElementById(`config-input-${refusal.value.path}`)
+  field?.focus()
+  field?.scrollIntoView?.({ block: 'center' })
+}
+
 function reset(key) {
   drafts[key] = copy(stored(key))
 }
@@ -374,8 +400,9 @@ function closeReason() {
 async function save(key) {
   asking.value = false
   const { revision } = blocks.value.find((b) => b.key === key)
+  refusal.value = null
   const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
-  if (!saved) return
+  if (!saved) return showRefusal(key)
   reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl

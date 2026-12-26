@@ -223,7 +223,7 @@ describe('AdminConfigView', () => {
     const input = q(el, 'config-auth.apiJwtSecret')
     const line = document.getElementById(input.getAttribute('aria-describedby'))
     expect(line.textContent).toBe("The key a person's session tokens, terminal and browser tickets and sign-in state are signed with. Required. Changing it signs everyone out.")
-    expect(el.querySelector(`label[for="${input.id}"]`).textContent).toContain('Api jwt secret')
+    expect(el.querySelector(`label[for="${input.id}"]`).textContent).toContain('API JWT secret')
 
     await openTab(el, 'smtp')
     const sw = q(el, 'config-smtp.enabled')
@@ -357,7 +357,7 @@ describe('AdminConfigView', () => {
     await openTab(el, 'auth')
 
     const button = q(el, 'config-generate-auth.mcpJwtSecret')
-    expect(button.getAttribute('aria-label')).toBe('Generate mcp jwt secret')
+    expect(button.getAttribute('aria-label')).toBe('Generate MCP JWT secret')
     button.click()
     await nextTick()
     const input = q(el, 'config-auth.mcpJwtSecret')
@@ -392,8 +392,8 @@ describe('AdminConfigView', () => {
 
   it('says which secrets the server made anew, on every tab, and who does what', async () => {
     for (const [secretsRenewed, want] of [
-      [['apiJwtSecret', 'mcpJwtSecret', 'later'], /^The server made a new Api jwt secret and Mcp jwt secret at its start\. .*Everybody signs in again\. The agents of a machine start again by themselves .*Who does what now$/],
-      [['mcpJwtSecret'], /^The server made a new Mcp jwt secret at its start\. (?!.*signs in)/],
+      [['apiJwtSecret', 'mcpJwtSecret', 'later'], /^The server made a new API JWT secret and MCP JWT secret at its start\. .*Everybody signs in again\. The agents of a machine start again by themselves .*Who does what now$/],
+      [['mcpJwtSecret'], /^The server made a new MCP JWT secret at its start\. (?!.*signs in)/],
       [undefined, undefined],
     ]) {
       serve({ [`GET ${CONFIGS}`]: [[{ configurations: [blocks()[0], { ...blocks()[1], secretsRenewed }] }, 200]] })
@@ -513,6 +513,53 @@ describe('AdminConfigView', () => {
     await nextTick()
     expect(q(el, 'config-error').textContent.trim()).toBe('smtp: port must be a number')
     expect(q(el, 'config-smtp.host').value).toBe('other')
+  })
+
+  it('marks the setting a save was refused for, goes to it, and clears the mark once it is changed', async () => {
+    const refused = [{ error: { message: 'smtp.host: "mail" is not valid: it must be a host name', code: 422 } }, 422]
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], [`PUT ${CONFIGS}/smtp`]: [refused, refused] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    const save = async () => {
+      q(el, 'config-save').click()
+      await giveReason()
+      await settle()
+      await nextTick()
+    }
+    await type(q(el, 'config-smtp.port'), '25')
+    const host = q(el, 'config-smtp.host')
+    host.scrollIntoView = vi.fn()
+    expect(host.getAttribute('aria-invalid')).toBeNull()
+
+    await save()
+    expect(q(el, 'config-error').textContent.trim()).toBe('Host: it must be a host name.')
+    expect(qa(el, 'config-field-error').map((e) => e.textContent)).toEqual(['It must be a host name.'])
+    expect(host.getAttribute('aria-invalid')).toBe('true')
+    expect(host.getAttribute('aria-describedby').split(' ')).toContain(q(el, 'config-field-error').id)
+    expect(document.activeElement).toBe(host)
+    expect(host.scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
+
+    // Another setting's change leaves it, its own takes it away.
+    await type(q(el, 'config-smtp.port'), '26')
+    expect(q(el, 'config-field-error')).not.toBeNull()
+    await type(host, 'mail.example')
+    expect(q(el, 'config-field-error')).toBeNull()
+    expect(host.getAttribute('aria-invalid')).toBeNull()
+    await save()
+    expect(q(el, 'config-field-error')).not.toBeNull()
+  })
+
+  it('leaves a refusal that names no field of the block at the top alone', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], [`PUT ${CONFIGS}/smtp`]: [[{ error: { message: 'auth.gone[0].id: it must be set', code: 422 } }, 422]] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    await type(q(el, 'config-smtp.host'), 'other')
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    await nextTick()
+    expect(q(el, 'config-error').textContent.trim()).toBe('auth.gone[0].id: it must be set')
+    expect(q(el, 'config-field-error')).toBeNull()
   })
 
   it('goes to the sign-in once the admin session has ended', async () => {

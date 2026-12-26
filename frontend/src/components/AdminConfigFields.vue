@@ -50,16 +50,16 @@
             <div v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item"
               class="rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6">
               <div class="mb-5 flex items-center justify-between gap-4">
-                <span class="min-w-0 truncate text-sm/6 font-semibold text-gray-900 dark:text-white">{{ entryName(key, item) || `New ${list(key).noun}` }}</span>
+                <span class="min-w-0 truncate text-sm/6 font-semibold text-gray-900 dark:text-white" :title="entryName(key, item) || undefined">{{ entryName(key, item) || `New ${list(key).noun}` }}</span>
                 <button type="button" data-test="config-list-remove" @click="remove(key, i, $event)"
                   :aria-label="`Remove ${entryName(key, item) || `new ${list(key).noun}`}`" :class="['shrink-0 pointer-coarse:min-h-11', CHAT_DANGER_BUTTON]">
                   Remove
                 </button>
               </div>
               <AdminConfigFields :fields="item" :original="storedEntry(original[key], item)" :path="`${path}.${key}.${i}`"
-                :renamed="renamed || isRenamed(item)" />
+                :renamed="renamed || isRenamed(item)" :order="Object.keys(list(key).fields ?? {})" />
             </div>
-            <button type="button" data-test="config-list-add" @click="fields[key].push(list(key).item(fields[key]))"
+            <button type="button" data-test="config-list-add" @click="add(key, $event)"
               class="self-start pointer-coarse:min-h-11 rounded-lg border border-dashed border-gray-300 dark:border-white/15 px-3 py-2 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/5">
               Add {{ list(key).noun }}
             </button>
@@ -81,18 +81,20 @@
             </template>
           </div>
 
-          <div v-else class="flex min-w-0 gap-2 self-start">
+          <div v-else class="flex flex-wrap min-w-0 gap-2 self-start">
             <div class="relative min-w-0 flex-1">
-              <input :id="inputId(key)" :aria-describedby="help(key) ? helpId(key) : undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(fields[key])"
+              <input :id="inputId(key)" :aria-describedby="[help(key) && helpId(key), refused(key) && `${helpId(key)}-refused`].filter(Boolean).join(' ') || undefined" :aria-invalid="refused(key) ? 'true' : undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(fields[key])"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
                 @input="fields[key] = parse($event.target.value, fields[key], original[key])" spellcheck="false"
-                class="block w-full rounded-md bg-white dark:bg-white/5 px-3 py-1.5 font-mono text-base/6 sm:text-sm/6 text-gray-900 dark:text-white outline-1 -outline-offset-1 outline-gray-300 dark:outline-white/10 placeholder:font-sans placeholder:text-gray-400 dark:placeholder:text-zinc-500 focus:outline-2 focus:-outline-offset-2 focus:outline-gray-900 dark:focus:outline-white"
-                :class="isSecret(key, fields[key]) && 'pr-10'" />
+                class="block w-full rounded-md bg-white dark:bg-white/5 px-3 py-1.5 font-mono text-base/6 sm:text-sm/6 text-gray-900 dark:text-white outline-1 -outline-offset-1 placeholder:font-sans placeholder:text-gray-400 dark:placeholder:text-zinc-500 focus:outline-2 focus:-outline-offset-2"
+                :class="[isSecret(key, fields[key]) && 'pr-10', refused(key)
+                  ? 'outline-red-500 dark:outline-red-500/70 focus:outline-red-600 dark:focus:outline-red-400'
+                  : 'outline-gray-300 dark:outline-white/10 focus:outline-gray-900 dark:focus:outline-white']" />
               <SecretRevealButton v-if="isSecret(key, fields[key])" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
-                :revealed="isRevealed(key)" :label="label(key).toLowerCase()" @toggle="toggle(key)" />
+                :revealed="isRevealed(key)" :label="settingWords(key)" @toggle="toggle(key)" />
             </div>
             <button v-if="canGenerate(key, fields[key])" type="button" :data-test="`config-generate-${path}.${key}`"
-              :aria-label="`Generate ${label(key).toLowerCase()}`" @click="generate(key)"
+              :aria-label="`Generate ${settingWords(key)}`" @click="generate(key)"
               class="shrink-0 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/10">
               Generate
             </button>
@@ -103,9 +105,11 @@
                 class="shrink-0 cursor-pointer rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 flex items-center text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/10 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-gray-900 dark:has-[:focus-visible]:outline-white">
                 {{ uploading.has(key) ? 'Uploading…' : 'Upload' }}
                 <input type="file" class="sr-only" accept="image/png,image/jpeg,image/gif,image/webp" :disabled="uploading.has(key)"
-                  :aria-label="`Upload ${label(key).toLowerCase()}`" @change="upload(key, $event)" />
+                  :aria-label="`Upload ${settingWords(key)}`" @change="upload(key, $event)" />
               </label>
             </template>
+            <!-- Why the server refused the save: the page's own line at the top is the alert. -->
+            <p v-if="refused(key)" :id="`${helpId(key)}-refused`" data-test="config-field-error" class="basis-full text-xs/5 text-red-600 dark:text-red-400 wrap-anywhere">{{ refused(key) }}</p>
           </div>
           <p v-if="uploadErrors[key]" role="alert" data-test="config-upload-error" class="text-xs/5 text-red-600 dark:text-red-400 @xl:col-start-2">{{ uploadErrors[key] }}</p>
         </div>
@@ -172,6 +176,7 @@ import CopiedIcon from './CopiedIcon.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
 import { noAutofill, SECRET_MASK } from '../utils/secretFields'
+import { settingLabel as label, settingWords } from '../utils/settingName'
 import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
 import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
@@ -195,7 +200,18 @@ const props = defineProps({
   // In a list entry whose id is another than it had, whose set secrets the
   // server would not find: they show as unset, and are not sent as kept.
   renamed: { type: Boolean, default: false },
+  // The settings in the order to show them, as a list's description gives an
+  // entry's; one it does not name comes after them. Empty for the server's.
+  order: { type: Array, default: () => [] },
 })
+
+// The setting the last save was refused for, { path, message }.
+const refusal = inject('configRefusal', { value: null })
+function refused(key) {
+  if (refusal.value?.path !== `${props.path}.${key}`) return ''
+  const { message } = refusal.value
+  return message.charAt(0).toUpperCase() + message.slice(1)
+}
 
 /** The block's own switch, while an env var holds it on. */
 const byEnv = (key) => key === 'enabled' && !!props.enabledEnv
@@ -258,6 +274,9 @@ const AFTER = { 'auth.mcpJwtSecret': 'apiJwtSecret' }
  */
 const SECTIONS = adminConfig().sections
 
+/** The order an add-on shows a block's settings in, by block; the server's, by name, without one. */
+const ORDER = adminConfig().order
+
 const sectioned = computed(() => (props.only ? null : SECTIONS[props.path]))
 const sections = computed(() => sectioned.value?.sections.filter((s) => s.keys.some((k) => k in props.fields)) ?? [])
 const off = computed(() => (sections.value.length && props.fields.enabled === false && !props.enabledEnv ? sectioned.value.off : ''))
@@ -265,7 +284,10 @@ const off = computed(() => (sections.value.length && props.fields.enabled === fa
 const orderedKeys = computed(() => {
   if (props.only) return props.only.filter((k) => k in props.fields)
   const inSections = new Set(sections.value.flatMap((s) => s.keys))
-  const keys = Object.keys(props.fields).filter((k) => !inSections.has(k)).sort((a, b) => (b === 'enabled') - (a === 'enabled'))
+  const order = props.order.length ? props.order : ORDER[props.path] ?? []
+  const place = (k) => (order.includes(k) ? order.indexOf(k) : order.length)
+  const keys = Object.keys(props.fields).filter((k) => !inSections.has(k))
+    .sort((a, b) => (b === 'enabled') - (a === 'enabled') || place(a) - place(b))
   for (const key of [...keys]) {
     const anchor = AFTER[settingPath(key)]
     if (!anchor || !keys.includes(anchor)) continue
@@ -381,6 +403,13 @@ function list(key) {
 }
 const isList = (key, value) => Array.isArray(value) && !!list(key)
 
+/** Adds an entry to a list, and goes to its first field. */
+async function add(key, { currentTarget }) {
+  props.fields[key].push(list(key).item(props.fields[key]))
+  await nextTick()
+  currentTarget.previousElementSibling.querySelector('input, [role=switch]')?.focus()
+}
+
 /** Takes entry i out of a list. */
 async function remove(key, i, { currentTarget }) {
   const entries = currentTarget.closest('[data-test="config-list-item"]').parentElement
@@ -442,13 +471,6 @@ const TILE = 'flex items-start justify-between gap-4 rounded-lg border border-gr
 /** Blocks of switches that read best together, each setting in a card beside the next. */
 const SIDE_BY_SIDE = new Set(['telemetry'])
 const sideBySide = computed(() => SIDE_BY_SIDE.has(props.path))
-
-
-/** "maxRequestsPerSecond" as "Max requests per second". */
-function label(key) {
-  const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
 
 function inputType(key, value) {
   if (typeof value === 'number') return 'number'

@@ -19,6 +19,8 @@ const { mirrors } = vi.hoisted(() => ({
   mirrors: {
     name: 'mirrors',
     adminConfig: {
+      titles: { mirrors: 'Mirroring' },
+      order: { mirrors: ['zone', 'hub'] },
       lists: {
         'mirrors.sources': {
           noun: 'source',
@@ -124,6 +126,30 @@ const field = (el, path) => q(el, `config-mirrors.${path}`)
 const addresses = (el) => qa(el, 'config-callback-url').map((u) => [u.querySelector('p').textContent, u.querySelector('code').textContent, u.querySelector('button').disabled])
 
 describe('a list an add-on describes', () => {
+  it("shows a stored entry's fields in the order described, one it does not name last", async () => {
+    // As the server sends them: by name.
+    const { el } = await open({ sources: [{ extra: 'x', host: 'h', iconUrl: '', id: 'one', label: 'One', password: MASK, paths: [] }] })
+    const ids = [...q(el, 'config-list-item').querySelectorAll('input[id]')].map((i) => i.id.split('.').at(-1))
+    expect(ids).toEqual(['id', 'label', 'host', 'password', 'paths', 'iconUrl', 'extra'])
+  })
+
+  it('goes to the first field of an entry just added, and says a long name in full', async () => {
+    const { el } = await open({ sources: [source('one')] })
+    expect(q(el, 'config-list-item').querySelector('span').title).toBe('ONE')
+    await click(q(el, 'config-list-add'))
+    await nextTick()
+    expect(document.activeElement).toBe(field(el, 'sources.1.id'))
+    expect(qa(el, 'config-list-item')[1].querySelector('span').hasAttribute('title')).toBe(false)
+  })
+
+  it('stands in a block the add-on names, its settings in the order the add-on gives', async () => {
+    const { el } = await open({ sources: [], enabled: true, area: 'a', hub: { key: 'h' }, zone: 'z' })
+    const all = [...q(el, 'config-panel').querySelectorAll('legend span:first-child, label')].map((e) => e.textContent.trim())
+    expect(all).toEqual(['Enabled', 'Zone', 'Hub', 'Key', 'Mirrored sources', 'Area'])
+    expect(q(el, 'config-tab-mirrors').textContent.trim()).toBe('Mirroring')
+    expect(q(el, 'config-panel').querySelector('h2').textContent).toBe('Mirroring')
+  })
+
   it('is edited block by block, each named by its title field and its secret hidden', async () => {
     const { el, save } = await open({ sources: [source('one')] })
     const list = q(el, 'config-list')

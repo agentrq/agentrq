@@ -71,8 +71,10 @@
  *   after the login page's own, given `config`, `redirect` (where to go after,
  *   checked, or null), `region` (the id signed up in, or undefined) and
  *   `signUp`.
- * - `adminConfig`: `{ features, sections, help, lists, callbacks }` for
- *   the server config's blocks: `features` are listed under Features,
+ * - `adminConfig`: `{ features, titles, order, sections, help, lists,
+ *   callbacks }` for the server config's blocks: `features` are listed under
+ *   Features, `titles[block]` names a block whose key does not read as a name,
+ *   `order[block]` its settings in the order to show them, any other last,
  *   `sections[block]` is `{ off, sections: [{ title, help, keys }] }`,
  *   `help[path]` a line of help. A path holds no position in a list.
  *   `lists[path]` is a list of blocks edited one by one:
@@ -233,6 +235,8 @@ export function adminConfig(all = registeredAddOns()) {
   const parts = all.map((a) => a.adminConfig ?? {})
   return {
     features: parts.flatMap((c) => c.features ?? []),
+    titles: Object.assign({}, ...parts.map((c) => c.titles ?? {})),
+    order: Object.assign({}, ...parts.map((c) => c.order ?? {})),
     sections: Object.assign({}, ...parts.map((c) => c.sections ?? {})),
     help: Object.assign({}, ...parts.map((c) => c.help ?? {})),
     lists: Object.assign({}, ...parts.map((c) => c.lists ?? {})),
