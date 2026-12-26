@@ -18,13 +18,17 @@ import (
 // one that unfences fires at the switch or after it, never before. So an
 // account's old owner always stops before its new one starts.
 func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
+	// Before the lock, which a switch may hold.
+	sent := time.Now().Add(-took)
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	if v.Next != nil && v.Next.EffectiveAt.Equal(ms.switched) && v.Next.EffectiveAt.Sub(v.Now) <= 2*ms.t.Tick {
-		// Read before the switch, and judged by, it would undo it. A fence
-		// comes ahead of the list's time by one read, and this read was sent
-		// up to another before that: a tick each, their timeout. Known by its
-		// time, as a failover that lost a list gives its epoch to another.
+	if v.Next != nil && v.Next.EffectiveAt.Equal(ms.switched) &&
+		(sent.Before(ms.switchedAt) || v.Next.EffectiveAt.Sub(v.Now) <= ms.early) {
+		// Judged by, it would undo the switch: it was sent before it, or in
+		// the moment a fence came ahead of the list's time. Any other read
+		// that shows the list waiting means the database's clock went back,
+		// and every instance follows that. Known by its time, as a failover
+		// that lost a list gives its epoch to another.
 		return
 	}
 	listed := v.Current.Has(ms.self)
@@ -43,9 +47,9 @@ func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 	}
 	ms.disarmLocked()
 	ms.armed, ms.armedAt = epoch, at
-	wait := v.Next.EffectiveAt.Sub(v.Now)
+	wait, early := v.Next.EffectiveAt.Sub(v.Now), time.Duration(0)
 	if listed {
-		wait -= took
+		wait, early = wait-took, took
 	}
 	ms.switchAt = time.AfterFunc(max(wait, 0), func() {
 		ms.mu.Lock()
@@ -53,7 +57,7 @@ func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 		if ms.armed != epoch || !ms.armedAt.Equal(at) {
 			return
 		}
-		ms.armed, ms.switched = 0, at
+		ms.armed, ms.switched, ms.switchedAt, ms.early = 0, at, time.Now(), early
 		if listed {
 			ms.fenceLocked(FenceNotListed)
 		} else {

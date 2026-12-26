@@ -171,9 +171,11 @@ func TestAReadFromBeforeTheSwitchKeepsIt(t *testing.T) {
 			next := &entity.ClusterMemberList{Epoch: 2, EffectiveAt: dbNow.Add(50 * time.Millisecond), Members: []entity.ClusterMember{c.to}}
 			before := entity.ClusterMembers{Now: dbNow, Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{c.from}}, Next: next}
 			fenced := c.to != self
+			sent := time.Now()
 			ms.judge(before, 0)
 			waitMembers(t, 5*time.Second, "the switch", func() bool { return ms.fenced.Load() == fenced })
-			ms.judge(before, 0)
+			// Sent before the switch, judged after it.
+			ms.judge(before, time.Since(sent))
 			if ms.fenced.Load() != fenced || calls.Load() != 1 {
 				t.Errorf("fenced %v after the read, want %v; %d switches", ms.fenced.Load(), fenced, calls.Load())
 			}
@@ -197,8 +199,42 @@ func TestASlowReadKeepsAnEarlyFence(t *testing.T) {
 	waitMembers(t, 5*time.Second, "the fence", ms.fenced.Load)
 	v.Now = at.Add(-1800 * time.Millisecond)
 	ms.judge(v, 900*time.Millisecond)
+	// Nor does one sent after it, while the list is ahead by no more than
+	// the fence came early.
+	v.Now = at.Add(-500 * time.Millisecond)
+	ms.judge(v, 0)
 	if !ms.fenced.Load() || metrics.fenceCount(FenceNotListed) != 1 {
 		t.Errorf("fenced %v, %d fences", ms.fenced.Load(), metrics.fenceCount(FenceNotListed))
+	}
+}
+
+// A read sent after a switch that shows the list waiting again means the
+// database's clock went back, as a jump or a failover makes it. It is
+// judged: a new owner that went on serving would do so beside an old one,
+// which the same clock lets serve again.
+func TestAReadSentAfterTheSwitchIsJudged(t *testing.T) {
+	self, other := entity.ClusterMember{ID: "a"}, entity.ClusterMember{ID: "b"}
+	dbNow := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct{ from, to entity.ClusterMember }{"leaving": {self, other}, "joining": {other, self}} {
+		t.Run(name, func(t *testing.T) {
+			ms := &membership{self: self, t: DefaultTimings, metrics: newFakeMetrics(), fencer: noFencer}
+			ms.fenced.Store(c.from != self)
+			defer func() {
+				ms.mu.Lock()
+				defer ms.mu.Unlock()
+				ms.disarmLocked()
+			}()
+			next := &entity.ClusterMemberList{Epoch: 2, EffectiveAt: dbNow.Add(50 * time.Millisecond), Members: []entity.ClusterMember{c.to}}
+			v := entity.ClusterMembers{Now: dbNow, Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{c.from}}, Next: next}
+			fenced := c.to != self
+			ms.judge(v, 0)
+			waitMembers(t, 5*time.Second, "the switch", func() bool { return ms.fenced.Load() == fenced })
+			v.Now = next.EffectiveAt.Add(-time.Second)
+			ms.judge(v, 0)
+			if ms.fenced.Load() == fenced {
+				t.Errorf("fenced %v: the list in force says %v", ms.fenced.Load(), !fenced)
+			}
+		})
 	}
 }
 

@@ -143,10 +143,14 @@ type membership struct {
 	// armedAt is that list's EffectiveAt, which tells it from another with
 	// its epoch, as a failover that lost a list gives it one.
 	armedAt time.Time
-	// switched is the EffectiveAt of the last list a switch timer acted on.
-	switched time.Time
-	switchAt *time.Timer
-	watchdog *time.Timer
+	// switched is the EffectiveAt of the last list a switch timer acted on,
+	// switchedAt when it did, by this process's clock, and early how far
+	// ahead of the list's time it may have: a fence's read's own time.
+	switched   time.Time
+	switchedAt time.Time
+	early      time.Duration
+	switchAt   *time.Timer
+	watchdog   *time.Timer
 
 	// lock is the session holding the members lock, nil when another
 	// instance holds it. Only the lead loop uses it.
