@@ -9,7 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accountdeletions"
 )
 
 // Accounts is where the server's accounts are kept: an add-on gives its own
@@ -102,8 +102,8 @@ const AccountsTable = "users"
 // What a release from before this deletes while it still runs is recorded at
 // the next start, move of the accounts or clearing.
 func AccountsDeletedAt(db *gorm.DB, ids []int64) (map[int64]time.Time, error) {
-	var ds []model.AccountDeletion
-	if err := db.Where("user_id IN ?", ids).Find(&ds).Error; err != nil {
+	ds, err := accountdeletions.Of(db, ids)
+	if err != nil {
 		return nil, err
 	}
 	at := make(map[int64]time.Time, len(ds))

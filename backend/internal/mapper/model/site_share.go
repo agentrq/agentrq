@@ -44,3 +44,8 @@ func FromSiteShareEntityToSiteShareModel(id int64, e entity.SiteShare) model.Sit
 		AlwaysAllow:     "[]",
 	}
 }
+
+// FromSiteBrowserEntityToSiteBrowserModel names one connection of a browser.
+func FromSiteBrowserEntityToSiteBrowserModel(e entity.SiteBrowser) model.SiteBrowser {
+	return model.SiteBrowser{UserID: e.UserID, BrowserID: e.BrowserID, ConnectionID: e.ConnectionID}
+}
