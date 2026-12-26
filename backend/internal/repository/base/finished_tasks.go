@@ -61,10 +61,6 @@ func messageEdited(tx *gorm.DB, taskID int64) error {
 		UpdateColumn("updated_at", now).Error
 }
 
-// exceptBatch is how many ids one statement names: a statement binds only so
-// many.
-const exceptBatch = 500
-
 // CountFinishedTasks counts the user's finished tasks untouched since before,
 // but for those of except, each named once.
 func (r *repository) CountFinishedTasks(ctx context.Context, userID int64, before time.Time, except []int64) (int64, error) {
@@ -72,7 +68,7 @@ func (r *repository) CountFinishedTasks(ctx context.Context, userID int64, befor
 	if err := finishedTasks(r.conn(ctx), userID, before).Count(&n).Error; err != nil {
 		return 0, err
 	}
-	for some := range slices.Chunk(except, exceptBatch) {
+	for some := range slices.Chunk(except, fileNamerBatch) {
 		var m int64
 		if err := finishedTasks(r.conn(ctx), userID, before).Where("tasks.id IN ?", some).Count(&m).Error; err != nil {
 			return 0, err
@@ -95,13 +91,19 @@ func (r *repository) ListFinishedTasks(ctx context.Context, userID int64, before
 // DeleteFinishedTask is DeleteTask for a task that is still finished and
 // untouched since before, read again once nobody can touch it; ErrNotFound,
 // and nothing deleted, for any other, or one somebody is touching.
-func (r *repository) DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time) error {
-	return r.change(ctx, func(tx *gorm.DB) error {
+func (r *repository) DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time) ([]model.TaskAttachment, error) {
+	var files []model.TaskAttachment
+	err := r.change(ctx, func(tx *gorm.DB) (err error) {
 		if err := heldFinishedTask(tx, workspaceID, taskID, userID, before); err != nil {
 			return err
 		}
-		return deleteTask(tx, workspaceID, taskID, userID)
+		files, err = deleteTask(tx, workspaceID, taskID, userID)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
 }
 
 // heldFinishedTask holds every row the deletion takes until tx ends, then

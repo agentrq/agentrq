@@ -157,6 +157,17 @@ describe('clicking Download', () => {
   })
 })
 
+describe('an image that does not load', () => {
+  it('draws the file icon in its place', async () => {
+    const el = await mount()
+    const row = [...el.querySelectorAll('span')].find((s) => s.textContent.trim() === 'shot.png').closest('div.cursor-pointer')
+    row.querySelector('img').dispatchEvent(new Event('error'))
+    await settle()
+    expect(row.querySelector('img')).toBeNull()
+    expect(row.querySelector('svg')).not.toBeNull()
+  })
+})
+
 describe('the Open in browser link', () => {
   const link = (el) => el.querySelector('a[aria-label="Open in browser"]')
 

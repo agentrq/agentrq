@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
@@ -39,17 +40,17 @@ func (c *controller) CountFinishedTasks(ctx context.Context, req entity.Finished
 	if err := checkFinishedBefore(req.Before); err != nil {
 		return 0, err
 	}
-	linked, err := c.repository.ListTasksOfLinkedFiles(ctx, req.UserID)
+	shown, err := c.shownTasks(ctx, req.UserID)
 	if err != nil {
 		return 0, err
 	}
-	return c.repository.CountFinishedTasks(ctx, req.UserID, req.Before, linked)
+	return c.repository.CountFinishedTasks(ctx, req.UserID, req.Before, shown)
 }
 
 // DeleteFinishedTasks deletes the account's tasks that are completed or
 // rejected and untouched since req.Before, as DeleteTask deletes one, those of
 // an archived workspace too. Each goes in a transaction of its own, so nobody
-// waits for more than one. One whose file is shown elsewhere by its address
+// waits for more than one. One whose file a doc shows by its address
 // stays. It tries up to req.Most, by id from after req.After on; one it cannot
 // delete is passed over, and its error joined to the others'.
 func (c *controller) DeleteFinishedTasks(ctx context.Context, req entity.FinishedTasksRequest) (entity.FinishedTasksResponse, error) {
@@ -72,8 +73,7 @@ func (c *controller) DeleteFinishedTasks(ctx context.Context, req entity.Finishe
 			break
 		}
 		left -= len(tasks)
-		// Read anew for every batch, and with nothing held: it is no lookup.
-		linked, err := c.repository.ListTasksOfLinkedFiles(ctx, req.UserID)
+		shown, err := c.shownTasks(ctx, req.UserID)
 		if err != nil {
 			return rs, errors.Join(append(failed, err)...)
 		}
@@ -82,7 +82,7 @@ func (c *controller) DeleteFinishedTasks(ctx context.Context, req entity.Finishe
 				return rs, errors.Join(append(failed, err)...)
 			}
 			rs.Last = t.ID
-			if slices.Contains(linked, t.ID) {
+			if slices.Contains(shown, t.ID) {
 				continue
 			}
 			err := c.deleteFinishedTask(ctx, req, t.WorkspaceID, t.ID)
@@ -105,8 +105,9 @@ func (c *controller) deleteFinishedTask(ctx context.Context, req entity.Finished
 		return err
 	}
 	// No actor: the server's own, as its audit line says.
-	if err := c.deleteTaskOf(ctx, w, taskID, req.UserID, 0, func() error {
-		return c.repository.DeleteFinishedTask(ctx, workspaceID, taskID, req.UserID, req.Before)
+	if err := c.deleteTaskOf(ctx, w, taskID, req.UserID, 0, func() ([]entity.TaskFile, error) {
+		files, err := c.repository.DeleteFinishedTask(ctx, workspaceID, taskID, req.UserID, req.Before)
+		return modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files), err
 	}); err != nil {
 		return err
 	}

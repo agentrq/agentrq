@@ -46,14 +46,13 @@ func TestDeleteFinishedTasks(t *testing.T) {
 		}
 		e.repo.EXPECT().ListFinishedTasks(gomock.Any(), testUserID, before, after, limit).Return(tasks, nil)
 		if len(ids) > 0 {
-			e.repo.EXPECT().ListTasksOfLinkedFiles(gomock.Any(), testUserID).Return([]int64{20, 99}, nil)
+			e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return([]model.PanoDoc{{ID: 5, Version: 1}}, nil)
 		}
 	}
 	remove := func(id int64, err error) {
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-		e.repo.EXPECT().GetTask(gomock.Any(), int64(1), id, testUserID).Return(model.Task{ID: id, WorkspaceID: 1}, nil)
 		e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, id).Return(nil, nil)
-		e.repo.EXPECT().DeleteFinishedTask(gomock.Any(), int64(1), id, testUserID, before).Return(err)
+		e.repo.EXPECT().DeleteFinishedTask(gomock.Any(), int64(1), id, testUserID, before).Return(nil, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -65,6 +64,8 @@ func TestDeleteFinishedTasks(t *testing.T) {
 		}
 	}
 
+	// Read once, as the doc does not change.
+	e.repo.EXPECT().ListTasksShownInDocs(gomock.Any(), []int64{5}).Return([]model.ShownTask{{DocID: 5, TaskID: 20, UserID: testUserID}, {DocID: 5, TaskID: 13, UserID: testUserID + 1}}, nil)
 	list(0, 3, 10, 11, 12)
 	remove(10, nil)
 	remove(11, base.ErrNotFound)
@@ -85,10 +86,10 @@ func TestDeleteFinishedTasks(t *testing.T) {
 	list(15, 3, 20, 21, 22)
 	remove(21, nil)
 	remove(22, nil)
-	call("one whose file is linked stays", 15, 3, 2, 22, nil)
+	call("one whose file a doc shows stays", 15, 3, 2, 22, nil)
 	e.repo.EXPECT().ListFinishedTasks(gomock.Any(), testUserID, before, int64(15), 3).Return([]model.Task{{ID: 20, WorkspaceID: 1}}, nil)
-	e.repo.EXPECT().ListTasksOfLinkedFiles(gomock.Any(), testUserID).Return(nil, errDBDown)
-	call("none goes while the links cannot be read", 15, 3, 0, 15, errDBDown)
+	e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return(nil, errDBDown)
+	call("none goes while the docs cannot be read", 15, 3, 0, 15, errDBDown)
 	cancel()
 	list(9, 3, 10)
 	call("a server that stops deletes no more", 9, 3, 0, 9, context.Canceled)
@@ -100,13 +101,13 @@ func TestDeleteFinishedTasks(t *testing.T) {
 		}
 	}
 
-	e.repo.EXPECT().ListTasksOfLinkedFiles(gomock.Any(), testUserID).Return([]int64{12}, nil)
-	e.repo.EXPECT().CountFinishedTasks(gomock.Any(), testUserID, before, []int64{12}).Return(int64(7), nil)
+	e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return([]model.PanoDoc{{ID: 5, Version: 1}}, nil)
+	e.repo.EXPECT().CountFinishedTasks(gomock.Any(), testUserID, before, []int64{20}).Return(int64(7), nil)
 	if n, err := e.controller.CountFinishedTasks(context.Background(), entity.FinishedTasksRequest{UserID: testUserID, Before: before}); n != 7 || err != nil {
 		t.Errorf("counted %d, %v", n, err)
 	}
-	e.repo.EXPECT().ListTasksOfLinkedFiles(gomock.Any(), testUserID).Return(nil, errDBDown)
+	e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return(nil, errDBDown)
 	if n, err := e.controller.CountFinishedTasks(context.Background(), entity.FinishedTasksRequest{UserID: testUserID, Before: before}); n != 0 || !errors.Is(err, errDBDown) {
-		t.Errorf("counted %d, %v while the links cannot be read", n, err)
+		t.Errorf("counted %d, %v while the docs cannot be read", n, err)
 	}
 }
