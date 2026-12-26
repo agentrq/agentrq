@@ -352,7 +352,7 @@ func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 	}
 
 	approval := receive(t, f.ctrl.approvals)
-	want := slackctrl.SlackBlockAction{ActionID: "task_respond:W:T:allow", ChannelID: "C1", MessageTS: "111.222", UserID: "U1", UserName: "ada"}
+	want := slackctrl.SlackBlockAction{ActionID: "task_respond:W:T:allow", ChannelID: "C1", MessageTS: "111.222", UserID: "U1", UserName: "ada", Teams: []string{"", ""}}
 	if !reflect.DeepEqual(approval, want) {
 		t.Errorf("approval = %+v, want %+v", approval, want)
 	}
