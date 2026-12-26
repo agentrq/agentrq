@@ -146,3 +146,20 @@ func TestListSlackWorkspaceLinksByChannel(t *testing.T) {
 		}
 	})
 }
+
+func TestDeleteSlackWorkspaceLinkTo(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		slackLinks(t, db, model.SlackWorkspaceLink{WorkspaceID: 1, SlackChannelID: "C1"}, model.SlackWorkspaceLink{WorkspaceID: 3, SlackChannelID: "C2"})
+		for _, tc := range []struct {
+			channel string
+			left    int64
+		}{{"C2", 1}, {"C1", 0}} {
+			if err := r.DeleteSlackWorkspaceLinkTo(context.Background(), 1, tc.channel); err != nil {
+				t.Fatal(err)
+			}
+			if own, other := countRows(db, &model.SlackWorkspaceLink{}, "workspace_id = 1"), countRows(db, &model.SlackWorkspaceLink{}, "workspace_id = 3"); own != tc.left || other != 1 {
+				t.Errorf("after %s: %d and %d links", tc.channel, own, other)
+			}
+		}
+	})
+}

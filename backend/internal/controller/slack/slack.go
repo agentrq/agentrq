@@ -202,7 +202,7 @@ func (c *controller) OnTaskCreated(ctx context.Context, task entity.Task) error 
 	ts, err := c.slack.PostMessage(ctx, decryptedToken, link.SlackChannelID, blocks)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("[slack] failed to post task message")
-		c.handleSlackError(ctx, task.WorkspaceID, err)
+		c.handleSlackError(ctx, task.WorkspaceID, link.SlackChannelID, err)
 		return err
 	}
 
@@ -221,7 +221,7 @@ func (c *controller) OnTaskCreated(ctx context.Context, task entity.Task) error 
 		sysBlocks := slacksvc.BuildSystemMessageBlocks(instruction)
 		if _, err := c.slack.PostThreadReply(ctx, decryptedToken, link.SlackChannelID, ts, sysBlocks); err != nil {
 			zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("[slack] failed to post initial thread instruction reply")
-			c.handleSlackError(ctx, task.WorkspaceID, err)
+			c.handleSlackError(ctx, task.WorkspaceID, link.SlackChannelID, err)
 		}
 	}
 	return nil
@@ -262,7 +262,7 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 		blocks := slacksvc.BuildMessageBlocks(senderName, msg.Text)
 		if _, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, blocks); err != nil {
 			zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("[slack] failed to post thread reply")
-			c.handleSlackError(ctx, task.WorkspaceID, err)
+			c.handleSlackError(ctx, task.WorkspaceID, thread.SlackChannelID, err)
 		}
 	}
 
@@ -276,7 +276,7 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 			ts, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, permBlocks)
 			if err != nil {
 				zlog.Warn().Err(err).Msg("[slack] failed to post permission request buttons")
-				c.handleSlackError(ctx, task.WorkspaceID, err)
+				c.handleSlackError(ctx, task.WorkspaceID, thread.SlackChannelID, err)
 			} else if ts != "" {
 				// Save the channel ID and message timestamp of the permission request block back to metadata in GORM
 				metaMap, _ := msg.Metadata.(map[string]any)
@@ -381,7 +381,7 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 
 	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, slackChannelID, slackMessageTS,
 		slacksvc.BuildResultBlocks(label))
-	c.handleSlackError(ctx, task.WorkspaceID, updateErr)
+	c.handleSlackError(ctx, task.WorkspaceID, slackChannelID, updateErr)
 	return updateErr
 }
 
@@ -838,7 +838,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 		// Update the Slack message to show the error
 		updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
 			slacksvc.BuildResultBlocks(fmt.Sprintf("⚠️ Action failed: %s", err.Error())))
-		c.handleSlackError(ctx, workspaceID, updateErr)
+		c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 		return err
 	}
 
@@ -853,7 +853,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 	label := fmt.Sprintf("%s by <@%s>", actionLabel, action.UserID)
 	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
 		slacksvc.BuildResultBlocks(label))
-	c.handleSlackError(ctx, workspaceID, updateErr)
+	c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 	return updateErr
 }
 
@@ -926,7 +926,7 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 			updateErr = c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
 				slacksvc.BuildResultBlocks(fmt.Sprintf("⚠️ Failed: %s", errMsg)))
 		}
-		c.handleSlackError(ctx, workspaceID, updateErr)
+		c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 		return err
 	}
 
@@ -939,7 +939,7 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	}
 	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
 		slacksvc.BuildResultBlocks(label))
-	c.handleSlackError(ctx, workspaceID, updateErr)
+	c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 	return updateErr
 }
 
@@ -1198,14 +1198,16 @@ func (c *controller) onAgentAsking(ctx context.Context, workspaceID int64) {
 		thread, _ = c.repo.GetSlackTaskThreadByTask(ctx, tasks[workspaceID])
 	}
 	blocks := slacksvc.BuildSystemMessageBlocks(fmt.Sprintf(agentAskingText, url))
+	channelID := link.SlackChannelID
 	if thread.ThreadTS != "" {
-		_, err = c.slack.PostThreadReply(ctx, token, thread.SlackChannelID, thread.ThreadTS, blocks)
+		channelID = thread.SlackChannelID
+		_, err = c.slack.PostThreadReply(ctx, token, channelID, thread.ThreadTS, blocks)
 	} else {
-		_, err = c.slack.PostMessage(ctx, token, link.SlackChannelID, blocks)
+		_, err = c.slack.PostMessage(ctx, token, channelID, blocks)
 	}
 	if err != nil {
 		zlog.Warn().Err(err).Int64("workspaceID", workspaceID).Msg("[slack] failed to post that the agent is asking")
-		c.handleSlackError(ctx, workspaceID, err)
+		c.handleSlackError(ctx, workspaceID, channelID, err)
 	}
 }
 
@@ -1260,13 +1262,16 @@ func (c *controller) fromModelMessageToEntity(m model.Message) entity.Message {
 	return res
 }
 
-func (c *controller) handleSlackError(ctx context.Context, workspaceID int64, err error) {
+// handleSlackError drops the workspace's link when Slack says channelID is
+// gone and it is the link's own: a moved task's thread is in a channel the
+// link's team may not have.
+func (c *controller) handleSlackError(ctx context.Context, workspaceID int64, channelID string, err error) {
 	if err == nil {
 		return
 	}
 	if strings.Contains(err.Error(), "channel_not_found") {
 		zlog.Warn().Int64("workspaceID", workspaceID).Msg("[slack] channel_not_found received, deleting slack connection for workspace")
-		if delErr := c.repo.DeleteSlackWorkspaceLink(ctx, workspaceID); delErr != nil {
+		if delErr := c.repo.DeleteSlackWorkspaceLinkTo(ctx, workspaceID, channelID); delErr != nil {
 			zlog.Error().Err(delErr).Int64("workspaceID", workspaceID).Msg("[slack] failed to delete slack workspace link after channel_not_found")
 		}
 	}

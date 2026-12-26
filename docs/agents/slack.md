@@ -22,3 +22,6 @@
   would hand one account's task to the other.
 - **`slackctrl.Accounts` and the controller pick a command's link with the same
   `commandLink`**, or a cluster runs it on the wrong owner.
+- **`channel_not_found` deletes the link only when it is the link's own
+  channel** (`DeleteSlackWorkspaceLinkTo`): a moved task still posts to its old
+  thread, which the new workspace's team may not have.

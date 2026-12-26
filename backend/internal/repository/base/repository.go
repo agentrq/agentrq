@@ -420,6 +420,8 @@ type Repository interface {
 	// workspace is still there, the oldest workspace first.
 	ListSlackWorkspaceLinksByChannel(ctx context.Context, channelID string) ([]model.SlackChannelLink, error)
 	DeleteSlackWorkspaceLink(ctx context.Context, workspaceID int64) error
+	// DeleteSlackWorkspaceLinkTo deletes the workspace's link if it is to the channel.
+	DeleteSlackWorkspaceLinkTo(ctx context.Context, workspaceID int64, channelID string) error
 	UpsertSlackTaskThread(ctx context.Context, thread model.SlackTaskThread) error
 	UpdateSlackTaskThreadWorkspaceID(ctx context.Context, taskID int64, workspaceID int64) error
 	GetSlackTaskThreadByTask(ctx context.Context, taskID int64) (model.SlackTaskThread, error)
@@ -2665,6 +2667,10 @@ func slackLinksOn(db *gorm.DB, channelID string) *gorm.DB {
 
 func (r *repository) DeleteSlackWorkspaceLink(ctx context.Context, workspaceID int64) error {
 	return r.conn(ctx).Delete(&model.SlackWorkspaceLink{}, "workspace_id = ?", workspaceID).Error
+}
+
+func (r *repository) DeleteSlackWorkspaceLinkTo(ctx context.Context, workspaceID int64, channelID string) error {
+	return r.conn(ctx).Delete(&model.SlackWorkspaceLink{}, "workspace_id = ? AND slack_channel_id = ?", workspaceID, channelID).Error
 }
 
 func (r *repository) UpsertSlackTaskThread(ctx context.Context, thread model.SlackTaskThread) error {

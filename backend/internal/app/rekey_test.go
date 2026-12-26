@@ -127,7 +127,7 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			db := cfg.DB.Conn(ctx)
 			// An agent that keeps running throughout.
 			agent := model.Session{ID: 1, UserID: 1, MachineID: 1, WorkspaceID: 1, Status: "running", TokenKey: newStartAgain(cfg, nil).tokenKey()}
-			for _, row := range []any{&link, &conn, &oidc, &model.HookRegistration{ID: 1, Name: "h", Inputs: hookInputs, Routes: "{}"}, &vaultItem{ID: 1, Secret: vaulted}, &agent} {
+			for _, row := range []any{&model.Workspace{ID: 1, UserID: 1}, &link, &conn, &oidc, &model.HookRegistration{ID: 1, Name: "h", Inputs: hookInputs, Routes: "{}"}, &vaultItem{ID: 1, Secret: vaulted}, &agent} {
 				if err := db.Create(row).Error; err != nil {
 					t.Fatal(err)
 				}

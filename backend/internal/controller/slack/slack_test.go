@@ -641,7 +641,7 @@ func TestOnTaskCreated_ChannelNotFound(t *testing.T) {
 		}, nil)
 
 	mockRepo.EXPECT().
-		DeleteSlackWorkspaceLink(gomock.Any(), int64(42)).
+		DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C123").
 		Return(nil)
 
 	err = c.OnTaskCreated(context.Background(), task)

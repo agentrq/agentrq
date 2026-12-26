@@ -215,6 +215,39 @@ func TestMigrateFailsWhenTheWebhooksTablesCannotBeDropped(t *testing.T) {
 	}
 }
 
+// The Slack link of a workspace that is gone is deleted, and no other.
+func TestMigrateDeletesTheSlackLinksOfDeletedWorkspaces(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{&model.Workspace{ID: 1, UserID: 7}, &model.SlackWorkspaceLink{WorkspaceID: 1}, &model.SlackWorkspaceLink{WorkspaceID: 2}} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	var left []int64
+	if err := db.Model(&model.SlackWorkspaceLink{}).Pluck("workspace_id", &left).Error; err != nil || !slices.Equal(left, []int64{1}) {
+		t.Errorf("links left: %v, %v", left, err)
+	}
+
+	failing := errors.New("injected")
+	_ = db.Callback().Raw().Before("gorm:raw").Register("fail", func(tx *gorm.DB) {
+		if strings.HasPrefix(tx.Statement.SQL.String(), "DELETE FROM slack_workspace_links") {
+			_ = tx.AddError(failing)
+		}
+	})
+	if err := migrateSchema(db); !errors.Is(err, failing) {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // The team tables of servers from before Teams was an add-on, with the
 // columns the tests below read: the server moves them by name, whether Teams
 // is linked or not, so they are written out here as those servers had them. Their
