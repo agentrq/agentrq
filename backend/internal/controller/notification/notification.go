@@ -28,6 +28,9 @@ type (
 		BaseURL    string
 		// SMTPEnabled sends the welcome email at sign-up; off, none is sent.
 		SMTPEnabled bool
+		// KeptOut is whether the add-on that signs people in keeps an account
+		// out, which is then sent nothing; nil without one.
+		KeptOut func(ctx context.Context, userID int64) bool
 	}
 
 	Controller interface {
@@ -43,6 +46,7 @@ type (
 		queueID uint32
 
 		smtpEnabled bool
+		keptOut     func(ctx context.Context, userID int64) bool
 	}
 )
 
@@ -65,6 +69,7 @@ func New(p Params) (Controller, error) {
 		queueID: res.ID,
 
 		smtpEnabled: p.SMTPEnabled,
+		keptOut:     p.KeptOut,
 	}
 
 	// Add workers for email queue

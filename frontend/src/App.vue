@@ -1325,7 +1325,8 @@ async function logout() {
   await Promise.all([unsubscribePush(), forgetEverything({ userId: user.value?.id })])
   // Clears the icon's badge too: the next person's count is not this one's.
   taskOverview.value = new Map()
-  await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST' })
+  // The header no other site's page can send, as on the login page.
+  await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
   // Every stream still carries this person's session.
   reopenStreams()
   router.push('/login')

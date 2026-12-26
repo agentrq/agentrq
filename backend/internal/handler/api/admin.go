@@ -85,7 +85,7 @@ func clientIP(c fiber.Ctx) string {
 }
 
 // fromAnotherSite reports whether another site's page sent the request, for the
-// two sign-ins that take the root token. Browsers send Sec-Fetch-Site to HTTPS
+// two sign-ins that take the root token and for signing out. Browsers send Sec-Fetch-Site to HTTPS
 // and localhost only; without it the Origin must be the server's own. Behind a
 // proxy that changes the Host the server may not know its own, so its page can
 // also say so with X-Requested-With, which CORS lets no other site send. A

@@ -5,6 +5,7 @@
 package machine
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -98,6 +99,9 @@ type ViewerHandler struct {
 	// counting, which is what every test here does.
 	OnAttach func(r *http.Request, sessionID uint64, at Attachment)
 	OnDetach func(r *http.Request, sessionID uint64, at Attachment)
+	// KeptOut closes its channel once a person with a terminal open may no
+	// longer be here, which closes the terminal. Optional too.
+	KeptOut func(ctx context.Context, userID int64) <-chan struct{}
 }
 
 // ServeHTTP attaches a browser to a session.
@@ -177,7 +181,13 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	done := make(chan struct{})
 	defer close(done)
-	go h.ping(done, conn, ws)
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	var keptOut <-chan struct{}
+	if h.KeptOut != nil {
+		keptOut = h.KeptOut(ctx, at.UserID)
+	}
+	go h.ping(done, keptOut, conn, ws)
 
 	for {
 		typ, data, err := ws.ReadMessage()
@@ -205,12 +215,15 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *ViewerHandler) ping(done <-chan struct{}, conn *viewerConn, ws *websocket.Conn) {
+func (h *ViewerHandler) ping(done, keptOut <-chan struct{}, conn *viewerConn, ws *websocket.Conn) {
 	t := time.NewTicker(pingPeriod)
 	defer t.Stop()
 	for {
 		select {
 		case <-done:
+			return
+		case <-keptOut:
+			_ = conn.Close() // ends the read loop
 			return
 		case <-t.C:
 			conn.mu.Lock()
