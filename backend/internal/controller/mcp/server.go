@@ -173,7 +173,8 @@ type WorkspaceServer struct {
 	sessionGuesses map[string]sessionGuess // sessionID -> the task its last request fell back to
 	sessionTaken   map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
 	takeUps        uint64
-	sessionSince   map[string]uint64 // sessionID -> takeUps when its stream first opened
+	takenForgot    uint64            // the latest take up no longer in sessionTaken
+	sessionSince   map[string]uint64 // sessionID -> takeUps when it was first seen
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)

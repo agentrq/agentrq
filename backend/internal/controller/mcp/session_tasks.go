@@ -89,6 +89,7 @@ func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, f
 		return
 	}
 	ps.sessionTasks[sessID] = t.ID
+	ps.seenLocked(sessID)
 	ps.takeUps++
 	taken.n = ps.takeUps
 	if ps.sessionTaken == nil {
@@ -100,6 +101,36 @@ func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, f
 		}
 	}
 	ps.sessionTaken[sessID] = append(ps.sessionTaken[sessID], taken)
+	ps.forgetOldestLocked()
+}
+
+// takenKept is how many take ups are remembered, of all sessions together.
+const takenKept = 500
+
+// forgetOldestLocked keeps the take ups at takenKept, one more having been
+// added. Only the oldest goes: a session's own list then answers as before, or
+// holds nothing, and takenSinceLocked stops it being trusted. The caller holds
+// sessionTasksMu.
+func (ps *WorkspaceServer) forgetOldestLocked() {
+	count, oldest, first := 0, "", ps.takeUps+1
+	for sessID, tasks := range ps.sessionTaken {
+		if len(tasks) == 0 { // its task was taken up by another
+			delete(ps.sessionTaken, sessID)
+			continue
+		}
+		count += len(tasks)
+		if tasks[0].n < first { // a list is in the order it was taken up
+			oldest, first = sessID, tasks[0].n
+		}
+	}
+	if count <= takenKept {
+		return
+	}
+	ps.takenForgot = first
+	ps.sessionTaken[oldest] = slices.Delete(ps.sessionTaken[oldest], 0, 1)
+	if len(ps.sessionTaken[oldest]) == 0 {
+		delete(ps.sessionTaken, oldest)
+	}
 }
 
 // replyStart is a not started task as it was before a reply, which starts it,
@@ -148,9 +179,10 @@ func (ps *WorkspaceServer) idle(ctx context.Context, sessID string, t entity.Tas
 }
 
 // allowsAll: only for a task the request names or the session set ongoing, else a
-// guess would approve one task's commands by another's setting.
+// guess would approve one task's commands by another's setting. Never for one the
+// human has taken over: its commands are theirs to approve.
 func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agentlink.PermissionRequest, t entity.Task) bool {
-	if !t.AllowAllCommands {
+	if !t.AllowAllCommands || t.Assignee == "human" {
 		return false
 	}
 	if p.TaskID != "" {
@@ -189,6 +221,7 @@ func (ps *WorkspaceServer) noteMessaged(t entity.Task) {
 	ps.takeUps++
 	ps.sessionTaken[person] = append(slices.DeleteFunc(ps.sessionTaken[person], func(k takenTask) bool { return k.id == t.ID }),
 		takenTask{id: t.ID, agentID: t.ChosenAgentID, n: ps.takeUps, helper: true})
+	ps.forgetOldestLocked()
 }
 
 // helperTookLater reports whether a helper, or a person's message, set another
@@ -208,10 +241,16 @@ func (ps *WorkspaceServer) helperTookLater(ctx context.Context, sessID string, o
 	return len(later) > 0 && ps.maybeOn(ctx, sessID, func(t entity.Task) bool { return later[t.ID] })
 }
 
-// streamedSince notes when a session was first seen, by the take ups so far.
+// streamedSince notes a session whose stream opened.
 func (ps *WorkspaceServer) streamedSince(sessID string) {
 	ps.sessionTasksMu.Lock()
 	defer ps.sessionTasksMu.Unlock()
+	ps.seenLocked(sessID)
+}
+
+// seenLocked notes when a session was first seen, by the take ups so far. The
+// caller holds sessionTasksMu.
+func (ps *WorkspaceServer) seenLocked(sessID string) {
 	if ps.sessionSince == nil {
 		ps.sessionSince = map[string]uint64{}
 	}
@@ -231,9 +270,12 @@ func (ps *WorkspaceServer) takenByAnotherSince(sessID string, t entity.Task) boo
 }
 
 // takenSinceLocked reports whether another session than sessID took a task up
-// after take up since, for the agent agentID or one not known. The caller holds
-// sessionTasksMu.
+// after take up since, for the agent agentID or one not known. True when a take
+// up that late has been forgotten. The caller holds sessionTasksMu.
 func (ps *WorkspaceServer) takenSinceLocked(sessID string, taskID int64, since uint64, agentID int64) bool {
+	if since < ps.takenForgot {
+		return true
+	}
 	for id, tasks := range ps.sessionTaken {
 		if id != sessID && slices.ContainsFunc(tasks, func(k takenTask) bool {
 			return k.id == taskID && k.n > since && !k.helper && (agentID == 0 || k.agentID == 0 || k.agentID == agentID)
