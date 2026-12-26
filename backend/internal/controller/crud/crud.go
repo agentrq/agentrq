@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/ratelimit"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/fq"
@@ -281,7 +282,7 @@ func New(p Params) Controller {
 		deletionRetry:    deletionRetry,
 		reconnectGrace:   reconnectGrace,
 		filesNotify:      make(chan struct{}, 1),
-		detach:           func(f func()) { go f() },
+		detach:           func(f func()) { recovery.Go("crud: background work", f) },
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 const errAnotherAccount err = "the add-on answered another account than the session's"
@@ -253,6 +254,8 @@ func (a addOnAuthenticator) Identify(ctx context.Context, who Identity) (Identit
 func (a addOnAuthenticator) Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{} {
 	out := make(chan struct{})
 	go func() {
+		// Closed: a connection nothing asks about any more is not left open.
+		defer recovery.Log("asking an add-on about an open connection", func() { close(out) })
 		t := time.NewTicker(cmp.Or(a.every, recheckEvery))
 		defer t.Stop()
 		// At once too: a ticket the connection opened with may be older than

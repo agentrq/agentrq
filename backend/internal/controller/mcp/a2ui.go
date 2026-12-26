@@ -97,7 +97,7 @@ func (ps *WorkspaceServer) cardValidator(instead string) (a2ui.Service, error) {
 // an edit: no new message, so nobody is notified.
 func (ps *WorkspaceServer) updateCard(ctx context.Context, req *mcp.CallToolRequest, taskID int64, surfaceID string, params ReplyParams) (*mcp.CallToolResult, any, error) {
 	fail := func(err error) (*mcp.CallToolResult, any, error) {
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil, nil
+		return toolError("%v", err), nil, nil
 	}
 	if len(params.Attachments) > 0 {
 		return fail(fmt.Errorf("ui updates card %q, which shows only the files its own reply attached: send the update without attachments, or a new card that starts with createSurface", surfaceID))
@@ -145,7 +145,7 @@ func (ps *WorkspaceServer) newCardSent(ctx context.Context, taskID int64, surfac
 func (ps *WorkspaceServer) findCard(ctx context.Context, taskID int64, surfaceID string) (int64, error) {
 	task, err := ps.getTask(ctx, taskID)
 	if err != nil {
-		return 0, fmt.Errorf("failed to get task: %v", err)
+		return 0, fmt.Errorf("failed to get task: %w", err)
 	}
 	for i := len(task.Messages) - 1; i >= 0; i-- {
 		var meta struct {

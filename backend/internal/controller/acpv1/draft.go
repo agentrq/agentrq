@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // The draft: the answer of a turn still running, shown as the agent writes it.
@@ -60,7 +61,10 @@ func (e *engineV1) scheduleDraft(s *session) {
 		return
 	}
 	gen := d.gen
-	d.timer = time.AfterFunc(max(0, e.lim.draft-time.Since(d.last)), func() { e.sendDraft(s, gen) })
+	d.timer = time.AfterFunc(max(0, e.lim.draft-time.Since(d.last)), func() {
+		defer recovery.Log("acp: sending a draft", e.c.fail)
+		e.sendDraft(s, gen)
+	})
 }
 
 // sendDraft sends one frame: the whole draft on the turn's first frame and

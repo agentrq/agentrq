@@ -23,6 +23,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 const (
@@ -403,7 +404,8 @@ func certDomains(d hosts.Deployment) []string { return d.CertNames() }
 // which is written to disk and to the bucket. It is false when the CA gave
 // none. One that could not be saved is not asked for again at once, as the CA
 // limits how many it issues.
-func (s *service) refreshCertificate(ctx context.Context, certPath, keyPath string, domains []string) bool {
+func (s *service) refreshCertificate(ctx context.Context, certPath, keyPath string, domains []string) (ok bool) {
+	defer recovery.Log("certificate renewal")
 	s.certMu.RLock()
 	curr := s.currCert
 	s.certMu.RUnlock()

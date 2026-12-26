@@ -11,6 +11,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
 )
 
@@ -73,6 +74,7 @@ func (a *aggregator) tick(ctx context.Context, now time.Time) {
 }
 
 func (a *aggregator) run(ctx context.Context, claimType, key string, start, end time.Time, aggregate func(context.Context, int64, int64) error) {
+	defer recovery.Log("latencyaggregator: run")
 	claimed, err := a.repo.ClaimTelemetryAggregation(ctx, claimType, key)
 	if err != nil {
 		zlog.Error().Err(err).Str("type", claimType).Msg("latencyaggregator: failed to claim")
@@ -92,6 +94,7 @@ func (a *aggregator) run(ctx context.Context, claimType, key string, start, end 
 // stats read them. The claim is kept even if the run fails, so a failure is
 // never retried at every boot; the SQL in backend/sql/backfill is the fallback.
 func (a *aggregator) backfill(ctx context.Context) {
+	defer recovery.Log("latencyaggregator: backfill")
 	claimed, err := a.repo.ClaimTelemetryAggregation(ctx, tasklatency.ClaimBackfill, tasklatency.BackfillKey)
 	if err != nil {
 		zlog.Error().Err(err).Msg("latencyaggregator: failed to claim the backfill")

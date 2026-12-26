@@ -102,10 +102,7 @@ type CallSiteToolParams struct {
 var siteApprovalTimeout = elicitDefaultTimeout
 
 func siteToolError(format string, a ...any) *mcp.CallToolResult {
-	return &mcp.CallToolResult{
-		IsError: true,
-		Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(format, a...)}},
-	}
+	return toolError(format, a...)
 }
 
 func (ps *WorkspaceServer) ownerID() int64 { return monoflake.IDFromBase62(ps.userID).Int64() }
@@ -386,7 +383,7 @@ func (ps *WorkspaceServer) approveSiteCall(ctx context.Context, taskID, userID i
 	}
 	resp, err := ps.askHuman(ctx, taskID, message, metadata, siteApprovalTimeout)
 	if err != nil {
-		return false, fmt.Errorf("failed to ask the human: %v", err)
+		return false, fmt.Errorf("failed to ask the human: %w", err)
 	}
 	if resp.Action != "accept" {
 		return false, nil
@@ -394,7 +391,7 @@ func (ps *WorkspaceServer) approveSiteCall(ctx context.Context, taskID, userID i
 	switch resp.Content["decision"] {
 	case "always":
 		if err := ps.siteTools.AllowAlways(ctx, ps.contentID(), userID, site, tool); err != nil {
-			return false, fmt.Errorf("failed to remember the approval: %v", err)
+			return false, fmt.Errorf("failed to remember the approval: %w", err)
 		}
 		return true, nil
 	case "allow":

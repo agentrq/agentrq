@@ -20,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
@@ -162,7 +163,7 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 	go func() {
 		defer close(made)
 		for _, w := range toMake {
-			_ = w.Make(ctx) // logged there
+			makeWork(ctx, w)
 		}
 	}()
 	select {
@@ -171,6 +172,12 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 		zlog.Warn().Int64("eventID", ev.EventID).Msg("[event-consumer] an add-on's work goes on after the answer")
 	}
 	return nil
+}
+
+// makeWork makes one add-on's work; a panic in it leaves the others to be made.
+func makeWork(ctx context.Context, w Work) {
+	defer recovery.Log("an add-on's work for an event")
+	_ = w.Make(ctx) // logged there
 }
 
 // settle finds out whether the tasks of a commit that failed with cause are

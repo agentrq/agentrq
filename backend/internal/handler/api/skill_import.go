@@ -14,6 +14,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -63,6 +64,11 @@ func answerImport(c fiber.Ctx, run importRun) error {
 	c.Set("X-Accel-Buffering", "no")
 	c.RequestCtx().SetBodyStreamWriter(func(w *bufio.Writer) {
 		defer cancel()
+		// This goroutine is fasthttp's: Fiber's recover does not reach it.
+		defer recovery.Log("api: importing skills", func() {
+			body, status := mapper.FromErrorToHTTPResponse(recovery.ErrPanicked)
+			writeResult(w, body, status)
+		})
 		streamImport(ctx, w, run, importProgressEvery)
 	})
 	return nil
@@ -81,6 +87,11 @@ func streamImport(ctx context.Context, w *bufio.Writer, run importRun, every tim
 		last = time.Now()
 		writeFrame(w, fmt.Appendf(nil, "event: progress\ndata: {\"done\":%d,\"total\":%d}\n\n", done, total))
 	})
+	writeResult(w, body, status)
+}
+
+// writeResult ends an import's stream with its answer.
+func writeResult(w *bufio.Writer, body []byte, status int) {
 	// The body is compact JSON, so it fits on one data line.
 	writeFrame(w, fmt.Appendf(nil, "event: result\ndata: {\"status\":%d,\"body\":%s}\n\n", status, body))
 }

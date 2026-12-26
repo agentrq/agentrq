@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -155,9 +156,11 @@ func NewEngineFactory(d EngineDeps) func(c *connection) engine {
 func (e *engineV1) run(_ context.Context, c *connection) error {
 	go func() {
 		defer close(e.applied)
+		defer recovery.Log("acp: applying updates", e.c.fail)
 		e.applyUpdates()
 	}()
 	go func() {
+		defer recovery.Log("acp: ending a connection")
 		<-c.Done()
 		e.ending(c.Err())
 	}()
@@ -238,7 +241,7 @@ func (e *engineV1) openIdleSession() error {
 	e.mu.Unlock()
 	result := make(chan error, 1)
 	go func() {
-		s, err := e.newSession(e.ctx, 0, agentlink.Choice{})
+		s, err := e.idleSession()
 		e.mu.Lock()
 		if err == nil {
 			e.idle = s
@@ -264,6 +267,13 @@ func (e *engineV1) openIdleSession() error {
 	}
 }
 
+// idleSession is newSession for openIdleSession, whose waiters are answered
+// though it panics.
+func (e *engineV1) idleSession() (s *session, err error) {
+	defer recovery.Into(&err, "acp: opening a session")
+	return e.newSession(e.ctx, 0, agentlink.Choice{})
+}
+
 // loginRequired says how to sign the agent in: from AgentRQ, where Start
 // becomes Sign in for an agent that is not signed in, so no terminal on the
 // machine is needed. An agentrqd too old to say an agent is signed out never
@@ -279,6 +289,7 @@ func (e *engineV1) attach() {
 	e.ws.AttachAgentLink(e.link)
 	// By then an agent whose turn was left running is back with it, or gone.
 	time.AfterFunc(e.c.timing.grace+e.lim.turnOffer, func() {
+		defer recovery.Log("acp: closing turns left running")
 		if !e.isEnding() && !e.c.serverClosing() {
 			e.ws.CloseLeftTurns(e.ctx)
 		}
@@ -325,7 +336,7 @@ func (e *engineV1) attach() {
 // runs OfferNextTask on the caller's goroutine: that may be a link method the
 // poller called while holding the lock OfferNextTask takes.
 func (e *engineV1) askForWork() {
-	go e.ws.OfferNextTask(e.ctx)
+	recovery.Go("acp: offering the next task", func() { e.ws.OfferNextTask(e.ctx) })
 }
 
 func (e *engineV1) onControl(ctl control) {
@@ -419,6 +430,42 @@ func (e *engineV1) teardown() {
 	}
 	// A turn that had its answer in time is posted before its links go.
 	e.writing.Wait()
+	e.tellCut(cause, cut, leaving)
+	if attached {
+		// Taken before the detach, which lets the link's name go: a block
+		// made a grace window later still names the agent.
+		agentCtx := e.ws.TaskAgentContext(context.Background(), e.linkID)
+		e.ws.DetachAgentLink(context.Background(), e.linkID)
+		for _, taskID := range e.ws.TasksLeftTo(e.linkID) {
+			idle[taskID] = true
+		}
+		// After the detach, so no new task is offered to the link meanwhile.
+		switch {
+		case errors.Is(cause, errServerShutdown), errors.Is(cause, errAccountReleased), len(idle) == 0:
+		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited), errors.Is(cause, errReplaced):
+			// Often a relaunch, or the bridge is back already and its new
+			// link, once attached, is left the tasks: they stay ongoing for a grace window,
+			// for the agent to come back to. Not once the server is going,
+			// nor once the account has moved: the agent comes back there.
+			releases := e.c.accountReleases()
+			time.AfterFunc(e.c.timing.grace, func() {
+				defer recovery.Log("acp: blocking a gone agent's tasks")
+				if !e.c.serverClosing() && e.c.accountReleases() == releases {
+					e.blockEndedTasks(agentCtx, idle)
+				}
+			})
+		default:
+			e.blockEndedTasks(agentCtx, idle)
+		}
+	}
+	e.stop()
+}
+
+// tellCut tells of what the connection's end cut off: a note and an end for
+// each turn, and every waiting permission answered and its card closed. A
+// panic here stops the telling only: the link is still detached after it.
+func (e *engineV1) tellCut(cause error, cut map[int64]*session, leaving *session) {
+	defer recovery.Log("acp: telling of cut turns")
 	note := noteConnectionLost
 	switch {
 	case errors.Is(cause, errProcessExited):
@@ -454,33 +501,6 @@ func (e *engineV1) teardown() {
 	for _, requestID := range e.settlePermissions("") {
 		e.ws.ClosePermissionRequest(context.Background(), requestID)
 	}
-	if attached {
-		// Taken before the detach, which lets the link's name go: a block
-		// made a grace window later still names the agent.
-		agentCtx := e.ws.TaskAgentContext(context.Background(), e.linkID)
-		e.ws.DetachAgentLink(context.Background(), e.linkID)
-		for _, taskID := range e.ws.TasksLeftTo(e.linkID) {
-			idle[taskID] = true
-		}
-		// After the detach, so no new task is offered to the link meanwhile.
-		switch {
-		case errors.Is(cause, errServerShutdown), released, len(idle) == 0:
-		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited), errors.Is(cause, errReplaced):
-			// Often a relaunch, or the bridge is back already and its new
-			// link, once attached, is left the tasks: they stay ongoing for a grace window,
-			// for the agent to come back to. Not once the server is going,
-			// nor once the account has moved: the agent comes back there.
-			releases := e.c.accountReleases()
-			time.AfterFunc(e.c.timing.grace, func() {
-				if !e.c.serverClosing() && e.c.accountReleases() == releases {
-					e.blockEndedTasks(agentCtx, idle)
-				}
-			})
-		default:
-			e.blockEndedTasks(agentCtx, idle)
-		}
-	}
-	e.stop()
 }
 
 // blockEndedTasks moves the tasks the agent held a session for, with no turn

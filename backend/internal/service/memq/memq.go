@@ -6,11 +6,14 @@ package memq
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 type (
@@ -219,7 +222,7 @@ func (q *queue) processTaskWithRecovery(ctx context.Context, t Task, handle func
 		atomic.AddInt32(&q.stats.processedJobs, 1)
 
 		if r := recover(); r != nil {
-			zlog.Error().Interface("panic", r).Int64("task_id", t.ID).Str("queue", q.name).Msg("[memq] worker panic recovered")
+			recovery.Report(fmt.Sprintf("[memq] queue %s, task %d", q.name, t.ID), r)
 			atomic.AddInt32(&q.stats.failedJobs, 1)
 		} else if err != nil {
 			zlog.Error().Err(err).Int64("task_id", t.ID).Str("queue", q.name).Msg("[memq] processing task failed")

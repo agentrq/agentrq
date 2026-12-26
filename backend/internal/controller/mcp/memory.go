@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
@@ -183,7 +184,15 @@ func validateMemoryContent(content string) error {
 	return nil
 }
 
+// toolError is a tool's failure as the agent reads it. Every answer that
+// carries an error is made here, so that the database's own stays in the log:
+// pass the error itself, and wrap one with %w, or it cannot be told apart.
 func toolError(format string, args ...any) *mcp.CallToolResult {
+	for i, a := range args {
+		if err, ok := a.(error); ok {
+			args[i] = dberr.Public(err, "[mcp] a tool call failed in the database")
+		}
+	}
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf(format, args...)}},

@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog/log"
@@ -233,7 +234,20 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// writePing writes one ping, false once the connection is closed or gone.
+func (c *viewerConn) writePing(ws *websocket.Conn) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	_ = ws.SetWriteDeadline(time.Now().Add(writeWait))
+	return ws.WriteMessage(websocket.PingMessage, nil) == nil
+}
+
 func (h *ViewerHandler) ping(done, keptOut <-chan struct{}, conn *viewerConn, ws *websocket.Conn) {
+	// Closed: nothing else would end it once its right to watch is taken.
+	defer recovery.Log("[terminal] keeping a viewer", func() { _ = ws.Close() })
 	t := time.NewTicker(pingPeriod)
 	defer t.Stop()
 	for {
@@ -244,16 +258,7 @@ func (h *ViewerHandler) ping(done, keptOut <-chan struct{}, conn *viewerConn, ws
 			_ = conn.Close() // ends the read loop
 			return
 		case <-t.C:
-			conn.mu.Lock()
-			closed := conn.closed
-			if closed {
-				conn.mu.Unlock()
-				return
-			}
-			_ = ws.SetWriteDeadline(time.Now().Add(writeWait))
-			err := ws.WriteMessage(websocket.PingMessage, nil)
-			conn.mu.Unlock()
-			if err != nil {
+			if !conn.writePing(ws) {
 				return
 			}
 		}

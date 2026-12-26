@@ -97,6 +97,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	svclimit "github.com/agentrq/agentrq/backend/internal/service/ratelimit"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/region"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/scheduler"
@@ -661,7 +662,7 @@ func New(cfg Config) (*App, error) {
 	moveLegacySkills(context.Background(), crudCtrl)
 	startPanoSweep(appCtx, crudCtrl, panoSweepInterval, sweepJitter)
 	startMachineSweep(appCtx, crudCtrl, machineSweepInterval, sweepJitter)
-	go backfillPanoDocTasks(appCtx, repo, crudCtrl)
+	recovery.Go("pano: backfilling doc-task links", func() { backfillPanoDocTasks(appCtx, repo, crudCtrl) })
 
 	// ── Scheduler ─────────────────────────────────────────────────────────────
 	schedSvc := scheduler.New(repo, ids, bus, pubsubSvc)
@@ -831,10 +832,10 @@ func New(cfg Config) (*App, error) {
 			}
 
 			// Forwarded in the background, so a slow read never holds up the topic.
-			go livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event)
-			go livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event)
-			go livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event)
-			go allowWhenAllowAll(context.Background(), mcpManager, event)
+			recovery.Go("forwarding an event to open pages", func() { livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event) })
+			recovery.Go("syncing pano assignees", func() { livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event) })
+			recovery.Go("telling task listeners", func() { livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event) })
+			recovery.Go("answering for allow all", func() { allowWhenAllowAll(context.Background(), mcpManager, event) })
 		}
 		zlog.Warn().Msg("[app] central SSE forwarder pubsub channel closed")
 	}()

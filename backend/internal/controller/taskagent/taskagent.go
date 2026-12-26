@@ -34,6 +34,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/kv"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 type (
@@ -296,6 +297,7 @@ func (c *controller) worker() {
 // writePending writes the pending names in one batch per table, and forgets
 // them whether or not the write succeeded.
 func (c *controller) writePending() {
+	defer recovery.Log("[taskagent] writing new agent names")
 	c.mu.Lock()
 	pendingAgents, pendingModels, pendingEfforts, pendingModes := c.pendingAgents, c.pendingModels, c.pendingEfforts, c.pendingModes
 	c.pendingAgents, c.pendingModels, c.pendingEfforts, c.pendingModes = make(map[int64]string), make(map[int64]string), make(map[int64]string), make(map[int64]string)

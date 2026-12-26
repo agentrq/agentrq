@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // ErrEnded is a share a browser announces again that another one has ended.
@@ -248,6 +249,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func keepalive(ctx context.Context, keptOut <-chan struct{}, conn *wsConn, every time.Duration) {
+	defer recovery.Log("[sitetools] keeping a socket", func() { _ = conn.Close() })
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -634,6 +636,8 @@ func (s *socket) mayShare(ctx context.Context, workspaceID int64) error {
 // recheck removes what this browser shares and may no longer, until ctx ends:
 // at once, for a share made before the no, and then every so often.
 func (s *socket) recheck(ctx context.Context) {
+	// Closed: a share MayShare now refuses would otherwise stay.
+	defer recovery.Log("[sitetools] rechecking a socket", func() { _ = s.conn.Close() })
 	t := time.NewTicker(cmp.Or(s.h.RecheckPeriod, defaultPingPeriod))
 	defer t.Stop()
 	for {
@@ -658,12 +662,17 @@ func (s *socket) askAgain(ctx context.Context) {
 		if err == nil {
 			continue
 		}
-		s.mu.Lock()
-		if s.unanswered[origin] == f {
-			delete(s.unanswered, origin)
-			s.refuseAnnounce(ctx, f, err)
-		}
-		s.mu.Unlock()
+		s.refuseUnanswered(ctx, origin, f, err)
+	}
+}
+
+// refuseUnanswered refuses f, unless another announce of origin has come since.
+func (s *socket) refuseUnanswered(ctx context.Context, origin string, f *Frame, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unanswered[origin] == f {
+		delete(s.unanswered, origin)
+		s.refuseAnnounce(ctx, f, err)
 	}
 }
 
