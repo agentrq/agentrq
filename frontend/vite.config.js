@@ -9,6 +9,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 import { readFileSync } from 'node:fs'
 
 import { drawersPlugin } from './drawers.vite.js'
+import { serviceWorkerAddress } from './serviceWorker.vite.js'
 
 const { version } = JSON.parse(readFileSync('./package.json', 'utf-8'))
 
@@ -86,6 +87,7 @@ export const manifest = {
 }
 
 export default defineConfig({
+  // Relative, for the server's base path; see serviceWorker.vite.js.
   base: '',
   define: {
     __APP_VERSION__: JSON.stringify(version),
@@ -94,6 +96,7 @@ export default defineConfig({
     vue(),
     tailwindcss(),
     drawersPlugin(),
+    serviceWorkerAddress(),
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',
