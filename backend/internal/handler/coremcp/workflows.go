@@ -49,7 +49,7 @@ import (
 // ── Params ────────────────────────────────────────────────────────────────────
 
 type CreateWorkflowParams struct {
-	Name         string `json:"name" jsonschema:"Workflow name"`
+	Name         string `json:"name" jsonschema:"Workflow name, lowercase and unique for this account: ^[a-z][a-z0-9_]{0,128}$"`
 	Description  string `json:"description,omitempty" jsonschema:"What the workflow is for"`
 	StartEventID string `json:"startEventId,omitempty" jsonschema:"The event that starts this workflow. Its steps hang off this one"`
 }
@@ -64,7 +64,7 @@ type GetWorkflowParams struct {
 // blanking the other's work.
 type UpdateWorkflowParams struct {
 	WorkflowID   string  `json:"workflowId" jsonschema:"Workflow ID (base62)"`
-	Name         *string `json:"name,omitempty" jsonschema:"Only sent if it should change"`
+	Name         *string `json:"name,omitempty" jsonschema:"Only sent if it should change: ^[a-z][a-z0-9_]{0,128}$"`
 	Description  *string `json:"description,omitempty" jsonschema:"Only sent if it should change"`
 	StartEventID *string `json:"startEventId,omitempty" jsonschema:"Only sent if it should change"`
 	Layout       *string `json:"layout,omitempty" jsonschema:"Canvas positions, as the UI stores them. Leave this out unless you are moving nodes"`

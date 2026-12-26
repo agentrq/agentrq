@@ -6,19 +6,23 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
 // TaskToolDescription is the workspace server's task tool's description.
-const TaskToolDescription = "Work on this workspace's tasks and talk to the human in them. Two inputs: action, and payload, the action's fields. " +
+var TaskToolDescription = "Work on this workspace's tasks and talk to the human in them. Two inputs: action, and payload, the action's fields. " +
 	"Run action help for the actions, and help with payload {\"topic\": \"<action>\"} for one's payload. " +
 	"get {taskId}: a task, or with no taskId the next not started task assigned to the agent. " +
 	"updateStatus {taskId, status}: 'ongoing' when you start, 'completed' when you finish, 'blocked' when you need the human. " +
 	"updateBody {taskId, body}: a new description, only while the task is not started. " +
 	"reply {taskId, text}: a message to the task; the human sees only these. Add `ui`, a card as a JSON array of A2UI messages, not one object (help task.reply), when it has structure: progress, results, a choice. " +
 	"elicit {taskId, message, mode}: asks the human and waits for the answer. getAttachment {taskId, attachmentId}: a task's attachment. create {title, body}: a new task. " +
-	"taskId is the chat_id a task arrives with."
+	"taskId is the chat_id a task arrives with. " +
+	fmt.Sprintf("Limits: a title 255 characters. ui: every message has \"version\": \"%s\", and createSurface \"catalogId\": \"%s\" (or %s for Chart and Progress); at most %d KiB, %d components, %d levels deep.",
+		a2uiVersion, a2ui.BasicCatalogID, a2ui.AgentRQCatalogID, a2ui.MaxBytes>>10, a2ui.MaxComponents, a2ui.MaxDepth)
 
 // TaskCLIHint points a workspace's agent at agentrq-ws for attachments, which
 // reads and writes the files on disk, so no base64 passes through the agent's

@@ -1,0 +1,83 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package mcp
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
+	"github.com/agentrq/agentrq/backend/internal/service/mcp"
+	"github.com/agentrq/agentrq/backend/internal/service/skill"
+)
+
+// An agent learns a name or value limit from a tool's description or a field's
+// help, never first from a refusal. The text repeats the limit, so each is
+// compared with what enforces it.
+func TestLimitsAreStatedBeforeTheyRefuse(t *testing.T) {
+	ps := &WorkspaceServer{}
+	descriptions := map[string]string{}
+	for _, tool := range toolsOverTheWire(t) {
+		name, _ := tool["name"].(string)
+		descriptions[name], _ = tool["description"].(string)
+	}
+	help := func(actions []ToolAction, action string) string {
+		return ActionHelp("tool", actions, action).Content[0].(*mcp.TextContent).Text
+	}
+
+	memoryName := fmt.Sprintf("at most %d characters", MaxMemoryNameLength)
+	catalogs := []string{`"` + a2uiVersion + `"`, a2ui.BasicCatalogID, a2ui.AgentRQCatalogID, fmt.Sprintf("%d KiB", a2ui.MaxBytes>>10), fmt.Sprintf("%d components", a2ui.MaxComponents), fmt.Sprintf("%d levels deep", a2ui.MaxDepth)}
+	title, _ := reflect.TypeFor[model.Task]().FieldByName("Title")
+	_, width, _ := strings.Cut(title.Tag.Get("gorm"), "varchar(")
+	width, _, _ = strings.Cut(width, ")")
+	request := fmt.Sprintf("at most %d MiB", mcp.DefaultMaxRequestBodyBytes>>20)
+	query := fmt.Sprintf("%d to %d characters", crud.MinSkillQueryLength, crud.MaxSkillQueryLength)
+
+	for where, c := range map[string]struct {
+		text string
+		want []string
+	}{
+		"task description":      {descriptions["task"], append([]string{"a title " + width + " characters"}, catalogs...)},
+		"task.create help":      {help(ps.taskActions(), "create"), []string{"at most " + width + " characters", request}},
+		"task.reply help":       {help(ps.taskActions(), "reply"), append([]string{request}, catalogs...)},
+		"memory description":    {descriptions["memory"], []string{"a name " + memoryName, fmt.Sprintf("a memory at most %d KiB", MaxMemoryBytes/1024)}},
+		"memory.load help":      {help(ps.memoryActions(), "load"), []string{memoryName}},
+		"memory.save help":      {help(ps.memoryActions(), "save"), []string{".md, " + memoryName}},
+		"memory.delete help":    {help(ps.memoryActions(), "delete"), []string{memoryName}},
+		"skills description":    {descriptions["skills"], []string{fmt.Sprintf("at most %d characters, its description at most %d; SKILL.md %d KiB, other files %d KiB, %d files per skill", skill.MaxNameLength, skill.MaxDescriptionLength, skill.MaxSkillFileBytes/1024, skill.MaxSubFileBytes/1024, skill.MaxFiles)}},
+		"skills.save help":      {help(ps.skillsActions(), "save"), []string{fmt.Sprintf("at most %d characters", skill.MaxPathLength)}},
+		"skills.search help":    {help(ps.skillsActions(), "search"), []string{query}},
+		"siteTools description": {descriptions["siteTools"], []string{fmt.Sprintf("%d to %d characters", minSiteToolsQuery, maxSiteToolsQuery)}},
+		"pano.save help":        {help(PanoActions(nil, "", 0), "save"), []string{fmt.Sprintf("From 1 to %d.", crud.PanoMaxTTLDays), "at most 255 bytes", request}},
+		"pano.comment help":     {help(PanoActions(nil, "", 0), "comment"), []string{fmt.Sprintf("at most %d KiB", crud.PanoMaxCommentBytes>>10)}},
+		"pano.attach help":      {help(PanoActions(nil, "", 0), "attach"), []string{"at most 255 bytes", "at most 4 MiB"}},
+	} {
+		for _, w := range c.want {
+			if !strings.Contains(c.text, w) {
+				t.Errorf("%s does not say %q:\n%s", where, w, c.text)
+			}
+		}
+	}
+}
+
+// The limits an admin sets are the ones said, not the defaults.
+func TestDescriptionsSayTheConfiguredLimits(t *testing.T) {
+	memory, file, files := MaxMemoryBytes, skill.MaxSkillFileBytes, skill.MaxFiles
+	defer func() { MaxMemoryBytes, skill.MaxSkillFileBytes, skill.MaxFiles = memory, file, files }()
+	MaxMemoryBytes, skill.MaxSkillFileBytes, skill.MaxFiles = 32<<10, 128<<10, 512
+
+	for text, want := range map[string]string{
+		memoryToolDescription(): "a memory at most 32 KiB",
+		skillsToolDescription(): "SKILL.md 128 KiB, other files 64 KiB, 512 files per skill",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in: %s", want, text)
+		}
+	}
+}
