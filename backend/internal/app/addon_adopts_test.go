@@ -121,9 +121,12 @@ func onEachDatabase(t *testing.T, test func(u *upgrade)) {
 			zlog.Logger = zerolog.New(zerolog.SyncWriter(u.log))
 			t.Cleanup(func() { zlog.Logger = old })
 			test(u)
-			// Whatever a start does with a secret, its log never holds one.
-			if strings.Contains(u.log.String(), "secret") {
-				t.Errorf("a secret in the log:\n%s", u.log)
+			// Whatever a start does with a secret, its log never holds one. A
+			// slow machine logs the making of a table, with its columns' names.
+			for line := range strings.Lines(u.log.String()) {
+				if strings.Contains(line, "secret") && !strings.Contains(line, `"sql":"CREATE TABLE `) {
+					t.Errorf("a secret in the log: %s", line)
+				}
 			}
 		})
 	}
