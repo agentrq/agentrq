@@ -377,6 +377,26 @@ describe('AdminConfigView', () => {
     expect(sent.apiJwtSecret).toBe(MASK)
   })
 
+  it('says which secrets the server made anew, on every tab, and who does what', async () => {
+    for (const [secretsRenewed, want] of [
+      [['apiJwtSecret', 'mcpJwtSecret', 'later'], /^The server made a new Api jwt secret and Mcp jwt secret at its start\. .*Everybody signs in again\. Start every agent again, .*Who does what now$/],
+      [['mcpJwtSecret'], /^The server made a new Mcp jwt secret at its start\. (?!.*signs in)/],
+      [undefined, undefined],
+    ]) {
+      serve({ [`GET ${CONFIGS}`]: [[{ configurations: [blocks()[0], { ...blocks()[1], secretsRenewed }] }, 200]] })
+      const el = await mount()
+      await openTab(el, 'smtp')
+      const said = q(el, 'config-secrets')?.textContent.replace(/\s+/g, ' ').trim()
+      if (!want) {
+        expect(said).toBeUndefined()
+        continue
+      }
+      expect(said).toMatch(want)
+      expect(said).not.toContain('later')
+      expect(q(el, 'config-secrets-guide').href).toMatch(/SETUP_PRODUCTION\.md#replace-a-secret$/)
+    }
+  })
+
   it('generates a 32-character Prometheus token, under Monitoring, and saves it', async () => {
     const prometheus = { key: 'prometheus', value: { enabled: false, token: '' } }
     const seen = serve({
@@ -780,7 +800,7 @@ describe('AdminConfigView sign-in providers', () => {
     const label = 'Root login enabled'
     expect([...el.querySelectorAll('label, span, p')].some((n) => n.textContent.trim() === label)).toBe(true)
     expect(q(el, 'config-sign-in-moves').textContent).toContain(`turn on ${label}, under Auth on the admin config page`)
-    // Its default is public, and the admin page and root sign-in both need one.
+    // The admin pages and root sign-in are both closed without one.
     expect(q(el, 'config-sign-in-moves').textContent).toContain('Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first')
   })
 

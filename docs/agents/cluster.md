@@ -113,7 +113,8 @@ serves, and the signed calls it accepts.
     A list gets `epoch` n+1 and `effective_at` = `now()` + 5 s. It is never
     updated, never empty, and never published while another waits for its
     time, so there is at most one `next`. Any error closes the session, which
-    drops the lock. Every 60 s the holder deletes beats older than a minute
+    drops the lock. A commit answered too late is such an error, and its list
+    stands: never publish from memory, read the newest. Every 60 s the holder deletes beats older than a minute
     and lists older than the one in force.
   - **Every time is the database's.** Never compare a row's time with
     `time.Now()`: only durations are measured locally.
@@ -128,6 +129,16 @@ serves, and the signed calls it accepts.
     list's `effectiveAt`: a fence never late (less the read's time), an
     unfence never early, so an old owner stops before a new one starts. It
     also fences 3 s after its last beat landed, which disarms an unfence.
+    Failing reads alone never fence it: still listed, it would answer 503
+    for accounts nobody else takes. **Every call of the fencer is under
+    `mu`**, the tick's repeated one too: one that lands after an unfence
+    closes the instance for good. **A read sent before a switch never
+    undoes it**, nor does one in the moment an early fence came ahead of the
+    list; one set aside is read again at once. Every other read is judged: a
+    database clock that steps back must be followed by every instance, or a
+    new one serves beside an old one, so never tell a stale read by the
+    database's time alone. A list is known by its time, never its number
+    alone: after a failover that lost one, the next takes that number.
     Fenced, it empties the owned set, refuses `Record`, lets go of every
     ACP link and MCP server here, again on each tick while fenced, as a
     request in flight at the fence may have made one, refuses a public request the proxy

@@ -47,7 +47,7 @@
         </div>
         <div class="hidden lg:block mb-8">
           <h1 class="text-[26px] font-bold leading-tight tracking-tight text-gray-900 dark:text-zinc-50 mb-2">{{ admin ? 'Admin sign in' : signUp ? 'Create your account' : 'Sign in' }}</h1>
-          <p class="text-sm text-gray-500 dark:text-zinc-400">{{ admin ? (adminOidc ? 'Continue with your admin account, or paste the root access token.' : 'Paste the root access token of this server.') : signUp ? 'Set up your workspaces and agents.' : 'Continue to your workspaces and agents.' }}</p>
+          <p v-if="!(admin && rootClosed)" class="text-sm text-gray-500 dark:text-zinc-400">{{ admin ? (adminOidc ? 'Continue with your admin account, or paste the root access token.' : 'Paste the root access token of this server.') : signUp ? 'Set up your workspaces and agents.' : 'Continue to your workspaces and agents.' }}</p>
         </div>
 
         <h1 v-if="signUp" class="mb-6 text-center text-lg font-bold text-gray-900 dark:text-zinc-50 lg:hidden">Create your account</h1>
@@ -108,7 +108,7 @@
 
             <p v-if="signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}<a v-if="unavailable" data-test="try-again" :href="redirect || `${BASE_PATH}/`" class="ml-1 underline">Try again</a></p>
 
-            <p v-if="!admin && authConfig?.addOnSignInOff" data-test="sign-in-off" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
+            <p v-if="!admin && authConfig?.addOnSignInOff && !rootClosed" data-test="sign-in-off" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
               Only root can sign in right now: the add-on that signs people in is on, but it isn't running. Ask this server's admin to check it.
             </p>
 
@@ -166,7 +166,11 @@
               </div>
             </div>
 
-            <form v-if="admin || rootLoginEnabled" @submit.prevent="admin ? submitAdminLogin() : submitRootLogin()" class="space-y-4">
+            <p v-if="rootClosed" data-test="root-closed" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center wrap-anywhere">
+              {{ admin ? 'The admin pages are' : 'Root sign-in is' }} closed until this server's operator sets AGENTRQ_AUTH_ROOT_ACCESS_TOKEN to a value of their own, such as one made with <code class="font-mono text-xs whitespace-nowrap text-gray-900 dark:text-zinc-50">openssl rand -hex 24</code>.
+            </p>
+
+            <form v-else-if="admin || rootLoginEnabled" @submit.prevent="admin ? submitAdminLogin() : submitRootLogin()" class="space-y-4">
               <input
                 v-model="rootToken"
                 type="password"
@@ -253,9 +257,11 @@ const authConfig = ref(null)
 const addOnSignIns = computed(() => (props.admin ? [] : signInOffers(authConfig.value)))
 // The provider admins sign in with, { name, icon }; null while it is off.
 const adminOidc = ref(null)
+// The server has no usable root access token, so nothing it opens can be used.
+const rootClosed = ref(false)
 const loadingConfig = ref(true)
 // A server with no provider and no root sign-in: nothing to offer but why.
-const noSignIn = computed(() => !props.admin && !rootLoginEnabled.value && !googleLoginEnabled.value && !githubLoginEnabled.value && !oauth2Providers.value.length && !addOnSignIns.value.length)
+const noSignIn = computed(() => !props.admin && !rootLoginEnabled.value && !rootClosed.value && !googleLoginEnabled.value && !githubLoginEnabled.value && !oauth2Providers.value.length && !addOnSignIns.value.length)
 
 // The desktop app is one profile at one server's address: another region is
 // reached by moving the profile there, never by leaving for the browser.
@@ -353,7 +359,9 @@ const errorMsg = ref('')
 onMounted(async () => {
   if (props.admin) {
     // Unread, the root access token still signs in.
-    adminOidc.value = await fetchAdminSignIn().catch(() => null)
+    const signIn = await fetchAdminSignIn().catch(() => null)
+    adminOidc.value = signIn?.oidc
+    rootClosed.value = signIn?.closed === true
   }
   try {
     const res = await fetch(`${API_BASE_URL}/auth/config`)
@@ -362,6 +370,7 @@ onMounted(async () => {
     if (data && typeof data.rootLoginEnabled === 'boolean') {
       rootLoginEnabled.value = data.rootLoginEnabled
     }
+    if (!props.admin) rootClosed.value = data?.rootLoginClosed === true
     if (data && typeof data.githubLoginEnabled === 'boolean') {
       githubLoginEnabled.value = data.githubLoginEnabled
     }

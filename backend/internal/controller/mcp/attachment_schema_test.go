@@ -145,7 +145,7 @@ func TestCreateTaskStoresAttachments(t *testing.T) {
 			}
 			// Filed under the task being created, whose id is the one it is stored with.
 			for _, a := range got {
-				if raw, err := storage.LoadAttachment(local, 7, stored.ID, a.ID); err != nil || stored.ID != 123 || string(raw) != "hello\n" {
+				if raw, err := storage.LoadAttachment(local, 0, 7, stored.ID, a.ID); err != nil || stored.ID != 123 || string(raw) != "hello\n" {
 					t.Errorf("stored file %s = %q, %v", a.ID, raw, err)
 				}
 			}

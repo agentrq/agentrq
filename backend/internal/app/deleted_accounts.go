@@ -9,18 +9,35 @@ import (
 	"fmt"
 
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/deletedaccounts"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
+	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 )
 
-// newDeletedAccounts follows the deleted accounts, those there now read
-// before a request with one of their tokens is.
-func newDeletedAccounts(ctx context.Context, repo deletedaccounts.Repository) (deletedaccounts.Controller, error) {
-	c := deletedaccounts.New(deletedaccounts.Params{Repository: repo})
-	if err := c.Load(ctx); err != nil {
-		return nil, fmt.Errorf("deleted accounts: %w", err)
+// chooseAccounts sets the store the accounts are kept in: byAddOn, or the
+// server's own when no add-on keeps them.
+func chooseAccounts(ctx context.Context, db dbconn.DBConn, kept *accounts.Current, byAddOn addon.Accounts) error {
+	store, err := accounts.Choose(db.Conn(ctx).WithContext(ctx), byAddOn)
+	if err != nil {
+		return fmt.Errorf("accounts: %w", err)
 	}
-	return c, nil
+	kept.Set(store)
+	return nil
+}
+
+// rootOnlyWayBack is how to get everybody back where an add-on took the
+// accounts: with it off, nobody but root has one.
+const rootOnlyWayBack = "To have them, run it again, with a license that covers it. To go back to the server's own sign-in, first make one start with the add-on's setting that puts the accounts back (its documentation names it), then start with the add-on off"
+
+// warnOnlyRoot says how to get everybody back where an add-on took the
+// accounts and does not keep them in this start: it is off, or its license
+// has ended.
+func warnOnlyRoot(store addon.Accounts) {
+	if store == accounts.RootOnly() {
+		zlog.Warn().Msg("[app] only root can sign in: an add-on took the accounts and is not running, and turning it off brings nobody back. " + rootOnlyWayBack)
+	}
 }
 
 // closeAccount closes what this instance holds open for a deleted account:

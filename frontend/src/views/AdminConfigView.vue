@@ -23,6 +23,21 @@
           {{ error }}
         </div>
 
+        <!-- On every tab, as the page opens on another one than Auth. -->
+        <div v-if="renewed.length" data-test="config-secrets" role="note"
+          class="shrink-0 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs/5 text-amber-800 dark:text-amber-200">
+          <svg class="mt-0.5 w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
+          <div class="min-w-0">
+            <p class="font-bold">The server made a new {{ renewed.map((s) => SECRETS[s].name).join(' and ') }} at its start.</p>
+            <p class="mt-1">
+              A blank secret, or an example from a guide, does not count as one of your own.
+              Restart every other instance that is still running.
+              <template v-for="s in renewed" :key="s">{{ SECRETS[s].after }}{{ ' ' }}</template>
+              <a data-test="config-secrets-guide" :href="REPLACE_SECRET_GUIDE" target="_blank" rel="noopener noreferrer" class="font-bold underline underline-offset-2">Who does what now</a>
+            </p>
+          </div>
+        </div>
+
         <LoadingState v-if="blocks === null" class="py-8" />
 
         <div v-else-if="blocks.length" class="flex flex-col md:flex-row gap-4 md:gap-8 min-w-0 flex-1 min-h-0">
@@ -140,6 +155,7 @@ import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON } from '../utils/formStyles
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { adminConfig } from '../addons'
+import { asSent, keepEntries } from '../utils/configEntries'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
@@ -173,6 +189,17 @@ const REGIONS = 'regions'
 
 /** The MCP block, whose tab also says which host the MCP servers are at. */
 const MCP = 'mcp'
+
+/** The block with the secrets the server signs with. */
+const AUTH = 'auth'
+
+const REPLACE_SECRET_GUIDE = 'https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#replace-a-secret'
+
+/** What each of them is called on its field, and what a new one asks of people. */
+const SECRETS = {
+  apiJwtSecret: { name: 'Api jwt secret', after: 'Everybody signs in again.' },
+  mcpJwtSecret: { name: 'Mcp jwt secret', after: 'Start every agent again, and connect every MCP client again.' },
+}
 
 /** The names a block is known by, where its key does not read as one. */
 const TITLES = {
@@ -225,6 +252,9 @@ const groups = computed(() => {
 const navTabs = computed(() =>
   groups.value.flatMap((g) => g.blocks.map((b) => ({ id: b.key, label: title(b.key), group: g.name, dirty: dirty(b.key) }))),
 )
+
+/** Those this instance made anew at its start. */
+const renewed = computed(() => (blocks.value?.find((b) => b.key === AUTH)?.secretsRenewed ?? []).filter((s) => s in SECRETS))
 
 const unsaved = computed(() => navTabs.value.some((t) => t.dirty))
 
@@ -313,13 +343,15 @@ function closeReason() {
 async function save(key) {
   asking.value = false
   const { revision } = blocks.value.find((b) => b.key === key)
-  const saved = await act(() => updateAdminConfiguration(key, drafts[key], reason.value, revision))
+  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
   if (!saved) return
   reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
   if (saved.signInUrls) signInUrls.value = saved.signInUrls
-  drafts[key] = copy(saved.value)
+  const next = copy(saved.value)
+  keepEntries(drafts[key], next)
+  drafts[key] = next
   addToast(`Saved ${title(key)}. It takes effect when the server restarts.`, 'success')
 }
 

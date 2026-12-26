@@ -7,6 +7,7 @@ package base
 import (
 	"errors"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -47,6 +48,11 @@ func CreateAccountSkills(tx *gorm.DB, skills []model.Skill, files []model.SkillF
 				return ErrSkillNameTaken
 			}
 			return err
+		}
+		for _, s := range skills {
+			if err := objectCreated(tx, addon.ObjectSkill, s.ID, s.UserID); err != nil {
+				return err
+			}
 		}
 	}
 	if len(files) > 0 {

@@ -126,13 +126,25 @@ docker compose logs agentrq | grep -i "memory\|OOM"
 
 ## Environment Variable Issues
 
-### Invalid JWT Secret
+### The JWT Secret Is Not Your Own
 
-**Error**: All users logged out, "invalid token"
+**Error**: a new server stops at its first start with
+`AGENTRQ_AUTH_JWT_SECRET must be set to a value of your own`
 
-**Cause**: `AGENTRQ_AUTH_JWT_SECRET` changed
+**Cause**: it is blank, or an example from a guide
 
-**Solution**: Restore from backup or regenerate and clear sessions
+**Solution**: make one with `openssl rand -hex 32`, set it in `.env`, and run
+`docker compose up -d`. `docker restart` and `docker compose restart` do not read
+`.env` again
+
+### Everybody Is Signed Out, or Every Agent Stopped
+
+**Cause**: the Api jwt secret, for people, or the Mcp jwt secret, for agents,
+was replaced: at `/admin/config`, or by the server at its first start on
+v0.29.0, if it was blank or an example from a guide. The log line then says
+`the server made and stored a new`
+
+**Solution**: [who does what after that](SETUP_PRODUCTION.md#replace-a-secret)
 
 ### Wrong Encryption Key
 
@@ -149,6 +161,34 @@ first started with.
 **Solution**: put the original key back in `.env`, under the new name only, and
 run `docker compose up -d`. A new key can't read what is stored. Generate one,
 with `openssl rand -hex 16`, only for a server that has never run.
+
+### Admin Pages or Root Sign-in Are Closed
+
+**Error**: `/admin/login`, or root sign-in on `/login`, shows a sentence about
+`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` in place of the form
+
+**Cause**: `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` is not set, or is an example from a
+guide. Everything else works: agents, MCP and people's own sign-in.
+
+**Solution**: make a token with `openssl rand -hex 24` and set it as
+`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`. Then start the server again:
+
+- Docker Compose: put it in `.env`, then `docker compose up -d` (a `restart`
+  does not read `.env` again). The service must pass the variable on, as this
+  repository's `docker-compose.yml` does.
+- `docker run`: put it in the file given to `--env-file`, or in `-e`, then
+  `docker rm -f agentrq` and your `docker run` command again. The data stays in
+  the mounted `_storage` folder.
+- The server's binary: set it in the environment the server starts with, such
+  as its systemd unit's `EnvironmentFile`, and restart it.
+
+Sign in at `/admin/login` with the new token. Every admin signs in once more,
+those who use your own sign-in provider included.
+
+If others could reach the server while it had an example value, also give
+`apiJwtSecret` and `mcpJwtSecret` of the `auth` block on `/admin/config` new
+values and restart, which signs everybody out, agents too. Then check Admin
+Users, OIDC Config and the config history.
 
 ## File System Issues
 

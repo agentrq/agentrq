@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 )
 
 const (
@@ -199,7 +201,25 @@ func TestThePretendHosts(t *testing.T) {
 		{"gitlab", "grp/sub/notes", "https://gitlab.com/grp/sub/notes", "/-/tree/", func(s *Server) { s.ConnectGitLab(alice) }, func(s *Server) *Repos { return s.GitLab }},
 	} {
 		t.Run(host.provider, func(t *testing.T) {
-			s := start(t, Options{})
+			var mu sync.Mutex
+			var heard []addon.Object
+			hears := addon.AddOn{Name: "hears", Block: "hears", Defaults: []byte("enabled: false\n"),
+				Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{}, nil }}
+			hears.Hooks.ObjectCreated = func(_ *gorm.DB, o addon.Object) error {
+				mu.Lock()
+				defer mu.Unlock()
+				heard = append(heard, o)
+				return nil
+			}
+			// made is what was created since the last call.
+			made := func() []addon.Object {
+				mu.Lock()
+				defer mu.Unlock()
+				got := heard
+				heard = nil
+				return got
+			}
+			s := start(t, Options{AddOns: []addon.AddOn{hears}})
 			repos := host.repos(s)
 			repos.Commit(host.repo, "main", map[string]string{"README.md": "hi"})
 			repos.Commit(host.repo, "main", map[string]string{"skills/review/SKILL.md": strings.ReplaceAll(skillMD, "deploy", "review")})
@@ -212,10 +232,16 @@ func TestThePretendHosts(t *testing.T) {
 			if status, body := importSkills(host.url, ""); status != http.StatusOK || !strings.Contains(body, `"name":"review"`) {
 				t.Errorf("importing: %d %s", status, body)
 			}
+			if got := made(); len(got) != 1 || got[0].Type != addon.ObjectSkill || got[0].UserID != alice {
+				t.Errorf("the import was heard as %+v", got)
+			}
 
 			host.connect(s)
 			if status, body := importSkills(host.url, `,"overwrite":true`); status != http.StatusOK || !strings.Contains(body, `"name":"review"`) {
 				t.Errorf("importing once connected: %d %s", status, body)
+			}
+			if got := made(); len(got) != 0 {
+				t.Errorf("importing over a skill was heard as %+v", got)
 			}
 			if got := s.Host("probe").GitRepositories(context.Background(), alice); len(got) != 1 || got[0].Repo != host.repo {
 				t.Errorf("Alice may push to %v", got)
@@ -375,5 +401,47 @@ func TestTheHostsRefusals(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("it said %q, want %q", got, want)
 		}
+	}
+}
+
+// With an add-on keeping the accounts, a test's people are in its store, and
+// what an add-on is given answers from there, on either database.
+func TestAnAddOnKeepsTheAccounts(t *testing.T) {
+	for name, postgres := range map[string]bool{"sqlite": false, "postgres": true} {
+		t.Run(name, func(t *testing.T) {
+			s := start(t, Options{AddOns: []addon.AddOn{addontest.AccountsAddOn()}, Postgres: postgres})
+			if s.DB().Migrator().HasTable(addon.AccountsTable) {
+				t.Fatal("the users table is there")
+			}
+			if status, body := s.Call(alice, "GET", "/auth/user", ""); status != http.StatusOK {
+				t.Errorf("Alice is answered %d %s", status, body)
+			}
+			s.AddUser(addon.RootAccountID, "Root")
+			ctx, h := context.Background(), s.Host("probe")
+			people, err := h.Users(ctx, []int64{addon.RootAccountID, alice, 5})
+			if err != nil || len(people) != 2 {
+				t.Errorf("Users: %+v, %v, want root and Alice", people, err)
+			}
+			if a, err := h.UserByEmail(ctx, "BOB@example.com"); err != nil || a.ID != bob {
+				t.Errorf("UserByEmail: %+v, %v", a, err)
+			}
+			if err := h.DB(ctx).Transaction(func(tx *gorm.DB) error {
+				return errors.Join(h.LockAccounts(tx), h.LockUser(tx, alice), h.LockUser(tx, addon.RootAccountID))
+			}); err != nil {
+				t.Errorf("locking: %v", err)
+			}
+			if err := h.DB(ctx).Transaction(func(tx *gorm.DB) error { return h.LockUser(tx, 5) }); !errors.Is(err, addon.ErrNotFound) {
+				t.Errorf("locking nobody: %v", err)
+			}
+			if status, body := s.Call(alice, "DELETE", "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusNoContent {
+				t.Fatalf("deleting Alice: %d %s", status, body)
+			}
+			if people, err := h.Users(ctx, []int64{alice}); err != nil || len(people) != 0 {
+				t.Errorf("a deleted account is read as %+v, %v", people, err)
+			}
+			if _, err := h.UserByEmail(ctx, "alice@example.com"); !errors.Is(err, addon.ErrNotFound) {
+				t.Errorf("a deleted account's address: %v", err)
+			}
+		})
 	}
 }

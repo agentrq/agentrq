@@ -447,6 +447,11 @@ describe('the sign-in providers', () => {
     }
     expect(off(await open('/login', { ...config, rootLoginEnabled: true, addOnSignInOff: false }))).toBeNull()
     app.unmount()
+    // Not "only root can sign in" above "root sign-in is closed".
+    const closed = await open('/login', { ...config, rootLoginEnabled: false, rootLoginClosed: true, addOnSignInOff: true })
+    expect(off(closed)).toBeNull()
+    expect(closed.querySelector('[data-test="root-closed"]')).not.toBeNull()
+    app.unmount()
     expect(off(await open('/admin/login', { ...config, addOnSignInOff: true }))).toBeNull()
   })
 

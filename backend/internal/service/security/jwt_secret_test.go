@@ -1,0 +1,29 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package security
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestUsableJWTSecret(t *testing.T) {
+	want := map[string]bool{
+		"": false, " \t\n": false, "change-me": false, "...": false,
+		"agentrq-secret-of-my-own":            true,
+		"q0Zl3m1yR7u0b0o3pB2x8mJ5c6Vt9wXk4aE": true,
+	}
+	for _, secret := range publishedJWTSecrets {
+		if secret != strings.ToLower(secret) {
+			t.Errorf("%q is not in lower case, so it matches nothing", secret)
+		}
+		want[secret], want[strings.ToUpper(secret)], want[" "+secret+"\n"] = false, false, false
+	}
+	for secret, want := range want {
+		if got := UsableJWTSecret(secret); got != want {
+			t.Errorf("UsableJWTSecret(%q) = %v, want %v", secret, got, want)
+		}
+	}
+}

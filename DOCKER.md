@@ -42,12 +42,12 @@ Open **http://localhost:2026** in your browser.
 | `AGENTRQ_MCP_HOST` | Optional. The MCP servers' host in full. `AGENTRQ_BASE_URL`'s host serves the app and MCP on one host (`/mcp`, `/mcp/workspace`); another host answers MCP at every path. Regions are off with it; empty keeps `mcp.<domain>`. See [One host for the app and MCP](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#one-host-for-the-app-and-mcp) |
 | `AGENTRQ_REGION` | Optional. This server's region, such as `us`: it is then served at `us.app.<domain>` and `us.mcp.<domain>`; leave `AGENTRQ_BASE_URL` unset. See [Regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#regions-optional) |
 | `AGENTRQ_REGION_HOME` | Optional. `true` in the one region that also answers at `app.<domain>` and `mcp.<domain>` |
-| `AGENTRQ_AUTH_JWT_SECRET` | Secret for signing session JWTs — use a random 32+ character string |
+| `AGENTRQ_AUTH_JWT_SECRET` | Signs people's sessions and what agents and MCP clients hold. Make one of your own with `openssl rand -hex 32`: a new server does not start without one |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | AES-256-GCM key for the secrets the server stores — must be **exactly 32 bytes**, and never change. `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Google OAuth2 Client Secret |
 
-> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: its default is public, and an empty one signs nobody in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
+> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
 
 ### Optional — TLS (built-in Let's Encrypt)
 
@@ -140,12 +140,15 @@ AGENTRQ_SSL_ENABLED=false
 AGENTRQ_SQLITE_ENABLED=true
 AGENTRQ_SQLITE_DSN=./_storage/agentrq.db
 
-AGENTRQ_AUTH_JWT_SECRET=CHANGE-ME-TO-A-LONG-RANDOM-SECRET-32-CHARS-MIN
-AGENTRQ_SECRETS_ENCRYPTION_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
+# Make one of your own: openssl rand -hex 32
+AGENTRQ_AUTH_JWT_SECRET=
+# Make one: openssl rand -hex 16
+AGENTRQ_SECRETS_ENCRYPTION_KEY=
 # Read at the first start only: after it, turn off Root login enabled at
 # /admin/config, under Auth, and restart.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
-AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME-ROOT-TOKEN
+# Signs in to /admin/login too. Make one of your own: openssl rand -hex 24
+AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 
 AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
 AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=your-client-secret

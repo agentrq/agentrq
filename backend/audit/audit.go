@@ -57,14 +57,15 @@ const (
 
 // The operator's actions and the server's configuration.
 const (
-	AdminConfigUpdate    Action = "admin.config.update"
-	AdminConfigRollback  Action = "admin.config.rollback"
-	AdminConfigAdopt     Action = "admin.config.adopt"
-	AdminLoginIconUpload Action = "admin.login_icon.upload"
-	AdminHookCreate      Action = "admin.hook.create"
-	AdminHookUpgrade     Action = "admin.hook.upgrade"
-	AdminHookEnable      Action = "admin.hook.enable"
-	AdminHookDelete      Action = "admin.hook.delete"
+	AdminConfigUpdate       Action = "admin.config.update"
+	AdminConfigRollback     Action = "admin.config.rollback"
+	AdminConfigAdopt        Action = "admin.config.adopt"
+	AdminConfigSecretRotate Action = "admin.config.secret.rotate"
+	AdminLoginIconUpload    Action = "admin.login_icon.upload"
+	AdminHookCreate         Action = "admin.hook.create"
+	AdminHookUpgrade        Action = "admin.hook.upgrade"
+	AdminHookEnable         Action = "admin.hook.enable"
+	AdminHookDelete         Action = "admin.hook.delete"
 	// Who may sign in to the admin pages, and the provider they do it with.
 	AdminUserCreate Action = "admin.user.create"
 	AdminUserDelete Action = "admin.user.delete"

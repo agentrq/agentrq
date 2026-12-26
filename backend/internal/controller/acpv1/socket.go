@@ -62,6 +62,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrOtherRegion):
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
+	case errors.Is(err, ErrUnavailable):
+		zlog.Warn().Err(err).Msg("acp v1: could not check a token")
+		http.Error(w, ErrUnavailable.Error(), http.StatusServiceUnavailable)
+		return
 	case err != nil:
 		w.Header().Set("WWW-Authenticate", `Bearer realm="agentrq"`)
 		http.Error(w, "not a workspace access token", http.StatusUnauthorized)
