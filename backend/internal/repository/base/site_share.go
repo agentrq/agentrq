@@ -20,7 +20,7 @@ import (
 func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare) (model.SiteShare, error) {
 	err := r.conn(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "user_id"}, {Name: "origin"}},
-		DoUpdates: append(clause.AssignmentColumns([]string{"workspace_id", "fork_workspace_id", "browser_id", "instance_id", "last_url", "tools", "updated_at"}),
+		DoUpdates: append(clause.AssignmentColumns([]string{"workspace_id", "fork_workspace_id", "holders", "browser_id", "instance_id", "last_url", "tools", "updated_at"}),
 			clause.Assignment{Column: clause.Column{Name: "always_allow"}, Value: gorm.Expr(
 				"CASE WHEN site_shares.workspace_id = excluded.workspace_id THEN site_shares.always_allow ELSE '[]' END")}),
 	}).Create(&s).Error
@@ -33,13 +33,9 @@ func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare) (mo
 }
 
 // DeleteSiteShare removes the user's share of origin, and reports whether
-// there was one. A browserID leaves a share another browser holds.
-func (r *repository) DeleteSiteShare(ctx context.Context, userID int64, origin, browserID string) (bool, error) {
-	q := r.conn(ctx).Where("user_id = ? AND origin = ?", userID, origin)
-	if browserID != "" {
-		q = q.Where("browser_id = ?", browserID)
-	}
-	res := q.Delete(&model.SiteShare{})
+// there was one.
+func (r *repository) DeleteSiteShare(ctx context.Context, userID int64, origin string) (bool, error) {
+	res := r.conn(ctx).Where("user_id = ? AND origin = ?", userID, origin).Delete(&model.SiteShare{})
 	return res.RowsAffected > 0, res.Error
 }
 

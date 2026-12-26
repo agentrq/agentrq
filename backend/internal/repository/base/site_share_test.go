@@ -149,20 +149,13 @@ func TestDeleteSiteShare(t *testing.T) {
 	r := New(&mockDB{db: siteShareDB(t)})
 	upsert(t, r, share(1, ssUser, ssWS, ssOrigin))
 
-	if ok, err := r.DeleteSiteShare(ctx, ssOther, ssOrigin, ""); err != nil || ok {
+	if ok, err := r.DeleteSiteShare(ctx, ssOther, ssOrigin); err != nil || ok {
 		t.Errorf("another user's delete = %v, %v; want false", ok, err)
 	}
-	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-2"); err != nil || ok {
-		t.Errorf("another browser's delete = %v, %v; want false", ok, err)
-	}
-	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-1"); err != nil || !ok {
-		t.Errorf("its browser's delete = %v, %v; want true", ok, err)
-	}
-	upsert(t, r, share(2, ssUser, ssWS, ssOrigin))
-	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, ""); err != nil || !ok {
+	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin); err != nil || !ok {
 		t.Errorf("delete = %v, %v; want true", ok, err)
 	}
-	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, ""); err != nil || ok {
+	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin); err != nil || ok {
 		t.Errorf("delete of a missing row = %v, %v; want false", ok, err)
 	}
 }
@@ -192,7 +185,7 @@ func TestSiteShareRepository_EveryStatementFailure(t *testing.T) {
 			return err
 		}},
 		{"delete", func(r Repository) error {
-			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "b1")
+			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin)
 			return err
 		}},
 		{"list workspace", func(r Repository) error {
@@ -263,15 +256,18 @@ func TestDeleteWorkspace_DeletesItsSiteShares(t *testing.T) {
 	}
 }
 
-// A share made again says which fork it was made into, or none.
-func TestUpsertSiteShare_TakesTheLatestFork(t *testing.T) {
+// A share made again says which fork it was made into, or none, and which
+// browsers have had it.
+func TestUpsertSiteShare_TakesTheLatestForkAndHolders(t *testing.T) {
 	r := New(&mockDB{db: siteShareDB(t)})
 	forked := share(1, ssUser, ssWS, ssOrigin)
-	forked.ForkWorkspaceID = ssWS2
-	if got := upsert(t, r, forked); got.ForkWorkspaceID != ssWS2 {
+	forked.ForkWorkspaceID, forked.Holders = ssWS2, `["browser-1"]`
+	if got := upsert(t, r, forked); got.ForkWorkspaceID != ssWS2 || got.Holders != `["browser-1"]` {
 		t.Fatalf("got %+v", got)
 	}
-	if got := upsert(t, r, share(2, ssUser, ssWS, ssOrigin)); got.ForkWorkspaceID != 0 {
+	plain := share(2, ssUser, ssWS, ssOrigin)
+	plain.Holders = `["browser-1","browser-2"]`
+	if got := upsert(t, r, plain); got.ForkWorkspaceID != 0 || got.Holders != plain.Holders {
 		t.Fatalf("got %+v", got)
 	}
 }

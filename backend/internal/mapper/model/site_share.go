@@ -20,6 +20,7 @@ func FromSiteShareModelToSiteShareEntity(m model.SiteShare) entity.SiteShare {
 	}
 	_ = json.Unmarshal([]byte(m.Tools), &e.Tools)
 	_ = json.Unmarshal([]byte(m.AlwaysAllow), &e.AlwaysAllow)
+	_ = json.Unmarshal([]byte(m.Holders), &e.Holders)
 	return e
 }
 
@@ -31,6 +32,11 @@ func FromSiteShareEntityToSiteShareModel(id int64, e entity.SiteShare) model.Sit
 		tools = []entity.SiteTool{}
 	}
 	b, _ := json.Marshal(tools)
+	holders := e.Holders
+	if holders == nil {
+		holders = []string{}
+	}
+	h, _ := json.Marshal(holders)
 	return model.SiteShare{
 		ID:              id,
 		UserID:          e.UserID,
@@ -42,5 +48,6 @@ func FromSiteShareEntityToSiteShareModel(id int64, e entity.SiteShare) model.Sit
 		LastURL:         e.LastURL,
 		Tools:           string(b),
 		AlwaysAllow:     "[]",
+		Holders:         string(h),
 	}
 }

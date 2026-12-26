@@ -3452,7 +3452,9 @@ type SiteShare struct {
 	UserID, WorkspaceID int64
 	// ForkWorkspaceID is the fork it was shared into, filed under its parent
 	// in WorkspaceID; zero otherwise.
-	ForkWorkspaceID               int64
+	ForkWorkspaceID int64
+	// Holders are the browsers that have had it accepted.
+	Holders                       []string
 	Origin, BrowserID, InstanceID string
 	LastURL                       string
 	Tools                         []SiteTool

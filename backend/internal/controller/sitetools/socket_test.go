@@ -82,6 +82,10 @@ func (m *memStore) Upsert(_ context.Context, s Share) (bool, error) {
 		return false, errStore
 	}
 	old, ok := m.shares[s.Origin]
+	s.Holders = old.Holders
+	if !slices.Contains(s.Holders, s.BrowserID) {
+		s.Holders = append(slices.Clip(s.Holders), s.BrowserID)
+	}
 	if parent, forked := m.parents[s.WorkspaceID]; forked {
 		s.ForkWorkspaceID, s.WorkspaceID = s.WorkspaceID, parent
 	}
@@ -96,7 +100,7 @@ func (m *memStore) Delete(_ context.Context, userID int64, origin, browserID str
 		return 0, false, errStore
 	}
 	s, ok := m.shares[origin]
-	if ok = ok && (browserID == "" || s.BrowserID == browserID); ok {
+	if ok = ok && (s.BrowserID == browserID || slices.Contains(s.Holders, browserID)); ok {
 		delete(m.shares, origin)
 	}
 	return s.WorkspaceID, ok, nil
@@ -976,7 +980,7 @@ func TestAnUnansweredAnnounceIsAskedAgain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := newMemStore()
-			store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2", Tools: []Tool{{Name: "old"}}}
+			store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2", Holders: []string{"b1", "b2"}, Tools: []Tool{{Name: "old"}}}
 			answer := error(authz.ErrUnavailable)
 			h := &Handler{Hub: NewHub("instance-a", nil), Store: store, OnShare: func(int64, int64, string) {}, OnUnshare: func(int64, int64, string) {},
 				MayShare: func(context.Context, *http.Request, int64, int64) error { return answer }}
@@ -1024,14 +1028,14 @@ func TestAskingAgainLosesToTheBrowser(t *testing.T) {
 	}
 }
 
-// A browser refused a site withdraws it to forget the attempt: that leaves
-// another browser's share of it alone, while a Stop sharing ends it.
-func TestARefusedBrowserEndsNoOtherBrowsersShare(t *testing.T) {
+// A browser refused a site withdraws it to forget the attempt: having never
+// had it, it leaves the other browser's share. One that had it ends it,
+// whoever announced it last.
+func TestOnlyABrowserThatHadTheShareEndsIt(t *testing.T) {
 	store := newMemStore()
-	const theirs, mine = "https://theirs.example.com", "https://mine.example.com"
-	for _, origin := range []string{theirs, mine} {
-		store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2"}
-	}
+	const theirs, both = "https://theirs.example.com", "https://both.example.com"
+	store.shares[theirs] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: theirs, BrowserID: "b2", Holders: []string{"b2"}}
+	store.shares[both] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: both, BrowserID: "b2", Holders: []string{"b1", "b2"}}
 	r := newRig(t, store)
 	ws, _ := r.dial(t)
 
@@ -1049,22 +1053,32 @@ func TestARefusedBrowserEndsNoOtherBrowsersShare(t *testing.T) {
 		t.Errorf("unshared %+v", unshared)
 	}
 
-	send(t, ws, Frame{Type: FrameWithdraw, Origin: mine})
+	// Its own update refused since makes its Stop sharing no less one.
+	send(t, ws, announce(both, wsID, Tool{}))
+	if f := next(t, ws); f.Type != FrameRefused {
+		t.Fatalf("got %+v", f)
+	}
+	send(t, ws, Frame{Type: FrameWithdraw, Origin: both})
 	barrier(t, ws)
-	if _, ok := store.get(mine); ok {
+	if _, ok := store.get(both); ok {
 		t.Error("Stop sharing left the share")
 	}
+}
 
-	// Accepted since, so its Stop sharing is one again, whoever holds it.
-	send(t, ws, announce(theirs, wsID))
-	barrier(t, ws)
-	store.mu.Lock()
-	store.shares[theirs] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: theirs, BrowserID: "b2"}
-	store.mu.Unlock()
-	send(t, ws, Frame{Type: FrameWithdraw, Origin: theirs})
-	barrier(t, ws)
-	if _, ok := store.get(theirs); ok {
-		t.Error("Stop sharing left the share")
+// A share is counted where it is filed, a fork's under its parent, or under
+// the fork when its parent cannot be told.
+func TestAShareIsCountedWhereItIsFiled(t *testing.T) {
+	for fails, want := range map[bool]int64{false: testWorkspace, true: 71} {
+		store := newMemStore()
+		store.parents = map[int64]int64{71: testWorkspace}
+		store.fail["Home"] = fails
+		r := newRig(t, store)
+		ws, _ := r.dial(t)
+		send(t, ws, announce("https://forked.example.com", monoflake.ID(71).String()))
+		barrier(t, ws)
+		if shared, _ := r.hooks(); len(shared) != 1 || shared[0].workspaceID != want {
+			t.Errorf("counted %+v, want it under %d", shared, want)
+		}
 	}
 }
 
@@ -1134,27 +1148,6 @@ func TestAnAcceptedShareIsListed(t *testing.T) {
 	listedIn(t, ws, announce(origin, wsID), origin, wsID)
 }
 
-// A withdraw after a refused update of a share this socket confirmed is the
-// person's Stop sharing, though another browser has taken the share since.
-func TestStopSharingAfterARefusedUpdate(t *testing.T) {
-	store := newMemStore()
-	const origin = "https://both.example.com"
-	r := newRig(t, store)
-	ws, _ := r.dial(t)
-	listedIn(t, ws, announce(origin, wsID), origin, wsID)
-	store.mu.Lock()
-	store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2"}
-	store.mu.Unlock()
-	send(t, ws, announce(origin, wsID, Tool{}))
-	if f := next(t, ws); f.Type != FrameRefused {
-		t.Fatalf("got %+v", f)
-	}
-	quiet(t, ws, Frame{Type: FrameWithdraw, Origin: origin})
-	if _, ok := store.get(origin); ok {
-		t.Error("Stop sharing left the share")
-	}
-}
-
 // A fork merged or deleted while the socket is open leaves its share to the
 // parent: the refused announce of the fork has the browser told so.
 func TestAGoneForksShareIsListedAsTheParents(t *testing.T) {
@@ -1202,7 +1195,7 @@ func TestAGoneForksShareIsListedAsTheParents(t *testing.T) {
 }
 
 // A share into a fork is asked about the fork again, not only about the parent
-// it is filed under, and the browser it is taken from ends no later share.
+// it is filed under.
 func TestTheForkOfAShareIsAskedAbout(t *testing.T) {
 	store := newMemStore()
 	const origin = "https://forked.example.com"
@@ -1223,30 +1216,4 @@ func TestTheForkOfAShareIsAskedAbout(t *testing.T) {
 		t.Fatalf("got %+v", f)
 	}
 
-	store.mu.Lock()
-	store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2"}
-	store.mu.Unlock()
-	send(t, ws, Frame{Type: FrameWithdraw, Origin: origin})
-	barrier(t, ws)
-	if _, ok := store.get(origin); !ok {
-		t.Error("removed another browser's share")
-	}
-}
-
-// An announce left unanswered and then refused is an attempt too: the browser
-// that withdraws it ends no other browser's share.
-func TestARefusalOnAskingAgainEndsNoOtherBrowsersShare(t *testing.T) {
-	const origin = "https://site.example.com"
-	store := newMemStore()
-	store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2"}
-	answer := error(authz.ErrUnavailable)
-	h := &Handler{Store: store, MayShare: func(context.Context, *http.Request, int64, int64) error { return answer }}
-	s := &socket{h: h, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}
-	s.handle(t.Context(), announce(origin, wsID, Tool{Name: "t", Description: "d"}))
-	answer = authz.ErrForbidden
-	s.askAgain(t.Context())
-	s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: origin})
-	if _, ok := store.get(origin); !ok {
-		t.Error("removed another browser's share")
-	}
 }

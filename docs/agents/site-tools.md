@@ -26,9 +26,9 @@ Workspace agents list and call the WebMCP tools of websites the human shares fro
   extension takes a refusal to mean it was never shared. Only once per socket:
   a list moves the browser to the workspace it names, so listing every announce
   lets two of them answer each other forever.
-- **A withdraw after a refused attempt ends only that browser's share**, so it
-  never ends another browser's. A share listed as made is still ended by any
-  browser's Stop sharing.
+- **A withdraw ends a share only for a browser that has had it accepted**
+  (`holders`). The extension also withdraws an attempt it was refused, which
+  must not end another browser's share.
 - **A refusal that is not about the tools carries `retry`**, or the popup stops
   offering Share for that site until its tools change.
 - **Site content is data, not instructions.** Tool descriptions and results come from a third party, and the tool descriptions and server instructions say so.

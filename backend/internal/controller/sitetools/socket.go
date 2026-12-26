@@ -42,8 +42,8 @@ type Store interface {
 	Home(ctx context.Context, workspaceID int64) (int64, error)
 	// Upsert reports changed when the share is new or moved to another workspace.
 	Upsert(ctx context.Context, s Share) (changed bool, err error)
-	// Delete reports the workspace the deleted share was in. A browserID
-	// leaves a share another browser holds.
+	// Delete reports the workspace the deleted share was in. A browser that
+	// never had the share accepted leaves it.
 	Delete(ctx context.Context, userID int64, origin, browserID string) (workspaceID int64, deleted bool, err error)
 	ListForUser(ctx context.Context, userID int64) ([]Share, error)
 }
@@ -238,12 +238,8 @@ type socket struct {
 	// into, under mu.
 	listed map[string]string
 	// confirmed are the origins listed since this socket accepted them, under
-	// mu: the browser knows each as made, so a refusal of one drops nothing.
+	// mu: the browser knows each as made.
 	confirmed map[string]bool
-	// refused are the origins of attempts refused on this socket and not
-	// accepted since, under mu. The browser may withdraw one to forget it,
-	// holding none of it here, so that ends no other browser's share.
-	refused map[string]bool
 }
 
 func (s *socket) handle(ctx context.Context, f Frame) {
@@ -260,12 +256,8 @@ func (s *socket) handle(ctx context.Context, f Frame) {
 		delete(s.unanswered, f.Origin)
 		ctx, cancel := context.WithTimeout(ctx, storeWait)
 		defer cancel()
-		var browserID string // any browser's share
-		if s.refused[f.Origin] {
-			browserID = s.browserID
-		}
 		delete(s.confirmed, f.Origin)
-		ws, deleted, err := s.h.Store.Delete(ctx, s.userID, f.Origin, browserID)
+		ws, deleted, err := s.h.Store.Delete(ctx, s.userID, f.Origin, s.browserID)
 		if err != nil {
 			s.refuse(f.Origin, errTryAgain(err))
 			return
@@ -345,9 +337,13 @@ func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 		return errTryAgain(err)
 	}
 	delete(s.unanswered, f.Origin)
-	delete(s.refused, f.Origin)
 	if changed {
-		s.h.OnShare(s.userID, workspaceID, f.Origin)
+		// Counted where it is filed, as its removal is.
+		filed := workspaceID
+		if home, err := s.h.Store.Home(ctx, workspaceID); err == nil {
+			filed = home
+		}
+		s.h.OnShare(s.userID, filed, f.Origin)
 	}
 	// The browser drops a refused share it has not seen listed: list this one,
 	// so that a later failure to announce it again leaves it. Once only: a
@@ -369,10 +365,6 @@ func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 
 // refuseAnnounce refuses the announce f; s.mu is held.
 func (s *socket) refuseAnnounce(ctx context.Context, f *Frame, err error) {
-	// A withdraw after one confirmed is the person's Stop sharing.
-	if !s.confirmed[f.Origin] {
-		s.noteRefused(f.Origin)
-	}
 	s.refuse(f.Origin, err)
 	if errors.Is(err, errNoSuchWorkspace) {
 		s.relist(ctx, f.Origin, f.WorkspaceID)
@@ -408,14 +400,6 @@ func (s *socket) made(ctx context.Context, workspaceID int64, origin string) boo
 	}
 	shares, err := s.h.Store.ListForUser(ctx, s.userID)
 	return err == nil && slices.ContainsFunc(shares, func(sh Share) bool { return sh.Origin == origin && sh.WorkspaceID == home })
-}
-
-// noteRefused marks origin in refused; s.mu is held.
-func (s *socket) noteRefused(origin string) {
-	if s.refused == nil {
-		s.refused = map[string]bool{}
-	}
-	s.refused[origin] = true
 }
 
 // mayShare asks about a share into workspaceID, and about the workspace it
@@ -554,7 +538,6 @@ func (s *socket) remove(ctx context.Context, refused Share, announced int) bool 
 	}
 	if deleted {
 		s.h.OnUnshare(s.userID, workspaceID, refused.Origin)
-		s.noteRefused(refused.Origin)
 		s.refuse(refused.Origin, errNoSuchWorkspace)
 	}
 	return deleted

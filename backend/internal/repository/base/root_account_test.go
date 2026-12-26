@@ -34,6 +34,7 @@ const (
 // moves it.
 var otherIDs = map[string]string{
 	"id": "the row's own; users' is moved by name", "workspace_id": "a workspace", "fork_of_id": "a workspace",
+	"fork_workspace_id": "a workspace",
 	"created_by_workspace_id": "a workspace", "updated_by_workspace_id": "a workspace", "by_workspace_id": "a workspace",
 	"target_workspace_id": "a workspace", "team_workspace_id": "a team workspace", "team_id": "a Slack team",
 	"task_id": "a task", "parent_id": "a task", "trigger_id": "an event trigger", "event_id": "an event, or Slack's",
