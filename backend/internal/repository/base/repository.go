@@ -936,29 +936,27 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		// A public attachment link names its file, kept under the content
 		// workspace: this one, for its own tasks and its forks'.
 		workspaces := tx.Model(&model.Workspace{}).Select("id").Where("id = ? OR fork_of_id = ?", newID, newID)
-		if err := moveAttachmentLinks(tx, &model.Task{}, "id, id AS task_id, attachments",
-			tx.Where("workspace_id IN (?)", workspaces), oldID, newID); err != nil {
+		listed := tx.Model(&model.Task{}).Select("id, id AS task_id, attachments").Where("workspace_id IN (?)", workspaces)
+		if err := moveAttachmentLinks(tx, &model.Task{}, listed, oldID, newID); err != nil {
 			return err
 		}
 		tasks := tx.Model(&model.Task{}).Select("id").Where("workspace_id IN (?)", workspaces)
-		return moveAttachmentLinks(tx, &model.Message{}, "id, task_id, attachments, metadata",
-			tx.Where("task_id IN (?)", tasks), oldID, newID)
+		listed = tx.Model(&model.Message{}).Select("id, task_id, attachments, metadata").Where("task_id IN (?)", tasks)
+		return moveAttachmentLinks(tx, &model.Message{}, listed, oldID, newID)
 	})
 }
 
-// moveAttachmentLinks moves the links of the files listed in the rows of m's
-// table that match, from the workspace oldID to newID: in the list, and in
-// the card a message draws them in. columns are those it reads of each. Not
-// in SQL: a list is jsonb on Postgres, which has no text functions, and text
-// on SQLite, where REPLACE changes a file's name too.
-func moveAttachmentLinks(tx *gorm.DB, m any, columns string, match *gorm.DB, oldID, newID int64) error {
+// moveAttachmentLinks moves the file links in the rows listed reads of m's
+// table from the workspace oldID to newID. Not in SQL: the lists are jsonb on
+// Postgres, and REPLACE on SQLite's text changes file names too.
+func moveAttachmentLinks(tx *gorm.DB, m any, listed *gorm.DB, oldID, newID int64) error {
 	var rows []struct {
 		ID, TaskID            int64
 		Attachments, Metadata []byte
 	}
 	// NO KEY UPDATE: a list written meanwhile waits, a new message does not.
-	if err := tx.Model(m).Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select(columns).
-		Where(match).Where("attachments IS NOT NULL").Find(&rows).Error; err != nil {
+	if err := listed.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
+		Where("attachments IS NOT NULL").Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, rw := range rows {

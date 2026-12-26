@@ -123,7 +123,7 @@ jobs:
           go test ./internal/repository/slackevents/ ./internal/controller/slackevents/ ./internal/handler/slack/
           go test ./internal/service/scheduler/
           # Every test, not a list of names: one left off it runs on SQLite only.
-          # The skipped one reads the source, and the other job runs it.
+          # The skipped ones read the source, and the other job runs them.
           go test ./internal/repository/base/ -skip TestSQLTextIsConstant
           # The server started in a test, as an add-on's tests start it.
           go test ./addon/servertest/

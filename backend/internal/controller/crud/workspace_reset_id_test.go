@@ -96,6 +96,15 @@ func TestResetWorkspaceID_MovesTheWorkspaceAndTheFilesKeptUnderIt(t *testing.T) 
 		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 6, "a3")).Return(fileData, nil),
 		e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 6, "a3"), fileBase64).Return(nil),
 		e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(nil),
+		// Listed again under the new id: one was attached meanwhile.
+		e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetNewID).Return([]model.TaskAttachment{
+			{TaskID: 2, ID: "a1", MimeType: "image/png"},
+			{TaskID: 4, ID: "late", MimeType: "image/png"},
+		}, nil),
+		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 4, "late")).Return(fileData, nil),
+		e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 4, "late"), fileBase64).Return(nil),
+		e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetForkID).Return([]model.TaskAttachment{{TaskID: 6, ID: "a3", MimeType: "image/png"}}, nil),
+		// The late one's original stays.
 		e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 2, "a1")).Return(nil),
 		e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 6, "a3")).Return(nil),
 	)
@@ -201,4 +210,24 @@ func TestResetWorkspaceID_AFailedMoveRemovesTheCopiesAndKeepsTheOriginals(t *tes
 		t.Fatalf("the reset returned %v, want %v", err, errDB)
 	}
 	e.expectNoEvent(t)
+}
+
+// The rows have moved by then, so a file attached meanwhile that cannot be
+// copied fails nothing.
+func TestResetWorkspaceID_AFailedLateCopyStillResets(t *testing.T) {
+	e := newResetEnv(t)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+	gomock.InOrder(
+		e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}}, nil),
+		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil),
+		e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil),
+		e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(nil),
+		e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetNewID).Return(nil, errDB),
+		e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 2, "a1")).Return(nil),
+	)
+
+	if rs, err := e.reset(); err != nil || rs.ID != resetNewID {
+		t.Fatalf("the reset returned %+v, %v", rs, err)
+	}
 }
