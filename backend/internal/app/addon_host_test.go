@@ -784,7 +784,7 @@ func TestAddOnLiveTask(t *testing.T) {
 			t.Errorf("%s: %s in %d", c.e.Type, lt.Payload, lt.WorkspaceID)
 		}
 	}
-	if lt, _ := s.liveTask(ctx, addon.Event{Type: "task.deleted", WorkspaceID: 5, Resource: "task", ResourceID: 3}); string(lt.Payload) != `{"id":"`+monoflake.ID(3).String()+`"}` {
+	if lt, _ := s.liveTask(ctx, addon.Event{Type: "task.deleted", WorkspaceID: 5, Resource: "task", ResourceID: 3}); string(lt.Payload) != `{"id":"`+monoflake.ID(3).String()+`","workspaceId":"`+monoflake.ID(5).String()+`"}` {
 		t.Errorf("a delete carries %s", lt.Payload)
 	}
 	repo.err = entity.ErrNotFound
