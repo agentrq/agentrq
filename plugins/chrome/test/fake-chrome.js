@@ -169,8 +169,16 @@ export function fakeChrome({ windows = [], granted = ['https://app.agentrq.com/*
       create: (item) => void chrome.contextMenus.items.push(item),
     },
     commands: { onCommand: makeEvent() },
+    alarms: {
+      set: new Map(),
+      get: async (name) => chrome.alarms.set.get(name),
+      create: async (name, info) => void chrome.alarms.set.set(name, { name, ...info }),
+      clear: async (name) => chrome.alarms.set.delete(name),
+      onAlarm: makeEvent(),
+    },
     runtime: {
       onInstalled: makeEvent(),
+      onStartup: makeEvent(),
       onMessage: makeEvent(),
       openOptionsPage: async () => void calls.push(['runtime.openOptionsPage']),
       getURL: (path) => `chrome-extension://agentrq/${path}`,

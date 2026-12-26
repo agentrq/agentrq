@@ -484,9 +484,23 @@ To replace one yourself, or both at once (if the admin pages are closed, set
 | People, and root | Sign in again | Nothing to do |
 | Admins | Nothing to do | Nothing to do |
 | Machines (`agentrqd`) | Nothing to do | Nothing to do: they reconnect by themselves |
-| Agents, the supervisor's too | Nothing to do | Start each one again, from its workspace or with **Restart this session** on the machine's page. **Restart daemon** does not bring them back |
+| Agents on a machine, the supervisor's too | Nothing to do | Nothing to do: each starts again by itself once its machine connects, as a new session with the model and settings it had. What it was in the middle of is cut off |
+| Agents started by hand, without a machine | Nothing to do | Start each one again with the workspace's new setup |
 | MCP clients that signed in | Nothing to do | Sign in again. If the client is refused with `invalid redirect_uri`, as hosted ones are, remove it there and add it again |
 | MCP clients and scripts with a workspace token in their config | Nothing to do | Put a new token there, from the workspace |
+
+One exception at the upgrade to this release: if the new secret was saved on
+the earlier release, and the upgrade is the restart that applies it, the server
+cannot know which agents hold the former one. Start those by hand.
+
+If the machine drops again, the server keeps trying for an hour. An agent it
+cannot start again, such as one whose workspace has no folder any more or one
+over a limit, is named in the server's log by its workspace id with
+`could not start an agent again after`: start it from its workspace. A
+start lost on the way to the machine is not retried either. One that
+was launched by an earlier release comes back with its model and effort, and
+with the defaults for its mode and auto-compact window, which that release did
+not keep.
 
 A rollback of the config never brings back a secret that is blank or from a
 guide: it keeps the one in use.

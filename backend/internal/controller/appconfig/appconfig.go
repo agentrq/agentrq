@@ -65,6 +65,9 @@ type (
 		// a new server whose secrets are blank or an example from a guide, and
 		// gives one that has run before new ones.
 		Load(ctx context.Context) (config.Service, error)
+		// Stored is the yaml config with the stored blocks laid over it, as
+		// they are: nothing is seeded or brought up to date.
+		Stored(ctx context.Context) (config.Service, error)
 		// AddOnsOn records that the server runs with the add-ons reading
 		// blocks on: from here on Load leaves what they adopted as it is.
 		AddOnsOn(ctx context.Context, blocks []string) error
@@ -185,6 +188,10 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 		zlog.Warn().Str("block", block).Str("env", c.enabledEnv(block)).Str("reason", reason).
 			Msg("config: the add-on the env var turns on refuses its settings: the server starts without it")
 	}
+	return c.Stored(ctx)
+}
+
+func (c *controller) Stored(ctx context.Context) (config.Service, error) {
 	_, stored, err := c.stored(ctx)
 	if err != nil {
 		return nil, err

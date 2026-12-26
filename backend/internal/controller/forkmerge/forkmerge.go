@@ -48,6 +48,8 @@ type (
 		GetMachine(ctx context.Context, req entity.GetMachineRequest) (*entity.GetMachineResponse, error)
 		GetSession(ctx context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error)
 		MergeFork(ctx context.Context, req entity.MergeForkRequest) (*entity.MergeForkResponse, error)
+		RecordStopAsked(ctx context.Context, userID, sessionID string)
+		ForgetRestarts(ctx context.Context, userID, workspaceID, agent string)
 	}
 
 	// Servers holds the workspaces' MCP servers; the fork's goes with it.
@@ -147,6 +149,11 @@ func (m *Merger) folderMachines(ctx context.Context, rq entity.MergeForkRequest)
 // to say each is dead. Merging with one alive would leave it working, with its
 // token on disk, for a workspace that no longer exists.
 func (m *Merger) stopAgent(ctx context.Context, rq entity.MergeForkRequest) error {
+	// Again once they are stopped: one may have ended, and be waiting to be
+	// started again, since the first.
+	forget := func() { m.Crud.ForgetRestarts(ctx, rq.UserID, monoflake.ID(rq.WorkspaceID).String(), "") }
+	forget()
+	defer forget()
 	active, err := m.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
 		UserID:      rq.UserID,
 		WorkspaceID: monoflake.ID(rq.WorkspaceID).String(),
@@ -168,6 +175,7 @@ func (m *Merger) stopSession(ctx context.Context, rq entity.MergeForkRequest, s 
 	if mr, err := m.Crud.GetMachine(ctx, entity.GetMachineRequest{UserID: rq.UserID, MachineID: s.MachineID}); err == nil && mr.Machine.Name != "" {
 		machine = mr.Machine.Name
 	}
+	m.Crud.RecordStopAsked(ctx, rq.UserID, s.ID)
 	if err := machinectrl.KillSession(m.Machines, monoflake.IDFromBase62(s.MachineID).Int64(), s.ID); err != nil {
 		return entity.NewForkError(entity.ErrForkAgentRunning, "the fork's agent is on "+machine+
 			", which is offline — stop it from the machine page or bring the machine back")

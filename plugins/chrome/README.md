@@ -21,7 +21,7 @@ opened full size in a tab when you want the room.
 | Use a self-hosted server | Right-click → **Options** |
 | Open your account's region | Right-click → **Options** → **Region**, shown when the server has regions |
 | Let your agents use a website | Turn on detection in the popup, then **Share** the site you are on |
-| Stop sharing a website | **Stop sharing** in the popup, or **Stop** in Options → **Shared websites** |
+| Stop sharing a website | **Stop sharing** in the popup, or **Stop** in Options → **Shared websites**. Offline, it is sent once the server can be reached and you are signed in to the same account, tried for up to 30 days and after that whenever that account next connects. It then also ends a share of that site made meanwhile in another browser of yours; share it there again |
 
 Chrome stops a popup at 800×600 and closes it when you click elsewhere, so the
 popup is 440×600; full size is the way to more.
@@ -82,7 +82,8 @@ however signed in the browser is. A self-hosted server's access is asked for
 when you save it in Options, and given back when you switch away; so is a
 region's, since choosing a region saves that region's address. The other
 permissions are `contextMenus` for the right-click menu, `storage` for your
-settings and shared sites, `scripting` and `tabs` for site tools: to add
+settings and shared sites, `alarms` to deliver a Stop sharing that could not
+reach the server, `scripting` and `tabs` for site tools: to add
 the detection script to pages once you allow it, and to find, and reopen, the
 tab a call needs, and `debugger` for page tools. Chrome cannot ask for
 `debugger` later, so it is on the install prompt; it attaches only to a tab of a

@@ -79,6 +79,12 @@ Shows the user's AgentRQ workspace (a task manager for AI agents) in the toolbar
 
 **Permission justifications:**
 
+`alarms`
+
+```
+When the user stops sharing a website while their AgentRQ server cannot be reached, wakes the extension every five minutes until the server has been told, for 30 days at most, and is removed then. It is used for nothing else.
+```
+
 `contextMenus`
 
 ```
@@ -100,7 +106,7 @@ Only after the user turns on website-tool detection (which grants the optional a
 `storage`
 
 ```
-Stores the address of the user's AgentRQ server (app.agentrq.com by default, or a self-hosted server entered in Options), so the popup knows which server to show, and the list of websites the user has shared with an AgentRQ workspace, with each one's last address and tool list, so sharing survives a browser restart.
+Stores the address of the user's AgentRQ server (app.agentrq.com by default, or a self-hosted server entered in Options), so the popup knows which server to show, and the list of websites the user has shared with an AgentRQ workspace, with each one's last address and tool list, so sharing survives a browser restart. It also records which server and AgentRQ account id each was shared under, and any Stop sharing not yet delivered, so that it reaches that account only.
 ```
 
 `tabs`
@@ -112,7 +118,7 @@ Finds the tab of a shared website that an agent's tool call should run in, reads
 **Host permission** (the dashboard asks once, for all of them):
 
 ```
-The popup shows the AgentRQ web app from app.agentrq.com in a frame. Chrome sends the user's existing AgentRQ sign-in cookie to that frame only when the extension has access to the site; without it the app would always appear signed out. The extension also calls app.agentrq.com/api/v1/auth/user to check whether the user is signed in, so it can offer sign-in in a tab (Google and GitHub sign-in pages cannot load inside a frame). It reads only the response status, never its content, and accesses no other site. Access to a self-hosted AgentRQ server is optional: it is requested only when the user saves that server's address in Options, only for that one origin, and removed when they switch away.
+The popup shows the AgentRQ web app from app.agentrq.com in a frame. Chrome sends the user's existing AgentRQ sign-in cookie to that frame only when the extension has access to the site; without it the app would always appear signed out. The extension also calls app.agentrq.com/api/v1/auth/user to check whether the user is signed in, so it can offer sign-in in a tab (Google and GitHub sign-in pages cannot load inside a frame). For that it reads only the response status. While a Stop sharing waits to be delivered it also reads the account id in the response, to send it to the account that shared the site and no other. It accesses no other site. Access to a self-hosted AgentRQ server is optional: it is requested only when the user saves that server's address in Options, only for that one origin, and removed when they switch away.
 
 Access to all sites is optional too, and off until the user turns on website-tool detection in the popup or Options. With it the extension runs a script in each page's top frame that only detects whether the page registers WebMCP tools (document.modelContext.registerTool), and shows a count on the toolbar icon. Nothing about any site is sent until the user shares that site with an AgentRQ workspace; then only that one site's tool list, its last address, and the results of tool calls the user's agents make are sent to the user's own AgentRQ server. Turning detection off in Options removes the access.
 ```
@@ -135,7 +141,8 @@ gets a listing rejected. Tick:
 
 Leave the rest unticked. Authentication information in particular: the browser
 keeps the sign-in cookie, and the extension's code never reads it; its sign-in
-check looks only at the HTTP status. Detection itself sends nothing: a site is
+check looks only at the HTTP status, and a waiting Stop sharing only at the
+account id. Detection itself sends nothing: a site is
 collected from only once the user shares it. The privacy policy must cover the
 five ticked kinds, because the store checks that the two agree.
 

@@ -440,6 +440,8 @@ func (f *fakeLaunchCrud) CreateSession(ctx context.Context, req entity.CreateSes
 	}}, nil
 }
 
+func (f *fakeLaunchCrud) ForgetRestarts(context.Context, string, string, string) {}
+
 func (f *fakeLaunchCrud) RecordTelemetry(ctx context.Context, rq entity.RecordTelemetryRequest) error {
 	if f.recordTelemetryFunc == nil {
 		return nil

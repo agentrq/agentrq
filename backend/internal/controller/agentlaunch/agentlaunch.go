@@ -46,6 +46,10 @@ type (
 		UpdateSessionState(ctx context.Context, req entity.UpdateSessionStateRequest) error
 		RecordTelemetry(ctx context.Context, rq entity.RecordTelemetryRequest) error
 		RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
+		RecordStopAsked(ctx context.Context, userID, sessionID string)
+		ClaimRestart(ctx context.Context, sessionID, holder string, hold time.Duration) (bool, error)
+		ReleaseRestart(ctx context.Context, sessionID, holder string)
+		ForgetRestarts(ctx context.Context, userID, workspaceID, agent string)
 		RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error
 		CountRunningAgents(ctx context.Context, userID string) (int, error)
 	}
@@ -76,6 +80,11 @@ type (
 		// ACPEnabled says whether this server offers native ACP of a version
 		// ("1"). Nil offers none.
 		ACPEnabled func(version string) bool
+		// TokenKey is the fingerprint of the secret Tokens signs with, kept
+		// on each session.
+		TokenKey string
+		// AgainWait and AgainPoll are StartAgain's; zero, its defaults.
+		AgainWait, AgainPoll time.Duration
 		// License limits the agents one account runs at once; nil, none.
 		License license.Limiter
 
@@ -137,6 +146,12 @@ func busy(message string) error { return entity.NewLaunchError(entity.ErrLaunchB
 // that can refuse does so before a session row exists or a frame is sent, so a
 // refused launch leaves nothing behind to clean up.
 func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessionResponse, error) {
+	return l.launch(ctx, rq, nil)
+}
+
+// launch is Launch, asking wanted, when set, once the session's row is there
+// whether to start it still: nil to go on.
+func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) (*entity.CreateSessionResponse, error) {
 	workspaceID := monoflake.IDFromBase62(rq.WorkspaceID).Int64()
 	machineID := monoflake.IDFromBase62(rq.MachineID).Int64()
 	if workspaceID == 0 || machineID == 0 {
@@ -341,11 +356,25 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 		Effort:      rq.Effort,
 		Cols:        rq.Cols,
 		Rows:        rq.Rows,
+
+		Autocompact:     rq.Autocompact,
+		Mode:            rq.Mode,
+		AllowUnverified: rq.AllowUnverified,
+		TokenKey:        l.TokenKey,
+		Restart:         wanted != nil,
 	})
 	if err != nil {
 		return nil, err
 	}
 	start.SessionID = uint64(monoflake.IDFromBase62(session.Session.ID).Int64())
+
+	// A stop before the row was there could not find it; a later one does.
+	if wanted != nil {
+		if err := wanted(); err != nil {
+			l.markSessionFailed(machineID, session.Session.ID, "not started: "+err.Error())
+			return nil, err
+		}
+	}
 
 	if err := l.sendStart(machineID, start); err != nil {
 		// The row exists and the daemon never heard about it. Marking it
@@ -357,13 +386,20 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 			Msg("[launch] could not reach the machine")
 		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
 	}
-	auditedFor(ctx, audit.MachineTerminalStart, rq.UserID).Str("workspace_id", rq.WorkspaceID).Str("machine_id", rq.MachineID).
-		Str("session_id", session.Session.ID).Str("kind", rq.Kind).Msg("terminal started")
+	// This one stands in for any still waiting to be started again.
+	l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, key.agent)
+	line := auditedFor(ctx, audit.MachineTerminalStart, rq.UserID).Str("workspace_id", rq.WorkspaceID).Str("machine_id", rq.MachineID).
+		Str("session_id", session.Session.ID).Str("kind", rq.Kind)
+	if wanted != nil {
+		line = line.Str("cause", "secret_replaced")
+	}
+	line.Msg("terminal started")
 
 	// Counted on the frame actually being sent, not on the request coming
 	// in: a launch refused above never reached a machine, and a launch that
 	// timed out here is a delivery failure, not a spin-up.
-	if launchAction, ok := launchAction(rq.Kind); ok {
+	// A restart is nobody's launch.
+	if launchAction, ok := launchAction(rq.Kind); ok && wanted == nil {
 		if err := l.Crud.RecordTelemetry(ctx, entity.RecordTelemetryRequest{
 			Action:      launchAction,
 			WorkspaceID: workspaceID,
@@ -477,6 +513,11 @@ func (l *Launcher) Stop(ctx context.Context, rq StopRequest) (*entity.SessionVie
 	if monoflake.IDFromBase62(rq.WorkspaceID).Int64() == 0 {
 		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace to stop its agent")
 	}
+	// One waiting to be started again is stopped too: nothing shows it running.
+	// And again once every session is asked: one may have ended, and be
+	// waiting, since the first.
+	l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, rq.Agent)
+	defer l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, rq.Agent)
 	// Scoped to the caller, so another account's workspace reads as nothing
 	// running rather than as a refusal that says it exists.
 	active, err := l.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
@@ -503,6 +544,7 @@ func (l *Launcher) Stop(ctx context.Context, rq StopRequest) (*entity.SessionVie
 // the stop once the request is on its way.
 func (l *Launcher) stopSession(ctx context.Context, userID string, session *entity.SessionView) error {
 	machineID := monoflake.IDFromBase62(session.MachineID).Int64()
+	l.Crud.RecordStopAsked(ctx, userID, session.ID)
 	if err := machinectrl.KillSession(l.Machines, machineID, session.ID); err != nil {
 		switch {
 		case errors.Is(err, machinectrl.ErrNoConnections):
