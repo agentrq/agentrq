@@ -109,6 +109,12 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 		}
 	}
 
+	if req.Task.ParentID != 0 {
+		if err := c.repository.CheckTaskOwner(ctx, req.Task.ParentID, userID); err != nil {
+			return nil, notFoundAs("parent task", err)
+		}
+	}
+
 	// The supervisor's task is put down to the supervisor workspace, if the
 	// account has one.
 	ctx, createdByWorkspaceID, err := c.asSupervisor(ctx, req.BySupervisor, userID)

@@ -312,6 +312,38 @@ func TestCountRuns(t *testing.T) {
 	})
 }
 
+func TestCheckTaskOwner(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		mustCreate(t, db, &model.Task{ID: 1, UserID: 10, WorkspaceID: 1}, &model.Task{ID: 2, UserID: 20, WorkspaceID: 2})
+		for id, want := range map[int64]error{1: nil, 2: ErrNotFound, 3: ErrNotFound} {
+			if err := r.CheckTaskOwner(context.Background(), id, 10); !errors.Is(err, want) {
+				t.Errorf("task %d: %v, want %v", id, err, want)
+			}
+		}
+	})
+}
+
+// Only a run holds its schedule back: a task filed under it is dated off the
+// minute.
+func TestSystemCheckTaskExists(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		minute := time.Date(2026, 1, 1, 9, 30, 0, 0, time.UTC)
+		filed := &model.Task{ID: 1, UserID: 10, WorkspaceID: 1, ParentID: 9, Status: "notstarted", CreatedAt: minute.Add(time.Millisecond)}
+		mustCreate(t, db, filed)
+		for _, want := range []bool{false, true} {
+			got, err := r.SystemCheckTaskExists(context.Background(), 1, 9, "notstarted")
+			if err != nil || got != want {
+				t.Errorf("a run exists: %v, %v, want %v", got, err, want)
+			}
+			if !want {
+				mustCreate(t, db, &model.Task{ID: 2, UserID: 10, WorkspaceID: 1, ParentID: 9, Status: "notstarted", CreatedAt: minute})
+			}
+		}
+	})
+}
+
 // Two servers starting on one database at once both record the older files.
 func TestClaimFlatAttachments_TwoStartsAtOnce(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {

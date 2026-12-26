@@ -292,7 +292,7 @@ func testRepository_SystemGetters(t *testing.T, in func(*gorm.DB, Repository) Re
 	repo = in(db, repo)
 	mustCreate(t, db,
 		&model.Task{ID: 1, WorkspaceID: crudWS, UserID: crudUser, Status: "cron", ParentID: 0},
-		&model.Task{ID: 2, WorkspaceID: crudWS, UserID: crudUser, Status: "notstarted", ParentID: 1},
+		&model.Task{ID: 2, WorkspaceID: crudWS, UserID: crudUser, Status: "notstarted", ParentID: 1, CreatedAt: time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)},
 		&model.Message{ID: 11, TaskID: 1, UserID: crudUser, Text: "hi"},
 		&model.User{ID: crudUser, Email: "a@example.com", Name: "A"},
 	)
