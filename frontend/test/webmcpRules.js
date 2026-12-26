@@ -56,12 +56,15 @@ export function recordingApi() {
     {
       get: (_target, method) => (...args) => {
         calls.push({ method, args });
-        return Promise.resolve({ ok: true });
+        return Promise.resolve(ANSWERS[method] ?? { ok: true });
       },
     }
   );
   return { stub, calls };
 }
+
+// What a tool reads before it writes: without it, it stops at the read.
+const ANSWERS = { fetchEventTriggers: { eventTriggers: [{ id: EVERY_FIELD.triggerId }] } };
 
 /**
  * The API functions a catalogue's tools call: each tool driven with every
