@@ -643,11 +643,15 @@ describe('updateScheduledTask', () => {
     expect(tool.inputSchema.required).toEqual(['workspaceId', 'taskId']);
   });
 
-  it('turns unprompted commands off when it is handed to a human, unless told otherwise', async () => {
-    const { tool, calls } = withTask({ assignee: 'agent', allowAllCommands: true });
-    await tool.execute({ ...input, assignee: 'human' }, {});
-    await tool.execute({ ...input, assignee: 'human', allowAllCommands: true }, {});
+  it.each([['agent', 'human'], ['human', 'agent']])('turns unprompted commands off when it goes from %s to %s, unless told otherwise', async (from, to) => {
+    const { tool, calls } = withTask({ assignee: from, allowAllCommands: true });
+    await tool.execute({ ...input, assignee: to }, {});
+    await tool.execute({ ...input, assignee: to, allowAllCommands: true }, {});
     expect(calls.filter((c) => c.method === 'updateScheduledTask').map((c) => c.args[6])).toEqual([false, true]);
+  });
+
+  it('says that a task without a schedule is started once', () => {
+    expect(withTask({}).tool.description).toContain('an empty cronSchedule makes it a one-time task, which its agent then starts');
   });
 
   it('sends no choice for a task that has none', async () => {
@@ -701,12 +705,14 @@ describe('updateEventTrigger', () => {
     expect(moved).toMatchObject({ targetKind: 'card', targetId: 'b2' });
   });
 
-  // Only an agent runs commands, and handing it back must not turn them on again unasked.
-  it('turns unprompted commands off when it is handed to a human, unless told otherwise', async () => {
+  // Whoever it goes to, nobody turned them on for that one.
+  it('turns unprompted commands off when its assignee changes, unless told otherwise', async () => {
     const [, , handed] = await update({ triggerId: 'tr3', assignee: 'human' });
     expect(handed).toEqual({ ...agents, assignee: 'human', allowAllCommands: false });
     const [, , told] = await update({ triggerId: 'tr3', assignee: 'human', allowAllCommands: true });
     expect(told.allowAllCommands).toBe(true);
+    const [, , back] = await update({ triggerId: 'tr1', assignee: 'agent' });
+    expect(back).toEqual({ ...stored, assignee: 'agent', allowAllCommands: false });
     const [, , renamed] = await update({ triggerId: 'tr3', title: 'New' });
     expect(renamed.allowAllCommands).toBe(true);
   });

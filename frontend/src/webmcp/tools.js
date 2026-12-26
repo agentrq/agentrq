@@ -120,9 +120,11 @@ const GIT_WRITES = (api) => ({
   stop: ({ workspaceId }) => api.deleteGitSync(workspaceId),
 })
 
-// Only an agent runs commands: what goes from an agent to a human stops running
-// them unprompted, so handing it back does not start that again unasked.
-const handedOver = (stored, given) => (given.assignee === 'human' && stored.assignee !== 'human' ? { allowAllCommands: false } : {})
+// What changes hands stops running commands unprompted unless the call says
+// otherwise: only an agent runs them, and a human's work can carry the switch
+// from a default its form does not show.
+const handedOver = (stored, given) =>
+  (given.assignee && given.assignee !== (stored.assignee || 'agent') ? { allowAllCommands: false } : {})
 
 /** One action of a grouped tool: its `api.js` call, and what it needs. */
 function dispatch(actions, toolName) {
@@ -1097,7 +1099,8 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       name: 'updateScheduledTask',
       description:
         'Change the template of a recurring task — what each future run will be given. ' +
-        'A field left out is kept; an empty body or cronSchedule clears it. ' +
+        'A field left out is kept, but a new assignee turns allowAllCommands off unless it is given. ' +
+        'An empty body clears it; an empty cronSchedule makes it a one-time task, which its agent then starts: to stop it, delete it. ' +
         'The cron schedule must stay hourly at coarsest.',
       properties: {
         workspaceId: WORKSPACE_ID,
@@ -1443,7 +1446,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
     }),
     tool({
       name: 'updateEventTrigger',
-      description: 'Change what a trigger creates, and where: workspaceId for a task' + WEBMCP.triggerUpdateText + '. A field left out is kept; an empty body, cronSchedule or emitEventId clears it.',
+      description: 'Change what a trigger creates, and where: workspaceId for a task' + WEBMCP.triggerUpdateText + '. A field left out is kept, but a new assignee turns allowAllCommands off unless it is given; an empty body, cronSchedule or emitEventId clears it.',
       properties: {
         eventId: str('The event the trigger belongs to.'),
         triggerId: str('The trigger being changed.'),
