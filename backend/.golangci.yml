@@ -415,6 +415,14 @@ linters:
         - pattern: ^gorm\.DB\.(Raw|Exec|Find|FindInBatches|First|FirstOrCreate|FirstOrInit|Last|Take|Create|CreateInBatches|Save|Update|Updates|UpdateColumn|UpdateColumns|Delete|Count|Pluck|Scan|ScanRows|Row|Rows|Association|AutoMigrate|Migrator)$
           pkg: ^gorm\.io/gorm$
           msg: "a query belongs in a repository"
+        # The same query through gorm's generic form, gorm.G[T](db).
+        - pattern: ^gorm\.G$
+          pkg: ^gorm\.io/gorm$
+          msg: "a query belongs in a repository"
+        # And the one db.DB() gives, which needs no import of database/sql.
+        - pattern: ^sql\.(DB|Tx|Conn|Stmt)\.(Exec|Query|QueryRow|Prepare)(Context)?$
+          pkg: ^database/sql$
+          msg: "a query belongs in a repository"
         - pattern: ^errors\.New$
           msg: "errors are constants: type err string; const ErrX err = \"...\", and fmt.Errorf(\"%w: ...\", ErrX, v) for detail"
 
