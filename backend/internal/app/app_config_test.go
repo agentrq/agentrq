@@ -273,15 +273,28 @@ func TestLoadErrors(t *testing.T) {
 		for _, want := range []string{
 			"cannot decrypt it with auth.secretsEncryptionKey",
 			"was encrypted with another key",
-			"If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back",
+			"If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back, or empty it if there was none",
 			"keep the new key, set AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY to the backup's key, start the server and run agentrq rekey",
 		} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("Load does not say %q: %v", want, err)
 			}
 		}
-		if strings.Contains(err.Error(), another[:8]) || strings.Contains(err.Error(), testTokenKey[:8]) {
-			t.Error("the refusal shows a key")
+		if strings.Contains(err.Error(), "secretsEncryptionOtherKey") {
+			t.Errorf("there is no other key to have tried: %v", err)
+		}
+
+		// A wrong other key is said to have been tried.
+		wrong := ownKey(t)
+		t.Setenv(otherKeyEnv, wrong)
+		_, errBoth := Load(bundledConfig(t))
+		if errBoth == nil || !strings.Contains(errBoth.Error(), "cannot decrypt it with auth.secretsEncryptionKey or auth.secretsEncryptionOtherKey") {
+			t.Fatalf("Load with a wrong other key: %v", errBoth)
+		}
+		for _, key := range []string{testTokenKey, another, wrong} {
+			if strings.Contains(err.Error()+errBoth.Error(), key[:8]) {
+				t.Error("a refusal shows a key")
+			}
 		}
 	})
 

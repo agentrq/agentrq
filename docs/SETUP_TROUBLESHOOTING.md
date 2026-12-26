@@ -153,7 +153,8 @@ v0.29.0, if it was blank or an example from a guide. The log line then says
 up to v0.28.2) is not exactly 32 bytes, or what the database stores was
 encrypted with another key.
 
-**Solution**:
+**Solution**: with the key under both names, remove
+`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`. For the rest:
 
 - The key was changed by mistake: put the earlier value back in `.env`, under
   the new name only, and run `docker compose up -d`. If none was set before,
