@@ -20,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 type err string
@@ -122,6 +123,8 @@ func (c *Checker) Watch(ctx context.Context, also <-chan struct{}, ask func(ctx 
 	}
 	out := make(chan struct{})
 	go func() {
+		// Closed: a connection nothing asks about any more is not left open.
+		defer recovery.Log("checking an open connection", func() { close(out) })
 		t := time.NewTicker(cmp.Or(c.every, recheckEvery))
 		defer t.Stop()
 		for {

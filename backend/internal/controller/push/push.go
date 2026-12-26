@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
@@ -191,6 +192,7 @@ func (c *controller) Start(ctx context.Context) error {
 }
 
 func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
+	defer recovery.Log("[push] handling an event")
 	ws, err := c.repo.SystemGetWorkspace(ctx, ev.WorkspaceID)
 	if err != nil {
 		unread(err, "workspace", ev.WorkspaceID)

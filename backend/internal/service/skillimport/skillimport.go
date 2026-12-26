@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 )
 
@@ -953,6 +954,7 @@ func (s *service) readEntries(ctx context.Context, repo, ref, prefix string, ent
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
+			defer recovery.Into(&errs[n], "skill import: reading a file")
 			content, err := s.readRaw(ctx, repo, ref, prefix+entries[i].path)
 			entries[i].content, entries[i].unread, errs[n] = content, false, err
 			if n := int64(len(content)); n > fileLimit(entries[i].path) {

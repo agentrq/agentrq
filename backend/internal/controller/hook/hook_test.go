@@ -41,7 +41,13 @@ type repo struct {
 	notCreated bool
 }
 
-func (r *repo) err(name string) error { return r.fail[name] }
+// err is what the method name is set to answer: errPanic panics instead.
+func (r *repo) err(name string) error {
+	if errors.Is(r.fail[name], errPanic) {
+		panic("boom")
+	}
+	return r.fail[name]
+}
 
 func (r *repo) CreateHook(ctx context.Context, h model.Hook) (bool, error) {
 	if err := r.err("CreateHook"); err != nil || r.notCreated {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -156,7 +157,7 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 		}
 		ps.moveCall(call, linkID)
 		wait(call.p.RequestID)
-		go ps.recheckAllowAll(context.WithoutCancel(ctx), call)
+		recovery.Go("mcp: rechecking allow all", func() { ps.recheckAllowAll(context.WithoutCancel(ctx), call) })
 		return call.p.RequestID, ""
 	case c.Status == "pending":
 		given = call.answer.Behavior

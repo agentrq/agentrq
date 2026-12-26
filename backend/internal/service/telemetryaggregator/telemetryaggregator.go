@@ -11,6 +11,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 const (
@@ -76,6 +77,7 @@ func (a *aggregator) tick(ctx context.Context, now time.Time) {
 
 // runHourly aggregates the hour that just ended: [now-1h, now).
 func (a *aggregator) runHourly(ctx context.Context, now time.Time) {
+	defer recovery.Log("telemetryaggregator: runHourly")
 	periodStart := now.Add(-time.Hour)
 	periodEnd := now
 
@@ -97,6 +99,7 @@ func (a *aggregator) runHourly(ctx context.Context, now time.Time) {
 
 // runDaily aggregates the day that just ended: [today's midnight - 24h, today's midnight).
 func (a *aggregator) runDaily(ctx context.Context, now time.Time) {
+	defer recovery.Log("telemetryaggregator: runDaily")
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	periodStart := todayStart.AddDate(0, 0, -1)
 	periodEnd := todayStart
@@ -125,6 +128,7 @@ func (a *aggregator) runDaily(ctx context.Context, now time.Time) {
 // the day it ran, not the month, so this daily re-run is never blocked by its
 // own earlier claims.
 func (a *aggregator) runMonthly(ctx context.Context, now time.Time) {
+	defer recovery.Log("telemetryaggregator: runMonthly")
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	yesterday := todayStart.AddDate(0, 0, -1)
 	periodStart := time.Date(yesterday.Year(), yesterday.Month(), 1, 0, 0, 0, 0, time.UTC)

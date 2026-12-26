@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // rpcMessage is one JSON-RPC 2.0 message in either direction.
@@ -237,6 +239,9 @@ func (p *peer) serve(msg rpcMessage) {
 			p.mu.Unlock()
 			cancel(nil)
 		}()
+		defer recovery.Log("acp: an agent's request", func() {
+			p.reply(msg.ID, nil, &rpcError{Code: codeInternalError, Message: recovery.ErrPanicked.Error()})
+		})
 		result, rerr := p.h.request(ctx, msg.Method, msg.Params)
 		if errors.Is(context.Cause(ctx), errCancelledByAgent) {
 			result, rerr = nil, &rpcError{Code: codeCancelled, Message: "request cancelled"}

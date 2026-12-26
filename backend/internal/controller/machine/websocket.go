@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -223,12 +224,25 @@ func (h *Handler) run(s *Session, ws *websocket.Conn, conn *wsConn) {
 	}
 }
 
+// writePing writes one ping, false once the connection is closed or gone.
+func (c *wsConn) writePing(ws *websocket.Conn) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	_ = ws.SetWriteDeadline(time.Now().Add(writeWait))
+	return ws.WriteMessage(websocket.PingMessage, nil) == nil
+}
+
 // ping keeps the connection warm and notices a daemon that has gone silent.
 //
 // A TCP connection to a machine that has been unplugged stays open on this
 // side indefinitely; the ping is what turns that into a read deadline that
 // eventually fires.
 func (h *Handler) ping(ctx context.Context, conn *wsConn, ws *websocket.Conn) {
+	// Closed, so the daemon connects again rather than going unpinged.
+	defer recovery.Log("[machine] pinging a machine", func() { _ = ws.Close() })
 	t := time.NewTicker(pingPeriod)
 	defer t.Stop()
 	for {
@@ -236,19 +250,9 @@ func (h *Handler) ping(ctx context.Context, conn *wsConn, ws *websocket.Conn) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			conn.mu.Lock()
-			closed := conn.closed
-			if !closed {
-				_ = ws.SetWriteDeadline(time.Now().Add(writeWait))
-				err := ws.WriteMessage(websocket.PingMessage, nil)
-				conn.mu.Unlock()
-				if err != nil {
-					return
-				}
-				continue
+			if !conn.writePing(ws) {
+				return
 			}
-			conn.mu.Unlock()
-			return
 		}
 	}
 }

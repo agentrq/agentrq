@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 const errConnectionClosed err = "connection closed"
@@ -161,7 +162,7 @@ func (s *Server) Connect(ctx context.Context, t Transport, _ *ServerSessionOptio
 	ss := newServerSession(s, conn.SessionID(), out, s.versions)
 	out.session = ss
 	s.addSession(ss)
-	go out.serve()
+	recovery.Go("mcp: serving a connection", out.serve)
 	return ss, nil
 }
 
@@ -201,7 +202,7 @@ func (o *connOutbound) serve() {
 				_ = o.send(ctx, o.session.handleCall(ctx, m))
 				continue
 			}
-			go func() { _ = o.send(ctx, o.session.handleCall(ctx, m)) }()
+			recovery.Go("mcp: answering a call", func() { _ = o.send(ctx, o.session.handleCall(ctx, m)) })
 		}
 	}
 }
@@ -247,7 +248,7 @@ func (c *Client) Connect(ctx context.Context, t Transport, _ *ClientSessionOptio
 		return nil, err
 	}
 	cs := &ClientSession{client: c, conn: conn, pending: map[jsonrpc.ID]chan *jsonrpc.Response{}, done: make(chan struct{})}
-	go cs.serve()
+	recovery.Go("mcp: reading from a server", cs.serve)
 
 	var disc DiscoverResult
 	discover := &DiscoverParams{Meta: cs.identity(ProtocolVersion20260728)}

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"io"
 	"net/http"
 	"sort"
@@ -133,12 +134,19 @@ func (c *Catalogue) Load(ctx context.Context) ([]byte, error) {
 	return body, nil
 }
 
-func (c *Catalogue) refresh(ctx context.Context, done chan struct{}) {
+// read fetches the catalogue and encodes it. A panic is an error, so those
+// waiting on the refresh are still told.
+func (c *Catalogue) read(ctx context.Context) (body []byte, err error) {
+	defer recovery.Into(&err, "acp registry: reading the catalogue")
 	agents, err := c.fetch(ctx)
-	var body []byte
-	if err == nil {
-		body = c.encode(agents)
+	if err != nil {
+		return nil, err
 	}
+	return c.encode(agents), nil
+}
+
+func (c *Catalogue) refresh(ctx context.Context, done chan struct{}) {
+	body, err := c.read(ctx)
 
 	c.mu.Lock()
 	if err == nil {

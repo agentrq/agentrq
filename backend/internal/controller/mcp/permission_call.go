@@ -14,6 +14,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -30,6 +31,9 @@ type permissionCall struct {
 	row    int64                    // its tool_calls row, 0 for none
 	answer entity.PermissionVerdict // no Behavior: none yet
 	marked bool                     // its card says that answer, written here
+	// refused says that answer is the server's no to a request nobody was
+	// shown: asked again, it is put to the person instead.
+	refused bool
 
 	// Under the server's callsMu.
 	taskID  int64
@@ -206,16 +210,42 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 // meanwhile, and it is a new question now.
 func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, taskID int64, p agentlink.PermissionRequest, client clientIdentity) (anew bool) {
 	call, ask, filed, older := ps.fileCall(sessionID, taskID, p)
+	asked, anew := ps.askFiled(ctx, call, ask, filed, older, client)
+	if asked {
+		// For a switch to allow-all made on another server meanwhile.
+		ps.recheckAllowAll(ctx, call)
+	}
+	return anew
+}
+
+// askFiled puts one asking of a filed call, and unlocks the call: asked reports
+// that a person was asked, anew what fileAndAsk answers. A panic must leave
+// neither the lock held, which every answer for the task would wait on, nor the
+// agent waiting on a card nobody was shown.
+func (ps *WorkspaceServer) askFiled(ctx context.Context, call *permissionCall, ask int, filed bool, older []*permissionCall, client clientIdentity) (asked, anew bool) {
+	locked, done := filed, false
+	defer func() {
+		if !locked {
+			return
+		}
+		defer call.unlock()
+		if !done {
+			ps.askCut(ctx, call, ask)
+		}
+	}()
 	for _, c := range older {
 		// Even as the connection ends: its card would stay open for good.
 		ps.closeCall(context.WithoutCancel(ctx), c)
 	}
 	if !filed {
-		zlog.Info().Str("request_id", p.RequestID).Str("session_id", sessionID).Msg("permission request asked again; its answer goes to the new session")
+		zlog.Info().Str("request_id", call.p.RequestID).Msg("permission request asked again; its answer goes to the new session")
 		call.lock(nil)
+		locked = true
 		ps.endIfSettled(ctx, call)
+		if call.refused {
+			call.refused, call.answer = false, entity.PermissionVerdict{}
+		}
 	}
-	asked := false
 	switch _, asks := ps.waitsOn(call); {
 	case asks != ask: // asked once more since, and that one goes on
 	case call.end == callClosed:
@@ -226,12 +256,73 @@ func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, tas
 	default:
 		asked = ps.askCall(ctx, call, client)
 	}
-	call.unlock()
-	if asked {
-		// For a switch to allow-all made on another server meanwhile.
-		ps.recheckAllowAll(ctx, call)
+	done = true
+	return asked, anew
+}
+
+// askCut settles a call that a panic cut short as it was asked: it waits on its
+// card when that was posted, and is refused otherwise, nobody having been asked.
+// The caller has its lock.
+func (ps *WorkspaceServer) askCut(ctx context.Context, call *permissionCall, ask int) {
+	defer recovery.Log("mcp: ending a permission request cut short")
+	if _, asks := ps.waitsOn(call); asks != ask || call.end != callOpen {
+		return // asked once more since, or settled
 	}
-	return anew
+	taskID, cardID := ps.cardPlace(call)
+	if cardID == 0 && taskID != 0 {
+		// The card may be stored, its id lost with the panic.
+		if t, err := ps.getTask(ctx, taskID); err == nil {
+			cardID = openCard(t, call.p)
+			ps.placeCall(call, taskID, cardID)
+		}
+	}
+	if call.answer.Behavior == "" {
+		if cardID != 0 {
+			return
+		}
+		ps.refuseCut(ctx, call, taskID)
+	}
+	_ = ps.giveAnswer(ctx, call)
+}
+
+// refuseCut has the server refuse a call that nobody was shown, since an agent
+// must never run what nobody allowed. Nothing records it as a person's no: the
+// row says cancelled, and the task and the agent are told whose no it is.
+func (ps *WorkspaceServer) refuseCut(ctx context.Context, call *permissionCall, taskID int64) {
+	call.answer, call.refused = entity.PermissionVerdict{Behavior: "deny"}, true
+	if call.row != 0 {
+		ps.markRow(ctx, call.row, "cancelled")
+		call.row = 0
+	}
+	ps.tellRefused(ctx, call, taskID)
+}
+
+// tellRefused says on the task, and to the asking agent, that the server's
+// failure refused its request. A verdict carries no words of its own.
+func (ps *WorkspaceServer) tellRefused(ctx context.Context, call *permissionCall, taskID int64) {
+	// What failed may fail here too: the verdict still goes.
+	defer recovery.Log("mcp: saying that a permission request was refused")
+	text := fmt.Sprintf("The server failed while asking for permission to use %s, so nobody was asked. "+
+		"The server refused the request; no person denied it. You may ask again.", call.p.ToolName)
+	chat := ""
+	if taskID != 0 {
+		chat = monoflake.ID(taskID).String()
+		if _, err := ps.reply(ctx, chat, text, nil, nil); err != nil {
+			zlog.Error().Err(err).Int64("task_id", taskID).Msg("could not say on the task that a permission request was refused")
+		}
+	}
+	session, _ := ps.waitsOn(call)
+	if link, ok := ps.agentLink(session); ok {
+		if taskID != 0 {
+			link.DeliverTask(ctx, taskID, text)
+		}
+		return
+	}
+	// Not "human", as a message of the person's says.
+	ps.notifySession(ctx, session, "notifications/claude/channel", map[string]any{
+		"content": text,
+		"meta":    map[string]string{"chat_id": chat, "message_id": chat, "user": "agentrq", "ts": time.Now().Format(time.RFC3339)},
+	})
 }
 
 // askCall puts a call that has no card yet to the rules, the task's allow-all or
@@ -247,10 +338,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		taskID, _ = ps.guessTask(ctx, sessionID)
 		ps.placeCall(call, taskID, 0)
 	}
-	ps.autoAllowedToolsMu.RLock()
-	ruled := ps.checkAutoAllow(p.AutoAllowName(), p.InputPreview)
-	ps.autoAllowedToolsMu.RUnlock()
-	if ruled {
+	if ps.autoAllows(p.AutoAllowName(), p.InputPreview) {
 		ps.allowUnasked(ctx, call, taskID, client)
 		return false
 	}
@@ -308,6 +396,7 @@ func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCal
 		call.row = ps.persistToolCall(ctx, taskID, call.p, "auto_allowed")
 	}
 	go func() {
+		defer recovery.Log("mcp: automatic verdict")
 		time.Sleep(autoAllowDelay)
 		call.lock(nil)
 		defer call.unlock()
@@ -545,18 +634,27 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 		if !call.lock(stream.Done()) {
 			return
 		}
-		switch {
-		case call.end != callOpen || ps.endIfSettled(ctx, call):
-		case call.answer.Behavior != "":
-			_ = ps.giveAnswer(ctx, call)
-		default:
+		if ps.settleKept(ctx, call) {
 			waiting = append(waiting, call)
 		}
-		call.unlock()
 	}
 	for _, call := range waiting {
 		ps.recheckAllowAll(ctx, call)
 	}
+}
+
+// settleKept gives a call the answer kept for it, unlocks it, and reports
+// whether it still waits for one. The caller has its lock.
+func (ps *WorkspaceServer) settleKept(ctx context.Context, call *permissionCall) (waits bool) {
+	defer call.unlock()
+	switch {
+	case call.end != callOpen || ps.endIfSettled(ctx, call):
+	case call.answer.Behavior != "":
+		_ = ps.giveAnswer(ctx, call)
+	default:
+		return true
+	}
+	return false
 }
 
 // ErrAnswerOnCard refuses an answer that names only a request id its task has

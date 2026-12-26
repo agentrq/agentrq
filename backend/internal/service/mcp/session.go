@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 const (
@@ -328,14 +329,20 @@ const errCancelledByClient err = "request cancelled by the client"
 // break the session.
 var errRejected = &jsonrpc.Error{Code: -32005, Message: "rejected by transport"}
 
+// errPanicked answers a call a panic cut short.
+var errPanicked = &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: recovery.ErrPanicked.Error()}
+
 // handleCall runs a call to its response.
-func (ss *ServerSession) handleCall(ctx context.Context, req *jsonrpc.Request) *jsonrpc.Response {
+func (ss *ServerSession) handleCall(ctx context.Context, req *jsonrpc.Request) (resp *jsonrpc.Response) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	if !ss.track(req.ID, cancel) {
 		return &jsonrpc.Response{ID: req.ID, Error: fmt.Errorf("%w: request ID %v already in use", jsonrpc.ErrInvalidRequest, req.ID.Raw())}
 	}
 	defer ss.untrack(req.ID)
+	// A panic in one call fails that call alone: it runs on a goroutine of
+	// its own, where an unrecovered one ends the server.
+	defer recovery.Log("mcp: "+req.Method, func() { resp = &jsonrpc.Response{ID: req.ID, Error: errPanicked} })
 	res, err := ss.handle(ctx, req)
 	return ss.response(req, res, err)
 }
@@ -366,6 +373,7 @@ func (ss *ServerSession) handleNotification(ctx context.Context, req *jsonrpc.Re
 			ss.cancelRequest(p.RequestID)
 		}
 	}
+	defer recovery.Log("mcp: " + req.Method)
 	_, _ = ss.handle(ctx, req)
 }
 

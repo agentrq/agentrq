@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // MethodHandler handles one received request or notification. A call
@@ -301,6 +302,7 @@ func (s *Server) changed(notification string) {
 		return
 	}
 	go func() {
+		defer recovery.Log("mcp: telling sessions a list changed")
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		for _, ss := range legacy {

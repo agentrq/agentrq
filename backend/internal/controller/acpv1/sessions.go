@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -297,18 +298,10 @@ func (e *engineV1) restoreSession(ctx context.Context, taskID int64, kept agentl
 	var resp restoreSessionResponse
 	err := e.callWithin(ctx, method, restoreSessionRequest{SessionID: s.id, MCPServers: e.mcpServers()}, &resp)
 	e.barrier() // the agent replays before it answers: all of it is applied, and dropped, by now
-	e.mu.Lock()
+	model, effort, err := e.restored(s, resp, kept, err)
 	if err != nil {
-		e.sessions.remove(s)
-		e.mu.Unlock()
 		return nil, err
 	}
-	s.replaying, s.modes = false, resp.Modes
-	s.pickModel, s.pickEffort = kept.Model, kept.Effort // a later restart puts it back on them
-	s.configID, s.current, s.models, _ = modelsFrom(resp.ConfigOptions)
-	s.effortID, s.effort, s.efforts, _ = effortFrom(resp.ConfigOptions)
-	model, effort := e.preferredModel, e.preferredEffort
-	e.mu.Unlock()
 	if kept.Model != "" {
 		model = kept.Model
 	}
@@ -345,6 +338,7 @@ func (e *engineV1) closeSession(s *session) {
 		return
 	}
 	go func() {
+		defer recovery.Log("acp: closing a session", e.c.fail)
 		if err := e.callWithin(e.ctx, methodSessionClose, sessionIDParams{SessionID: s.id}, nil); err != nil {
 			zlog.Debug().Str("link", e.linkID).Err(err).Msg("acp v1: could not close an evicted session")
 		}
@@ -413,6 +407,22 @@ func modeCommandOf(content string) (named string, ok bool) {
 		named = fields[1]
 	}
 	return named, true
+}
+
+// restored takes what the agent answered to s being restored, or err: then s
+// is gone. It reports the model and level the session is to be on.
+func (e *engineV1) restored(s *session, resp restoreSessionResponse, kept agentlink.Session, err error) (model, effort string, _ error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err != nil {
+		e.sessions.remove(s)
+		return "", "", err
+	}
+	s.replaying, s.modes = false, resp.Modes
+	s.pickModel, s.pickEffort = kept.Model, kept.Effort // a later restart puts it back on them
+	s.configID, s.current, s.models, _ = modelsFrom(resp.ConfigOptions)
+	s.effortID, s.effort, s.efforts, _ = effortFrom(resp.ConfigOptions)
+	return e.preferredModel, e.preferredEffort, nil
 }
 
 // modeCommand answers /mode on a task's session, reporting false when the
@@ -704,9 +714,11 @@ func (e *engineV1) ownsTask(taskID int64) bool {
 // config options, and tells the workspace. A list without one means the
 // session no longer offers a model choice, and the picker goes.
 func (e *engineV1) setModelOptions(s *session, opts []configOption) {
-	e.mu.Lock()
-	s.configID, s.current, s.models, _ = modelsFrom(opts)
-	e.mu.Unlock()
+	func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		s.configID, s.current, s.models, _ = modelsFrom(opts)
+	}()
 	e.reportModels(s)
 }
 
@@ -769,17 +781,7 @@ func (e *engineV1) applyModel(ctx context.Context, s *session, requested string)
 			zlog.Warn().Str("link", e.linkID).Err(err).Str("model", id).Msg("acp v1: the agent did not switch models")
 			result = switchAnswered(err)
 		} else {
-			e.mu.Lock()
-			if cid, current, models, found := modelsFrom(resp.ConfigOptions); found {
-				s.configID, s.current, s.models = cid, current, models
-			} else {
-				s.current, s.models = id, withCurrent(s.models, id)
-			}
-			result = switchRefused
-			if s.current == id {
-				result = switchApplied
-			}
-			e.mu.Unlock()
+			result = e.tookModel(s, id, resp.ConfigOptions)
 			if len(resp.ConfigOptions) > 0 {
 				e.setEffortOptions(s, resp.ConfigOptions)
 			}
@@ -789,13 +791,30 @@ func (e *engineV1) applyModel(ctx context.Context, s *session, requested string)
 	return result
 }
 
+// tookModel keeps what the agent answered to a switch to the model id.
+func (e *engineV1) tookModel(s *session, id string, opts []configOption) switchResult {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if cid, current, models, found := modelsFrom(opts); found {
+		s.configID, s.current, s.models = cid, current, models
+	} else {
+		s.current, s.models = id, withCurrent(s.models, id)
+	}
+	if s.current == id {
+		return switchApplied
+	}
+	return switchRefused
+}
+
 // setEffortOptions takes the session's reasoning level from the agent's full
 // list of config options, and tells the workspace. A list without one means
 // the current model has no levels, and the picker goes.
 func (e *engineV1) setEffortOptions(s *session, opts []configOption) {
-	e.mu.Lock()
-	s.effortID, s.effort, s.efforts, _ = effortFrom(opts)
-	e.mu.Unlock()
+	func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		s.effortID, s.effort, s.efforts, _ = effortFrom(opts)
+	}()
 	e.reportEffort(s)
 }
 
@@ -863,7 +882,10 @@ func (e *engineV1) setEffort(acpSessionID, effort string) bool {
 	}
 	e.mu.Unlock()
 	if s != nil {
-		go func() { e.switched(s, e.applyEffort(e.ctx, s, effort)) }()
+		go func() {
+			defer recovery.Log("acp: switching the reasoning level", e.c.fail)
+			e.switched(s, e.applyEffort(e.ctx, s, effort))
+		}()
 	}
 	return true
 }
@@ -898,7 +920,10 @@ func (e *engineV1) setModel(acpSessionID, modelID string) bool {
 	}
 	e.mu.Unlock()
 	if s != nil {
-		go func() { e.switched(s, e.applyModel(e.ctx, s, modelID)) }()
+		go func() {
+			defer recovery.Log("acp: switching the model", e.c.fail)
+			e.switched(s, e.applyModel(e.ctx, s, modelID))
+		}()
 	}
 	return true
 }
@@ -960,6 +985,8 @@ func (e *engineV1) reenforceMode(s *session, modeID string) {
 	s.reenforced++
 	e.mu.Unlock()
 	go func() {
+		// Ended: an agent left in a mode that does not ask is not carried on with.
+		defer recovery.Log("acp: keeping the agent asking", e.c.fail)
 		e.enforceHumanMode(e.ctx, s, modeID)
 		e.reportModes(s)
 	}()
@@ -1025,7 +1052,10 @@ func (e *engineV1) setMode(acpSessionID, modeID string) bool {
 	}
 	e.mu.Unlock()
 	if ok {
-		go func() { _ = e.applyMode(e.ctx, s, modeID) }()
+		go func() {
+			defer recovery.Log("acp: switching the mode", e.c.fail)
+			_ = e.applyMode(e.ctx, s, modeID)
+		}()
 	}
 	return ok
 }

@@ -20,6 +20,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 const (
@@ -157,9 +158,22 @@ func (c *controller) publish(userIDs []int64) {
 	if c.close != nil && len(heard) > 0 {
 		go func(close func(int64)) {
 			for _, id := range heard {
-				close(id)
+				closeOne(close, id)
 			}
 		}(c.close)
+	}
+}
+
+// closeOne ends what one deleted account has open.
+func closeOne(close func(int64), id int64) {
+	defer recovery.Log("accounts: closing a deleted account")
+	close(id)
+}
+
+func (c *controller) refresh(ctx context.Context) {
+	defer recovery.Log("accounts: reading the deleted accounts")
+	if err := c.Load(ctx); err != nil {
+		zlog.Warn().Err(err).Msg("accounts: could not read the deleted accounts; retried shortly")
 	}
 }
 
@@ -189,9 +203,7 @@ func (c *controller) Start(ctx context.Context, w Work) {
 			case <-tick.C:
 				// Those known stay known: only a newer deletion elsewhere is
 				// missed until the next one.
-				if err := c.Load(ctx); err != nil {
-					zlog.Warn().Err(err).Msg("accounts: could not read the deleted accounts; retried shortly")
-				}
+				c.refresh(ctx)
 			}
 		}
 	}()
@@ -211,6 +223,7 @@ func (c *controller) Start(ctx context.Context, w Work) {
 // Run may run on every instance, and any number of times: clearing an account
 // twice finds nothing the second time.
 func (c *controller) Run(ctx context.Context, w Work) {
+	defer recovery.Log("accounts: clearing the deleted accounts")
 	now := c.now().UTC()
 	toClear, err := c.repo.ListAccountsToClear(ctx, now.Add(-clearWindow), now.Add(-clearAgain))
 	if err != nil {

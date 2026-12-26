@@ -20,6 +20,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 type Config struct {
@@ -53,11 +54,7 @@ func New(cfg Config) (Service, error) {
 // Start registers a daily midnight UTC cron job that deletes old attachments.
 func (s *service) Start(ctx context.Context) {
 	c := cron.New(cron.WithLogger(svclog.Cron{}))
-	_, err := c.AddFunc("0 0 * * *", func() {
-		if err := s.RunOnce(context.Background()); err != nil {
-			zlog.Error().Err(err).Msg("cleanup: attachment cleanup failed")
-		}
-	})
+	_, err := c.AddFunc("0 0 * * *", s.daily)
 	if err != nil {
 		zlog.Error().Err(err).Msg("cleanup: failed to register daily cleanup job")
 		return
@@ -72,6 +69,14 @@ func (s *service) Start(ctx context.Context) {
 		<-ctx.Done()
 		c.Stop()
 	}()
+}
+
+// daily is the scheduled cleanup.
+func (s *service) daily() {
+	defer recovery.Log("cleanup: deleting old attachments")
+	if err := s.RunOnce(context.Background()); err != nil {
+		zlog.Error().Err(err).Msg("cleanup: attachment cleanup failed")
+	}
 }
 
 // ArtifactsDir is the subdirectory of the storage directory local

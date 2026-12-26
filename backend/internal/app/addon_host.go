@@ -40,6 +40,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 )
@@ -355,9 +356,8 @@ func (s *addOnServices) events(ctx context.Context) (<-chan addon.Event, error) 
 	go func() {
 		defer close(out)
 		for ev := range buf {
-			e, err := s.toAddOnEvent(ctx, ev)
-			if err != nil {
-				zlog.Error().Err(err).Str("action", ev.Action.String()).Msg("[addon] failed to read an event's workspace")
+			e, ok := s.readEvent(ctx, ev)
+			if !ok {
 				continue
 			}
 			select {
@@ -368,6 +368,17 @@ func (s *addOnServices) events(ctx context.Context) (<-chan addon.Event, error) 
 		}
 	}()
 	return out, nil
+}
+
+// readEvent is toAddOnEvent, false when the event cannot be read.
+func (s *addOnServices) readEvent(ctx context.Context, ev entity.CRUDEvent) (e addon.Event, ok bool) {
+	defer recovery.Log("[addon] reading an event")
+	e, err := s.toAddOnEvent(ctx, ev)
+	if err != nil {
+		zlog.Error().Err(err).Str("action", ev.Action.String()).Msg("[addon] failed to read an event's workspace")
+		return e, false
+	}
+	return e, true
 }
 
 // toAddOnEvent is a bus event as an add-on reads it. A person's Pano edit

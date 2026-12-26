@@ -142,11 +142,16 @@ type firer struct {
 	makeErr error
 	// during runs inside every add-on's Make.
 	during func()
+	// preparing runs inside every Prepare.
+	preparing func()
 }
 
 func (f *firer) Prepare(_ context.Context, ev entity.EventPublishedPayload) ([]event.Work, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.preparing != nil {
+		f.preparing()
+	}
 	if f.err != nil {
 		return nil, f.err
 	}

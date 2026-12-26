@@ -16,6 +16,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -115,6 +116,7 @@ func (c *controller) learnTeams(ctx context.Context, links []model.SlackChannelL
 			continue
 		}
 		asked.Go(func() {
+			defer recovery.Log("[slack] learning a link's team")
 			if err := c.learnTeam(ctx, &links[i].SlackWorkspaceLink); err != nil {
 				zlog.Warn().Err(err).Int64("workspaceID", links[i].WorkspaceID).Msg("[slack] failed to learn the link's team")
 				return

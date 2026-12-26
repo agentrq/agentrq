@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -136,7 +137,10 @@ func (e *engineV1) takeOver() bool {
 	// A Stop pressed before the link was there reached nobody: it cleared the
 	// mark. One on its way through the server the turn left may still do so.
 	e.heedStop(t)
-	time.AfterFunc(e.lim.turnOffer, func() { e.heedStop(t) })
+	time.AfterFunc(e.lim.turnOffer, func() {
+		defer recovery.Log("acp: heeding a stop", e.c.fail)
+		e.heedStop(t)
+	})
 	e.redeliver(t.turn, until)
 	e.decideOffer(offer.Turn)
 	e.answerOffer(true)
@@ -312,15 +316,7 @@ func (e *engineV1) caughtUp() {
 		return
 	}
 	plan := s.past.plan
-	s.proj.rows.Lock()
-	e.mu.Lock()
-	s.past.over = true
-	running := s.busy
-	e.mu.Unlock()
-	for _, tc := range s.proj.running() {
-		e.streamActivity(s, tc, false)
-	}
-	s.proj.rows.Unlock()
+	running := e.endPast(s)
 	if plan != nil {
 		e.ws.HandleAgentTelemetry(e.ctx, e.linkID, *plan)
 	}
@@ -330,6 +326,21 @@ func (e *engineV1) caughtUp() {
 			e.scheduleDraft(s)
 		}
 	}
+}
+
+// endPast ends the replay of a taken turn's past, and reports whether the
+// turn is still running.
+func (e *engineV1) endPast(s *session) bool {
+	s.proj.rows.Lock()
+	defer s.proj.rows.Unlock()
+	e.mu.Lock()
+	s.past.over = true
+	running := s.busy
+	e.mu.Unlock()
+	for _, tc := range s.proj.running() {
+		e.streamActivity(s, tc, false)
+	}
+	return running
 }
 
 // pastOf is what the task shows already of the session's turn while it is
@@ -418,6 +429,7 @@ func (e *engineV1) leaves(taskID int64) bool {
 func (e *engineV1) waiting(ctx context.Context, taskID int64) (context.Context, context.CancelFunc) {
 	own, end := context.WithCancelCause(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, func() {
+		defer recovery.Log("acp: ending a wait", e.c.fail)
 		cause := context.Cause(ctx)
 		if errors.Is(cause, agentlink.ErrTurnMoves) && !e.leaves(taskID) {
 			cause = errPeerClosed
