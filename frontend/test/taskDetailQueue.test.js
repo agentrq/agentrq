@@ -641,6 +641,17 @@ describe('when the turn ends', () => {
     expect(respondToTask.mock.calls[0].slice(0, 3)).toEqual(['ws1', 't1', 'text'])
   })
 
+  it('closes the box of the one that leaves, and offers it again if its send fails', async () => {
+    respondToTask.mockRejectedValueOnce(new Error('no answer from the server in time'))
+    const { send, click, endTheTurn, buttonsSaying } = await mount()
+    await send('first thought')
+    await click('Edit')
+    await endTheTurn()
+
+    expect(buttonsSaying('Save')).toHaveLength(0)
+    expect(buttonsSaying('Edit')).toHaveLength(1)
+  })
+
   it('sends the edited text rather than what was first typed', async () => {
     const { el, send, click, endTheTurn } = await mount()
     await send('first thought')

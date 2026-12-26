@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue';
-import { generateSecret } from '../utils/hooks';
+import { randomHex } from '../utils/hooks';
 import { onForgetPerson, personEpoch } from '../utils/personState';
 
 /**
@@ -101,7 +101,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
       if (parsed.every((m) => m.key)) return parsed;
       // Queued by a page from before messages had keys. Written back, so that
       // it keeps the one it gets.
-      const keyed = parsed.map((m) => ({ ...m, key: m.key || generateSecret() }));
+      const keyed = parsed.map((m) => ({ ...m, key: m.key || randomHex() }));
       write(key, keyed);
       return keyed;
     } catch {
@@ -161,7 +161,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
 
   // Past the highest id there, so that no two of a queue share one.
   const message = (items, { text, atts = [] }) => ({
-    id: items.reduce((high, m) => Math.max(high, m.id), 0) + 1, key: generateSecret(), text, atts,
+    id: items.reduce((high, m) => Math.max(high, m.id), 0) + 1, key: randomHex(), text, atts,
   });
 
   /** Hold a message rather than sending it. */
@@ -183,7 +183,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
     update(loadedKey, (items) => items.flatMap((m) => {
       if (m.id !== id || m.text === text) return [m];
       if (!text.trim() && m.atts.length === 0) return [];
-      return [{ id, key: generateSecret(), text, atts: m.atts }];
+      return [{ id, key: randomHex(), text, atts: m.atts }];
     }));
   }
 

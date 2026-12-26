@@ -231,7 +231,7 @@ describe('sending', () => {
 
   it('sends it again under the key it had', async () => {
     post.mockRejectedValueOnce(new Error('no answer'))
-    look.mockResolvedValue({ task: { messages: [] } })
+    look.mockResolvedValue({ task: {} })
     queue.enqueue({ text: 'first' })
     await sendNext([])
     await sendNext([])
@@ -255,6 +255,14 @@ describe('sending', () => {
     expect(queue.queued.value).toEqual([])
   })
 
+  it('marks the one that failed, and not the one after it', async () => {
+    post.mockRejectedValueOnce(new Error('no answer'))
+    queue.enqueue({ text: 'first' })
+    queue.enqueue({ text: 'second' })
+    await sendNext([])
+    expect(stored().map((m) => [m.text, m.tried])).toEqual([['first', true], ['second', undefined]])
+  })
+
   it('stays when the look fails', async () => {
     post.mockRejectedValueOnce(new Error('no answer'))
     look.mockRejectedValueOnce(new Error('still away'))
@@ -267,9 +275,9 @@ describe('sending', () => {
 
   // A server too old for keys shows none: one more like it means it arrived.
   describe('to a server that takes no keys', () => {
-    const again = async (before, after, atts = []) => {
+    const again = async (before, after, atts = [], text = 'go on') => {
       post.mockRejectedValueOnce(new Error('no answer'))
-      queue.enqueue({ text: 'go on', atts })
+      queue.enqueue({ text, atts })
       await sendNext(before)
       look.mockResolvedValueOnce({ task: { messages: after } })
       return sendNext([])
@@ -296,7 +304,7 @@ describe('sending', () => {
 
     it('tells messages of files alone by their names', async () => {
       const files = [{ filename: 'a.png' }]
-      expect((await again([], [{ sender: 'human', attachments: files, text: 'go on' }], files)).already).toBe(true)
+      expect((await again([], [{ sender: 'human', attachments: files }], files, '')).already).toBe(true)
     })
   })
 
