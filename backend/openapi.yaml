@@ -2554,8 +2554,9 @@ paths:
               schema: { $ref: '#/components/schemas/SimpleError' }
         '409':
           description: |
-            The agent is not reachable right now. The answer is kept, and the
-            agent gets it when it is back.
+            The agent is not reachable right now, so the answer has not reached
+            it. It is sent again if the agent reconnects; an agent that was
+            restarted may have to ask again.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

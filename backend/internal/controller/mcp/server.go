@@ -2907,7 +2907,7 @@ const ErrExtensionCannotRemember err = "an extension may answer a request, not w
 // ErrVerdictHeld means the agent could not be told the answer now: its
 // connection is gone, or has stopped taking what it is sent. It is shown to
 // the person as it is.
-const ErrVerdictHeld err = "The agent is not reachable right now. Your answer is kept, and the agent gets it when it is back."
+const ErrVerdictHeld err = "The agent is not reachable right now, so your answer has not reached it yet. It is sent again if the agent reconnects. If the agent was restarted, it may have to ask again."
 
 // SendPermissionVerdict hands a human decision to the agent that asked for it.
 //
