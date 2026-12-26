@@ -138,6 +138,7 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 		// As at a start: a setting added since that version keeps its value,
 		// and one the server no longer reads stays as it is, unread.
 		block := reconcile(old, reconcile(current, yaml))
+		keepOwnSecrets(key, block, current)
 		next, _ := json.Marshal(block)
 		if bytes.Equal(next, stored[key]) {
 			continue

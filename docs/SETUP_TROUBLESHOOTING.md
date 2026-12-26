@@ -126,13 +126,25 @@ docker compose logs agentrq | grep -i "memory\|OOM"
 
 ## Environment Variable Issues
 
-### Invalid JWT Secret
+### The JWT Secret Is Not Your Own
 
-**Error**: All users logged out, "invalid token"
+**Error**: a new server stops at its first start with
+`AGENTRQ_AUTH_JWT_SECRET must be set to a value of your own`
 
-**Cause**: `AGENTRQ_AUTH_JWT_SECRET` changed
+**Cause**: it is blank, or an example from a guide
 
-**Solution**: Restore from backup or regenerate and clear sessions
+**Solution**: make one with `openssl rand -hex 32`, set it in `.env`, and run
+`docker compose up -d`. `docker restart` and `docker compose restart` do not read
+`.env` again
+
+### Everybody Is Signed Out, or Every Agent Stopped
+
+**Cause**: the Api jwt secret, for people, or the Mcp jwt secret, for agents,
+was replaced: at `/admin/config`, or by the server at its first start on
+v0.29.0, if it was blank or an example from a guide. The log line then says
+`the server made and stored a new`
+
+**Solution**: [who does what after that](SETUP_PRODUCTION.md#replace-a-secret)
 
 ### Wrong Encryption Key
 

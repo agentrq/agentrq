@@ -178,9 +178,8 @@ func TestWorkspaceServer_HandleGetAttachment(t *testing.T) {
 		t.Errorf("got %s", text)
 	}
 
-	// A file gone from both places it could be is an error.
+	// A file that is gone is an error.
 	mockStor.EXPECT().LoadRaw(storage.AttachmentKey(100, 42, "att-1")).Return(nil, errors.New("attachment not found"))
-	mockStor.EXPECT().LoadRaw("att-1").Return(nil, errors.New("attachment not found"))
 	res, _, _ = ps.handleGetAttachment(context.Background(), nil, params)
 	if !res.IsError || !contains(res.Content[0].(*mcp.TextContent).Text, "retention") {
 		t.Errorf("missing file: %+v", res)
@@ -351,7 +350,7 @@ func TestWorkspaceServer_HandleReply(t *testing.T) {
 		t.Errorf("a reply without ui has metadata %#v", gotMetadata)
 	}
 	// Plain text is stored as if it had come in base64.
-	if b, err := storage.LoadAttachment(store, 100, 42, monoflake.ID(901).String()); err != nil || string(b) != "# hi" {
+	if b, err := storage.LoadAttachment(store, 0, 100, 42, monoflake.ID(901).String()); err != nil || string(b) != "# hi" {
 		t.Errorf("stored text = %q, %v", b, err)
 	}
 }

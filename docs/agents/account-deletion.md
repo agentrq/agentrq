@@ -39,6 +39,9 @@
 - **A file's key goes in `deleted_files` in the same transaction**, and leaves
   it only once the file is gone. Deleted straight from memory, a restart or a
   failing bucket would leave the file at its public link with nothing naming it.
+- **A store may refuse one key for good**, so failures in a row end a run only
+  when removing a key with no file fails too: otherwise those files hold up
+  every one after them.
 - **A moved task's files stay under its old workspace's key**, so both keys are
   removed, and a task is found by its account, not by its workspace.
 - **Agents are told to stop, then the machine's socket closes, both after its

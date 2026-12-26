@@ -222,6 +222,30 @@ describe('TaskLinksPanel', () => {
     expect(chips[0].querySelector('[data-testid="task-links-title"]').textContent).toBe('Website')
   })
 
+  it('redraws an add-on\'s page once the add-on has read its name', async () => {
+    fetchUser.mockResolvedValue({ addons: ['boards'] })
+    const names = reactive({})
+    const { boards } = await import('./addOnFixture.js')
+    const lane = boards.linkPaths[1]
+    lane.name = (m) => names[m[2]] || ''
+    try {
+      const { q } = mount({ body: `${window.location.origin}/teams/tm1/lanes/0kP3aRt7Qwz`, messages: [] })
+      await settle()
+      q('task-links-toggle').click()
+      await settle()
+      const chip = q('task-links-project').querySelector('a')
+      expect(chip.querySelector('[data-testid="task-links-code"]').textContent).toBe('0kP3aRt7Qwz')
+      names['0kP3aRt7Qwz'] = 'Website'
+      await settle()
+      // A title cut short is read on hover.
+      expect(chip.getAttribute('title')).toBe('Website')
+      expect(chip.querySelector('[data-testid="task-links-code"]')).toBeNull()
+      expect(chip.querySelector('[data-testid="task-links-title"]').textContent).toBe('Website')
+    } finally {
+      delete lane.name
+    }
+  })
+
   it('lists an add-on\'s page as any other while the add-on is off', async () => {
     const { q } = mount({ body: `${window.location.origin}/teams/tm1/boards/B-42`, messages: [] })
     await settle()

@@ -66,6 +66,11 @@ func TestAsking(t *testing.T) {
 		{"a permission question", []byte("Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No"), true},
 		{"a choice spaced with non-breaking spaces", []byte("Do you want to proceed?\r\n ❯\u00a01.\u00a0Yes\r\n   2. No"), true},
 		{"the choices with none selected", modelSwitchPrompt(""), false},
+		{"a question whose choices have no numbers",
+			[]byte("Trust this folder?\r\n\r\n❯ No, exit\r\n  Yes, I trust this folder\r\n\r\nenter to confirm · esc to cancel\r\n"), true},
+		{"one wrapped by a narrow terminal",
+			[]byte("Trust this folder?\r\n\r\n❯ No, exit\r\n  Yes, I trust this folder\r\n\r\nenter to confirm · esc to\r\ncancel\r\n"), true},
+		{"a question answered since", []byte("enter to confirm · esc to cancel\r\n\r\n❯ "), false},
 		{"a marker on something that is not a choice", []byte("❯ fix the failing test"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

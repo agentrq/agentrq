@@ -90,6 +90,7 @@ type Repository interface {
 	GetTaskRow(ctx context.Context, workspaceID, taskID int64, userID int64) (model.Task, error)
 	ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error)
 	ListTasksInWorkspaces(ctx context.Context, req TaskFilter, workspaceIDs []int64) ([]model.Task, error)
+	CountRuns(ctx context.Context, parentID, userID int64) (int64, error)
 	CountTasks(ctx context.Context, req TaskFilter, userID int64) (int64, error)
 	ListTaskChanges(ctx context.Context, req TaskChangesFilter, userID, excludeWorkspaceID int64) ([]model.Task, error)
 	CountNewMessages(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (map[int64]int, error)
@@ -341,6 +342,8 @@ type Repository interface {
 	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
 	ListDeletedFiles(ctx context.Context, store, after string, limit int) ([]model.DeletedFile, error)
 	ForgetDeletedFile(ctx context.Context, f model.DeletedFile) error
+	ClaimFlatAttachments(ctx context.Context, files []model.FlatFile) error
+	FlatAttachmentOwner(ctx context.Context, id string) (int64, error)
 	SystemListTasksByStatus(ctx context.Context, status string) ([]model.Task, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)
@@ -1970,6 +1973,14 @@ func (r *repository) SystemCheckTaskExists(ctx context.Context, workspaceID, par
 		Where("workspace_id = ? AND parent_id = ? AND status = ?", workspaceID, parentID, status).
 		Count(&count).Error
 	return count > 0, err
+}
+
+// CountRuns counts the account's runs of the schedule parentID, in whichever
+// workspace each is now.
+func (r *repository) CountRuns(ctx context.Context, parentID, userID int64) (int64, error) {
+	var count int64
+	err := r.conn(ctx).Model(&model.Task{}).Where("parent_id = ? AND user_id = ?", parentID, userID).Count(&count).Error
+	return count, err
 }
 
 // SystemCreateCronRun creates t, a scheduled run of the cron t.ParentID, unless
