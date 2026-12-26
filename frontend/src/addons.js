@@ -19,6 +19,10 @@
  *   workspace's answer holds. In `?tab=` it is `addon-<name>-<id>`, or its
  *   own `id` with `keepId`, for a tab people have links to: no built-in
  *   tab, nor another add-on's, may have that id.
+ * - `accountSettingsTabs`: `[{ id, label, icon, component, after? }]`, drawn
+ *   in the account's settings, after the built-in tab `after` names or else
+ *   after every built-in one, the Danger Zone always last. In `?tab=` it is
+ *   `addon-<name>-<id>`.
  * - `api`: `{ name: fn }`, the REST calls its WebMCP tools make; WebMCP gets
  *   them beside src/api.js's, and its tools mirror them as core's mirror
  *   api.js (test/webmcpTools.test.js).
@@ -104,8 +108,15 @@ export function registeredAddOns(own = inRepo, more = external) {
  * add-on's own unless the tab keeps the one it names (`keepId`).
  */
 export function workspaceSettingsTabs(addOns) {
-  return addOns.flatMap((a) => (a.workspaceSettingsTabs ?? []).map(({ keepId, ...t }) => ({ ...t, id: keepId ? t.id : `addon-${a.name}-${t.id}` })))
+  return addOns.flatMap((a) => (a.workspaceSettingsTabs ?? []).map(({ keepId, ...t }) => ({ ...t, id: keepId ? t.id : addOnTabId(a, t) })))
 }
+
+/** The account's settings tabs from the add-ons that are on, each id the add-on's own. */
+export function accountSettingsTabs(addOns) {
+  return addOns.flatMap((a) => (a.accountSettingsTabs ?? []).map((t) => ({ ...t, id: addOnTabId(a, t) })))
+}
+
+const addOnTabId = (addOn, tab) => `addon-${addOn.name}-${tab.id}`
 
 /** Their REST calls, in one object. */
 export function addOnApi(addOns) {
