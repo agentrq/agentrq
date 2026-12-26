@@ -87,10 +87,14 @@ func TestIsKeptOut(t *testing.T) {
 // add-on lets in is told its organization.
 func TestKeptOutAndNewAuthenticator(t *testing.T) {
 	tokens := newTestTokenService(t)
-	if _, ok := NewAuthenticator(tokens, nil, 0).(interface {
-		Identify(context.Context, auth.Identity) (auth.Identity, error)
-	}); !ok {
-		t.Fatal("no authenticator without an add-on")
+	// Without an add-on the session alone says who, and nothing is watched.
+	plain := NewAuthenticator(tokens, nil, 0)
+	person := auth.Identity{UserID: "00000000003", Email: "a@example.com"}
+	if who, err := plain.Identify(t.Context(), person); err != nil || who != person {
+		t.Errorf("without an add-on, identified as %+v, %v", who, err)
+	}
+	if plain.Watch(t.Context(), nil) != nil {
+		t.Error("watched without an add-on")
 	}
 	var out atomic.Bool
 	a := wholeAuthn()

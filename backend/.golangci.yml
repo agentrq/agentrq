@@ -194,6 +194,21 @@ linters:
               desc: "the public API wires: ask a repository, or take it as a Host function"
             - pkg: database/sql
               desc: "SQL belongs in a repository"
+            - pkg: github.com/jackc/pgx/v5
+              desc: "Postgres belongs in a repository or a service"
+        addon-database:
+          # These name gorm in the add-ons' contract.
+          files:
+            - "**/backend/addon/*.go"
+            - "!$test"
+            - "!**/backend/addon/accounts.go"
+            - "!**/backend/addon/addon.go"
+            - "!**/backend/addon/core.go"
+            - "!**/backend/addon/skill.go"
+            - "!**/backend/addon/triggers.go"
+          deny:
+            - pkg: gorm.io/gorm
+              desc: "SQL belongs in a repository"
         cluster-app-wires-only:
           # internal/app wires cluster mode: it builds, starts and stops the
           # pieces, and never runs SQL itself.
