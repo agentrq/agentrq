@@ -717,6 +717,24 @@ describe('AdminConfigView sign-in providers', () => {
     expect(q(el, 'config-urls')).toBeNull()
   })
 
+  it('says nothing of providers an add-on that is on has taken over', async () => {
+    const auth = { google: { clientId: 'g' }, github: { clientId: 'h' }, oauth2Providers: [{ id: 'okta' }] }
+    for (const [takenOver, notices] of [
+      [undefined, 1],
+      [['google', 'github', 'oauth2Providers'], 0],
+      [['google.clientId', 'github', 'oauth2Providers'], 0],
+      [['google', 'github'], 1],
+      [['google.clientSecret', 'github', 'oauth2Providers'], 1],
+    ]) {
+      serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'auth', value: auth, takenOver }] }, 200]] })
+      const el = await mount()
+      await openTab(el, 'auth')
+      expect([takenOver, qa(el, 'config-sign-in-moves').length]).toEqual([takenOver, notices])
+      apps.splice(0).forEach((app) => app.unmount())
+      document.body.innerHTML = ''
+    }
+  })
+
   it('says, above the providers, that this sign-in moves to AgentRQ Pro, only while one is set', async () => {
     const none = { github: { clientId: '' }, google: { clientId: null }, oauth2Providers: [] }
     for (const [set, shown] of [

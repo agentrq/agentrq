@@ -133,11 +133,11 @@ func TestAnAdoptionIsOwnedSettingBySetting(t *testing.T) {
 		t.Errorf("authn = %s", got)
 	}
 
-	// None is on: nothing is even read.
-	if err := (&controller{adopts: []Adoption{adoptGoogle}}).AddOnsOn(ctx, nil); err != nil {
-		t.Error(err)
-	}
+	// None is on, nor was: nothing is written.
 	fresh := testDB(t)
+	if err := adopting(t, fresh, withGoogle+authnBlock, adoptGoogle).AddOnsOn(ctx, nil); err != nil || len(plainRows(t, fresh)) != 0 {
+		t.Error(plainRows(t, fresh), err)
+	}
 	if err := adopting(t, fresh, withGoogle+authnBlock, adoptGoogle).AddOnsOn(ctx, []string{"authn"}); err != nil || plainRows(t, fresh)[adoptedKey] == "" {
 		t.Errorf("before any adoption: %v", err)
 	}
@@ -414,6 +414,13 @@ func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
 			t.Errorf("%s: authn = %s, want %s", when, got, want)
 		}
 	}
+	// The page is told of a provider taken over, never of a refused one.
+	taken := func(want string) {
+		t.Helper()
+		if got := strings.Join(c.takenOver("auth"), " "); got != want {
+			t.Errorf("taken over: %q, want %q", got, want)
+		}
+	}
 	mustLoad(t, c)
 	mustSave(t, c, "auth", `{"google":{"id":"g","secret":"gs"},"github":{"id":"gh","secret":""}}`)
 	const googleOnly = `{"enabled":false,"github":{"id":null,"secret":null},"google":{"id":"g","secret":"gs"}}`
@@ -422,6 +429,7 @@ func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("once on", googleOnly)
+	taken("google.id google.secret")
 	mustSave(t, c, "auth", `{"google":{"id":"stale","secret":"stale"},"github":{"id":"gh","secret":"ghs"}}`)
 	want("mended", `{"enabled":false,"github":{"id":"gh","secret":"ghs"},"google":{"id":"g","secret":"gs"}}`)
 	mustSave(t, c, "auth", `{"google":{"id":"stale","secret":"stale"},"github":{"id":"x","secret":"y"}}`)
@@ -429,6 +437,7 @@ func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("its own from then on", `{"enabled":false,"github":{"id":"gh","secret":"ghs"},"google":{"id":"g","secret":"gs"}}`)
+	taken("google.id google.secret github.id github.secret")
 }
 
 // A refusal says nothing of the settings beside the refused one: an admin's
@@ -1170,6 +1179,66 @@ func TestAddOnsOnTwiceTakesNoLock(t *testing.T) {
 	}
 }
 
+// The page is told what an add-on the server runs with has taken over, and a
+// start says so in the audit trail, with no value; a source that does not
+// exist is not reported as left.
+func TestWhatIsTakenOverIsShownAndAudited(t *testing.T) {
+	ctx := context.Background()
+	var log bytes.Buffer
+	old := zlog.Logger
+	zlog.Logger = zerolog.New(&log)
+	t.Cleanup(func() { zlog.Logger = old })
+	db := testDB(t)
+	c := adopting(t, db, withGoogle+authnBlock, adoptGoogle)
+	mustLoad(t, c)
+	for _, want := range []string{`"audit":1`, `"action":"admin.config.adopt"`, `"actor":"system"`, `"block":"authn"`, `"setting":"google"`, `"from":"auth.google"`} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log lacks %s: %s", want, &log)
+		}
+	}
+	for _, line := range strings.Split(log.String(), "\n") {
+		if strings.Contains(line, `"audit":1`) && strings.Contains(line, "yaml") {
+			t.Errorf("the line has a value: %s", line)
+		}
+	}
+	taken := func() string {
+		t.Helper()
+		blocks, err := c.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, b := range blocks {
+			for _, p := range b.TakenOver {
+				out = append(out, b.Key+"."+p)
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	for _, tc := range []struct {
+		on   []string
+		want string
+	}{{nil, ""}, {[]string{"other"}, ""}, {[]string{"authn"}, "auth.google"}} {
+		if tc.on != nil {
+			if err := c.AddOnsOn(ctx, tc.on); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := taken(); got != tc.want {
+			t.Errorf("with %v on: %q, want %q", tc.on, got, tc.want)
+		}
+	}
+
+	log.Reset()
+	gone := adopting(t, testDB(t), withoutGoogle+authnBlock, adoptGoogle)
+	mustLoad(t, gone)
+	mustSave(t, gone, "authn", `{"google":{"clientId":"mine"}}`)
+	mustLoad(t, gone)
+	if strings.Contains(log.String(), errOwnValue.Error()) {
+		t.Errorf("no source, yet the log has %s", &log)
+	}
+}
+
 func TestWithDropped(t *testing.T) {
 	const old, yaml = `{"g":{"a":1,"gone":2},"h":{"a":1},"gone":3}`, `{"g":{"a":0},"h":{"a":0}}`
 	for sent, want := range map[string]string{
@@ -1366,7 +1435,7 @@ func TestHoldingBackSeveral(t *testing.T) {
 			if got := strings.Join(on, " "); got != tc.on {
 				t.Errorf("on: %q, want %q", got, tc.on)
 			}
-			c.AddOnsBuilt(nil, nil)
+			c.AddOnsBuilt(nil)
 			for _, b := range names {
 				if reason := c.(*controller).addOn(b).OffReason; (reason == "") != slices.Contains(on, b) {
 					t.Errorf("%s is off for %q", b, reason)
@@ -1479,6 +1548,30 @@ func TestAnAddOnThatRefusesWhatIsStoredIsNotRecorded(t *testing.T) {
 	for _, want := range []string{`"block":"authn"`, "half a client", "not recorded"} {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("the log lacks %s: %s", want, log.String())
+		}
+	}
+}
+
+// A group kept for a value at a setting with no old one says so, where another
+// of its settings had one that was not taken over.
+func TestAGroupKeptForASettingWithNoSourceIsWarnedOf(t *testing.T) {
+	var log bytes.Buffer
+	old := zlog.Logger
+	zlog.Logger = zerolog.New(&log)
+	t.Cleanup(func() { zlog.Logger = old })
+	const yaml = "\nauth:\n  secretsEncryptionKey: key\n  google: {id: src}\nauthn:\n  enabled: false\n  google: {id: null, tenant: null}\n"
+	db := testDB(t)
+	before := adopting(t, db, yaml)
+	mustLoad(t, before)
+	mustSave(t, before, "authn", `{"enabled":false,"google":{"id":null,"tenant":"mine"}}`)
+	var adopts []Adoption
+	for _, path := range [][]string{{"google", "id"}, {"google", "tenant"}} {
+		adopts = append(adopts, Adoption{FromBlock: "auth", From: path, Block: "authn", To: path})
+	}
+	mustLoad(t, adopting(t, db, yaml, adopts...))
+	for _, want := range []string{`"setting":"authn.google.tenant"`, errOwnValue.Error()} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log lacks %s: %s", want, &log)
 		}
 	}
 }

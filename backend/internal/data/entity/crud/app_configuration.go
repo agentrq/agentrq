@@ -14,6 +14,9 @@ import (
 type AppConfiguration struct {
 	Key   string
 	Value json.RawMessage
+	// TakenOver are the block's settings that an add-on the server runs with
+	// has taken over, a dot between a path's parts.
+	TakenOver []string
 	// Revision names the block as it is stored, new at every change.
 	Revision string
 	// Changes are the settings an update changed, before and after, with
@@ -50,9 +53,6 @@ type AppConfigurationAddOn struct {
 	// OffReason is why the server runs without the add-on although it is
 	// turned on, such as a license that does not cover it; empty otherwise.
 	OffReason string
-	// TookOver are the server's own settings the add-on, on, has taken over
-	// from other blocks, such as auth.google.
-	TookOver []string
 }
 
 // UpdateAppConfigurationRequest replaces the block Key with Value, a JSON

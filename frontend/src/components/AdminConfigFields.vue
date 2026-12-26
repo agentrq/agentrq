@@ -127,7 +127,7 @@
         <p class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ s.help }}</p>
         <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6"
           :class="off && 'opacity-60'">
-          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :enabled-env="enabledEnv" />
+          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :taken-over="takenOver" :enabled-env="enabledEnv" />
         </div>
       </fieldset>
     </div>
@@ -165,6 +165,8 @@ const props = defineProps({
   path: { type: String, required: true },
   // Only these settings, in this order: one section of the block.
   only: { type: Array, default: null },
+  // The block's settings an add-on that is on has taken over.
+  takenOver: { type: Array, default: () => [] },
   // The env var that turned the block's add-on on when the server started: its
   // switch is shown on and can't be changed, whatever is stored.
   enabledEnv: { type: String, default: '' },
@@ -253,21 +255,18 @@ const orderedKeys = computed(() => {
   return keys
 })
 
-// The server's settings the add-ons that are on have taken over, by path.
-const tookOver = inject('configTookOver', { value: [] })
-const isTakenOver = (path) => tookOver.value.some((p) => `${path}.`.startsWith(`${p}.`))
-
 /**
  * The first sign-in provider setting, which the notice that they move to
  * AgentRQ Pro goes above while the stored block has a provider set that no
- * add-on has taken over: one that has moved is never said to move, neither
- * here nor in the add-on's own block.
+ * add-on has taken over.
  */
 const signInMovesAbove = computed(() => {
   if (props.path !== 'auth') return ''
   const { google, github, oauth2Providers } = props.original
-  const set = { 'auth.google.clientId': google?.clientId, 'auth.github.clientId': github?.clientId, 'auth.oauth2Providers': oauth2Providers?.length }
-  if (!Object.keys(set).some((path) => set[path] && !isTakenOver(path))) return ''
+  const taken = (path) => props.takenOver.some((p) => `${path}.`.startsWith(`${p}.`))
+  const left = (google?.clientId && !taken('google.clientId')) || (github?.clientId && !taken('github.clientId')) ||
+    (oauth2Providers?.length && !taken('oauth2Providers'))
+  if (!left) return ''
   return orderedKeys.value.find((k) => ['google', 'github', 'oauth2Providers'].includes(k))
 })
 

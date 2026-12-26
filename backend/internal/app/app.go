@@ -543,7 +543,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	addOnsBuilt(cfg.AppConfig, addOns, addOnsOff)
+	addOnsBuilt(cfg.AppConfig, addOnsOff)
 	// One check of a session for every reader of its cookie.
 	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns)
 	authn := newAuthenticator(tokenSvc, signInAddOn, recheckEvery)

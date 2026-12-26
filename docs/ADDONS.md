@@ -43,7 +43,9 @@ func init() {
 - `Defaults` may hold `${VAR:default}` placeholders, filled in from the
   environment as in the server's own yaml. The admin config page shows every
   field in clear except one whose name contains `secret`, `password`,
-  `token`, `privateKey` or `apiKey`: name a secret field that way.
+  `token`, `privateKey` or `apiKey`, whatever its type: name a secret field
+  that way, and never a limit or a switch, whose value the page could not show.
+  A group is no field: each setting in it goes by its own name.
 - `EnabledEnv` names an env var that turns the add-on on, such as
   `AGENTRQ_NOTES_ENABLED`. True when the server starts, the add-on is on
   whatever an admin saved, and the saved value stays as it is; unset, empty or

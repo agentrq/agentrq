@@ -162,11 +162,11 @@ func pickySwitched() []addon.AddOn {
 // started is the add-on as the page is sent it once the server has built it.
 func (u *upgrade) started(cfg Config) *entity.AppConfigurationAddOn {
 	u.t.Helper()
-	built, off, err := buildAddOns(cfg.ConfigSvc, noHost)
+	_, off, err := buildAddOns(cfg.ConfigSvc, noHost)
 	if err != nil {
 		u.t.Fatal(err)
 	}
-	addOnsBuilt(cfg.AppConfig, built, off)
+	addOnsBuilt(cfg.AppConfig, off)
 	return u.authnBlock(cfg).AddOn
 }
 
@@ -185,7 +185,7 @@ func TestTheVariableNeverStopsTheServerOverACopiedSetting(t *testing.T) {
 		for i := range 2 {
 			u.start(bundledConfig, linked, func(cfg Config) {
 				u.wantOn(cfg, false, false, authnEnv)
-				if got := u.started(cfg); got.OffReason != reason || got.TookOver != nil {
+				if got := u.started(cfg); got.OffReason != reason {
 					u.t.Errorf("the page is told %+v", got)
 				}
 				u.want(cfg, "authn", "google admin-id/ github gh-id/gh-secret okta/okta-secret")
@@ -572,6 +572,58 @@ func TestASaveOfAnAddOnHeldBackIsCheckedAsOn(t *testing.T) {
 	})
 }
 
+// So is one that another add-on would refuse once it is on: it would stay off
+// after the restart the page asks for.
+func TestASaveOfAnAddOnHeldBackIsCheckedByTheOthersToo(t *testing.T) {
+	const saved = `{"enabled":false,"google":{"clientId":"%s","clientSecret":"secret"},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`
+	linked := switched()
+	beside := addon.AddOn{Name: "beside", Block: "beside", Defaults: []byte("enabled: false\n"), Check: func(c addon.Config) error {
+		var authn struct{ Google client }
+		if err := c.Populate("authn", &authn); err != nil {
+			return err
+		}
+		if on, _ := addon.Enabled(c, linked[0]); on && authn.Google.ClientID != "good" {
+			return errors.New("beside wants the good client")
+		}
+		return nil
+	}, Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{}, nil }}
+	linked = append(linked, beside)
+	onEachDatabase(t, func(u *upgrade) {
+		u.start(bundledConfig, linked, func(cfg Config) { u.save(cfg, "authn", fmt.Sprintf(saved, "bad")) })
+		u.t.Setenv(authnEnv, "true")
+		u.start(bundledConfig, linked, func(cfg Config) {
+			if got := u.started(cfg); !strings.Contains(got.OffReason, "with it on, beside refuses") {
+				u.t.Fatalf("the page is told %+v", got)
+			}
+			_, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "authn", Value: json.RawMessage(fmt.Sprintf(saved, "worse"))})
+			var refused *entity.AppConfigurationError
+			if !errors.As(err, &refused) || !strings.Contains(err.Error(), "beside wants the good client") {
+				u.t.Errorf("a save another still refuses: %v", err)
+			}
+			u.save(cfg, "authn", fmt.Sprintf(saved, "good"))
+		})
+		// Stored as it was sent, off, and on by the variable alone.
+		u.start(bundledConfig, linked, func(cfg Config) { u.wantOn(cfg, false, true, authnEnv) })
+	})
+}
+
+// An instance that read the config before another recorded the add-on as on,
+// and serves after it without, still records that it is off again.
+func TestAnInstanceWithoutTheVariableServesLast(t *testing.T) {
+	linked := pickySwitched()
+	onEachDatabase(t, func(u *upgrade) {
+		u.start(bundledConfig, linked, func(without Config) {
+			u.t.Setenv(authnEnv, "true")
+			u.start(bundledConfig, linked, u.served)
+			u.t.Setenv(authnEnv, "")
+			u.servedOff(without)
+			u.save(without, "authn", `{"enabled":false,"google":{"clientId":"half-id","clientSecret":""},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`)
+		})
+		u.t.Setenv(authnEnv, "true")
+		u.start(bundledConfig, linked, func(cfg Config) { u.wantOn(cfg, false, false, authnEnv) })
+	})
+}
+
 // A sign-in setting the add-on refused, and has nothing for, was not taken
 // over: the page goes on saying it will move.
 func TestWhatAnAddOnRefusedWasNotTakenOver(t *testing.T) {
@@ -585,13 +637,11 @@ func TestWhatAnAddOnRefusedWasNotTakenOver(t *testing.T) {
 		u.t.Setenv(authnEnv, "true")
 		u.start(bundledConfig, linked, func(cfg Config) {
 			u.wantOn(cfg, false, true, authnEnv)
-			built, off, err := buildAddOns(cfg.ConfigSvc, noHost)
-			if err != nil {
-				u.t.Fatal(err)
-			}
-			addOnsBuilt(cfg.AppConfig, built, off)
-			if got, want := u.authnBlock(cfg).AddOn.TookOver, []string{"auth.github", "auth.oauth2Providers"}; !slices.Equal(got, want) {
-				u.t.Errorf("took over %v, want %v", got, want)
+			u.served(cfg)
+			for _, b := range mustList(u.t, cfg.AppConfig) {
+				if want := []string{"github", "oauth2Providers"}; b.Key == "auth" && !slices.Equal(b.TakenOver, want) {
+					u.t.Errorf("taken over %v, want %v", b.TakenOver, want)
+				}
 			}
 		})
 	})
@@ -780,8 +830,7 @@ func TestTwoServersStartingTogetherWithTheVariable(t *testing.T) {
 	})
 }
 
-// The page is told why an add-on that is turned on is off, and which settings
-// one that is on took over.
+// The page is told why an add-on that is turned on is off.
 func TestThePageIsToldWhatTheStartMadeOfAnAddOn(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv(authnEnv, "true")
@@ -795,7 +844,7 @@ func TestThePageIsToldWhatTheStartMadeOfAnAddOn(t *testing.T) {
 		}
 		u.start(bundledConfig, linked, func(cfg Config) {
 			got := u.started(cfg)
-			if got.OffReason != "the server runs as agplv3: not licensed" || got.EnabledEnv != authnEnv || got.TookOver != nil {
+			if got.OffReason != "the server runs as agplv3: not licensed" || got.EnabledEnv != authnEnv {
 				u.t.Errorf("unlicensed: %+v", got)
 			}
 			// Its settings go on following: it was never on.
@@ -806,12 +855,12 @@ func TestThePageIsToldWhatTheStartMadeOfAnAddOn(t *testing.T) {
 		u.start(bundledConfig, linked, func(cfg Config) {
 			u.want(cfg, "authn", fromAdmin)
 			got := u.started(cfg)
-			if got.OffReason != "" || !slices.Equal(got.TookOver, []string{"auth.google", "auth.github", "auth.oauth2Providers"}) {
+			if got.OffReason != "" {
 				u.t.Errorf("licensed: %+v", got)
 			}
 		})
 	})
-	addOnsBuilt(nil, nil, nil) // a server with no stored config is told nothing
+	addOnsBuilt(nil, nil) // a server with no stored config is told nothing
 }
 
 // The server itself tells the page, as it starts.

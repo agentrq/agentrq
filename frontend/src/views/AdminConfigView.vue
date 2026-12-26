@@ -94,7 +94,7 @@
                 The MCP servers are at <code class="font-mono font-semibold text-gray-900 dark:text-white">{{ current.env.host || 'mcp.<domain>' }}</code>.
                 That is set by <code class="font-mono">AGENTRQ_MCP_HOST</code> in the server's environment, read at every start, not here.
               </p>
-              <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
+              <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :taken-over="current.takenOver" :enabled-env="current.addon?.enabledEnv" />
               <StickyActions v-if="current.key !== REGIONS || current.env?.current">
                 <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missingRegion }}</p>
                 <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
@@ -248,8 +248,6 @@ provide('configSignInUrls', signInUrls)
 // In a region, the address app.baseUrl left empty stands for, which the
 // server sends with the app block, as stored: the field's placeholder.
 provide('configDefaultBaseUrl', computed(() => blocks.value?.find((b) => b.key === 'app')?.defaultBaseUrl ?? ''))
-// The server's own settings the add-ons that are on have taken over.
-provide('configTookOver', computed(() => blocks.value.flatMap((b) => b.addon?.tookOver ?? [])))
 const stored = (key) => blocks.value.find((b) => b.key === key).value
 const dirty = (key) => key !== CLUSTER && key !== HISTORY && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
 const copy = (v) => JSON.parse(JSON.stringify(v))

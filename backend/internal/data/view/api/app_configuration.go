@@ -17,6 +17,9 @@ type (
 		Value json.RawMessage `json:"value"`
 		// Revision names the block as it is stored: a save sends it back.
 		Revision string `json:"revision,omitempty"`
+		// TakenOver are the settings an add-on the server runs with has
+		// taken over.
+		TakenOver []string `json:"takenOver,omitempty"`
 		// Env is the block's settings set in env vars, which a save can't
 		// change; absent for most blocks.
 		Env map[string]any `json:"env,omitempty"`
@@ -50,9 +53,6 @@ type (
 		// OffReason is why the server runs without the add-on although it is
 		// turned on.
 		OffReason string `json:"offReason,omitempty"`
-		// TookOver are the server's own settings the add-on, on, has taken
-		// over, such as auth.google.
-		TookOver []string `json:"tookOver,omitempty"`
 	}
 
 	ListAppConfigurationsResponse struct {

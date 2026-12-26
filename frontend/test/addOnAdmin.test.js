@@ -17,6 +17,7 @@ vi.mock('vue-router', () => ({
 vi.mock('../addons/index.js', async () => ({ default: [(await import('./addOnFixture.js')).boards] }))
 
 import AdminConfigView from '../src/views/AdminConfigView.vue'
+import { boards as fixture } from './addOnFixture.js'
 import { CONFIG_HELP } from '../src/utils/adminConfigHelp'
 import { giveReason } from './configReason'
 
@@ -145,23 +146,20 @@ describe('an add-on the server could not run', () => {
   })
 })
 
-describe('the notice that sign-in providers move', () => {
-  const auth = { google: { clientId: 'g' }, github: { clientId: 'gh' }, oauth2Providers: [{ id: 'okta' }] }
-  const open = async (tookOver, value = auth) => {
-    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'auth', value }, { key: 'boards', value: { enabled: true, ...auth }, addon: { name: 'boards', tookOver } }] }, 200]] })
-    const el = await mount()
-    const said = { auth: qa(el, 'config-sign-in-moves').length }
-    q(el, 'config-tab-boards').click()
-    await nextTick()
-    return { ...said, boards: qa(el, 'config-sign-in-moves').length }
-  }
+describe('the sign-in notice in a section an add-on gives the auth block', () => {
+  afterEach(() => delete fixture.adminConfig.sections.auth)
 
-  it('is about those no add-on has taken over, and never in the add-on\'s block', async () => {
-    expect(await open(undefined)).toEqual({ auth: 1, boards: 0 })
-    expect(await open(['auth.google', 'auth.github'])).toEqual({ auth: 1, boards: 0 })
-    expect(await open(['auth.google', 'auth.oauth2Providers'])).toEqual({ auth: 1, boards: 0 })
-    expect(await open(['auth.google.clientId', 'auth.github', 'auth.oauth2Providers'])).toEqual({ auth: 0, boards: 0 })
-    expect(await open(['auth.goo', 'auth.github', 'auth.oauth2Providers'])).toEqual({ auth: 1, boards: 0 })
+  it('leaves out a provider taken over', async () => {
+    fixture.adminConfig.sections.auth = { sections: [{ title: 'Sign-in', help: 'Who signs people in.', keys: ['google'] }] }
+    for (const [takenOver, notices] of [[undefined, 1], [['google'], 0]]) {
+      serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'auth', value: { google: { clientId: 'g' } }, takenOver }] }, 200]] })
+      const el = await mount()
+      q(el, 'config-tab-auth').click()
+      await nextTick()
+      expect([takenOver, qa(el, 'config-section').length, qa(el, 'config-sign-in-moves').length]).toEqual([takenOver, 1, notices])
+      apps.splice(0).forEach((app) => app.unmount())
+      document.body.innerHTML = ''
+    }
   })
 })
 

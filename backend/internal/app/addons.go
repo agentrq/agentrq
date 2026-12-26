@@ -133,23 +133,17 @@ func recordAddOnsOn(ctx context.Context, stored appconfig.Controller, built []bu
 	}
 }
 
-// addOnsBuilt tells the admin's config page what this start made of the
-// add-ons: the settings those on took over, and why one is off, by name.
-func addOnsBuilt(stored appconfig.Controller, built []builtAddOn, off map[string]string) {
+// addOnsBuilt tells the admin's config page why each add-on that is turned on
+// is off in this start, by name in off.
+func addOnsBuilt(stored appconfig.Controller, off map[string]string) {
 	if stored == nil {
 		return
 	}
-	tookOver, reasons := map[string][]string{}, map[string]string{}
+	reasons := map[string]string{}
 	for _, a := range addon.Registered() {
 		reasons[a.Block] = off[a.Name]
-		if !slices.Contains(addOnNames(built), a.Name) {
-			continue
-		}
-		for _, d := range a.Adopts {
-			tookOver[a.Block] = append(tookOver[a.Block], d.Block+"."+d.Path)
-		}
 	}
-	stored.AddOnsBuilt(tookOver, reasons)
+	stored.AddOnsBuilt(reasons)
 }
 
 // addOnModels are the add-ons' tables, migrated whether an add-on is on or

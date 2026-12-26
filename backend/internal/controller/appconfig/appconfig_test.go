@@ -878,8 +878,8 @@ func TestAnAddOnAnEnvVarTurnedOn(t *testing.T) {
 	if _, err := c.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	c.AddOnsBuilt(map[string][]string{"smtp": {"auth.google"}}, map[string]string{"smtp": "not licensed"})
-	want := entity.AppConfigurationAddOn{Name: "mail", EnabledEnv: "AGENTRQ_MAIL_ENABLED", TookOver: []string{"auth.google"}, OffReason: "not licensed"}
+	c.AddOnsBuilt(map[string]string{"smtp": "not licensed"})
+	want := entity.AppConfigurationAddOn{Name: "mail", EnabledEnv: "AGENTRQ_MAIL_ENABLED", OffReason: "not licensed"}
 	// The block has no enabled stored, which is off.
 	got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"host":"mail2","enabled":false}`)})
 	if err != nil || !reflect.DeepEqual(*got.AddOn, want) || addOns["smtp"].OffReason != "" {
@@ -906,34 +906,35 @@ func TestAnAddOnAnEnvVarTurnedOn(t *testing.T) {
 }
 
 // An add-on an env var turns on, held off: a save it would still refuse is
-// refused, what it refused and lacks is not taken over, and a rollback leaves
+// refused, and a rollback leaves
 // enabled to the save that can change it.
 func TestAnAddOnHeldOff(t *testing.T) {
 	ctx := context.Background()
 	yaml := strings.Replace(withGoogle+authnBlock, "clientId: env", "clientId: null", 1)
 	google := Adoption{FromBlock: "auth", From: []string{"google"}, Block: "authn", To: []string{"google"}}
-	c, err := New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, yaml), Key: testKey, Check: func(config.Service) error { return nil },
+	check := func(cfg config.Service) error {
+		var b struct {
+			Enabled bool
+			Google  struct {
+				ClientSecret string `yaml:"clientSecret"`
+			}
+		}
+		if err := cfg.Populate("authn", &b); err != nil || !b.Enabled || b.Google.ClientSecret != "" {
+			return err
+		}
+		return errors.New("google needs a secret")
+	}
+	c, err := New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, yaml), Key: testKey, Check: check,
 		AddOns: map[string]entity.AppConfigurationAddOn{"authn": {Name: "authn", EnabledEnv: "AGENTRQ_AUTHN_ENABLED"}}, Adopts: []Adoption{google},
-		CheckAddOn: func(_ string, cfg config.Service) error {
-			var b struct {
-				Enabled bool
-				Google  struct {
-					ClientSecret string `yaml:"clientSecret"`
-				}
-			}
-			if err := cfg.Populate("authn", &b); err != nil || !b.Enabled || b.Google.ClientSecret != "" {
-				return err
-			}
-			return errors.New("google needs a secret")
-		}})
+		CheckAddOn: func(_ string, cfg config.Service) error { return check(cfg) }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	c.AddOnsBuilt(map[string][]string{"authn": {"auth.google"}}, nil)
-	if got := c.(*controller).addOn("authn"); len(got.TookOver) != 0 || got.OffReason != "google needs a secret" {
+	c.AddOnsBuilt(nil)
+	if got := c.(*controller).addOn("authn"); got.OffReason != "google needs a secret" {
 		t.Errorf("held off = %+v", got)
 	}
 	save := func(id, secret string) error {
