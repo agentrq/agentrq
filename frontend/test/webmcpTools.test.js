@@ -632,6 +632,24 @@ describe('updateScheduledTask', () => {
     expect(calls.filter((c) => c.method === 'updateScheduledTask').map((c) => c.args[6])).toEqual([true, false]);
   });
 
+  it('keeps the title, the body, who it is for and the schedule when they are not given', async () => {
+    const { tool, calls } = withTask({ title: 'Old', body: 'Text', assignee: 'human', cronSchedule: '0 9 * * *', allowAllCommands: true });
+    await tool.execute({ workspaceId: 'ws1', taskId: 't1', title: 'New' }, {});
+    await tool.execute({ workspaceId: 'ws1', taskId: 't1', body: '', cronSchedule: '' }, {});
+    expect(calls.filter((c) => c.method === 'updateScheduledTask').map((c) => c.args)).toEqual([
+      ['ws1', 't1', 'New', 'Text', 'human', '0 9 * * *', true, false, null],
+      ['ws1', 't1', 'Old', '', 'human', '', true, false, null],
+    ]);
+    expect(tool.inputSchema.required).toEqual(['workspaceId', 'taskId']);
+  });
+
+  it('turns unprompted commands off when it is handed to a human, unless told otherwise', async () => {
+    const { tool, calls } = withTask({ assignee: 'agent', allowAllCommands: true });
+    await tool.execute({ ...input, assignee: 'human' }, {});
+    await tool.execute({ ...input, assignee: 'human', allowAllCommands: true }, {});
+    expect(calls.filter((c) => c.method === 'updateScheduledTask').map((c) => c.args[6])).toEqual([false, true]);
+  });
+
   it('sends no choice for a task that has none', async () => {
     const { tool, calls } = withTask(undefined);
     await tool.execute({ ...input, allowAllCommands: true }, {});
@@ -646,13 +664,14 @@ describe('updateEventTrigger', () => {
     id: 'tr1', eventId: 'e1', createdAt: 'then', workspaceId: 'ws1', title: 'Old', body: 'B',
     assignee: 'human', cronSchedule: '0 9 * * *', allowAllCommands: true, emitEventId: 'e2',
   };
+  const agents = { ...stored, id: 'tr3', assignee: 'agent' };
   const card = { id: 'tr2', eventId: 'e1', targetKind: 'card', targetId: 'b1', title: 'Card', body: 'B', assignee: '' };
 
   /** Runs the tool over those two triggers and returns what it saved. */
   async function update(input) {
     const saved = [];
     const stub = {
-      fetchEventTriggers: () => Promise.resolve({ eventTriggers: [stored, card] }),
+      fetchEventTriggers: () => Promise.resolve({ eventTriggers: [stored, card, agents] }),
       updateEventTrigger: (...args) => { saved.push(args); return Promise.resolve({ ok: true }); },
     };
     await build({ api: stub }).find((t) => t.name === 'updateEventTrigger').execute({ eventId: 'e1', ...input }, {});
@@ -682,8 +701,29 @@ describe('updateEventTrigger', () => {
     expect(moved).toMatchObject({ targetKind: 'card', targetId: 'b2' });
   });
 
+  // Only an agent runs commands, and handing it back must not turn them on again unasked.
+  it('turns unprompted commands off when it is handed to a human, unless told otherwise', async () => {
+    const [, , handed] = await update({ triggerId: 'tr3', assignee: 'human' });
+    expect(handed).toEqual({ ...agents, assignee: 'human', allowAllCommands: false });
+    const [, , told] = await update({ triggerId: 'tr3', assignee: 'human', allowAllCommands: true });
+    expect(told.allowAllCommands).toBe(true);
+    const [, , renamed] = await update({ triggerId: 'tr3', title: 'New' });
+    expect(renamed.allowAllCommands).toBe(true);
+  });
+
   it('saves nothing for a trigger the event does not have', async () => {
     await expect(update({ triggerId: 'other', workspaceId: 'ws1', title: 'T' })).rejects.toThrow('The event has no trigger other.');
+  });
+});
+
+describe('updateEvent', () => {
+  it('saves nothing without the guidelines, its only field, and empties them when given empty', async () => {
+    const { stub, calls } = recordingApi();
+    const tool = build({ api: stub }).find((t) => t.name === 'updateEvent');
+    expect(() => tool.execute({ eventId: 'e1' }, {})).toThrow('updateEvent needs payloadGuidelines.');
+    expect(calls).toEqual([]);
+    await tool.execute({ eventId: 'e1', payloadGuidelines: '' }, {});
+    expect(calls).toEqual([{ method: 'updateEvent', args: ['e1', ''] }]);
   });
 });
 
