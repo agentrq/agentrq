@@ -11,26 +11,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/region"
 )
 
 // The whole server in eu: a provider sign-in by someone with no account makes
 // none, and a sign-up that chose eu does.
 func TestAServerInARegionMakesAnAccountOnlyForASignUp(t *testing.T) {
-	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/token" {
-			_, _ = w.Write([]byte(`{"access_token":"t","token_type":"bearer"}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"sub":"s","email":"new@example.com","email_verified":true,"name":"New"}`))
-	}))
-	t.Cleanup(idp.Close)
-	a := newTestApp(t, func(cfg *Config) {
+	p := &provider{email: "new@example.com"}
+	withAddOns(t, p.addOn())
+	a := newTestApp(t, p.configure, func(cfg *Config) {
 		cfg.App.Domain, cfg.App.BaseURL, cfg.App.CookieSecure, cfg.Regions = "example.com", defaultBaseURL, "true", regionConfig("eu", false)
-		cfg.Auth.OAuth2Providers = []auth.OAuth2Provider{{ID: "acme", Name: "Acme", ClientID: "c", ClientSecret: "s",
-			AuthURL: idp.URL + "/authorize", TokenURL: idp.URL + "/token", UserInfoURL: idp.URL + "/userinfo"}}
 	}, keepingAccounts(t))
 	get := func(target string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -42,12 +32,12 @@ func TestAServerInARegionMakesAnAccountOnlyForASignUp(t *testing.T) {
 		return rec
 	}
 	signIn := func(query string) *httptest.ResponseRecorder {
-		login := get("/api/v1/auth/oauth2/acme/login" + query)
+		login := get("/api/v1/auth/acme/login" + query)
 		to, err := url.Parse(login.Header().Get("Location"))
 		if err != nil || to.Query().Get("state") == "" {
 			t.Fatalf("login went to %v", to)
 		}
-		return get("/api/v1/auth/oauth2/acme/callback?code=c&state="+url.QueryEscape(to.Query().Get("state")), login.Result().Cookies()...)
+		return get("/api/v1/auth/acme/callback?state="+url.QueryEscape(to.Query().Get("state")), login.Result().Cookies()...)
 	}
 
 	rec := signIn("")
@@ -71,19 +61,10 @@ func TestAServerInARegionMakesAnAccountOnlyForASignUp(t *testing.T) {
 // no region yet, so a provider sign-in makes the account rather than refuse
 // everyone.
 func TestARegionWithNoListYetMakesAnAccountAtSignIn(t *testing.T) {
-	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/token" {
-			_, _ = w.Write([]byte(`{"access_token":"t","token_type":"bearer"}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"sub":"s","email":"first@example.com","email_verified":true,"name":"First"}`))
-	}))
-	t.Cleanup(idp.Close)
-	a := newTestApp(t, func(cfg *Config) {
+	p := &provider{email: "first@example.com"}
+	withAddOns(t, p.addOn())
+	a := newTestApp(t, p.configure, func(cfg *Config) {
 		cfg.App.Domain, cfg.App.BaseURL, cfg.App.CookieSecure, cfg.Regions = "example.com", defaultBaseURL, "true", region.Config{Current: "us"}
-		cfg.Auth.OAuth2Providers = []auth.OAuth2Provider{{ID: "acme", Name: "Acme", ClientID: "c", ClientSecret: "s",
-			AuthURL: idp.URL + "/authorize", TokenURL: idp.URL + "/token", UserInfoURL: idp.URL + "/userinfo"}}
 	}, keepingAccounts(t))
 	get := func(target string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -94,14 +75,14 @@ func TestARegionWithNoListYetMakesAnAccountAtSignIn(t *testing.T) {
 		a.server.(http.Handler).ServeHTTP(rec, req)
 		return rec
 	}
-	login := get("/api/v1/auth/oauth2/acme/login")
+	login := get("/api/v1/auth/acme/login")
 	to, err := url.Parse(login.Header().Get("Location"))
 	if err != nil || to.Query().Get("state") == "" {
 		t.Fatalf("login went to %v", to)
 	}
-	callback := "/api/v1/auth/oauth2/acme/callback?code=c&state=" + url.QueryEscape(to.Query().Get("state"))
+	callback := "/api/v1/auth/acme/callback?state=" + url.QueryEscape(to.Query().Get("state"))
 	// Sent to another browser, the callback signs nobody in.
-	if rec := get(callback); rec.Code != http.StatusBadRequest || strings.Contains(strings.Join(rec.Header().Values("Set-Cookie"), "\n"), "at=") {
+	if rec := get(callback); rec.Header().Get("Location") != "/login?error=signInExpired" || strings.Contains(strings.Join(rec.Header().Values("Set-Cookie"), "\n"), "at=") {
 		t.Fatalf("a callback in another browser: %d, cookies %q", rec.Code, rec.Header().Values("Set-Cookie"))
 	}
 	rec := get(callback, login.Result().Cookies()...)

@@ -66,13 +66,15 @@ paths:
                   rootLoginClosed:
                     type: boolean
                     description: Present, and true, only in that last case, so the login page can say what the operator has to set.
-                  githubLoginEnabled: { type: boolean }
+                  githubLoginEnabled:
+                    type: boolean
+                    description: The add-on that signs people in offers GitHub.
                   googleLoginEnabled:
                     type: boolean
-                    description: False when Google sign-in has no client ID, so the login page shows no Google button.
+                    description: The add-on that signs people in offers Google.
                   oauth2Providers:
                     type: array
-                    description: Sign-in providers besides Google and GitHub, added by the operator, or offered by the add-on that signs people in.
+                    description: The other providers that add-on offers. Empty without one.
                     items:
                       type: object
                       properties:
@@ -81,10 +83,13 @@ paths:
                         iconUrl: { type: string }
                   addOnSignIn:
                     type: boolean
-                    description: An add-on signs people in, in place of the server's own providers, whether or not it is running.
+                    description: An add-on signs people in, whether or not it is running. Without one, only root signs in.
                   addOnSignInOff:
                     type: boolean
                     description: That add-on is on but not running, for want of its license or of an add-on it needs, so only root can sign in.
+                  providerSignInUnavailable:
+                    type: boolean
+                    description: No add-on signs people in, though the server has accounts besides root's, so the login page says that signing in with a provider is not available.
                   basePath:
                     type: string
                     description: Path prefix the app is served under, if any.
@@ -135,151 +140,6 @@ paths:
         '200': { description: Accepted by Sentry }
         '400': { description: Not an envelope for the configured project }
         '502': { description: Sentry could not be reached }
-
-  /auth/google/login:
-    get:
-      tags: [Auth]
-      summary: Begin the Google OAuth flow
-      security: []
-      parameters:
-        - name: redirect_url
-          in: query
-          required: false
-          schema: { type: string }
-          description: Where to land after login. Sanitized server-side.
-        - name: region
-          in: query
-          required: false
-          schema: { type: string }
-          description: >-
-            Sign up in this region, when it is this deployment's own. Without
-            it, in a region, someone with no account is sent back to the login
-            page instead of being given one.
-      responses:
-        '302': { description: Redirect to Google }
-
-  /auth/google/callback:
-    get:
-      tags: [Auth]
-      summary: Google OAuth callback
-      security: []
-      parameters:
-        - name: code
-          in: query
-          schema: { type: string }
-        - name: state
-          in: query
-          schema: { type: string }
-      responses:
-        '302':
-          description: Session cookies set, then redirect. A state that is missing, expired or for another provider signs nobody in and redirects to the login page with `error=signInExpired`.
-
-  /auth/github/login:
-    get:
-      tags: [Auth]
-      summary: Begin the GitHub OAuth flow
-      security: []
-      parameters:
-        - name: redirect_url
-          in: query
-          required: false
-          schema: { type: string }
-        - name: region
-          in: query
-          required: false
-          schema: { type: string }
-          description: >-
-            Sign up in this region, when it is this deployment's own. Without
-            it, in a region, someone with no account is sent back to the login
-            page instead of being given one.
-      responses:
-        '302': { description: Redirect to GitHub }
-        '403':
-          description: GitHub login is not configured
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SimpleError' }
-
-  /auth/github/callback:
-    get:
-      tags: [Auth]
-      summary: GitHub OAuth callback
-      security: []
-      parameters:
-        - name: code
-          in: query
-          schema: { type: string }
-        - name: state
-          in: query
-          schema: { type: string }
-      responses:
-        '302':
-          description: Session cookies set, then redirect. A state that is missing, expired or for another provider signs nobody in and redirects to the login page with `error=signInExpired`.
-
-  /auth/oauth2/{id}/login:
-    get:
-      tags: [Auth]
-      summary: Begin the OAuth flow of a provider the operator added
-      security: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: string }
-        - name: redirect_url
-          in: query
-          required: false
-          schema: { type: string }
-        - name: region
-          in: query
-          required: false
-          schema: { type: string }
-          description: >-
-            Sign up in this region, when it is this deployment's own. Without
-            it, in a region, someone with no account is sent back to the login
-            page instead of being given one.
-      responses:
-        '302': { description: Redirect to the provider }
-        '404':
-          description: No such provider
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SimpleError' }
-
-  /auth/oauth2/{id}/callback:
-    get:
-      tags: [Auth]
-      summary: OAuth callback of a provider the operator added
-      security: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: string }
-        - name: code
-          in: query
-          schema: { type: string }
-        - name: state
-          in: query
-          schema: { type: string }
-      responses:
-        '302':
-          description: Session cookies set, then redirect.
-        '400':
-          description: The state is missing, expired, or for another provider
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SimpleError' }
-        '403':
-          description: The provider gave the root account's address, which only the root access token signs in
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '404':
-          description: No such provider
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SimpleError' }
 
   /auth/root/login:
     post:
@@ -3779,7 +3639,9 @@ components:
       type: apiKey
       in: cookie
       name: at
-      description: Access token cookie, set by any of the `/auth` login flows.
+      description: >-
+        Access token cookie, set by signing in. Without an add-on that signs
+        people in, only the root account's session is accepted.
   parameters:
 
     GitSyncRepositories:

@@ -51,7 +51,7 @@ func TestAServerThatCannotReadTheDeletedAccountsDoesNotStart(t *testing.T) {
 func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
 	ada := addon.Account{ID: 6, Email: "ada@example.com", Name: "Ada"}
 	t.Run("users", func(t *testing.T) {
-		deletedAccountIsSignedOut(t, testConfig(t), accounts.Users(), func(db *gorm.DB) error {
+		deletedAccountIsSignedOut(t, testConfig(t, signingIn(t)), accounts.Users(), func(db *gorm.DB) error {
 			// Deleted on its row alone, as an older version left it.
 			gone := model.User{ID: 5, Email: "x", DeletedAt: gorm.DeletedAt{Time: time.Now().UTC(), Valid: true}}
 			return errors.Join(db.AutoMigrate(&model.User{}), db.Create(&gone).Error, accounts.Users().Create(db, ada))
@@ -59,7 +59,8 @@ func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
 	})
 	t.Run("add-on", func(t *testing.T) {
 		store, keeping := testAccounts(), keepingAccounts(t)
-		deletedAccountIsSignedOut(t, testConfig(t, keeping), store, func(db *gorm.DB) error {
+		signing := signingIn(t)
+		deletedAccountIsSignedOut(t, testConfig(t, keeping, signing), store, func(db *gorm.DB) error {
 			// Deleted on its row alone here too.
 			now := time.Now().UTC()
 			gone := addon.Account{ID: 5, Email: "x", DeletedAt: &now}

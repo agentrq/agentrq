@@ -5,18 +5,22 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
@@ -30,6 +34,35 @@ const _localIdentity = "identity"
 func SignedIn(c fiber.Ctx) auth.Identity {
 	id, _ := c.Locals(_localIdentity).(auth.Identity)
 	return id
+}
+
+// loginPageWait bounds an add-on's answer: the page waits for it, and root
+// signs in there too.
+const loginPageWait = 5 * time.Second
+
+// loginPage is what the login page offers besides the root access token: the
+// add-on's providers, and none without one.
+func (h *handler) loginPage(ctx context.Context) addon.LoginPage {
+	if h.addOnAuthn == nil {
+		return addon.LoginPage{}
+	}
+	page, err := auth.AskAddOn(ctx, cmp.Or(h.loginPageWait, loginPageWait), func(ctx context.Context) (addon.LoginPage, error) {
+		return h.addOnAuthn.LoginPage(ctx), nil
+	})
+	if err != nil {
+		zlog.Error().Err(err).Msg("the login page offers no providers: the add-on did not answer")
+	}
+	return page
+}
+
+// oauth2LoginViews are the add-on's sign-in buttons for the providers besides
+// Google and GitHub; never null, so the login page can read it as a list.
+func oauth2LoginViews(providers []addon.LoginProvider) []view.OAuth2LoginProvider {
+	out := make([]view.OAuth2LoginProvider, len(providers))
+	for i, p := range providers {
+		out[i] = view.OAuth2LoginProvider{ID: p.ID, Name: p.Name, IconURL: p.IconURL}
+	}
+	return out
 }
 
 // AddOnSignIn is what an add-on that signs people in is given of the server's

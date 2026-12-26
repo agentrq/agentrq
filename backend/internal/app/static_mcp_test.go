@@ -144,7 +144,7 @@ func TestStaticMCPURLServesTheTokensWorkspace(t *testing.T) {
 // is left to refuse: at once, with the session it had open, and the new id's
 // token works.
 func TestStaticMCPURLRefusesATokenFromBeforeAReset(t *testing.T) {
-	a := newTestApp(t, keepingAccounts(t))
+	a := newTestApp(t, keepingAccounts(t), signingIn(t))
 	repo := testRepo(a)
 	ctx := context.Background()
 	const user, ws = int64(4_310_001), int64(4_310_002)

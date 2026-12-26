@@ -39,22 +39,6 @@ export const CONFIG_HELP = {
   'auth.mcpJwtSecret': 'The key agents\' and MCP clients\' tokens, OAuth codes and client ids are signed with. Required. Changing it invalidates every token agents and MCP clients hold, so each needs a new one.',
   'auth.rootLoginEnabled': 'Keeps the form for the root access token on the login page while an add-on signs people in. Without one, root sign-in is always on. After a wrong token its address waits 10 minutes. The admin pages sign in with the token either way.',
   'auth.allowedRedirectDomains': 'Other hosts a sign-in may send people back to, comma separated, such as docs.example.com. Any other host is refused.',
-  'auth.google': 'Sign in with a Google account.',
-  'auth.google.clientId': 'The OAuth client ID from the Google Cloud console.',
-  'auth.google.clientSecret': 'The OAuth client secret for that client ID.',
-  'auth.github': 'Sign in with a GitHub account. The button shows on the login page once a client ID is set.',
-  'auth.github.clientId': 'The client ID of the GitHub OAuth app.',
-  'auth.github.clientSecret': 'The client secret of the GitHub OAuth app.',
-  'auth.oauth2Providers': 'Other sign-in providers: any OAuth2 server whose userinfo endpoint answers with the OpenID Connect claims. Each shows a button on the login page, and its callback URLs to register with the provider. A sign-in whose email the provider has not verified is refused.',
-  'auth.oauth2Providers.id': 'Names the provider in its sign-in and callback URLs: lowercase letters, digits and -, such as gitlab. Changing it changes the callback URL, and the client secret must be typed again.',
-  'auth.oauth2Providers.name': 'Shown on the button, as Continue with <name>.',
-  'auth.oauth2Providers.clientId': 'The client ID the provider issued.',
-  'auth.oauth2Providers.clientSecret': 'The client secret the provider issued for that client ID.',
-  'auth.oauth2Providers.authUrl': 'The provider\'s authorization endpoint. HTTPS, or HTTP on localhost.',
-  'auth.oauth2Providers.tokenUrl': 'The provider\'s token endpoint. HTTPS, or HTTP on localhost.',
-  'auth.oauth2Providers.userInfoUrl': 'The provider\'s userinfo endpoint, which must return email and email_verified. HTTPS, or HTTP on localhost.',
-  'auth.oauth2Providers.scopes': 'The scopes asked for, comma separated, such as openid, email, profile.',
-  'auth.oauth2Providers.iconUrl': 'The icon on the button. An uploaded image is cropped square and resized to 40×40, and kept in S3 when it has an endpoint and bucket, in the storage directory otherwise. Empty shows a key.',
 
   network: 'Which address each client is counted as by the DDoS guard and the rate limits.',
   'network.trustedProxies': 'The proxies whose client address header is believed: CIDRs or addresses, comma separated. Empty believes no header, and every client is counted as the address that connected, so behind a proxy every client counts as the proxy.',
@@ -176,16 +160,3 @@ export const CONFIG_HELP = {
   pubsub: 'Messages passed between the parts of one instance.',
   'pubsub.maxDurationForSubscriberToReceive': 'How long a message waits for a busy receiver to take it, such as 5s.',
 }
-
-/**
- * Shown above the sign-in providers while one is set: the words the server
- * logs at each start (service/auth/sign_in_moves.go).
- */
-export const SIGN_IN_MOVES = {
-  title: 'In the next minor release, signing in with Google, GitHub and other providers moves to AgentRQ Pro.',
-  text: 'After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. The upgrade turns that sign-in on by itself. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade.',
-  unaffected: 'The admin sign-in\'s own provider, MCP sign-in and agents are not affected.',
-}
-
-/** What the notice's mail link asks about. */
-export const SIGN_IN_ASK = { topic: 'sign-in providers' }

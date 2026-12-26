@@ -7,19 +7,16 @@ package app
 import (
 	"encoding/base64"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	s3mocks "github.com/agentrq/agentrq/backend/internal/service/mocks/s3"
 
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
-	"github.com/agentrq/agentrq/backend/storedlink"
 	"github.com/golang/mock/gomock"
 )
 
@@ -104,28 +101,6 @@ func TestNewLoginIconStorage(t *testing.T) {
 			t.Errorf("newLoginIconStorage returned %v", err)
 		}
 	})
-}
-
-func TestNewOAuth2Logins(t *testing.T) {
-	if got := newOAuth2Logins("https://app.example", nil); len(got) != 0 {
-		t.Fatalf("no providers = %v", got)
-	}
-	p := auth.OAuth2Provider{ID: "gitlab", Name: "GitLab", IconURL: "https://i/x", ClientID: "c", AuthURL: "https://gl/a"}
-	got := newOAuth2Logins("https://app.example", []auth.OAuth2Provider{p})
-	if len(got) != 1 || got[0].ID != "gitlab" || got[0].Name != "GitLab" || got[0].IconURL != "https://i/x" {
-		t.Fatalf("logins = %+v", got)
-	}
-	// An icon saved at the bucket, private now, is shown from the server.
-	storedlink.SetMoves(storedlink.Move{From: "https://s3/b", To: "https://app.example/storage"})
-	defer storedlink.SetMoves()
-	p.IconURL = "https://s3/b/login-icons/0123456789abcdef"
-	if got := newOAuth2Logins("https://app.example", []auth.OAuth2Provider{p}); got[0].IconURL != "https://app.example/storage/login-icons/0123456789abcdef" {
-		t.Errorf("icon = %q", got[0].IconURL)
-	}
-	u, _ := url.Parse(got[0].Service.GetAuthURL("st", ""))
-	if cb := u.Query().Get("redirect_uri"); cb != "https://app.example/api/v1/auth/oauth2/gitlab/callback" {
-		t.Errorf("callback = %q", cb)
-	}
 }
 
 // The avatars' S3 client is built first; the icons' failing after it still

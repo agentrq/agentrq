@@ -23,7 +23,7 @@ import (
 func TestEveryEndpointRefusesAnotherRegionsToken(t *testing.T) {
 	a := newTestApp(t, func(cfg *Config) {
 		cfg.App.Domain, cfg.App.BaseURL, cfg.App.CookieSecure, cfg.Regions = "example.com", defaultBaseURL, "true", regionConfig("eu", false)
-	}, keepingAccounts(t))
+	}, keepingAccounts(t), signingIn(t))
 	const user, ws = int64(4_400_001), int64(4_400_002)
 	repo := testRepo(a)
 	if _, err := repo.CreateUser(context.Background(), model.User{ID: user, Email: "region@example.com", Name: "Region"}); err != nil {

@@ -8,7 +8,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
 
@@ -19,9 +18,7 @@ func warnRootToken(cfg Config, signsIn *addon.Authn, off bool) {
 	if security.UsableRootToken(cfg.Auth.RootAccessToken) {
 		return
 	}
-	// The server's own providers are not served once an add-on signs people in.
-	providers := auth.SignInProviders(cfg.Auth.Google.ClientID, cfg.Auth.GitHub.ClientID, cfg.Auth.OAuth2Providers)
-	if off || signsIn == nil && len(providers) == 0 {
+	if off || signsIn == nil {
 		zlog.Error().Msg("Nobody can sign in: AGENTRQ_AUTH_ROOT_ACCESS_TOKEN is not set, or is a public example. " +
 			"Set it to a secret (openssl rand -hex 24) and restart.")
 		return

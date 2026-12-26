@@ -15,11 +15,8 @@ import (
 
 // How a person signed in, for the method field of an auth.login line.
 const (
-	_methodRoot   = "root"
-	_methodGoogle = "google"
-	_methodGitHub = "github"
-	_methodOAuth2 = "oauth2"
-	_methodOIDC   = "oidc"
+	_methodRoot = "root"
+	_methodOIDC = "oidc"
 )
 
 // auditOK starts the audit line of an action a person took with the request

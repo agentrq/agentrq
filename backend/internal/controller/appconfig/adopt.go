@@ -353,12 +353,10 @@ func leftOut(v, def any) map[string]any {
 }
 
 // AddOnsOn makes the settings the add-ons reading blocks took over their own,
-// but for those they refused and have run without, which the page is not told
-// were taken over either, and records that they ran: one that adopts nothing
-// too, as a later release of it may. The others that have run and are turned
+// but for those they refused and have run without, and records that they ran:
+// one that adopts nothing too, as a later release of it may. The others that have run and are turned
 // off are off again.
 func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
-	var taken []Adoption
 	unrecorded := map[string]error{}
 	own := func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
 		stored, err := c.decrypt(rows)
@@ -399,7 +397,6 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 			state[block][ranKey] = adopted{Own: true}
 		}
 		on := slices.DeleteFunc(slices.Clone(c.adopts), func(a Adoption) bool { return !slices.Contains(ran, a.Block) })
-		taken = nil
 		for _, all := range grouped(on, func(a Adoption) []string { return []string{a.Block} }) {
 			key := all[0].Block
 			yaml, _ := c.yamlBlock(key) // Load read it
@@ -416,7 +413,6 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 				if refused && !ranWith {
 					continue
 				}
-				taken = append(taken, group...)
 				for _, a := range group {
 					state[key][strings.Join(a.To, ".")] = adopted{Own: true}
 				}
@@ -441,25 +437,7 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 		zlog.Warn().Str("block", block).Err(reason).
 			Msg("config: the add-on refuses the config now stored, so it is not recorded as on: a later start may hold it off rather than stop")
 	}
-	if err == nil {
-		c.taken.Store(&taken)
-	}
 	return err
-}
-
-// takenOver are the settings of the block key that an add-on the server runs
-// with has taken over, a dot between a path's parts.
-func (c *controller) takenOver(key string) (paths []string) {
-	taken := c.taken.Load()
-	if taken == nil {
-		return nil
-	}
-	for _, a := range *taken {
-		if a.FromBlock == key {
-			paths = append(paths, strings.Join(a.From, "."))
-		}
-	}
-	return paths
 }
 
 // rollBackAdoptions gives state what the adoptions into block had copied in a
