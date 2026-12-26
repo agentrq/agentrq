@@ -21,6 +21,40 @@ import (
 // another browser, by one that has not been told.
 const ErrSiteShareEnded err = "the site's share has ended"
 
+// ErrSiteConnectionOld is a write by a connection that is not its browser's
+// latest: nothing is stored.
+const ErrSiteConnectionOld err = "the browser has connected again since"
+
+// ConnectSiteBrowser makes a connection its browser's latest. It is
+// ErrSiteConnectionOld when a later one is, ids being in the order of time.
+func (r *repository) ConnectSiteBrowser(ctx context.Context, by model.SiteBrowser) error {
+	res := r.conn(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_id"}, {Name: "browser_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"connection_id", "updated_at"}),
+		Where:     clause.Where{Exprs: []clause.Expression{gorm.Expr("site_browsers.connection_id < excluded.connection_id")}},
+	}).Create(&by)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return ErrSiteConnectionOld
+	}
+	return res.Error
+}
+
+// asLatest runs fn while by is its browser's latest connection, and keeps it
+// so: a later one waits for fn.
+func (r *repository) asLatest(ctx context.Context, by model.SiteBrowser, fn func(tx *gorm.DB) error) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		var now []model.SiteBrowser
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ? AND browser_id = ?", by.UserID, by.BrowserID).Find(&now).Error
+		if err != nil {
+			return err
+		}
+		if len(now) == 0 || now[0].ConnectionID != by.ConnectionID {
+			return ErrSiteConnectionOld
+		}
+		return fn(tx)
+	})
+}
+
 // UpsertSiteShare stores the share of s.Origin for s.UserID, replacing any
 // earlier one. The always-allowed tools survive only while the workspace stays
 // the same: approvals given for one workspace do not carry to another. The
@@ -32,10 +66,10 @@ const ErrSiteShareEnded err = "the site's share has ended"
 // share that ended or moved without its knowing. So it is with made, for a
 // site shared there already, when it no longer is and the browser has not had
 // the share it is now.
-func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare, made bool) (model.SiteShare, error) {
+func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare, connectionID int64, made bool) (model.SiteShare, error) {
 	s.Holders = "," + s.BrowserID + ","
 	var got model.SiteShare
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.asLatest(ctx, model.SiteBrowser{UserID: s.UserID, BrowserID: s.BrowserID, ConnectionID: connectionID}, func(tx *gorm.DB) error {
 		// Locked first: what another browser is ending now is then read below.
 		var prev []model.SiteShare
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ? AND origin = ?", s.UserID, s.Origin).Find(&prev).Error
@@ -106,22 +140,21 @@ func endForOthers(tx *gorm.DB, s model.SiteShare, browserID string) error {
 
 // DeleteSiteShare removes the user's share of origin for a browser that
 // holds it, and reports whether it did. The others that hold it are to be
-// told, and this one knows. One browserID announced last is removed only while
-// it is filed on one of instances. A browser id has no LIKE wildcard.
-func (r *repository) DeleteSiteShare(ctx context.Context, userID int64, origin, browserID string, instances []string) (bool, error) {
+// told, and this one knows. A browser id has no LIKE wildcard.
+func (r *repository) DeleteSiteShare(ctx context.Context, by model.SiteBrowser, origin string) (bool, error) {
 	var ended []model.SiteShare
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		err := tx.Clauses(clause.Returning{}).Where("user_id = ? AND origin = ? AND (browser_id = ? AND instance_id IN ? OR browser_id <> ? AND holders LIKE ?)",
-			userID, origin, browserID, instances, browserID, "%,"+browserID+",%").Delete(&ended).Error
+	err := r.asLatest(ctx, by, func(tx *gorm.DB) error {
+		err := tx.Clauses(clause.Returning{}).Where("user_id = ? AND origin = ? AND (browser_id = ? OR holders LIKE ?)",
+			by.UserID, origin, by.BrowserID, "%,"+by.BrowserID+",%").Delete(&ended).Error
 		if err != nil {
 			return err
 		}
 		if len(ended) > 0 {
-			if err := endForOthers(tx, ended[0], browserID); err != nil {
+			if err := endForOthers(tx, ended[0], by.BrowserID); err != nil {
 				return err
 			}
 		}
-		return tx.Where("user_id = ? AND origin = ? AND browser_id = ?", userID, origin, browserID).Delete(&model.SiteShareEnd{}).Error
+		return tx.Where("user_id = ? AND origin = ? AND browser_id = ?", by.UserID, origin, by.BrowserID).Delete(&model.SiteShareEnd{}).Error
 	})
 	return err == nil && len(ended) > 0, err
 }
@@ -129,20 +162,26 @@ func (r *repository) DeleteSiteShare(ctx context.Context, userID int64, origin, 
 // ForgetSiteShare is for a browser about to be told that its share of origin
 // ended or moved: the one another browser has now is not its own. What it had
 // stays out of date until it withdraws it, as it may never hear.
-func (r *repository) ForgetSiteShare(ctx context.Context, userID int64, origin, browserID string) error {
-	holder := "," + browserID + ","
-	return r.conn(ctx).Model(&model.SiteShare{}).
-		Where("user_id = ? AND origin = ? AND browser_id <> ? AND holders LIKE ?", userID, origin, browserID, "%"+holder+"%").
-		UpdateColumn("holders", gorm.Expr("REPLACE(holders, ?, '')", holder)).Error
+func (r *repository) ForgetSiteShare(ctx context.Context, by model.SiteBrowser, origin string) error {
+	holder := "," + by.BrowserID + ","
+	return r.asLatest(ctx, by, func(tx *gorm.DB) error {
+		return tx.Model(&model.SiteShare{}).
+			Where("user_id = ? AND origin = ? AND browser_id <> ? AND holders LIKE ?", by.UserID, origin, by.BrowserID, "%"+holder+"%").
+			UpdateColumn("holders", gorm.Expr("REPLACE(holders, ?, '')", holder)).Error
+	})
 }
 
 // DeleteSiteShareAsFiled removes the user's share of origin only while it is
-// still browserID's, in workspaceID and on instanceID, and reports whether it
-// did.
-func (r *repository) DeleteSiteShareAsFiled(ctx context.Context, userID int64, origin, browserID string, workspaceID int64, instanceID string) (bool, error) {
-	res := r.conn(ctx).Where("user_id = ? AND origin = ? AND browser_id = ? AND workspace_id = ? AND instance_id = ?",
-		userID, origin, browserID, workspaceID, instanceID).Delete(&model.SiteShare{})
-	return res.RowsAffected > 0, res.Error
+// still by's and in workspaceID, and reports whether it did.
+func (r *repository) DeleteSiteShareAsFiled(ctx context.Context, by model.SiteBrowser, origin string, workspaceID int64) (bool, error) {
+	var deleted int64
+	err := r.asLatest(ctx, by, func(tx *gorm.DB) error {
+		res := tx.Where("user_id = ? AND origin = ? AND browser_id = ? AND workspace_id = ?",
+			by.UserID, origin, by.BrowserID, workspaceID).Delete(&model.SiteShare{})
+		deleted = res.RowsAffected
+		return res.Error
+	})
+	return err == nil && deleted > 0, err
 }
 
 // ListSiteSharesForWorkspace returns the sites shared into a workspace, by origin.

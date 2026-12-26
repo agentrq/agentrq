@@ -40,7 +40,29 @@ func (s Store) Home(ctx context.Context, workspaceID int64) (int64, error) {
 	return w.ContentID(), nil
 }
 
-func (s Store) Upsert(ctx context.Context, sh entity.SiteShare, made bool) (int64, bool, error) {
+// Connect numbers a connection as it begins, before anything that may take
+// long: one that is slow to be stored is not taken for a later one.
+func (s Store) Connect(ctx context.Context, userID int64, browserID string) (entity.SiteBrowser, error) {
+	by := entity.SiteBrowser{UserID: userID, BrowserID: browserID, ConnectionID: s.IDs.NextID()}
+	return by, storeErr(s.Repo.ConnectSiteBrowser(ctx, row(by)))
+}
+
+func row(by entity.SiteBrowser) model.SiteBrowser {
+	return model.SiteBrowser{UserID: by.UserID, BrowserID: by.BrowserID, ConnectionID: by.ConnectionID}
+}
+
+// storeErr is err as the socket knows it.
+func storeErr(err error) error {
+	switch {
+	case errors.Is(err, base.ErrSiteShareEnded):
+		return sitetools.ErrEnded
+	case errors.Is(err, base.ErrSiteConnectionOld):
+		return sitetools.ErrOldConnection
+	}
+	return err
+}
+
+func (s Store) Upsert(ctx context.Context, sh entity.SiteShare, connectionID int64, made bool) (int64, bool, error) {
 	home, err := s.Home(ctx, sh.WorkspaceID)
 	if err != nil {
 		return 0, false, err
@@ -54,12 +76,9 @@ func (s Store) Upsert(ctx context.Context, sh entity.SiteShare, made bool) (int6
 		return 0, false, err
 	}
 	// The id is kept on conflict, so a fresh one is only used by a new row.
-	_, err = s.Repo.UpsertSiteShare(ctx, mapper.FromSiteShareEntityToSiteShareModel(s.IDs.NextID(), sh), made)
-	if errors.Is(err, base.ErrSiteShareEnded) {
-		return 0, false, sitetools.ErrEnded
-	}
+	_, err = s.Repo.UpsertSiteShare(ctx, mapper.FromSiteShareEntityToSiteShareModel(s.IDs.NextID(), sh), connectionID, made)
 	if err != nil {
-		return 0, false, err
+		return 0, false, storeErr(err)
 	}
 	return home, !found || prev.WorkspaceID != sh.WorkspaceID, nil
 }
@@ -67,24 +86,25 @@ func (s Store) Upsert(ctx context.Context, sh entity.SiteShare, made bool) (int6
 // Delete removes the share for a browser that had it accepted. Others leave
 // it: the extension also withdraws an attempt it was refused, of a site
 // another browser shares.
-func (s Store) Delete(ctx context.Context, userID int64, origin, browserID string, instances []string) (int64, bool, error) {
-	prev, _, err := s.find(ctx, userID, origin)
+func (s Store) Delete(ctx context.Context, by entity.SiteBrowser, origin string) (int64, bool, error) {
+	prev, _, err := s.find(ctx, by.UserID, origin)
 	if err != nil {
 		return 0, false, err
 	}
-	deleted, err := s.Repo.DeleteSiteShare(ctx, userID, origin, browserID, instances)
-	return prev.WorkspaceID, deleted, err
+	deleted, err := s.Repo.DeleteSiteShare(ctx, row(by), origin)
+	return prev.WorkspaceID, deleted, storeErr(err)
 }
 
 // Forget makes a share of origin no longer the browser's, and ends none.
-func (s Store) Forget(ctx context.Context, userID int64, origin, browserID string) error {
-	return s.Repo.ForgetSiteShare(ctx, userID, origin, browserID)
+func (s Store) Forget(ctx context.Context, by entity.SiteBrowser, origin string) error {
+	return storeErr(s.Repo.ForgetSiteShare(ctx, row(by), origin))
 }
 
-// Revoke removes sh only while it is still as listed: another browser may
-// have announced the site since, or this one on a later connection.
-func (s Store) Revoke(ctx context.Context, sh entity.SiteShare) (bool, error) {
-	return s.Repo.DeleteSiteShareAsFiled(ctx, sh.UserID, sh.Origin, sh.BrowserID, sh.WorkspaceID, sh.InstanceID)
+// Revoke removes by's share sh only while it is still as listed: another
+// browser may have announced the site since.
+func (s Store) Revoke(ctx context.Context, by entity.SiteBrowser, sh entity.SiteShare) (bool, error) {
+	deleted, err := s.Repo.DeleteSiteShareAsFiled(ctx, row(by), sh.Origin, sh.WorkspaceID)
+	return deleted, storeErr(err)
 }
 
 func (s Store) ListForUser(ctx context.Context, userID int64) ([]entity.SiteShare, error) {

@@ -48,7 +48,7 @@ var otherIDs = map[string]string{
 	"skill_id": "a skill", "linked_skill_id": "a skill", "storage_id": "a file's key, which stays", "doc_id": "a Pano doc",
 	"browser_id": "a browser", "instance_id": "a server instance", "machine_id": "a machine",
 	"old_id": "the record of a reset", "new_id": "the record of a reset", "hook_id": "a hook",
-	"registration_id": "a hook registration",
+	"registration_id": "a hook registration", "connection_id": "a browser's connection",
 }
 
 // unknownIDs are the columns of models that look like an id and are in

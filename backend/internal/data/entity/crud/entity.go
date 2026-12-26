@@ -3462,6 +3462,13 @@ type SiteShare struct {
 	Online bool
 }
 
+// SiteBrowser is a browser that shares sites, on one of its connections.
+type SiteBrowser struct {
+	UserID       int64
+	BrowserID    string
+	ConnectionID int64
+}
+
 // SiteTool is one WebMCP tool a page registered.
 type SiteTool struct {
 	Name        string               `json:"name"`

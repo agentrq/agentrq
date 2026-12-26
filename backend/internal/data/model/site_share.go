@@ -40,3 +40,12 @@ type SiteShareEnd struct {
 	WorkspaceID int64     `gorm:"primaryKey;autoIncrement:false;index"`
 	CreatedAt   time.Time `gorm:"not null"`
 }
+
+// SiteBrowser is a browser that shares sites, with its latest connection. An
+// earlier one that a server has not seen drop yet writes nothing.
+type SiteBrowser struct {
+	UserID       int64     `gorm:"primaryKey;autoIncrement:false"`
+	BrowserID    string    `gorm:"type:varchar(64);primaryKey"`
+	ConnectionID int64     `gorm:"not null"`
+	UpdatedAt    time.Time `gorm:"not null"`
+}

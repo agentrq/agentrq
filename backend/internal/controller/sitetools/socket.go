@@ -29,6 +29,9 @@ import (
 // ErrEnded is a share a browser announces again that another one has ended.
 const ErrEnded err = "sitetools: the share was ended"
 
+// ErrOldConnection is a write by a connection its browser has replaced.
+const ErrOldConnection err = "sitetools: the browser has connected again"
+
 const (
 	errSocketClosed    err = "sitetools: socket closed"
 	errStopped         err = "sharing was stopped or moved in another browser"
@@ -44,25 +47,30 @@ type Store interface {
 	// Home is the workspace a share into workspaceID is filed under: a fork's
 	// parent, else itself.
 	Home(ctx context.Context, workspaceID int64) (int64, error)
+	// Connect numbers a browser's new connection. Once a later one has
+	// connected, whatever this one writes is ErrOldConnection.
+	Connect(ctx context.Context, userID int64, browserID string) (Browser, error)
 	// Upsert reports the workspace the share is filed under, and changed when
 	// it is new or moved to another one. With made, the browser had it already,
 	// and it is not made anew: ErrEnded.
-	Upsert(ctx context.Context, s Share, made bool) (filed int64, changed bool, err error)
+	Upsert(ctx context.Context, s Share, connectionID int64, made bool) (filed int64, changed bool, err error)
 	// Delete reports the workspace the deleted share was in. A browser that
-	// never had the share accepted leaves it. One browserID announced last is
-	// deleted only while it is filed on one of instances.
-	Delete(ctx context.Context, userID int64, origin, browserID string, instances []string) (workspaceID int64, deleted bool, err error)
+	// never had the share accepted leaves it.
+	Delete(ctx context.Context, by Browser, origin string) (workspaceID int64, deleted bool, err error)
 	// Forget is for a browser about to be told that its share is over: another
 	// browser's is not its own, and its withdraw ends none.
-	Forget(ctx context.Context, userID int64, origin, browserID string) error
-	// Revoke removes s only while it is still that browser's, in that
-	// workspace and on that instance.
-	Revoke(ctx context.Context, s Share) (deleted bool, err error)
+	Forget(ctx context.Context, by Browser, origin string) error
+	// Revoke removes s only while it is still that browser's and in that
+	// workspace.
+	Revoke(ctx context.Context, by Browser, s Share) (deleted bool, err error)
 	ListForUser(ctx context.Context, userID int64) ([]Share, error)
 }
 
 // Share is one site shared into a workspace.
 type Share = entity.SiteShare
+
+// Browser is a browser on one of its connections.
+type Browser = entity.SiteBrowser
 
 // Handler serves the extension's browser socket.
 type Handler struct {
@@ -173,6 +181,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	connecting, connected := context.WithTimeout(r.Context(), storeWait)
+	by, err := h.Store.Connect(connecting, userID, browserID)
+	connected()
+	if err != nil {
+		log.Warn().Err(err).Int64("user_id", userID).Msg("[sitetools] connect")
+		http.Error(w, "try again", http.StatusServiceUnavailable)
+		return
+	}
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return // Upgrade has written its own response.
@@ -182,6 +198,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = old.Close()
 	}
 	s := newSocket(h, r, conn, userID, browserID)
+	s.connectionID = by.ConnectionID
 	defer func() {
 		h.Hub.Remove(userID, browserID, conn)
 		_ = conn.Close()
@@ -250,11 +267,13 @@ func keepalive(ctx context.Context, keptOut <-chan struct{}, conn *wsConn, every
 
 // socket is one connection's state.
 type socket struct {
-	h                                *Handler
-	r                                *http.Request
-	conn                             *wsConn
-	userID                           int64
-	browserID                        string
+	h         *Handler
+	r         *http.Request
+	conn      *wsConn
+	userID    int64
+	browserID string
+	// connectionID is as Store.Connect numbered it.
+	connectionID                     int64
 	announceWait, listWait, stopWait time.Duration
 	// mu holds what the browser shares and withdraws apart from what revoke
 	// removes, which it decides on a list that may be old by then.
@@ -287,9 +306,6 @@ type socket struct {
 	// stops are the origins of unclaimed that the person stopped on this
 	// socket, under mu.
 	stops map[string]bool
-	// greeted is the instance each share was filed on as this connection
-	// opened, for the origins it has not saved since, under mu.
-	greeted map[string]string
 }
 
 // past is what was over at a time: a share into workspaceID, or "" for one the
@@ -301,9 +317,13 @@ type past struct {
 
 func newSocket(h *Handler, r *http.Request, conn *wsConn, userID int64, browserID string) *socket {
 	return &socket{h: h, r: r, conn: conn, userID: userID, browserID: browserID,
-		accepted: map[string]bool{}, unclaimed: map[string]bool{}, stops: map[string]bool{}, greeted: map[string]string{},
+		accepted: map[string]bool{}, unclaimed: map[string]bool{}, stops: map[string]bool{},
 		ended: map[string]past{}, withdrawn: map[string]past{}, last: map[string]string{},
 		announceWait: cmp.Or(h.announceWait, defaultAnnounceWait), listWait: cmp.Or(h.listWait, defaultListWait), stopWait: cmp.Or(h.stopWait, storeWait)}
+}
+
+func (s *socket) browser() Browser {
+	return Browser{UserID: s.userID, BrowserID: s.browserID, ConnectionID: s.connectionID}
 }
 
 func (s *socket) handle(ctx context.Context, f Frame) {
@@ -362,7 +382,7 @@ func (s *socket) settle(ctx context.Context) {
 
 // finish tries the stops that failed again once the browser has gone: the
 // extension closes the socket as the last site is stopped, and sends no ping.
-// One that is back says itself what it shares.
+// One that is back says itself what it shares, on its new connection.
 func (s *socket) finish() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -370,9 +390,6 @@ func (s *socket) finish() {
 		s.mu.Unlock()
 		time.Sleep(s.stopWait / 20)
 		s.mu.Lock()
-		if s.h.Hub.Online(s.userID, s.browserID) {
-			return
-		}
 		for origin := range s.stops {
 			_ = s.end(context.Background(), origin)
 		}
@@ -384,8 +401,8 @@ func (s *socket) finish() {
 func (s *socket) forget(ctx context.Context, origin string) bool {
 	ctx, cancel := context.WithTimeout(ctx, storeWait)
 	defer cancel()
-	err := s.h.Store.Forget(ctx, s.userID, origin, s.browserID)
-	if err != nil {
+	err := s.h.Store.Forget(ctx, s.browser(), origin)
+	if err != nil && !s.old(err) {
 		log.Warn().Err(err).Int64("user_id", s.userID).Msg("[sitetools] forget")
 	}
 	return err == nil // else at the next ping
@@ -395,8 +412,8 @@ func (s *socket) forget(ctx context.Context, origin string) bool {
 func (s *socket) end(ctx context.Context, origin string) error {
 	ctx, cancel := context.WithTimeout(ctx, storeWait)
 	defer cancel()
-	ws, deleted, err := s.h.Store.Delete(ctx, s.userID, origin, s.browserID, s.instances(origin))
-	if err != nil {
+	ws, deleted, err := s.h.Store.Delete(ctx, s.browser(), origin)
+	if err != nil && !s.old(err) {
 		s.unclaimed[origin] = true
 		return errTryAgain(err)
 	}
@@ -408,16 +425,15 @@ func (s *socket) end(ctx context.Context, origin string) error {
 	return nil
 }
 
-// instances are where a share of origin that this browser announced may be
-// filed, as far as this connection knows; s.mu is held. One filed elsewhere was
-// announced on a later connection of the browser: this one has dropped without
-// the server seeing it yet, and ends nothing of that.
-func (s *socket) instances(origin string) []string {
-	ids := []string{s.h.Hub.InstanceID()}
-	if id, ok := s.greeted[origin]; ok {
-		ids = append(ids, id)
+// old reports whether err is that the browser has connected again since, and
+// then closes this connection: the later one says what the browser shares. A
+// live one that is taken for old connects again.
+func (s *socket) old(err error) bool {
+	if !errors.Is(err, ErrOldConnection) {
+		return false
 	}
-	return ids
+	_ = s.conn.Close()
+	return true
 }
 
 func (s *socket) announce(ctx context.Context, f Frame) error {
@@ -498,7 +514,10 @@ func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 		InstanceID:  s.h.Hub.InstanceID(),
 		LastURL:     f.LastURL,
 		Tools:       f.Tools,
-	}, made)
+	}, s.connectionID, made)
+	if s.old(err) {
+		return nil
+	}
 	if errors.Is(err, ErrEnded) {
 		delete(s.unanswered, f.Origin)
 		s.outOfDate(ctx, f)
@@ -508,7 +527,6 @@ func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 		return errTryAgain(err)
 	}
 	delete(s.unanswered, f.Origin)
-	delete(s.greeted, f.Origin)
 	if changed {
 		// Counted where it is filed, as its removal is.
 		s.h.OnShare(s.userID, filed, f.Origin)
@@ -699,12 +717,15 @@ func (s *socket) forbidden(ctx context.Context, share Share) bool {
 func (s *socket) remove(ctx context.Context, refused Share, announced int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.announced[refused.Origin] != announced || !slices.Contains(s.instances(refused.Origin), refused.InstanceID) {
+	if s.announced[refused.Origin] != announced {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, storeWait)
 	defer cancel()
-	deleted, err := s.h.Store.Revoke(ctx, refused)
+	deleted, err := s.h.Store.Revoke(ctx, s.browser(), refused)
+	if s.old(err) {
+		return false
+	}
 	if err != nil {
 		log.Warn().Err(err).Int64("user_id", s.userID).Msg("[sitetools] remove a refused share")
 		return false
@@ -725,7 +746,6 @@ func (s *socket) greet(ctx context.Context) error {
 	}
 	for _, share := range shares {
 		s.unclaimed[share.Origin] = true
-		s.greeted[share.Origin] = share.InstanceID
 	}
 	return s.list(statesOf(shares))
 }

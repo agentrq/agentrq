@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -50,10 +51,11 @@ type memStore struct {
 	holders map[string]bool  // "origin browser" that has had it accepted
 	ends    map[string]int64 // "origin browser" not told that its share there is over
 	slow    time.Duration    // what Delete takes
+	latest  map[string]int64 // each browser's connection
 }
 
 func newMemStore() *memStore {
-	return &memStore{shares: map[string]Share{}, fail: map[string]bool{}, holders: map[string]bool{}, ends: map[string]int64{}}
+	return &memStore{shares: map[string]Share{}, fail: map[string]bool{}, holders: map[string]bool{}, ends: map[string]int64{}, latest: map[string]int64{}}
 }
 
 func (m *memStore) OwnsWorkspace(_ context.Context, userID, workspaceID int64) (bool, error) {
@@ -81,11 +83,31 @@ func (m *memStore) Home(_ context.Context, workspaceID int64) (int64, error) {
 	return workspaceID, nil
 }
 
-func (m *memStore) Upsert(_ context.Context, s Share, made bool) (int64, bool, error) {
+func (m *memStore) Connect(_ context.Context, userID int64, browserID string) (Browser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail["Connect"] {
+		return Browser{}, errStore
+	}
+	m.latest[browserID]++
+	return Browser{UserID: userID, BrowserID: browserID, ConnectionID: m.latest[browserID]}, nil
+}
+
+// old is whether the browser has connected again since; one that never has
+// is a test's own. m.mu is held.
+func (m *memStore) old(browserID string, connectionID int64) bool {
+	latest, ok := m.latest[browserID]
+	return ok && latest != connectionID
+}
+
+func (m *memStore) Upsert(_ context.Context, s Share, connectionID int64, made bool) (int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fail["Upsert"] {
 		return 0, false, errStore
+	}
+	if m.old(s.BrowserID, connectionID) {
+		return 0, false, ErrOldConnection
 	}
 	old, ok := m.shares[s.Origin]
 	if parent, forked := m.parents[s.WorkspaceID]; forked {
@@ -129,45 +151,49 @@ func (m *memStore) drop(origin string) {
 	maps.DeleteFunc(m.holders, func(k string, _ bool) bool { return strings.HasPrefix(k, origin+" ") })
 }
 
-func (m *memStore) Delete(_ context.Context, userID int64, origin, browserID string, instances []string) (int64, bool, error) {
+func (m *memStore) Delete(_ context.Context, by Browser, origin string) (int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fail["Delete"] {
 		return 0, false, errStore
 	}
+	if m.old(by.BrowserID, by.ConnectionID) {
+		return 0, false, ErrOldConnection
+	}
 	time.Sleep(m.slow)
 	s, ok := m.shares[origin]
-	if s.BrowserID == browserID {
-		ok = ok && slices.Contains(instances, s.InstanceID)
-	} else {
-		ok = ok && m.holders[origin+" "+browserID]
-	}
-	if ok {
+	if ok = ok && (s.BrowserID == by.BrowserID || m.holders[origin+" "+by.BrowserID]); ok {
 		m.end(origin)
 		m.drop(origin)
 	}
-	delete(m.ends, origin+" "+browserID)
+	delete(m.ends, origin+" "+by.BrowserID)
 	return s.WorkspaceID, ok, nil
 }
 
-func (m *memStore) Forget(_ context.Context, _ int64, origin, browserID string) error {
+func (m *memStore) Forget(_ context.Context, by Browser, origin string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fail["Forget"] {
 		return errStore
 	}
-	delete(m.holders, origin+" "+browserID)
+	if m.old(by.BrowserID, by.ConnectionID) {
+		return ErrOldConnection
+	}
+	delete(m.holders, origin+" "+by.BrowserID)
 	return nil
 }
 
-func (m *memStore) Revoke(_ context.Context, s Share) (bool, error) {
+func (m *memStore) Revoke(_ context.Context, by Browser, s Share) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fail["Revoke"] {
 		return false, errStore
 	}
+	if m.old(by.BrowserID, by.ConnectionID) {
+		return false, ErrOldConnection
+	}
 	now, ok := m.shares[s.Origin]
-	if ok = ok && now.BrowserID == s.BrowserID && now.WorkspaceID == s.WorkspaceID && now.InstanceID == s.InstanceID; ok {
+	if ok = ok && now.BrowserID == by.BrowserID && now.WorkspaceID == s.WorkspaceID; ok {
 		m.drop(s.Origin)
 	}
 	return ok, nil
@@ -1408,7 +1434,7 @@ func TestAnOutOfDateAnnounceChangesNothing(t *testing.T) {
 			store.holders[origin+" b1"] = true
 			if movedTo == 0 {
 				store.stop(origin)
-			} else if _, _, err := store.Upsert(t.Context(), Share{UserID: testUser, WorkspaceID: movedTo, Origin: origin, BrowserID: "b2"}, false); err != nil {
+			} else if _, _, err := store.Upsert(t.Context(), Share{UserID: testUser, WorkspaceID: movedTo, Origin: origin, BrowserID: "b2"}, 0, false); err != nil {
 				t.Fatal(err)
 			}
 			unchanged := func() {
@@ -1502,7 +1528,7 @@ func TestAToldBrowserEndsNoOthersShare(t *testing.T) {
 	store := newMemStore()
 	store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2"}
 	store.holders[origin+" b1"] = true
-	if _, _, err := store.Upsert(t.Context(), Share{UserID: testUser, WorkspaceID: 71, Origin: origin, BrowserID: "b2"}, false); err != nil {
+	if _, _, err := store.Upsert(t.Context(), Share{UserID: testUser, WorkspaceID: 71, Origin: origin, BrowserID: "b2"}, 0, false); err != nil {
 		t.Fatal(err)
 	}
 	r := newRig(t, store, func(h *Handler) { h.listWait = time.Nanosecond })
@@ -1535,7 +1561,7 @@ func TestABrowserThatFollowedKeepsItsStop(t *testing.T) {
 	store := newMemStore()
 	store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2"}
 	store.holders[origin+" b1"] = true
-	if _, _, err := store.Upsert(t.Context(), Share{UserID: testUser, WorkspaceID: 71, Origin: origin, BrowserID: "b2"}, false); err != nil {
+	if _, _, err := store.Upsert(t.Context(), Share{UserID: testUser, WorkspaceID: 71, Origin: origin, BrowserID: "b2"}, 0, false); err != nil {
 		t.Fatal(err)
 	}
 	r := newRig(t, store, func(h *Handler) {
@@ -1736,11 +1762,11 @@ type movedStore struct {
 	to int64
 }
 
-func (m *movedStore) Upsert(ctx context.Context, s Share, made bool) (int64, bool, error) {
-	filed, changed, err := m.memStore.Upsert(ctx, s, made)
+func (m *movedStore) Upsert(ctx context.Context, s Share, connectionID int64, made bool) (int64, bool, error) {
+	filed, changed, err := m.memStore.Upsert(ctx, s, connectionID, made)
 	if m.to != 0 {
 		s.WorkspaceID, s.BrowserID = m.to, "b2"
-		_, _, _ = m.memStore.Upsert(ctx, s, false)
+		_, _, _ = m.memStore.Upsert(ctx, s, 0, false)
 	}
 	return filed, changed, err
 }
@@ -1806,63 +1832,126 @@ func TestAPingKeepsWhatTheAddOnDidNotAnswer(t *testing.T) {
 	}
 }
 
-// A connection the browser has dropped, and the server not yet, ends nothing
-// the browser has saved through another instance since: not by a stop or a
-// ping that arrives late, nor by its recheck.
-func TestADroppedConnectionEndsNothingSavedSince(t *testing.T) {
-	const origin = "https://site.example.com"
-	onB := func(h *Handler) { h.Hub = NewHub("instance-b", func() string { return "call-2" }) }
-	stays := func(t *testing.T, store *memStore) {
-		t.Helper()
-		if s, ok := store.get(origin); !ok || s.InstanceID != "instance-b" {
-			t.Fatalf("the share announced again is gone: %+v %v", s, ok)
+// A connection the browser has dropped, and the server not yet, writes
+// nothing once the browser has connected again, here to another instance. The
+// server closes it at the first thing it would write.
+func TestADroppedConnectionWritesNothing(t *testing.T) {
+	const origin, other = "https://site.example.com", "https://other.example.com"
+	var mayShare atomic.Value // what the add-on answers the dropped connection
+	var asked atomic.Int64
+	recheck := func(h *Handler) {
+		h.RecheckPeriod = 10 * time.Millisecond
+		h.MayShare = func(context.Context, *http.Request, int64, int64) error {
+			asked.Add(1)
+			return mayShare.Load().([]error)[0]
 		}
 	}
-	// again announces the site on a later connection, to another instance.
-	again := func(t *testing.T, store *memStore) {
-		t.Helper()
-		ws, _ := newRig(t, store, onB).dial(t)
-		listedIn(t, ws, announce(origin, wsID), origin, wsID)
-	}
-
-	t.Run("a late stop", func(t *testing.T) {
-		store := newMemStore()
-		old, _ := newRig(t, store).dial(t)
-		listedIn(t, old, announce(origin, wsID), origin, wsID)
-		again(t, store)
-		quiet(t, old, Frame{Type: FrameWithdraw, Origin: origin})
-		stays(t, store)
-	})
-
-	t.Run("a late ping", func(t *testing.T) {
-		store := newMemStore()
-		store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1", InstanceID: "instance-z"}
-		old, _ := newRig(t, store).dial(t)
-		again(t, store)
-		quiet(t, old, Frame{Type: FramePing})
-		stays(t, store)
-	})
-
-	t.Run("a late recheck", func(t *testing.T) {
-		store := newMemStore()
-		var refuse atomic.Bool
-		var asked atomic.Int64
-		old, _ := newRig(t, store, func(h *Handler) {
-			h.RecheckPeriod = 10 * time.Millisecond
-			// The request of the dropped connection may no longer do.
-			h.MayShare = func(context.Context, *http.Request, int64, int64) error {
-				asked.Add(1)
-				if refuse.Load() {
-					return authz.ErrForbidden
+	for name, tc := range map[string]struct {
+		opts func(*Handler)
+		late func(t *testing.T, ws *websocket.Conn) // on the dropped connection
+	}{
+		"a late announce": {late: func(t *testing.T, ws *websocket.Conn) { send(t, ws, announce(origin, elsewhere)) }},
+		"a late stop":     {late: func(t *testing.T, ws *websocket.Conn) { send(t, ws, Frame{Type: FrameWithdraw, Origin: origin}) }},
+		"a late ping":     {late: func(t *testing.T, ws *websocket.Conn) { send(t, ws, Frame{Type: FramePing}) }},
+		"a late recheck": {
+			opts: recheck,
+			late: func(*testing.T, *websocket.Conn) { mayShare.Store([]error{authz.ErrForbidden}) },
+		},
+		"a late answer of the add-on": {
+			opts: recheck,
+			late: func(t *testing.T, ws *websocket.Conn) {
+				mayShare.Store([]error{authz.ErrUnavailable})
+				send(t, ws, announce(origin, wsID))
+				// The recheck is asking too: well past the announce's own.
+				for n := asked.Load() + 10; asked.Load() < n; {
+					time.Sleep(time.Millisecond)
 				}
-				return nil
+				mayShare.Store([]error{nil})
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mayShare.Store([]error{nil})
+			store := newMemStore()
+			// Stopped while it had no connection, for the ping.
+			store.shares[other] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: other, BrowserID: "b1", InstanceID: "instance-z"}
+			opts := func(h *Handler) { h.listWait = time.Nanosecond }
+			if tc.opts != nil {
+				opts = tc.opts
 			}
-		}).dial(t)
-		listedIn(t, old, announce(origin, wsID), origin, wsID)
-		again(t, store)
-		refuse.Store(true)
-		was := asked.Load()
-		eventually(t, func() bool { return asked.Load() > was+3 })
-		stays(t, store)
-	})
+			old, _ := newRig(t, store, opts).dial(t)
+			listedIn(t, old, announce(origin, wsID), origin, wsID)
+
+			r := newRig(t, store, func(h *Handler) { h.Hub = NewHub("instance-b", func() string { return "call-2" }) })
+			live, _ := r.dial(t)
+			listedIn(t, live, announce(origin, wsID), origin, wsID)
+			listedIn(t, live, announce(other, wsID), other, wsID)
+			tc.late(t, old)
+			_ = old.SetReadDeadline(time.Now().Add(5 * time.Second))
+			for {
+				var f Frame
+				if err := old.ReadJSON(&f); err != nil {
+					if ne, ok := err.(net.Error); ok && ne.Timeout() {
+						t.Fatal("the dropped connection was left open")
+					}
+					break
+				}
+			}
+			for _, o := range []string{origin, other} {
+				if s, ok := store.get(o); !ok || s.InstanceID != "instance-b" || s.WorkspaceID != testWorkspace {
+					t.Fatalf("the share announced on the new connection: %+v, %v", s, ok)
+				}
+			}
+			// And the person's stop there ends it.
+			quiet(t, live, Frame{Type: FrameWithdraw, Origin: origin})
+			if s, ok := store.get(origin); ok {
+				t.Fatalf("still shared: %+v", s)
+			}
+		})
+	}
+}
+
+// A stop the server reads only once the browser has connected again is not
+// lost: the browser does not announce the site there, and its ping ends it.
+func TestAStopReadTooLateIsEndedByThePing(t *testing.T) {
+	const origin, other = "https://site.example.com", "https://other.example.com"
+	store := newMemStore()
+	old, _ := newRig(t, store).dial(t)
+	listedIn(t, old, announce(origin, wsID), origin, wsID)
+	live, _ := newRig(t, store).dial(t)
+	send(t, old, Frame{Type: FrameWithdraw, Origin: origin})
+	listedIn(t, live, announce(other, wsID), other, wsID)
+	quiet(t, live, Frame{Type: FramePing})
+	if _, ok := store.get(origin); ok {
+		t.Error("the stopped site was left shared")
+	}
+	if _, ok := store.get(other); !ok {
+		t.Error("the other site was ended")
+	}
+}
+
+// What an old connection finds out of date it tells nobody.
+func TestAnOldConnectionForgetsNothing(t *testing.T) {
+	const origin = "https://site.example.com"
+	store := newMemStore()
+	store.holders[origin+" b1"] = true
+	store.latest["b1"] = 2
+	s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: store, listWait: time.Nanosecond}, nil, &wsConn{closed: true}, testUser, "b1")
+	s.connectionID = 1
+	s.ended[origin] = past{time.Now().Add(-time.Hour), wsID}
+	s.handle(t.Context(), Frame{Type: FramePing})
+	if !store.holders[origin+" b1"] {
+		t.Error("forgotten for the new connection")
+	}
+}
+
+// A browser that cannot be connected is told to try again.
+func TestConnectRefusedWhileTheStoreFails(t *testing.T) {
+	store := newMemStore()
+	store.fail["Connect"] = true
+	r := newRig(t, store)
+	_, res, err := websocket.DefaultDialer.Dial(r.url+"/?ticket=good&browser=b1", nil)
+	if err == nil || res == nil || res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("got %v, %v", res, err)
+	}
 }
