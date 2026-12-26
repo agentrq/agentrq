@@ -167,6 +167,58 @@ func TestReplayTurnedAwayIsGivenByWhoeverHoldsTheClaim(t *testing.T) {
 	}
 }
 
+// An agent back on a connection that cannot be reached either gets no third
+// try: its answer is held for the next one.
+func TestResentToAConnectionGoneTooIsHeld(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := raceServer(t, nil)
+	gone := &raceLink{fakeLink: &fakeLink{id: "sess-2"}, during: func() bool { return false }}
+	ps.AttachAgentLink(gone)
+	ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+		ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-g", "Read"))
+		return false
+	}})
+	ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-g", "Read"))
+
+	done := make(chan error, 1)
+	go func() { done <- ps.SendPermissionVerdict(ctx, 42, "req-g", "deny") }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("an answer that reached nobody was reported delivered")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the answer is tried for ever")
+	}
+	if _, _, got := gone.recorded(); len(got) != 1 {
+		t.Errorf("the connection was tried %d times, want once", len(got))
+	}
+	if got := ps.undeliveredVerdicts["req-g"]; got != "deny" {
+		t.Errorf("the answer held is %q, want deny", got)
+	}
+}
+
+// A native agent's request taken over during the delivery is answered by the
+// same try, so not by another one.
+func TestNativeRequestTakenOverDuringItsAnswerIsAnsweredOnce(t *testing.T) {
+	ctx := context.Background()
+	const requestID = "acp1:a:s1:t1"
+	ps, _ := raceServer(t, nil)
+	fresh := attachLink(ps, "acp1:b")
+	ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "acp1:a"}, during: func() bool {
+		ps.HandleCustomNotification(ctx, "acp1:b", permissionNotification(requestID, "Read"))
+		return false
+	}})
+	ps.HandleCustomNotification(ctx, "acp1:a", permissionNotification(requestID, "Read"))
+
+	if err := ps.SendPermissionVerdict(ctx, 42, requestID, "allow"); err != nil {
+		t.Errorf("SendPermissionVerdict returned %v, want the answer delivered", err)
+	}
+	if _, _, got := fresh.recorded(); !slices.Equal(got, []string{requestID + "=allow"}) {
+		t.Errorf("the new connection got %v, want one allow", got)
+	}
+}
+
 // waitUntilAnswered waits for a request to be answered and forgotten.
 func waitUntilAnswered(t *testing.T, ps *WorkspaceServer, requestID string) {
 	t.Helper()
