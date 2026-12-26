@@ -343,6 +343,21 @@ type Host struct {
 	// add-on's route answers with 201. The server's refusal is a *Refusal,
 	// a workspace the user may not open ErrNotFound.
 	PostTask func(ctx context.Context, t NewTask) (PostedTask, error)
+	// CountFinishedTasks counts userID's finished tasks: completed or
+	// rejected, and touched by nobody since before, by a change, a message, a
+	// tool call or its plan. Not among them: one a Pano doc is linked to, and
+	// one other tasks sit under, its runs or sub-tasks, until those are gone.
+	// before must be a day ago or longer.
+	CountFinishedTasks func(ctx context.Context, userID int64, before time.Time) (int64, error)
+	// DeleteFinishedTasks deletes those tasks, with their messages and files,
+	// as the server deletes a task: the add-ons' hooks run and task.deleted
+	// follows. It deletes nothing else, and each in a transaction of its own,
+	// so nobody waits for more than one. It tries up to most of them, by id
+	// from after the id after on, and answers how many it deleted and the last
+	// one it tried, to call it with again: 0 at first, and 0 again once there
+	// are no more. One it could not delete is passed over, and named in the
+	// error beside the others.
+	DeleteFinishedTasks func(ctx context.Context, userID int64, before time.Time, after int64, most int) (deleted int, last int64, err error)
 	// AgentNames names the agents a change was put down to (Caller's
 	// AgentID, Message's), by id, as the server names them: one just
 	// registered too, before its row is written. An id it does not know is
