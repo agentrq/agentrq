@@ -293,7 +293,7 @@ type Repository interface {
 	ClaimRestart(ctx context.Context, id int64, holder string, now, until time.Time) (bool, error)
 	ReleaseRestart(ctx context.Context, id int64, holder string) error
 	DeleteSessionStartedAgain(ctx context.Context, id int64) error
-	FillSessionTokenKeys(ctx context.Context, tokenKey string) error
+	FillSessionTokenKeys(ctx context.Context, tokenKey, otherKey string) error
 	RecordStopAsked(ctx context.Context, id, userID int64) error
 	MarkStaleSessionsAway(ctx context.Context, seenBefore time.Time) (int64, error)
 	DeleteExpiredAwaySessions(ctx context.Context, awayBefore time.Time) (int64, error)

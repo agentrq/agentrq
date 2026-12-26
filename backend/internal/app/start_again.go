@@ -52,16 +52,20 @@ func agentSecret(ctx context.Context, c storedConfig) (string, error) {
 }
 
 // keepTokenKeys notes which secret the sessions with no note of it were
-// signed with: the stored one, so before Load replaces that. key is the one
-// the config is encrypted with.
-func keepTokenKeys(ctx context.Context, c storedConfig, key string, repo interface {
-	FillSessionTokenKeys(ctx context.Context, tokenKey string) error
+// signed with: the stored one, so before Load replaces that. keys are those
+// the config is read with.
+func keepTokenKeys(ctx context.Context, c storedConfig, keys security.Keys, repo interface {
+	FillSessionTokenKeys(ctx context.Context, tokenKey, otherKey string) error
 }) error {
 	secret, err := agentSecret(ctx, c)
 	if err != nil {
 		return err
 	}
-	return repo.FillSessionTokenKeys(ctx, security.SecretFingerprint(key, secret))
+	other := ""
+	if keys.Other != "" {
+		other = security.SecretFingerprint(keys.Other, secret)
+	}
+	return repo.FillSessionTokenKeys(ctx, security.SecretFingerprint(keys.Current, secret), other)
 }
 
 // newStartAgain is nil on a server without a stored config.

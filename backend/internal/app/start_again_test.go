@@ -69,8 +69,8 @@ func receive[T any](t *testing.T, ch chan T) T {
 
 type filledKeys []string
 
-func (f *filledKeys) FillSessionTokenKeys(_ context.Context, key string) error {
-	*f = append(*f, key)
+func (f *filledKeys) FillSessionTokenKeys(_ context.Context, key, other string) error {
+	*f = append(*f, key, other)
 	return nil
 }
 
@@ -285,10 +285,14 @@ func (l logLines) Write(p []byte) (int, error) {
 // cannot be read. A server without a stored config starts nothing again.
 func TestTokenKeysAreKeptBeforeTheSecretIsReplaced(t *testing.T) {
 	var filled filledKeys
-	if err := keepTokenKeys(t.Context(), storedSecret{secret: "former"}, "row-key", &filled); err != nil || !reflect.DeepEqual(filled, filledKeys{printOf("former")}) {
+	if err := keepTokenKeys(t.Context(), storedSecret{secret: "former"}, security.Keys{Current: "row-key"}, &filled); err != nil || !reflect.DeepEqual(filled, filledKeys{printOf("former"), ""}) {
 		t.Errorf("filled %v, %v", filled, err)
 	}
-	if err := keepTokenKeys(t.Context(), storedSecret{err: errors.New("no database")}, "row-key", &filled); err == nil || len(filled) != 1 {
+	filled = nil
+	if err := keepTokenKeys(t.Context(), storedSecret{secret: "former"}, security.Keys{Current: "next-key", Other: "row-key"}, &filled); err != nil || !reflect.DeepEqual(filled, filledKeys{security.SecretFingerprint("next-key", "former"), printOf("former")}) {
+		t.Errorf("filled with both keys %v, %v", filled, err)
+	}
+	if err := keepTokenKeys(t.Context(), storedSecret{err: errors.New("no database")}, security.Keys{Current: "row-key"}, &filled); err == nil || len(filled) != 2 {
 		t.Errorf("filled %v, %v", filled, err)
 	}
 	none := newStartAgain(Config{}, nil)

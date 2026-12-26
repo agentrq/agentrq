@@ -69,7 +69,7 @@ func TestStaleSessions(t *testing.T) {
 	if got := stale(); !reflect.DeepEqual(got, []int64{7, 8}) {
 		t.Errorf("before the keys are filled: %v", got)
 	}
-	if err := repo.FillSessionTokenKeys(ctx, formerKey); err != nil {
+	if err := repo.FillSessionTokenKeys(ctx, formerKey, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := stale(); !reflect.DeepEqual(got, []int64{1, 6, 7, 8}) {
@@ -123,7 +123,7 @@ func TestStaleSessionsAfterTheEncryptionKeyChanged(t *testing.T) {
 		if got := stale(newRekeyed); !reflect.DeepEqual(got, []int64{3}) {
 			t.Errorf("compared across encryption keys: %v", got)
 		}
-		if err := repo.FillSessionTokenKeys(ctx, newRekeyed); err != nil {
+		if err := repo.FillSessionTokenKeys(ctx, newRekeyed, ""); err != nil {
 			t.Fatal(err)
 		}
 		if got := stale(newRekeyed); !reflect.DeepEqual(got, []int64{3}) {
@@ -131,6 +131,39 @@ func TestStaleSessionsAfterTheEncryptionKeyChanged(t *testing.T) {
 		}
 		if got := stale(formerRekeyed); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
 			t.Errorf("stale once the secret is replaced too: %v", got)
+		}
+	})
+}
+
+// With the former encryption key at hand, a secret replaced in the same restart
+// is noticed too, however often the server starts.
+func TestStaleSessionsAfterTheEncryptionKeyAndTheSecretChanged(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		ctx := context.Background()
+		if err := db.AutoMigrate(&model.Session{}); err != nil {
+			t.Fatal(err)
+		}
+		var rows []model.Session
+		for i, key := range []string{formerKey, newKey, "", "cccccccc5555555555555555"} {
+			rows = append(rows, model.Session{ID: int64(i + 1), MachineID: 7, UserID: 5, Status: "running", Kind: "claude-code", TokenKey: key})
+		}
+		if err := db.Create(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := repo.FillSessionTokenKeys(ctx, newRekeyed, newKey); err != nil {
+				t.Fatal(err)
+			}
+			got, err := repo.StaleSessions(ctx, 7, 5, newRekeyed, time.Now())
+			if err != nil || len(got) != 1 || got[0].ID != 1 {
+				t.Errorf("stale: %+v, %v", got, err)
+			}
+		}
+		if err := db.Migrator().DropTable(&model.Session{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.FillSessionTokenKeys(ctx, newRekeyed, newKey); err == nil {
+			t.Error("filled without a table")
 		}
 	})
 }
