@@ -27,15 +27,17 @@ export function stillTheirs(writer, storage) {
   if (writer === null) return true
   if (writer !== lastShown.person) return false
   const owner = browserOwner(storage)
-  return owner === writer || (!owner && !lastShown.ownerKept)
+  // Another tab may have stored it since this one could not.
+  if (owner === writer) lastShown.ownerKept = true
+  return owner === writer || owner === undefined || (owner === null && !lastShown.ownerKept)
 }
 
-/** Whose browser this is as every tab sees it, or null: nobody's, or storage is refused. */
+/** Whose browser this is as every tab sees it: null is nobody's, undefined where storage is refused. */
 export function browserOwner(storage = globalThis.localStorage) {
   try {
     return storage.getItem(OWNER_KEY)
   } catch {
-    return null
+    return undefined
   }
 }
 
