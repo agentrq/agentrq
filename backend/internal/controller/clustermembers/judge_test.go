@@ -184,6 +184,24 @@ func TestAReadFromBeforeTheSwitchKeepsIt(t *testing.T) {
 	}
 }
 
+// A fence comes ahead of the list's time by its read's own time, and a slow
+// read sent before that fence is judged after it: it does not undo it.
+func TestASlowReadKeepsAnEarlyFence(t *testing.T) {
+	self, other := entity.ClusterMember{ID: "a"}, entity.ClusterMember{ID: "b"}
+	at := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	metrics := newFakeMetrics()
+	ms := &membership{self: self, t: DefaultTimings, metrics: metrics, fencer: noFencer}
+	v := entity.ClusterMembers{Now: at.Add(-900 * time.Millisecond), Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{self}},
+		Next: &entity.ClusterMemberList{Epoch: 2, EffectiveAt: at, Members: []entity.ClusterMember{other}}}
+	ms.judge(v, 900*time.Millisecond)
+	waitMembers(t, 5*time.Second, "the fence", ms.fenced.Load)
+	v.Now = at.Add(-1800 * time.Millisecond)
+	ms.judge(v, 900*time.Millisecond)
+	if !ms.fenced.Load() || metrics.fenceCount(FenceNotListed) != 1 {
+		t.Errorf("fenced %v, %d fences", ms.fenced.Load(), metrics.fenceCount(FenceNotListed))
+	}
+}
+
 // A failover may lose the list an instance switched to, and the next one
 // published takes its epoch: that one is judged as any other. So is the
 // same list once the database's clock says it is far off again.
