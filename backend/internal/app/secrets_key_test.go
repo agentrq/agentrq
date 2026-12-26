@@ -263,6 +263,8 @@ func TestSetupScriptsKey(t *testing.T) {
 		"empty quotes, no data":          {newKeyEnv + "='' # none", "n", made},
 		"only a comment, no data":        {newKeyEnv + "= # openssl rand -hex 16", "n", made},
 		"empty, a server has run":        {newKeyEnv + "=", "\n", ""},
+		"an example over the old name":   {newKeyEnv + "=" + example + "\n" + oldKeyEnv + "=" + own, "", own},
+		"an example in lower case":       {newKeyEnv + "=please-change-me-32-bytes-long-x", "n", made},
 		"an example, no data":            {newKeyEnv + "=" + example, "n", made},
 		"an example, a server has run":   {newKeyEnv + "=" + example, "\n", example},
 	} {
@@ -272,7 +274,7 @@ func TestSetupScriptsKey(t *testing.T) {
 			answers := "\n\nnn" + c.answer
 			if c.env != "" {
 				answers = "y" + answers // overwrite it
-				if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(c.env+"\n"), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(c.env+"\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -286,6 +288,15 @@ func TestSetupScriptsKey(t *testing.T) {
 			b, err := os.ReadFile(filepath.Join(dir, ".env"))
 			if err != nil {
 				t.Fatal(err)
+			}
+			secret, err := filepath.Glob(filepath.Join(dir, ".env*"))
+			if err != nil || len(secret) == 0 {
+				t.Fatal(secret, err)
+			}
+			for _, file := range secret {
+				if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+					t.Errorf("%s can be read by others: %v", filepath.Base(file), err)
+				}
 			}
 			// The server has a config for it, or it does not start.
 			env := regexp.MustCompile(`(?m)^ENV=(.*)$`).FindStringSubmatch(string(b))
