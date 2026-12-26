@@ -6,6 +6,8 @@ on:
   pull_request:
     paths:
       - ".github/**"
+      - "**/action.yml"
+      - "**/action.yaml"
 
 permissions:
   contents: read
@@ -18,11 +20,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      # Read with yq, so a quoted or inline `uses` counts too.
+      # Read with yq, so a quoted or inline `uses` counts too. A composite
+      # action may sit in any folder, so every action.yml is read as well.
       - name: Check the pins
         run: |
           set -euo pipefail
-          uses=$(find .github -name '*.yml' -o -name '*.yaml' | xargs yq -N \
+          uses=$(git ls-files '.github/*.yml' '.github/*.yaml' 'action.y*ml' '*/action.y*ml' | xargs yq -N \
             '.. | select(tag == "!!map" and has("uses")) | .uses | filename + ": " + . + " # " + line_comment')
           bad=$(grep -vE '^[^:]+: (\./[^ ]* # .*|[^@ ]+@[0-9a-f]{40} # v[0-9].*)$' <<< "$uses" || true)
           if [ -n "$bad" ]; then
