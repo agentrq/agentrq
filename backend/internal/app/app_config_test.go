@@ -262,9 +262,26 @@ func TestLoadErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.DB.Close(context.Background())
-		t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "another-key-of-this-tests-own-xx")
-		if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "cannot decrypt it with auth.secretsEncryptionKey") || !strings.Contains(err.Error(), "set AGENTRQ_SECRETS_ENCRYPTION_KEY to the key this server has run with") {
-			t.Fatalf("Load: %v", err)
+		another := ownKey(t)
+		t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", another)
+		// The key was changed by mistake, or an older backup was restored:
+		// the refusal answers both, and shows neither key.
+		_, err = Load(bundledConfig(t))
+		if err == nil {
+			t.Fatal("Load started on another key")
+		}
+		for _, want := range []string{
+			"cannot decrypt it with auth.secretsEncryptionKey",
+			"was encrypted with another key",
+			"If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back",
+			"keep the new key, set AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY to the backup's key, start the server and run agentrq rekey",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("Load does not say %q: %v", want, err)
+			}
+		}
+		if strings.Contains(err.Error(), another[:8]) || strings.Contains(err.Error(), testTokenKey[:8]) {
+			t.Error("the refusal shows a key")
 		}
 	})
 
