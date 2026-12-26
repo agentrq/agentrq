@@ -32,6 +32,11 @@
   update. An old one's request id may hold colons, so the fields before it are
   read from the left and the answer from the right. Keep the `task_permission:`
   prefix and the workspace after it: the cluster proxy routes a click by them.
+- **A card that still waits keeps its buttons** when a click is refused: an
+  agent that asks again, after a restart or on another server, reuses its card
+  and no new buttons are posted.
+- **`OnMessageUpdated` writes Slack answers too**: a held answer is delivered
+  after its click left the message saying that it had not been.
 - **A message waits for its task's thread** (`threads`): an agent may ask while
   the thread is still being posted, and its buttons would go nowhere.
 - **Who pressed a permission button goes with the verdict**, which writes it on

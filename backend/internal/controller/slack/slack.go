@@ -32,6 +32,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
+	slackapi "github.com/slack-go/slack"
 )
 
 // MCPManager is a minimal interface so the Slack controller can dispatch
@@ -367,11 +368,8 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 		return nil
 	}
 
-	// Skip if the decision was already executed/marked in Slack
-	if decidedInSlack, _ := metaMap["decided_in_slack"].(bool); decidedInSlack {
-		return nil
-	}
-
+	// One answered in Slack is written too: an answer delivered after its click
+	// left the message saying that it had not been.
 	slackChannelID, _ := metaMap["slack_channel_id"].(string)
 	slackMessageTS, _ := metaMap["slack_message_ts"].(string)
 	if slackChannelID == "" || slackMessageTS == "" {
@@ -940,21 +938,13 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 		v.RequestID = asked
 	}
 	verdictErr := c.mcp.SendPermissionVerdict(ctx, workspaceID, ownerID, v)
-	var label string
-	switch {
-	case verdictErr == nil:
-		label = settledLabel(map[string]any{"status": behavior, "decided_in_slack": true, "slack_user_id": action.UserID})
-	case strings.Contains(verdictErr.Error(), "expired"):
-		// Answered or closed before this click: what became of it stays.
-		label = c.settledCard(ctx, v, action.MessageTS)
-		if label == "" {
-			label = "⚠️ This permission request has expired (agent was restarted)."
-		}
-	default:
-		label = fmt.Sprintf("⚠️ Failed: %s", verdictErr)
+	var blocks []slackapi.Block
+	if verdictErr == nil {
+		blocks = slacksvc.BuildResultBlocks(settledLabel(map[string]any{"status": behavior, "decided_in_slack": true, "slack_user_id": action.UserID}))
+	} else {
+		blocks = c.refusedBlocks(ctx, v, action.MessageTS, workspaceID62, taskID62, verdictErr)
 	}
-	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
-		slacksvc.BuildResultBlocks(label))
+	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS, blocks)
 	c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 	if verdictErr != nil {
 		return verdictErr
@@ -979,21 +969,48 @@ func settledLabel(card map[string]any) string {
 	return ""
 }
 
-// settledCard is settledLabel of the card whose buttons are the Slack message ts.
-func (c *controller) settledCard(ctx context.Context, v entity.PermissionVerdict, ts string) string {
+// refusedBlocks is what the message of a refused click says. A card that still
+// waits keeps its buttons: its agent may ask again, after a restart or on
+// another server, and no new ones are posted for that.
+func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdict, ts, workspaceID62, taskID62 string, verdictErr error) []slackapi.Block {
+	// Refused as expired: answered or closed before this click, or nobody waits
+	// for the card here and now.
+	expired := strings.Contains(verdictErr.Error(), "expired")
+	note := fmt.Sprintf("⚠️ Failed: %s", verdictErr)
+	cardID, card := c.buttonCard(ctx, v, ts)
+	if card["status"] == "pending" {
+		if expired {
+			note = "⚠️ Your answer was not used: the agent is not connected right now. Try again once it is back."
+		}
+		_, toolDesc := extractPermissionRequestFields(entity.Message{Metadata: card})
+		return append(slacksvc.BuildPermissionRequestBlocks(workspaceID62, taskID62, monoflake.ID(cardID).String(), toolDesc),
+			slacksvc.BuildResultBlocks(note)...)
+	}
+	if expired {
+		// What became of it stays.
+		if note = settledLabel(card); note == "" {
+			note = "⚠️ This permission request has expired (agent was restarted)."
+		}
+	}
+	return slacksvc.BuildResultBlocks(note)
+}
+
+// buttonCard is the card whose buttons are the Slack message ts, nil when it
+// cannot be read.
+func (c *controller) buttonCard(ctx context.Context, v entity.PermissionVerdict, ts string) (int64, map[string]any) {
 	messages, err := c.repo.ListMessages(ctx, v.TaskID)
 	if err != nil {
 		zlog.Error().Err(err).Int64("taskID", v.TaskID).Msg("[slack] failed to read the card of a button")
-		return ""
+		return 0, nil
 	}
 	for _, m := range messages {
 		card := map[string]any{}
 		_ = json.Unmarshal(m.Metadata, &card)
 		if card["type"] == "permission_request" && (m.ID == v.CardID || card["slack_message_ts"] == ts) {
-			return settledLabel(card)
+			return m.ID, card
 		}
 	}
-	return ""
+	return 0, nil
 }
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────

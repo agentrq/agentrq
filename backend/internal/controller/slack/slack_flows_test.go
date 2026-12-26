@@ -1401,9 +1401,7 @@ func TestHandleMCPPermissionFailedVerdicts(t *testing.T) {
 			f := newFlowFixture(t)
 			f.mcp.verdictErr = tt.verdictErr
 			f.expectPermissionLookups(t)
-			if tt.name == "expired" {
-				f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(nil, nil)
-			}
+			f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(nil, nil)
 
 			err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "allow"))
 			if !errors.Is(err, tt.verdictErr) {
@@ -1435,7 +1433,6 @@ func TestHandleMCPPermissionTooLate(t *testing.T) {
 		"allowed on the web":   {map[string]any{"status": "allow_always", "slack_message_ts": "5.5"}, nil, "✅ Allowed by operator (via Web UI)"},
 		"denied on the web":    {map[string]any{"status": "deny", "slack_message_ts": "5.5"}, nil, "❌ Denied by operator (via Web UI)"},
 		"closed":               {map[string]any{"status": "cancelled", "slack_message_ts": "5.5"}, nil, "🚫 Closed: the agent no longer waits for an answer."},
-		"nobody waits":         {map[string]any{"status": "pending", "slack_message_ts": "5.5"}, nil, expired},
 		"card without buttons": {map[string]any{"status": "deny"}, nil, expired},
 		"unreadable":           {nil, errors.New("database unavailable"), expired},
 	} {
@@ -1449,6 +1446,37 @@ func TestHandleMCPPermissionTooLate(t *testing.T) {
 			}
 			if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 "+tt.want {
 				t.Errorf("updates = %v, want %q", f.slack.updates, tt.want)
+			}
+		})
+	}
+}
+
+// A request that still waits keeps its buttons: its agent may ask again, after a
+// restart or on another server, and no new ones are posted for that. They name
+// its card from then on, so a button of before cards were named works where its
+// request id no longer does.
+func TestHandleMCPPermissionRefusedKeepsTheButtonsOfAWaitingCard(t *testing.T) {
+	notConnected := "⚠️ Your answer was not used: the agent is not connected right now. Try again once it is back."
+	for name, tt := range map[string]struct {
+		err  error
+		want string
+	}{
+		"nobody waits here": {errors.New("unknown request ID (expired): R1"), notConnected},
+		"answer held":       {errors.New("the agent is not reachable"), "⚠️ Failed: the agent is not reachable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.mcp.verdictErr = tt.err
+			f.expectPermissionLookups(t)
+			f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return([]model.Message{{ID: 5, Metadata: metaJSON(map[string]any{
+				"type": "permission_request", "status": "pending", "requestId": "R1", "toolName": "Bash", "slack_message_ts": "5.5"})}}, nil)
+			if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "allow")); !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v", err)
+			}
+			button := "task_permission:" + monoflake.ID(42).String() + ":" + monoflake.ID(9).String() + ":" + monoflake.ID(5).String()
+			want := "C1/5.5 🔧 *Tool Call Request:* Bash | " + button + ":allow | " + button + ":deny | " + tt.want
+			if len(f.slack.updates) != 1 || f.slack.updates[0] != want {
+				t.Errorf("updates = %q, want %q", f.slack.updates, want)
 			}
 		})
 	}
