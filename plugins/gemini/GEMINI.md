@@ -64,9 +64,9 @@ them only when the tool list has them.
 5. **Track status honestly.** Valid statuses are `notstarted`, `ongoing`, `blocked`,
    `completed` and `rejected`; `cron` is set by the server for scheduled tasks. There is
    no failure status: explain what went wrong in the thread and leave the task `blocked`.
-6. **Leave permission requests to the person.** Only they answer one, on its card in
-   AgentRQ. `task.respond` approves (`allow`, `allow_all`) or rejects (`reject`) the task
-   itself, or posts a `text`.
+6. **Leave permission requests to the person.** They answer one on its card in
+   AgentRQ. `task.respond` sets the task itself ongoing (`allow`, `allow_all`) or rejected
+   (`reject`), or posts a `text`; its agent is not told, so use `task.followUp` for that.
 7. **Ask before anything irreversible.** `task.delete`, `events.delete`, `workflows.delete`
    and the other deletes cannot be undone; to stop a scheduled task but keep its history,
    set it to `rejected` instead.

@@ -2,7 +2,7 @@
 
 ## 5. Responding to a Task
 
-Approve a task, which sets it ongoing. The payload's own `action` is `allow`, `allow_all`, `reject`, or `text`. A permission request is answered only by the person, on its card in AgentRQ:
+Approve a task, which sets it ongoing. The payload's own `action` is `allow`, `allow_all`, `reject`, or `text`. Its agent is not told of it: leave a `notstarted` task for the agent to pick up. It never answers a permission request: the person does, on its card in AgentRQ:
 
 **task**
 ```json
