@@ -55,6 +55,8 @@ func seedFinished(t *testing.T, db *gorm.DB) {
 		{8, delUser, "blocked", ftOld, ftOld, ftOld},
 		{9, delUser, "cron", ftOld, ftOld, ftOld},
 		{10, delOther, "completed", ftOld, ftOld, ftOld},
+		{11, delUser, "completed", ftOld, ftOld, ftOld}, // its plan was revised
+		{12, delUser, "completed", ftOld, ftOld, ftOld}, // a doc's item is assigned to it
 	} {
 		// In the server's own zone, as it writes them.
 		mustCreate(t, db, &model.Task{ID: task.id, UserID: task.user, WorkspaceID: task.user, Title: "t", Status: task.status, CreatedAt: ftOld.Local(), UpdatedAt: task.row.Local()})
@@ -62,6 +64,10 @@ func seedFinished(t *testing.T, db *gorm.DB) {
 		mustCreate(t, db, &model.ToolCall{ID: 10 * task.id, TaskID: task.id, WorkspaceID: task.user, CreatedAt: task.toolCall.Local()})
 		mustCreate(t, db, &model.TaskStateTransition{ID: 10 * task.id, TaskID: task.id, UserID: task.user, WorkspaceID: task.user, CreatedAt: ftOld.Local()})
 	}
+	for id, at := range map[int64]time.Time{1: ftOld, 11: ftBefore} {
+		mustCreate(t, db, &model.TaskPlan{ID: id, CreatedAt: ftOld.Local(), UpdatedAt: at.Local(), Content: "[]"})
+	}
+	mustCreate(t, db, &model.PanoDocTask{ID: 120, UserID: delUser, DocID: 1, TaskID: 12, WorkspaceID: delUser, CreatedAt: ftOld.Local()})
 }
 
 func finishedIDs(t *testing.T, r Repository, after int64, limit int) []int64 {
@@ -109,7 +115,7 @@ func TestDeleteFinishedTask_LeavesEveryOtherRow(t *testing.T) {
 			t.Errorf("listed %v after 1", got)
 		}
 		// Asked for each by name, only the two go.
-		for id := int64(1); id <= 10; id++ {
+		for id := int64(1); id <= 12; id++ {
 			err := r.DeleteFinishedTask(ctx, delUser, id, delUser, ftBefore)
 			if gone := id <= 2; gone != (err == nil) || !gone && !errors.Is(err, ErrNotFound) {
 				t.Errorf("deleting task %d: %v", id, err)
@@ -126,10 +132,10 @@ func TestDeleteFinishedTask_LeavesEveryOtherRow(t *testing.T) {
 				gone = append(gone, row[:strings.IndexByte(row, ' ')])
 			}
 		}
-		if want := []string{"Message", "Message", "Task", "Task", "TaskStateTransition", "TaskStateTransition", "ToolCall", "ToolCall"}; !slices.Equal(gone, want) {
+		if want := []string{"Message", "Message", "Task", "Task", "TaskPlan", "TaskStateTransition", "TaskStateTransition", "ToolCall", "ToolCall"}; !slices.Equal(gone, want) {
 			t.Errorf("gone, or changed: %v, want %v", gone, want)
 		}
-		if len(left) != len(all)-8 {
+		if len(left) != len(all)-9 {
 			t.Errorf("%d rows left of %d", len(left), len(all))
 		}
 	})
@@ -164,6 +170,109 @@ func TestDeleteFinishedTask_WaitsForWhoTouchesIt(t *testing.T) {
 	})
 }
 
+// Whoever answers a card of the task holds the message, then writes to the
+// task. The deletion waits for them and gives way: neither fails.
+func TestDeleteFinishedTask_GivesWayToAnAnswer(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		seedFinished(t, db)
+		done := make(chan error, 1)
+		err := r.AnswerCard(context.Background(), 1, 10, func(model.Message) (model.Message, []byte, error) {
+			go func() { done <- r.DeleteFinishedTask(context.Background(), delUser, 1, delUser, ftBefore) }()
+			select {
+			case err := <-done:
+				t.Errorf("deleted while its card was answered: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			return model.Message{ID: 99, TaskID: 1, UserID: delUser, Sender: "human", CreatedAt: time.Now()}, []byte("true"), nil
+		})
+		if err != nil {
+			t.Errorf("the answer: %v", err)
+		}
+		if err := <-done; !errors.Is(err, ErrNotFound) {
+			t.Errorf("deleting a task just answered: %v", err)
+		}
+		if n := countRows(db, &model.Message{}, "task_id = 1"); n != 2 {
+			t.Errorf("%d messages, want both", n)
+		}
+	})
+}
+
+// An edit in place of a message counts as touching its finished task, and
+// moves no task still worked on or just finished.
+func TestAnEditOfAMessageTouchesItsFinishedTask(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		recent := time.Now().Add(-time.Hour).Truncate(time.Second)
+		edits := map[string]func(task, message int64) error{
+			"EditMessage": func(task, message int64) error {
+				return r.EditMessage(ctx, task, message, func(model.Message) (string, []byte, error) { return "new", []byte("{}"), nil })
+			},
+			"MergeMessageMetadata": func(task, message int64) error {
+				_, err := r.MergeMessageMetadata(ctx, task, message, func(map[string]any) error { return nil })
+				return err
+			},
+			"UpdateMessageMetadata": func(task, message int64) error {
+				return r.UpdateMessageMetadata(ctx, task, message, []byte("{}"))
+			},
+		}
+		id := int64(0)
+		for name, edit := range edits {
+			for _, c := range []struct {
+				status  string
+				at      time.Time
+				touched bool
+			}{{"completed", ftOld, true}, {"rejected", ftOld, true}, {"ongoing", ftOld, false}, {"completed", recent, false}} {
+				id++
+				mustCreate(t, db, &model.Task{ID: id, UserID: delUser, WorkspaceID: delUser, Title: "t", Status: c.status, CreatedAt: ftOld.Local(), UpdatedAt: c.at.Local()})
+				mustCreate(t, db, &model.Message{ID: 10 * id, TaskID: id, UserID: delUser, Sender: "agent", CreatedAt: ftOld.Local()})
+				if err := edit(id, 10*id); err != nil {
+					t.Fatal(name, err)
+				}
+				var got model.Task
+				if err := db.Take(&got, id).Error; err != nil {
+					t.Fatal(err)
+				}
+				if touched := !got.UpdatedAt.Equal(c.at); touched != c.touched {
+					t.Errorf("%s of a %s task changed %v: touched %v", name, c.status, c.at, touched)
+				}
+			}
+		}
+		if got := finishedIDs(t, r, 0, 20); len(got) != 0 {
+			t.Errorf("to be deleted: %v", got)
+		}
+	})
+}
+
+// An edit whose task cannot be written is not made.
+func TestAnEditOfAMessageIsAllOrNothing(t *testing.T) {
+	db, r := hooked(t, &hookRec{})
+	ctx := context.Background()
+	seedFinished(t, db)
+	all := rowsByTable(t, db)
+	if err := db.Callback().Update().Before("gorm:update").Register("fail_tasks", func(tx *gorm.DB) {
+		if tx.Statement.Table == "tasks" {
+			_ = tx.AddError(errHook)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, merged := r.MergeMessageMetadata(ctx, 1, 10, func(m map[string]any) error { m["a"] = 1; return nil })
+	for name, err := range map[string]error{
+		"MergeMessageMetadata":  merged,
+		"UpdateMessageMetadata": r.UpdateMessageMetadata(ctx, 1, 10, []byte(`{"a":1}`)),
+		"EditMessage":           r.EditMessage(ctx, 1, 10, func(model.Message) (string, []byte, error) { return "new", nil, nil }),
+	} {
+		if !errors.Is(err, errHook) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if left := rowsByTable(t, db); !slices.Equal(left, all) {
+		t.Error("an edit that failed changed something")
+	}
+}
+
 // A refusing hook, or a failing read, deletes nothing.
 func TestDeleteFinishedTask_IsAllOrNothing(t *testing.T) {
 	rec := &hookRec{}
@@ -178,7 +287,7 @@ func TestDeleteFinishedTask_IsAllOrNothing(t *testing.T) {
 		}
 	}
 	rec.fail = ""
-	for _, table := range []string{"tasks", "messages", "tool_calls"} {
+	for _, table := range []string{"tasks", "messages", "tool_calls", "task_plans", "pano_doc_tasks"} {
 		name := "fail_" + table
 		failing := func(tx *gorm.DB) {
 			if tx.Statement.Table == table {

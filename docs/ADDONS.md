@@ -222,7 +222,8 @@ func init() {
     the add-on's route to answer with 201. It refuses as `CreateTask` does.
   - `CountFinishedTasks` and `DeleteFinishedTasks`, the tasks of an account
     that are completed or rejected and that nobody has touched since a time,
-    a day ago or longer. They are deleted as a person deletes one, with their
+    a day ago or longer. A task a Pano doc is linked to stays as long as the
+    doc does. They are deleted as a person deletes one, with their
     messages, files and rows, and nothing else is. Count first, and ask for a
     few at a time.
   - `AgentNames`, the names of the agents changes are put down to, as the

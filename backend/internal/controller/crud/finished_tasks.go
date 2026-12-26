@@ -20,6 +20,9 @@ import (
 const (
 	// finishedTasksBatch is how many finished tasks one query lists.
 	finishedTasksBatch = 100
+	// maxFinishedFailures is how many tasks that cannot be deleted end a call:
+	// where every one fails, it must not try them all.
+	maxFinishedFailures = 100
 	// minFinishedAge is how long a finished task stays whatever is asked: a
 	// time given wrong, none or one to come, must never delete today's work.
 	minFinishedAge = 24 * time.Hour
@@ -45,7 +48,7 @@ func (c *controller) CountFinishedTasks(ctx context.Context, req entity.Finished
 // completed or rejected and untouched since req.Before, as DeleteTask deletes
 // one, those of an archived workspace too. Each goes in a transaction of its
 // own, so nobody waits for more than one. It answers how many it deleted; one
-// it could not is passed over, and its error joined to the others'.
+// it could not is passed over, and its error joined to the others', until there are too many.
 func (c *controller) DeleteFinishedTasks(ctx context.Context, req entity.FinishedTasksRequest) (int, error) {
 	if err := checkFinishedBefore(req.Before); err != nil {
 		return 0, err
@@ -71,6 +74,9 @@ func (c *controller) DeleteFinishedTasks(ctx context.Context, req entity.Finishe
 			}
 			if err != nil {
 				failed = append(failed, fmt.Errorf("task %s: %w", monoflake.ID(t.ID), err))
+				if len(failed) == maxFinishedFailures {
+					return deleted, errors.Join(failed...)
+				}
 				continue
 			}
 			deleted++

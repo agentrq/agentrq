@@ -89,3 +89,24 @@ func TestDeleteFinishedTasks(t *testing.T) {
 		t.Errorf("counted %d, %v", n, err)
 	}
 }
+
+// Where nothing can be deleted, one call does not try every task there is.
+func TestDeleteFinishedTasks_GivesUp(t *testing.T) {
+	e := newTestController(t)
+	before := time.Now().Add(-48 * time.Hour)
+	next := int64(0)
+	e.repo.EXPECT().ListFinishedTasks(gomock.Any(), testUserID, before, gomock.Any(), 10).DoAndReturn(
+		func(_ context.Context, _ int64, _ time.Time, _ int64, limit int) ([]model.Task, error) {
+			tasks := make([]model.Task, limit)
+			for i := range tasks {
+				next++
+				tasks[i] = model.Task{ID: next, WorkspaceID: 1}
+			}
+			return tasks, nil
+		}).AnyTimes()
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{}, errDBDown).Times(maxFinishedFailures)
+	n, err := e.controller.DeleteFinishedTasks(context.Background(), entity.FinishedTasksRequest{UserID: testUserID, Before: before, Most: 10})
+	if n != 0 || !errors.Is(err, errDBDown) {
+		t.Errorf("deleted %d, %v", n, err)
+	}
+}

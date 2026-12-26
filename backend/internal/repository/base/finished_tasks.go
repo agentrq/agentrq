@@ -20,7 +20,9 @@ import (
 var finishedStatuses = []string{"completed", "rejected"}
 
 // finishedTasks is the user's finished tasks untouched since before: neither
-// the row, nor a message, nor a tool call, which touch no row but their own.
+// the row, nor a message, a tool call or the plan, which touch no row but
+// their own. One a doc is linked to stays as long as the doc: the doc shows
+// the task's status and ticks its item by it.
 func finishedTasks(db *gorm.DB, userID int64, before time.Time) *gorm.DB {
 	// SQLite compares times as text, which holds only in the zone they were
 	// written in: the server's own.
@@ -28,7 +30,24 @@ func finishedTasks(db *gorm.DB, userID int64, before time.Time) *gorm.DB {
 	return db.Model(&model.Task{}).
 		Where("tasks.user_id = ? AND tasks.updated_at < ? AND tasks.status IN ?", userID, before, finishedStatuses).
 		Where("NOT EXISTS (SELECT 1 FROM messages m WHERE m.task_id = tasks.id AND m.created_at >= ?)", before).
-		Where("NOT EXISTS (SELECT 1 FROM tool_calls c WHERE c.task_id = tasks.id AND c.created_at >= ?)", before)
+		Where("NOT EXISTS (SELECT 1 FROM tool_calls c WHERE c.task_id = tasks.id AND c.created_at >= ?)", before).
+		Where("NOT EXISTS (SELECT 1 FROM task_plans p WHERE p.id = tasks.id AND p.updated_at >= ?)", before).
+		Where("NOT EXISTS (SELECT 1 FROM pano_doc_tasks d WHERE d.task_id = tasks.id)")
+}
+
+// editedAfter is how old a finished task's last change is when an edit in
+// place of one of its messages is written down on the task.
+const editedAfter = 24 * time.Hour
+
+// messageEdited keeps a finished task whose message was edited in place from
+// being taken for untouched: the message has no time of its own for it. A
+// task still worked on, or just finished, is left alone, so a card that moves
+// reorders no list. Call it after the message's own write, never before: who
+// changes a card holds the message first and then its task.
+func messageEdited(tx *gorm.DB, taskID int64) error {
+	now := time.Now()
+	return tx.Model(&model.Task{}).Where("id = ? AND status IN ? AND updated_at < ?", taskID, finishedStatuses, now.Add(-editedAfter)).
+		UpdateColumn("updated_at", now).Error
 }
 
 // CountFinishedTasks counts the user's finished tasks untouched since before.
@@ -70,6 +89,12 @@ func heldFinishedTask(tx *gorm.DB, workspaceID, taskID, userID int64, before tim
 			return err
 		}
 	}
+	// The messages before the task, as whoever answers or edits a card takes
+	// them: the other way round, each could wait for the other.
+	var held []int64
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&model.Message{}).Where("task_id = ?", taskID).Order("id").Pluck("id", &held).Error; err != nil {
+		return err
+	}
 	var t model.Task
 	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "updated_at").
 		Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID).Take(&t).Error
@@ -89,8 +114,16 @@ func heldFinishedTask(tx *gorm.DB, workspaceID, taskID, userID int64, before tim
 	if err := tx.Select("id", "created_at").Where("task_id = ?", taskID).Order("id desc").Limit(1).Find(&call).Error; err != nil {
 		return err
 	}
-	touched = append(touched, last.CreatedAt, call.CreatedAt)
-	if !slices.Contains(finishedStatuses, t.Status) || slices.ContainsFunc(touched, func(at time.Time) bool { return !at.Before(before) }) {
+	var plan model.TaskPlan
+	if err := tx.Select("id", "updated_at").Where("id = ?", taskID).Limit(1).Find(&plan).Error; err != nil {
+		return err
+	}
+	var docs int64
+	if err := tx.Model(&model.PanoDocTask{}).Where("task_id = ?", taskID).Count(&docs).Error; err != nil {
+		return err
+	}
+	touched = append(touched, last.CreatedAt, call.CreatedAt, plan.UpdatedAt)
+	if docs > 0 || !slices.Contains(finishedStatuses, t.Status) || slices.ContainsFunc(touched, func(at time.Time) bool { return !at.Before(before) }) {
 		return ErrNotFound
 	}
 	return nil

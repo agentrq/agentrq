@@ -1771,15 +1771,15 @@ func (r *repository) ListMessages(ctx context.Context, taskID int64) ([]model.Me
 }
 
 func (r *repository) UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error {
-	update := func(tx *gorm.DB) error {
-		return tx.Model(&model.Message{}).Where("id = ? AND task_id = ?", messageID, taskID).Update("metadata", metadata).Error
-	}
-	if !hasRequestStatus(metadata) {
-		return update(r.conn(ctx))
-	}
 	return r.change(ctx, func(tx *gorm.DB) error {
-		if err := update(tx); err != nil {
+		if err := tx.Model(&model.Message{}).Where("id = ? AND task_id = ?", messageID, taskID).Update("metadata", metadata).Error; err != nil {
 			return err
+		}
+		if err := messageEdited(tx, taskID); err != nil {
+			return err
+		}
+		if !hasRequestStatus(metadata) {
+			return nil
 		}
 		return syncNeedsInput(tx, taskID)
 	})
@@ -1832,6 +1832,9 @@ func (r *repository) MergeMessageMetadata(ctx context.Context, taskID, messageID
 		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).Update("metadata", m.Metadata).Error; err != nil {
 			return err
 		}
+		if err := messageEdited(tx, taskID); err != nil {
+			return err
+		}
 		if !hasRequestStatus(b) {
 			return nil
 		}
@@ -1874,8 +1877,11 @@ func (r *repository) EditMessage(ctx context.Context, taskID int64, messageID in
 		if err != nil {
 			return err
 		}
-		return tx.Model(&model.Message{}).Where("id = ?", messageID).
-			Updates(map[string]any{"text": text, "metadata": datatypes.JSON(metadata)}).Error
+		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).
+			Updates(map[string]any{"text": text, "metadata": datatypes.JSON(metadata)}).Error; err != nil {
+			return err
+		}
+		return messageEdited(tx, taskID)
 	})
 }
 

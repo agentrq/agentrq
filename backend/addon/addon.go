@@ -344,14 +344,15 @@ type Host struct {
 	// a workspace the user may not open ErrNotFound.
 	PostTask func(ctx context.Context, t NewTask) (PostedTask, error)
 	// CountFinishedTasks counts userID's finished tasks: completed or
-	// rejected, and touched by nobody since before, by a change, a message or
-	// a tool call. DeleteFinishedTasks deletes up to most of them, with their
+	// rejected, and touched by nobody since before, by a change, a message, a
+	// tool call or its plan. One a doc is linked to is not among them, as the
+	// doc shows it. DeleteFinishedTasks deletes up to most of them, with their
 	// messages and files, as the server deletes a task: the add-ons' hooks
 	// run and task.deleted follows. It deletes nothing else, and each task in
 	// a transaction of its own, so nobody waits for more than one; a caller
 	// with many asks for a few at a time, until it answers fewer than most.
 	// A task it could not delete is passed over, and said in the error beside
-	// the count of those it did. before must be a day ago or longer.
+	// the count of those it did; after a hundred of those it gives up. before must be a day ago or longer.
 	CountFinishedTasks  func(ctx context.Context, userID int64, before time.Time) (int64, error)
 	DeleteFinishedTasks func(ctx context.Context, userID int64, before time.Time, most int) (int, error)
 	// AgentNames names the agents a change was put down to (Caller's
