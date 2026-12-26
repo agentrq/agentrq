@@ -194,12 +194,12 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   // Signed in over somebody else with no reload: what this tab holds is theirs.
   // Only then, so that a page's first read is not dropped with it.
   const takenOver = shown !== null && shown !== person
-  if (takenOver) forgetPersonState()
+  if (takenOver) forgetPersonState({ gone: !!owner && owner !== person })
   let drop = false
   if (owner !== person) {
     if (owner) {
       forgetStorage(env, { gone: true })
-      if (!takenOver) forgetInParts()
+      if (!takenOver) forgetInParts({ gone: true })
       drop = true
       await Promise.all([closeNotifications(env), markPushForDrop(env), tellShellToForgetAll(env.bridge)])
     } else if (await Promise.resolve(env.caches?.has(PUSH_LAPSED_CACHE)).catch(() => false)) {

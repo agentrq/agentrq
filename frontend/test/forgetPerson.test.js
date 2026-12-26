@@ -378,7 +378,19 @@ describe('what an add-on keeps of a person', () => {
     await noteSignedIn({ id: 'alice' }, { env: w.env })
     forgetTeams.mockClear()
     await noteSignedIn({ id: 'bob' }, { env: w.env })
-    expect(forgetTeams).toHaveBeenCalledOnce()
+    expect(forgetTeams).toHaveBeenCalledExactlyOnceWith({ gone: true })
+  })
+
+  it('may keep what they chose when their session ended or another tab says so', async () => {
+    forgetPersonState()
+    expect(forgetTeams).toHaveBeenLastCalledWith({ gone: false })
+    forgetPersonState({ gone: true })
+    expect(forgetTeams).toHaveBeenLastCalledWith({ gone: true })
+    // Taken over in another tab first: what is stored is the new person's.
+    await noteSignedIn({ id: 'alice' }, { env: world().env })
+    localStorage.setItem(OWNER_KEY, 'bob')
+    await noteSignedIn({ id: 'bob' }, { env: world().env })
+    expect(forgetTeams).toHaveBeenLastCalledWith({ gone: false })
   })
 })
 

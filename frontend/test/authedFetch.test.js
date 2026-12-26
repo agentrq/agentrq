@@ -160,6 +160,8 @@ describe('a session the server ended', () => {
     ['a server error', { ok: false, status: 500 }],
     ['a proxy with no server behind it', { ok: false, status: 502 }],
     ['a throttle', { ok: false, status: 429 }],
+    ['a proxy that turns it away', { ok: false, status: 403 }],
+    ['a server that has no such address', { ok: false, status: 404 }],
     ['no network', new Error('offline')],
   ])('is not told of on %s, and the caller is not told it is signed out', async (_, refresh) => {
     expect(await run(refresh)).not.toHaveBeenCalled()

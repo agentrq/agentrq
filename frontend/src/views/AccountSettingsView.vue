@@ -239,13 +239,19 @@ async function removeAccount() {
   deleting.value = true;
   try {
     await deleteAccount(DELETE_ACCOUNT_PHRASE);
-    notifySuccess('Your account is deleted');
-    await signOut();
   } catch (e) {
     notifyError(e.message);
-  } finally {
     deleting.value = false;
+    return;
   }
+  try {
+    await signOut({ accountGone: true });
+  } catch {
+    // The sign-in page did not open. The account is gone all the same.
+  }
+  deleting.value = false;
+  // Last: signing out clears the messages on screen.
+  notifySuccess('Your account is deleted');
 }
 
 // The clock is read once, at sign-in, and kept by every save; only a browser

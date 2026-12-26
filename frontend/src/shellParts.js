@@ -22,9 +22,14 @@ import { onForgetPerson } from './utils/personState';
  *   visited(to)       after each page opened
  *   signedIn()        once the user is signed in, and when a browser agent
  *                     changes something
- *   forgetPerson()    when the person signs out, their session ends or another
- *                     signs in: drop what it keeps of theirs, in memory and in
- *                     storage. Also of an add-on that is off; safe to repeat.
+ *   forgetPerson({ gone })
+ *                     when the person signs out, their session ends or another
+ *                     signs in: drop what it keeps of theirs in memory and in
+ *                     sessionStorage. What they chose, in localStorage, only
+ *                     when `gone`: not when their session ended, as they may be
+ *                     back, nor when another tab says so, as it may be the next
+ *                     person's by then. Also of an add-on that is off; safe to
+ *                     repeat.
  * A page mode's own sidebar and bar are its parts (pageModes.js).
  */
 const parts = [];
@@ -58,11 +63,11 @@ export const shellPageRoutes = () => shellParts().flatMap((p) => p.pages || []);
 /** Every part's sign-in pages. */
 export const shellSignInPaths = () => shellParts().flatMap((p) => p.signInPaths || []);
 
-/** Every part drops what it keeps of the person. */
-export function forgetInParts() {
+/** Every part drops what it keeps of the person; `gone` as for forgetPersonState. */
+export function forgetInParts({ gone }) {
   for (const p of shellParts()) {
     try {
-      p.forgetPerson?.();
+      p.forgetPerson?.({ gone });
     } catch (err) {
       // One part's failure must not leave the others', or the sign-out, undone.
       console.error(`Forgetting in ${p.name} failed:`, err);

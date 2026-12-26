@@ -22,9 +22,6 @@
  *   simply saying no.
  */
 
-/** A renewal that was neither granted nor refused. */
-const couldNotTell = (refreshed) => refreshed === null || refreshed?.status === 429 || refreshed?.status >= 500;
-
 const unavailable = () => new Response(
   JSON.stringify({ error: { message: 'the session could not be renewed, try again shortly', code: 503 } }),
   { status: 503, headers: { 'Content-Type': 'application/json' } },
@@ -66,13 +63,12 @@ export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () =
     if (input === refreshUrl) return res;
 
     const refreshed = await refreshOnce();
-    // A renewal that only failed, as while the server restarts, is not signed
-    // out: the callers take a 401 for that and forget the person. Each gets a
-    // body of its own.
-    if (refreshed?.status === 503) return refreshed.clone();
-    if (couldNotTell(refreshed)) return unavailable();
-    if (!refreshed?.ok) return res;
-
-    return fetchImpl(input, init);
+    if (refreshed?.ok) return fetchImpl(input, init);
+    // Only the server's own 401 says signed out. Any other answer, as while it
+    // restarts or from a proxy in front of it, says nothing of the session: the
+    // callers take a 401 for its end and forget the person. Each gets a body of
+    // its own.
+    if (refreshed?.status === 401) return res;
+    return refreshed?.status === 503 ? refreshed.clone() : unavailable();
   };
 }

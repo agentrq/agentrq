@@ -154,6 +154,40 @@ describe('the shell\'s streams and the session', () => {
     expect(connectWebMCP).toHaveBeenCalledOnce()
   })
 
+  it('offers them to nobody when the session ended while the log out failed', async () => {
+    const { forgetPersonState } = await import('../src/utils/personState')
+    await mount()
+    connectWebMCP.mockClear()
+    fetch.mockImplementation(async () => { forgetPersonState(); return new Response('{}', { status: 500 }) })
+
+    await shell.signOut()
+
+    expect(connectWebMCP).not.toHaveBeenCalled()
+  })
+
+  // Nobody is left to be signed in.
+  it('forgets the person of a deleted account whatever the server answers', async () => {
+    localStorage.setItem('agentrq:queued:w1:t1', '[{"id":1}]')
+    await mount()
+    fetch.mockImplementation(() => Promise.reject(new TypeError('offline')))
+
+    await shell.signOut({ accountGone: true })
+
+    expect(nav.push).toHaveBeenCalledWith('/login')
+    expect(localStorage.getItem('agentrq:queued:w1:t1')).toBeNull()
+  })
+
+  it('forgets what the shell holds even where the login page cannot be opened', async () => {
+    await mount()
+    const avatar = () => el.querySelector('button[aria-expanded]').textContent.trim()
+    nav.push.mockRejectedValueOnce(new Error('no such chunk'))
+
+    await expect(shell.signOut()).rejects.toThrow('no such chunk')
+    await nextTick()
+
+    expect(avatar()).toBe('?')
+  })
+
   it('does not register them twice when a log out fails while they are registering', async () => {
     connectWebMCP.mockImplementationOnce(() => new Promise(() => {}))
     await mount()

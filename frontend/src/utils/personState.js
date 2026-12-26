@@ -13,7 +13,10 @@
 const resets = new Set()
 let epoch = 0
 
-/** Call `reset` whenever the person signed in is forgotten. */
+/**
+ * Call `reset` whenever the person signed in is forgotten, with `{ gone }`: see
+ * forgetPersonState.
+ */
 export function onForgetPerson(reset) {
   resets.add(reset)
   return () => resets.delete(reset)
@@ -25,11 +28,16 @@ export function onForgetPerson(reset) {
  */
 export const personEpoch = () => epoch
 
-export function forgetPersonState() {
+/**
+ * @param {object} [options]
+ * @param {boolean} [options.gone]  they signed out here, or somebody else did
+ *   sign in: false where only their session ended, or another tab says so
+ */
+export function forgetPersonState({ gone = false } = {}) {
   epoch += 1
   for (const reset of resets) {
     try {
-      reset()
+      reset({ gone })
     } catch (err) {
       console.error('Failed to forget a part of the last session', err)
     }

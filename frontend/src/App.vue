@@ -890,7 +890,7 @@ const loadTaskOverview = coalesce(async () => {
 // The workspace page's header dot reads the same counts, so it agrees with the sidebar.
 provide('taskOverview', taskOverview)
 // The settings page ends the session here too, once the account is deleted.
-provide('signOut', () => logout())
+provide('signOut', logout)
 const OVERVIEW_EVENTS = new Set(['task.created', 'task.updated', 'task.deleted', 'status.updated', 'respond.ack', 'reply.received'])
 // The installed web app's icon shows how many wait on the person. The desktop
 // shell has its own icon to manage.
@@ -1329,7 +1329,8 @@ function installApp() {
   promptInstall()
 }
 
-async function logout() {
+// With `accountGone` there is nobody left to be signed in, whatever the answer.
+async function logout({ accountGone = false } = {}) {
   // Before anything else: these tools act as the signed-in user, and the page
   // is not reloaded on sign-out, so leaving them registered would leave an
   // agent holding the last person's session.
@@ -1342,21 +1343,25 @@ async function logout() {
   // The header no other site's page can send, as on the login page.
   const res = await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
     .catch(() => null)
-  if (!res?.ok) {
+  if (!res?.ok && !accountGone) {
     // Saying otherwise would leave them signed in behind a sign-in page.
     // Nothing is deleted: it is all still theirs, unsent messages and all.
     notifyError('The server could not be reached, so you are still signed in. Try logging out again.')
-    offerWebMCPTools()
+    // Their session may have ended meanwhile: then there is nobody to offer them to.
+    if (user.value?.id) offerWebMCPTools()
     return
   }
   // Every stream still carries this person's session.
   reopenStreams()
   // The server has confirmed: now what the browser keeps of theirs goes.
   await forget()
-  await router.push('/login')
-  // What their pages held, and what was answered to them meanwhile.
-  forgetPersonState()
-  await forget()
+  try {
+    await router.push('/login')
+  } finally {
+    // What their pages held, and what was answered to them meanwhile.
+    forgetPersonState({ gone: true })
+    await forget()
+  }
 }
 
 // Logging out deletes the messages still queued, so it asks first when any are.

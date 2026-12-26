@@ -352,6 +352,21 @@ describe('serveOpenedAttachment', () => {
     expect(caches.delete).not.toHaveBeenCalled()
   })
 
+  it('draws the cached copy in a preview while the session cannot be renewed', async () => {
+    const frame = { url, destination: 'iframe' }
+    const trouble = () => [{ ok: false, status: 503 }, { ok: false, status: 403 }, new Error('offline')]
+      .map((second) => answers({ status: 401, first: true }, second))
+    for (const fetchImpl of trouble()) {
+      expect(await serveOpenedAttachment(frame, { cacheNames, fetchImpl, caches: store('cached') })).toBe('cached')
+    }
+    for (const fetchImpl of trouble()) {
+      expect((await serveOpenedAttachment(frame, { cacheNames, fetchImpl, caches: store() })).first).toBe(true)
+    }
+    // Signed out: never from the cache.
+    const refused = answers({ status: 401, first: true }, { ok: false, status: 401 })
+    expect((await serveOpenedAttachment(frame, { cacheNames, fetchImpl: refused, caches: store('cached') })).first).toBe(true)
+  })
+
   it('serves the cached copy only with no network', async () => {
     const offline = () => answers(new Error('offline'))
     await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl: offline(), caches: store('cached') })).resolves.toBe('cached')
