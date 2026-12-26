@@ -548,6 +548,7 @@ func New(cfg Config) (*App, error) {
 	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns)
 	authn := newAuthenticator(tokenSvc, signInAddOn, recheckEvery)
 	warnSignInMoves(cfg, addOns)
+	warnRootToken(cfg)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
 	teamSkillFiles, err := addOnSvc.files(teamsFiles)

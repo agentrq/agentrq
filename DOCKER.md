@@ -47,7 +47,7 @@ Open **http://localhost:2026** in your browser.
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Google OAuth2 Client Secret |
 
-> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: its default is public, and an empty one signs nobody in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
+> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in with it. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
 
 ### Optional — TLS (built-in Let's Encrypt)
 
@@ -145,7 +145,8 @@ AGENTRQ_SECRETS_ENCRYPTION_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
 # Read at the first start only: after it, turn off Root login enabled at
 # /admin/config, under Auth, and restart.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
-AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME-ROOT-TOKEN
+# Signs in to /admin/login too. Make one of your own: openssl rand -hex 24
+AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 
 AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
 AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=your-client-secret

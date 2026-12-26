@@ -176,7 +176,7 @@ func TestTheLoginPageOutlastsTheAddOn(t *testing.T) {
 		"hangs":   {func(context.Context) addon.LoginPage { <-stuck; return addon.LoginPage{Google: true} }, false},
 		"panics":  {func(context.Context) addon.LoginPage { panic("no config") }, false},
 	} {
-		h := &handler{rootLoginEnabled: true, loginPageWait: 100 * time.Millisecond, addOnAuthn: &addon.Authn{LoginPage: tc.page}}
+		h := &handler{rootLoginEnabled: true, rootToken: "s3cret", loginPageWait: 100 * time.Millisecond, addOnAuthn: &addon.Authn{LoginPage: tc.page}}
 		resp := during(t, httptest.NewRequest(http.MethodGet, "/", nil), h.authConfig())
 		var got struct {
 			Root   bool `json:"rootLoginEnabled"`

@@ -20,7 +20,10 @@
   with the provider that opened it.
 - **A stored client secret is never kept for another issuer or client ID**, or
   the old provider's would be sent to the new one.
-- **No root token, no admin sign-in at all**: it signs the sessions.
+- **No root token, no admin sign-in at all**: it signs the sessions. One this
+  repository ever showed counts as none (`security.UsableRootToken`), or anyone
+  could sign an admin's cookie. `api.New` drops it, so check for an empty
+  `h.rootToken`; a new example value goes in that list, or better, is not made.
 - **Root sign-in (`rootLogin`) takes the same token, so it has the admin
   sign-in's limit on tries**, on a count of its own: with one count, signing in
   as root would lock the admin pages for ten minutes. Counts are in memory, one

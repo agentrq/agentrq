@@ -150,6 +150,29 @@ first started with.
 run `docker compose up -d`. A new key can't read what is stored. Generate one,
 with `openssl rand -hex 16`, only for a server that has never run.
 
+### Admin Pages or Root Sign-in Are Closed
+
+**Error**: `/admin/login`, or root sign-in on `/login`, shows a sentence about
+`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` in place of the form
+
+**Cause**: `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` is not set, or is an example from a
+guide. Everything else works: agents, MCP and people's own sign-in.
+
+**Solution**: make a token with `openssl rand -hex 24` and set it as
+`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`. Then start the server again:
+
+- Docker Compose: put it in `.env`, then `docker compose up -d` (a `restart`
+  does not read `.env` again). The service must pass the variable on, as this
+  repository's `docker-compose.yml` does.
+- `docker run`: put it in the file given to `--env-file`, or in `-e`, then
+  `docker rm -f agentrq` and your `docker run` command again. The data stays in
+  the mounted `_storage` folder.
+- The server's binary: set it in the environment the server starts with, such
+  as its systemd unit's `EnvironmentFile`, and restart it.
+
+Sign in at `/admin/login` with the new token. Every admin signs in once more,
+those who use your own sign-in provider included.
+
 ## File System Issues
 
 ### Permission Denied on Storage

@@ -60,7 +60,12 @@ paths:
               schema:
                 type: object
                 properties:
-                  rootLoginEnabled: { type: boolean }
+                  rootLoginEnabled:
+                    type: boolean
+                    description: False too when root login is on but the server has no usable root access token.
+                  rootLoginClosed:
+                    type: boolean
+                    description: Present, and true, only in that case, so the login page can say what the operator has to set.
                   githubLoginEnabled: { type: boolean }
                   googleLoginEnabled:
                     type: boolean
