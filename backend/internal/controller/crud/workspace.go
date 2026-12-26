@@ -249,16 +249,24 @@ func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorks
 	return &entity.ResetWorkspaceIDResponse{ID: newID, ForkIDs: forkIDs}, nil
 }
 
+// attachmentFile names one file of a workspace: entries that share it share
+// the file, whatever type each names.
+type attachmentFile struct {
+	taskID int64
+	id     string
+}
+
 // copyWorkspaceAttachments copies the attachment files kept under a workspace's id,
 // its own tasks' and its forks', to newID and returns those it copied, and
 // all it saw listed. A fork keeps none: its files are kept under its parent.
-func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Workspace, forkIDs []int64, newID int64) ([]model.TaskAttachment, map[model.TaskAttachment]bool, error) {
-	seen := map[model.TaskAttachment]bool{}
+func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Workspace, forkIDs []int64, newID int64) ([]model.TaskAttachment, map[attachmentFile]bool, error) {
+	seen := map[attachmentFile]bool{}
 	if m.ForkOfID != 0 {
 		return nil, seen, nil
 	}
 	var copied []model.TaskAttachment
 	refused := 0
+	var refusal error
 	for _, id := range append([]int64{m.ID}, forkIDs...) {
 		atts, err := c.repository.GetWorkspaceAttachments(ctx, id)
 		if err != nil {
@@ -266,10 +274,15 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 			return nil, nil, err
 		}
 		for _, a := range atts {
-			seen[a] = true
+			// The first entry is the one the file was saved with.
+			f := attachmentFile{a.TaskID, a.ID}
+			if seen[f] {
+				continue
+			}
+			seen[f] = true
 			switch ok, err := c.copyAttachment(m.ID, newID, a); {
 			case storage.Refused(err):
-				refused++
+				refused, refusal = refused+1, err
 			case err != nil:
 				c.deleteAttachments(newID, copied)
 				return nil, nil, err
@@ -278,12 +291,12 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 			}
 		}
 	}
-	// A bucket without s3:ListBucket refuses to say a file is missing. One
-	// that refuses every read is told apart, or each link would move alone.
+	// A bucket without s3:ListBucket refuses to say a file is missing. A
+	// refusal for any other reason stops the reset, or its link moves alone.
 	if refused > 0 {
-		if err := storage.Readable(c.storage, storage.AttachmentPrefix(newID)+"probe"); err != nil {
+		if err := storage.RefusalMeansMissing(c.storage, storage.AttachmentPrefix(newID)+"probe"); err != nil {
 			c.deleteAttachments(newID, copied)
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("%w: %w", refusal, err)
 		}
 		zlog.Warn().Int64("workspaceID", m.ID).Int("files", refused).Msg("workspace id reset: files the bucket refused are taken for missing")
 	}
@@ -293,15 +306,20 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 // copyLateAttachments copies the files of moved that were attached since seen
 // was listed, and returns those it copied. The rows have moved by now, so one
 // that fails is logged and the rest are still copied.
-func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved []model.TaskAttachment, seen map[model.TaskAttachment]bool) []model.TaskAttachment {
+func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved []model.TaskAttachment, seen map[attachmentFile]bool) []model.TaskAttachment {
 	var copied []model.TaskAttachment
 	for _, a := range moved {
-		if m.ForkOfID != 0 || seen[a] {
+		f := attachmentFile{a.TaskID, a.ID}
+		if m.ForkOfID != 0 || seen[f] {
 			continue
 		}
-		seen[a] = true
+		seen[f] = true
 		ok, err := c.copyAttachment(m.ID, newID, a)
-		if err != nil {
+		switch {
+		case storage.Refused(err):
+			zlog.Warn().Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
+				Msg("workspace id reset: a file attached meanwhile, refused by the bucket, is taken for missing")
+		case err != nil:
 			zlog.Error().Err(err).Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
 				Msg("workspace id reset: a file attached meanwhile was not copied")
 		}

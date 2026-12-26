@@ -1872,7 +1872,7 @@ func (r *repository) GetWorkspaceAttachments(ctx context.Context, workspaceID in
 	var msgRows []row
 	if err := r.conn(ctx).Model(&model.Message{}).Select("messages.task_id, messages.attachments").
 		Joins("JOIN tasks ON tasks.id = messages.task_id").
-		Where("tasks.workspace_id = ?", workspaceID).Scan(&msgRows).Error; err != nil {
+		Where("tasks.workspace_id = ?", workspaceID).Order("messages.id").Scan(&msgRows).Error; err != nil {
 		return nil, err
 	}
 	var out []model.TaskAttachment

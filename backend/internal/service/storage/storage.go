@@ -149,15 +149,20 @@ func NoFile(err error) bool {
 	return holdsNone(err)
 }
 
-// Refused reports whether a load failed because the bucket will not answer:
-// of a file it may not hold, or, when Readable fails, of every file.
+// Refused reports whether a load failed because the bucket will not answer,
+// of a file it holds or, without s3:ListBucket, of one it does not.
 func Refused(err error) bool {
 	return errors.Is(err, s3.ErrAccessDenied)
 }
 
-// Readable writes a file at key, which must hold none, reads it back and
-// deletes it: a store that fails this refuses more than missing files.
-func Readable(svc Service, key string) error {
+// RefusalMeansMissing probes a bucket that refused a read, with key, which
+// must hold none. It returns nil when the bucket refuses for that key too,
+// so cannot say a file is missing, yet reads a file once written there.
+func RefusalMeansMissing(svc Service, key string) error {
+	// One that answers "no such file" here did not refuse for that.
+	if _, err := svc.LoadRaw(key); !Refused(err) {
+		return fmt.Errorf("a missing file is not refused (%v): the refused one is there", err)
+	}
 	if err := svc.Save(key, probeData); err != nil {
 		return err
 	}
@@ -166,7 +171,7 @@ func Readable(svc Service, key string) error {
 	return err
 }
 
-// probeData is what Readable writes, in base64.
+// probeData is what RefusalMeansMissing writes, in base64.
 const probeData = "cHJvYmU="
 
 // Remove deletes the file at key. One that is not there is removed already;

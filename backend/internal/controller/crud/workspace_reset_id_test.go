@@ -271,10 +271,12 @@ func refusedReset(t *testing.T) *resetEnv {
 
 var probeKey = storage.AttachmentPrefix(resetNewID) + "probe"
 
-// A bucket that reads what was just written refused only a missing file.
-func TestResetWorkspaceID_ARefusedFileIsMissingWhenTheBucketReads(t *testing.T) {
+// A bucket that cannot say a file is missing, and reads what was just
+// written, refused only a missing file.
+func TestResetWorkspaceID_ARefusedFileIsMissingWhenTheBucketCannotSay(t *testing.T) {
 	e := refusedReset(t)
 	gomock.InOrder(
+		e.storage.EXPECT().LoadRaw(probeKey).Return(nil, s3.ErrAccessDenied),
 		e.storage.EXPECT().Save(probeKey, gomock.Any()).Return(nil),
 		e.storage.EXPECT().LoadRaw(probeKey).Return([]byte("probe"), nil),
 		e.storage.EXPECT().Delete(probeKey).Return(nil),
@@ -286,22 +288,27 @@ func TestResetWorkspaceID_ARefusedFileIsMissingWhenTheBucketReads(t *testing.T) 
 	}
 }
 
-// One that refuses that too reads nothing: the reset stops.
-func TestResetWorkspaceID_ABucketThatReadsNothingStopsTheReset(t *testing.T) {
+// A refusal that is not of a missing file stops the reset.
+func TestResetWorkspaceID_ARealRefusalStopsTheReset(t *testing.T) {
 	for name, probe := range map[string]func(e *resetEnv){
-		"reads": func(e *resetEnv) {
+		"reads nothing": func(e *resetEnv) {
+			e.storage.EXPECT().LoadRaw(probeKey).Return(nil, s3.ErrAccessDenied)
 			e.storage.EXPECT().Save(probeKey, gomock.Any()).Return(nil)
-			e.storage.EXPECT().LoadRaw(probeKey).Return(nil, errStorage)
+			e.storage.EXPECT().LoadRaw(probeKey).Return(nil, s3.ErrAccessDenied)
 			e.storage.EXPECT().Delete(probeKey).Return(nil)
 		},
-		"writes": func(e *resetEnv) { e.storage.EXPECT().Save(probeKey, gomock.Any()).Return(errStorage) },
+		"writes nothing": func(e *resetEnv) {
+			e.storage.EXPECT().LoadRaw(probeKey).Return(nil, s3.ErrAccessDenied)
+			e.storage.EXPECT().Save(probeKey, gomock.Any()).Return(errStorage)
+		},
+		"says which are missing": func(e *resetEnv) { e.storage.EXPECT().LoadRaw(probeKey).Return(nil, fs.ErrNotExist) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := refusedReset(t)
 			probe(e)
 			e.storage.EXPECT().Delete(storage.AttachmentKey(resetNewID, 2, "a1")).Return(nil)
-			if _, err := e.reset(); !errors.Is(err, errStorage) {
-				t.Fatalf("the reset returned %v, want %v", err, errStorage)
+			if _, err := e.reset(); !errors.Is(err, s3.ErrAccessDenied) {
+				t.Fatalf("the reset returned %v, want %v", err, s3.ErrAccessDenied)
 			}
 			e.expectNoEvent(t)
 		})
@@ -318,6 +325,21 @@ func TestResetWorkspaceID_AMadeUpIDIsNotRead(t *testing.T) {
 	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return(atts, nil)
 	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(atts, nil)
 
+}
+
+// Entries under one id share a file, copied once with the type of the first.
+// A late one the bucket refuses is passed over, the rows having moved.
+func TestResetWorkspaceID_CopiesAFileOnce(t *testing.T) {
+	e := newResetEnv(t)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+	saved, again := model.TaskAttachment{TaskID: 2, ID: "a1", MimeType: "image/png"}, model.TaskAttachment{TaskID: 2, ID: "a1", MimeType: "text/plain"}
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{saved, again}, nil)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil)
+	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil)
+	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return([]model.TaskAttachment{again, {TaskID: 3, ID: "a2"}}, nil)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(nil, s3.ErrAccessDenied)
+	e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 2, "a1")).Return(nil)
 	if _, err := e.reset(); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
