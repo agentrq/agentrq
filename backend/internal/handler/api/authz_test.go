@@ -1,0 +1,185 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
+)
+
+func TestRouteObject(t *testing.T) {
+	for pattern, want := range map[string]addon.ObjectType{
+		"/api/v1/workspaces":                     "",
+		"/api/v1/workspaces/:id":                 addon.ObjectWorkspace,
+		"/api/v1/Workspaces/:id":                 addon.ObjectWorkspace,
+		"/api/v1/workspaces/:id/tasks/:taskID":   addon.ObjectWorkspace,
+		"/api/v1/workspaces/*":                   addon.ObjectWorkspace,
+		"/api/v1/workspaces/stats":               "",
+		"/api/v1/machines/:id/sessions":          addon.ObjectMachine,
+		"/api/v1/machines/codes":                 "",
+		"/api/v1/sessions/:id/terminal/ticket":   kindSession,
+		"/api/v1/pano/:id":                       addon.ObjectPano,
+		"/api/v1/skills/:name/files/*":           addon.ObjectSkill,
+		"/api/v1/skills/import":                  "",
+		"/api/v1/events/:id/triggers/:triggerID": addon.ObjectEvent,
+		"/api/v1/workflows/:id":                  addon.ObjectWorkflow,
+		"/api/v1/hooks/:id":                      addon.ObjectHook,
+		"/api/v1/hooks/registrations":            "",
+		"/api/v1/hooks/registrations/:id":        addon.ObjectHookRegistration,
+		"/api/v1/teams/:teamId/tasks/:taskId":    "",
+		"/api/v1/teams/:teamId/workspaces/:id":   "",
+		"/api/v1":                                "",
+	} {
+		kind, at := routeObject(pattern)
+		if kind != want {
+			t.Errorf("%s names %q, want %q", pattern, kind, want)
+		}
+		if kind != "" && !strings.ContainsAny(strings.Split(pattern, "/")[at], ":*") {
+			t.Errorf("%s: segment %d holds no id", pattern, at)
+		}
+	}
+}
+
+type authzController struct {
+	crud.Controller
+	sessionWorkspace string
+	missing          error
+}
+
+func (c *authzController) GetSkill(_ context.Context, rq entity.GetSkillRequest) (*entity.GetSkillResponse, error) {
+	if c.missing != nil {
+		return nil, c.missing
+	}
+	return &entity.GetSkillResponse{Skill: entity.Skill{ID: 40}}, nil
+}
+
+func (c *authzController) GetSession(context.Context, entity.GetSessionRequest) (*entity.GetSessionResponse, error) {
+	if c.missing != nil {
+		return nil, c.missing
+	}
+	return &entity.GetSessionResponse{Session: entity.SessionView{WorkspaceID: c.sessionWorkspace, MachineID: monoflake.ID(30).String()}}, nil
+}
+
+// The middleware asks about what the path names, and answers a no with 403
+// and no answer with 503.
+func TestAuthzMiddleware(t *testing.T) {
+	var asked []addon.AuthzRequest
+	answer, failure := true, error(nil)
+	ctrl := &authzController{sessionWorkspace: monoflake.ID(10).String()}
+	h := &handler{crud: ctrl, authz: authz.New(&addon.Authz{Check: func(_ context.Context, r addon.AuthzRequest) (bool, error) {
+		asked = append(asked, r)
+		return answer, failure
+	}}, 0)}
+	app := fiber.New()
+	api := app.Group("/api/v1")
+	api.Use(func(c fiber.Ctx) error {
+		c.Locals(_localIdentity, auth.Identity{UserID: monoflake.ID(5).String()})
+		return c.Next()
+	})
+	api.Use(h.authzMiddleware())
+	ok := func(c fiber.Ctx) error { return c.SendString("done") }
+	api.Get("/workspaces/:id", ok).Name("workspace:read")
+	api.Get("/skills/:name", ok).Name("skill:read")
+	api.Get("/sessions/:id", ok).Name("session:read")
+	api.Get("/auth/user", ok).Name("auth_user:read")
+	api.Get("/unnamed", ok)
+
+	call := func(path string) int {
+		t.Helper()
+		asked = nil
+		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1"+path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode
+	}
+	objects := func() []authz.Object {
+		var out []authz.Object
+		for _, r := range asked {
+			out = append(out, authz.Object{Type: r.ObjectType, ID: r.ObjectID})
+		}
+		return out
+	}
+	workspace, machine := authz.Object{Type: addon.ObjectWorkspace, ID: 10}, authz.Object{Type: addon.ObjectMachine, ID: 30}
+	for path, want := range map[string][]authz.Object{
+		"/workspaces/" + monoflake.ID(10).String():       {workspace},
+		"/WorkSpaces/" + monoflake.ID(10).String() + "/": {workspace},
+		"/skills/tdd": {{Type: addon.ObjectSkill, ID: 40}},
+		"/sessions/x": {workspace, machine},
+	} {
+		if code := call(path); code != http.StatusOK || !slices.Equal(objects(), want) {
+			t.Errorf("%s: %d, asked about %v, want %v", path, code, objects(), want)
+		}
+	}
+	// A session that works in no workspace is its machine's alone.
+	ctrl.sessionWorkspace = ""
+	if code := call("/sessions/x"); code != http.StatusOK || !slices.Equal(objects(), []authz.Object{machine}) {
+		t.Errorf("a session with no workspace: %d %v", code, objects())
+	}
+	for _, path := range []string{"/auth/user", "/unnamed", "/no/such/route"} {
+		if code := call(path); len(asked) != 0 || code == http.StatusForbidden {
+			t.Errorf("%s: %d, asked %v", path, code, asked)
+		}
+	}
+	answer = false
+	if code := call("/skills/tdd"); code != http.StatusForbidden {
+		t.Errorf("a no: %d", code)
+	}
+	failure = errors.New("down")
+	if code := call("/skills/tdd"); code != http.StatusServiceUnavailable {
+		t.Errorf("no answer: %d", code)
+	}
+	// One that cannot be looked up is answered as its handler would, unasked.
+	ctrl.missing = entity.ErrNotFound
+	for _, path := range []string{"/skills/gone", "/sessions/x"} {
+		if code := call(path); code != http.StatusNotFound || len(asked) != 0 {
+			t.Errorf("%s: %d, asked %v", path, code, asked)
+		}
+	}
+}
+
+// An add-on's route the check could not be asked about is refused, by name.
+func TestAddOnRoutesMustBeAskable(t *testing.T) {
+	ok := func(c fiber.Ctx) error { return nil }
+	for name, tc := range map[string]struct {
+		add  func(fiber.Router)
+		want string
+	}{
+		"named":                  {func(r fiber.Router) { r.Get("/a", ok).Name("a:read") }, ""},
+		"named group and use":    {func(r fiber.Router) { r.Use(ok); r.Group("/a").Get("/b", ok).Name("a:read") }, ""},
+		"unnamed":                {func(r fiber.Router) { r.Post("/a", ok) }, "the route POST /api/v1/a has no name"},
+		"unnamed, core's path":   {func(r fiber.Router) { r.Get("/core", ok); r.Get("/x", ok).Name("x:read") }, "the route GET /api/v1/core has no name"},
+		"unnamed, on every verb": {func(r fiber.Router) { r.All("/a", ok) }, "has no name"},
+		"part of a segment":      {func(r fiber.Router) { r.Get("/pano/:id.md", ok).Name("a:read") }, "with part of a segment"},
+	} {
+		app := fiber.New()
+		h := &handler{router: app.Group("/api/v1")}
+		h.router.Get("/core", ok).Name("core:read")
+		h.router.Get("/later", ok).Name("later:read")
+		err := h.addAddOnRoutes(app, []AddOnRoutes{{AddOn: "drafts", Add: tc.add}})
+		if (tc.want == "") != (err == nil) || err != nil && (!strings.Contains(err.Error(), "add-on drafts: ") || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+	// A router that is no app's lists no routes, and takes them as they are.
+	h := &handler{router: fiber.New()}
+	if err := h.addAddOnRoutes(nil, []AddOnRoutes{{AddOn: "drafts", Add: func(r fiber.Router) { r.Get("/a", ok) }}}); err != nil {
+		t.Error(err)
+	}
+}

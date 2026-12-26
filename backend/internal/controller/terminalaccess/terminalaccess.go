@@ -28,6 +28,10 @@ type Lookup struct {
 	Tokens auth.TokenService
 	// Authn says who a session stands for.
 	Authn auth.Authenticator
+	// Allowed asks whether userID may attach to a session in workspaceID on
+	// machineID, and answers the watch an open terminal keeps; nil without an
+	// add-on that decides.
+	Allowed func(r *http.Request, userID, workspaceID, machineID int64) (machine.Watch, error)
 }
 
 // viewer is the base62 id of who is asking, by whichever of the two credentials the
@@ -87,6 +91,13 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 		return machine.Attachment{}, err
 	}
 
+	var watch machine.Watch
+	if l.Allowed != nil {
+		if watch, err = l.Allowed(r, userID, sess.WorkspaceID, m.ID); err != nil {
+			return machine.Attachment{}, err
+		}
+	}
+
 	// A display name, never the email address: presence answers "who else is
 	// typing", which does not require handing every viewer another person's
 	// contact details. A user with no name set is still someone, so they get
@@ -102,5 +113,6 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 		UserID:      userID,
 		WorkspaceID: sess.WorkspaceID,
 		ViewerName:  name,
+		Watch:       watch,
 	}, nil
 }

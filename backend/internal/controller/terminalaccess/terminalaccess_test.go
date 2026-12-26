@@ -5,6 +5,7 @@
 package terminalaccess
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -279,4 +281,42 @@ func newTestToken(t *testing.T, svc auth.TokenService, userID string) string {
 		t.Fatalf("CreateToken: %v", err)
 	}
 	return token
+}
+
+// An add-on that decides is asked about the session's workspace and machine,
+// and its answer is the lookup's.
+func TestLookupAsksTheAddOn(t *testing.T) {
+	const userID int64 = 3
+	tokens := newTestTokenService(t)
+	for _, refusal := range []error{nil, errors.New("no")} {
+		ctrl := gomock.NewController(t)
+		repo := mock_repository.NewMockRepository(ctrl)
+		repo.EXPECT().GetSession(gomock.Any(), int64(500), userID).
+			Return(model.Session{ID: 500, UserID: userID, MachineID: 11, WorkspaceID: 70}, nil)
+		repo.EXPECT().GetMachine(gomock.Any(), int64(11), userID).Return(model.Machine{ID: 11, UserID: userID}, nil)
+		if refusal == nil {
+			repo.EXPECT().SystemGetUser(gomock.Any(), userID).Return(model.User{Name: "Ada"}, nil)
+		}
+		watched := false
+		l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens),
+			Allowed: func(_ *http.Request, user, workspace, mach int64) (machine.Watch, error) {
+				if user != userID || workspace != 70 || mach != 11 {
+					t.Errorf("asked about %d %d %d", user, workspace, mach)
+				}
+				return func(context.Context, <-chan struct{}) <-chan struct{} { watched = true; return nil }, refusal
+			}}
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, monoflake.ID(userID).String())})
+
+		at, err := l.LookupSession(r, 500)
+		if !errors.Is(err, refusal) {
+			t.Fatalf("lookup: %v, want %v", err, refusal)
+		}
+		if refusal == nil {
+			at.Watch(r.Context(), nil)
+			if !watched {
+				t.Error("the attach carries no watch")
+			}
+		}
+	}
 }

@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -190,6 +191,10 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 			code, err := req.Issue(choice)
 			if errors.Is(err, ErrWorkspaceRefused) {
 				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			if errors.Is(err, authz.ErrUnavailable) {
+				http.Error(w, authz.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 				return
 			}
 			if err != nil {

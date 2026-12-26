@@ -32,6 +32,10 @@ const (
 	AdminLogout Action = "admin.logout"
 )
 
+// A signed-in person refused by the add-on that decides what they may do;
+// only a refusal is written, with the scope asked about.
+const AuthAccessDecide Action = "auth.access.decide"
+
 // Access an app or an agent is given to a workspace.
 const (
 	AuthOAuthConsentDecide Action = "auth.oauth.consent.decide"

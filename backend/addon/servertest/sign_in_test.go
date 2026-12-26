@@ -104,7 +104,7 @@ func (g *signer) addOn() addon.AddOn {
 				return addon.LoginPage{Google: true, Providers: []addon.LoginProvider{{ID: "acme", Name: "Acme"}}}
 			}},
 			Routes: func(r fiber.Router) {
-				r.Get("/me", func(c fiber.Ctx) error { return c.JSON(h.Identity(c)) })
+				r.Get("/me", func(c fiber.Ctx) error { return c.JSON(h.Identity(c)) }).Name("signer_me:read")
 			},
 		}, nil
 	}}

@@ -5,6 +5,7 @@
 package api
 
 import (
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -214,6 +215,153 @@ var routeScopes = map[string]string{
 	"GET /hooks/registrations/:id/deliveries":                     "hook_delivery:list",
 	"POST /hooks/registrations/:id/deliveries/:deliveryId/replay": "hook_delivery:replay",
 }
+
+// namedInRequest is every route that writes, and each that reads an object's
+// name or id from somewhere the check does not look, with what its request
+// names beside the object in its path. The check is not asked about those:
+// only the server's own queries hold them to the person. "" names none. A new
+// route that writes must be listed here, and one that names something in
+// docs/ADDONS.md too, as not asked yet.
+var namedInRequest = map[string]string{
+	"POST /auth/logout": "",
+
+	"PUT /account/settings":         "",
+	"POST /account/presets":         "",
+	"PUT /account/presets/:name":    "",
+	"DELETE /account/presets/:name": "",
+	"DELETE /account":               "",
+	"POST /telemetry":               "a workspace",
+	"POST /sentry":                  "",
+	"POST /browser/ticket":          "",
+	"GET /push/subscription":        "a workspace",
+	"POST /push/subscribe":          "a workspace",
+	"DELETE /push/subscribe":        "",
+	"DELETE /push/subscription":     "a workspace",
+
+	"POST /workspaces":                         "",
+	"POST /workspaces/supervisor":              "",
+	"PATCH /workspaces/:id":                    "",
+	"DELETE /workspaces/:id":                   "",
+	"POST /workspaces/:id/archive":             "",
+	"POST /workspaces/:id/unarchive":           "",
+	"POST /workspaces/:id/reset-id":            "",
+	"POST /workspaces/:id/forks":               "",
+	"POST /workspaces/:id/merge":               "the workspace it forked from",
+	"POST /workspaces/:id/presets":             "",
+	"PUT /workspaces/:id/presets/:name":        "",
+	"DELETE /workspaces/:id/presets/:name":     "",
+	"GET /workspaces/:id/skills/:name":         "a skill",
+	"PATCH /workspaces/:id/skills/:name":       "a skill",
+	"GET /workspaces/:id/skills/:name/files/*": "a skill",
+	"PUT /workspaces/:id/git-sync":             "",
+	"DELETE /workspaces/:id/git-sync":          "",
+	"PUT /workspaces/:id/slack":                "",
+	"DELETE /workspaces/:id/slack":             "",
+	"POST /workspaces/:id/agent":               "a machine",
+	"GET /workspaces/:id/acp-models":           "a machine",
+	"POST /workspaces/:id/agent/model":         "",
+	"POST /workspaces/:id/agent/effort":        "",
+	"POST /workspaces/:id/agent/mode":          "",
+	"POST /workspaces/:id/agent/sign-in":       "a machine",
+
+	"POST /workspaces/:id/tasks":                      "an event, a workflow, a Pano doc",
+	"DELETE /workspaces/:id/tasks/:taskID":            "",
+	"PATCH /workspaces/:id/tasks/:taskID/status":      "",
+	"PATCH /workspaces/:id/tasks/:taskID/order":       "",
+	"PATCH /workspaces/:id/tasks/:taskID/assignee":    "",
+	"PATCH /workspaces/:id/tasks/:taskID/title":       "",
+	"PUT /workspaces/:id/tasks/:taskID/scheduled":     "",
+	"PATCH /workspaces/:id/tasks/:taskID/allow_all":   "",
+	"PATCH /workspaces/:id/tasks/:taskID/workspace":   "the workspace the task moves to",
+	"POST /workspaces/:id/tasks/:taskID/respond":      "",
+	"POST /workspaces/:id/tasks/:taskID/fork":         "",
+	"POST /workspaces/:id/tasks/:taskID/stop":         "",
+	"POST /workspaces/:id/tasks/:taskID/handoff":      "",
+	"POST /workspaces/:id/tasks/:taskID/reply":        "",
+	"POST /workspaces/:id/tasks/:taskID/permission":   "",
+	"POST /workspaces/:id/tasks/:taskID/elicitation":  "",
+	"POST /workspaces/:id/tasks/:taskID/a2ui/actions": "",
+
+	"PATCH /machines/:id":                         "",
+	"DELETE /machines/:id":                        "",
+	"POST /machines/codes":                        "",
+	"POST /machines/:id/update":                   "",
+	"POST /machines/:id/restart":                  "",
+	"PUT /machines/:id/acp-gateway":               "",
+	"PUT /machines/:id/custom-agents/:agentId":    "",
+	"DELETE /machines/:id/custom-agents/:agentId": "",
+	"PUT /machines/:id/agent-sign-in/key":         "",
+	"DELETE /sessions/:id":                        "",
+	"POST /sessions/:id/terminal/ticket":          "",
+
+	"POST /pano":                 "the tasks it links to",
+	"PUT /pano/:id":              "the tasks it links to",
+	"DELETE /pano/:id":           "",
+	"POST /pano/:id/comments":    "",
+	"POST /pano/:id/attachments": "",
+
+	"POST /skills/import":              "workspaces",
+	"PATCH /skills/:name":              "",
+	"DELETE /skills/:name":             "",
+	"POST /github/installations":       "",
+	"DELETE /github/installations/:id": "",
+	"POST /gitlab/connection":          "",
+	"DELETE /gitlab/connection":        "",
+
+	"POST /events":                                                "",
+	"PATCH /events/:id":                                           "",
+	"DELETE /events/:id":                                          "",
+	"POST /events/:id/triggers":                                   "a workspace or an add-on's target, an event to emit",
+	"PATCH /events/:id/triggers/:triggerID":                       "a workspace or an add-on's target, an event to emit",
+	"DELETE /events/:id/triggers/:triggerID":                      "",
+	"POST /workflows":                                             "its start event",
+	"PATCH /workflows/:id":                                        "its start event",
+	"DELETE /workflows/:id":                                       "",
+	"PUT /workflows/:id/text":                                     "events and workspaces",
+	"POST /workflows/:id/steps":                                   "events, a workspace",
+	"DELETE /workflows/:id/steps/:stepID":                         "",
+	"POST /hooks":                                                 "",
+	"PUT /hooks/:id":                                              "",
+	"DELETE /hooks/:id":                                           "",
+	"POST /hooks/registrations":                                   "a hook, events",
+	"PATCH /hooks/registrations/:id":                              "a hook, events",
+	"DELETE /hooks/registrations/:id":                             "",
+	"POST /hooks/registrations/:id/rotateToken":                   "",
+	"POST /hooks/registrations/:id/deliveries/:deliveryId/replay": "",
+}
+
+// Each route that writes says what else its request names, and what it names
+// is written where an add-on's author reads it.
+func TestEveryWriteSaysWhatElseItNames(t *testing.T) {
+	doc, err := os.ReadFile("../../../../docs/ADDONS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for route := range routeScopes {
+		if _, ok := namedInRequest[route]; !ok && !strings.HasPrefix(route, "GET ") {
+			t.Errorf("%s writes and is not in namedInRequest: say what its request names beside its path's object", route)
+		}
+	}
+	rows := 0
+	for route, names := range namedInRequest {
+		if _, ok := routeScopes[route]; !ok {
+			t.Errorf("%s is in namedInRequest and is no route", route)
+		}
+		if names == "" {
+			continue
+		}
+		rows++
+		if row := "| `" + route + "` | " + names + " |"; !strings.Contains(string(doc), row) {
+			t.Errorf("docs/ADDONS.md lacks the row %s", row)
+		}
+	}
+	if got := len(notAskedRow.FindAll(doc, -1)); got != rows {
+		t.Errorf("docs/ADDONS.md lists %d routes as not asked yet, namedInRequest names %d", got, rows)
+	}
+}
+
+// notAskedRow is a row of the routes docs/ADDONS.md lists as not asked yet.
+var notAskedRow = regexp.MustCompile("(?m)^\\| `(GET|POST|PUT|PATCH|DELETE) /[^`]*` \\|")
 
 var scopeName = regexp.MustCompile(`^[a-z0-9_]+:[a-z_]+$`)
 

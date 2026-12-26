@@ -32,6 +32,7 @@ import (
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
@@ -97,6 +98,9 @@ type addOnServices struct {
 	// ends them: the REST handler, set once it is built.
 	authn    auth.Authenticator
 	sessions handlerapi.AddOnSignIn
+	// authz is what a signed-in person may do, set once the add-ons are
+	// built; nil, everything.
+	authz *authz.Checker
 }
 
 // addOnDataDir is the storage dir's folder that holds each add-on's own.
@@ -124,6 +128,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		LicenseEdition: licenseEdition(s.cfg.LicenseSvc),
 		UserID:         signedInUserID,
 		Identity:       signedInIdentity,
+		Authorize:      hostAuthorize(func() *authz.Checker { return s.authz }, func() userFinder { return s.workspaces }),
 		SignIn:         s.signIn(),
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)

@@ -9,11 +9,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 
 	"github.com/gorilla/websocket"
 	"github.com/rs/zerolog"
@@ -423,5 +427,45 @@ func TestAnOpenTerminalClosesForAPersonKeptOut(t *testing.T) {
 	case <-ctx.Done():
 	case <-time.After(5 * time.Second):
 		t.Error("still watching a terminal that closed")
+	}
+}
+
+// An add-on's no keeps a terminal shut, and closes one that is open.
+func TestATerminalTheAddOnRefuses(t *testing.T) {
+	for want, err := range map[int]error{
+		http.StatusForbidden:          authz.ErrForbidden,
+		http.StatusServiceUnavailable: fmt.Errorf("%w: down", authz.ErrUnavailable),
+	} {
+		h := &ViewerHandler{Lookup: fakeLookup{err: err}, SessionID: func(*http.Request) uint64 { return 7 }}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+		if w.Code != want {
+			t.Errorf("%v: %d, want %d", err, w.Code, want)
+		}
+	}
+
+	reg := NewRegistry("pod-a")
+	reg.Add(11, &fakeConn{})
+	out := make(chan struct{})
+	srv := httptest.NewServer(&ViewerHandler{
+		Relay: NewRelay(reg),
+		Lookup: fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3,
+			Watch: func(context.Context, <-chan struct{}) <-chan struct{} { return out }}},
+		SessionID: func(*http.Request) uint64 { return 7 },
+	})
+	defer srv.Close()
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	close(out)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for err == nil {
+		_, _, err = ws.ReadMessage()
+	}
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		t.Error("the terminal stayed open")
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/authmd"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
@@ -45,6 +46,9 @@ type Params struct {
 	// Notifier sends a follow-up to an agent working on its task.
 	Notifier TaskNotifier
 	TokenSvc auth.TokenService
+	// Authz asks the add-on that decides what a signed-in person may do;
+	// nil without one.
+	Authz *authz.Checker
 	// Authn says who a session stands for; nil, the server's own check of
 	// TokenSvc's tokens.
 	Authn auth.Authenticator
@@ -75,6 +79,7 @@ type handler struct {
 	crud          crud.Controller
 	tokenSvc      auth.TokenService
 	authn         auth.Authenticator
+	authz         *authz.Checker
 	cimd          auth.CIMDResolver
 	baseURL       string
 	// deployment says which hosts answer MCP at every path, where the OAuth
@@ -126,6 +131,7 @@ func New(p Params) (Handler, error) {
 		crud:          p.Crud,
 		tokenSvc:      p.TokenSvc,
 		authn:         p.Authn,
+		authz:         p.Authz,
 		cimd:          cimd,
 		baseURL:       p.Deployment.AppURL(),
 		deployment:    p.Deployment,
@@ -591,16 +597,21 @@ func (h *handler) oauthProtectedResourceHandler() http.Handler {
 	})
 }
 
+// scopeSupervisorToken is what allowing an app into the account is asked as.
+const scopeSupervisorToken = "supervisor_token:create"
+
 func (h *handler) oauthAuthorizeHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var userID, email string
+		var who auth.Identity
 		if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-			who, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value)
+			signedIn, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value)
 			if errors.Is(err, auth.ErrUnavailable) {
 				http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 				return
 			}
 			if err == nil {
+				who = signedIn
 				userID = who.UserID
 				email = who.Email
 			}
@@ -656,6 +667,12 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 				returnURL += "?" + r.URL.RawQuery
 			}
 			http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
+			return
+		}
+
+		// The app is given the whole account, which no REST route does.
+		if refused, err := h.authz.Allow(r.Context(), who, scopeSupervisorToken); err != nil {
+			authz.Answer(w, r, audit.RequestSourceCoreMCP, userID, scopeSupervisorToken, refused, err)
 			return
 		}
 

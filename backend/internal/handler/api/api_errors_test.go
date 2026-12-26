@@ -693,10 +693,10 @@ func TestNew_PushRoutesAndSessionClaims(t *testing.T) {
 		Router:   app.Group(_routeBasePath),
 		PushCtrl: &mockPushController{vapidPublicKey: "vapid-key"},
 		// An add-on's routes come after core's: a core path stays core's.
-		AddOnRoutes: []func(fiber.Router){func(r fiber.Router) {
-			r.Get("/addon/ping", func(c fiber.Ctx) error { return c.SendString("pong") })
-			r.Get("/workspaces", func(c fiber.Ctx) error { return c.SendString("taken") })
-		}},
+		AddOnRoutes: []AddOnRoutes{{AddOn: "probe", Add: func(r fiber.Router) {
+			r.Get("/addon/ping", func(c fiber.Ctx) error { return c.SendString("pong") }).Name("probe:read")
+			r.Get("/workspaces", func(c fiber.Ctx) error { return c.SendString("taken") }).Name("probe:list")
+		}}},
 	}); err != nil {
 		t.Fatal(err)
 	}

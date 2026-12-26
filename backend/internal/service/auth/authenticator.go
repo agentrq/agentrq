@@ -73,6 +73,9 @@ type Authenticator interface {
 	// since, as before their session is renewed. nil without an add-on that
 	// signs people in.
 	Recheck(ctx context.Context, who Identity) error
+	// Identify is Recheck with the answer: who with the organization the
+	// add-on puts them in.
+	Identify(ctx context.Context, who Identity) (Identity, error)
 	// Watch rechecks the person of an open connection every so often until ctx
 	// ends, and closes the channel once the add-on keeps them out. nil without
 	// an add-on.
@@ -102,6 +105,10 @@ func (a sessionAuthenticator) Authenticate(_ context.Context, token string) (Ide
 }
 
 func (a sessionAuthenticator) Recheck(context.Context, Identity) error { return nil }
+
+func (a sessionAuthenticator) Identify(_ context.Context, who Identity) (Identity, error) {
+	return who, nil
+}
 
 func (a sessionAuthenticator) Watch(context.Context, func(context.Context) (Identity, error)) <-chan struct{} {
 	return nil
@@ -150,7 +157,7 @@ func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token st
 	return who, nil
 }
 
-// AskAddOn is what the add-on that signs people in answers within wait, or by
+// AskAddOn is what an add-on answers within wait, or by
 // ctx's deadline if that comes first, and
 // ErrUnavailable when it panics or has not by then, even if it ignores ctx. Its
 // ctx ends askGrace before the wait does, to answer with what it has.
@@ -171,7 +178,7 @@ func AskAddOn[T any](ctx context.Context, wait time.Duration, ask func(ctx conte
 		var a answer
 		defer func() {
 			if r := recover(); r != nil {
-				zlog.Error().Interface("panic", r).Bytes("stack", debug.Stack()).Msg("the add-on that signs people in panicked")
+				zlog.Error().Interface("panic", r).Bytes("stack", debug.Stack()).Msg("an add-on panicked while the server asked it")
 				a = answer{err: ErrUnavailable}
 			}
 			got <- a
@@ -190,15 +197,19 @@ func AskAddOn[T any](ctx context.Context, wait time.Duration, ask func(ctx conte
 // Recheck asks with a token of its own: the add-on knows a person by one, and
 // theirs may have expired.
 func (a addOnAuthenticator) Recheck(ctx context.Context, who Identity) error {
+	_, err := a.Identify(ctx, who)
+	return err
+}
+
+func (a addOnAuthenticator) Identify(ctx context.Context, who Identity) (Identity, error) {
 	if who.IsRoot() {
-		return nil
+		return who, nil
 	}
 	token, err := a.tokens.CreateToken(who.UserID, who.Email, who.Name, who.Picture)
 	if err != nil {
-		return err
+		return Identity{}, err
 	}
-	_, err = a.askAbout(ctx, who, token)
-	return err
+	return a.askAbout(ctx, who, token)
 }
 
 // Watch asks apart from the connection's own work, which a slow add-on would

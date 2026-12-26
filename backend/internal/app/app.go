@@ -26,6 +26,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
@@ -72,6 +73,7 @@ import (
 	slackeventsrepo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
 	"github.com/agentrq/agentrq/backend/internal/service/clustermetrics"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -548,6 +550,10 @@ func New(cfg Config) (*App, error) {
 	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns)
 	authn := newAuthenticator(tokenSvc, signInAddOn, recheckEvery)
 	warnSignInMoves(cfg, addOns)
+	// And one answer to what that person may do, asked by every door a
+	// session opens; nil, without an add-on that gives it, says yes.
+	checker := authz.New(addOnAuthz(addOns), recheckEvery)
+	addOnSvc.authz = checker
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
 	teamSkillFiles, err := addOnSvc.files(teamsFiles)
@@ -867,6 +873,7 @@ func New(cfg Config) (*App, error) {
 		Notifier:   mcpManager,
 		TokenSvc:   tokenSvc,
 		Authn:      authn,
+		Authz:      checker,
 		Deployment: deployment,
 		Mux:        mux,
 		PubSub:     pubsubSvc,
@@ -885,6 +892,7 @@ func New(cfg Config) (*App, error) {
 		Crud:         crudCtrl,
 		TokenSvc:     tokenSvc,
 		Authn:        authn,
+		Authz:        checker,
 		BaseURL:      deployment.AppURL(),
 		CoreMCPHosts: deployment.CoreMCPHosts(),
 		Deployment:   deployment,
@@ -913,6 +921,7 @@ func New(cfg Config) (*App, error) {
 		Authn:            authn,
 		AddOnAuthn:       signInAddOn,
 		AddOnSignInOff:   signInOff,
+		Authz:            checker,
 		MCPManager:       mcpManager,
 		MachineRegistry:  machineRegistry,
 		EventBus:         bus,
@@ -1041,7 +1050,7 @@ func New(cfg Config) (*App, error) {
 	// The browser's terminal socket, on the mux for the same hijacking reason.
 	mux.Handle("/api/v1/sessions/{id}/terminal", &machine.ViewerHandler{
 		Relay:   machineRelay,
-		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn},
+		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn, Allowed: terminalAllowed(checker, authn, crudCtrl)},
 		KeptOut: keptOut(authn, crudCtrl),
 		SessionID: func(r *http.Request) uint64 {
 			return uint64(monoflake.IDFromBase62(r.PathValue("id")).Int64())
@@ -1081,8 +1090,8 @@ func New(cfg Config) (*App, error) {
 		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
 	})
 
-	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn))
-	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn))
+	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn, checker))
+	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, checker))
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
 
@@ -1365,7 +1374,9 @@ var streamPing = []byte("event: ping\ndata: {}\n\n")
 // streamPingInterval is how often it goes out; a var so a test need not wait.
 var streamPingInterval = 30 * time.Second
 
-func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authenticator) http.Handler {
+func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authenticator, deciding ...*authz.Checker) http.Handler {
+	// What the person may do; nil, everything, without an add-on that says.
+	checker := append(deciding, nil)[0]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("at")
 		if err != nil {
@@ -1397,6 +1408,11 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 				return
 			}
 		}
+		scope, objects := streamQuestion(workspaceID)
+		if refused, err := checker.Allow(r.Context(), who, scope, objects...); err != nil {
+			authz.Answer(w, r, audit.RequestSourceAPI, userID, scope, refused, err)
+			return
+		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -1423,6 +1439,10 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		ticker := time.NewTicker(streamPingInterval)
 		defer ticker.Stop()
 		keptOut := authn.Watch(r.Context(), func(context.Context) (auth.Identity, error) { return who, nil })
+		keptOut = checker.Watch(r.Context(), keptOut, func(ctx context.Context) error {
+			_, err := checker.Allow(ctx, who, scope, objects...)
+			return err
+		})
 
 		for {
 			select {

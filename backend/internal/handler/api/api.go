@@ -38,6 +38,7 @@ import (
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
@@ -65,7 +66,10 @@ type (
 		// AddOnSignInOff is that add-on on but not running: only root signs in,
 		// and the login page says why.
 		AddOnSignInOff bool
-		MCPManager     *mcpctrl.Manager
+		// Authz asks the add-on that decides what a signed-in person may do;
+		// nil without one.
+		Authz      *authz.Checker
+		MCPManager *mcpctrl.Manager
 		// ClusterStatus is cluster mode as it is in effect here, for the
 		// admin; nil unless cluster mode is on, when its route is absent.
 		ClusterStatus clusterstatus.Controller
@@ -110,7 +114,7 @@ type (
 		LinkedAddOns []string
 		// AddOnRoutes are their routes, added after every core route so
 		// none of an add-on's paths or middleware takes one over.
-		AddOnRoutes []func(fiber.Router)
+		AddOnRoutes []AddOnRoutes
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -168,6 +172,7 @@ type (
 		loginPageWait    time.Duration
 		addOnAuthn       *addon.Authn
 		addOnSignInOff   bool
+		authz            *authz.Checker
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller
 		machineRegistry  *machinectrl.Registry
@@ -233,6 +238,7 @@ func New(p Params) (Handler, error) {
 		authn:            p.Authn,
 		addOnAuthn:       p.AddOnAuthn,
 		addOnSignInOff:   p.AddOnSignInOff,
+		authz:            p.Authz,
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterStatus:    p.ClusterStatus,
 		machineRegistry:  p.MachineRegistry,
@@ -284,6 +290,9 @@ func New(p Params) (Handler, error) {
 
 	// Protected routes
 	h.router.Use(h.authMiddleware())
+	if h.authz != nil {
+		h.router.Use(h.authzMiddleware())
+	}
 
 	h.registerProtectedAuthRoutes()
 	h.registerSentryRoutes()
@@ -310,8 +319,9 @@ func New(p Params) (Handler, error) {
 	if p.PushCtrl != nil {
 		h.registerPushRoutes(p.PushCtrl)
 	}
-	for _, add := range p.AddOnRoutes {
-		add(h.router)
+	app, _ := p.Root.(*fiber.App)
+	if err := h.addAddOnRoutes(app, p.AddOnRoutes); err != nil {
+		return nil, err
 	}
 
 	return h, nil

@@ -9,6 +9,12 @@ import "context"
 // Authz decides what a signed-in person may do. Without an add-on that gives
 // one, every answer is yes.
 //
+// The check only ever narrows what the server's own queries allow, which is
+// why a server whose add-on does not run, its license lapsed, asks nothing. No
+// change may let a yes open something the queries refuse without thinking
+// about that again, and about the routes docs/ADDONS.md lists as not asked
+// yet.
+//
 // Every route behind the sign-in is named by its scope, such as
 // workspace:read; an add-on names its own routes the same way, with Fiber's
 // Name.

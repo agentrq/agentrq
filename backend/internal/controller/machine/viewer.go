@@ -6,11 +6,13 @@ package machine
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog/log"
@@ -33,7 +35,14 @@ type Attachment struct {
 	WorkspaceID int64
 	// ViewerName is the display name the other viewers see.
 	ViewerName string
+	// Watch is what this attach is watched by while it is open; nil without
+	// an add-on that decides what a person may do.
+	Watch Watch
 }
+
+// Watch answers a channel that closes when also does, or once the person may
+// no longer watch this terminal, until ctx ends.
+type Watch func(ctx context.Context, also <-chan struct{}) <-chan struct{}
 
 // SessionLookup resolves a session to its machine, for the caller who owns the
 // database. Narrow so this package stays testable without one.
@@ -113,7 +122,15 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	at, err := h.Lookup.LookupSession(r, sessionID)
-	if err != nil {
+	switch {
+	case errors.Is(err, authz.ErrForbidden):
+		http.Error(w, authz.ErrForbidden.Error(), http.StatusForbidden)
+		return
+	case errors.Is(err, authz.ErrUnavailable):
+		log.Error().Err(err).Msg("[viewer] the add-on that decides what a person may do did not answer")
+		http.Error(w, authz.ErrUnavailable.Error(), http.StatusServiceUnavailable)
+		return
+	case err != nil:
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -186,6 +203,9 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var keptOut <-chan struct{}
 	if h.KeptOut != nil {
 		keptOut = h.KeptOut(ctx, at.UserID)
+	}
+	if at.Watch != nil {
+		keptOut = at.Watch(ctx, keptOut)
 	}
 	go h.ping(done, keptOut, conn, ws)
 
