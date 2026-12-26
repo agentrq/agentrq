@@ -109,20 +109,38 @@ func TestSupervisorCORS_CredentialsOnlyForALocalOrigin(t *testing.T) {
 		if w.Header().Get("Access-Control-Allow-Credentials") != "true" {
 			t.Errorf("origin %s was not allowed credentials", origin)
 		}
+		if got := w.Header().Get("Vary"); got != "Origin" {
+			t.Errorf("origin %s: Vary = %q, want Origin", origin, got)
+		}
 		if w.Code != http.StatusTeapot {
 			t.Errorf("origin %s: the request did not reach the endpoint (%d)", origin, w.Code)
 		}
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/mcp", nil)
-	req.Header.Set("Origin", "https://evil.example")
-	w := httptest.NewRecorder()
-	corsWrapper(next).ServeHTTP(w, req)
-	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "*" {
-		t.Errorf("a remote origin was allowed as %q, want *", got)
-	}
-	if w.Header().Get("Access-Control-Allow-Credentials") != "" {
-		t.Error("a remote origin was allowed credentials")
+	for _, origin := range []string{
+		"",
+		"null",
+		"https://app.example.com",
+		"http://localhost.example.com",
+		"https://127.0.0.1.example.com:8443",
+		"http://[::1]:3000",
+		"tauri://localhost",
+		"http://localhost:port",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+		req.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		corsWrapper(next).ServeHTTP(w, req)
+
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+			t.Errorf("origin %q was allowed as %q, want *", origin, got)
+		}
+		if w.Header().Get("Access-Control-Allow-Credentials") != "" {
+			t.Errorf("origin %q was allowed credentials", origin)
+		}
+		if got := w.Header().Get("Vary"); got != "Origin" {
+			t.Errorf("origin %q: Vary = %q, want Origin", origin, got)
+		}
 	}
 }
 
