@@ -782,10 +782,15 @@ func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTa
 		return nil, entity.ErrInvalidAssignee
 	}
 
+	now, columns := time.Now(), []string{"Assignee"}
+	if m.Assignee == "human" && req.Assignee == "agent" {
+		m.GivenBackAt = &now
+		columns = append(columns, "GivenBackAt")
+	}
 	m.Assignee = req.Assignee
-	m.UpdatedAt = time.Now()
+	m.UpdatedAt = now
 
-	updated, err := c.repository.UpdateTask(ctx, m, "Assignee")
+	updated, err := c.repository.UpdateTask(ctx, m, columns...)
 	if err != nil {
 		return nil, err
 	}
@@ -914,8 +919,13 @@ func (c *controller) updateTaskAllowAllCommands(ctx context.Context, req entity.
 
 	m.AllowAllCommands = req.AllowAllCommands
 	m.UpdatedAt = time.Now()
+	columns := []string{"AllowAllCommands"}
+	if req.AllowAllCommands { // answers what waits, whoever had the task
+		m.GivenBackAt = nil
+		columns = append(columns, "GivenBackAt")
+	}
 
-	updated, err := c.repository.UpdateTask(ctx, m, "AllowAllCommands")
+	updated, err := c.repository.UpdateTask(ctx, m, columns...)
 	if err != nil {
 		return nil, err
 	}

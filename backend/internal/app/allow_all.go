@@ -13,18 +13,14 @@ import (
 // outstandingAllower is the MCP manager, as allowWhenAllowAll uses it.
 type outstandingAllower interface {
 	AllowOutstandingRequests(ctx context.Context, workspaceID, taskID int64) int
-	LeaveRequestsToHuman(ctx context.Context, workspaceID, taskID int64)
 }
 
 // allowWhenAllowAll answers what a task is waiting on when allow-all is
 // switched for it, from REST or CoreMCP alike: the server reads the task and
-// allows only when the switch went on. What waits on a task the human takes over
-// is left to them.
+// allows only when the switch went on.
 func allowWhenAllowAll(ctx context.Context, servers outstandingAllower, event entity.CRUDEvent) {
-	switch event.Action {
-	case entity.ActionTaskAllowAllCommandsToggle:
-		servers.AllowOutstandingRequests(ctx, event.WorkspaceID, event.ResourceID)
-	case entity.ActionTaskUpdate:
-		servers.LeaveRequestsToHuman(ctx, event.WorkspaceID, event.ResourceID)
+	if event.Action != entity.ActionTaskAllowAllCommandsToggle {
+		return
 	}
+	servers.AllowOutstandingRequests(ctx, event.WorkspaceID, event.ResourceID)
 }

@@ -727,7 +727,7 @@ func TestUpdateTaskAllowAllCommands(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 		e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1}, nil)
-		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "AllowAllCommands").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "AllowAllCommands", "GivenBackAt").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 			return m, nil
 		})
 		resp, err := e.controller.UpdateTaskAllowAllCommands(context.Background(), req)
@@ -750,7 +750,7 @@ func TestUpdateTaskAllowAllCommands(t *testing.T) {
 		{"the task cannot be saved", func(e *testEnv) {
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1}, nil)
-			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "AllowAllCommands").Return(model.Task{}, errDB)
+			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "AllowAllCommands", "GivenBackAt").Return(model.Task{}, errDB)
 		}},
 	}
 	for _, tc := range cases {
@@ -840,7 +840,7 @@ func TestUpdateTaskAssignee_ToTheAgentLeavesTheBodyAlone(t *testing.T) {
 
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Assignee").DoAndReturn(func(ctx context.Context, m model.Task, _ ...string) (model.Task, error) {
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Assignee", "GivenBackAt").DoAndReturn(func(ctx context.Context, m model.Task, _ ...string) (model.Task, error) {
 		return m, nil
 	})
 
@@ -872,6 +872,44 @@ func TestUpdateTaskAssignee_ToHumanWritesOnlyTheAssignee(t *testing.T) {
 		WorkspaceID: 1, TaskID: 10, Assignee: "human", UserID: testUserIDStr,
 	}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// Giving a task back is noted with the assignee, and turning allow-all on, which
+// answers whatever waits, takes the note away. Nothing else touches it.
+func TestATaskGivenBackIsNoted(t *testing.T) {
+	e := newForkTaskEnv(t)
+	ctx, ctrl, repo := e.ctx, e.c, e.c.repository
+	task, err := repo.CreateTask(ctx, model.Task{ID: 10, WorkspaceID: fkParent, UserID: testUserID, Assignee: "agent", Status: "ongoing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assign := func(to string) error {
+		_, err := ctrl.UpdateTaskAssignee(ctx, entity.UpdateTaskAssigneeRequest{WorkspaceID: fkParent, TaskID: task.ID, Assignee: to, UserID: testUserIDStr})
+		return err
+	}
+	allowAll := func(on bool) error {
+		_, err := ctrl.UpdateTaskAllowAllCommands(ctx, entity.UpdateTaskAllowAllCommandsRequest{WorkspaceID: fkParent, TaskID: task.ID, AllowAllCommands: on, UserID: testUserIDStr})
+		return err
+	}
+	for _, step := range []struct {
+		name  string
+		do    func() error
+		noted bool
+	}{
+		{"assigned to its own agent", func() error { return assign("agent") }, false},
+		{"taken over", func() error { return assign("human") }, false},
+		{"given back", func() error { return assign("agent") }, true},
+		{"allow-all off", func() error { return allowAll(false) }, true},
+		{"allow-all on", func() error { return allowAll(true) }, false},
+	} {
+		if err := step.do(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		row, err := repo.GetTaskRow(ctx, fkParent, task.ID, testUserID)
+		if err != nil || (row.GivenBackAt != nil) != step.noted {
+			t.Errorf("%s: given back at %v (%v), want noted %v", step.name, row.GivenBackAt, err, step.noted)
+		}
 	}
 }
 

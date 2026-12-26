@@ -58,8 +58,6 @@ func (a *fakeAllower) AllowOutstandingRequests(_ context.Context, workspaceID, t
 	return 1
 }
 
-func (a *fakeAllower) LeaveRequestsToHuman(context.Context, int64, int64) {}
-
 func testCRUDAccount() int64 {
 	account, _ := strconv.ParseInt(testClusterAccount, 10, 64)
 	return account

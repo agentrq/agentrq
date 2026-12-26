@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -91,7 +92,7 @@ func newTaskBoard(t *testing.T, tasks ...entity.Task) *taskBoard {
 			b.asked = append(b.asked, chatID)
 			raw, _ := json.Marshal(metadata)
 			if on := b.task(monoflake.IDFromBase62(chatID).Int64()); on != nil {
-				on.Messages = append(on.Messages, entity.Message{ID: 700, MetadataJSON: raw})
+				on.Messages = append(on.Messages, entity.Message{ID: 700, CreatedAt: time.Now(), MetadataJSON: raw})
 			}
 		}
 		return 700, nil
