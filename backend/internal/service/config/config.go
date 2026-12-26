@@ -268,13 +268,15 @@ func parse(raw []byte) (map[string]any, error) {
 	return cfg, nil
 }
 
-// expandNode fills in the placeholders under n, secret when a setting's name
-// above it says it holds one.
+// expandNode fills in the placeholders under n, secret when n is the value of
+// a setting whose name says it holds one, or in a list that is.
 func expandNode(n *yaml.Node, secret bool) {
 	for i, c := range n.Content {
-		// A mapping lists each key, then its value.
-		isValue := n.Kind == yaml.MappingNode && i%2 == 1
-		expandNode(c, secret || isValue && addon.IsSecret(n.Content[i-1].Value))
+		s := secret
+		if n.Kind == yaml.MappingNode { // each key, then its value
+			s = i%2 == 1 && addon.IsSecret(n.Content[i-1].Value)
+		}
+		expandNode(c, s)
 	}
 	if n.Kind != yaml.ScalarNode || !strings.Contains(n.Value, "$") {
 		return
@@ -291,17 +293,18 @@ func expandNode(n *yaml.Node, secret bool) {
 
 // keepsText is whether a value reads back as it was written once yaml has
 // typed it: 0012345 is the number 5349, and a long one is rounded, which for
-// a secret is another secret.
+// a secret is another secret. A switch or a null counts as kept, however it
+// is spelled. The value is written as JSON when stored and as yaml when read.
 func keepsText(n *yaml.Node) bool {
-	if n.Value == "" {
-		return true // unset
-	}
 	var v any
-	if err := n.Decode(&v); err != nil || v == nil {
-		return false
+	_ = n.Decode(&v) // a scalar with no tag reads as text at worst
+	switch v.(type) {
+	case nil, bool:
+		return true
 	}
-	text, _ := json.Marshal(v)
-	return string(text) == n.Value
+	asJSON, _ := json.Marshal(v)
+	asYAML, _ := yaml.Marshal(v)
+	return string(asJSON) == n.Value && strings.TrimSpace(string(asYAML)) == n.Value
 }
 
 // lookupEnv resolves VAR or VAR:default. A renamed variable that is unset or

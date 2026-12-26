@@ -347,6 +347,7 @@ func TestASecretFromEnvKeepsItsText(t *testing.T) {
 	t.Setenv("T_ZEROS", "0012345")
 	t.Setenv("T_EXACT", "5")
 	t.Setenv("T_NULL", "null")
+	t.Setenv("T_ON", "True")
 	t.Setenv("T_EMPTY", "")
 	s, err := NewFS(fstest.MapFS{
 		"_config/base.yaml": {Data: []byte(`
@@ -356,9 +357,10 @@ b:
   maxTokens: ${T_EXACT}
   password: ${T_EMPTY}
   key: ${T_NULL}
+  tokenLogin: ${T_ON}
   tokens:
     - ${T_ZEROS}
-    - a: ${T_LONG}
+    - token: ${T_LONG}
   secret:
     inner: ${T_ZEROS}
   tokenUrl: ${T_ZEROS}
@@ -376,9 +378,9 @@ b:
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"clientSecret": "0012345", "apiKey": "123456789012345678901234567890", "maxTokens": 5, "password": nil, "key": "null",
-		"tokens": []any{"0012345", map[string]any{"a": "123456789012345678901234567890"}},
-		"secret": map[string]any{"inner": "0012345"}, "tokenUrl": 5349,
+		"clientSecret": "0012345", "apiKey": "123456789012345678901234567890", "maxTokens": 5, "password": nil, "key": nil, "tokenLogin": true,
+		"tokens": []any{"0012345", map[string]any{"token": "123456789012345678901234567890"}},
+		"secret": map[string]any{"inner": 5349}, "tokenUrl": 5349,
 		"list": []any{map[string]any{"token": "0012345", "port": 5349}},
 	}
 	if !reflect.DeepEqual(got, want) {

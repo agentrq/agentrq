@@ -50,7 +50,7 @@ func diff(prefix string, before, after map[string]any, out *[]change) {
 		b, a := before[k], after[k]
 		bg, bIsGroup := b.(map[string]any)
 		ag, aIsGroup := a.(map[string]any)
-		if bIsGroup && aIsGroup && !addon.IsSecret(k) {
+		if bIsGroup && aIsGroup {
 			diff(prefix+k+".", bg, ag, out)
 			continue
 		}

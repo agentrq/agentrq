@@ -66,7 +66,7 @@ func shownBlock(t *testing.T, c Controller, key string) string {
 func TestASecretFromEnvIsMaskedAndExactWhateverItReadsAs(t *testing.T) {
 	ctx := context.Background()
 	for _, secret := range []string{"123456", "0012345", "0089", "123456789012345678901234567890", "18446744073709551615",
-		"true", "True", "1.50", "1e5", "1e+06", "0x1f", "1_000", "null", "~", ".inf", "2024-01-01", "abc"} {
+		"100000000000000000000", "true", "1.5", "1.50", "1234567.5", "0.00001", "1e5", "1e-7", "1e+06", "1e+21", "0x1f", "1_000", ".inf", "2024-01-01", "abc"} {
 		t.Run(secret, func(t *testing.T) {
 			for _, name := range []string{"T_GOOGLE_SECRET", "T_GITHUB_SECRET", "T_GITLAB_SECRET"} {
 				t.Setenv(name, secret)
@@ -145,8 +145,9 @@ func TestASecretSavedAsDigitsIsNeverShown(t *testing.T) {
 	}
 }
 
-// The mask goes by the setting's name: a switch, a list, a list of blocks and
-// a group under one are secret, and what is unset stays as it is.
+// The mask goes by the setting's own name: a switch, a list and a list of
+// blocks are secret, a group's settings go by theirs, and what is unset stays
+// as it is.
 func TestASecretOfAnyTypeIsMaskedAndKept(t *testing.T) {
 	ctx := context.Background()
 	db := testDB(t)
@@ -154,14 +155,14 @@ func TestASecretOfAnyTypeIsMaskedAndKept(t *testing.T) {
 addon:
   tokens: [7001, 7002]
   passwords: [{id: a, value: 7003}]
-  secret: {pem: 7004, deep: {on: false, url: 7005}, none: ""}
+  secret: {password: 7004, enabled: true}
   apiKey: false
   privateKey: 0
   noToken: null
   noTokens: []
   limit: 7
 `
-	const shown = `{"apiKey":"••••••••","limit":7,"noToken":null,"noTokens":[],"passwords":"••••••••","privateKey":"••••••••","secret":{"deep":{"on":"••••••••","url":"••••••••"},"none":"","pem":"••••••••"},"tokens":"••••••••"}`
+	const shown = `{"apiKey":"••••••••","limit":7,"noToken":null,"noTokens":[],"passwords":"••••••••","privateKey":"••••••••","secret":{"enabled":true,"password":"••••••••"},"tokens":"••••••••"}`
 	c := newTestController(t, db, testBase(t, yaml), nil)
 	if _, err := c.Load(ctx); err != nil {
 		t.Fatal(err)
@@ -186,17 +187,18 @@ addon:
 	if got := plainRows(t, db)["addon"]; got != row {
 		t.Fatalf("saved unchanged: %s, was %s", got, row)
 	}
-	update(`{"limit":7,"noToken":null,"noTokens":[],"secret":{"none":""}}`)
+	update(`{"limit":7,"noToken":null,"noTokens":[],"secret":{"enabled":true}}`)
 	if got := plainRows(t, db)["addon"]; got != row {
 		t.Fatalf("left out: %s, was %s", got, row)
 	}
-	// One in a group changed: the others are kept, and the trail names the
-	// group alone.
-	got := update(strings.Replace(shown, `"pem":"••••••••"`, `"pem":"new"`, 1))
-	if want := strings.Replace(row, `"pem":7004`, `"pem":"new"`, 1); plainRows(t, db)["addon"] != want {
-		t.Fatalf("stored %s, want %s", plainRows(t, db)["addon"], want)
-	}
-	if string(got.Changes) != `[{"field":"secret","before":"••••••••","after":"••••••••"}]` {
-		t.Fatalf("changes = %s", got.Changes)
+	// A list typed over is a list again, as the page edits any other one.
+	for typed, want := range map[string]string{`"c, d,"`: `["c","d"]`, `""`: `[]`, `["e"]`: `["e"]`} {
+		update(strings.Replace(shown, `"tokens":"••••••••"`, `"tokens":`+typed, 1))
+		if want := strings.Replace(row, `[7001,7002]`, want, 1); plainRows(t, db)["addon"] != want {
+			t.Fatalf("typed %s: stored %s, want %s", typed, plainRows(t, db)["addon"], want)
+		}
+		if _, err := c.Rollback(ctx, entity.RollbackAppConfigurationRequest{Reason: "why", Version: histories(t, c).Histories[0].Version}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
