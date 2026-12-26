@@ -7,6 +7,7 @@ package appconfig
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
@@ -30,6 +31,30 @@ func notOwn(key string, block map[string]any) []string {
 	for _, field := range ownSecrets[key] {
 		if v, ok := block[field]; ok && (v == nil || !security.UsableJWTSecret(fmt.Sprint(v))) {
 			out = append(out, field)
+		}
+	}
+	return out
+}
+
+// secretsToReplace are the stored blocks' secrets that are not the operator's
+// own, by block.
+func secretsToReplace(stored map[string][]byte) map[string][]string {
+	out := map[string][]string{}
+	for key := range ownSecrets {
+		block, _ := decodeObject(stored[key])
+		if fields := notOwn(key, block); len(fields) > 0 {
+			out[key] = fields
+		}
+	}
+	return out
+}
+
+// without are the fields that are not in others.
+func without(fields, others []string) []string {
+	var out []string
+	for _, f := range fields {
+		if !slices.Contains(others, f) {
+			out = append(out, f)
 		}
 	}
 	return out

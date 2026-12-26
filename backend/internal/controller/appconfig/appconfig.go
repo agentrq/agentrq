@@ -135,6 +135,10 @@ type (
 		signIn func(config.Service) []string
 		defURL func(config.Service) (string, bool)
 		saved  func(key string, next config.Service)
+		// runsOn are the secrets this process started with that are not the
+		// operator's own, by block. Load alone writes it, before anything else
+		// reads it.
+		runsOn map[string][]string
 	}
 )
 
@@ -185,6 +189,7 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.runsOn = secretsToReplace(stored)
 	return c.overlay(stored)
 }
 
@@ -495,8 +500,8 @@ func (c *controller) checkEnabled(key string, block, old map[string]any) error {
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
 	out := entity.AppConfiguration{TakenOver: c.takenOver(key), Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
-	plain, _ := decodeObject(val)
-	out.SecretsToReplace = notOwn(key, plain)
+	out.SecretsToReplace = secretsToReplace(map[string][]byte{key: val})[key]
+	out.SecretsReplaced = without(c.runsOn[key], out.SecretsToReplace)
 	if key != "app" || c.defURL == nil {
 		return out
 	}

@@ -23,6 +23,9 @@ type (
 		// SecretsToReplace names the secrets that are blank or an example from
 		// a guide, for the admin to replace; never their values.
 		SecretsToReplace []string `json:"secretsToReplace,omitempty"`
+		// SecretsReplaced names those replaced since the server started, which
+		// it uses only once it restarts.
+		SecretsReplaced []string `json:"secretsReplaced,omitempty"`
 		// Env is the block's settings set in env vars, which a save can't
 		// change; absent for most blocks.
 		Env map[string]any `json:"env,omitempty"`

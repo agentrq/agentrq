@@ -22,6 +22,9 @@ type AppConfiguration struct {
 	// SecretsToReplace are the block's secrets that are blank or an example
 	// from a guide, by setting, for the operator to replace.
 	SecretsToReplace []string
+	// SecretsReplaced are those replaced since the server started: it runs on
+	// the former ones until it restarts.
+	SecretsReplaced []string
 	// Changes are the settings an update changed, before and after, with
 	// secrets masked: for the audit trail, never sent to the page.
 	Changes json.RawMessage

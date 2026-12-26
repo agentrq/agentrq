@@ -133,17 +133,17 @@ func TestAnExampleSecretCannotBeSaved(t *testing.T) {
 }
 
 // Each secret is replaced by itself, and until then every other setting of
-// the block is saved as before.
+// the block is saved as before. The page is told which wait for a restart.
 func TestSecretsAreReplacedOneByOne(t *testing.T) {
 	c := stillOnExamples(t)
 	for _, step := range []struct {
-		value string
-		left  []string
+		value          string
+		left, replaced []string
 	}{
-		{`{"apiJwtSecret":"` + SecretMask + `","mcpJwtSecret":"` + SecretMask + `","allowedRedirectDomains":"example.com"}`, []string{"apiJwtSecret", "mcpJwtSecret"}},
-		{`{"allowedRedirectDomains":"example.org"}`, []string{"apiJwtSecret", "mcpJwtSecret"}},
-		{`{"apiJwtSecret":"own-1","mcpJwtSecret":"` + SecretMask + `"}`, []string{"mcpJwtSecret"}},
-		{`{"mcpJwtSecret":"own-2"}`, nil},
+		{`{"apiJwtSecret":"` + SecretMask + `","mcpJwtSecret":"` + SecretMask + `","allowedRedirectDomains":"example.com"}`, []string{"apiJwtSecret", "mcpJwtSecret"}, nil},
+		{`{"allowedRedirectDomains":"example.org"}`, []string{"apiJwtSecret", "mcpJwtSecret"}, nil},
+		{`{"apiJwtSecret":"own-1","mcpJwtSecret":"` + SecretMask + `"}`, []string{"mcpJwtSecret"}, []string{"apiJwtSecret"}},
+		{`{"mcpJwtSecret":"own-2"}`, nil, []string{"apiJwtSecret", "mcpJwtSecret"}},
 	} {
 		saved, err := c.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "auth", Reason: "why", Value: json.RawMessage(step.value)})
 		if err != nil {
@@ -152,6 +152,12 @@ func TestSecretsAreReplacedOneByOne(t *testing.T) {
 		if !reflect.DeepEqual(saved.SecretsToReplace, step.left) || !reflect.DeepEqual(authBlock(t, c).SecretsToReplace, step.left) {
 			t.Errorf("%s: left to replace %v, want %v", step.value, saved.SecretsToReplace, step.left)
 		}
+		if !reflect.DeepEqual(saved.SecretsReplaced, step.replaced) || !reflect.DeepEqual(authBlock(t, c).SecretsReplaced, step.replaced) {
+			t.Errorf("%s: waiting for the restart %v, want %v", step.value, saved.SecretsReplaced, step.replaced)
+		}
+	}
+	if _, err := c.Load(context.Background()); err != nil || authBlock(t, c).SecretsReplaced != nil {
+		t.Errorf("after the restart: %v, %v", err, authBlock(t, c).SecretsReplaced)
 	}
 }
 

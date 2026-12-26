@@ -44,9 +44,9 @@ func TestAppConfigurationEnvIsSentOnlyWhereSet(t *testing.T) {
 // nothing where there are none.
 func TestSecretsToReplaceAreNamed(t *testing.T) {
 	got := string(FromAppConfigurationEntitiesToHTTPResponse([]entity.AppConfiguration{
-		{Key: "auth", Value: []byte(`{}`), SecretsToReplace: []string{"apiJwtSecret"}}, {Key: "smtp", Value: []byte(`{}`)},
+		{Key: "auth", Value: []byte(`{}`), SecretsToReplace: []string{"apiJwtSecret"}, SecretsReplaced: []string{"mcpJwtSecret"}}, {Key: "smtp", Value: []byte(`{}`)},
 	}))
-	if strings.Count(got, "secretsToReplace") != 1 || !strings.Contains(got, `"secretsToReplace":["apiJwtSecret"]`) {
+	if strings.Count(got, "secretsToReplace") != 1 || !strings.Contains(got, `"secretsToReplace":["apiJwtSecret"],"secretsReplaced":["mcpJwtSecret"]`) || strings.Count(got, "secretsReplaced") != 1 {
 		t.Errorf("sent %s", got)
 	}
 }
