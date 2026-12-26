@@ -49,6 +49,9 @@ type Link struct {
 
 	// Rand is the jitter source, injected so backoff can be tested.
 	Rand func() float64
+	// Now and After are the reconnect loop's clock, injected for the same.
+	Now   func() time.Time
+	After func(time.Duration) <-chan time.Time
 
 	// Updater replaces this daemon's binary when somebody approves it. Nil in
 	// a build that cannot update itself, which then simply refuses.
@@ -85,7 +88,10 @@ type Link struct {
 	streams  *streams
 	viewers  *viewerCount
 	restored bool
-	switches typedSwitches
+	// connectedAt is when the last dial succeeded, zero while none has since
+	// Run last looked. Run's goroutine only, like restored.
+	connectedAt time.Time
+	switches    typedSwitches
 	// beat asks for a heartbeat now, so the panel hears a new cap at once.
 	beat chan struct{}
 
@@ -104,6 +110,8 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 		Supervisor:     s,
 		Log:            log,
 		Rand:           rand.Float64,
+		Now:            time.Now,
+		After:          time.After,
 		HeartbeatEvery: DefaultHeartbeat,
 		streams:        newStreams(),
 		viewers:        newViewerCount(),
@@ -115,6 +123,7 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 func (l *Link) Run(ctx context.Context) error {
 	attempt := 0
 	for {
+		l.connectedAt = time.Time{}
 		err := l.once(ctx)
 		if ctx.Err() != nil {
 			return nil
@@ -122,6 +131,10 @@ func (l *Link) Run(ctx context.Context) error {
 
 		attempt++
 		wait := Backoff(attempt, l.Rand)
+		if !l.connectedAt.IsZero() && l.Now().Sub(l.connectedAt) >= StableAfter {
+			// What failed before this connection says nothing about the next.
+			attempt, wait = 1, Resume(l.Rand)
+		}
 		// Logged at the level it deserves: a machine that cannot reach its
 		// backend is something the owner of that machine wants to find in the
 		// journal, not a debug line.
@@ -133,7 +146,7 @@ func (l *Link) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(wait):
+		case <-l.After(wait):
 		}
 	}
 }
@@ -150,6 +163,7 @@ func (l *Link) once(ctx context.Context) error {
 		}
 		return fmt.Errorf("dial: %w", err)
 	}
+	l.connectedAt = l.Now()
 
 	conn := NewConn(ws)
 	defer func() {

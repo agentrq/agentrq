@@ -88,7 +88,19 @@ func (id Identity) Headers() http.Header {
 const (
 	BackoffBase = time.Second
 	BackoffMax  = 60 * time.Second
+
+	// StableAfter is how long a connection stands before the waits start over,
+	// so that a server that drops daemons soon after taking them is backed off.
+	StableAfter = 30 * time.Second
+	// ResumeSpread is wider than the first backoff, because a restarting
+	// server drops all its machines at once.
+	ResumeSpread = 5 * time.Second
 )
+
+// Resume is the wait after a connection that stood for [StableAfter].
+func Resume(random func() float64) time.Duration {
+	return BackoffBase/2 + time.Duration(float64(ResumeSpread)*random())
+}
 
 // Backoff is the delay before attempt n, counting from 1.
 func Backoff(attempt int, random func() float64) time.Duration {
