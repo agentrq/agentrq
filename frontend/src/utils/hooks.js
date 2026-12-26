@@ -7,10 +7,13 @@
  * back, and the URL with its token, which the server gives only once.
  */
 
+import { onForgetPerson } from './personState'
+
 // The URL with its token, from the create or rotate that made it, kept for
 // the registration page that follows. Taking it forgets it: a reload shows
 // the URL without the token, as the server does.
 const tokenUrls = new Map()
+onForgetPerson(() => tokenUrls.clear())
 
 export function rememberTokenUrl(id, url) {
   if (id && url) tokenUrls.set(id, url)

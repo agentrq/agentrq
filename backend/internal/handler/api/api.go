@@ -551,10 +551,14 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 	defer cancel()
 
 	user, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(claims.Subject).Int64())
-	if err != nil {
+	if errors.Is(err, entity.ErrNotFound) {
 		// A token that outlived the account it names.
 		h.clearSession(c)
 		return addon.ErrNotSignedIn
+	}
+	// A database that could not answer has not ended the session.
+	if err != nil {
+		return err
 	}
 	// Closed root sign-in is closed to a session from before it, too.
 	if h.rootToken == "" && rootaccount.IsEmail(user.Email) {

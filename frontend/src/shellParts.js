@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { addOnShellParts } from './addons';
+import { onForgetPerson } from './utils/personState';
 
 /**
  * Shell parts: what is added to the app's shell, by an add-on (its `shell`
@@ -21,6 +22,11 @@ import { addOnShellParts } from './addons';
  *   visited(to)       after each page opened
  *   signedIn()        once the user is signed in, and when a browser agent
  *                     changes something
+ *   forgetPerson({ gone })
+ *                     drop what it keeps of the person, also when its add-on is
+ *                     off; safe to repeat. What is in localStorage only when
+ *                     `gone`: otherwise they may be back, or it is already the
+ *                     next person's
  * A page mode's own sidebar and bar are its parts (pageModes.js).
  */
 const parts = [];
@@ -53,3 +59,17 @@ export const shellPageRoutes = () => shellParts().flatMap((p) => p.pages || []);
 
 /** Every part's sign-in pages. */
 export const shellSignInPaths = () => shellParts().flatMap((p) => p.signInPaths || []);
+
+/** Every part drops what it keeps of the person; `gone` as for forgetPersonState. */
+export function forgetInParts({ gone }) {
+  for (const p of shellParts()) {
+    try {
+      p.forgetPerson?.({ gone });
+    } catch (err) {
+      // One part's failure must not leave the others', or the sign-out, undone.
+      console.error(`Forgetting in ${p.name} failed:`, err);
+    }
+  }
+}
+
+onForgetPerson(forgetInParts);

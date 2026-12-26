@@ -4,7 +4,7 @@
 
 import { describe, it, expect, vi } from 'vitest'
 
-import { requiresNotification, shouldShowPush, urlOnScreen } from '../src/composables/usePushDisplay'
+import { pushContent, requiresNotification, shouldShowPush, urlOnScreen } from '../src/composables/usePushDisplay'
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1'
 const MAC_SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15'
@@ -72,5 +72,18 @@ describe('shouldShowPush', () => {
 
   it('always shows a push that names no page', async () => {
     expect(await shouldShowPush(onTask(), undefined, CHROME)).toBe(true)
+  })
+})
+
+describe('pushContent', () => {
+  const data = { title: 'Fix the secret thing', body: 'done', url: '/workspaces/1/tasks/2', tag: 't2' }
+
+  it('is what the server sent', () => {
+    expect(pushContent(data, false, '/')).toEqual(data)
+    expect(pushContent({}, false, '/base/')).toEqual({ title: 'AgentRQ', body: '', url: '/base/', tag: 'agentrq' })
+  })
+
+  it('says nothing of the person\'s once their session has lapsed', () => {
+    expect(JSON.stringify(pushContent(data, true, '/'))).not.toMatch(/secret|done|workspaces|t2/)
   })
 })

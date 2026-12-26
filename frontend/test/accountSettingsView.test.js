@@ -318,8 +318,21 @@ describe('deleting the account', () => {
     return page
   }
 
+  it('says the account is deleted even where the sign-in page does not open', async () => {
+    useToasts().toasts.value = []
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {})
+    const signOut = vi.fn(() => Promise.reject(new Error('no such chunk')))
+    deleteAccount.mockResolvedValue()
+    await open({ signOut })
+    await type('DELETE ALL MY DATA')
+    confirm().click()
+    await settle()
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Your account is deleted'])
+  })
+
   it('says what goes and what is kept, and waits for the sentence', async () => {
-    const signOut = vi.fn()
+    // Signing out clears the messages on screen.
+    const signOut = vi.fn(() => { useToasts().toasts.value = [] })
     const { q } = await open({ signOut })
     expect(document.querySelector('[data-test=delete-account-kept]').textContent.replace(/\s+/g, ' ')).toContain(
       'Your name, email address and picture are erased too. Only an anonymous record that an account was deleted stays.')
@@ -339,7 +352,7 @@ describe('deleting the account', () => {
     finish()
     await settle()
     expect(deleteAccount).toHaveBeenCalledExactlyOnceWith('DELETE ALL MY DATA')
-    expect(signOut).toHaveBeenCalledOnce()
+    expect(signOut).toHaveBeenCalledExactlyOnceWith({ accountGone: true })
     expect(useToasts().toasts.value.at(-1).message).toBe('Your account is deleted')
   })
 

@@ -374,6 +374,13 @@ describe('the board', () => {
     expect((await key(document.body, { key: 'n' })).defaultPrevented).toBe(false);
   });
 
+  it.each([['/pano', 'listPanoDocs'], ['/pano/d1', 'getPanoDoc']])('%s says the server is away, not that it failed', async (path, name) => {
+    api[name].mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const { el } = await mount(path);
+    expect(el.textContent).toContain('The server is not available right now. Trying again…');
+    expect(el.textContent).not.toContain('Failed to fetch');
+  });
+
   it('opens and closes a card\'s color menu, and closes it on a click elsewhere', async () => {
     const { el } = await mount('/pano');
     const [first, second] = $$(el, 'pano-card');

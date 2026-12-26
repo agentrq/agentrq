@@ -3699,7 +3699,8 @@ paths:
         Long-lived `text/event-stream`. Authenticated by the `at` cookie like
         every other route.
 
-        Event types: `task.created`, `task.updated`, `task.deleted`,
+        Event types: `task.created`, `task.updated`, `task.deleted`
+        (`{id, workspaceId}`, the workspace the task left),
         `status.updated`, `reply.received`, `respond.ack`, `agent.connected`,
         `toolCall.updated` (one tool call, `{workspaceId, toolCall}`),
         `toolCall.activity` (what one recorded call of a native agent shows as

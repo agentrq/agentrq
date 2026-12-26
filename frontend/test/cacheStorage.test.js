@@ -379,6 +379,19 @@ describe('forgetCachedTask', () => {
   })
 })
 
+// The root of a new server has no database, and its attachments are cached
+// all the same: the deletion event says which workspace's they were.
+describe('forgetCachedTask with no saved copy', () => {
+  it.each([['no database', false], ['a database that never held it', true]])('drops the cached bytes with %s', async (_, withDb) => {
+    const db = withDb ? await openCache({ userId: 'u1', factory: new IDBFactory() }) : null
+    const worker = { controller: { postMessage: vi.fn() } }
+
+    expect(await forgetCachedTask(db, 't9', { workspaceId: 'w9', worker, KeyRange: IDBKeyRange })).toBe(false)
+
+    expect(worker.controller.postMessage).toHaveBeenCalledWith({ type: 'FORGET_TASK', workspaceId: 'w9', taskId: 't9' })
+  })
+})
+
 describe('forgetCachedCopy', () => {
   it('removes the copy under its own workspace and leaves the one under another', async () => {
     // A merged fork's task, saved under the fork and again under the parent.

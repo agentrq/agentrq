@@ -103,7 +103,7 @@ func (m *Merger) Merge(ctx context.Context, rq entity.MergeForkRequest) (*entity
 	for _, t := range rs.Tasks {
 		m.Bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
 			Type:    "task.deleted",
-			Payload: map[string]string{"id": monoflake.ID(t.ID).String()},
+			Payload: map[string]string{"id": monoflake.ID(t.ID).String(), "workspaceId": monoflake.ID(rq.WorkspaceID).String()},
 		})
 		m.Bus.Publish(parentID, rq.UserID, eventbus.Event{
 			Type:    "task.created",

@@ -129,6 +129,7 @@ import ToastSilence from '../components/ToastSilence.vue';
 import { DANGER_BUTTON, HELP, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
+import { useServerWait } from '../composables/useServerWait';
 import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import {
@@ -195,14 +196,15 @@ const example = computed(() => new Date().toLocaleTimeString('en-US', withClock(
 
 const user = ref(null);
 const exporting = ref(false);
+const { read } = useServerWait();
 
 onMounted(async () => {
-  const offered = (read) => read().then((c) => Boolean(c?.enabled), () => false);
+  const offered = (fetch) => read(fetch).then((c) => Boolean(c?.enabled), () => false);
   const [github, gitlab] = await Promise.all([offered(getGitHubConnection), offered(getGitLabConnection)]);
   connectionsOffered.value = github || gitlab;
 });
 onMounted(async () => {
-  user.value = await fetchUser().catch(() => null);
+  user.value = await read(() => fetchUser()).catch(() => null);
 });
 
 // When the next export is allowed, on the account's clock: a weekday too,
@@ -239,13 +241,20 @@ async function removeAccount() {
   deleting.value = true;
   try {
     await deleteAccount(DELETE_ACCOUNT_PHRASE);
-    notifySuccess('Your account is deleted');
-    await signOut();
   } catch (e) {
     notifyError(e.message);
-  } finally {
     deleting.value = false;
+    return;
   }
+  try {
+    await signOut({ accountGone: true });
+  } catch (e) {
+    // The account is gone all the same.
+    console.error('Failed to sign out after deleting the account:', e);
+  }
+  deleting.value = false;
+  // Last: signing out clears the messages on screen.
+  notifySuccess('Your account is deleted');
 }
 
 // The clock is read once, at sign-in, and kept by every save; only a browser

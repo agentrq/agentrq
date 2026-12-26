@@ -99,27 +99,16 @@ func (e *events) ListAllowAllCommandsEventIDs(_ context.Context, _ int64, ids []
 	return out, nil
 }
 
-// publisher records what is published; eventsErr fails the events topic
-// once eventsOK publishes to it have passed.
+// publisher records what is published.
 type publisher struct {
-	mu        sync.Mutex
-	got       []pubsub.PublishRequest
-	eventsErr error
-	eventsOK  int
+	mu  sync.Mutex
+	got []pubsub.PublishRequest
 }
 
 func (p *publisher) Publish(_ context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.got = append(p.got, req)
-	if req.PubSubID == entity.PubSubTopicEvents && p.eventsErr != nil {
-		if p.eventsOK > 0 {
-			p.eventsOK--
-			return nil, nil
-		}
-		p.got = p.got[:len(p.got)-1] // not published
-		return nil, p.eventsErr
-	}
 	return nil, nil
 }
 
@@ -127,18 +116,23 @@ type regFixture struct {
 	fixture
 	events *events
 	pub    *publisher
+	fire   *firer
 	// github is a built-in registrations use; generic another, off.
 	github, generic, own int64
 }
 
 func regSetup(t *testing.T, allowUserHooks bool) regFixture {
 	t.Helper()
-	f := setup(t)
-	if err := f.repo.db.AutoMigrate(&model.HookDelivery{}, &model.HookDeliveryKey{}); err != nil {
+	return regSetupOn(t, setup(t), allowUserHooks)
+}
+
+func regSetupOn(t *testing.T, f fixture, allowUserHooks bool) regFixture {
+	t.Helper()
+	if err := f.repo.db.AutoMigrate(&model.HookDelivery{}, &model.HookDeliveryKey{}, &model.Task{}, &model.TaskStateTransition{}); err != nil {
 		t.Fatal(err)
 	}
-	ev, pub := &events{}, &publisher{}
-	f.c = New(Params{Repository: f.repo, Storage: f.blobs, Runner: modules, IDGen: &ids{n: 100}, Events: ev, PubSub: pub,
+	ev, pub, fire := &events{}, &publisher{}, &firer{}
+	f.c = New(Params{Repository: f.repo, Storage: f.blobs, Runner: modules, IDGen: &ids{n: 100}, Events: ev, PubSub: pub, Firer: fire,
 		AllowUserHooks: allowUserHooks, TokenKey: key, BaseURL: "https://rq.example"})
 	ctx := context.Background()
 	gh, err := f.c.CreateBuiltIn(ctx, []byte("github-1"))
@@ -157,7 +151,7 @@ func regSetup(t *testing.T, allowUserHooks bool) regFixture {
 	if err := f.repo.db.Create(&own).Error; err != nil {
 		t.Fatal(err)
 	}
-	return regFixture{fixture: f, events: ev, pub: pub, github: gh.ID, generic: gen.ID, own: own.ID}
+	return regFixture{fixture: f, events: ev, pub: pub, fire: fire, github: gh.ID, generic: gen.ID, own: own.ID}
 }
 
 func ptr[T any](v T) *T { return &v }

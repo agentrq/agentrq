@@ -783,7 +783,7 @@ func (h *handler) moveTask() fiber.Handler {
 		// The task leaves the source workspace and appears in the destination one.
 		h.bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
 			Type:    "task.deleted",
-			Payload: map[string]string{"id": monoflake.ID(rq.TaskID).String()},
+			Payload: map[string]string{"id": monoflake.ID(rq.TaskID).String(), "workspaceId": monoflake.ID(rq.WorkspaceID).String()},
 		})
 		h.bus.Publish(rq.DestinationWorkspaceID, rq.UserID, eventbus.Event{
 			Type:    "task.created",

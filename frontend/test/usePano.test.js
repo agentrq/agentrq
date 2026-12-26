@@ -707,6 +707,61 @@ describe('the board', () => {
     expect(board.docs.value).toEqual([]);
   });
 
+  it('pings the workspaces a comment names though the doc cannot be read again', async () => {
+    vi.useFakeTimers();
+    const doc = { id: 'd1', title: 'Plan', markdown: '# Plan', version: 5, comments: [] };
+    const api = {
+      getPanoDoc: vi.fn().mockResolvedValueOnce({ doc }).mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue({ doc: { ...doc, version: 6 } }),
+      addPanoComment: vi.fn(() => Promise.resolve({})),
+      createTask: vi.fn(() => Promise.resolve({ task: { id: 't1' } })),
+    };
+    const pano = usePanoDoc('d1', { api });
+    await pano.load();
+    await pano.comment('@ops look', [{ workspace: { id: 'w1', name: 'ops' } }]);
+    expect(api.createTask).toHaveBeenCalledTimes(1);
+    expect(pano.busy.value).toBe(false);
+    expect(pano.error.value).toBe('');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(pano.doc.value.version).toBe(6);
+    vi.useRealTimers();
+  });
+
+  it('keeps the draft when the latest version cannot be loaded', async () => {
+    const doc = { id: 'd1', title: 'Plan', markdown: '# Plan', ttlDays: 7, color: 'blue', version: 5 };
+    const api = {
+      getPanoDoc: vi.fn().mockResolvedValueOnce({ doc }).mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 })),
+      updatePanoDoc: vi.fn(() => Promise.reject(Object.assign(new Error('stale'), { status: 409 }))),
+    };
+    const pano = usePanoDoc('d1', { api });
+    await pano.load();
+    pano.startEditing();
+    pano.draft.value.markdown = 'an hour of writing';
+    await expect(pano.save()).rejects.toThrow('changed while you were editing');
+    await expect(pano.reloadEditing()).rejects.toThrow('does not exist, or it has expired');
+    expect(pano.draft.value.markdown).toBe('an hour of writing');
+    expect(pano.conflict.value).toBe(true);
+    expect(pano.editing.value).toBe(true);
+  });
+
+  it('waits out a server that is away, with no error', async () => {
+    vi.useFakeTimers();
+    const api = {
+      listPanoDocs: vi.fn(() => Promise.resolve({ docs: [{ id: 'a' }] })).mockRejectedValueOnce(new TypeError('Failed to fetch')),
+      getPanoDoc: vi.fn(() => Promise.resolve({ doc: { id: 'd1' } })).mockRejectedValueOnce(new TypeError('Failed to fetch')),
+    };
+    const board = usePanoBoard({ api });
+    const doc = usePanoDoc('d1', { api });
+    const loads = Promise.all([board.load(), doc.load()]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([board, doc].map((p) => [p.waiting.value, p.loading.value, p.error.value])).toEqual([[true, true, ''], [true, true, '']]);
+    await vi.advanceTimersByTimeAsync(1000);
+    await loads;
+    expect(board.docs.value).toEqual([{ id: 'a' }]);
+    expect(doc.doc.value).toEqual({ id: 'd1' });
+    expect([board, doc].map((p) => [p.waiting.value, p.loading.value])).toEqual([[false, false], [false, false]]);
+    vi.useRealTimers();
+  });
+
   it('says what failed, and clears it on the next load', async () => {
     const api = { listPanoDocs: vi.fn(() => Promise.reject(new Error('boom'))) };
     const board = usePanoBoard({ api });
@@ -732,6 +787,21 @@ describe('one doc', () => {
     addPanoComment: vi.fn(() => Promise.resolve({})),
     attachPanoFiles: vi.fn(() => Promise.resolve({})),
     ...overrides,
+  });
+
+  it('shows what was saved while it cannot be read again, and what people added stays', async () => {
+    const away = Object.assign(new Error('Failed'), { status: 503 });
+    const api = fakeApi({ updatePanoDoc: vi.fn((_id, body) => Promise.resolve({ doc: { id: 'd1', title: body.title, markdown: body.markdown, version: 6, comments: null } })) });
+    api.getPanoDoc.mockResolvedValueOnce({ doc: { ...DOC, comments: [{ id: 'c1' }] } });
+    const d = usePanoDoc('d1', { api });
+    await d.load();
+    d.startEditing();
+    d.draft.value.markdown = '# Rewritten';
+    api.getPanoDoc.mockImplementation(() => Promise.reject(away));
+    await d.save();
+    expect(d.doc.value).toMatchObject({ markdown: '# Rewritten', version: 6, color: 'blue', comments: [{ id: 'c1' }] });
+    d.startEditing();
+    expect(d.draft.value.markdown).toBe('# Rewritten');
   });
 
   it('opens a doc not written yet in the editor, with the defaults, and reads nothing', async () => {
@@ -867,7 +937,7 @@ describe('one doc', () => {
     expect(api.updatePanoDoc).toHaveBeenLastCalledWith('d1', expect.objectContaining({ markdown: 'theirs', version: 6 }));
   });
 
-  it('does not reopen the editor when the reload finds no doc, and cancelling clears the conflict', async () => {
+  it('keeps the draft when the reload finds no doc, and cancelling clears the conflict', async () => {
     const api = fakeApi({ updatePanoDoc: vi.fn(() => Promise.reject(stale())) });
     const d = usePanoDoc('d1', { api });
     await d.load();
@@ -875,8 +945,8 @@ describe('one doc', () => {
     await expect(d.save()).rejects.toThrow();
     api.getPanoDoc.mockImplementation(() => Promise.reject(Object.assign(new Error('gone'), { status: 404 })));
     d.doc.value = null;
-    await d.reloadEditing();
-    expect(d.error.value).toContain('does not exist');
+    await expect(d.reloadEditing()).rejects.toThrow('does not exist');
+    expect(d.editing.value).toBe(true);
     d.cancelEditing();
     expect(d.conflict.value).toBe(false);
     expect(d.editing.value).toBe(false);
@@ -976,6 +1046,27 @@ describe('one doc', () => {
     api.deletePanoDoc.mockRejectedValueOnce(new Error('no'));
     await expect(d.remove()).rejects.toThrow('no');
     expect(d.busy.value).toBe(false);
+  });
+
+  it('forgets an earlier error once the latest version is loaded', async () => {
+    const api = fakeApi();
+    const d = usePanoDoc('d1', { api });
+    await d.load();
+    d.startEditing();
+    api.getPanoDoc.mockRejectedValueOnce(Object.assign(new Error('boom'), { status: 500 }));
+    await d.load({ quiet: true });
+    expect(d.error.value).toBe('boom');
+    await d.reloadEditing();
+    expect(d.error.value).toBe('');
+  });
+
+  it('says the doc is gone when it was deleted right after a comment', async () => {
+    const api = fakeApi();
+    const d = usePanoDoc('d1', { api });
+    await d.load();
+    api.getPanoDoc.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+    await d.comment('looks good');
+    expect(d.error.value).toContain('does not exist');
   });
 
   it('comments and reads the doc back', async () => {

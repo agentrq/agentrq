@@ -2,9 +2,11 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { onForgetPerson } from '../utils/personState';
 import { ref } from 'vue';
 
 const toasts = ref([]);
+onForgetPerson(() => { toasts.value = []; });
 
 // An error shows up to four lines and takes longer to read, so it stays longer.
 // A stream toast carries a task, a status and a sentence, so it gets a little

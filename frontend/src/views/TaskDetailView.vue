@@ -12,7 +12,7 @@
        container, and in WebKitGTK the timeline's ping inside one cost ~45% of
        a core beside the panel, idle. `min-h-0` keeps a scroll container's height. -->
   <!-- A teammate's task that stopped being shared while it was open (§9). -->
-  <div class="@container h-full flex flex-col w-full max-w-full min-h-0 overflow-x-hidden supports-[overflow:clip]:overflow-x-clip relative page-surface" v-if="!gone && task && workspace"
+  <div class="@container h-full flex flex-col w-full max-w-full min-h-0 overflow-x-hidden supports-[overflow:clip]:overflow-x-clip relative page-surface" v-if="!gone && !failed && task && workspace"
        @dragenter="onDragEnter"
        @dragover="onDragOver"
        @dragleave="onDragLeave"
@@ -1071,7 +1071,12 @@
     <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed">{{ goneCopy.text }}</p>
   </div>
   <div v-else class="h-full flex flex-col items-center justify-center bg-transparent">
-    <LoadingState class="p-8" />
+    <div v-if="failed" data-test="task-failed" class="m-4 p-8 flex flex-col items-center text-center">
+      <p class="text-lg font-bold text-gray-800 dark:text-zinc-200 tracking-tight">The task didn't load</p>
+      <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 mb-4 max-w-[420px] leading-relaxed">{{ failed }}</p>
+      <button type="button" data-test="task-retry" :class="CHAT_SECONDARY_BUTTON" @click="load()">Try again</button>
+    </div>
+    <LoadingState v-else class="p-8" :label="waiting ? SERVER_AWAY : undefined" />
   </div>
 </template>
 
@@ -1081,6 +1086,7 @@ import { useEscapeKey } from '../composables/useEscapeKey';
 import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import CopiedIcon from '../components/CopiedIcon.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
@@ -1195,7 +1201,10 @@ const modeWorkspace = ref(null);
 const modeOwner = ref(null);
 // A task the mode no longer shows, such as a share withdrawn while it was open.
 const gone = ref(false);
-const goneCopy = computed(() => mode.value?.copy?.gone || { title: '', text: '' });
+// Why the task could not be read, when the server has not answered with it yet.
+const failed = ref('');
+const goneCopy = computed(() => mode.value?.copy?.gone
+  || { title: 'Task not found', text: 'This task does not exist, or it was deleted.' });
 const workspace = computed(() => (inMode.value
   ? modeWorkspace.value
   : workspaceStore.getWorkspace(workspaceId.value) || localWorkspace.value));
@@ -1966,30 +1975,34 @@ watch(() => queuedMessages.value.length, (now, before) => {
 // rest of the queue drains through this same watcher, one per turn. Watched on
 // the transition rather than on the value, because `agentWorking` is also
 // false while the task is still loading, and sending then would post into a
-// turn that is in fact running.
+// turn that is in fact running. And only for the task still on screen: another
+// one taking its place ends no turn, and the queue read is already that one's.
 //
 // A turn starting while a message is held for the send delay (one the person
 // did not start: the footer marks it) takes the message into the queue
 // rather than let the countdown post it into that turn.
-watch(agentWorking, (working, wasWorking) => {
-  if (wasWorking && !working) sendNextQueued();
+watch([agentWorking, () => task.value?.id], ([working, id], [wasWorking, was]) => {
+  // What a read brings, its own check below sends for: both would send two.
+  if (wasWorking && !working && id === was && id === taskId.value && !answering) sendNextQueued();
   if (!wasWorking && working && pendingSend.value) {
     const held = takeBackHeldMessage();
     queueMessage({ text: held.text, atts: held.atts });
   }
 });
 
+const { read, abandon, waiting } = useServerWait();
+
 // A page mode's task, such as a teammate's: through the mode, never the cache
 // (it holds your own tasks), and with nothing to send. 404 is a task it no
 // longer shows, such as a share withdrawn while it was open; any other loss
 // of the mode's key goes back out of it.
 async function loadModeTask() {
-  gone.value = false;
   try {
-    const res = await pageMode.getTask(taskId.value);
+    const res = await read(() => pageMode.getTask(taskId.value));
     modeWorkspace.value = res.workspace || { id: res.task.workspaceId, name: '' };
     modeOwner.value = res.owner || res.task.owner || null;
     task.value = res.task;
+    answered = asked;
     isDescriptionCollapsed.value = !res.task.body || !!res.task.messages?.length;
     stateTransitions.value = res.stateTransitions || [];
     panoDocs.value = [];
@@ -1999,29 +2012,73 @@ async function loadModeTask() {
   } catch (err) {
     if (err.status === 404) gone.value = true;
     else if (pageMode.lost(err)) pageMode.leave();
-    else notifyError('Failed to load task context: ' + err.message);
+    else loadFailed(err);
   }
 }
 
+function paintCached() {
+  readCachedTask(sharedCache(), workspaceId.value, taskId.value).then((cached) => {
+    if (cached?.id === taskId.value && !task.value) task.value = cached;
+  });
+}
+
+// The task last open stays for the moment a read takes, no longer: under this
+// one's address, a reply typed to it would go to this one.
+const SWITCH_MS = 300;
+let switching = null;
+function dropOtherTask() {
+  if (!task.value || task.value.id === taskId.value) return;
+  task.value = null;
+  answered = null;
+  if (!inMode.value) paintCached();
+}
+watch(waiting, (away) => { if (away) dropOtherTask(); });
+onUnmounted(() => clearTimeout(switching));
+
+function loadFailed(err) {
+  dropOtherTask();
+  // One the server answered with stays, with what is being written in it. A
+  // copy from this device does not: it follows no stream, and may be old.
+  if (!answered) failed.value = err.message;
+  notifyError("Failed to load task context: " + err.message);
+}
+
+// The task last asked for: until its answer is in, the one on screen is another.
+let asked;
+// The task on screen, once the server has answered with it, unlike one painted
+// from this device; and whether that answer is being drawn.
+let answered = null;
+let answering = false;
 async function load() {
+  if (waiting.value) dropOtherTask();
+  abandon();
+  clearTimeout(switching);
+  switching = setTimeout(dropOtherTask, SWITCH_MS);
+  if (asked !== taskId.value) answered = null;
+  asked = taskId.value;
+  gone.value = false;
+  failed.value = '';
   if (inMode.value) return loadModeTask();
   try {
     // The first frame, and only the first frame. Everything below replaces
     // this; nothing merges into it.
-    readCachedTask(sharedCache(), workspaceId.value, taskId.value).then((cached) => {
-      if (cached && !task.value) task.value = cached;
-    });
+    paintCached();
 
-    user.value = await fetchUser();
-    const pRes = await getWorkspace(workspaceId.value);
+    const [me, pRes, tRes] = await read(async () => [
+      await fetchUser(),
+      await getWorkspace(workspaceId.value),
+      await getTask(workspaceId.value, taskId.value),
+    ]);
+    user.value = me;
     localWorkspace.value = pRes.workspace;
     workspaceStore.updateWorkspaceMetadata(pRes.workspace);
-    const tRes = await getTask(workspaceId.value, taskId.value);
     // Assigned, not merged. The cached copy may have painted the first frame
     // above, and the server's answer replaces it outright — a conversation is
     // the one thing where showing something stale is worse than showing
     // nothing, so nothing local survives this line.
+    answering = true;
     task.value = tRes.task;
+    answered = asked;
     isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
     stateTransitions.value = tRes.stateTransitions || [];
     panoDocs.value = tRes.panoDocs || [];
@@ -2030,6 +2087,7 @@ async function load() {
     loadTaskPlan(workspaceId.value, taskId.value);
     connect();
     nextTick(() => {
+      answering = false;
       scrollToBottom();
       // A queue restored from the last session has no turn-end to wait for if
       // the turn ended while the page was closed. This is the only other
@@ -2040,7 +2098,8 @@ async function load() {
     });
   } catch(err) {
     console.error(err);
-    notifyError("Failed to load task context: " + err.message);
+    if (err.status === 404 && !answered) gone.value = true;
+    else loadFailed(err);
   }
 }
 
@@ -2058,7 +2117,8 @@ watch(() => route.params.taskId, (newTaskId, oldTaskId) => {
   replyAttachments.value = [];
   isDescriptionCollapsed.value = true;
 
-  if (newTaskId && newTaskId !== task.value?.id) {
+  // Straight back to the one still shown, too: the other's answer is on its way.
+  if (newTaskId && (newTaskId !== task.value?.id || newTaskId !== asked)) {
     disconnect();
     stateTransitions.value = [];
     panoDocs.value = [];

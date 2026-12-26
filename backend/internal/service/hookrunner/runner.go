@@ -34,7 +34,8 @@ const (
 	memoryLimitPages = 512
 	// maxOutputSize caps what a hook may print; past it the run fails.
 	maxOutputSize = 4 << 20
-	// runTimeout bounds one run, compilation not included.
+	// runTimeout bounds one run, compilation not included, in the CPU time it
+	// uses, so a busy machine does not fail a hook that does little.
 	runTimeout = 250 * time.Millisecond
 	// compileTimeout bounds compiling a module, once per instance.
 	compileTimeout = 30 * time.Second
@@ -59,6 +60,8 @@ type Service interface {
 	// stored module does not compile or is not the one registered. Any other
 	// error may pass on a retry.
 	Handle(ctx context.Context, mod Module, m Manifest, in HandleInput) (Result, error)
+	// Prepare compiles a module ahead of its first request.
+	Prepare(ctx context.Context, mod Module) error
 	Close(ctx context.Context) error
 }
 
@@ -76,11 +79,25 @@ func invalidModule(format string, a ...any) error {
 	return &InvalidModuleError{msg: fmt.Sprintf(format, a...)}
 }
 
-const errOutputTooLarge err = "output too large"
+const (
+	errOutputTooLarge err = "output too large"
+	errCPUTime        err = "CPU time used up"
+)
+
+// cpuClock starts a clock of the CPU time the calling thread uses, false
+// where that cannot be read from another thread.
+type cpuClock func() (used func() time.Duration, ok bool)
+
+// cpuCheckEvery is how often a run's CPU time is looked at.
+const cpuCheckEvery = 10 * time.Millisecond
 
 type service struct {
 	rt             wazero.Runtime
 	maxPayloadSize int
+	// cpuClock is the CPU time of the thread a run is on; wallTimeout bounds
+	// a run however little of it the run is given.
+	cpuClock    cpuClock
+	wallTimeout time.Duration
 	// slots bounds the hooks running at once, and so their memory.
 	slots chan struct{}
 
@@ -121,6 +138,8 @@ func New(ctx context.Context, cfg Config) Service {
 	return &service{
 		rt:             rt,
 		maxPayloadSize: cfg.MaxPayloadSize,
+		cpuClock:       threadCPUClock,
+		wallTimeout:    wallTimeout,
 		slots:          make(chan struct{}, 2*runtime.GOMAXPROCS(0)),
 		lru:            list.New(),
 		entries:        make(map[[32]byte]*list.Element),
@@ -179,6 +198,15 @@ func (s *service) Handle(ctx context.Context, mod Module, m Manifest, in HandleI
 	return parseResult(out, m, s.maxPayloadSize)
 }
 
+func (s *service) Prepare(ctx context.Context, mod Module) error {
+	ent, err := s.acquire(ctx, mod)
+	if err != nil {
+		return err
+	}
+	s.release(ctx, ent)
+	return nil
+}
+
 // run instantiates the module afresh, so nothing outlives one request, and
 // runs it as a command with the one argument.
 func (s *service) run(ctx context.Context, ent *entry, command string, stdin []byte) ([]byte, error) {
@@ -189,8 +217,9 @@ func (s *service) run(ctx context.Context, ent *entry, command string, stdin []b
 	}
 	defer func() { <-s.slots }()
 
-	ctx, cancel := context.WithTimeout(ctx, runTimeout)
-	defer cancel()
+	caller := ctx
+	ctx, stop := s.limit(ctx)
+	defer stop()
 	stdout := &cappedBuffer{max: maxOutputSize}
 	cfg := wazero.NewModuleConfig().
 		WithName("").
@@ -210,14 +239,58 @@ func (s *service) run(ctx context.Context, ent *entry, command string, stdin []b
 	}
 	var exit *sys.ExitError
 	switch {
+	case err != nil && caller.Err() != nil:
+		return nil, caller.Err()
+	case errors.As(err, &exit) && context.Cause(ctx) == errCPUTime:
+		return nil, fmt.Errorf("timed out after %s of CPU time", runTimeout)
 	case errors.As(err, &exit) && exit.ExitCode() == sys.ExitCodeDeadlineExceeded:
-		return nil, fmt.Errorf("timed out after %s", runTimeout)
+		return nil, fmt.Errorf("timed out after %s", s.wallTimeout)
 	case errors.As(err, &exit):
 		return nil, fmt.Errorf("exited with code %d", exit.ExitCode())
 	case err != nil:
 		return nil, err
 	}
 	return stdout.Bytes(), nil
+}
+
+// limit is ctx ending when the run that uses it has had its time: runTimeout
+// of CPU where a thread's can be read, wallTimeout at all events. It keeps
+// the caller on one thread until stop is called.
+func (s *service) limit(ctx context.Context) (context.Context, func()) {
+	ctx, cancelWall := context.WithTimeout(ctx, s.wallTimeout)
+	ctx, cancel := context.WithCancelCause(ctx)
+	runtime.LockOSThread()
+	used, ok := s.cpuClock()
+	if !ok {
+		return ctx, func() {
+			cancel(nil)
+			cancelWall()
+			runtime.UnlockOSThread()
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(cpuCheckEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if used() > runTimeout {
+					cancel(errCPUTime)
+					return
+				}
+			}
+		}
+	}()
+	return ctx, func() {
+		cancel(nil)
+		cancelWall()
+		<-done
+		runtime.UnlockOSThread()
+	}
 }
 
 // acquire returns the module compiled, from the cache or compiling it once

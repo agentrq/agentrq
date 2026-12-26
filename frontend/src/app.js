@@ -20,6 +20,8 @@ import '@fontsource-variable/inter'
 
 import App from './App.vue'
 import { BASE_PATH, fetchUser, forgetUser } from './api'
+import { alreadySignedOut, forgetPerson, noteSignedIn, watchOtherTabs } from './composables/useForgetPerson'
+import { forgetPersonState, onSessionEnded } from './utils/personState'
 import { usePlatformStore } from './stores/platformStore'
 import { firstMachineLanding } from './composables/useFirstMachine'
 import { onAdminPage } from './utils/adminPages'
@@ -233,7 +235,30 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   // Sentry starts once someone is signed in, as only their errors are
   // reported; off, the server answers null and no SDK is loaded.
   let sentryStarted = false
-  router.beforeEach(createAuthGuard(fetchUser, () => {
+  // Whatever another person left in this browser goes before a page draws.
+  const readUser = async () => {
+    const user = await fetchUser()
+    if (user) await noteSignedIn(user)
+    return user
+  }
+  // Off a signed-out person's page. A public one, or the page still being
+  // loaded, is left to itself: it asks for a sign-in if it needs one.
+  const leave = async () => {
+    const page = router.currentRoute.value
+    if (page.matched.length && !page.meta.public) await router.replace('/login')
+  }
+  onSessionEnded(async () => {
+    try {
+      await leave()
+    } finally {
+      // A read still out when they signed out here: what the sign-in page now
+      // says is not theirs. What another such read left in a cache is.
+      if (!alreadySignedOut()) forgetPersonState()
+      await forgetPerson()
+    }
+  })
+  watchOtherTabs(leave)
+  router.beforeEach(createAuthGuard(readUser, () => {
     if (!sentryStarted) {
       sentryStarted = true
       startSentry(app)

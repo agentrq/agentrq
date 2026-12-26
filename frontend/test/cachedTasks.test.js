@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { forgetPersonState } from '../src/utils/personState'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 
@@ -472,5 +473,19 @@ describe('the rule this module enforces', () => {
       'cacheToolCallEvent',
       'connectCache',
     ])
+  })
+})
+
+// Another tab signing out deletes the database, which closes this tab's handle:
+// the same person signing back in here needs a new one.
+describe('the open database and the person it belongs to', () => {
+  it('is dropped when they are forgotten', async () => {
+    const factory = new IDBFactory()
+    const first = await connectCache('u1', { factory })
+    forgetPersonState()
+    expect(sharedCache()).toBeNull()
+    const again = await connectCache('u1', { factory })
+    expect(again).not.toBe(first)
+    again.close()
   })
 })
