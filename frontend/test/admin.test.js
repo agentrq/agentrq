@@ -73,6 +73,17 @@ describe('the admin calls', () => {
     await expect(adminLogin('s3cret')).rejects.toThrow('Try again in 10 minutes.')
   })
 
+  it('says it is the server\'s own page once taken for another site\'s', async () => {
+    const answers = [403, 200]
+    const sent = []
+    vi.stubGlobal('fetch', vi.fn((url, init) => {
+      sent.push(init.headers['X-Requested-With'])
+      return Promise.resolve(new Response('{}', { status: answers.shift() }))
+    }))
+    await adminLogin('s3cret')
+    expect(sent).toEqual([undefined, 'fetch'])
+  })
+
   it('signs out', async () => {
     const seen = serve({ [LOGOUT]: [{ status: 'ok' }, 200] })
     await adminLogout()

@@ -10,7 +10,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mustafaturan/monoflake"
@@ -133,19 +136,115 @@ func TestAdminSignInCountsAnIPv6NetworkOnce(t *testing.T) {
 	}
 }
 
-// Root sign-in believes X-Requested-With because no other site's page can
+// A page of the server's own is never taken for another site's at either
+// sign-in, through the real router: over plain HTTP, behind a proxy that keeps
+// or changes the Host, and at both hosts of a home region. No Sec-Fetch-Site,
+// as browsers send none over plain HTTP.
+func TestRootTokenSignInsKnowTheServersOwnPages(t *testing.T) {
+	type request struct {
+		host, origin string
+		want         int
+	}
+	base := func(cfg *Config) { cfg.Auth.RootAccessToken, cfg.Auth.RootLoginEnabled = testRootToken, true }
+	domain := func(cfg *Config) { cfg.App.Domain, cfg.App.BaseURL = "example.com", "http://app.example.com:8000" }
+	home := func(cfg *Config) {
+		cfg.App.Domain, cfg.App.BaseURL, cfg.App.CookieSecure, cfg.Regions = "example.com", defaultBaseURL, "true", regionConfig("us", true)
+	}
+	for _, server := range []struct {
+		name      string
+		configure func(*Config)
+		requests  []request
+	}{
+		{"local", func(*Config) {}, []request{
+			{"localhost:2026", "http://localhost:2026", http.StatusOK},
+			{"127.0.0.1:2026", "http://127.0.0.1:2026", http.StatusOK},
+			{"localhost:2026", "http://evil.test", http.StatusForbidden},
+		}},
+		{"plain HTTP on a domain", domain, []request{
+			{"app.example.com:8000", "http://app.example.com:8000", http.StatusOK},
+			{"localhost:2026", "http://app.example.com:8000", http.StatusOK},
+			{"example.com", "http://example.com", http.StatusOK},
+			{"app.example.com:8000", "http://blog.example.com", http.StatusForbidden},
+			{"localhost:2026", "http://blog.example.com", http.StatusForbidden},
+		}},
+		{"a home region", home, []request{
+			{"us.app.example.com", "https://us.app.example.com", http.StatusOK},
+			{"app.example.com", "https://app.example.com", http.StatusOK},
+			{"localhost:2026", "https://us.app.example.com", http.StatusOK},
+			{"localhost:2026", "https://app.example.com", http.StatusOK},
+			{"us.app.example.com", "https://eu.app.example.com", http.StatusForbidden},
+			{"app.example.com", "https://blog.example.com", http.StatusForbidden},
+		}},
+	} {
+		t.Run(server.name, func(t *testing.T) {
+			a := newTestApp(t, base, server.configure)
+			for _, path := range []string{"/auth/admin/login", "/api/v1/auth/root/login"} {
+				for i, tc := range server.requests {
+					try := func(origin string) int {
+						req := httptest.NewRequest(http.MethodPost, "http://"+tc.host+path, strings.NewReader(`{"rootToken":"`+testRootToken+`"}`))
+						req.Header.Set("Content-Type", "application/json")
+						req.Header.Set("Origin", origin)
+						req.RemoteAddr = "198.51.100." + strconv.Itoa(i+1) + ":40000"
+						rec := httptest.NewRecorder()
+						a.server.(http.Handler).ServeHTTP(rec, req)
+						return rec.Code
+					}
+					if got := try(tc.origin); got != tc.want {
+						t.Errorf("%s at %s from %s = %d, want %d", path, tc.host, tc.origin, got, tc.want)
+					}
+					if tc.want == http.StatusForbidden {
+						if got := try("http://" + tc.host); got != http.StatusOK {
+							t.Errorf("%s: the person's own try after one from %s = %d, want 200", path, tc.origin, got)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// Many tries at once are one try: only one of them is checked.
+func TestRootTokenSignInsCheckOneOfManyTriesAtOnce(t *testing.T) {
+	a := newTestApp(t, func(cfg *Config) { cfg.Auth.RootAccessToken, cfg.Auth.RootLoginEnabled = testRootToken, true })
+	for _, path := range []string{"/auth/admin/login", "/api/v1/auth/root/login"} {
+		var checked atomic.Int32
+		var wg sync.WaitGroup
+		for i := range 50 {
+			wg.Go(func() {
+				req := httptest.NewRequest(http.MethodPost, "http://localhost"+path, strings.NewReader(`{"rootToken":"wrong"}`))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("X-Real-IP", "203.0.113."+strconv.Itoa(i))
+				req.Header.Set("X-Forwarded-For", "203.0.113."+strconv.Itoa(i))
+				req.RemoteAddr = "[2001:db8:1:2::" + strconv.Itoa(i+1) + "]:40000"
+				rec := httptest.NewRecorder()
+				a.server.(http.Handler).ServeHTTP(rec, req)
+				if rec.Code != http.StatusTooManyRequests {
+					checked.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if got := checked.Load(); got != 1 {
+			t.Errorf("%s checked %d of 50 tries at once, want 1", path, got)
+		}
+	}
+}
+
+// Both sign-ins believe X-Requested-With because no other site's page can
 // send it: CORS must never allow it.
 func TestCORSAllowsNoOtherSiteXRequestedWith(t *testing.T) {
 	a := newTestApp(t)
-	req := httptest.NewRequest(http.MethodOptions, "http://localhost/api/v1/auth/root/login", nil)
-	req.Header.Set("Origin", "http://evil.test")
-	req.Header.Set("Access-Control-Request-Method", http.MethodPost)
-	req.Header.Set("Access-Control-Request-Headers", "content-type,x-requested-with")
-	rec := httptest.NewRecorder()
-	a.server.(http.Handler).ServeHTTP(rec, req)
-	allowed := strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers"))
-	if !strings.Contains(allowed, "content-type") || strings.Contains(allowed, "x-requested-with") || strings.Contains(allowed, "*") {
-		t.Errorf("another site may send %q, want content-type and never x-requested-with", allowed)
+	for _, path := range []string{"/auth/admin/login", "/api/v1/auth/root/login"} {
+		req := httptest.NewRequest(http.MethodOptions, "http://localhost"+path, nil)
+		req.Header.Set("Origin", "http://evil.test")
+		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		req.Header.Set("Access-Control-Request-Headers", "content-type,x-requested-with")
+		rec := httptest.NewRecorder()
+		a.server.(http.Handler).ServeHTTP(rec, req)
+		allowed := strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers"))
+		if !strings.Contains(allowed, "content-type") || strings.Contains(allowed, "x-requested-with") || strings.Contains(allowed, "*") {
+			t.Errorf("%s: another site may send %q, want content-type and never x-requested-with", path, allowed)
+		}
 	}
 }
 

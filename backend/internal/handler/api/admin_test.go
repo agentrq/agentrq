@@ -142,8 +142,13 @@ func TestAdminLogin_RefusesAnotherSitesPageWithoutCountingIt(t *testing.T) {
 		want int
 	}{
 		{"another site", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.test"}, http.StatusForbidden},
-		{"the admin page", map[string]string{"Sec-Fetch-Site": "same-origin"}, http.StatusOK},
-		{"an old browser", map[string]string{"Origin": "https://app.example.com"}, http.StatusOK},
+		{"another subdomain", map[string]string{"Sec-Fetch-Site": "same-site", "Origin": "https://blog.example.com"}, http.StatusForbidden},
+		{"another site, over plain HTTP", map[string]string{"Origin": "http://evil.test"}, http.StatusForbidden},
+		{"another port, over plain HTTP", map[string]string{"Origin": "http://example.com:8080"}, http.StatusForbidden},
+		{"a page with no origin of its own", map[string]string{"Origin": "null"}, http.StatusForbidden},
+		{"the admin page", map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "https://proxied.test"}, http.StatusOK},
+		{"the admin page, over plain HTTP", map[string]string{"Origin": "http://Example.com"}, http.StatusOK},
+		{"the admin page, where a proxy changes the Host", map[string]string{"Origin": "http://proxied.test", "X-Requested-With": "fetch"}, http.StatusOK},
 		{"a script", nil, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

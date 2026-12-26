@@ -627,20 +627,6 @@ func (h *handler) authConfig() fiber.Handler {
 	}
 }
 
-// fromAnotherSite reports whether another site's page sent the request.
-// Browsers send Sec-Fetch-Site to HTTPS and localhost only. Without it a page
-// shows it is the server's own with X-Requested-With, which CORS lets no other
-// site send. The Host tells nothing, as a proxy may have changed it.
-func fromAnotherSite(c fiber.Ctx) bool {
-	switch c.Get("Sec-Fetch-Site") {
-	case "same-origin", "none":
-		return false
-	case "":
-		return c.Get(fiber.HeaderOrigin) != "" && c.Get(fiber.HeaderXRequestedWith) == ""
-	}
-	return true
-}
-
 func (h *handler) rootLogin() fiber.Handler {
 	// Spaces around the token never count, as the login page drops them.
 	rootToken := strings.TrimSpace(h.rootToken)
@@ -651,7 +637,7 @@ func (h *handler) rootLogin() fiber.Handler {
 		}
 
 		// Another site's page could otherwise use up its visitor's tries.
-		if fromAnotherSite(c) {
+		if h.fromAnotherSite(c) {
 			signInFailed(c, _methodRoot, "", "cross_site")
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": _errOtherSite})
 		}

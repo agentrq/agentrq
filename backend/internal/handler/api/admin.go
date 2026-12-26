@@ -7,6 +7,7 @@ package api
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,6 +82,31 @@ func (l *loginAttempts) giveBack(key string) {
 // proxy names. No header is read here.
 func clientIP(c fiber.Ctx) string {
 	return c.RequestCtx().RemoteIP().String()
+}
+
+// fromAnotherSite reports whether another site's page sent the request, for the
+// two sign-ins that take the root token. Browsers send Sec-Fetch-Site to HTTPS
+// and localhost only; without it the Origin must be the server's own. Behind a
+// proxy that changes the Host the server may not know its own, so its page can
+// also say so with X-Requested-With, which CORS lets no other site send. A
+// request with neither header, as from a script, is from no site.
+func (h *handler) fromAnotherSite(c fiber.Ctx) bool {
+	site, origin := c.Get("Sec-Fetch-Site"), c.Get(fiber.HeaderOrigin)
+	switch {
+	case site == "same-origin", site == "none", site == "" && origin == "":
+		return false
+	case site == "" && c.Get(fiber.HeaderXRequestedWith) != "":
+		return false
+	}
+	return !h.isOwnOrigin(c, origin)
+}
+
+// isOwnOrigin reports whether origin is the one c was addressed at, or one the
+// web app is configured at.
+func (h *handler) isOwnOrigin(c fiber.Ctx, origin string) bool {
+	origin = strings.ToLower(origin)
+	_, host, ok := strings.Cut(origin, "://")
+	return ok && (host == strings.ToLower(c.Host()) || slices.Contains(h.deployment.AppOrigins(), origin))
 }
 
 // registerAdminRoutes adds the operator's routes, apart from the users' API:
@@ -233,7 +259,7 @@ func (h *handler) startAdminSession(c fiber.Ctx, s entity.AdminSession, method s
 func (h *handler) adminLogin() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		// Another site's page could otherwise use up its visitor's try.
-		if c.Get("Sec-Fetch-Site") == "cross-site" {
+		if h.fromAnotherSite(c) {
 			auditFailedAs(c, audit.AdminLogin, audit.ActorSysSuperAdmin, "cross_site").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": _errOtherSite})
 		}
