@@ -299,6 +299,34 @@ func TestOpenTaskFiledUnderAScheduleHoldsItsRunBack(t *testing.T) {
 	}
 }
 
+// A one-time task starts at its minute, whatever is filed under it. One whose
+// minute has passed is left as it is: no later tick makes up for it.
+func TestOneTimeTaskStartsWhateverIsFiledUnderIt(t *testing.T) {
+	for _, d := range dialects(t) {
+		t.Run(d.name, func(t *testing.T) {
+			db := freshDB(t, d)
+			once := seedTemplate(t, db, 1, "0 9 1 1 *")
+			missed := seedTemplate(t, db, 2, time.Now().UTC().AddDate(0, 0, -1).Format("4 15 2 1 *"))
+			for i, status := range []string{"notstarted", "ongoing"} {
+				filed := model.Task{ID: int64(10 + i), UserID: 1, WorkspaceID: 10, ParentID: once.ID, Status: status, CreatedAt: spawnAt.Add(-time.Hour + time.Duration(i+1)*time.Millisecond)}
+				if err := db.Create(&filed).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			in := newInstance(t, gomock.NewController(t), base.New(testConn{db}), 1, eventbus.New())
+			in.s.spawn(context.Background(), once, spawnAt)
+			in.s.tick(context.Background())
+
+			for id, want := range map[int64]string{once.ID: "notstarted", missed.ID: "cron"} {
+				var got model.Task
+				if err := db.First(&got, id).Error; err != nil || got.Status != want {
+					t.Errorf("task %d is %q, %v, want %q", id, got.Status, err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestTwoInstancesOneTimeRun(t *testing.T) {
 	for _, d := range dialects(t) {
 		t.Run(d.name, func(t *testing.T) {

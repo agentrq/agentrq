@@ -529,6 +529,13 @@ func isDriveLetter(b byte) bool {
 // selector may offer; anything else is rejected rather than silently clamped.
 var validInputSendDelaySeconds = map[int]bool{0: true, 3: true, 5: true, 10: true, 15: true, 30: true, 60: true}
 
+// setUnless sets a stored setting to v, unless the update keeps it.
+func setUnless[T any](keep bool, stored *T, v T) {
+	if !keep {
+		*stored = v
+	}
+}
+
 func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorkspaceRequest) (*entity.UpdateWorkspaceResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if !validInputSendDelaySeconds[req.Workspace.InputSendDelaySeconds] {
@@ -547,13 +554,14 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 	}
 	before := m
 
-	m.Name = req.Workspace.Name
-	m.Description = req.Workspace.Description
-	m.AllowAllCommands = req.Workspace.AllowAllCommands
-	m.ClearContextDefault = req.Workspace.ClearContextDefault
-	m.SelfLearningLoopNote = req.Workspace.SelfLearningLoopNote
-	m.InputSendDelaySeconds = req.Workspace.InputSendDelaySeconds
-	m.WorkingDirectory = workingDirectory
+	w, keep := req.Workspace, req.Keep
+	setUnless(keep.Name, &m.Name, w.Name)
+	setUnless(keep.Description, &m.Description, w.Description)
+	setUnless(keep.AllowAllCommands, &m.AllowAllCommands, w.AllowAllCommands)
+	setUnless(keep.ClearContextDefault, &m.ClearContextDefault, w.ClearContextDefault)
+	setUnless(keep.SelfLearningLoopNote, &m.SelfLearningLoopNote, w.SelfLearningLoopNote)
+	setUnless(keep.InputSendDelaySeconds, &m.InputSendDelaySeconds, w.InputSendDelaySeconds)
+	setUnless(keep.WorkingDirectory, &m.WorkingDirectory, workingDirectory)
 	if req.Workspace.NotificationSettings != nil {
 		b, _ := json.Marshal(req.Workspace.NotificationSettings)
 		m.NotificationSettings = datatypes.JSON(b)

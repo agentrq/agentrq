@@ -120,6 +120,12 @@ const GIT_WRITES = (api) => ({
   stop: ({ workspaceId }) => api.deleteGitSync(workspaceId),
 })
 
+// What changes hands stops running commands unprompted unless the call says
+// otherwise: only an agent runs them, and a human's work can carry the switch
+// from a default its form does not show.
+const handedOver = (stored, given) =>
+  (given.assignee && given.assignee !== (stored.assignee || 'agent') ? { allowAllCommands: false } : {})
+
 /** One action of a grouped tool: its `api.js` call, and what it needs. */
 function dispatch(actions, toolName) {
   return (input = {}) => {
@@ -237,7 +243,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       properties: {
         name: str('Display name.'),
         description: str('The mission: what agents in this workspace are for.'),
-        icon: str('Optional emoji shown beside the name.'),
+        icon: str('Optional square image, as a data:image/ URL; anything else is ignored.'),
         selfLearningLoopNote: str('Optional standing note appended to every task in this workspace.'),
         workingDirectory: str('Optional absolute path agents run in.'),
       },
@@ -253,7 +259,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         workspaceId: WORKSPACE_ID,
         name: str('New display name.'),
         description: str('New mission description.'),
-        icon: str('New emoji.'),
+        icon: str('New square image, as a data:image/ URL; anything else is ignored.'),
         selfLearningLoopNote: str('New standing note.'),
         workingDirectory: str('New working directory.'),
       },
@@ -1093,6 +1099,8 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       name: 'updateScheduledTask',
       description:
         'Change the template of a recurring task — what each future run will be given. ' +
+        'A field left out is kept, but a new assignee turns allowAllCommands off unless it is given. ' +
+        'An empty body clears it; an empty cronSchedule makes it a one-time task, which its agent then starts: to stop it, delete it. ' +
         'The cron schedule must stay hourly at coarsest.',
       properties: {
         workspaceId: WORKSPACE_ID,
@@ -1103,13 +1111,13 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         cronSchedule: str('New cron expression.'),
         allowAllCommands: bool('Whether runs may execute commands unprompted.'),
       },
-      required: ['workspaceId', 'taskId', 'title', 'body', 'assignee', 'cronSchedule'],
+      required: ['workspaceId', 'taskId'],
       screen: before(taskPage),
-      // What the tool does not set, clearing the context and the agent, model
-      // and effort the runs are on, is kept as the task has it: the update
-      // replaces them all, and left out they would be wiped.
-      run: async ({ workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands = false }) => {
+      // The update replaces them all: what the tool is not given is sent as the
+      // task has it, or it would be wiped.
+      run: async ({ workspaceId, taskId, ...given }) => {
         const { task = {} } = await api.getTask(workspaceId, taskId);
+        const { title, body, assignee, cronSchedule, allowAllCommands = false } = { ...task, ...handedOver(task, given), ...given };
         const choice = task.chosenAgent ? { agent: task.chosenAgent, model: task.chosenModel, effort: task.chosenEffort, mode: task.chosenMode } : null;
         return api.updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands, task.clearContext === true, choice);
       },
@@ -1390,7 +1398,11 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       properties: { eventId: str('The event ID.'), payloadGuidelines: str('New guidelines.') },
       required: ['eventId', 'payloadGuidelines'],
       screen: before(eventPage),
-      run: ({ eventId, payloadGuidelines }) => api.updateEvent(eventId, payloadGuidelines),
+      run: ({ eventId, payloadGuidelines }) => {
+        // Left out, the server would read it as empty.
+        if (payloadGuidelines === undefined) throw new Error('updateEvent needs payloadGuidelines.');
+        return api.updateEvent(eventId, payloadGuidelines);
+      },
     }),
     tool({
       name: 'deleteEvent',
@@ -1434,7 +1446,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
     }),
     tool({
       name: 'updateEventTrigger',
-      description: 'Change what a trigger creates, and where: workspaceId for a task' + WEBMCP.triggerUpdateText + '.',
+      description: 'Change what a trigger creates, and where: workspaceId for a task' + WEBMCP.triggerUpdateText + '. A field left out is kept, but a new assignee turns allowAllCommands off unless it is given; an empty body, cronSchedule or emitEventId clears it.',
       properties: {
         eventId: str('The event the trigger belongs to.'),
         triggerId: str('The trigger being changed.'),
@@ -1449,7 +1461,18 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       },
       required: ['eventId', 'triggerId', ...TRIGGER_WHERE, 'title'],
       screen: before(eventPage),
-      run: ({ eventId, triggerId, ...trigger }) => api.updateEventTrigger(eventId, triggerId, trigger),
+      // The update replaces the whole trigger, so what the tool is not given
+      // is sent as the trigger has it.
+      run: async ({ eventId, triggerId, ...given }) => {
+        const { eventTriggers = [] } = await api.fetchEventTriggers(eventId);
+        const stored = eventTriggers.find((t) => t.id === triggerId);
+        if (!stored) throw new Error(`The event has no trigger ${triggerId}.`);
+        // Without its kind, a new targetId would be dropped and the save still succeed.
+        if (given.targetId && !given.targetKind && !stored.targetKind) throw new Error('A targetId needs its targetKind.');
+        // A workspace given in place of an add-on's target leaves the target.
+        const { targetKind, targetId, ...workspaceTrigger } = stored;
+        return api.updateEventTrigger(eventId, triggerId, { ...(given.workspaceId ? workspaceTrigger : stored), ...handedOver(stored, given), ...given });
+      },
     }),
     tool({
       name: 'deleteEventTrigger',

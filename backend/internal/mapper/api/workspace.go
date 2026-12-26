@@ -170,21 +170,33 @@ func FromHTTPRequestToUpdateWorkspaceRequestEntity(c fiber.Ctx) *entity.UpdateWo
 	if err := json.Unmarshal(c.BodyRaw(), &payload); err != nil {
 		return nil
 	}
-	return &entity.UpdateWorkspaceRequest{
+	in := payload.Workspace
+	rq := &entity.UpdateWorkspaceRequest{
 		Workspace: entity.Workspace{
-			ID:                    id,
-			Name:                  payload.Workspace.Name,
-			Description:           payload.Workspace.Description,
-			Icon:                  payload.Workspace.Icon,
-			NotificationSettings:  fromViewNotificationSettingsToEntity(payload.Workspace.NotificationSettings),
-			AutoAllowedTools:      payload.Workspace.AutoAllowedTools,
-			AllowAllCommands:      payload.Workspace.AllowAllCommands,
-			ClearContextDefault:   payload.Workspace.ClearContextDefault,
-			SelfLearningLoopNote:  payload.Workspace.SelfLearningLoopNote,
-			InputSendDelaySeconds: payload.Workspace.InputSendDelaySeconds,
-			WorkingDirectory:      payload.Workspace.WorkingDirectory,
+			ID:                   id,
+			Icon:                 in.Icon,
+			NotificationSettings: fromViewNotificationSettingsToEntity(in.NotificationSettings),
+			AutoAllowedTools:     in.AutoAllowedTools,
 		},
 	}
+	w, keep := &rq.Workspace, &rq.Keep
+	keep.Name = leftOut(&w.Name, in.Name)
+	keep.Description = leftOut(&w.Description, in.Description)
+	keep.AllowAllCommands = leftOut(&w.AllowAllCommands, in.AllowAllCommands)
+	keep.ClearContextDefault = leftOut(&w.ClearContextDefault, in.ClearContextDefault)
+	keep.SelfLearningLoopNote = leftOut(&w.SelfLearningLoopNote, in.SelfLearningLoopNote)
+	keep.InputSendDelaySeconds = leftOut(&w.InputSendDelaySeconds, in.InputSendDelaySeconds)
+	keep.WorkingDirectory = leftOut(&w.WorkingDirectory, in.WorkingDirectory)
+	return rq
+}
+
+// leftOut copies into dst what a request sent, and reports that it sent none.
+func leftOut[T any](dst, sent *T) bool {
+	if sent == nil {
+		return true
+	}
+	*dst = *sent
+	return false
 }
 
 func FromUpdateWorkspaceResponseEntityToHTTPResponse(rs *entity.Workspace, mcpURL string) []byte {
