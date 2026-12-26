@@ -54,7 +54,7 @@ func seedSlack(t *testing.T, db dbconn.DBConn) {
 	}
 	for _, row := range []any{
 		&model.Workspace{ID: testSlackWorkspace, UserID: account, Name: "slack"},
-		&model.SlackWorkspaceLink{WorkspaceID: testSlackWorkspace, SlackChannelID: testSlackChannel},
+		&model.SlackWorkspaceLink{WorkspaceID: testSlackWorkspace, SlackChannelID: testSlackChannel, TeamID: "T1"},
 	} {
 		if err := conn.Create(row).Error; err != nil {
 			t.Fatal(err)
@@ -74,7 +74,7 @@ func signSlack(body string) (string, string) {
 // a peer at remote: stamped with account unless it is empty.
 func slackCommand(t *testing.T, a *App, remote, account, text string) (int, string) {
 	t.Helper()
-	body := "command=%2Ft&channel_id=" + testSlackChannel + "&text=" + text
+	body := "command=%2Ft&team_id=T1&channel_id=" + testSlackChannel + "&text=" + text
 	ts, sig := signSlack(body)
 	req := httptest.NewRequest(http.MethodPost, "http://localhost/slack/commands", strings.NewReader(body))
 	req.RemoteAddr = remote
@@ -150,10 +150,10 @@ func TestTheClusterProxyAsksASlackRequestsAccount(t *testing.T) {
 		status                        int
 		want                          string
 	}{
-		{"/t in a linked channel", "/slack/commands", "application/x-www-form-urlencoded", "command=%2Ft&channel_id=C1&text=ship", false, 200, `{"account":"` + testClusterAccount + `"}`},
-		{"/t in an unknown channel", "/slack/commands", "application/x-www-form-urlencoded", "command=%2Ft&channel_id=C9&text=ship", false, 200, `{"account":""}`},
+		{"/t in a linked channel", "/slack/commands", "application/x-www-form-urlencoded", "command=%2Ft&team_id=T1&channel_id=C1&text=ship", false, 200, `{"account":"` + testClusterAccount + `"}`},
+		{"/t in an unknown channel", "/slack/commands", "application/x-www-form-urlencoded", "command=%2Ft&team_id=T1&channel_id=C9&text=ship", false, 200, `{"account":""}`},
 		{"url_verification", "/slack/events", "application/json", `{"type":"url_verification","challenge":"c"}`, false, 200, `{"account":""}`},
-		{"a request Slack did not sign", "/slack/commands", "application/x-www-form-urlencoded", "command=%2Ft&channel_id=C1", true, 401, ``},
+		{"a request Slack did not sign", "/slack/commands", "application/x-www-form-urlencoded", "command=%2Ft&team_id=T1&channel_id=C1", true, 401, ``},
 		{"an event that is not JSON", "/slack/events", "application/json", `{`, false, 400, `{"error":"cluster_slack_invalid"}`},
 	} {
 		if code, body := ask(tc.path, tc.contentType, tc.body, tc.forged); code != tc.status || body != tc.want {
