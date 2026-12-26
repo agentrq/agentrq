@@ -82,7 +82,7 @@ Shows the user's AgentRQ workspace (a task manager for AI agents) in the toolbar
 `alarms`
 
 ```
-When the user stops sharing a website while their AgentRQ server cannot be reached, wakes the extension every five minutes until the server has been told, and is removed then. It is used for nothing else.
+When the user stops sharing a website while their AgentRQ server cannot be reached, wakes the extension every five minutes until the server has been told, for 30 days at most, and is removed then. It is used for nothing else.
 ```
 
 `contextMenus`

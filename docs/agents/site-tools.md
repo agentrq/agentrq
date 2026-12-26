@@ -41,6 +41,9 @@ Workspace agents list and call the WebMCP tools of websites the human shares fro
 - **The extension keeps a stop until the server's answer to an announce of no
   origin says it read it**, and announces that site no sooner: forgotten on
   send, it is lost with the connection; announced first, old approvals return.
+  Until then it runs no call there: the call is the stopped share's, even when
+  the site is shared again. A stop is given up after 30 days (`STOP_LIFE`), or
+  one for an account that never returns is tried for ever.
 - **Only a browser's latest connection writes**, checked in each write's
   transaction: a dropped one the server still holds would undo a later stop.
 - **A refusal that is not about the tools carries `retry`**, or the popup stops

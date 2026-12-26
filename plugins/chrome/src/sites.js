@@ -6,7 +6,7 @@
  * the shared ones, and running the calls it sends.
  */
 import { ALL_SITES, getServerUrl } from './settings.js'
-import { announcing, clearRefusal, clearRefusalIfChanged, lastRefusal, listShares, listStops, mayRetry, reconcile, refused, remember, sameAccount } from './shares.js'
+import { announcing, clearRefusal, clearRefusalIfChanged, expireStops, isOwed, lastRefusal, listShares, listStops, mayRetry, reconcile, refused, remember, sameAccount } from './shares.js'
 import { createPage, isPageTool, shareable, withPageTools } from './page.js'
 import { createSocket } from './socket.js'
 import { createTabs } from './tabs.js'
@@ -39,6 +39,13 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     })
   }
 
+  // The site's share as calls may use it. While a stop is owed there is none:
+  // the server's calls are the stopped share's, even when it is shared again.
+  const callable = async (origin) => {
+    const owed = isOwed(await listStops(chrome), origin, socket.account())
+    return { owed, share: owed ? undefined : (await listShares(chrome))[origin] }
+  }
+
   // A page's own WebMCP tool, run by its observer.
   const siteCall = async ({ callId, origin, tool, arguments: args }, share) => {
     try {
@@ -47,7 +54,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
         await chrome.tabs.create({ url: share.lastUrl || origin, active: false })
         tabId = await tabs.waitForTool(origin, tool, TOOL_WAIT)
         // Stop sharing may have been pressed while it loaded.
-        if (!(await listShares(chrome))[origin]) throw new Error(`${origin} is no longer shared`)
+        if (!(await callable(origin)).share) throw new Error(`${origin} is no longer shared`)
       }
       const answer = tabs.expect(callId, tabId)
       chrome.tabs
@@ -60,12 +67,13 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   }
 
   // A call runs only on a site this browser still shares, whatever the server
-  // asks: a Stop sharing pressed while offline never reaches it.
+  // asks: a Stop sharing pressed while offline has yet to reach it.
   const runCall = async (frame) => {
     const { callId, origin, tool } = frame
-    const share = (await listShares(chrome))[origin]
-    // The server still lists it, so withdraw again now that it can hear.
-    if (!share) socket.send({ type: 'withdraw', origin })
+    const { owed, share } = await callable(origin)
+    // The server still lists it, so withdraw again now that it can hear; a stop
+    // it is owed is the socket's to send.
+    if (!share && !owed) socket.send({ type: 'withdraw', origin })
     const result = !share
       ? { error: `${origin} is no longer shared` }
       : isPageTool(tool)
@@ -89,6 +97,8 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   const onOpen = () =>
     run(async () => {
       for (const [origin, share] of Object.entries(await listShares(chrome))) announce(origin, share)
+      // Only now is it known whose stops this socket can deliver.
+      await openOrClose()
     })
 
   const socket = createSocket({ chrome, fetchImpl, WebSocketImpl, timers, log, onFrame, onOpen, getServer: () => getServerUrl(chrome) })
@@ -165,11 +175,13 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     for (const { origin } of had) if (shares[origin]) announce(origin, shares[origin])
   }
 
-  const sharesChanged = ({ oldValue: before = {}, newValue: after = {} }) => {
+  const sharesChanged = ({ oldValue: before = {}, newValue: after = {} }, stops = []) => {
     const account = socket.account()
     for (const [origin, share] of Object.entries(before)) {
-      // Never told to another account than those the share was announced to.
-      if (!after[origin] && (!share.accounts || share.accounts.some((a) => sameAccount(a, account)))) socket.send({ type: 'withdraw', origin })
+      // Never told to another account than those the share was announced to. A
+      // stop the account is owed is the socket's to send: said twice, a second
+      // refusal would be taken for one of the site shared again.
+      if (!after[origin] && !isOwed(stops, origin, account) && (!share.accounts || share.accounts.some((a) => sameAccount(a, account)))) socket.send({ type: 'withdraw', origin })
     }
     for (const [origin, share] of Object.entries(after)) {
       if (before[origin]?.workspaceId !== share.workspaceId) announce(origin, share)
@@ -190,7 +202,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   // stop recorded or delivered.
   chrome.storage.onChanged.addListener(({ shares, stops }, area) => {
     if (area !== 'local' || !(shares || stops)) return
-    if (shares) sharesChanged(shares)
+    if (shares) sharesChanged(shares, stops?.newValue)
     if (stops) {
       run(arm)
       run(socket.deliver)
@@ -222,6 +234,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   chrome.alarms.onAlarm.addListener(({ name }) => {
     if (name !== STOPS_ALARM) return
     run(async () => {
+      await expireStops(chrome)
       await socket.ensure()
       await socket.deliver()
     })
@@ -230,7 +243,10 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   chrome.runtime.onStartup.addListener(() => {})
 
   run(syncScripts)
-  run(arm)
-  run(socket.ensure)
+  run(async () => {
+    await expireStops(chrome)
+    await arm()
+    await socket.ensure()
+  })
   return { tabs, socket }
 }

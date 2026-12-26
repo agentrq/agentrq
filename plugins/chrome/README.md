@@ -21,7 +21,7 @@ opened full size in a tab when you want the room.
 | Use a self-hosted server | Right-click → **Options** |
 | Open your account's region | Right-click → **Options** → **Region**, shown when the server has regions |
 | Let your agents use a website | Turn on detection in the popup, then **Share** the site you are on |
-| Stop sharing a website | **Stop sharing** in the popup, or **Stop** in Options → **Shared websites**. Offline, it is sent once the server can be reached and you are signed in to the same account |
+| Stop sharing a website | **Stop sharing** in the popup, or **Stop** in Options → **Shared websites**. Offline, it is sent once the server can be reached and you are signed in to the same account, for up to 30 days. It then also ends a share of that site made meanwhile in another browser of yours; share it there again |
 
 Chrome stops a popup at 800×600 and closes it when you click elsewhere, so the
 popup is 440×600; full size is the way to more.

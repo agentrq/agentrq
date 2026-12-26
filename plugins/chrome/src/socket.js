@@ -31,6 +31,12 @@ function ticketUser(ticket) {
   }
 }
 
+// Who the cookie signs in as, or null when that is not known.
+async function signedInAs(fetchImpl, server) {
+  const res = await fetchImpl(`${server}/api/v1/auth/user`, { credentials: 'include' })
+  return res.ok ? (await res.json()).id : null
+}
+
 async function fetchTicket(fetchImpl, server) {
   const post = (path) => fetchImpl(`${server}/api/v1/${path}`, { method: 'POST', credentials: 'include' })
   let res = await post('browser/ticket')
@@ -54,12 +60,18 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
   let retry = null
   let keepalive = null
   let attempt = 0
+  // The next try of the stops the server could not save, and how many it had.
+  let resend = null
+  let resends = 0
   // Cleared by close(), so a connect already under way does not open anyway.
   let wanted = false
 
   const reset = () => {
     timers.clearInterval(keepalive)
     keepalive = null
+    timers.clearTimeout(resend)
+    resend = null
+    resends = 0
     account = null
     asked = []
     sent.clear()
@@ -79,8 +91,25 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
   const anyShared = async () => Object.keys(await listShares(chrome)).length > 0
 
   const forget = async (stops) => {
-    await forgetStops(chrome, stops)
-    for (const { origin } of stops) sent.delete(origin)
+    try {
+      await forgetStops(chrome, stops)
+      resends = 0
+    } finally {
+      // Not forgotten, they are sent again at the alarm.
+      for (const { origin } of stops) sent.delete(origin)
+    }
+  }
+
+  const tryDeliver = () => deliver().catch((err) => log.error('AgentRQ: browser socket:', err))
+
+  // A site shared again waits for its stop, so not for the alarm alone; but a
+  // server that keeps failing is left to it.
+  const sendAgain = () => {
+    if (resend || resends === backoff.length) return
+    resend = timers.setTimeout(() => {
+      resend = null
+      tryDeliver()
+    }, backoff[resends++])
   }
 
   // Whether this refusal is the server's word on the stops sent.
@@ -88,7 +117,8 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
     if (!asked.length) return false
     if (!origin) {
       const stops = asked.shift()
-      timers.setTimeout(() => forget(stops).catch((err) => log.error('AgentRQ: browser socket:', err)), SETTLE)
+      // None left when the server could save none of them.
+      if (stops.length) timers.setTimeout(() => forget(stops).catch((err) => log.error('AgentRQ: browser socket:', err)), SETTLE)
       return true
     }
     // One it could not save stays, for another try.
@@ -96,6 +126,7 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
     if (read.length === asked[0].length) return false
     asked[0] = read
     sent.delete(origin)
+    sendAgain()
     return true
   }
 
@@ -108,6 +139,16 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
       if (onlyStops && !stopped) {
         attempt = 0
         return
+      }
+      if (onlyStops) {
+        // Asked first: a ticket is a credential, and each is put on record.
+        const user = await signedInAs(fetchImpl, server)
+        const theirs = !user || (await listStops(chrome)).some((s) => sameAccount(s, { server, user }))
+        onlyStops = !(await anyShared())
+        if (onlyStops && !theirs) {
+          attempt = 0
+          return
+        }
       }
       const ticket = await fetchTicket(fetchImpl, server)
       const whose = { server, user: ticketUser(ticket) }
@@ -129,7 +170,7 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
         account = whose
         keepalive = timers.setInterval(() => send({ type: 'ping' }), KEEPALIVE)
         onOpen()
-        deliver().catch((err) => log.error('AgentRQ: browser socket:', err))
+        tryDeliver()
       }
       socket.onmessage = (event) => {
         try {

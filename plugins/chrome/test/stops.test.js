@@ -8,9 +8,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { install } from '../src/extension.js'
-import { announcing, lastRefusal, listShares, listStops, share, unshare } from '../src/shares.js'
+import { announcing, lastRefusal, listShares, listStops as storedStops, share, STOP_LIFE, unshare } from '../src/shares.js'
 import { STOPS_ALARM, STOPS_PERIOD } from '../src/sites.js'
-import { KEEPALIVE, SETTLE } from '../src/socket.js'
+import { BACKOFF, KEEPALIVE, SETTLE } from '../src/socket.js'
 import { setServerUrl } from '../src/settings.js'
 import { fakeChrome, fakeTimers, fakeWebSocketClass, settle } from './fake-chrome.js'
 
@@ -20,6 +20,9 @@ const B = 'https://b.com'
 const hi = { name: 'getGreeting', description: 'Say hi' }
 const ANN = { server: SERVER, user: 'ann' }
 const owed = [{ origin: GH, ...ANN }]
+
+// When each was pressed is for the test of that alone.
+const listStops = async (chrome) => (await storedStops(chrome)).map(({ at, ...stop }) => stop)
 
 const jwt = (claims) => `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.y`
 const sharedBy = (user, origin = GH) => ({ [origin]: { workspaceId: 'ws1', lastUrl: origin, tools: [hi], alwaysAllow: [], pending: false, accounts: [{ server: SERVER, user }] } })
@@ -40,8 +43,8 @@ const start = async (local = {}, world = { online: true, user: 'ann' }) => {
       tickets.push(url)
       await world.onTicket?.()
     }
-    const status = world.user ? 200 : 401
-    return { status, ok: status === 200, json: async () => ({ ticket: world.ticket ?? jwt({ sub: world.user }) }) }
+    const status = world.user && !(world.expired && url.endsWith('/auth/user')) ? 200 : 401
+    return { status, ok: status === 200, json: async () => ({ id: world.user, ticket: world.ticket ?? jwt({ sub: world.user }) }) }
   }
   install(chrome, { error: () => {} }, { fetchImpl, WebSocketImpl, timers })
   await settle()
@@ -279,8 +282,7 @@ test('a stop with other sites shared is delivered on the open socket, which keep
   const run = await start({ shares: { ...sharedBy('ann'), ...sharedBy('ann', B) } })
   await run.open()
   await run.stop()
-  // Said at once, and again ahead of the question.
-  assert.deepEqual(run.frames().slice(2), [`withdraw ${GH}`, ...SENT])
+  assert.deepEqual(run.frames().slice(2), SENT)
   await run.receive({ type: 'call', callId: 'c1', origin: B, tool: 'getGreeting' })
   assert.deepEqual(run.chrome.calls.findLast(([name]) => name === 'tabs.create')[1], { url: B, active: false })
   await run.answer()
@@ -369,6 +371,8 @@ test('a site shared while somebody else’s ticket is on its way is not left for
   const run = await stoppedOffline()
   run.world.online = true
   run.world.user = 'bob'
+  // Its access token has run out, so only the ticket says whose it is.
+  run.world.expired = true
   // Written, but Chrome has yet to tell the worker.
   run.world.onTicket = () => {
     run.chrome.storage.local.data.shares = sharedBy('bob', B)
@@ -377,6 +381,127 @@ test('a site shared while somebody else’s ticket is on its way is not left for
   assert.equal(run.sockets.length, 2)
   await run.open()
   assert.deepEqual(run.frames(), [`announce ${B}`])
+})
+
+test('signed in as somebody else, no ticket is asked for only to be thrown away', async () => {
+  const run = await stoppedOffline()
+  run.world.online = true
+  run.world.user = 'bob'
+  const before = run.tickets.length
+  await run.alarm()
+  await run.alarm()
+  assert.equal(run.tickets.length, before)
+
+  // With an access token that has run out, only a ticket can tell.
+  run.world.expired = true
+  await run.alarm()
+  assert.equal(run.tickets.length, before + 1)
+  assert.equal(run.sockets.length, 1)
+})
+
+test('a site shared again while its stop is refused stays shared, and is announced once the server saves it', async () => {
+  const run = await start({ shares: { ...sharedBy('ann'), ...sharedBy('ann', B) } })
+  await run.open()
+  await run.stop()
+  await run.reshare('ws2')
+  const refusal = { type: 'refused', origin: GH, error: 'could not save the share; try again', retry: true }
+  // One for each withdraw sent.
+  for (const f of run.frames().filter((f) => f === `withdraw ${GH}`)) await run.receive({ ...refusal, f })
+  await run.answer()
+  assert.equal((await listShares(run.chrome))[GH].workspaceId, 'ws2')
+  assert.equal(await lastRefusal(run.chrome, GH), null)
+
+  // Tried again without the alarm.
+  await run.advance(BACKOFF[0])
+  assert.deepEqual(run.frames().slice(-2), SENT)
+  await run.answer()
+  assert.equal(run.frames().at(-1), `announce ${GH}`)
+})
+
+test('a server that keeps failing to save stops is left to the alarm', async () => {
+  const run = await start({ shares: { ...sharedBy('ann'), ...sharedBy('ann', B) } })
+  await run.open()
+  await run.stop()
+  const refuse = () => run.receive({ type: 'refused', origin: GH, error: 'could not save the share; try again' })
+  const withdraws = () => run.frames().filter((f) => f === `withdraw ${GH}`).length
+  for (const delay of BACKOFF) {
+    await refuse()
+    await run.answer()
+    await run.advance(delay)
+  }
+  assert.equal(withdraws(), 1 + BACKOFF.length)
+  await refuse()
+  await run.answer()
+  await run.advance(3600e3)
+  assert.equal(withdraws(), 1 + BACKOFF.length)
+  await run.alarm()
+  assert.equal(withdraws(), 2 + BACKOFF.length)
+})
+
+test('two sites refused at once are tried again together', async () => {
+  const run = await start({ stops: [...owed, { origin: B, ...ANN, at: Date.now() }].map((s) => ({ at: Date.now(), ...s })) })
+  await run.open()
+  for (const origin of [GH, B]) await run.receive({ type: 'refused', origin, error: 'could not save the share; try again' })
+  await run.answer()
+  await run.advance(BACKOFF[0])
+  assert.deepEqual(run.frames().slice(3), [`withdraw ${GH}`, `withdraw ${B}`, 'announce'])
+})
+
+test('a socket that opens for an account with nothing shared and no stop is closed', async () => {
+  const run = await start({ shares: sharedBy('ann') }, { online: true, user: 'bob' })
+  await run.stop()
+  const socket = run.ws()
+  await run.open()
+  assert.equal(socket.closed, true)
+  assert.deepEqual(run.frames(socket), [])
+  assert.deepEqual(await listStops(run.chrome), owed)
+})
+
+test('a stop that could not be forgotten is sent again at the next alarm', async () => {
+  const run = await stoppedOffline()
+  run.world.online = true
+  await run.alarm()
+  await run.open()
+  const { set } = run.chrome.storage.local
+  run.chrome.storage.local.set = async () => {
+    throw new Error('storage is full')
+  }
+  await run.answer()
+  run.chrome.storage.local.set = set
+  await run.alarm()
+  assert.deepEqual(run.frames(), [...SENT, ...SENT])
+  await run.answer()
+  assert.deepEqual(await listStops(run.chrome), [])
+})
+
+test('a call of the stopped share is not run on the site shared again', async () => {
+  const run = await start({ shares: { ...sharedBy('ann'), ...sharedBy('ann', B) } })
+  await run.open()
+  await run.stop()
+  await run.reshare('ws2')
+  await run.receive({ type: 'call', callId: 'c1', origin: GH, tool: 'getGreeting' })
+  assert.equal(run.chrome.calls.some(([name]) => name === 'tabs.create'), false)
+  assert.deepEqual(run.ws().sent.at(-1), { type: 'result', callId: 'c1', error: `${GH} is no longer shared` })
+  assert.equal(run.frames().filter((f) => f === `withdraw ${GH}`).length, 1)
+})
+
+test('a stop delivered while a call of it is looked at does not withdraw the new share', async () => {
+  const run = await start({ shares: { ...sharedBy('ann'), ...sharedBy('ann', B) } })
+  await run.open()
+  await run.stop()
+  await run.reshare('ws2')
+  // The stop is forgotten right after it was read.
+  const { get } = run.chrome.storage.local
+  let reads = 0
+  run.chrome.storage.local.get = async (key) => {
+    const got = await get(key)
+    if (key === 'stops' && ++reads === 1) run.chrome.storage.local.data.stops = []
+    return got
+  }
+  const withdraws = () => run.ws().sent.filter((f) => f.type === 'withdraw').length
+  const before = withdraws()
+  await run.receive({ type: 'call', callId: 'c1', origin: GH, tool: 'getGreeting' })
+  assert.equal(withdraws(), before)
 })
 
 test('a ticket that names no account records no stop', async () => {
@@ -410,6 +535,28 @@ test('a site shared while a stop’s connection fails is retried without waiting
   await run.advance(30e3)
   await run.open()
   assert.deepEqual(run.frames(), [...SENT, `announce ${B}`])
+})
+
+test('a stop whose account never signs in again is given up, and no longer asked about', async () => {
+  const kept = { ...owed[0], at: Date.now() - STOP_LIFE + 60e3 }
+  const old = { ...owed[0], origin: B, at: Date.now() - STOP_LIFE }
+  const run = await start({ stops: [old, kept] }, { online: true, user: 'bob' })
+  assert.deepEqual(await storedStops(run.chrome), [kept])
+  assert.equal(run.chrome.alarms.set.size, 1)
+
+  // The browser stays open past its time.
+  await run.chrome.storage.local.set({ stops: [{ ...kept, at: old.at }] })
+  await settle()
+  const asked = run.tickets.length
+  await run.alarm()
+  assert.deepEqual(await storedStops(run.chrome), [])
+  assert.equal(run.chrome.alarms.set.size, 0)
+  assert.equal(run.tickets.length, asked)
+})
+
+test('an old stop is not sent when its account is back at the browser’s start', async () => {
+  const run = await start({ stops: [{ ...owed[0], at: Date.now() - STOP_LIFE }] })
+  assert.deepEqual([run.tickets.length, run.sockets.length], [0, 0])
 })
 
 test('storage emptied altogether closes the socket', async () => {

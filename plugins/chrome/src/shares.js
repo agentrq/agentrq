@@ -12,9 +12,13 @@
  * every share made while offline.
  *
  * `accounts` are the { server, user } the share was announced to or listed by.
- * Stopping it adds it to `stops`, [{ origin, server, user }], once for each,
- * until that account's server has it.
+ * Stopping it adds it to `stops`, [{ origin, server, user, at }], once for
+ * each, until that account's server has it or it is STOP_LIFE old.
  */
+
+// An account may never sign in here again. If it does later, its server ends
+// what this browser had and no longer announces.
+export const STOP_LIFE = 30 * 24 * 3600e3
 
 const read = async (chrome) => (await chrome.storage.local.get('shares')).shares ?? {}
 
@@ -47,6 +51,9 @@ const noted = (accounts = [], account) => (has(accounts, account) ? accounts : [
 
 export const listStops = async (chrome) => (await chrome.storage.local.get('stops')).stops ?? []
 
+/** Whether `account`'s server has yet to get the stop of `origin`. */
+export const isOwed = (stops, origin, account) => stops.some((s) => s.origin === origin && sameAccount(s, account))
+
 const without = (stops, origin, account) => stops.filter((s) => s.origin !== origin || !sameAccount(s, account))
 
 /** The person's Stop sharing. One write, so the share never goes without its stop. */
@@ -57,7 +64,7 @@ export const unshare = (chrome, origin) =>
     const { accounts = [] } = shares[origin]
     delete shares[origin]
     let stops = await listStops(chrome)
-    for (const account of accounts) stops = [...without(stops, origin, account), { origin, ...account }]
+    for (const account of accounts) stops = [...without(stops, origin, account), { origin, ...account, at: Date.now() }]
     await chrome.storage.local.set({ shares, ...(accounts.length && { stops }) })
   })
 
@@ -69,12 +76,20 @@ export const unshare = (chrome, origin) =>
 export const announcing = (chrome, origin, account) =>
   navigator.locks.request('shares', async () => {
     const shares = await read(chrome)
-    if (!shares[origin] || (await listStops(chrome)).some((s) => s.origin === origin && sameAccount(s, account))) return false
+    if (!shares[origin] || isOwed(await listStops(chrome), origin, account)) return false
     if (!has(shares[origin].accounts, account)) {
       shares[origin].accounts = noted(shares[origin].accounts, account)
       await chrome.storage.local.set({ shares })
     }
     return true
+  })
+
+/** Give up the stops that have waited too long. */
+export const expireStops = (chrome) =>
+  navigator.locks.request('shares', async () => {
+    const stops = await listStops(chrome)
+    const left = stops.filter((s) => Date.now() - s.at < STOP_LIFE)
+    if (left.length < stops.length) await chrome.storage.local.set({ stops: left })
   })
 
 /** The server has these stops. */
