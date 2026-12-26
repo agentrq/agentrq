@@ -82,3 +82,33 @@ func TestIsKeptOut(t *testing.T) {
 		t.Errorf("asked %d times, for %v", asked.Load(), took)
 	}
 }
+
+// An open connection of an account the add-on keeps out is closed; who the
+// add-on lets in is told its organization.
+func TestKeptOutAndNewAuthenticator(t *testing.T) {
+	tokens := newTestTokenService(t)
+	if _, ok := NewAuthenticator(tokens, nil, 0).(interface {
+		Identify(context.Context, auth.Identity) (auth.Identity, error)
+	}); !ok {
+		t.Fatal("no authenticator without an add-on")
+	}
+	var out atomic.Bool
+	a := wholeAuthn()
+	a.Authenticate = func(context.Context, string) (addon.Identity, error) {
+		if out.Load() {
+			return addon.Identity{}, addon.ErrNotSignedIn
+		}
+		return addon.Identity{UserID: 3, OrganizationID: 7}, nil
+	}
+	authn := NewAuthenticator(tokens, a, time.Millisecond)
+	who, err := authn.Identify(t.Context(), auth.Identity{UserID: "00000000003", Email: "a@example.com"})
+	if err != nil || who.OrganizationID != 7 {
+		t.Errorf("identified as %+v, %v", who, err)
+	}
+	out.Store(true)
+	select {
+	case <-KeptOut(authn, anyUser{})(t.Context(), 3):
+	case <-time.After(5 * time.Second):
+		t.Error("the connection of one kept out stays open")
+	}
+}
