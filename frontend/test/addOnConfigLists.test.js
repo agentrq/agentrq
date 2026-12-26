@@ -236,6 +236,12 @@ describe('a list an add-on describes', () => {
     expect(q(el, 'wrong-fields')).toBeNull()
   })
 
+  it('says at the top why a save was refused for the whole list', async () => {
+    const el = await refusedFor([source('one')], 'mirrors.sources: two of them are the same')
+    expect(q(el, 'config-error').textContent.trim()).toMatch(/^Mirroring, .*: two of them are the same\.$/)
+    expect(q(el, 'wrong-fields')).toBeNull()
+  })
+
   it('says a wrong number in an entry by the entry it is in', async () => {
     const { el } = await open({ sources: [source('one', { size: 3 }), 'plain'] })
     await type(field(el, 'sources.0.size'), 'x')

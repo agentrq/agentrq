@@ -353,6 +353,7 @@ const panel = ref(null)
 async function reload(key) {
   const list = await act(fetchAdminConfigurations)
   if (!list) return
+  readAddresses(list)
   const kept = blocks.value.filter((b) => b.key !== key && dirty(b.key))
   blocks.value = list.map((b) => kept.find((k) => k.key === b.key) ?? b)
   for (const b of blocks.value) if (!kept.includes(b)) drafts[b.key] = copy(b.value)
@@ -376,9 +377,10 @@ async function showRefusal(key) {
   }
   const said = refusal.mark(error.value, key)
   if (said) {
-    // Said at its field, and in the bar.
-    error.value = here ? '' : `${title(key)}, ${said}`
-    return refusal.goTo()
+    // Said at its field, and in the bar. A group or a list has no field to say it at.
+    const marked = refusal.path(key)
+    error.value = here && marked ? '' : `${title(key)}, ${said}`
+    return marked && refusal.goTo()
   }
   if (error.value && !here) error.value = `${title(key)}: ${error.value}`
 }
@@ -425,6 +427,12 @@ async function loadCluster() {
   }
 }
 
+/** The addresses the server sends with the blocks that decide them. */
+function readAddresses(list) {
+  appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
+  signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
+}
+
 async function load() {
   const [list] = await Promise.all([act(fetchAdminConfigurations), loadCluster()])
   if (!list) {
@@ -434,8 +442,8 @@ async function load() {
   for (const b of list) drafts[b.key] = copy(b.value)
   refusal.forget()
   blocks.value = list
-  appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
-  signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
+  conflict.value = ''
+  readAddresses(list)
   // A rollback reads the blocks again, and stays on its tab.
   active.value ||= groups.value[0]?.blocks[0].key ?? ''
 }
