@@ -472,9 +472,6 @@ func TestRootLoginStaysTheServers(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, g := start(t, "true")
-			if status, _ := login(t, s, `{"rootToken":"wrong"}`); status != http.StatusUnauthorized {
-				t.Errorf("a wrong root token: %d", status)
-			}
 			status, b := login(t, s, rootSignIn)
 			if status != http.StatusOK {
 				t.Fatalf("root login: %d", status)
@@ -493,6 +490,12 @@ func TestRootLoginStaysTheServers(t *testing.T) {
 			}
 			if res, err := b.Post(Origin+"/api/v1/auth/logout", "", nil); err != nil || res.StatusCode != http.StatusNoContent || session(b) != "" {
 				t.Errorf("root's sign-out: %v %v", res, err)
+			}
+			// Last: a wrong token uses up the client's one try.
+			for _, want := range []int{http.StatusUnauthorized, http.StatusTooManyRequests} {
+				if status, b := login(t, s, `{"rootToken":"wrong"}`); status != want || session(b) != "" {
+					t.Errorf("a wrong root token: %d, want %d", status, want)
+				}
 			}
 		})
 		t.Run(name+", off", func(t *testing.T) {
