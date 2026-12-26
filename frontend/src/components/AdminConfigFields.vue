@@ -26,7 +26,7 @@
         <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" />
       </SettingsCategory>
 
-      <SettingsCategory v-else-if="isList(key, fields[key])" class="mt-4 first:mt-0" data-test="config-list" :untitled="orderedKeys.length === 1 && !path.includes('.')" :title="list(key).label || label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more">
+      <SettingsCategory v-else-if="isList(key, fields[key])" :id="inputId(key)" tabindex="-1" class="mt-4 first:mt-0 outline-none" data-test="config-list" :untitled="orderedKeys.length === 1 && !path.includes('.')" :title="list(key).label || label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more">
         <!-- Keyed by the entry, not its place: what is revealed or uploading stays with it. -->
         <SettingsEntry v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item" :name="entryName(key, item) || `New ${list(key).noun}`"
           :note="item.id === entryName(key, item) ? '' : item.id" :open="opened.get(entryKey(item, i))" @update:open="opened.set(entryKey(item, i), $event)">

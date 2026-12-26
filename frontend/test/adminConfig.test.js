@@ -450,6 +450,72 @@ describe('AdminConfigView', () => {
     expect(JSON.parse(seen.at(-1).init.body).value).toEqual({ endpoint: 'stored as it is', publicUrl: 'https://cdn.example.com/files', size: 12 })
   })
 
+  it('finds a setting by its name, its name in the config or its help, and goes to its field', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
+    const el = await mount()
+    const search = q(el, 'list-search')
+    const results = () => qa(el, 'config-result').map((r) => [...r.children].map((c) => c.textContent))
+    const press = async (key, on = document.activeElement) => {
+      on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      await settle()
+      await nextTick()
+    }
+    const menu = q(el, 'config-tab-smtp').closest('nav')
+    expect(q(el, 'config-found').textContent).toBe('')
+    await press('/', document.body)
+    expect(document.activeElement).toBe(search)
+
+    // Named so first, then what is only described so; never by a value.
+    await type(search, 'host')
+    expect(results()[0]).toEqual(['Host', 'SMTP', 'smtp.host'])
+    await type(search, 'smtp.host')
+    expect(results()).toEqual([['Host', 'SMTP', 'smtp.host']])
+    expect(q(el, 'config-found').textContent).toBe('1 setting found')
+    expect(menu.style.display).toBe('none')
+    await type(search, 'mail')
+    expect(results().length).toBeGreaterThan(1)
+    expect(q(el, 'config-found').textContent).toMatch(/^\d+ settings found$/)
+    await type(search, '587')
+    expect(results().map((r) => r[2])).toEqual(['smtp.port'])
+    await type(search, 'nothing like it')
+    expect(results()).toEqual([])
+    expect(q(el, 'config-found').textContent).toBe('No setting matches “nothing like it”.')
+    await press('Enter')
+    expect(search.value, 'nothing to go to').toBe('nothing like it')
+
+    // Esc brings the menu back, with the open tab in view.
+    const tab = q(el, 'config-tab-auth')
+    tab.scrollIntoView = vi.fn()
+    await press('Escape')
+    expect(menu.style.display).toBe('')
+    expect(tab.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+
+    // Enter goes to the first, in a group of another tab.
+    await type(search, 's3 BUCKET')
+    expect(results()).toEqual([['Bucket', 'SSL, S3', 'ssl.s3.bucket']])
+    await press('Enter')
+    expect(search.value).toBe('')
+    expect(q(el, 'config-tab-ssl').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(q(el, 'config-ssl.s3.bucket'))
+
+    // The arrows walk the finds; a tab is one too.
+    await type(search, 'smtp')
+    await press('ArrowDown', search)
+    expect(document.activeElement).toBe(qa(el, 'config-result')[0])
+    await press('ArrowDown')
+    expect(document.activeElement).toBe(qa(el, 'config-result')[1])
+    expect(results()[0]).toEqual(['SMTP', 'Messaging', 'smtp'])
+    qa(el, 'config-result')[0].click()
+    await settle()
+    await nextTick()
+    expect(document.activeElement).toBe(q(el, 'config-panel'))
+    expect(q(el, 'config-smtp.host')).not.toBeNull()
+
+    // A tab with no settings of its own is found by its name.
+    await type(search, 'history')
+    expect(results()[0][2]).toBe('history')
+  })
+
   it('reads lists and numbers back, and resets an edit', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
     const el = await mount()

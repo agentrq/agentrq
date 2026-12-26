@@ -243,6 +243,32 @@ describe('a list an add-on describes', () => {
     expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: ONE, Size')
   })
 
+  it('finds a list and the settings in its entries, and opens the entry', async () => {
+    const { el } = await open({ sources: [source('one', { host: 'x' }), { id: '', host: '' }, 'plain'], nested: [] })
+    const find = async (text) => {
+      await type(q(el, 'list-search'), text)
+      return qa(el, 'config-result').map((r) => [...r.children].map((c) => c.textContent))
+    }
+    expect((await find('mirrors.sources host')).map((r) => [r[0], r[1]])).toEqual([['Host', 'Mirroring, ONE'], ['Host', 'Mirroring, New source']])
+    expect(shut(el)[0]).toBe(true)
+    await click(qa(el, 'config-result')[0])
+    await nextTick()
+    expect(shut(el)[0]).toBe(false)
+    expect(document.activeElement).toBe(field(el, 'sources.0.host'))
+
+    // A list with no name of its own has its key's.
+    expect((await find('mirrors.nested')).map((r) => r[0])).toEqual(['Nested'])
+
+    // The list itself is gone to by its heading.
+    const list = q(el, 'config-list')
+    list.scrollIntoView = vi.fn()
+    const all = await find('mirrors.sources')
+    await click(qa(el, 'config-result')[all.findIndex((r) => r[2] === 'mirrors.sources')])
+    await nextTick()
+    expect(document.activeElement).toBe(list)
+    expect(list.scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+  })
+
   it('orders a group inside a list entry as the add-on says, by a path with no positions', async () => {
     const { el } = await open({ nested: [{ id: 'g', name: 'G', auth: { apiKey: '', extra: '', user: '' } }] })
     const ids = [...q(el, 'config-group').querySelectorAll('input[id]')].map((i) => i.id.split('.').at(-1))

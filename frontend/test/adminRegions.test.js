@@ -210,5 +210,11 @@ describe('the regions tab of the config page', () => {
     expect(q(el, 'region-own').textContent).toContain('set AGENTRQ_REGION')
     expect(q(el, 'config-save')).toBeNull()
     expect(q(el, 'config-list-add')).toBeNull()
+
+    // Nothing to go to but the tab.
+    q(el, 'list-search').value = 'regions'
+    q(el, 'list-search').dispatchEvent(new Event('input'))
+    await nextTick()
+    expect([...el.querySelectorAll('[data-test="config-result"]')].map((r) => r.children[2].textContent)).toEqual(['regions'])
   })
 })

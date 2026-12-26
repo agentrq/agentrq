@@ -9,7 +9,7 @@ import { goToField } from '../utils/forms'
 import { refusedSetting, settingPlace } from '../utils/settingName'
 
 /** What an entry of each list is called, by the list's path. */
-export const LISTS = { 'regions.list': { noun: 'region' }, ...adminConfig().lists }
+export const LISTS = { 'regions.list': { noun: 'region', label: 'Regions' }, ...adminConfig().lists }
 
 /**
  * The setting the last save of a config block was refused for, marked at its
