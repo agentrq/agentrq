@@ -23,7 +23,7 @@ const (
 	errACPUnauthorized err = "not a workspace access token"
 	errACPForbidden    err = "no access to this workspace"
 	errACPArchived     err = "workspace is archived"
-	errACPUnavailable  err = "the workspace cannot be looked up"
+	errACPUnavailable  err = "workspace lookup failed"
 )
 
 // acpWorkspaces is what the token check needs from the CRUD controller.
