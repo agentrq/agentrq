@@ -15,18 +15,18 @@ import (
 // registerHookRoutes adds an account's hooks and its registrations of them.
 func (h *handler) registerHookRoutes() {
 	r := h.router.Group("/hooks")
-	r.Get("", h.listAvailableHooks())
-	r.Post("", h.createOwnHook())
-	r.Put("/:id", h.upgradeOwnHook())
-	r.Delete("/:id", h.deleteOwnHook())
-	r.Get("/registrations", h.listHookRegistrations())
-	r.Post("/registrations", h.createHookRegistration())
-	r.Get("/registrations/:id", h.getHookRegistration())
-	r.Patch("/registrations/:id", h.updateHookRegistration())
-	r.Delete("/registrations/:id", h.deleteHookRegistration())
-	r.Post("/registrations/:id/rotateToken", h.rotateHookToken())
-	r.Get("/registrations/:id/deliveries", h.listHookDeliveries())
-	r.Post("/registrations/:id/deliveries/:deliveryId/replay", h.replayHookDelivery())
+	r.Get("", h.listAvailableHooks()).Name("hook:list")
+	r.Post("", h.createOwnHook()).Name("hook:create")
+	r.Put("/:id", h.upgradeOwnHook()).Name("hook:update")
+	r.Delete("/:id", h.deleteOwnHook()).Name("hook:delete")
+	r.Get("/registrations", h.listHookRegistrations()).Name("hook_registration:list")
+	r.Post("/registrations", h.createHookRegistration()).Name("hook_registration:create")
+	r.Get("/registrations/:id", h.getHookRegistration()).Name("hook_registration:read")
+	r.Patch("/registrations/:id", h.updateHookRegistration()).Name("hook_registration:update")
+	r.Delete("/registrations/:id", h.deleteHookRegistration()).Name("hook_registration:delete")
+	r.Post("/registrations/:id/rotateToken", h.rotateHookToken()).Name("hook_registration_token:rotate")
+	r.Get("/registrations/:id/deliveries", h.listHookDeliveries()).Name("hook_delivery:list")
+	r.Post("/registrations/:id/deliveries/:deliveryId/replay", h.replayHookDelivery()).Name("hook_delivery:replay")
 }
 
 // registerPublicHookRoutes adds the URL outside services send requests to.

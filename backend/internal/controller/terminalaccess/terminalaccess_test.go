@@ -5,6 +5,7 @@
 package terminalaccess
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -13,8 +14,11 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 )
 
@@ -279,4 +283,74 @@ func newTestToken(t *testing.T, svc auth.TokenService, userID string) string {
 		t.Fatalf("CreateToken: %v", err)
 	}
 	return token
+}
+
+// An add-on that decides is asked about the session's workspace and machine,
+// and its answer is the lookup's.
+func TestLookupAsksTheAddOn(t *testing.T) {
+	const userID int64 = 3
+	tokens := newTestTokenService(t)
+	noAccount := errors.New("no such user")
+	for _, refusal := range []error{nil, errors.New("no"), noAccount} {
+		ctrl := gomock.NewController(t)
+		repo := mock_repository.NewMockRepository(ctrl)
+		repo.EXPECT().GetSession(gomock.Any(), int64(500), userID).
+			Return(model.Session{ID: 500, UserID: userID, MachineID: 11, WorkspaceID: 70}, nil)
+		repo.EXPECT().GetMachine(gomock.Any(), int64(11), userID).Return(model.Machine{ID: 11, UserID: userID}, nil)
+		// Read once, for the question and for the name shown.
+		var userErr error
+		if refusal == noAccount {
+			userErr = noAccount
+		}
+		repo.EXPECT().SystemGetUser(gomock.Any(), userID).Return(model.User{Name: "Ada", Email: "ada@example.com"}, userErr)
+		watched := false
+		l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens),
+			Allowed: func(_ *http.Request, who auth.Identity, workspace, mach int64) (machine.Watch, error) {
+				if who.UserID != monoflake.ID(userID).String() || who.Email != "ada@example.com" || workspace != 70 || mach != 11 || userErr != nil {
+					t.Errorf("asked about %+v %d %d", who, workspace, mach)
+				}
+				return func(context.Context, <-chan struct{}) <-chan struct{} { watched = true; return nil }, refusal
+			}}
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, monoflake.ID(userID).String())})
+
+		at, err := l.LookupSession(r, 500)
+		if !errors.Is(err, refusal) {
+			t.Fatalf("lookup: %v, want %v", err, refusal)
+		}
+		if refusal == nil {
+			at.Watch(r.Context(), nil)
+			if !watched {
+				t.Error("the attach carries no watch")
+			}
+		}
+	}
+}
+
+// A session that is not there is asked about all the same, as id 0: an add-on
+// that does not answer must not tell it from one that is.
+func TestAMissingSessionIsAskedAbout(t *testing.T) {
+	const userID = int64(3)
+	for refusal, want := range map[error]error{
+		nil:                  base.ErrNotFound,
+		authz.ErrForbidden:   authz.ErrForbidden,
+		authz.ErrUnavailable: authz.ErrUnavailable,
+	} {
+		tokens := newTestTokenService(t)
+		repo := mock_repository.NewMockRepository(gomock.NewController(t))
+		repo.EXPECT().GetSession(gomock.Any(), int64(500), userID).Return(model.Session{}, base.ErrNotFound)
+		repo.EXPECT().SystemGetUser(gomock.Any(), userID).Return(model.User{}, nil)
+		l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens),
+			Allowed: func(_ *http.Request, _ auth.Identity, workspace, mach int64) (machine.Watch, error) {
+				if workspace != 0 || mach != 0 {
+					t.Errorf("asked about %d %d", workspace, mach)
+				}
+				return nil, refusal
+			}}
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, monoflake.ID(userID).String())})
+		if _, err := l.LookupSession(r, 500); !errors.Is(err, want) {
+			t.Errorf("%v: %v, want %v", refusal, err, want)
+		}
+	}
 }

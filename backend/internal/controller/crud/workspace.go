@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -143,6 +144,11 @@ func (c *controller) GetWorkspace(ctx context.Context, req entity.GetWorkspaceRe
 func (c *controller) CheckWorkspaceAccess(ctx context.Context, id int64, userID string) (bool, error) {
 	uid := monoflake.IDFromBase62(userID).Int64()
 	return c.repository.CheckWorkspaceAccess(ctx, id, uid)
+}
+
+// HasObject is whether an account has an object of its top level.
+func (c *controller) HasObject(ctx context.Context, kind addon.ObjectType, id int64, userID string) (bool, error) {
+	return c.repository.HasObject(ctx, kind, id, monoflake.IDFromBase62(userID).Int64(), time.Now().UTC())
 }
 
 // IsSupervisorWorkspace reports whether a workspace is the user's supervisor or

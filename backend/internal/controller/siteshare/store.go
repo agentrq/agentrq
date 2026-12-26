@@ -27,14 +27,23 @@ func (s Store) OwnsWorkspace(ctx context.Context, userID, workspaceID int64) (bo
 	return s.Repo.CheckWorkspaceAccess(ctx, workspaceID, userID)
 }
 
+// Home is the workspace a site shared into workspaceID is filed under. A fork
+// lists its parent's shares, so it is filed under the parent: there is one home
+// for it, and a merge leaves none behind.
+func (s Store) Home(ctx context.Context, workspaceID int64) (int64, error) {
+	w, err := s.Repo.SystemGetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return w.ContentID(), nil
+}
+
 func (s Store) Upsert(ctx context.Context, sh entity.SiteShare) (bool, error) {
-	// A fork lists its parent's shares, so a site shared with a fork is filed
-	// under the parent: there is one home for it, and a merge leaves none behind.
-	w, err := s.Repo.SystemGetWorkspace(ctx, sh.WorkspaceID)
+	home, err := s.Home(ctx, sh.WorkspaceID)
 	if err != nil {
 		return false, err
 	}
-	sh.WorkspaceID = w.ContentID()
+	sh.WorkspaceID = home
 	prev, found, err := s.find(ctx, sh.UserID, sh.Origin)
 	if err != nil {
 		return false, err

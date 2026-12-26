@@ -17,7 +17,7 @@ import (
 const _routePathBrowserTicket = "/browser/ticket"
 
 func (h *handler) registerBrowserRoutes() {
-	h.router.Post(_routePathBrowserTicket, h.browserTicket())
+	h.router.Post(_routePathBrowserTicket, h.browserTicket()).Name("browser_ticket:create")
 }
 
 // browserTicket mints the credential the Chrome extension presents to the

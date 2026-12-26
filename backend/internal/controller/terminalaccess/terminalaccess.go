@@ -14,6 +14,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
@@ -28,6 +29,10 @@ type Lookup struct {
 	Tokens auth.TokenService
 	// Authn says who a session stands for.
 	Authn auth.Authenticator
+	// Allowed asks whether who may attach to a session in workspaceID on
+	// machineID, and answers the watch an open terminal keeps; nil without an
+	// add-on that decides.
+	Allowed func(r *http.Request, who auth.Identity, workspaceID, machineID int64) (machine.Watch, error)
 }
 
 // viewer is the base62 id of who is asking, by whichever of the two credentials the
@@ -78,13 +83,35 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 	// Scoped to the user by the query itself rather than by a check after it.
 	// A session belonging to somebody else is not found, which is also the
 	// right thing to tell the caller.
+	var m model.Machine
 	sess, err := l.Repo.GetSession(r.Context(), int64(sessionID), userID)
-	if err != nil {
-		return machine.Attachment{}, err
+	if err == nil {
+		m, err = l.Repo.GetMachine(r.Context(), sess.MachineID, userID)
 	}
-	m, err := l.Repo.GetMachine(r.Context(), sess.MachineID, userID)
 	if err != nil {
-		return machine.Attachment{}, err
+		if l.Allowed == nil {
+			return machine.Attachment{}, err
+		}
+		// Asked about all the same, as id 0: an add-on that fails must not
+		// tell this one from one that is there.
+		sess, m = model.Session{}, model.Machine{}
+	}
+
+	u, userErr := l.Repo.SystemGetUser(r.Context(), userID)
+	var watch machine.Watch
+	if l.Allowed != nil {
+		// A ticket names the person by id alone, so who they are is read.
+		if userErr != nil {
+			return machine.Attachment{}, userErr
+		}
+		who := auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}
+		var refusal error
+		if watch, refusal = l.Allowed(r, who, sess.WorkspaceID, m.ID); refusal != nil {
+			return machine.Attachment{}, refusal
+		}
+		if err != nil {
+			return machine.Attachment{}, err
+		}
 	}
 
 	// A display name, never the email address: presence answers "who else is
@@ -92,7 +119,7 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 	// contact details. A user with no name set is still someone, so they get
 	// a placeholder rather than an empty entry nobody can interpret.
 	name := "Someone"
-	if u, err := l.Repo.SystemGetUser(r.Context(), userID); err == nil && u.Name != "" {
+	if userErr == nil && u.Name != "" {
 		name = u.Name
 	}
 
@@ -102,5 +129,6 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 		UserID:      userID,
 		WorkspaceID: sess.WorkspaceID,
 		ViewerName:  name,
+		Watch:       watch,
 	}, nil
 }

@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
 
@@ -188,7 +188,10 @@ func checkAddOns(c config.Service) error {
 			return err
 		}
 	}
-	return checkOneSignsIn(c)
+	if err := checkOneSignsIn(c); err != nil {
+		return err
+	}
+	return checkOneAuthorizes(c)
 }
 
 // checkAddOnBlock is the own check of the add-on that reads block.
@@ -244,6 +247,9 @@ func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) (
 		if err := checkAddOnAuthn(a, parts.Authn); err != nil {
 			return nil, nil, err
 		}
+		if err := checkAddOnAuthz(a, parts.Authz); err != nil {
+			return nil, nil, err
+		}
 		built = append(built, builtAddOn{name: a.Name, parts: parts})
 		zlog.Info().Str("addon", a.Name).Msg("[app] add-on on")
 	}
@@ -272,11 +278,11 @@ func linkedAddOnNames(all []addon.AddOn) []string {
 
 // addOnRoutes are the add-ons' routes, which the API adds after all of its
 // own: a path or middleware of an add-on's never takes over a core route.
-func addOnRoutes(built []builtAddOn) []func(fiber.Router) {
-	var routes []func(fiber.Router)
+func addOnRoutes(built []builtAddOn) []handlerapi.AddOnRoutes {
+	var routes []handlerapi.AddOnRoutes
 	for _, b := range built {
 		if b.parts.Routes != nil {
-			routes = append(routes, b.parts.Routes)
+			routes = append(routes, handlerapi.AddOnRoutes{AddOn: b.name, Add: b.parts.Routes})
 		}
 	}
 	return routes

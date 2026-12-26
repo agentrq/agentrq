@@ -16,14 +16,14 @@ import (
 // writes as workspace 0; agents write through the pano MCP tool.
 func (h *handler) registerPanoRoutes() {
 	r := h.router.Group("/pano")
-	r.Get("", h.listPanoDocs())
-	r.Post("", h.savePanoDoc())
-	r.Get("/:id", h.getPanoDoc())
-	r.Put("/:id", h.savePanoDoc())
-	r.Delete("/:id", h.deletePanoDoc())
-	r.Post("/:id/comments", h.addPanoComment())
-	r.Post("/:id/attachments", h.attachPanoFiles())
-	r.Get("/:id/files/:fileId", h.getPanoFile())
+	r.Get("", h.listPanoDocs()).Name("pano:list")
+	r.Post("", h.savePanoDoc()).Name("pano:create")
+	r.Get("/:id", h.getPanoDoc()).Name("pano:read")
+	r.Put("/:id", h.savePanoDoc()).Name("pano:update")
+	r.Delete("/:id", h.deletePanoDoc()).Name("pano:delete")
+	r.Post("/:id/comments", h.addPanoComment()).Name("pano_comment:create")
+	r.Post("/:id/attachments", h.attachPanoFiles()).Name("pano_attachment:create")
+	r.Get("/:id/files/:fileId", h.getPanoFile()).Name("pano_file:read")
 }
 
 func sendPanoError(c fiber.Ctx, err error) error {
