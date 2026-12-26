@@ -557,6 +557,7 @@ func New(cfg Config) (*App, error) {
 	if err := deletedAccounts.Load(appCtx); err != nil {
 		return nil, fmt.Errorf("deleted accounts: %w", err)
 	}
+	warnOnlyRoot(kept.Store())
 	warnSignInMoves(cfg, addOns)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.

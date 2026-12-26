@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
@@ -24,6 +25,15 @@ func chooseAccounts(ctx context.Context, db dbconn.DBConn, kept *accounts.Curren
 	}
 	kept.Set(store)
 	return nil
+}
+
+// warnOnlyRoot says how to get everybody back where an add-on took the
+// accounts and does not keep them in this start: it is off, or its license
+// has ended.
+func warnOnlyRoot(store addon.Accounts) {
+	if store == accounts.RootOnly() {
+		zlog.Warn().Msg("[app] only root can sign in: an add-on took the accounts and is not running, and turning it off brings nobody back. To have them, run it again, with a license that covers it. To go back to the server's own sign-in, first make one start with the add-on's setting that puts the accounts back (its documentation names it), then start with the add-on off")
+	}
 }
 
 // closeAccount closes what this instance holds open for a deleted account:

@@ -54,6 +54,7 @@ var dynamicSQL = map[string]string{
 	"detailedStats:bucketExpr":                         "the per-database date buckets",
 	"telemetryCounts:table":                            "a rollup table name its callers pass as a literal",
 	"moveTelemetry:table":                              "the rollup table names in telemetryRollupTables",
+	"addAccountTelemetry:table":                        "the rollup table names in telemetryRollupTables",
 	"ListTaskLatencyRollups:taskLatencyRollupTable[g]": "a table from taskLatencyRollupTable",
 	"mergeTaskLatencyRollups:from":                     "latency table constants from its two callers",
 	"writeTaskLatencyRollups:table":                    "latency table constants from every caller",

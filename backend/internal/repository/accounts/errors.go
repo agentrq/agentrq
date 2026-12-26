@@ -4,11 +4,16 @@
 
 package accounts
 
+// HeldBy lists the Postgres sessions that have what Hold waits for.
+const HeldBy = "SELECT pid, application_name, state, query FROM pg_stat_activity WHERE pid IN (SELECT pid FROM pg_locks WHERE granted AND (locktype = 'advisory' OR relation = to_regclass('users')))"
+
 type err string
 
 func (e err) Error() string { return string(e) }
 
 const (
+	// ErrHeld stops a move that another session keeps waiting.
+	ErrHeld err = "gave up waiting to hold the accounts: another session, such as a dump of the database, a migration under way or a transaction left open, has the users table or the server's locks. End it, or let it finish, and start again. To find it: " + HeldBy
 	// ErrNotMoved stops a start where an add-on keeps the accounts beside the
 	// table they were to be moved out of.
 	ErrNotMoved err = "an add-on keeps the accounts, but the users table is still there: the add-on must move its accounts and drop it"

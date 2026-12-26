@@ -5,6 +5,7 @@
 package base
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -58,16 +59,22 @@ func MoveRootAccount(conn *gorm.DB) error {
 			return err
 		}
 		zlog.Info().Int64("from", oldID).Int64("to", rootaccount.ID).Msg("migrate: moving the root account to its fixed id; an instance of an older version that still runs must be stopped, as what it writes for root is lost")
+		if err := freeTakenKeys(tx, oldID, rootaccount.ID); err != nil {
+			return err
+		}
 		if err := moveAccountRows(tx, model.Migrated(), oldID, rootaccount.ID); err != nil {
 			return err
 		}
 		if err := rekeyAgentNotes(tx, rootaccount.ID); err != nil {
-			return err
+			return inTable(tx, &model.AgentNote{}, err)
 		}
 		if err := tx.Create(&model.AccountIDReset{OldID: oldID, NewID: rootaccount.ID, ResetAt: time.Now().UTC()}).Error; err != nil {
 			return err
 		}
-		return Hooks().AccountIDReset(tx, oldID, rootaccount.ID)
+		if err := Hooks().AccountIDReset(tx, oldID, rootaccount.ID); err != nil {
+			return fmt.Errorf("an add-on's tables: %w", err)
+		}
+		return nil
 	})
 	done(err)
 	return err
@@ -88,7 +95,7 @@ func moveAccountRows(tx *gorm.DB, models []any, oldID, newID int64) error {
 			}
 			column := f.DBName
 			if err := tx.Unscoped().Model(freshModel(m)).Where(map[string]any{column: oldID}).UpdateColumn(column, newID).Error; err != nil {
-				return err
+				return fmt.Errorf("%s: %w", stmt.Schema.Table, err)
 			}
 		}
 	}
@@ -108,7 +115,20 @@ func rekeyAgentNotes(tx *gorm.DB, userID int64) error {
 			return err
 		}
 		newID := model.AgentNoteID(userID, note.Text)
-		if err := tx.Model(&model.AgentNote{}).Where("id = ?", id).UpdateColumn("id", newID).Error; err != nil {
+		if newID == id {
+			continue
+		}
+		// The account has this note already when it wrote the same under
+		// both ids: its tasks are pointed at that one.
+		var held int64
+		if err := tx.Model(&model.AgentNote{}).Where("id = ?", newID).Count(&held).Error; err != nil {
+			return err
+		}
+		if held > 0 {
+			if err := tx.Where("id = ?", id).Delete(&model.AgentNote{}).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Model(&model.AgentNote{}).Where("id = ?", id).UpdateColumn("id", newID).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&model.Task{}).Where("user_id = ? AND agent_note_id = ?", userID, id).UpdateColumn("agent_note_id", newID).Error; err != nil {

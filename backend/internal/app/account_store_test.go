@@ -217,6 +217,8 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 	withAddOns(t, addontest.AccountsAddOn())
 	p := newProvider(t)
 	cfg := testConfig(t, configure, p.configure)
+	cfg.InTest = true // or a start replaces the logger the test reads
+	log := captureLog(t)
 	during := func(enabled bool, fn func(a *App)) {
 		t.Helper()
 		cfg := cfg
@@ -299,8 +301,16 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 			t.Fatalf("Bob's DELETE /account = %d %s", code, body)
 		}
 	})
+	const onlyRoot = "only root can sign in: an add-on took the accounts"
+	if strings.Contains(log.String(), onlyRoot) {
+		t.Error("warned with everybody able to sign in")
+	}
 	for range 2 { // and the start after it makes no users table either
+		log.Reset()
 		during(false, func(a *App) {
+			if !strings.Contains(log.String(), onlyRoot) {
+				t.Errorf("a start with only root said nothing of it:\n%s", log)
+			}
 			if a.db.Conn(context.Background()).Migrator().HasTable(addon.AccountsTable) {
 				t.Fatal("the users table is back")
 			}

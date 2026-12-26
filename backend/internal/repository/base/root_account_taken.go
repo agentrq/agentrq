@@ -1,0 +1,192 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package base
+
+import (
+	"fmt"
+	"maps"
+	"strings"
+
+	"github.com/agentrq/agentrq/backend/internal/data/column"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
+	"gorm.io/gorm"
+)
+
+// Root's new id has rows of its own when a release from before the root
+// account had one id ran in between: it gave root another, and root worked
+// under it. A row of the old id whose unique key the new id holds already is
+// dealt with before the move, or the move fails and the server never starts.
+
+// takenKey is a table with a unique key naming an account.
+type takenKey struct {
+	model any
+	// by are the key's other columns, but for a renamed row's name.
+	by []string
+	// size, when set, is that of the name column: the moved row is kept under
+	// a free name, ending in ext. Without it the new id's row is kept and the
+	// moved one dropped, as for a setting.
+	size int
+	ext  string
+}
+
+// takenKeys are those tables, but for the rollups, whose counts are added up.
+// A test fails on a unique key left out.
+var takenKeys = []takenKey{
+	{model: &model.AccountSetting{}, by: []string{"name"}},
+	{model: &model.AccountDeletion{}},
+	{model: &model.GitLabConnection{}},
+	{model: &model.GitHubInstallation{}, by: []string{"installation_id"}},
+	{model: &model.SiteShare{}, by: []string{"origin"}},
+	{model: &model.Event{}, size: 140},
+	{model: &model.Workflow{}, size: 140},
+	{model: &model.Hook{}, size: 64},
+	{model: &model.Preset{}, by: []string{"workspace_id"}, size: 64},
+	{model: &model.Memory{}, by: []string{"workspace_id"}, size: 32, ext: ".md"},
+	{model: &model.Skill{}, by: []string{"workspace_id", "team_workspace_id"}, size: 64},
+}
+
+// freeTakenKeys leaves oldID no row that would take a unique key of newID's
+// once it has newID's id. An error names the table.
+func freeTakenKeys(tx *gorm.DB, oldID, newID int64) error {
+	for _, k := range takenKeys {
+		if err := k.free(tx, oldID, newID); err != nil {
+			return inTable(tx, k.model, err)
+		}
+	}
+	for _, table := range telemetryRollupTables {
+		if err := addAccountTelemetry(tx, table, oldID, newID); err != nil {
+			return fmt.Errorf("%s: %w", table, err)
+		}
+	}
+	for _, table := range []string{hourlyTaskLatencies, dailyTaskLatencies, monthlyTaskLatencies} {
+		if err := addAccountLatencies(tx, table, oldID, newID); err != nil {
+			return fmt.Errorf("%s: %w", table, err)
+		}
+	}
+	return nil
+}
+
+// inTable is err, naming the table of m.
+func inTable(tx *gorm.DB, m any, err error) error {
+	stmt := &gorm.Statement{DB: tx}
+	if perr := stmt.Parse(m); perr != nil {
+		return err
+	}
+	return fmt.Errorf("%s: %w", stmt.Schema.Table, err)
+}
+
+func (k takenKey) free(tx *gorm.DB, oldID, newID int64) error {
+	var rows []map[string]any
+	if err := tx.Unscoped().Model(freshModel(k.model)).Where(map[string]any{"user_id": oldID}).Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		same := map[string]any{}
+		for _, c := range k.by {
+			same[c] = row[c]
+		}
+		taken := func(ids []int64, name any) (bool, error) {
+			where := maps.Clone(same)
+			where["user_id"] = ids
+			if k.size > 0 {
+				where["name"] = name
+			}
+			var n int64
+			err := tx.Unscoped().Model(freshModel(k.model)).Where(where).Count(&n).Error
+			return n > 0, err
+		}
+		held, err := taken([]int64{newID}, row["name"])
+		if err != nil {
+			return err
+		}
+		if !held {
+			continue
+		}
+		if k.size == 0 {
+			same["user_id"] = oldID
+			if err := tx.Unscoped().Where(same).Delete(freshModel(k.model)).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		name := fmt.Sprint(row["name"])
+		for n := 2; held; n++ {
+			name = k.numbered(fmt.Sprint(row["name"]), n)
+			if held, err = taken([]int64{oldID, newID}, name); err != nil {
+				return err
+			}
+		}
+		if err := tx.Unscoped().Model(freshModel(k.model)).Where(map[string]any{"id": row["id"]}).UpdateColumn("name", name).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// numbered is name with -n before its ending, cut to fit the column.
+func (k takenKey) numbered(name string, n int) string {
+	suffix := fmt.Sprintf("-%d%s", n, k.ext)
+	stem := column.Fit(strings.TrimSuffix(name, k.ext), k.size-len(suffix))
+	return strings.TrimRight(stem, "-") + suffix
+}
+
+// addAccountTelemetry adds oldID's rollup rows into newID's of the same
+// period and dimensions, and moves the rest.
+func addAccountTelemetry(tx *gorm.DB, table string, oldID, newID int64) error {
+	// The WHERE is also what lets SQLite parse ON CONFLICT after a SELECT.
+	if err := tx.Exec("INSERT INTO "+table+" (period_start, user_id, workspace_id, action, sub_action_id, actor, count) "+
+		"SELECT period_start, ?, workspace_id, action, sub_action_id, actor, count FROM "+table+" WHERE user_id = ? "+
+		"ON CONFLICT (period_start, user_id, workspace_id, action, sub_action_id, actor) "+
+		"DO UPDATE SET count = "+table+".count + excluded.count", newID, oldID).Error; err != nil {
+		return err
+	}
+	return tx.Table(table).Where(map[string]any{"user_id": oldID}).Delete(&model.HourlyTelemetry{}).Error
+}
+
+// addAccountLatencies is addAccountTelemetry for the latency rollups, whose
+// histograms are not added up in SQL. A row with none to add to is left for
+// the move.
+func addAccountLatencies(tx *gorm.DB, table string, oldID, newID int64) error {
+	var src []model.TaskLatencyRollup
+	if err := tx.Table(table).Where(map[string]any{"user_id": oldID}).Scan(&src).Error; err != nil || len(src) == 0 {
+		return err
+	}
+	type key struct {
+		periodStart, workspaceID int64
+		metric                   uint8
+	}
+	periods := make([]int64, 0, len(src))
+	for _, row := range src {
+		periods = append(periods, row.PeriodStart)
+	}
+	var dst []model.TaskLatencyRollup
+	if err := tx.Table(table).Where(map[string]any{"user_id": newID, "period_start": periods}).Scan(&dst).Error; err != nil {
+		return err
+	}
+	held := make(map[key]model.TaskLatencyRollup, len(dst))
+	for _, row := range dst {
+		held[key{row.PeriodStart, row.WorkspaceID, row.Metric}] = row
+	}
+	for _, row := range src {
+		into, ok := held[key{row.PeriodStart, row.WorkspaceID, row.Metric}]
+		if !ok {
+			continue
+		}
+		stats := tasklatency.Decode(into.Count, into.Sum, into.Min, into.Max, into.Histogram)
+		stats.Merge(tasklatency.Decode(row.Count, row.Sum, row.Min, row.Max, row.Histogram))
+		where := map[string]any{"user_id": newID, "period_start": row.PeriodStart, "workspace_id": row.WorkspaceID, "metric": row.Metric}
+		if err := tx.Table(table).Where(where).Updates(map[string]any{
+			"count": stats.Count, "sum": stats.Sum, "min": stats.Min, "max": stats.Max, "histogram": tasklatency.EncodeHist(stats.Hist),
+		}).Error; err != nil {
+			return err
+		}
+		where["user_id"] = oldID
+		if err := tx.Table(table).Where(where).Delete(&model.HourlyTaskLatency{}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}

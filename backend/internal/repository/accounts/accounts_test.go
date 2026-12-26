@@ -618,3 +618,89 @@ func TestAnyBesideAWrite(t *testing.T) {
 		}))
 	})
 }
+
+// A move that another session keeps waiting gives up, says so and names the
+// query that finds the session, and waits no longer on one that does not.
+func TestHoldGivesUp(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite's writer waits as long as its busy timeout")
+		}
+		must(t, db.AutoMigrate(&model.User{}, &model.AccountDeletion{}))
+		was := holdWait
+		holdWait = 300 * time.Millisecond
+		t.Cleanup(func() { holdWait = was })
+		givesUp := func(what string) {
+			t.Helper()
+			err := db.Transaction(Hold)
+			if !errors.Is(err, ErrHeld) || !strings.Contains(err.Error(), "pg_stat_activity") {
+				t.Errorf("behind %s: %v", what, err)
+			}
+			var holders []struct{ PID int }
+			if err := db.Raw(HeldBy).Scan(&holders).Error; err != nil || len(holders) == 0 {
+				t.Errorf("behind %s, who holds it: %v, %v", what, holders, err)
+			}
+		}
+		// As pg_dump has it.
+		must(t, db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("LOCK TABLE users IN ACCESS SHARE MODE").Error; err != nil {
+				return err
+			}
+			givesUp("a dump")
+			return nil
+		}))
+		must(t, db.Connection(func(pinned *gorm.DB) error {
+			conn := pinned.Session(&gorm.Session{NewDB: true})
+			must(t, conn.Exec("SELECT pg_advisory_lock(?)", MigrationLockKey).Error)
+			givesUp("a migration")
+			return conn.Exec("SELECT pg_advisory_unlock(?)", MigrationLockKey).Error
+		}))
+		must(t, db.Transaction(func(tx *gorm.DB) error {
+			must(t, tx.Exec("SET LOCAL lock_timeout = '7s'").Error)
+			must(t, Hold(tx))
+			var after string
+			must(t, tx.Raw("SELECT current_setting('lock_timeout')").Scan(&after).Error)
+			if after != "7s" {
+				t.Errorf("the transaction waits %s after Hold, want 7s", after)
+			}
+			return nil
+		}))
+
+		// The wait that cannot be read, set or put back stops the move.
+		var failing string
+		var at, seen int
+		fail := func(tx *gorm.DB) {
+			if failing != "" && strings.HasPrefix(tx.Statement.SQL.String(), failing) {
+				if seen++; seen == at {
+					_ = tx.AddError(errBoom)
+				}
+			}
+		}
+		for _, err := range []error{
+			db.Callback().Raw().Before("gorm:raw").Register("test:wait", fail),
+			db.Callback().Row().Before("gorm:row").Register("test:read", fail),
+		} {
+			must(t, err)
+		}
+		for _, c := range []struct {
+			sql string
+			at  int
+		}{
+			{"SELECT current_setting", 1}, {"SELECT set_config", 1}, {"SELECT set_config", 2},
+			{"SELECT pg_advisory_xact_lock", 2}, {"SELECT count(*) FROM information_schema", 1},
+		} {
+			failing, at, seen = c.sql, c.at, 0
+			if err := db.Transaction(Hold); !errors.Is(err, errBoom) || errors.Is(err, ErrHeld) {
+				t.Errorf("with %q failing at %d: %v", c.sql, c.at, err)
+			}
+		}
+	})
+}
+
+// A mover that cannot take SQLite's write lock does not go on.
+func TestHoldWithNoTable(t *testing.T) {
+	db := emptySQLite(t)
+	if err := db.Transaction(Hold); err == nil {
+		t.Error("held with nothing to write")
+	}
+}
