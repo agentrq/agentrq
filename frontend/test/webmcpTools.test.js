@@ -676,8 +676,21 @@ describe('updateEventTrigger', () => {
     expect(moved.targetId).toBeUndefined();
   });
 
+  it('saves nothing for a target named without its kind on a workspace trigger', async () => {
+    await expect(update({ triggerId: 'tr1', targetId: 'b2' })).rejects.toThrow('A targetId needs its targetKind.');
+    const [, , moved] = await update({ triggerId: 'tr2', targetId: 'b2' });
+    expect(moved).toMatchObject({ targetKind: 'card', targetId: 'b2' });
+  });
+
   it('saves nothing for a trigger the event does not have', async () => {
     await expect(update({ triggerId: 'other', workspaceId: 'ws1', title: 'T' })).rejects.toThrow('The event has no trigger other.');
+  });
+});
+
+// The server takes an icon only as an image, and drops anything else unsaid.
+describe('a workspace\'s icon', () => {
+  it.each(['createWorkspace', 'updateWorkspace'])('%s asks for an image, not an emoji', (name) => {
+    expect(build().find((t) => t.name === name).inputSchema.properties.icon.description).toContain('data:image/ URL');
   });
 });
 

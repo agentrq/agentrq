@@ -237,7 +237,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       properties: {
         name: str('Display name.'),
         description: str('The mission: what agents in this workspace are for.'),
-        icon: str('Optional emoji shown beside the name.'),
+        icon: str('Optional square image, as a data:image/ URL; anything else is ignored.'),
         selfLearningLoopNote: str('Optional standing note appended to every task in this workspace.'),
         workingDirectory: str('Optional absolute path agents run in.'),
       },
@@ -253,7 +253,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         workspaceId: WORKSPACE_ID,
         name: str('New display name.'),
         description: str('New mission description.'),
-        icon: str('New emoji.'),
+        icon: str('New square image, as a data:image/ URL; anything else is ignored.'),
         selfLearningLoopNote: str('New standing note.'),
         workingDirectory: str('New working directory.'),
       },
@@ -1105,10 +1105,8 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       },
       required: ['workspaceId', 'taskId', 'title', 'body', 'assignee', 'cronSchedule'],
       screen: before(taskPage),
-      // What the tool is not given, running commands unprompted, clearing the
-      // context and the agent, model and effort the runs are on, is kept as
-      // the task has it: the update replaces them all, and left out they
-      // would be wiped.
+      // The update replaces them all: what the tool is not given is sent as the
+      // task has it, or it would be wiped.
       run: async ({ workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands }) => {
         const { task = {} } = await api.getTask(workspaceId, taskId);
         const choice = task.chosenAgent ? { agent: task.chosenAgent, model: task.chosenModel, effort: task.chosenEffort, mode: task.chosenMode } : null;
@@ -1435,7 +1433,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
     }),
     tool({
       name: 'updateEventTrigger',
-      description: 'Change what a trigger creates, and where: workspaceId for a task' + WEBMCP.triggerUpdateText + '. A field left out is kept; an empty one is cleared.',
+      description: 'Change what a trigger creates, and where: workspaceId for a task' + WEBMCP.triggerUpdateText + '. A field left out is kept; an empty body, cronSchedule or emitEventId clears it.',
       properties: {
         eventId: str('The event the trigger belongs to.'),
         triggerId: str('The trigger being changed.'),
@@ -1456,6 +1454,8 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         const { eventTriggers = [] } = await api.fetchEventTriggers(eventId);
         const stored = eventTriggers.find((t) => t.id === triggerId);
         if (!stored) throw new Error(`The event has no trigger ${triggerId}.`);
+        // Without its kind, a new targetId would be dropped and the save still succeed.
+        if (given.targetId && !given.targetKind && !stored.targetKind) throw new Error('A targetId needs its targetKind.');
         // A workspace given in place of an add-on's target leaves the target.
         const { targetKind, targetId, ...workspaceTrigger } = stored;
         return api.updateEventTrigger(eventId, triggerId, { ...(given.workspaceId ? workspaceTrigger : stored), ...given });
