@@ -129,6 +129,8 @@ describe('SettingRow', () => {
     const columns = (props) => q(row(props), 'setting-row').className
     expect(columns({ beside: true })).toContain(' grid-cols-[minmax(0,1fr)_auto]')
     expect(columns({})).not.toContain(' grid-cols-')
+    // What is said of it takes the whole width, or its label has none left.
+    expect(q(row({ beside: true, error: 'It needs a certificate.' }), 'field-error').className).toContain('col-span-full')
   })
 
   it('makes an id of its own, and shows nothing it was not given', () => {
