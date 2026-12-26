@@ -4,6 +4,8 @@
 
 /** How the hook and event forms behave at the keyboard. */
 
+import { nextTick } from 'vue';
+
 /**
  * What a keydown in a form asks for: 'submit' on Cmd+Enter or Ctrl+Enter
  * (from any field, a textarea too), 'cancel' on Escape, or ''.
@@ -24,9 +26,14 @@ export function focusFirstInvalid(form) {
   field?.focus();
 }
 
-/** Puts the cursor in a field, by its id, and the field in the middle of what scrolls. */
-export function goToField(id) {
+/**
+ * Puts the cursor in a field, by its id, and the field in the middle of what
+ * scrolls. What is closed around it is asked to open first, by a `reveal`
+ * event that it cancels when it had to.
+ */
+export async function goToField(id) {
   const field = document.getElementById(id);
+  if (field && !field.dispatchEvent(new Event('reveal', { bubbles: true, cancelable: true }))) await nextTick();
   field?.focus({ preventScroll: true });
   field?.scrollIntoView?.({ block: 'center' });
 }

@@ -5,9 +5,9 @@
 /**
  * The words the admin config page says of each block, group and setting, by
  * its path in the config: one short sentence, or `{ help, more, unit, empty,
- * short }`. `more` opens behind "More", `unit` stands beside the field, `empty`
- * says in the field what leaving it empty, or 0, means, and `short` is a text
- * that needs a short field only. A path with no entry says nothing, so a
+ * short, url }`. `more` opens behind "More", `unit` stands beside the field, `empty`
+ * says in the field what leaving it empty, or 0, means, `short` is a text
+ * that needs a short field only, and `url` one that must be an http(s) address. A path with no entry says nothing, so a
  * setting a later release adds still appears, only without a description.
  *
  * Every instance of the server reads the same stored config, so where it
@@ -29,7 +29,7 @@ export const CONFIG_HELP = {
   app: 'Where the server listens and the addresses people and agents reach it at.',
   'app.port': 'The port each instance listens on for HTTP.',
   'app.sslPort': { help: 'The port each instance listens on for HTTPS when SSL is on.', empty: '443' },
-  'app.baseUrl': { help: 'The public address of the web app.', more: 'Such as https://agentrq.example.com. Links in emails, sign-in redirects and agent setup commands are built from it. With regions, leave it empty to use this region\'s own address.' },
+  'app.baseUrl': { url: true, help: 'The public address of the web app.', more: 'Such as https://agentrq.example.com. Links in emails, sign-in redirects and agent setup commands are built from it. With regions, leave it empty to use this region\'s own address.' },
   'app.domain': { help: 'The domain the app is served on.', more: 'Such as agentrq.example.com. Requests for other hosts are refused, and agents reach the MCP servers at mcp.<domain>.' },
   'app.basePath': { help: 'A path prefix, such as /agentrq, when a proxy serves the app under one.', empty: 'None, served at the root' },
   'app.cookieSecure': { help: 'true sends the sign-in cookie only over HTTPS, false over HTTP too.', empty: 'As the SSL setting' },
@@ -58,7 +58,7 @@ export const CONFIG_HELP = {
   'ssl.letsencryptEmail': { help: 'Told about renewal problems by the certificate authority.', empty: 'admin@<domain>' },
   'ssl.s3': { help: 'A private bucket several instances share their certificates through.', more: 'Each then uses the same certificate instead of obtaining its own. Needed with several instances behind a load balancer. Separate from the S3 section.' },
   'ssl.s3.enabled': 'Looks for a certificate in the bucket before obtaining one, and saves each new one there.',
-  'ssl.s3.endpoint': { help: 'The address of the S3-compatible store.', empty: 'AWS, in the region below' },
+  'ssl.s3.endpoint': { url: true, help: 'The address of the S3-compatible store.', empty: 'AWS, in the region below' },
   'ssl.s3.accessKey': { help: 'The access key for the bucket.', more: 'With neither key set, the server signs in with its own AWS credentials, such as an IAM role.' },
   'ssl.s3.secretAccessKey': 'Belongs to that access key.',
   'ssl.s3.region': 'The bucket\'s region.',
@@ -113,12 +113,12 @@ export const CONFIG_HELP = {
   'storage.attachmentRetentionPeriod': { help: 'How long task attachments are kept, such as 7d.', short: true },
 
   s3: 'An S3-compatible store, used by every section set to s3 storage.',
-  's3.endpoint': { help: 'The address of the store.', empty: 'AWS, in the region below' },
+  's3.endpoint': { url: true, help: 'The address of the store.', empty: 'AWS, in the region below' },
   's3.accessKey': { help: 'The access key for the bucket.', more: 'With neither key set, the server signs in with its own AWS credentials, such as an IAM role.' },
   's3.secretAccessKey': 'Belongs to that access key.',
   's3.region': 'The bucket\'s region.',
   's3.bucket': 'Once set, sign-in pictures are kept here too.',
-  's3.publicUrl': { help: 'The base of public links to the bucket, such as a CDN.', more: 'With none, links go through this server, and the bucket can stay private.', empty: 'None, links go through this server' },
+  's3.publicUrl': { url: true, help: 'The base of public links to the bucket, such as a CDN.', more: 'With none, links go through this server, and the bucket can stay private.', empty: 'None, links go through this server' },
 
   artifacts: 'Where task attachments are kept.',
   'artifacts.storage': { help: FILES, more: publicReads('artifacts') },
@@ -169,7 +169,7 @@ export const CONFIG_HELP = {
   'pubsub.maxDurationForSubscriberToReceive': { help: 'How long a message waits for a busy receiver to take it, such as 5s.', short: true },
 }
 
-/** What is said of the setting, group or block at path: `{ help, more, unit, empty, short }`, each if there is one. */
+/** What is said of the setting, group or block at path: `{ help, more, unit, empty, short, url }`, each if there is one. */
 export function configWords(path) {
   const words = CONFIG_HELP[path]
   return typeof words === 'string' ? { help: words } : words ?? {}

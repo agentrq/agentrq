@@ -137,7 +137,8 @@ describe('AdminConfigView', () => {
 
     expect(q(el, 'config-smtp.enabled').getAttribute('aria-checked')).toBe('true')
     expect(q(el, 'config-smtp.host').value).toBe('mail')
-    expect(q(el, 'config-smtp.port').type).toBe('number')
+    expect(q(el, 'config-smtp.port').type).toBe('text')
+    expect(q(el, 'config-smtp.port').inputMode).toBe('numeric')
     expect(q(el, 'config-smtp.password').type).toBe('password')
     expect(q(el, 'config-smtp.from').value).toBe('')
     expect(q(el, 'config-reveal-smtp.host')).toBeNull()
@@ -328,15 +329,116 @@ describe('AdminConfigView', () => {
       await nextTick()
     }
     expect(seen.slice(1).map((s) => JSON.parse(s.init.body).revision)).toEqual(['r1', 'r2'])
-    expect(el.textContent).toContain('the config was changed meanwhile')
+    expect(q(el, 'config-conflict').textContent).toContain('Changed meanwhile')
+    expect(q(el, 'config-error')).toBeNull()
     expect(q(el, 'config-smtp.host').value).toBe('two')
+  })
+
+  it('reads a block again that somebody else saved, and keeps what is changed in another tab', async () => {
+    const [smtp, ...others] = blocks()
+    const theirs = { ...smtp, value: { ...smtp.value, host: 'theirs' }, revision: 'r9' }
+    const lost = [{ error: { message: 'the config was changed meanwhile, by another save or a restart: reload the page and try again', code: 422 } }, 422]
+    const seen = serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ ...smtp, revision: 'r1' }, ...others] }, 200], [{ error: { message: 'down' } }, 500], [{ configurations: [theirs, ...others.map((b) => ({ ...b, revision: 'new' }))] }, 200]],
+      [`PUT ${CONFIGS}/smtp`]: [lost, lost, [theirs, 200]],
+    })
+    const el = await mount()
+    const save = async () => {
+      q(el, 'config-save').click()
+      await giveReason()
+      await settle()
+      await nextTick()
+    }
+    const reload = async () => {
+      q(el, 'config-reload').click()
+      await settle()
+      await nextTick()
+    }
+    await openTab(el, 'ssl')
+    q(el, 'config-ssl.enabled').click()
+    await nextTick()
+    const mine = q(el, 'config-ssl.enabled').getAttribute('aria-checked')
+    await openTab(el, 'smtp')
+    await type(q(el, 'config-smtp.host'), 'mine')
+    await save()
+
+    // Only on its own tab, and gone with what was changed.
+    await openTab(el, 'ssl')
+    expect(q(el, 'config-conflict')).toBeNull()
+    await openTab(el, 'smtp')
+    q(el, 'config-reset').click()
+    await nextTick()
+    expect(q(el, 'config-conflict')).toBeNull()
+
+    await type(q(el, 'config-smtp.host'), 'mine')
+    await save()
+    await reload()
+    expect(q(el, 'config-error').textContent.trim()).toBe('down')
+    expect(q(el, 'config-smtp.host').value).toBe('mine')
+    await reload()
+    expect(q(el, 'config-conflict')).toBeNull()
+    expect(q(el, 'config-smtp.host').value).toBe('theirs')
+    expect(q(el, 'config-save').disabled).toBe(true)
+    expect(document.activeElement).toBe(q(el, 'config-panel'))
+    await type(q(el, 'config-smtp.host'), 'after')
+    await save()
+    expect(JSON.parse(seen.at(-1).init.body).revision).toBe('r9')
+
+    // The other tab's change, and what it was made from, are as they were.
+    await openTab(el, 'ssl')
+    expect(q(el, 'config-ssl.enabled').getAttribute('aria-checked')).toBe(mine)
+    expect(q(el, 'config-save').disabled).toBe(false)
+  })
+
+  it('says a wrong number and a wrong address at their fields, and asks for no reason until they are right', async () => {
+    const s3 = { key: 's3', value: { endpoint: 'stored as it is', publicUrl: '', size: 5 } }
+    const seen = serve({ [`GET ${CONFIGS}`]: [[{ configurations: [s3] }, 200]], [`PUT ${CONFIGS}/s3`]: [[s3, 200]] })
+    const el = await mount()
+    const [endpoint, url, size] = ['endpoint', 'publicUrl', 'size'].map((k) => q(el, `config-s3.${k}`))
+    const leave = async (field) => {
+      field.dispatchEvent(new Event('change'))
+      await nextTick()
+    }
+    const errors = () => qa(el, 'field-error').map((e) => e.textContent)
+    await type(size, '12x')
+    expect(size.value, 'kept as typed').toBe('12x')
+    expect(errors(), 'not while it is typed').toEqual([])
+    await leave(size)
+    expect(errors()).toEqual(['Type a whole number, in digits only.'])
+    await type(size, '12')
+    expect(errors()).toEqual([])
+    await type(size, '')
+    await type(url, 'cdn.example.com')
+
+    q(el, 'config-save').click()
+    await nextTick()
+    expect(document.querySelector('[data-test="config-reason"]')).toBeNull()
+    expect(errors()).toEqual(['Type an address that starts with https:// or http://.', 'Type a whole number, in digits only.'])
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: Public URL, Size')
+    expect(document.activeElement).toBe(url)
+
+    for (const wrong of ['https://', 'ftp://a.example', 'https://a b']) {
+      await type(url, wrong)
+      await leave(url)
+      expect(url.getAttribute('aria-invalid'), wrong).toBe('true')
+    }
+    // One left as it is stored is not for this save.
+    await type(endpoint, 'x')
+    await type(endpoint, 'stored as it is')
+    await type(url, 'https://cdn.example.com/files')
+    await type(size, ' 12 ')
+    expect(q(el, 'wrong-fields')).toBeNull()
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    expect(JSON.parse(seen.at(-1).init.body).value).toEqual({ endpoint: 'stored as it is', publicUrl: 'https://cdn.example.com/files', size: 12 })
   })
 
   it('reads lists and numbers back, and resets an edit', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
     const el = await mount()
     await openTab(el, 'smtp')
-    await type(q(el, 'config-smtp.port'), '')
+    await type(q(el, 'config-smtp.port'), '0')
     expect(q(el, 'config-smtp.port').value).toBe('0')
     expect(q(el, 'config-reset').textContent.trim()).toBe('Cancel')
     expectButtonRow(q(el, 'sticky-actions'), { labels: ['Cancel', 'Save'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON })
@@ -593,7 +695,9 @@ describe('AdminConfigView', () => {
     expect(host.getAttribute('aria-invalid')).toBeNull()
 
     await save()
-    expect(q(el, 'config-error').textContent.trim()).toBe('SMTP, Host: it must be a host name.')
+    // Said at the field, and in the bar as a link to it.
+    expect(q(el, 'config-error')).toBeNull()
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: Host')
     expect(qa(el, 'field-error').map((e) => e.textContent)).toEqual(['It must be a host name.'])
     expect(host.getAttribute('aria-invalid')).toBe('true')
     expect(host.getAttribute('aria-describedby').split(' ')).toContain(q(el, 'field-error').id)
@@ -664,7 +768,7 @@ describe('AdminConfigView', () => {
     await giveReason()
     await settle()
     await nextTick()
-    expect(q(el, 'config-error').textContent.trim()).toBe('Sentry, DSN: it must be set.')
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: DSN')
     expect(q(el, 'config-sentry.dsn').getAttribute('aria-invalid')).toBe('true')
 
     // Another block's Cancel leaves the mark, its own takes it away.
@@ -680,7 +784,7 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-error')).toBeNull()
   })
 
-  it('takes the error at the top away with its tab', async () => {
+  it('says what a save was refused for on its own tab alone', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], [`PUT ${CONFIGS}/smtp`]: [[{ error: { message: 'smtp.host: it must be set', code: 422 } }, 422]] })
     const el = await mount()
     await openTab(el, 'smtp')
@@ -689,12 +793,12 @@ describe('AdminConfigView', () => {
     await giveReason()
     await settle()
     await nextTick()
-    expect(q(el, 'config-error').textContent.trim()).toBe('SMTP, Host: it must be set.')
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: Host')
     await openTab(el, 'ssl')
-    expect(q(el, 'config-error')).toBeNull()
+    expect(q(el, 'wrong-fields')).toBeNull()
     // Its field still says it.
     await openTab(el, 'smtp')
-    expect(q(el, 'config-error')).toBeNull()
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: Host')
     expect(q(el, 'field-error').textContent).toBe('It must be set.')
   })
 

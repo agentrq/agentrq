@@ -118,6 +118,7 @@ describe('the regions step of the setup', () => {
     serve({ list: [US, EU], saves: [[{ error: { message: 'regions.list[1].name: "" is not valid: it must be set' } }, 422], [{ error: { message: 'the config was changed meanwhile' } }, 409]] })
     const el = await mount(AdminSetupView)
     await type(q(el, 'config-regions.list.1.name'), '')
+    q(el, 'config-regions.list.1.name').dispatchEvent(new Event('change'))
     await click(q(el, 'setup-save'))
     await giveReason()
     await settle()

@@ -18,10 +18,17 @@ defineProps({
 })
 const open = defineModel('open', { type: Boolean, default: false })
 const bodyId = `entry-${useId()}`
+
+/** Opens for a link to a field in it, which waits for it: see goToField. */
+function reveal(event) {
+  if (open.value) return
+  open.value = true
+  event.preventDefault()
+}
 </script>
 
 <template>
-  <div data-test="settings-entry" class="border-t border-line first:border-t-0">
+  <div data-test="settings-entry" @reveal="reveal" class="border-t border-line first:border-t-0">
     <h4>
       <button type="button" data-test="settings-entry-toggle" :aria-expanded="open" :aria-controls="bodyId" @click="open = !open"
         class="group w-full min-h-11 py-2.5 flex items-center gap-3 rounded-md text-left outline-none hover:bg-gray-50 dark:hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25">

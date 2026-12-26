@@ -50,10 +50,10 @@
           </div>
 
           <div v-else class="flex flex-wrap items-center gap-2">
-            <div class="relative" :class="typeof fields[key] === 'number' || words(key).short ? 'w-28' : 'min-w-0 flex-1 basis-60 max-w-md'">
+            <div class="relative" :class="isNumber(fields, key) || words(key).short ? 'w-28' : 'min-w-0 flex-1 basis-60 max-w-md'">
               <input :id="f.id" :aria-describedby="[f.describedBy, words(key).unit && `${f.id}-unit`].filter(Boolean).join(' ') || undefined" :aria-invalid="f.invalid || undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(key)"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
-                @input="fields[key] = parse($event.target.value, fields[key], original[key])" spellcheck="false"
+                :inputmode="isNumber(fields, key) ? 'numeric' : undefined" @input="type(key, $event.target.value)" @change="mistakes.leave(fields, key)" spellcheck="false"
                 :class="[fieldClass(f.invalid), isSecret(key, fields[key]) && 'pr-10']" class="placeholder:text-quiet!" />
               <SecretRevealButton v-if="isSecret(key, fields[key])" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
                 :revealed="isRevealed(key)" :label="settingWords(key)" @toggle="toggle(key)" />
@@ -144,6 +144,7 @@ import { settingLabel as label, settingWords } from '../utils/settingName'
 import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
 import { fieldClass, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { configWords } from '../utils/adminConfigHelp'
+import { isNumber, typedNumber } from '../utils/configMistakes'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
 import { COPIED_MS } from '../composables/useMarkdownLinks'
@@ -171,8 +172,10 @@ const props = defineProps({
 
 // The setting the last save was refused for, { holder, field, message }.
 const refusal = inject('configRefusal', { value: null })
+// What is typed wrong, as the page can tell itself: useConfigMistakes.
+const mistakes = inject('configMistakes', { of: () => '', leave() {}, edit() {} })
 function refused(key) {
-  if (refusal.value?.holder !== props.fields || refusal.value.field !== key) return ''
+  if (refusal.value?.holder !== props.fields || refusal.value.field !== key) return mistakes.of(props.fields, key)
   const { message } = refusal.value
   return message.charAt(0).toUpperCase() + message.slice(1)
 }
@@ -212,7 +215,7 @@ function generate(key) {
 const LISTED_SECRETS = new Set(Object.entries(OWN_LISTS).flatMap(([path, l]) => l.secrets.map((k) => `${path}.${k}`)))
 
 /** A text setting that is a secret, by its name or its list: hidden until revealed. */
-const isSecret = (key, value) => typeof value !== 'number' && (isSecretSetting(key) || LISTED_SECRETS.has(settingPath(key)))
+const isSecret = (key, value) => typeof value !== 'number' && !isNumber(props.fields, key) && (isSecretSetting(key) || LISTED_SECRETS.has(settingPath(key)))
 
 /**
  * A setting's path with no list positions, as CONFIG_HELP and LISTS name it:
@@ -445,7 +448,6 @@ async function upload(key, event) {
 const inputId = (key) => `config-input-${props.path}.${key}`
 
 function inputType(key, value) {
-  if (typeof value === 'number') return 'number'
   return isSecret(key, value) && !isRevealed(key) ? 'password' : 'text'
 }
 
@@ -457,11 +459,16 @@ function shown(key) {
   return value ?? ''
 }
 
+// A number is typed as text: a number field drops what is none, and changes under the wheel.
+function type(key, text) {
+  mistakes.edit(props.fields, key)
+  props.fields[key] = isNumber(props.fields, key) ? typedNumber(props.fields, key, text, Boolean(words(key).empty)) : parse(text, props.fields[key], props.original[key])
+}
+
 /** Reads a field back as the type it had. */
 function parse(text, was, stored) {
   // Emptied, a secret that is set stays as it is.
   if (text === '' && stored === SECRET_MASK) return SECRET_MASK
-  if (typeof was === 'number') return text === '' ? 0 : Number(text)
   if (Array.isArray(was)) return text.split(',').map((s) => s.trim()).filter(Boolean)
   if (was === null && text === '') return null
   return text

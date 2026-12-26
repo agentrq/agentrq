@@ -4,9 +4,12 @@
 
 import { nextTick, provide, ref, watch } from 'vue'
 import { adminConfig } from '../addons'
+import { pathOf } from '../utils/configMistakes'
+import { goToField } from '../utils/forms'
 import { refusedSetting, settingPlace } from '../utils/settingName'
 
-const LISTS = { 'regions.list': { noun: 'region' }, ...adminConfig().lists }
+/** What an entry of each list is called, by the list's path. */
+export const LISTS = { 'regions.list': { noun: 'region' }, ...adminConfig().lists }
 
 /**
  * The setting the last save of a config block was refused for, marked at its
@@ -22,6 +25,12 @@ export function useConfigRefusal(draftOf) {
   })
 
   return {
+    /** Where the setting marked is now, in the block key: its path, or '' for none. */
+    path: (key) => {
+      const at = refusal.value?.path.startsWith(`${key}.`) && pathOf(refusal.value.holder, draftOf(key), key)
+      return at ? `${at}.${refusal.value.field}` : ''
+    },
+
     /**
      * Marks the setting the server's error for the block key names, and says it
      * in the page's own words, as "Europe, Name: it must be set."; '' when it
@@ -40,9 +49,7 @@ export function useConfigRefusal(draftOf) {
     async goTo() {
       const { path } = refusal.value
       await nextTick()
-      const field = document.getElementById(`config-input-${path}`)
-      field?.focus()
-      field?.scrollIntoView?.({ block: 'center' })
+      return goToField(`config-input-${path}`)
     },
 
     /** Takes the mark away, of any block or of the block key alone. */
