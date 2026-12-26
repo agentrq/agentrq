@@ -15,6 +15,12 @@ func FromClusterMemberEntityToClusterInstanceRowModel(m entity.ClusterMember, dr
 	return model.ClusterInstanceRow{InstanceID: m.ID, UpstreamAddr: m.UpstreamAddr, InternalAddr: m.InternalAddr, Draining: draining}
 }
 
+// FromClusterBeatModelToClusterBeatEntity is a beat's answer as the
+// controller judges it.
+func FromClusterBeatModelToClusterBeatEntity(b model.ClusterBeat) entity.ClusterBeat {
+	return entity.ClusterBeat(b)
+}
+
 // FromClusterMemberListsModelToClusterMembersEntity is a read of the lists
 // as the controller judges it.
 func FromClusterMemberListsModelToClusterMembersEntity(v model.ClusterMemberLists) entity.ClusterMembers {

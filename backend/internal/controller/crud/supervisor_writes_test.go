@@ -66,8 +66,11 @@ func supervisorWrites() map[string]supervisorWrite {
 		},
 		"respond": {
 			expect: func(e *testEnv, by func(context.Context)) {
-				message(e, by)
-				update(e, by)
+				e.idgen.EXPECT().NextID().Return(int64(101))
+				e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ model.Message, m model.Task, _ ...string) (model.Task, error) {
+					by(ctx)
+					return m, nil
+				})
 				e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 			},
 			call: func(e *testEnv, bySupervisor bool) error {

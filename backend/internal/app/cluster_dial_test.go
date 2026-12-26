@@ -253,7 +253,7 @@ func clusterAppIn(t *testing.T, w *clusterWorld, dsn, upstream string) *App {
 		cfg.Cluster = clusterBlock(freeAddr(t))
 		cfg.Cluster.UpstreamAddr = upstream
 		slackOn(cfg)
-	}))
+	}, keepingAccounts(t)))
 	if err != nil {
 		t.Fatal(err)
 	}

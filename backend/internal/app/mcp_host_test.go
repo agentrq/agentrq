@@ -19,7 +19,6 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
@@ -43,8 +42,8 @@ func mcpHostApp(t *testing.T, mcpHost string) (a *App, workspace int64, wsToken,
 		cfg.App.Domain = "example.com"
 		cfg.App.BaseURL = "https://agentrq.example.com"
 		cfg.MCP.Host = mcpHost
-	})
-	repo := base.New(a.db)
+	}, keepingAccounts(t))
+	repo := testRepo(a)
 	ctx := context.Background()
 	const user, ws = int64(4_320_001), int64(4_320_002)
 	if _, err := repo.CreateUser(ctx, model.User{ID: user, Email: "onehost@example.com", Name: "One host"}); err != nil {

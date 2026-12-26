@@ -140,6 +140,7 @@ func FromMessageModelToMessageEntity(msg model.Message) entity.Message {
 		AgentID:       msg.AgentID,
 		AgentModelID:  msg.AgentModelID,
 		AgentEffortID: msg.AgentEffortID,
+		ClientKey:     msg.ClientKey,
 	}
 }
 
