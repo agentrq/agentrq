@@ -362,7 +362,7 @@ func leftOut(v, def any) map[string]any {
 // AddOnsOn makes the settings the add-ons reading blocks took over their own,
 // but for those they refused and have run without, and records that they ran:
 // one that adopts nothing too, as a later release of it may. The others that
-// have run are off again.
+// have run and are turned off are off again.
 func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 	if len(blocks) == 0 && !c.ranBefore {
 		return nil
@@ -384,7 +384,11 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 			config[key] = known(block, yaml)
 		}
 		for _, block := range offAgain(state, blocks) {
-			state[block][ranKey] = adopted{Own: true, Off: true}
+			// One on that was not built, as for want of a license, was not
+			// turned off: held off later, the server would do its work for it.
+			if on, _ := config[block]["enabled"].(bool); !on && c.enabledEnv(block) == "" {
+				state[block][ranKey] = adopted{Own: true, Off: true}
+			}
 		}
 		// One that refuses what is stored loaded something else: another
 		// instance, still without its env var, has stored this since.

@@ -1417,6 +1417,37 @@ func TestAnAddOnOffAgainIsRecorded(t *testing.T) {
 	}
 }
 
+// One not running that is still turned on, by what is stored or by its env var,
+// keeps its record: only turning it off marks it off again.
+func TestAnAddOnOnButNotRunningStaysRecordedAsOn(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct{ yaml, env string }{
+		"by what is stored": {strings.Replace(authnBlock, "enabled: false", "enabled: true", 1), ""},
+		"by its env var":    {authnBlock, "AGENTRQ_AUTHN_ENABLED"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.env != "" {
+				t.Setenv(tc.env, "true")
+			}
+			db := testDB(t)
+			for _, on := range [][]string{{"authn"}, nil} {
+				c, err := New(Params{DB: dbConn{db}, Base: testBase(t, withGoogle+tc.yaml), Key: testKey, Check: func(config.Service) error { return nil },
+					AddOns: map[string]entity.AppConfigurationAddOn{"authn": {Name: "authn", EnabledEnv: tc.env}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				mustLoad(t, c)
+				if err := c.AddOnsOn(ctx, on); err != nil {
+					t.Fatal(err)
+				}
+				if got, want := plainRows(t, db)[adoptedKey], `{"authn":{"":{"own":true}}}`; got != want {
+					t.Fatalf("with %v running, adopted = %s, want %s", on, got, want)
+				}
+			}
+		})
+	}
+}
+
 // One that refuses the config now stored is not recorded as on, and the log
 // says so.
 func TestAnAddOnThatRefusesWhatIsStoredIsNotRecorded(t *testing.T) {

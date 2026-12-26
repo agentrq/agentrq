@@ -342,6 +342,16 @@ func (u *upgrade) servedOff(cfg Config) {
 	}
 }
 
+// stricter is a later release's Check: it refuses a's block whenever a is on.
+func stricter(a addon.AddOn) func(addon.Config) error {
+	return func(c addon.Config) error {
+		if on, _ := addon.Enabled(c, a); on {
+			return errors.New("a stricter release")
+		}
+		return nil
+	}
+}
+
 // What an admin saves while the add-on is off again, its variable gone, never
 // stops the server the variable is back for: the last one ran without it too.
 func TestTheVariableBackOverASettingSavedMeanwhile(t *testing.T) {
@@ -369,7 +379,7 @@ func TestTheVariableBackOverASettingSavedMeanwhile(t *testing.T) {
 			u.wantOn(cfg, false, true, authnEnv)
 			u.served(cfg)
 		})
-		linked[0].Check = func(addon.Config) error { return errors.New("a stricter release") }
+		linked[0].Check = stricter(linked[0])
 		u.start(bundledConfig, linked, func(cfg Config) {
 			if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil {
 				u.t.Error("the add-on that was on is held off")
@@ -379,18 +389,39 @@ func TestTheVariableBackOverASettingSavedMeanwhile(t *testing.T) {
 	})
 }
 
+// One the server could not build was not turned off: it has been on, and is
+// never held off, which would sign people in without it.
+func TestAnAddOnNotBuiltHasStillBeenOn(t *testing.T) {
+	linked := pickySwitched()
+	build := linked[0].Build
+	for name, why := range map[string]error{"license": addon.ErrNotLicensed, "dependency": addon.ErrDependencyOff} {
+		t.Run(name, func(t *testing.T) {
+			onEachDatabase(t, func(u *upgrade) {
+				u.t.Setenv(authnEnv, "true")
+				u.start(bundledConfig, linked, u.served)
+				linked[0].Build = func(addon.Host) (addon.Parts, error) { return addon.Parts{}, why }
+				defer func() { linked[0].Build = build }()
+				u.start(bundledConfig, linked, u.servedOff) // on, and not built
+				linked[0].Build = build
+				linked[0].Check = stricter(linked[0])
+				defer func() { linked[0].Check = pickySwitched()[0].Check }()
+				u.start(bundledConfig, linked, func(cfg Config) {
+					if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil {
+						u.t.Error("the add-on that was on is held off")
+					}
+				})
+			})
+		})
+	}
+}
+
 // So does a server that was not built with the add-on.
 func TestTheVariableAfterAServerWithoutTheAddOn(t *testing.T) {
 	linked := pickySwitched()
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv(authnEnv, "true")
 		u.start(bundledConfig, linked, u.served)
-		linked[0].Check = func(c addon.Config) error {
-			if on, _ := addon.Enabled(c, linked[0]); on {
-				return errors.New("a stricter release")
-			}
-			return nil
-		}
+		linked[0].Check = stricter(linked[0])
 		// One that never served, as on a port in use, tells nothing.
 		u.start(bundledConfig, nil, nil)
 		u.start(bundledConfig, linked, func(cfg Config) {
