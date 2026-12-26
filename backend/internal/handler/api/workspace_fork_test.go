@@ -36,6 +36,8 @@ type mockCrudWorkspaceFork struct {
 	forkIDs  []int64
 }
 
+func (*mockCrudWorkspaceFork) ForgetRestarts(context.Context, string, string, string) {}
+
 func (m *mockCrudWorkspaceFork) ForkWorkspace(_ context.Context, req entity.ForkWorkspaceRequest) (*entity.ForkWorkspaceResponse, error) {
 	m.forkGot = req
 	if m.err != nil {

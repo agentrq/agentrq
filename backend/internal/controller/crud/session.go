@@ -30,6 +30,9 @@ type SessionController interface {
 	StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error)
 	RecordStopAsked(ctx context.Context, userID, sessionID string)
 	StartedAgain(ctx context.Context, sessionID string) error
+	ClaimRestart(ctx context.Context, sessionID, holder string, hold time.Duration) (bool, error)
+	ReleaseRestart(ctx context.Context, sessionID, holder string)
+	ForgetRestarts(ctx context.Context, userID, workspaceID, agent string)
 	MarkStaleSessionsAway(ctx context.Context) (int64, error)
 	DeleteExpiredAwaySessions(ctx context.Context) (int64, error)
 	DeleteFinishedSessions(ctx context.Context) (int64, error)
@@ -155,11 +158,13 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 			}
 		}
 	}
-	status := req.Status
-	if req.Again {
-		status = machinerules.SessionAgain
+	var err error
+	if req.Again && req.EndedAt != nil {
+		err = c.repository.KeepSessionForRestart(ctx, id, req.MachineID, req.ExitCode, req.EndedAt.UTC(), req.Restored)
+	} else {
+		err = c.repository.UpdateSessionState(ctx, id, req.MachineID, req.Status, req.ExitCode, req.EndedAt, req.Restored)
 	}
-	if err := c.repository.UpdateSessionState(ctx, id, req.MachineID, status, req.ExitCode, req.EndedAt, req.Restored); err != nil {
+	if err != nil {
 		return err
 	}
 	if counted != nil {
@@ -389,24 +394,34 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 	var stale []model.Session
 	if req.TokenKey != "" {
 		var err error
-		if stale, err = c.repository.StaleSessions(ctx, req.MachineID, req.TokenKey); err != nil {
+		if stale, err = c.staleSessions(ctx, req.MachineID, req.UserID, req.TokenKey); err != nil {
 			return nil, err
 		}
 	}
-	startedAfter := time.Now().Add(-machinerules.StartGrace)
 	var ended []model.Session
 	for _, s := range stale {
-		if slices.Contains(req.Running, s.ID) || s.StopAsked || (s.Status == machinerules.SessionStarting && s.CreatedAt.After(startedAfter)) {
+		if slices.Contains(req.Running, s.ID) {
+			// The machine names it, so it runs, though that report was lost:
+			// kept as running, so that its end starts it again.
+			if s.Status == machinerules.SessionStarting {
+				if err := c.repository.UpdateSessionState(ctx, s.ID, s.MachineID, machinerules.SessionRunning, nil, nil, false); err != nil {
+					return nil, err
+				}
+			}
 			continue
 		}
-		if s.Status != machinerules.SessionAgain {
-			now := time.Now()
-			if err := c.repository.UpdateSessionState(ctx, s.ID, s.MachineID, machinerules.SessionAgain, nil, &now, false); err != nil {
+		// One never known to have run is left to end as any other.
+		if s.StopAsked || (s.Status != machinerules.SessionRunning && s.RestartAt == nil) {
+			continue
+		}
+		if s.RestartAt == nil {
+			if err := c.repository.KeepSessionForRestart(ctx, s.ID, s.MachineID, nil, time.Now().UTC(), false); err != nil {
 				return nil, err
 			}
 		}
 		ended = append(ended, s)
 	}
+	startedAfter := time.Now().Add(-machinerules.StartGrace)
 	if err := c.repository.ReconcileSessions(ctx, req.MachineID, req.Running, startedAfter); err != nil {
 		return nil, err
 	}
@@ -461,16 +476,24 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 	return out, nil
 }
 
+// restartWindow is how long an ended agent may still be started again: past
+// it, what its owner wanted of it then says little.
+const restartWindow = time.Hour
+
+func (c *controller) staleSessions(ctx context.Context, machineID, userID int64, tokenKey string) ([]model.Session, error) {
+	return c.repository.StaleSessions(ctx, machineID, userID, tokenKey, time.Now().UTC().Add(-restartWindow))
+}
+
 // StaleSession is the session, about to end on its machine, if it is to start
-// again: its token is signed with another secret than this server's, and
-// nobody asked it to stop. Nil otherwise.
+// again: it ran, its token is signed with another secret than this server's,
+// and nobody asked it to stop. Nil otherwise.
 func (c *controller) StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error) {
-	stale, err := c.repository.StaleSessions(ctx, req.MachineID, req.TokenKey)
+	stale, err := c.staleSessions(ctx, req.MachineID, req.UserID, req.TokenKey)
 	if err != nil {
 		return nil, err
 	}
 	for _, s := range stale {
-		if s.ID == req.SessionID && !s.StopAsked {
+		if s.ID == req.SessionID && !s.StopAsked && (s.Status == machinerules.SessionRunning || s.RestartAt != nil) {
 			v := toSessionView(s)
 			return &v, nil
 		}
@@ -482,6 +505,36 @@ func (c *controller) StaleSession(ctx context.Context, req entity.StaleSessionRe
 // be.
 func (c *controller) StartedAgain(ctx context.Context, sessionID string) error {
 	return c.repository.DeleteSessionStartedAgain(ctx, monoflake.IDFromBase62(sessionID).Int64())
+}
+
+// ClaimRestart reports whether holder may start the session's agent now, and
+// keeps others from it for hold. It may not once the session is forgotten.
+func (c *controller) ClaimRestart(ctx context.Context, sessionID, holder string, hold time.Duration) (bool, error) {
+	now := time.Now().UTC()
+	return c.repository.ClaimRestart(ctx, monoflake.IDFromBase62(sessionID).Int64(), holder, now, now.Add(hold))
+}
+
+// ReleaseRestart gives a claim up. Best effort: it runs out by itself.
+func (c *controller) ReleaseRestart(ctx context.Context, sessionID, holder string) {
+	if err := c.repository.ReleaseRestart(ctx, monoflake.IDFromBase62(sessionID).Int64(), holder); err != nil {
+		zlog.Warn().Err(err).Str("session", sessionID).Msg("[session] could not give up starting it again")
+	}
+}
+
+// ForgetRestarts drops the workspace's agents waiting to be started again:
+// somebody stopped them, or started one in their place. agent names one, as in
+// entity.SessionAgent; blank, every one. Best effort, like a stop.
+func (c *controller) ForgetRestarts(ctx context.Context, userID, workspaceID, agent string) {
+	waiting, err := c.repository.RestartingSessions(ctx, monoflake.IDFromBase62(workspaceID).Int64(), monoflake.IDFromBase62(userID).Int64())
+	for _, s := range waiting {
+		if agent != "" && !toSessionView(s).RunsAgent(agent) {
+			continue
+		}
+		err = errors.Join(err, c.repository.DeleteSessionStartedAgain(ctx, s.ID))
+	}
+	if err != nil {
+		zlog.Warn().Err(err).Str("workspace_id", workspaceID).Msg("[session] could not forget the agents waiting to be started again")
+	}
 }
 
 // RecordStopAsked keeps that somebody asked a session to stop, before its

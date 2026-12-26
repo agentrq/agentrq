@@ -1218,7 +1218,7 @@ func newLauncher(cfg Config, d hosts.Deployment, c agentlaunch.Crud, agents agen
 		Machines: machines,
 		Tokens:   tokens,
 		URLs:     d,
-		TokenKey: security.SecretFingerprint(cfg.Auth.MCPJWTSecret),
+		TokenKey: security.SecretFingerprint(cfg.Auth.SecretsEncryptionKey, cfg.Auth.MCPJWTSecret),
 		// Only v1 exists on this server yet; v2 stays off.
 		ACPEnabled: func(v string) bool { return v == "1" },
 		License:    cfg.LicenseSvc,

@@ -351,13 +351,20 @@ func TestANewServerIsNotGivenSecrets(t *testing.T) {
 }
 
 // It is yaml's until one is stored, then the stored one whatever yaml says.
-func TestSecret(t *testing.T) {
+func TestStored(t *testing.T) {
 	db := testDB(t)
 	c := newTestController(t, db, testBase(t, secretsYAML("own-1", "own-2")), nil)
 	read := func(want string) {
 		t.Helper()
-		if got, err := c.Secret(t.Context(), "auth", "mcpJwtSecret"); err != nil || got != want {
-			t.Errorf("Secret = %q, %v; want %q", got, err, want)
+		stored, err := c.Stored(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var auth struct {
+			MCPJWTSecret string `yaml:"mcpJwtSecret"`
+		}
+		if err := stored.Populate("auth", &auth); err != nil || auth.MCPJWTSecret != want {
+			t.Errorf("stored %q, %v; want %q", auth.MCPJWTSecret, err, want)
 		}
 	}
 	read("own-2")
@@ -368,7 +375,7 @@ func TestSecret(t *testing.T) {
 	if err := db.Migrator().DropTable(&model.AppConfiguration{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Secret(t.Context(), "auth", "mcpJwtSecret"); err == nil {
+	if _, err := c.Stored(t.Context()); err == nil {
 		t.Error("read without a table")
 	}
 }

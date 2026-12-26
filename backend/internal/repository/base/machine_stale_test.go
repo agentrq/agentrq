@@ -6,18 +6,26 @@ package base
 
 import (
 	"context"
+	"errors"
 	"reflect"
-	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// Only a machine's running agents with the key of another secret are stale,
-// and a session with no key gets the one stored now.
+// Only a machine's own account's agents with the key of another secret are
+// stale, and a session with no key gets the one stored now.
 func TestStaleSessions(t *testing.T) {
 	db, repo := machineDB(t)
 	ctx := context.Background()
+	now := time.Now().UTC()
+	recent, old := now.Add(-time.Minute), now.Add(-2*time.Hour)
 	rows := []model.Session{
 		{ID: 1, MachineID: 7, UserID: 5, Status: "running", Kind: "claude-code"},
 		{ID: 2, MachineID: 7, UserID: 5, Status: "running", Kind: "claude-code", TokenKey: "new"},
@@ -26,7 +34,9 @@ func TestStaleSessions(t *testing.T) {
 		{ID: 5, MachineID: 8, UserID: 5, Status: "running", Kind: "claude-code", TokenKey: "former"},
 		{ID: 6, MachineID: 7, UserID: 5, Status: "running", Kind: "acp-gateway"},
 		{ID: 7, MachineID: 7, UserID: 5, Status: "starting", Kind: "claude-code", TokenKey: "former"},
-		{ID: 8, MachineID: 7, UserID: 5, Status: "again", Kind: "claude-code", TokenKey: "former"},
+		{ID: 8, MachineID: 7, UserID: 5, Status: "away", Kind: "claude-code", TokenKey: "former", RestartAt: &recent},
+		{ID: 9, MachineID: 7, UserID: 5, Status: "away", Kind: "claude-code", TokenKey: "former", RestartAt: &old},
+		{ID: 10, MachineID: 7, UserID: 6, Status: "running", Kind: "claude-code", TokenKey: "former"},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -37,7 +47,7 @@ func TestStaleSessions(t *testing.T) {
 	}
 	stale := func() []int64 {
 		t.Helper()
-		got, err := repo.StaleSessions(ctx, 7, "new")
+		got, err := repo.StaleSessions(ctx, 7, 5, "new", now.Add(-time.Hour))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,25 +67,135 @@ func TestStaleSessions(t *testing.T) {
 		t.Errorf("stale: %v", got)
 	}
 
-	// One about to be started again runs nowhere, and goes once it is.
-	if shown, err := repo.ListSessionsByMachine(ctx, 7, 5); err != nil || slices.ContainsFunc(shown, func(s model.Session) bool { return s.ID == 8 }) {
+	// Another account's first: the mark is never taken off.
+	for _, asked := range []struct {
+		user int64
+		want bool
+	}{{6, false}, {5, true}} {
+		if err := repo.RecordStopAsked(ctx, 1, asked.user); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := repo.GetSession(ctx, 1, 5); err != nil || s.StopAsked != asked.want {
+			t.Errorf("asked by account %d: %+v, %v", asked.user, s.StopAsked, err)
+		}
+	}
+}
+
+// A kept session is away, so a release that knows nothing of it forgets it: it
+// is shown nowhere, outlives the machine's next report, and is never resumed.
+func TestSessionKeptForRestart(t *testing.T) {
+	db, repo := machineDB(t)
+	ctx := context.Background()
+	rows := []model.Session{
+		{ID: 1, MachineID: 7, UserID: 5, WorkspaceID: 30, Status: "running", Kind: "claude-code"},
+		{ID: 2, MachineID: 7, UserID: 5, WorkspaceID: 30, Status: "running", Kind: "claude-code"},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	first, code := time.Now().UTC().Add(-time.Minute).Truncate(time.Second), 3
+	if err := repo.KeepSessionForRestart(ctx, 1, 8, nil, first, false); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := repo.GetSession(ctx, 1, 5); s.RestartAt != nil {
+		t.Error("another machine kept it")
+	}
+	if err := repo.KeepSessionForRestart(ctx, 1, 7, &code, first, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.KeepSessionForRestart(ctx, 1, 7, nil, first.Add(time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	s, err := repo.GetSession(ctx, 1, 5)
+	if err != nil || s.Status != "away" || s.RestartAt == nil || !s.RestartAt.Equal(first) || s.ExitCode == nil || *s.ExitCode != 3 || !s.Restored {
+		t.Errorf("kept as %+v, %v", s, err)
+	}
+	if shown, err := repo.ListSessionsByMachine(ctx, 7, 5); err != nil || len(shown) != 1 {
 		t.Errorf("the machine shows %+v, %v", shown, err)
 	}
-	for _, id := range []int64{7, 8} {
+	if moved, err := repo.ResumeSession(ctx, 1, 7); err != nil || moved {
+		t.Errorf("resumed: %v, %v", moved, err)
+	}
+	if err := repo.ReconcileSessions(ctx, 7, []int64{2}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, err := repo.RestartingSessions(ctx, 30, 5); err != nil || len(waiting) != 1 || waiting[0].ID != 1 {
+		t.Errorf("waiting: %+v, %v", waiting, err)
+	}
+	if waiting, err := repo.RestartingSessions(ctx, 30, 6); err != nil || len(waiting) != 0 {
+		t.Errorf("another account's: %+v, %v", waiting, err)
+	}
+	// Only a kept one is deleted as started again.
+	for _, id := range []int64{1, 2} {
 		if err := repo.DeleteSessionStartedAgain(ctx, id); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := stale(); !reflect.DeepEqual(got, []int64{1, 6, 7}) {
-		t.Errorf("left: %v", got)
+	if _, err := repo.GetSession(ctx, 1, 5); !errors.Is(err, ErrNotFound) {
+		t.Errorf("still there: %v", err)
 	}
+	if _, err := repo.GetSession(ctx, 2, 5); err != nil {
+		t.Errorf("a running one went: %v", err)
+	}
+}
 
-	for user, want := range map[int64]bool{6: false, 5: true} {
-		if err := repo.RecordStopAsked(ctx, 1, user); err != nil {
-			t.Fatal(err)
+// Of several instances asking at once one starts the agent, until its claim
+// runs out or is given up.
+func TestClaimRestart(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		claimRestart(t, db, repo)
+	})
+}
+
+func claimRestart(t *testing.T, db *gorm.DB, repo Repository) {
+	ctx := context.Background()
+	if err := db.AutoMigrate(&model.Session{}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	rows := []model.Session{
+		{ID: 1, MachineID: 7, UserID: 5, Status: "away", Kind: "claude-code", RestartAt: &now},
+		{ID: 2, MachineID: 7, UserID: 5, Status: "running", Kind: "claude-code"},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	claim := func(id int64, holder string, at time.Time) bool {
+		held, err := repo.ClaimRestart(ctx, id, holder, at, at.Add(time.Minute))
+		if err != nil {
+			t.Error(err)
 		}
-		if s, err := repo.GetSession(ctx, 1, 5); err != nil || s.StopAsked != want {
-			t.Errorf("asked by account %d: %+v, %v", user, s.StopAsked, err)
-		}
+		return held
+	}
+	var wg sync.WaitGroup
+	var held atomic.Int32
+	for i := range 8 {
+		wg.Go(func() {
+			if claim(1, "instance-"+strconv.Itoa(i), now) {
+				held.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if held.Load() != 1 {
+		t.Fatalf("%d instances have it", held.Load())
+	}
+	if err := repo.ReleaseRestart(ctx, 1, "nobody"); err != nil {
+		t.Fatal(err)
+	}
+	if claim(1, "late", now.Add(30*time.Second)) {
+		t.Error("taken while held")
+	}
+	if !claim(1, "late", now.Add(2*time.Minute)) || !claim(1, "late", now.Add(2*time.Minute)) {
+		t.Error("a claim that ran out is not taken, or not renewed")
+	}
+	if err := repo.ReleaseRestart(ctx, 1, "late"); err != nil {
+		t.Fatal(err)
+	}
+	if !claim(1, "next", now) {
+		t.Error("a claim given up is not taken")
+	}
+	if claim(2, "next", now) || claim(3, "next", now) {
+		t.Error("claimed one that is not waiting")
 	}
 }

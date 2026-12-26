@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/mustafaturan/monoflake"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -23,33 +25,42 @@ import (
 type startAgain struct {
 	// key is the fingerprint of the secret this process signs with.
 	key string
-	// secret reads the stored one.
-	secret func(ctx context.Context) (string, error)
-	launch func(ctx context.Context, userID string, s entity.SessionView) error
-	// starting are the sessions a launch is under way for, by id: each
-	// heartbeat names them until it is settled.
-	starting sync.Map
+	// fingerprint and secret give the stored one's.
+	fingerprint func(secret string) string
+	secret      func(ctx context.Context) (string, error)
+	launch      func(ctx context.Context, userID string, s entity.SessionView) error
+	// stopped are the sessions whose stop is in the audit log, by id: each
+	// report names them until they end.
+	stopped sync.Map
 }
 
-// secretReader is the part of appconfig.Controller that reads one secret.
-type secretReader interface {
-	Secret(ctx context.Context, block, field string) (string, error)
+// storedConfig is the part of appconfig.Controller that reads what is stored.
+type storedConfig interface {
+	Stored(ctx context.Context) (config.Service, error)
 }
 
-func agentSecret(ctx context.Context, c secretReader) (string, error) {
-	return c.Secret(ctx, "auth", "mcpJwtSecret")
+// agentSecret is the stored secret, read as the server's own is at its start.
+func agentSecret(ctx context.Context, c storedConfig) (string, error) {
+	stored, err := c.Stored(ctx)
+	if err != nil {
+		return "", err
+	}
+	var cfg Config
+	err = stored.Populate("auth", &cfg.Auth)
+	return cfg.Auth.MCPJWTSecret, err
 }
 
 // keepTokenKeys notes which secret the sessions with no note of it were
-// signed with: the stored one, so before Load replaces that.
-func keepTokenKeys(ctx context.Context, c secretReader, repo interface {
+// signed with: the stored one, so before Load replaces that. key is the one
+// the config is encrypted with.
+func keepTokenKeys(ctx context.Context, c storedConfig, key string, repo interface {
 	FillSessionTokenKeys(ctx context.Context, tokenKey string) error
 }) error {
 	secret, err := agentSecret(ctx, c)
 	if err != nil {
 		return err
 	}
-	return repo.FillSessionTokenKeys(ctx, security.SecretFingerprint(secret))
+	return repo.FillSessionTokenKeys(ctx, security.SecretFingerprint(key, secret))
 }
 
 // newStartAgain is nil on a server without a stored config.
@@ -57,10 +68,14 @@ func newStartAgain(cfg Config, launch func(context.Context, string, entity.Sessi
 	if cfg.AppConfig == nil {
 		return nil
 	}
+	fingerprint := func(secret string) string {
+		return security.SecretFingerprint(cfg.Auth.SecretsEncryptionKey, secret)
+	}
 	return &startAgain{
-		key:    security.SecretFingerprint(cfg.Auth.MCPJWTSecret),
-		secret: func(ctx context.Context) (string, error) { return agentSecret(ctx, cfg.AppConfig) },
-		launch: launch,
+		key:         fingerprint(cfg.Auth.MCPJWTSecret),
+		fingerprint: fingerprint,
+		secret:      func(ctx context.Context) (string, error) { return agentSecret(ctx, cfg.AppConfig) },
+		launch:      launch,
 	}
 }
 
@@ -80,50 +95,42 @@ func (a *startAgain) inUse(ctx context.Context) bool {
 		zlog.Warn().Err(err).Msg("[machine] could not read whether the agents' secret is the stored one")
 		return false
 	}
-	return security.SecretFingerprint(secret) == a.key
+	return a.fingerprint(secret) == a.key
 }
 
-// ended is the session, about to be recorded as ended, if it is to start
-// again.
-func (a *startAgain) ended(ctx context.Context, rec daemonRecorder, id machine.Identity, sessionID int64) *entity.SessionView {
+// ended is the session, about to be recorded as ended, if its row is to be
+// kept to start it again.
+func (a *startAgain) ended(ctx context.Context, rec daemonRecorder, id machine.Identity, sessionID int64) (*entity.SessionView, error) {
 	if a == nil {
-		return nil
+		return nil, nil
 	}
-	s, err := rec.StaleSession(ctx, entity.StaleSessionRequest{MachineID: id.MachineID, SessionID: sessionID, TokenKey: a.key})
-	if err != nil {
-		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not read whether the session starts again")
-		return nil
-	}
-	if s == nil || !a.inUse(ctx) {
-		return nil
-	}
-	return s
+	return rec.StaleSession(ctx, entity.StaleSessionRequest{MachineID: id.MachineID, UserID: id.UserID, SessionID: sessionID, TokenKey: a.key})
 }
 
 // start launches an ended session's agent again, without holding up the
-// machine's socket. A failure is said where a failed launch is.
-// The session's row goes only after that, so a server stopped in between does
-// it at its next start.
+// machine's socket. A failure is said where a failed launch is. The session's
+// row goes only once it is started or cannot be, so a server stopped in between
+// does it later. Called again at each heartbeat until then: launch lets one
+// call through.
 func (a *startAgain) start(rec daemonRecorder, id machine.Identity, s entity.SessionView, notify notifier) {
-	if _, under := a.starting.LoadOrStore(s.ID, true); under {
-		return
-	}
 	go func() {
-		defer a.starting.Delete(s.ID)
-		defer startedAgain(context.Background(), rec, s)
 		line := zlog.With().Int64("machine_id", id.MachineID).Str("session", s.ID).Str("workspace_id", s.WorkspaceID).Logger()
-		if err := a.launch(context.Background(), monoflake.ID(id.UserID).String(), s); err != nil {
+		err := a.launch(context.Background(), monoflake.ID(id.UserID).String(), s)
+		switch {
+		case err == entity.ErrStartLater: // another has it, or the machine has gone
+			return
+		case errors.Is(err, entity.ErrStartLater):
+			line.Warn().Err(err).Msg("[machine] could not start an agent again yet")
+			return
+		case err != nil:
 			line.Error().Err(err).Msg("[machine] could not start an agent again after the secret was replaced: start it from its workspace")
 			announceSession(notify, id, entity.UpdateSessionStateRequest{SessionID: s.ID},
 				wire.SessionState{State: machine.SessionFailed, Kind: s.Kind, Error: "the agent could not be started again: " + err.Error()})
-			return
+		default:
+			line.Info().Msg("[machine] started an agent again, with a token signed with the new secret")
 		}
-		line.Info().Msg("[machine] started an agent again, with a token signed with the new secret")
+		if err := rec.StartedAgain(context.Background(), s.ID); err != nil {
+			zlog.Warn().Err(err).Str("session", s.ID).Msg("[machine] could not forget a session that was started again")
+		}
 	}()
-}
-
-func startedAgain(ctx context.Context, rec daemonRecorder, s entity.SessionView) {
-	if err := rec.StartedAgain(ctx, s.ID); err != nil {
-		zlog.Warn().Err(err).Str("session", s.ID).Msg("[machine] could not forget a session that was started again")
-	}
 }

@@ -192,10 +192,9 @@ func (r *repository) GetSession(ctx context.Context, id, userID int64) (model.Se
 func (r *repository) ListSessionsByMachine(ctx context.Context, machineID, userID int64) ([]model.Session, error) {
 	var out []model.Session
 	// An away session is left out: the page answers "what is running here",
-	// and the machine has not said so for half an hour. Nor is one that has ended
-	// and is about to be started again. A sign-in is the
+	// and the machine has not said so for half an hour. A sign-in is the
 	// dialog's that started it, and is no agent running here.
-	err := r.conn(ctx).Where("machine_id = ? AND user_id = ? AND status NOT IN ? AND kind <> ?", machineID, userID, []string{"away", "again"}, model.SessionKindACPLogin).
+	err := r.conn(ctx).Where("machine_id = ? AND user_id = ? AND status <> ? AND kind <> ?", machineID, userID, "away", model.SessionKindACPLogin).
 		Order("created_at DESC").Find(&out).Error
 	return out, err
 }
@@ -484,10 +483,12 @@ func (r *repository) DeleteFinishedSessions(ctx context.Context) (int64, error) 
 // A session still starting since startedAfter is kept: the heartbeat may have
 // been sent before the daemon heard of it.
 //
+// One kept for its agent to be started again stays.
+//
 // Scoped to one machine, so a daemon can only ever correct its own rows.
 func (r *repository) ReconcileSessions(ctx context.Context, machineID int64, running []int64, startedAfter time.Time) error {
 	q := r.conn(ctx).
-		Where("machine_id = ? AND status IN ?", machineID, []string{"starting", "running", "away"}).
+		Where("machine_id = ? AND status IN ? AND restart_at IS NULL", machineID, []string{"starting", "running", "away"}).
 		Where("NOT (status = ? AND created_at > ?)", "starting", startedAfter)
 	if len(running) > 0 {
 		q = q.Where("id NOT IN ?", running)
@@ -509,21 +510,59 @@ func (r *repository) SessionsOnMachine(ctx context.Context, machineID int64, ids
 	return out, err
 }
 
-// StaleSessions are a machine's live agents whose token is signed with
-// another secret than tokenKey's. One with no key is left out: nobody knows.
-// One still starting counts: the report that it runs can be lost. So does one
-// that has ended and has yet to be started again.
-func (r *repository) StaleSessions(ctx context.Context, machineID int64, tokenKey string) ([]model.Session, error) {
+// StaleSessions are a machine's agents whose token is signed with another
+// secret than tokenKey's: the live ones, and those that have ended since since
+// and have yet to be started again. One with no key is left out: nobody knows.
+func (r *repository) StaleSessions(ctx context.Context, machineID, userID int64, tokenKey string, since time.Time) ([]model.Session, error) {
 	var out []model.Session
-	err := r.conn(ctx).Where("machine_id = ? AND status IN ? AND kind <> ? AND token_key <> '' AND token_key <> ?",
-		machineID, []string{"starting", "running", "again"}, model.SessionKindACPLogin, tokenKey).Order("id").Find(&out).Error
+	err := r.conn(ctx).Where("machine_id = ? AND user_id = ? AND kind <> ? AND token_key <> '' AND token_key <> ?",
+		machineID, userID, model.SessionKindACPLogin, tokenKey).
+		Where("status IN ? OR restart_at > ?", []string{"starting", "running"}, since).
+		Order("id").Find(&out).Error
 	return out, err
+}
+
+// KeepSessionForRestart ends a session and keeps its row until its agent has
+// been started again. The first time it is kept stands.
+func (r *repository) KeepSessionForRestart(ctx context.Context, id, machineID int64, exitCode *int, endedAt time.Time, restored bool) error {
+	fields := map[string]any{"status": "away", "ended_at": endedAt, "updated_at": time.Now(),
+		"restart_at": gorm.Expr("COALESCE(restart_at, ?)", endedAt)}
+	if exitCode != nil {
+		fields["exit_code"] = *exitCode
+	}
+	if restored {
+		fields["restored"] = true
+	}
+	return r.conn(ctx).Model(&model.Session{}).Where("id = ? AND machine_id = ?", id, machineID).Updates(fields).Error
+}
+
+// RestartingSessions are a workspace's agents waiting to be started again.
+func (r *repository) RestartingSessions(ctx context.Context, workspaceID, userID int64) ([]model.Session, error) {
+	var out []model.Session
+	err := r.conn(ctx).Where("workspace_id = ? AND user_id = ? AND restart_at IS NOT NULL", workspaceID, userID).Find(&out).Error
+	return out, err
+}
+
+// ClaimRestart takes, or keeps, the starting of a session's agent until until,
+// and says whether holder has it. One statement, so of several instances one
+// gets it. It has none once the row is gone.
+func (r *repository) ClaimRestart(ctx context.Context, id int64, holder string, now, until time.Time) (bool, error) {
+	res := r.conn(ctx).Model(&model.Session{}).
+		Where("id = ? AND restart_at IS NOT NULL AND (restart_claim = ? OR restart_until IS NULL OR restart_until < ?)", id, holder, now).
+		UpdateColumns(map[string]any{"restart_claim": holder, "restart_until": until})
+	return res.RowsAffected == 1, res.Error
+}
+
+// ReleaseRestart lets anyone claim at once what holder had.
+func (r *repository) ReleaseRestart(ctx context.Context, id int64, holder string) error {
+	return r.conn(ctx).Model(&model.Session{}).Where("id = ? AND restart_claim = ?", id, holder).
+		UpdateColumns(map[string]any{"restart_claim": "", "restart_until": nil}).Error
 }
 
 // DeleteSessionStartedAgain forgets a session kept for its agent to be started
 // again.
 func (r *repository) DeleteSessionStartedAgain(ctx context.Context, id int64) error {
-	return r.conn(ctx).Where("id = ? AND status = ?", id, "again").Delete(&model.Session{}).Error
+	return r.conn(ctx).Where("id = ? AND restart_at IS NOT NULL", id).Delete(&model.Session{}).Error
 }
 
 // FillSessionTokenKeys gives the sessions from before the key was kept, and
@@ -544,7 +583,7 @@ func (r *repository) RecordStopAsked(ctx context.Context, id, userID int64) erro
 // resume one.
 func (r *repository) ResumeSession(ctx context.Context, id, machineID int64) (bool, error) {
 	res := r.conn(ctx).Model(&model.Session{}).
-		Where("id = ? AND machine_id = ? AND status = ?", id, machineID, "away").
+		Where("id = ? AND machine_id = ? AND status = ? AND restart_at IS NULL", id, machineID, "away").
 		Updates(map[string]any{"status": "running", "updated_at": time.Now()})
 	return res.RowsAffected == 1, res.Error
 }
@@ -564,14 +603,13 @@ func (r *repository) MarkStaleSessionsAway(ctx context.Context, seenBefore time.
 	return res.RowsAffected, res.Error
 }
 
-// DeleteExpiredAwaySessions deletes the away sessions, and those still waiting
-// for their agent to be started again, marked before
+// DeleteExpiredAwaySessions deletes the away sessions marked before
 // awayBefore, or whose machine is gone, and says how many it deleted. A
 // machine waking after that has its agents stopped.
 func (r *repository) DeleteExpiredAwaySessions(ctx context.Context, awayBefore time.Time) (int64, error) {
 	machines := r.conn(ctx).Model(&model.Machine{}).Select("id")
 	res := r.conn(ctx).
-		Where("status IN ? AND (updated_at < ? OR machine_id NOT IN (?))", []string{"away", "again"}, awayBefore, machines).
+		Where("status = ? AND (updated_at < ? OR machine_id NOT IN (?))", "away", awayBefore, machines).
 		Delete(&model.Session{})
 	return res.RowsAffected, res.Error
 }

@@ -2874,6 +2874,7 @@ type (
 	// again. MachineID is the socket's, TokenKey as in ReconcileSessions.
 	StaleSessionRequest struct {
 		MachineID int64
+		UserID    int64
 		SessionID int64
 		TokenKey  string
 	}
@@ -3287,6 +3288,9 @@ const (
 	ErrLaunchUnavailable err = "machine connections are not available"
 	// ErrLaunchUnreachable: the start request could not be sent.
 	ErrLaunchUnreachable err = "machine could not be reached"
+	// ErrStartLater: an agent is not started again now, and its session is
+	// kept for a later connection of its machine to ask.
+	ErrStartLater err = "the agent is started again later"
 )
 
 // Kinds of AgentSignInWay.

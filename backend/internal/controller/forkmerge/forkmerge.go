@@ -49,6 +49,7 @@ type (
 		GetSession(ctx context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error)
 		MergeFork(ctx context.Context, req entity.MergeForkRequest) (*entity.MergeForkResponse, error)
 		RecordStopAsked(ctx context.Context, userID, sessionID string)
+		ForgetRestarts(ctx context.Context, userID, workspaceID, agent string)
 	}
 
 	// Servers holds the workspaces' MCP servers; the fork's goes with it.
@@ -148,6 +149,7 @@ func (m *Merger) folderMachines(ctx context.Context, rq entity.MergeForkRequest)
 // to say each is dead. Merging with one alive would leave it working, with its
 // token on disk, for a workspace that no longer exists.
 func (m *Merger) stopAgent(ctx context.Context, rq entity.MergeForkRequest) error {
+	m.Crud.ForgetRestarts(ctx, rq.UserID, monoflake.ID(rq.WorkspaceID).String(), "")
 	active, err := m.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
 		UserID:      rq.UserID,
 		WorkspaceID: monoflake.ID(rq.WorkspaceID).String(),

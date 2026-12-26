@@ -65,9 +65,9 @@ type (
 		// a new server whose secrets are blank or an example from a guide, and
 		// gives one that has run before new ones.
 		Load(ctx context.Context) (config.Service, error)
-		// Secret is the stored setting field of block, or yaml's where none
-		// is stored yet. Never shown to anybody.
-		Secret(ctx context.Context, block, field string) (string, error)
+		// Stored is the yaml config with the stored blocks laid over it, as
+		// they are: nothing is seeded or brought up to date.
+		Stored(ctx context.Context) (config.Service, error)
 		// AddOnsOn records that the server runs with the add-ons reading
 		// blocks on: from here on Load leaves what they adopted as it is.
 		AddOnsOn(ctx context.Context, blocks []string) error
@@ -188,27 +188,15 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 		zlog.Warn().Str("block", block).Str("env", c.enabledEnv(block)).Str("reason", reason).
 			Msg("config: the add-on the env var turns on refuses its settings: the server starts without it")
 	}
+	return c.Stored(ctx)
+}
+
+func (c *controller) Stored(ctx context.Context) (config.Service, error) {
 	_, stored, err := c.stored(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return c.overlay(stored)
-}
-
-func (c *controller) Secret(ctx context.Context, block, field string) (string, error) {
-	_, stored, err := c.stored(ctx)
-	if err != nil {
-		return "", err
-	}
-	values, err := c.yamlBlock(block)
-	if err != nil {
-		return "", err
-	}
-	if val, ok := stored[block]; ok {
-		values, _ = decodeObject(val) // stored has read it
-	}
-	secret, _ := values[field].(string)
-	return secret, nil
 }
 
 // settled is upToDate with the add-ons held back that would stop the start: the

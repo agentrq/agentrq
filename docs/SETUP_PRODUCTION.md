@@ -489,12 +489,12 @@ To replace one yourself, or both at once (if the admin pages are closed, set
 | MCP clients that signed in | Nothing to do | Sign in again. If the client is refused with `invalid redirect_uri`, as hosted ones are, remove it there and add it again |
 | MCP clients and scripts with a workspace token in their config | Nothing to do | Put a new token there, from the workspace |
 
-An agent that cannot start again, such as one whose workspace has no folder any
-more, is named in the server's log by its workspace id with
-`could not start an agent again`: start it from its workspace. One that was
-launched before v0.29.0 comes back with its model and effort, and with the
-defaults for its mode and auto-compact window, which earlier releases did not
-keep.
+The server tries for an hour. An agent it cannot start again, such as one
+whose workspace has no folder any more, is named in the server's log by its
+workspace id with `could not start an agent again after`: start it from its
+workspace. One that was launched by an earlier release comes back with its
+model and effort, and with the defaults for its mode and auto-compact window,
+which that release did not keep.
 
 A rollback of the config never brings back a secret that is blank or from a
 guide: it keeps the one in use.

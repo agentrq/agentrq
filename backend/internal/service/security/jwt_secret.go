@@ -32,9 +32,11 @@ func UsableJWTSecret(secret string) bool {
 }
 
 // SecretFingerprint tells one secret from another without holding it, to
-// know later which one a token was signed with.
-func SecretFingerprint(secret string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte("agentrq token key"))
+// know later which one a token was signed with. It is kept in the database, so
+// it is keyed with key, which never is: without it no guess at secret can be
+// checked against it.
+func SecretFingerprint(key, secret string) string {
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte("agentrq token key\x00" + secret))
 	return hex.EncodeToString(mac.Sum(nil)[:8])
 }

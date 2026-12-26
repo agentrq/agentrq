@@ -11,6 +11,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"slices"
 	"testing"
+	"time"
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -29,6 +30,11 @@ var (
 // fakeCrud answers what a launch or a stop reads, and keeps what it writes.
 type fakeCrud struct {
 	stopAsked    []string
+	forgotten    []string // workspace/agent, in order
+	claims       []string // the holders that asked for a session
+	notHeld      bool
+	claimErr     error
+	released     []string
 	workspace    entity.Workspace
 	workspaceErr error
 	parent       entity.Workspace
@@ -137,6 +143,19 @@ func (f *fakeCrud) RecordTelemetry(_ context.Context, rq entity.RecordTelemetryR
 
 func (f *fakeCrud) RecordStopAsked(_ context.Context, _, sessionID string) {
 	f.stopAsked = append(f.stopAsked, sessionID)
+}
+
+func (f *fakeCrud) ClaimRestart(_ context.Context, _, holder string, hold time.Duration) (bool, error) {
+	f.claims = append(f.claims, holder)
+	return !f.notHeld && hold == startAgainHold, f.claimErr
+}
+
+func (f *fakeCrud) ReleaseRestart(_ context.Context, _, holder string) {
+	f.released = append(f.released, holder)
+}
+
+func (f *fakeCrud) ForgetRestarts(_ context.Context, _, workspaceID, agent string) {
+	f.forgotten = append(f.forgotten, workspaceID+"/"+agent)
 }
 
 func (f *fakeCrud) RecordSessionKill(_ context.Context, req entity.RecordSessionKillRequest) {
@@ -679,6 +698,9 @@ func TestStop_KillsTheRunningSessionAndCountsIt(t *testing.T) {
 	}
 	if !slices.Equal(crud.stopAsked, []string{session9}) {
 		t.Errorf("asked to stop %v, or it would be started again", crud.stopAsked)
+	}
+	if !slices.Equal(crud.forgotten, []string{workspace1 + "/"}) {
+		t.Errorf("forgot %v: one waiting to be started again would be", crud.forgotten)
 	}
 }
 

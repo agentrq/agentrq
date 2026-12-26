@@ -47,6 +47,9 @@ type (
 		RecordTelemetry(ctx context.Context, rq entity.RecordTelemetryRequest) error
 		RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
 		RecordStopAsked(ctx context.Context, userID, sessionID string)
+		ClaimRestart(ctx context.Context, sessionID, holder string, hold time.Duration) (bool, error)
+		ReleaseRestart(ctx context.Context, sessionID, holder string)
+		ForgetRestarts(ctx context.Context, userID, workspaceID, agent string)
 		RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error
 		CountRunningAgents(ctx context.Context, userID string) (int, error)
 	}
@@ -368,6 +371,8 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 			Msg("[launch] could not reach the machine")
 		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
 	}
+	// This one stands in for any still waiting to be started again.
+	l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, key.agent)
 	auditedFor(ctx, audit.MachineTerminalStart, rq.UserID).Str("workspace_id", rq.WorkspaceID).Str("machine_id", rq.MachineID).
 		Str("session_id", session.Session.ID).Str("kind", rq.Kind).Msg("terminal started")
 
@@ -488,6 +493,8 @@ func (l *Launcher) Stop(ctx context.Context, rq StopRequest) (*entity.SessionVie
 	if monoflake.IDFromBase62(rq.WorkspaceID).Int64() == 0 {
 		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace to stop its agent")
 	}
+	// One waiting to be started again is stopped too: nothing shows it running.
+	l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, rq.Agent)
 	// Scoped to the caller, so another account's workspace reads as nothing
 	// running rather than as a refusal that says it exists.
 	active, err := l.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{

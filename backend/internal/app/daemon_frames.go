@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -168,13 +169,18 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 		// "running" would make every session look finished the moment it
 		// started.
 		var ended *entity.SessionView
+		var unread error
 		if machine.SessionTerminal(st.State) {
 			now := time.Now()
 			req.EndedAt = &now
-			ended = again.ended(ctx, rec, s.Identity, int64(st.SessionID))
+			ended, unread = again.ended(ctx, rec, s.Identity, int64(st.SessionID))
 			req.Again = ended != nil
 		}
-		if err := rec.UpdateSessionState(ctx, req); err != nil {
+		// Recording the end deletes the row, which may be one to start again:
+		// left, the next heartbeat ends it either way.
+		if unread != nil {
+			zlog.Warn().Err(unread).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not read whether the session starts again")
+		} else if err := rec.UpdateSessionState(ctx, req); err != nil {
 			zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not record session state")
 		}
 		// The folder a daemon made for a fork is the fork's from now on.
@@ -186,7 +192,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			}
 		}
 		announceSession(notify, s.Identity, req, st)
-		if ended != nil {
+		if ended != nil && again.inUse(ctx) {
 			again.start(rec, s.Identity, *ended, notify)
 		}
 		return nil
@@ -308,19 +314,18 @@ func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, sco
 			Msg("[machine] stopping a session the server would not take back")
 		stopOnMachine(id, sid, send)
 	}
-	if len(res.Stale)+len(res.Ended) == 0 {
-		return
-	}
-	if !again.inUse(ctx) {
-		for _, v := range res.Ended {
-			startedAgain(ctx, rec, v)
-		}
+	if len(res.Stale)+len(res.Ended) == 0 || !again.inUse(ctx) {
 		return
 	}
 	for _, v := range res.Stale {
-		zlog.Info().Int64("machine_id", id.MachineID).Str("session", v.ID).Str("workspace_id", v.WorkspaceID).
-			Msg("[machine] stopping an agent to start it again: its token is signed with the former secret")
-		stopOnMachine(id, monoflake.IDFromBase62(v.ID).Int64(), send)
+		if !stopOnMachine(id, monoflake.IDFromBase62(v.ID).Int64(), send) {
+			continue
+		}
+		if _, said := again.stopped.LoadOrStore(v.ID, true); !said {
+			audit.SuccessFromContext(ctx, audit.MachineTerminalStop).Str("user_id", monoflake.ID(id.UserID).String()).
+				Str("workspace_id", v.WorkspaceID).Str("machine_id", v.MachineID).Str("session_id", v.ID).
+				Str("cause", "secret_replaced").Msg("terminal stopped, the secret of its token was replaced")
+		}
 	}
 	for _, v := range res.Ended {
 		again.start(rec, id, v, notify)
@@ -328,13 +333,15 @@ func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, sco
 }
 
 // stopOnMachine asks the daemon on the socket to kill one of its sessions.
-func stopOnMachine(id machine.Identity, sid int64, send func(wire.Frame) error) {
+func stopOnMachine(id machine.Identity, sid int64, send func(wire.Frame) error) bool {
 	// Neither can fail: a plain struct, and a control message with its op.
 	body, _ := json.Marshal(wire.KillSession{SessionID: uint64(sid)})
 	frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpKillSession, Body: body})
 	if err := send(frame); err != nil {
 		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not stop a session; asked again at the next heartbeat")
+		return false
 	}
+	return true
 }
 
 // recordAvailable stores what a daemon says it could update to.

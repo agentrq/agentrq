@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
+	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -62,7 +64,7 @@ func TestStartAgain_LaunchesWhatEnded(t *testing.T) {
 }
 
 // The ended agent's connection may still be there: it is asked again until
-// that is gone, and given up after a while. Any other refusal is final.
+// that is gone, keeping the claim, and given up after a while.
 func TestStartAgain_WaitsForTheEndedAgent(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -77,6 +79,7 @@ func TestStartAgain_WaitsForTheEndedAgent(t *testing.T) {
 		{"never gone", 1 << 30, nil, 20 * time.Millisecond, entity.ErrLaunchBusy, 0, false},
 		{"started by somebody meanwhile", 0, nil, 20 * time.Millisecond, nil, 0, true},
 		{"no such workspace", 0, entity.ErrNotFound, time.Minute, entity.ErrNotFound, 0, false},
+		{"the database is away", 0, errors.New("no database"), time.Minute, entity.ErrStartLater, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l, crud, _ := launcher()
@@ -88,6 +91,36 @@ func TestStartAgain_WaitsForTheEndedAgent(t *testing.T) {
 			err := l.StartAgain(context.Background(), request("").UserID, entity.SessionView{WorkspaceID: workspace1, MachineID: machine5, Kind: "claude-code"})
 			if !errors.Is(err, tc.want) || len(crud.created) != tc.launched {
 				t.Errorf("%v, %d launched", err, len(crud.created))
+			}
+			if len(slices.Compact(crud.claims)) != 1 || len(crud.released) != 0 {
+				t.Errorf("claimed by %v, released %v: one holder, kept while it tries", crud.claims, crud.released)
+			}
+			if tc.launched == 1 && !slices.Equal(crud.forgotten, []string{workspace1 + "/claude-code"}) {
+				t.Errorf("forgot %v", crud.forgotten)
+			}
+		})
+	}
+}
+
+// Nothing is launched, and the session kept, for one another caller has or
+// somebody stopped, and for a machine whose socket is not here.
+func TestStartAgain_LeavesForLater(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		change   func(*Launcher, *fakeCrud)
+		released int
+	}{
+		{"another has it", func(_ *Launcher, c *fakeCrud) { c.notHeld = true }, 0},
+		{"the claim cannot be made", func(_ *Launcher, c *fakeCrud) { c.claimErr = errors.New("no database") }, 0},
+		{"the machine has gone", func(l *Launcher, _ *fakeCrud) { l.Machines = machinectrl.NewRegistry("pod-a") }, 1},
+		{"no machine connections", func(l *Launcher, _ *fakeCrud) { l.Machines = nil }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, crud, _ := launcher()
+			tc.change(l, crud)
+			err := l.StartAgain(t.Context(), request("").UserID, entity.SessionView{WorkspaceID: workspace1, MachineID: machine5, Kind: "claude-code"})
+			if !errors.Is(err, entity.ErrStartLater) || len(crud.created) != 0 || len(crud.released) != tc.released {
+				t.Errorf("%v, %d launched, released %d", err, len(crud.created), len(crud.released))
 			}
 		})
 	}

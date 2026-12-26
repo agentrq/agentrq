@@ -6,8 +6,12 @@ package agentlaunch
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"time"
+
+	"github.com/mustafaturan/monoflake"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
@@ -17,13 +21,21 @@ const (
 	// (machine.StartGrace), as one does that a stopping server left behind.
 	startAgainWait = 90 * time.Second
 	startAgainPoll = 2 * time.Second
+	// How long one attempt keeps the others off, renewed at each poll: also
+	// how long a failed one, or a stopped instance's, is left before another.
+	startAgainHold = 30 * time.Second
 )
 
 // StartAgain launches a session that has ended once more, on its machine and
-// with what it was launched with, so the agent gets a new token. A launch is
+// with what it was launched with, so the agent gets a new token. Of several
+// callers one launches, and none once the session is forgotten. A launch is
 // refused while the ended agent's connection is still being taken down, so a
 // busy answer is asked again for up to startAgainWait. If the workspace has the
 // agent running by then, somebody else started it, and that is as good.
+//
+// entity.ErrStartLater, bare or wrapping what failed, says to keep the
+// session: nothing was started, and it may be by a later call. Any other error
+// is final.
 func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.SessionView) error {
 	rq := Request{
 		UserID: userID, WorkspaceID: s.WorkspaceID, MachineID: s.MachineID, Kind: s.Kind,
@@ -39,10 +51,29 @@ func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.Sessi
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
+	holder, machineID := rand.Text(), monoflake.IDFromBase62(s.MachineID).Int64()
 	for {
-		_, err := l.Launch(ctx, rq)
-		if err == nil || !errors.Is(err, entity.ErrLaunchBusy) {
+		held, err := l.Crud.ClaimRestart(ctx, s.ID, holder, startAgainHold)
+		if err != nil {
+			return fmt.Errorf("%w: %w", entity.ErrStartLater, err)
+		}
+		if !held {
+			return entity.ErrStartLater
+		}
+		// Gone, or on another instance's socket by now: that one may take it
+		// at once.
+		if !l.reaches(machineID) {
+			l.Crud.ReleaseRestart(ctx, s.ID, holder)
+			return entity.ErrStartLater
+		}
+		_, err = l.Launch(ctx, rq)
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, entity.ErrLaunchInvalid), errors.Is(err, entity.ErrLaunchNoFolder), errors.Is(err, entity.ErrNotFound):
 			return err
+		case !errors.Is(err, entity.ErrLaunchBusy):
+			return fmt.Errorf("%w: %w", entity.ErrStartLater, err)
 		}
 		select {
 		case <-ctx.Done():
@@ -53,6 +84,15 @@ func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.Sessi
 		case <-time.After(poll):
 		}
 	}
+}
+
+// reaches reports whether this instance holds the machine's socket.
+func (l *Launcher) reaches(machineID int64) bool {
+	if l.Machines == nil {
+		return false
+	}
+	_, err := l.Machines.Get(machineID)
+	return err == nil
 }
 
 // runs reports whether the workspace has the agent rq asks for on a machine.

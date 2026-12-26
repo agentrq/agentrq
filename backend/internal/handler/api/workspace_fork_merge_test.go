@@ -43,7 +43,8 @@ type mergeCrud struct {
 	merged    entity.MergeForkRequest
 }
 
-func (*mergeCrud) RecordStopAsked(context.Context, string, string) {}
+func (*mergeCrud) RecordStopAsked(context.Context, string, string)        {}
+func (*mergeCrud) ForgetRestarts(context.Context, string, string, string) {}
 
 func (m *mergeCrud) step(s string) {
 	m.mu.Lock()

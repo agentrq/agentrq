@@ -34,6 +34,7 @@ var userID = monoflake.ID(100).String()
 // merge does things in.
 type fakeCrud struct {
 	stopAsked []string
+	forgotten []string
 	mu        sync.Mutex
 	checkErr  error
 	session   *entity.SessionView
@@ -51,6 +52,10 @@ type fakeCrud struct {
 
 func (c *fakeCrud) RecordStopAsked(_ context.Context, _, sessionID string) {
 	c.stopAsked = append(c.stopAsked, sessionID)
+}
+
+func (c *fakeCrud) ForgetRestarts(_ context.Context, _, workspaceID, agent string) {
+	c.forgotten = append(c.forgotten, workspaceID+"/"+agent)
 }
 
 func (f *fakeCrud) step(s string) {
@@ -206,6 +211,9 @@ func TestMerge_KillsTheAgentFirst(t *testing.T) {
 	}
 	if !slices.Equal(c.stopAsked, []string{forkSession().ID}) {
 		t.Errorf("asked to stop %v, or it would be started again", c.stopAsked)
+	}
+	if len(c.forgotten) != 1 || !strings.HasSuffix(c.forgotten[0], "/") {
+		t.Errorf("forgot %v: the fork's agent could be started again after the merge", c.forgotten)
 	}
 	if len(s.removed) != 1 || s.removed[0] != forkID {
 		t.Errorf("removed = %v", s.removed)
