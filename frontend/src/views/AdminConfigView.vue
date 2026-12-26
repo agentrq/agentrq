@@ -319,11 +319,12 @@ const dirty = (key) => key !== CLUSTER && key !== HISTORY && JSON.stringify(draf
 const copy = (v) => JSON.parse(JSON.stringify(v))
 
 // The setting the last save was refused for, marked at its field until it is
-// changed or saved again.
+// changed or saved again: { path, message, holder, field }. holder is the object
+// the field is in, so the mark stays with a list entry that moves.
 const refusal = ref(null)
 provide('configRefusal', refusal)
-const valueAt = (path) => path.split('.').reduce((v, k) => v?.[k], drafts)
-watch(() => refusal.value && JSON.stringify(valueAt(refusal.value.path)), (now, was) => {
+const valueAt = (steps) => steps.reduce((v, k) => v?.[k], drafts)
+watch(() => refusal.value && JSON.stringify(refusal.value.holder[refusal.value.field]), (now, was) => {
   if (was !== null && now !== null) refusal.value = null
 })
 
@@ -339,10 +340,11 @@ async function showRefusal(key) {
     if (error.value && active.value !== key) error.value = `${title(key)}: ${error.value}`
     return
   }
-  refusal.value = named
+  const steps = named.path.split('.')
+  refusal.value = { ...named, field: steps.pop(), holder: valueAt(steps) }
   error.value = `${title(key)}, ${place}: ${named.message}`
   await nextTick()
-  const field = document.getElementById(`config-input-${refusal.value.path}`)
+  const field = document.getElementById(`config-input-${named.path}`)
   field?.focus()
   field?.scrollIntoView?.({ block: 'center' })
 }
@@ -350,7 +352,11 @@ async function showRefusal(key) {
 function reset(key) {
   drafts[key] = copy(stored(key))
   error.value = ''
-  // Another setting's change may have caused it, so its own value can be the same.
+  forgetRefusal(key)
+}
+
+/** Takes the mark of the block key's refused save away; another block's stays. */
+function forgetRefusal(key) {
   if (refusal.value?.path.startsWith(`${key}.`)) refusal.value = null
 }
 
@@ -412,7 +418,7 @@ function closeReason() {
 async function save(key) {
   asking.value = false
   const { revision } = blocks.value.find((b) => b.key === key)
-  refusal.value = null
+  forgetRefusal(key)
   const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
   if (!saved) return showRefusal(key)
   reason.value = ''

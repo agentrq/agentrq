@@ -549,6 +549,46 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-field-error')).not.toBeNull()
   })
 
+  it('marks a switch a save was refused for, and keeps the mark through a save of another block', async () => {
+    const all = blocks()
+    const ssl = all.find((b) => b.key === 'ssl')
+    serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: all }, 200]],
+      [`PUT ${CONFIGS}/ssl`]: [[{ error: { message: 'ssl.enabled: it needs a certificate', code: 422 } }, 422]],
+      [`PUT ${CONFIGS}/smtp`]: [[{ key: 'smtp', value: { ...all.find((b) => b.key === 'smtp').value, host: 'other' } }, 200]],
+    })
+    const el = await mount()
+    const save = async () => {
+      q(el, 'config-save').click()
+      await giveReason()
+      await settle()
+      await nextTick()
+    }
+    await openTab(el, 'ssl')
+    // Something to save beside the switch.
+    q(el, 'config-ssl.enabled').click()
+    await nextTick()
+    await save()
+    const sw = q(el, 'config-ssl.enabled')
+    expect(ssl.value.enabled).not.toBe(sw.getAttribute('aria-checked') === 'true')
+    expect(sw.getAttribute('aria-invalid')).toBe('true')
+    expect(sw.getAttribute('aria-describedby').split(' ')).toContain(q(el, 'config-field-error').id)
+    expect(q(el, 'config-field-error').textContent).toBe('It needs a certificate.')
+    expect(document.activeElement).toBe(sw)
+
+    await openTab(el, 'smtp')
+    await type(q(el, 'config-smtp.host'), 'other')
+    await save()
+    await openTab(el, 'ssl')
+    expect(q(el, 'config-ssl.enabled').getAttribute('aria-invalid')).toBe('true')
+
+    // Changed, it is marked no more.
+    q(el, 'config-ssl.enabled').click()
+    await nextTick()
+    expect(q(el, 'config-field-error')).toBeNull()
+    expect(q(el, 'config-ssl.enabled').getAttribute('aria-invalid')).toBeNull()
+  })
+
   it('takes the mark and the error away on Cancel, also when another setting caused the refusal', async () => {
     const sentry = { key: 'sentry', value: { dsn: '', enabled: false } }
     serve({

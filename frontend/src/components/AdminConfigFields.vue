@@ -74,16 +74,17 @@
           </div>
 
           <div v-if="typeof fields[key] === 'boolean'" class="@xl:pt-0.5">
-            <ToggleSwitch v-if="!byEnv(key)" :id="inputId(key)" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="help(key) ? helpId(key) : undefined" />
+            <ToggleSwitch v-if="!byEnv(key)" :id="inputId(key)" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="describedBy(key)" :aria-invalid="refused(key) ? 'true' : undefined" />
             <template v-else>
-              <ToggleSwitch :id="inputId(key)" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="[help(key) && helpId(key), `${helpId(key)}-env`].filter(Boolean).join(' ')" />
+              <ToggleSwitch :id="inputId(key)" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="describedBy(key, `${helpId(key)}-env`)" />
               <p :id="`${helpId(key)}-env`" data-test="config-by-env" class="mt-1.5 text-xs/5 text-gray-500 dark:text-zinc-400">Set by <code class="font-mono break-all">{{ enabledEnv }}</code></p>
             </template>
+            <p v-if="refused(key)" :id="`${helpId(key)}-refused`" data-test="config-field-error" :class="['mt-1.5', REFUSED]">{{ refused(key) }}</p>
           </div>
 
           <div v-else class="flex flex-wrap min-w-0 gap-2 self-start">
             <div class="relative min-w-0 flex-1">
-              <input :id="inputId(key)" :aria-describedby="[help(key) && helpId(key), refused(key) && `${helpId(key)}-refused`].filter(Boolean).join(' ') || undefined" :aria-invalid="refused(key) ? 'true' : undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(fields[key])"
+              <input :id="inputId(key)" :aria-describedby="describedBy(key)" :aria-invalid="refused(key) ? 'true' : undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(fields[key])"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
                 @input="fields[key] = parse($event.target.value, fields[key], original[key])" spellcheck="false"
                 class="block w-full rounded-md bg-white dark:bg-white/5 px-3 py-1.5 font-mono text-base/6 sm:text-sm/6 text-gray-900 dark:text-white outline-1 -outline-offset-1 placeholder:font-sans placeholder:text-gray-400 dark:placeholder:text-zinc-500 focus:outline-2 focus:-outline-offset-2"
@@ -109,7 +110,7 @@
               </label>
             </template>
             <!-- Why the server refused the save: the page's own line at the top is the alert. -->
-            <p v-if="refused(key)" :id="`${helpId(key)}-refused`" data-test="config-field-error" class="basis-full text-xs/5 text-red-600 dark:text-red-400 wrap-anywhere">{{ refused(key) }}</p>
+            <p v-if="refused(key)" :id="`${helpId(key)}-refused`" data-test="config-field-error" :class="['basis-full', REFUSED]">{{ refused(key) }}</p>
           </div>
           <p v-if="uploadErrors[key]" role="alert" data-test="config-upload-error" class="text-xs/5 text-red-600 dark:text-red-400 @xl:col-start-2">{{ uploadErrors[key] }}</p>
         </div>
@@ -205,13 +206,16 @@ const props = defineProps({
   order: { type: Array, default: () => [] },
 })
 
-// The setting the last save was refused for, { path, message }.
+// The setting the last save was refused for, { holder, field, message }.
 const refusal = inject('configRefusal', { value: null })
 function refused(key) {
-  if (refusal.value?.path !== `${props.path}.${key}`) return ''
+  if (refusal.value?.holder !== props.fields || refusal.value.field !== key) return ''
   const { message } = refusal.value
   return message.charAt(0).toUpperCase() + message.slice(1)
 }
+
+/** The ids of what says more about a setting's field: its help and why it was refused. */
+const describedBy = (key, more) => [help(key) && helpId(key), refused(key) && `${helpId(key)}-refused`, more].filter(Boolean).join(' ') || undefined
 
 /** The block's own switch, while an env var holds it on. */
 const byEnv = (key) => key === 'enabled' && !!props.enabledEnv
@@ -284,7 +288,7 @@ const off = computed(() => (sections.value.length && props.fields.enabled === fa
 const orderedKeys = computed(() => {
   if (props.only) return props.only.filter((k) => k in props.fields)
   const inSections = new Set(sections.value.flatMap((s) => s.keys))
-  const order = props.order.length ? props.order : ORDER[props.path] ?? []
+  const order = props.order.length ? props.order : ORDER[props.path.replace(/\.\d+(?=\.|$)/g, '')] ?? []
   const place = (k) => (order.includes(k) ? order.indexOf(k) : order.length)
   const keys = Object.keys(props.fields).filter((k) => !inSections.has(k))
     .sort((a, b) => (b === 'enabled') - (a === 'enabled') || place(a) - place(b))
@@ -464,6 +468,9 @@ const helpId = (key) => `config-help-${props.path}.${key}`
 // A setting's row: its name and help beside its field where there is room,
 // above it where there is not.
 const ROW = 'grid gap-x-8 gap-y-3 py-5 first:pt-0 last:pb-0 @xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'
+
+// Why the server refused a setting, under its field.
+const REFUSED = 'text-xs/5 text-red-600 dark:text-red-400 wrap-anywhere'
 
 // A setting of a side-by-side block: a card of its own, its switch beside its name.
 const TILE = 'flex items-start justify-between gap-4 rounded-lg border border-gray-200 dark:border-zinc-800 px-4 py-4'

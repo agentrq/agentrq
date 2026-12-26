@@ -446,8 +446,8 @@ openssl rand -hex 24     # Root access token, which the admin sign-in needs
 `AGENTRQ_AUTH_JWT_SECRET` sets two secrets at the first start and is not read
 again:
 
-- **Api jwt secret** signs the sessions of people.
-- **Mcp jwt secret** signs what agents and MCP clients hold.
+- **API JWT secret** signs the sessions of people.
+- **MCP JWT secret** signs what agents and MCP clients hold.
 
 A server that has run before v0.29.0 on a secret that is blank or from a guide
 makes a new one by itself at its first start on v0.29.0, and stores it. The log
@@ -463,7 +463,7 @@ To replace one yourself, or both at once (if the admin pages are closed, set
 2. Save, with a reason.
 3. Restart every instance of the server.
 
-| | After a new Api jwt secret | After a new Mcp jwt secret |
+| | After a new API JWT secret | After a new MCP JWT secret |
 |---|---|---|
 | People, and root | Sign in again | Nothing to do |
 | Admins | Nothing to do | Nothing to do |

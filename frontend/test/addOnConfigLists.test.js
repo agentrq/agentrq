@@ -20,7 +20,7 @@ const { mirrors } = vi.hoisted(() => ({
     name: 'mirrors',
     adminConfig: {
       titles: { mirrors: 'Mirroring' },
-      order: { mirrors: ['zone', 'hub'] },
+      order: { mirrors: ['zone', 'hub'], 'mirrors.nested.auth': ['user', 'apiKey'] },
       lists: {
         'mirrors.sources': {
           noun: 'source',
@@ -123,6 +123,25 @@ async function open(value, View = AdminConfigView) {
 }
 
 const field = (el, path) => q(el, `config-mirrors.${path}`)
+
+/** The page with the mirrors block holding sources, after a save refused for message. */
+async function refusedFor(sources, message) {
+  const block = { key: 'mirrors', value: { sources }, addon: { name: 'mirrors' } }
+  serve({
+    [`GET ${CONFIGS}`]: [[{ configurations: [block] }, 200]],
+    [`PUT ${CONFIGS}/mirrors`]: [[{ error: { message, code: 422 } }, 422]],
+  })
+  const el = await mount(AdminConfigView)
+  await click(q(el, 'config-tab-mirrors'))
+  // Something to save, not the field refused.
+  await type(field(el, 'sources.0.label'), 'changed')
+  q(el, 'config-save').click()
+  await giveReason()
+  await settle()
+  await nextTick()
+  return el
+}
+const marked = (el) => [...el.querySelectorAll('[aria-invalid="true"]')].map((i) => i.dataset.test)
 const addresses = (el) => qa(el, 'config-callback-url').map((u) => [u.querySelector('p').textContent, u.querySelector('code').textContent, u.querySelector('button').disabled])
 
 describe('a list an add-on describes', () => {
@@ -148,6 +167,29 @@ describe('a list an add-on describes', () => {
     expect(all).toEqual(['Enabled', 'Zone', 'Hub', 'Key', 'Mirrored sources', 'Area'])
     expect(q(el, 'config-tab-mirrors').textContent.trim()).toBe('Mirroring')
     expect(q(el, 'config-panel').querySelector('h2').textContent).toBe('Mirroring')
+  })
+
+  it('keeps the mark of a refused save on its own entry, however the list changes', async () => {
+    const same = ['one', 'two', 'three'].map((id) => source(id, { host: '' }))
+    const el = await refusedFor(same, 'mirrors.sources[1].host: "" is not valid: it must be set')
+    expect(q(el, 'config-error').textContent.trim()).toBe('Mirroring, TWO, Host: it must be set.')
+    expect(marked(el)).toEqual(['config-mirrors.sources.1.host'])
+
+    // An entry before it goes: the mark moves up with its own.
+    await click(qa(el, 'config-list-remove')[0])
+    expect(marked(el)).toEqual(['config-mirrors.sources.0.host'])
+    expect(field(el, 'sources.0.host').closest('[data-test="config-list-item"]').querySelector('span').textContent).toBe('TWO')
+
+    // Its own entry goes: the next one, with the same value, is not marked.
+    await click(qa(el, 'config-list-remove')[0])
+    expect(marked(el)).toEqual([])
+    expect(q(el, 'config-field-error')).toBeNull()
+  })
+
+  it('orders a group inside a list entry as the add-on says, by a path with no positions', async () => {
+    const { el } = await open({ nested: [{ id: 'g', name: 'G', auth: { apiKey: '', extra: '', user: '' } }] })
+    const ids = [...q(el, 'config-group').querySelectorAll('input[id]')].map((i) => i.id.split('.').at(-1))
+    expect(ids).toEqual(['user', 'apiKey', 'extra'])
   })
 
   it('is edited block by block, each named by its title field and its secret hidden', async () => {
