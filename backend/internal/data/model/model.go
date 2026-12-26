@@ -816,14 +816,23 @@ type (
 	// SlackWorkspaceLink stores the Slack channel assigned to a workspace.
 	// One row per workspace; upserted whenever the channel is changed.
 	SlackWorkspaceLink struct {
-		WorkspaceID      int64  `gorm:"primaryKey;autoIncrement:false"`
-		SlackChannelID   string `gorm:"type:varchar(32)"`
-		SlackChannelName string `gorm:"type:varchar(80)"`
-		AccessToken      string `gorm:"type:text"`
-		TokenNonce       string `gorm:"type:varchar(32)"`
-		TeamID           string `gorm:"type:varchar(32)"`
-		BotUserID        string `gorm:"type:varchar(32)"`
-		AutoCreated      bool   `gorm:"default:false"` // true if created automatically on workspace creation
+		WorkspaceID      int64   `gorm:"primaryKey;autoIncrement:false"`
+		SlackChannelID   string  `gorm:"type:varchar(32)"`
+		SlackChannelName string  `gorm:"type:varchar(80)"`
+		AccessToken      string  `gorm:"type:text"`
+		TokenNonce       string  `gorm:"type:varchar(32)"`
+		TeamID           string  `gorm:"type:varchar(32)"` // the organisation's id for an organisation-wide install
+		EnterpriseID     *string `gorm:"type:varchar(32)"` // the team's organisation, empty if it has none; nil when not known, on a link saved before it was kept
+		BotUserID        string  `gorm:"type:varchar(32)"`
+		AutoCreated      bool    `gorm:"default:false"` // true if created automatically on workspace creation
+	}
+
+	// SlackChannelLink is a link with its workspace's account and archiving: a
+	// row read, not a table.
+	SlackChannelLink struct {
+		SlackWorkspaceLink `gorm:"embedded"`
+		UserID             int64
+		ArchivedAt         *time.Time
 	}
 
 	// PushSubscription stores a Web Push subscription for a user per workspace.

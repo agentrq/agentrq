@@ -3439,6 +3439,10 @@ const ErrFilesNotCopied err = "some attached files could not be copied to a new 
 // has authorized Slack. Its text is shown to the person as it is.
 const ErrSlackNotAuthorized err = "Slack integration must be authorized first"
 
+// ErrSlackChannelTaken refuses a workspace a Slack channel another account has
+// linked. Its text is shown to the person as it is, and never says whose.
+const ErrSlackChannelTaken err = "This Slack channel is already linked to another account. Please choose another channel."
+
 // ForkError is one of the Err* kinds above with the sentence a person sees.
 type ForkError struct {
 	Kind    error

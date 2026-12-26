@@ -23,7 +23,7 @@ import (
 // controller does: slackctrl.Accounts.
 type AccountFinder interface {
 	Event(ctx context.Context, payload slackctrl.SlackEventPayload) (int64, error)
-	Command(ctx context.Context, channelID string) (int64, error)
+	Command(ctx context.Context, cmd slackctrl.SlackCommand) (int64, error)
 	Action(ctx context.Context, actionID string) (int64, error)
 }
 
@@ -63,7 +63,7 @@ func accountOf(ctx context.Context, find AccountFinder, path string, r *http.Req
 		if cmd.command != "/t" {
 			return 0, nil
 		}
-		return find.Command(ctx, cmd.channelID)
+		return find.Command(ctx, cmd.SlackCommand)
 	case PathInteractions:
 		in, err := readInteraction(r, body)
 		if err != nil {

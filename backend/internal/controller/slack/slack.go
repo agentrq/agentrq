@@ -16,7 +16,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -81,7 +83,7 @@ type Controller interface {
 
 	// Inbound Slack events
 	HandleSlackEvent(ctx context.Context, payload SlackEventPayload) error
-	HandleSlashCommand(ctx context.Context, channelID string, text string) (responseMsg string, ephemeral bool, err error)
+	HandleSlashCommand(ctx context.Context, cmd SlackCommand) (responseMsg string, ephemeral bool, err error)
 
 	// Interactive button actions
 	HandleTaskApproval(ctx context.Context, action SlackBlockAction) error
@@ -100,7 +102,19 @@ type SlackFile struct {
 type SlackEventPayload struct {
 	Type      string `json:"type"`
 	Challenge string `json:"challenge"`
-	Event     struct {
+	// The Slack teams and organisations the event names: where it happened,
+	// and the one install of the app Slack tells of.
+	TeamID              string `json:"team_id"`
+	ContextTeamID       string `json:"context_team_id"`
+	ContextEnterpriseID string `json:"context_enterprise_id"`
+	Authorizations      []struct {
+		TeamID       string `json:"team_id"`
+		EnterpriseID string `json:"enterprise_id"`
+	} `json:"authorizations"`
+	// IsExtSharedChannel is true for a channel shared with another
+	// organisation.
+	IsExtSharedChannel bool `json:"is_ext_shared_channel"`
+	Event              struct {
 		Type        string      `json:"type"`
 		User        string      `json:"user"`
 		Text        string      `json:"text"`
@@ -121,6 +135,9 @@ type SlackBlockAction struct {
 	UserName         string
 	UserID           string
 	WorkspaceOwnerID string // base62 user ID of the workspace owner (resolved from workspace)
+	// Teams are the ids the press names its Slack team by: the team, and its
+	// organisation, whose id an organisation-wide install is linked by.
+	Teams []string
 }
 
 type controller struct {
@@ -187,7 +204,7 @@ func (c *controller) OnTaskCreated(ctx context.Context, task entity.Task) error 
 	ts, err := c.slack.PostMessage(ctx, decryptedToken, link.SlackChannelID, blocks)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("[slack] failed to post task message")
-		c.handleSlackError(ctx, task.WorkspaceID, err)
+		c.handleSlackError(ctx, task.WorkspaceID, link.SlackChannelID, err)
 		return err
 	}
 
@@ -206,7 +223,7 @@ func (c *controller) OnTaskCreated(ctx context.Context, task entity.Task) error 
 		sysBlocks := slacksvc.BuildSystemMessageBlocks(instruction)
 		if _, err := c.slack.PostThreadReply(ctx, decryptedToken, link.SlackChannelID, ts, sysBlocks); err != nil {
 			zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("[slack] failed to post initial thread instruction reply")
-			c.handleSlackError(ctx, task.WorkspaceID, err)
+			c.handleSlackError(ctx, task.WorkspaceID, link.SlackChannelID, err)
 		}
 	}
 	return nil
@@ -247,7 +264,7 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 		blocks := slacksvc.BuildMessageBlocks(senderName, msg.Text)
 		if _, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, blocks); err != nil {
 			zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("[slack] failed to post thread reply")
-			c.handleSlackError(ctx, task.WorkspaceID, err)
+			c.handleSlackError(ctx, task.WorkspaceID, thread.SlackChannelID, err)
 		}
 	}
 
@@ -261,7 +278,7 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 			ts, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, permBlocks)
 			if err != nil {
 				zlog.Warn().Err(err).Msg("[slack] failed to post permission request buttons")
-				c.handleSlackError(ctx, task.WorkspaceID, err)
+				c.handleSlackError(ctx, task.WorkspaceID, thread.SlackChannelID, err)
 			} else if ts != "" {
 				// Save the channel ID and message timestamp of the permission request block back to metadata in GORM
 				metaMap, _ := msg.Metadata.(map[string]any)
@@ -366,7 +383,7 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 
 	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, slackChannelID, slackMessageTS,
 		slacksvc.BuildResultBlocks(label))
-	c.handleSlackError(ctx, task.WorkspaceID, updateErr)
+	c.handleSlackError(ctx, task.WorkspaceID, slackChannelID, updateErr)
 	return updateErr
 }
 
@@ -389,16 +406,27 @@ func (c *controller) SetWorkspaceChannel(ctx context.Context, req entity.SetWork
 	if err := c.checkAccess(ctx, req.WorkspaceID, req.UserID); err != nil {
 		return err
 	}
-	if _, err := c.repo.GetSlackWorkspaceLink(ctx, req.WorkspaceID); err != nil {
+	link, err := c.repo.GetSlackWorkspaceLink(ctx, req.WorkspaceID)
+	if err != nil {
 		return entity.ErrSlackNotAuthorized
 	}
 	// The channel alone: the link's token, written back, could be one under
 	// the key the server is moving from.
-	if err := c.repo.SetSlackWorkspaceChannel(ctx, req.WorkspaceID, req.ChannelID, req.ChannelName, req.AutoCreated); err != nil {
-		if errors.Is(err, base.ErrNotFound) {
-			return entity.ErrSlackNotAuthorized // disconnected meanwhile
-		}
+	saved := true
+	if link.SlackChannelID == req.ChannelID {
+		// It stays, even if another account has it too.
+		err = c.repo.SetSlackWorkspaceChannel(ctx, req.WorkspaceID, req.ChannelID, req.ChannelName, req.AutoCreated || link.AutoCreated)
+	} else {
+		saved, err = c.repo.ClaimSlackWorkspaceChannel(ctx, req.WorkspaceID, req.ChannelID, req.ChannelName, req.AutoCreated)
+	}
+	if errors.Is(err, base.ErrNotFound) {
+		return entity.ErrSlackNotAuthorized // disconnected meanwhile
+	}
+	if err != nil {
 		return err
+	}
+	if !saved {
+		return entity.ErrSlackChannelTaken
 	}
 	audit.SuccessFromContext(ctx, audit.WorkspaceSlackChannelUpdate).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel set")
 	return nil
@@ -483,12 +511,12 @@ func (c *controller) HandleOAuthCallback(ctx context.Context, workspaceID62 stri
 		return fmt.Errorf("slack: workspace not found: %w", err)
 	}
 
-	token, teamID, botUserID, authedUserID, err := c.slack.ExchangeCode(ctx, code, redirectURI)
+	in, err := c.slack.ExchangeCode(ctx, code, redirectURI)
 	if err != nil {
 		return fmt.Errorf("slack: oauth exchange failed: %w", err)
 	}
 
-	encToken, nonce, err := c.keys().Encrypt(token)
+	encToken, nonce, err := c.keys().Encrypt(in.Token)
 	if err != nil {
 		return fmt.Errorf("slack: failed to encrypt token: %w", err)
 	}
@@ -499,42 +527,73 @@ func (c *controller) HandleOAuthCallback(ctx context.Context, workspaceID62 stri
 		link = model.SlackWorkspaceLink{WorkspaceID: workspaceID}
 	}
 
+	moved := link.TeamID != in.TeamID
 	link.AccessToken = encToken
 	link.TokenNonce = nonce
-	link.TeamID = teamID
-	link.BotUserID = botUserID
+	link.TeamID = in.TeamID
+	link.EnterpriseID = &in.EnterpriseID
+	link.BotUserID = in.BotUserID
 
-	// Auto-create a private channel if not already linked
-	if link.SlackChannelID == "" {
-		channelName := slacksvc.BuildChannelNameFromWorkspace(ws.Name, workspaceID)
-		channelID, err := c.slack.CreatePrivateChannel(ctx, token, channelName)
-		if err != nil {
-			return fmt.Errorf("slack: failed to auto-provision channel: %w", err)
-		}
-		link.SlackChannelID = channelID
-		link.SlackChannelName = channelName
-		link.AutoCreated = true
-
-		// Invite the installing user so they can see the channel
-		if authedUserID != "" {
-			if invErr := c.slack.InviteUsersToChannel(ctx, token, channelID, []string{authedUserID}); invErr != nil {
-				zlog.Warn().Err(invErr).Str("slackUserID", authedUserID).Msg("[slack] failed to invite installing user to channel")
-			}
-		}
+	// The channel it has already is kept, unless the link moves to another
+	// team and another account has the channel there.
+	saved := false
+	err = nil // of a link not there yet
+	switch {
+	case link.SlackChannelID == "":
+	case moved:
+		saved, err = c.repo.ClaimSlackWorkspaceLink(ctx, link)
+	default:
+		saved, err = true, c.repo.UpsertSlackWorkspaceLink(ctx, link)
 	}
-
-	if err := c.repo.UpsertSlackWorkspaceLink(ctx, link); err != nil {
+	if err != nil {
 		return fmt.Errorf("slack: failed to save workspace link: %w", err)
+	}
+	if !saved {
+		if link, err = c.linkNewChannel(ctx, link, slacksvc.BuildChannelNameFromWorkspace(ws.Name, workspaceID), in); err != nil {
+			return err
+		}
 	}
 	// The callback carries no session: the workspace's owner is named here.
 	e := audit.SuccessFromContext(ctx, audit.WorkspaceSlackConnect)
 	if client, ok := audit.ClientFromContext(ctx); !ok || client.UserID == "" {
 		e = e.Str("user_id", monoflake.ID(ws.UserID).String())
 	}
-	e.Str("workspace_id", monoflake.ID(workspaceID).String()).Str("slack_team_id", teamID).Msg("slack connected")
+	e.Str("workspace_id", monoflake.ID(workspaceID).String()).Str("slack_team_id", in.TeamID).Msg("slack connected")
 
 	zlog.Info().Int64("workspaceID", workspaceID).Str("channel", link.SlackChannelName).Msg("[slack] successfully completed dynamic multi-tenant installation")
 	return nil
+}
+
+// linkNewChannel links the workspace to a private channel made for it. A
+// channel left from an earlier install has the name and is taken again,
+// unless another account has linked it since: then one is made under a name
+// of its own.
+func (c *controller) linkNewChannel(ctx context.Context, link model.SlackWorkspaceLink, name string, in slacksvc.Installation) (model.SlackWorkspaceLink, error) {
+	own := fmt.Sprintf("%s-%05d", name[:min(len(name), 74)], time.Now().Unix()%100000) // Slack allows 80 characters
+	for _, name := range []string{name, own} {
+		channelID, err := c.slack.CreatePrivateChannel(ctx, in.Token, name)
+		if err != nil {
+			return link, fmt.Errorf("slack: failed to auto-provision channel: %w", err)
+		}
+		link.SlackChannelID = channelID
+		link.SlackChannelName = name
+		link.AutoCreated = true
+		saved, err := c.repo.ClaimSlackWorkspaceLink(ctx, link)
+		if err != nil {
+			return link, fmt.Errorf("slack: failed to save workspace link: %w", err)
+		}
+		if !saved {
+			continue
+		}
+		// Invite the installing user so they can see the channel
+		if in.InstallerID != "" {
+			if err := c.slack.InviteUsersToChannel(ctx, in.Token, channelID, []string{in.InstallerID}); err != nil {
+				zlog.Warn().Err(err).Str("slackUserID", in.InstallerID).Msg("[slack] failed to invite installing user to channel")
+			}
+		}
+		return link, nil
+	}
+	return link, entity.ErrSlackChannelTaken
 }
 
 // ─── Inbound Slack events ──────────────────────────────────────────────────────
@@ -559,23 +618,31 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		return nil
 	}
 
-	link, err := c.repo.GetSlackWorkspaceLink(ctx, thread.WorkspaceID)
-	botUserID := ""
+	ws, err := c.repo.SystemGetWorkspace(ctx, thread.WorkspaceID)
+	if err != nil {
+		return fmt.Errorf("[slack] failed to get workspace: %w", err)
+	}
+	link, found, err := c.mentionLink(ctx, payload, thread, ws.UserID)
+	if err != nil {
+		return fmt.Errorf("slack: failed to read the workspace link: %w", err)
+	}
+	if !found {
+		zlog.Warn().Int64("workspaceID", thread.WorkspaceID).Str("slackTeamID", payload.TeamID).
+			Msg("[slack] ignoring a mention from a slack team the workspace is not linked to")
+		return nil
+	}
 	decryptedToken := ""
-	if err == nil {
-		botUserID = link.BotUserID
-		if link.AccessToken != "" {
-			dec, decErr := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
-			if decErr == nil {
-				decryptedToken = dec
-			} else {
-				zlog.Warn().Err(decErr).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] failed to decrypt token in event handler")
-			}
+	if link.AccessToken != "" {
+		dec, decErr := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
+		if decErr == nil {
+			decryptedToken = dec
+		} else {
+			zlog.Warn().Err(decErr).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] failed to decrypt token in event handler")
 		}
 	}
 
 	// Strip the bot mention (<@BOTID>) from the text
-	text := stripBotMention(ev.Text, botUserID)
+	text := stripBotMention(ev.Text, link.BotUserID)
 	if strings.TrimSpace(text) == "" && len(ev.Files) == 0 {
 		return nil
 	}
@@ -601,10 +668,6 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 	}
 
 	// Resolve workspace owner to use as UserID for ReplyToTask
-	ws, err := c.repo.SystemGetWorkspace(ctx, thread.WorkspaceID)
-	if err != nil {
-		return fmt.Errorf("[slack] failed to get workspace: %w", err)
-	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
 	ctx = fromSlack(ctx, ownerID)
@@ -635,15 +698,23 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 	return nil
 }
 
-// HandleSlashCommand creates a new AgentRQ task inside the workspace connected to the Slack channel.
-func (c *controller) HandleSlashCommand(ctx context.Context, channelID string, text string) (string, bool, error) {
-	link, err := c.repo.GetSlackWorkspaceLinkByChannel(ctx, channelID)
-	if err != nil {
-		return "⚠️ This channel is not connected to any AgentRQ workspace. Please link it first in settings.", true, nil
+// HandleSlashCommand creates a new AgentRQ task inside the workspace the command's own Slack team connected to the channel.
+func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (string, bool, error) {
+	links, err := c.repo.ListSlackWorkspaceLinksByChannel(ctx, cmd.ChannelID)
+	c.learnTeams(ctx, links)
+	link, found, shared := commandLink(links, cmd)
+	if shared {
+		return "⚠️ Two AgentRQ accounts have linked this channel, so no task was created. Link one of the two workspaces to another channel in its settings.", true, nil
+	}
+	if !found && slices.ContainsFunc(links, noTeam) {
+		return "⚠️ AgentRQ cannot tell which Slack workspace linked this channel, so no task was created. Connect Slack again in the settings of the AgentRQ workspace.", true, nil
+	}
+	if err != nil || !found {
+		return "⚠️ This channel is not connected to any AgentRQ workspace. Please link it first in settings.", true, err
 	}
 
 	// Normalize smart/curly double quotes to straight double quotes for iOS/macOS compatibility
-	normalizedText := strings.ReplaceAll(text, "“", "\"")
+	normalizedText := strings.ReplaceAll(cmd.Text, "“", "\"")
 	normalizedText = strings.ReplaceAll(normalizedText, "”", "\"")
 
 	trimmedText := strings.TrimSpace(normalizedText)
@@ -758,7 +829,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 	ownerID := monoflake.ID(ws.UserID).String()
 
 	// Credentials first: an approval that cannot be shown in Slack is not applied.
-	decryptedToken, err := c.botToken(ctx, workspaceID)
+	decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
 	if err != nil {
 		return err
 	}
@@ -773,7 +844,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 		// Update the Slack message to show the error
 		updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
 			slacksvc.BuildResultBlocks(fmt.Sprintf("⚠️ Action failed: %s", err.Error())))
-		c.handleSlackError(ctx, workspaceID, updateErr)
+		c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 		return err
 	}
 
@@ -788,7 +859,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 	label := fmt.Sprintf("%s by <@%s>", actionLabel, action.UserID)
 	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
 		slacksvc.BuildResultBlocks(label))
-	c.handleSlackError(ctx, workspaceID, updateErr)
+	c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 	return updateErr
 }
 
@@ -814,7 +885,7 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
-	decryptedToken, err := c.botToken(ctx, workspaceID)
+	decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
 	if err != nil {
 		return err
 	}
@@ -861,7 +932,7 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 			updateErr = c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
 				slacksvc.BuildResultBlocks(fmt.Sprintf("⚠️ Failed: %s", errMsg)))
 		}
-		c.handleSlackError(ctx, workspaceID, updateErr)
+		c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 		return err
 	}
 
@@ -874,17 +945,21 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	}
 	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
 		slacksvc.BuildResultBlocks(label))
-	c.handleSlackError(ctx, workspaceID, updateErr)
+	c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 	return updateErr
 }
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
-// botToken is the workspace's decrypted Slack bot token.
-func (c *controller) botToken(ctx context.Context, workspaceID int64) (string, error) {
+// botToken is the workspace's decrypted Slack bot token, for a button pressed
+// in teams; errOtherTeam when the workspace is linked to none of them.
+func (c *controller) botToken(ctx context.Context, workspaceID int64, teams []string) (string, error) {
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID)
 	if err != nil {
 		return "", fmt.Errorf("slack workspace credentials not found: %w", err)
+	}
+	if !ofTeam(link, teams) {
+		return "", errOtherTeam
 	}
 	if link.AccessToken == "" {
 		return "", fmt.Errorf("slack workspace credentials not found: the link has no bot token")
@@ -1129,14 +1204,16 @@ func (c *controller) onAgentAsking(ctx context.Context, workspaceID int64) {
 		thread, _ = c.repo.GetSlackTaskThreadByTask(ctx, tasks[workspaceID])
 	}
 	blocks := slacksvc.BuildSystemMessageBlocks(fmt.Sprintf(agentAskingText, url))
+	channelID := link.SlackChannelID
 	if thread.ThreadTS != "" {
-		_, err = c.slack.PostThreadReply(ctx, token, thread.SlackChannelID, thread.ThreadTS, blocks)
+		channelID = thread.SlackChannelID
+		_, err = c.slack.PostThreadReply(ctx, token, channelID, thread.ThreadTS, blocks)
 	} else {
-		_, err = c.slack.PostMessage(ctx, token, link.SlackChannelID, blocks)
+		_, err = c.slack.PostMessage(ctx, token, channelID, blocks)
 	}
 	if err != nil {
 		zlog.Warn().Err(err).Int64("workspaceID", workspaceID).Msg("[slack] failed to post that the agent is asking")
-		c.handleSlackError(ctx, workspaceID, err)
+		c.handleSlackError(ctx, workspaceID, channelID, err)
 	}
 }
 
@@ -1191,13 +1268,16 @@ func (c *controller) fromModelMessageToEntity(m model.Message) entity.Message {
 	return res
 }
 
-func (c *controller) handleSlackError(ctx context.Context, workspaceID int64, err error) {
+// handleSlackError drops the workspace's link when Slack says channelID is
+// gone and it is the link's own: a moved task's thread is in a channel the
+// link's team may not have.
+func (c *controller) handleSlackError(ctx context.Context, workspaceID int64, channelID string, err error) {
 	if err == nil {
 		return
 	}
 	if strings.Contains(err.Error(), "channel_not_found") {
 		zlog.Warn().Int64("workspaceID", workspaceID).Msg("[slack] channel_not_found received, deleting slack connection for workspace")
-		if delErr := c.repo.DeleteSlackWorkspaceLink(ctx, workspaceID); delErr != nil {
+		if delErr := c.repo.DeleteSlackWorkspaceLinkTo(ctx, workspaceID, channelID); delErr != nil {
 			zlog.Error().Err(delErr).Int64("workspaceID", workspaceID).Msg("[slack] failed to delete slack workspace link after channel_not_found")
 		}
 	}

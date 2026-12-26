@@ -172,8 +172,8 @@ serves, and the signed calls it accepts.
   body first (a bare `401`), then finds the account with
   `handlerslack.Account`, the same reading the public handlers and
   `slackctrl.Accounts` do: `200 {"account":"<decimal>"}`, or `""` for a
-  request that touches no account (`url_verification`, an unknown channel,
-  thread or command). An unreadable body is `400 cluster_slack_invalid`; a
+  request that touches no account (`url_verification`, an unknown thread or
+  command, a channel the command's Slack team has not linked). An unreadable body is `400 cluster_slack_invalid`; a
   failed or late lookup (500 ms) is a bare `503`, **never `""`**, which
   would send it to any instance.
 - **On the public `/slack/events`, `/commands`, `/interactions`**,

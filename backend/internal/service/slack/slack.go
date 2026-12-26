@@ -18,6 +18,15 @@ import (
 	slackapi "github.com/slack-go/slack"
 )
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	errDisabled err = "slack: service disabled"
+	errNoTeam   err = "slack: the token names no team"
+)
+
 // Config holds Slack app credentials loaded from YAML config.
 type Config struct {
 	Enabled       bool   `yaml:"enabled"`
@@ -25,6 +34,19 @@ type Config struct {
 	AppID         string `yaml:"appId"`
 	ClientID      string `yaml:"clientId"`
 	ClientSecret  string `yaml:"clientSecret"`
+}
+
+// Installation is the app as a person installed it.
+type Installation struct {
+	Token string
+	// TeamID is the Slack team; the organisation's id for an
+	// organisation-wide install, which names no team.
+	TeamID string
+	// EnterpriseID is the team's organisation, empty when it has none.
+	EnterpriseID string
+	BotUserID    string
+	// InstallerID is the Slack user who installed it.
+	InstallerID string
 }
 
 // Service defines the Slack API operations needed by AgentRQ.
@@ -42,7 +64,10 @@ type Service interface {
 	UpdateMessage(ctx context.Context, token string, channelID, ts string, blocks []slackapi.Block) error
 
 	// OAuth v2 Flow
-	ExchangeCode(ctx context.Context, code string, redirectURI string) (token string, teamID string, botUserID string, authedUserID string, err error)
+	ExchangeCode(ctx context.Context, code string, redirectURI string) (Installation, error)
+	// TeamOf is the team a bot token is of, as Installation has it, and that
+	// team's organisation.
+	TeamOf(ctx context.Context, token string) (teamID, enterpriseID string, err error)
 
 	// Security
 	VerifyRequest(r *http.Request, body []byte) error
@@ -195,20 +220,42 @@ func (s *service) UpdateMessage(ctx context.Context, token, channelID, ts string
 	return nil
 }
 
-// ExchangeCode exchanges a temporary OAuth code for a bot token, team ID, bot user ID,
-// and the Slack user ID of the person who installed the app (authed user).
-func (s *service) ExchangeCode(ctx context.Context, code, redirectURI string) (string, string, string, string, error) {
+// ExchangeCode exchanges a temporary OAuth code for the installation it stands for.
+func (s *service) ExchangeCode(ctx context.Context, code, redirectURI string) (Installation, error) {
 	if !s.IsEnabled() {
-		return "", "", "", "", fmt.Errorf("slack: service disabled")
+		return Installation{}, fmt.Errorf("slack: service disabled")
 	}
 	resp, err := slackapi.GetOAuthV2ResponseContext(ctx, &http.Client{}, s.cfg.ClientID, s.cfg.ClientSecret, code, redirectURI)
 	if err != nil {
-		return "", "", "", "", fmt.Errorf("slack: oauth exchange failed: %w", err)
+		return Installation{}, fmt.Errorf("slack: oauth exchange failed: %w", err)
 	}
 	if !resp.Ok {
-		return "", "", "", "", fmt.Errorf("slack: oauth exchange response error: %s", resp.Error)
+		return Installation{}, fmt.Errorf("slack: oauth exchange response error: %s", resp.Error)
 	}
-	return resp.AccessToken, resp.Team.ID, resp.BotUserID, resp.AuthedUser.ID, nil
+	in := Installation{Token: resp.AccessToken, TeamID: resp.Team.ID, EnterpriseID: resp.Enterprise.ID, BotUserID: resp.BotUserID, InstallerID: resp.AuthedUser.ID}
+	if in.TeamID == "" {
+		in.TeamID = in.EnterpriseID
+	}
+	return in, nil
+}
+
+func (s *service) TeamOf(ctx context.Context, token string) (string, string, error) {
+	if !s.IsEnabled() {
+		return "", "", errDisabled
+	}
+	resp, err := slackapi.New(token).AuthTestContext(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("slack: auth test: %w", err)
+	}
+	// Only an organisation-wide install's link has no team stored.
+	team := resp.EnterpriseID
+	if team == "" {
+		team = resp.TeamID
+	}
+	if team == "" {
+		return "", "", errNoTeam
+	}
+	return team, resp.EnterpriseID, nil
 }
 
 // VerifyRequest validates a Slack webhook request using HMAC-SHA256.
@@ -335,15 +382,13 @@ func BuildResultBlocks(text string) []slackapi.Block {
 
 // BuildChannelNameFromWorkspace generates a Slack-safe private channel name.
 // Format: agentrq-<slug(name, 60 chars)>-<base36(workspaceID)>
-// Total max length: 8 + 60 + 1 + ~13 = well under 80.
+// The slug gives way so that the whole fits in Slack's 80 characters.
 func BuildChannelNameFromWorkspace(name string, workspaceID int64) string {
+	id36 := strings.ToLower(strconv.FormatInt(workspaceID, 36))
 	slug := slugify(name)
-	if len(slug) > 60 {
-		slug = slug[:60]
-	}
+	slug = slug[:min(len(slug), 60, 80-len("agentrq--")-len(id36))]
 	// Trim trailing hyphens from truncation
 	slug = strings.TrimRight(slug, "-")
-	id36 := strings.ToLower(strconv.FormatInt(workspaceID, 36))
 	return fmt.Sprintf("agentrq-%s-%s", slug, id36)
 }
 

@@ -446,17 +446,11 @@ func TestRepository_Slack(t *testing.T) {
 	if l, err := repo.GetSlackWorkspaceLink(ctx, crudWS); err != nil || l.SlackChannelID != "C1" {
 		t.Errorf("GetSlackWorkspaceLink = %+v, %v", l, err)
 	}
-	if l, err := repo.GetSlackWorkspaceLinkByChannel(ctx, "C1"); err != nil || l.WorkspaceID != crudWS {
-		t.Errorf("GetSlackWorkspaceLinkByChannel = %+v, %v", l, err)
-	}
 	if err := repo.DeleteSlackWorkspaceLink(ctx, crudWS); err != nil {
 		t.Fatalf("DeleteSlackWorkspaceLink: %v", err)
 	}
 	if _, err := repo.GetSlackWorkspaceLink(ctx, crudWS); !errors.Is(err, ErrNotFound) {
 		t.Errorf("GetSlackWorkspaceLink after delete = %v, want ErrNotFound", err)
-	}
-	if _, err := repo.GetSlackWorkspaceLinkByChannel(ctx, "C1"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("GetSlackWorkspaceLinkByChannel after delete = %v, want ErrNotFound", err)
 	}
 
 	if err := repo.UpsertSlackTaskThread(ctx, model.SlackTaskThread{TaskID: 1, WorkspaceID: crudWS, SlackChannelID: "C1", ThreadTS: "1.2"}); err != nil {
@@ -478,8 +472,10 @@ func TestRepository_Slack(t *testing.T) {
 	failAll(t, db)
 	_, err := repo.GetSlackWorkspaceLink(ctx, crudWS)
 	wantInjected(t, "GetSlackWorkspaceLink", err)
-	_, err = repo.GetSlackWorkspaceLinkByChannel(ctx, "C1")
-	wantInjected(t, "GetSlackWorkspaceLinkByChannel", err)
+	_, err = repo.ListSlackWorkspaceLinksByChannel(ctx, "C1")
+	wantInjected(t, "ListSlackWorkspaceLinksByChannel", err)
+	_, err = repo.ClaimSlackWorkspaceLink(ctx, model.SlackWorkspaceLink{WorkspaceID: crudWS, SlackChannelID: "C1"})
+	wantInjected(t, "ClaimSlackWorkspaceLink", err)
 	_, err = repo.GetSlackTaskThreadByTask(ctx, 1)
 	wantInjected(t, "GetSlackTaskThreadByTask", err)
 	_, err = repo.GetSlackTaskThreadByChannel(ctx, "C1", "1.2")

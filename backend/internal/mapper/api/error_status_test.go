@@ -37,6 +37,7 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"a locked title", fmt.Errorf("rename: %w", entity.ErrTaskTitleLocked), http.StatusConflict, "rename: " + entity.ErrTaskTitleLocked.Error()},
 		{"another task ongoing", entity.ErrAnotherTaskOngoing, http.StatusConflict, entity.ErrAnotherTaskOngoing.Error()},
 		{"a task past editing", entity.ErrTaskNotEditable, http.StatusConflict, entity.ErrTaskNotEditable.Error()},
+		{"Slack channel taken", entity.ErrSlackChannelTaken, http.StatusConflict, entity.ErrSlackChannelTaken.Error()},
 		{"Slack not authorized", entity.ErrSlackNotAuthorized, http.StatusConflict, entity.ErrSlackNotAuthorized.Error()},
 		// The cause is the storage's own, and stays in the log.
 		{"files not copied", fmt.Errorf("%w: %w", entity.ErrFilesNotCopied, errors.New("s3: access denied")), http.StatusConflict, entity.ErrFilesNotCopied.Error()},
