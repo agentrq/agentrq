@@ -448,11 +448,48 @@ AGENTRQ_AUTH_ALLOWED_REDIRECT_DOMAINS=app.example.com,docs.example.com
 
 ### 3. Strong Secrets
 
-Verify secrets are strong (32+ characters):
+Make every secret yourself. A value from a guide does not count as one of your
+own: a new server does not start on such a `AGENTRQ_AUTH_JWT_SECRET`, or a blank
+one, and `/admin/config` does not save one.
 ```bash
-openssl rand -base64 32  # JWT secret
+openssl rand -hex 32     # JWT secret
 openssl rand -hex 16     # Token key (32 bytes)
+openssl rand -hex 24     # Root access token, which the admin sign-in needs
 ```
+
+#### Replace a secret
+
+`AGENTRQ_AUTH_JWT_SECRET` sets two secrets at the first start and is not read
+again:
+
+- **Api jwt secret** signs the sessions of people.
+- **Mcp jwt secret** signs what agents and MCP clients hold.
+
+A server that has run before v0.29.0 on a secret that is blank or from a guide
+makes a new one by itself at its first start on v0.29.0, and stores it. The log
+and `/admin/config` say which; the table below says who does what then. A
+secret of your own is left as it is. With several instances, restart every one:
+one still running keeps the former secret until then. Going back to v0.28.8
+keeps the new one.
+
+To replace one yourself, or both at once (if the admin pages are closed, set
+`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` to a token of your own and restart first):
+
+1. Open `/admin/config`, under Auth, and press **Generate** beside it.
+2. Save, with a reason.
+3. Restart every instance of the server.
+
+| | After a new Api jwt secret | After a new Mcp jwt secret |
+|---|---|---|
+| People, and root | Sign in again | Nothing to do |
+| Admins | Nothing to do | Nothing to do |
+| Machines (`agentrqd`) | Nothing to do | Nothing to do: they reconnect by themselves |
+| Agents, the supervisor's too | Nothing to do | Start each one again, from its workspace or with **Restart this session** on the machine's page. **Restart daemon** does not bring them back |
+| MCP clients that signed in | Nothing to do | Sign in again. If the client is refused with `invalid redirect_uri`, as hosted ones are, remove it there and add it again |
+| MCP clients and scripts with a workspace token in their config | Nothing to do | Put a new token there, from the workspace |
+
+A rollback of the config never brings back a secret that is blank or from a
+guide: it keeps the one in use.
 
 ### 4. Backup Strategy
 
@@ -628,9 +665,9 @@ Every file is kept at a key that names its workspace and task, or its account an
 
 **Profile pictures.** When `AGENTRQ_S3_BUCKET` is set, each Google or GitHub sign-in copies the account's picture to `avatars/u-<account id>/<hash>.png` as a 32×32 PNG, and the app shows it from there, through `<AGENTRQ_BASE_URL>/storage/avatars/...` (or under `AGENTRQ_S3_PUBLIC_URL` when set), since a provider's link can stop working. If the copy fails, the sign-in goes ahead with the provider's link.
 
-**Admins.** Whoever signs in to `/admin/login` with the root access token is the superadmin. To let others use the admin pages without that token, open `/admin/admins` as the superadmin, turn on **OIDC Config** with your identity provider's issuer URL, client ID and client secret, and add each person's email under **Admin Users**. Register `<AGENTRQ_BASE_URL>/auth/admin/oidc/callback` with the provider first (in a home region, also the same path at `app.<domain>`; the page lists every address to register). The issuer must publish an OpenID Connect discovery document with a userinfo endpoint, and its userinfo must say `email_verified`: an email it has not verified is refused. Microsoft Entra ID does not send that, so it cannot be used here directly. Only an email on the list can sign in, and deleting an admin signs them out at once and erases their email address, leaving a record with only their id and dates. An admin can do everything the superadmin can, except add or delete admins and change the provider. These settings take effect without a restart, and turning the provider off or replacing it signs out everyone it signed in. Keep the root access token set: it signs the admin sessions, so without one nobody can sign in. Every admin line of the audit log carries the admin's role (`actor`) and id (`user_id`); the superadmin's id is `00000000001`.
+**Admins.** Whoever signs in to `/admin/login` with the root access token is the superadmin. To let others use the admin pages without that token, open `/admin/admins` as the superadmin, turn on **OIDC Config** with your identity provider's issuer URL, client ID and client secret, and add each person's email under **Admin Users**. Register `<AGENTRQ_BASE_URL>/auth/admin/oidc/callback` with the provider first (in a home region, also the same path at `app.<domain>`; the page lists every address to register). The issuer must publish an OpenID Connect discovery document with a userinfo endpoint, and its userinfo must say `email_verified`: an email it has not verified is refused. Microsoft Entra ID does not send that, so it cannot be used here directly. Only an email on the list can sign in, and deleting an admin signs them out at once and erases their email address, leaving a record with only their id and dates. An admin can do everything the superadmin can, except add or delete admins and change the provider. These settings take effect without a restart, and turning the provider off or replacing it signs out everyone it signed in. Keep the root access token set to a value of your own: it signs the admin sessions, so without one nobody can sign in, the admins who use your provider included. Every admin line of the audit log carries the admin's role (`actor`) and id (`user_id`); the superadmin's id is `00000000001`.
 
-> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: its default is public, and an empty one signs nobody in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
+> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
 
 **Sign-in providers.** Besides Google and GitHub, any OAuth2 provider whose userinfo endpoint answers with the OpenID Connect claims (`email`, `email_verified`, `name`, `picture`) can be added on `/admin/config`, under Auth. Its callback URL is `<baseUrl>/api/v1/auth/oauth2/<id>/callback`, and in a home region also the same path at `app.<domain>` ([step 5](#5-sign-in-providers)); and a sign-in whose email the provider has not verified is refused. An icon uploaded for its button is cropped square and resized to a 40×40 PNG, kept under `login-icons/` in the bucket when `AGENTRQ_S3_BUCKET` is set, and in the storage directory otherwise. A new provider shows on the sign-in page once the server restarts.
 
@@ -638,7 +675,7 @@ An attachment's upload type is kept only when a browser cannot run it; anything 
 
 **Retention.** The daily cleanup deletes local attachments, in `artifacts/` and flat in the storage directory where they were kept before, once they pass `AGENTRQ_APP_ATTACHMENT_RETENTION`. With S3, add a lifecycle rule that expires `artifacts/` after the same period. Pano docs need no rule: the server deletes each one, with its files, from either store within the hour after it expires.
 
-**Switching** does not move files already saved. Attachments kept flat in the storage directory before this layout are still found there, whichever store is in use, but have no public link. Copy skills' `w-*` directories from `<storage dir>/skills/` to `skills/` in the bucket, or re-import them.
+**Switching** does not move files already saved. Attachments kept flat in the storage directory before this layout are still found there, whichever store is in use, but have no public link. Each is checked against its account, so leave them where they are: one copied into the bucket by hand is not read from it alone. Copy skills' `w-*` directories from `<storage dir>/skills/` to `skills/` in the bucket, or re-import them.
 
 ### Memory and Skill Limits
 

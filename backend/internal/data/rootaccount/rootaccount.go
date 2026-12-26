@@ -14,6 +14,8 @@ const (
 	ID int64 = 1
 	// Email is the address root's row has; no email is sent to it.
 	Email = "root@agentrq.local"
+	// Name is what root is called where it has no row to say so.
+	Name = "Root Administrator"
 )
 
 // IsEmail is whether email is root's address, however it is written.

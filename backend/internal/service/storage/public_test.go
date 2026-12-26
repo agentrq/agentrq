@@ -46,7 +46,7 @@ func TestNestedPublic(t *testing.T) {
 	if err != nil || link != "https://agentrq.example/storage/artifacts/w-00000000001/00000000002/"+id {
 		t.Fatalf("link %q, %v", link, err)
 	}
-	if raw, err := LoadAttachment(s, 1, 2, id); err != nil || string(raw) != "hi" {
+	if raw, err := LoadAttachment(s, 0, 1, 2, id); err != nil || string(raw) != "hi" {
 		t.Fatalf("load %q, %v", raw, err)
 	}
 	if got := PublicURL(privateStore(t), id); got != "" {

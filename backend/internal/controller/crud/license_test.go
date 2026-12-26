@@ -7,15 +7,22 @@ package crud
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/glebarez/sqlite"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
+	"gorm.io/gorm"
 )
 
 type maxUsers int
@@ -146,3 +153,77 @@ func TestCountRunningAgents(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// Seats are counted, and signing up is refused, the same whichever store
+// keeps the accounts, over a real database.
+func TestSeatsInEachStore(t *testing.T) {
+	for name, store := range map[string]addon.Accounts{"users": accounts.Users(), "add-on": accounts.WithRoot(addontest.Accounts{})} {
+		t.Run(name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(addontest.Migrate(db), addontest.Accounts{}.Migrate(db)); err != nil {
+				t.Fatal(err)
+			}
+			e := newTestController(t)
+			c := e.controller.(*controller)
+			c.repository = base.NewWithAccounts(oneDB{db}, func() addon.Accounts { return store })
+			next := int64(100)
+			e.idgen.EXPECT().NextID().DoAndReturn(func() int64 { next++; return next }).AnyTimes()
+			c.license = maxUsers(3)
+			c.addOns.ReservedSeats = func(context.Context, time.Time) ([]string, error) {
+				return []string{"invited@example.com", "ADA@example.com"}, nil
+			}
+			ctx := context.Background()
+			signUp := func(email string) error {
+				_, err := c.FindOrCreateUser(ctx, entity.FindOrCreateUserRequest{Email: email, Name: "N"})
+				return err
+			}
+			for _, step := range []struct {
+				email string
+				want  error
+			}{
+				{"Ada@example.com", nil},
+				{"bo@example.com", nil}, // two accounts and one invitation: full
+				{"stranger@example.com", entity.ErrLicenseUserLimit},
+				{"Ada@example.com", nil}, // signs in
+				{"invited@example.com", nil},
+				{"stranger@example.com", entity.ErrLicenseUserLimit},
+			} {
+				if err := signUp(step.email); !errors.Is(err, step.want) {
+					t.Fatalf("%s: %v, want %v", step.email, err, step.want)
+				}
+			}
+			// A deleted account gives its seat back.
+			ada, err := c.repository.FindUserByEmail(ctx, "Ada@example.com")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.repository.DeleteAccount(ctx, ada.ID, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			c.addOns.ReservedSeats = nil
+			if err := signUp("stranger@example.com"); err != nil {
+				t.Errorf("into a seat given back: %v", err)
+			}
+		})
+	}
+}
+
+// A store may say more of an account it does not have than ErrNotFound alone.
+func TestFindOrCreateUser_AWrappedNotFoundIsASignUp(t *testing.T) {
+	e := newTestController(t)
+	made := errors.New("made")
+	e.repo.EXPECT().FindUserByEmail(gomock.Any(), "new@example.com").Return(model.User{}, fmt.Errorf("accounts: %w", base.ErrNotFound))
+	e.idgen.EXPECT().NextID().Return(int64(9))
+	e.repo.EXPECT().CreateUser(gomock.Any(), gomock.Any()).Return(model.User{}, made)
+	if _, err := e.controller.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{Email: "new@example.com"}); !errors.Is(err, made) {
+		t.Errorf("err = %v, want it to go on to CreateUser", err)
+	}
+}
+
+type oneDB struct{ db *gorm.DB }
+
+func (o oneDB) Conn(ctx context.Context) *gorm.DB { return o.db.WithContext(ctx) }
+func (oneDB) Close(context.Context)               {}

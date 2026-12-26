@@ -69,7 +69,7 @@ func (c *controller) ForkTask(ctx context.Context, req entity.ForkTaskRequest) (
 	var copied []string
 	forkID := c.idgen.NextID()
 	copyAtts := func(raw datatypes.JSON) datatypes.JSON {
-		out, keys := c.copyAttachments(w.ContentID(), src.ID, forkID, raw)
+		out, keys := c.copyAttachments(src.UserID, w.ContentID(), src.ID, forkID, raw)
 		copied = append(copied, keys...)
 		return out
 	}
@@ -139,7 +139,7 @@ func (c *controller) ForkTask(ctx context.Context, req entity.ForkTaskRequest) (
 // under a new ID in the fork's task, and returns the rewritten metadata and
 // the storage keys it wrote. A file that can no longer be read — attachments
 // are cleaned up after a while — is left out rather than failing the fork.
-func (c *controller) copyAttachments(workspaceID, srcTaskID, forkID int64, raw datatypes.JSON) (datatypes.JSON, []string) {
+func (c *controller) copyAttachments(userID, workspaceID, srcTaskID, forkID int64, raw datatypes.JSON) (datatypes.JSON, []string) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
@@ -150,7 +150,7 @@ func (c *controller) copyAttachments(workspaceID, srcTaskID, forkID int64, raw d
 	out := make([]entity.Attachment, 0, len(atts))
 	keys := make([]string, 0, len(atts))
 	for _, a := range atts {
-		data, err := storage.LoadAttachment(c.storage, workspaceID, srcTaskID, a.ID)
+		data, err := storage.LoadAttachment(c.storage, userID, workspaceID, srcTaskID, a.ID)
 		if err != nil {
 			zlog.Warn().Err(err).Str("attachmentID", a.ID).Msg("fork: attachment file missing, skipped")
 			continue

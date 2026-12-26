@@ -194,9 +194,8 @@ func TestDeleteWorkspace_Complex(t *testing.T) {
 	e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
 	// Each attachment is filed under its own task.
 	e.storage.EXPECT().Delete("w-00000000001/00000000002/att-1").Return(nil)
-	// One kept flat, from before that, is deleted by its bare id.
+	// Nothing is deleted by a bare id the store cannot say is the account's.
 	e.storage.EXPECT().Delete("w-00000000001/00000000003/att-2").Return(errors.New("not found"))
-	e.storage.EXPECT().Delete("att-2").Return(nil)
 	// Skills belong to the account, so no skill file goes with the workspace.
 
 	err := e.controller.DeleteWorkspace(context.Background(), entity.DeleteWorkspaceRequest{ID: 1, UserID: testUserIDStr})

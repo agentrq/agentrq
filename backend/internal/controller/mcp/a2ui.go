@@ -223,7 +223,7 @@ func (ps *WorkspaceServer) saveAttachments(taskID int64, atts []entity.Attachmen
 	crud.SaveAttachments(ps.storage, ps.idgen, ps.contentID(), taskID, atts)
 	return func() {
 		for _, i := range stored {
-			storage.DeleteAttachment(ps.storage, ps.contentID(), taskID, atts[i].ID)
+			storage.DeleteAttachment(ps.storage, monoflake.IDFromBase62(ps.userID).Int64(), ps.contentID(), taskID, atts[i].ID)
 		}
 	}
 }

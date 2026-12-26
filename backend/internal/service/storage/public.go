@@ -62,7 +62,22 @@ func WithFallback(primary, fallback Service) Service {
 	return &fallbackService{primary: primary, fallback: fallback}
 }
 
-type fallbackService struct{ primary, fallback Service }
+// WithFlatOwners is WithFallback for attachments, whose older files are kept
+// flat, found by their id alone: owner is the account such a file is, 0 for
+// nobody's, and no other reads or deletes it.
+func WithFlatOwners(primary, fallback Service, owner func(id string) int64) Service {
+	return &fallbackService{primary: primary, fallback: fallback, flatOwner: owner}
+}
+
+type fallbackService struct {
+	primary, fallback Service
+	flatOwner         func(id string) int64
+}
+
+// OwnsFlat reports whether the file kept flat under id is the account's.
+func (s *fallbackService) OwnsFlat(userID int64, id string) bool {
+	return userID != 0 && s.flatOwner != nil && s.flatOwner(id) == userID
+}
 
 func (s *fallbackService) Save(id, dataBase64 string) error { return s.primary.Save(id, dataBase64) }
 

@@ -42,27 +42,3 @@ type AuthzRequest struct {
 	ObjectType ObjectType
 	ObjectID   int64
 }
-
-// ObjectType is the kind of an object an account has at its top level. A name
-// keeps its meaning: an add-on may store it.
-type ObjectType string
-
-const (
-	// ObjectWorkspace is a workspace, a fork too.
-	ObjectWorkspace ObjectType = "workspace"
-	ObjectMachine   ObjectType = "machine"
-	ObjectPano      ObjectType = "pano"
-	ObjectSkill     ObjectType = "skill"
-	ObjectEvent     ObjectType = "event"
-	ObjectWorkflow  ObjectType = "workflow"
-	// ObjectHook is a hook's module an account added, and
-	// ObjectHookRegistration one use of a hook, with a URL of its own. A
-	// built-in hook is every account's, and no object.
-	ObjectHook             ObjectType = "hook"
-	ObjectHookRegistration ObjectType = "hookRegistration"
-)
-
-// ObjectTypes lists every ObjectType.
-func ObjectTypes() []ObjectType {
-	return []ObjectType{ObjectWorkspace, ObjectMachine, ObjectPano, ObjectSkill, ObjectEvent, ObjectWorkflow, ObjectHook, ObjectHookRegistration}
-}

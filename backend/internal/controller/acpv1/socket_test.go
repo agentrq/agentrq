@@ -269,6 +269,15 @@ func TestSocket(t *testing.T) {
 		}
 	})
 
+	t.Run("a token that could not be checked is 503, and names no reason", func(t *testing.T) {
+		srv, _, h := serveHub(t)
+		h.Auth = fakeAuth{fmt.Errorf("%w: dial tcp 10.0.0.5:5432: connection refused", ErrUnavailable)}
+		_, resp, _ := dialWith(srv, bridgeHeader(""))
+		if body := bodyOf(resp); resp.StatusCode != http.StatusServiceUnavailable || body != "the workspace cannot be looked up\n" {
+			t.Fatalf("status was %d with %q, want 503 and nothing of the database", resp.StatusCode, body)
+		}
+	})
+
 	t.Run("a bridge that does not offer the subprotocol is 400", func(t *testing.T) {
 		srv, _ := serve(t)
 		_, resp, _ := (&websocket.Dialer{}).Dial(wsURL(srv), bridgeHeader(""))

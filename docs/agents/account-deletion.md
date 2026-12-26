@@ -1,9 +1,20 @@
 # Deleting an account
 
 > Read before changing `repository/base/account_deletion.go`,
-> `controller/deletedaccounts` or the `users` table, and when adding a table.
+> `repository/accounts`, `controller/deletedaccounts` or the `users` table, and
+> when adding a table.
 
-- **Only the row in `users` stays, with nothing of the person in it**: soft
+- **Only `repository/accounts` names the `users` table**: an add-on may keep
+  the accounts in a table of its own, and `users` is gone then. Anything else
+  goes through `addon.Accounts`, or `TestOnlyTheStoreNamesUsers` fails.
+- **A dropped `users` is never made again** (`accounts.Migrate`): empty, it
+  would give everybody a second account.
+- **Every change to an account takes `accounts.Share` before it touches the
+  store**, so none lands while an add-on moves them. After it, on Postgres, it
+  would deadlock with the mover.
+- **`account_deletions` holds who was deleted beside the store's own row**, or
+  with the add-on off their tokens work again and their data is never deleted.
+- **Only the account's row stays, with nothing of the person in it**: soft
   deleted, its email `<base62 id>@deleted`, neither name nor picture. An
   erasure request (GDPR, CCPA) covers the address, so no part of it is kept,
   masked or not. Every other row is deleted for good, and the person was told so: a new core table fails
@@ -12,14 +23,14 @@
 - **The request only marks the row; a worker deletes the rest**, from a disk
   queue (`crud.Queues`). Nothing may count on the rows being gone when it
   answers: refuse a deleted account by its token, not by a missing row.
-- **`users` is never written with `Save`**: finding no row it inserts one, so a
+- **An account is never written with `Save`**: finding no row it inserts one, so a
   sign-in under way would bring a deleted account back.
 - **Tokens name an account, and nothing is stored for them**, so
   `TokenConfig.AccountDeleted` is what stops them, from a list each instance
   holds in memory: at once here, within 30 seconds on another instance. The
   row is what the list is read from, so it is never removed: with it gone, a
   launch token would work again for its 30 days.
-- **The queue forgets an account once it is taken**, so `users.cleared_at` is
+- **The queue forgets an account once it is taken**, so its row's `cleared_at` is
   what says its data is gone: the daily job, which also runs soon after a
   start, clears whoever has none, whatever their age. It clears everyone again
   for a week, as telemetry is written in batches and another instance may not
@@ -28,6 +39,9 @@
 - **A file's key goes in `deleted_files` in the same transaction**, and leaves
   it only once the file is gone. Deleted straight from memory, a restart or a
   failing bucket would leave the file at its public link with nothing naming it.
+- **A store may refuse one key for good**, so failures in a row end a run only
+  when removing a key with no file fails too: otherwise those files hold up
+  every one after them.
 - **A moved task's files stay under its old workspace's key**, so both keys are
   removed, and a task is found by its account, not by its workspace.
 - **Agents are told to stop, then the machine's socket closes, both after its

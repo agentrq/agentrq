@@ -5,11 +5,7 @@
 package base
 
 import (
-	"errors"
 	"testing"
-
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -37,29 +33,5 @@ func TestSkillSums(t *testing.T) {
 	}
 	if OwnSkillSums(model.Skill{}, nil) == "" {
 		t.Error("an own skill with no files sums as a name the account does not have")
-	}
-}
-
-// LockUser holds a present account's row; a missing one is ErrNotFound, and
-// a failing database its error.
-func TestLockUser(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := LockUser(db, 1); err == nil || errors.Is(err, ErrNotFound) {
-		t.Errorf("with no users table: %v, want the database's error", err)
-	}
-	if err := db.AutoMigrate(&model.User{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&model.User{ID: 1, Email: "a@example.com"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Transaction(func(tx *gorm.DB) error { return LockUser(tx, 1) }); err != nil {
-		t.Errorf("an account: %v", err)
-	}
-	if err := LockUser(db, 2); !errors.Is(err, ErrNotFound) {
-		t.Errorf("no such account: %v, want ErrNotFound", err)
 	}
 }

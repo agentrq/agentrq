@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -142,7 +144,7 @@ func TestDeleteAccount(t *testing.T) {
 		t.Errorf("the worker removed %v itself, and woke the files' %d times: the next account waits for them", e.files.keys, len(e.c.filesNotify))
 	}
 	e.c.removeDeletedFiles(context.Background())
-	for want, got := range map[string][]string{"w-1/2/f f": {strings.Join(e.files.keys, " ")}, "s": e.skills.keys, "p": e.pano.keys, "h": e.hooks.keys, "a": e.avatars.keys, "r1": e.gitlab.revoked} {
+	for want, got := range map[string][]string{"w-1/2/f": e.files.keys, "s": e.skills.keys, "p": e.pano.keys, "h": e.hooks.keys, "a": e.avatars.keys, "r1": e.gitlab.revoked} {
 		if !slices.Equal(got, []string{want}) {
 			t.Errorf("removed %v, want %s", got, want)
 		}
@@ -322,7 +324,7 @@ func TestRemoveDeletedFiles_KeepsWhatFails(t *testing.T) {
 func TestRemoveDeletedFiles_StopsWhenTheStoreIsDown(t *testing.T) {
 	e := newDeletionEnv(t)
 	down := errors.New("bucket down")
-	e.skills.fail = map[string]error{}
+	e.skills.fail = map[string]error{removalProbeKey: down}
 	for i := range 2 * deletedFilesGiveUp {
 		key := fmt.Sprintf("s%03d", i)
 		e.left = append(e.left, model.DeletedFile{Store: model.FileStoreSkills, StorageKey: key})
@@ -333,11 +335,76 @@ func TestRemoveDeletedFiles_StopsWhenTheStoreIsDown(t *testing.T) {
 	e.left = append(e.left, pano)
 	var forgotten []model.DeletedFile
 	e.forgetting(&forgotten)
-	if err := e.c.RemoveDeletedFiles(context.Background()); !errors.Is(err, down) || len(e.skills.keys) != deletedFilesGiveUp {
-		t.Errorf("tried %d files, %v; want it to stop at %d", len(e.skills.keys), err, deletedFilesGiveUp)
+	err := e.c.RemoveDeletedFiles(context.Background())
+	if !errors.Is(err, down) || len(e.skills.keys) != deletedFilesGiveUp+1 || e.skills.keys[deletedFilesGiveUp] != removalProbeKey {
+		t.Errorf("tried %v, %v; want it to stop after %d and one probe", e.skills.keys, err, deletedFilesGiveUp)
 	}
 	if !slices.Equal(forgotten, []model.DeletedFile{pano}) {
 		t.Errorf("forgot %v, want the pano file: only one store is down", forgotten)
+	}
+}
+
+// Files the store refuses for good, however many in a row, hold up none after
+// them, stay listed, and are counted in what is logged.
+func TestRemoveDeletedFiles_GoesPastRefusedFiles(t *testing.T) {
+	e := newDeletionEnv(t)
+	refused := errors.New("object name refused")
+	// The key is the file's public link: not even a bucket's error, which
+	// names the object's address, tells it.
+	onDisk := &url.Error{Op: "Delete", URL: "https://bucket.example/skills/s000", Err: refused}
+	e.skills.fail = map[string]error{}
+	for i := range 2*deletedFilesGiveUp + 1 {
+		key := fmt.Sprintf("s%03d", i)
+		e.left = append(e.left, model.DeletedFile{Store: model.FileStoreSkills, StorageKey: key})
+		e.skills.fail[key] = onDisk
+	}
+	good := model.DeletedFile{Store: model.FileStoreSkills, StorageKey: "z"}
+	pano := model.DeletedFile{Store: model.FileStorePano, StorageKey: "p"}
+	e.pano.fail = map[string]error{"p": errDBDown}
+	e.left = append(e.left, good, pano)
+	var forgotten []model.DeletedFile
+	e.forgetting(&forgotten)
+	err := e.c.RemoveDeletedFiles(context.Background())
+	if !slices.Equal(forgotten, []model.DeletedFile{good}) {
+		t.Errorf("forgot %v, want only the file that was removed", forgotten)
+	}
+	// Every store's failures are told, not only the first's.
+	want := fmt.Sprintf("%d skills removals failed, listed in deleted_files", 2*deletedFilesGiveUp+1)
+	if !errors.Is(err, refused) || !errors.Is(err, errDBDown) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "s000") {
+		t.Errorf("err = %v, want it to say %q and the pano failure", err, want)
+	}
+}
+
+// Rows that cannot be forgotten are the database failing, whatever the store
+// says: the run stops, and leaves the store alone.
+func TestRemoveDeletedFiles_StopsWhenTheDatabaseIsDown(t *testing.T) {
+	e := newDeletionEnv(t)
+	for i := range 2 * deletedFilesGiveUp {
+		e.left = append(e.left, model.DeletedFile{Store: model.FileStoreSkills, StorageKey: fmt.Sprintf("s%03d", i)})
+	}
+	e.repo.EXPECT().ForgetDeletedFile(gomock.Any(), gomock.Any()).Return(errDBDown).Times(deletedFilesGiveUp)
+	if err := e.c.RemoveDeletedFiles(context.Background()); !errors.Is(err, errDBDown) || len(e.skills.keys) != deletedFilesGiveUp {
+		t.Errorf("tried %v, %v; want it to stop after %d, with no probe", e.skills.keys, err, deletedFilesGiveUp)
+	}
+}
+
+// A list that cannot be read does not lose what had failed before it.
+func TestRemoveDeletedFiles_TellsFailuresAndAListError(t *testing.T) {
+	e := newMachineTelemetryEnv(t)
+	c := e.controller.(*controller)
+	refused := errors.New("object name refused")
+	c.skillStorage = &deletes{fail: map[string]error{"s": refused}}
+	e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, store, after string, _ int) ([]model.DeletedFile, error) {
+		switch {
+		case store != model.FileStoreSkills:
+			return nil, nil
+		case after == "":
+			return []model.DeletedFile{{Store: store, StorageKey: "s"}}, nil
+		}
+		return nil, errDBDown
+	}).AnyTimes()
+	if err := c.RemoveDeletedFiles(context.Background()); !errors.Is(err, refused) || !errors.Is(err, errDBDown) {
+		t.Errorf("err = %v, want both failures", err)
 	}
 }
 
@@ -423,5 +490,20 @@ func TestASignInRemovesThePictureItReplaces(t *testing.T) {
 				t.Errorf("%v, removed %v, want %v", err, e.avatars.keys, tc.remove)
 			}
 		})
+	}
+}
+
+// A removal's error names neither the key nor the disk's path to it, however
+// the disk spells the path.
+func TestWithoutKey(t *testing.T) {
+	refused := errors.New("refused")
+	for name, err := range map[string]error{
+		"a disk":   &fs.PathError{Op: "remove", Path: `C:\srv\w-a\b\c`, Err: refused},
+		"a bucket": &url.Error{Op: "Delete", URL: "https://bucket.example/w-a/b/c", Err: refused},
+	} {
+		got := withoutKey(err, "w-a/b/c")
+		if !errors.Is(got, refused) || strings.Contains(got.Error(), "w-a") {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

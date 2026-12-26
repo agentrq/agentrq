@@ -27,16 +27,15 @@ func licenseRepo(t *testing.T, models ...any) (Repository, *gorm.DB) {
 
 // The parts sign-up counts seats from: the accounts, and which of the
 // addresses an add-on holds seats for (Teams' invitations) have an account.
-func TestLicenseSeatParts(t *testing.T) {
+func TestLicenseSeatParts(t *testing.T) { eachStore(t, testLicenseSeatParts) }
+
+func testLicenseSeatParts(t *testing.T, in func(*gorm.DB, Repository) Repository) {
 	r, db := licenseRepo(t, &model.User{})
+	r = in(db, r)
 	ctx := context.Background()
-	for _, u := range []model.User{{ID: 1, Email: "Ada@Example.com"}, {ID: 2, Email: "bo@example.com"}} {
-		if err := db.Create(&u).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n, err := r.(*repository).countUsers(ctx); err != nil || n != 2 {
-		t.Fatalf("countUsers = %d, %v", n, err)
+	mustCreate(t, db, &model.User{ID: 11, Email: "Ada@Example.com"}, &model.User{ID: 12, Email: "bo@example.com"})
+	if n, err := r.CountUsers(ctx); err != nil || n != 2 {
+		t.Fatalf("CountUsers = %d, %v", n, err)
 	}
 	// An account matches ignoring case, and once.
 	if n, err := r.CountAccountsWithEmails(ctx, []string{"ada@example.com", "new@example.com", "bo@example.com"}); err != nil || n != 2 {
@@ -50,8 +49,8 @@ func TestLicenseSeatParts(t *testing.T) {
 func TestLicenseSeatPartsPassOnAFailure(t *testing.T) {
 	ctx := context.Background()
 	r, _ := licenseRepo(t)
-	if _, err := r.(*repository).countUsers(ctx); err == nil {
-		t.Fatal("countUsers without a users table")
+	if _, err := r.CountUsers(ctx); err == nil {
+		t.Fatal("CountUsers without a users table")
 	}
 	if _, err := r.CountAccountsWithEmails(ctx, []string{"a@example.com"}); err == nil {
 		t.Fatal("no users table")

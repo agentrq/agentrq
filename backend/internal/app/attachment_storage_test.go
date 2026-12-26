@@ -21,7 +21,7 @@ func TestNewAttachmentStorage(t *testing.T) {
 
 	t.Run("DefaultsToLocal", func(t *testing.T) {
 		for _, doc := range []string{"{}", "artifacts: {storage: local}", "skills: {storage: s3}"} {
-			got, err := newAttachmentStorage(newYAMLConfig(t, doc), local, filesURL)
+			got, err := newAttachmentStorage(newYAMLConfig(t, doc), local, filesURL, nil)
 			if err != nil {
 				t.Fatalf("%s: %v", doc, err)
 			}
@@ -42,14 +42,17 @@ func TestNewAttachmentStorage(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(local, "old"), []byte("legacy"), 0644); err != nil {
 			t.Fatal(err)
 		}
-		got, err := newAttachmentStorage(newYAMLConfig(t, "{}"), local, filesURL)
+		got, err := newAttachmentStorage(newYAMLConfig(t, "{}"), local, filesURL, func(string) int64 { return 5 })
 		if err != nil {
 			t.Fatal(err)
 		}
-		if raw, err := storage.LoadAttachment(got, 1, 2, "old"); err != nil || string(raw) != "legacy" {
+		if _, err := storage.LoadAttachment(got, 6, 1, 2, "old"); err == nil {
+			t.Error("read for an account it is not")
+		}
+		if raw, err := storage.LoadAttachment(got, 5, 1, 2, "old"); err != nil || string(raw) != "legacy" {
 			t.Fatalf("got %q, %v", raw, err)
 		}
-		storage.DeleteAttachment(got, 1, 2, "old")
+		storage.DeleteAttachment(got, 5, 1, 2, "old")
 		if _, err := os.Stat(filepath.Join(local, "old")); !os.IsNotExist(err) {
 			t.Errorf("flat attachment not deleted: %v", err)
 		}
@@ -60,13 +63,13 @@ func TestNewAttachmentStorage(t *testing.T) {
 		if err := os.WriteFile(file, nil, 0644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := newAttachmentStorage(newYAMLConfig(t, "{}"), file, filesURL); err == nil {
+		if _, err := newAttachmentStorage(newYAMLConfig(t, "{}"), file, filesURL, nil); err == nil {
 			t.Error("want error")
 		}
 	})
 
 	t.Run("UnknownRefusesToStart", func(t *testing.T) {
-		_, err := newAttachmentStorage(newYAMLConfig(t, "artifacts: {storage: gcs}"), local, filesURL)
+		_, err := newAttachmentStorage(newYAMLConfig(t, "artifacts: {storage: gcs}"), local, filesURL, nil)
 		if err == nil || !strings.Contains(err.Error(), `unknown artifacts storage "gcs"`) {
 			t.Errorf("got %v", err)
 		}
@@ -74,7 +77,7 @@ func TestNewAttachmentStorage(t *testing.T) {
 
 	t.Run("S3IsPublic", func(t *testing.T) {
 		c := newYAMLConfig(t, "artifacts: {storage: S3}\ns3: {endpoint: 'http://127.0.0.1:9', region: us-east-1, bucket: b}")
-		got, err := newAttachmentStorage(c, local, filesURL)
+		got, err := newAttachmentStorage(c, local, filesURL, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

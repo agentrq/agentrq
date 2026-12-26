@@ -217,10 +217,13 @@ AGENTRQ_DOMAIN=localhost
 AGENTRQ_SQLITE_ENABLED=true
 AGENTRQ_SQLITE_DSN=./_storage/agentrq.db
 
-AGENTRQ_AUTH_JWT_SECRET=CHANGE-ME-TO-A-LONG-RANDOM-SECRET-32-CHARS-MIN
-AGENTRQ_SECRETS_ENCRYPTION_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
+# 用 openssl rand -hex 32 生成你自己的密钥；留空或使用示例值时，新服务器不会启动
+AGENTRQ_AUTH_JWT_SECRET=
+# 用 openssl rand -hex 16 生成
+AGENTRQ_SECRETS_ENCRYPTION_KEY=
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
-AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME-ROOT-TOKEN
+# 用 openssl rand -hex 24 生成你自己的令牌
+AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 
 AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
 AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=your-client-secret
@@ -292,10 +295,10 @@ npm run dev
 | --- | --- |
 | `AGENTRQ_BASE_URL` | 当前 AgentRQ 对外访问地址，例如 `http://localhost:2026` |
 | `AGENTRQ_DOMAIN` | 域名，不带协议，例如 `localhost` |
-| `AGENTRQ_AUTH_JWT_SECRET` | 签发会话 JWT 的密钥，建议 32 字符以上随机值 |
+| `AGENTRQ_AUTH_JWT_SECRET` | 签发用户会话以及智能体和 MCP 客户端令牌的密钥，用 `openssl rand -hex 32` 生成，仅在首次启动时读取 |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | 服务器所存储机密的加密密钥，必须正好 32 bytes |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | 是否启用 root login，建议仅本地初始化使用 |
-| `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | root login 使用的访问令牌 |
+| `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | root login 与管理页面（`/admin/login`）使用的访问令牌。必须设为你自己的值，例如 `openssl rand -hex 24` 的输出；未设置前两者都不可用 |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Google OAuth2 Client Secret |
 | `AGENTRQ_SQLITE_ENABLED` | 是否使用 SQLite |

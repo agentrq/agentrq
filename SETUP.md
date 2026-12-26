@@ -53,15 +53,19 @@ AGENTRQ_POSTGRES_PASSWORD=yourpassword
 AGENTRQ_POSTGRES_DBNAME=agentrq
 
 # ── Authentication ───────────────────────────────────────
-AGENTRQ_AUTH_JWT_SECRET=CHANGE-ME-TO-A-LONG-RANDOM-SECRET-32-CHARS-MIN
+# Signs people's sessions, and what agents and MCP clients hold. Read at the
+# first start only. Make one of your own: openssl rand -hex 32
+AGENTRQ_AUTH_JWT_SECRET=
 # Encrypts the secrets the server stores (AES-256-GCM). Must be exactly 32 bytes.
 # CRITICAL: Never change it once the server has run: it then refuses to start.
 # Up to v0.28.2 it is named AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY.
-AGENTRQ_SECRETS_ENCRYPTION_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
+# Make one: openssl rand -hex 16
+AGENTRQ_SECRETS_ENCRYPTION_KEY=
 # Root login for initial setup. Read at the first start only: after it, turn off
 # Root login enabled at /admin/config, under Auth, and restart.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
-AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME-ROOT-TOKEN
+# Signs in to /admin/login too. Make one of your own: openssl rand -hex 24
+AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 
 # ── Google OAuth2 ────────────────────────────────────────
 AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
@@ -156,7 +160,6 @@ set -a && . ../.env && set +a
 | `AGENTRQ_SSL_ENABLED` | `false` | `true` |
 | `AGENTRQ_SSL_LETSENCRYPT_EMAIL` | (empty) | `you@example.com` |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | `true` | `false` |
-| `AGENTRQ_AUTH_JWT_SECRET` | any string | **long random secret (32+ chars)** |
 | Database | SQLite | PostgreSQL recommended |
 
 ### Production `.env` changes
@@ -193,11 +196,13 @@ AGENTRQ_POSTGRES_SSL_MODE=verify-full
 AGENTRQ_POSTGRES_SSL_ROOT_CERT=/path/to/ca.pem
 
 # ── Authentication ───────────────────────────────────────
-AGENTRQ_AUTH_JWT_SECRET=USE-A-CRYPTOGRAPHICALLY-RANDOM-STRING-HERE
+# Another than the local one. Make one of your own: openssl rand -hex 32
+AGENTRQ_AUTH_JWT_SECRET=
 # Read at the first start only: on a server that has already run, turn off
 # Root login enabled at /admin/config, under Auth, and restart.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
-AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME
+# Signs in to /admin/login too. Make one of your own: openssl rand -hex 24
+AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 ```
 
 ### Production docker run (with TLS)
@@ -224,7 +229,7 @@ docker run -d \
 
 ## Google OAuth2 Setup
 
-> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: its default is public, and an empty one signs nobody in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
+> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
 
 This is required for user authentication. Follow these steps:
 
@@ -351,7 +356,7 @@ docker logs --tail 100 agentrq
 ### Important
 
 - **File attachments** are stored in `_storage/` regardless of database choice — always back up this directory.
-- **`AGENTRQ_AUTH_JWT_SECRET`** signs user session JWTs. Changing it invalidates all active sessions.
+- **`AGENTRQ_AUTH_JWT_SECRET`** signs people's sessions, and what agents and MCP clients hold. It is read at the first start only, and a new server does not start on a blank value or an example from a guide: make one with `openssl rand -hex 32`. To change it later, see [Replace a secret](docs/SETUP_PRODUCTION.md#replace-a-secret).
 - **`AGENTRQ_SECRETS_ENCRYPTION_KEY`** encrypts the secrets the server stores, via AES-256-GCM: its settings, and the Slack, GitLab and webhook credentials. Must be exactly 32 bytes. **Never change it once the server has run: the stored settings become unreadable and the server refuses to start.** Back it up, apart from the database: a backup of the database can't be read without it. It was named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2; later releases still accept that name, so to rename it, keep the same value.
 - **Never commit `.env`** to version control — it contains secrets. Add it to `.gitignore`.
 
@@ -391,10 +396,10 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_POSTGRES_DBNAME` | If Postgres | `agentrq` | PostgreSQL database name |
 | `AGENTRQ_POSTGRES_SSL_MODE` | No | `disable` | TLS to PostgreSQL: `disable`, `require` (TLS, any certificate), `verify-ca` or `verify-full` (TLS, and the certificate checked; `verify-full` also checks the host name). A bad value stops startup |
 | `AGENTRQ_POSTGRES_SSL_ROOT_CERT` | No | — | CA file to check the server's certificate with; empty uses the system's CAs |
-| `AGENTRQ_AUTH_JWT_SECRET` | Yes | — | Secret for signing session JWTs (32+ chars) |
+| `AGENTRQ_AUTH_JWT_SECRET` | Yes | — | Signs people's sessions and what agents and MCP clients hold: `openssl rand -hex 32`. Read at the first start only |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; never change it). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Enable root login bypass for initial setup. After a wrong token its address waits 10 minutes: behind a proxy, set `AGENTRQ_TRUSTED_PROXIES`, or everyone waits. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |
-| `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | Yes | `agentrq` (empty with `docker-compose.yml`) | Root login token, which also opens the admin pages with root login off: always set a strong one of your own |
+| `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | Yes | — | Root login token, which also opens the admin pages, with root login on or off. Both stay closed until it is a value of your own, such as one from `openssl rand -hex 24`; an example from a guide does not count |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Yes | — | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Yes | — | Google OAuth2 Client Secret |
 | `AGENTRQ_SMTP_ENABLED` | No | `false` | Enable email notifications |

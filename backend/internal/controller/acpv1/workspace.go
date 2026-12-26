@@ -22,6 +22,8 @@ const (
 	ErrArchived     err = "workspace is archived"
 	// ErrOtherRegion wraps what tells the caller which URL to use instead.
 	ErrOtherRegion err = "wrong region"
+	// ErrUnavailable is a token that could not be checked: nothing is refused.
+	ErrUnavailable err = "the workspace cannot be looked up"
 )
 
 // Workspace is the part of the workspace server this package uses, in

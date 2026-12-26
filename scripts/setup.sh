@@ -44,7 +44,7 @@ fi
 
 # Generate secrets
 echo -e "${GREEN}✓ Generating secrets...${NC}"
-JWT_SECRET=$(openssl rand -base64 32)
+JWT_SECRET=$(openssl rand -hex 32)
 TOKEN_KEY=$(openssl rand -hex 16)  # 32 bytes
 ROOT_TOKEN=$(openssl rand -hex 24)  # signs in to the admin pages, at /admin/login
 

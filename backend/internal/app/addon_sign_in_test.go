@@ -106,14 +106,14 @@ func TestOneAddOnSignsPeopleIn(t *testing.T) {
 // sign-in would let in whom it keeps out.
 func TestAddOnAuthn(t *testing.T) {
 	withAddOns(t, addon.AddOn{Name: "sso", Block: "sso", SignsIn: true, Build: probeBuild}, addon.AddOn{Name: "teams", Block: "teams", Build: probeBuild})
-	if a, off := addOnAuthn(addOnsOn(t, "teams"), []builtAddOn{{name: "teams"}}); a != nil || off {
+	if a, off := addOnAuthn(addOnsOn(t, "teams"), []builtAddOn{{name: "teams"}}, false); a != nil || off {
 		t.Error("an add-on that is off signs people in")
 	}
 	running := wholeAuthn()
-	if a, off := addOnAuthn(addOnsOn(t, "sso"), []builtAddOn{{name: "teams"}, {name: "sso", parts: addon.Parts{Authn: running}}}); a != running || off {
+	if a, off := addOnAuthn(addOnsOn(t, "sso"), []builtAddOn{{name: "teams"}, {name: "sso", parts: addon.Parts{Authn: running}}}, false); a != running || off {
 		t.Error("the add-on that runs does not sign people in")
 	}
-	closed, off := addOnAuthn(addOnsOn(t, "sso", "teams"), []builtAddOn{{name: "teams"}})
+	closed, off := addOnAuthn(addOnsOn(t, "sso", "teams"), []builtAddOn{{name: "teams"}}, false)
 	if closed == nil || !off {
 		t.Fatal("the server signs people in for an add-on that does not run")
 	}
@@ -128,6 +128,19 @@ func TestAddOnAuthn(t *testing.T) {
 	root, _ := tokens.CreateToken("00000000001", rootaccount.Email, "Root", "")
 	if _, err := authn.Authenticate(context.Background(), root); err != nil {
 		t.Errorf("root: %v", err)
+	}
+}
+
+// Where an add-on took the accounts, turning the one that signs people in off
+// brings nobody back, and the log does not say to.
+func TestAddOnAuthnNamesTheWayBack(t *testing.T) {
+	withAddOns(t, addon.AddOn{Name: "sso", Block: "sso", SignsIn: true, Build: probeBuild})
+	for moved, want := range map[bool]string{false: "Turn it off for the server's own sign-in", true: "turning it off brings nobody back. To have them, run it again"} {
+		log := captureLog(t)
+		addOnAuthn(addOnsOn(t, "sso"), nil, moved)
+		if !strings.Contains(log.String(), want) || moved == strings.Contains(log.String(), "Turn it off for") {
+			t.Errorf("moved %v: %s", moved, log)
+		}
 	}
 }
 

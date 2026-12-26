@@ -19,6 +19,9 @@ type AppConfiguration struct {
 	TakenOver []string
 	// Revision names the block as it is stored, new at every change.
 	Revision string
+	// SecretsRenewed names the secrets the server made anew at its start, as
+	// they were blank or an example from a guide; never their values.
+	SecretsRenewed []string
 	// Changes are the settings an update changed, before and after, with
 	// secrets masked: for the audit trail, never sent to the page.
 	Changes json.RawMessage

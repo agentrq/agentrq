@@ -9,13 +9,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -49,12 +53,14 @@ const clearAttempts = 10
 // already deleted.
 func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Time) error {
 	return r.change(ctx, func(tx *gorm.DB) error {
-		var u model.User
-		// Held, so of two deletions at once one finds the account gone.
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", userID).Take(&u).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrNotFound
+		if err := accounts.Share(tx); err != nil {
+			return err
 		}
+		// Held, so of two deletions at once one finds the account gone.
+		if err := r.accounts().Lock(tx, userID); err != nil {
+			return err
+		}
+		u, err := r.accounts().Get(tx, userID)
 		if err != nil {
 			return err
 		}
@@ -66,9 +72,12 @@ func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Ti
 		if err := runHooks(hooks.accountDeleting, func(f func(*gorm.DB, int64, string, time.Time) error) error { return f(tx, u.ID, u.Email, at) }); err != nil {
 			return err
 		}
-		return tx.Model(&model.User{}).Where("id = ?", userID).UpdateColumns(map[string]any{
-			"email": model.DeletedEmail(u.ID), "name": "", "picture": "", "updated_at": at, "deleted_at": at,
-		}).Error
+		// Beside the store's row, which a server that runs without the add-on
+		// keeping it cannot read: the account's tokens must stay refused.
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.AccountDeletion{UserID: userID, DeletedAt: at}).Error; err != nil {
+			return err
+		}
+		return r.accounts().MarkDeleted(tx, addon.Account{ID: userID, Email: model.DeletedEmail(userID), UpdatedAt: at, DeletedAt: &at})
 	})
 }
 
@@ -78,33 +87,42 @@ func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Ti
 // then under way, or an instance that had not heard, wrote since. It is
 // ErrNotFound for an account that is not deleted, and touches nothing.
 func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error) {
+	// Asked before the transaction, whose first statement holds the tasks: a
+	// deleted account never comes back, so the answer stays true.
+	deleted, err := r.deletion(ctx, userID)
+	if err != nil {
+		return model.DeletedAccount{}, err
+	}
+	deleted.ClearedAt = &at
 	for attempt := 1; ; attempt++ {
 		var out model.DeletedAccount
 		err := r.change(ctx, func(tx *gorm.DB) error {
-			var u model.User
 			// The tasks are held, and first, as this is when the snapshot is
 			// taken: an agent's message to one either is in it or waits, then
 			// fails, instead of refusing the task its delete.
 			var held []int64
-			deleted := tx.Unscoped().Model(&model.User{}).Select("id").Where("id = ? AND deleted_at IS NOT NULL", userID)
-			if err := tx.Model(&model.Task{}).Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id IN (?)", deleted).
+			if err := tx.Model(&model.Task{}).Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ?", userID).
 				Order("id").Pluck("id", &held).Error; err != nil {
 				return err
 			}
-			// Held, so two at once do not lock each other's rows.
-			err := tx.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND deleted_at IS NOT NULL", userID).Take(&u).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrNotFound
-			}
-			if err != nil {
+			if err := accounts.Share(tx); err != nil {
 				return err
 			}
+			// Held by its write, so two at once do not lock each other's rows.
+			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "user_id"}}, DoUpdates: clause.AssignmentColumns([]string{"cleared_at"})}).
+				Create(&deleted).Error; err != nil {
+				return err
+			}
+			var err error
 			if out, err = deleteAccountRows(tx, userID, at); err != nil {
 				return err
 			}
 			// The email again: a build before this one kept the address in it.
-			return tx.Unscoped().Model(&model.User{}).Where("id = ?", userID).
-				UpdateColumns(map[string]any{"cleared_at": at, "email": model.DeletedEmail(userID)}).Error
+			err = r.accounts().MarkCleared(tx, addon.Account{ID: userID, Email: model.DeletedEmail(userID), ClearedAt: &at})
+			if errors.Is(err, ErrNotFound) {
+				return nil // its store is not read now; AccountDeletion has it
+			}
+			return err
 		}, snapshot(r.conn(ctx))...)
 		if err == nil {
 			return out, nil
@@ -113,6 +131,30 @@ func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at t
 			return model.DeletedAccount{}, err
 		}
 	}
+}
+
+// deletion is the record of a deleted account, from its row or, when its store
+// is not read now, from AccountDeletion; ErrNotFound for one not deleted.
+func (r *repository) deletion(ctx context.Context, userID int64) (model.AccountDeletion, error) {
+	a, err := r.accounts().Deleted(r.conn(ctx), userID)
+	if err == nil {
+		return model.AccountDeletion{UserID: userID, DeletedAt: *a.DeletedAt}, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return model.AccountDeletion{}, err
+	}
+	// An account that is there is never cleared, whatever is on record.
+	if _, err := r.accounts().Get(r.conn(ctx), userID); err == nil {
+		return model.AccountDeletion{}, ErrNotFound
+	} else if !errors.Is(err, ErrNotFound) {
+		return model.AccountDeletion{}, err
+	}
+	var d model.AccountDeletion
+	err = r.conn(ctx).Where("user_id = ?", userID).Take(&d).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return d, ErrNotFound
+	}
+	return d, err
 }
 
 // snapshot makes a Postgres transaction see one moment: a row written after
@@ -168,6 +210,11 @@ func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time) (model.DeletedAc
 		return out, err
 	}
 	if err := keepFiles(tx, at, files); err != nil {
+		return out, err
+	}
+	// The account's flat files are queued, and from here nobody's: the record
+	// stays, so no other account's row can claim one not yet removed.
+	if err := tx.Model(&model.FlatAttachment{}).Where("user_id = ?", userID).Update("user_id", 0).Error; err != nil {
 		return out, err
 	}
 
@@ -280,6 +327,12 @@ func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[
 			}
 		}
 	}
+	// Those kept flat, by their record: a row may name another account's.
+	var flat []string
+	if err := tx.Model(&model.FlatAttachment{}).Where("user_id = ?", userID).Pluck("id", &flat).Error; err != nil {
+		return nil, err
+	}
+	keys[model.FileStoreAttachments] = append(keys[model.FileStoreAttachments], flat...)
 	return keys, nil
 }
 
@@ -310,22 +363,52 @@ func (r *repository) ForgetDeletedFile(ctx context.Context, f model.DeletedFile)
 	return r.conn(ctx).Where("store = ? AND storage_key = ?", f.Store, f.StorageKey).Delete(&model.DeletedFile{}).Error
 }
 
-// ListAccountsDeletedSince lists the accounts deleted at since or later.
+// ListAccountsDeletedSince lists the accounts deleted at since or later: those
+// the store has, an instance of an older version having written no
+// AccountDeletion, and those it cannot read now. With the store's error come
+// those the server recorded itself.
 func (r *repository) ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error) {
 	ids := []int64{}
-	err := r.conn(ctx).Unscoped().Model(&model.User{}).Where("deleted_at IS NOT NULL AND deleted_at >= ?", since).
-		Order("id").Pluck("id", &ids).Error
-	return ids, err
+	if err := r.conn(ctx).Model(&model.AccountDeletion{}).Where("deleted_at >= ?", since).Pluck("user_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	kept, err := r.accounts().DeletedSince(r.conn(ctx), since)
+	for _, a := range kept {
+		ids = append(ids, a.ID)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), err
 }
 
 // ListAccountsToClear lists the deleted accounts whose data is still there, or
 // whose row still names an address, those deleted at since or later, and those
 // last cleared at clearedBefore or earlier.
 func (r *repository) ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error) {
-	ids := []int64{}
-	err := r.conn(ctx).Unscoped().Model(&model.User{}).
-		Where("deleted_at IS NOT NULL AND (cleared_at IS NULL OR deleted_at >= ? OR cleared_at <= ? OR email NOT LIKE ?)",
-			since, clearedBefore, "%"+model.DeletedEmailSuffix).
-		Order("id").Pluck("id", &ids).Error
-	return ids, err
+	deleted, err := r.accounts().DeletedSince(r.conn(ctx), time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	// Those whose store is not read now: their data is still the server's to
+	// delete.
+	var recorded []model.AccountDeletion
+	if err := r.conn(ctx).Find(&recorded).Error; err != nil {
+		return nil, err
+	}
+	due := func(deletedAt time.Time, clearedAt *time.Time) bool {
+		return clearedAt == nil || !deletedAt.Before(since) || !clearedAt.After(clearedBefore)
+	}
+	ids, read := []int64{}, make(map[int64]bool, len(deleted))
+	for _, a := range deleted {
+		read[a.ID] = true
+		if due(*a.DeletedAt, a.ClearedAt) || !strings.HasSuffix(a.Email, model.DeletedEmailSuffix) {
+			ids = append(ids, a.ID)
+		}
+	}
+	for _, d := range recorded {
+		if !read[d.UserID] && due(d.DeletedAt, d.ClearedAt) {
+			ids = append(ids, d.UserID)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
 }
