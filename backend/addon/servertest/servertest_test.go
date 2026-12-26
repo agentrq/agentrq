@@ -55,11 +55,11 @@ func probe() addon.AddOn {
 						return c.Status(http.StatusInternalServerError).SendString(err.Error())
 					}
 					return c.JSON(all)
-				})
+				}).Name("probe_note:list")
 				r.Post("/probe/notes", func(c fiber.Ctx) error {
 					h.Audit(c, "probe.note.create").Msg("note made")
 					return h.DB(c.Context()).Create(&note{ID: h.NextID(), UserID: user(c), Text: string(c.Body())}).Error
-				})
+				}).Name("probe_note:create")
 			}}, nil
 		},
 	}

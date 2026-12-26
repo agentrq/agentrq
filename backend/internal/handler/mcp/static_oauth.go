@@ -5,12 +5,16 @@
 package mcp
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -59,11 +63,14 @@ func (h *handler) staticMetadataHandler() http.Handler {
 	})
 }
 
+// scopeWorkspaceToken is what allowing an app into a workspace is asked as.
+const scopeWorkspaceToken = "workspace_token:read"
+
 // staticAuthorizeHandler shows the consent page with the person's workspaces
 // to choose from, and issues the code for the one they chose.
 func (h *handler) staticAuthorizeHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		req, codeChallenge, ok := h.authorizeRequest(w, r)
+		req, codeChallenge, who, ok := h.authorizeRequest(w, r)
 		if !ok {
 			return
 		}
@@ -80,6 +87,21 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 		req.PickWorkspace = true
 		req.Workspaces = consentWorkspaces(consent.Workspaces)
 		req.Find = consent.Find
+		if h.authz != nil {
+			// The app is given the workspace's token, so it is asked as the REST
+			// route that reads it is.
+			req.MayPick = func(workspaceID string) error {
+				refused, err := h.authz.Allow(r.Context(), who, scopeWorkspaceToken, authz.Object{Type: addon.ObjectWorkspace, ID: monoflake.IDFromBase62(workspaceID).Int64()})
+				if errors.Is(err, authz.ErrForbidden) {
+					authz.Refused(r, audit.RequestSourceMCP, req.UserID, scopeWorkspaceToken, refused)
+					return oauthconsent.ErrWorkspaceRefused
+				}
+				if err != nil {
+					zlog.Error().Err(err).Msg("the add-on that decides what a person may do did not answer")
+				}
+				return err
+			}
+		}
 		req.Issue = func(workspaceID string) (string, error) {
 			allowed, err := h.crud.CheckWorkspaceAccess(r.Context(), monoflake.IDFromBase62(workspaceID).Int64(), req.UserID)
 			if err != nil {

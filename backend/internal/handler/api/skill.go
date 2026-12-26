@@ -20,17 +20,17 @@ import (
 // tools; people import, delete and turn skills on and off.
 func (h *handler) registerSkillRoutes(workspaces fiber.Router) {
 	r := h.router.Group("/skills")
-	r.Get("", h.searchSkills())
-	r.Post("/import", h.importSkills())
-	r.Get("/:name", h.getSkill())
-	r.Patch("/:name", h.setSkillEnabled())
-	r.Delete("/:name", h.deleteSkill())
-	r.Get("/:name/files/*", h.getSkillFile())
+	r.Get("", h.searchSkills()).Name("skill:list")
+	r.Post("/import", h.importSkills()).Name("skill:import")
+	r.Get("/:name", h.getSkill()).Name("skill:read")
+	r.Patch("/:name", h.setSkillEnabled()).Name("skill:update")
+	r.Delete("/:name", h.deleteSkill()).Name("skill:delete")
+	r.Get("/:name/files/*", h.getSkillFile()).Name("skill_file:read")
 
-	workspaces.Get("/:id/skills", h.searchSkills())
-	workspaces.Get("/:id/skills/:name", h.getSkill())
-	workspaces.Patch("/:id/skills/:name", h.setSkillEnabled())
-	workspaces.Get("/:id/skills/:name/files/*", h.getSkillFile())
+	workspaces.Get("/:id/skills", h.searchSkills()).Name("workspace_skill:list")
+	workspaces.Get("/:id/skills/:name", h.getSkill()).Name("workspace_skill:read")
+	workspaces.Patch("/:id/skills/:name", h.setSkillEnabled()).Name("workspace_skill:update")
+	workspaces.Get("/:id/skills/:name/files/*", h.getSkillFile()).Name("workspace_skill_file:read")
 	h.registerGitHubRoutes()
 	h.registerGitLabRoutes()
 }

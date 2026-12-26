@@ -20,17 +20,17 @@ import (
 // exact path matches, so registering any of these there would silently shadow
 // the handler and hang the request — see the routing pitfall in AGENTS.md.
 func (h *handler) registerWorkflowRoutes() {
-	h.router.Post("/workflows", h.createWorkflow())
-	h.router.Get("/workflows", h.listWorkflows())
-	h.router.Get("/workflows/:id", h.getWorkflow())
-	h.router.Patch("/workflows/:id", h.updateWorkflow())
-	h.router.Delete("/workflows/:id", h.deleteWorkflow())
-	h.router.Post("/workflows/:id/steps", h.createWorkflowStep())
-	h.router.Get("/workflows/:id/steps", h.listWorkflowSteps())
-	h.router.Delete("/workflows/:id/steps/:stepID", h.deleteWorkflowStep())
-	h.router.Get("/workflows/:id/tasks", h.listTasksFromWorkflow())
-	h.router.Get("/workflows/:id/text", h.getWorkflowText())
-	h.router.Put("/workflows/:id/text", h.replaceWorkflowFromText())
+	h.router.Post("/workflows", h.createWorkflow()).Name("workflow:create")
+	h.router.Get("/workflows", h.listWorkflows()).Name("workflow:list")
+	h.router.Get("/workflows/:id", h.getWorkflow()).Name("workflow:read")
+	h.router.Patch("/workflows/:id", h.updateWorkflow()).Name("workflow:update")
+	h.router.Delete("/workflows/:id", h.deleteWorkflow()).Name("workflow:delete")
+	h.router.Post("/workflows/:id/steps", h.createWorkflowStep()).Name("workflow_step:create")
+	h.router.Get("/workflows/:id/steps", h.listWorkflowSteps()).Name("workflow_step:list")
+	h.router.Delete("/workflows/:id/steps/:stepID", h.deleteWorkflowStep()).Name("workflow_step:delete")
+	h.router.Get("/workflows/:id/tasks", h.listTasksFromWorkflow()).Name("workflow_task:list")
+	h.router.Get("/workflows/:id/text", h.getWorkflowText()).Name("workflow_text:read")
+	h.router.Put("/workflows/:id/text", h.replaceWorkflowFromText()).Name("workflow_text:update")
 }
 
 func (h *handler) createWorkflow() fiber.Handler {

@@ -19,9 +19,9 @@ import (
 // GitLab sent with the session cookie.
 func (h *handler) registerGitLabRoutes() {
 	r := h.router.Group("/gitlab")
-	r.Get("", h.getGitLabConnection())
-	r.Post("/connection", h.connectGitLab())
-	r.Delete("/connection", h.disconnectGitLab())
+	r.Get("", h.getGitLabConnection()).Name("gitlab_connection:read")
+	r.Post("/connection", h.connectGitLab()).Name("gitlab_connection:create")
+	r.Delete("/connection", h.disconnectGitLab()).Name("gitlab_connection:delete")
 }
 
 func (h *handler) getGitLabConnection() fiber.Handler {

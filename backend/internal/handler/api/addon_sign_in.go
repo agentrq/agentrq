@@ -56,7 +56,7 @@ func (h *handler) SignIn() addon.SignIn {
 // people in. Fiber matches in order, so the server's own under /auth, the
 // signed-in ones too, come first and stay the server's.
 func (h *handler) registerAddOnAuthRoutes(r fiber.Router) {
-	r.Get("/user", h.authMiddleware(), h.getAuthenticatedUser())
+	r.Get("/user", h.authMiddleware(), h.getAuthenticatedUser()).Name("auth_user:read")
 	// What the add-on changes is audited as the person's, from their address.
 	r.Use(func(c fiber.Ctx) error {
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))

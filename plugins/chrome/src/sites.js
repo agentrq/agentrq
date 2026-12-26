@@ -6,7 +6,7 @@
  * the shared ones, and running the calls it sends.
  */
 import { ALL_SITES, getServerUrl } from './settings.js'
-import { clearRefusal, clearRefusalIfChanged, lastRefusal, listShares, reconcile, refused, remember } from './shares.js'
+import { clearRefusal, clearRefusalIfChanged, lastRefusal, listShares, mayRetry, reconcile, refused, remember } from './shares.js'
 import { createPage, isPageTool, shareable, withPageTools } from './page.js'
 import { createSocket } from './socket.js'
 import { createTabs } from './tabs.js'
@@ -70,7 +70,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     else if (frame.type === 'call') run(() => runCall(frame))
     else if (frame.type === 'refused') {
       log.error(`AgentRQ: the server refused ${frame.origin}: ${frame.error}`)
-      run(() => refused(chrome, frame.origin, frame.error, announced.get(frame.origin)))
+      run(() => refused(chrome, frame.origin, frame.error, announced.get(frame.origin), frame.retry))
     }
   }
 
@@ -110,14 +110,15 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
       }
     }
     const refusal = origin && (await lastRefusal(chrome, origin))
+    const retry = refusal && (await mayRetry(chrome, origin)) ? { retry: true } : {}
     // A tab that has moved to another site keeps the old one's entry until
     // that page says something; it offers no tools of its own yet. Any page
     // the server accepts can still be shared, for its page tools.
     if (!entry?.tools.length || origin !== entry.origin) {
-      if (sharedWith || shareable(front?.url)) return { origin, url: front.url, tools: [], toolCount: 0, sharedWith, refusal }
+      if (sharedWith || shareable(front?.url)) return { origin, url: front.url, tools: [], toolCount: 0, sharedWith, refusal, ...retry }
       return { origin: null, url: null, tools: [], toolCount: 0, sharedWith: null, refusal: null }
     }
-    return { origin, url: entry.url, tools: entry.tools, toolCount: entry.tools.length, sharedWith, refusal }
+    return { origin, url: entry.url, tools: entry.tools, toolCount: entry.tools.length, sharedWith, refusal, ...retry }
   }
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
