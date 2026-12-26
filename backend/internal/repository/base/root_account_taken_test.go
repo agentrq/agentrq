@@ -310,3 +310,32 @@ func TestInTableWithNoTable(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// Root's latency rollups are never pruned, so a long-used server has more of
+// them than either database takes as parameters of one statement.
+func TestMoveRootAccountWithALongHistory(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		migrateAll(t, db)
+		mustCreate(t, db, &model.User{ID: oldRoot, Email: rootaccount.Email})
+		rows := make([]model.HourlyTaskLatency, 66_000) // above both limits
+		for i := range rows {
+			rows[i] = model.HourlyTaskLatency{PeriodStart: int64(i), UserID: oldRoot, WorkspaceID: 5, Metric: 1, Count: 1}
+		}
+		if err := db.CreateInBatches(&rows, 500).Error; err != nil {
+			t.Fatal(err)
+		}
+		// One period that account 1 holds already, to add into.
+		mustCreate(t, db, &model.HourlyTaskLatency{PeriodStart: 7, UserID: rootaccount.ID, WorkspaceID: 5, Metric: 1, Count: 2})
+		if err := MoveRootAccount(db); err != nil {
+			t.Fatal(err)
+		}
+		if n := countRows(db, &model.HourlyTaskLatency{}, "user_id = ?", rootaccount.ID); n != int64(len(rows)) {
+			t.Errorf("account 1 has %d rows", n)
+		}
+		var added int64
+		db.Model(&model.HourlyTaskLatency{}).Where("user_id = ? AND period_start = ?", rootaccount.ID, 7).Select("count").Scan(&added)
+		if added != 3 {
+			t.Errorf("the shared period counts %d", added)
+		}
+	})
+}
