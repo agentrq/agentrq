@@ -120,9 +120,9 @@ func (r *repository) UpdateMachine(ctx context.Context, m model.Machine) (model.
 	return m, nil
 }
 
-// DeleteMachine removes a machine, which is how a token is revoked.
-// DeleteMachine deletes a machine, and with it its sessions and the record of
-// the fork folders it holds: nothing can reach them any more.
+// DeleteMachine deletes a machine, which is how a token is revoked, and with
+// it its sessions and the record of the fork folders it holds: nothing can
+// reach them any more. ErrNotFound when the account has no such machine.
 func (r *repository) DeleteMachine(ctx context.Context, id, userID int64) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("machine_id = ? AND user_id = ?", id, userID).Delete(&model.ForkFolder{}).Error; err != nil {
@@ -133,7 +133,11 @@ func (r *repository) DeleteMachine(ctx context.Context, id, userID int64) error 
 		if err := tx.Where("machine_id = ? AND user_id = ?", id, userID).Delete(&model.Session{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("id = ? AND user_id = ?", id, userID).Delete(&model.Machine{}).Error
+		res := tx.Where("id = ? AND user_id = ?", id, userID).Delete(&model.Machine{})
+		if res.Error == nil && res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return res.Error
 	})
 }
 
