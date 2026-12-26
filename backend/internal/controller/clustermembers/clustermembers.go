@@ -140,8 +140,8 @@ type membership struct {
 	// this instance, as it leaves it out, or unfence it, as it names it
 	// while the list in force does not; 0 for none.
 	armed int64
-	// switched is the epoch of the last list a switch timer acted on.
-	switched int64
+	// switched is the EffectiveAt of the last list a switch timer acted on.
+	switched time.Time
 	switchAt *time.Timer
 	watchdog *time.Timer
 

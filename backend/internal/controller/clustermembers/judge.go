@@ -20,9 +20,11 @@ import (
 func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	if v.Next != nil && v.Next.Epoch == ms.switched {
+	if v.Next != nil && v.Next.EffectiveAt.Equal(ms.switched) && v.Next.EffectiveAt.Sub(v.Now) <= ms.t.Tick {
 		// Read before that list's time, or in the moment a fence comes ahead
-		// of it: judged by, it would undo the switch.
+		// of it, both within a read's timeout, a tick: judged by, it would
+		// undo the switch. Known by its time, as a failover that lost a list
+		// gives its epoch to another.
 		return
 	}
 	listed := v.Current.Has(ms.self)
@@ -39,7 +41,7 @@ func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 		return
 	}
 	ms.disarmLocked()
-	epoch := v.Next.Epoch
+	epoch, at := v.Next.Epoch, v.Next.EffectiveAt
 	ms.armed = epoch
 	wait := v.Next.EffectiveAt.Sub(v.Now)
 	if listed {
@@ -51,7 +53,7 @@ func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 		if ms.armed != epoch {
 			return
 		}
-		ms.armed, ms.switched = 0, epoch
+		ms.armed, ms.switched = 0, at
 		if listed {
 			ms.fenceLocked(FenceNotListed)
 		} else {

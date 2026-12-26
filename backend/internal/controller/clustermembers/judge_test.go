@@ -166,7 +166,7 @@ func TestAReadFromBeforeTheSwitchKeepsIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
 			count := func() { calls.Add(1) }
-			ms := &membership{self: self, metrics: newFakeMetrics(), fencer: funcFencer{fence: count, unfence: count}}
+			ms := &membership{self: self, t: DefaultTimings, metrics: newFakeMetrics(), fencer: funcFencer{fence: count, unfence: count}}
 			ms.fenced.Store(c.from != self)
 			next := &entity.ClusterMemberList{Epoch: 2, EffectiveAt: dbNow.Add(50 * time.Millisecond), Members: []entity.ClusterMember{c.to}}
 			before := entity.ClusterMembers{Now: dbNow, Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{c.from}}, Next: next}
@@ -180,6 +180,33 @@ func TestAReadFromBeforeTheSwitchKeepsIt(t *testing.T) {
 			// In force, the list is judged as ever, and so is the next one.
 			ms.judge(entity.ClusterMembers{Now: dbNow, Current: next, Next: &entity.ClusterMemberList{Epoch: 3, EffectiveAt: dbNow, Members: []entity.ClusterMember{c.from}}}, 0)
 			waitMembers(t, 5*time.Second, "the next switch", func() bool { return ms.fenced.Load() != fenced })
+		})
+	}
+}
+
+// A failover may lose the list an instance switched to, and the next one
+// published takes its epoch: that one is judged as any other. So is the
+// same list once the database's clock says it is far off again.
+func TestAnotherListWithTheSameEpochIsJudged(t *testing.T) {
+	self, other := entity.ClusterMember{ID: "a"}, entity.ClusterMember{ID: "b"}
+	dbNow := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	current := &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{self}}
+	lost := &entity.ClusterMemberList{Epoch: 2, EffectiveAt: dbNow, Members: []entity.ClusterMember{other}}
+	for name, v := range map[string]entity.ClusterMembers{
+		"another list": {Now: dbNow, Current: current, Next: &entity.ClusterMemberList{Epoch: 2, EffectiveAt: dbNow.Add(500 * time.Millisecond), Members: []entity.ClusterMember{other}}},
+		"clock back":   {Now: dbNow.Add(-time.Hour), Current: current, Next: lost},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ms := &membership{self: self, t: DefaultTimings, metrics: newFakeMetrics(), fencer: noFencer}
+			ms.judge(entity.ClusterMembers{Now: dbNow, Current: current, Next: lost}, 0)
+			waitMembers(t, 5*time.Second, "the switch", ms.fenced.Load)
+			ms.judge(v, 0)
+			ms.mu.Lock()
+			defer ms.mu.Unlock()
+			defer ms.disarmLocked()
+			if ms.fenced.Load() || ms.armed != 2 {
+				t.Errorf("fenced %v, armed %d: the list in force names it, the waiting one does not", ms.fenced.Load(), ms.armed)
+			}
 		})
 	}
 }

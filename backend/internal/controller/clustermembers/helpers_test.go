@@ -423,14 +423,20 @@ func readLists(t *testing.T, db *sql.DB) []storedList {
 }
 
 // inForce is the list in force now, by the database's clock, as an
-// instance reads it.
+// instance reads it. A read that runs out of its call timeout, which a
+// loaded machine makes, is made again.
 func inForce(t *testing.T, m *testMember) *entity.ClusterMemberList {
 	t.Helper()
-	v, err := m.Members(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v.Current
+	var current *entity.ClusterMemberList
+	waitFor(t, "a read of the lists", func() bool {
+		v, err := m.Members(context.Background())
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		current = v.Current
+		return err == nil
+	})
+	return current
 }
 
 // polledIDs is the ids of m's list in force, for a wait's condition, and
