@@ -17,9 +17,9 @@ import (
 // registerGitSyncRoutes serve where a workspace's skills and memory are
 // pushed, on GitHub or GitLab.
 func (h *handler) registerGitSyncRoutes(workspaces fiber.Router) {
-	workspaces.Get("/:id/git-sync", h.gitSync(crudctl.Controller.GetGitSync))
-	workspaces.Put("/:id/git-sync", h.saveGitSync())
-	workspaces.Delete("/:id/git-sync", h.deleteGitSync())
+	workspaces.Get("/:id/git-sync", h.gitSync(crudctl.Controller.GetGitSync)).Name("workspace_git_sync:read")
+	workspaces.Put("/:id/git-sync", h.saveGitSync()).Name("workspace_git_sync:update")
+	workspaces.Delete("/:id/git-sync", h.deleteGitSync()).Name("workspace_git_sync:delete")
 }
 
 // gitSync answers a request naming only the workspace with what run, a

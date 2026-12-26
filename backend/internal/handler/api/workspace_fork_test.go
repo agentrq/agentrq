@@ -214,6 +214,9 @@ func TestMergeForkRoute_MovesAndTells(t *testing.T) {
 			if !strings.Contains(string(msg), want) || !strings.Contains(string(msg), monoflake.ID(7).String()) {
 				t.Errorf("got %s, want %s", msg, want)
 			}
+			if want == "task.deleted" && !strings.Contains(string(msg), `"workspaceId":"`+monoflake.ID(wfForkID).String()+`"`) {
+				t.Errorf("got %s, want the fork it left", msg)
+			}
 		case <-time.After(time.Second):
 			t.Errorf("no %s", want)
 		}

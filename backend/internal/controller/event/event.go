@@ -6,6 +6,7 @@ package event
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -37,6 +38,25 @@ type (
 
 	Controller interface {
 		Start(ctx context.Context) error
+		// Prepare says what the global triggers of a published event make of
+		// it, for the caller to make. With an error, what it returns is not
+		// everything.
+		Prepare(ctx context.Context, ev entity.EventPublishedPayload) ([]Work, error)
+	}
+
+	// Work is what one trigger makes of one published event: a task in a
+	// workspace, or an add-on's own work.
+	Work struct {
+		TriggerID int64
+		// Client is who the work is written as.
+		Client audit.Client
+		// Task is the task to store, nil for an add-on's target; Announce
+		// tells of it once stored.
+		Task     *model.Task
+		Announce func(ctx context.Context)
+		// Make has the add-on make its work, nil for a task. Its error is
+		// logged already: the add-on refused, or could not.
+		Make func(ctx context.Context) error
 	}
 
 	controller struct {
@@ -113,26 +133,76 @@ func (c *controller) processEvent(ctx context.Context, ev entity.EventPublishedP
 	// Global triggers fire either way: the event was genuinely published, so
 	// anything subscribed to it hears about it, workflow or not. A workflow
 	// adds routing on top of an event rather than replacing it.
-	triggers, err := c.repo.SystemListEventTriggersByEventID(ctx, ev.EventID)
-	if err != nil || len(triggers) == 0 {
-		return
+	works, err := c.Prepare(ctx, ev)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("eventID", ev.EventID).Msg("[event-consumer] failed to read what the event sets off")
 	}
+	for _, w := range works {
+		if w.Task == nil {
+			_ = w.Make(ctx) // logged there
+			continue
+		}
+		if _, err := c.repo.CreateTask(audit.ContextWithClient(ctx, w.Client), *w.Task); err != nil {
+			zlog.Warn().Err(err).Int64("triggerID", w.TriggerID).Msg("[event-consumer] failed to create task")
+			continue
+		}
+		w.Announce(ctx)
+	}
+}
 
+func (c *controller) Prepare(ctx context.Context, ev entity.EventPublishedPayload) ([]Work, error) {
+	triggers, err := c.repo.SystemListEventTriggersByEventID(ctx, ev.EventID)
+	if err != nil {
+		return nil, fmt.Errorf("list triggers: %w", err)
+	}
+	faqText := renderFAQ(ev.FAQ)
+	var works []Work
+	var errs []error
 	for _, trigger := range triggers {
 		// Whatever the trigger makes is the server's work for its owner, set
 		// off by an event: the add-on's too, so its own lines say so.
-		tctx := audit.ContextWithClient(ctx, audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceEvent,
-			UserID: monoflake.ID(trigger.UserID).String()})
+		client := audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceEvent,
+			UserID: monoflake.ID(trigger.UserID).String()}
 		// Deliberately not carrying the workflow onto these tasks. A global
 		// subscriber is outside the workflow, so its own chain continues
 		// through global triggers; inheriting the workflow would drag an
 		// unrelated pipeline into a graph that never declared it.
 		if trigger.TargetKind != "" {
-			c.fireTarget(tctx, trigger, ev, faqText)
+			works = append(works, Work{TriggerID: trigger.ID, Client: client, Make: func(ctx context.Context) error {
+				return c.fireTarget(audit.ContextWithClient(ctx, client), trigger, ev, faqText)
+			}})
 			continue
 		}
-		c.createTriggeredTask(tctx, trigger, ev, faqText)
+		task, ok, err := c.triggeredTask(audit.ContextWithClient(ctx, client), trigger, ev, faqText)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if !ok {
+			continue
+		}
+		works = append(works, Work{TriggerID: trigger.ID, Client: client, Task: &task, Announce: func(ctx context.Context) {
+			fired(trigger, ev).Str("workspace_id", monoflake.ID(task.WorkspaceID).String()).
+				Str("task_id", monoflake.ID(task.ID).String()).Msg("[event-consumer] event trigger fired")
+			c.announce(audit.ContextWithClient(ctx, client), task)
+		}})
 	}
+	return works, errors.Join(errs...)
+}
+
+// announce tells of a task an event made.
+func (c *controller) announce(ctx context.Context, task model.Task) {
+	c.pubsub.Publish(ctx, pubsub.PublishRequest{
+		PubSubID: entity.PubSubTopicCRUD,
+		Event: entity.CRUDEvent{
+			Action:       entity.ActionTaskCreate,
+			WorkspaceID:  task.WorkspaceID,
+			UserID:       task.UserID,
+			ResourceType: entity.ResourceTask,
+			ResourceID:   task.ID,
+			Actor:        entity.ActorAgent,
+			Origin:       entity.OriginAPI,
+		},
+	})
 }
 
 // processWorkflowEvent advances one hop of a workflow run.
@@ -158,17 +228,20 @@ func (c *controller) processWorkflowEvent(ctx context.Context, ev entity.EventPu
 	}
 }
 
-func (c *controller) createTriggeredTask(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload, faqText string) {
+// triggeredTask is the task a trigger into a workspace makes of ev, false when
+// it makes none. An error is a read that failed, which may pass later; the
+// task may still be returned, without what that read would have added.
+func (c *controller) triggeredTask(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload, faqText string) (model.Task, bool, error) {
 	title := renderTitle(trigger.Title, ev)
 	if title == "" {
 		zlog.Warn().Int64("triggerID", trigger.ID).Msg("[event-consumer] rendered title is empty, skipping")
-		return
+		return model.Task{}, false, nil
 	}
 	body := renderTemplate(trigger.Body, ev.Payload, faqText)
 
-	ws, ok := c.targetWorkspace(ctx, trigger.WorkspaceID, "triggerID", trigger.ID)
+	ws, ok, err := c.targetWorkspace(ctx, trigger.WorkspaceID, "triggerID", trigger.ID)
 	if !ok {
-		return
+		return model.Task{}, false, err
 	}
 
 	// The ID is claimed before the body is built so the instruction can tell the
@@ -177,6 +250,7 @@ func (c *controller) createTriggeredTask(ctx context.Context, trigger model.Even
 
 	// If the trigger chains to another event, append publish instruction to the
 	// body. A global subscriber is outside any workflow, so no workflow is named.
+	var readErr error
 	if trigger.EmitEventID != 0 {
 		if emitEv, evErr := c.repo.GetEvent(ctx, trigger.EmitEventID, ws.UserID); evErr == nil {
 			body += eventinstruction.Build(eventinstruction.Params{
@@ -185,13 +259,16 @@ func (c *controller) createTriggeredTask(ctx context.Context, trigger model.Even
 				PayloadGuidelines: emitEv.PayloadGuidelines,
 			})
 		} else {
+			if !errors.Is(evErr, base.ErrNotFound) {
+				readErr = fmt.Errorf("read chained event: %w", evErr)
+			}
 			zlog.Warn().Err(evErr).Int64("emitEventID", trigger.EmitEventID).Int64("triggerID", trigger.ID).
 				Msg("[event-consumer] failed to resolve chained event, on-completion publishEvent instruction omitted")
 		}
 	}
 
 	now := time.Now()
-	task := model.Task{
+	return model.Task{
 		ID:               taskID,
 		CreatedAt:        now,
 		UpdatedAt:        now,
@@ -206,50 +283,30 @@ func (c *controller) createTriggeredTask(ctx context.Context, trigger model.Even
 		ClearContext:     ws.ClearContextDefault,
 		TriggerID:        trigger.EventID,
 		EventID:          trigger.EmitEventID,
-	}
-
-	created, err := c.repo.CreateTask(ctx, task)
-	if err != nil {
-		zlog.Warn().Err(err).Int64("triggerID", trigger.ID).Msg("[event-consumer] failed to create task")
-		return
-	}
-	fired(trigger, ev).Str("workspace_id", monoflake.ID(trigger.WorkspaceID).String()).
-		Str("task_id", monoflake.ID(created.ID).String()).Msg("[event-consumer] event trigger fired")
-
-	c.pubsub.Publish(ctx, pubsub.PublishRequest{
-		PubSubID: entity.PubSubTopicCRUD,
-		Event: entity.CRUDEvent{
-			Action:       entity.ActionTaskCreate,
-			WorkspaceID:  trigger.WorkspaceID,
-			UserID:       ws.UserID,
-			ResourceType: entity.ResourceTask,
-			ResourceID:   created.ID,
-			Actor:        entity.ActorAgent,
-			Origin:       entity.OriginAPI,
-		},
-	})
+	}, true, readErr
 }
 
 // fireTarget has the add-on whose target a trigger names make its work, as
 // the trigger's owner; it is skipped when no add-on that is on has the
 // target, or the add-on refuses.
-func (c *controller) fireTarget(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload, faqText string) {
+func (c *controller) fireTarget(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload, faqText string) error {
 	i := slices.IndexFunc(c.targets, func(t *addon.TriggerTarget) bool { return t.Kind == trigger.TargetKind })
 	if i < 0 {
-		return
+		return nil
 	}
 	title := renderTitle(trigger.Title, ev)
 	if title == "" {
 		zlog.Warn().Int64("triggerID", trigger.ID).Msg("[event-consumer] rendered title is empty, skipping")
-		return
+		return nil
 	}
 	t := addon.Trigger{ID: trigger.ID, UserID: trigger.UserID, EventID: trigger.EventID, TargetID: trigger.TargetID, Title: trigger.Title, Body: trigger.Body}
 	if err := c.targets[i].Fire(ctx, t, title, renderTemplate(trigger.Body, ev.Payload, faqText)); err != nil {
 		zlog.Info().Err(err).Int64("triggerID", trigger.ID).Str("target", trigger.TargetKind).Msg("[event-consumer] nothing made, skipping")
-		return
+		return err
 	}
 	fired(trigger, ev).Str("target_kind", trigger.TargetKind).
 		Str("target_id", monoflake.ID(trigger.TargetID).String()).Msg("[event-consumer] event trigger fired")
+	return nil
 }
 
 // fired is the log line of trigger fired by ev, naming the hook delivery
@@ -269,28 +326,32 @@ func fired(trigger model.EventTrigger, ev entity.EventPublishedPayload) *zerolog
 // one is seen by nobody, so an archived target is skipped like a missing one.
 // Archiving deletes a workspace's triggers and steps; this covers a publish
 // that read them just before. A fork is skipped too: none may be a target,
-// but one saved before that rule may still name one.
-func (c *controller) targetWorkspace(ctx context.Context, id int64, kind string, sourceID int64) (model.Workspace, bool) {
+// but one saved before that rule may still name one. An error is a read that
+// failed, not a workspace that is gone.
+func (c *controller) targetWorkspace(ctx context.Context, id int64, kind string, sourceID int64) (model.Workspace, bool, error) {
 	ws, err := c.repo.SystemGetWorkspace(ctx, id)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("workspaceID", id).Int64(kind, sourceID).Msg("[event-consumer] workspace not found")
-		return model.Workspace{}, false
+		if errors.Is(err, base.ErrNotFound) {
+			err = nil
+		}
+		return model.Workspace{}, false, err
 	}
 	if ws.ArchivedAt != nil {
 		zlog.Info().Int64("workspaceID", id).Int64(kind, sourceID).Msg("[event-consumer] workspace is archived, skipping")
-		return model.Workspace{}, false
+		return model.Workspace{}, false, nil
 	}
 	if ws.ForkOfID != 0 {
 		zlog.Info().Int64("workspaceID", id).Int64(kind, sourceID).Msg("[event-consumer] workspace is a fork, skipping")
-		return model.Workspace{}, false
+		return model.Workspace{}, false, nil
 	}
-	return ws, true
+	return ws, true, nil
 }
 
 // createWorkflowTask creates one task for a workflow step and, when the step
 // chains onward, arms that task to publish the next event.
 //
-// Mirrors createTriggeredTask, but stamps the workflow and its hop count onto
+// Like triggeredTask, but it also stores and announces the task, and stamps the workflow and its hop count onto
 // the task so the run keeps its identity across the task boundary.
 func (c *controller) createWorkflowTask(ctx context.Context, step model.WorkflowStep, ev entity.EventPublishedPayload, faqText string) {
 	title := renderTitle(step.Title, ev)
@@ -300,7 +361,7 @@ func (c *controller) createWorkflowTask(ctx context.Context, step model.Workflow
 	}
 	body := renderTemplate(step.Body, ev.Payload, faqText)
 
-	ws, ok := c.targetWorkspace(ctx, step.WorkspaceID, "stepID", step.ID)
+	ws, ok, _ := c.targetWorkspace(ctx, step.WorkspaceID, "stepID", step.ID) // logged there
 	if !ok {
 		return
 	}
@@ -356,18 +417,7 @@ func (c *controller) createWorkflowTask(ctx context.Context, step model.Workflow
 		Str("workspace_id", monoflake.ID(step.WorkspaceID).String()).Str("task_id", monoflake.ID(created.ID).String()).
 		Msg("[event-consumer] workflow step ran")
 
-	c.pubsub.Publish(ctx, pubsub.PublishRequest{
-		PubSubID: entity.PubSubTopicCRUD,
-		Event: entity.CRUDEvent{
-			Action:       entity.ActionTaskCreate,
-			WorkspaceID:  step.WorkspaceID,
-			UserID:       ws.UserID,
-			ResourceType: entity.ResourceTask,
-			ResourceID:   created.ID,
-			Actor:        entity.ActorAgent,
-			Origin:       entity.OriginAPI,
-		},
-	})
+	c.announce(ctx, created)
 }
 
 // maxTitleLength is the longest task title, in characters: the column's size.
@@ -391,11 +441,12 @@ func renderTitle(s string, ev entity.EventPublishedPayload) string {
 	return title
 }
 
-// renderTemplate substitutes {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} in s.
+// renderTemplate substitutes {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} in s. A NUL
+// is dropped: Postgres refuses one, so the task could never be stored.
 func renderTemplate(s string, payload string, faqText string) string {
 	s = strings.ReplaceAll(s, "{{EVENT_PAYLOAD}}", payload)
 	s = strings.ReplaceAll(s, "{{EVENT_FAQ}}", faqText)
-	return strings.TrimSpace(s)
+	return strings.TrimSpace(strings.ReplaceAll(s, "\x00", ""))
 }
 
 // renderFAQ formats FAQ items as human-readable Q/A text.

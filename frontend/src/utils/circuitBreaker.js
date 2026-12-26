@@ -9,7 +9,8 @@
  * throttle is what earns an address the DDoS block. So after 3 failures in a
  * row, or at once on a throttle's 429, calls fail fast without touching the
  * server for a cooldown: 5s, doubling on each re-trip, at most 60s, unless the
- * server's Retry-After says otherwise. Then one probe call goes through; its
+ * server's Retry-After says otherwise, plus a random extra (`spread`). Then one
+ * probe call goes through; its
  * success closes the breaker, its failure re-opens it for longer. A slow probe
  * holds the others back for 5s at most; after that the next call probes too.
  *
@@ -27,6 +28,16 @@ const THRESHOLD = 3;
 const BASE_MS = 5000;
 const MAX_MS = 60000;
 const PROBE_HOLD_MS = 5000;
+const SPREAD_MS = 15000;
+
+/**
+ * `ms` and up to as long again, at most 15 s more: never earlier than asked.
+ * Every open page loses a restarting server at the same moment, and without
+ * this they would all be back at the same moment too.
+ */
+export function spread(ms, random = Math.random) {
+  return ms + Math.round(random() * Math.min(ms, SPREAD_MS));
+}
 
 const OVERLOAD = new Set([502, 503, 504]);
 
@@ -57,32 +68,61 @@ function busyResponse(waitMs) {
   );
 }
 
-/** @param {{ now?: () => number }} [deps] */
-export function createCircuitBreaker({ now = () => Date.now() } = {}) {
+/** @param {{ now?: () => number, random?: () => number }} [deps] */
+export function createCircuitBreaker({ now = () => Date.now(), random = () => Math.random() } = {}) {
   let failures = 0;
   let trips = 0;
   let openUntil = 0;
   let generation = 0;
   let probes = 0;
   let probeHeldUntil = 0;
+  // The server itself said when to come back.
+  let told = false;
+  // The trips before a stream's opening closed it: no call has succeeded since.
+  let unproven = 0;
+  const recoveries = new Set();
 
   // A trip or a close starts a new generation, and drops the hold of a probe
   // from the last one.
   function trip(overrideMs) {
     generation += 1;
     probeHeldUntil = 0;
-    trips += 1;
+    trips = Math.max(trips, unproven) + 1;
     failures = 0;
+    told = overrideMs != null;
     const cooldown = overrideMs ?? Math.min(BASE_MS * 2 ** (trips - 1), MAX_MS);
-    openUntil = now() + cooldown;
+    openUntil = now() + spread(cooldown, random);
   }
 
   function close() {
-    if (trips > 0) generation += 1;
+    const recovered = trips > 0;
+    if (recovered) generation += 1;
     probeHeldUntil = 0;
     failures = 0;
     trips = 0;
+    unproven = 0;
     openUntil = 0;
+    if (recovered) for (const listener of [...recoveries]) listener();
+  }
+
+  /** Call `listener` each time the server answers again after a trip. Returns how to stop. */
+  function onRecover(listener) {
+    recoveries.add(listener);
+    return () => recoveries.delete(listener);
+  }
+
+  /**
+   * The server has answered outside `wrap`, as the event stream opening does.
+   * Every page re-reads on that, and after a trip all but one would be refused.
+   * Not heeded while it has asked for a pause: a throttled client's stream
+   * opens all the same. Should the calls fail again, the cooldown grows on
+   * from where it was: only one that succeeds starts it over.
+   */
+  function answered() {
+    if (told && retryIn() > 0) return;
+    const before = Math.max(trips, unproven);
+    close();
+    unproven = before;
   }
 
   /** How long until a call may reach the server; 0 when it may now. */
@@ -128,7 +168,12 @@ export function createCircuitBreaker({ now = () => Date.now() } = {}) {
     };
   }
 
-  return { wrap, retryIn };
+  return {
+    wrap,
+    retryIn,
+    onRecover,
+    answered,
+  };
 }
 
 /** The one breaker for the app's API traffic, shared by every call and the event stream. */

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -145,6 +146,11 @@ func (c *controller) CheckWorkspaceAccess(ctx context.Context, id int64, userID 
 	return c.repository.CheckWorkspaceAccess(ctx, id, uid)
 }
 
+// HasObject is whether an account has an object of its top level.
+func (c *controller) HasObject(ctx context.Context, kind addon.ObjectType, id int64, userID string) (bool, error) {
+	return c.repository.HasObject(ctx, kind, id, monoflake.IDFromBase62(userID).Int64(), time.Now().UTC())
+}
+
 // IsSupervisorWorkspace reports whether a workspace is the user's supervisor or
 // a fork of it, as it is now.
 func (c *controller) IsSupervisorWorkspace(ctx context.Context, id int64, userID string) (bool, error) {
@@ -203,7 +209,7 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 	if len(attachments) > 0 {
 		for _, id := range c.fileIDs(ctx, uid, req.ID) {
 			for _, a := range attachments {
-				storage.DeleteAttachment(c.storage, id, a.TaskID, a.ID)
+				storage.DeleteAttachment(c.storage, uid, id, a.TaskID, a.ID)
 			}
 		}
 	}

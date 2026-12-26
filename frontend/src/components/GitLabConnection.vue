@@ -46,6 +46,7 @@ import { onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 
 import { disconnectGitLab, getGitLabConnection } from '../api';
+import { useServerWait } from '../composables/useServerWait';
 import { useToasts } from '../composables/useToasts';
 import { GITLAB_MARK, GITLAB_RETURN_KEY } from '../utils/gitlabConnect';
 import DeleteModal from './DeleteModal.vue';
@@ -53,12 +54,13 @@ import DeleteModal from './DeleteModal.vue';
 const route = useRoute();
 const { notifySuccess, notifyError } = useToasts();
 const conn = ref(null);
+const { read } = useServerWait();
 const busy = ref(false);
 const confirming = ref(false);
 
-async function load() {
+async function load(get = getGitLabConnection) {
   try {
-    conn.value = await getGitLabConnection();
+    conn.value = await get();
   } catch {
     // Importing public projects needs none of this.
     conn.value = null;
@@ -89,5 +91,5 @@ async function disconnect() {
   }
 }
 
-onMounted(load);
+onMounted(() => load(() => read(getGitLabConnection)));
 </script>

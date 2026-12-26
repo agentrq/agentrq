@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { forgetPersonState } from '../src/utils/personState'
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   TIME_FORMATS, browserHourCycle, hourCycleOf, hourLabel, loadTimeFormat, saveTimeFormat, timeFormat, withClock,
@@ -124,3 +125,14 @@ describe('the account settings API', () => {
     expect(TIME_FORMATS).toEqual(['browser', '12h', '24h']);
   });
 });
+describe('the clock and the person it belongs to', () => {
+  it('goes back to the browser\'s when they are forgotten, and drops a read still on its way', async () => {
+    timeFormat.value = '24h'
+    let answer
+    const reading = loadTimeFormat(() => new Promise((r) => { answer = r }))
+    forgetPersonState()
+    answer({ settings: { display: { timeFormat: '24h' } } })
+    await reading
+    expect(timeFormat.value).toBe('browser')
+  })
+})

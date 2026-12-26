@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	membersrepo "github.com/agentrq/agentrq/backend/internal/repository/clustermembers"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -235,6 +236,7 @@ type testMember struct {
 	pool    *flakyDB
 	owned   ownedaccounts.Controller
 	metrics *fakeMetrics
+	log     *publishLog
 	once    sync.Once
 }
 
@@ -246,12 +248,67 @@ func newMember(t *testing.T, dsn, id string, timings Timings) *testMember {
 	owned := ownedaccounts.New(nil)
 	metrics := newFakeMetrics()
 	pool := membersPool(t, dsn)
-	ms, err := newMembership(context.Background(), Params{Repository: membersrepo.New(pool),
+	log := &publishLog{Repository: membersrepo.New(pool)}
+	ms, err := newMembership(context.Background(), Params{Repository: log,
 		Self: entity.ClusterMember{ID: id, UpstreamAddr: id + ":8080", InternalAddr: id + ":9090"}, Timings: timings, Metrics: metrics, Fencer: ownedFencer(owned)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testMember{membership: ms, pool: pool, owned: owned, metrics: metrics}
+	return &testMember{membership: ms, pool: pool, owned: owned, metrics: metrics, log: log}
+}
+
+// publishLog is a repository that keeps, of each list inserted, whether its
+// commit was answered. One that was not, as its publish ran out of time, may
+// be stored all the same: Postgres commits it whoever still waits.
+type publishLog struct {
+	membersrepo.Repository
+	// loseAnswer makes a commit that landed answer that it timed out.
+	loseAnswer atomic.Bool
+
+	mu                   sync.Mutex
+	answered, unanswered []int64
+}
+
+func (p *publishLog) TryLock(ctx context.Context, quiet time.Duration) (membersrepo.Lock, error) {
+	l, err := p.Repository.TryLock(ctx, quiet)
+	if l == nil || err != nil {
+		return nil, err
+	}
+	return &loggedLock{Lock: l, log: p}, nil
+}
+
+type loggedLock struct {
+	membersrepo.Lock
+	log *publishLog
+}
+
+func (l *loggedLock) Publish(ctx context.Context, fn func(membersrepo.PublishTx) error) error {
+	var epoch int64
+	err := l.Lock.Publish(ctx, func(tx membersrepo.PublishTx) error { return fn(&loggedTx{PublishTx: tx, epoch: &epoch}) })
+	if err == nil && l.log.loseAnswer.Load() {
+		err = context.DeadlineExceeded
+	}
+	l.log.mu.Lock()
+	defer l.log.mu.Unlock()
+	switch {
+	case epoch == 0:
+	case err == nil:
+		l.log.answered = append(l.log.answered, epoch)
+	default:
+		l.log.unanswered = append(l.log.unanswered, epoch)
+	}
+	return err
+}
+
+type loggedTx struct {
+	membersrepo.PublishTx
+	epoch *int64
+}
+
+func (t *loggedTx) Insert(ctx context.Context, members []model.ClusterStoredMember, lead time.Duration) (int64, time.Time, error) {
+	epoch, effective, err := t.PublishTx.Insert(ctx, members, lead)
+	*t.epoch = epoch
+	return epoch, effective, err
 }
 
 // startMember builds and starts id's membership, stopped at cleanup.
@@ -374,14 +431,20 @@ func readLists(t *testing.T, db *sql.DB) []storedList {
 }
 
 // inForce is the list in force now, by the database's clock, as an
-// instance reads it.
+// instance reads it. A read that runs out of its call timeout, which a
+// loaded machine makes, is made again.
 func inForce(t *testing.T, m *testMember) *entity.ClusterMemberList {
 	t.Helper()
-	v, err := m.Members(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v.Current
+	var current *entity.ClusterMemberList
+	waitFor(t, "a read of the lists", func() bool {
+		v, err := m.Members(context.Background())
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		current = v.Current
+		return err == nil
+	})
+	return current
 }
 
 // polledIDs is the ids of m's list in force, for a wait's condition, and

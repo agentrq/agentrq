@@ -135,7 +135,7 @@ The server answers `202 Accepted` as soon as a request with a valid URL arrives,
 |---|---|
 | `queued`, `processing` | Waiting for, or in, the hook. |
 | `published` | Accepted, and its events fired. |
-| `routed` | Accepted, and its events are about to fire. |
+| `routed` | Accepted, and its events are about to fire. One that could not fire yet says why, and is tried again. |
 | `rejected` | The hook refused it, usually a wrong secret or signature. The reason is shown. |
 | `duplicate` | The sender delivered the same request again. |
 | `failed` | The hook crashed or ran out of time on six tries, over about two and a half hours. **Replay** runs it again. |
@@ -159,7 +159,7 @@ The page always shows the URL at the current `AGENTRQ_BASE_URL`. When that addre
 
 When the server allows it (`AGENTRQ_HOOKS_ALLOW_USER_HOOKS=true`), **Events → Hooks → Your hooks** uploads your own hooks. Otherwise, ask the server's operator to add yours as a built-in hook.
 
-A hook is a WASI preview1 program, written in any language that compiles to `wasip1`. It runs in a sandbox, a fresh one for every request: no files, no network, no environment, 32 MiB of memory and 250 ms. It is called two ways:
+A hook is a WASI preview1 program, written in any language that compiles to `wasip1`. It runs in a sandbox, a fresh one for every request: no files, no network, no environment, 32 MiB of memory and 250 ms of CPU time. It is called two ways:
 
 - **`manifest`**: it prints its name, version, inputs and events as JSON. It must declare at least one input that is both `secret` and `required`, and check it, because the URL's id alone can be guessed. A secret input marked `fromProvider` is one the service issues: the form asks for it to be pasted, and offers no Generate.
 - **`handle`**: it reads `{registrationId, request, inputs, now}` on stdin and prints `{accept, reason, events}`. Each event has a `name` the manifest declares, and optionally a `dedupKey` (at most 255 bytes: an event whose key was seen before fires nothing; make it from the signed body, as `sdk.DedupKey` does, since anyone holding the hook's URL can resend a signed body under a header of their choosing), a `subject` (one line of at most 76 characters that a trigger's title takes through `{{EVENT_SUBJECT}}`; `sdk.Subject` makes one), a `payload` (a string or any JSON value) and a `faq`.

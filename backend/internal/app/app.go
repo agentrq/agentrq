@@ -26,6 +26,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/accountids"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
@@ -74,6 +75,7 @@ import (
 	slackeventsrepo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
 	"github.com/agentrq/agentrq/backend/internal/service/clustermetrics"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -271,6 +273,8 @@ type (
 		// taskListeners holds the supervisor's listens to tasks, ended on
 		// shutdown.
 		taskListeners interface{ Close() }
+		// hooks' workers are stopped on shutdown.
+		hooks interface{ Stop(context.Context) }
 		// questions are those agents wait on a human for, closed on shutdown.
 		questions interface{ CloseQuestions() }
 		// probes is told on shutdown, so readiness fails while it drains.
@@ -424,9 +428,13 @@ func New(cfg Config) (*App, error) {
 	// Local files are read publicly through the public file routes; see handlerapi.
 	filesURL := cfg.App.BaseURL + handlerapi.PublicFilesPrefix
 	moveBucketLinks(cfg.ConfigSvc, filesURL)
-	storageSvc, err := newAttachmentStorage(cfg.ConfigSvc, cfg.Storage.StorageDir, filesURL+"/"+handlerapi.PublicFilesArtifacts)
+	storageSvc, err := newAttachmentStorage(cfg.ConfigSvc, cfg.Storage.StorageDir, filesURL+"/"+handlerapi.PublicFilesArtifacts, flatOwner(appCtx, repo))
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
+	}
+	// Before anything is served: a file not yet recorded is nobody's.
+	if err := claimFlatAttachments(appCtx, repo, cfg.Storage.StorageDir); err != nil {
+		return nil, err
 	}
 
 	skillStorageSvc, err := newSkillStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, handlerapi.PublicFilesSkills), filesURL+"/"+handlerapi.PublicFilesSkills)
@@ -571,6 +579,10 @@ func New(cfg Config) (*App, error) {
 	}
 	warnSignInMoves(cfg, addOns)
 	warnRootToken(cfg)
+	// And one answer to what that person may do, asked by every door a
+	// session opens; nil, without an add-on that gives it, says yes.
+	checker := authz.New(addOnAuthz(addOns), recheckEvery)
+	addOnSvc.authz = checker
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
 	teamSkillFiles, err := addOnSvc.files(teamsFiles)
@@ -629,12 +641,19 @@ func New(cfg Config) (*App, error) {
 	if err := crudCtrl.StartGitSync(appCtx); err != nil {
 		return nil, fmt.Errorf("git sync: %w", err)
 	}
+	eventConsumer := eventctrl.New(eventctrl.Params{
+		Repository: repo,
+		PubSub:     pubsubSvc,
+		IDGen:      ids,
+		Targets:    addOnTriggers(addOns),
+	})
 	hookCtrl := hook.New(hook.Params{
 		Repository: repo,
 		Storage:    hookStorageSvc,
 		Runner:     hookrunner.New(appCtx, hookrunner.Config{MaxPayloadSize: hookSettings.MaxPayloadSize}),
 		IDGen:      ids,
 		Events:     repo,
+		Firer:      eventConsumer,
 		PubSub:     pubsubSvc,
 		// Off, an account's own hooks can be neither registered nor run.
 		AllowUserHooks:    hookSettings.AllowUserHooks,
@@ -643,7 +662,6 @@ func New(cfg Config) (*App, error) {
 		DeliveryRetention: hookSettings.DeliveryRetention,
 		OnLabelRead:       clusterStats.HookLabelReads(),
 	})
-	hookCtrl.Start(appCtx)
 	// Agents read the docs add-ons let their account read too, by id: those
 	// shared with its teams.
 	agentPano := crud.WithPanoAccess(crudCtrl, addOnPanoAccess(addOns))
@@ -801,12 +819,6 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start push controller")
 	}
 
-	eventConsumer := eventctrl.New(eventctrl.Params{
-		Repository: repo,
-		PubSub:     pubsubSvc,
-		IDGen:      ids,
-		Targets:    addOnTriggers(addOns),
-	})
 	if err := eventConsumer.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start event consumer")
 	}
@@ -891,6 +903,7 @@ func New(cfg Config) (*App, error) {
 		Notifier:   mcpManager,
 		TokenSvc:   tokenSvc,
 		Authn:      authn,
+		Authz:      checker,
 		Deployment: deployment,
 		Mux:        mux,
 		PubSub:     pubsubSvc,
@@ -909,6 +922,7 @@ func New(cfg Config) (*App, error) {
 		Crud:         crudCtrl,
 		TokenSvc:     tokenSvc,
 		Authn:        authn,
+		Authz:        checker,
 		BaseURL:      deployment.AppURL(),
 		CoreMCPHosts: deployment.CoreMCPHosts(),
 		Deployment:   deployment,
@@ -937,6 +951,7 @@ func New(cfg Config) (*App, error) {
 		Authn:            authn,
 		AddOnAuthn:       signInAddOn,
 		AddOnSignInOff:   signInOff,
+		Authz:            checker,
 		MCPManager:       mcpManager,
 		MachineRegistry:  machineRegistry,
 		EventBus:         bus,
@@ -1067,7 +1082,7 @@ func New(cfg Config) (*App, error) {
 	// The browser's terminal socket, on the mux for the same hijacking reason.
 	mux.Handle("/api/v1/sessions/{id}/terminal", &machine.ViewerHandler{
 		Relay:   machineRelay,
-		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn},
+		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn, Allowed: terminalAllowed(checker, authn)},
 		KeptOut: keptOut(authn, crudCtrl),
 		SessionID: func(r *http.Request) uint64 {
 			return uint64(monoflake.IDFromBase62(r.PathValue("id")).Int64())
@@ -1087,6 +1102,9 @@ func New(cfg Config) (*App, error) {
 		KeptOut:   keptOut(authn, crudCtrl),
 		OnShare:   countSiteShare(crudCtrl, true),
 		OnUnshare: countSiteShare(crudCtrl, false),
+		MayShare:  shareAllowed(checker, authn, crudCtrl),
+		// As the streams and terminals are asked again.
+		RecheckPeriod: recheckEvery,
 	})
 
 	// Native ACP v1, for acp-gateway in native mode.
@@ -1107,8 +1125,8 @@ func New(cfg Config) (*App, error) {
 		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
 	})
 
-	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn))
-	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn))
+	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn, checker))
+	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, checker))
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
 
@@ -1191,13 +1209,16 @@ func New(cfg Config) (*App, error) {
 	if err := startAddOns(appCtx, appCancel, addOns); err != nil {
 		return nil, err
 	}
+	// Only now: a delivery waiting from before this start tells the listeners
+	// above of its tasks, and has the add-ons make their work.
+	hookCtrl.Start(appCtx)
 
 	if cluster != nil {
 		cluster.serve()
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1393,7 +1414,9 @@ var streamPing = []byte("event: ping\ndata: {}\n\n")
 // streamPingInterval is how often it goes out; a var so a test need not wait.
 var streamPingInterval = 30 * time.Second
 
-func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authenticator) http.Handler {
+func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authenticator, deciding ...*authz.Checker) http.Handler {
+	// What the person may do; nil, everything, without an add-on that says.
+	checker := append(deciding, nil)[0]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("at")
 		if err != nil {
@@ -1420,7 +1443,20 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 				return
 			}
 
+		}
+		// Asked before it is looked up, so one refused is answered as one that
+		// is not there, and an add-on failing too.
+		scope, objects := streamQuestion(workspaceID)
+		if refused, err := checker.Allow(r.Context(), who, scope, objects...); err != nil {
+			authz.Answer(w, r, audit.RequestSourceAPI, userID, scope, refused, err)
+			return
+		}
+		if workspaceID != 0 {
 			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
+				if checker != nil {
+					authz.NotFound(w)
+					return
+				}
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
@@ -1451,6 +1487,9 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		ticker := time.NewTicker(streamPingInterval)
 		defer ticker.Stop()
 		keptOut := authn.Watch(r.Context(), func(context.Context) (auth.Identity, error) { return who, nil })
+		if checker != nil {
+			keptOut = checker.Watch(r.Context(), keptOut, asPerson(checker, authn, r, who, scope, objects))
+		}
 
 		for {
 			select {
@@ -1475,6 +1514,10 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 // Handler answers every request the server does, without listening: a test
 // calls it (addon/servertest).
 func (a *App) Handler() http.Handler { return a.server.(http.Handler) }
+
+// hookStopTimeout is how long shutdown waits for the hook workers, which cut
+// a hook short and only finish their writes.
+const hookStopTimeout = 5 * time.Second
 
 // Run serves until the server stops. It leaves the app context alone: the
 // server stops as soon as Shutdown begins, while requests are still draining,
@@ -1513,6 +1556,14 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.questions.CloseQuestions()
 	}
 	err := a.server.Shutdown(ctx)
+	// Before the context ends, and while there is a database: what the hook
+	// workers cannot finish is released for another instance or the next
+	// start. With time of its own, since the requests may have used it all.
+	if a.hooks != nil {
+		stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), hookStopTimeout)
+		a.hooks.Stop(stopCtx)
+		stop()
+	}
 	if a.cluster != nil {
 		if cerr := a.cluster.shutdown(ctx); cerr != nil {
 			zlog.Warn().Err(cerr).Msg("shutdown: the internal listener did not stop cleanly")

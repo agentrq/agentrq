@@ -39,6 +39,7 @@ import (
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
@@ -66,7 +67,10 @@ type (
 		// AddOnSignInOff is that add-on on but not running: only root signs in,
 		// and the login page says why.
 		AddOnSignInOff bool
-		MCPManager     *mcpctrl.Manager
+		// Authz asks the add-on that decides what a signed-in person may do;
+		// nil without one.
+		Authz      *authz.Checker
+		MCPManager *mcpctrl.Manager
 		// ClusterStatus is cluster mode as it is in effect here, for the
 		// admin; nil unless cluster mode is on, when its route is absent.
 		ClusterStatus clusterstatus.Controller
@@ -111,7 +115,7 @@ type (
 		LinkedAddOns []string
 		// AddOnRoutes are their routes, added after every core route so
 		// none of an add-on's paths or middleware takes one over.
-		AddOnRoutes []func(fiber.Router)
+		AddOnRoutes []AddOnRoutes
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -169,6 +173,8 @@ type (
 		loginPageWait    time.Duration
 		addOnAuthn       *addon.Authn
 		addOnSignInOff   bool
+		authz            *authz.Checker
+		addOnRoutes      map[string]bool // "GET /api/v1/..." of the add-ons' own
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller
 		machineRegistry  *machinectrl.Registry
@@ -234,6 +240,7 @@ func New(p Params) (Handler, error) {
 		authn:            p.Authn,
 		addOnAuthn:       p.AddOnAuthn,
 		addOnSignInOff:   p.AddOnSignInOff,
+		authz:            p.Authz,
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterStatus:    p.ClusterStatus,
 		machineRegistry:  p.MachineRegistry,
@@ -285,6 +292,9 @@ func New(p Params) (Handler, error) {
 
 	// Protected routes
 	h.router.Use(h.authMiddleware())
+	if h.authz != nil {
+		h.router.Use(h.authzMiddleware())
+	}
 
 	h.registerProtectedAuthRoutes()
 	h.registerSentryRoutes()
@@ -311,8 +321,9 @@ func New(p Params) (Handler, error) {
 	if p.PushCtrl != nil {
 		h.registerPushRoutes(p.PushCtrl)
 	}
-	for _, add := range p.AddOnRoutes {
-		add(h.router)
+	app, _ := p.Root.(*fiber.App)
+	if err := h.addAddOnRoutes(app, p.AddOnRoutes); err != nil {
+		return nil, err
 	}
 
 	return h, nil
@@ -374,7 +385,7 @@ func (h *handler) registerPublicAuthRoutes() {
 
 func (h *handler) registerProtectedAuthRoutes() {
 	r := h.router.Group("/auth")
-	r.Get("/user", h.getAuthenticatedUser())
+	r.Get("/user", h.getAuthenticatedUser()).Name("auth_user:read")
 }
 
 // refreshCookiePath scopes the refresh cookie to the route that reads it.
@@ -540,10 +551,14 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 	defer cancel()
 
 	user, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(claims.Subject).Int64())
-	if err != nil {
+	if errors.Is(err, entity.ErrNotFound) {
 		// A token that outlived the account it names.
 		h.clearSession(c)
 		return addon.ErrNotSignedIn
+	}
+	// A database that could not answer has not ended the session.
+	if err != nil {
+		return err
 	}
 	// Closed root sign-in is closed to a session from before it, too.
 	if h.rootToken == "" && rootaccount.IsEmail(user.Email) {
@@ -1024,37 +1039,37 @@ func (h *handler) registerWorkspaceRoutes() error {
 	// Account-wide statistics are not under /workspaces: they are not scoped to
 	// one, and hanging them off the collection would read as "stats about the
 	// list of workspaces".
-	h.router.Get("/stats", h.getUserStats())
-	h.router.Get("/stats/latency", h.getTaskLatencyStats(false))
+	h.router.Get("/stats", h.getUserStats()).Name("stats:read")
+	h.router.Get("/stats/latency", h.getTaskLatencyStats(false)).Name("stats_latency:read")
 
 	r := h.router.Group("/workspaces")
-	r.Post("", h.createWorkspace())
-	r.Get("", h.listWorkspaces())
-	r.Post("/supervisor", h.ensureSupervisorWorkspace())
-	r.Get("/:id", h.getWorkspace())
-	r.Get("/:id/token", h.getWorkspaceToken())
-	r.Delete("/:id", h.deleteWorkspace())
-	r.Patch("/:id", h.updateWorkspace())
-	r.Post("/:id/archive", h.archiveWorkspace())
-	r.Post("/:id/forks", h.forkWorkspace())
-	r.Post("/:id/merge", h.mergeFork())
-	r.Post("/:id/unarchive", h.unarchiveWorkspace())
-	r.Post("/:id/reset-id", h.resetWorkspaceID())
-	r.Get("/:id/stats", h.getWorkspaceStats())
-	r.Get("/:id/stats/latency", h.getTaskLatencyStats(true))
-	r.Get("/:id/memories", h.listWorkspaceMemories())
-	r.Get("/:id/memories/:name", h.getWorkspaceMemory())
-	r.Get("/:id/presets", h.listWorkspacePresets())
-	r.Post("/:id/presets", h.createWorkspacePreset())
-	r.Put("/:id/presets/:name", h.updateWorkspacePreset())
-	r.Delete("/:id/presets/:name", h.deleteWorkspacePreset())
+	r.Post("", h.createWorkspace()).Name("workspace:create")
+	r.Get("", h.listWorkspaces()).Name("workspace:list")
+	r.Post("/supervisor", h.ensureSupervisorWorkspace()).Name("workspace:create")
+	r.Get("/:id", h.getWorkspace()).Name("workspace:read")
+	r.Get("/:id/token", h.getWorkspaceToken()).Name("workspace_token:read")
+	r.Delete("/:id", h.deleteWorkspace()).Name("workspace:delete")
+	r.Patch("/:id", h.updateWorkspace()).Name("workspace:update")
+	r.Post("/:id/archive", h.archiveWorkspace()).Name("workspace:archive")
+	r.Post("/:id/forks", h.forkWorkspace()).Name("workspace_fork:create")
+	r.Post("/:id/merge", h.mergeFork()).Name("workspace_fork:merge")
+	r.Post("/:id/unarchive", h.unarchiveWorkspace()).Name("workspace:unarchive")
+	r.Post("/:id/reset-id", h.resetWorkspaceID()).Name("workspace_id:reset")
+	r.Get("/:id/stats", h.getWorkspaceStats()).Name("workspace_stats:read")
+	r.Get("/:id/stats/latency", h.getTaskLatencyStats(true)).Name("workspace_stats_latency:read")
+	r.Get("/:id/memories", h.listWorkspaceMemories()).Name("workspace_memory:list")
+	r.Get("/:id/memories/:name", h.getWorkspaceMemory()).Name("workspace_memory:read")
+	r.Get("/:id/presets", h.listWorkspacePresets()).Name("workspace_preset:list")
+	r.Post("/:id/presets", h.createWorkspacePreset()).Name("workspace_preset:create")
+	r.Put("/:id/presets/:name", h.updateWorkspacePreset()).Name("workspace_preset:update")
+	r.Delete("/:id/presets/:name", h.deleteWorkspacePreset()).Name("workspace_preset:delete")
 	h.registerSkillRoutes(r)
 	h.registerGitSyncRoutes(r)
-	r.Put("/:id/slack", h.setWorkspaceSlackChannel())
-	r.Delete("/:id/slack", h.removeWorkspaceSlackChannel())
-	r.Post("/:id/agent/model", h.setAgentModel())
-	r.Post("/:id/agent/effort", h.setAgentEffort())
-	r.Post("/:id/agent/mode", h.setAgentMode())
+	r.Put("/:id/slack", h.setWorkspaceSlackChannel()).Name("workspace_slack:update")
+	r.Delete("/:id/slack", h.removeWorkspaceSlackChannel()).Name("workspace_slack:delete")
+	r.Post("/:id/agent/model", h.setAgentModel()).Name("workspace_agent_model:update")
+	r.Post("/:id/agent/effort", h.setAgentEffort()).Name("workspace_agent_effort:update")
+	r.Post("/:id/agent/mode", h.setAgentMode()).Name("workspace_agent_mode:update")
 	return nil
 }
 

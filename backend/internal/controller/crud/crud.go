@@ -321,6 +321,7 @@ type WorkspaceController interface {
 	GetWorkspace(ctx context.Context, req entity.GetWorkspaceRequest) (*entity.GetWorkspaceResponse, error)
 	EnsureSupervisorWorkspace(ctx context.Context, req entity.EnsureSupervisorWorkspaceRequest) (*entity.GetWorkspaceResponse, error)
 	CheckWorkspaceAccess(ctx context.Context, id int64, userID string) (bool, error)
+	HasObject(ctx context.Context, kind addon.ObjectType, id int64, userID string) (bool, error)
 	IsSupervisorWorkspace(ctx context.Context, id int64, userID string) (bool, error)
 	ListWorkspaces(ctx context.Context, req entity.ListWorkspacesRequest) (*entity.ListWorkspacesResponse, error)
 	ArchiveWorkspace(ctx context.Context, req entity.ArchiveWorkspaceRequest) error

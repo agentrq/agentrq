@@ -1,0 +1,326 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package api
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
+)
+
+// notAsked are the scopes no add-on is asked about: reading who is signed in
+// works whatever it would answer. Signing out is public, behind no check.
+var notAsked = map[string]bool{"auth_user:read": true}
+
+// kindSession marks a path that names a session, which is asked about as its
+// workspace and its machine.
+const kindSession addon.ObjectType = "session"
+
+// objectRoutes are the paths under /api/v1 whose next segment, when it is a
+// parameter, names an object an account has at its top level.
+var objectRoutes = []struct {
+	prefix string
+	kind   addon.ObjectType
+}{
+	{"workspaces", addon.ObjectWorkspace},
+	{"machines", addon.ObjectMachine},
+	{"sessions", kindSession},
+	{"pano", addon.ObjectPano},
+	{"skills", addon.ObjectSkill},
+	{"events", addon.ObjectEvent},
+	{"workflows", addon.ObjectWorkflow},
+	{"hooks", addon.ObjectHook},
+	{"hooks/registrations", addon.ObjectHookRegistration},
+}
+
+// wholeParam is a path segment that is one parameter and nothing else, so what
+// the handler reads from it is the whole segment.
+var wholeParam = regexp.MustCompile(`^:\w+$`)
+
+// routeObject says what a route's path names: the kind of object and which
+// segment of the path holds it; "" when it names none. "/api/v1" is the first
+// three segments.
+func routeObject(pattern string) (addon.ObjectType, int) {
+	segments := strings.Split(pattern, "/")
+	for _, o := range objectRoutes {
+		at := 3 + strings.Count(o.prefix, "/") + 1
+		if at < len(segments) && strings.ContainsAny(segments[at], ":*+") && strings.EqualFold(strings.Join(segments[3:at], "/"), o.prefix) {
+			return o.kind, at
+		}
+	}
+	return "", 0
+}
+
+// authzMiddleware asks the add-on that decides what a signed-in person may do
+// about the route that is about to run. It comes right after authMiddleware.
+func (h *handler) authzMiddleware() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		// A request no route serves is answered as such; only the web app's
+		// fallback, outside the API, has no name. Root is never asked about, so
+		// nothing is looked up for them either.
+		route := c.Endpoint()
+		if route == nil || route.Name == "" || notAsked[route.Name] || SignedIn(c).IsRoot() {
+			return c.Next()
+		}
+		ctx, cancel := newContext(c)
+		defer cancel()
+
+		// Asked about first, there or not, so that the add-on failing is
+		// answered alike too.
+		objects, missing := h.routeObjects(ctx, c, route.Path)
+		refused, err := h.authz.Allow(ctx, SignedIn(c), route.Name, objects...)
+		switch {
+		case errors.Is(err, authz.ErrForbidden):
+			line := auditFailed(c, audit.AuthAccessDecide, "not_allowed").Str("scope", route.Name)
+			if refused.Type != "" {
+				line = line.Str("object_type", string(refused.Type)).Str("object_id", monoflake.ID(refused.ID).String())
+			}
+			line.Msg("request refused")
+			if refused.Type == "" {
+				c.Set(_headerContentType, _mimeJSON)
+				return c.Status(http.StatusForbidden).Send(mapper.FromMessageToHTTPResponse(authz.ErrForbidden.Error(), http.StatusForbidden))
+			}
+			// As one that is not there: a 403 would tell which ids exist.
+			err = cmp.Or(missing, error(entity.ErrNotFound))
+		case err != nil:
+			zlog.Error().Err(err).Str("scope", route.Name).Msg("the add-on that decides what a person may do did not answer")
+			c.Set(_headerContentType, _mimeJSON)
+			return c.Status(http.StatusServiceUnavailable).Send(mapper.FromMessageToHTTPResponse(authz.ErrUnavailable.Error(), http.StatusServiceUnavailable))
+		case missing != nil:
+			err = missing
+		default:
+			err = h.checkThere(ctx, SignedIn(c).UserID, route, c.Path(), objects)
+		}
+		if err != nil {
+			c.Set(_headerContentType, _mimeJSON)
+			return sendSkillError(c, err)
+		}
+		return c.Next()
+	}
+}
+
+// checkThere answers entity.ErrNotFound for an object the person does not
+// have, before its handler does: some answer an empty list, or what is wrong
+// with the body, and one refused would stand out. An add-on's route may name
+// an object that is not the person's own, so its handler answers for itself.
+func (h *handler) checkThere(ctx context.Context, userID string, route *fiber.Route, path string, objects []authz.Object) error {
+	if h.addOnRoutes[route.Method+" "+route.Path] {
+		return nil
+	}
+	// A skill and a session were looked up.
+	if kind, _ := routeObject(route.Path); kind != "" && kind != addon.ObjectSkill && kind != kindSession {
+		ok, err := h.crud.HasObject(ctx, objects[0].Type, objects[0].ID, userID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return entity.ErrNotFound
+		}
+	}
+	return h.checkInner(ctx, userID, route.Path, path)
+}
+
+// streamRecheck is the question about who's open event stream of a workspace,
+// asked while it is open: with who they are then, and a no audited. All it
+// keeps of c is copied, c being another request's by the time it is asked.
+func (h *handler) streamRecheck(c fiber.Ctx, who auth.Identity, workspaceID int64) func(ctx context.Context) error {
+	if h.authz == nil {
+		return nil
+	}
+	scope := c.Endpoint().Name
+	authn := auth.AuthenticatorOr(h.authn, h.tokenSvc)
+	r := &http.Request{
+		RemoteAddr: net.JoinHostPort(c.RequestCtx().RemoteIP().String(), "0"),
+		Header:     http.Header{"User-Agent": {strings.Clone(c.Get(fiber.HeaderUserAgent))}},
+	}
+	who.UserID = strings.Clone(who.UserID)
+	return func(ctx context.Context) error {
+		now, err := authn.Identify(ctx, who)
+		if err != nil {
+			return err
+		}
+		refused, err := h.authz.Allow(ctx, now, scope, authz.Object{Type: addon.ObjectWorkspace, ID: workspaceID})
+		if errors.Is(err, authz.ErrForbidden) {
+			authz.Refused(r, audit.RequestSourceAPI, now.UserID, scope, refused)
+		}
+		return err
+	}
+}
+
+// routeObjects are the objects the request's path names, as its route's
+// pattern places them. A skill and a session are looked up, the caller's own:
+// one that is not there is asked about as id 0, and comes with the error its
+// handler would answer.
+func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string) ([]authz.Object, error) {
+	kind, at := routeObject(pattern)
+	if kind == "" {
+		return nil, nil
+	}
+	// The path as it was sent: Endpoint fills no parameters here.
+	var value string
+	if segments := strings.Split(c.Path(), "/"); at < len(segments) {
+		value = segments[at]
+	}
+	userID := SignedIn(c).UserID
+	switch kind {
+	case addon.ObjectSkill:
+		// Decoded as the handlers do; one that cannot be is "", no skill's name.
+		name, _ := url.PathUnescape(value)
+		rs, err := h.crud.GetSkill(ctx, entity.GetSkillRequest{UserID: userID, Name: name})
+		if err != nil {
+			return []authz.Object{{Type: kind}}, err
+		}
+		return []authz.Object{{Type: kind, ID: rs.Skill.ID}}, nil
+	case kindSession:
+		rs, err := h.crud.GetSession(ctx, entity.GetSessionRequest{UserID: userID, SessionID: value})
+		if err != nil {
+			return SessionObjects(0, 0), err
+		}
+		return SessionObjects(monoflake.IDFromBase62(rs.Session.WorkspaceID).Int64(), monoflake.IDFromBase62(rs.Session.MachineID).Int64()), nil
+	}
+	return []authz.Object{{Type: kind, ID: monoflake.IDFromBase62(value).Int64()}}, nil
+}
+
+// checkInner answers entity.ErrNotFound for a trigger that is not the event's
+// the path names, and a step that is not the workflow's. Their handlers find
+// them by their own id alone, so one of a refused event would be changed
+// through the path of another. What else a path names inside an object, its
+// query already holds to that object.
+func (h *handler) checkInner(ctx context.Context, userID, pattern, path string) error {
+	step := strings.HasPrefix(pattern, _routeBasePath+"/workflows/:id/steps/:")
+	if !step && !strings.HasPrefix(pattern, _routeBasePath+"/events/:id/triggers/:") {
+		return nil
+	}
+	// "", "api", "v1", the collection, its object, "steps" or "triggers", the id.
+	segments := strings.Split(path, "/")
+	outer, inner := monoflake.IDFromBase62(segments[4]).Int64(), monoflake.IDFromBase62(segments[6]).Int64()
+	if step {
+		rs, err := h.crud.ListWorkflowSteps(ctx, entity.ListWorkflowStepsRequest{WorkflowID: outer, UserID: userID})
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(rs.WorkflowSteps, func(s entity.WorkflowStep) bool { return s.ID == inner }) {
+			return entity.ErrNotFound
+		}
+		return nil
+	}
+	rs, err := h.crud.GetEventTrigger(ctx, entity.GetEventTriggerRequest{ID: inner, UserID: userID})
+	if err != nil {
+		return err
+	}
+	if rs.EventTrigger.EventID != outer {
+		return entity.ErrNotFound
+	}
+	return nil
+}
+
+// SessionObjects are what a session is asked about: the workspace it works
+// in, when it has one, then the machine it runs on.
+func SessionObjects(workspaceID, machineID int64) []authz.Object {
+	machine := authz.Object{Type: addon.ObjectMachine, ID: machineID}
+	if workspaceID == 0 {
+		return []authz.Object{machine}
+	}
+	return []authz.Object{{Type: addon.ObjectWorkspace, ID: workspaceID}, machine}
+}
+
+// AddOnRoutes are the routes an add-on adds to the signed-in API.
+type AddOnRoutes struct {
+	AddOn string
+	Add   func(fiber.Router)
+}
+
+// addAddOnRoutes adds them after the server's own. With app, the server's, it
+// refuses a route no one could be asked about: one with no name for a scope,
+// one whose object is only a part of a segment, or a mounted app, whose routes
+// are listed only later. A route of the server's is never renamed.
+func (h *handler) addAddOnRoutes(app *fiber.App, routes []AddOnRoutes) error {
+	for _, r := range routes {
+		if app == nil {
+			r.Add(h.router)
+			continue
+		}
+		all, served := app.GetRoutes(), app.GetRoutes(true)
+		r.Add(h.router)
+		// Only a mounted app has no handler of its own.
+		added, _ := newRoutes(all, app.GetRoutes())
+		for _, route := range added {
+			if len(route.Handlers) == 0 {
+				return fmt.Errorf("add-on %s: an app is mounted at %s: add its routes one by one, each named by its scope", r.AddOn, route.Path)
+			}
+		}
+		was := map[string]bool{}
+		for _, route := range served {
+			was[route.Method+" "+route.Path] = true
+		}
+		added, renamed := newRoutes(served, app.GetRoutes(true))
+		for _, route := range renamed {
+			return fmt.Errorf("add-on %s: the route %s %s is taken, and naming it %q would rename it: use another path", r.AddOn, route.Method, route.Path, route.Name)
+		}
+		for _, route := range added {
+			if route.Name == "" {
+				return fmt.Errorf("add-on %s: the route %s %s has no name: name it by its scope, as in .Name(\"project:read\")", r.AddOn, route.Method, route.Path)
+			}
+			if _, at := routeObject(route.Path); at > 0 && !wholeParam.MatchString(strings.Split(route.Path, "/")[at]) {
+				return fmt.Errorf("add-on %s: the route %s %s names its object with part of a segment: make the segment one parameter, such as :id", r.AddOn, route.Method, route.Path)
+			}
+			// One the server has already is still served by the server.
+			if was[route.Method+" "+route.Path] {
+				continue
+			}
+			if h.addOnRoutes == nil {
+				h.addOnRoutes = map[string]bool{}
+			}
+			h.addOnRoutes[route.Method+" "+route.Path] = true
+			if route.Method == http.MethodGet { // Fiber answers its HEAD too
+				h.addOnRoutes[http.MethodHead+" "+route.Path] = true
+			}
+		}
+	}
+	return nil
+}
+
+// newRoutes are the routes of after that before lacks, and those of before
+// that after names otherwise. A method's routes are listed as they were added,
+// and Fiber makes one of a method's last path added again, so a new name there
+// is that route's.
+func newRoutes(before, after []fiber.Route) (added, renamed []fiber.Route) {
+	names := map[string][]string{}
+	for _, route := range before {
+		key := route.Method + " " + route.Path
+		names[key] = append(names[key], route.Name)
+	}
+	for _, route := range after {
+		key := route.Method + " " + route.Path
+		was := names[key]
+		if len(was) == 0 {
+			added = append(added, route)
+			continue
+		}
+		names[key] = was[1:]
+		if route.Name != was[0] {
+			renamed = append(renamed, route)
+		}
+	}
+	return added, renamed
+}

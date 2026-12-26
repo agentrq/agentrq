@@ -58,7 +58,7 @@
           </div>
           
           <div v-if="grp.tasks.length === 0" class="py-4 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-[11px] text-gray-500 dark:text-zinc-500 font-medium">
-            No {{ grp.title.toLowerCase() }} tasks found.
+            {{ waiting ? SERVER_AWAY : `No ${grp.title.toLowerCase()} tasks found.` }}
           </div>
 
           <div v-else class="space-y-2">
@@ -171,6 +171,8 @@ import { canSpinUp, useSpinUp } from '../composables/useSpinUp';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import SpinUpPopover from './SpinUpPopover.vue';
 import { withClock } from '../composables/useTimeFormat';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
+import { coalesce } from '../composables/useWorkspaceOverview';
 
 const { formatCron, getNextRunLabel, getNextRunDate } = useCron();
 
@@ -182,9 +184,19 @@ const counts = ref({
   completed: 0
 });
 
-async function loadCounts() {
+const { read, abandon, waiting } = useServerWait();
+const { read: readCounts } = useServerWait();
+
+// Once for a burst of events and once more after it: a read dropped for the
+// next would leave the counts as they were for as long as the burst lasts.
+const loadCounts = coalesce(async () => {
+  let of;
   try {
-    const data = await fetchTaskCounts(props.workspaceId);
+    const data = await readCounts(() => {
+      of = props.workspaceId;
+      return fetchTaskCounts(of);
+    });
+    if (of !== props.workspaceId) return;
     counts.value = {
       ongoing: data.ongoing || 0,
       notstarted: data.notstarted || 0,
@@ -195,7 +207,7 @@ async function loadCounts() {
   } catch (err) {
     console.error('Failed to load task counts', err);
   }
-}
+});
 
 const props = defineProps({
   workspaceId: { type: [String, Number], required: true },
@@ -301,7 +313,11 @@ const loadingTasks = ref(false);
 const loadingMore = ref(null);
 const PAGE_SIZE = 10;
 
+// Which list this is: an answer to a page of the one before is not for it.
+let shownList = 0;
+
 async function fetchGroup(category, isLoadMore = false) {
+  const mine = shownList;
   if (!isLoadMore) {
     if (category === 'ongoing') { ongoingTasks.value = []; ongoingOffset.value = 0; ongoingHasMore.value = false; }
     if (category === 'notstarted') { notStartedTasks.value = []; notStartedOffset.value = 0; notStartedHasMore.value = false; }
@@ -317,36 +333,48 @@ async function fetchGroup(category, isLoadMore = false) {
   if (category === 'pending') offset = pendingOffset.value;
   if (category === 'completed') offset = completedOffset.value;
 
+  // A first page is waited for; a later one has its button to try again with.
+  const list = (query) => {
+    const fetch = () => fetchTasks(props.workspaceId, { ...query, limit: PAGE_SIZE, offset });
+    return isLoadMore ? fetch() : read(fetch);
+  };
+  const stale = () => isLoadMore && mine !== shownList;
   try {
     let res;
     if (category === 'ongoing') {
-      res = await fetchTasks(props.workspaceId, { status: 'ongoing,blocked', limit: PAGE_SIZE, offset });
+      res = await list({ status: 'ongoing,blocked' });
+      if (stale()) return;
       ongoingTasks.value = isLoadMore ? [...ongoingTasks.value, ...res.tasks] : res.tasks;
       ongoingHasMore.value = res.tasks.length === PAGE_SIZE;
       ongoingOffset.value += res.tasks.length;
     } else if (category === 'notstarted') {
-      res = await fetchTasks(props.workspaceId, { status: 'notstarted', limit: PAGE_SIZE, offset });
+      res = await list({ status: 'notstarted' });
+      if (stale()) return;
       notStartedTasks.value = isLoadMore ? [...notStartedTasks.value, ...res.tasks] : res.tasks;
       notStartedHasMore.value = res.tasks.length === PAGE_SIZE;
       notStartedOffset.value += res.tasks.length;
     } else if (category === 'scheduled') {
-      res = await fetchTasks(props.workspaceId, { status: 'cron', limit: PAGE_SIZE, offset });
+      res = await list({ status: 'cron' });
+      if (stale()) return;
       scheduledTasks.value = isLoadMore ? [...scheduledTasks.value, ...res.tasks] : res.tasks;
       scheduledHasMore.value = res.tasks.length === PAGE_SIZE;
       scheduledOffset.value += res.tasks.length;
     } else if (category === 'pending') {
-      res = await fetchTasks(props.workspaceId, { filter: 'pending_approval', limit: PAGE_SIZE, offset });
+      res = await list({ filter: 'pending_approval' });
+      if (stale()) return;
       pendingTasks.value = isLoadMore ? [...pendingTasks.value, ...res.tasks] : res.tasks;
       pendingHasMore.value = res.tasks.length === PAGE_SIZE;
       pendingOffset.value += res.tasks.length;
     } else if (category === 'completed') {
-      res = await fetchTasks(props.workspaceId, { status: 'completed,rejected', limit: PAGE_SIZE, offset });
+      res = await list({ status: 'completed,rejected' });
+      if (stale()) return;
       completedTasks.value = isLoadMore ? [...completedTasks.value, ...res.tasks] : res.tasks;
       completedHasMore.value = res.tasks.length === PAGE_SIZE;
       completedOffset.value += res.tasks.length;
     }
     emitUpdatedTasks();
   } catch (err) {
+    if (stale()) return;
     notifyError(`Failed to fetch ${category} tasks: ` + err.message);
   }
 }
@@ -362,6 +390,8 @@ async function loadMoreGroup(category) {
 }
 
 async function loadAllForFilter() {
+  abandon();
+  shownList += 1;
   loadingTasks.value = true;
   const f = props.filter;
   if (f === 'active') {

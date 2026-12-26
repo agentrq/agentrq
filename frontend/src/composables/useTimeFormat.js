@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { onForgetPerson, personEpoch } from '../utils/personState';
 import { ref } from 'vue';
 import * as api from '../api';
 
@@ -22,6 +23,7 @@ export const TIME_FORMAT_24H = '24h';
 export const TIME_FORMATS = [TIME_FORMAT_BROWSER, TIME_FORMAT_12H, TIME_FORMAT_24H];
 
 export const timeFormat = ref(TIME_FORMAT_BROWSER);
+onForgetPerson(() => { timeFormat.value = TIME_FORMAT_BROWSER; });
 
 /** The hour cycle the browser's language uses: h12 for en-US, h23 for en-GB. */
 export function browserHourCycle(locale) {
@@ -54,8 +56,10 @@ export function hourLabel(hour, format = timeFormat.value) {
 
 /** Reads the account's clock; a failed read leaves the browser's. */
 export async function loadTimeFormat(fetchSettings = () => api.fetchAccountSettings()) {
+  const epoch = personEpoch();
   try {
     const res = await fetchSettings();
+    if (epoch !== personEpoch()) return;
     const format = res?.settings?.[DISPLAY_SETTINGS]?.[TIME_FORMAT];
     if (TIME_FORMATS.includes(format)) timeFormat.value = format;
   } catch {

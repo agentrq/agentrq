@@ -5,12 +5,17 @@
 package coremcp
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -166,5 +171,25 @@ func TestSupervisorRegister_ClientName(t *testing.T) {
 	w, out = register(`{"client_name":"moc.elgoog‮","redirect_uris":["http://localhost/callback"]}`)
 	if w.Code != http.StatusBadRequest || out["error"] != "invalid_client_metadata" {
 		t.Errorf("registering a disguised name answered %d with %v, want 400 invalid_client_metadata", w.Code, out)
+	}
+}
+
+// An add-on's no, or no answer, gives an app nothing of the account.
+func TestSupervisorAuthorize_AsksTheAddOn(t *testing.T) {
+	var answer error
+	h, _ := consentHandler()
+	h.authz = authz.New(&addon.Authz{Check: func(_ context.Context, r addon.AuthzRequest) (bool, error) {
+		if r.Scope != scopeSupervisorToken || r.ObjectType != "" {
+			t.Errorf("asked %+v", r)
+		}
+		return false, answer
+	}}, 0)
+	for _, want := range []int{http.StatusForbidden, http.StatusServiceUnavailable} {
+		w := httptest.NewRecorder()
+		h.oauthAuthorizeHandler().ServeHTTP(w, supervisorAuthorizeRequest())
+		if w.Code != want {
+			t.Errorf("answered %d, want %d: %s", w.Code, want, w.Body)
+		}
+		answer = errors.New("down")
 	}
 }

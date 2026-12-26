@@ -46,7 +46,7 @@ func openSharedDB(t *testing.T, d gorm.Dialector) *gorm.DB {
 func forEachDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "agentrq.db")
-	dbs := map[string]*gorm.DB{"sqlite": openSharedDB(t, sqlite.Open("file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"))}
+	dbs := map[string]*gorm.DB{"sqlite": openSharedDB(t, sqlite.Open("file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"))}
 	if dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN"); dsn != "" {
 		admin := openSharedDB(t, postgres.Open(dsn))
 		name := fmt.Sprintf("base_repo_%d", time.Now().UnixNano())

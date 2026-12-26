@@ -14,13 +14,15 @@ import {
   evictionPlan,
   isAttachmentRequest,
   isCacheableApiRead,
+  serveOpenedAttachment,
   touchCacheEntry,
   withinSizeCap,
 } from './composables/useAttachmentCache'
+import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from './utils/personCaches'
 import { claimOpenPages, precacheProgressPlugin, precacheTotal } from './composables/usePwaUpdateProgress'
 import { appPath, openNotificationUrl } from './composables/useNotificationClick'
 import { refreshBadge } from './composables/useAppBadge'
-import { shouldShowPush } from './composables/usePushDisplay'
+import { pushContent, shouldShowPush } from './composables/usePushDisplay'
 
 claimOpenPages(self)
 
@@ -57,7 +59,14 @@ addPlugins([
 precacheAndRoute(manifest)
 cleanupOutdatedCaches()
 
-const ATTACHMENT_CACHE = 'attachment-cache'
+const [ATTACHMENT_CACHE, API_CACHE] = PERSON_CACHES
+
+// Opened by its link: before the route below, which would answer from the
+// cache with nobody signed in. A preview's frame is a navigation too.
+registerRoute(
+  ({ url, request }) => request.mode === 'navigate' && isAttachmentRequest(url.pathname),
+  ({ request, event }) => serveOpenedAttachment(request, { cacheNames: PERSON_CACHES, waitUntil: (p) => event.waitUntil(p), afterStore: enforceBudget })
+)
 
 /**
  * Attachment bytes.
@@ -104,7 +113,7 @@ registerRoute(
 registerRoute(
   ({ url }) => isCacheableApiRead(url.pathname),
   new NetworkFirst({
-    cacheName: 'api-cache',
+    cacheName: API_CACHE,
     networkTimeoutSeconds: 10,
     plugins: [new CacheableResponsePlugin({ statuses: [0, 200] })],
   })
@@ -141,20 +150,24 @@ async function forgetWorkspace(workspaceId) {
   for (const url of attachmentUrlsForWorkspace(urls, workspaceId)) await cache.delete(url)
 }
 
-self.addEventListener('push', event => {
-  const data = event.data?.json() ?? {}
-  const title = data.title || 'AgentRQ'
-  const options = {
-    body: data.body || '',
+async function showPush(data) {
+  const lapsed = (await Promise.all([PUSH_LAPSED_CACHE, PUSH_DROP_CACHE].map((name) => caches.has(name).catch(() => false)))).some(Boolean)
+  const { title, body, url, tag } = pushContent(data, lapsed, appPath(self.registration.scope))
+  if (!await shouldShowPush(self.clients, url, self.navigator.userAgent)) return
+  await self.registration.showNotification(title, {
+    body,
     icon: appPath(self.registration.scope, 'pwa-192x192.png'),
     badge: appPath(self.registration.scope, 'pwa-192x192.png'),
-    data: { url: data.url || appPath(self.registration.scope) },
-    tag: data.tag || 'agentrq',
+    data: { url },
+    tag,
     renotify: true,
-  }
+  })
+}
+
+self.addEventListener('push', event => {
+  const data = event.data?.json() ?? {}
   event.waitUntil(Promise.all([
-    shouldShowPush(self.clients, data.url, self.navigator.userAgent)
-      .then((show) => show && self.registration.showNotification(title, options)),
+    showPush(data),
     refreshBadge(fetch, self.registration.scope, self.navigator),
   ]))
 })

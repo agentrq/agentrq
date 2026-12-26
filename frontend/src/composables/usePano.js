@@ -11,6 +11,7 @@ import { withClock } from './useTimeFormat'
 import { useToasts } from './useToasts'
 import { showCopied, writeClipboard } from './useMarkdownLinks'
 import { isSupervisor } from '../stores/workspaceStore'
+import { serverIsAway, useServerWait } from './useServerWait'
 
 /**
  * The Pano: the account's board of markdown docs, written by every workspace's
@@ -770,12 +771,13 @@ export function usePanoBoard({ api }) {
   const query = ref('')
   const color = ref('')
   const shown = computed(() => filterPanoDocs(docs.value, query.value, color.value))
+  const { read, waiting } = useServerWait()
 
   // quiet reloads behind a live update without the loading state.
   async function load({ quiet = false } = {}) {
     if (!quiet) loading.value = true
     try {
-      const res = await api.listPanoDocs()
+      const res = await read(() => api.listPanoDocs())
       docs.value = res.docs || []
       error.value = ''
     } catch (err) {
@@ -785,7 +787,7 @@ export function usePanoBoard({ api }) {
     }
   }
 
-  return { docs, loading, error, query, color, shown, load }
+  return { docs, loading, waiting, error, query, color, shown, load }
 }
 
 /**
@@ -804,6 +806,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
   const conflict = ref(false)
   // The version the draft was started from: what its save must match.
   let draftVersion = 0
+  const { read, waiting } = useServerWait()
 
   /**
    * Runs a write on the doc. A refusal for a stale version reads the doc again
@@ -814,7 +817,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
       return await write()
     } catch (err) {
       if (err.status === 409) {
-        await load({ quiet: true })
+        await reread()
         throw new Error('This note changed while you were working on it, and has been reloaded. Try again.')
       }
       throw err
@@ -825,13 +828,34 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     if (!id) return
     if (!quiet) loading.value = true
     try {
-      const res = await api.getPanoDoc(id)
+      const res = await read(() => api.getPanoDoc(id))
       doc.value = res.doc
       error.value = ''
     } catch (err) {
-      error.value = err.status === 404 ? 'This Pano doc does not exist, or it has expired.' : err.message || 'Failed to fetch the Pano doc'
+      error.value = loadError(err)
     } finally {
       loading.value = false
+    }
+  }
+
+  function loadError(err) {
+    return err.status === 404 ? 'This Pano doc does not exist, or it has expired.' : err.message || 'Failed to fetch the Pano doc'
+  }
+
+  // Behind a write, whose own next steps never wait for the server to be back.
+  // `written` is the note it answered with, shown until it is read again; what
+  // people added to the note is not in it.
+  async function reread(written) {
+    if (written) {
+      const { comments: _c, attachments: _a, tasks: _t, ...own } = written
+      doc.value = { ...doc.value, ...own }
+    }
+    try {
+      doc.value = (await api.getPanoDoc(id)).doc
+      error.value = ''
+    } catch (err) {
+      if (serverIsAway(err)) load({ quiet: true })
+      else error.value = loadError(err)
     }
   }
 
@@ -848,10 +872,15 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     conflict.value = false
   }
 
-  /** Reads the doc again and reopens the editor on it, dropping the draft. */
+  /** Reads the doc again and reopens the editor on it, dropping the draft; a failed read keeps it. */
   async function reloadEditing() {
-    await load({ quiet: true })
-    if (doc.value) startEditing()
+    try {
+      doc.value = (await api.getPanoDoc(id)).doc
+      error.value = ''
+    } catch (err) {
+      throw new Error(loadError(err))
+    }
+    startEditing()
   }
 
   /**
@@ -892,9 +921,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
       }
       conflict.value = false
       editing.value = false
-      if (id) {
-        await load({ quiet: true })
-      }
+      if (id) await reread(res.doc)
       return res.doc.id
     } finally {
       busy.value = false
@@ -906,8 +933,8 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     busy.value = true
     try {
       const d = doc.value
-      await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown: togglePanoCheckbox(d.markdown, index, checked), ttlDays: 0, color: '', files: [], version: d.version }))
-      await load({ quiet: true })
+      const res = await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown: togglePanoCheckbox(d.markdown, index, checked), ttlDays: 0, color: '', files: [], version: d.version }))
+      await reread(res?.doc)
     } finally {
       busy.value = false
     }
@@ -918,8 +945,8 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     busy.value = true
     try {
       const d = doc.value
-      await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown: panoTickByHand(d.markdown, index, manual), ttlDays: 0, color: '', files: [], version: d.version }))
-      await load({ quiet: true })
+      const res = await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown: panoTickByHand(d.markdown, index, manual), ttlDays: 0, color: '', files: [], version: d.version }))
+      await reread(res?.doc)
     } finally {
       busy.value = false
     }
@@ -936,8 +963,8 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
       const item = panoItemText(d.markdown, index)
       const { task } = await api.createTask(workspace.id, item.slice(0, 200), panoItemTaskBody(d, item))
       const markdown = assignPanoItem(d.markdown, index, workspace.name, `/workspaces/${workspace.id}/tasks/${task.id}`)
-      await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown, ttlDays: 0, color: '', files: [], version: d.version }))
-      await load({ quiet: true })
+      const res = await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown, ttlDays: 0, color: '', files: [], version: d.version }))
+      await reread(res?.doc)
       return task
     } finally {
       busy.value = false
@@ -958,7 +985,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     busy.value = true
     try {
       await api.addPanoComment(id, body)
-      await load({ quiet: true })
+      await reread()
       return await pingPanoWorkspaces(doc.value, body, mentions, { api, wait })
     } finally {
       busy.value = false
@@ -973,14 +1000,14 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     try {
       const uploads = await Promise.all([...files].map((f) => readPanoUpload(f)))
       await api.attachPanoFiles(id, uploads)
-      await load({ quiet: true })
+      await reread()
     } finally {
       busy.value = false
     }
   }
 
   return {
-    doc, loading, error, busy, editing, draft, conflict,
+    doc, loading, waiting, error, busy, editing, draft, conflict,
     load, startEditing, cancelEditing, reloadEditing, addDraftFile, removeDraftFile, save, checkItem, tickByHand, assignItem, remove, comment, attach,
   }
 }

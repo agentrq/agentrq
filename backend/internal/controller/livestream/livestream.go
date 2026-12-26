@@ -60,7 +60,7 @@ func TaskEvent(ctx context.Context, repo TaskReader, agents LastTaskAgents, ev e
 		case entity.ActionTaskDelete:
 			return eventbus.Event{
 				Type:    "task.deleted",
-				Payload: map[string]string{"id": monoflake.ID(ev.ResourceID).String()},
+				Payload: map[string]string{"id": monoflake.ID(ev.ResourceID).String(), "workspaceId": monoflake.ID(ev.WorkspaceID).String()},
 			}, ev.WorkspaceID, nil
 		case entity.ActionTaskCreate:
 			eventType = "task.created"

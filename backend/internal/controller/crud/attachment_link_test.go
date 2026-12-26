@@ -56,7 +56,7 @@ func TestSaveAttachments_LinksAndDropsCallerURLs(t *testing.T) {
 	if !reflect.DeepEqual(atts, want) {
 		t.Fatalf("got %#v, want %#v", atts, want)
 	}
-	if raw, err := storage.LoadAttachment(store, 1, 2, id); err != nil || string(raw) != "png" {
+	if raw, err := storage.LoadAttachment(store, 0, 1, 2, id); err != nil || string(raw) != "png" {
 		t.Errorf("stored under the task: %q, %v", raw, err)
 	}
 }
@@ -71,7 +71,7 @@ func TestCopyAttachments_KeepsThePublicLink(t *testing.T) {
 	}
 	e.idgen.EXPECT().NextID().Return(int64(63))
 	// Task 2's attachment is copied into the fork, task 3, in the same workspace.
-	out, keys := c.copyAttachments(1, 2, 3, attJSON(t, entity.Attachment{ID: "src", Filename: "a.png", MimeType: "image/png", URL: "https://cdn.example.com/attachments/w-00000000001/00000000002/src"}))
+	out, keys := c.copyAttachments(0, 1, 2, 3, attJSON(t, entity.Attachment{ID: "src", Filename: "a.png", MimeType: "image/png", URL: "https://cdn.example.com/attachments/w-00000000001/00000000002/src"}))
 	var got []entity.Attachment
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatal(err)

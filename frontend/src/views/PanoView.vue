@@ -30,12 +30,13 @@ import { useWorkspaceStore } from '../stores/workspaceStore'
 import { useToasts } from '../composables/useToasts'
 import { useEventBus } from '../useEventBus'
 import { useStreamReconnect } from '../composables/useStreamReconnect'
+import { SERVER_AWAY } from '../composables/useServerWait'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import { useShortcuts } from '../composables/useKeyboardShortcuts'
 
 const route = useRoute()
 const router = useRouter()
-const { docs, loading, error, query, color, shown, load } = usePanoBoard({ api })
+const { docs, loading, waiting, error, query, color, shown, load } = usePanoBoard({ api })
 const workspaceStore = useWorkspaceStore()
 const { workspaces } = storeToRefs(workspaceStore)
 const { notifySuccess, notifyError } = useToasts()
@@ -199,7 +200,7 @@ const action = 'p-1 rounded-sm opacity-60 hover:opacity-100 hover:bg-black/10 tr
         </p>
       </div>
 
-      <p v-if="loading" class="text-[11px] text-gray-400 dark:text-zinc-500">Loading the Pano…</p>
+      <p v-if="loading" class="text-[11px] text-gray-400 dark:text-zinc-500">{{ waiting ? SERVER_AWAY : 'Loading the Pano…' }}</p>
       <p v-else-if="error" data-test="pano-error" class="text-[11px] font-bold text-red-600 dark:text-red-400">{{ error }}</p>
 
       <!-- Columns follow the board's own width, which the chat narrows. -->

@@ -12,6 +12,7 @@ const (
 	FrameAnnounce = "announce"
 	FrameWithdraw = "withdraw"
 	FrameResult   = "result"
+	FramePing     = "ping" // every 20 s, the first after what is shared is announced
 	FrameCall     = "call"
 	FrameShares   = "shares"
 	FrameRefused  = "refused"
@@ -30,7 +31,10 @@ type Frame struct {
 	Text        string          `json:"text,omitempty"`  // result
 	Image       *Image          `json:"image,omitempty"` // result of a page tool
 	Error       string          `json:"error,omitempty"` // result or refused
-	Shares      []ShareState    `json:"shares,omitempty"`
+	// Retry is a refusal that is not about the site's tools, so sharing it
+	// again, or into another workspace, may go through.
+	Retry  bool         `json:"retry,omitempty"`
+	Shares []ShareState `json:"shares,omitempty"`
 }
 
 // ShareState is one share as the backend holds it, sent so the extension can

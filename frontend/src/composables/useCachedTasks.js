@@ -5,6 +5,7 @@
 import { mergeTaskUpdate, upsertToolCall } from './useTaskEvents';
 import { getCachedTask, openCache, putTask } from './useLocalCache';
 import { taskTerms } from './useTaskIndex';
+import { onForgetPerson } from '../utils/personState';
 
 /**
  * Filling the local cache from what the server said.
@@ -192,6 +193,9 @@ export function resetSharedCache() {
   current.db?.close?.();
   current = { userId: null, db: null, pending: null };
 }
+
+// Another tab signing out deletes the database, which closes this handle.
+onForgetPerson(resetSharedCache);
 
 /** The open connection, or null when there is none. Never throws. */
 export function sharedCache() {

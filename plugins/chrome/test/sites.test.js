@@ -193,6 +193,21 @@ test('the popup is told why the server refused the front tab’s site', async ()
   assert.equal((await chrome.runtime.sendMessage({ type: 'popup-state' })).refusal, 'too many tools')
 })
 
+test('a refusal to retry is kept as one, and the popup is told', async () => {
+  const { chrome, ws, page } = await start({ shares: stored })
+  chrome.tabs.active = { id: 3, url: `${GH}/me` }
+  page(3, `${GH}/me`, [hi])
+  await settle()
+  ws().open()
+  await settle()
+  ws().receive({ type: 'refused', origin: GH, error: 'you are not allowed to do this', retry: true })
+  await settle()
+  assert.equal(chrome.storage.local.data[`refused:${GH}`].retry, true)
+  const state = await chrome.runtime.sendMessage({ type: 'popup-state' })
+  assert.equal(state.refusal, 'you are not allowed to do this')
+  assert.equal(state.retry, true)
+})
+
 const call = { type: 'call', callId: 'c1', origin: GH, tool: 'getGreeting', arguments: { who: 'me' } }
 
 test('a call runs in the site’s most recently used tab and its result goes back', async () => {
@@ -220,6 +235,32 @@ test('a call runs in the site’s most recently used tab and its result goes bac
     { type: 'result', callId: 'c2', error: 'the page withdrew getGreeting' },
     { type: 'result', callId: 'c3', text: '' },
   ])
+})
+
+test('a call for a site no longer shared here runs nothing', async () => {
+  // A Stop sharing pressed while offline never reaches the server.
+  const { chrome, ws, sent, page } = await start({ shares: { 'https://b.com': stored[GH] } })
+  ws().open()
+  page(7, `${GH}/a`, [hi])
+  await settle()
+  ws().receive(call)
+  await settle()
+  assert.deepEqual(chrome.tabs.sent, [])
+  assert.deepEqual(sent('result'), [{ type: 'result', callId: 'c1', error: `${GH} is no longer shared` }])
+  assert.deepEqual(sent('withdraw'), [{ type: 'withdraw', origin: GH }])
+})
+
+test('a call waiting for its tab runs nothing once sharing is stopped', async () => {
+  const { chrome, ws, sent, page } = await start({ shares: { ...stored, 'https://b.com': stored[GH] } })
+  ws().open()
+  await settle()
+  ws().receive(call)
+  await settle()
+  await chrome.storage.local.set({ shares: { 'https://b.com': stored[GH] } })
+  page(7, `${GH}/me`, [hi])
+  await settle()
+  assert.deepEqual(chrome.tabs.sent, [])
+  assert.deepEqual(sent('result'), [{ type: 'result', callId: 'c1', error: `${GH} is no longer shared` }])
 })
 
 test('a page tool runs through the debugger, whatever the page offers, and its picture goes back with its text', async () => {
@@ -299,13 +340,14 @@ test('a page navigating away fails its call at once, and the next call waits for
 })
 
 test('every way a call fails is reported to the server', async () => {
-  const { chrome, timers, ws, sent, page } = await start({ shares: stored })
+  const unvisited = { ...stored[GH], lastUrl: '' }
+  const { chrome, timers, ws, sent, page } = await start({ shares: { ...stored, 'https://unvisited.com': unvisited } })
   ws().open()
 
-  // No tab registers the tool in time; a site no longer shared opens at its origin.
-  ws().receive({ ...call, origin: 'https://unshared.com' })
+  // No tab registers the tool in time; a share with no last page opens at its origin.
+  ws().receive({ ...call, origin: 'https://unvisited.com' })
   await settle()
-  assert.deepEqual(chrome.calls.at(-1), ['tabs.create', { url: 'https://unshared.com', active: false }])
+  assert.deepEqual(chrome.calls.at(-1), ['tabs.create', { url: 'https://unvisited.com', active: false }])
   timers.advance(TOOL_WAIT)
   await settle()
 
@@ -323,6 +365,7 @@ test('every way a call fails is reported to the server', async () => {
     throw new Error('Could not establish connection. Receiving end does not exist.')
   }
   ws().receive({ ...call, callId: 'c3' })
+  await settle()
 
   // Opening a tab fails.
   chrome.tabs.create = async () => {
@@ -335,7 +378,7 @@ test('every way a call fails is reported to the server', async () => {
     {
       type: 'result',
       callId: 'c1',
-      error: 'no https://unshared.com tab registered getGreeting within 20 seconds (the site may have changed, or you may be signed out of it)',
+      error: 'no https://unvisited.com tab registered getGreeting within 20 seconds (the site may have changed, or you may be signed out of it)',
     },
     { type: 'result', callId: 'c2', error: 'the https://github.com tab was closed during the call' },
     { type: 'result', callId: 'c3', error: 'Could not establish connection. Receiving end does not exist.' },

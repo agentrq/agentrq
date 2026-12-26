@@ -51,6 +51,7 @@ type Repository interface {
 	CreateWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error)
 	GetWorkspace(ctx context.Context, id int64, userID int64) (model.Workspace, error)
 	CheckWorkspaceAccess(ctx context.Context, id int64, userID int64) (bool, error)
+	HasObject(ctx context.Context, kind addon.ObjectType, id, userID int64, now time.Time) (bool, error)
 	IsSupervisorWorkspace(ctx context.Context, id int64, userID int64) (bool, error)
 	ListWorkspacesByActivity(ctx context.Context, userID int64) ([]model.Workspace, error)
 	RedeemOAuthCode(ctx context.Context, redemption model.OAuthCodeRedemption, expired time.Time) (bool, error)
@@ -90,6 +91,7 @@ type Repository interface {
 	GetTaskRow(ctx context.Context, workspaceID, taskID int64, userID int64) (model.Task, error)
 	ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error)
 	ListTasksInWorkspaces(ctx context.Context, req TaskFilter, workspaceIDs []int64) ([]model.Task, error)
+	CountRuns(ctx context.Context, parentID, userID int64) (int64, error)
 	CountTasks(ctx context.Context, req TaskFilter, userID int64) (int64, error)
 	ListTaskChanges(ctx context.Context, req TaskChangesFilter, userID, excludeWorkspaceID int64) ([]model.Task, error)
 	CountNewMessages(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (map[int64]int, error)
@@ -173,9 +175,12 @@ type Repository interface {
 	GetHookRegistrationByID(ctx context.Context, id int64) (model.HookRegistration, error)
 	CreateHookDelivery(ctx context.Context, d model.HookDelivery) error
 	CountQueuedHookDeliveries(ctx context.Context, registrationID int64) (int64, error)
-	ListDueHookDeliveries(ctx context.Context, now time.Time, limit int) ([]model.HookDelivery, error)
-	ClaimHookDelivery(ctx context.Context, id int64, now, leaseUntil time.Time) (bool, error)
-	ClaimRoutedHookDelivery(ctx context.Context, id int64, now, leaseUntil time.Time) (bool, error)
+	ListDueHookDeliveries(ctx context.Context, now time.Time, busyHooks []int64, limit int) ([]model.DueHookDelivery, error)
+	ReleaseHookDelivery(ctx context.Context, id int64, claims int32, now time.Time) error
+	PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error
+	ListHooksInUse(ctx context.Context, limit int) ([]model.Hook, error)
+	ClaimHookDelivery(ctx context.Context, id int64, claims int32, now, leaseUntil time.Time) (bool, error)
+	ClaimRoutedHookDelivery(ctx context.Context, id int64, claims int32, now, leaseUntil time.Time) (bool, error)
 	GetHookDelivery(ctx context.Context, id int64) (model.HookDelivery, error)
 	UpdateHookDelivery(ctx context.Context, d model.HookDelivery) error
 	DeleteHookDelivery(ctx context.Context, d model.HookDelivery) error
@@ -242,8 +247,11 @@ type Repository interface {
 
 	// SiteShare — a website shared from the Chrome extension into a
 	// workspace. Unique on (user, origin): one site, one workspace.
-	UpsertSiteShare(ctx context.Context, s model.SiteShare) (model.SiteShare, error)
-	DeleteSiteShare(ctx context.Context, userID int64, origin string) (bool, error)
+	ConnectSiteBrowser(ctx context.Context, by model.SiteBrowser) error
+	UpsertSiteShare(ctx context.Context, s model.SiteShare, connectionID int64, made bool) (model.SiteShare, error)
+	DeleteSiteShare(ctx context.Context, by model.SiteBrowser, origin string) (bool, error)
+	ForgetSiteShare(ctx context.Context, by model.SiteBrowser, origin string) error
+	DeleteSiteShareAsFiled(ctx context.Context, by model.SiteBrowser, origin string, workspaceID int64) (bool, error)
 	ListSiteSharesForWorkspace(ctx context.Context, workspaceID, userID int64) ([]model.SiteShare, error)
 	ListSiteSharesForUser(ctx context.Context, userID int64) ([]model.SiteShare, error)
 	GetSiteShare(ctx context.Context, workspaceID, userID int64, origin string) (model.SiteShare, error)
@@ -346,6 +354,8 @@ type Repository interface {
 	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
 	ListDeletedFiles(ctx context.Context, store, after string, limit int) ([]model.DeletedFile, error)
 	ForgetDeletedFile(ctx context.Context, f model.DeletedFile) error
+	ClaimFlatAttachments(ctx context.Context, files []model.FlatFile) error
+	FlatAttachmentOwner(ctx context.Context, id string) (int64, error)
 	SystemListTasksByStatus(ctx context.Context, status string) ([]model.Task, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)
@@ -825,6 +835,10 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.SiteShare{}).Error; err != nil {
 		return err
 	}
+	// Made into a fork, a share is its parent's from now on.
+	if err := tx.Model(&model.SiteShare{}).Where("fork_workspace_id = ?", id).UpdateColumn("fork_workspace_id", 0).Error; err != nil {
+		return err
+	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.ForkFolder{}).Error; err != nil {
 		return err
 	}
@@ -902,7 +916,7 @@ var workspaceIDTables = []any{
 	&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{},
 	&model.Memory{}, &model.Skill{}, &model.WorkspaceSkill{}, &model.EventTrigger{}, &model.WorkflowStep{},
 	&model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.Session{}, &model.ForkFolder{},
-	&model.SiteShare{}, &model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{},
+	&model.SiteShare{}, &model.SiteShareEnd{}, &model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{},
 	&model.Preset{}, &model.WorkspaceGitSync{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
 }
@@ -942,6 +956,9 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 			if err := tx.Model(freshModel(m)).Where("workspace_id = ?", oldID).UpdateColumn("workspace_id", newID).Error; err != nil {
 				return err
 			}
+		}
+		if err := tx.Model(&model.SiteShare{}).Where("fork_workspace_id = ?", oldID).UpdateColumn("fork_workspace_id", newID).Error; err != nil {
+			return err
 		}
 		if err := tx.Model(&model.SkillShare{}).Where("target_workspace_id = ?", oldID).UpdateColumn("target_workspace_id", newID).Error; err != nil {
 			return err
@@ -1111,12 +1128,7 @@ func (r *repository) CreateTask(ctx context.Context, t model.Task) (model.Task, 
 // nothing.
 func (r *repository) CreateTaskStoring(ctx context.Context, t model.Task, store func(tx *gorm.DB, t model.Task) error) (model.Task, error) {
 	err := r.change(ctx, func(tx *gorm.DB) error {
-		// Only the task row: a task copied from a loaded one must not take
-		// that task's messages and tool calls (#921).
-		if err := tx.Omit(clause.Associations).Create(&t).Error; err != nil {
-			return err
-		}
-		if err := recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status)); err != nil || store == nil {
+		if err := createTask(tx, t); err != nil || store == nil {
 			return err
 		}
 		return store(tx, t)
@@ -1125,6 +1137,16 @@ func (r *repository) CreateTaskStoring(ctx context.Context, t model.Task, store 
 		return model.Task{}, err
 	}
 	return t, nil
+}
+
+// createTask writes a new task's row and its first state in tx.
+func createTask(tx *gorm.DB, t model.Task) error {
+	// Only the task row: a task copied from a loaded one must not take that
+	// task's messages and tool calls (#921).
+	if err := tx.Omit(clause.Associations).Create(&t).Error; err != nil {
+		return err
+	}
+	return recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status))
 }
 
 func (r *repository) CreateTaskWithMessages(ctx context.Context, t model.Task, msgs []model.Message) (model.Task, error) {
@@ -1970,6 +1992,14 @@ func (r *repository) SystemCheckTaskExists(ctx context.Context, workspaceID, par
 		Where("workspace_id = ? AND parent_id = ? AND status = ?", workspaceID, parentID, status).
 		Count(&count).Error
 	return count > 0, err
+}
+
+// CountRuns counts the account's runs of the schedule parentID, in whichever
+// workspace each is now.
+func (r *repository) CountRuns(ctx context.Context, parentID, userID int64) (int64, error) {
+	var count int64
+	err := r.conn(ctx).Model(&model.Task{}).Where("parent_id = ? AND user_id = ?", parentID, userID).Count(&count).Error
+	return count, err
 }
 
 // SystemCreateCronRun creates t, a scheduled run of the cron t.ParentID, unless

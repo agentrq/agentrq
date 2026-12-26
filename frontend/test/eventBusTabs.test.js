@@ -68,6 +68,29 @@ describe('tabs sharing their streams', () => {
     expect(FakeEventSource.live()).toHaveLength(1)
   })
 
+  it('lets every tab call the server again when the stream opens, and not when it is only told its state', async () => {
+    const a = await openTab()
+    a.bus('w')
+    await flush()
+    const b = await openTab()
+    const { apiBreaker } = await import('../src/utils/circuitBreaker')
+    const trip = async () => {
+      const call = apiBreaker.wrap(async () => ({ status: 502, headers: new Headers() }))
+      for (let i = 0; i < 3; i++) await call('/x')
+    }
+    b.bus('w')
+    await flush()
+    await trip()
+    FakeEventSource.live(ws('w'))[0].open()
+    await flush()
+    expect(apiBreaker.retryIn()).toBe(0)
+
+    await trip()
+    b.bus('w')
+    await flush()
+    expect(apiBreaker.retryIn()).toBeGreaterThan(0)
+  })
+
   it('opens a URL only another tab wants, and closes it when that tab leaves it', async () => {
     const a = await openTab()
     a.bus()
@@ -610,15 +633,19 @@ describe('tabs sharing their streams', () => {
     c.bus('w', { isPublicPage: () => true })
     await flush()
     tabs.fetchMock.mockResolvedValue({ status: 401 })
-    const href = vi.fn()
-    vi.stubGlobal('location', { pathname: '/workspaces/w', set href(v) { href(v) } })
+    const ended = [a, b, c].map((tab) => {
+      const fn = vi.fn()
+      tab.state.onSessionEnded(fn)
+      return fn
+    })
 
     FakeEventSource.live(ws('w'))[0].fail()
     await flush()
 
     // The leader and one follower; the invitation page stays.
-    expect(href).toHaveBeenCalledTimes(2)
-    expect(href).toHaveBeenCalledWith('/login')
+    expect(ended[0]).toHaveBeenCalled()
+    expect(ended[1]).toHaveBeenCalled()
+    expect(ended[2]).not.toHaveBeenCalled()
   })
 
   it('does not redirect for a connection closed while it checked the session', async () => {

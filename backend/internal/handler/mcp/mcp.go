@@ -27,6 +27,7 @@ import (
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/mustafaturan/monoflake"
@@ -73,6 +74,9 @@ type Params struct {
 	MCPManager *mcpctrl.Manager
 	Crud       crud.Controller
 	TokenSvc   auth.TokenService
+	// Authz asks the add-on that decides what a signed-in person may do;
+	// nil without one.
+	Authz *authz.Checker
 	// Authn says who a session stands for; nil, the server's own check of
 	// TokenSvc's tokens.
 	Authn auth.Authenticator
@@ -96,6 +100,7 @@ type handler struct {
 	crud       crud.Controller
 	tokenSvc   auth.TokenService
 	authn      auth.Authenticator
+	authz      *authz.Checker
 	cimd       auth.CIMDResolver
 	baseURL    string
 	deployment hosts.Deployment
@@ -127,6 +132,7 @@ func New(p Params) (Handler, error) {
 		crud:       p.Crud,
 		tokenSvc:   p.TokenSvc,
 		authn:      p.Authn,
+		authz:      p.Authz,
 		cimd:       cimd,
 		baseURL:    p.BaseURL,
 		deployment: p.Deployment,
@@ -425,16 +431,17 @@ func (h *handler) writeServerMetadata(w http.ResponseWriter, id oauthIdentity) {
 // authorizeRequest checks what an authorize request says about its client, and
 // who is signed in, and answers the request itself when that does not hold or
 // nobody is: then ok is false. The caller adds what is being granted.
-func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req oauthconsent.Request, codeChallenge string, ok bool) {
+func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req oauthconsent.Request, codeChallenge string, who auth.Identity, ok bool) {
 	// Is the person signed in?
 	var userID, email string
 	if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-		who, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value)
+		signedIn, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value)
 		if errors.Is(err, auth.ErrUnavailable) {
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
-			return oauthconsent.Request{}, "", false
+			return oauthconsent.Request{}, "", auth.Identity{}, false
 		}
 		if err == nil {
+			who = signedIn
 			userID = who.UserID
 			email = who.Email
 		}
@@ -458,7 +465,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 			// the client's metadata document can't be fetched/validated.
 			zlog.Warn().Err(err).Str("client_id", clientID).Msg("CIMD resolution failed")
 			http.Error(w, "invalid_client: could not resolve client_id metadata document", http.StatusBadRequest)
-			return oauthconsent.Request{}, "", false
+			return oauthconsent.Request{}, "", auth.Identity{}, false
 		}
 		registeredRedirectURIs = metadata.RedirectURIs
 		client.Name, client.Kind = metadata.ClientName, oauthconsent.ClientMetadataDocument
@@ -475,13 +482,13 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 	redirectURI, err := oauthconsent.CheckRedirectURI(redirectURI, registeredRedirectURIs, h.baseURL)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return oauthconsent.Request{}, "", false
+		return oauthconsent.Request{}, "", auth.Identity{}, false
 	}
 
 	codeChallenge = r.URL.Query().Get("code_challenge")
 	if err := oauthconsent.CheckCodeChallenge(codeChallenge, r.URL.Query().Get("code_challenge_method")); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return oauthconsent.Request{}, "", false
+		return oauthconsent.Request{}, "", auth.Identity{}, false
 	}
 
 	if userID == "" {
@@ -493,7 +500,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 
 		returnURL := hosts.ReturnURL(h.requestOrigin(r), h.baseURL, r.Host, r.URL.Path+returnQuery)
 		http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
-		return oauthconsent.Request{}, "", false
+		return oauthconsent.Request{}, "", auth.Identity{}, false
 	}
 
 	return oauthconsent.Request{
@@ -504,7 +511,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 		RegisteredRedirectURIs: registeredRedirectURIs,
 		BaseURL:                h.baseURL,
 		State:                  state,
-	}, codeChallenge, true
+	}, codeChallenge, who, true
 }
 
 // consentAccess says what an app allowed in workspace will be able to do.

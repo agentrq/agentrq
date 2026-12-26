@@ -12,10 +12,10 @@
   <div ref="layoutRef" class="@container flex flex-col h-full w-full bg-transparent">
     
     <div v-if="loading" class="flex-1 flex items-center justify-center py-20">
-      <LoadingState label="Loading workspace context…" />
+      <LoadingState :label="waiting ? SERVER_AWAY : 'Loading workspace context…'" />
     </div>
     
-    <div v-else-if="error" class="flex-1 text-center py-6 text-sm font-bold text-red-600 border border-red-300 bg-red-50 p-4 rounded-sm">
+    <div v-else-if="error" data-test="workspace-error" class="m-4 text-center text-sm font-bold text-red-600 dark:text-red-400 border border-red-300 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 p-4 rounded-sm">
       {{ error }}
     </div>
     
@@ -255,6 +255,7 @@ import { usePlatformStore } from '../stores/platformStore';
 import { useExtensionPages } from '../composables/useExtensionPages';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
 import { usePageMode } from '../composables/usePageMode';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { skillsTabPath } from '../composables/useSkills';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import TaskFeed from '../components/TaskFeed.vue';
@@ -458,15 +459,22 @@ watch(isConnected, (val, old) => {
   }
 });
 
+const { read, abandon, waiting } = useServerWait();
+
+// The page on screen holds what somebody may be typing, in a task's box or in
+// the settings, so a server that is away never takes it down: only an answer does.
 async function load(showLoading = true) {
+  abandon();
   if (showLoading) loading.value = true;
   try {
-    const pRes = await getWorkspace(workspaceId.value);
+    const pRes = await read(() => getWorkspace(workspaceId.value));
+    error.value = null;
     localWorkspace.value = pRes.workspace;
     workspaceStore.updateWorkspaceMetadata(pRes.workspace);
     if (!isConnected.value) connect();
   } catch (err) {
-    error.value = err.message;
+    if (err.status === 404) error.value = 'This workspace does not exist, or it was deleted.';
+    else if (loading.value || err.status === 401) error.value = err.message;
   } finally {
     loading.value = false;
   }

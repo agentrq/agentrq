@@ -11,15 +11,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/event"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
-	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
@@ -43,9 +44,12 @@ const (
 	lease        = time.Minute
 	pollInterval = 5 * time.Second
 	sweepEvery   = time.Hour
-	claimBatch   = 32
-	maxRounds    = 10
-	workers      = 4
+	// workers is how many deliveries an instance works at once, and perHook
+	// how many of one hook's, so that a slow one leaves room for the others.
+	workers = 8
+	perHook = 4
+	// warmHooks is how many hooks are compiled at the start.
+	warmHooks = 16
 	// verifiedCap bounds the remembered token checks.
 	verifiedCap = 4096
 )
@@ -66,7 +70,15 @@ type queue struct {
 	failures *windows
 	requests *windows
 
+	// running are the goroutines Stop waits for.
+	running sync.WaitGroup
+	// cancel ends the workers Start runs.
+	cancel context.CancelFunc
+
 	mu sync.Mutex
+	// busy counts the deliveries at work, and byHook those of each hook.
+	busy   int
+	byHook map[int64]int
 	// verified remembers token checks that passed, by the stored hash and
 	// the token, so a rotation, which changes the hash, forgets them.
 	verified map[[32]byte]struct{}
@@ -78,6 +90,41 @@ func newQueue() *queue {
 		failures: newWindows(maxTokenFailures, time.Minute),
 		requests: newWindows(maxRegistrationRequests, time.Minute),
 		verified: map[[32]byte]struct{}{},
+		byHook:   map[int64]int{},
+	}
+}
+
+// room is how many more deliveries may be taken, and the hooks that may have
+// no more at work.
+func (q *queue) room() (free int, full []int64) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for id, n := range q.byHook {
+		if n >= perHook {
+			full = append(full, id)
+		}
+	}
+	return workers - q.busy, full
+}
+
+// take holds a worker for one of a hook's deliveries, if one may be had.
+func (q *queue) take(hookID int64) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.busy >= workers || q.byHook[hookID] >= perHook {
+		return false
+	}
+	q.busy++
+	q.byHook[hookID]++
+	return true
+}
+
+func (q *queue) give(hookID int64) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.busy--
+	if q.byHook[hookID]--; q.byHook[hookID] == 0 {
+		delete(q.byHook, hookID)
 	}
 }
 
@@ -232,13 +279,16 @@ func (c *controller) ReplayDelivery(ctx context.Context, userID, registrationID,
 }
 
 // Start runs this instance's workers, and the sweep that deletes deliveries
-// past the retention, until ctx ends.
+// past the retention, until ctx ends or Stop is called.
 func (c *controller) Start(ctx context.Context) {
+	ctx, c.q.cancel = context.WithCancel(ctx)
+	c.q.running.Add(2)
 	go func() {
+		defer c.q.running.Done()
 		t := time.NewTicker(pollInterval)
 		defer t.Stop()
 		for {
-			c.drain(ctx)
+			c.dispatch(ctx)
 			select {
 			case <-ctx.Done():
 				return
@@ -248,6 +298,7 @@ func (c *controller) Start(ctx context.Context) {
 		}
 	}()
 	go func() {
+		defer c.q.running.Done()
 		t := time.NewTicker(sweepEvery)
 		defer t.Stop()
 		for {
@@ -259,6 +310,58 @@ func (c *controller) Start(ctx context.Context) {
 			}
 		}
 	}()
+	// Not waited for: a compile cannot be cut short, and writes nothing.
+	go c.warm(ctx)
+}
+
+// Stop ends the workers and waits for them until ctx ends. A hook still
+// compiling or running is cut short and its delivery released; one already
+// publishing finishes.
+func (c *controller) Stop(ctx context.Context) {
+	if c.q.cancel == nil {
+		return
+	}
+	c.q.cancel()
+	done := make(chan struct{})
+	go func() {
+		c.q.running.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		zlog.Warn().Msg("hooks: stopped with deliveries still in work")
+	}
+}
+
+// warm compiles the hooks in use, one at a time, so that their first request
+// after a start does not wait for it.
+func (c *controller) warm(ctx context.Context) {
+	hooks, err := c.repo.ListHooksInUse(ctx, warmHooks)
+	if err != nil {
+		zlog.Warn().Err(err).Msg("hooks: list hooks to compile")
+		return
+	}
+	for _, h := range hooks {
+		if h.UserID != builtIn && !c.allowUserHooks {
+			continue
+		}
+		if err := c.runner.Prepare(ctx, c.moduleOf(h)); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			zlog.Warn().Err(err).Int64("hook", h.ID).Msg("hooks: compile")
+		}
+	}
+}
+
+// moduleOf is a stored hook's module, as the runner takes it.
+func (c *controller) moduleOf(h model.Hook) hookrunner.Module {
+	var sum [32]byte
+	_, _ = hex.Decode(sum[:], []byte(h.SHA256)) // written by the upload, from a digest
+	return hookrunner.Module{SHA256: sum, Load: func(context.Context) ([]byte, error) {
+		return c.blobs.LoadRaw(h.BlobKey)
+	}}
 }
 
 func (c *controller) sweep(ctx context.Context) {
@@ -272,61 +375,82 @@ func (c *controller) sweep(ctx context.Context) {
 	}
 }
 
-// drain works the deliveries that are due, a batch at a time. Rounds are
-// bounded, so a row that cannot be written is not retried in a tight loop.
-func (c *controller) drain(ctx context.Context) {
-	for range maxRounds {
-		due, err := c.repo.ListDueHookDeliveries(ctx, c.now(), claimBatch)
+// dispatch starts a worker for every delivery that is due while there is room,
+// and returns how many it started. A worker that ends wakes it again, so none
+// waits for another's. A delivery is claimed here, before its worker starts,
+// so the next list does not return it.
+func (c *controller) dispatch(ctx context.Context) (started int) {
+	for ctx.Err() == nil {
+		free, full := c.q.room()
+		if free <= 0 {
+			break
+		}
+		// Not cut short by a stop, which would only log a failed query.
+		due, err := c.repo.ListDueHookDeliveries(context.WithoutCancel(ctx), c.now(), full, free)
 		if err != nil {
 			zlog.Error().Err(err).Msg("hooks: list due deliveries")
-			return
+			break
 		}
-		var wg sync.WaitGroup
-		slots := make(chan struct{}, workers)
+		n := 0
 		for _, d := range due {
-			slots <- struct{}{}
-			wg.Add(1)
+			if !c.q.take(d.HookID) {
+				continue
+			}
+			if !c.claim(context.WithoutCancel(ctx), d) {
+				c.q.give(d.HookID)
+				continue
+			}
+			n++
+			c.q.running.Add(1)
 			go func() {
-				defer func() { <-slots; wg.Done() }()
+				defer func() { c.q.give(d.HookID); c.q.running.Done(); c.nudge() }()
 				c.work(ctx, d)
 			}()
 		}
-		wg.Wait()
-		if len(due) < claimBatch {
-			return
+		started += n
+		// Nothing taken: none is due, or none of these can be.
+		if n == 0 {
+			break
 		}
 	}
+	return started
 }
 
-// work claims a delivery and takes it a step on: a routed one is published,
-// any other run through its hook.
-func (c *controller) work(ctx context.Context, d model.HookDelivery) {
+// claim takes a delivery for this instance until the lease ends.
+func (c *controller) claim(ctx context.Context, d model.DueHookDelivery) bool {
 	now := c.now()
 	claim := c.repo.ClaimHookDelivery
 	if d.Status == model.HookDeliveryRouted {
 		claim = c.repo.ClaimRoutedHookDelivery
 	}
-	ok, err := claim(ctx, d.ID, now, now.Add(lease))
+	ok, err := claim(ctx, d.ID, d.Claims, now, now.Add(lease))
 	if err != nil {
 		zlog.Error().Err(err).Int64("delivery", d.ID).Msg("hooks: claim")
 	}
-	if !ok {
-		return
-	}
+	return ok
+}
+
+// work takes a claimed delivery a step on: a routed one is published, any
+// other run through its hook. stop ends when this instance stops, which cuts
+// a hook short but never a write.
+func (c *controller) work(stop context.Context, d model.DueHookDelivery) {
+	ctx := context.WithoutCancel(stop)
+	claims := d.Claims + 1 // ours
 	if d.Status == model.HookDeliveryRouted {
-		c.publish(ctx, d.ID)
+		if routed, ok := c.claimed(ctx, d.ID, claims); ok {
+			c.publish(ctx, stop, routed)
+		}
 		return
 	}
-	c.process(ctx, d.ID)
+	c.process(ctx, stop, d.ID, claims)
 }
 
 // process runs a claimed delivery through its hook and commits the events it
 // routes. Whatever stops it short leaves the lease to expire, so another
-// attempt picks it up.
-func (c *controller) process(ctx context.Context, id int64) {
-	d, err := c.repo.GetHookDelivery(ctx, id)
-	if err != nil {
-		zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: read delivery")
+// attempt picks it up; a stop of this instance releases it at once.
+func (c *controller) process(ctx, stop context.Context, id int64, claims int32) {
+	d, ok := c.claimed(ctx, id, claims)
+	if !ok {
 		return
 	}
 	start := c.now()
@@ -357,11 +481,7 @@ func (c *controller) process(ctx context.Context, id int64) {
 	}
 	var req hookrunner.Request
 	_ = json.Unmarshal(d.Request, &req) // written by Receive
-	var sum [32]byte
-	_, _ = hex.Decode(sum[:], []byte(h.SHA256)) // written by the upload, from a digest
-	res, err := c.runner.Handle(ctx, hookrunner.Module{SHA256: sum, Load: func(context.Context) ([]byte, error) {
-		return c.blobs.LoadRaw(h.BlobKey)
-	}}, manifestOf(h), hookrunner.HandleInput{
+	res, err := c.runner.Handle(stop, c.moduleOf(h), manifestOf(h), hookrunner.HandleInput{
 		RegistrationID: monoflake.ID(reg.ID).String(), Request: req, Inputs: declaredInputs(manifestOf(h), inputs), Now: start,
 	})
 	var outErr *hookrunner.OutputError
@@ -369,6 +489,9 @@ func (c *controller) process(ctx context.Context, id int64) {
 	switch {
 	case errors.As(err, &outErr), errors.As(err, &invalid):
 		c.fail(ctx, d, start, err.Error())
+		return
+	case err != nil && stop.Err() != nil:
+		c.release(ctx, d)
 		return
 	case err != nil:
 		c.retry(ctx, d, start, err)
@@ -416,61 +539,128 @@ func (c *controller) process(ctx context.Context, id int64) {
 		c.received(ctx, d, model.HookDeliveryDuplicate)
 		return
 	}
-	c.publish(ctx, d.ID)
+	// Read again for what routing wrote.
+	if routed, ok := c.claimed(ctx, d.ID, claims); ok {
+		c.publish(ctx, stop, routed)
+	}
 }
 
-// publish fires a routed delivery's pending events, then marks it published.
-// Every event is resolved before any is fired, so a failed read leaves
-// nothing half done for the lease's end to repeat. A failed publish keeps
-// the events not yet fired pending, and only those, for the lease's end.
-func (c *controller) publish(ctx context.Context, id int64) {
+// claimed reads a delivery while claims is still its latest claim: a read
+// after a later one would carry that claim past the fence on every write.
+func (c *controller) claimed(ctx context.Context, id int64, claims int32) (model.HookDelivery, bool) {
 	d, err := c.repo.GetHookDelivery(ctx, id)
 	if err != nil {
-		zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: read routed delivery")
-		return
+		zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: read delivery")
+		return d, false
 	}
+	if d.Claims != claims {
+		zlog.Warn().Int64("delivery", id).Msg("hooks: lease lost")
+		return d, false
+	}
+	return d, true
+}
+
+// publish makes what a routed delivery's pending events set off, and marks it
+// published. Everything is read before anything is made. Add-ons make their
+// work first, each noted as it does; the tasks are stored with the mark, so a
+// stop or a failure at any point is retried without losing or doubling one.
+func (c *controller) publish(ctx, stop context.Context, d model.HookDelivery) {
 	var pending []model.HookPendingEvent
 	_ = json.Unmarshal(d.Pending, &pending) // written by RouteHookDelivery
-	kept := make([]model.HookPendingEvent, 0, len(pending))
-	payloads := make([]entity.EventPublishedPayload, 0, len(pending))
-	for _, e := range pending {
+	type addOnWork struct {
+		event int
+		work  event.Work
+	}
+	var tasks []model.Task
+	var stored []event.Work
+	var toMake []addOnWork
+	fired := []int64{}
+	for i, e := range pending {
 		ev, err := c.events.GetEvent(ctx, e.EventID, d.UserID)
 		if errors.Is(err, base.ErrNotFound) {
 			continue // deleted since it was routed
 		}
 		if err != nil {
-			zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: read event")
+			c.republish(ctx, d, pending, "its event could not be read", err)
 			return
 		}
 		faq := make([]entity.EventFAQ, len(e.FAQ))
 		for i, f := range e.FAQ {
 			faq[i] = entity.EventFAQ{Q: f.Q, A: f.A}
 		}
-		kept = append(kept, e)
-		payloads = append(payloads, entity.EventPublishedPayload{EventID: ev.ID, Name: ev.Name, Subject: e.Subject, Payload: e.Payload, FAQ: faq, DeliveryID: d.ID})
-	}
-	for i, p := range payloads {
-		if _, err := c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicEvents, Event: p}); err != nil {
-			zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: publish event")
-			d.Pending, _ = json.Marshal(kept[i:]) // plain structs
-			if err := c.repo.UpdateHookDelivery(ctx, d); err != nil {
-				zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: keep unpublished events")
-			}
+		works, err := c.firer.Prepare(ctx, entity.EventPublishedPayload{EventID: ev.ID, Name: ev.Name, Subject: e.Subject, Payload: e.Payload, FAQ: faq, DeliveryID: d.ID})
+		if err != nil {
+			c.republish(ctx, d, pending, "what its event sets off could not be read", err)
 			return
 		}
-		// A run, not audited (the request that brought it is): logged with
-		// the delivery's id, which the trigger it fires carries too.
+		fired = append(fired, ev.ID)
+		for _, w := range works {
+			switch {
+			case w.Task != nil:
+				tasks, stored = append(tasks, *w.Task), append(stored, w)
+			case !slices.Contains(e.Made, w.TriggerID):
+				toMake = append(toMake, addOnWork{i, w})
+			}
+		}
+	}
+	for _, m := range toMake {
+		// Work that fails while this instance stops may have failed for that:
+		// it is not noted, so the next to publish asks again.
+		if err := m.work.Make(ctx); err != nil && stop.Err() != nil {
+			c.release(ctx, d)
+			return
+		}
+		pending[m.event].Made = append(pending[m.event].Made, m.work.TriggerID)
+		d.Pending, _ = json.Marshal(pending) // plain structs
+		if !c.saveDelivery(ctx, d) {
+			return
+		}
+	}
+	wctx := ctx
+	if len(stored) > 0 {
+		// Every trigger of an account's event is that account's.
+		wctx = audit.ContextWithClient(ctx, stored[0].Client)
+	}
+	err := c.repo.PublishHookDelivery(wctx, d, tasks)
+	if errors.Is(err, base.ErrLeaseLost) {
+		zlog.Warn().Int64("delivery", d.ID).Msg("hooks: lease lost before publishing")
+		return
+	}
+	if err != nil {
+		c.republish(ctx, d, pending, "its tasks could not be stored", err)
+		return
+	}
+	for _, w := range stored {
+		w.Announce(ctx)
+	}
+	// A run, not audited (the request that brought it is): logged with the
+	// delivery's id, which the trigger it fires carries too.
+	for _, eventID := range fired {
 		zlog.Debug().Str("user_id", monoflake.ID(d.UserID).String()).
 			Str("registration_id", monoflake.ID(d.RegistrationID).String()).Str("delivery_id", monoflake.ID(d.ID).String()).
-			Str("event_id", monoflake.ID(p.EventID).String()).Msg("hooks: event published")
-	}
-	d.Status, d.Pending = model.HookDeliveryPublished, nil
-	if err := c.repo.UpdateHookDelivery(ctx, d); err != nil {
-		zlog.Error().Err(err).Int64("delivery", id).Msg("hooks: mark published")
-		return
+			Str("event_id", monoflake.ID(eventID).String()).Msg("hooks: event published")
 	}
 	c.emitAction(ctx, entity.ActionHookPublish, entity.ActorHook, d.UserID, d.RegistrationID)
 	c.received(ctx, d, model.HookDeliveryPublished)
+}
+
+// republish leaves a routed delivery to be published later, later each time,
+// with why in its log; cause, which may name the server's insides, goes only
+// to the server's. Its events are kept until then, or until the retention
+// deletes it.
+func (c *controller) republish(ctx context.Context, d model.HookDelivery, pending []model.HookPendingEvent, why string, cause error) {
+	zlog.Warn().Err(cause).Int64("delivery", d.ID).Msg("hooks: publish failed: " + why)
+	pending[0].Failed++                  // a routed delivery has one
+	d.Pending, _ = json.Marshal(pending) // plain structs
+	d.NextAttemptAt, d.Error = c.now().Add(backoff[min(pending[0].Failed, len(backoff))-1]), why
+	c.saveDelivery(ctx, d)
+}
+
+// release gives up a delivery this instance is too near its stop to finish.
+func (c *controller) release(ctx context.Context, d model.HookDelivery) {
+	if err := c.repo.ReleaseHookDelivery(ctx, d.ID, d.Claims, c.now()); err != nil {
+		zlog.Error().Err(err).Int64("delivery", d.ID).Msg("hooks: release delivery")
+	}
 }
 
 // retry queues a delivery for its next attempt, or fails it past the last.

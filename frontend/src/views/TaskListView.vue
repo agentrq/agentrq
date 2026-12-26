@@ -78,7 +78,7 @@
         
         <!-- Task List -->
         <div v-if="loading" class="flex-1 overflow-y-auto custom-scrollbar min-h-0 px-2 pb-20 relative flex items-center justify-center">
-          <LoadingState label="Loading tasks…" />
+          <LoadingState :label="waiting ? SERVER_AWAY : 'Loading tasks…'" />
         </div>
         
         <!-- A page mode with nothing to show yet, such as a team with
@@ -225,6 +225,7 @@ import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useViewport } from '../composables/useViewport';
 import { useNarrowLayout } from '../composables/useNarrowLayout';
 import LoadingState from '../components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import LoadMoreButton from '../components/LoadMoreButton.vue';
 import DeleteModal from '../components/DeleteModal.vue';
 import MoveTaskModal from '../components/MoveTaskModal.vue';
@@ -507,9 +508,15 @@ const reorderTask = async (groupTasks, task, direction) => {
 // them, so refreshes overlap. Only the latest may write the list: an older one
 // answering late appended its first page to the newer one's, once per event.
 let generation = 0;
+let firstPageDue = false;
+const { read, abandon, waiting } = useServerWait();
 
 const fetchInitial = async () => {
+  abandon();
   const gen = (generation += 1);
+  firstPageDue = true;
+  // One that waited for the server was dropped above, and never ends itself.
+  loadingMore.value = false;
   loading.value = true;
   tasks.value = [];
   offset.value = 0;
@@ -532,8 +539,10 @@ const fetchInitial = async () => {
     // stream would be a request per event plus a re-render everywhere it is
     // rendered.
     if (inMode.value) {
-      if (!pageMode.loadedWorkspaces()) await pageMode.loadWorkspaces();
-    } else if (workspaceStore.workspaces.length === 0) await workspaceStore.fetchWorkspaces();
+      if (!pageMode.loadedWorkspaces()) {
+        await read(() => pageMode.loadWorkspaces()).catch((err) => { if (pageMode.lost(err)) throw err; });
+      }
+    } else if (workspaceStore.workspaces.length === 0) await read(() => workspaceStore.fetchWorkspaces({ rethrow: true })).catch(() => {});
 
     await fetchNext();
   } catch (err) {
@@ -541,6 +550,7 @@ const fetchInitial = async () => {
     if (pageMode.lost(err)) return pageMode.leave();
     console.error('Failed to fetch tasks:', err);
   } finally {
+    if (gen === generation) firstPageDue = false;
     loading.value = false;
   }
 };
@@ -552,9 +562,9 @@ const fetchNext = async () => {
   
   const gen = generation;
   try {
-    const res = inMode.value
-      ? await pageMode.listTasks(params)
-      : await fetchGlobalTasks(params);
+    const list = () => (inMode.value ? pageMode.listTasks(params) : fetchGlobalTasks(params));
+    // A later page has its button to try again with.
+    const res = await (params.offset === 0 ? read(list) : list());
     if (gen !== generation) return;
     const newTasks = res.tasks || [];
     
@@ -579,12 +589,14 @@ const fetchNext = async () => {
 // Its own flag, not `loading`: that one swaps the whole list for a spinner, so
 // a load more used to blank every row already on screen until the page landed.
 const loadMore = async () => {
-  if (loading.value || loadingMore.value) return;
+  if (loading.value || loadingMore.value || firstPageDue) return;
   loadingMore.value = true;
+  const gen = generation;
   try {
     await fetchNext();
   } finally {
-    loadingMore.value = false;
+    // The list was read again meanwhile: the flag is a newer load's.
+    if (gen === generation) loadingMore.value = false;
   }
 };
 

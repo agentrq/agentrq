@@ -89,6 +89,10 @@ func (h *handler) getPublicFile() fiber.Handler {
 func sandboxFile(c fiber.Ctx, contentType string) string {
 	ct := storage.SafeContentType(contentType)
 	c.Set(fiber.HeaderContentType, ct)
+	// One person's file: the browser's own cache must not show it again after
+	// they sign out. The public route, whose link is the credential, says
+	// otherwise after this.
+	c.Set(fiber.HeaderCacheControl, "private, no-store")
 	c.Set(fiber.HeaderXContentTypeOptions, "nosniff")
 	c.Set(fiber.HeaderContentSecurityPolicy, "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox")
 	if ct == "application/octet-stream" {

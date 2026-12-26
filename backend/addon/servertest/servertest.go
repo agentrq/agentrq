@@ -104,6 +104,14 @@ type Server struct {
 // Start starts the server, and stops it when the test ends.
 func Start(t testing.TB, o Options) *Server {
 	t.Helper()
+	s, err := tryStart(t, o)
+	s.must(err)
+	return s
+}
+
+// tryStart is Start that answers why a server does not start.
+func tryStart(t testing.TB, o Options) (*Server, error) {
+	t.Helper()
 	s := &Server{t: t, hosts: map[string]addon.Host{}, GitHub: newRepos(), GitLab: newRepos()}
 	s.outside = s.world()
 	maps.Copy(s.outside, o.Hosts)
@@ -120,7 +128,9 @@ func Start(t testing.TB, o Options) *Server {
 	cfg.InTest = true
 	cfg.Web = fstest.MapFS{"index.html": {Data: []byte("<html><head></head><body></body></html>")}}
 	a, err := app.New(cfg)
-	s.must(err)
+	if err != nil {
+		return s, err
+	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -128,7 +138,7 @@ func Start(t testing.TB, o Options) *Server {
 	})
 	s.handler = a.Handler()
 	s.tokens = auth.NewTokenService(auth.TokenConfig{APISecret: cfg.Auth.APIJWTSecret, MCPSecret: cfg.Auth.MCPJWTSecret})
-	return s
+	return s, nil
 }
 
 func (s *Server) must(err error) {

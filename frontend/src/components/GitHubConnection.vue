@@ -48,6 +48,7 @@ import { onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 
 import { disconnectGitHub, getGitHubConnection } from '../api';
+import { useServerWait } from '../composables/useServerWait';
 import { useToasts } from '../composables/useToasts';
 import { GITHUB_MARK, GITHUB_RETURN_KEY } from '../utils/githubConnect';
 import DeleteModal from './DeleteModal.vue';
@@ -55,12 +56,13 @@ import DeleteModal from './DeleteModal.vue';
 const route = useRoute();
 const { notifySuccess, notifyError } = useToasts();
 const conn = ref(null);
+const { read } = useServerWait();
 const busy = ref(false);
 const confirming = ref(null);
 
-async function load() {
+async function load(get = getGitHubConnection) {
   try {
-    conn.value = await getGitHubConnection();
+    conn.value = await get();
   } catch {
     // Importing public repositories needs none of this.
     conn.value = null;
@@ -91,5 +93,5 @@ async function disconnect() {
   }
 }
 
-onMounted(load);
+onMounted(() => load(() => read(getGitHubConnection)));
 </script>

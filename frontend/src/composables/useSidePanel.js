@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { onForgetPerson } from '../utils/personState';
 import { reactive } from 'vue';
 
 /**
@@ -144,6 +145,12 @@ let shared = null;
  * at launch downloads it again on every start.
  */
 let remembered = '';
+// The page open in the panel is the person's; its width is the browser's.
+onForgetPerson(() => {
+  if (shared) Object.assign(shared, { open: false, full: false, url: '' });
+  remembered = '';
+});
+
 const nobody = () => {};
 /** Told each time a closed panel opens, whoever opened it. App.vue reports it. */
 let announceOpen = nobody;

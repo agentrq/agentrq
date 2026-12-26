@@ -52,17 +52,17 @@ func (p *probe) addOn() addon.AddOn {
 			p.host = h
 			return addon.Parts{
 				Routes: func(r fiber.Router) {
-					r.Get("/probe/ping", func(c fiber.Ctx) error { return c.SendString("pong") })
+					r.Get("/probe/ping", func(c fiber.Ctx) error { return c.SendString("pong") }).Name("probe:read")
 					r.Get("/probe/workspaces/:id", func(c fiber.Ctx) error {
 						id := monoflake.IDFromBase62(c.Params("id")).Int64()
 						if err := h.CanOpenWorkspace(c.Context(), h.UserID(c), id); err != nil {
 							return c.Status(fiber.StatusNotFound).SendString(h.UserID(c))
 						}
 						return c.SendString(h.UserID(c))
-					})
+					}).Name("probe_workspace:read")
 					// A core path and middleware, which must take nothing over.
 					r.Use(func(c fiber.Ctx) error { return c.SendString("taken") })
-					r.Get("/workflows", func(c fiber.Ctx) error { return c.SendString("taken") })
+					r.Get("/workflows", func(c fiber.Ctx) error { return c.SendString("taken") }).Name("probe:list")
 				},
 				Start: func(context.Context) error { p.started.Add(1); return nil },
 				Stop:  func(context.Context) error { p.stopped.Add(1); return nil },
@@ -346,10 +346,12 @@ func TestAddOnRoutes(t *testing.T) {
 		{name: "quiet"},
 		{name: "b", parts: addon.Parts{Routes: func(fiber.Router) { order = append(order, "b") }}},
 	})
-	for _, add := range got {
-		add(fiber.New())
+	var names []string
+	for _, r := range got {
+		names = append(names, r.AddOn)
+		r.Add(fiber.New())
 	}
-	if !slices.Equal(order, []string{"a", "b"}) {
+	if !slices.Equal(order, []string{"a", "b"}) || !slices.Equal(names, order) {
 		t.Errorf("routes added in order %v", order)
 	}
 }

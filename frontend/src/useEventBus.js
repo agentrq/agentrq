@@ -4,7 +4,8 @@
 
 import { ref, onUnmounted, unref, getCurrentInstance, watch } from 'vue';
 import { API_BASE_URL, apiFetch } from './api';
-import { apiBreaker } from './utils/circuitBreaker';
+import { apiBreaker, spread } from './utils/circuitBreaker';
+import { sessionEnded } from './utils/personState';
 
 // Shared across all useEventBus instances — ensures only one auth check fires at a time
 // regardless of how many SSE connections error simultaneously.
@@ -95,12 +96,9 @@ function createStream(url) {
   }
 
   function unauthorized() {
-    console.warn('Not authenticated. Stopping EventSource reconnection and redirecting to login.');
-    const loginPath = basePath() ? `${basePath()}/login` : '/login';
-    const isPublicPage = [...subscribers].some((sub) => sub.isPublicPage());
-    if (window.location.pathname !== loginPath && !isPublicPage) {
-      window.location.href = loginPath;
-    }
+    console.warn('Not authenticated. Stopping EventSource reconnection.');
+    // The app goes to the login page from there, without a reload.
+    if (![...subscribers].some((sub) => sub.isPublicPage())) sessionEnded();
   }
 
   function watchLeader(armed) {
@@ -235,7 +233,7 @@ function createConnection(url, sink) {
       // no reconnect before the cooldown is over.
       const busyFor = apiBreaker.retryIn();
       if (busyFor > 0) {
-        reconnectIn(Math.max(reconnectDelay, busyFor));
+        reconnectIn(Math.max(spread(reconnectDelay), busyFor));
         return;
       }
 
@@ -247,7 +245,7 @@ function createConnection(url, sink) {
         return;
       }
 
-      reconnectIn(reconnectDelay);
+      reconnectIn(spread(reconnectDelay));
     };
 
     eventSource.onmessage = (e) => {
@@ -544,9 +542,11 @@ function sync() {
 
 function sinkFor(url) {
   return {
+    // `answered`: it opened just now, unlike the state a tab is told on asking.
     open(value) {
+      if (value) apiBreaker.answered();
       streams.get(url)?.setOpen(value);
-      post({ t: 'open', url, open: value, pinging: pingingUrls.has(url) });
+      post({ t: 'open', url, open: value, answered: value, pinging: pingingUrls.has(url) });
     },
     event(payload) {
       streams.get(url)?.deliver(payload);
@@ -633,6 +633,7 @@ function receive(message) {
   }
   if (message.pinging || message.t === 'alive') pingingUrls.add(message.url);
   if (!locks && message.t === 'alive' && Date.now() - announcedAt >= REANNOUNCE_MS) announce();
+  if (message.answered) apiBreaker.answered();
   const stream = streams.get(message.url);
   if (!stream) return;
   if (message.t === 'unauthorized') {

@@ -178,7 +178,8 @@ type LiveEvent struct {
 // LiveTask is a task's change as the owner's open pages are told of it:
 // Type is task.created, task.updated, status.updated, reply.received or
 // task.deleted, and Payload the task as the page reads it then, with its
-// messages and the agent behind it; a deleted task's is its id alone.
+// messages and the agent behind it; a deleted task's is its id and its
+// workspaceId.
 // WorkspaceID is the task's workspace now, which differs from the event's
 // once the task moved, as a fork's merge moves one.
 type LiveTask struct {

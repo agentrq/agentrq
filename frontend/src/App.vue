@@ -438,7 +438,7 @@
                 Install app
               </button>
 
-              <button @click="logout" role="menuitem" class="group/logout w-full flex items-center gap-2.5 px-[3px] py-1.5 rounded-lg text-[13px] text-gray-700 dark:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors">
+              <button @click="askLogout" role="menuitem" class="group/logout w-full flex items-center gap-2.5 px-[3px] py-1.5 rounded-lg text-[13px] text-gray-700 dark:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors">
                 <svg class="w-4 h-4 shrink-0 text-gray-400 dark:text-zinc-500 group-hover/logout:text-gray-600 dark:group-hover/logout:text-zinc-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" />
                 </svg>
@@ -519,6 +519,8 @@
 
     <!-- Keyboard-driven overlays. Both are shell-level: the finder crosses
          workspaces, and the help sheet describes shortcuts a view may own. -->
+    <!-- Gone with the person: each keeps what it last read or was typed. -->
+    <template v-if="!isLoginPage">
     <CommandPalette :show="overlay === 'palette'" :shortcut-label="findTaskLabel" @close="closeOverlay()" />
     <WorkspaceSwitcher :show="overlay === 'switcher'" :current-workspace-id="currentWorkspaceId ?? ''" :overview="taskOverview" @close="closeOverlay()" />
     <WorkspaceSwitcher :show="overlay === 'new-task'" for-new-task :overview="taskOverview" @close="closeOverlay()" />
@@ -526,6 +528,7 @@
     <ShortcutsHelp :show="overlay === 'help'" :mac="isMacKeyboard" @close="closeOverlay()" />
     <ReportIssueModal :show="overlay === 'report-issue'" :version="appVersion" :platform="platformStore.platform"
                       @sent="recordUiAction(TELEMETRY_UI_ISSUE_REPORT, route)" @close="closeOverlay()" />
+    </template>
 
     <!-- What a shortcut drew. It is here rather than in a view because `x` then
          a key works wherever you are, so what it opens has to as well. -->
@@ -535,6 +538,10 @@
 
     <!-- Removing a profile throws away its session, so it names the account it
          is about to sign out before it does. -->
+    <DeleteModal :show="unsentToLose > 0" title="Log out" confirm-label="Log out"
+                 :message="`Logging out deletes ${unsentToLose} unsent ${unsentToLose === 1 ? 'message' : 'messages'} still queued for an agent.`"
+                 @close="unsentToLose = 0" @confirm="confirmLogout" />
+
     <DeleteModal :show="!!profileToRemove"
                  title="Remove profile"
                  :taskTitle="profileToRemove ? profileTitle(profileToRemove) : ''"
@@ -615,7 +622,9 @@ import { useSidePanel } from './composables/useSidePanel'
 import { watchOverlays } from './composables/useOverlayOpen'
 import ProfileList from './components/ProfileList.vue'
 import { cacheTaskEvent, cacheToolCallEvent, connectCache, sharedCache } from './composables/useCachedTasks'
-import { forgetCachedTask, forgetEverything } from './composables/useCacheStorage'
+import { forgetCachedTask } from './composables/useCacheStorage'
+import { countUnsent, forgetPerson } from './composables/useForgetPerson'
+import { forgetPersonState, onForgetPerson, personEpoch } from './utils/personState'
 import { cacheUser } from './composables/useLocalCache'
 import { SWEEP_INTERVAL_MS, sweepIfDue, whenIdle } from './composables/useCacheRetention'
 import CommandPalette from './components/CommandPalette.vue'
@@ -873,12 +882,15 @@ const workspaces = computed(() => workspaceStore.workspaces)
 // on any task change from the stream below; a burst costs two fetches.
 const taskOverview = ref(new Map())
 const loadTaskOverview = coalesce(async () => {
-  taskOverview.value = indexOverview(await api.fetchTaskOverview())
+  const epoch = personEpoch()
+  const overview = indexOverview(await api.fetchTaskOverview())
+  // Read for somebody signed out meanwhile, it is not the next one's.
+  if (epoch === personEpoch()) taskOverview.value = overview
 })
 // The workspace page's header dot reads the same counts, so it agrees with the sidebar.
 provide('taskOverview', taskOverview)
 // The settings page ends the session here too, once the account is deleted.
-provide('signOut', () => logout())
+provide('signOut', logout)
 const OVERVIEW_EVENTS = new Set(['task.created', 'task.updated', 'task.deleted', 'status.updated', 'respond.ack', 'reply.received'])
 // The installed web app's icon shows how many wait on the person. The desktop
 // shell has its own icon to manage.
@@ -1235,7 +1247,7 @@ onEvent((event) => {
   // rather than by the button, so it also covers a task deleted from another
   // device or by an agent.
   if (event.type === 'task.deleted') {
-    forgetCachedTask(sharedCache(), event.payload?.id)
+    forgetCachedTask(sharedCache(), event.payload?.id, { workspaceId: event.payload?.workspaceId })
   }
   // A permission request arrives as a reply, and its answer as respond.ack.
   if (OVERVIEW_EVENTS.has(event.type)) loadTaskOverview()
@@ -1309,31 +1321,74 @@ const hideTooltip = () => {
 
 /** The registration handle, so the tools can be withdrawn on sign-out. */
 let webmcp = null
+/** Whose registration is under way, by `personEpoch`. */
+let offeringFor = null
 
 function installApp() {
   isUserMenuOpen.value = false
   promptInstall()
 }
 
-async function logout() {
+// With `accountGone` there is nobody left to be signed in, whatever the answer.
+async function logout({ accountGone = false } = {}) {
   // Before anything else: these tools act as the signed-in user, and the page
   // is not reloaded on sign-out, so leaving them registered would leave an
   // agent holding the last person's session.
   webmcp?.unregister()
   webmcp = null
-  // Unconditional, and before the request: a browser several people use must
-  // not leave one person's task titles readable by the next, and that has to
-  // hold even if the sign-out call itself fails. The push DELETE needs the
-  // cookie, so it too goes before; the two do not wait on each other.
-  await Promise.all([unsubscribePush(), forgetEverything({ userId: cacheUser(user.value) })])
-  // Clears the icon's badge too: the next person's count is not this one's.
-  taskOverview.value = new Map()
+  const userId = cacheUser(user.value)
+  const forget = () => forgetPerson({ signedOut: true, userId })
+  // Before the request: the push DELETE needs the cookie.
+  await unsubscribePush()
   // The header no other site's page can send, as on the login page.
-  await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
+  const res = await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
+    .catch(() => null)
+  if (!res?.ok && !accountGone) {
+    // Saying otherwise would leave them signed in behind a sign-in page.
+    // Nothing is deleted: it is all still theirs, unsent messages and all.
+    notifyError('The server could not be reached, so you are still signed in. Try logging out again.')
+    // Their session may have ended meanwhile: then there is nobody to offer them to.
+    if (user.value?.id) offerWebMCPTools()
+    return
+  }
   // Every stream still carries this person's session.
   reopenStreams()
-  router.push('/login')
+  // The server has confirmed: now what the browser keeps of theirs goes.
+  await forget()
+  try {
+    await router.push('/login')
+  } finally {
+    // What their pages held, and what was answered to them meanwhile.
+    forgetPersonState({ gone: true })
+    await forget()
+  }
 }
+
+// Logging out deletes the messages still queued, so it asks first when any are.
+const unsentToLose = ref(0)
+function askLogout() {
+  unsentToLose.value = countUnsent()
+  if (!unsentToLose.value) logout()
+}
+function confirmLogout() {
+  unsentToLose.value = 0
+  logout()
+}
+
+// What the shell itself holds for the person, forgotten with the rest.
+const stopForgetting = onForgetPerson(() => {
+  webmcp?.unregister()
+  webmcp = null
+  user.value = null
+  // Clears the icon's badge too: the next person's count is not this one's.
+  taskOverview.value = new Map()
+  overlay.value = null
+  unsentToLose.value = 0
+  extensionSurfaces.dismiss?.()
+  titleBarForks.cancelFork()
+  if (sweepTimer) clearInterval(sweepTimer)
+  sweepTimer = null
+})
 
 const loadWorkspaces = () => workspaceStore.fetchWorkspaces()
 
@@ -1371,8 +1426,12 @@ const { unsubscribe: unsubscribePush } = usePushNotifications()
 
 const loadUser = async () => {
   if (isLoginPage.value) return;
+  const epoch = personEpoch()
   try {
-    user.value = await fetchUser()
+    const read = await fetchUser()
+    // Signed out while it was read.
+    if (epoch !== personEpoch()) return
+    user.value = read
     // The database is named for the signed-in user, so it cannot be opened
     // before we know who that is. Failing to open one is not an error worth
     // showing: the app reads from the network either way.
@@ -1382,6 +1441,7 @@ const loadUser = async () => {
       // Bare text the add-ons that are on recognise, such as an issue key, links to its page.
       setTextLinks(textLinks(addOnsOn(user.value)))
       const db = await connectCache(cacheUser(user.value))
+      if (epoch !== personEpoch()) return
       startRetentionSweep(db)
       offerWebMCPTools()
       if (platformStore.isWeb) offerHomeScreen((message) => addToast(message, 'info', null, 0))
@@ -1400,14 +1460,23 @@ const loadUser = async () => {
  * catalogue is simply not registered and nothing else changes.
  */
 async function offerWebMCPTools() {
-  if (webmcp) return
+  const epoch = personEpoch()
+  // Registered, or being registered for this person: a second would replace the
+  // first one's handle and leave its tools behind.
+  if (webmcp || offeringFor === epoch) return
+  offeringFor = epoch
   try {
     // The add-ons' calls and tools too, of those that are on.
     const addOns = addOnsOn(user.value)
-    webmcp = await connectWebMCP({ api: { ...api, ...addOnApi(addOns) }, router, addOns })
+    const offered = await connectWebMCP({ api: { ...api, ...addOnApi(addOns) }, router, addOns })
+    // Signed out while they were registered.
+    if (epoch !== personEpoch()) return offered.unregister()
+    webmcp = offered
   } catch (err) {
     // An agent-facing extra must never cost the person their interface.
     console.error('Failed to register WebMCP tools:', err)
+  } finally {
+    if (offeringFor === epoch) offeringFor = null
   }
 }
 
@@ -1430,6 +1499,7 @@ onUnmounted(() => {
   stopExtensionWatch?.()
   stopAcpRegistry?.()
   if (sweepTimer) clearInterval(sweepTimer)
+  stopForgetting()
 })
 
 watch(() => route.fullPath, (fullPath) => {

@@ -6,6 +6,7 @@ package oauthconsent
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
 var errSigningKeyUnavailable = errors.New("signing key unavailable")
@@ -681,5 +683,53 @@ func TestConsentSaysWhenAWorkspaceIsRefused(t *testing.T) {
 	w := oauthconsenttest.AllowWorkspace(handlerFor(newTokens(), req), authorizeGET(), "ws-a")
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), ErrWorkspaceRefused.Error()) || len(o.decision) != 0 {
 		t.Errorf("answered %d %q, recorded %v", w.Code, w.Body.String(), o.decision)
+	}
+}
+
+// With an add-on that decides, a workspace refused is answered as one that is
+// not there, the add-on failing is too, and one not offered is never given.
+func TestAWorkspaceRefusedIsAnsweredAsNone(t *testing.T) {
+	var o outcome
+	var issued string
+	var no error
+	req := withWorkspaces(newRequest(&o), &issued, 2)
+	req.MayPick = func(string) error { return no }
+	choose := func(workspace string) (int, string) {
+		w := oauthconsenttest.AllowWorkspace(handlerFor(newTokens(), req), authorizeGET(), workspace)
+		return w.Code, w.Body.String()
+	}
+	for _, tc := range []struct {
+		no        error
+		workspace string
+		code      int
+	}{
+		{ErrWorkspaceRefused, "ws-a", http.StatusNotFound},
+		{ErrWorkspaceRefused, "ws-gone", http.StatusNotFound},
+		{nil, "ws-gone", http.StatusNotFound},
+		{authz.ErrUnavailable, "ws-a", http.StatusServiceUnavailable},
+		{authz.ErrUnavailable, "ws-gone", http.StatusServiceUnavailable},
+		{errors.New("down"), "ws-a", http.StatusInternalServerError},
+		{ErrWorkspaceRefused, "", http.StatusBadRequest},
+	} {
+		no = tc.no
+		code, body := choose(tc.workspace)
+		if code != tc.code || code == http.StatusNotFound && body != ErrWorkspaceRefused.Error()+"\n" || len(o.decision) != 0 {
+			t.Errorf("%q with %v: %d %q, recorded %v", tc.workspace, tc.no, code, body, o.decision)
+		}
+	}
+	no = nil
+	if code, body := choose("ws-a"); code != http.StatusFound {
+		t.Errorf("allowed: %d %s", code, body)
+	}
+}
+
+// An add-on that cannot answer whether the app may be let in is no error of
+// the server's.
+func TestAllowUnanswered(t *testing.T) {
+	var o outcome
+	req := newRequest(&o)
+	req.Issue = func(string) (string, error) { return "", fmt.Errorf("%w: down", authz.ErrUnavailable) }
+	if w := oauthconsenttest.Allow(handlerFor(newTokens(), req), authorizeGET()); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("answered %d, want 503: %s", w.Code, w.Body)
 	}
 }
