@@ -278,3 +278,20 @@ func TestUnusedAccountsSaysAFailedCount(t *testing.T) {
 	}
 	accountsUnused(nil, 1) // a server with no stored config has no page
 }
+
+// With the add-on on but not running, the log says a fault, and that push still
+// goes out where email does not; without one, neither does.
+func TestWarnUnusedSaysWhatStops(t *testing.T) {
+	for off, want := range map[bool][]string{
+		true:  {`"level":"error"`, "a fault to repair", "sent no email (push notifications still reach them)"},
+		false: {`"level":"warn"`, "sent no email or push notifications"},
+	} {
+		log := captureLog(t)
+		warnUnused(accounts.Kept{Accounts: 1}, off)
+		for _, w := range want {
+			if !strings.Contains(log.String(), w) {
+				t.Errorf("off %v: no %q in %s", off, w, log)
+			}
+		}
+	}
+}

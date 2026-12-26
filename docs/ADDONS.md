@@ -421,6 +421,8 @@ The server itself signs in root alone, and without a running add-on of this
 kind a session that is not root's is refused everywhere. An add-on with
 `Parts.Authn` signs everyone else in, through routes of its own. One add-on may
 do this, and says so with `AddOn.SignsIn`, so an admin cannot turn on a second.
+The server keeps no account but root's, so their accounts need an add-on with
+`Parts.Accounts`, this one or another: without it nobody else gets one.
 
 ```go
 Authn: &addon.Authn{
@@ -481,8 +483,9 @@ func callback(c fiber.Ctx) error {
 - While the add-on is on but does not run, without its license or an add-on it
   needs, only root can sign in, and the login page and the start log say why.
   Everyone else gets a 503, and their session works again once it runs.
-  Workspaces still send their owners push and email notifications. Turned off,
-  the add-on leaves only root able to sign in, and notified.
+  Workspaces still send their owners push notifications, but email only root:
+  the others' addresses are with the add-on that keeps them. Turned off, the
+  add-on leaves only root able to sign in, and notified.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token
   while `auth.rootLoginEnabled` is on, and always while no add-on is signing

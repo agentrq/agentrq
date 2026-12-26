@@ -46,20 +46,25 @@ func unusedAccounts(ctx context.Context, db dbconn.DBConn, store addon.Accounts)
 }
 
 // warnUnused says how many accounts are kept and not used, and how to get
-// them back. off is that the add-on to sign them in is on but not running,
-// which addOnAuthn says more of.
+// them back. off is that the add-on to sign them in is on but not running: a
+// fault to repair, unlike a server without one, which addOnAuthn says more of.
+// No email reaches them either way, as the server has no address for them.
 func warnUnused(kept accounts.Kept, off bool) {
 	if kept.Accounts == 0 {
 		return
 	}
+	if off {
+		// Push still goes out, as an add-on that only fails keeps nobody out.
+		zlog.Error().Int64("accounts", kept.Accounts).Msg("[app] a fault to repair: the add-on that signs people in is on but not running, " +
+			"so accounts other than root cannot sign in and are sent no email (push notifications still reach them). " +
+			"Nothing is deleted, and their agents and tokens go on working. Run it, with a license that covers it")
+		return
+	}
 	text := "[app] accounts other than root are kept and not used: they cannot sign in. Nothing is deleted, and their agents and tokens go on working. " +
-		"To bring them back, run the agentrq-pro image, add a Pro license and set AGENTRQ_AUTHN_ENABLED=true"
-	// With the add-on on but not running, push still goes out.
-	if !off {
-		text += ". Until then they are sent no email or push notifications"
-		if kept.Moved {
-			text += ". " + rootOnlyWayBack
-		}
+		"To bring them back, run the agentrq-pro image, add a Pro license and set AGENTRQ_AUTHN_ENABLED=true. " +
+		"Until then they are sent no email or push notifications"
+	if kept.Moved {
+		text += ". " + rootOnlyWayBack
 	}
 	zlog.Warn().Int64("accounts", kept.Accounts).Msg(text)
 }
