@@ -268,6 +268,17 @@ func addOnRoutes(built []builtAddOn) []handlerapi.AddOnRoutes {
 	return routes
 }
 
+// addOnAdminRoutes are the add-ons' routes for the admin pages.
+func addOnAdminRoutes(built []builtAddOn) []handlerapi.AddOnRoutes {
+	var routes []handlerapi.AddOnRoutes
+	for _, b := range built {
+		if b.parts.AdminRoutes != nil {
+			routes = append(routes, handlerapi.AddOnRoutes{AddOn: b.name, Add: b.parts.AdminRoutes})
+		}
+	}
+	return routes
+}
+
 // addOnStopTimeout bounds the wait for the add-ons that started when a later
 // one fails to.
 const addOnStopTimeout = 10 * time.Second

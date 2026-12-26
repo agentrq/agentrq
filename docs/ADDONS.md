@@ -241,7 +241,7 @@ func init() {
   that names a license must name its email too.
 - `Hooks` run inside the transaction of the server's own change (a task's
   status, a task moved to another workspace, a deleted task, workspace or
-  Pano doc, …). A hook's error rolls the change back.
+  Pano doc, an agent's start, …). A hook's error rolls the change back.
   `TaskChanged` follows a change of status only, with the task as that
   change left it; `TaskMoved` follows a task moved by a person or by its fork
   merging into the parent, with the workspace it came from. They are set on
@@ -266,6 +266,19 @@ func init() {
   inside one, such as a task, runs none, and neither does a built-in hook,
   which is no one account's. An add-on that was not linked when some were
   made reads those from the server's tables when it starts.
+  `AgentStarting` follows the session of an agent about to be started on a
+  machine, before the machine is asked. An agent started again after it
+  ended runs none, and neither does an agent's sign-in; one waiting to start
+  again keeps its session with `restart_at` set, so a hook that counts agents
+  counts it too.
+  A hook holds its change's transaction open, on SQLite with the database's
+  one write lock: answer from `tx`, and never wait on something outside. On
+  Postgres two changes can run it at once, so a hook that counts locks a row
+  first.
+  A hook that refuses a change answers an `*addon.Refusal`: its status and
+  message are the answer of the server's REST API and of its MCP tools, and
+  so what the person or the agent reads. The REST API answers any other error
+  as an internal one, without its text.
   Each add-on's hooks run in the order the add-ons registered.
   An add-on others build on gives them a Go API of its own: Teams'
   (agentrq-pro's `teams` package) has the hooks its changes run and reads and
@@ -416,6 +429,39 @@ adminConfig: {
   `signIn: true`, for one a sign-in finishes at, it is shown at every address
   the server signs people in at, as `Callback URL`; else once, under `label`
   (`Callback URL` unless said).
+
+### A page among the admin's
+
+An add-on may have a page of its own in the admin pages, beside Hooks, Config
+and Admins, for what a config block cannot hold, such as a table of rows. The
+server part gives the routes, the web app part the page:
+
+```go
+AdminRoutes: func(r fiber.Router) { // under /admin/v1/addons/notes
+	r.Get("/templates", listTemplates(h))
+	r.Put("/templates/:id", saveTemplate(h))
+},
+```
+
+```js
+adminPage: { // at /admin/notes, the add-on's name
+  label: 'Notes', // in the menu, after the server's own
+  icon: 'M4 6h16M4 12h16M4 18h16', // the path of a 24 px outline drawing
+  component: () => import('./NotesAdminView.vue'),
+}
+```
+
+- Only a signed-in admin reaches the routes, the superadmin or another. A
+  person signed in to the app, root too, is answered 401.
+- **An admin is no account.** `h.UserID(c)` is the admin's id there, for a
+  record of who changed what: never read or write an account's rows by it.
+  `h.Request`, `h.Audit` and `h.AuditRefused` work as on any route, and name
+  the admin.
+- The page draws itself in `components/AdminLayout.vue`, as the server's own
+  do. Its calls are relative ones; at a 401 it goes to `/admin/login`.
+- It is in the web app only, and only while the add-on is on: while it is off
+  it is not in the menu, its address goes to the first admin page, and its
+  routes are not there.
 
 ### Signing people in
 
@@ -657,6 +703,7 @@ These are for an add-on's tests:
   s.AddWorkspace(api, alice, "api")
 
   status, body := s.Call(alice, "GET", "/notes", "")      // a signed-in person
+  status, body = s.CallAdmin("GET", "/addons/notes/templates", "") // the superadmin
   text, refused := s.Agent(alice, api).Tool("skills", "save", payload) // an agent
   h := s.Host("notes")                                    // what core gave the add-on
   s.GitHub.Commit("acme/skills", "main", files)           // a GitHub in memory

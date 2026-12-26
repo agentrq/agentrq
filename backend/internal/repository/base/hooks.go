@@ -34,6 +34,7 @@ type hookSet struct {
 	accountDeleted    []func(*gorm.DB, int64, time.Time) error
 	accountCreated    []func(*gorm.DB, addon.Account) error
 	objectCreated     []func(*gorm.DB, addon.Object) error
+	agentStarting     []func(*gorm.DB, addon.AgentSession) error
 }
 
 var hooks hookSet
@@ -62,6 +63,7 @@ func hookSetOf(all []addon.Hooks) hookSet {
 		s.accountDeleted = withHook(s.accountDeleted, h.AccountDeleted)
 		s.accountCreated = withHook(s.accountCreated, h.AccountCreated)
 		s.objectCreated = withHook(s.objectCreated, h.ObjectCreated)
+		s.agentStarting = withHook(s.agentStarting, h.AgentStarting)
 	}
 	return s
 }
@@ -112,6 +114,9 @@ func Hooks() addon.Hooks {
 		},
 		ObjectCreated: func(tx *gorm.DB, o addon.Object) error {
 			return runHooks(hooks.objectCreated, func(f func(*gorm.DB, addon.Object) error) error { return f(tx, o) })
+		},
+		AgentStarting: func(tx *gorm.DB, s addon.AgentSession) error {
+			return runHooks(hooks.agentStarting, func(f func(*gorm.DB, addon.AgentSession) error) error { return f(tx, s) })
 		},
 	}
 }

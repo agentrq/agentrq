@@ -112,8 +112,9 @@ func (h *handler) isOwnOrigin(c fiber.Ctx, origin string) bool {
 // registerAdminRoutes adds the operator's routes, apart from the users' API:
 // the sign-in under /auth/admin, and everything else under /admin/v1 behind
 // the admin session. The user session middleware is on /api/v1 alone, so
-// neither ever reaches it.
-func (h *handler) registerAdminRoutes(root fiber.Router) {
+// neither ever reaches it. An add-on's are under a prefix of its own, so none
+// of its paths or middleware reaches the server's.
+func (h *handler) registerAdminRoutes(root fiber.Router, addOns ...AddOnRoutes) {
 	login := root.Group("/auth/admin")
 	login.Post("/login", h.adminLogin())
 	login.Post("/logout", h.adminLogout())
@@ -124,6 +125,9 @@ func (h *handler) registerAdminRoutes(root fiber.Router) {
 	h.registerAdminHookRoutes(r)
 	h.registerAdminConfigRoutes(r)
 	h.registerAdminClusterRoutes(r)
+	for _, a := range addOns {
+		a.Add(r.Group("/addons/" + a.AddOn))
+	}
 }
 
 // adminMiddleware refuses a request without an admin session, and names the

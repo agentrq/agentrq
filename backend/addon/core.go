@@ -13,7 +13,8 @@ import (
 
 // Hooks are an add-on's part in the server's own changes. Each runs inside
 // the transaction of the change it follows, on tx, so the add-on's rows move
-// with the server's or not at all; an error rolls the change back. A nil
+// with the server's or not at all; an error rolls the change back, and a
+// *Refusal is what the person who asked for the change reads. A nil
 // hook does nothing. They run for every add-on registered, on or off, in
 // the order the add-ons registered: they are set with AddOn, not built.
 //
@@ -66,6 +67,12 @@ type Hooks struct {
 	// workspace. One that only changed runs none. An id a workspace gets
 	// later comes by WorkspaceIDReset.
 	ObjectCreated func(tx *gorm.DB, o Object) error
+	// AgentStarting follows the session of an agent about to be started on a
+	// machine, its row saved as starting, before the machine is asked: an
+	// error leaves no session, and nothing starts. One started again after it
+	// ended runs none, since it was let start already, and neither does an
+	// agent's sign-in, which is no agent.
+	AgentStarting func(tx *gorm.DB, s AgentSession) error
 	// AccountDeleting runs as a person deletes their account, before its
 	// email address is erased: erase the address, email, from every row that
 	// holds it, such as an invitation to it. Nothing knows it afterwards.
@@ -92,6 +99,16 @@ type Task struct {
 	Status    string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// AgentSession is an agent's session on a machine, as the AgentStarting hook
+// gives it.
+type AgentSession struct {
+	ID int64
+	// UserID is the account it runs for, in its workspace WorkspaceID.
+	UserID      int64
+	WorkspaceID int64
+	MachineID   int64
 }
 
 // NewTask is a task Host.CreateTask creates. It is created as any task is:

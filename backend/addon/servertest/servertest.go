@@ -62,6 +62,8 @@ import (
 const (
 	// postgresEnv is the Postgres the tests may make databases on.
 	postgresEnv = "AGENTRQ_TEST_POSTGRES_DSN"
+	// superadminToken signs the superadmin in, see CallAdmin.
+	superadminToken = "servertest-root"
 	// logTail is how many of the server's last log lines a failed test shows.
 	logTail = 20
 )
@@ -96,6 +98,8 @@ type Server struct {
 	tokens  auth.TokenService
 	// accounts is the store of the add-on that keeps the accounts, if any.
 	accounts addon.Accounts
+	// admin is the superadmin's session, once CallAdmin has signed in.
+	admin string
 	// outside are the hosts of the world the server reaches, by name.
 	outside map[string]http.Handler
 
@@ -294,7 +298,7 @@ func (s *Server) config(o Options, dir string) config.Service {
 	}
 
 	own := map[string]any{
-		"auth":    map[string]any{"apiJwtSecret": "servertest-api", "mcpJwtSecret": "servertest-mcp", "secretsEncryptionKey": "servertest-secrets-key-32-bytes!"},
+		"auth":    map[string]any{"apiJwtSecret": "servertest-api", "mcpJwtSecret": "servertest-mcp", "secretsEncryptionKey": "servertest-secrets-key-32-bytes!", "rootAccessToken": superadminToken},
 		"storage": map[string]any{"dir": dir},
 		// A test's calls come at once, all from one address.
 		"ddos":      map[string]any{"enabled": false},
@@ -395,13 +399,35 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.S
 // /api/v1; body, when there is one, is JSON.
 func (s *Server) Call(userID int64, method, path, body string) (int, string) {
 	s.t.Helper()
-	r := httptest.NewRequest(method, "http://localhost/api/v1"+path, strings.NewReader(body))
+	return s.send(method, "/api/v1"+path, body, func(r *http.Request) {
+		if userID != 0 {
+			s.SignIn(r, userID)
+		}
+	})
+}
+
+// CallAdmin sends a request to the admin pages' API as the superadmin, and
+// answers its status and body. path is the one under /admin/v1, such as an
+// add-on's /addons/<name>/...; body, when there is one, is JSON.
+func (s *Server) CallAdmin(method, path, body string) (int, string) {
+	s.t.Helper()
+	if s.admin == "" {
+		var in struct{ Token string }
+		status, got := s.send(http.MethodPost, "/auth/admin/login", `{"rootToken":"`+superadminToken+`"}`, func(*http.Request) {})
+		if _ = json.Unmarshal([]byte(got), &in); in.Token == "" {
+			s.t.Fatalf("the superadmin's sign-in: %d %s", status, got)
+		}
+		s.admin = in.Token
+	}
+	return s.send(method, "/admin/v1"+path, body, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+s.admin) })
+}
+
+func (s *Server) send(method, path, body string, as func(*http.Request)) (int, string) {
+	r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
-	if userID != 0 {
-		s.SignIn(r, userID)
-	}
+	as(r)
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)
 	return w.Code, w.Body.String()

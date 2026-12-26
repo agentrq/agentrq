@@ -58,6 +58,10 @@ func FromErrorToStatus(err error) (int, string) {
 	}
 	var refusal *addon.Refusal
 	if errors.As(err, &refusal) {
+		// One that names no error status would be sent as a success.
+		if refusal.Status < 400 || refusal.Status > 599 {
+			return http.StatusForbidden, refusal.Message
+		}
 		return refusal.Status, refusal.Message
 	}
 	if errors.Is(err, entity.ErrNotFound) {

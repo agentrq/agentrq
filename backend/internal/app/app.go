@@ -960,6 +960,7 @@ func New(cfg Config) (*App, error) {
 		PushCtrl:         pushCtrl,
 		Hooks:            hookCtrl,
 		AddOnRoutes:      addOnRoutes(addOns),
+		AddOnAdminRoutes: addOnAdminRoutes(addOns),
 		AddOns:           addOnNames(addOns),
 		LinkedAddOns:     linkedAddOnNames(addon.Registered()),
 		AppConfig:        cfg.AppConfig,
@@ -1360,9 +1361,10 @@ func serveStaticFile(web fs.FS) fiber.Handler {
 // navigated to wrote an error line for a request that then succeeded.
 //
 // A path that does name a file is still handed over, so a genuinely missing
-// asset is still reported.
+// asset is still reported. Not under an API: the miss would leave its 404 on
+// the answer of a route such as /export.csv.
 func skipStaticHandler(path string) bool {
-	if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/mcp") {
+	if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/admin/v1/") || strings.HasPrefix(path, "/mcp") {
 		return true
 	}
 	if path == "/" || path == "/index.html" {

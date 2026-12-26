@@ -116,6 +116,8 @@ type (
 		// AddOnRoutes are their routes, added after every core route so
 		// none of an add-on's paths or middleware takes one over.
 		AddOnRoutes []AddOnRoutes
+		// AddOnAdminRoutes are those for their admin pages.
+		AddOnAdminRoutes []AddOnRoutes
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -269,7 +271,7 @@ func New(p Params) (Handler, error) {
 	// A public link carries its own credential; see registerPublicFileRoutes.
 	if p.Root != nil {
 		h.registerPublicFileRoutes(p.Root)
-		h.registerAdminRoutes(p.Root)
+		h.registerAdminRoutes(p.Root, p.AddOnAdminRoutes...)
 	}
 
 	// Protected routes
