@@ -23,11 +23,11 @@ defineEmits(['submit'])
 const titleId = `settings-${useId()}`
 
 /**
- * Pressing a button keeps the focus where it is until the click. Leaving a
+ * Pressing a button or a link of the bar keeps the focus where it is until the click. Leaving a
  * field can show its error, which moves the page, and the click would miss.
  */
 function keepFocus(event) {
-  if (event.target.closest('button')) event.preventDefault()
+  if (event.target.closest('button, a')) event.preventDefault()
 }
 </script>
 

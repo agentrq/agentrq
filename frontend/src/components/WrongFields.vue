@@ -16,11 +16,11 @@ defineProps({ fields: { type: Array, required: true } })
 </script>
 
 <template>
-  <!-- Each link takes a finger 44px high, up to the buttons under it on a phone. -->
-  <p v-if="fields.length" role="alert" data-test="wrong-fields" class="text-xs/5 text-ink" :class="ACTIONS_MESSAGE">
+  <!-- Under a finger every line of links is 44px high, so that no two overlap. -->
+  <p v-if="fields.length" role="alert" data-test="wrong-fields" class="text-xs/5 pointer-coarse:leading-11 pointer-coarse:-my-2 text-ink" :class="ACTIONS_MESSAGE">
     <b class="text-red-600 dark:text-red-400">Check:</b>
     <template v-for="(f, i) in fields" :key="f.id">{{ i ? ', ' : ' ' }}<a :href="`#${f.id}`"
-      class="relative after:absolute after:-inset-x-1 after:-top-4 after:-bottom-2 font-medium underline underline-offset-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"
+      class="pointer-coarse:inline-block font-medium underline underline-offset-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"
       @click.prevent="goToField(f.id)">{{ f.label }}</a></template>
   </p>
 </template>

@@ -12,6 +12,7 @@ import SettingRow from '../src/components/SettingRow.vue'
 import NumberField from '../src/components/NumberField.vue'
 import WrongFields from '../src/components/WrongFields.vue'
 import StickyActions from '../src/components/StickyActions.vue'
+import { focusFirstInvalid } from '../src/utils/forms'
 
 const apps = []
 function mount(render) {
@@ -56,10 +57,11 @@ describe('SettingsPanel', () => {
   })
 
   it('leaves the focus in the field while a button is pressed, and lets a message be selected', () => {
-    const el = panel({}, { actions: () => [h('p', 'Not saved.'), h('button', { type: 'button' }, [h('span', 'Cancel')])] })
+    const el = panel({}, { actions: () => [h('p', ['Not saved. ', h('a', { href: '#port' }, 'Port')]), h('button', { type: 'button' }, [h('span', 'Cancel')])] })
     const press = (target) => !target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     const bar = q(el, 'sticky-actions')
     expect(press(bar.querySelector('span'))).toBe(true)
+    expect(press(bar.querySelector('a')), 'a link of the bar').toBe(true)
     expect(press(bar.querySelector('p'))).toBe(false)
   })
 })
@@ -78,6 +80,15 @@ describe('SettingsCategory', () => {
     expect(group.firstElementChild.tagName, 'a legend names its fieldset only as the first child').toBe('LEGEND')
     expect(group.querySelector('legend h3').textContent).toBe('Uploads')
     expect(describedBy(group)).toEqual(['What people attach.'])
+  })
+
+  it('is not taken for a group in error because of its help', () => {
+    const form = mount(() => [
+      h(SettingsCategory, { title: 'Uploads', help: 'What people attach.' }, () => h('input')),
+      h('input', { id: 'port', 'aria-invalid': 'true' }),
+    ])
+    focusFirstInvalid(form)
+    expect(document.activeElement.id).toBe('port')
   })
 
   it('points at no help when there is none', () => {

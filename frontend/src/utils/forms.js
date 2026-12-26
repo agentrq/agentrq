@@ -16,10 +16,11 @@ export function formKeyAction(event) {
 
 /**
  * Puts the cursor in the first field marked invalid, or on the first radio
- * of a group with an error, so a refused form says where to look.
+ * of a group with an error, so a refused form says where to look. A group in
+ * error is described by that error; one that is described by its help is not.
  */
 export function focusFirstInvalid(form) {
-  const field = form?.querySelector('[aria-invalid="true"], fieldset[aria-describedby] input');
+  const field = form?.querySelector('[aria-invalid="true"], fieldset[aria-describedby$="-error"] input');
   field?.focus();
 }
 
