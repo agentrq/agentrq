@@ -64,9 +64,18 @@
  *   `read(workspaceId, source, name)` reads one, as the workspace's own are.
  * - `panoDocParts`: components drawn on a Pano doc's page, below its
  *   details, given `doc`.
- * - `adminConfig`: `{ features, sections, help }` for the server config's
+ * - `signIn`: `{ offered, component }`, its ways to sign in, on the login and
+ *   sign-up pages and never the admins': `offered(config)` says whether it
+ *   has any now, from the server's answer to GET /auth/config, since nobody
+ *   is signed in to ask which add-ons are on; `component` draws its buttons
+ *   after the server's own, given `config`, `redirect` (where to go after,
+ *   checked, or null), `region` (the id signed up in, or undefined) and
+ *   `signUp`.
+ * - `adminConfig`: `{ features, sections, help, like }` for the server config's
  *   blocks: `features` are listed under Features, `sections[block]` is
  *   `{ off, sections: [{ title, help, keys }] }`, `help[path]` a line of help.
+ *   `like[path]` names the server's own setting one is edited like, with its
+ *   list editor, callback URLs and help: for a setting it takes over.
  *   Every bundled add-on's, on or off: the admin turns it on there.
  * - `shortcutGroups`: `[{ scope, title, shortcuts: [{ id, key, label, hint? }] }]`.
  * - `triggerTargets`: where else an event's trigger may create its work, see
@@ -200,6 +209,15 @@ export function panoDocParts(addOns) {
   return addOns.flatMap((a) => a.panoDocParts ?? [])
 }
 
+/**
+ * The ways to sign in that add-ons offer, by the server's sign-in config,
+ * or none while it is unread: `[{ name, component }]`.
+ */
+export function signInOffers(config, all = registeredAddOns()) {
+  if (!config) return []
+  return all.filter((a) => a.signIn?.offered(config)).map((a) => ({ name: a.name, component: a.signIn.component }))
+}
+
 /** Their config blocks for the admin pages: every bundled add-on's. */
 export function adminConfig(all = registeredAddOns()) {
   const parts = all.map((a) => a.adminConfig ?? {})
@@ -207,6 +225,7 @@ export function adminConfig(all = registeredAddOns()) {
     features: parts.flatMap((c) => c.features ?? []),
     sections: Object.assign({}, ...parts.map((c) => c.sections ?? {})),
     help: Object.assign({}, ...parts.map((c) => c.help ?? {})),
+    like: Object.assign({}, ...parts.map((c) => c.like ?? {})),
   }
 }
 

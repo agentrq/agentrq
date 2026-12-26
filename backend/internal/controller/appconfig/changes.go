@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // change is one setting a save changed, for the audit trail.
@@ -69,7 +71,7 @@ var personalField = regexp.MustCompile(`(?i)(email|user|from|login|recipient)`)
 // address's domain, a URL's host past its credentials); a group or list as a
 // copy shown the same way.
 func shownValue(key string, v any) any {
-	if isSecret(key) {
+	if addon.IsSecret(key) {
 		return setOrNot(v)
 	}
 	switch v := v.(type) {

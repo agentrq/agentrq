@@ -201,8 +201,15 @@ const isSecret = (key, value) => typeof value !== 'number' && isSecretSetting(ke
  */
 const settingPath = (key) => `${props.path}.${key}`.replace(/\.\d+(?=\.|$)/g, '')
 
+/** The path of the server's own setting an add-on's is edited like, or path. */
+const LIKE = Object.entries(adminConfig().like)
+function likePath(path) {
+  const [own, like] = LIKE.find(([p]) => `${path}.`.startsWith(`${p}.`)) ?? ['', '']
+  return like + path.slice(own.length)
+}
+
 /** The setting's one line of help, if it has one. */
-const help = (key) => CONFIG_HELP[settingPath(key)]
+const help = (key) => CONFIG_HELP[settingPath(key)] ?? CONFIG_HELP[likePath(settingPath(key))]
 
 /**
  * Settings shown right after another, rather than where the server's JSON,
@@ -338,9 +345,9 @@ const URLS = {
   ],
 }
 
-const urls = computed(() => (props.only ? [] : URLS[props.path.replace(/\.\d+(?=\.|$)/g, '')]?.(props.fields) ?? []))
+const urls = computed(() => (props.only ? [] : URLS[likePath(props.path.replace(/\.\d+(?=\.|$)/g, ''))]?.(props.fields) ?? []))
 
-const list = (key) => LISTS[settingPath(key)]
+const list = (key) => LISTS[likePath(settingPath(key))]
 const isList = (key, value) => Array.isArray(value) && !!list(key)
 
 /** The stored block with item's id, which tells its set secrets apart. */

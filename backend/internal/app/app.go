@@ -344,7 +344,6 @@ func New(cfg Config) (*App, error) {
 	if !cfg.InTest {
 		svclog.Setup(cfg.ConfigSvc, licensed)
 	}
-	warnSignInMoves(cfg)
 	if err := startSentry(cfg.Sentry, cfg.ConfigSvc); err != nil {
 		return nil, err
 	}
@@ -541,6 +540,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	warnSignInMoves(cfg, addOns)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
 	teamSkillFiles, err := addOnSvc.files(teamsFiles)
@@ -1131,7 +1131,7 @@ func New(cfg Config) (*App, error) {
 		HTTPPortGuard: func(h http.Handler) http.Handler { return clients.Middleware(floodGuard(h)) },
 		Probes:        map[string]http.Handler{health.LivePath: probes, health.ReadyPath: probes},
 		CertStore:     certStore,
-		Listening:     recordRegion(appCtx, cfg.RegionCtrl),
+		Listening:     onListening(recordRegion(appCtx, cfg.RegionCtrl), recordAddOnsOn(appCtx, cfg.AppConfig, addOns)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("server service: %w", err)

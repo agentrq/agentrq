@@ -142,6 +142,8 @@
               </a>
             </template>
 
+            <component :is="s.component" v-for="s in addOnSignIns" :key="s.name" :config="authConfig" :redirect="redirect" :region="signUpRegion?.id" :sign-up="signUp" />
+
             <a v-if="admin && adminOidc" data-test="admin-oidc-login" :href="ADMIN_OIDC_LOGIN_URL"
               class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
               <img v-if="adminOidc.icon" :src="adminOidc.icon" alt="" width="20" height="20" class="h-5 w-5 object-contain" />
@@ -204,6 +206,7 @@
 import { ref, reactive, computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ADMIN_OIDC_LOGIN_URL, API_BASE_URL, adminLogin, fetchAdminSignIn } from '../api'
+import { signInOffers } from '../addons'
 import { usePlatformStore } from '../stores/platformStore'
 import RegionChooser from '../components/RegionChooser.vue'
 import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION } from '../utils/loginRedirect'
@@ -237,11 +240,15 @@ const googleLoginEnabled = ref(true)
 const oauth2Providers = ref([])
 // Icons that failed to load, such as in the desktop app, show a key instead.
 const brokenIcons = reactive(new Set())
+// The server's sign-in config as it answered it, and what the add-ons offer
+// by it.
+const authConfig = ref(null)
+const addOnSignIns = computed(() => (props.admin ? [] : signInOffers(authConfig.value)))
 // The provider admins sign in with, { name, icon }; null while it is off.
 const adminOidc = ref(null)
 const loadingConfig = ref(true)
 // A server with no provider and no root sign-in: nothing to offer but why.
-const noSignIn = computed(() => !props.admin && !rootLoginEnabled.value && !googleLoginEnabled.value && !githubLoginEnabled.value && !oauth2Providers.value.length)
+const noSignIn = computed(() => !props.admin && !rootLoginEnabled.value && !googleLoginEnabled.value && !githubLoginEnabled.value && !oauth2Providers.value.length && !addOnSignIns.value.length)
 
 // The desktop app is one profile at one server's address: another region is
 // reached by moving the profile there, never by leaving for the browser.
@@ -344,6 +351,7 @@ onMounted(async () => {
   try {
     const res = await fetch(`${API_BASE_URL}/auth/config`)
     const data = await res.json()
+    authConfig.value = data
     if (data && typeof data.rootLoginEnabled === 'boolean') {
       rootLoginEnabled.value = data.rootLoginEnabled
     }

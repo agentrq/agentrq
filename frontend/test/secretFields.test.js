@@ -59,7 +59,7 @@ function settingNames() {
 
 describe('secret settings', () => {
   it("are the server's pattern, word for word", () => {
-    const m = /secretField = regexp\.MustCompile\(`\(\?i\)([^`]+)`\)/.exec(repo('backend/internal/controller/appconfig/appconfig.go'))
+    const m = /secretField = regexp\.MustCompile\(`\(\?i\)([^`]+)`\)/.exec(repo('backend/addon/secret.go'))
     expect(m).not.toBeNull()
     expect(SECRET_SETTING.source).toBe(m[1])
     expect(SECRET_SETTING.flags).toBe('i')
