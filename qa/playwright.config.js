@@ -65,7 +65,6 @@ export default defineConfig({
       env: {
         ...process.env,
         PORT: String(apiPort),
-        AGENTRQ_AUTH_ROOT_LOGIN_ENABLED: 'true',
         AGENTRQ_AUTH_ROOT_ACCESS_TOKEN: rootToken,
         AGENTRQ_PROMETHEUS_ENABLED: 'true',
         AGENTRQ_PROMETHEUS_TOKEN: metricsToken,

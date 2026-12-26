@@ -5,30 +5,30 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { share } from '../src/shares.js'
-import { BACKOFF, KEEPALIVE, createSocket } from '../src/socket.js'
+import { BACKOFF, KEEPALIVE, SETTLE, createSocket } from '../src/socket.js'
 import { fakeChrome, fakeTimers, fakeWebSocketClass, settle } from './fake-chrome.js'
 
 const SERVER = 'https://app.agentrq.com'
 
 // A server whose ticket endpoint answers from `statuses`, one per request,
 // and 200 when they run out.
-const fakeServer = (statuses = []) => {
+const fakeServer = (statuses = [], ticket = 'tk t') => {
   const requests = []
   const fetchImpl = async (url, init) => {
     requests.push([url.replace(SERVER, ''), init.method, init.credentials])
     const status = statuses.length ? statuses.shift() : 200
-    return { status, ok: status < 300, json: async () => ({ ticket: 'tk t', expiresIn: 60 }) }
+    return { status, ok: status < 300, json: async () => ({ ticket, expiresIn: 60 }) }
   }
   return { requests, fetchImpl }
 }
 
-const setup = async ({ shared = true, statuses, server = SERVER } = {}) => {
+const setup = async ({ shared = true, statuses, server = SERVER, ticket } = {}) => {
   const chrome = fakeChrome()
   if (shared) await share(chrome, 'https://github.com', 'ws1', 'https://github.com')
   await chrome.storage.local.set({ browserId: 'b-1' })
   const timers = fakeTimers()
   const WebSocketImpl = fakeWebSocketClass()
-  const { requests, fetchImpl } = fakeServer(statuses)
+  const { requests, fetchImpl } = fakeServer(statuses, ticket)
   const frames = []
   const errors = []
   let opens = 0
@@ -171,4 +171,51 @@ test('a failure after close does not schedule a retry', async () => {
   socket.close()
   await connecting
   assert.deepEqual(timers.delays(), [])
+})
+
+// A socket whose ticket names an account with one stop waiting, open.
+const owing = async () => {
+  const ticket = `x.${Buffer.from('{"sub":"ann"}').toString('base64url')}.y`
+  const run = await setup({ ticket })
+  await run.chrome.storage.local.set({ stops: [{ origin: 'https://b.com', server: SERVER, user: 'ann' }] })
+  await run.socket.ensure()
+  run.sockets[0].open()
+  await settle()
+  return run
+}
+
+test('a stop is sent as a withdraw, then asked about with an announce of no site', async () => {
+  const { socket, sockets, frames } = await owing()
+  assert.deepEqual(sockets[0].sent, [{ type: 'withdraw', origin: 'https://b.com' }, { type: 'announce' }])
+  await socket.deliver()
+  assert.equal(sockets[0].sent.length, 2)
+  // The answer is the socket's; any other refusal is not.
+  sockets[0].receive({ type: 'refused', origin: 'https://c.com', error: 'no such workspace' })
+  sockets[0].receive({ type: 'refused', error: 'not an origin' })
+  assert.deepEqual(frames, [{ type: 'refused', origin: 'https://c.com', error: 'no such workspace' }])
+})
+
+test('closed before a stop is answered, the stop is kept', async () => {
+  const { chrome, socket, timers } = await owing()
+  socket.close()
+  assert.equal(timers.pending.size, 0)
+  assert.equal(chrome.storage.local.data.stops.length, 1)
+})
+
+test('a failure to read or write the stops is logged', async () => {
+  const { chrome, sockets, timers, errors } = await owing()
+  chrome.storage.local.set = async () => {
+    throw new Error('storage is full')
+  }
+  sockets[0].receive({ type: 'refused', error: 'not an origin' })
+  timers.advance(SETTLE)
+  await settle()
+  assert.match(String(errors.at(-1)[1]), /storage is full/)
+
+  chrome.storage.local.get = async () => {
+    throw new Error('storage is gone')
+  }
+  sockets[0].open()
+  await settle()
+  assert.match(String(errors.at(-1)[1]), /storage is gone/)
 })

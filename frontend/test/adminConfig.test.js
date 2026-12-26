@@ -379,7 +379,7 @@ describe('AdminConfigView', () => {
 
   it('says which secrets the server made anew, on every tab, and who does what', async () => {
     for (const [secretsRenewed, want] of [
-      [['apiJwtSecret', 'mcpJwtSecret', 'later'], /^The server made a new Api jwt secret and Mcp jwt secret at its start\. .*Everybody signs in again\. Start every agent again, .*Who does what now$/],
+      [['apiJwtSecret', 'mcpJwtSecret', 'later'], /^The server made a new Api jwt secret and Mcp jwt secret at its start\. .*Everybody signs in again\. The agents of a machine start again by themselves .*Who does what now$/],
       [['mcpJwtSecret'], /^The server made a new Mcp jwt secret at its start\. (?!.*signs in)/],
       [undefined, undefined],
     ]) {
@@ -791,17 +791,17 @@ describe('AdminConfigView sign-in providers', () => {
     expect(q(el, 'config-sign-in-moves')).toBeNull()
   })
 
-  // Root sign-in is off by default: without this the upgrade locks everyone out.
-  it('names the setting that turns root sign-in on, as the page labels it', async () => {
+  // The upgrade turns root sign-in on whatever the setting says: what it still
+  // needs is a token, without which everyone is locked out.
+  it('says the upgrade turns root sign-in on, and asks for a token', async () => {
     const configs = withProviders([provider])
     configs[1].value.rootLoginEnabled = false
     const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
-    expect(el.textContent).toContain('auth.rootLoginEnabled')
-    const label = 'Root login enabled'
-    expect([...el.querySelectorAll('label, span, p')].some((n) => n.textContent.trim() === label)).toBe(true)
-    expect(q(el, 'config-sign-in-moves').textContent).toContain(`turn on ${label}, under Auth on the admin config page`)
+    const notice = q(el, 'config-sign-in-moves').textContent
+    expect(notice).toContain('The upgrade turns that sign-in on by itself.')
+    expect(notice).not.toContain('turn on Root login enabled')
     // The admin pages and root sign-in are both closed without one.
-    expect(q(el, 'config-sign-in-moves').textContent).toContain('Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first')
+    expect(notice).toContain('Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first')
   })
 
   // The server logs the same words at each start.

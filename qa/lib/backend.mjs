@@ -9,7 +9,7 @@
 // end of the run.
 
 import { execFileSync, spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const dataDir = process.env.QA_DATA_DIR
@@ -34,8 +34,13 @@ if (process.env.QA_BACKEND_CMD) {
 let child
 let restarting = false
 
+// What a test changes in the server's environment until its next restart.
+const changed = join(dataDir, 'backend.env.json')
+rmSync(changed, { force: true })
+
 function start() {
-  child = spawn(command, args, { shell, stdio: 'inherit' })
+  const env = { ...process.env, ...(existsSync(changed) ? JSON.parse(readFileSync(changed, 'utf8')) : {}) }
+  child = spawn(command, args, { env, shell, stdio: 'inherit' })
   child.on('exit', (code) => {
     if (!restarting) process.exit(code ?? 1)
   })

@@ -475,8 +475,7 @@ func callback(c fiber.Ctx) error {
   push or email notifications. Any other error, and no answer
   within 10 seconds, refuses only that request, with a 503: an add-on whose
   database is down signs nobody out.
-- `LoginPage` has 5 seconds: root signs in on the same page. While root login is
-  on, an add-on's Google button stays, though the server's own is hidden.
+- `LoginPage` has 5 seconds: root signs in on the same page.
 - MCP and agent tokens are not sessions, and neither is a linked Slack channel,
   so the add-on is not asked about them: an MCP client a person connected, and
   Slack in a workspace of theirs, go on working after the person is kept out,
@@ -488,7 +487,8 @@ func callback(c fiber.Ctx) error {
   own providers come back when an admin turns the add-on off.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token
-  while `auth.rootLoginEnabled` is on, and its session is never asked about.
+  while `auth.rootLoginEnabled` is on, and always while no add-on is signing
+  people in. Its session is never asked about.
 - `h.SignIn.End(c)` signs a person out from a route of the add-on's. It does so
   for any request, another site's too, so check first that the person asked.
 

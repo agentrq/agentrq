@@ -225,14 +225,14 @@ AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 # 用 openssl rand -hex 24 生成你自己的令牌
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=your-client-secret
+AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=
+AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=
 ```
 
 注意：
 
 - `AGENTRQ_SECRETS_ENCRYPTION_KEY` 必须正好是 32 bytes。服务器运行过后不要修改它，否则已存储的设置无法解密，服务器会拒绝启动。v0.28.2 及更早版本中名为 `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`。
-- 本地可以临时开启 root login，生产环境应关闭。`AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` 仅在首次启动时读取；之后请在 `/admin/config` 的 Auth 中关闭 **Root login enabled** 并重启。
+- 使用 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` 以 root 身份登录。在没有负责登录的扩展时，root 登录始终开启；`AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` 只在扩展负责登录时生效（v0.31.0 之前的版本中它始终生效），且仅在首次启动时读取。
 - Google OAuth 回调地址本地通常是 `http://localhost:2026/api/v1/auth/google/callback`。
 
 ### 源码开发
@@ -242,7 +242,7 @@ AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=your-client-secret
 - Go 1.27.1+
 - Node.js 18+ 和 npm
 - OpenSSL（`make dev` 首次生成本地 JWT 密钥时需要）
-- Google OAuth2 Client ID / Client Secret
+- Google OAuth2 Client ID / Client Secret（可选，用于 Google 登录）
 
 安装依赖：
 
@@ -297,14 +297,14 @@ npm run dev
 | `AGENTRQ_DOMAIN` | 域名，不带协议，例如 `localhost` |
 | `AGENTRQ_AUTH_JWT_SECRET` | 签发用户会话以及智能体和 MCP 客户端令牌的密钥，用 `openssl rand -hex 32` 生成，仅在首次启动时读取 |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | 服务器所存储机密的加密密钥，必须正好 32 bytes |
-| `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | 是否启用 root login，建议仅本地初始化使用 |
+| `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | 仅在扩展负责登录时决定是否启用 root login（v0.31.0 之前的版本始终生效） |
 | `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | root login 与管理页面（`/admin/login`）使用的访问令牌。必须设为你自己的值，例如 `openssl rand -hex 24` 的输出；未设置前两者都不可用 |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Google OAuth2 Client Secret |
 | `AGENTRQ_SQLITE_ENABLED` | 是否使用 SQLite |
 | `AGENTRQ_POSTGRES_ENABLED` | 是否使用 PostgreSQL |
 
-生产部署通常应使用 HTTPS、关闭 root login，并优先考虑 PostgreSQL。完整生产部署说明见 [SETUP.md](SETUP.md)。
+生产部署通常应使用 HTTPS 和足够长的随机 root 访问令牌，并优先考虑 PostgreSQL。完整生产部署说明见 [SETUP.md](SETUP.md)。
 
 ## AI Agent 接入
 
@@ -413,7 +413,7 @@ npx @deepseek-ai/dsh --profile agentrq-<workspace>
 
 ### 本地一定要配置 Google OAuth 吗？
 
-正常用户登录依赖 Google OAuth2。自托管本地初始化可以临时启用 root login，但生产环境应关闭。
+不一定。用 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` 即可以 root 身份登录；在没有负责登录的扩展时，root 登录始终开启。v0.31.0 之前的版本还需要设置 `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true`。
 
 ### RQ 是什么意思？
 

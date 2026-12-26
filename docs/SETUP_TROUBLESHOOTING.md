@@ -164,8 +164,9 @@ with `openssl rand -hex 16`, only for a server that has never run.
 
 ### Admin Pages or Root Sign-in Are Closed
 
-**Error**: `/admin/login`, or root sign-in on `/login`, shows a sentence about
-`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` in place of the form
+**Error**: `/admin/login`, or `/login`, shows a sentence about
+`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` in place of the form, and the start log says
+the same. With no other way to sign in, it says "Nobody can sign in".
 
 **Cause**: `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` is not set, or is an example from a
 guide. Everything else works: agents, MCP and people's own sign-in.

@@ -198,7 +198,7 @@ const REPLACE_SECRET_GUIDE = 'https://github.com/agentrq/agentrq/blob/main/docs/
 /** What each of them is called on its field, and what a new one asks of people. */
 const SECRETS = {
   apiJwtSecret: { name: 'Api jwt secret', after: 'Everybody signs in again.' },
-  mcpJwtSecret: { name: 'Mcp jwt secret', after: 'Start every agent again, and connect every MCP client again.' },
+  mcpJwtSecret: { name: 'Mcp jwt secret', after: 'The agents of a machine start again by themselves once it connects. Start any other agent again, and connect every MCP client again.' },
 }
 
 /** The names a block is known by, where its key does not read as one. */
