@@ -132,6 +132,12 @@ kept 99 in 100 requests under half a second.
 server puts no time limit on that wait, so set one where you need it, at your
 proxy or load balancer. `/readyz` gives up after 2 seconds and answers `503`.
 
+**When the database moves**, as in a failover, open connections can be left with
+nothing at the other end. On Linux the server drops one after 30 seconds without
+an acknowledgement, and a request that was using it fails or takes another. A
+long query is not cut: its database still acknowledges. Set `tcp_user_timeout`
+(milliseconds) in the DSN to change the 30 seconds, or `0` for the system's own.
+
 **When Postgres refuses a connection** (`sorry, too many clients already`), a
 request that needed a new one fails with `500`, and the server log names the
 reason. `/readyz` answers `503` only if it needed a new one too: with an idle
