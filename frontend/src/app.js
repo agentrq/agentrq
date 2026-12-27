@@ -28,6 +28,7 @@ import { firstMachineLanding } from './composables/useFirstMachine'
 import { onAdminPage } from './utils/adminPages'
 import { SIGN_IN_UNAVAILABLE } from './utils/loginRedirect'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
+import { CLOSED_EVENT, closedAccount, noteAccount, openWhileClosed } from './utils/closedAccount'
 import { startSentry } from './utils/sentry'
 import { adminPageRoutes } from './addons'
 import { pageModeRoutes } from './pageModes'
@@ -207,12 +208,16 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
 
     const signIn = to.meta.resume ? { path: '/login', query: { redirect_url: BASE_PATH + to.fullPath } } : '/login'
     try {
+      // A closed account may be open by now: asked again, not remembered.
+      if (closedAccount.value) forgetUser()
       const user = await fetchUserFn()
       if (!user) return signIn
       if (user.license?.locked) {
         lockMessage.value = user.license.message
         return LOCKED_PATH
       }
+      noteAccount(user.closed)
+      if (user.closed && !openWhileClosed(to.path, user.closed.pages)) return user.closed.pages[0]
     } catch (err) {
       if (err?.status !== 503) return signIn
       return { path: '/login', query: { error: SIGN_IN_UNAVAILABLE, redirect_url: BASE_PATH + to.fullPath } }
@@ -267,6 +272,10 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     }
   })
   watchOtherTabs(leave)
+  // Ahead of the guards, so a refusal met while a page is opened is left to them.
+  let opening = false
+  router.beforeEach(() => { opening = true })
+  router.afterEach(() => { opening = false })
   router.beforeEach(createAuthGuard(readUser, () => {
     if (!sentryStarted) {
       sentryStarted = true
@@ -292,6 +301,14 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   // but the admin's, where a new key is saved.
   window.addEventListener(LOCKED_EVENT, () => {
     if (router.currentRoute.value.path !== LOCKED_PATH && !onAdminPage(router)) router.replace(LOCKED_PATH)
+  })
+
+  // The account closed while a page was on screen: the add-on's page, from any
+  // it can no longer use.
+  window.addEventListener(CLOSED_EVENT, ({ detail: { pages } }) => {
+    const page = router.currentRoute.value
+    if (opening || page.meta.public || onAdminPage(router)) return
+    if (!openWhileClosed(page.path, pages)) router.replace(pages[0])
   })
 
   const pinia = createPinia()

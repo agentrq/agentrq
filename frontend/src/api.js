@@ -13,6 +13,7 @@ export const ADMIN_BASE_URL = `${cleanBase}/admin/v1`;
 import { createAuthedFetch } from './composables/useAuthedFetch';
 import { apiBreaker } from './utils/circuitBreaker';
 import { watchForLock } from './utils/licenseLock';
+import { watchForClosed } from './utils/closedAccount';
 import { onForgetPerson, sessionEnded } from './utils/personState';
 import { tooManyAttempts } from './utils/tooManyAttempts';
 
@@ -28,7 +29,7 @@ import { tooManyAttempts } from './utils/tooManyAttempts';
  * rather than hammering it.
  */
 export const apiFetch = createAuthedFetch({
-  fetchImpl: watchForLock(apiBreaker.wrap((input, init) => fetch(input, init))),
+  fetchImpl: watchForClosed(watchForLock(apiBreaker.wrap((input, init) => fetch(input, init)))),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
   onSessionEnded: sessionEnded,
 });

@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { noteAccount } from './utils/closedAccount';
 import { ref, onUnmounted, unref, getCurrentInstance, watch } from 'vue';
 import { API_BASE_URL, apiFetch } from './api';
 import { apiBreaker, spread } from './utils/circuitBreaker';
@@ -40,7 +41,13 @@ export const RESUME_PING_MS = 40000;
 async function checkAuth() {
   if (sharedAuthCheckPromise) return sharedAuthCheckPromise;
   sharedAuthCheckPromise = apiFetch(`${API_BASE_URL}/auth/user`)
-    .then(res => res.status)
+    .then(async (res) => {
+      // A stream cut because the account closed: noted here, as an idle page
+      // asks nothing else.
+      const user = res.ok ? await res.json().catch(() => null) : null;
+      if (user) noteAccount(user.closed);
+      return res.status;
+    })
     .catch(() => null)
     .finally(() => { sharedAuthCheckPromise = null; });
   return sharedAuthCheckPromise;

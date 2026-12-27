@@ -695,6 +695,47 @@ from (memory, skills, files) is not asked about that workspace. A website
 shared into a fork is filed under that workspace, so sharing it, and the later
 questions, ask about both.
 
+### Closing an account
+
+An add-on with `Parts.ClosedAccounts` says which accounts are closed. One
+add-on may.
+
+```go
+ClosedAccounts: &addon.ClosedAccounts{
+	List:    closedAccountIDs,                       // the accounts closed now
+	Pages:   []string{"/billing"},                   // what such a person can use
+	Message: "This account is closed. Open Billing.", // what every refusal says
+	Open:    []string{"billing:read"},               // the routes those pages call
+},
+```
+
+A closed account's person can sign in and out, read their account settings, use
+the pages `Pages` names, export their data and delete their account. Admins and
+root are never closed.
+
+- **REST**: every other signed-in route, a new one included, answers 403 with
+  `{"error":{"code":403,"message":…,"page":…,"reason":"account_closed"}}` and
+  the header `X-AgentRQ-Account-State: closed`. `/auth/user` adds
+  `"closed":{"message":…,"pages":[…]}`, and the web app goes to the first page.
+- **Agents and apps**: a tool call answers the message as a tool error, and so
+  does any other request but the few an MCP client needs to stay connected. No
+  app can be allowed in. A permission an agent is waiting for is neither given
+  nor refused.
+- **What runs by itself stops**: the live events, the terminal, the Chrome
+  extension, schedules, events, workflows, hooks and Slack. All of it starts
+  again once the account is open. A one-time schedule that fell due meanwhile
+  runs if that was less than a day before.
+
+The server holds the list in memory and reads it every 30 seconds, giving
+`List` 2 seconds. Call `Host.ClosedAccountsChanged` after opening an account:
+every instance then reads the list within seconds. While `List` fails or does
+not answer, the last list holds for 5 minutes, and then nobody is closed: an
+account is never closed by a failure.
+
+`Pages` are paths of the web app, without a query. A route `Open` names is open
+to closed accounts, so name only what the pages need. An add-on's own public
+routes (`PublicRoutes`) are nobody's session and are not asked about.
+
 ## Testing one
 
 These are for an add-on's tests:

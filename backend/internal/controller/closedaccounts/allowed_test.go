@@ -89,6 +89,7 @@ func TestCheck(t *testing.T) {
 		"no page":         {p: whole(func(p *Params) { p.Pages = nil }), want: "needs List, Message and Pages"},
 		"a relative page": {p: whole(func(p *Params) { p.Pages = []string{"billing"} }), want: "not a path of the web app"},
 		"another host":    {p: whole(func(p *Params) { p.Pages = []string{"/a", "//evil.example"} }), want: "not a path of the web app"},
+		"a query":         {p: whole(func(p *Params) { p.Pages = []string{"/settings?tab=a"} }), want: "not a path of the web app"},
 	} {
 		err := Check(c.p, c.first)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {

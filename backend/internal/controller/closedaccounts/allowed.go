@@ -75,7 +75,7 @@ func Check(p Params, first string) error {
 		return errors.New("ClosedAccounts needs List, Message and Pages")
 	}
 	for _, page := range p.Pages {
-		if !strings.HasPrefix(page, "/") || strings.HasPrefix(page, "//") {
+		if !strings.HasPrefix(page, "/") || strings.HasPrefix(page, "//") || strings.ContainsAny(page, "?#") {
 			return fmt.Errorf("ClosedAccounts names the page %q, which is not a path of the web app", page)
 		}
 	}
