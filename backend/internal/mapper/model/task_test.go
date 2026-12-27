@@ -246,9 +246,9 @@ func TestFromTaskModelToTaskEntityMovesBucketLinks(t *testing.T) {
 // A task must come back from its entity as the row it was: a field the two
 // mappers leave out is lost when a controller hands a task on.
 func TestTaskRoundTripKeepsTheRow(t *testing.T) {
-	// Rows of their own, worked out on a read or said by a write: the row has
-	// no column here.
-	own := map[string]bool{"Messages": true, "ToolCalls": true, "ToolCallCount": true, "ClosedCards": true}
+	// Rows of their own, worked out on a read, said by a write or asked of one:
+	// the row has no column here.
+	own := map[string]bool{"Messages": true, "ToolCalls": true, "ToolCallCount": true, "ClosedCards": true, "IfStatus": true, "IfNoneOngoing": true}
 	var want model.Task
 	v := reflect.ValueOf(&want).Elem()
 	for i := range v.NumField() {
