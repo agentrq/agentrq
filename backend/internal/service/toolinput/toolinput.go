@@ -59,10 +59,6 @@ var cutJSON = regexp.MustCompile(`^\{\s*("|$)|^(\[(\n\s*)?)+(["{\d]|$)|^"(\\.|[^
 
 var plainKey = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-// rightToLeft are runs of the letters that are written right to left, as
-// frontend/src/components/CodeText.js has them.
-var rightToLeft = regexp.MustCompile(`[\x{0590}-\x{08FF}\x{FB1D}-\x{FDFF}\x{FE70}-\x{FEFF}\x{10800}-\x{10FFF}\x{1E800}-\x{1EFFF}]+`)
-
 type argument struct {
 	name string
 	raw  json.RawMessage
@@ -81,11 +77,14 @@ func Read(tool, description, preview string) Input {
 	args, isObject := arguments(preview)
 	// Only what a shell takes as blank is cut off: a no-break space at the end of
 	// a file name is a part of it, and is written out.
+	sent := preview
 	switch preview = strings.Trim(preview, blanks); {
 	case isObject && len(args) == 0, preview == "", preview == "null":
 		in.Whole = false
 	case !isObject:
-		in.Label, in.Main, ran = "Input", Visible(preview), preview
+		// A carriage return is no blank to a shell, so it stays and is shown.
+		ran = strings.Trim(sent, " \t\n")
+		in.Label, in.Main = "Input", Visible(ran)
 		if !json.Valid([]byte(preview)) && (strings.HasSuffix(preview, "…") || cutJSON.MatchString(preview)) {
 			in.Whole = false
 		}
@@ -94,7 +93,7 @@ func Read(tool, description, preview string) Input {
 	}
 	// An agent may give what runs as its words, or in them ("shell · …"): joined
 	// into one line, a comment in it would seem to cover what follows.
-	if in.Agent == in.Main || in.Agent != "" && (in.Agent == oneLine(ran) || holds(in.Agent, ran)) {
+	if in.Agent != "" && in.says(in.Agent, ran) {
 		in.Agent = ""
 	}
 	in.Agent, _ = shorten(in.Agent, maxAgent)
@@ -104,9 +103,11 @@ func Read(tool, description, preview string) Input {
 // blanks are what a shell takes as blank at an end.
 const blanks = " \t\r\n"
 
-// holds reports whether words hold a command of several lines, joined into one.
-func holds(words, ran string) bool {
-	return strings.Contains(strings.Trim(ran, blanks), "\n") && strings.Contains(words, oneLine(ran))
+// says reports whether the agent's words only say what runs again: they are
+// it, or they hold a command of several lines joined into one.
+func (in *Input) says(words, ran string) bool {
+	return words == in.Main || words == oneLine(ran) ||
+		strings.Contains(strings.Trim(ran, blanks), "\n") && strings.Contains(words, oneLine(ran))
 }
 
 // fill answers what Main shows as it was sent.
@@ -125,10 +126,9 @@ func (in *Input) fill(args []argument, description string) (ran string) {
 		var s string
 		isText := json.Unmarshal(a.raw, &s) == nil && a.raw[0] == '"'
 		// Shown in full as the agent's words.
-		// Words that hold the command among others are not shown as words, so
-		// here they stay.
+		// Words that only say what runs are not shown as words, so here they stay.
 		repeated := isText && a.name == "description" && s == description && in.Agent != "" && len([]rune(in.Agent)) <= maxAgent &&
-			(in.Agent == oneLine(ran) || !holds(in.Agent, ran))
+			!in.says(in.Agent, ran)
 		if i == shown || repeated {
 			continue
 		}
@@ -270,38 +270,6 @@ func counted(n int, unit string) string {
 		unit += "s"
 	}
 	return thousands(n) + " " + unit
-}
-
-// Glance is what runs, for where there is little room: its first line, at most
-// most characters of it, how many lines follow, and that the agent sent only a
-// part when it did. "" when nothing was sent.
-func Glance(in Input, most int) string {
-	lines := strings.Split(cmp.Or(in.Main, in.Args), "\n")
-	for len(lines) > 0 && blankLine(lines[0]) {
-		lines = lines[1:]
-	}
-	for len(lines) > 0 && blankLine(lines[len(lines)-1]) {
-		lines = lines[:len(lines)-1]
-	}
-	if len(lines) == 0 {
-		return ""
-	}
-	first, _ := shorten(strings.TrimSpace(lines[0]), most)
-	// Each right to left word alone, or two of them are drawn in each other's
-	// place: "cp a b" reading as "cp b a".
-	first = rightToLeft.ReplaceAllString(first, "\u2068$0\u2069")
-	if more := len(lines) - 1; more > 0 {
-		first += " (and " + counted(more, "more line") + ")"
-	}
-	if !in.Whole {
-		first += " (not all of it)"
-	}
-	return first
-}
-
-// blankLine reports whether a line shows nothing but a Windows line end.
-func blankLine(s string) bool {
-	return strings.TrimSpace(strings.TrimSuffix(s, "⟨U+000D⟩")) == ""
 }
 
 // fitting is how many of n characters fit in rows lines.

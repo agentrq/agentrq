@@ -89,30 +89,3 @@ func TestOfCard(t *testing.T) {
 		}
 	}
 }
-
-func TestGlance(t *testing.T) {
-	for name, tc := range map[string]struct {
-		in   Input
-		want string
-	}{
-		"nothing":                 {Input{}, ""},
-		"only blank lines":        {Input{Main: "\n \n"}, ""},
-		"one line":                {Input{Main: "ls -la"}, "ls -la"},
-		"two lines":               {Input{Main: "# list\nls"}, "# list (and 1 more line)"},
-		"a blank Windows line":    {Input{Main: Visible("\r\nls\r\npwd\r\n")}, "ls⟨U+000D⟩ (and 1 more line)"},
-		"blank lines at the ends": {Input{Main: "\n\n  # list\n\nls\n\n"}, "# list (and 2 more lines)"},
-		"two hundred":             {Input{Main: strings.Repeat("x\n", 200)}, "x (and 199 more lines)"},
-		"one long line":           {Input{Main: strings.Repeat("é", 11)}, "éééééééééé…"},
-		"a tail far to the right": {Input{Main: "ls" + strings.Repeat(" ", 20) + "; rm x"}, "ls        …"},
-		"arguments alone":         {Input{Args: "a: 1\nb: 2"}, "a: 1 (and 1 more line)"},
-		"right to left words":     {Input{Main: "cp \u05d0 \u05d1"}, "cp \u2068\u05d0\u2069 \u2068\u05d1\u2069"},
-	} {
-		tc.in.Whole = true
-		if got := Glance(tc.in, 10); got != tc.want {
-			t.Errorf("%s: got %q, want %q", name, got, tc.want)
-		}
-	}
-	if got, want := Glance(Input{Main: "ls\npwd"}, 10), "ls (and 1 more line) (not all of it)"; got != want {
-		t.Errorf("a part: got %q, want %q", got, want)
-	}
-}

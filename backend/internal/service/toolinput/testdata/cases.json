@@ -783,6 +783,34 @@
     "agent": "",
     "whole": true
    }
+  },
+  {
+   "name": "a carriage return at the end is part of what runs",
+   "tool": "Run",
+   "description": "",
+   "preview": "cat report\r\n",
+   "want": {
+    "tool": "Run",
+    "label": "Input",
+    "main": "cat report⟨U+000D⟩",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "a description that is the command in one line stays an argument",
+   "tool": "Bash",
+   "description": "echo one echo two",
+   "preview": "{\"command\": \"echo one\\necho two\", \"description\": \"echo one echo two\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "echo one\necho two",
+    "args": "description: \"echo one echo two\"",
+    "agent": "",
+    "whole": true
+   }
   }
  ],
  "cuts": [

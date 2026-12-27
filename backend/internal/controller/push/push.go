@@ -349,17 +349,13 @@ func taskStatusPayload(basePath, wsName, workspaceIDStr string, t model.Task) pu
 	}
 }
 
-// replyPayload is an agent's message. An approval names the tool and the first
-// line of what will run, never the message's text: those are the agent's words.
+// replyPayload is an agent's message. An approval names the tool alone: the
+// message's text is the agent's description, which is not what will run.
 func replyPayload(basePath, workspaceIDStr string, t model.Task, m model.Message) pushPayload {
 	title, body := "Reply on: ", truncate(m.Text, 100)
 	if messageType(m) == "permission_request" {
 		title = "Approval needed: "
-		in := toolinput.OfCard(m.Metadata)
-		body = fmt.Sprintf("The agent asks to use %s. Open the task to see what will run.", truncate(in.Tool, 40))
-		if glance := toolinput.Glance(in, 100); glance != "" {
-			body = truncate(in.Tool, 40) + ": " + glance
-		}
+		body = fmt.Sprintf("The agent asks to use %s. Open the task to see what will run.", truncate(toolinput.OfCard(m.Metadata).Tool, 40))
 	}
 	return pushPayload{
 		Title: title + truncate(t.Title, 55),

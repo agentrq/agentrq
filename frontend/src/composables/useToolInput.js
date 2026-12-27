@@ -46,16 +46,18 @@ function shorten(text, most) {
 // Only what a shell takes as blank is cut off: String.trim would also take a
 // no-break space, which at the end of a file name is a part of it.
 const BLANKS = ' \t\r\n';
-function trimmed(text) {
+function trimmed(text, blanks = BLANKS) {
   let from = 0;
   let to = text.length;
-  while (from < to && BLANKS.includes(text[from])) from += 1;
-  while (to > from && BLANKS.includes(text[to - 1])) to -= 1;
+  while (from < to && blanks.includes(text[from])) from += 1;
+  while (to > from && blanks.includes(text[to - 1])) to -= 1;
   return text.slice(from, to);
 }
 
-// Whether words hold a command of several lines, joined into one.
-const holds = (words, ran) => trimmed(ran).includes('\n') && words.includes(oneLine(ran));
+// Whether the agent's words only say what runs again: they are it, or they hold
+// a command of several lines joined into one.
+const says = (words, main, ran) => words === main || words === oneLine(ran)
+  || (trimmed(ran).includes('\n') && words.includes(oneLine(ran)));
 
 function isJSON(text) {
   try {
@@ -125,7 +127,8 @@ export function readToolInput(metadata) {
   const md = metadata ?? {};
   const name = oneLine(md.toolName || md.tool_name || md.tool || '');
   const description = md.description || '';
-  const preview = trimmed(md.inputPreview || md.input_preview || md.args || '');
+  const sent = md.inputPreview || md.input_preview || md.args || '';
+  const preview = trimmed(sent);
   const tool = shorten(name, MAX_TOOL);
   const valid = isJSON(preview);
   const args = valid ? members(preview) : null;
@@ -138,8 +141,9 @@ export function readToolInput(metadata) {
     input.sent = false;
   } else if (!args) {
     input.label = 'Input';
-    ran = preview;
-    input.main = visible(preview);
+    // A carriage return is no blank to a shell, so it stays and is shown.
+    ran = trimmed(sent, ' \t\n');
+    input.main = visible(ran);
     if (!valid && (preview.endsWith('…') || CUT_JSON.test(preview))) input.sent = false;
   } else {
     const text = (key) => textOf(args, key);
@@ -149,10 +153,9 @@ export function readToolInput(metadata) {
       Object.assign(input, { label, main: visible(ran) });
     }
     // Shown in full as the agent's words.
-    // Words that hold the command among others are not shown as words, so here
-    // they stay.
+    // Words that only say what runs are not shown as words, so here they stay.
     const repeated = (k) => k === 'description' && text(k) === description && agent !== '' && shorten(agent, MAX_AGENT).whole
-      && (agent === oneLine(ran) || !holds(agent, ran));
+      && !says(agent, input.main, ran);
     const others = [...args.keys()].filter((k) => !(label && k === key));
     // The only argument is shown as one too.
     input.args = others.filter((k) => !repeated(k) || (!label && others.length === 1))
@@ -163,8 +166,7 @@ export function readToolInput(metadata) {
   input.whole = input.sent && tool.whole;
   // An agent may give what runs as its words, or in them ("shell · …"): joined
   // into one line, a comment in it would seem to cover what follows.
-  const repeats = agent !== '' && (agent === oneLine(ran) || holds(agent, ran));
-  input.agent = agent === input.main || repeats ? '' : shorten(agent, MAX_AGENT).text;
+  input.agent = agent !== '' && says(agent, input.main, ran) ? '' : shorten(agent, MAX_AGENT).text;
   return input;
 }
 

@@ -903,17 +903,8 @@ func TestProcessEvent_PermissionRequest_AgentNeedsInput_Notifies(t *testing.T) {
 	c.processEvent(context.Background(), messageEvent())
 }
 
-// The push of an approval shows the first line of what will run and how many
-// lines follow it.
-func TestReplyPayload_PermissionRequestOfACommand(t *testing.T) {
-	m := model.Message{Metadata: []byte(`{"type":"permission_request","toolName":"Bash","description":"Tidies up","inputPreview":"{\"command\":\"# tidy up\\nrm -rf build\\nls\"}"}`)}
-	if got := replyPayload("", "w", model.Task{ID: 5}, m).Body; got != "Bash: # tidy up (and 2 more lines)" {
-		t.Errorf("body %q", got)
-	}
-}
-
-// With no input, the push names the tool and says where to look: the agent's
-// description could be taken for what will run.
+// The push of an approval names the tool and says where its input is: the
+// agent's description could be taken for what will run.
 func TestReplyPayload_PermissionRequest(t *testing.T) {
 	m := model.Message{ID: 20, Text: "Lists files", Metadata: []byte(`{"type":"permission_request","toolName":"Bash","description":"Lists files"}`)}
 	got := replyPayload("", "w", model.Task{ID: 5, Title: "Fix bug"}, m)
@@ -952,5 +943,13 @@ func TestSaveSubscription_LongUserAgentFits(t *testing.T) {
 		UserAgent: strings.Repeat("ü", 400),
 	}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// A push shows on a locked phone: nothing the tool is given is in it.
+func TestReplyPayload_PermissionRequestShowsNoInput(t *testing.T) {
+	m := model.Message{Metadata: []byte(`{"type":"permission_request","toolName":"Bash","inputPreview":"{\\"command\\":\\"curl -u me:hunter2 https://x/storage/artifacts/ab\\"}"}`)}
+	if got := replyPayload("", "w", model.Task{ID: 5}, m).Body; strings.Contains(got, "hunter2") || strings.Contains(got, "artifacts") {
+		t.Errorf("the input is in the push: %q", got)
 	}
 }
