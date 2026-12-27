@@ -157,6 +157,15 @@ describe('SettingRow', () => {
     expect(describedBy(el.querySelector('input'))).toEqual(['Type a number.'])
   })
 
+  it('says how a setting stands beside its name, and to its control', () => {
+    const el = row({ name: 'smtp.port', note: 'Saved, waits for a restart' })
+    expect(q(el, 'setting-name').textContent).toBe('smtp.port · Saved, waits for a restart')
+    expect(describedBy(el.querySelector('input'))).toEqual(['· Saved, waits for a restart'])
+    const group = mount(() => h(SettingsCategory, { title: 'S3', name: 'ssl.s3', note: 'Saved, waits for a restart' }, () => 'rows')).querySelector('fieldset')
+    expect(q(group, 'setting-name').textContent).toBe('ssl.s3 · Saved, waits for a restart')
+    expect(describedBy(group)).toEqual(['· Saved, waits for a restart'])
+  })
+
   it('keeps a switch beside its label where the panel is narrow', () => {
     const columns = (props) => q(row(props), 'setting-row').className
     expect(columns({ beside: true })).toContain(' grid-cols-[minmax(0,1fr)_auto]')
