@@ -623,7 +623,7 @@ import { watchOverlays } from './composables/useOverlayOpen'
 import ProfileList from './components/ProfileList.vue'
 import { cacheTaskEvent, cacheToolCallEvent, connectCache, sharedCache } from './composables/useCachedTasks'
 import { forgetCachedTask } from './composables/useCacheStorage'
-import { countUnsent, forgetPerson } from './composables/useForgetPerson'
+import { countUnsent, forgetPerson, signedInHere, signedInLately } from './composables/useForgetPerson'
 import { forgetPersonState, onForgetPerson, personEpoch } from './utils/personState'
 import { cacheUser } from './composables/useLocalCache'
 import { SWEEP_INTERVAL_MS, sweepIfDue, whenIdle } from './composables/useCacheRetention'
@@ -1294,8 +1294,15 @@ watch(
 onMounted(() => {
   themeStore.init()
   loadProfiles()
-  // Nothing on a public page. Leaving it for the app loads (below).
-  loadUser()
+  // Nothing on a public page. Leaving it for the app loads (below). Somebody
+  // read as signed in here lately still is: their load does not wait to be
+  // told who they are.
+  const beside = !isLoginPage.value && signedInLately()
+  if (beside) loadShell()
+  loadUser({ beside })
+  // A session that ran out with no tab open is seen only by asking, and what
+  // this browser kept of theirs goes with it.
+  if (isPublicRoute() && !onAdminPage(router) && signedInHere()) fetchUser().catch(() => {})
   refreshExtensions()
   // The host disables an extension after three failures, with no navigation
   // involved — so its row and its key would otherwise stay on screen until the
@@ -1433,7 +1440,7 @@ onWebMCPChange(loadWorkspaces)
 
 const { unsubscribe: unsubscribePush } = usePushNotifications()
 
-const loadUser = async () => {
+const loadUser = async ({ beside = false } = {}) => {
   if (isLoginPage.value) return;
   const epoch = personEpoch()
   try {
@@ -1442,13 +1449,13 @@ const loadUser = async () => {
     if (epoch !== personEpoch()) return
     user.value = read
     // A locked server refuses everything that follows.
-    if (read?.license?.locked) return
+    if (read?.license?.locked) return stopShell()
     // The database is named for the signed-in user, so it cannot be opened
     // before we know who that is. Failing to open one is not an error worth
     // showing: the app reads from the network either way.
     if (user.value?.id) {
       // Only now that somebody is known to be signed in, and side by side.
-      loadShell()
+      if (!beside) loadShell()
       partsOn.value.forEach((p) => p.signedIn?.())
       loadTimeFormat()
       // Bare text the add-ons that are on recognise, such as an issue key, links to its page.
@@ -1460,6 +1467,8 @@ const loadUser = async () => {
       if (platformStore.isWeb) offerHomeScreen((message) => addToast(message, 'info', null, 0))
     }
   } catch (err) {
+    // Loaded beside a read that failed: they are sent to the login page.
+    if (!user.value) stopShell()
     console.error('Failed to fetch user:', err)
   }
 }

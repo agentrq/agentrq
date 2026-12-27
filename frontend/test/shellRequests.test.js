@@ -361,3 +361,154 @@ describe('signing in and out with no reload', () => {
     expect(count('acp-registry/agents')).toBe(1)
   })
 })
+
+// What the browser records of the last person read as signed in.
+function readAsSignedIn(msAgo = 0) {
+  localStorage.setItem('agentrq:signedIn', USER.id)
+  localStorage.setItem('agentrq:owner', USER.id)
+  localStorage.setItem('agentrq:signedInAt', String(Date.now() - msAgo))
+}
+const DAY = 24 * 60 * 60 * 1000
+
+/** Mounts at `path` without waiting for the first page, which a read may hold. */
+async function mountAt(path) {
+  vi.resetModules()
+  const { createAgentRQApp } = await import('../src/app')
+  const { createMemoryHistory } = await import('vue-router')
+  const history = createMemoryHistory()
+  history.replace(path)
+  ;({ app, router } = createAgentRQApp({ history }))
+  app.mount(document.body.appendChild(document.createElement('div')))
+  await settle()
+}
+
+describe('somebody read as signed in here within a day', () => {
+  beforeEach(() => {
+    server.session = server.refreshable = true
+    readAsSignedIn()
+  })
+
+  it('is loaded for beside the read of who they are', async () => {
+    server.override['auth/user'] = () => new Promise(() => {})
+
+    await mountAt('/settings')
+
+    expect(server.log).toEqual(expect.arrayContaining(['auth/user', 'workspaces', 'acp-registry/agents', 'events/stream']))
+  })
+
+  it('is loaded for once', async () => {
+    await open('/settings')
+
+    for (const load of ['auth/user', 'acp-registry/agents', 'events/stream']) expect(count(load), load).toBe(1)
+    expect(openStreams()).toHaveLength(1)
+    expect(rooms.signedIn).toHaveBeenCalled()
+  })
+
+  it('is waited for after more than a day', async () => {
+    readAsSignedIn(DAY + 1000)
+    server.override['auth/user'] = () => new Promise(() => {})
+
+    await mountAt('/settings')
+
+    expect(server.log).toEqual(['auth/user'])
+  })
+
+  it('has the time of the read recorded, and forgotten on signing out', async () => {
+    readAsSignedIn(DAY + 1000)
+    await open('/settings')
+    expect(Date.now() - Number(localStorage.getItem('agentrq:signedInAt'))).toBeLessThan(DAY)
+
+    await logOut()
+
+    expect(localStorage.getItem('agentrq:signedInAt')).toBeNull()
+    expect(openStreams()).toEqual([])
+  })
+
+  it('is not loaded for on a public page, which reads only who they are', async () => {
+    await open('/login')
+
+    expect([...server.log].sort()).toEqual(['auth/config', 'auth/user'])
+    expect(openStreams()).toEqual([])
+  })
+
+  it('is not asked about on the operator\'s pages', async () => {
+    await open('/admin/login')
+
+    expect(server.log).not.toContain('auth/user')
+  })
+
+  it('stops the loads where the session has ended all the same', async () => {
+    server.session = server.refreshable = false
+
+    await open('/settings')
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(count('POST auth/refresh')).toBe(1)
+    expect(openStreams()).toEqual([])
+    expect(localStorage.getItem('agentrq:signedInAt')).toBeNull()
+  })
+
+  it.each([
+    ['cannot tell who is signed in', async () => json(503, {})],
+    ['is locked', async () => json(200, { ...USER, license: { locked: true, message: 'locked' } })],
+  ])('stops the loads where the server %s', async (_, answering) => {
+    server.override['auth/user'] = answering
+
+    await open('/settings')
+
+    expect(openStreams()).toEqual([])
+  })
+})
+
+describe('a session that ran out with no tab open', () => {
+  it.each(['/login', '/signup'])('is cleared by %s, which asks only that once', async (path) => {
+    readAsSignedIn(3 * DAY)
+
+    await open(path)
+
+    expect([...server.log].sort()).toEqual(['POST auth/refresh', 'auth/config', 'auth/user'])
+    expect(localStorage.getItem('agentrq:signedIn')).toBeNull()
+    expect(openStreams()).toEqual([])
+
+    app.unmount()
+    server.log.length = 0
+    await open(path)
+
+    expect(server.log).toEqual(['auth/config'])
+  })
+
+  it('is kept for later where the server is not there', async () => {
+    readAsSignedIn(3 * DAY)
+    server.override['auth/user'] = () => Promise.reject(new TypeError('offline'))
+
+    await open('/login')
+
+    expect(localStorage.getItem('agentrq:signedIn')).toBe(USER.id)
+  })
+})
+
+// Signed in over somebody else with no sign-out, as a provider's sign-in in a
+// second tab does: a stream held since then is still the first person's.
+describe('a browser that was somebody else\'s', () => {
+  beforeEach(() => { server.session = server.refreshable = true })
+
+  it('has its streams reopened once who is signed in is read', async () => {
+    readAsSignedIn()
+    localStorage.setItem('agentrq:owner', 'u0')
+    localStorage.setItem('agentrq:signedIn', 'u0')
+
+    await open('/settings')
+
+    expect(streams.filter((s) => s.url.endsWith('events/stream'))).toHaveLength(2)
+    expect(openStreams()).toHaveLength(1)
+  })
+
+  it('has them left alone for the same person', async () => {
+    readAsSignedIn()
+
+    await open('/settings')
+
+    expect(streams.filter((s) => s.url.endsWith('events/stream'))).toHaveLength(1)
+  })
+})
+

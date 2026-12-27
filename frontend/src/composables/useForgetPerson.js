@@ -26,6 +26,11 @@ import { SIDE_PANEL_STORAGE_KEY } from './useSidePanel'
 export { OWNER_KEY }
 /** Who is signed in: what the other tabs watch. */
 export const SIGNED_IN_KEY = 'agentrq:signedIn'
+/** When they were last read as signed in. */
+export const SEEN_KEY = 'agentrq:signedInAt'
+// A session lasts two days from its renewal, which in use comes daily: within
+// a day of a read it still holds.
+const SESSION_SURE_MS = 24 * 60 * 60 * 1000
 
 export const UNSENT_PREFIX = 'agentrq:queued:'
 
@@ -159,6 +164,16 @@ export function countUnsent(storage = globalThis.localStorage) {
   return countUnsaved(storage) + (stored ?? 0)
 }
 
+/** Whether this browser still records somebody as signed in. */
+export function signedInHere(storage = globalThis.localStorage) {
+  return Boolean(attempt(() => storage.getItem(SIGNED_IN_KEY)))
+}
+
+/** Whether they were read as signed in too lately for their session to have run out. */
+export function signedInLately(storage = globalThis.localStorage) {
+  return signedInHere(storage) && Date.now() - Number(attempt(() => storage.getItem(SEEN_KEY))) < SESSION_SURE_MS
+}
+
 /** Who this tab shows, for telling a change in another tab from its own. */
 let tabPerson = null
 
@@ -183,6 +198,7 @@ export async function forgetPerson({ signedOut = false, userId, env = defaultEnv
     // The other tabs read the owner when they are told of the second.
     if (signedOut) env.storage.removeItem(OWNER_KEY)
     env.storage.removeItem(SIGNED_IN_KEY)
+    env.storage.removeItem(SEEN_KEY)
   })
   await Promise.all([
     forgetWorkerCaches(env),
@@ -196,8 +212,10 @@ export async function forgetPerson({ signedOut = false, userId, env = defaultEnv
  * Called with each user read, before a page draws them. Anything left by
  * somebody else goes: they may have never signed out, or their session may
  * have ended with no tab open to see it.
+ *
+ * `onOtherPerson` is called at once where this browser was somebody else's.
  */
-export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
+export async function noteSignedIn(user, { env = defaultEnv(), onOtherPerson } = {}) {
   const person = String(cacheUser(user) || user?.id || '')
   if (!person) return
   const shown = tabPerson
@@ -213,6 +231,7 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   if (takenOver) forgetPersonState({ gone: !!owner && owner !== person })
   if (owner !== person) {
     if (owner) {
+      onOtherPerson?.()
       forgetStorage(env, { gone: true })
       if (!takenOver) forgetInParts({ gone: true })
       await Promise.all([closeNotifications(env), markPushForDrop(env), tellShellToForgetAll(env.bridge)])
@@ -233,6 +252,7 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   // Each on its own: a full storage may take one. A name in place of another
   // always fits, as ids are of one length.
   for (const key of [OWNER_KEY, SIGNED_IN_KEY]) attempt(() => env.storage.setItem(key, person))
+  attempt(() => env.storage.setItem(SEEN_KEY, String(Date.now())))
   lastShown.ownerKept = browserOwner(env.storage) === person
 }
 
