@@ -7,8 +7,10 @@ package app
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -57,11 +59,20 @@ func stopping(a *App) <-chan error {
 // A job running when the server is told to stop is done before the server says
 // it has stopped, while there is still a database to finish on.
 func TestShutdownWaitsForTheRunningJob(t *testing.T) {
+	for name, reads := range map[string]func(*gorm.Statement) bool{
+		"the scheduler":                    func(s *gorm.Statement) bool { return slices.Contains(s.Vars, any("cron")) },
+		"the sweep of links left in Slack": func(s *gorm.Statement) bool { return s.Table == "slack_workspace_links" },
+	} {
+		t.Run(name, func(t *testing.T) { shutdownWaitsForTheJobThat(t, reads) })
+	}
+}
+
+func shutdownWaitsForTheJobThat(t *testing.T, reads func(*gorm.Statement) bool) {
 	reading, release := make(chan struct{}), make(chan struct{})
 	var held sync.Once
 	a, _ := appOnItsDatabase(t, func(db *gorm.DB) {
-		err := db.Callback().Query().After("gorm:query").Register("test:hold_the_scheduler", func(tx *gorm.DB) {
-			if slices.Contains(tx.Statement.Vars, any("cron")) {
+		err := db.Callback().Query().After("gorm:query").Register("test:hold_the_job", func(tx *gorm.DB) {
+			if reads(tx.Statement) {
 				held.Do(func() {
 					close(reading)
 					<-release
@@ -75,14 +86,14 @@ func TestShutdownWaitsForTheRunningJob(t *testing.T) {
 	select {
 	case <-reading:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the scheduler read no schedules")
+		t.Fatal("the job read nothing")
 	}
 
 	stopped := stopping(a)
 	select {
 	case <-stopped:
 		close(release)
-		t.Fatal("the server said it had stopped while the scheduler was still at work")
+		t.Fatal("the server said it had stopped while the job was still at work")
 	case <-time.After(500 * time.Millisecond):
 	}
 	close(release)
@@ -257,4 +268,80 @@ func TestShutdownEndsTheForwarderFirst(t *testing.T) {
 		t.Fatalf("Shutdown returned %v", err)
 	}
 	<-ended
+}
+
+// A Slack request is answered before it is handled, and Slack does not send it
+// again: one answered when the server is told to stop is handled, and what it
+// published with it, before the server says it has stopped.
+func TestShutdownHandlesAnAnsweredSlackRequest(t *testing.T) {
+	const thread = "1700000000.000100"
+	account, _ := strconv.ParseInt(testClusterAccount, 10, 64)
+	reading, release := make(chan struct{}), make(chan struct{})
+	var held sync.Once
+	cfg := testConfig(t)
+	slackOn(&cfg)
+	db, err := openMigratedDatabase(cfg.ConfigSvc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close(context.Background()) })
+	cfg.DB = db
+	seedSlack(t, db)
+	conn := db.Conn(context.Background())
+	for _, row := range []any{
+		&model.Task{ID: 4731, WorkspaceID: testSlackWorkspace, UserID: account, Title: "Done", Status: "completed", Assignee: "agent", CreatedBy: "human"},
+		&model.SlackTaskThread{TaskID: 4731, WorkspaceID: testSlackWorkspace, SlackChannelID: testSlackChannel, ThreadTS: thread},
+	} {
+		if err := conn.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := conn.Callback().Query().After("gorm:query").Register("test:hold_slack", func(tx *gorm.DB) {
+		if slices.Contains(tx.Statement.Vars, any(thread)) {
+			held.Do(func() {
+				close(reading)
+				<-release
+			})
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+
+	if code := slackMention(a, thread, "one more thing"); code != http.StatusOK {
+		t.Fatalf("the mention was answered %d", code)
+	}
+	select {
+	case <-reading:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the mention was not handled")
+	}
+	stopped := stopping(a)
+	select {
+	case <-stopped:
+		close(release)
+		t.Fatal("the server said it had stopped while a Slack request was being handled")
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(release)
+	if err := <-stopped; err != nil {
+		t.Fatalf("Shutdown returned %v", err)
+	}
+
+	var replies, counted int64
+	if err := conn.Model(&model.Message{}).Where("task_id = ? AND text = ?", 4731, "one more thing").Count(&replies).Error; err != nil {
+		t.Fatal(err)
+	}
+	if replies != 1 {
+		t.Errorf("the task has the reply %d times", replies)
+	}
+	if err := conn.Model(&model.Telemetry{}).Where("workspace_id = ?", testSlackWorkspace).Count(&counted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if counted == 0 {
+		t.Error("nothing the reply published was handled")
+	}
 }

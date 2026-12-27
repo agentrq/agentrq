@@ -299,6 +299,8 @@ type (
 		// of jobs is closed once one has.
 		stopJobs context.CancelFunc
 		jobs     []<-chan struct{}
+		// slackHandling are the Slack requests answered and still handled.
+		slackHandling *sync.WaitGroup
 		// cluster is nil unless cluster mode is on.
 		cluster *clusterNode
 		// lease holds the node number in cluster mode on Postgres; nil
@@ -829,7 +831,10 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
 	}
 	// Once a start, beside the requests: what an earlier release left.
-	recovery.Go("slack: removing the links of workspaces that are gone", func() { slackLinks.Sweep(appCtx) })
+	jobs = append(jobs, ending(func() {
+		defer recovery.Log("slack: removing the links of workspaces that are gone")
+		slackLinks.Sweep(jobsCtx)
+	}))
 
 	sendsNothing := access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait)
 	notificationSvc, err := notification.New(notification.Params{
@@ -1229,6 +1234,7 @@ func New(cfg Config) (*App, error) {
 	}
 	slackEvents := slackevents.New(slackevents.Params{Repository: slackeventsrepo.New(db)})
 	jobs = append(jobs, slackEvents.Start(jobsCtx))
+	slackHandling := &sync.WaitGroup{}
 	handlerslack.New(handlerslack.Params{
 		SlackCtrl: slackCtrl,
 		Events:    slackEvents,
@@ -1237,6 +1243,7 @@ func New(cfg Config) (*App, error) {
 		BaseURL:   cfg.App.BaseURL,
 		Mux:       mux,
 		Wrap:      slackOwner,
+		Handling:  slackHandling,
 	})
 	if cfg.Sentry.Enabled {
 		finalRouter = reportPanics(finalRouter)
@@ -1283,7 +1290,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel, stopJobs: stopJobs, jobs: jobs}, nil
+	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel, stopJobs: stopJobs, jobs: jobs, slackHandling: slackHandling}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1628,6 +1635,9 @@ func (a *App) stopWork(ctx context.Context) {
 	jobs := a.jobs
 	if a.questions != nil {
 		jobs = append(jobs, ending(a.questions.StopPolling))
+	}
+	if a.slackHandling != nil {
+		jobs = append(jobs, ending(a.slackHandling.Wait))
 	}
 	for _, done := range jobs {
 		select {

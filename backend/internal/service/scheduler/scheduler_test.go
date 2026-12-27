@@ -508,6 +508,7 @@ func TestAStoppedSchedulerFinishesTheMinuteItIsAt(t *testing.T) {
 			repo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), gomock.Any(), "notstarted").Times(tc.made).DoAndReturn(
 				func(work context.Context, _, _ int64, _ string) (bool, error) {
 					stop()
+					time.Sleep(50 * time.Millisecond) // for a grace of none to end
 					if work.Err() != nil {
 						t.Error("the work under way was cancelled")
 					}
@@ -521,5 +522,27 @@ func TestAStoppedSchedulerFinishesTheMinuteItIsAt(t *testing.T) {
 				t.Fatal("the scheduler did not say it had stopped")
 			}
 		})
+	}
+}
+
+// The time a stopping server gives its jobs runs from when it stops, not from
+// when the scheduler looks: held up by a slow read past it, the scheduler
+// starts no run that would go unannounced.
+func TestASchedulerHeldUpPastItsGraceStartsNoRun(t *testing.T) {
+	defer func(was time.Duration) { stopGrace = was }(stopGrace)
+	stopGrace = 20 * time.Millisecond
+	ctrl := gomock.NewController(t)
+	repo := mock_repo.NewMockRepository(ctrl)
+	ctx, stop := context.WithCancel(context.Background())
+	repo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").DoAndReturn(func(context.Context, string) ([]model.Task, error) {
+		stop()
+		time.Sleep(10 * stopGrace)
+		return []model.Task{{ID: 1, WorkspaceID: 10, UserID: 1, CronSchedule: "* * * * *"}}, nil
+	})
+
+	select {
+	case <-New(repo, mock_idgen.NewMockService(ctrl), eventbus.New(), nil).Start(ctx):
+	case <-time.After(10 * time.Second):
+		t.Fatal("the scheduler did not say it had stopped")
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -356,6 +357,44 @@ func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 		t.Errorf("permission = %+v, want %+v", permission, want)
 	}
 	logs.waitFor(t, "unknown action_id prefix")
+}
+
+// A request is answered before it is handled, and counted until it is.
+func TestHandlingCountsARequestUntilItIsHandled(t *testing.T) {
+	for name, send := range map[string]func(*fixture) (*http.Request, func()){
+		"an event": func(f *fixture) (*http.Request, func()) {
+			f.ctrl.events = make(chan slackctrl.SlackEventPayload)
+			return httptest.NewRequest(http.MethodPost, PathEvents, strings.NewReader(`{"type":"event_callback"}`)), func() { receive(t, f.ctrl.events) }
+		},
+		"a button": func(f *fixture) (*http.Request, func()) {
+			f.ctrl.approvals = make(chan slackctrl.SlackBlockAction)
+			return formRequest(PathInteractions, url.Values{"payload": {`{"type":"block_actions","actions":[{"action_id":"` + approvalPrefix + `x"}]}`}}),
+				func() { receive(t, f.ctrl.approvals) }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			f.mux = http.NewServeMux()
+			var handling sync.WaitGroup
+			New(Params{SlackCtrl: f.ctrl, SlackSvc: f.svc, TokenSvc: f.token, Mux: f.mux, Handling: &handling})
+			req, finish := send(f)
+			if rr := f.serve(req); rr.Code != http.StatusOK {
+				t.Fatalf("status = %d", rr.Code)
+			}
+			handled := make(chan struct{})
+			go func() {
+				defer close(handled)
+				handling.Wait()
+			}()
+			select {
+			case <-handled:
+				t.Error("nothing is counted while the request is handled")
+			case <-time.After(50 * time.Millisecond):
+			}
+			finish()
+			receive(t, handled)
+		})
+	}
 }
 
 func TestInteractionsIgnoresACardsLinkToTheTask(t *testing.T) {

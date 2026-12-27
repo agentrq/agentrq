@@ -78,7 +78,8 @@ var sites = map[string]site{
 	"internal/service/hookrunner acquire s.compile":       {via: "load"},
 	"internal/service/latencyaggregator Start func":       {via: "run backfill", n: 3}, // the third waits for both,
 	"internal/service/memq AddWorkers func":               {via: "processTaskWithRecovery"},
-	"internal/service/scheduler Start func":               {via: "tick"},
+	"internal/service/scheduler Start func":               {via: "tick", n: 2}, // the other only starts a timer,
+	"internal/service/scheduler Start end":                {plain: "cancels a context"},
 	"internal/service/server Run s.manageCertificates":    {via: "refreshCertificate"},
 	"internal/service/telemetryaggregator Start func":     {via: "runHourly"},
 
