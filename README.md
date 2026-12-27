@@ -446,7 +446,7 @@ It includes:
 - **Sign-in (authn):** Google, GitHub and any other OAuth2 or OpenID Connect provider.
 - **Authorization (authz):** every request is checked against the organization it belongs to.
 - **Webhooks:** a workspace's events, signed and sent to your own endpoints.
-- **Limits:** the admin decides how much an account may use. Coming with the next AgentRQ Pro release.
+- **Limits:** the admin decides how much an account may use.
 
 Run the `agentrq/agentrq-pro` image, then enter the key in the setup step or on the admin's License tab. See [Running it](https://github.com/agentrq/agentrq-pro#running-it).
 
