@@ -9,9 +9,12 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
@@ -43,7 +46,7 @@ func wantStops(t *testing.T, l *fakeLink, want ...int64) {
 
 func TestARequestOfATakenTaskIsRefused(t *testing.T) {
 	t.Run("no card, no rule, and the turn ends", func(t *testing.T) {
-		c := newCards(t, "ls")
+		c := newCards(t, "Bash")
 		takes(c.ps, "rejected", nil)
 		one := attachLink(c.ps, "one")
 		c.ask("one", bash("r", "ls"))
@@ -74,8 +77,8 @@ func TestARequestOfATakenTaskIsRefused(t *testing.T) {
 		c.ask("one", p)
 		c.want(t, 42, "pending")
 	})
-	t.Run("a task that cannot be read is asked for", func(t *testing.T) {
-		c := newCards(t)
+	t.Run("a task that cannot be read is asked for, past a rule", func(t *testing.T) {
+		c := newCards(t, "Bash")
 		takes(c.ps, "rejected", errors.New("away"))
 		attachLink(c.ps, "one")
 		c.ask("one", bash("r", "ls"))
@@ -116,7 +119,7 @@ func TestEndingTurns(t *testing.T) {
 		c := newCards(t)
 		takes(c.ps, "", nil)
 		one := attachLink(c.ps, "one")
-		serversOf(c.ps).EndTurn(ctx, 100, 42)
+		serversOf(c.ps).EndTurn(ctx, 100, "", 42)
 		c.ps.taken = nil
 		c.ps.EndTakenTurn(ctx, 42)
 		wantStops(t, one)
@@ -130,7 +133,7 @@ func TestEndingTurns(t *testing.T) {
 		c.ask("one", bash("r", "ls"))
 		takes(c.ps, "rejected", nil)
 		c.close(42, "rejected")
-		serversOf(c.ps).EndTurn(ctx, 100, 42)
+		serversOf(c.ps).EndTurn(ctx, 100, "", 42)
 		wantSent(t, one, "r=deny")
 		wantStops(t, one, 42)
 		c.want(t, 42, "deny")
@@ -138,30 +141,171 @@ func TestEndingTurns(t *testing.T) {
 			t.Errorf("rows say %q", got)
 		}
 	})
-	t.Run("an archived workspace's, held and open", func(t *testing.T) {
+	t.Run("an archived workspace's: held, on record and waited on", func(t *testing.T) {
 		for _, readErr := range []error{nil, errors.New("away")} {
 			c := newCards(t)
-			c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
-				if readErr != nil {
-					return nil, readErr
-				}
-				return []entity.Task{{ID: 43}, {ID: 42}}, nil
+			c.ask("gone", inTask(bash("g", "ls"), 43))
+			c.ps.agentSessions = &fakeSessions{fail: readErr, marked: []agentlink.MarkedTurn{{Turn: agentlink.CutTurn{TaskID: 60}}}}
+			one := attachLink(c.ps, "one")
+			one.queued = []int64{50, 60}
+			serversOf(c.ps).EndWorkspaceTurns(ctx, 100, "")
+			wantStops(t, one, 43, 50, 60)
+		}
+	})
+	t.Run("a message saved as the turn is ended is delivered after it", func(t *testing.T) {
+		c := newCards(t)
+		reading, release := make(chan struct{}), make(chan struct{})
+		c.ps.SetTaken(func(context.Context, int64) (int64, string, error) {
+			close(reading)
+			<-release
+			return 9, "rejected", nil
+		})
+		one := attachLink(c.ps, "one")
+		go c.ps.EndTakenTurn(ctx, 42)
+		<-reading
+		sent := make(chan struct{})
+		go func() {
+			defer close(sent)
+			c.ps.SendChannelNotification(ctx, 42, "do this instead")
+		}()
+		select {
+		case <-sent:
+			t.Error("the message did not wait")
+		case <-time.After(50 * time.Millisecond):
+		}
+		if tasks, _, _ := one.recorded(); len(tasks) != 0 {
+			t.Errorf("delivered %v before the stop", tasks)
+		}
+		close(release)
+		<-sent
+		if tasks, stops, _ := one.recorded(); len(tasks) != 1 || !slices.Equal(stops, []int64{42}) {
+			t.Errorf("delivered %v, stopped %v", tasks, stops)
+		}
+	})
+	t.Run("a question in a workspace archived elsewhere ends the turn", func(t *testing.T) {
+		c := newCards(t)
+		c.ps.SetWritableCheck(func(context.Context, bool) error { return entity.ErrWorkspaceArchived })
+		one := attachLink(c.ps, "one")
+		_, err := c.ps.AskHuman(ctx, 42, agentlink.Question{Message: "which?", Mode: "url", URL: "https://example.com", LinkID: "one"})
+		if !errors.Is(err, ErrWorkspaceArchived) {
+			t.Errorf("err = %v", err)
+		}
+		wantStops(t, one, 42)
+	})
+	t.Run("asked for at once, stopped once", func(t *testing.T) {
+		c := newCards(t)
+		takes(c.ps, "rejected", nil)
+		one := attachLink(c.ps, "one")
+		var all sync.WaitGroup
+		for range 8 {
+			all.Go(func() { c.ps.EndTakenTurn(ctx, 42) })
+		}
+		all.Wait()
+		if got := stopsOf(one); !slices.Equal(got, []int64{42}) {
+			t.Errorf("stopped %v", got)
+		}
+	})
+	t.Run("an archived workspace withdraws what an MCP agent waits on", func(t *testing.T) {
+		c := newCards(t)
+		session, log := withMCPSession(t, c.ps)
+		c.ps.sessionTasks[session] = 42
+		c.ask(session, bash("r", "ls"))
+		c.want(t, 42, "pending")
+		calls := c.ps.outstandingCalls(42)
+		serversOf(c.ps).EndWorkspaceTurns(ctx, 100, "")
+		for end := time.Now().Add(5 * time.Second); !strings.Contains(log.String(), "no person denied it") && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+		if !strings.Contains(log.String(), "no person denied it") {
+			t.Error("the agent was not told why")
+		}
+		c.want(t, 42, "cancelled")
+		if got := c.rowStatuses(); got != "cancelled" {
+			t.Errorf("rows say %q", got)
+		}
+		c.ps.withdrawArchived(ctx, calls[0]) // already closed
+	})
+	t.Run("a workspace with no server to make", func(t *testing.T) {
+		m := serversOf(newCards(t).ps)
+		m.EndTurn(ctx, 7, "", 42)
+		m.EndWorkspaceTurns(ctx, 7, "")
+	})
+}
+
+// closedAfter has the task taken from the read after the first n.
+func closedAfter(ps *WorkspaceServer, n int32, readErr error) {
+	var reads atomic.Int32
+	ps.SetTaken(func(context.Context, int64) (int64, string, error) {
+		switch {
+		case reads.Add(1) <= n:
+			return 0, "", nil
+		case readErr != nil:
+			return 0, "", readErr
+		}
+		return 9, "rejected", nil
+	})
+}
+
+// A close made on another server finds no card that is not posted yet.
+func TestACloseThatComesAsARequestIsAskedWins(t *testing.T) {
+	t.Run("before a rule's allow", func(t *testing.T) {
+		c := newCards(t, "Bash")
+		closedAfter(c.ps, 1, nil)
+		one := attachLink(c.ps, "one")
+		c.ask("one", bash("r", "ls"))
+		wantSent(t, one, "r=deny")
+		if got := c.rowStatuses(); got != "cancelled" {
+			t.Errorf("rows say %q", got)
+		}
+		wantStops(t, one, 42)
+	})
+	t.Run("a rule's allow whose second read fails", func(t *testing.T) {
+		c := newCards(t, "Bash")
+		closedAfter(c.ps, 1, errors.New("away"))
+		one := attachLink(c.ps, "one")
+		c.ask("one", bash("r", "ls"))
+		for end := time.Now().Add(5 * time.Second); len(sentTo(one)) == 0 && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+		wantSent(t, one, "r=deny")
+	})
+	t.Run("before the card", func(t *testing.T) {
+		c := newCards(t)
+		closedAfter(c.ps, 1, nil)
+		one := attachLink(c.ps, "one")
+		c.ask("one", bash("r", "ls"))
+		wantSent(t, one, "r=deny")
+		c.want(t, 42, "cancelled")
+		wantStops(t, one, 42)
+	})
+	t.Run("before a question's card", func(t *testing.T) {
+		c := newCards(t)
+		closedAfter(c.ps, 1, nil)
+		got, err := c.ps.askHuman(context.Background(), 42, "which?", map[string]any{}, time.Minute)
+		if err != nil || got.Action != "cancel" || !strings.Contains(got.Reason, "rejected") {
+			t.Errorf("answered %+v, %v", got, err)
+		}
+		c.want(t, 42, "cancel")
+	})
+	t.Run("allow all answers nothing of a task taken or unread", func(t *testing.T) {
+		for _, readErr := range []error{nil, errors.New("away")} {
+			c := newCards(t)
+			closedAfter(c.ps, 2, readErr)
+			getTask := c.ps.getTask
+			c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+				task, err := getTask(ctx, id)
+				task.AllowAllCommands = len(task.Messages) > 0 // switched on after the card
+				return task, err
 			}
 			one := attachLink(c.ps, "one")
-			one.queued = []int64{50, 42}
-			serversOf(c.ps).EndWorkspaceTurns(ctx, 100)
-			want := []int64{42, 43, 50}
-			if readErr != nil {
-				want = []int64{42, 50}
-			}
-			wantStops(t, one, want...)
+			c.ask("one", inTask(bash("r", "ls"), 42))
+			wantSent(t, one)
+			c.want(t, 42, "pending")
 		}
 	})
-	t.Run("no server here", func(t *testing.T) {
-		m := serversOf(newCards(t).ps)
-		for _, workspace := range []int64{7, 8} {
-			m.EndTurn(ctx, workspace, 42)
-			m.EndWorkspaceTurns(ctx, workspace)
-		}
-	})
+}
+
+func sentTo(l *fakeLink) []string {
+	_, _, verdicts := l.recorded()
+	return verdicts
 }

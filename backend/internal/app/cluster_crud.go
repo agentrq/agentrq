@@ -11,6 +11,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/mustafaturan/monoflake"
 )
 
 // homeCRUD runs a CRUD event's in-memory consumers, apply, on its account's
@@ -32,7 +33,7 @@ type supervisorListens interface {
 // turnEnder is the MCP manager, as a change made on another instance ends a
 // turn that runs here.
 type turnEnder interface {
-	EndTurn(ctx context.Context, workspaceID, taskID int64)
+	EndTurn(ctx context.Context, workspaceID int64, userID string, taskID int64)
 }
 
 // crudInMemory runs the CRUD consumers that hold state in this instance's
@@ -47,7 +48,7 @@ func crudInMemory(repo base.Repository, listens supervisorListens, servers inter
 		livestream.NotifyTaskListeners(ctx, repo, listens, event)
 		allowWhenAllowAll(ctx, servers, event)
 		if event.Action == entity.ActionTaskUpdate && event.StatusChanged {
-			servers.EndTurn(ctx, event.WorkspaceID, event.ResourceID)
+			servers.EndTurn(ctx, event.WorkspaceID, monoflake.ID(event.UserID).String(), event.ResourceID)
 		}
 		livestream.RefuseClosedTaskRequests(ctx, repo, servers, event)
 	}

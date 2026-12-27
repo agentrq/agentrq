@@ -30,8 +30,8 @@ func (ps *WorkspaceServer) SetTaken(read func(ctx context.Context, taskID int64)
 	ps.taken = read
 }
 
-// takenBy is SetTaken's read, 0 also for a task that cannot be read: it is
-// then treated as before, and an allow still waits on a person.
+// takenBy is SetTaken's read: below 0 for a task that cannot be read, whose
+// requests are then put to a person, past any rule.
 func (ps *WorkspaceServer) takenBy(ctx context.Context, taskID int64) (int64, string) {
 	if ps.taken == nil || taskID == 0 {
 		return 0, ""
@@ -39,23 +39,26 @@ func (ps *WorkspaceServer) takenBy(ctx context.Context, taskID int64) (int64, st
 	closing, status, err := ps.taken(ctx, taskID)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not read whether a task was taken from its agent")
-		return 0, ""
+		return -1, ""
 	}
 	return closing, status
 }
 
 // EndTakenTurn ends the agent's turn on a task, if a person took it from it.
 func (ps *WorkspaceServer) EndTakenTurn(ctx context.Context, taskID int64) {
+	// Held from the read to the stop, and passed by every message on its way
+	// to the agent: the stop never reaches what was sent after the close, and a
+	// closing is stopped once.
+	ps.endingMu.Lock()
+	defer ps.endingMu.Unlock()
 	closing, _ := ps.takenBy(ctx, taskID)
-	if closing == 0 {
+	if closing <= 0 || ps.ended[taskID] == closing {
 		return
 	}
-	ps.endedMu.Lock()
 	if ps.ended == nil {
 		ps.ended = make(map[int64]int64)
 	}
 	ps.ended[taskID] = closing
-	ps.endedMu.Unlock()
 	// A card the close refused keeps saying so: the Stop would call it
 	// cancelled.
 	for _, call := range ps.outstandingCalls(taskID) {
@@ -64,19 +67,18 @@ func (ps *WorkspaceServer) EndTakenTurn(ctx context.Context, taskID int64) {
 	ps.StopTask(ctx, taskID)
 }
 
+// awaitEnding returns once no turn is being ended. A message passes it before
+// it is delivered: whatever an ending then reads, it was saved first.
+func (ps *WorkspaceServer) awaitEnding() {
+	ps.endingMu.Lock()
+	defer ps.endingMu.Unlock()
+}
+
 // settleClosed is settleFromCard for a call the caller does not hold.
 func (ps *WorkspaceServer) settleClosed(ctx context.Context, call *permissionCall) {
 	call.lock(nil)
 	defer call.unlock()
 	ps.settleFromCard(ctx, call)
-}
-
-// endedHere reports whether the turn that ran as closing took the task was
-// ended here: a later one was started by words sent with the rejection.
-func (ps *WorkspaceServer) endedHere(taskID, closing int64) bool {
-	ps.endedMu.Lock()
-	defer ps.endedMu.Unlock()
-	return ps.ended[taskID] == closing
 }
 
 // endTurnLater ends a native agent's turn for a request it made, from under
@@ -90,13 +92,13 @@ func (ps *WorkspaceServer) endTurnLater(ctx context.Context, sessionID string, t
 
 // takenRefusalText says to an agent why its request got a no.
 func takenRefusalText(taskID int64, status, toolName string) string {
-	return fmt.Sprintf("Task %s was %s by the user, so the server refused the request to use %s. Stop working on that task.",
+	return fmt.Sprintf("Task %s was %s by the user, so the server refused the request to use %s. Stop working on that task. If this was for another task, reply on that one first and ask again.",
 		monoflake.ID(taskID).String(), status, toolName)
 }
 
 // refuseTaken answers a request made for a task a person took from its agent:
 // no, and no card. The caller has the call's lock.
-func (ps *WorkspaceServer) refuseTaken(ctx context.Context, call *permissionCall, taskID, closing int64, status string) {
+func (ps *WorkspaceServer) refuseTaken(ctx context.Context, call *permissionCall, taskID int64, status string) {
 	ps.markUnaskedRow(ctx, call, "cancelled")
 	call.answer, call.refused = entity.PermissionVerdict{Behavior: "deny"}, true
 	session, _ := ps.waitsOn(call)
@@ -109,10 +111,8 @@ func (ps *WorkspaceServer) refuseTaken(ctx context.Context, call *permissionCall
 		})
 	}
 	_ = ps.giveAnswer(ctx, call)
-	// Ended on the server the person was on, not this one: end it now.
-	if !ps.endedHere(taskID, closing) {
-		ps.endTurnLater(ctx, session, taskID, ps.EndTakenTurn)
-	}
+	// The person may have been on another server, which cannot reach this one.
+	ps.endTurnLater(ctx, session, taskID, ps.EndTakenTurn)
 }
 
 // EndWorkspaceTurns ends every turn of the workspace's agents, as it is
@@ -122,19 +122,44 @@ func (ps *WorkspaceServer) EndWorkspaceTurns(ctx context.Context) {
 	for _, link := range ps.agentLinks() {
 		tasks = append(tasks, link.Tasks()...)
 	}
-	if ps.listTasks != nil {
-		open, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}})
+	// A turn on record with nobody connected would be handed back later.
+	if ps.agentSessions != nil {
+		marked, err := ps.agentSessions.MarkedTurns(ctx)
 		if err != nil {
-			zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Msg("could not list the tasks of an archived workspace to stop")
+			zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Msg("could not list the turns of an archived workspace to stop")
 		}
-		for _, t := range open {
-			tasks = append(tasks, t.ID)
+		for _, m := range marked {
+			tasks = append(tasks, m.Turn.TaskID)
+		}
+	}
+	// What an MCP agent waits on is withdrawn: the Stop would call it denied by
+	// the person, and tell the agent nothing.
+	for _, call := range ps.callsWhere(func(*permissionCall) bool { return true }) {
+		if taskID, _ := ps.cardPlace(call); taskID != 0 {
+			tasks = append(tasks, taskID)
+		}
+		if !nativeRequest(call.p.RequestID) {
+			ps.withdrawArchived(ctx, call)
 		}
 	}
 	slices.Sort(tasks)
 	for _, taskID := range slices.Compact(tasks) {
 		ps.StopTask(ctx, taskID)
 	}
+}
+
+// withdrawArchived closes a waiting call's card and has the server refuse it.
+func (ps *WorkspaceServer) withdrawArchived(ctx context.Context, call *permissionCall) {
+	call.lock(nil)
+	defer call.unlock()
+	if call.end != callOpen {
+		return
+	}
+	if taskID, cardID := ps.cardPlace(call); cardID != 0 && ps.updateMessageMetadata != nil {
+		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled"})
+	}
+	ps.markUnaskedRow(ctx, call, "cancelled")
+	ps.refuseArchived(ctx, call)
 }
 
 // ownTool reports whether p asks to use a tool of this server.

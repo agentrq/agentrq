@@ -481,12 +481,13 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	}
 	// Before any rule or allow-all. This server's own tools stay as they are:
 	// refused, an agent could not take up its next task.
-	if closing, status := ps.takenBy(ctx, taskID); closing != 0 && !ps.ownTool(p) {
+	closing, status := ps.takenBy(ctx, taskID)
+	if closing > 0 && !ps.ownTool(p) {
 		ps.placeCall(call, taskID, 0)
-		ps.refuseTaken(ctx, call, taskID, closing, status)
+		ps.refuseTaken(ctx, call, taskID, status)
 		return false
 	}
-	if ps.autoAllows(p.AutoAllowName(), p.InputPreview) {
+	if closing >= 0 && ps.autoAllows(p.AutoAllowName(), p.InputPreview) {
 		ps.allowUnasked(ctx, call, taskID, client)
 		return false
 	}
@@ -498,7 +499,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		if cardID = openCard(task, p); cardID != 0 { // from before a restart
 			ps.placeCall(call, taskID, cardID)
 		}
-		if ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
+		if closing >= 0 && ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
 			ps.allowUnasked(ctx, call, taskID, client)
 			return false
 		}
@@ -518,6 +519,14 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 			"status":       "pending",
 		})
 		ps.placeCall(call, taskID, cardID)
+	}
+	// Closed on another server since it was read: that close found no card.
+	if closing, status := ps.takenBy(ctx, taskID); closing > 0 && !ps.ownTool(p) {
+		if cardID != 0 {
+			_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", "taskClosed": status})
+		}
+		ps.refuseTaken(ctx, call, taskID, status)
+		return false
 	}
 	// Its task may have closed or moved as the card was posted, or found: that
 	// found no request waiting on the card.
@@ -586,14 +595,23 @@ const autoAllowDelay = 100 * time.Millisecond
 func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCall, taskID int64, client clientIdentity) {
 	zlog.Info().Str("request_id", call.p.RequestID).Str("tool", call.p.ToolName).Int64("task_id", taskID).Msg("auto-allowing permission request")
 	call.answer, call.answeredAt = entity.PermissionVerdict{Behavior: "allow"}, time.Now()
-	ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", client)
 	if taskID != 0 {
 		call.row = ps.persistToolCall(ctx, taskID, call.p, "auto_allowed")
 		var err error
 		if call.closings, err = ps.closingsOf(ctx, taskID, time.Time{}); err != nil {
 			call.closings = -1 // as many as it never has: nobody can say that it is open
 		}
+		// Read after the count: a close since then changes it, and the allow is
+		// not given.
+		switch closing, status := ps.takenBy(ctx, taskID); {
+		case closing > 0 && !ps.ownTool(call.p):
+			ps.refuseTaken(ctx, call, taskID, status)
+			return
+		case closing < 0:
+			call.closings = -1
+		}
 	}
+	ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", client)
 	go func() {
 		defer recovery.Log("mcp: automatic verdict")
 		time.Sleep(autoAllowDelay)
@@ -1058,6 +1076,11 @@ func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, call *permission
 	}
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil || waitedForHuman(t, call.p.RequestID) || !ps.allowsAllCall(ctx, call, t) {
+		return
+	}
+	// Allow all does not outlast the task: none of it for one taken, or one
+	// that cannot be said not to be.
+	if closing, _ := ps.takenBy(ctx, taskID); closing != 0 {
 		return
 	}
 	if ps.answerCall(ctx, call, entity.PermissionVerdict{Behavior: "allow"}, verdictAutomatic) == nil {

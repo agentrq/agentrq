@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -18,12 +19,12 @@ import (
 
 type endedTurns []string
 
-func (e *endedTurns) EndTurn(_ context.Context, workspaceID, taskID int64) {
-	*e = append(*e, fmt.Sprintf("%d/%d", workspaceID, taskID))
+func (e *endedTurns) EndTurn(_ context.Context, workspaceID int64, userID string, taskID int64) {
+	*e = append(*e, fmt.Sprintf("%d/%s%d", workspaceID, userID, taskID))
 }
 
-func (e *endedTurns) EndWorkspaceTurns(_ context.Context, workspaceID int64) {
-	*e = append(*e, fmt.Sprint(workspaceID))
+func (e *endedTurns) EndWorkspaceTurns(_ context.Context, workspaceID int64, userID string) {
+	*e = append(*e, fmt.Sprintf("%d/%s", workspaceID, userID))
 }
 
 // A person who closes a task, or archives its workspace, ends the turns there.
@@ -34,8 +35,8 @@ func TestAPersonsCloseEndsTurns(t *testing.T) {
 		changed bool
 		want    []string
 	}{
-		{"rejected", true, []string{"1/10"}},
-		{"completed", true, []string{"1/10"}},
+		{"rejected", true, []string{"1/" + monoflake.ID(testUserID).String() + "10"}},
+		{"completed", true, []string{"1/" + monoflake.ID(testUserID).String() + "10"}},
 		{"completed", false, nil},
 		{"notstarted", true, nil},
 	} {
@@ -43,7 +44,7 @@ func TestAPersonsCloseEndsTurns(t *testing.T) {
 			e := newTestController(t)
 			var got endedTurns
 			e.controller.(*controller).turns = &got
-			updated := model.Task{ID: 10, WorkspaceID: 1, Status: c.status, StatusChanged: c.changed}
+			updated := model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID, Status: c.status, StatusChanged: c.changed}
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "blocked"}, nil)
 			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
@@ -59,7 +60,7 @@ func TestAPersonsCloseEndsTurns(t *testing.T) {
 		e := newTestController(t)
 		var got endedTurns
 		e.controller.(*controller).turns = &got
-		updated := model.Task{ID: 10, WorkspaceID: 1, Status: "rejected", StatusChanged: true}
+		updated := model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID, Status: "rejected", StatusChanged: true}
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 		e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "notstarted"}, nil)
 		e.idgen.EXPECT().NextID().Return(int64(100))
@@ -68,7 +69,7 @@ func TestAPersonsCloseEndsTurns(t *testing.T) {
 		if _, err := e.controller.RespondToTask(ctx, entity.RespondToTaskRequest{WorkspaceID: 1, TaskID: 10, Action: "reject", UserID: testUserIDStr}); err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(got, endedTurns{"1/10"}) {
+		if !slices.Equal(got, endedTurns{"1/" + monoflake.ID(testUserID).String() + "10"}) {
 			t.Errorf("ended %v", got)
 		}
 	})
@@ -82,7 +83,7 @@ func TestAPersonsCloseEndsTurns(t *testing.T) {
 		if err := e.controller.ArchiveWorkspace(ctx, entity.ArchiveWorkspaceRequest{ID: 1, UserID: testUserIDStr}); err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(got, endedTurns{"1"}) {
+		if !slices.Equal(got, endedTurns{"1/" + testUserIDStr}) {
 			t.Errorf("ended %v", got)
 		}
 	})

@@ -260,3 +260,33 @@ func TestARejectionWithWordsStartsATurnThatMayNotAct(t *testing.T) {
 		})
 	}
 }
+
+// A server that has not met the agent, as after a restart, still ends the turn
+// on record: left there, reopening would bring it back.
+func TestAServerThatNeverMetTheAgentEndsItsTurn(t *testing.T) {
+	ws := "/workspaces/" + b62(awayWorkspace)
+	for name, close := range map[string]func(*away) (string, string, string){
+		"rejected": func(a *away) (string, string, string) {
+			return http.MethodPost, a.path + "/respond", `{"response":{"action":"reject"}}`
+		},
+		"completed": func(a *away) (string, string, string) {
+			return http.MethodPatch, a.path + "/status", `{"status":{"value":"completed"}}`
+		},
+		"archived": func(*away) (string, string, string) { return http.MethodPost, ws + "/archive", "" },
+	} {
+		for _, onPostgres := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/postgres=%v", name, onPostgres), func(t *testing.T) {
+				a := newAway(t, onPostgres, 2, askToRun)
+				method, path, body := close(a)
+				if code, answer := a.other.Call(a.owner, method, path, body); code >= 300 {
+					t.Fatalf("answered %d %s", code, answer)
+				}
+				a.until("no turn is on record", func() bool {
+					var n int64
+					a.s.must(a.s.DB().Model(&model.TaskAgentSession{}).Where("id = ? AND turn_started_at IS NOT NULL", a.task.ID).Count(&n).Error)
+					return n == 0
+				})
+			})
+		}
+	}
+}

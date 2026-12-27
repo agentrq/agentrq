@@ -410,8 +410,9 @@ func TestANativeAgentsApprovalCountsWhileItsTaskIsOpen(t *testing.T) {
 							a.shows(k.card, k.row)
 							return
 						}
-						// Closing ends the turn, so reopening brings none of it back.
-						switch closed := name == "rejected" || name == "completed" || name == "completed and reopened"; {
+						// Closing and archiving end the turn, so undoing them brings none of
+						// it back.
+						switch closed := name == "rejected" || name == "completed" || name == "completed and reopened" || name == "archived and out again"; {
 						case servers == 1 || !closed:
 							a.back(k.no)
 						case kind == "question":

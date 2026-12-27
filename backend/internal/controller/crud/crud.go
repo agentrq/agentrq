@@ -37,9 +37,9 @@ type (
 	// closed a task of its own, and so keeps its turn, is for them to tell.
 	Turns interface {
 		// EndTurn is the person's Stop for a task they completed or rejected.
-		EndTurn(ctx context.Context, workspaceID, taskID int64)
+		EndTurn(ctx context.Context, workspaceID int64, userID string, taskID int64)
 		// EndWorkspaceTurns is EndTurn for every task of an archived workspace.
-		EndWorkspaceTurns(ctx context.Context, workspaceID int64)
+		EndWorkspaceTurns(ctx context.Context, workspaceID int64, userID string)
 	}
 
 	Params struct {

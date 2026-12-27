@@ -70,7 +70,7 @@ func (a *fakeAllower) AllowOutstandingRequests(_ context.Context, workspaceID, t
 	return 1
 }
 
-func (a *fakeAllower) EndTurn(_ context.Context, workspaceID, taskID int64) {
+func (a *fakeAllower) EndTurn(_ context.Context, workspaceID int64, _ string, taskID int64) {
 	if workspaceID == testCRUDWorkspace && taskID == testCRUDTask {
 		a.ended.Add(1)
 	}

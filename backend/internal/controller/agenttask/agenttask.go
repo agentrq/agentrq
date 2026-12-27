@@ -164,16 +164,17 @@ func (c Controller) Taken(ctx context.Context, taskID int64) (int64, string, err
 	if err != nil {
 		return 0, "", err
 	}
-	for _, r := range slices.Backward(rows) {
-		if r.ToState != model.TaskStateCompleted && r.ToState != model.TaskStateRejected {
-			continue
+	// The last one written: each server stamps the time with its own clock.
+	var last model.TaskStateTransition
+	for _, r := range rows {
+		if r.ID > last.ID && (r.ToState == model.TaskStateCompleted || r.ToState == model.TaskStateRejected) {
+			last = r
 		}
-		if r.ByWorkspaceID == c.workspaceID {
-			break
-		}
-		return r.ID, t.Status, nil
 	}
-	return 0, "", nil
+	if last.ID == 0 || last.ByWorkspaceID == c.workspaceID {
+		return 0, "", nil
+	}
+	return last.ID, t.Status, nil
 }
 
 // NextTask is the next task waiting for an agent going by names: one that
@@ -235,6 +236,17 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 	}
 	if m.Status == status {
 		return m, nil
+	}
+	// A task a person closed is theirs to reopen: moved by its agent, it would
+	// no longer read as taken from it.
+	if m.Status == "completed" || m.Status == "rejected" {
+		closing, was, err := c.Taken(ctx, taskID)
+		if err != nil {
+			return model.Task{}, err
+		}
+		if closing != 0 {
+			return model.Task{}, fmt.Errorf("the user %s this task, so only they can reopen it, as they do by writing in it", was)
+		}
 	}
 	m.Status = status
 

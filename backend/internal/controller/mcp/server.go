@@ -128,7 +128,7 @@ type WorkspaceServer struct {
 	closings           func(ctx context.Context, taskID int64, since time.Time) (int, error) // see SetClosings
 	taken              func(ctx context.Context, taskID int64) (int64, string, error)        // see SetTaken
 	ended              map[int64]int64                                                       // the closing each taken task's turn was ended at
-	endedMu            sync.Mutex
+	endingMu           sync.Mutex
 	workspaceNotes     WorkspaceNotesFunc
 	workspaceMission   WorkspaceNotesFunc
 	supervisor         func(context.Context) bool
@@ -812,6 +812,7 @@ func (ps *WorkspaceServer) IsAgentConnected() bool {
 // that matters — the poller — keeps offering the task until the agent takes it
 // and moves it to ongoing, rather than deciding from here whether it landed.
 func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID int64, content string, attachments ...entity.Attachment) {
+	ps.awaitEnding()
 	if ps.handOverWith(ctx, taskID) {
 		return
 	}
@@ -2201,12 +2202,12 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	// A new question is a change; one already up is only waited on.
 	if card == nil {
 		if err := ps.writable(ctx); err != nil {
+			// Archived on another server, unheard here.
+			ps.endTurnLater(ctx, link, taskID, func(ctx context.Context, taskID int64) { ps.StopTask(ctx, taskID) })
 			return elicitationResponse{}, err
 		}
-		if closing, status := ps.takenBy(ctx, taskID); closing != 0 {
-			if !ps.endedHere(taskID, closing) {
-				ps.endTurnLater(ctx, link, taskID, ps.EndTakenTurn)
-			}
+		if closing, status := ps.takenBy(ctx, taskID); closing > 0 {
+			ps.endTurnLater(ctx, link, taskID, ps.EndTakenTurn)
 			return cancelledWith(status), nil
 		}
 	}
@@ -2263,6 +2264,12 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	}
 	if closed != "" {
 		return cancelledWith(closed), nil
+	}
+	// Closed on another server since it was read: that close found no card.
+	if closing, status := ps.takenBy(ctx, taskID); card == nil && closing > 0 {
+		ps.closedAtWrite(ctx, taskID, msgID, map[string]any{"status": "cancel", "taskClosed": status})
+		ps.endTurnLater(ctx, link, taskID, ps.EndTakenTurn)
+		return cancelledWith(status), nil
 	}
 
 	select {

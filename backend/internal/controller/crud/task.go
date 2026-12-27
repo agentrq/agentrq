@@ -768,7 +768,7 @@ func stillOpenTask(status string) error {
 // endTurn ends the agent's turn on a task this write completed or rejected.
 func (c *controller) endTurn(ctx context.Context, t model.Task) {
 	if c.turns != nil && t.StatusChanged && stillOpenTask(t.Status) != nil {
-		c.turns.EndTurn(context.WithoutCancel(ctx), t.WorkspaceID, t.ID)
+		c.turns.EndTurn(context.WithoutCancel(ctx), t.WorkspaceID, monoflake.ID(t.UserID).String(), t.ID)
 	}
 }
 

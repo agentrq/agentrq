@@ -138,7 +138,9 @@ they archived, is taken from its agent** (`takenBy`: who closed it, never the
 status alone). Its turn ends as at Stop and a later request gets no card; other
 tasks are untouched, and writing in it wakes the agent. Without cluster mode an
 agent on another server stops only at its next request. After its **own**
-completion requests are still asked: agents go on working.
+completion requests are still asked: agents go on working. A close on another
+server finds nothing to close there: a rule, allow-all, a card and a question
+each read `takenBy` again after they write, and allow nothing if it fails.
 
 **An archived workspace is read-only for its agent too**: ask `ps.writable`
 before writing a question, a permission card, a memory or an approval, and

@@ -299,26 +299,20 @@ func (m *Manager) AllowOutstandingRequests(ctx context.Context, workspaceID, tas
 	return srv.AllowOutstandingRequests(ctx, taskID)
 }
 
-// EndTurn ends the agent's turn on a task a person took from it, on the
-// workspace's server if this instance runs one: a turn runs only there.
-func (m *Manager) EndTurn(ctx context.Context, workspaceID, taskID int64) {
-	if srv := m.running(workspaceID); srv != nil {
+// EndTurn ends the agent's turn on a task a person took from it. As Stop, it
+// makes the server if there is none yet: after a restart a turn is on record
+// with nobody connected, and left there it would be handed back.
+func (m *Manager) EndTurn(ctx context.Context, workspaceID int64, userID string, taskID int64) {
+	if srv := m.Get(workspaceID, userID); srv != nil {
 		srv.EndTakenTurn(ctx, taskID)
 	}
 }
 
 // EndWorkspaceTurns is EndTurn for every task of an archived workspace.
-func (m *Manager) EndWorkspaceTurns(ctx context.Context, workspaceID int64) {
-	if srv := m.running(workspaceID); srv != nil {
+func (m *Manager) EndWorkspaceTurns(ctx context.Context, workspaceID int64, userID string) {
+	if srv := m.Get(workspaceID, userID); srv != nil {
 		srv.EndWorkspaceTurns(ctx)
 	}
-}
-
-// running is the workspace's server if there is one here, else nil.
-func (m *Manager) running(workspaceID int64) *WorkspaceServer {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.servers[workspaceID]
 }
 
 // SupportsStop reports whether anything connected to the workspace can be asked

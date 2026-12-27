@@ -438,7 +438,7 @@ func (c *controller) ArchiveWorkspace(ctx context.Context, req entity.ArchiveWor
 	updated, err := c.repository.ArchiveWorkspace(ctx, m)
 	if err == nil {
 		if c.turns != nil {
-			c.turns.EndWorkspaceTurns(context.WithoutCancel(ctx), updated.ID)
+			c.turns.EndWorkspaceTurns(context.WithoutCancel(ctx), updated.ID, req.UserID)
 		}
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionWorkspaceUpdate,
