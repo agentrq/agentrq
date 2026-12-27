@@ -350,14 +350,19 @@ func (ps *WorkspaceServer) hears(ctx context.Context, v *unheardVerdict) {
 	if v.cardID == 0 {
 		return
 	}
+	if !held && !refused {
+		return
+	}
+	c := ps.cardNow(ctx, v.taskID, v.cardID)
 	if refused {
-		_ = ps.patchMessage(ctx, v.taskID, v.cardID, map[string]any{"status": v.refusal(), messageMetadataHeld: nil})
+		update := map[string]any{messageMetadataHeld: nil}
+		if c.Status == "" || permits(c.Status) {
+			update["status"] = v.refusal()
+		}
+		_ = ps.patchMessage(ctx, v.taskID, v.cardID, update)
 		return
 	}
-	if !held {
-		return
-	}
-	if c := ps.cardNow(ctx, v.taskID, v.cardID); c.Status != "" && c.Status != v.card {
+	if c.Status != "" && c.Status != v.card {
 		// Closed, or stopped, once it was on its way: the agent has it all the same.
 		_ = ps.patchMessage(ctx, v.taskID, v.cardID, map[string]any{"status": v.card, messageMetadataHeld: nil, messageMetadataClosed: nil})
 		return

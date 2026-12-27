@@ -170,7 +170,7 @@ func TestACardSaysThatItsAnswerIsKept(t *testing.T) {
 	call := &permissionCall{p: bash("req-1", "ls")}
 	v := &unheardVerdict{taskID: 42, cardID: cs.msgs[42][0].ID, call: call, heard: make(chan struct{})}
 	r.ps.unheard = []*unheardVerdict{v}
-	if r.ps.awaitHeard(call) != v {
+	if r.ps.awaitHeard(context.Background(), call) != v {
 		t.Fatal("not to be kept")
 	}
 	_ = r.ps.patchMessage(context.Background(), 42, v.cardID, map[string]any{messageMetadataHeld: true})
@@ -182,7 +182,7 @@ func TestACardSaysThatItsAnswerIsKept(t *testing.T) {
 	v = &unheardVerdict{taskID: 42, cardID: 1, call: call, heard: make(chan struct{})}
 	r.ps.unheard = []*unheardVerdict{v}
 	time.AfterFunc(heardAtOnce/5, func() { r.ps.forgetVerdicts(func(*unheardVerdict) bool { return true }) })
-	if r.ps.awaitHeard(call) != nil {
+	if r.ps.awaitHeard(context.Background(), call) != nil {
 		t.Error("kept, though nobody waits for it")
 	}
 }
