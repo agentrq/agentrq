@@ -1,0 +1,69 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package hook
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
+)
+
+// A closed account's hook URL refuses, and what it took before waits as it is
+// until the account is open: queued, or routed and not yet published.
+func TestAClosedAccountsHooksWait(t *testing.T) {
+	ctx := context.Background()
+	for name, routed := range map[string]bool{"a queued delivery": false, "a routed one": true} {
+		t.Run(name, func(t *testing.T) {
+			f := qSetup(t)
+			closed := false
+			f.ctl().closed = func(userID int64) bool { return closed && userID == user }
+			f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
+			id := f.receive(t)
+			waiting := model.HookDeliveryQueued
+			if routed {
+				// Routed, its publish put off.
+				f.events.getErr = errors.New("boom")
+				f.ctl().drain(ctx)
+				f.events.getErr = nil
+				*f.clock = f.clock.Add(backoff[0])
+				waiting = model.HookDeliveryRouted
+			}
+			attempts := f.delivery(t, id).Attempts
+
+			closed = true
+			var refused *entity.HookError
+			if _, err := f.c.Receive(ctx, f.incoming(f.token)); !errors.As(err, &refused) || refused.Kind != entity.HookForbidden {
+				t.Errorf("received: %v", err)
+			}
+			// Without the token nothing is said of the account.
+			if _, err := f.c.Receive(ctx, f.incoming("wrong")); !errors.Is(err, base.ErrNotFound) {
+				t.Errorf("a wrong token: %v", err)
+			}
+			// As often as it is looked at.
+			for range 2 {
+				f.ctl().drain(ctx)
+				d := f.delivery(t, id)
+				if d.Status != waiting || d.Attempts != attempts || !d.NextAttemptAt.Equal(f.clock.Add(closedWait)) || d.Request == nil && !routed {
+					t.Fatalf("closed, and the delivery is %+v", d)
+				}
+				*f.clock = f.clock.Add(closedWait)
+			}
+			if events, _ := f.published(); len(events) != 0 || f.tasks(t) != 0 {
+				t.Fatalf("published for a closed account: %v", events)
+			}
+
+			closed = false
+			f.ctl().drain(ctx)
+			if d := f.delivery(t, id); d.Status != model.HookDeliveryPublished {
+				t.Errorf("open again, and the delivery is %+v", d)
+			}
+		})
+	}
+}
