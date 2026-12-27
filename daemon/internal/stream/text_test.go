@@ -63,6 +63,9 @@ func TestTextIsTheLastLinesCut(t *testing.T) {
 	if !strings.HasSuffix(got, "the end") || strings.Count(got, "\n") != screenLines-1 {
 		t.Errorf("Text() = %d lines, ends %q", strings.Count(got, "\n")+1, got[max(0, len(got)-20):])
 	}
+	if got := plain([]string{"above", strings.Repeat("─", 8), "below"}, 5, 100, true); got != "above\nbelow" {
+		t.Errorf("a rule was taken: %q", got)
+	}
 	if got := plain([]string{strings.Repeat("é", 100)}, 5, 11, false); got != "ééééé" {
 		t.Errorf("cut = %q", got)
 	}

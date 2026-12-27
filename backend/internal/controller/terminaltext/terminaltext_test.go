@@ -316,3 +316,16 @@ func TestAClosedOrAbsentStoreHoldsNothing(t *testing.T) {
 		t.Error("a nil store answered")
 	}
 }
+
+// A screen with no question, and one that goes while it is being asked about.
+func TestAnotherAccountsScreensAndAGoneOneAreLeftAlone(t *testing.T) {
+	s, _ := newStore(t, Params{})
+	s.Screen(t.Context(), owner, laptop, 500, "bye")
+	s.mu.Lock()
+	s.capScreensLocked(other)
+	s.mu.Unlock()
+	s.recheck(t.Context(), 999)
+	if s.count() != 1 {
+		t.Errorf("held %d", s.count())
+	}
+}

@@ -197,6 +197,18 @@ func TestAStopResultReachesTheStop(t *testing.T) {
 	}
 }
 
+// A screen that cannot be read costs nothing but itself.
+func TestAnUnreadableScreenIsLeftOut(t *testing.T) {
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), &recordedState{}, nil, nil, nil)
+	f, err := wire.ControlFrame(wire.Control{Op: wire.OpSessionScreen, Body: []byte(`[]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handle(context.Background(), &machine.Session{}, f); err != nil {
+		t.Errorf("handled with %v", err)
+	}
+}
+
 func controlFrame(t *testing.T, st wire.SessionState) wire.Frame {
 	t.Helper()
 	b, err := json.Marshal(st)
