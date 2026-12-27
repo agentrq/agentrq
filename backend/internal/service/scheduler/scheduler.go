@@ -60,12 +60,12 @@ func (s *scheduler) Start(ctx context.Context) {
 }
 
 func (s *scheduler) tick(ctx context.Context) {
+	defer recovery.Log("scheduler: reading the schedules")
 	s.tickAt(ctx, time.Now().UTC().Truncate(time.Minute))
 }
 
 // tickAt runs the schedules at the minute now.
 func (s *scheduler) tickAt(ctx context.Context, now time.Time) {
-	defer recovery.Log("scheduler: reading the schedules")
 	crons, err := s.repo.SystemListTasksByStatus(ctx, "cron")
 	if err != nil {
 		zlog.Error().Err(err).Msg("scheduler: failed to list crons")
