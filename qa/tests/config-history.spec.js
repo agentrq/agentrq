@@ -21,19 +21,14 @@ test('a config save keeps the version it replaces, and a rollback puts it back',
   // A server this suite reuses has versions already.
   const { currentVersion: first } = await read(HISTORIES)
 
-  const refused = await page.request.put(`${CONFIGS}/smtp`, { data: { value: { ...(await smtp()), host: 'nowhere' } } })
-  expect(refused.status(), 'a save without a reason').toBe(422)
-
   const shot = (name) => page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
   await page.goto('/admin/config')
   await page.getByTestId('config-tab-smtp').click()
+  await expect(page.getByTestId('config-reason')).toHaveCount(0)
   await page.getByTestId('config-smtp.host').fill('relay.example.com')
-  await page.getByTestId('config-save').click()
-  await expect(page.getByTestId('config-reason')).toBeFocused()
-  await expect(page.getByTestId('config-reason-confirm')).toBeDisabled()
   await page.getByTestId('config-reason').fill('Move mail to the new relay')
   await shot('reason')
-  await page.getByTestId('config-reason-confirm').click()
+  await page.getByTestId('config-save').click()
   await expect(page.getByText('Saved SMTP.')).toBeVisible()
   expect((await smtp()).host).toBe('relay.example.com')
 
@@ -55,8 +50,17 @@ test('a config save keeps the version it replaces, and a rollback puts it back',
   await page.getByTestId('config-tab-smtp').click()
   await expect(page.getByTestId('config-smtp.host')).toHaveValue(host)
 
+  // A save without a reason goes through at once, and the history says so.
+  await page.getByTestId('config-smtp.host').fill('relay2.example.com')
+  await page.getByTestId('config-save').click()
+  await expect(page.getByText('Saved SMTP.').last()).toBeVisible()
+  await expect.poll(async () => (await smtp()).host).toBe('relay2.example.com')
   await page.getByTestId('config-tab-history').click()
-  await expect(row).toBeVisible()
+  await expect(row).toContainText('No reason given')
+  await row.getByTestId('config-rollback').click()
+  await page.getByTestId('config-reason-confirm').click()
+  await expect(row).toContainText('[ROLLBACK] No reason given')
+  expect((await smtp()).host ?? '').toBe(host)
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.evaluate(() => localStorage.setItem('theme', 'dark'))
   await page.reload()
@@ -70,4 +74,25 @@ test('a config save keeps the version it replaces, and a rollback puts it back',
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(row).toBeVisible()
   await shot('history-phone')
+
+  // On a phone the reason is a row of its own, and covers no setting typed in.
+  await page.getByTestId('config-tab-select').selectOption('smtp')
+  const fields = page.locator('input[data-test^="config-smtp."][type="text"]')
+  for (let i = 0; i < await fields.count(); i++) {
+    const field = fields.nth(i)
+    // As low as it can be typed in: right above the bar.
+    await field.evaluate((el) => {
+      const pane = el.closest('[data-test="config-panel"]')
+      const bar = pane.querySelector('[data-test="sticky-actions"]')
+      pane.scrollBy(0, el.getBoundingClientRect().bottom - bar.getBoundingClientRect().top)
+      el.focus({ preventScroll: true })
+    })
+    await page.keyboard.type('x')
+    await expect(page.getByTestId('config-reason')).toBeVisible()
+    const box = await field.boundingBox()
+    const bar = await page.getByTestId('sticky-actions').boundingBox()
+    expect(box.y + box.height, `${await field.getAttribute('data-test')} above the bar`).toBeLessThanOrEqual(bar.y)
+    if (i === 0) await shot('reason-phone-dark')
+    await page.getByTestId('config-reset').click()
+  }
 })
