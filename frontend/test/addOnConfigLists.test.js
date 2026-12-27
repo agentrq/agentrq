@@ -210,6 +210,50 @@ describe('a list an add-on describes', () => {
     expect(document.activeElement).toBe(field(el, 'sources.1.host'))
   })
 
+  it('opens it on the way back when another tab was open as the refusal came', async () => {
+    const blocks = [
+      { key: 'mirrors', value: { sources: [source('one'), source('two')] }, addon: { name: 'mirrors' } },
+      { key: 'smtp', value: { host: 'h' } },
+    ]
+    serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: blocks }, 200]],
+      [`PUT ${CONFIGS}/mirrors`]: [[{ error: { message: 'mirrors.sources[1].host: it must be set', code: 422 } }, 422]],
+    })
+    const el = await mount(AdminConfigView)
+    await click(q(el, 'config-tab-mirrors'))
+    await type(field(el, 'sources.0.label'), 'changed')
+    q(el, 'config-save').click()
+    const answered = fetch
+    let answer
+    vi.stubGlobal('fetch', vi.fn((...call) => new Promise((done) => { answer = () => done(answered(...call)) })))
+    await giveReason()
+    await click(q(el, 'config-tab-smtp'))
+    answer()
+    await settle()
+    expect(q(el, 'config-error').textContent).toContain('TWO, Host: it must be set.')
+    await click(q(el, 'config-tab-mirrors'))
+    expect(shut(el)).toEqual([true, false])
+    expect(marked(el)).toEqual(['config-mirrors.sources.1.host'])
+  })
+
+  it.each([
+    ['', { sources: [source('one'), source('two')] }, 'sources.1.iconUrl'],
+    [', in a group of it too', { nested: [{ id: 'f', name: 'F' }, { id: 'g', name: 'G', auth: { iconUrl: '' } }] }, 'nested.1.auth.iconUrl'],
+  ])('opens an entry closed while its icon was uploading when that fails%s', async (_, value, path) => {
+    const { el } = await open(value)
+    let refuse
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((_, no) => { refuse = no })))
+    const input = q(el, `config-upload-mirrors.${path}`).querySelector('input')
+    Object.defineProperty(input, 'files', { value: [new File(['x'], 'a.png', { type: 'image/png' })] })
+    input.dispatchEvent(new Event('change'))
+    await nextTick()
+    expect(shut(el)).toEqual([true, true])
+    refuse(new Error('the icon must be a PNG'))
+    await settle()
+    expect(shut(el)).toEqual([true, false])
+    expect(q(el, 'config-upload-error').textContent).toBe('the icon must be a PNG')
+  })
+
   it('keeps the mark of a refused save on its own entry, however the list changes', async () => {
     const same = ['one', 'two', 'three'].map((id) => source(id, { host: '' }))
     const el = await refusedFor(same, 'mirrors.sources[1].host: "" is not valid: it must be set')
