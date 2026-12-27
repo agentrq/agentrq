@@ -271,6 +271,32 @@ describe('a list an add-on describes', () => {
     expect(q(el, 'field-error')).toBeNull()
   })
 
+  it.each([
+    ['marks the entry that was refused, though its list changed while the save ran', 0, ['config-mirrors.sources.0.host']],
+    ['only says it once the entry is gone', 1, []],
+  ])('%s', async (_, gone, marks) => {
+    const block = { key: 'mirrors', value: { sources: ['one', 'two', 'three'].map((id) => source(id, { host: '' })) }, addon: { name: 'mirrors' } }
+    serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [block] }, 200]],
+      [`PUT ${CONFIGS}/mirrors`]: [[{ error: { message: 'mirrors.sources[1].host: it must be set', code: 422 } }, 422]],
+    })
+    const el = await mount(AdminConfigView)
+    await click(q(el, 'config-tab-mirrors'))
+    await type(field(el, 'sources.2.label'), 'changed')
+    q(el, 'config-save').click()
+    const answered = fetch
+    let answer
+    vi.stubGlobal('fetch', vi.fn((...call) => new Promise((done) => { answer = () => done(answered(...call)) })))
+    await giveReason()
+    await click(qa(el, 'config-list-remove')[gone])
+    answer()
+    await settle()
+    await nextTick()
+    expect(q(el, 'config-error').textContent.trim()).toBe('Mirroring, TWO, Host: it must be set.')
+    expect(marked(el)).toEqual(marks)
+    if (marks.length) expect(document.activeElement).toBe(field(el, 'sources.0.host'))
+  })
+
   it('orders a group inside a list entry as the add-on says, by a path with no positions', async () => {
     const { el } = await open({ nested: [{ id: 'g', name: 'G', auth: { apiKey: '', extra: '', user: '' } }] })
     const ids = [...q(el, 'config-group').querySelectorAll('input[id]')].map((i) => i.id.split('.').at(-1))
