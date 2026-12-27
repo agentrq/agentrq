@@ -139,6 +139,8 @@ long query is not cut: its database still acknowledges. Set `tcp_user_timeout`
 (milliseconds, or with a unit) in the DSN to change the 30 seconds, or `0` for
 the system's own. The database is sent the value too, so a pooler such as
 PgBouncer has to be told to ignore it (`ignore_startup_parameters`).
+The same limit bounds connecting, however long `connect_timeout` is, and off
+Linux only `0` changes what is waited.
 
 **When Postgres refuses a connection** (`sorry, too many clients already`), a
 request that needed a new one fails with `500`, and the server log names the
