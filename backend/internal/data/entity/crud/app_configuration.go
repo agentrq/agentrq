@@ -41,6 +41,10 @@ type AppConfiguration struct {
 	// the region's own, on the app block of a server in a region. Empty
 	// otherwise, where the default is what it says.
 	DefaultBaseURL string
+	// WaitsForRestart names the settings stored that the server asked does
+	// not use until it restarts, by dotted path within the block; never their
+	// values. Nil where it is not known.
+	WaitsForRestart []string
 	// AddOn is the add-on that reads the block; nil for the server's own.
 	AddOn *AppConfigurationAddOn
 }

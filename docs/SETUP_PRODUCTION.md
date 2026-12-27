@@ -38,7 +38,10 @@ A change there can be given a reason, and the whole config as it was before is
 kept, encrypted alike, in the `_app_configuration_histories` table: the last 25
 versions, each with when, by which admin and, if they said, why it was replaced. The **History**
 tab lists them and rolls one back, which is a new version itself and also takes
-effect at the next restart. A script saves a block with `PUT /admin/v1/configurations/<block>` and
+effect at the next restart. The page marks each saved setting the server does not
+use yet, and `GET /admin/v1/configurations` names them in each block's
+`waitsForRestart`. With several instances each answers for itself, so restart
+every one. A script saves a block with `PUT /admin/v1/configurations/<block>` and
 `{"value": {...}, "reason": "..."}`, where `reason` may be left out.
 Add the block's `revision` from `GET /admin/v1/configurations` to have the save
 refused if the block has changed since. Without it, a setting an add-on took
