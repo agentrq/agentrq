@@ -14,7 +14,7 @@ import (
 // A task made as its agent connects is offered to it and pushed, in other words:
 // the second must not wait in the queue and run as a turn of its own.
 func TestATaskOfferedAndPushedRunsOnce(t *testing.T) {
-	offered := agentlink.WithTaskOffer(context.Background())
+	offered := agentlink.WithTaskOffer(context.Background(), "do it")
 	rec := &recorder{}
 	a := startAgent(t, rec)
 	l := a.readyAsking(rec)
@@ -44,6 +44,14 @@ func TestTheQueueDropsOnlyASecondOfferItStillHolds(t *testing.T) {
 	q.deliver(1, "another message", "", []int64{6})
 	if offer("the task, a third time") != 0 {
 		t.Fatal("taken again after a message")
+	}
+	edited := delivery{taskID: 1, content: "the task, edited", offer: true, brief: "another thing"}
+	if q.queue(edited) == 0 {
+		t.Fatal("an edited brief was dropped")
+	}
+	edited.content = "the edited task again"
+	if q.queue(edited) != 0 {
+		t.Fatal("the edited brief taken twice")
 	}
 	q.cancel(1)
 	if offer("given back after a Stop") == 0 {

@@ -85,8 +85,11 @@ func TestSameCall(t *testing.T) {
 	}
 }
 
-func TestIsTaskOffer(t *testing.T) {
-	if IsTaskOffer(context.Background()) || !IsTaskOffer(WithTaskOffer(context.Background())) {
+func TestTaskOfferOf(t *testing.T) {
+	if _, ok := TaskOfferOf(context.Background()); ok {
 		t.Error("only a marked context is an offer")
+	}
+	if brief, ok := TaskOfferOf(WithTaskOffer(context.Background(), "do it")); !ok || brief != "do it" {
+		t.Errorf("got %q, %v", brief, ok)
 	}
 }

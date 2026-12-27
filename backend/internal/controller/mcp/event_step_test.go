@@ -22,7 +22,8 @@ type offerLink struct {
 }
 
 func (l *offerLink) DeliverTask(ctx context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
-	l.offers = append(l.offers, agentlink.IsTaskOffer(ctx))
+	_, offer := agentlink.TaskOfferOf(ctx)
+	l.offers = append(l.offers, offer)
 	l.fakeLink.DeliverTask(ctx, taskID, content, attachments...)
 }
 

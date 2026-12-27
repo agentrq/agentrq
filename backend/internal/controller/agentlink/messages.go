@@ -37,13 +37,14 @@ func TypedOf(ctx context.Context) string {
 type taskOfferKey struct{}
 
 // WithTaskOffer marks what is delivered under ctx as a task not yet started,
-// given to the agent to start.
-func WithTaskOffer(ctx context.Context) context.Context {
-	return context.WithValue(ctx, taskOfferKey{}, true)
+// given to the agent to start; brief is what the task asks, however the
+// delivery words it.
+func WithTaskOffer(ctx context.Context, brief string) context.Context {
+	return context.WithValue(ctx, taskOfferKey{}, brief)
 }
 
-// IsTaskOffer reports whether WithTaskOffer marked ctx.
-func IsTaskOffer(ctx context.Context) bool {
-	offer, _ := ctx.Value(taskOfferKey{}).(bool)
-	return offer
+// TaskOfferOf returns the brief WithTaskOffer put on ctx, and whether it did.
+func TaskOfferOf(ctx context.Context) (string, bool) {
+	brief, ok := ctx.Value(taskOfferKey{}).(string)
+	return brief, ok
 }

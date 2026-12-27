@@ -28,6 +28,7 @@ type delivery struct {
 	taken       *takenTurn         // the running turn this one is, taken over; nil for any other
 	cut         *agentlink.CutTurn // the cut turn this one carries on; nil for a message
 	offer       bool               // a task not yet started (agentlink.WithTaskOffer)
+	brief       string             // what the offered task asks
 }
 
 // chain is a task's turns: one running or waiting for the slot, the rest
@@ -41,6 +42,7 @@ type chain struct {
 	last       string // the content of the task's last delivery
 	cancelled  uint64 // seq of the task's last cancel, 0 for none
 	offered    uint64 // seq of the task's offer in this chain, 0 for none
+	brief      string // what that offer asked
 	restarting bool   // a restart is queued and has not started
 }
 
@@ -103,8 +105,9 @@ func (q *turnQueue) queue(d delivery) uint64 {
 	}
 	// The agent has a task it is still to start: a task made as it connects is
 	// offered to it and pushed, and the second would run as a turn of its own.
-	// After a Stop, and once the turns are over, it is taken again.
-	if d.offer && ch != nil && ch.offered > 0 && ch.offered >= ch.cancelled {
+	// After a Stop, once the turns are over, or saying something else (an edit, a
+	// follow-up), it is taken.
+	if d.offer && ch != nil && ch.offered > 0 && ch.offered >= ch.cancelled && d.brief == ch.brief {
 		q.mu.Unlock()
 		return 0
 	}
@@ -112,7 +115,7 @@ func (q *turnQueue) queue(d delivery) uint64 {
 	d.seq = q.seq
 	if ch != nil {
 		if d.offer {
-			ch.offered = d.seq
+			ch.offered, ch.brief = d.seq, d.brief
 		}
 		ch.last = content
 		ch.parked = append(ch.parked, d)
@@ -121,7 +124,7 @@ func (q *turnQueue) queue(d delivery) uint64 {
 	}
 	q.chains[taskID] = &chain{last: content}
 	if d.offer {
-		q.chains[taskID].offered = d.seq
+		q.chains[taskID].offered, q.chains[taskID].brief = d.seq, d.brief
 	}
 	q.waiting.PushBack(d)
 	toStart := q.fillLocked()

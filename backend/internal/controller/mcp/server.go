@@ -1562,14 +1562,15 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		// The ID is part of the push because a task body can instruct the
 		// agent to quote it back when publishing an event, and this path
 		// is how workflow-step tasks are delivered.
+		followUps := ps.followUpBlock(context.Background(), nextTask)
 		msg := "Next assigned task:\n" + taskIDLine(nextTask) + taskinstruction.Start(monoflake.ID(nextTask.ID).String()) +
-			ps.followUpBlock(context.Background(), nextTask) +
+			followUps +
 			"\nDetails: " + ps.AgentTaskBody(context.Background(), nextTask.ID, nextTask.AgentNoteID, nextTask.Body)
 		if atts := formatAttachments(nextTask.Attachments); atts != "" {
 			msg += "\n" + atts
 		}
 		msg += ps.eventStep(context.Background(), nextTask)
-		ps.SendChannelNotification(agentlink.WithTaskOffer(context.Background()), nextTask.ID, msg, nextTask.Attachments...)
+		ps.SendChannelNotification(agentlink.WithTaskOffer(context.Background(), followUps+nextTask.Body), nextTask.ID, msg, nextTask.Attachments...)
 		return nextTask.ID
 	}
 	return 0
