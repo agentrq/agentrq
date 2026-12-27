@@ -32,6 +32,9 @@ type Service interface {
 
 type aggregator struct {
 	repo base.Repository
+	// A test sets these: how often the clock is looked at, and the clock.
+	every time.Duration
+	now   func() time.Time
 }
 
 // New builds the telemetry aggregator. It rolls the raw telemetries table up
@@ -40,11 +43,11 @@ type aggregator struct {
 // monthly_telemetries once a day for as long as the month stays open — see
 // tick for exactly when each one fires.
 func New(repo base.Repository) Service {
-	return &aggregator{repo: repo}
+	return &aggregator{repo: repo, every: time.Minute, now: time.Now}
 }
 
 func (a *aggregator) Start(ctx context.Context) <-chan struct{} {
-	ticker := time.NewTicker(time.Minute)
+	ticker := time.NewTicker(a.every)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -56,7 +59,7 @@ func (a *aggregator) Start(ctx context.Context) <-chan struct{} {
 				zlog.Info().Msg("telemetryaggregator: background poller stopped")
 				return
 			case <-ticker.C:
-				a.tick(context.WithoutCancel(ctx), time.Now().UTC())
+				a.tick(context.WithoutCancel(ctx), a.now().UTC())
 			}
 		}
 	}()

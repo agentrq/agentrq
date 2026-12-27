@@ -25,6 +25,33 @@ func TestTelemetryAggregator_StartStop(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 }
 
+// A run under way when the aggregator is stopped is finished, not cut off: a
+// period claimed and not added up is never added up.
+func TestTelemetryAggregator_AStoppedAggregatorFinishesItsRun(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockRepo := mock_repo.NewMockRepository(ctrl)
+	a := New(mockRepo).(*aggregator)
+	a.every = time.Millisecond
+	a.now = func() time.Time { return time.Date(2026, 9, 20, 14, 0, 0, 0, time.UTC) }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	mockRepo.EXPECT().ClaimTelemetryAggregation(gomock.Any(), aggregationTypeHourly, gomock.Any()).
+		DoAndReturn(func(run context.Context, _, _ string) (bool, error) {
+			cancel()
+			if err := run.Err(); err != nil {
+				t.Errorf("the run was cut off: %v", err)
+			}
+			return false, nil
+		}).MinTimes(1)
+
+	select {
+	case <-a.Start(ctx):
+	case <-time.After(10 * time.Second):
+		t.Fatal("the aggregator never ended")
+	}
+}
+
 // tick must fire nothing outside the three fixed run times.
 func TestTelemetryAggregator_Tick_Quiet(t *testing.T) {
 	ctrl := gomock.NewController(t)
