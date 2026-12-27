@@ -546,7 +546,7 @@ async function load() {
 
 async function save(key) {
   const { revision } = blocks.value.find((b) => b.key === key)
-  refusal.forget(key)
+  refusal.sending(key)
   const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision))
   if (!saved) return showRefusal(key)
   if (conflict.value === key) conflict.value = ''

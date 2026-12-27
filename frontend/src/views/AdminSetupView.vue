@@ -108,7 +108,7 @@ function licenseSaved(saved) {
 async function saveRegions() {
   busy.value = true
   saveError.value = ''
-  refusal.forget()
+  refusal.sending('regions')
   try {
     const saved = await updateAdminConfiguration('regions', draft.value)
     if (saved === null) return router.replace('/admin/login')
