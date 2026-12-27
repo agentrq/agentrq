@@ -258,7 +258,7 @@ type (
 		AgentNeedsInput     *bool    `json:"agentNeedsInput"`
 		Channels            []string `json:"channels"`
 
-		ChannelSwitches map[string]bool `json:"channelSwitches"`
+		ChannelSwitches map[string]*bool `json:"channelSwitches"`
 	}
 
 	GetWorkspaceResponse struct {

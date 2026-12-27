@@ -182,7 +182,9 @@ describe('a settings page left open', () => {
     expect(sent()).toEqual({ notificationSettings: { taskReceivedMessage: true }, autoAllowedTools: ['Bash:ls *', 'Write'] })
   })
 
-  it('sends the whole of the notifications where none are stored', async () => {
+  // A switch not turned stays out, or it would turn off one saved elsewhere at
+  // the same moment; the channels shown go, or nothing would be sent to any.
+  it('sends the channels shown with the first switch where nothing is stored', async () => {
     delete server.workspace.notificationSettings
     updateWorkspace.mockImplementation(async (_id, changes) => ({ workspace: { ...server.workspace, ...changes } }))
     await open()
@@ -190,7 +192,7 @@ describe('a settings page left open', () => {
     await toggle('Task Created')
     await save()
 
-    expect(sent().notificationSettings).toEqual({ taskCreated: true, taskStatusUpdated: false, taskReceivedMessage: false, workspaceArchived: false, workspaceUnarchived: false, agentNeedsInput: false, channels: ['email'], channelSwitches: {} })
+    expect(sent().notificationSettings).toEqual({ taskCreated: true, channels: ['email'], channelSwitches: {} })
   })
 
   it('shows what changed elsewhere as it happens, and leaves what is being edited', async () => {

@@ -268,7 +268,7 @@ type UpdateWorkspaceParams struct {
 	ID                   string         `json:"id" jsonschema:"Workspace ID (base62)."`
 	Name                 *string        `json:"name,omitempty" jsonschema:"A new name, in kebab-case, at most 128 characters."`
 	Description          *string        `json:"description,omitempty" jsonschema:"A new mission."`
-	NotificationSettings map[string]any `json:"notificationSettings,omitempty" jsonschema:"Notification settings to change, as the web app stores them; one left out stays as it is. channelSwitches, such as {\"email\": false}, turns single channels on or off; channels replaces the whole list."`
+	NotificationSettings map[string]any `json:"notificationSettings,omitempty" jsonschema:"Notification settings to change, as the web app stores them; one left out stays as it is. channelSwitches, such as {\"email\": false}, turns single channels on or off. channels replaces the whole list; sent with channelSwitches, it counts only where no list is stored."`
 	SelfLearningLoopNote *string        `json:"selfLearningLoopNote,omitempty" jsonschema:"A new self-learning note."`
 }
 
@@ -524,6 +524,12 @@ func notificationChanges(sent map[string]any) (*view.NotificationChanges, error)
 	return &changes, nil
 }
 
+const errChannelSwitchesOnCreate = notificationError("notificationSettings.channelSwitches is for updateWorkspace; send channels")
+
+type notificationError string
+
+func (e notificationError) Error() string { return string(e) }
+
 func (s *WorkspaceServer) handleCreateWorkspace(ctx context.Context, req *mcp.CallToolRequest, args CreateWorkspaceParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "createWorkspace", 0)
 	userID := getUserID(ctx)
@@ -541,6 +547,10 @@ func (s *WorkspaceServer) handleCreateWorkspace(ctx context.Context, req *mcp.Ca
 		changes, err := notificationChanges(args.NotificationSettings)
 		if err != nil {
 			return errorResponse(err), nil, nil
+		}
+		// Taken and not read, a new workspace would send nothing unnoticed.
+		if changes.ChannelSwitches != nil {
+			return errorResponse(errChannelSwitchesOnCreate), nil, nil
 		}
 		workspace.NotificationSettings, _ = apiMapper.FromNotificationChangesViewToEntity(changes)
 	}
@@ -638,7 +648,7 @@ func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.Ca
 			return errorResponse(err), nil, nil
 		}
 		workspace.NotificationSettings, keep.Notifications = apiMapper.FromNotificationChangesViewToEntity(changes)
-		switches = changes.ChannelSwitches
+		switches = apiMapper.FromChannelSwitchesViewToEntity(changes.ChannelSwitches)
 	}
 
 	res, err := s.crud.UpdateWorkspace(ctx, entity.UpdateWorkspaceRequest{
