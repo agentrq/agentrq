@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/golang/mock/gomock"
@@ -439,9 +440,13 @@ func TestNameMessages(t *testing.T) {
 
 func TestClosings(t *testing.T) {
 	e := newEnv(t, model.Workspace{ID: memParent})
-	rows := []model.TaskStateTransition{{ToState: model.TaskStateOngoing}, {ToState: model.TaskStateCompleted}, {ToState: model.TaskStateOngoing}, {ToState: model.TaskStateRejected}}
-	e.repo.EXPECT().ListTaskStateTransitions(gomock.Any(), int64(7)).Return(rows, nil)
-	if n, err := e.c.Closings(context.Background(), 7); n != 2 || err != nil {
+	at := time.Now()
+	rows := []model.TaskStateTransition{{ToState: model.TaskStateOngoing, CreatedAt: at}, {ToState: model.TaskStateCompleted, CreatedAt: at}, {ToState: model.TaskStateOngoing, CreatedAt: at.Add(time.Minute)}, {ToState: model.TaskStateRejected, CreatedAt: at.Add(time.Hour)}}
+	e.repo.EXPECT().ListTaskStateTransitions(gomock.Any(), int64(7)).Return(rows, nil).Times(2)
+	if n, err := e.c.Closings(context.Background(), 7, at); n != 1 || err != nil {
+		t.Fatalf("closed %d times since, %v, want 1", n, err)
+	}
+	if n, err := e.c.Closings(context.Background(), 7, time.Time{}); n != 2 || err != nil {
 		t.Fatalf("closed %d times, %v, want 2", n, err)
 	}
 }

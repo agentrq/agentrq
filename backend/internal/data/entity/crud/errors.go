@@ -16,17 +16,21 @@ func (e *TaskClosedError) Error() string {
 	return "This task is already " + e.Status + ", so nothing was changed. Reopen it first."
 }
 
-// CheckClosedQuestion refuses, with a TaskClosedError, an update that would
-// answer a question's card that its task closed. Called under the card's lock:
-// an answer and a close at the same moment leave one of the two. An update that
+// CheckClosedCard refuses, with a TaskClosedError, an update that would answer
+// a card that its task closed: any other answer to a question, an allow to a
+// permission request, or either waiting again. Called under the card's lock: an
+// answer and a close at the same moment leave one of the two. An update that
 // takes the close off the card is of an answer the agent had before it.
-func CheckClosedQuestion(card, update map[string]any) error {
+func CheckClosedCard(card, update map[string]any) error {
 	closed, _ := card["taskClosed"].(string)
 	status, answers := update["status"]
 	if had, taken := update["taskClosed"]; taken && had == nil {
 		return nil
 	}
-	if closed == "" || !answers || card["type"] != "elicitation_request" || status == card["status"] {
+	if closed == "" || !answers || status == card["status"] {
+		return nil
+	}
+	if opens := status == "allow" || status == "allow_always" || status == "pending"; card["type"] != "elicitation_request" && !opens {
 		return nil
 	}
 	return &TaskClosedError{Status: closed}

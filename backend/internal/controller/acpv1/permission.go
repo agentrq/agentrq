@@ -179,14 +179,15 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 func (e *engineV1) answered(s *session, requestID string, req requestPermissionRequest, o permissionOutcome) standing {
 	return standing{
 		result: requestPermissionResponse{Outcome: o},
-		now: func() any {
-			if behavior, ok := e.ws.AnswerNow(e.ctx, e.linkID, requestID); ok && behavior != "allow" && allows(req.Options, o) {
+		now: func(ctx context.Context) any {
+			if behavior, ok := e.ws.AnswerNow(ctx, e.linkID, requestID); ok && behavior != "allow" && allows(req.Options, o) {
 				s.proj.refuse(req.ToolCall.ToolCallID)
 				return requestPermissionResponse{Outcome: outcomeFor(req.Options, behavior)}
 			}
 			return requestPermissionResponse{Outcome: o}
 		},
-		had: func() { e.ws.AgentHasAnswer(context.WithoutCancel(e.ctx), e.linkID, requestID) },
+		had:  func() { e.ws.AgentHasAnswer(context.WithoutCancel(e.ctx), e.linkID, requestID) },
+		left: func() { e.ws.AgentLeftRequest(context.WithoutCancel(e.ctx), e.linkID, requestID) },
 	}
 }
 

@@ -33,6 +33,15 @@ type permissionCall struct {
 	row    int64                    // its tool_calls row, 0 for none
 	answer entity.PermissionVerdict // no Behavior: none yet
 	marked bool                     // its card says that answer, written here
+	// closings is how often its task had been closed as a rule allowed it, for
+	// a call without a card, whose close says so.
+	closings int
+	// unsaved says that its allow could not be written on its card: it did not
+	// go out.
+	unsaved bool
+	// lost is what became of its task before its allow went out, "" if nothing:
+	// its agent was told no instead.
+	lost string
 	// refused says that answer is the server's no to a request nobody was
 	// shown: asked again, it is put to the person instead.
 	refused bool
@@ -454,6 +463,10 @@ func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCal
 	ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", client)
 	if taskID != 0 {
 		call.row = ps.persistToolCall(ctx, taskID, call.p, "auto_allowed")
+		var err error
+		if call.closings, err = ps.closingsOf(ctx, taskID, time.Time{}); err != nil {
+			call.closings = -1 // as many as it never has: nobody can say that it is open
+		}
 	}
 	go func() {
 		defer recovery.Log("mcp: automatic verdict")
@@ -470,7 +483,7 @@ func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCal
 // the call. ErrVerdictHeld when the agent is not reachable: the call then keeps
 // the answer for the connection that asks again. The caller has its lock.
 func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall) error {
-	behavior := verdictFor(call.answer.Behavior)
+	behavior, said := verdictFor(call.answer.Behavior), call.marked
 	had, asks, ok := ps.hand(ctx, call, behavior, "")
 	if !ok && ps.replaced(call) {
 		return errAnswered(call)
@@ -479,38 +492,68 @@ func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall)
 	// A turn on its way to another connection, maybe on another server, reads
 	// the answer off the card. Without cluster mode it may be running on a
 	// server that never does, so the card stays as it is.
-	held := !ok && ps.routed && nativeRequest(call.p.RequestID) && ps.turnMoves(ctx, taskID)
+	held := !ok && !call.unsaved && ps.routed && nativeRequest(call.p.RequestID) && ps.turnMoves(ctx, taskID)
+	if held {
+		call.lost, _ = ps.sayAnswer(ctx, call, true)
+	}
 	if !ok && !held {
+		if call.unsaved {
+			return errAnswerNotSaved
+		}
+		if !said { // else a connection it left has it
+			ps.takeBack(ctx, call)
+		}
 		zlog.Warn().Str("request_id", call.p.RequestID).Str("behavior", behavior).
 			Msg("permission verdict could not be delivered; holding it for the agent's next connection")
 		return ErrVerdictHeld
 	}
-	unheard := ps.awaitHeard(ctx, call)
-	ps.markAnswered(ctx, call, held || unheard != nil)
-	if unheard != nil {
-		ps.keptOnCard(ctx, unheard)
+	if call.lost != "" && call.row != 0 {
+		ps.markRow(ctx, call.row, call.refusedRow())
 	}
 	for !ps.endIfAnswered(call, asks) {
 		// Asked again as the connection it left took the answer.
-		if had, asks, ok = ps.hand(ctx, call, behavior, had); !ok {
-			return nil // kept for that connection's stream to open
+		if had, asks, ok = ps.hand(ctx, call, verdictFor(call.answer.Behavior), had); !ok {
+			break // kept for that connection's stream to open
 		}
+	}
+	if call.lost != "" {
+		return errTaskClosed(call.lost)
 	}
 	return nil
 }
 
-// markAnswered has a call's card say its answer, and who gave it. held marks one
-// whose agent is yet to take it.
-func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCall, held bool) {
+// sayAnswer has a call's card say its answer, and who gave it, before the agent
+// is told: the write is refused once closing the task closed the card, so of an
+// answer and a close at the same moment one is first, for everybody. lost is
+// then what became of the task, and the answer is a no. held marks an answer
+// whose agent is yet to have it. An allow that could not be saved is not to be
+// given.
+func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, held bool) (lost string, saved bool) {
+	call.unsaved = false
+	allows := permits(call.answer.Behavior)
 	taskID, cardID := ps.cardPlace(call)
-	if cardID == 0 || ps.updateMessageMetadata == nil || call.stopped {
-		return
+	if cardID == 0 {
+		if !allows || taskID == 0 {
+			return "", true
+		}
+		// Asked by nobody: how often its task was closed says whether it was
+		// since a rule allowed it.
+		n, err := ps.closingsOf(ctx, taskID, time.Time{})
+		if err == nil && n == call.closings {
+			return "", true
+		}
+		call.answer, lost = entity.PermissionVerdict{Behavior: "deny"}, taskClosedSince
+		if err != nil {
+			lost = taskUnread
+		}
+		return lost, true
+	}
+	if ps.updateMessageMetadata == nil || call.stopped {
+		return "", true
 	}
 	update := map[string]any{"status": call.answer.Behavior}
 	if held {
 		update[messageMetadataHeld] = true
-	} else if permits(call.answer.Behavior) {
-		update[messageMetadataClosed] = nil // the agent has it, though the task may have closed meanwhile
 	}
 	if call.answer.DecidedBy != "" { // absent says that the user decided
 		update["decidedBy"] = call.answer.DecidedBy
@@ -520,8 +563,34 @@ func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCal
 		update["slack_user_id"] = call.answer.SlackUserID
 		update["slack_user_name"] = call.answer.SlackUserName
 	}
-	_ = ps.patchMessage(ctx, taskID, cardID, update)
-	call.marked = true
+	err := ps.patchMessage(ctx, taskID, cardID, update)
+	var closed *entity.TaskClosedError
+	switch {
+	case err == nil:
+		call.marked = true
+		return "", true
+	case !allows:
+		return "", true // a no needs nobody's leave
+	case errors.As(err, &closed):
+		lost = closed.Status
+	case errors.Is(err, entity.ErrNotFound):
+		lost = "deleted"
+	default:
+		call.unsaved = true
+		return "", false
+	}
+	call.answer, call.stopped = entity.PermissionVerdict{Behavior: "deny"}, lost == taskMovedAway
+	return lost, true
+}
+
+// takeBack has a card wait again for an answer that no connection took.
+func (ps *WorkspaceServer) takeBack(ctx context.Context, call *permissionCall) {
+	if !call.marked {
+		return
+	}
+	taskID, cardID := ps.cardPlace(call)
+	_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "pending", messageMetadataHeld: nil})
+	call.marked = false
 }
 
 // hand gives an answer to the connection waiting for it, or to the one the call
@@ -589,7 +658,14 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 			return errAnswered(call)
 		}
 	}
-	return ps.giveAnswer(ctx, call)
+	err := ps.giveAnswer(ctx, call)
+	if errors.Is(err, errAnswerNotSaved) {
+		call.answer = entity.PermissionVerdict{} // the person may answer again
+		if call.row != 0 {
+			ps.markRow(ctx, call.row, "pending")
+		}
+	}
+	return err
 }
 
 // markRow moves a call's tool_calls row on.
@@ -841,6 +917,14 @@ func (ps *WorkspaceServer) closedBy(ctx context.Context, v entity.PermissionVerd
 	return ""
 }
 
+// taskClosedSince is what became of a task that was closed since a rule allowed
+// a command, open again or not.
+const taskClosedSince = "closed"
+
+// errAnswerNotSaved refuses an answer that could not be written on its card. It
+// is shown to the person as it is.
+const errAnswerNotSaved entity.AnswerRefusal = "Your answer could not be saved, so it was not used. Please try again."
+
 // errNobodyWaits refuses an answer to a request no agent waits on here.
 const errNobodyWaits err = "unknown request ID (expired)"
 
@@ -924,14 +1008,14 @@ func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int
 	})
 	if c.Status == "pending" && len(again) == 0 {
 		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
-		ps.closeLeftRow(ctx, taskID, cardID, "pending")
+		ps.closeLeftRow(ctx, taskID, cardID, "pending", "cancelled")
 	}
 }
 
-// closeLeftRow cancels the tool call row of a card closed with no call, which
-// otherwise says that it waits for the person, or for its agent: was. A card does not name its row: it
-// is the last like it recorded before the card was posted.
-func (ps *WorkspaceServer) closeLeftRow(ctx context.Context, taskID, cardID int64, was string) {
+// closeLeftRow has the tool call row of a card closed with no call, which
+// otherwise goes on saying was, say now. A card does not name its row: it is
+// the last like it recorded before the card was posted.
+func (ps *WorkspaceServer) closeLeftRow(ctx context.Context, taskID, cardID int64, was, now string) {
 	t, err := ps.getTask(ctx, taskID)
 	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
 	if err != nil || i < 0 {
@@ -946,7 +1030,7 @@ func (ps *WorkspaceServer) closeLeftRow(ctx context.Context, taskID, cardID int6
 		}
 	}
 	if row.Status == was {
-		ps.markRow(ctx, row.ID, "cancelled")
+		ps.markRow(ctx, row.ID, now)
 	}
 }
 

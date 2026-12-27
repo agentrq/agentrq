@@ -190,7 +190,9 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 		return call.p.RequestID, ""
 	case c.Status == "pending":
 		given = call.answer.Behavior
-		ps.markAnswered(ctx, call, true)
+		if lost, saved := ps.sayAnswer(ctx, call, true); lost != "" || !saved {
+			given = "deny"
+		}
 	case !c.Held && !p.Answered, c.Status == "cancelled":
 		ps.endCall(call, callClosed)
 		return "", "" // the agent had that answer, or there was none
@@ -200,21 +202,29 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 	if verdictFor(given) == "allow" {
 		behavior = "allow"
 	}
-	ps.keptFor(ctx, &unheardVerdict{sessID: linkID, requestID: call.p.RequestID, taskID: taskID, cardID: cardID, row: p.ToolCallRowID, call: call, given: behavior, card: given, held: true})
+	v := &unheardVerdict{sessID: linkID, requestID: call.p.RequestID, taskID: taskID, cardID: cardID, row: p.ToolCallRowID, call: call, given: behavior, card: given, held: true}
+	if behavior == "allow" && c.Status != "pending" && !c.Held {
+		// Its agent had it once, so closing the task since left the card alone.
+		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{messageMetadataHeld: true})
+		if t, err := ps.getTask(ctx, taskID); err == nil {
+			v.shown = cardTime(t, cardID)
+		}
+	}
+	behavior, _ = ps.keptFor(ctx, v)
 	return call.p.RequestID, behavior
 }
 
 // keptFor has an answer read off its card stay kept there until the link's
-// agent has it, and reports whether the link will say so: the card of one that
-// does not is let go of now.
-func (ps *WorkspaceServer) keptFor(ctx context.Context, v *unheardVerdict) bool {
-	link, _ := ps.agentLink(v.sessID)
-	if _, confirms := link.(confirmingLink); !confirms {
-		ps.unhold(ctx, v.taskID, v.cardID)
-		return false
-	}
+// agent has it, and is what it comes to now. confirms is whether the link will
+// say so: the card of one that does not is let go of now.
+func (ps *WorkspaceServer) keptFor(ctx context.Context, v *unheardVerdict) (behavior string, confirms bool) {
 	ps.keepUnheard(v)
-	return true
+	behavior, _ = ps.askNow(ctx, v)
+	link, _ := ps.agentLink(v.sessID)
+	if _, confirms = link.(confirmingLink); !confirms {
+		ps.hears(ctx, v)
+	}
+	return behavior, confirms
 }
 
 // cardNow is what a card says as it is stored, nothing when it cannot be read.
@@ -324,7 +334,11 @@ func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTur
 		return taken
 	case c.Held:
 		taken.Answer = &agentlink.Answer{Action: c.Status, Content: c.Content}
-		if ps.keptFor(ctx, &unheardVerdict{sessID: q.LinkID, requestID: c.RequestID, taskID: t.TaskID, cardID: m.ID, given: c.Status, card: c.Status, held: true}) {
+		action, confirms := ps.keptFor(ctx, &unheardVerdict{sessID: q.LinkID, requestID: c.RequestID, taskID: t.TaskID, cardID: m.ID, given: c.Status, card: c.Status, held: true})
+		if action != c.Status {
+			taken.Answer = &agentlink.Answer{Action: action}
+		}
+		if confirms {
 			taken.Answer.ID = c.RequestID
 		}
 		return taken
@@ -655,13 +669,18 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 		case c.Type == MessageTypeAgentUsage:
 			footer, marked = m.ID, c.TurnStartedAt != ""
 		case m.CreatedAt.Before(t.Since()):
-		case c.Held && permits(c.Status) && !slices.ContainsFunc(kept, func(v *unheardVerdict) bool { return v.cardID == m.ID }): // nobody comes for it
+		case c.Held && slices.ContainsFunc(kept, func(v *unheardVerdict) bool { return v.cardID == m.ID }):
+		case c.Held: // nobody comes for it
+			if !permits(c.Status) {
+				update(m.ID, map[string]any{messageMetadataHeld: nil})
+				break
+			}
 			if c.Type == messageTypeElicitation {
 				update(m.ID, map[string]any{"status": "cancel", messageMetadataHeld: nil})
 				break
 			}
 			update(m.ID, map[string]any{"status": "cancelled", messageMetadataHeld: nil})
-			ps.closeLeftRow(ctx, t.TaskID, m.ID, "allowed")
+			ps.closeLeftRow(ctx, t.TaskID, m.ID, "allowed", "cancelled")
 		case c.Status != "pending":
 		case c.Type == messageTypePermission && nativeRequest(c.RequestID): // an MCP agent waits on its own
 			asked = true

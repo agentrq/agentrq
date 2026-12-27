@@ -92,6 +92,16 @@ type ring struct {
 	bytes  int
 	sent   int64 // frames ever pushed
 	broken bool  // overflowed: a resume would leave a gap, so none is allowed
+
+	// waiting is the answers whose arrival nobody was told of yet, oldest
+	// first. An overflow takes their frames, not the word that they arrived.
+	waiting []arrival
+}
+
+// arrival is what to call once the peer has the frame seq.
+type arrival struct {
+	seq int64
+	had func()
 }
 
 func newRing() ring { return ring{first: 1} }
@@ -101,13 +111,16 @@ func newRing() ring { return ring{first: 1} }
 // had is called once the bridge has it.
 type kept struct {
 	frame []byte
-	now   func() []byte
+	now   func(context.Context) []byte
 	had   func()
 }
 
 func (r *ring) push(k *kept) {
 	f := k.frame
 	r.sent++
+	if k.had != nil {
+		r.waiting = append(r.waiting, arrival{r.sent, k.had})
+	}
 	if r.broken {
 		return
 	}
@@ -135,14 +148,9 @@ func (r *ring) ack(received int64) {
 // has tells the answers among the first received frames that the bridge has
 // them, each once.
 func (r *ring) has(received int64) {
-	for i, k := range r.frames[r.head:] {
-		if r.first+int64(i) > received {
-			return
-		}
-		if k.had != nil {
-			recovery.Go("acp: an answer arrived", k.had)
-			k.had = nil
-		}
+	for len(r.waiting) > 0 && r.waiting[0].seq <= received {
+		recovery.Go("acp: an answer arrived", r.waiting[0].had)
+		r.waiting = r.waiting[1:]
 	}
 }
 
@@ -339,7 +347,7 @@ type outgoing struct {
 func (c *connection) Send(frame []byte) error { return c.send(&kept{frame: frame}) }
 
 // SendAnswer is Send for an answer that stands only for now: see kept.
-func (c *connection) SendAnswer(frame []byte, now func() []byte, had func()) error {
+func (c *connection) SendAnswer(frame []byte, now func(context.Context) []byte, had func()) error {
 	return c.send(&kept{frame: frame, now: now, had: had})
 }
 
@@ -390,7 +398,9 @@ func (c *connection) Control(ctl control) {
 // order, because nothing else can be queued while the lock is held. A socket
 // still attached is dropped first: the bridge has given up on it.
 func (c *connection) attach(ws *websocket.Conn, peerReceived int64, resumed bool) error {
-	c.renew(peerReceived)
+	if err := c.renew(peerReceived); err != nil {
+		return err
+	}
 	c.deliverMu.Lock()
 	defer c.deliverMu.Unlock()
 	c.mu.Lock()
@@ -426,21 +436,43 @@ func (c *connection) attach(ws *websocket.Conn, peerReceived int64, resumed bool
 	return nil
 }
 
+// renewWithin is how long a bridge that is back waits for its answers to be
+// looked at again, all of them together: what is not known by then is a no.
+var renewWithin = 2 * time.Second
+
 // renew has every answer the bridge has not received, and is about to be sent
 // again, say what stands now. It is asked without the lock: it reads the
-// database.
-func (c *connection) renew(peerReceived int64) {
+// database, and the bridge is back, so its grace ends first.
+func (c *connection) renew(peerReceived int64) error {
+	c.mu.Lock()
+	_, ok := c.sent.after(peerReceived)
+	switch {
+	case c.ended:
+		c.mu.Unlock()
+		return errPeerClosed
+	case !ok:
+		c.mu.Unlock()
+		return errNotResumable
+	case c.grace != nil:
+		c.grace.Stop()
+		c.grace = nil
+		c.graceGen++ // it may have fired already
+	}
+	c.mu.Unlock()
+	defer recovery.Log("acp: looking at the answers kept for an agent", c.fail)
+	ctx, cancel := context.WithTimeout(context.Background(), renewWithin)
+	defer cancel()
 	asked := map[*kept]bool{}
 	for {
 		c.mu.Lock()
 		answers := slices.DeleteFunc(c.sent.standing(peerReceived), func(k *kept) bool { return asked[k] })
 		c.mu.Unlock()
 		if len(answers) == 0 {
-			return
+			return nil
 		}
 		for _, k := range answers {
 			asked[k] = true
-			frame := k.now()
+			frame := k.now(ctx)
 			c.mu.Lock()
 			if slices.Contains(c.sent.frames, k) {
 				c.sent.bytes += len(frame) - len(k.frame)

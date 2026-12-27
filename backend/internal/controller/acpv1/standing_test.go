@@ -58,11 +58,11 @@ func TestAQuestionsAnswerIsLookedAtAgain(t *testing.T) {
 	rec := &recorder{}
 	e := &engineV1{ws: rec, linkID: "acp1:x", ctx: context.Background()}
 	s, ok := e.elicited(agentlink.Answer{Action: "accept", Content: map[string]any{"a": "b"}, ID: "q1"}).(standing)
-	if !ok || string(encodeReply([]byte("1"), s.now(), nil)) != `{"jsonrpc":"2.0","id":1,"result":{"action":"accept","content":{"a":"b"}}}` {
+	if !ok || string(encodeReply([]byte("1"), s.now(context.Background()), nil)) != `{"jsonrpc":"2.0","id":1,"result":{"action":"accept","content":{"a":"b"}}}` {
 		t.Fatalf("answered %+v, want the person's", s)
 	}
 	rec.stands = "cancel"
-	if got := string(encodeReply([]byte("1"), s.now(), nil)); got != `{"jsonrpc":"2.0","id":1,"result":{"action":"cancel"}}` {
+	if got := string(encodeReply([]byte("1"), s.now(context.Background()), nil)); got != `{"jsonrpc":"2.0","id":1,"result":{"action":"cancel"}}` {
 		t.Fatalf("answered %s, want it cancelled", got)
 	}
 	if s.had(); !slices.Equal(rec.hasAnswer, []string{"q1"}) {
@@ -81,7 +81,7 @@ func TestAQuestionsAnswerIsLookedAtAgain(t *testing.T) {
 func TestACallThatIsRefusedAfterAll(t *testing.T) {
 	c := newConnection("A", 100, "user-1", bridgeMeta{})
 	had := make(chan struct{}, 2)
-	_ = c.SendAnswer([]byte("yes!"), func() []byte { return []byte("no") }, func() { had <- struct{}{} })
+	_ = c.SendAnswer([]byte("yes!"), func(context.Context) []byte { return []byte("no") }, func() { had <- struct{}{} })
 	_ = c.Send([]byte("more"))
 	c.renew(0)
 	if got, _ := c.sent.after(0); string(got[0].frame) != "no" || c.sent.bytes != len("nomore") {

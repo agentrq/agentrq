@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -131,12 +132,12 @@ func (c Controller) GetTaskRow(ctx context.Context, taskID int64) (entity.Task, 
 	return modelMapper.FromTaskModelToTaskEntity(m), err
 }
 
-// Closings is how often a task was completed or rejected so far.
-func (c Controller) Closings(ctx context.Context, taskID int64) (int, error) {
+// Closings is how often a task was completed or rejected after a time.
+func (c Controller) Closings(ctx context.Context, taskID int64, since time.Time) (int, error) {
 	rows, err := c.Repo.ListTaskStateTransitions(ctx, taskID)
 	n := 0
 	for _, r := range rows {
-		if r.ToState == model.TaskStateCompleted || r.ToState == model.TaskStateRejected {
+		if r.CreatedAt.After(since) && (r.ToState == model.TaskStateCompleted || r.ToState == model.TaskStateRejected) {
 			n++
 		}
 	}

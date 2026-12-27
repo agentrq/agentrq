@@ -125,7 +125,7 @@ type WorkspaceServer struct {
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
 	getTaskRow         GetTaskFunc
-	closings           func(ctx context.Context, taskID int64) (int, error) // see SetClosings
+	closings           func(ctx context.Context, taskID int64, since time.Time) (int, error) // see SetClosings
 	workspaceNotes     WorkspaceNotesFunc
 	workspaceMission   WorkspaceNotesFunc
 	supervisor         func(context.Context) bool
@@ -2332,6 +2332,9 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 	var v *unheardVerdict
 	if q.link != "" && action != "cancel" {
 		v = ps.keepAnswer(requestID, q, action)
+	}
+	if q.link != "" && action != "cancel" && v == nil {
+		return nil // answered already: the first one stands
 	}
 	select {
 	case ch <- elicitationResponse{Action: action, Content: content}:

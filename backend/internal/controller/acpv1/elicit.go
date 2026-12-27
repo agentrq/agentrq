@@ -92,13 +92,14 @@ func (e *engineV1) elicited(ans agentlink.Answer) any {
 	}
 	return standing{
 		result: elicited(ans),
-		now: func() any {
-			if action, ok := e.ws.AnswerNow(e.ctx, e.linkID, ans.ID); ok && action != ans.Action {
+		now: func(ctx context.Context) any {
+			if action, ok := e.ws.AnswerNow(ctx, e.linkID, ans.ID); ok && action != ans.Action {
 				return createElicitationResponse{Action: action}
 			}
 			return elicited(ans)
 		},
-		had: func() { e.ws.AgentHasAnswer(context.WithoutCancel(e.ctx), e.linkID, ans.ID) },
+		had:  func() { e.ws.AgentHasAnswer(context.WithoutCancel(e.ctx), e.linkID, ans.ID) },
+		left: func() { e.ws.AgentLeftRequest(context.WithoutCancel(e.ctx), e.linkID, ans.ID) },
 	}
 }
 

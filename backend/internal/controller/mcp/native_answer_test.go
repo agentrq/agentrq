@@ -109,7 +109,7 @@ func TestAnAnswerKeptForANativeAgent(t *testing.T) {
 		m.ps.AgentHasAnswer(ctx, lineID, id)
 		m.wants(t, "allow", false)
 		m.row(t, "allowed")
-		m.ps.refuseKept(ctx, v, "deny") // too late
+		m.ps.refuseKept(ctx, v, "deny", taskStopped) // too late
 		m.row(t, "allowed")
 	})
 
@@ -204,40 +204,33 @@ func TestAnAnswerKeptForANativeAgent(t *testing.T) {
 func TestAnAllowWithNoCard(t *testing.T) {
 	ctx := context.Background()
 	for name, c := range map[string]struct {
-		closings int
-		err      error
-		want     string
+		before, after       int // how often the task was closed as it goes out, and as the agent is back
+		beforeErr, afterErr error
+		sent, want          string
 	}{
-		"open all along":      {1, nil, "allow"},
-		"closed and reopened": {2, nil, "deny"},
-		"gone":                {1, entity.ErrNotFound, "deny"},
+		"open all along":              {1, 1, nil, nil, "allow", "allow"},
+		"closed before it goes out":   {2, 2, nil, nil, "deny", "deny"},
+		"not readable as it goes out": {1, 1, errNoDatabase, nil, "deny", "deny"},
+		"closed and reopened":         {1, 2, nil, nil, "allow", "deny"},
+		"gone":                        {1, 1, nil, entity.ErrNotFound, "allow", "deny"},
 	} {
 		m := newMoving(t)
-		m.line()
-		closings, readErr := 1, error(nil)
-		m.ps.SetClosings(func(context.Context, int64) (int, error) { return closings, readErr })
-		call := &permissionCall{p: lsCall, taskID: 42, row: 7, answer: entity.PermissionVerdict{Behavior: "allow"}}
+		link := &fakeLink{id: lineID}
+		m.ps.AttachAgentLink(lineLink{link})
+		closings, readErr := c.before, c.beforeErr
+		m.ps.SetClosings(func(context.Context, int64, time.Time) (int, error) { return closings, readErr })
+		call := &permissionCall{p: lsCall, taskID: 42, row: 7, session: lineID, closings: 1, answer: entity.PermissionVerdict{Behavior: "allow"}}
 		call.p.RequestID = "acp1:line:s1:c2"
-		if !m.ps.tellVerdict(ctx, lineID, call, "allow") || m.ps.awaitHeard(ctx, call) != nil {
-			t.Fatal("not told, or to be kept on a card")
+		if !m.ps.tellVerdict(ctx, lineID, call, "allow") {
+			t.Fatal("not told")
 		}
-		closings, readErr = c.closings, c.err
+		if want := []string{call.p.RequestID + "=" + c.sent}; !slices.Equal(link.verdicts, want) {
+			t.Errorf("%s: told %q, want %q", name, link.verdicts, want)
+		}
+		closings, readErr = c.after, c.afterErr
 		if b, ok := m.ps.AnswerNow(ctx, lineID, call.p.RequestID); !ok || b != c.want {
 			t.Errorf("%s: %q, %v, want %q", name, b, ok, c.want)
 		}
-	}
-
-	m := newMoving(t)
-	m.ps.SetClosings(func(context.Context, int64) (int, error) { return 0, errNoDatabase })
-	v := &unheardVerdict{sessID: lineID, taskID: 42, call: &permissionCall{}, given: "allow"}
-	m.ps.keepUnheard(v)
-	if m.ps.countClosings(ctx, v); v.behavior != "deny" {
-		t.Error("allowed, though nobody knows what closed its task")
-	}
-	v = &unheardVerdict{call: &permissionCall{}, given: "allow"}
-	m.ps.keepUnheard(v)
-	if m.ps.countClosings(ctx, v); v.behavior != "allow" {
-		t.Error("refused, though it has no task")
 	}
 }
 

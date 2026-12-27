@@ -91,9 +91,10 @@ type Workspace interface {
 	// AnswerNow is what a person's answer to the link's request or question
 	// comes to now, asked before one the agent may not have is sent again;
 	// false for one that stands as it was given. AgentHasAnswer records that
-	// the agent has it.
+	// the agent has it, AgentLeftRequest that it withdrew the request first.
 	AnswerNow(ctx context.Context, linkID, requestID string) (behavior string, ok bool)
 	AgentHasAnswer(ctx context.Context, linkID, requestID string)
+	AgentLeftRequest(ctx context.Context, linkID, requestID string)
 	// LeaveTurn lets go of a turn that goes on elsewhere, before the detach.
 	LeaveTurn(linkID string, taskID int64)
 	// CloseCutTurn closes the cards of a cut turn nobody takes over, and with
