@@ -20,6 +20,8 @@ const props = defineProps({
   label: { type: String, required: true },
   // The setting's name in the config, as `app.baseUrl`; always shown.
   name: { type: String, default: '' },
+  // How it stands, beside its name.
+  note: { type: String, default: '' },
   help: { type: String, default: '' },
   // The rest of the help, behind "More".
   more: { type: String, default: '' },
@@ -38,9 +40,11 @@ const made = useId()
 const id = computed(() => props.id || `setting-${made}`)
 const errorId = computed(() => `${id.value}-error`)
 const helpId = computed(() => `${id.value}-help`)
+const noteId = computed(() => `${id.value}-note`)
 const describedBy = computed(() => [
   props.error && errorId.value,
   props.help && helpId.value,
+  props.name && props.note && noteId.value,
 ].filter(Boolean).join(' ') || undefined)
 </script>
 
@@ -50,7 +54,7 @@ const describedBy = computed(() => [
     <!-- Beside its control, the label's line is centred on the control's 42px. -->
     <div class="min-w-0 @min-[40rem]/settings:pt-[9px]" :class="beside && 'pt-[9px]'">
       <label :for="id" class="block text-sm/6 font-medium text-ink">{{ label }}</label>
-      <p v-if="name" data-test="setting-name" class="font-mono text-[10px]/4 text-quiet break-all">{{ name }}</p>
+      <p v-if="name" data-test="setting-name" class="font-mono text-[10px]/4 text-quiet break-all">{{ name }}<span v-if="note" :id="noteId" data-test="setting-note" class="font-sans leading-none"> · {{ note }}</span></p>
       <HelpText v-if="help" :key="help" :id="helpId" data-test="setting-help" class="text-xs/5" :help="help" :more="more" :label="label" />
     </div>
     <!-- Beside its label a switch has only its own width: what is said of it goes below both. -->

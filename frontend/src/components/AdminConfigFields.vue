@@ -23,11 +23,11 @@
       </div>
     </div>
     <template v-for="key in orderedKeys" :key="key">
-      <SettingsCategory v-if="isGroup(fields[key])" class="mt-4 first:mt-0" data-test="config-group" :title="label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more">
+      <SettingsCategory v-if="isGroup(fields[key])" class="mt-4 first:mt-0" data-test="config-group" :title="label(key)" :name="`${path}.${key}`" :note="note(key)" :help="words(key).help" :more="words(key).more">
         <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" @failed="emit('failed')" />
       </SettingsCategory>
 
-      <SettingsCategory v-else-if="isList(key, fields[key])" :id="inputId(key)" tabindex="-1" class="mt-4 first:mt-0 outline-none" data-test="config-list" :untitled="orderedKeys.length === 1 && !path.includes('.')" :title="list(key).label || label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more">
+      <SettingsCategory v-else-if="isList(key, fields[key])" :id="inputId(key)" tabindex="-1" class="mt-4 first:mt-0 outline-none" data-test="config-list" :untitled="orderedKeys.length === 1 && !path.includes('.')" :title="list(key).label || label(key)" :name="`${path}.${key}`" :note="note(key)" :help="words(key).help" :more="words(key).more">
         <!-- Keyed by the entry, not its place: what is revealed or uploading stays with it. -->
         <SettingsEntry v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item" :name="entryName(key, item) || `New ${list(key).noun}`"
           :note="item.id === entryName(key, item) ? '' : item.id" :open="opened.get(entryKey(item, i))" @update:open="opened.set(entryKey(item, i), $event)">
@@ -43,7 +43,7 @@
         </button>
       </SettingsCategory>
 
-      <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more" :error="refused(key)" :beside="typeof fields[key] === 'boolean'">
+      <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :note="note(key)" :help="words(key).help" :more="words(key).more" :error="refused(key)" :beside="typeof fields[key] === 'boolean'">
         <template #default="f">
           <div v-if="typeof fields[key] === 'boolean'" class="self-start min-h-[42px] pointer-coarse:min-h-11 flex items-center">
             <ToggleSwitch v-if="!byEnv(key)" :id="f.id" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="f.describedBy" :aria-invalid="f.invalid || undefined" />
@@ -182,6 +182,10 @@ function refused(key) {
   const { message } = refusal.value
   return message.charAt(0).toUpperCase() + message.slice(1)
 }
+
+// The settings saved that the server does not use until it restarts, by path.
+const waiting = inject('configWaiting', { value: new Set() })
+const note = (key) => (waiting.value.has(`${props.path}.${key}`) ? 'Saved, waits for a restart' : '')
 
 /** The block's own switch, while an env var holds it on. */
 const byEnv = (key) => key === 'enabled' && !!props.enabledEnv

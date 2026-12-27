@@ -9,7 +9,11 @@
     <div class="flex flex-col w-full flex-1 min-h-0">
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
         <div class="flex flex-col min-w-0 flex-1">
-          <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Config</h1>
+          <!-- Beside the title, so that a save moves nothing on the page. -->
+          <div class="flex items-baseline justify-between gap-4">
+            <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Config</h1>
+            <p data-test="config-waiting" role="status" :title="waitingNote || undefined" class="min-w-0 truncate text-xs text-gray-500 dark:text-zinc-400">{{ waitingNote }}</p>
+          </div>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
             The server's settings, kept in its database. A change takes effect when the server restarts.
             The database, the node id, cluster mode, this server's own region, the root access token and the encryption key stay in env vars.
@@ -293,6 +297,7 @@ const CATEGORIES = [
 ]
 
 const groups = computed(() => {
+  if (!blocks.value) return []
   const byKey = new Map(blocks.value.map((b) => [b.key, b]))
   if (clusterShown.value) byKey.set(CLUSTER, { key: CLUSTER })
   if (blocks.value.length) byKey.set(HISTORY, { key: HISTORY })
@@ -323,6 +328,19 @@ function dropReasons() {
   for (const t of navTabs.value) if (!t.dirty) delete reasons[t.id]
 }
 const moved = onNextField(dropReasons)
+
+/**
+ * What is saved and not used until a restart, by the server that answered:
+ * the settings' paths, for the mark beside each, and their tabs, for the title.
+ * With cluster mode on, the next answer may be another instance's.
+ */
+const waiting = computed(() => new Set(blocks.value.flatMap((b) => (b.waitsForRestart ?? []).map((s) => `${b.key}.${s}`))))
+provide('configWaiting', waiting)
+const waitingNote = computed(() => {
+  const tabs = groups.value.flatMap((g) => g.blocks).filter((b) => b.waitsForRestart?.length).map((b) => title(b.key))
+  if (!tabs.length) return ''
+  return `${clusterShown.value ? 'This instance waits' : 'Waiting'} for a restart: ${tabs.join(', ')}`
+})
 
 const unsaved = computed(() => navTabs.value.some((t) => t.dirty))
 
@@ -539,7 +557,10 @@ async function save(key) {
   keepEntries(drafts[key], next)
   drafts[key] = next
   dropReasons()
-  addToast(`Saved ${title(key)}. It takes effect when the server restarts.`, 'success')
+  // Put back as the server runs with it, nothing waits; another instance may
+  // have started with something else.
+  const inUse = saved.waitsForRestart?.length === 0 && !clusterShown.value
+  addToast(`Saved ${title(key)}. ${inUse ? 'The server uses it already.' : 'It takes effect when the server restarts.'}`, 'success')
 }
 
 // It may have put back another license.
@@ -552,7 +573,8 @@ function licenseSaved(saved) {
   layout.value.loadLicense()
   blocks.value = blocks.value.map((b) => (b.key === 'license' ? saved : b))
   drafts.license = copy(saved.value)
-  addToast('Saved the license. It takes effect now.', 'success')
+  // The add-ons keep the license they started with.
+  addToast(`Saved the license. It takes effect now${saved.waitsForRestart?.length ? ', for the add-ons after a restart' : ''}.`, 'success')
 }
 
 onMounted(load)

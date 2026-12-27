@@ -772,7 +772,7 @@ describe('AdminConfigView', () => {
     }
   })
 
-  it('asks for the reason on Enter in a field, and only once something changed', async () => {
+  it('saves on Enter in a field, and only once something changed', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
     const el = await mount()
     await openTab(el, 'smtp')
@@ -1015,6 +1015,70 @@ describe('AdminConfigView', () => {
 })
 
 const ICONS = '/admin/v1/login-icons'
+
+describe('what waits for a restart', () => {
+  const waiting = () => [
+    { key: 'smtp', value: { enabled: true, host: 'mail2', password: MASK, relay: { port: 1 } }, waitsForRestart: ['host', 'relay.port'] },
+    { key: 'ssl', value: { enabled: false, s3: { bucket: 'b' } }, waitsForRestart: ['s3'] },
+    { key: 'app', value: { port: 1 }, waitsForRestart: [] },
+    { key: 'regions', value: { list: [{ id: 'us', name: 'US' }] }, env: { current: 'us', home: true }, waitsForRestart: ['list'] },
+    // A server that does not say.
+    { key: 'skills', value: { maxFiles: 1 } },
+  ]
+  const marked = (el) => qa(el, 'setting-note').map((m) => m.parentElement.textContent.trim())
+
+  it('is said beside the title and at each setting', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: waiting() }, 200]] })
+    const el = await mount()
+    const note = q(el, 'config-waiting')
+    expect(note.textContent).toBe('Waiting for a restart: Regions, SSL, SMTP')
+    expect(note.title).toBe(note.textContent)
+    expect(marked(el)).toEqual([])
+    await openTab(el, 'smtp')
+    expect(marked(el)).toEqual(['smtp.host · Saved, waits for a restart', 'smtp.relay.port · Saved, waits for a restart'])
+    // The field says it to a screen reader too.
+    const said = q(el, 'config-smtp.host').getAttribute('aria-describedby').split(' ').map((id) => document.getElementById(id).textContent.trim())
+    expect(said).toContain('· Saved, waits for a restart')
+    await openTab(el, 'ssl')
+    expect(marked(el)).toEqual(['ssl.s3 · Saved, waits for a restart'])
+    await openTab(el, 'regions')
+    expect(marked(el)).toEqual(['regions.list · Saved, waits for a restart'])
+  })
+
+  it('follows a save, and says when the server uses it already', async () => {
+    const smtp = (host, waits) => [{ key: 'smtp', value: { host }, waitsForRestart: waits }, 200]
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [smtp('mail', [])[0]] }, 200]], [`PUT ${CONFIGS}/smtp`]: [smtp('mail2', ['host']), smtp('mail', [])] })
+    const el = await mount()
+    expect(q(el, 'config-waiting').textContent).toBe('')
+    expect(q(el, 'config-waiting').hasAttribute('title')).toBe(false)
+    const save = async (host) => {
+      await type(q(el, 'config-smtp.host'), host)
+      q(el, 'config-save').click()
+      await settle()
+    }
+    await save('mail2')
+    expect(q(el, 'config-waiting').textContent).toBe('Waiting for a restart: SMTP')
+    expect(marked(el)).toEqual(['smtp.host · Saved, waits for a restart'])
+    await save('mail')
+    expect(q(el, 'config-waiting').textContent).toBe('')
+    expect(marked(el)).toEqual([])
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved SMTP. It takes effect when the server restarts.', 'Saved SMTP. The server uses it already.'])
+  })
+
+  it('speaks of one instance where there are several', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: waiting() }, 200]], [`PUT ${CONFIGS}/skills`]: [[{ key: 'skills', value: { maxFiles: 2 }, waitsForRestart: [] }, 200]] })
+    const answer = fetch
+    vi.stubGlobal('fetch', vi.fn((url, init) => (url === '/admin/v1/cluster' ? Promise.resolve(new Response(JSON.stringify({ instances: [] }), { status: 200 })) : answer(url, init))))
+    const el = await mount()
+    expect(q(el, 'config-waiting').textContent).toBe('This instance waits for a restart: Regions, SSL, SMTP')
+    // The one that answered uses it already; the others may not.
+    await openTab(el, 'skills')
+    await type(q(el, 'config-skills.maxFiles'), '2')
+    q(el, 'config-save').click()
+    await settle()
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved Skills. It takes effect when the server restarts.'])
+  })
+})
 
 describe('the login icon upload', () => {
   it('sends the file as it is and returns its link', async () => {

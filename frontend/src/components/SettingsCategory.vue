@@ -13,6 +13,8 @@ defineProps({
   title: { type: String, required: true },
   // Its name in the config, as `artifacts.s3`; always shown.
   name: { type: String, default: '' },
+  // How it stands, beside its name.
+  note: { type: String, default: '' },
   help: { type: String, default: '' },
   // The rest of the help, behind "More".
   more: { type: String, default: '' },
@@ -23,12 +25,12 @@ const helpId = `category-${useId()}`
 </script>
 
 <template>
-  <fieldset :aria-describedby="help ? helpId : undefined" data-test="settings-category"
+  <fieldset :aria-describedby="[help && helpId, note && `${helpId}-note`].filter(Boolean).join(' ') || undefined" data-test="settings-category"
     class="min-w-0 py-5 border-t border-line first:border-t-0 last:pb-0">
     <!-- Floated, or a browser draws a legend across its fieldset's border. -->
     <legend :class="untitled ? 'sr-only' : 'float-left w-full'"><h3 class="text-sm/6 font-bold text-ink">{{ title }}</h3></legend>
     <div class="clear-both">
-      <p v-if="name" data-test="setting-name" class="font-mono text-[10px]/4 text-quiet break-all">{{ name }}</p>
+      <p v-if="name" data-test="setting-name" class="font-mono text-[10px]/4 text-quiet break-all">{{ name }}<span v-if="note" :id="`${helpId}-note`" data-test="setting-note" class="font-sans leading-none"> · {{ note }}</span></p>
       <HelpText v-if="help" :key="help" data-test="setting-help" :id="helpId" class="text-xs/5" :help="help" :more="more" :label="title" />
       <div class="pt-1"><slot /></div>
     </div>

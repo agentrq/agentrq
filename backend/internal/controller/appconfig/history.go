@@ -159,10 +159,8 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 	if err := c.replace(ctx, rows, changed, rq.AdminID, reason); err != nil {
 		return nil, err
 	}
-	if c.saved != nil {
-		for _, key := range keys {
-			c.saved(key, next)
-		}
+	for _, key := range keys {
+		c.tellSaved(key, next)
 	}
 	all, _ := json.Marshal(diffs) // JSON already
 	return &entity.RollbackAppConfigurationResponse{Changes: all}, nil
