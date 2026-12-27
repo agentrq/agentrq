@@ -1611,8 +1611,10 @@ func (a *App) stopWork(ctx context.Context) {
 		select {
 		case <-done:
 		case <-jobsCtx.Done():
-			zlog.Warn().Msg("shutdown: a job was still running when its time was up")
 		}
+	}
+	if jobsCtx.Err() != nil {
+		zlog.Warn().Msg("shutdown: not every job ended in time")
 	}
 	if a.pubsub == nil {
 		return
