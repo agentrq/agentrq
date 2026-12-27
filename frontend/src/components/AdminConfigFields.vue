@@ -11,8 +11,9 @@
       <div v-for="u in urls" :key="u.label + u.url" data-test="config-callback-url" class="py-2.5">
         <p class="text-sm/6 font-medium text-ink">{{ u.label }}</p>
         <p class="text-xs/5 text-quiet text-pretty">{{ u.hint }}</p>
-        <div class="mt-1 flex items-center gap-3">
-          <code class="min-w-0 break-all font-mono text-xs/5 text-ink">{{ u.url }}</code>
+        <!-- As wide as a row's name and field, so the buttons end where the fields do. -->
+        <div class="mt-1 flex items-center gap-3 max-w-[48.5rem]">
+          <code class="min-w-0 flex-1 break-all font-mono text-xs/5 text-ink">{{ u.url }}</code>
           <!-- A <field> in it is one the entry has yet to fill in. -->
           <button type="button" data-test="config-callback-copy" :disabled="u.url.includes('<')" @click="copy(u)" :class="SECONDARY_BUTTON" class="shrink-0 min-w-27">
             <CopiedIcon v-if="copied === u.url" class="w-3.5 h-3.5" />
@@ -23,7 +24,7 @@
     </div>
     <template v-for="key in orderedKeys" :key="key">
       <SettingsCategory v-if="isGroup(fields[key])" class="mt-4 first:mt-0" data-test="config-group" :title="label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more">
-        <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" />
+        <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" @failed="emit('failed')" />
       </SettingsCategory>
 
       <SettingsCategory v-else-if="isList(key, fields[key])" :id="inputId(key)" tabindex="-1" class="mt-4 first:mt-0 outline-none" data-test="config-list" :untitled="orderedKeys.length === 1 && !path.includes('.')" :title="list(key).label || label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more">
@@ -31,7 +32,7 @@
         <SettingsEntry v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item" :name="entryName(key, item) || `New ${list(key).noun}`"
           :note="item.id === entryName(key, item) ? '' : item.id" :open="opened.get(entryKey(item, i))" @update:open="opened.set(entryKey(item, i), $event)">
           <AdminConfigFields :fields="item" :original="storedEntry(original[key], item)" :path="`${path}.${key}.${i}`"
-            :renamed="renamed || isRenamed(item)" :order="Object.keys(list(key).fields ?? {})" />
+            :renamed="renamed || isRenamed(item)" :order="Object.keys(list(key).fields ?? {})" @failed="opened.set(entryKey(item, i), true)" />
           <button type="button" data-test="config-list-remove" @click="remove(key, i, $event)"
             :aria-label="`Remove ${list(key).noun} ${entryName(key, item) ?? ''}`.trim()" :class="QUIET_DANGER_BUTTON" class="mt-3">
             Remove {{ list(key).noun }}
@@ -44,7 +45,7 @@
 
       <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more" :error="refused(key)" :beside="typeof fields[key] === 'boolean'">
         <template #default="f">
-          <div v-if="typeof fields[key] === 'boolean'" class="min-h-[42px] pointer-coarse:min-h-11 flex items-center">
+          <div v-if="typeof fields[key] === 'boolean'" class="self-start min-h-[42px] pointer-coarse:min-h-11 flex items-center">
             <ToggleSwitch v-if="!byEnv(key)" :id="f.id" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="f.describedBy" :aria-invalid="f.invalid || undefined" />
             <ToggleSwitch v-else :id="f.id" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="[f.describedBy, `${f.id}-env`].filter(Boolean).join(' ')" />
           </div>
@@ -169,6 +170,8 @@ const props = defineProps({
   // entry's; one it does not name comes after them. Empty for the server's.
   order: { type: Array, default: () => [] },
 })
+// An upload in these settings failed: the list entry they are in opens to show it.
+const emit = defineEmits(['failed'])
 
 // The setting the last save was refused for, { holder, field, message }.
 const refusal = inject('configRefusal', { value: null })
@@ -381,7 +384,8 @@ const opened = reactive(new Map())
 const within = (value, holder) => value !== null && typeof value === 'object' && (toRaw(value) === toRaw(holder) || Object.values(value).some((v) => within(v, holder)))
 
 // The entry with the setting a save was refused for opens, to show it.
-watch(refusal, (now) => {
+// Also when its block is shown again: one instance shows every tab's block.
+watch([refusal, () => props.fields], ([now]) => {
   if (!now) return
   for (const [key, value] of Object.entries(props.fields)) {
     if (isList(key, value)) value.forEach((item, i) => { if (within(item, now.holder)) opened.set(entryKey(item, i), true) })
@@ -443,6 +447,7 @@ async function upload(key, event) {
     uploadErrors[key] = err.message
   } finally {
     uploading.delete(key)
+    if (uploadErrors[key]) emit('failed')
   }
 }
 const inputId = (key) => `config-input-${props.path}.${key}`

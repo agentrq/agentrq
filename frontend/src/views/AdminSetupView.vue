@@ -33,7 +33,7 @@
               <AdminRegionFields :fields="draft" :original="regions.value" :env="regions.env" />
               <StickyActions>
                 <p v-if="missing" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missing }}</p>
-                <p v-else-if="saveError" data-test="setup-regions-error" role="alert" :class="[ERROR, ACTIONS_MESSAGE]">{{ saveError }}</p>
+                <p v-else-if="saveError" data-test="setup-regions-error" :role="refusal.path('regions') ? undefined : 'alert'" :class="[ERROR, ACTIONS_MESSAGE]">{{ saveError }}</p>
                 <button type="button" data-test="setup-skip" :disabled="busy" @click="finish" :class="own ? SECONDARY_BUTTON : PRIMARY_BUTTON">
                   {{ own ? 'Skip' : 'Continue without regions' }}
                 </button>
