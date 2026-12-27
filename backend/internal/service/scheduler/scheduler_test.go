@@ -479,3 +479,31 @@ func TestScheduler(t *testing.T) {
 		s.(*scheduler).tick(context.Background())
 	})
 }
+
+// Told to stop, the scheduler finishes the schedule it is at, uncut, and
+// starts on no other.
+func TestAStoppedSchedulerFinishesTheScheduleItIsAt(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := mock_repo.NewMockRepository(ctrl)
+	ids := mock_idgen.NewMockService(ctrl)
+	s := New(repo, ids, eventbus.New(), nil)
+
+	ctx, stop := context.WithCancel(context.Background())
+	crons := []model.Task{{ID: 1, WorkspaceID: 10, UserID: 1, CronSchedule: "* * * * *"}, {ID: 2, WorkspaceID: 10, UserID: 1, CronSchedule: "* * * * *"}}
+	repo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").Return(crons, nil)
+	repo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "notstarted").DoAndReturn(
+		func(work context.Context, _, _ int64, _ string) (bool, error) {
+			stop()
+			if work.Err() != nil {
+				t.Error("the work under way was cancelled")
+			}
+			return true, nil
+		})
+	repo.EXPECT().SystemSetCronDue(gomock.Any(), int64(1), "* * * * *", gomock.Any()).Return(nil)
+
+	select {
+	case <-s.Start(ctx):
+	case <-time.After(10 * time.Second):
+		t.Fatal("the scheduler did not say it had stopped")
+	}
+}

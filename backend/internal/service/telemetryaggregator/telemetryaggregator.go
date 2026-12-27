@@ -24,7 +24,10 @@ const (
 )
 
 type Service interface {
-	Start(ctx context.Context)
+	// Start rolls up until ctx ends, and answers a channel closed once it
+	// has: a roll-up under way then is finished first, since its period is
+	// claimed and nobody would do it again.
+	Start(ctx context.Context) <-chan struct{}
 }
 
 type aggregator struct {
@@ -40,9 +43,12 @@ func New(repo base.Repository) Service {
 	return &aggregator{repo: repo}
 }
 
-func (a *aggregator) Start(ctx context.Context) {
+func (a *aggregator) Start(ctx context.Context) <-chan struct{} {
 	ticker := time.NewTicker(time.Minute)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
+		defer ticker.Stop()
 		zlog.Info().Msg("telemetryaggregator: background poller started (interval: 1m)")
 		for {
 			select {
@@ -50,10 +56,11 @@ func (a *aggregator) Start(ctx context.Context) {
 				zlog.Info().Msg("telemetryaggregator: background poller stopped")
 				return
 			case <-ticker.C:
-				a.tick(ctx, time.Now().UTC())
+				a.tick(context.WithoutCancel(ctx), time.Now().UTC())
 			}
 		}
 	}()
+	return done
 }
 
 // tick checks the current UTC minute against the three fixed run times.

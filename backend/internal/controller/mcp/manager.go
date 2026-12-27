@@ -45,6 +45,15 @@ func (m *Manager) CloseQuestions() {
 	m.stoppingOnce.Do(func() { close(m.stopping) })
 }
 
+// StopPolling stops every server here from looking for tasks and pinging, and
+// returns once the looks under way are done, as the server shuts down.
+func (m *Manager) StopPolling() {
+	for _, srv := range m.all() {
+		srv.Close()
+		srv.stopPolling()
+	}
+}
+
 // Get returns an existing server or creates one lazily.
 func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 	m.mu.RLock()

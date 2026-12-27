@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -274,7 +275,10 @@ type (
 		// hooks' workers are stopped on shutdown.
 		hooks interface{ Stop(context.Context) }
 		// questions are those agents wait on a human for, closed on shutdown.
-		questions interface{ CloseQuestions() }
+		questions interface {
+			CloseQuestions()
+			StopPolling()
+		}
 		// probes is told on shutdown, so readiness fails while it drains.
 		probes *health.Handler
 		// memq holds the queued emails, sent before shutdown returns.
@@ -290,6 +294,10 @@ type (
 		db         dbconn.DBConn
 		drainDelay time.Duration
 		cancel     context.CancelFunc
+		// stopJobs tells the jobs the server runs on its own to end, and each
+		// of jobs is closed once one has.
+		stopJobs context.CancelFunc
+		jobs     []<-chan struct{}
 		// cluster is nil unless cluster mode is on.
 		cluster *clusterNode
 		// lease holds the node number in cluster mode on Postgres; nil
@@ -340,11 +348,16 @@ func New(cfg Config) (*App, error) {
 	}
 
 	appCtx, appCancel := context.WithCancel(context.Background())
+	// The jobs the server runs on its own end first on shutdown, while what
+	// they publish is still handled: see Shutdown.
+	jobsCtx, stopJobs := context.WithCancel(appCtx)
+	var jobs []<-chan struct{}
 	// cancelOnErr holds the cancel func until the App takes ownership at successful return.
 	// Any early-error return will trigger this defer, preventing a context leak.
 	cancelOnErr := appCancel
 	defer func() {
 		if cancelOnErr != nil {
+			stopJobs()
 			cancelOnErr()
 		}
 	}()
@@ -651,7 +664,7 @@ func New(cfg Config) (*App, error) {
 	addOnSvc.workspaces = crudCtrl
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
-	if err := crudCtrl.StartGitSync(appCtx); err != nil {
+	if err := crudCtrl.StartGitSync(jobsCtx); err != nil {
 		return nil, fmt.Errorf("git sync: %w", err)
 	}
 	eventConsumer := eventctrl.New(eventctrl.Params{
@@ -680,14 +693,17 @@ func New(cfg Config) (*App, error) {
 	// shared with its teams.
 	agentPano := crud.WithPanoAccess(crudCtrl, addOnPanoAccess(addOns))
 	moveLegacySkills(context.Background(), crudCtrl)
-	startPanoSweep(appCtx, crudCtrl, panoSweepInterval, sweepJitter)
-	startMachineSweep(appCtx, crudCtrl, machineSweepInterval, sweepJitter)
-	recovery.Go("pano: backfilling doc-task links", func() { backfillPanoDocTasks(appCtx, repo, crudCtrl) })
+	jobs = append(jobs,
+		startPanoSweep(jobsCtx, crudCtrl, panoSweepInterval, sweepJitter),
+		startMachineSweep(jobsCtx, crudCtrl, machineSweepInterval, sweepJitter),
+		ending(func() {
+			defer recovery.Log("pano: backfilling doc-task links")
+			backfillPanoDocTasks(jobsCtx, repo, crudCtrl)
+		}))
 
 	// ── Telemetry aggregator ─────────────────────────────────────────────────
 	telemetryAggSvc := telemetryaggregator.New(repo)
-	telemetryAggSvc.Start(context.Background())
-	latencyaggregator.New(repo).Start(context.Background())
+	jobs = append(jobs, telemetryAggSvc.Start(jobsCtx), latencyaggregator.New(repo).Start(jobsCtx))
 
 	// ── Auth ──────────────────────────────────────────────────────────
 	// The browsers whose sockets this process holds. Call ids must be
@@ -841,6 +857,18 @@ func New(cfg Config) (*App, error) {
 	}
 	go func() {
 		zlog.Info().Msg("[app] started central SSE event forwarder")
+		var forwarding sync.WaitGroup
+		defer func() {
+			forwarding.Wait()
+			forwarderSub.Done()
+		}()
+		// apart runs f without holding up the topic.
+		apart := func(what string, f func()) {
+			forwarding.Go(func() {
+				defer recovery.Log(what)
+				f()
+			})
+		}
 		for eventMsg := range forwarderSub.Events {
 			event, ok := eventMsg.(entity.CRUDEvent)
 			if !ok {
@@ -848,13 +876,13 @@ func New(cfg Config) (*App, error) {
 			}
 
 			// Forwarded in the background, so a slow read never holds up the topic.
-			recovery.Go("forwarding an event to open pages", func() { livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event) })
-			recovery.Go("syncing pano assignees", func() { livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event) })
-			recovery.Go("telling task listeners", func() { livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event) })
-			recovery.Go("answering for allow all", func() { allowWhenAllowAll(context.Background(), mcpManager, event) })
-			recovery.Go("refusing for a closed task", func() { livestream.RefuseClosedTaskRequests(context.Background(), repo, mcpManager, event) })
+			apart("forwarding an event to open pages", func() { livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event) })
+			apart("syncing pano assignees", func() { livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event) })
+			apart("telling task listeners", func() { livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event) })
+			apart("answering for allow all", func() { allowWhenAllowAll(context.Background(), mcpManager, event) })
+			apart("refusing for a closed task", func() { livestream.RefuseClosedTaskRequests(context.Background(), repo, mcpManager, event) })
 		}
-		zlog.Warn().Msg("[app] central SSE forwarder pubsub channel closed")
+		zlog.Info().Msg("[app] central SSE forwarder pubsub channel closed")
 	}()
 
 	// ── Fiber & Routing ────────────────────────────────────────────────────────
@@ -1122,11 +1150,11 @@ func New(cfg Config) (*App, error) {
 		appVersion:   strings.TrimPrefix(cfg.ConfigSvc.Version(), "v"),
 	})
 
-	crudCtrl.StartAccountDeletions(appCtx)
-	deletedAccounts.Start(appCtx, deletedaccounts.Work{
+	crudCtrl.StartAccountDeletions(jobsCtx)
+	jobs = append(jobs, deletedAccounts.Start(jobsCtx, deletedaccounts.Work{
 		Clear: crudCtrl.ClearDeletedAccount, RemoveFiles: crudCtrl.RemoveDeletedFiles, EraseAdmins: appAdmins.EraseDeleted,
 		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
-	})
+	}))
 
 	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
 	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
@@ -1178,7 +1206,7 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 	slackEvents := slackevents.New(slackevents.Params{Repository: slackeventsrepo.New(db)})
-	slackEvents.Start(appCtx)
+	jobs = append(jobs, slackEvents.Start(jobsCtx))
 	handlerslack.New(handlerslack.Params{
 		SlackCtrl: slackCtrl,
 		Events:    slackEvents,
@@ -1225,14 +1253,15 @@ func New(cfg Config) (*App, error) {
 	hookCtrl.Start(appCtx)
 	// The scheduler for the same reason: it reads the schedules at once, and
 	// announces the runs that came due while no server ran.
-	scheduler.New(repo, ids, bus, pubsubSvc).Start(context.Background())
+	// And the crud controller's workers, all of them started by now.
+	jobs = append(jobs, scheduler.New(repo, ids, bus, pubsubSvc).Start(jobsCtx), ending(crudCtrl.WaitForWorkers))
 
 	if cluster != nil {
 		cluster.serve()
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel, stopJobs: stopJobs, jobs: jobs}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1544,6 +1573,57 @@ func (a *App) Handler() http.Handler { return a.server.(http.Handler) }
 // a hook short and only finish their writes.
 const hookStopTimeout = 5 * time.Second
 
+// jobStopTimeout is how long shutdown waits for the job under way, and
+// eventStopTimeout then for the events not yet handled.
+var (
+	jobStopTimeout   = 5 * time.Second
+	eventStopTimeout = 5 * time.Second
+)
+
+// ending runs f on a goroutine of its own, and answers a channel closed once
+// it has returned.
+func ending(f func()) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer recovery.Log("a job of the server")
+		f()
+	}()
+	return done
+}
+
+// stopWork ends the jobs and then has every event handled, while there is
+// still a database: left running, they would fail on a closed one, and a run
+// or a roll-up could be left half made. Each has time of its own, since the
+// requests may have used all of ctx's.
+func (a *App) stopWork(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
+	jobsCtx, cancel := context.WithTimeout(ctx, jobStopTimeout)
+	defer cancel()
+	if a.stopJobs != nil {
+		a.stopJobs()
+	}
+	jobs := a.jobs
+	if a.questions != nil {
+		jobs = append(jobs, ending(a.questions.StopPolling))
+	}
+	for _, done := range jobs {
+		select {
+		case <-done:
+		case <-jobsCtx.Done():
+			zlog.Warn().Msg("shutdown: a job was still running when its time was up")
+		}
+	}
+	if a.pubsub == nil {
+		return
+	}
+	eventsCtx, cancel := context.WithTimeout(ctx, eventStopTimeout)
+	defer cancel()
+	if err := a.pubsub.Close(eventsCtx); err != nil {
+		zlog.Warn().Err(err).Msg("shutdown: not every event was handled")
+	}
+}
+
 // Run serves until the server stops. It leaves the app context alone: the
 // server stops as soon as Shutdown begins, while requests are still draining,
 // and Shutdown cancels the context once they are done.
@@ -1589,6 +1669,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.hooks.Stop(stopCtx)
 		stop()
 	}
+	a.stopWork(ctx)
 	if a.cluster != nil {
 		if cerr := a.cluster.shutdown(ctx); cerr != nil {
 			zlog.Warn().Err(cerr).Msg("shutdown: the internal listener did not stop cleanly")

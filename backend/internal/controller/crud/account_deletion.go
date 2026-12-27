@@ -64,6 +64,9 @@ type AccountDeletionController interface {
 	// StartAccountDeletions starts the worker that deletes the rest of the
 	// queued accounts, those queued before a restart too, until ctx ends.
 	StartAccountDeletions(ctx context.Context)
+	// WaitForWorkers returns once the account deletion and Git Sync workers
+	// have ended, after the contexts they were started with have.
+	WaitForWorkers()
 	ClearDeletedAccount(ctx context.Context, userID int64) error
 	RemoveDeletedFiles(ctx context.Context) error
 }
@@ -126,10 +129,12 @@ func (c *controller) queueAccountDeletion(ctx context.Context, userID int64) {
 
 func (c *controller) StartAccountDeletions(ctx context.Context) {
 	if c.queue != nil {
-		go c.runAccountDeletions(ctx)
-		go c.runFileRemovals(ctx)
+		c.workers.Go(func() { c.runAccountDeletions(ctx) })
+		c.workers.Go(func() { c.runFileRemovals(ctx) })
 	}
 }
+
+func (c *controller) WaitForWorkers() { c.workers.Wait() }
 
 // runFileRemovals removes files whenever the worker cleared an account, apart
 // from it: one person's thousands of files must not hold up the next one's

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/agentrq/agentrq/backend/audit"
@@ -170,20 +171,25 @@ func (c *controller) Start(ctx context.Context) error {
 	zlog.Info().Msg("[push] started controller")
 
 	go func() {
+		var handling sync.WaitGroup
+		defer func() {
+			handling.Wait()
+			res.Done()
+		}()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case msg, ok := <-res.Events:
 				if !ok {
-					zlog.Warn().Msg("[push] pubsub channel closed")
+					zlog.Info().Msg("[push] pubsub channel closed")
 					return
 				}
 				ev, ok := msg.(entity.CRUDEvent)
 				if !ok {
 					continue
 				}
-				go c.processEvent(context.Background(), ev)
+				handling.Go(func() { c.processEvent(context.Background(), ev) })
 			}
 		}
 	}()

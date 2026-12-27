@@ -35,8 +35,10 @@ type machineSweeper interface {
 // startMachineSweep marks the sessions of stale machines away every interval,
 // plus up to jitter, until ctx ends. Every backend instance runs it; each step
 // is idempotent.
-func startMachineSweep(ctx context.Context, m machineSweeper, every, jitter time.Duration) {
+func startMachineSweep(ctx context.Context, m machineSweeper, every, jitter time.Duration) <-chan struct{} {
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		timer := time.NewTimer(sweepWait(every, jitter))
 		defer timer.Stop()
 		for {
@@ -49,6 +51,7 @@ func startMachineSweep(ctx context.Context, m machineSweeper, every, jitter time
 			}
 		}
 	}()
+	return done
 }
 
 // sweepWait is every plus a random whole number of seconds up to jitter.

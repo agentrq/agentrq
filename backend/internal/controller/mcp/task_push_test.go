@@ -664,3 +664,24 @@ func TestManagerSendChannelNotificationPassesTheFilesOn(t *testing.T) {
 		t.Fatalf("the link got %+v, want spec.pdf", l.attachments)
 	}
 }
+
+// Once the server stops polling, a tick that was already due finds no task.
+func TestNoTaskIsOfferedOnceThePollingIsStopped(t *testing.T) {
+	ps := pushServer(t)
+	ps.done = make(chan struct{})
+	m := NewManager(func(int64, string) *WorkspaceServer { return ps })
+	m.Get(1, "user")
+	m.StopPolling()
+
+	if got := ps.pollOnce(listTasksFunc(func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		t.Error("the tasks were read")
+		return nil, nil
+	})); got != 0 {
+		t.Errorf("offered %d", got)
+	}
+	select {
+	case <-ps.done:
+	default:
+		t.Error("the server was not closed")
+	}
+}

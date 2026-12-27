@@ -29,7 +29,9 @@ import (
 )
 
 type Service interface {
-	Start(ctx context.Context)
+	// Start runs the schedules until ctx ends, and answers a channel closed
+	// once it has: the run under way then is finished first.
+	Start(ctx context.Context) <-chan struct{}
 }
 
 type scheduler struct {
@@ -43,9 +45,12 @@ func New(repo base.Repository, idgen idgen.Service, bus *eventbus.Bus, ps pubsub
 	return &scheduler{repo: repo, idgen: idgen, bus: bus, pubsub: ps}
 }
 
-func (s *scheduler) Start(ctx context.Context) {
+func (s *scheduler) Start(ctx context.Context) <-chan struct{} {
 	ticker := time.NewTicker(1 * time.Minute)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
+		defer ticker.Stop()
 		zlog.Info().Msg("scheduler: background poller started (interval: 1m)")
 		// At once: an edit before the first read would pass for one made
 		// since a missed minute, and the missed run would be dropped.
@@ -60,6 +65,7 @@ func (s *scheduler) Start(ctx context.Context) {
 			}
 		}
 	}()
+	return done
 }
 
 func (s *scheduler) tick(ctx context.Context) {
@@ -67,8 +73,11 @@ func (s *scheduler) tick(ctx context.Context) {
 	s.tickAt(ctx, time.Now().UTC().Truncate(time.Minute))
 }
 
-// tickAt runs the schedules at the minute now.
-func (s *scheduler) tickAt(ctx context.Context, now time.Time) {
+// tickAt runs the schedules at the minute now. Once stop ends it starts on no
+// further schedule, and the one it is at is not cut short: a run is made and
+// announced, or neither.
+func (s *scheduler) tickAt(stop context.Context, now time.Time) {
+	ctx := context.WithoutCancel(stop)
 	crons, err := s.repo.SystemListTasksByStatus(ctx, "cron")
 	if err != nil {
 		zlog.Error().Err(err).Msg("scheduler: failed to list crons")
@@ -76,6 +85,9 @@ func (s *scheduler) tickAt(ctx context.Context, now time.Time) {
 	}
 
 	for _, c := range crons {
+		if stop.Err() != nil {
+			return
+		}
 		if c.CronSchedule == "" {
 			continue
 		}

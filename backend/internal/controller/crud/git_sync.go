@@ -240,7 +240,7 @@ func (c *controller) StartGitSync(ctx context.Context) error {
 	}
 	c.gitSyncStarted.Store(true)
 	for range gitSyncWorkers {
-		go c.runGitSync(ctx)
+		c.workers.Go(func() { c.runGitSync(ctx) })
 	}
 	if c.gitSyncOnJoin {
 		return nil

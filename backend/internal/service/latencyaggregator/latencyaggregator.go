@@ -6,6 +6,7 @@ package latencyaggregator
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -16,7 +17,10 @@ import (
 )
 
 type Service interface {
-	Start(ctx context.Context)
+	// Start rolls up until ctx ends, and answers a channel closed once it
+	// has: work under way then is finished first, since it is claimed and
+	// nobody would do it again.
+	Start(ctx context.Context) <-chan struct{}
 }
 
 type aggregator struct {
@@ -34,20 +38,28 @@ func New(repo base.Repository) Service {
 	return &aggregator{repo: repo, every: time.Minute, now: time.Now}
 }
 
-func (a *aggregator) Start(ctx context.Context) {
-	go a.backfill(ctx)
+func (a *aggregator) Start(ctx context.Context) <-chan struct{} {
+	work := context.WithoutCancel(ctx)
+	var running sync.WaitGroup
+	running.Go(func() { a.backfill(work) })
 	ticker := time.NewTicker(a.every)
-	go func() {
+	running.Go(func() {
+		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
-				ticker.Stop()
 				return
 			case <-ticker.C:
-				a.tick(ctx, a.now().UTC())
+				a.tick(work, a.now().UTC())
 			}
 		}
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		running.Wait()
 	}()
+	return done
 }
 
 // tick matches the minute exactly, like the telemetry aggregator: a missed

@@ -348,3 +348,68 @@ func TestPublishWithTimeout(t *testing.T) {
 		assert.Contains(t, err.Error(), "subscriber canceled")
 	})
 }
+
+// Close hands over what is under way, and returns only once each subscriber
+// has said it is done with it.
+func TestCloseWaitsForTheSubscribers(t *testing.T) {
+	s := newService(t, time.Minute)
+	ctx := context.Background()
+	_, err := s.Create(ctx, CreatePubSubRequest{ID: 1})
+	require.NoError(t, err)
+	sub, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1})
+	require.NoError(t, err)
+	_, err = s.Publish(ctx, PublishRequest{PubSubID: 1, Event: "one"})
+	require.NoError(t, err)
+
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close(ctx) }()
+	stillOpen := func(why string) {
+		t.Helper()
+		select {
+		case err := <-closed:
+			t.Fatalf("Close returned %v %s", err, why)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	stillOpen("with an event nobody has taken")
+	assert.Equal(t, "one", <-sub.Events)
+	_, more := <-sub.Events
+	assert.False(t, more, "the channel stays open")
+	stillOpen("before the subscriber was done")
+	sub.Done()
+	sub.Done()
+	require.NoError(t, <-closed)
+
+	res, err := s.Publish(ctx, PublishRequest{PubSubID: 1, Event: "late"})
+	require.NoError(t, err)
+	assert.NotNil(t, res)
+	waitPublishersDone(t)
+}
+
+func TestCloseGivesUpWithItsContext(t *testing.T) {
+	for name, take := range map[string]bool{"an event nobody takes": false, "a subscriber never done": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newService(t, time.Minute)
+			_, err := s.Create(context.Background(), CreatePubSubRequest{ID: 1})
+			require.NoError(t, err)
+			sub, err := s.Subscribe(context.Background(), SubscribeRequest{PubSubID: 1})
+			require.NoError(t, err)
+			_, err = s.Publish(context.Background(), PublishRequest{PubSubID: 1, Event: "one"})
+			require.NoError(t, err)
+			if take {
+				<-sub.Events
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			assert.ErrorIs(t, s.Close(ctx), context.DeadlineExceeded)
+			_, more := <-sub.Events
+			assert.False(t, more, "the channel stays open")
+			waitPublishersDone(t)
+		})
+	}
+}
+
+func TestDoneWithoutAServiceDoesNothing(t *testing.T) {
+	(&SubscribeResponse{}).Done()
+}

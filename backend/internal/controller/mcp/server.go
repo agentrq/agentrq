@@ -256,6 +256,8 @@ type WorkspaceServer struct {
 	// offered the oldest pending task and nothing else, and a task the agent
 	// never picked up hid every task created after it. Guarded by pollMu.
 	lastOfferedTaskID int64
+	// pollStopped is set as the server shuts down. Guarded by pollMu.
+	pollStopped bool
 
 	// done is closed by Close to stop the StartPing/StartPoller ticker goroutines, so a
 	// removed workspace server does not leak them for the lifetime of the process.
@@ -271,6 +273,14 @@ func (ps *WorkspaceServer) Close() {
 			close(ps.done)
 		}
 	})
+}
+
+// stopPolling returns once no look for a task is under way, and no tick finds
+// one afterwards: a tick and Close can be ready at once.
+func (ps *WorkspaceServer) stopPolling() {
+	ps.pollMu.Lock()
+	defer ps.pollMu.Unlock()
+	ps.pollStopped = true
 }
 
 // CreateTaskParams is the input to the create_task tool.
@@ -1388,6 +1398,9 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	defer recovery.Log("mcp: offering the next task")
 	ps.pollMu.Lock()
 	defer ps.pollMu.Unlock()
+	if ps.pollStopped {
+		return 0
+	}
 	ps.metadataMu.RLock()
 	isArchived := ps.archivedAt != nil
 	ps.metadataMu.RUnlock()

@@ -79,8 +79,9 @@ type Controller interface {
 	// Load reads the accounts deleted lately, before the first request.
 	Load(ctx context.Context) error
 	// Start keeps them current, closing what is open for each one it hears
-	// of, and calls Run soon and then once a day, until ctx is done.
-	Start(ctx context.Context, w Work)
+	// of, and calls Run soon and then once a day, until ctx is done. The
+	// channel it answers is closed once all of that has ended.
+	Start(ctx context.Context, w Work) <-chan struct{}
 	// Run is the daily job: it clears the accounts whose data is still
 	// there, and again those deleted lately and each other one monthly,
 	// then removes the files left and the deleted admins' addresses.
@@ -186,11 +187,15 @@ func (c *controller) Load(ctx context.Context) error {
 	return err
 }
 
-func (c *controller) Start(ctx context.Context, w Work) {
+func (c *controller) Start(ctx context.Context, w Work) <-chan struct{} {
 	c.mu.Lock()
 	c.close = w.Close
 	c.mu.Unlock()
+	var running sync.WaitGroup
+	done := make(chan struct{})
+	running.Add(1)
 	go func() {
+		defer running.Done()
 		tick, first := time.NewTicker(c.refreshEvery), time.NewTimer(startDelay)
 		defer tick.Stop()
 		defer first.Stop()
@@ -199,7 +204,7 @@ func (c *controller) Start(ctx context.Context, w Work) {
 			case <-ctx.Done():
 				return
 			case <-first.C:
-				go c.Run(ctx, w)
+				running.Go(func() { c.Run(ctx, w) })
 			case <-tick.C:
 				// Those known stay known: only a newer deletion elsewhere is
 				// missed until the next one.
@@ -211,13 +216,19 @@ func (c *controller) Start(ctx context.Context, w Work) {
 	jobs := cron.New(cron.WithLogger(svclog.Cron{}), cron.WithLocation(time.UTC))
 	if _, err := jobs.AddFunc(c.daily, func() { c.Run(ctx, w) }); err != nil {
 		zlog.Error().Err(err).Msg("accounts: could not schedule the daily clearing of deleted accounts")
-		return
 	}
 	jobs.Start()
+	running.Add(1)
 	go func() {
+		defer running.Done()
 		<-ctx.Done()
-		jobs.Stop()
+		<-jobs.Stop().Done()
 	}()
+	go func() {
+		defer close(done)
+		running.Wait()
+	}()
+	return done
 }
 
 // Run may run on every instance, and any number of times: clearing an account
