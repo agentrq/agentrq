@@ -1401,10 +1401,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	defer recovery.Log("mcp: offering the next task")
 	ps.pollMu.Lock()
 	defer ps.pollMu.Unlock()
-	ps.metadataMu.RLock()
-	isArchived := ps.archivedAt != nil
-	ps.metadataMu.RUnlock()
-	if isArchived {
+	if ps.writable(context.Background()) != nil {
 		return 0
 	}
 
@@ -1619,15 +1616,8 @@ func (ps *WorkspaceServer) UpdateAutoAllowedTools(tools []string) {
 
 func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallToolRequest, params CreateTaskParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "createTask", clientIdentityFromRequest(req))
-	ps.metadataMu.RLock()
-	isArchived := ps.archivedAt != nil
-	ps.metadataMu.RUnlock()
-
-	if isArchived {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: "workspace is archived and read-only"}},
-		}, nil, nil
+	if err := ps.writable(ctx); err != nil {
+		return toolError("%v", err), nil, nil
 	}
 	if params.Title == "" {
 		return &mcp.CallToolResult{
@@ -1706,15 +1696,8 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 
 func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.CallToolRequest, params UpdateTaskStatusParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "updateTaskStatus", clientIdentityFromRequest(req))
-	ps.metadataMu.RLock()
-	isArchived := ps.archivedAt != nil
-	ps.metadataMu.RUnlock()
-
-	if isArchived {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: "workspace is archived and read-only"}},
-		}, nil, nil
+	if err := ps.writable(ctx); err != nil {
+		return toolError("%v", err), nil, nil
 	}
 	if params.TaskID == "" {
 		return &mcp.CallToolResult{
@@ -1786,15 +1769,8 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 
 func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolRequest, params ReplyParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "reply", clientIdentityFromRequest(req))
-	ps.metadataMu.RLock()
-	isArchived := ps.archivedAt != nil
-	ps.metadataMu.RUnlock()
-
-	if isArchived {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: "workspace is archived and read-only"}},
-		}, nil, nil
+	if err := ps.writable(ctx); err != nil {
+		return toolError("%v", err), nil, nil
 	}
 	if params.TaskID == "" || params.Text == "" {
 		return &mcp.CallToolResult{

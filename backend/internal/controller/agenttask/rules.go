@@ -30,13 +30,16 @@ var Statuses = []string{
 const useStatuses = "Use ongoing, blocked, completed, rejected or notstarted"
 
 // CheckStatusChange is the status a task moved from from takes when sent to,
-// or why it cannot: a scheduled task stays one, and only a status a task can
-// hold is taken, written in any case.
+// or why it cannot: a scheduled task stays one, only a status a task can hold
+// is taken, written in any case, and a task is scheduled when it is made,
+// never by its status.
 func CheckStatusChange(from, to string) (string, error) {
 	if from == "cron" {
 		return "", entity.ErrTaskScheduled
 	}
-	if status := strings.ToLower(to); slices.Contains(Statuses, status) {
+	// "cron" set by hand would have no schedule to run by, and could not be
+	// changed back.
+	if status := strings.ToLower(to); status != "cron" && slices.Contains(Statuses, status) {
 		return status, nil
 	}
 	return "", fmt.Errorf("%w: %s. %s", entity.ErrInvalidTaskStatus, to, useStatuses)

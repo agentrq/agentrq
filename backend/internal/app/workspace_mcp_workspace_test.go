@@ -20,8 +20,13 @@ func TestWorkspaceMCP_Workspace(t *testing.T) {
 	// one in a status they leave out.
 	for status, n := range map[string]int{"notstarted": 1, "ongoing": 1, "completed": 2, "rejected": 1, "blocked": 1, "cron": 1} {
 		for range n {
-			id := monoflake.ID(env.create(t, map[string]any{"title": status, "body": "Counted"})).String()
-			if status != "notstarted" {
+			task := map[string]any{"title": status, "body": "Counted"}
+			// A task is scheduled when it is made, never by its status.
+			if status == "cron" {
+				task["cronSchedule"] = "0 9 * * *"
+			}
+			id := monoflake.ID(env.create(t, task)).String()
+			if status != "notstarted" && status != "cron" {
 				if text, refused := env.agent.tool("task", "updateStatus", map[string]any{"taskId": id, "status": status}); refused {
 					t.Fatal(text)
 				}

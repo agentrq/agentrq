@@ -167,3 +167,21 @@ func TestAServerToldItIsArchivedTakesNoQuestion(t *testing.T) {
 		t.Errorf("unarchived elsewhere: %v", err)
 	}
 }
+
+// A native agent's writes, and the offer of the next task, ask too: a server
+// that was never told refuses them.
+func TestAServerNeverToldItIsArchivedStillRefuses(t *testing.T) {
+	ps, _ := newLinkServer(t)
+	archive(ps)
+	ctx := context.Background()
+	if _, err := ps.PostAgentReply(ctx, "one", 42, "hi"); !errors.Is(err, ErrWorkspaceArchived) {
+		t.Errorf("reply: %v", err)
+	}
+	if _, err := ps.CreateHumanTask(ctx, "t", "b"); !errors.Is(err, ErrWorkspaceArchived) {
+		t.Errorf("task: %v", err)
+	}
+	// A nil lister: no task is even looked for.
+	if offered := ps.pollOnce(nil); offered != 0 {
+		t.Errorf("offered %d", offered)
+	}
+}

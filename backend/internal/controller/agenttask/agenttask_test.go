@@ -450,6 +450,7 @@ func TestSetStatusRefusesWhatTheWebRefuses(t *testing.T) {
 		"done":           {"ongoing", "done", entity.ErrInvalidTaskStatus, "invalid task status: done. Use ongoing, blocked, completed, rejected or notstarted"},
 		"unknown as is":  {"banana", "banana", entity.ErrInvalidTaskStatus, "invalid task status: banana. Use ongoing, blocked, completed, rejected or notstarted"},
 		"scheduled":      {"cron", "completed", entity.ErrTaskScheduled, "cannot update status of a chronic task template; it must remain in 'cron' state"},
+		"to scheduled":   {"ongoing", "cron", entity.ErrInvalidTaskStatus, "invalid task status: cron. Use ongoing, blocked, completed, rejected or notstarted"},
 		"scheduled cron": {"cron", "cron", entity.ErrTaskScheduled, "cannot update status of a chronic task template; it must remain in 'cron' state"},
 	} {
 		t.Run(name, func(t *testing.T) {
