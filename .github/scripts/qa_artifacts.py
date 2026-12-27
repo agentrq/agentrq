@@ -150,8 +150,8 @@ def texts(node):
 
 
 def gets(trace, own):
-    """Whether a page got or sent a token other than the run's own: the film may show it between two
-    snapshots of the page. What the test asks for by itself never reaches a page."""
+    """Whether a page got or sent a token other than the run's own: a picture may show it just after
+    the last snapshot. What the test asks for by itself never reaches a page."""
     with zipfile.ZipFile(trace) as z:
         calls = [json.loads(line)["snapshot"] for n in z.namelist() if n.endswith(".network") for line in z.read(n).splitlines()]
         files = {by_test: {part.get("_file") for c in calls if ("_apiRequestRef" in c) == by_test
@@ -187,7 +187,8 @@ def clean_trace(data, secrets, pictures):
     with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
         for name in src.namelist():
             part = src.read(name)
-            if part.startswith(PACKED) or (is_picture(part) and not pictures):
+            # The film shows moments that no snapshot of the page holds.
+            if name.startswith("screencast/") or part.startswith(PACKED) or (is_picture(part) and not pictures):
                 continue
             dst.writestr(name, part if is_picture(part) else without(part, secrets))
     return out.getvalue()
