@@ -1181,6 +1181,7 @@ func TestAHeldMessageKeepsItsKind(t *testing.T) {
 		sender, metadata, text string
 		reopened               bool
 		want, typed            string
+		file                   string
 	}{
 		"typed":                {sender: "human", text: "go on", want: reply + "go on"},
 		"a command":            {sender: "human", text: "/compact", want: "/compact"},
@@ -1188,6 +1189,7 @@ func TestAHeldMessageKeepsItsKind(t *testing.T) {
 		"from Slack":           {sender: "slack", text: "/compact", want: reply + "/compact"},
 		"a click like one":     {sender: "human", text: "/compact", metadata: `{"a2uiAction":{"name":"go","context":null}}`, want: reply + "/compact\n[A2UI action] {\"name\":\"go\"}"},
 		"a click with context": {sender: "human", text: "Deploy", metadata: `{"a2uiAction":{"name":"go","context":{"env":"prod"}}}`, want: reply + "Deploy\n[A2UI action] {\"context\":{\"env\":\"prod\"},\"name\":\"go\"}"},
+		"with a file":          {sender: "human", text: "see", file: "f.txt", want: reply + "see\nAttachments:\n  - id=a name=f.txt type="},
 		"one reopening a task": {sender: "human", text: "again", reopened: true, want: reply + "again\n" + entity.TaskReopenedNotice},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1196,6 +1198,9 @@ func TestAHeldMessageKeepsItsKind(t *testing.T) {
 			time.Sleep(60 * time.Millisecond)
 			r.ps.HandleAgentCommands(context.Background(), "acp1:a", agentlink.CommandsReport{Commands: []agentlink.Command{{Name: "compact"}}})
 			m := entity.Message{ID: 1, Sender: c.sender, Text: c.text, MetadataJSON: []byte(c.metadata), CreatedAt: time.Now()}
+			if c.file != "" {
+				m.Attachments = []entity.Attachment{{ID: "a", Filename: c.file}}
+			}
 			r.ps.SendHeld(context.Background(), waitedTask, m, c.reopened)
 			if len(l.tasks) != 1 || l.tasks[0] != fmtTask(waitedTask, c.want) || l.typed[0] != c.typed {
 				t.Fatalf("the agent was given %q, typed %q", l.tasks, l.typed)

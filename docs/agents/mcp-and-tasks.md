@@ -129,6 +129,9 @@ denied it, never a person (`askCut`).
 the thread, is handed over by nothing, and goes when somebody sends it. Send Now
 stops the running turn alone (`EndTurn`), so what waits goes next; cancelling
 the task's queued deliveries there lost messages the task then ended without.
+A send registers the id as on its way before the write (`Sending`), or the
+hand-over gives it too; `SendHeld` rebuilds it by kind, so no click or Slack
+reply runs as a command; carry-on and take-over prompts leave a held one out.
 
 **A completed or rejected task is not approved or rejected again.** The
 repository refuses that under the row lock (`DecideTask`, so approve through

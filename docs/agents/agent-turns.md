@@ -54,6 +54,8 @@ the server runs first.
 
 **Stop holds the queue before it asks the server** (`hold`), or the turn's end
 it causes sends the head at once. A held message goes only by its own Send Now.
+It is released only on a refusal (4xx): with the answer lost, the turn may well
+have been stopped. It is marked `refused` too, for a tab of an earlier release.
 
 The classic gateway sends the footer only when the agent reported usage, and
 ends an early stop with a note instead, so its notes end a turn too

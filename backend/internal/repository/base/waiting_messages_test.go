@@ -175,10 +175,14 @@ func TestWaitingMessages(t *testing.T) {
 		marked(13, false, false)
 
 		// A database that refuses the write says so, and the task stays.
+		now, err := r.SystemGetTask(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := db.Migrator().DropTable(&model.Message{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := r.SendHeldMessage(ctx, row, was, 13, true, "Status"); err == nil || errors.Is(err, ErrNotFound) {
+		if _, _, err := r.SendHeldMessage(ctx, row, now, 13, true, "Status"); err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrVersionConflict) {
 			t.Fatalf("sending without the table: %v", err)
 		}
 	})
