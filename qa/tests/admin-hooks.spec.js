@@ -41,20 +41,21 @@ test('the operator adds, upgrades, turns off and deletes a built-in hook', async
 
   const file = page.getByTestId('hook-file')
   const rows = page.getByTestId('hook-row')
-  for (const [name, events] of [['github', '9 events'], ['generic', '1 event']]) {
+  for (const [name, event] of [['github', 'push'], ['generic', 'request.received']]) {
     const added = page.waitForResponse((r) => r.url().endsWith(HOOKS) && r.request().method() === 'POST')
     await file.setInputFiles(join(dist, `${name}.wasm`))
     const res = await added
     expect(res.status(), `adding ${name}`).toBe(201)
     expect(res.request().headers()['content-encoding']).toBe('gzip')
     await expect(page.getByText(`Added ${name} `)).toBeVisible()
-    await expect(rows.filter({ hasText: name }).getByTestId('hook-facts')).toContainText(events)
+    await expect(rows.filter({ hasText: name }).getByTestId('hook-events')).toContainText(event)
   }
   await expect(rows).toHaveCount(2)
   await expect(rows.first()).toContainText('generic')
 
   // The same module again is an upgrade to the version it already is.
   const github = rows.filter({ hasText: 'github' })
+  await github.getByTestId('settings-entry-toggle').click()
   await github.getByTestId('hook-upgrade').click()
   const upgraded = page.waitForResponse((r) => r.request().method() === 'PUT')
   await file.setInputFiles(join(dist, 'github.wasm'))
@@ -84,6 +85,7 @@ test('the operator adds, upgrades, turns off and deletes a built-in hook', async
   }
   await page.setViewportSize({ width: 1280, height: 800 })
 
+  await rows.filter({ hasText: 'generic' }).getByTestId('settings-entry-toggle').click()
   await rows.filter({ hasText: 'generic' }).getByTestId('hook-delete').click()
   await expect(page.getByText('Delete the hook generic?')).toBeVisible()
   const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE')
