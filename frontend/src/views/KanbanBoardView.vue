@@ -124,7 +124,7 @@
               </div>
 
               <!-- Quick actions for Pending -->
-              <div v-if="!readOnly && isPendingOnHuman(t) && requiresAllowDeny(t)" class="mt-3" @click.stop>
+              <div v-if="!readOnly && waitsOnPerson(t) && requiresAllowDeny(t)" class="mt-3" @click.stop>
                 <PermissionAnswer v-if="isAgentConnected(t) && asksToRun(t)" :task="t" name="card" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
                 <div class="flex flex-wrap gap-2" v-else-if="isAgentConnected(t)">
                   <button @click="handleAction(t, 'allow')" data-test="card-allow" :class="CHAT_PRIMARY_BUTTON">
@@ -187,6 +187,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, respondToTask } from '../api';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
+import { waitsOnPerson } from '../composables/useWaiting';
 import { useEventBus } from '../useEventBus';
 import { freshReads, useStreamReconnect } from '../composables/useStreamReconnect';
 import { useToasts } from '../composables/useToasts';
@@ -253,18 +254,6 @@ function requiresAllowDeny(t) {
   if (t.messages && t.messages.some(m => m.metadata?.type === 'permission_request' && m.metadata?.status === 'pending')) return true;
   if (t.status === 'notstarted' && t.assignee === 'human' && t.createdBy === 'agent') return true;
   return false;
-}
-
-function isPendingOnHuman(t) {
-  if (!t || typeof t !== 'object') return false;
-  if (t.status === 'completed' || t.status === 'rejected') return false;
-  if (t.status === 'notstarted' && t.assignee === 'human') return true;
-  return !!(
-    t.messages &&
-    t.messages.some(
-      (m) => m.metadata?.type === 'permission_request' && m.metadata?.status === 'pending'
-    )
-  );
 }
 
 const handleAction = async (task, action) => {

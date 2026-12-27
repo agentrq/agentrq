@@ -48,6 +48,10 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 		}()
 	}
 	cancel := createElicitationResponse{Action: "cancel"}
+	// A closed account's person is asked nothing, and no task is made for it.
+	if e.ws.AccountClosed() {
+		return cancel, nil
+	}
 	question := agentlink.Question{Mode: req.Mode, Message: req.Message, RequestedSchema: req.RequestedSchema, URL: req.URL, Reaches: e.c.reaches, LinkID: e.linkID}
 	var taskID int64
 	s := e.sessionByID(req.SessionID)

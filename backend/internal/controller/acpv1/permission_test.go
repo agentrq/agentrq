@@ -346,6 +346,42 @@ func TestPermissions(t *testing.T) {
 		rec.wait(t, func() bool { return slices.Contains(rec.closed, asked.RequestID) })
 	})
 
+	t.Run("the timeout's clock stands while the account is closed, and starts anew once open", func(t *testing.T) {
+		const wait = 300 * time.Millisecond
+		shrink(t, &defaultPermissionWait, wait)
+		shrink(t, &closedLook, 5*time.Millisecond)
+		rec, a, _ := midTurn(t, agentOpts{})
+		a.request(5, methodRequestPermission, request)
+		rec.permissionRequests(t, 1)
+		rec.shut.Store(true)
+		time.Sleep(2 * wait)
+		a.quiet() // neither given nor refused
+		opened := time.Now()
+		rec.shut.Store(false)
+		a.expectParams(methodSessionCancel, `{"sessionId":"sess-1"}`)
+		if waited := time.Since(opened); waited < wait {
+			t.Errorf("cancelled %v after the account opened, want the whole %v", waited, wait)
+		}
+		if got := a.answerTo(5); string(got.Result) != answerCancelled {
+			t.Fatalf("the agent was answered %s, want %s", got.Result, answerCancelled)
+		}
+	})
+
+	t.Run("an account closed and opened again between two looks starts the timeout anew", func(t *testing.T) {
+		const wait = 400 * time.Millisecond
+		shrink(t, &defaultPermissionWait, wait)
+		rec, a, _ := midTurn(t, agentOpts{})
+		a.request(5, methodRequestPermission, request)
+		rec.permissionRequests(t, 1)
+		time.Sleep(wait * 3 / 4)
+		opened := time.Now()
+		rec.closeAndOpen()
+		a.expectParams(methodSessionCancel, `{"sessionId":"sess-1"}`)
+		if waited := time.Since(opened); waited < wait {
+			t.Errorf("cancelled %v after the account opened again, want the whole %v", waited, wait)
+		}
+	})
+
 	t.Run("a timeout answers the session's other waiting requests cancelled and closes their cards", func(t *testing.T) {
 		shrink(t, &defaultPermissionWait, 50*time.Millisecond)
 		rec, a, l := midTurn(t, agentOpts{})

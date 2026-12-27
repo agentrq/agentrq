@@ -55,7 +55,7 @@ func changedTasks() *entity.ListTaskChangesResponse {
 	return &entity.ListTaskChangesResponse{
 		Tasks: []entity.Task{
 			{ID: 1, WorkspaceID: testWorkspace, Title: "Release", Status: "ongoing", UpdatedAt: changesAt(-30), Messages: []entity.Message{
-				{ID: 11, TaskID: 1, CreatedAt: changesAt(15), Sender: "agent", Text: "  Which branch should I release from?\n", Metadata: map[string]any{"type": "elicitation_request", "status": "pending"}},
+				{ID: 11, TaskID: 1, CreatedAt: changesAt(15), Sender: "agent", Text: "  Which branch should I release from?\n", Metadata: map[string]any{"type": "elicitation_request", "status": "pending", "expiresAt": "2099-01-01T00:00:00Z"}},
 			}},
 			{ID: 2, WorkspaceID: testWorkspace, Title: "Docs", Status: "completed", UpdatedAt: changesAt(20)},
 		},

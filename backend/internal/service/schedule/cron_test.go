@@ -5,9 +5,12 @@
 package schedule
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/robfig/cron/v3"
 )
 
 func TestValidateCronGranularity(t *testing.T) {
@@ -162,4 +165,67 @@ func TestMissed(t *testing.T) {
 			t.Errorf("%s: missed at %s, want not missed", name, got)
 		}
 	}
+}
+
+// A time zone with nothing after it makes the cron library panic: it is an
+// answer in one sentence everywhere a schedule is read.
+func TestATimeZoneWithoutFieldsIsRefused(t *testing.T) {
+	const want = "invalid cron schedule: a time zone must be followed by 5 fields (minute hour dom month dow)"
+	for _, spec := range []string{"TZ=", "CRON_TZ=", "TZ=Europe/Berlin", "CRON_TZ=Europe/Berlin", "TZ=Europe/Berlin ", "TZ=UTC\t0", "TZ= "} {
+		if _, err := Parse(spec); err == nil {
+			t.Errorf("Parse(%q) took it", spec)
+		}
+		if err := ValidateCronSyntax(spec); !errors.Is(err, ErrInvalid) || err.Error() != want {
+			t.Errorf("ValidateCronSyntax(%q) = %v, want %q", spec, err, want)
+		}
+		if err := ValidateCronGranularity(spec); !errors.Is(err, ErrInvalid) {
+			t.Errorf("ValidateCronGranularity(%q) = %v, want an ErrInvalid", spec, err)
+		}
+		if due := DueAt(spec, time.Now()); due != 0 {
+			t.Errorf("DueAt(%q) = %d, want 0", spec, due)
+		}
+	}
+	for _, spec := range []string{"TZ=Europe/Berlin 0 9 * * *", "CRON_TZ=UTC */5 * * * *", "TZ= 0 9 * * *"} {
+		if err := ValidateCronSyntax(spec); err != nil {
+			t.Errorf("ValidateCronSyntax(%q) = %v, want it taken", spec, err)
+		}
+	}
+}
+
+// Every refusal is an ErrInvalid, which is what makes it a 400.
+func TestARefusedScheduleIsAnErrInvalid(t *testing.T) {
+	for _, spec := range []string{"", "nonsense", "* * * * *", "60 * * * *", "0 25 * * *", "TZ=Nowhere/Land 0 9 * * *", "@daily"} {
+		if err := ValidateCronGranularity(spec); !errors.Is(err, ErrInvalid) {
+			t.Errorf("ValidateCronGranularity(%q) = %v, want an ErrInvalid", spec, err)
+		}
+	}
+	if !errors.Is(ErrMissing, ErrInvalid) || errors.Is(ErrMissing, errUnreadable) {
+		t.Error("ErrMissing is an ErrInvalid and nothing else")
+	}
+}
+
+// Any other panic of the library is a refusal too, and not the caller's.
+func TestAPanicOfTheParserIsARefusal(t *testing.T) {
+	defer func(f func(string) (cron.Schedule, error)) { parse = f }(parse)
+	parse = func(string) (cron.Schedule, error) { panic("slice bounds out of range") }
+
+	if s, err := Parse("0 9 * * *"); s != nil || !errors.Is(err, errUnreadable) {
+		t.Errorf("Parse = %v, %v, want errUnreadable", s, err)
+	}
+	if err := ValidateCronSyntax("0 9 * * *"); !errors.Is(err, ErrInvalid) || err.Error() != "invalid cron schedule: it cannot be read" {
+		t.Errorf("ValidateCronSyntax = %v", err)
+	}
+}
+
+func FuzzParse(f *testing.F) {
+	for _, spec := range []string{"TZ=", "CRON_TZ=UTC", "TZ=UTC 0 9 * * *", "0 9 1 1 *", "@daily", "*/0 * * * *", "1-", ", , , , ,"} {
+		f.Add(spec)
+	}
+	f.Fuzz(func(t *testing.T, spec string) {
+		if s, err := Parse(spec); (s == nil) == (err == nil) {
+			t.Errorf("Parse(%q) = %v, %v, want one of the two", spec, s, err)
+		} else if errors.Is(err, errUnreadable) {
+			t.Errorf("Parse(%q) panicked in the library", spec)
+		}
+	})
 }

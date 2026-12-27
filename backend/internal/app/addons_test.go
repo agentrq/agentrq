@@ -27,6 +27,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 )
 
 // probeItem is the probe add-on's table.
@@ -210,6 +211,88 @@ func TestTheAdminConfigListsAnAddOnsBlock(t *testing.T) {
 	}
 	if err := cfg.ConfigSvc.Populate("probe", &probe); err != nil || probe.Enabled || probe.Greeting != "hello" {
 		t.Errorf("probe = %+v, %v", probe, err)
+	}
+}
+
+// licenseState is a license in the state given, whatever its key.
+type licenseState struct {
+	license.Service
+	st license.State
+}
+
+func (l licenseState) State(context.Context) license.State { return l.st }
+
+// An add-on is asked whether the server's license covers it with what that
+// license is now; a locked server, one with no key and an add-on that panics
+// or does not say are not covered.
+func TestServerLicensed(t *testing.T) {
+	type asked struct {
+		edition, key string
+		names        []string
+	}
+	var got []asked
+	covers := func(edition, key string, names []string) bool {
+		got = append(got, asked{edition, key, names})
+		if key == "panics" {
+			panic("no")
+		}
+		return key == "covers"
+	}
+	named := (&probe{}).addOn()
+	named.Defaults = []byte("enabled: false\nlicenseKey: \"\"\n")
+	named.LicenseField, named.LicensedBy = "licenseKey", covers
+	silent := addon.AddOn{Name: "silent", Block: "silent", Build: named.Build}
+	withAddOns(t, named, silent)
+	with := func(edition license.Edition, status license.Status, locked bool, key string) license.Service {
+		return licenseState{license.New(license.Config{Edition: edition, Key: key}, []string{"a.example"}, nil), license.State{Edition: edition, Status: status, Locked: locked}}
+	}
+	for name, tc := range map[string]struct {
+		l     license.Service
+		block string
+		asked int
+		want  bool
+	}{
+		"covered":               {with(license.Commercial, license.StatusOK, false, "covers"), "probe", 1, true},
+		"noncommercial":         {with(license.NonCommercial, license.StatusOK, false, "covers"), "probe", 1, true},
+		"in an expired grace":   {with(license.Commercial, license.StatusExpired, false, "covers"), "probe", 1, true},
+		"not in the key":        {with(license.Commercial, license.StatusOK, false, "another"), "probe", 1, false},
+		"locked":                {with(license.Commercial, license.StatusExpired, true, "covers"), "probe", 0, false},
+		"no key":                {with(license.AGPL, license.StatusNotNeeded, false, " "), "probe", 0, false},
+		"a panic":               {with(license.Commercial, license.StatusOK, false, "panics"), "probe", 1, false},
+		"one that says nothing": {with(license.Commercial, license.StatusOK, false, "covers"), "silent", 0, false},
+		"no add-on's block":     {with(license.Commercial, license.StatusOK, false, "covers"), "smtp", 0, false},
+		"no license yet":        {nil, "probe", 0, false},
+	} {
+		got = nil
+		if licensed := serverLicensed(tc.l, tc.block); licensed != tc.want || len(got) != tc.asked {
+			t.Errorf("%s: %t, asked %+v", name, licensed, got)
+		}
+		if name == "covered" && (got[0].edition != "commercial" || got[0].key != "covers" || !slices.Equal(got[0].names, []string{"a.example"})) {
+			t.Errorf("asked with %+v", got[0])
+		}
+	}
+}
+
+// The admin's page is sent it by the license saved last, with no restart.
+func TestThePageIsToldOfTheLicenseSaved(t *testing.T) {
+	covered := (&probe{}).addOn()
+	covered.Defaults = []byte("enabled: false\nlicenseKey: \"\"\n")
+	covered.LicenseField, covered.LicensedBy = "licenseKey", func(_, key string, _ []string) bool { return key == "covers" }
+	withAddOns(t, covered)
+	setConfigEnv(t)
+	t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
+	cfg, err := Load(bundledConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cfg.DB.Close(context.Background())
+	for _, key := range []string{"", "covers", "another"} {
+		cfg.LicenseSvc.Set(context.Background(), license.Config{Key: key})
+		for _, b := range mustList(t, cfg.AppConfig) {
+			if b.Key == "probe" && (b.AddOn.LicenseField != "licenseKey" || b.AddOn.ServerLicensed != (key == "covers")) {
+				t.Errorf("with the key %q the page is sent %+v", key, b.AddOn)
+			}
+		}
 	}
 }
 

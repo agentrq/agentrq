@@ -59,6 +59,13 @@ func (r *repo) ReleaseHookDelivery(ctx context.Context, id int64, claims int32, 
 	return r.Repository.ReleaseHookDelivery(ctx, id, claims, now)
 }
 
+func (r *repo) HoldHookDelivery(ctx context.Context, id int64, claims int32, until time.Time) error {
+	if err := r.err("HoldHookDelivery"); err != nil {
+		return err
+	}
+	return r.Repository.HoldHookDelivery(ctx, id, claims, until)
+}
+
 func (r *repo) PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error {
 	if err := r.err("PublishHookDelivery"); err != nil {
 		return err

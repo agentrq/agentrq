@@ -61,7 +61,7 @@ func TestDatabaseFailuresLeaveWhatIsOwed(t *testing.T) {
 			// recorded stays.
 			c.expect(repo, ids)
 
-			New(repo, ids, eventbus.New(), nil).(*scheduler).tickAt(context.Background(), clock)
+			New(repo, ids, eventbus.New(), nil, nil).(*scheduler).tickAt(context.Background(), clock)
 
 			if !strings.Contains(logs.String(), c.logged) {
 				t.Errorf("logged %s, want %q", logs.String(), c.logged)
@@ -88,7 +88,7 @@ func TestRecordingDue(t *testing.T) {
 			repo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").Return([]model.Task{{ID: 1, CronSchedule: c.schedule, UpdatedAt: clock}}, nil)
 			repo.EXPECT().SystemSetCronDue(gomock.Any(), int64(1), c.schedule, gomock.Any()).Return(errors.New("down")).Times(c.writes)
 
-			New(repo, nil, eventbus.New(), nil).(*scheduler).tickAt(context.Background(), clock)
+			New(repo, nil, eventbus.New(), nil, nil).(*scheduler).tickAt(context.Background(), clock)
 
 			if !strings.Contains(logs.String(), c.logged) || (c.logged == "" && logs.Len() != 0) {
 				t.Errorf("logged %s, want %q", logs.String(), c.logged)

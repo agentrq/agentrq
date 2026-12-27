@@ -98,6 +98,7 @@ type Repository interface {
 	CountQueuedHookDeliveries(ctx context.Context, registrationID int64) (int64, error)
 	ListDueHookDeliveries(ctx context.Context, now time.Time, busyHooks []int64, limit int) ([]model.DueHookDelivery, error)
 	ReleaseHookDelivery(ctx context.Context, id int64, claims int32, now time.Time) error
+	HoldHookDelivery(ctx context.Context, id int64, claims int32, until time.Time) error
 	PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error
 	ListHooksInUse(ctx context.Context, limit int) ([]model.Hook, error)
 	ClaimHookDelivery(ctx context.Context, id int64, claims int32, now, leaseUntil time.Time) (bool, error)
@@ -154,6 +155,9 @@ type Params struct {
 	// then read from the database, and each read counted under its result,
 	// a LabelRead*. Nil, such a label is "unknown".
 	OnLabelRead func(result string)
+	// Closed is whether an account is closed: its hook URLs refuse, and what
+	// they took before waits. Nil, none is.
+	Closed func(userID int64) bool
 }
 
 // What a label read on a miss found: the label, no registration or hook, or
@@ -179,6 +183,7 @@ type controller struct {
 	retention      time.Duration
 	now            func() time.Time
 	onLabelRead    func(result string)
+	closed         func(userID int64) bool
 	q              *queue
 	// hookLabels maps a registration's id to its hook's label on telemetry,
 	// filled wherever the hook is read anyway, so counting one reads nothing.
@@ -191,6 +196,7 @@ func New(p Params) Controller {
 		repo: p.Repository, blobs: p.Storage, runner: p.Runner, ids: p.IDGen, events: p.Events, firer: p.Firer, pubsub: p.PubSub,
 		allowUserHooks: p.AllowUserHooks, tokenKey: p.TokenKey, otherKey: p.TokenOtherKey, baseURL: p.BaseURL,
 		retention: p.DeliveryRetention, now: p.Now, onLabelRead: p.OnLabelRead, q: newQueue(),
+		closed: p.Closed,
 	}
 	if c.now == nil {
 		c.now = time.Now

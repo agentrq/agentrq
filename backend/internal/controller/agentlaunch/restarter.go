@@ -47,6 +47,9 @@ type (
 		Sessions    RestartSessions
 		// Launch is Launcher.StartAgain.
 		Launch func(ctx context.Context, userID string, s entity.SessionView) error
+		// Closed is whether an account is closed, whose agents are not started;
+		// nil, none is.
+		Closed func(userID int64) bool
 	}
 
 	// Restarter starts the agents on a machine again whose token is signed
@@ -175,6 +178,10 @@ func (a *Restarter) Reconciled(ctx context.Context, id machinectrl.Identity, res
 // does it later. Called again at each heartbeat until then: Launch lets one
 // call through.
 func (a *Restarter) Start(id machinectrl.Identity, s entity.SessionView, announce Announce) {
+	// Its row stays, so a heartbeat after the account opens starts it.
+	if a.p.Closed != nil && a.p.Closed(id.UserID) {
+		return
+	}
 	go func() {
 		defer recovery.Log("[machine] starting an agent again")
 		line := zlog.With().Int64("machine_id", id.MachineID).Str("session", s.ID).Str("workspace_id", s.WorkspaceID).Logger()

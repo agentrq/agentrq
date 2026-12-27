@@ -296,6 +296,9 @@ written since it was due is not made up.
 ## CRUD task controller (`backend/internal/controller/crud/task.go`)
 
 - Cron validation also lives here for the REST API path (same rules).
+- **Only `schedule.Parse` calls the cron library**, which panics on a time zone
+  with no fields (`TZ=`): a second caller ends a request, or the scheduler's
+  whole minute. Every refusal is a `schedule.ErrInvalid`, a 400 with its text.
 - `agenttask.CheckStatusChange` is the one status rule, the web's and the
   agent's: only `notstarted`, `ongoing`, `completed`, `rejected`, `cron` and
   `blocked`, in any case, and a scheduled task stays `cron`. It returns the
@@ -408,6 +411,20 @@ Claude Code is doing.
 `crud.UpdateTaskBody`), is refused unless the task is `notstarted`
 (`entity.ErrTaskStarted`): once taken up, the body is the brief its agent
 works from.
+
+## Waiting for a person
+
+A task waits while it is open and holds a pending approval, or a pending
+question within its deadline, **however many messages came after**: asking only
+the newest message hid it as soon as anybody wrote. One rule in three places:
+`data/card` (Go), `pending_card.go` (SQL: Pending on Me, counts, lists,
+`awaitingReply`) and `useWaiting.js` (web). The SQL starts with
+`idx_messages_pending`'s condition word for word, or every message is read.
+
+Postgres builds that index `CONCURRENTLY`, after the migration lock: inside it,
+the build and a second starting server wait for each other, and a plain
+`CREATE INDEX` stops an older server's writes. No event says a deadline passed:
+the web app's `expiries` reruns the lists and fetches the counts again.
 
 ## Status history is written by the repository
 

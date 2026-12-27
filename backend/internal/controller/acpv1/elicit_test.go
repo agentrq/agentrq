@@ -63,6 +63,20 @@ func TestElicitation(t *testing.T) {
 		})
 	})
 
+	t.Run("a closed account is asked nothing and gets no task", func(t *testing.T) {
+		rec, a, _ := midTurn(t, agentOpts{})
+		rec.shut.Store(true)
+		a.request(5, methodElicitationCreate, string(fixture(t, "elicitation_create.url.request.json")))
+		if got := a.answerTo(5); string(got.Result) != `{"action":"cancel"}` {
+			t.Fatalf("the agent was answered %s, want cancel", got.Result)
+		}
+		rec.read(func() {
+			if len(rec.humanTasks) != 0 || len(rec.questions) != 0 {
+				t.Fatalf("tasks %v and questions %+v were made for a closed account", rec.humanTasks, rec.questions)
+			}
+		})
+	})
+
 	t.Run("a question whose task cannot be created is answered cancel", func(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
 		rec.read(func() { rec.failCreate = errors.New("database unavailable") })
