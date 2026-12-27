@@ -43,8 +43,8 @@ type Link interface {
 	// Holds says whether the link has a turn for the task queued or
 	// running: the task is in the agent's hands, even before it is ongoing.
 	Holds(taskID int64) bool
-	// Pending is Holds of a turn that was not stopped since it was
-	// delivered: the task needs no handing over to this link.
+	// Pending says whether the task was handed to the link, no Stop since:
+	// it needs no handing over again. A message queued for it is not that.
 	Pending(taskID int64) bool
 	// Token is the workspace token the link's bridge presented, which its
 	// agent is handed for the workspace's tools. An MCP stream opened with it

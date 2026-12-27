@@ -816,15 +816,15 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 		return
 	}
 	handOver := agentlink.HandOverOf(ctx)
-	if handOver != "" {
-		done, ok := ps.startHandOver(ctx, taskID, handOver)
+	if handOver == "notstarted" {
+		done, ok := ps.startHandOver(taskID)
 		if !ok {
 			return
 		}
 		defer done()
-		if !ps.toHandOver(ctx, taskID, handOver) {
-			return
-		}
+	}
+	if handOver != "" && !ps.toHandOver(ctx, taskID, handOver) {
+		return
 	}
 	// Only one not started is remembered as had: it alone is offered again.
 	once := handOver == "notstarted" && ps.waiting != nil
@@ -1084,7 +1084,7 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 	}
 	ps.MarkAgentTurn(ctx, taskID, time.Time{})
 	ps.refuseUnheard(ctx, taskID)
-	ps.forgetHanded(taskID, "")
+	ps.forgetHanded(taskID)
 	sent := 0
 	for _, link := range ps.agentLinks() {
 		if link.CancelTask(ctx, taskID) {
@@ -1115,7 +1115,7 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 // ReleaseTask has every native link forget its session for a task handed to
 // another agent, so the agent that left it starts afresh if it comes back.
 func (ps *WorkspaceServer) ReleaseTask(ctx context.Context, taskID int64) {
-	ps.forgetHanded(taskID, "")
+	ps.forgetHanded(taskID)
 	for _, link := range ps.agentLinks() {
 		link.ReleaseTask(ctx, taskID)
 	}
@@ -1304,10 +1304,9 @@ const ClearSettleDelay = 2 * time.Second
 // ordinary state of a workspace, and none of them is a reason to withhold a
 // task from an agent that is sitting there waiting for one.
 //
-// Once per handover, however many times the task is offered. The push repeats
-// every tick until the agent takes the task, and a clear repeating with it
-// would wipe the context each push had just landed in — so the preparation is
-// remembered and the push is not. Recorded only once it has actually gone out:
+// Once per handover, however many times the task is offered: an offer may repeat
+// until the agent takes the task, and a clear repeating with it would wipe the
+// context the push had just landed in. Recorded only once it has actually gone out:
 // a workspace whose machine is offline has typed nothing, and remembering
 // that as done would skip it for good the moment the machine came back.
 func (ps *WorkspaceServer) prepareTerminalFor(ctx context.Context, task entity.Task) {
@@ -1334,7 +1333,8 @@ func (ps *WorkspaceServer) prepareTerminalFor(ctx context.Context, task entity.T
 	}
 	ps.markPrepared(task.ID)
 	if prep.Clear {
-		ps.forgetCleared()
+		// After the wait: a push made during it may be wiped too.
+		defer ps.forgetCleared()
 		ps.emitTelemetry(ctx, ActionMCPClearContext, "clear", clientIdentity{})
 	}
 	select {
@@ -1817,7 +1817,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	}
 
 	if params.Status == "notstarted" {
-		ps.forgetHanded(taskID, "") // handed back: it is offered again
+		ps.forgetHanded(taskID) // handed back: it is offered again
 	}
 	updated, err := ps.updateStatus(ps.withTaskAgent(ctx, req, taskID), taskID, params.Status)
 	if err != nil {

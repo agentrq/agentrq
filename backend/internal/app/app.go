@@ -614,7 +614,7 @@ func New(cfg Config) (*App, error) {
 	workspaceSkills := addOnWorkspaceSkills(addOns)
 	var mcpManager *mcp.Manager // made below; no request is served before it
 	crudCtrl := crud.New(crud.Params{
-		TaskHandedBack: func(workspaceID, taskID int64) { mcpManager.TaskHandedBack(workspaceID, taskID) },
+		HandTaskAgain: func(workspaceID, taskID int64) { mcpManager.HandTaskAgain(workspaceID, taskID) },
 
 		IDGen:            ids,
 		Repository:       repo,

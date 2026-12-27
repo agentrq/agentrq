@@ -8,12 +8,14 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
+	"github.com/mustafaturan/monoflake"
 )
 
 func newTask(id int64) entity.Task {
@@ -83,6 +85,7 @@ func TestATaskNoLongerTheAgentsIsNotHandedOver(t *testing.T) {
 		"done":        {row: entity.Task{Status: "completed", Assignee: "agent"}},
 		"stopped":     {row: entity.Task{Status: "blocked", Assignee: "agent"}},
 		"taken":       {row: entity.Task{Status: "notstarted", Assignee: "human"}},
+		"scheduled":   {row: entity.Task{Status: "cron", Assignee: "agent"}},
 		"moved":       {err: entity.ErrNotFound},
 		"ongoing":     {row: entity.Task{Status: "ongoing", Assignee: "agent"}, goes: true},
 		"unreadable":  {err: errors.New("down"), goes: true},
@@ -284,17 +287,72 @@ func TestAClearLeavesWhatAnotherAgentHas(t *testing.T) {
 	}
 }
 
-func TestATaskHandedBackIsForgottenByARunningServer(t *testing.T) {
+func TestAHandTaskAgainIsForgottenByARunningServer(t *testing.T) {
 	ps := pushServer(t)
 	ps.noteHanded(7, "s", 1)
 	m := NewManager(func(int64, string) *WorkspaceServer { return ps })
 
-	m.TaskHandedBack(1, 7) // no server yet: none is started
+	m.HandTaskAgain(1, 7) // no server yet: none is started
 	if !ps.wasHanded(7, "s", 1) || len(m.servers) != 0 {
 		t.Fatal("a server was started")
 	}
 	m.Get(1, "u")
-	m.TaskHandedBack(1, 7)
+	m.HandTaskAgain(1, 7)
+	if ps.wasHanded(7, "s", 1) {
+		t.Fatal("still remembered")
+	}
+}
+
+// The poller offers only tasks not started again, so a notice about another one
+// must not give way to a write that has not ended.
+func TestAHandOverThePollerWouldNotRepeatIsNotDropped(t *testing.T) {
+	ps := pushServer(t)
+	link := slowLink{&fakeLink{id: "native"}, make(chan struct{}, 2), make(chan struct{})}
+	ps.AttachAgentLink(link)
+	ongoing := entity.Task{ID: 7, Status: "ongoing", Assignee: "agent"}
+
+	var done sync.WaitGroup
+	for _, content := range []string{"one", "reassigned"} {
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			handOverTo(ps, ongoing, content)
+		}()
+		select {
+		case <-link.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%q was dropped", content)
+		}
+	}
+	close(link.release)
+	done.Wait()
+}
+
+// What arrives while the terminal settles after a clear may be wiped by it.
+func TestAPushMadeWhileAClearSettlesIsNotCountedAsHad(t *testing.T) {
+	ps := pushServer(t)
+	ps.prepareTerminal = func(context.Context, TerminalPrep) error {
+		ps.noteHanded(7, "s", 1) // another caller's push, before the wait ends
+		return nil
+	}
+
+	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true}) // waits ClearSettleDelay
+
+	if ps.wasHanded(7, "s", 1) {
+		t.Fatal("still remembered")
+	}
+}
+
+func TestAnAgentsOwnEditOfABriefHandsItAgain(t *testing.T) {
+	ps := pushServer(t)
+	ps.SetTaskBodies(func(context.Context, int64, string) (entity.Task, error) { return newTask(7), nil })
+	ps.noteHanded(7, "s", 1)
+
+	res, _, err := ps.handleUpdateTaskBody(context.Background(), nil, UpdateTaskBodyParams{TaskID: monoflake.ID(7).String(), Body: "new"})
+
+	if err != nil || res.IsError {
+		t.Fatal(res, err)
+	}
 	if ps.wasHanded(7, "s", 1) {
 		t.Fatal("still remembered")
 	}

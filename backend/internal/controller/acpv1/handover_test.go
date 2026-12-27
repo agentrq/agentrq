@@ -11,6 +11,19 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
 
+// A message the person sent while the task was being prepared reaches the
+// agent first, and the task's brief must still follow it.
+func TestAMessageAheadOfItsTaskDoesNotStandForIt(t *testing.T) {
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.readyAsking(rec)
+	l.DeliverTask(context.Background(), 43, "a person's message")
+	a.expect("session/prompt")
+	if l.Pending(43) {
+		t.Error("the message stands for the task")
+	}
+}
+
 func TestATaskClosedWhileItWaitedIsNotStarted(t *testing.T) {
 	handed := func(l agentlink.Link, taskID int64) {
 		l.DeliverTask(agentlink.WithHandOver(context.Background(), "notstarted"), taskID, "go")
@@ -63,16 +76,22 @@ func TestPendingIsNotATurnThatWasStopped(t *testing.T) {
 	if q.pending(2) {
 		t.Error("a restart alone hands nothing over")
 	}
-	q.deliver(1, "go", "", nil)
+	handed := func(content string) { q.queue(delivery{taskID: 1, content: content, handOver: "notstarted"}) }
+	q.deliver(1, "a person's message", "", []int64{5})
+	if q.pending(1) {
+		t.Error("a message alone hands no task over")
+	}
+	handed("go")
+	q.deliver(1, "another message", "", []int64{6})
 	if !q.pending(1) {
-		t.Error("delivered")
+		t.Error("handed over")
 	}
 	q.cancel(1)
 	if q.pending(1) || !q.owns(1) {
 		t.Error("stopped, and still in the queue")
 	}
-	q.deliver(1, "again", "", nil)
+	handed("again")
 	if !q.pending(1) {
-		t.Error("delivered after the stop")
+		t.Error("handed over after the stop")
 	}
 }

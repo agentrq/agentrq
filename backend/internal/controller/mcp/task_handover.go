@@ -22,9 +22,10 @@ import (
 // holds; an MCP session has it once it answers a ping on the stream it went out
 // on. One that cannot be told to have it is given it again.
 
-// startHandOver reports whether a task is to be handed over now, as it was at
-// status, and returns what ends the hand-over.
-func (ps *WorkspaceServer) startHandOver(ctx context.Context, taskID int64, status string) (done func(), ok bool) {
+// startHandOver claims a task not yet started, unless it is being handed over
+// now, and returns what ends the claim. One the poller would not offer again
+// never gives way to another, so is not claimed.
+func (ps *WorkspaceServer) startHandOver(taskID int64) (done func(), ok bool) {
 	ps.handedMu.Lock()
 	defer ps.handedMu.Unlock()
 	if _, busy := ps.handing[taskID]; busy {
@@ -41,8 +42,8 @@ func (ps *WorkspaceServer) startHandOver(ctx context.Context, taskID int64, stat
 	}, true
 }
 
-// toHandOver reports whether a task claimed by startHandOver still needs it.
-// Outside the lock: it reads the task.
+// toHandOver reports whether a hand-over is still needed. Outside the lock: it
+// reads the task.
 func (ps *WorkspaceServer) toHandOver(ctx context.Context, taskID int64, status string) bool {
 	if ps.getTask != nil {
 		t, err := ps.taskRow(ctx, taskID)
@@ -55,12 +56,12 @@ func (ps *WorkspaceServer) toHandOver(ctx context.Context, taskID int64, status 
 }
 
 // stands reports whether a task handed over at status is still the agent's to
-// start: not closed, taken by the person, or stopped since.
+// start: not closed, taken by the person, stopped or made a schedule since.
 func stands(t entity.Task, status string) bool {
 	if t.Assignee == "human" || isClosed(t) {
 		return false
 	}
-	return status != "notstarted" || t.Status != "blocked"
+	return status != "notstarted" || t.Status != "blocked" && t.Status != "cron"
 }
 
 // TaskStillStands is asked by a native link before a task that waited in its
@@ -92,18 +93,14 @@ func (ps *WorkspaceServer) noteHanded(taskID int64, sessID string, stream uint64
 	ps.handed[taskID][sessID] = stream
 }
 
-// forgetHanded has a task handed over again to a session, or to every one for "".
-func (ps *WorkspaceServer) forgetHanded(taskID int64, sessID string) {
+// forgetHanded has a task handed over again, to every session.
+func (ps *WorkspaceServer) forgetHanded(taskID int64) {
 	ps.handedMu.Lock()
 	defer ps.handedMu.Unlock()
-	if sessID == "" {
-		delete(ps.handed, taskID)
-		return
-	}
-	delete(ps.handed[taskID], sessID)
+	delete(ps.handed, taskID)
 }
 
-// forgetHandedOn is forgetHanded of the hand-over made on one stream, leaving a
+// forgetHandedOn forgets the hand-over a session had on one stream, leaving a
 // later one.
 func (ps *WorkspaceServer) forgetHandedOn(taskID int64, sessID string, stream uint64) {
 	ps.handedMu.Lock()

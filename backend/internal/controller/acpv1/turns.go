@@ -40,7 +40,7 @@ type chain struct {
 	parked     []delivery
 	last       string // the content of the task's last delivery
 	cancelled  uint64 // seq of the task's last cancel, 0 for none
-	latest     uint64 // seq of the task's last delivery
+	handed     uint64 // seq of the task's last hand-over
 	restarting bool   // a restart is queued and has not started
 }
 
@@ -104,12 +104,18 @@ func (q *turnQueue) queue(d delivery) uint64 {
 	q.seq++
 	d.seq = q.seq
 	if ch != nil {
-		ch.last, ch.latest = content, d.seq
+		ch.last = content
+		if d.handOver != "" {
+			ch.handed = d.seq
+		}
 		ch.parked = append(ch.parked, d)
 		q.mu.Unlock()
 		return d.seq
 	}
-	q.chains[taskID] = &chain{last: content, latest: d.seq}
+	q.chains[taskID] = &chain{last: content}
+	if d.handOver != "" {
+		q.chains[taskID].handed = d.seq
+	}
 	q.waiting.PushBack(d)
 	toStart := q.fillLocked()
 	q.mu.Unlock()
@@ -180,13 +186,13 @@ func (q *turnQueue) cancel(taskID int64) bool {
 	return true
 }
 
-// pending reports whether a delivery of the task's that no cancel reached is
-// running or waiting.
+// pending reports whether the task was handed over, no cancel reached that, and
+// its turns are not over. A message alone gives the agent no task.
 func (q *turnQueue) pending(taskID int64) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	ch := q.chains[taskID]
-	return ch != nil && ch.latest > 0 && ch.latest >= ch.cancelled
+	return ch != nil && ch.handed > 0 && ch.handed >= ch.cancelled
 }
 
 // cancelTurn records a cancel for the delivery seq and none queued after it.

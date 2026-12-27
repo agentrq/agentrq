@@ -7,9 +7,11 @@ package crud
 import (
 	"context"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 )
@@ -18,6 +20,15 @@ import (
 // is handed it again; a write that leaves it as it was is not.
 func TestATaskThatStartsAgainIsTold(t *testing.T) {
 	user := monoflake.ID(testUserID).String()
+	edit := func(req entity.UpdateScheduledTaskRequest) func(Controller) error {
+		req.WorkspaceID, req.TaskID, req.UserID = 1, 10, user
+		req.KeepRunSettings = false
+		req.Keep.Choice, req.Keep.ClearContext, req.Keep.AllowAllCommands = true, true, true
+		return func(c Controller) error {
+			_, err := c.UpdateScheduledTask(context.Background(), req)
+			return err
+		}
+	}
 	for name, tc := range map[string]struct {
 		status, assignee string
 		write            func(c Controller) error
@@ -39,19 +50,49 @@ func TestATaskThatStartsAgainIsTold(t *testing.T) {
 			_, err := c.UpdateTaskAssignee(context.Background(), entity.UpdateTaskAssigneeRequest{WorkspaceID: 1, TaskID: 10, UserID: user, Assignee: "agent"})
 			return err
 		}},
+		"given back in the form": {status: "notstarted", assignee: "human", told: true, write: edit(entity.UpdateScheduledTaskRequest{Title: "t", Assignee: "agent"})},
+		"a new body in the form": {status: "notstarted", assignee: "agent", told: true, write: edit(entity.UpdateScheduledTaskRequest{Title: "t", Body: "new", Assignee: "agent"})},
+		"the form as it was":     {status: "notstarted", assignee: "agent", write: edit(entity.UpdateScheduledTaskRequest{Title: "t", Assignee: "agent"})},
+		"a new body": {status: "notstarted", assignee: "agent", told: true, write: func(c Controller) error {
+			_, err := c.UpdateTaskBody(context.Background(), entity.UpdateTaskBodyRequest{WorkspaceID: 1, TaskID: 10, UserID: user, Body: "new"})
+			return err
+		}},
+		"the same body": {status: "notstarted", assignee: "agent", write: func(c Controller) error {
+			_, err := c.UpdateTaskBody(context.Background(), entity.UpdateTaskBodyRequest{WorkspaceID: 1, TaskID: 10, UserID: user})
+			return err
+		}},
+		"a new title": {status: "notstarted", assignee: "agent", told: true, write: func(c Controller) error {
+			_, err := c.UpdateTaskTitle(context.Background(), entity.UpdateTaskTitleRequest{WorkspaceID: 1, TaskID: 10, UserID: user, Title: "another"})
+			return err
+		}},
+		"moved away": {status: "notstarted", assignee: "agent", told: true, write: func(c Controller) error {
+			_, err := c.MoveTask(context.Background(), entity.MoveTaskRequest{WorkspaceID: 1, DestinationWorkspaceID: 2, TaskID: 10, UserID: user})
+			return err
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newTestController(t)
 			var told [][2]int64
-			e.controller.(*controller).handedBack = func(workspaceID, taskID int64) {
+			e.controller.(*controller).handAgain = func(workspaceID, taskID int64) {
 				told = append(told, [2]int64{workspaceID, taskID})
 			}
-			task := model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID, Status: tc.status, Assignee: tc.assignee}
-			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil).AnyTimes()
+			task := model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID, Status: tc.status, Assignee: tc.assignee, Title: "t", CreatedAt: time.Now()}
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), gomock.Any(), testUserID).Return(activeWorkspace(), nil).AnyTimes()
 			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil).AnyTimes()
 			written := func(_ context.Context, m model.Task, _ ...string) (model.Task, error) { return m, nil }
-			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(written).AnyTimes()
-			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(written).AnyTimes()
+
+			e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.TaskAgentSession{}, base.ErrNotFound).AnyTimes()
+			e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			e.repo.EXPECT().UpdateSlackTaskThreadWorkspaceID(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			// The writes name different numbers of columns.
+			for n := range 12 {
+				columns := make([]any, n+1)
+				for i := range columns {
+					columns[i] = gomock.Any()
+				}
+				e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), columns...).DoAndReturn(written).AnyTimes()
+			}
 
 			if err := tc.write(e.controller); err != nil {
 				t.Fatal(err)

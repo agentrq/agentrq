@@ -148,14 +148,14 @@ func (m *Manager) RefuseTaskRequests(ctx context.Context, taskID int64) {
 	m.refuse(ctx, false, func(c *permissionCall) bool { return c.taskID == taskID })
 }
 
-// TaskHandedBack has a task that is the agent's to start again handed over
+// HandTaskAgain has a task that is the agent's to start again handed over
 // again, to a connection that already had it. Starts no server.
-func (m *Manager) TaskHandedBack(workspaceID, taskID int64) {
+func (m *Manager) HandTaskAgain(workspaceID, taskID int64) {
 	m.mu.RLock()
 	srv := m.servers[workspaceID]
 	m.mu.RUnlock()
 	if srv != nil {
-		srv.forgetHanded(taskID, "")
+		srv.forgetHanded(taskID)
 	}
 }
 

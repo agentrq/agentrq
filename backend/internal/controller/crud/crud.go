@@ -33,10 +33,10 @@ import (
 
 type (
 	Params struct {
-		// TaskHandedBack is told, before the write returns, of a task made the
-		// agent's to start again: given back to it, or set back to not
-		// started. Nil tells nobody.
-		TaskHandedBack func(workspaceID, taskID int64)
+		// HandTaskAgain is told, before the write returns, of a task an agent
+		// is to be handed anew: given back to it, set back to not started,
+		// its brief or chosen agent changed, or moved away. Nil tells nobody.
+		HandTaskAgain func(workspaceID, taskID int64)
 
 		IDGen      idgen.Service
 		Repository base.Repository
@@ -173,7 +173,7 @@ type (
 	}
 
 	controller struct {
-		handedBack func(workspaceID, taskID int64)
+		handAgain  func(workspaceID, taskID int64)
 		shown      *shownFiles
 		idgen      idgen.Service
 		repository base.Repository
@@ -251,7 +251,7 @@ func New(p Params) Controller {
 		panoStorage = p.Storage
 	}
 	return &controller{
-		handedBack: p.TaskHandedBack,
+		handAgain:  p.HandTaskAgain,
 		shown:      newShownFiles(),
 		idgen:      p.IDGen,
 		repository: p.Repository,
