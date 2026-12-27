@@ -320,3 +320,62 @@ func TestASaveOnAConfigChangedMeanwhileIsRefused(t *testing.T) {
 		t.Errorf("version %d", h.CurrentVersion)
 	}
 }
+
+// No answer carries a secret as saved: not the list, a save's own, a refused
+// one, one from an old page, the history or a rollback.
+func TestNoAnswerCarriesASavedSecret(t *testing.T) {
+	ctx := context.Background()
+	const first, second = "first-secret-of-this-test", "second-secret-of-this-test"
+	refuse := false
+	c := loaded(t, testDB(t), baseYAML+"\nmirror:\n  sources: []\n", func(cfg config.Service) error {
+		var smtp struct{ Host string }
+		if refuse {
+			return cfg.Populate("smtp", &struct{ Port []int }{})
+		}
+		return cfg.Populate("smtp", &smtp)
+	})
+	var answers []any
+	keep := func(v any, err error) {
+		answers = append(answers, v)
+		if err != nil {
+			answers = append(answers, err.Error())
+		}
+	}
+	put := func(key, value, revision string) error {
+		saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: key, Value: json.RawMessage(value), Revision: revision, Reason: "why", AdminID: 7})
+		keep(saved, err)
+		return err
+	}
+	for _, secret := range []string{first, second} {
+		if err := errors.Join(
+			put("smtp", `{"host":"mail","port":587,"password":"`+secret+`","relay":{"token":"`+secret+`"}}`, ""),
+			put("mirror", `{"sources":[{"id":"a","password":"`+secret+`"}]}`, ""),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if put("smtp", `{"host":"mail2","password":"`+SecretMask+`"}`, "an-old-one") == nil {
+		t.Fatal("a save from an old page went through")
+	}
+	refuse = true
+	if put("smtp", `{"host":"mail3","password":"`+SecretMask+`"}`, "") == nil {
+		t.Fatal("a refused save went through")
+	}
+	refuse = false
+	keep(c.List(ctx))
+	keep(c.Histories(ctx))
+	keep(c.Rollback(ctx, entity.RollbackAppConfigurationRequest{Version: 2, Reason: "back", AdminID: 7}))
+	keep(c.List(ctx))
+	for _, a := range answers {
+		sent, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(sent), first) || strings.Contains(string(sent), second) {
+			t.Errorf("an answer carries a secret: %s", sent)
+		}
+	}
+	if all, _ := json.Marshal(answers); !strings.Contains(string(all), SecretMask) {
+		t.Error("no answer says that a secret is set")
+	}
+}
