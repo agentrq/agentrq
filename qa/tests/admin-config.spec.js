@@ -116,7 +116,7 @@ test('a saved setting says it waits for a restart, until the server has had one'
     await expect(page.getByTestId('config-waiting')).toHaveText('Waiting for a restart: SMTP')
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await expect(page.getByTestId('config-waiting')).toHaveText('')
-    await expect(page.getByTestId('config-waits')).toHaveCount(0)
+    await expect(page.getByTestId('setting-note')).toHaveCount(0)
     await expect(page.getByTestId('config-smtp.host')).toHaveValue('typed.example.com')
     expect(await smtp()).toMatchObject({ value: { host: 'relay.example.com' }, waitsForRestart: [] })
   } finally {
@@ -188,6 +188,25 @@ test('a saved secret never reaches the page: it is replaced or removed there, no
   await expect(saved).toBeVisible()
   await expect(remove).toHaveCount(0)
   expect((await (await other.request.get(url)).json()).configurations.find((b) => b.key === 'smtp').value.password).toBe('')
+
+  // Beside Generate, Remove and Keep stand in one line with it, as high.
+  const token = 'prometheus.token'
+  await page.getByTestId('config-tab-prometheus').click()
+  await page.getByTestId(`config-generate-${token}`).click()
+  await save()
+  const inLine = async () => {
+    const [a, b] = await Promise.all(['generate', 'remove'].map((n) => page.getByTestId(`config-${n}-${token}`).boundingBox()))
+    expect([b.y, b.height]).toEqual([a.y, a.height])
+  }
+  await inLine()
+  await page.getByTestId(`config-remove-${token}`).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
+  await expect(page.getByTestId(`config-remove-${token}`)).toHaveText('Keep')
+  await inLine()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await inLine()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await save()
 
   // The history names the setting, never what it was.
   await page.getByTestId('config-tab-history').click()
