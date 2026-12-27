@@ -5,6 +5,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -166,6 +167,23 @@ type Claims struct {
 	// CodeChallenge is the PKCE challenge an authorization code was issued
 	// for; the token endpoint redeems the code only with its verifier.
 	CodeChallenge string `json:"cch,omitempty"`
+	// Account is the account a ticket's person works on, when it is not
+	// their own. AccountID reads it.
+	Account string `json:"acc,omitempty"`
+}
+
+// AccountID is the account whose things the ticket's subject works on.
+func (c *Claims) AccountID() string {
+	return cmp.Or(c.Account, c.Subject)
+}
+
+// otherAccount is accountID when it is not the person's own: a token says
+// nothing of an account then, as before there could be another.
+func otherAccount(personID, accountID string) string {
+	if accountID == personID {
+		return ""
+	}
+	return accountID
 }
 
 type StateClaims struct {
@@ -213,6 +231,9 @@ type OAuthConsent struct {
 	ClientID    string `json:"cid"`
 	RedirectURI string `json:"ruri"`
 	State       string `json:"st"`
+	// Account is the account access is given to, when it is not the
+	// person's own.
+	Account string `json:"acc,omitempty"`
 }
 
 type OAuthConsentClaims struct {
@@ -238,9 +259,9 @@ type TokenService interface {
 	CreateSupervisorToken(userID, resource, tokenType string) (string, error)
 	CreateSupervisorLaunchToken(userID, workspaceID string) (string, error)
 	CreateOAuthCodeToken(userID, workspaceID, codeChallenge string) (string, error)
-	CreateTerminalTicket(userID, sessionID string) (string, error)
+	CreateTerminalTicket(personID, accountID, sessionID string) (string, error)
 	ValidateTerminalTicket(tokenStr, sessionID string) (*Claims, error)
-	CreateBrowserTicket(userID string) (string, error)
+	CreateBrowserTicket(personID, accountID string) (string, error)
 	ValidateBrowserTicket(tokenStr string) (*Claims, error)
 	CreateOAuthStateToken(redirectURL, provider string) (string, error)
 	CreateConnectStateToken(userID, workspaceID, provider string) (string, error)
@@ -460,10 +481,10 @@ func (s *tokenService) ValidateClientRegistrationToken(tokenStr string) (*Client
 
 // CreateOAuthConsentToken mints the token the consent page posts back with
 // Allow, bound to the person it was shown to and to the request it describes.
-func (s *tokenService) CreateOAuthConsentToken(userID string, consent OAuthConsent) (string, error) {
+func (s *tokenService) CreateOAuthConsentToken(personID string, consent OAuthConsent) (string, error) {
 	claims := OAuthConsentClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   userID,
+			Subject:   personID,
 			Audience:  jwt.ClaimStrings{OAuthConsentAudience},
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(OAuthConsentTTL)),
 		},
@@ -528,10 +549,11 @@ func (s *tokenService) CreateOAuthCodeToken(userID, workspaceID, codeChallenge s
 // against a different one. `sessionID` is the numeric form, because that is
 // what the socket handler has in its hand — it is given a uint64 by the router
 // and never sees the base62 spelling.
-func (s *tokenService) CreateTerminalTicket(userID, sessionID string) (string, error) {
+func (s *tokenService) CreateTerminalTicket(personID, accountID, sessionID string) (string, error) {
 	claims := Claims{
+		Account: otherAccount(personID, accountID),
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   userID,
+			Subject:   personID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(TerminalTicketTTL)),
 			Audience:  jwt.ClaimStrings{sessionID, TerminalTicketAudience},
 		},
@@ -568,10 +590,11 @@ func (s *tokenService) ValidateTerminalTicket(tokenStr, sessionID string) (*Clai
 
 // CreateBrowserTicket mints the credential the extension presents when it
 // opens the browser socket.
-func (s *tokenService) CreateBrowserTicket(userID string) (string, error) {
+func (s *tokenService) CreateBrowserTicket(personID, accountID string) (string, error) {
 	claims := Claims{
+		Account: otherAccount(personID, accountID),
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   userID,
+			Subject:   personID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(BrowserTicketTTL)),
 			Audience:  jwt.ClaimStrings{BrowserTicketAudience},
 		},

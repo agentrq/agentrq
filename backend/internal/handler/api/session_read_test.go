@@ -142,7 +142,7 @@ func TestKillSession_ASessionTheCallerCannotSee(t *testing.T) {
 // failingTicketTokens cannot mint a terminal ticket.
 type failingTicketTokens struct{ auth.TokenService }
 
-func (failingTicketTokens) CreateTerminalTicket(string, string) (string, error) {
+func (failingTicketTokens) CreateTerminalTicket(string, string, string) (string, error) {
 	return "", errors.New("signing failed")
 }
 

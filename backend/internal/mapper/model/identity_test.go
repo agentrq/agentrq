@@ -20,7 +20,7 @@ func TestIdentityMappers(t *testing.T) {
 	if got := FromIdentityToAddOnIdentity(FromAddOnIdentityToIdentity(theirs)); got != theirs {
 		t.Errorf("there and back: %+v", got)
 	}
-	want := auth.Identity{UserID: "00000000003", Email: "a@example.com", Name: "A", Picture: "p"}
+	want := auth.Identity{PersonID: "00000000003", Email: "a@example.com", Name: "A", Picture: "p"}
 	if got := FromUserEntityToIdentity(3, entity.User{Email: "a@example.com", Name: "A", Picture: "p"}); got != want {
 		t.Errorf("from an entity: %+v", got)
 	}

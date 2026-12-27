@@ -84,7 +84,7 @@ func (h *handler) terminalTicket() fiber.Handler {
 		// called.
 		sessionID := strconv.FormatInt(monoflake.IDFromBase62(rs.Session.ID).Int64(), 10)
 
-		ticket, err := h.tokenSvc.CreateTerminalTicket(userID, sessionID)
+		ticket, err := h.tokenSvc.CreateTerminalTicket(signedin.PersonID(c), userID, sessionID)
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)

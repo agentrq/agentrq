@@ -137,7 +137,7 @@ func TestAuthzMiddleware(t *testing.T) {
 	app := fiber.New()
 	api := app.Group("/api/v1")
 	api.Use(func(c fiber.Ctx) error {
-		c.Locals(_localIdentity, auth.Identity{UserID: monoflake.ID(5).String()})
+		c.Locals(_localIdentity, auth.Identity{PersonID: monoflake.ID(5).String()})
 		return c.Next()
 	})
 	api.Use(h.authzMiddleware())
@@ -311,7 +311,7 @@ func TestStreamRecheck(t *testing.T) {
 	app := fiber.New()
 	var recheck func(context.Context) error
 	app.Get("/x", func(c fiber.Ctx) error {
-		recheck = h.streamRecheck(c, auth.Identity{UserID: monoflake.ID(5).String(), OrganizationID: 1}, 10)
+		recheck = h.streamRecheck(c, auth.Identity{PersonID: monoflake.ID(5).String(), OrganizationID: 1}, 10)
 		return nil
 	}).Name("workspace_stream:read")
 	open := func() {

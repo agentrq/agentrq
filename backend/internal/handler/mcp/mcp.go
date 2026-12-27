@@ -426,7 +426,7 @@ func (h *handler) writeServerMetadata(w http.ResponseWriter, id oauthIdentity) {
 // nobody is: then ok is false. The caller adds what is being granted.
 func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req oauthconsent.Request, codeChallenge string, who auth.Identity, ok bool) {
 	// Is the person signed in?
-	var userID, email string
+	var personID, accountID, email string
 	if token := auth.SessionCookie(h.tokenSvc, auth.CookieValues(r, "at")); token != "" {
 		signedIn, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), token)
 		if errors.Is(err, auth.ErrUnavailable) {
@@ -435,7 +435,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 		}
 		if err == nil {
 			who = signedIn
-			userID = who.UserID
+			personID, accountID = who.PersonID, who.AccountID()
 			email = who.Email
 		}
 	}
@@ -484,7 +484,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 		return oauthconsent.Request{}, "", auth.Identity{}, false
 	}
 
-	if userID == "" {
+	if personID == "" {
 		// Not signed in: to the login page, then back here.
 		returnQuery := ""
 		if r.URL.RawQuery != "" {
@@ -497,7 +497,8 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 	}
 
 	return oauthconsent.Request{
-		UserID:                 userID,
+		PersonID:               personID,
+		AccountID:              accountID,
 		Email:                  email,
 		Client:                 client,
 		RedirectURI:            redirectURI,

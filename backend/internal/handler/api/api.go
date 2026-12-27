@@ -581,10 +581,11 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 		return addon.ErrNotSignedIn
 	}
 
-	userID := monoflake.ID(user.ID).String()
+	// Renewal names the person alone.
+	personID := monoflake.ID(user.ID).String()
 	// A session is not renewed for a person kept out. Only a clear refusal ends
 	// it: an add-on that fails to answer leaves the cookies for another try.
-	err = auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, auth.Identity{UserID: userID, Email: user.Email, Name: user.Name, Picture: user.Picture})
+	err = auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, auth.Identity{PersonID: personID, Email: user.Email, Name: user.Name, Picture: user.Picture})
 	if errors.Is(err, addon.ErrNotSignedIn) {
 		h.clearSession(c)
 		return addon.ErrNotSignedIn
@@ -592,12 +593,12 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	accessToken, err := h.tokenSvc.CreateToken(userID, user.Email, user.Name, user.Picture)
+	accessToken, err := h.tokenSvc.CreateToken(personID, user.Email, user.Name, user.Picture)
 	if err != nil {
 		return err
 	}
 
-	h.issueSession(c, accessToken, userID)
+	h.issueSession(c, accessToken, personID)
 	return nil
 }
 
@@ -711,8 +712,7 @@ func (h *handler) authMiddleware() fiber.Handler {
 
 		// A picture saved at a bucket that is private now reads at the server.
 		who.Picture = storedlink.Read(who.Picture)
-		// The person works on their own account.
-		signedin.Set(c, who.UserID, who.UserID)
+		signedin.Set(c, who.PersonID, who.AccountID())
 		c.Locals("user_email", who.Email)
 		c.Locals("user_name", who.Name)
 		c.Locals("user_picture", who.Picture)

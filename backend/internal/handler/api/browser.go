@@ -27,7 +27,7 @@ func (h *handler) registerBrowserRoutes() {
 // this cookie-authenticated POST is how it trades the cookie for one.
 func (h *handler) browserTicket() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		ticket, err := h.tokenSvc.CreateBrowserTicket(signedin.PersonID(c))
+		ticket, err := h.tokenSvc.CreateBrowserTicket(signedin.PersonID(c), signedin.AccountID(c))
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
