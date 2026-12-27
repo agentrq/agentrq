@@ -612,6 +612,7 @@ import { MACHINE_ICON, WORKSPACE_ICON } from './utils/icons'
 import { useTasksPage } from './composables/useTaskView'
 import { coalesce, indexOverview } from './composables/useWorkspaceOverview'
 import { setBadge, waitingOnYou } from './composables/useAppBadge'
+import { expiries } from './composables/useWaiting'
 import DesktopTitleBar from './components/DesktopTitleBar.vue'
 import ForkNameModal from './components/ForkNameModal.vue'
 import { useForkActions, workspaceTabs } from './composables/useWorkspaceForks'
@@ -900,6 +901,8 @@ const OVERVIEW_EVENTS = new Set(['task.created', 'task.updated', 'task.deleted',
 watch(taskOverview, (overview) => {
   if (platformStore.isWeb) setBadge(navigator, waitingOnYou(overview.values()))
 })
+// No event says a question's deadline passed; its task stops counting then.
+watch(expiries, () => loadTaskOverview())
 // By the ids, not the count: a profile switch can bring as many workspaces.
 watch(() => workspaces.value.map((w) => w.id).join(), (ids) => { if (ids) loadTaskOverview() }, { immediate: true })
 

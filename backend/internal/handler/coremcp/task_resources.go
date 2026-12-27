@@ -7,6 +7,7 @@ package coremcp
 import (
 	"context"
 	"strings"
+	"time"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -140,7 +141,7 @@ func (s *WorkspaceServer) readTask(ctx context.Context, req *mcp.ReadResourceReq
 	}
 	msgs := textMessages(res.Task.Messages)
 	msgs = msgs[max(0, len(msgs)-taskResourceMessages):]
-	body := apiMapper.FromTaskEntityToTaskResourceMCPResponse(res.Task, msgs, replyState(res.Task.Messages).AwaitingReply)
+	body := apiMapper.FromTaskEntityToTaskResourceMCPResponse(res.Task, msgs, replyState(res.Task, time.Now()).AwaitingReply)
 	return jsonResource(req.Params.URI, body), nil
 }
 
@@ -167,11 +168,12 @@ func (s *WorkspaceServer) readTaskList(ctx context.Context, uri string, rq entit
 	rq.UserID = getUserID(ctx)
 	rq.PreloadReplyMessages = true
 	rq.Limit = taskResourceListSize
+	rq.AsOf = time.Now()
 	res, err := s.crud.ListTasks(ctx, rq)
 	if err != nil {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
-	return jsonResource(uri, apiMapper.FromListTasksResponseEntityToMCPResponse(res, replyStates(res.Tasks))), nil
+	return jsonResource(uri, apiMapper.FromListTasksResponseEntityToMCPResponse(res, replyStates(res.Tasks, rq.AsOf))), nil
 }
 
 func jsonResource(uri string, body []byte) *mcp.ReadResourceResult {

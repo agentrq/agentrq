@@ -401,6 +401,7 @@ func taskFilterOf(req entity.ListTasksRequest) base.TaskFilter {
 		PreloadMessages:      req.PreloadMessages,
 		AwaitingReply:        req.AwaitingReply,
 		PreloadReplyMessages: req.PreloadReplyMessages,
+		AsOf:                 req.AsOf,
 	}
 }
 

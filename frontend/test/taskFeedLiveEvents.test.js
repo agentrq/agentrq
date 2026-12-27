@@ -17,10 +17,11 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ params: {}, query: {} }),
 }))
 
+const server = vi.hoisted(() => ({ tasks: [], countReads: 0 }))
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
-  fetchTasks: () => Promise.resolve({ tasks: [] }),
-  fetchTaskCounts: () => Promise.resolve({}),
+  fetchTasks: () => Promise.resolve({ tasks: server.tasks }),
+  fetchTaskCounts: () => { server.countReads++; return Promise.resolve({}) },
   fetchWorkspaces: () => Promise.resolve({ workspaces: [] }),
   recordTelemetry: () => {},
 }))
@@ -28,13 +29,69 @@ vi.mock('../src/api', async (importOriginal) => ({
 const { default: TaskFeed } = await import('../src/components/TaskFeed.vue')
 const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
 const { useToasts } = await import('../src/composables/useToasts')
+const { forgetPersonState } = await import('../src/utils/personState')
 
 const settle = () => new Promise((r) => setTimeout(r, 30))
 let app
 
 afterEach(() => {
   app?.unmount()
+  server.tasks = []
   useToasts().toasts.value = []
+  forgetPersonState()
+  vi.useRealTimers()
+})
+
+async function mountFeed(extra = {}) {
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  const props = reactive({ workspaceId: 'p1', liveEvents: [], ...extra })
+  const pinia = createPinia()
+  app = createApp({ render: () => h(TaskFeed, props) })
+  app.use(pinia)
+  useWorkspaceStore(pinia).workspaces = [{ id: 'p1', name: 'ops' }]
+  app.component('RouterLink', { props: ['to'], setup: (p, { slots }) => () => h('a', {}, slots.default?.()) })
+  app.directive('click-outside', {})
+  app.mount(el)
+  await settle()
+  const titles = () => [...el.querySelectorAll('h3')].map((n) => n.textContent.trim())
+  return { props, titles }
+}
+
+const asking = (status, expiresAt) => ({
+  id: 't1', workspaceId: 'p1', title: 'Which region?', status: 'ongoing', assignee: 'agent', createdBy: 'human',
+  updatedAt: '2026-10-04T20:00:00Z', createdAt: '2026-10-04T19:00:00Z',
+  messages: [{ id: 'm1', sender: 'agent', text: 'Which region?', createdAt: '2026-10-04T19:30:00Z', metadata: { type: 'elicitation_request', status, expiresAt } }],
+})
+
+describe('Pending on Me of a workspace', () => {
+  // Answering a card changes the message and not the task, so the event of it
+  // carries the time the one before did.
+  it('drops a question answered elsewhere', async () => {
+    const { props, titles } = await mountFeed({ filter: 'pending' })
+    const later = new Date(Date.now() + 60_000).toISOString()
+    props.liveEvents.push({ type: 'task.updated', payload: asking('pending', later) })
+    await settle()
+    expect(titles()).toContain('Which region?')
+
+    props.liveEvents.push({ type: 'task.updated', payload: asking('accept', later) })
+    await settle()
+    expect(titles()).not.toContain('Which region?')
+  })
+
+  it('drops a question whose deadline passes, and counts again', async () => {
+    vi.useFakeTimers()
+    server.tasks = [asking('pending', new Date(Date.now() + 60_000).toISOString())]
+    const mounting = mountFeed({ filter: 'pending' })
+    await vi.advanceTimersByTimeAsync(100)
+    const { titles } = await mounting
+    expect(titles()).toContain('Which region?')
+    const reads = server.countReads
+
+    await vi.advanceTimersByTimeAsync(62_000)
+    expect(titles()).not.toContain('Which region?')
+    expect(server.countReads).toBeGreaterThan(reads)
+  })
 })
 
 describe('An agent creating a task, on the task list', () => {
