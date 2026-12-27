@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -44,6 +45,8 @@ type session struct {
 	seq         uint64             // the running turn's place in the queue
 	messages    []int64            // what the running turn was prompted with, still marked waiting
 	turnMu      sync.Mutex         // held by Send now while it cancels, so no next turn is prompted under it
+	since       time.Time          // when the running turn was prompted; zero for one carried on
+	stopSent    bool               // AgentRQ told the running turn to stop, so the agent did not end it
 	replaying   bool               // a load is replaying the conversation, which the task already has
 	restarting  bool               // busy being restarted between turns: no turn of the person's runs on it
 	pickModel   string             // the model the human last picked for it, which a restart puts it on

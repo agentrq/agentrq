@@ -187,7 +187,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		// a client gives because it cancelled, and answering alone would leave
 		// the agent free to carry on and ask again. Having cancelled, the spec
 		// has every other request waiting on the session answered "cancelled".
-		_ = e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: req.SessionID})
+		e.sendCancel(s)
 		e.settleAfterCancel(s)
 		for _, id := range e.settlePermissions(req.SessionID) {
 			if id != requestID {

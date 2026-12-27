@@ -23,7 +23,8 @@ func (l *link) Token() string { return l.e.c.Token() }
 func (l *link) DeliverTask(ctx context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
 	brief, offer := agentlink.TaskOfferOf(ctx)
 	l.e.q.queue(delivery{taskID: taskID, content: content, command: agentlink.TypedOf(ctx),
-		messages: agentlink.MessagesOf(ctx), attachments: attachments, offer: offer, brief: brief})
+		messages: agentlink.MessagesOf(ctx), attachments: attachments, offer: offer, brief: brief,
+		check: agentlink.IsStatusCheck(ctx)})
 }
 
 // CancelTask is Stop: anything queued for the task is skipped, and a running
@@ -75,9 +76,18 @@ func (e *engineV1) cancelRunning(s *session, taskID int64) bool {
 
 // cancelTurn asks the agent to stop the session's running turn.
 func (e *engineV1) cancelTurn(s *session) {
-	_ = e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: s.id})
+	e.sendCancel(s)
 	e.settlePermissions(s.id)
 	e.settleAfterCancel(s)
+}
+
+// sendCancel tells the agent to stop, and notes that the turn's end is then
+// not the agent's own.
+func (e *engineV1) sendCancel(s *session) {
+	e.mu.Lock()
+	s.stopSent = true
+	e.mu.Unlock()
+	_ = e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: s.id})
 }
 
 // ReleaseTask forgets the task's session; a turn still running on it is to
