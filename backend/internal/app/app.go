@@ -780,6 +780,9 @@ func New(cfg Config) (*App, error) {
 		srv.StartPing()
 		return srv
 	})
+	if cfg.Cluster.Enabled {
+		mcpManager.SetRouted()
+	}
 
 	slackCtrl := slackctrl.New(slackctrl.Params{
 		Repository:    repo,

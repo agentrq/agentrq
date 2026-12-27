@@ -112,7 +112,9 @@ func TestAClosedTaskRefusesItsWaitingRequest(t *testing.T) {
 	t.Run("an answer for no card is only expired", func(t *testing.T) {
 		c := newClosing(t)
 		wantExpired(t, c.ps.SendPermissionVerdict(ctx, byID(0, "zz", "allow")))
-		wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(99, 5, "allow")))
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(99, 5, "allow")); !errors.Is(err, ErrTaskGone) {
+			t.Errorf("a task that is not there: %v", err)
+		}
 		wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, 5, "allow")))
 	})
 }
@@ -136,8 +138,8 @@ func TestAnAllowAfterItsTaskClosedRefuses(t *testing.T) {
 	}
 }
 
-// Another server took the task away, unheard here. Only a moved one still has
-// its card.
+// Another server took the task away, unheard here: nothing of it is allowed.
+// Only a moved one still has its card.
 func TestAnAllowForATaskThatLeftTheWorkspace(t *testing.T) {
 	for name, gone := range map[string]bool{"moved": false, "deleted": true} {
 		t.Run(name, func(t *testing.T) {
@@ -157,19 +159,16 @@ func TestAnAllowForATaskThatLeftTheWorkspace(t *testing.T) {
 			}
 
 			err := c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "allow_always"))
-			switch {
-			case gone:
-				if !errors.Is(err, errTaskClosed("deleted")) || saved != 0 {
-					t.Fatalf("err = %v, rules saved %d", err, saved)
-				}
-				wantSent(t, one, "r=deny")
-				if got := c.rowStatuses(); got != "denied" || serversOf(c.ps).HoldsCard(701) {
-					t.Errorf("rows say %q, held %v", got, serversOf(c.ps).HoldsCard(701))
-				}
-			case err != nil || saved != 1:
+			want, row := error(ErrTaskGone), "cancelled"
+			if gone {
+				want, row = errTaskClosed("deleted"), "denied"
+			}
+			if !errors.Is(err, want) || saved != 0 {
 				t.Fatalf("err = %v, rules saved %d", err, saved)
-			default:
-				wantSent(t, one, "r=allow")
+			}
+			wantSent(t, one, "r=deny")
+			if got := c.rowStatuses(); got != row || serversOf(c.ps).HoldsCard(701) {
+				t.Errorf("rows say %q, held %v", got, serversOf(c.ps).HoldsCard(701))
 			}
 		})
 	}
@@ -245,7 +244,7 @@ func TestRefusingAnEndedCallDoesNothing(t *testing.T) {
 	one := attachLink(c.ps, "one")
 	call := fileAsked(c.ps, "one", 42, 701, bash("r", "ls"))
 	c.ps.endCall(call, callClosed)
-	c.ps.refuseIfOpen(context.Background(), call)
+	c.ps.refuseIfOpen(context.Background(), call, false)
 	wantSent(t, one)
 }
 
