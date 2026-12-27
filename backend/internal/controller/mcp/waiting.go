@@ -126,13 +126,36 @@ func (ps *WorkspaceServer) confirmAll(sess *mcp.ServerSession, c *confirming) {
 	}
 }
 
-// onTheirWay is the messages pushed whose confirmation is awaited, on a stream
-// that is still its session's.
-func (ps *WorkspaceServer) onTheirWay() (ids []int64) {
+// pushes has these messages on their way until the returned func is called: a
+// write to a bad connection can outlast handOverAge.
+func (ps *WorkspaceServer) pushes(ids []int64) (done func()) {
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
+	if ps.pushing == nil {
+		ps.pushing = map[int64]int{}
+	}
+	for _, id := range ids {
+		ps.pushing[id]++
+	}
+	return func() {
+		ps.confirmingMu.Lock()
+		defer ps.confirmingMu.Unlock()
+		for _, id := range ids {
+			if ps.pushing[id]--; ps.pushing[id] == 0 {
+				delete(ps.pushing, id)
+			}
+		}
+	}
+}
+
+// onTheirWay is the messages being pushed, and those pushed whose confirmation
+// is awaited, on a stream that is still its session's.
+func (ps *WorkspaceServer) onTheirWay() []int64 {
+	ps.confirmingMu.Lock()
+	defer ps.confirmingMu.Unlock()
+	ids := slices.Collect(maps.Keys(ps.pushing))
 	if len(ps.confirming) == 0 {
-		return nil
+		return ids
 	}
 	for sess := range ps.mcpServer.Sessions() {
 		c := ps.confirming[sess.ID()]

@@ -159,6 +159,7 @@ type WorkspaceServer struct {
 	waiting              WaitingMessages
 	confirmingMu         sync.Mutex
 	confirming           map[string]*confirming // by session id
+	pushing              map[int64]int          // the messages being written now, under confirmingMu
 	unheard              []*unheardVerdict      // answers the client may not have; guarded by confirmingMu
 	handOverMu           sync.Mutex             // one hand-over at a time, or two would give a message twice
 	away                 map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
@@ -774,6 +775,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	if ps.handOverWith(ctx, taskID) {
 		return
 	}
+	defer ps.pushes(agentlink.MessagesOf(ctx))()
 	zlog.Debug().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Msg("send MCP channel notification")
 
 	// A task that names its agent goes to that agent alone, never to another
