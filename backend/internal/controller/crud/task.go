@@ -554,7 +554,8 @@ func resumedByMessage(m *model.Task) []string {
 
 // waitsForAgent says whether a person's message on m, as it was before the
 // message, is for an agent already on the task. A task not started yet is
-// offered whole, until its agent takes it.
+// offered whole, until its agent takes it. The supervisor's own reply or
+// response is no such message: its agent hears of a followUp alone.
 func waitsForAgent(m model.Task) bool {
 	return m.Assignee == "agent" && m.Status != "notstarted" && m.Status != "cron"
 }
@@ -670,7 +671,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 			ClientKey:   req.ClientKey,
 		}
 		if req.Action == "text" {
-			msg.WaitsForAgent = waitsForAgent(m)
+			msg.WaitsForAgent = !req.BySupervisor && waitsForAgent(m)
 			reopened = reopenedByMessage(m)
 			changed = resumedByMessage(&m)
 		}
@@ -1104,7 +1105,7 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 		Attachments: datatypes.JSON(attsData),
 		Metadata:    metadataJSON,
 
-		WaitsForAgent: waitsForAgent(m),
+		WaitsForAgent: !req.BySupervisor && waitsForAgent(m),
 	}
 	if err := c.repository.CreateMessage(ctx, msg); err != nil {
 		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)

@@ -115,6 +115,7 @@ type fakeWorkspaceServer struct {
 	notifiedTaskID      int64
 	notifiedContent     string
 	notifiedAttachments []entity.Attachment
+	notifiedMessages    []int64
 
 	// notes are the workspace's notes AgentTaskBody appends; handedOver
 	// records each task it was asked for, with the note id it was given.
@@ -189,6 +190,7 @@ func (f *fakeWorkspaceServer) SendChannelNotification(ctx context.Context, taskI
 	f.notifiedTaskID = taskID
 	f.notifiedContent = content
 	f.notifiedAttachments = attachments
+	f.notifiedMessages = agentlink.MessagesOf(ctx)
 }
 
 func (f *fakeWorkspaceServer) AgentTaskBody(ctx context.Context, taskID, agentNoteID int64, body string) string {

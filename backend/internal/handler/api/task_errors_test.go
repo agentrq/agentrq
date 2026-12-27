@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,14 +89,14 @@ func (m *errPathCrud) RespondToTask(context.Context, entity.RespondToTaskRequest
 	if m.err != nil {
 		return nil, m.err
 	}
-	return &entity.RespondToTaskResponse{Task: m.task, Reopened: m.reopened}, nil
+	return &entity.RespondToTaskResponse{Task: m.task, MessageID: 101, Reopened: m.reopened}, nil
 }
 
 func (m *errPathCrud) ReplyToTask(context.Context, entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
-	return &entity.ReplyToTaskResponse{Task: m.task, Reopened: m.reopened}, nil
+	return &entity.ReplyToTaskResponse{Task: m.task, MessageID: 101, Reopened: m.reopened}, nil
 }
 
 func (m *errPathCrud) UpdateTaskStatus(context.Context, entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error) {
@@ -465,8 +466,8 @@ func TestReply_TellsTheAgentItReopenedTheTask(t *testing.T) {
 				if reopened {
 					want += "\nThis reply reopened the task (now ongoing); mark it completed again when done."
 				}
-				if srv.notifiedContent != want {
-					t.Errorf("agent was told %q, want %q", srv.notifiedContent, want)
+				if srv.notifiedContent != want || !slices.Equal(srv.notifiedMessages, []int64{101}) {
+					t.Errorf("agent was told %q of messages %v, want %q of 101", srv.notifiedContent, srv.notifiedMessages, want)
 				}
 			})
 		}
