@@ -380,22 +380,30 @@ func (c *controller) accountClosed(userID int64) bool {
 	return c.closed != nil && c.closed(userID)
 }
 
+// heldGitSync is a push put by: the closed account whose sync it is, and the
+// account whose change asked for it, which is the one that lists an add-on's
+// target.
+type heldGitSync struct{ owner, change int64 }
+
 // holdGitSync puts a closed account's push by until it is open. Nothing is
-// pushed for it meanwhile.
-func (c *controller) holdGitSync(ctx context.Context, userID int64) {
-	if _, held := c.gitSyncHeld.LoadOrStore(userID, struct{}{}); held {
+// pushed for it meanwhile. It is written though ctx has ended, or a stop would
+// lose it.
+func (c *controller) holdGitSync(ctx context.Context, owner, change int64) {
+	held := heldGitSync{owner, change}
+	if _, already := c.gitSyncHeld.LoadOrStore(held, struct{}{}); already {
 		return
 	}
-	if err := c.queue.Push(ctx, gitSyncHeldQueueID, binary.BigEndian.AppendUint64(nil, uint64(userID))); err != nil {
-		c.gitSyncHeld.Delete(userID)
-		zlog.Warn().Err(err).Int64("user", userID).Msg("[git sync] hold a push")
+	data := binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(nil, uint64(owner)), uint64(change))
+	if err := c.queue.Push(context.WithoutCancel(ctx), gitSyncHeldQueueID, data); err != nil {
+		c.gitSyncHeld.Delete(held)
+		zlog.Warn().Err(err).Int64("user", owner).Msg("[git sync] hold a push")
 	}
 }
 
-// releaseGitSync queues the held accounts that are open again, and puts the
-// others back.
+// releaseGitSync queues what waited for an account that is open again, and
+// puts the rest back.
 func (c *controller) releaseGitSync(ctx context.Context) {
-	held := map[int64]struct{}{}
+	all := map[heldGitSync]struct{}{}
 	for {
 		data, err := c.queue.Pop(ctx, gitSyncHeldQueueID)
 		if err != nil {
@@ -404,21 +412,23 @@ func (c *controller) releaseGitSync(ctx context.Context) {
 			}
 			break
 		}
-		if len(data) != 8 {
+		if len(data) != 16 {
 			continue
 		}
-		userID := int64(binary.BigEndian.Uint64(data))
+		held := heldGitSync{int64(binary.BigEndian.Uint64(data)), int64(binary.BigEndian.Uint64(data[8:]))}
 		if c.accountIDs != nil {
-			userID = c.accountIDs.Current(userID)
+			held = heldGitSync{c.accountIDs.Current(held.owner), c.accountIDs.Current(held.change)}
 		}
-		held[userID] = struct{}{}
+		all[held] = struct{}{}
 	}
-	for userID := range held {
-		c.gitSyncHeld.Delete(userID)
-		if c.accountClosed(userID) {
-			c.holdGitSync(ctx, userID)
+	// What was taken off the disk goes back on it, a stop or not.
+	ctx = context.WithoutCancel(ctx)
+	for held := range all {
+		c.gitSyncHeld.Delete(held)
+		if c.accountClosed(held.owner) {
+			c.holdGitSync(ctx, held.owner, held.change)
 		} else {
-			c.GitSyncChanged(ctx, userID)
+			c.GitSyncChanged(ctx, held.change)
 		}
 	}
 }
@@ -444,9 +454,10 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error
 	case <-ctx.Done():
 	}
 	c.gitSyncPending.Delete(userID)
+	// A closed account's own push is put by before anything is listed, which a
+	// stop would fail. What its change reaches of open accounts goes on.
 	if c.accountClosed(userID) {
-		c.holdGitSync(ctx, userID)
-		return nil
+		c.holdGitSync(ctx, userID, userID)
 	}
 	var reached []int64
 	for _, a := range c.gitSyncAddOns {
@@ -464,9 +475,10 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error
 		return err
 	}
 	for _, row := range rows {
-		// A workspace reached through an add-on is another account's.
+		// Asked of the sync's own account: one reached through an add-on is
+		// another's than the change's, and either may be the closed one.
 		if c.accountClosed(row.UserID) {
-			c.holdGitSync(ctx, row.UserID)
+			c.holdGitSync(ctx, row.UserID, userID)
 			continue
 		}
 		pushEach(func() { c.pushGitSync(ctx, row) })
@@ -481,7 +493,7 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error
 		}
 		for _, t := range targets {
 			if c.accountClosed(t.UserID) {
-				c.holdGitSync(ctx, t.UserID)
+				c.holdGitSync(ctx, t.UserID, userID)
 				continue
 			}
 			pushEach(func() { c.pushGitJob(ctx, addOnGitJob(a, t)) })

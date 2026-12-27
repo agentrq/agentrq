@@ -337,6 +337,16 @@ describe('a closed account', () => {
     expect(closedAccount.value).toBeNull()
   })
 
+  it('is told so when it signs in over somebody else with no reload', async () => {
+    await open('/settings')
+    await goTo('/login')
+
+    server.user = { ...USER, id: 'somebody-else', closed: CLOSED }
+    await goTo('/settings')
+
+    await vi.waitFor(() => expect(find('account-closed')).not.toBeNull())
+  })
+
   it('leaves the operator\'s pages alone', async () => {
     await open('/admin/login')
     const { noteAccount } = await import('../src/utils/closedAccount')

@@ -22,13 +22,13 @@ import App from './App.vue'
 import { BASE_PATH, fetchUser, forgetUser } from './api'
 import { alreadySignedOut, forgetPerson, noteSignedIn, watchOtherTabs } from './composables/useForgetPerson'
 import { reopenStreams } from './useEventBus'
-import { forgetPersonState, onSessionEnded } from './utils/personState'
+import { forgetPersonState, onSessionEnded, personEpoch } from './utils/personState'
 import { usePlatformStore } from './stores/platformStore'
 import { firstMachineLanding } from './composables/useFirstMachine'
 import { onAdminPage } from './utils/adminPages'
 import { SIGN_IN_UNAVAILABLE } from './utils/loginRedirect'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
-import { CLOSED_EVENT, accountNoter, closedAccount, openWhileClosed } from './utils/closedAccount'
+import { CLOSED_EVENT, accountNoter, closedAccount, noteAccount, openWhileClosed } from './utils/closedAccount'
 import { startSentry } from './utils/sentry'
 import { adminPageRoutes } from './addons'
 import { pageModeRoutes } from './pageModes'
@@ -213,7 +213,6 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
       // A closed account may be open by now: asked again, not remembered.
       const closed = closedAccount.value
       if (closed) forgetUser()
-      const note = accountNoter()
       // A read that fails, as over a network drop, is no sign-out: a 401 is none.
       const user = await fetchUserFn().catch((err) => {
         if (!closed) throw err
@@ -224,7 +223,7 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
         lockMessage.value = user.license.message
         return LOCKED_PATH
       }
-      note(user.closed)
+      noteAccount(user.closed)
       if (user.closed && !openWhileClosed(to.path, user.closed.pages)) return user.closed.pages[0]
     } catch (err) {
       if (err?.status !== 503) return signIn
@@ -259,7 +258,11 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   // Whatever another person left in this browser goes before a page draws. A
   // stream another tab still holds is of their session, so it is reopened.
   const readUser = async () => {
-    const user = await fetchUser()
+    // Asked around the read alone: noting a sign-in over somebody else forgets
+    // them, which is no reason to drop what this read says of its own person.
+    const since = personEpoch()
+    const read = await fetchUser()
+    const user = read && since !== personEpoch() ? { ...read, closed: undefined } : read
     if (user) await noteSignedIn(user, { onOtherPerson: reopenStreams })
     return user
   }

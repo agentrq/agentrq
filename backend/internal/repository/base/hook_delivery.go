@@ -267,12 +267,12 @@ func (r *repository) ReplayHookDelivery(ctx context.Context, id, registrationID,
 // and so do its registration's keys: two copies of one request may both be
 // held, and the second must still find the first's.
 func (r *repository) DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) (int64, error) {
-	res := r.conn(ctx).Where("received_at < ? AND (status NOT IN ? OR held_until IS NULL OR held_until < ?)", before,
-		[]int16{model.HookDeliveryQueued, model.HookDeliveryProcessing, model.HookDeliveryRouted}, before).
+	unfinished := []int16{model.HookDeliveryQueued, model.HookDeliveryProcessing, model.HookDeliveryRouted}
+	res := r.conn(ctx).Where("received_at < ? AND (status NOT IN ? OR held_until IS NULL OR held_until < ?)", before, unfinished, before).
 		Delete(&model.HookDelivery{})
 	if res.Error != nil {
 		return 0, res.Error
 	}
-	held := r.conn(ctx).Model(&model.HookDelivery{}).Select("registration_id").Where("held_until >= ?", before)
+	held := r.conn(ctx).Model(&model.HookDelivery{}).Select("registration_id").Where("held_until >= ? AND status IN ?", before, unfinished)
 	return res.RowsAffected, r.conn(ctx).Where("created_at < ? AND registration_id NOT IN (?)", before, held).Delete(&model.HookDeliveryKey{}).Error
 }

@@ -569,6 +569,21 @@ func TestDeleteHookDeliveriesBefore_KeepsOneTakenUpAgain(t *testing.T) {
 			if keys != 0 {
 				t.Errorf("%d dedup keys left after it", keys)
 			}
+			// One finished keeps no keys, however lately it was held.
+			done := delivery(76, 2, model.HookDeliveryPublished, t0)
+			until := t0.Add(time.Hour)
+			done.HeldUntil = &until
+			if err := r.CreateHookDelivery(ctx, done); err != nil {
+				t.Fatal(err)
+			}
+			r.db.Conn(ctx).Create(&model.HookDeliveryKey{RegistrationID: 2, DedupKey: "done", CreatedAt: t0.Add(-48 * time.Hour)})
+			if _, err := r.DeleteHookDeliveriesBefore(ctx, t0.Add(-24*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			r.db.Conn(ctx).Model(&model.HookDeliveryKey{}).Count(&keys)
+			if keys != 0 {
+				t.Errorf("%d keys kept for a finished delivery", keys)
+			}
 		})
 	}
 }

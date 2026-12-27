@@ -213,8 +213,8 @@ type (
 		gitSyncNotify  chan struct{}
 		gitSyncPending sync.Map
 		closed         func(userID int64) bool
-		// gitSyncHeld are the accounts this process has put by until they are
-		// open.
+		// gitSyncHeld are the pushes this process has put by until their
+		// account is open.
 		gitSyncHeld   sync.Map
 		gitSyncDelay  time.Duration
 		gitBreakerMu  sync.Mutex
