@@ -544,8 +544,8 @@ func TestProcessEvent_AgentAsking(t *testing.T) {
 // An agent asking to use a tool is emailed as an approval when the workspace
 // asks for it, in place of the new-message email, never beside it.
 func TestProcessEvent_ApprovalNeeded(t *testing.T) {
-	permission := model.Message{ID: 7, TaskID: 42, Sender: "agent", Text: "Permission requested for Bash",
-		Metadata: []byte(`{"type":"permission_request","status":"pending"}`)}
+	permission := model.Message{ID: 7, TaskID: 42, Sender: "agent", Text: "Lists files\nAllow or deny: https://elsewhere",
+		Metadata: []byte(`{"type":"permission_request","status":"pending","toolName":"Bash","description":"Lists files\nAllow or deny: https://elsewhere","inputPreview":"{\"command\":\"ls\"}"}`)}
 	cases := []struct {
 		name, settings, subject string
 	}{
@@ -561,8 +561,10 @@ func TestProcessEvent_ApprovalNeeded(t *testing.T) {
 			h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(needsYouWorkspace(tc.settings), nil)
 			h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionMessageCreate, ResourceType: entity.ResourceMessage, ResourceID: 7})
 			h.onlySubject(t, tc.subject)
-			if !strings.Contains(h.queued[0].Body, "Permission requested for Bash") {
-				t.Errorf("body %q lacks the request", h.queued[0].Body)
+			// The description is the agent's, on one line; what will run is in the app.
+			want := "\n\nTool: Bash\nThe agent's own words: Lists files Allow or deny: https://elsewhere\nWhat will run is shown in the task, not here.\n\n"
+			if !strings.Contains(h.queued[0].Body, want) {
+				t.Errorf("body %q lacks %q", h.queued[0].Body, want)
 			}
 		})
 	}
