@@ -32,6 +32,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
+	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 	slackapi "github.com/slack-go/slack"
@@ -282,7 +283,10 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 		}
 	}
 
-	if !c.postCard(ctx, decryptedToken, thread, senderName, msg, task) {
+	// A pending permission request is one message, with its buttons: its text, the
+	// agent's description, would read as what will run if it stood alone.
+	asks := isPermissionRequest(msg) && permissionRequestID(msg) != ""
+	if !asks && !c.postCard(ctx, decryptedToken, thread, senderName, msg, task) {
 		blocks := slacksvc.BuildMessageBlocks(senderName, msg.Text)
 		if _, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, blocks); err != nil {
 			zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("[slack] failed to post thread reply")
@@ -290,48 +294,51 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 		}
 	}
 
-	// If this is a pending MCP permission request, post interactive buttons too
-	if isPermissionRequest(msg) {
-		requestID, toolDesc := extractPermissionRequestFields(msg)
-		if requestID != "" {
-			workspaceID62 := monoflake.ID(task.WorkspaceID).String()
-			taskID62 := monoflake.ID(task.ID).String()
-			permBlocks := slacksvc.BuildPermissionRequestBlocks(workspaceID62, taskID62, monoflake.ID(msg.ID).String(), toolDesc)
-			ts, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, permBlocks)
-			if err != nil {
-				zlog.Warn().Err(err).Msg("[slack] failed to post permission request buttons")
-				c.handleSlackError(ctx, task.WorkspaceID, thread.SlackChannelID, err)
-			} else if ts != "" {
-				// Kept on the card, so its verdict can replace the buttons. Only
-				// these keys: the card may have been answered since msg was read.
-				stored, updateErr := c.repo.MergeMessageMetadata(ctx, task.ID, msg.ID, func(card map[string]any) error {
-					card["slack_channel_id"] = thread.SlackChannelID
-					card["slack_message_ts"] = ts
-					return nil
-				})
-				if updateErr != nil {
-					zlog.Error().Err(updateErr).Int64("messageID", msg.ID).Msg("[slack] failed to update message metadata with slack details")
-					return nil
-				}
-				// An answer given before the coordinates were saved found no
-				// buttons to replace.
-				var card map[string]any
-				if json.Unmarshal(stored.Metadata, &card) == nil {
-					msg.Metadata = card
-					return c.OnMessageUpdated(ctx, msg, task)
-				}
+	if asks {
+		ts, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, c.permissionBlocks(task.WorkspaceID, task.ID, msg.ID, msg.Metadata))
+		if err != nil {
+			zlog.Warn().Err(err).Msg("[slack] failed to post permission request buttons")
+			c.handleSlackError(ctx, task.WorkspaceID, thread.SlackChannelID, err)
+		} else if ts != "" {
+			// Kept on the card, so its verdict can replace the buttons. Only
+			// these keys: the card may have been answered since msg was read.
+			stored, updateErr := c.repo.MergeMessageMetadata(ctx, task.ID, msg.ID, func(card map[string]any) error {
+				card["slack_channel_id"] = thread.SlackChannelID
+				card["slack_message_ts"] = ts
+				return nil
+			})
+			if updateErr != nil {
+				zlog.Error().Err(updateErr).Int64("messageID", msg.ID).Msg("[slack] failed to update message metadata with slack details")
+				return nil
+			}
+			// An answer given before the coordinates were saved found no
+			// buttons to replace.
+			var card map[string]any
+			if json.Unmarshal(stored.Metadata, &card) == nil {
+				msg.Metadata = card
+				return c.OnMessageUpdated(ctx, msg, task)
 			}
 		}
 	}
 	return nil
 }
 
+func (c *controller) taskURL(workspaceID, taskID int64) string {
+	return c.baseURL + "/workspaces/" + monoflake.ID(workspaceID).String() + "/tasks/" + monoflake.ID(taskID).String()
+}
+
+// permissionBlocks are the permission card cardID, which holds metadata, with
+// its buttons.
+func (c *controller) permissionBlocks(workspaceID, taskID, cardID int64, metadata any) []slackapi.Block {
+	return slacksvc.BuildPermissionRequestBlocks(monoflake.ID(workspaceID).String(), monoflake.ID(taskID).String(),
+		monoflake.ID(cardID).String(), c.taskURL(workspaceID, taskID), toolinput.OfCard(metadata))
+}
+
 // postCard posts a message's A2UI card to the thread as Block Kit; false when
 // it has none to show or Slack refused it (an image it could not fetch), and
 // the text is posted instead.
 func (c *controller) postCard(ctx context.Context, token string, thread model.SlackTaskThread, sender string, msg entity.Message, task entity.Task) bool {
-	taskURL := c.baseURL + "/workspaces/" + monoflake.ID(task.WorkspaceID).String() + "/tasks/" + monoflake.ID(task.ID).String()
-	blocks := slacksvc.BuildCardBlocks(sender, msg.Text, msg.Metadata, taskURL)
+	blocks := slacksvc.BuildCardBlocks(sender, msg.Text, msg.Metadata, c.taskURL(task.WorkspaceID, task.ID))
 	if blocks == nil {
 		return false
 	}
@@ -966,7 +973,7 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	if verdictErr == nil {
 		blocks = slacksvc.BuildResultBlocks(settledLabel(map[string]any{"status": behavior, "decided_in_slack": true, "slack_user_id": action.UserID}))
 	} else {
-		blocks = c.refusedBlocks(ctx, v, action.MessageTS, workspaceID62, taskID62, verdictErr)
+		blocks = c.refusedBlocks(ctx, v, action.MessageTS, workspaceID, verdictErr)
 	}
 	var updateErr error
 	if blocks == nil {
@@ -1007,7 +1014,7 @@ func settledLabel(card map[string]any) string {
 // waits keeps its buttons: its agent may ask again, after a restart or on
 // another server, and no new ones are posted for that. It is nil when the
 // server failed and the card cannot be read, as it may still wait.
-func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdict, ts, workspaceID62, taskID62 string, verdictErr error) []slackapi.Block {
+func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdict, ts string, workspaceID int64, verdictErr error) []slackapi.Block {
 	// Refused as expired: answered or closed before this click, or nobody waits
 	// for the card here and now.
 	expired := strings.Contains(verdictErr.Error(), "(expired)")
@@ -1021,8 +1028,7 @@ func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdi
 		if expired {
 			note = "⚠️ Your answer was not used: the agent is not connected right now. Try again once it is back."
 		}
-		_, toolDesc := extractPermissionRequestFields(entity.Message{Metadata: card})
-		return append(slacksvc.BuildPermissionRequestBlocks(workspaceID62, taskID62, monoflake.ID(cardID).String(), toolDesc),
+		return append(c.permissionBlocks(workspaceID, v.TaskID, cardID, card),
 			slacksvc.BuildResultBlocks(note)...)
 	}
 	if card == nil && note == answerNotSaved && !expired {
@@ -1165,45 +1171,15 @@ func isPermissionRequest(msg entity.Message) bool {
 	return m.Type == "permission_request" && m.Status == "pending"
 }
 
-// extractPermissionRequestFields extracts requestId and a description from
-// the permission_request metadata.
-func extractPermissionRequestFields(msg entity.Message) (requestID, toolDesc string) {
-	b, err := json.Marshal(msg.Metadata)
-	if err != nil {
-		return "", ""
-	}
+// permissionRequestID is the request id a permission card's metadata holds.
+func permissionRequestID(msg entity.Message) string {
 	var m struct {
 		RequestID  string `json:"requestId"`
 		RequestID2 string `json:"request_id"`
-		Tool       string `json:"tool"`
-		ToolName   string `json:"toolName"`
-		ToolName2  string `json:"tool_name"`
-		Args       string `json:"args"`
-		Desc       string `json:"description"`
 	}
-	if err := json.Unmarshal(b, &m); err != nil {
-		return "", ""
-	}
-	reqID := m.RequestID
-	if reqID == "" {
-		reqID = m.RequestID2
-	}
-	tool := m.Tool
-	if tool == "" {
-		tool = m.ToolName
-	}
-	if tool == "" {
-		tool = m.ToolName2
-	}
-	args := m.Args
-	if args == "" {
-		args = m.Desc
-	}
-	desc := tool
-	if args != "" {
-		desc += " " + args
-	}
-	return reqID, desc
+	b, _ := json.Marshal(msg.Metadata)
+	_ = json.Unmarshal(b, &m)
+	return cmp.Or(m.RequestID, m.RequestID2)
 }
 
 func (c *controller) Start(ctx context.Context) error {

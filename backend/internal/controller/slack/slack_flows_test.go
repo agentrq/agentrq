@@ -149,6 +149,12 @@ func blocksText(blocks []slackapi.Block) string {
 		switch v := b.(type) {
 		case *slackapi.SectionBlock:
 			parts = append(parts, v.Text.Text)
+		case *slackapi.RichTextBlock:
+			for _, el := range v.Elements {
+				for _, x := range el.(*slackapi.RichTextPreformatted).Elements {
+					parts = append(parts, x.(*slackapi.RichTextSectionTextElement).Text)
+				}
+			}
 		case *slackapi.ActionBlock:
 			for _, el := range v.Elements.ElementSet {
 				if btn, ok := el.(*slackapi.ButtonBlockElement); ok {
@@ -453,7 +459,7 @@ func TestOnMessageCreatedUnlinksWhenTheReplyFindsNoChannel(t *testing.T) {
 func TestOnMessageCreatedPostsButtonsForAPendingPermissionRequest(t *testing.T) {
 	f := newFlowFixture(t)
 	f.expectThreadAndLink(t)
-	f.slack.replyTS = []string{"2.1", "2.2"}
+	f.slack.replyTS = []string{"2.2"}
 
 	// Answered since the event was read: only the coordinates are added.
 	var saved map[string]any
@@ -461,18 +467,19 @@ func TestOnMessageCreatedPostsButtonsForAPendingPermissionRequest(t *testing.T) 
 		DoAndReturn(mergesCard(map[string]any{"requestId": "R1", "status": "allow"}, &saved, nil))
 
 	msg := entity.Message{ID: 1, Sender: "agent", Text: "may I?", Metadata: map[string]any{
-		"type": "permission_request", "status": "pending", "requestId": "R1", "tool": "bash", "args": "ls -la",
+		"type": "permission_request", "status": "pending", "requestId": "R1", "toolName": "Bash", "description": "may I?", "inputPreview": `{"command":"ls -la"}`,
 	}}
 	if err := f.controller().OnMessageCreated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
 		t.Fatalf("OnMessageCreated: %v", err)
 	}
 
-	if len(f.slack.replies) != 2 {
-		t.Fatalf("replies = %v, want the text and the buttons", f.slack.replies)
+	// One message: the agent's description never stands alone, as if it were what will run.
+	if len(f.slack.replies) != 1 {
+		t.Fatalf("replies = %v, want the request alone", f.slack.replies)
 	}
 	allow := "task_permission:" + monoflake.ID(42).String() + ":" + monoflake.ID(9).String() + ":" + monoflake.ID(1).String() + ":allow"
-	if !strings.Contains(f.slack.replies[1], "bash ls -la") || !strings.Contains(f.slack.replies[1], allow) {
-		t.Errorf("buttons = %q", f.slack.replies[1])
+	if want := "C1/1.1 🔧 Tool call request: Bash | ls -la | " + allow + " | "; !strings.HasPrefix(f.slack.replies[0], want) {
+		t.Errorf("posted %q, want %q", f.slack.replies[0], want)
 	}
 	if saved["slack_channel_id"] != "C1" || saved["slack_message_ts"] != "2.2" || saved["requestId"] != "R1" || saved["status"] != "allow" {
 		t.Errorf("saved metadata = %v, want the buttons' coordinates added", saved)
@@ -484,7 +491,7 @@ func TestOnMessageCreatedPostsButtonsForAPendingPermissionRequest(t *testing.T) 
 func TestOnMessageCreatedReplacesButtonsAnsweredMeanwhile(t *testing.T) {
 	f := newFlowFixture(t)
 	f.expectThreadAndLink(t)
-	f.slack.replyTS = []string{"2.1", "2.2"}
+	f.slack.replyTS = []string{"2.2"}
 	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(1), gomock.Any()).Return(model.Message{Metadata: metaJSON(map[string]any{
 		"type": "permission_request", "status": "deny", "slack_channel_id": "C1", "slack_message_ts": "2.2",
 	})}, nil)
@@ -514,7 +521,7 @@ type structMetadata struct {
 func TestOnMessageCreatedSavesCoordinatesForNonMapMetadata(t *testing.T) {
 	f := newFlowFixture(t)
 	f.expectThreadAndLink(t)
-	f.slack.replyTS = []string{"2.1", "2.2"}
+	f.slack.replyTS = []string{"2.2"}
 
 	var saved map[string]any
 	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(1), gomock.Any()).
@@ -526,8 +533,8 @@ func TestOnMessageCreatedSavesCoordinatesForNonMapMetadata(t *testing.T) {
 	if err := f.controller().OnMessageCreated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
 		t.Fatalf("OnMessageCreated: %v", err)
 	}
-	if !strings.Contains(f.slack.replies[1], "edit main.go") {
-		t.Errorf("buttons = %q, want the tool and its description", f.slack.replies[1])
+	if got := f.slack.replies[0]; !strings.Contains(got, "Tool call request: edit") || strings.Contains(got, ":allow") {
+		t.Errorf("posted %q, want the tool, and no Allow for an input it was not sent", got)
 	}
 	if len(saved) != 2 || saved["slack_message_ts"] != "2.2" {
 		t.Errorf("saved metadata = %v, want only the coordinates", saved)
@@ -557,7 +564,7 @@ func TestOnMessageCreatedPermissionRequestEdgeCases(t *testing.T) {
 	t.Run("buttons not posted", func(t *testing.T) {
 		f := newFlowFixture(t)
 		f.expectThreadAndLink(t)
-		f.slack.replyErr = []error{nil, errChannelNotFound}
+		f.slack.replyErr = []error{errChannelNotFound}
 		f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C1").Return(nil)
 		msg := entity.Message{ID: 1, Sender: "agent", Metadata: pending(map[string]any{"requestId": "R1"})}
 		if err := f.controller().OnMessageCreated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
@@ -571,8 +578,8 @@ func TestOnMessageCreatedPermissionRequestEdgeCases(t *testing.T) {
 		if err := f.controller().OnMessageCreated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
 			t.Fatalf("err = %v", err)
 		}
-		if len(f.slack.replies) != 2 {
-			t.Errorf("replies = %v, want text and buttons", f.slack.replies)
+		if len(f.slack.replies) != 1 {
+			t.Errorf("replies = %v, want the request", f.slack.replies)
 		}
 	})
 }
@@ -1632,12 +1639,12 @@ func TestHandleMCPPermissionRefusedKeepsTheButtonsOfAWaitingCard(t *testing.T) {
 			f.mcp.verdictErr = tt.err
 			f.expectPermissionLookups(t)
 			f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return([]model.Message{{ID: 5, Metadata: metaJSON(map[string]any{
-				"type": "permission_request", "status": "pending", "requestId": "R1", "toolName": "Bash", "slack_message_ts": "5.5"})}}, nil)
+				"type": "permission_request", "status": "pending", "requestId": "R1", "toolName": "Bash", "inputPreview": `{"command":"ls"}`, "slack_message_ts": "5.5"})}}, nil)
 			if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "allow")); !errors.Is(err, tt.err) {
 				t.Fatalf("err = %v", err)
 			}
 			button := "task_permission:" + monoflake.ID(42).String() + ":" + monoflake.ID(9).String() + ":" + monoflake.ID(5).String()
-			want := "C1/5.5 🔧 *Tool Call Request:* Bash | " + button + ":allow | " + button + ":deny | " + tt.want
+			want := "C1/5.5 🔧 Tool call request: Bash | ls | " + button + ":allow | " + button + ":deny | " + tt.want
 			if len(f.slack.updates) != 1 || f.slack.updates[0] != want {
 				t.Errorf("updates = %q, want %q", f.slack.updates, want)
 			}
@@ -1725,8 +1732,8 @@ func TestPermissionMetadataThatCannotBeRead(t *testing.T) {
 			if meta == nil {
 				return
 			}
-			if id, desc := extractPermissionRequestFields(msg); id != "" || desc != "" {
-				t.Errorf("extractPermissionRequestFields = (%q, %q), want empty", id, desc)
+			if id := permissionRequestID(msg); id != "" {
+				t.Errorf("permissionRequestID = %q, want none", id)
 			}
 		})
 	}

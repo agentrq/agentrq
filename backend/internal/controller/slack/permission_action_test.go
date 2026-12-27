@@ -19,6 +19,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
+	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
 )
 
 // Every button posted before buttons named their card answers its request,
@@ -81,7 +82,7 @@ func TestHandleMCPPermissionAnswersTheCardOfItsButton(t *testing.T) {
 // card for an answer.
 func postedButton(t *testing.T, card int64, behavior string) (id, value string) {
 	t.Helper()
-	b, err := json.Marshal(slacksvc.BuildPermissionRequestBlocks(monoflake.ID(42).String(), monoflake.ID(9).String(), monoflake.ID(card).String(), "bash"))
+	b, err := json.Marshal(slacksvc.BuildPermissionRequestBlocks(monoflake.ID(42).String(), monoflake.ID(9).String(), monoflake.ID(card).String(), "https://x/t", toolinput.Read("Bash", "", `{"command":"ls"}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestARequestAskedAsItsTaskIsPostedGetsItsButtons(t *testing.T) {
 		var thread *model.SlackTaskThread
 		f.repo.EXPECT().SystemGetTask(gomock.Any(), int64(9)).Return(model.Task{ID: 9, WorkspaceID: 42}, nil).Times(2)
 		f.repo.EXPECT().SystemGetMessage(gomock.Any(), int64(5)).Return(model.Message{ID: 5, TaskID: 9, Sender: "agent",
-			Metadata: metaJSON(map[string]any{"type": "permission_request", "status": "pending", "requestId": "R1"})}, nil)
+			Metadata: metaJSON(map[string]any{"type": "permission_request", "status": "pending", "requestId": "R1", "toolName": "Bash", "inputPreview": `{"command":"ls"}`})}, nil)
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil).AnyTimes()
 		f.repo.EXPECT().UpsertSlackTaskThread(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, saved model.SlackTaskThread) error {
 			thread = &saved

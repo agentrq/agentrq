@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
 	slackapi "github.com/slack-go/slack"
 )
 
@@ -389,29 +390,63 @@ func BuildSystemMessageBlocks(text string) []slackapi.Block {
 // their value.
 const PermissionButtonOfCard = "card"
 
-// BuildPermissionRequestBlocks builds blocks for an MCP tool permission request
-// with Allow / Deny buttons, which name the message cardID that shows it. The
-// agent's own request id is not in them: it may be longer than Slack takes.
-func BuildPermissionRequestBlocks(workspaceID, taskID, cardID, toolDesc string) []slackapi.Block {
-	return []slackapi.Block{
-		slackapi.NewSectionBlock(
-			slackapi.NewTextBlockObject(slackapi.MarkdownType,
-				fmt.Sprintf("🔧 *Tool Call Request:* %s", escapeMarkdown(toolDesc)), false, false),
-			nil, nil,
-		),
-		slackapi.NewActionBlock("",
-			slackapi.NewButtonBlockElement(
-				fmt.Sprintf("task_permission:%s:%s:%s:allow", workspaceID, taskID, cardID),
-				PermissionButtonOfCard,
-				slackapi.NewTextBlockObject(slackapi.PlainTextType, "✅ Allow", true, false),
-			),
-			slackapi.NewButtonBlockElement(
-				fmt.Sprintf("task_permission:%s:%s:%s:deny", workspaceID, taskID, cardID),
-				PermissionButtonOfCard,
-				slackapi.NewTextBlockObject(slackapi.PlainTextType, "❌ Deny", true, false),
-			),
-		),
+// inputRows is how much of a request's input a message shows. Slack takes more,
+// but nobody reads to the end of it before pressing Allow.
+const inputRows = 14
+
+const (
+	notWhole = "⚠️ This is not all of it. Open the task to read the rest before you allow it."
+	noInput  = "⚠️ The agent did not send what it will do. Open the task to decide."
+)
+
+// BuildPermissionRequestBlocks builds blocks for an MCP tool permission request:
+// what will run, the agent's words apart from it, and Allow / Deny buttons, which
+// name the message cardID that shows it. The agent's own request id is not in
+// them: it may be longer than Slack takes. An input that is not shown whole has
+// a link to the task in place of Allow.
+//
+// All of it is plain text or preformatted, where Slack reads no marks, links or
+// mentions.
+func BuildPermissionRequestBlocks(workspaceID, taskID, cardID, taskURL string, in toolinput.Input) []slackapi.Block {
+	blocks := []slackapi.Block{slackapi.NewSectionBlock(plainText("🔧 Tool call request: "+in.Tool), nil, nil)}
+	whole := in.Whole
+	show := func(label, text string) {
+		if text == "" {
+			return
+		}
+		text, all := toolinput.Cut(text, inputRows)
+		whole = whole && all
+		blocks = append(blocks, slackapi.NewContextBlock("", plainText(label)),
+			slackapi.NewRichTextBlock("", &slackapi.RichTextPreformatted{Type: slackapi.RTEPreformatted,
+				Elements: []slackapi.RichTextSectionElement{slackapi.NewRichTextSectionTextElement(text, nil)}}))
 	}
+	show(in.Label, in.Main)
+	if in.Main == "" {
+		show("Arguments", in.Args)
+	} else {
+		show("Other arguments", in.Args)
+	}
+	if in.Main+in.Args == "" {
+		blocks = append(blocks, slackapi.NewSectionBlock(plainText(noInput), nil, nil))
+	} else if !whole {
+		blocks = append(blocks, slackapi.NewSectionBlock(plainText(notWhole), nil, nil))
+	}
+	if in.Agent != "" {
+		blocks = append(blocks, slackapi.NewContextBlock("", plainText("The agent's own words: "+in.Agent)))
+	}
+	answer := func(label, behavior string) slackapi.BlockElement {
+		return slackapi.NewButtonBlockElement(fmt.Sprintf("task_permission:%s:%s:%s:%s", workspaceID, taskID, cardID, behavior),
+			PermissionButtonOfCard, slackapi.NewTextBlockObject(slackapi.PlainTextType, label, true, false))
+	}
+	if whole {
+		return append(blocks, slackapi.NewActionBlock("", answer("✅ Allow", "allow"), answer("❌ Deny", "deny")))
+	}
+	return append(blocks, slackapi.NewActionBlock("", answer("❌ Deny", "deny"), openButton(taskURL)))
+}
+
+// plainText shows s as it is, ":emoji:" included.
+func plainText(s string) *slackapi.TextBlockObject {
+	return slackapi.NewTextBlockObject(slackapi.PlainTextType, s, false, false)
 }
 
 // BuildResultBlocks builds a simple outcome block replacing interactive buttons.

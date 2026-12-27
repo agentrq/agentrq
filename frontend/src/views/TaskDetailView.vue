@@ -346,6 +346,8 @@
                             :read-only="cardReadOnly(m)" :busy="cardsSending.has(m.id)" @action="sendCardAction(m, $event)"
                             :with-text="!(isProgressCard(m) && cardPins.isCollapsed(m.id))"
                             :class="isProgressCard(m) && cardPins.isCollapsed(m.id) ? FOLDED_CARD : ''" :data-collapsed="isProgressCard(m) && cardPins.isCollapsed(m.id) ? 'true' : undefined" data-quote-source />
+               <!-- A permission request's text is its description, which its card shows as the agent's words. -->
+               <template v-else-if="m.metadata?.type === 'permission_request'" />
                <MarkdownBody v-else-if="!rawMessages.has(m.id)" :text="m.text" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" data-quote-source />
                <div v-else data-quote-source class="text-[13px] font-medium text-gray-800 dark:text-zinc-200 leading-relaxed whitespace-pre-wrap break-words">{{ m.text }}</div>
 
@@ -379,6 +381,10 @@
                          <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                        </button>
                      </div>
+                     <p v-if="!toolInput(m).whole" data-test="input-missing" class="text-[10px] font-medium text-amber-700 dark:text-amber-500">
+                       {{ toolInput(m).main || toolInput(m).args ? 'The agent sent only a part of this. What it will do may be more than what is shown.' : 'The agent did not send what it will do.' }}
+                     </p>
+                     <p v-if="toolInput(m).agent" data-test="agent-words" class="text-[11px] text-gray-600 dark:text-zinc-400 break-words">The agent's own words: {{ toolInput(m).agent }}</p>
 
                      <!-- Pending verdict buttons -->
                      <div v-if="!readOnly" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
@@ -1115,6 +1121,7 @@ import {
   telemetryText,
 } from '../composables/useAgentTelemetry';
 import { belongsInThread, messagesSince, recentToolCalls } from '../composables/useTrajectory';
+import { readToolInput, visible } from '../composables/useToolInput';
 import { groupTurns, summarize, useActivityShown } from '../composables/useToolActivity';
 import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
 import { agentDisplayName, messageWriter } from '../composables/useAgentPicker';
@@ -1376,12 +1383,19 @@ function copySelection() {
 const isDragging = ref(false);
 let dragCounter = 0;
 
+// Read once a card: a thread is drawn again at every message.
+const toolInputs = new WeakMap();
+function toolInput(m) {
+  if (!toolInputs.has(m.metadata)) toolInputs.set(m.metadata, readToolInput(m.metadata));
+  return toolInputs.get(m.metadata);
+}
+
 // Normalizes permission_request metadata: the API now sends camelCase keys,
 // but messages persisted before that change still have snake_case keys.
 function permMeta(m) {
   const md = m.metadata || {};
-  const toolName = md.toolName ?? md.tool_name;
-  const rawPreview = md.inputPreview ?? md.input_preview;
+  const toolName = visible(md.toolName ?? md.tool_name ?? '');
+  const rawPreview = visible(md.inputPreview ?? md.input_preview ?? '');
   // Some harnesses relay the same command as both toolName and inputPreview
   // (no distinct structured payload) — don't render it twice in that case.
   const inputPreview = rawPreview && rawPreview !== toolName ? rawPreview : null;

@@ -12,6 +12,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
+	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -83,11 +84,15 @@ func (c *controller) NotifyTaskAllowAllCommandsToggled(workspace entity.Workspac
 
 func (c *controller) NotifyTaskReceivedMessage(workspace entity.Workspace, task entity.Task, msg entity.Message) {
 	settings := workspace.NotificationSettings
+	text := msg.Text
+	if isPermissionRequest(msg) {
+		text = approvalText(msg)
+	}
 	// An approval asked for is the one email, not a second beside the message's.
 	if isPermissionRequest(msg) && c.emailsAgentNeedsInput(settings) {
 		c.enqueueEmail(workspace.UserID, fmt.Sprintf("Approval Needed: %s [%s]", task.Title, workspace.Name),
 			fmt.Sprintf("Workspace: %s\n\nThe agent is waiting for your approval in task %s:\n\n%s\n\nAllow or deny: %s",
-				workspace.Name, task.Title, msg.Text, c.taskURL(workspace, task)))
+				workspace.Name, task.Title, text, c.taskURL(workspace, task)))
 		return
 	}
 	if settings == nil || !settings.TaskReceivedMessage || !c.hasChannel(settings, "email") || msg.Sender == "human" {
@@ -96,7 +101,7 @@ func (c *controller) NotifyTaskReceivedMessage(workspace entity.Workspace, task 
 
 	c.enqueueEmail(workspace.UserID, fmt.Sprintf("New Message in Task: %s [%s]", task.Title, workspace.Name),
 		fmt.Sprintf("Workspace: %s\n\nAn agent sent a new message in task %s:\n\n%s\n\nReply to Task: %s",
-			workspace.Name, task.Title, msg.Text, c.taskURL(workspace, task)))
+			workspace.Name, task.Title, text, c.taskURL(workspace, task)))
 }
 
 // NotifyAgentAsking emails that the workspace's agent has a question waiting
@@ -147,6 +152,17 @@ func (c *controller) taskURL(workspace entity.Workspace, task entity.Task) strin
 // a person.
 func (c *controller) emailsAgentNeedsInput(ns *entity.NotificationSettings) bool {
 	return ns != nil && ns.AgentNeedsInput && c.hasChannel(ns, "email")
+}
+
+// approvalText is a permission request in an email, which can only be answered in
+// the app: its description is the agent's words, not what will run.
+func approvalText(msg entity.Message) string {
+	in := toolinput.OfCard(msg.Metadata)
+	text := "Tool: " + in.Tool
+	if in.Agent != "" {
+		text += "\nThe agent's own words: " + in.Agent
+	}
+	return text + "\nWhat will run is shown in the task, not here."
 }
 
 // isPermissionRequest reports whether msg is the agent asking to use a tool.
