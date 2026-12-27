@@ -14,7 +14,7 @@
  */
 import { computed } from 'vue'
 import DiffView from './DiffView.vue'
-import { activityKind, commandOf, isRunning, plainOutput, shortPath } from '../composables/useToolActivity'
+import { activityKind, changeOf, commandOf, isRunning, plainOutput, shortPath } from '../composables/useToolActivity'
 
 const props = defineProps({
   call: { type: Object, required: true },
@@ -23,6 +23,8 @@ const props = defineProps({
 })
 
 const kind = computed(() => activityKind(props.call, props.live))
+// A deletion or a move has no diff to lose.
+const hadDiff = computed(() => kind.value === 'edit' && changeOf(props.call, props.live) === 'edit')
 const command = computed(() => (kind.value === 'run' ? commandOf(props.call) : ''))
 const input = computed(() => {
   try {
@@ -67,7 +69,7 @@ const NOTE = 'text-[10px] text-gray-400 dark:text-zinc-500'
       <span :class="LABEL">Changes</span>
       <DiffView class="mt-0.5" :diff="live.diff" :added="live.added ?? 0" :removed="live.removed ?? 0" />
     </div>
-    <p v-else-if="kind === 'edit' && finished && streamed" :class="NOTE" data-test="tool-diff-gone">The diff is shown only while the page is open, and is not kept.</p>
+    <p v-else-if="hadDiff && finished && streamed" :class="NOTE" data-test="tool-diff-gone">The diff is shown only while the page is open, and is not kept.</p>
     <div v-if="output">
       <span :class="LABEL">Output</span>
       <pre :class="BLOCK" data-test="tool-output">{{ output }}</pre>
