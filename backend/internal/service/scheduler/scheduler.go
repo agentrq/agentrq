@@ -73,9 +73,14 @@ func (s *scheduler) tick(ctx context.Context) {
 	s.tickAt(ctx, time.Now().UTC().Truncate(time.Minute))
 }
 
-// tickAt runs the schedules at the minute now. Once stop ends it starts on no
-// further schedule, and the one it is at is not cut short: a run is made and
-// announced, or neither.
+// stopGrace is how long a tick under way goes on starting runs once it is told
+// to stop, inside the time a stopping server gives its jobs.
+var stopGrace = 4 * time.Second
+
+// tickAt runs the schedules at the minute now. Once stop ends it finishes the
+// minute, as a run left out is not made up while the next one is near; only
+// past stopGrace does it start on no further schedule. The one it is at is
+// never cut short: a run is made and announced, or neither.
 func (s *scheduler) tickAt(stop context.Context, now time.Time) {
 	ctx := context.WithoutCancel(stop)
 	crons, err := s.repo.SystemListTasksByStatus(ctx, "cron")
@@ -84,9 +89,15 @@ func (s *scheduler) tickAt(stop context.Context, now time.Time) {
 		return
 	}
 
+	var stopped time.Time
 	for _, c := range crons {
 		if stop.Err() != nil {
-			return
+			if stopped.IsZero() {
+				stopped = time.Now()
+			}
+			if time.Since(stopped) >= stopGrace {
+				return
+			}
 		}
 		if c.CronSchedule == "" {
 			continue

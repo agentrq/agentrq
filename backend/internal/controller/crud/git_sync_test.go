@@ -39,6 +39,8 @@ type fakePusher struct {
 	message string
 	res     gitsync.Result
 	err     error
+	// during runs while a push is under way.
+	during func()
 }
 
 func (f *fakePusher) Push(_ context.Context, t gitsync.Target, snap gitsync.Snapshot, message string) (gitsync.Result, error) {
@@ -47,6 +49,9 @@ func (f *fakePusher) Push(_ context.Context, t gitsync.Target, snap gitsync.Snap
 	f.pushes = append(f.pushes, t)
 	f.files, f.snap, f.message = snap.Files, snap, message
 	f.snaps = append(f.snaps, snap)
+	if f.during != nil {
+		f.during()
+	}
 	return f.res, f.err
 }
 
@@ -822,6 +827,44 @@ func TestGitSync_HandleStopsWaitingWhenCancelled(t *testing.T) {
 	}
 }
 
+// A push cut short by a stop is no failure: nothing is recorded or counted as
+// one, no other push starts, and the account goes back into the queue.
+func TestGitSync_APushCutByAStopIsNotAFailure(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "acme", 9)
+	e.save(t, skWS, "deploy", "SKILL.md", md("deploy", "Deploys."))
+	e.saveGitHub(t)
+	e.saveAndPush(t, entity.SaveGitSyncRequest{WorkspaceID: skWS2, UserID: skUserStr, Provider: "github", Repo: "acme/other.git"})
+	q := &fakeFQ{}
+	e.c.queue, e.c.gitSyncNotify = q, make(chan struct{}, 1)
+	e.c.gitSyncStarted.Store(true)
+	e.save(t, skWS, "deploy", "SKILL.md", md("deploy", "Deploys again."))
+	e.remember(t, "memory.md", "changed", 0)
+	q.added = nil
+	n, outcomes := e.pusher.count(), e.events.pushOutcomes()
+
+	ctx, stop := context.WithCancel(e.ctx)
+	e.pusher.during, e.pusher.err = stop, context.Canceled
+	if err := e.c.handleGitSync(ctx, skUser); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.pusher.count() - n; got != 1 {
+		t.Errorf("%d pushes after the stop, want the one under way", got)
+	}
+	if got := e.events.pushOutcomes(); !slices.Equal(got, outcomes) {
+		t.Errorf("counted %v", got[len(outcomes):])
+	}
+	for _, ws := range []int64{skWS, skWS2} {
+		row, err := e.c.repository.GetWorkspaceGitSync(e.ctx, skUser, ws)
+		if err != nil || row.LastError != "" {
+			t.Errorf("workspace %d: %q, %v", ws, row.LastError, err)
+		}
+	}
+	if !slices.Equal(q.added, []int64{skUser}) {
+		t.Errorf("queued again %v", q.added)
+	}
+}
+
 func TestGitSync_Failures(t *testing.T) {
 	setup := func(t *testing.T) *gitSyncEnv {
 		e := newGitSyncEnv(t)
@@ -1252,5 +1295,31 @@ func TestGitSync_AnAddOnWithNoSkills(t *testing.T) {
 	e.saveGitHub(t)
 	if got := e.pusher.snap.Contributors; !slices.Equal(got, []string{"quiet"}) {
 		t.Fatalf("contributors %v", got)
+	}
+}
+
+// Told to stop while it pushes an add-on's syncs, it starts no further one and
+// counts none as failed.
+func TestGitSync_AStopEndsAnAddOnsPushes(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "Acme", 9)
+	e.groupTarget()
+	g := e.group
+	second := g.targets[0]
+	second.ID, second.Scope, second.ClaimID = 2, 52, "claim-52"
+	g.targets = append(g.targets, second)
+	g.reach[2] = []int64{skUser}
+	g.targetSkills[2] = g.targetSkills[1]
+	q := &fakeFQ{}
+	e.c.queue, e.c.gitSyncNotify = q, make(chan struct{}, 1)
+	e.c.gitSyncStarted.Store(true)
+
+	ctx, stop := context.WithCancel(e.ctx)
+	e.pusher.during, e.pusher.err = stop, context.Canceled
+	if err := e.c.handleGitSync(ctx, skUser); err != nil {
+		t.Fatal(err)
+	}
+	if e.pusher.count() != 1 || len(g.pushes()) != 0 || !slices.Equal(q.added, []int64{skUser}) {
+		t.Errorf("%d pushes, counted %v, queued again %v", e.pusher.count(), g.pushes(), q.added)
 	}
 }

@@ -162,6 +162,27 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// Told to stop, a run clears no further account, leaves the rest of its work
+// for the next, and logs no failure for it.
+func TestRunEndsWithTheServer(t *testing.T) {
+	r := &fakeRepo{uncleared: []int64{5, 6}, deletedAt: map[int64]time.Time{5: ago(day), 6: ago(day)}}
+	logs := captureLog(t)
+	ctx, stop := context.WithCancel(context.Background())
+	var cleared []int64
+	late := func(context.Context) error {
+		t.Error("more was done after the stop")
+		return nil
+	}
+	newTest(r).Run(ctx, Work{Clear: func(ctx context.Context, id int64) error {
+		cleared = append(cleared, id)
+		stop()
+		return ctx.Err()
+	}, RemoveFiles: late, EraseAdmins: late})
+	if len(cleared) != 1 || strings.Contains(logs.String(), "failed") {
+		t.Errorf("cleared %v; logged %s", cleared, logs)
+	}
+}
+
 // On a clock of the test's own: an account deleted on another instance is
 // heard of at the next refresh and what it holds here closed, once; the job
 // runs soon after the start and at 00:30 UTC, and all of it stops with the

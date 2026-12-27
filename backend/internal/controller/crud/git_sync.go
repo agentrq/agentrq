@@ -402,11 +402,15 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error
 	if err != nil {
 		return err
 	}
+	// Told to stop, no further push starts: the account goes back.
 	for _, row := range rows {
+		if ctx.Err() != nil {
+			return nil
+		}
 		pushEach(func() { c.pushGitSync(ctx, row) })
 	}
 	for _, a := range c.gitSyncAddOns {
-		if a.Targets == nil {
+		if a.Targets == nil || ctx.Err() != nil {
 			continue
 		}
 		targets, err := a.Targets(ctx, userID)
@@ -414,6 +418,9 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error
 			return err
 		}
 		for _, t := range targets {
+			if ctx.Err() != nil {
+				return nil
+			}
 			pushEach(func() { c.pushGitJob(ctx, addOnGitJob(a, t)) })
 		}
 	}
@@ -478,6 +485,13 @@ func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) (out gitSyn
 			c.closeGitBreaker(row)
 		}
 	}
+	// A push a stop cut short did not fail: nothing is recorded or counted,
+	// and the account is queued again.
+	if err != nil && ctx.Err() != nil {
+		return job
+	}
+	// One that was made is recorded, whatever has stopped since.
+	ctx = context.WithoutCancel(ctx)
 	now := time.Now()
 	row.LastSyncedAt = &now
 	if err != nil {

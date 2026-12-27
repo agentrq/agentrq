@@ -58,8 +58,12 @@ func (m *Manager) CloseQuestions() {
 // StopPolling stops every server here from looking for tasks and pinging, and
 // returns once the looks under way are done, as the server shuts down.
 func (m *Manager) StopPolling() {
-	for _, srv := range m.all() {
+	servers := m.all()
+	// All are told before any is waited for.
+	for _, srv := range servers {
 		srv.Close()
+	}
+	for _, srv := range servers {
 		srv.stopPolling()
 	}
 }

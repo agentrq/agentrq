@@ -665,6 +665,34 @@ func TestManagerSendChannelNotificationPassesTheFilesOn(t *testing.T) {
 	}
 }
 
+// Every workspace's poller is told to stop before any look under way is waited
+// for, so one stuck look keeps no other polling.
+func TestAStuckLookKeepsNoOtherPollerRunning(t *testing.T) {
+	servers := map[int64]*WorkspaceServer{1: pushServer(t), 2: pushServer(t)}
+	m := NewManager(func(id int64, _ string) *WorkspaceServer { return servers[id] })
+	for id, ps := range servers {
+		ps.done = make(chan struct{})
+		ps.pollMu.Lock()
+		m.Get(id, "user")
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		m.StopPolling()
+	}()
+	for id, ps := range servers {
+		select {
+		case <-ps.done:
+		case <-time.After(2 * time.Second):
+			t.Errorf("workspace %d still polls", id)
+		}
+	}
+	for _, ps := range servers {
+		ps.pollMu.Unlock()
+	}
+	<-stopped
+}
+
 // Once the server stops polling, a tick that was already due finds no task.
 func TestNoTaskIsOfferedOnceThePollingIsStopped(t *testing.T) {
 	ps := pushServer(t)

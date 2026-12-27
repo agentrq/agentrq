@@ -240,10 +240,18 @@ func (c *controller) Run(ctx context.Context, w Work) {
 	if err != nil {
 		zlog.Error().Err(err).Msg("accounts: listing the accounts to clear failed; retried tomorrow")
 	}
+	// Told to stop, the rest is the next run's, and what the stop cut short is
+	// no failure.
 	for _, id := range toClear {
-		if err := w.Clear(ctx, id); err != nil {
+		if ctx.Err() != nil {
+			break
+		}
+		if err := w.Clear(ctx, id); err != nil && ctx.Err() == nil {
 			zlog.Error().Err(err).Str("user_id", key(id)).Msg("accounts: clearing a deleted account failed; retried tomorrow")
 		}
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	if err := w.EraseAdmins(ctx); err != nil {
 		zlog.Error().Err(err).Msg("accounts: erasing the deleted admins' addresses failed; retried tomorrow")
