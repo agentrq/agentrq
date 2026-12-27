@@ -48,9 +48,8 @@ func TestDeleteFinishedTasks(t *testing.T) {
 	}
 	remove := func(id int64, err error) {
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-		e.repo.EXPECT().GetTask(gomock.Any(), int64(1), id, testUserID).Return(model.Task{ID: id, WorkspaceID: 1}, nil)
 		e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, id).Return(nil, nil)
-		e.repo.EXPECT().DeleteFinishedTask(gomock.Any(), int64(1), id, testUserID, before).Return(err)
+		e.repo.EXPECT().DeleteFinishedTask(gomock.Any(), int64(1), id, testUserID, before).Return(nil, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

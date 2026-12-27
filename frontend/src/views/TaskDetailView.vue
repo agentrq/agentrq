@@ -204,7 +204,7 @@
                  @click="previewAttachment(att)"
                  class="flex items-center gap-3 max-w-full min-w-0 px-4 py-2 rounded-xl border border-gray-100 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-800/50 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-all cursor-pointer group shadow-sm">
               <div class="w-6 h-6 shrink-0 flex items-center justify-center overflow-hidden rounded-lg">
-                <img v-if="isInlineImage(att)" :src="attachmentUrl(att)" class="w-full h-full object-cover" />
+                <img v-if="isInlineImage(att) && !brokenImages.has(att.id)" :src="attachmentUrl(att)" class="w-full h-full object-cover" @error="brokenImages.add(att.id)" />
                 <svg v-else class="w-4 h-4 text-gray-500 group-hover:text-black dark:group-hover:text-white transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
               </div>
               <span class="min-w-0 truncate text-[10px] font-bold text-gray-500 dark:text-zinc-400 group-hover:text-black dark:group-hover:text-white transition-colors uppercase tracking-widest" :title="att.filename">{{ att.filename }}</span>
@@ -2573,6 +2573,8 @@ watch(events, (evts) => {
 }, { deep: true });
 
 const selectedAtt = ref(null);
+// Images that did not load, a file gone from storage among them: the icon instead.
+const brokenImages = ref(new Set());
 
 // A file's public link, '' when it has none: a team file's link is the
 // session-checked team route, which opens for nobody else.

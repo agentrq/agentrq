@@ -1778,7 +1778,10 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 	start := ps.beforeReply(ctx, req, taskID)
 	msgID, err := ps.reply(ps.withTaskAgent(ctx, req, taskID), params.TaskID, params.Text, atts, metadata)
 	if err != nil {
-		unsave()
+		// A message that may be stored all the same names them.
+		if !errors.As(err, &entity.MayBeStoredError{}) {
+			unsave()
+		}
 		return toolError("failed to deliver reply: %v", err), nil, nil
 	}
 	if metadata != nil {
@@ -1838,7 +1841,7 @@ func (ps *WorkspaceServer) handleGetAttachment(ctx context.Context, req *mcp.Cal
 	if format == AttachmentFormatURL && a.URL != "" {
 		out.URL = a.URL
 	} else {
-		data, err := storage.LoadAttachment(ps.storage, task.UserID, ps.contentID(), task.ID, a.ID)
+		data, err := storage.LoadAttachment(ps.storage, task.UserID, ps.contentID(), storage.AttachmentRef{TaskID: task.ID, ParentID: task.ParentID, ID: a.ID, Link: a.URL})
 		if err != nil {
 			return &mcp.CallToolResult{
 				IsError: true,
@@ -2822,7 +2825,8 @@ func (ps *WorkspaceServer) linkAttachments(taskID int64, atts []entity.Attachmen
 		if name == "" {
 			name = a.ID
 		}
-		url := storage.ReadURL(ps.storage, storage.AttachmentKey(ps.contentID(), taskID, a.ID), a.URL)
+		key := cmp.Or(storage.LinkedKey(a.URL, a.ID), storage.AttachmentKey(ps.contentID(), taskID, a.ID))
+		url := storage.ReadURL(ps.storage, key, a.URL)
 		out = append(out, agentlink.Attachment{Name: name, MimeType: a.MimeType, URL: url})
 	}
 	return out
