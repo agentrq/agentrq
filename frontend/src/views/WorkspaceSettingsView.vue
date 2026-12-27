@@ -697,7 +697,8 @@ import {
   getRetentionDays,
   setRetentionDays,
 } from '../composables/useCacheRetention';
-import { changesMade, shouldShowSettingsActionBar, useSettingsForm, workspaceUpdatePayload } from '../composables/useWorkspaceSettings';
+import { broughtUp, changesMade, shouldShowSettingsActionBar, useSettingsForm, workspaceUpdatePayload } from '../composables/useWorkspaceSettings';
+import { useStreamReconnect } from '../composables/useStreamReconnect';
 import FieldClash from '../components/FieldClash.vue';
 import { useEventBus } from '../useEventBus';
 import { ACTIONS_MESSAGE } from '../utils/adminRegions';
@@ -1040,8 +1041,15 @@ function showSlack() {
 // already shows is dropped.
 let asked = 0;
 let taken = 0;
+// Which visit to a workspace the form belongs to, and whether a change was told
+// of before there was a form to take it.
+let visit = 0;
+let missed = false;
+let gone = false;
 
 async function load() {
+  visit++;
+  missed = false;
   const seq = ++asked;
   const id = workspaceId.value;
   loading.value = true;
@@ -1061,6 +1069,7 @@ async function load() {
     edits.show(res.workspace);
     showSlack();
     loading.value = false;
+    if (missed) refresh({ quiet: true });
     // Asked before the server was back, it found no host. Read once and shared.
     offerGitSync();
 
@@ -1088,7 +1097,10 @@ function apply(seq, fresh) {
 
 // `quiet` says nothing of a failed read: Save reads again, and says why.
 async function refresh({ quiet = false } = {}) {
-  if (loading.value) return;
+  if (loading.value) {
+    missed = true;
+    return;
+  }
   const seq = ++asked;
   try {
     const res = await getWorkspace(workspaceId.value);
@@ -1105,7 +1117,8 @@ const slackChanged = () => refresh();
 
 // Said by the server of any change to a workspace, wherever it was made. A
 // fork shows its parent's settings.
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false });
+const { isConnected, connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false });
+useStreamReconnect(isConnected, () => refresh({ quiet: true }));
 onEvent((event) => {
   if (event.type !== 'workspaces.changed') return;
   const changed = event.payload?.workspaceId;
@@ -1115,41 +1128,57 @@ onEvent((event) => {
 async function save() {
   saving.value = true;
   const id = workspaceId.value;
+  // Leaving the page must not lose what Save was pressed for.
+  const began = visit;
+  const stayed = () => !gone && visit === began;
+  const typed = edits.snapshot();
+  const startedFrom = edits.startedFrom();
+  const spoken = voiceLanguage.value;
   try {
     // Read again first: a change that no event told of must not be put back.
     const seq = ++asked;
     const fresh = await getWorkspace(id);
-    if (id !== workspaceId.value) return;
-    apply(seq, fresh.workspace);
-    if (clashes.value.length) return await goToClash(clashes.value[0]);
+    let edited;
+    if (stayed()) {
+      apply(seq, fresh.workspace);
+      if (clashes.value.length) return await goToClash(clashes.value[0]);
+      edited = { form: form.value, was: was.value, workspace: workspace.value };
+    } else {
+      edited = broughtUp(typed, startedFrom, fresh.workspace);
+      if (edited.clashes.length) {
+        const labels = edited.clashes.map((path) => CLASH_FIELDS[path].label).join(', ');
+        return notifyError(`Settings not saved: ${labels} also changed somewhere else`);
+      }
+    }
 
-    const changes = changesMade(form.value, was.value, workspace.value);
+    const changes = changesMade(edited.form, edited.was, edited.workspace);
     const changed = Object.keys(changes).length > 0;
     if (changed) {
-      const sent = edits.snapshot();
+      const sent = JSON.parse(JSON.stringify(edited.form));
       // A server that does not say it keeps what is left out empties it
       // instead, so it is sent everything, as it was just read.
-      const body = fresh.updatesKeepOmitted ? changes : workspaceUpdatePayload(sent, workspace.value);
+      const body = fresh.updatesKeepOmitted ? changes : workspaceUpdatePayload(sent, edited.workspace);
       const res = await updateWorkspace(id, body);
       workspaceStore.updateWorkspaceMetadata(res.workspace);
-      if (id !== workspaceId.value) return;
-      // An update answers the workspace's own fields only: what an add-on put
-      // in the answer read, such as the texts its agent gets instead, stays.
-      workspace.value = { ...workspace.value, ...res.workspace };
-      // A read asked for before this answer may predate the save.
-      taken = asked;
-      edits.accept(sent, res.workspace);
+      if (stayed()) {
+        // An update answers the workspace's own fields only: what an add-on put
+        // in the answer read, such as the texts its agent gets instead, stays.
+        workspace.value = { ...workspace.value, ...res.workspace };
+        // A read asked for before this answer may predate the save.
+        taken = asked;
+        edits.accept(sent, res.workspace);
+      }
     }
 
     // The voice preference is this device's, and never sent.
     const voice = localStorage.getItem(`stt_lang_${id}`) || 'auto';
-    if (voiceLanguage.value === 'auto') {
+    if (spoken === 'auto') {
       localStorage.removeItem(`stt_lang_${id}`);
     } else {
-      localStorage.setItem(`stt_lang_${id}`, voiceLanguage.value);
+      localStorage.setItem(`stt_lang_${id}`, spoken);
     }
 
-    if (changed || voice !== voiceLanguage.value) notifySuccess("Workspace settings updated");
+    if (changed || voice !== spoken) notifySuccess("Workspace settings updated");
     else notifyInfo('No changes to save');
   } catch (err) {
     notifyError("Failed to save settings: " + err.message);
@@ -1339,7 +1368,10 @@ watch(workspaceId, (id) => {
   extensionTabs.load(id);
 });
 
-onUnmounted(disconnect);
+onUnmounted(() => {
+  gone = true;
+  disconnect();
+});
 
 onMounted(() => {
   connect();

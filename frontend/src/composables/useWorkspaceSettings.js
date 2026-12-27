@@ -124,6 +124,9 @@ const UNSET = { allowAllCommands: false, clearContextDefault: false, selfLearnin
  */
 export function settingsForm(workspace) {
   const stored = workspace?.notificationSettings;
+  // Email is offered where nothing is turned on yet. Where events are on and no
+  // channel is stored, none is chosen: nothing is being sent.
+  const channels = stored?.channels || (Object.values(stored || {}).includes(true) ? [] : ['email']);
   return {
     name: workspace?.name || '',
     description: workspace?.description || '',
@@ -135,7 +138,7 @@ export function settingsForm(workspace) {
       workspaceArchived: stored?.workspaceArchived || false,
       workspaceUnarchived: stored?.workspaceUnarchived || false,
       agentNeedsInput: stored?.agentNeedsInput || false,
-      channels: [...(stored?.channels || ['email'])],
+      channels: [...channels],
     },
     autoAllowedTools: [...(workspace?.autoAllowedTools || [])],
     allowAllCommands: workspace?.allowAllCommands || false,
@@ -184,7 +187,9 @@ function takeLatest(form, was, latest) {
       const kept = without(now, without(before, mine));
       put(form, path, [...kept, ...without(without(mine, before), now)]);
       put(was, path, [...now]);
-    } else if (mine === before) {
+    } else if (mine === before || mine === now) {
+      // Also the same change made in both places: it is no longer this page's
+      // own, or a later undo elsewhere would be undone here.
       put(form, path, now);
       put(was, path, now);
     }
@@ -221,6 +226,16 @@ export function changesMade(form, was, workspace) {
     changes[NOTIFICATION] = copy(Object.fromEntries(sent.map((key) => [key, mine[key]])));
   }
   return changes;
+}
+
+/**
+ * `changesMade`'s form and starting point, from copies taken when Save was
+ * pressed, brought up to a fresh read: for a save that outlives its page.
+ */
+export function broughtUp(form, was, workspace) {
+  const latest = settingsForm(workspace);
+  takeLatest(form, was, latest);
+  return { form, was, workspace, clashes: changedInBoth(form, was, latest) };
 }
 
 /**
@@ -262,11 +277,14 @@ export function useSettingsForm() {
   /** The form as it is being sent. */
   const snapshot = () => copy(form.value);
 
+  /** A copy of what the person started from. */
+  const startedFrom = () => copy(was.value);
+
   /** Takes the server's answer to a save; what was typed since `sent` stays. */
   function accept(sent, workspace) {
     was.value = sent;
     take(workspace);
   }
 
-  return { form, was, clashes, saved, show, take, keepMine, useSaved, snapshot, accept };
+  return { form, was, clashes, saved, show, take, keepMine, useSaved, snapshot, startedFrom, accept };
 }

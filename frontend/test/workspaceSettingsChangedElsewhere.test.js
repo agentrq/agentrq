@@ -21,13 +21,13 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }))
 
-const events = vi.hoisted(() => ({ handlers: new Set(), connected: 0 }))
+const events = vi.hoisted(() => ({ handlers: new Set(), connected: 0, isConnected: null }))
 vi.mock('../src/useEventBus', async () => {
   const { ref, onUnmounted } = await import('vue')
   return {
     useEventBus: () => ({
       events: ref([]),
-      isConnected: ref(true),
+      isConnected: (events.isConnected = ref(true)),
       connect: () => { events.connected++ },
       disconnect: () => { events.connected-- },
       onEvent: (fn) => {
@@ -401,5 +401,127 @@ describe('reads that overlap', () => {
 
     expect(updateWorkspace).not.toHaveBeenCalled()
     expect(toasts.value.at(-1).message).toBe('Failed to save settings: gone')
+  })
+})
+
+describe('left right after Save', () => {
+  // The read before the write is still on its way when the person leaves.
+  async function saveAndLeave(leave) {
+    await open()
+    await type('#workspaceMission', 'ship it')
+    let answer
+    getWorkspace.mockImplementationOnce(() => new Promise((resolve) => {
+      answer = () => resolve({ workspace: structuredClone(server.workspace), updatesKeepOmitted: true })
+    }))
+    el.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
+    await leave()
+    answer()
+    await settle()
+  }
+
+  it('still saves when the page is closed', async () => {
+    await saveAndLeave(async () => {
+      app.unmount()
+      app = null
+    })
+
+    expect(updateWorkspace).toHaveBeenCalledWith('w1', { description: 'ship it' })
+    expect(toasts.value.at(-1).message).toBe('Workspace settings updated')
+  })
+
+  it('still saves to the workspace it was on when another is opened', async () => {
+    await saveAndLeave(async () => {
+      route.value.params.id = 'w2'
+      await settle()
+    })
+
+    expect(updateWorkspace).toHaveBeenCalledWith('w1', { description: 'ship it' })
+  })
+
+  it('saves what was typed after going away and coming back', async () => {
+    await saveAndLeave(async () => {
+      route.value.params.id = 'w2'
+      await settle()
+      route.value.params.id = 'w1'
+      await settle()
+    })
+
+    expect(updateWorkspace).toHaveBeenCalledWith('w1', { description: 'ship it' })
+  })
+
+  it('says so, and writes nothing, when the same field was changed elsewhere', async () => {
+    await saveAndLeave(async () => {
+      server.workspace.description = 'theirs'
+      app.unmount()
+      app = null
+    })
+
+    expect(updateWorkspace).not.toHaveBeenCalled()
+    expect(toasts.value.at(-1).message).toBe('Settings not saved: Mission Description also changed somewhere else')
+  })
+})
+
+describe('the same change made in both places', () => {
+  it('is not made again after it is undone elsewhere', async () => {
+    await open()
+    await tab('Notifications')
+    await toggle('Status Update')
+    await changedElsewhere({ notificationSettings: { ...server.workspace.notificationSettings, taskStatusUpdated: true } })
+    await changedElsewhere({ notificationSettings: { ...server.workspace.notificationSettings, taskStatusUpdated: false } })
+    await save()
+
+    expect(updateWorkspace).not.toHaveBeenCalled()
+  })
+})
+
+describe('notification channels', () => {
+  const email = () => [...el.querySelectorAll('label')].find((l) => text(l).includes('Email')).querySelector('input, button[role="switch"]')
+  const on = (node) => node.checked ?? node.getAttribute('aria-checked') === 'true'
+
+  it('are not shown as chosen when events are on and none is stored', async () => {
+    server.workspace.notificationSettings.channels = null
+    await open()
+    await tab('Notifications')
+
+    expect(on(email())).toBe(false)
+  })
+
+  it('offer email where nothing is turned on yet', async () => {
+    server.workspace.notificationSettings = { channels: null }
+    await open()
+    await tab('Notifications')
+
+    expect(on(email())).toBe(true)
+  })
+})
+
+describe('a stream that was down', () => {
+  it('is read again when it opens again', async () => {
+    await open()
+    server.workspace.workingDirectory = '/srv/new'
+    events.isConnected.value = false
+    await settle()
+    events.isConnected.value = true
+    await settle()
+    events.isConnected.value = false
+    await settle()
+    events.isConnected.value = true
+    await settle()
+
+    expect(el.querySelector('#workingDirectory').value).toBe('/srv/new')
+  })
+
+  it('reads again after the first read for a change that came during it', async () => {
+    let answer
+    getWorkspace.mockImplementationOnce(() => new Promise((resolve) => {
+      const workspace = structuredClone(server.workspace)
+      answer = () => resolve({ workspace, updatesKeepOmitted: true })
+    }))
+    await open()
+    await changedElsewhere({ workingDirectory: '/srv/new' })
+    answer()
+    await settle()
+
+    expect(el.querySelector('#workingDirectory').value).toBe('/srv/new')
   })
 })
