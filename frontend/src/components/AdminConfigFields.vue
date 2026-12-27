@@ -51,18 +51,24 @@
           </div>
 
           <div v-else class="flex flex-wrap items-center gap-2">
-            <div class="relative" :class="isNumber(fields, key) || words(key).short ? 'w-28' : 'min-w-0 flex-1 basis-60 max-w-md'">
+            <div class="relative" :class="isNumber(fields, key) || words(key).short ? 'w-28' : ['min-w-0 flex-1 max-w-md', canRemove(key) ? 'basis-72' : 'basis-60']">
               <input :id="f.id" :aria-describedby="[f.describedBy, words(key).unit && `${f.id}-unit`].filter(Boolean).join(' ') || undefined" :aria-invalid="f.invalid || undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(key)"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
                 :inputmode="isNumber(fields, key) ? 'numeric' : undefined" @input="type(key, $event.target.value)" @change="mistakes.leave(fields, key)" @blur="typing = null" spellcheck="false"
                 :class="[fieldClass(f.invalid), isSecret(key, fields[key]) && 'pr-10']" class="placeholder:text-quiet!" />
-              <SecretRevealButton v-if="isSecret(key, fields[key])" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
+              <SecretRevealButton v-if="isTyped(key)" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
                 :revealed="isRevealed(key)" :label="settingWords(key)" @toggle="toggle(key)" />
             </div>
             <span v-if="words(key).unit" :id="`${f.id}-unit`" data-test="config-unit" class="pl-1 text-sm text-quiet">{{ words(key).unit }}</span>
             <button v-if="canGenerate(key, fields[key])" type="button" :data-test="`config-generate-${path}.${key}`"
               :aria-label="`Generate ${settingWords(key)}`" @click="generate(key)" :class="SECONDARY_BUTTON" class="shrink-0">
               Generate
+            </button>
+            <!-- One width for its two words, so the field stays as wide. -->
+            <button v-if="canRemove(key)" type="button" :data-test="`config-remove-${path}.${key}`"
+              :aria-label="`${isRemoved(key) ? 'Keep' : 'Remove'} ${settingWords(key)}`" @click="isRemoved(key) ? keep(key) : askToRemove(key)"
+              :class="isRemoved(key) ? SECONDARY_BUTTON : QUIET_DANGER_BUTTON" class="shrink-0 min-w-27">
+              {{ isRemoved(key) ? 'Keep' : 'Remove' }}
             </button>
             <template v-if="isIcon(key, fields[key])">
               <img v-if="fields[key]" :src="fields[key]" alt="" data-test="config-icon-preview" width="20" height="20" class="size-9 shrink-0 object-contain p-2" />
@@ -87,6 +93,11 @@
     <SettingsCategory v-for="s in sections" :key="s.title" data-test="config-section" class="mt-4 first:mt-0" :title="s.title" :help="s.help" :more="s.more" :class="off && 'opacity-60'">
       <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :enabled-env="enabledEnv" />
     </SettingsCategory>
+
+    <!-- Out of the form: its container, and a section that is off, would confine and fade it. -->
+    <DeleteModal teleport :show="asking" :title="`Remove ${settingWords(removing)}`" confirm-label="Remove"
+      message="It is removed when you save. Until then you can keep it."
+      @close="asking = false" @confirm="removeSecret" />
   </div>
 </template>
 
@@ -134,13 +145,14 @@ for (const [path, own] of Object.entries(adminConfig().callbacks)) {
  */
 import { computed, inject, nextTick, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import CopiedIcon from './CopiedIcon.vue'
+import DeleteModal from './DeleteModal.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
 import FieldError from './FieldError.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsCategory from './SettingsCategory.vue'
 import SettingsEntry from './SettingsEntry.vue'
-import { noAutofill, SECRET_MASK } from '../utils/secretFields'
+import { noAutofill, REQUIRED_SECRETS, SECRET_MASK } from '../utils/secretFields'
 import { settingLabel as label, settingWords } from '../utils/settingName'
 import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
 import { fieldClass, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
@@ -198,6 +210,37 @@ function toggle(key) {
   const field = `${props.path}.${key}`
   if (revealed.has(field)) revealed.delete(field)
   else revealed.add(field)
+}
+
+/** Whether a secret's field holds what was typed there: the only one there is to show. */
+const isTyped = (key) => isSecret(key, props.fields[key]) && !!props.fields[key] && props.fields[key] !== SECRET_MASK
+
+// Saved, cancelled or emptied, a secret is no longer shown: the next one typed
+// starts hidden.
+watch(() => Object.keys(props.fields).filter((k) => isRevealed(k) && !isTyped(k)), (gone) => {
+  for (const k of gone) revealed.delete(`${props.path}.${k}`)
+})
+
+/** A secret that is set and that the server can do without. */
+const canRemove = (key) => props.original[key] === SECRET_MASK && !props.renamed && !REQUIRED_SECRETS.has(settingPath(key))
+/** One to be removed with the next save: emptying its field keeps it instead. */
+const isRemoved = (key) => props.fields[key] === ''
+// The one asked about, and whether it is: the dialog keeps its name as it closes.
+const removing = ref('')
+const asking = ref(false)
+
+function askToRemove(key) {
+  removing.value = key
+  asking.value = true
+}
+
+function removeSecret() {
+  props.fields[removing.value] = ''
+  asking.value = false
+}
+
+function keep(key) {
+  props.fields[key] = SECRET_MASK
 }
 
 // The secrets the server only checks against itself, so any random value
@@ -292,11 +335,12 @@ const signInUrls = inject('configSignInUrls', { value: [] })
 const defaultBaseUrl = inject('configDefaultBaseUrl', { value: '' })
 
 /**
- * What an empty field says: that a secret is set, what leaving it empty
+ * What an empty field says: that a secret is set or to be removed, what leaving it empty
  * means, or, for app.baseUrl in a region, the address it stands for.
  */
 function placeholder(key) {
   if (props.fields[key] === SECRET_MASK) return props.renamed ? '' : 'Set. Type a new value to replace it'
+  if (canRemove(key) && isRemoved(key)) return 'Removed when you save'
   if (settingPath(key) === 'app.baseUrl' && defaultBaseUrl.value) return `${defaultBaseUrl.value} (this region's address)`
   return words(key).empty ?? ''
 }
