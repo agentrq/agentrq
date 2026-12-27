@@ -30,7 +30,6 @@ const (
 	noteMoved           = "⚠️ The agent stopped: AgentRQ moved to another server."
 	noteDenied          = "⚠️ The agent stopped because %s denied a command. It waits for you: write what it should do instead."
 	noteDeniedQueued    = "⚠️ The agent stopped because %s denied a command. It goes on with what you wrote since."
-	noteDeniedStopped   = "⚠️ The agent stopped because %s denied a command."
 )
 
 // deniedPrompt goes before the next prompt of an agent that ended its turn

@@ -150,18 +150,15 @@ func TestStoppedOnDeny(t *testing.T) {
 		d, _ := stopped()
 		return d
 	}
-	c.readErr = errNoDatabase // as for a task moved to another workspace
+	c.ps.ToldOfDeny(ctx, 42, note) // with nowhere to write it
+	c.ps.SetDenyTold(func(context.Context, int64, int64, string) error { return errNoDatabase })
 	c.ps.ToldOfDeny(ctx, 42, note)
-	c.readErr = nil
 	if held() != "rm x" {
-		t.Error("ticked off on a task that is not this workspace's")
+		t.Error("ticked off by a write that failed")
 	}
-	write := c.ps.updateMessageMetadata
-	c.ps.updateMessageMetadata = func(context.Context, int64, int64, any) error { return errNoDatabase }
-	c.ps.ToldOfDeny(ctx, 42, note)
-	c.ps.updateMessageMetadata = nil
-	c.ps.ToldOfDeny(ctx, 42, note)
-	c.ps.updateMessageMetadata = write
+	c.ps.SetDenyTold(func(ctx context.Context, taskID, messageID int64, field string) error {
+		return c.ps.updateMessageMetadata(ctx, taskID, messageID, map[string]any{field: ""})
+	})
 	c.ps.ToldOfDeny(ctx, 42, note)
 	if got := held(); got != "" {
 		t.Errorf("once told: %q", got)

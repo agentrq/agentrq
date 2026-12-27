@@ -331,6 +331,9 @@ there; checking in each caller left most of them pushing. **Nor does a
 message change its status**, whoever posts it: only a person does, by hand
 (`resumedByMessage`, and the agent's reply in `agenttask`).
 
+**Whether a message resumes a blocked task is decided by the row as the write
+holds it** (`ResumeIfBlocked`), or one blocked meanwhile stays blocked.
+
 **A task that names its agent (`Task.AgentID`) goes to that agent alone**, a
 link or MCP client matching by the id it was started as or the name it gave
 (`runsAgent`); the poller passes over it while that agent is absent rather

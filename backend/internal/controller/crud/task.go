@@ -548,6 +548,9 @@ func resumedByMessage(m *model.Task) []string {
 		return nil
 	}
 	switch m.Status {
+	case "ongoing":
+		// It may be blocked by the time the message is written.
+		return []string{base.ResumeIfBlocked}
 	case "blocked", "completed", "rejected":
 		m.Status = "ongoing"
 		return []string{"Status"}

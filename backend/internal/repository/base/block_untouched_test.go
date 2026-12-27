@@ -6,6 +6,8 @@ package base
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,9 +54,12 @@ func TestBlockUntouchedTask(t *testing.T) {
 				}
 				return id
 			}
+			// waits: a message for the agent, as a person's on the web or in
+			// Slack is, and a supervisor's comment is not.
 			wrote := func(taskID int64, sender string, at time.Time) int64 {
 				msg++
-				if err := db.Create(&model.Message{ID: msg, TaskID: taskID, Sender: sender, CreatedAt: at}).Error; err != nil {
+				waits := sender == "human" || sender == "slack"
+				if err := db.Create(&model.Message{ID: msg, TaskID: taskID, Sender: sender, CreatedAt: at, WaitsForAgent: waits}).Error; err != nil {
 					t.Fatal(err)
 				}
 				return msg
@@ -95,6 +100,20 @@ func TestBlockUntouchedTask(t *testing.T) {
 				t.Errorf("written since: blocked %v, %v", blocked, err)
 			}
 
+			inSlack := task(nil)
+			wrote(inSlack, "slack", since.Add(time.Second))
+			if _, blocked, err := r.BlockUntouchedTask(ctx, 1, inSlack, 9, since, nil); err != nil || blocked {
+				t.Errorf("written in Slack since: blocked %v, %v", blocked, err)
+			}
+			commented := task(nil)
+			msg++
+			if err := db.Create(&model.Message{ID: msg, TaskID: commented, Sender: "human", CreatedAt: since.Add(time.Second)}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, blocked, err := r.BlockUntouchedTask(ctx, 1, commented, 9, since, nil); err != nil || !blocked {
+				t.Errorf("a supervisor's comment since: blocked %v, %v", blocked, err)
+			}
+
 			// What the person wrote before, what the agent wrote since, and a
 			// message answered without the agent leave nothing to do.
 			free := task(nil)
@@ -120,6 +139,114 @@ func TestBlockUntouchedTask(t *testing.T) {
 			}
 			if _, blocked, err := r.BlockUntouchedTask(ctx, 1, task(nil), 9, since, nil); err == nil || blocked {
 				t.Errorf("with the workspace unread: blocked %v, %v", blocked, err)
+			}
+		})
+	}
+}
+
+// A message's field is emptied only while its task is still the workspace's and
+// the account's, and that workspace is not archived.
+func TestEmptyMessageField(t *testing.T) {
+	ctx := context.Background()
+	for name, r := range editRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			db := r.conn(ctx)
+			if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.AutoMigrate(&model.Workspace{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Where("1 = 1").Delete(&model.Message{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Where("id >= ?", 200).Delete(&model.Task{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			for _, row := range []any{
+				&model.Workspace{ID: 1, UserID: 9}, &model.Workspace{ID: 2, UserID: 9, ArchivedAt: &now},
+				&model.Task{ID: 200, WorkspaceID: 1, UserID: 9}, &model.Task{ID: 201, WorkspaceID: 2, UserID: 9},
+				&model.Message{ID: 1, TaskID: 200, Metadata: []byte(`{"deniedCommand":"rm","deniedBy":"guard"}`)},
+				&model.Message{ID: 2, TaskID: 201, Metadata: []byte(`{"deniedCommand":"rm"}`)},
+				&model.Message{ID: 3, TaskID: 200, Metadata: []byte(`[`)},
+			} {
+				if err := db.Create(row).Error; err != nil && name == "sqlite" {
+					t.Fatal(err)
+				}
+			}
+			held := func(id int64) string {
+				var m model.Message
+				if err := db.Select("metadata").Where("id = ?", id).Take(&m).Error; err != nil {
+					t.Fatal(err)
+				}
+				return string(m.Metadata)
+			}
+			for what, c := range map[string]struct{ workspace, task, user, message int64 }{
+				"moved elsewhere":   {3, 200, 9, 1},
+				"another account's": {1, 200, 8, 1},
+				"archived":          {2, 201, 9, 2},
+			} {
+				if err := r.EmptyMessageField(ctx, c.workspace, c.task, c.user, c.message, "deniedCommand"); err != nil {
+					t.Errorf("%s: %v", what, err)
+				}
+				if got := held(c.message); !strings.Contains(got, `"rm"`) {
+					t.Errorf("%s: %s", what, got)
+				}
+			}
+			if err := r.EmptyMessageField(ctx, 1, 201, 9, 1, "deniedCommand"); err == nil {
+				t.Error("another task's message was written")
+			}
+			if name == "sqlite" { // Postgres refuses such a row
+				if err := r.EmptyMessageField(ctx, 1, 200, 9, 3, "deniedCommand"); err == nil {
+					t.Error("metadata that is no object was written over")
+				}
+			}
+			if err := r.EmptyMessageField(ctx, 1, 200, 9, 1, "deniedCommand"); err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]string // Postgres spaces what it stores
+			if err := json.Unmarshal([]byte(held(1)), &got); err != nil || got["deniedCommand"] != "" || got["deniedBy"] != "guard" {
+				t.Errorf("metadata %v, %v", got, err)
+			}
+		})
+	}
+}
+
+// A reply that read the task as ongoing still resumes one blocked since.
+func TestResumeIfBlocked(t *testing.T) {
+	ctx := context.Background()
+	for name, r := range editRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			db := r.conn(ctx)
+			tables := []any{&model.TaskStateTransition{}, &model.TaskLatency{}}
+			if err := db.Migrator().DropTable(tables...); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.AutoMigrate(tables...); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Where("1 = 1").Delete(&model.Message{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Where("id >= ?", 300).Delete(&model.Task{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			for i, c := range []struct{ stored, assignee, want string }{
+				{"blocked", "agent", "ongoing"},
+				{"blocked", "human", "blocked"},
+				{"notstarted", "agent", "notstarted"},
+				{"completed", "agent", "completed"},
+			} {
+				id := int64(300 + i)
+				if err := db.Create(&model.Task{ID: id, Status: c.stored, Assignee: c.assignee}).Error; err != nil {
+					t.Fatal(err)
+				}
+				read := model.Task{ID: id, Status: "ongoing", Assignee: "agent"}
+				got, err := r.PostMessage(ctx, model.Message{ID: id, TaskID: id, Sender: "human"}, read, ResumeIfBlocked)
+				if err != nil || got.Status != c.want || got.StatusChanged != (c.want != c.stored) {
+					t.Errorf("%s, %s: %q changed %v, %v", c.stored, c.assignee, got.Status, got.StatusChanged, err)
+				}
 			}
 		})
 	}

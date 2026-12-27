@@ -54,6 +54,7 @@ type recorder struct {
 	wroteSince        bool // the person wrote since the turn was prompted
 	blockSince        time.Time
 	blockExcept       []int64
+	endsAtBlock       int // turn ends posted when the block was asked for
 	deniedSince       time.Time
 	blocked           []int64
 	ended             []int64 // tasks BlockEndedTask was asked about
@@ -548,6 +549,7 @@ func (r *recorder) BlockAfterDeny(_ context.Context, _ string, taskID int64, sin
 		return false, nil
 	}
 	r.blocked = append(r.blocked, taskID)
+	r.endsAtBlock = r.ends(taskID)
 	return r.failBlock == nil, r.failBlock
 }
 

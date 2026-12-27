@@ -207,6 +207,12 @@ func (c Controller) BlockAfterDeny(ctx context.Context, taskID int64, since time
 	return blocked, err
 }
 
+// EmptyMessageField is repository.EmptyMessageField for a task of the
+// workspace's.
+func (c Controller) EmptyMessageField(ctx context.Context, taskID, messageID int64, field string) error {
+	return c.Repo.EmptyMessageField(ctx, c.workspaceID, taskID, c.uid(), messageID, field)
+}
+
 // publishStatus announces the agent's change of a task's status.
 func (c Controller) publishStatus(action entity.Action, t model.Task) {
 	c.PubSub.Publish(context.Background(), pubsub.PublishRequest{

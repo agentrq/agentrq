@@ -31,10 +31,6 @@ const metadataDeniedBy = "deniedBy"
 // deniedCommandRunes is how much of a command the next prompt quotes.
 const deniedCommandRunes = 2000
 
-// DeniedCommand is the command of the last approval answered in a turn of the
-// task's prompted at since, when that answer was a no, of the person's or of a
-// desktop extension; zero for any other turn. A no of the server's own, to a
-// call of a task that was closed, moved or archived, is nobody's.
 // SetDenyBlock is where BlockAfterDeny writes.
 func (ps *WorkspaceServer) SetDenyBlock(fn func(ctx context.Context, taskID int64, since time.Time, except []int64) (bool, error)) {
 	ps.blockAfterDeny = fn
@@ -51,6 +47,10 @@ func (ps *WorkspaceServer) BlockAfterDeny(ctx context.Context, linkID string, ta
 	return ps.blockAfterDeny(ps.linkTaskAgentContext(ctx, linkID), taskID, since, except)
 }
 
+// DeniedCommand is the command of the last approval answered in a turn of the
+// task's prompted at since, when that answer was a no, of the person's or of a
+// desktop extension; zero for any other turn. A no of the server's own, to a
+// call of a task that was closed, moved or archived, is nobody's.
 func (ps *WorkspaceServer) DeniedCommand(ctx context.Context, taskID int64, since time.Time) agentlink.Denial {
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
@@ -143,17 +143,19 @@ func (ps *WorkspaceServer) StoppedOnDeny(ctx context.Context, taskID int64) (age
 	return agentlink.Denial{}, 0
 }
 
+// SetDenyTold is where ToldOfDeny writes.
+func (ps *WorkspaceServer) SetDenyTold(fn func(ctx context.Context, taskID, messageID int64, field string) error) {
+	ps.emptyField = fn
+}
+
 // ToldOfDeny empties the note's command: the agent has been told of it. Not on
-// a task moved since to another workspace, whose agent has not been.
+// a task moved since to another workspace, whose agent has not been, nor in an
+// archived one; the write checks both.
 func (ps *WorkspaceServer) ToldOfDeny(ctx context.Context, taskID, note int64) {
-	if ps.updateMessageMetadata == nil {
+	if ps.emptyField == nil {
 		return
 	}
-	if _, err := ps.getTask(ctx, taskID); err != nil {
-		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not read the task to mark its denied command as told")
-		return
-	}
-	if err := ps.updateMessageMetadata(ctx, taskID, note, map[string]any{metadataDeniedCommand: ""}); err != nil {
+	if err := ps.emptyField(ctx, taskID, note, metadataDeniedCommand); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not mark a denied command as told: it is told again")
 	}
 }

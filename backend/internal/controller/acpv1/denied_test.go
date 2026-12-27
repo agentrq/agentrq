@@ -369,7 +369,7 @@ func TestADenialWithOnlyALocalCommandWaiting(t *testing.T) {
 }
 
 // What the person wrote while the turn ended, not queued yet, leaves the task
-// as it is, and the note promises nothing.
+// as it is.
 func TestADenialAfterThePersonWrote(t *testing.T) {
 	rec, a, _, p := firstTurn(t, agentOpts{})
 	rec.mu.Lock()
@@ -377,7 +377,7 @@ func TestADenialAfterThePersonWrote(t *testing.T) {
 	rec.mu.Unlock()
 	stopOnDeny(t, rec, a, p, "rm x")
 	rec.read(func() {
-		if !slices.Contains(rec.replies, "42|⚠️ The agent stopped because you denied a command.") || len(rec.blocked) != 0 {
+		if !slices.Contains(rec.replies, deniedReply) || len(rec.blocked) != 0 {
 			t.Errorf("posted %q, blocked %v", rec.replies, rec.blocked)
 		}
 	})
@@ -406,5 +406,78 @@ func TestADenialByAnExtension(t *testing.T) {
 func TestNothingIsBehindATaskWithNoTurn(t *testing.T) {
 	if got := newTurnQueue(nil, nil).behind(1); got != nil {
 		t.Errorf("behind %v", got)
+	}
+}
+
+// A turn another link carried on since is not this one's to end, so its prompt
+// ticks nothing off.
+func TestATurnLostToAnotherLinkTellsNothing(t *testing.T) {
+	rec := &recorder{noted: "rm x"}
+	a := startAgent(t, rec)
+	l := a.ready(rec, `{"sessionId":"idle-1"}`)
+	l.DeliverTask(context.Background(), 42, "one")
+	first := a.expect("session/prompt")
+	rec.mu.Lock()
+	rec.cut[0].CarryOns++ // carried on elsewhere
+	rec.mu.Unlock()
+	a.answer(first, `{"stopReason":"end_turn"}`)
+	l.DeliverTask(context.Background(), 42, "two")
+	if got := promptText(t, a.expect("session/prompt")); got != toldPrompt("rm x", "two") {
+		t.Errorf("prompted with %q", got)
+	}
+}
+
+// A Stop that reaches a session after its turn ended is no part of the next
+// one, whose own Deny is still told of.
+func TestALateStopIsNotTheNextTurns(t *testing.T) {
+	rec, a, l, p := firstTurn(t, agentOpts{})
+	a.answer(p, `{"stopReason":"end_turn"}`)
+	rec.posted(t, 1)
+	e := l.(*link).e
+	e.mu.Lock()
+	s := e.sessions.byTask[42]
+	e.mu.Unlock()
+	e.sendCancel(s) // held up since the turn that was running
+	a.expect("session/cancel")
+	l.DeliverTask(context.Background(), 42, "next")
+	next := a.expect("session/prompt")
+	rec.mu.Lock()
+	rec.denied = "rm x"
+	rec.mu.Unlock()
+	a.answer(next, `{"stopReason":"cancelled"}`)
+	rec.wait(t, func() bool { return slices.Contains(rec.replies, deniedReply) })
+}
+
+// The block comes last: a task that reads blocked with its footer still to come
+// lets a composer send a message, and then a second one into its turn.
+func TestADenialBlocksAfterTheFooter(t *testing.T) {
+	rec, a, _, p := firstTurn(t, agentOpts{})
+	rec.mu.Lock()
+	rec.denied = "rm x"
+	rec.mu.Unlock()
+	a.answer(p, `{"stopReason":"cancelled"}`)
+	rec.wait(t, func() bool { return len(rec.blocked) == 1 })
+	rec.read(func() {
+		if rec.endsAtBlock != 1 {
+			t.Errorf("blocked with %d turn ends posted, want after the footer", rec.endsAtBlock)
+		}
+	})
+}
+
+// A status check waiting behind the turn is no work: the task is blocked, and
+// the check is not put to an agent that waits for the person.
+func TestADenialWithAStatusCheckWaiting(t *testing.T) {
+	rec, a, l, p := firstTurn(t, agentOpts{})
+	l.DeliverTask(agentlink.WithStatusCheck(context.Background()), 42, "Status Check: how is it going?")
+	stopOnDeny(t, rec, a, p, "rm x")
+	rec.wait(t, func() bool { return len(rec.blocked) == 1 })
+	rec.read(func() {
+		if !slices.Contains(rec.replies, deniedReply) {
+			t.Errorf("posted %q", rec.replies)
+		}
+	})
+	l.DeliverTask(context.Background(), 42, "go on")
+	if got := promptText(t, a.expect("session/prompt")); got != toldPrompt("rm x", "go on") {
+		t.Errorf("prompted with %q", got)
 	}
 }

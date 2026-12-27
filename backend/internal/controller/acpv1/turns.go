@@ -30,6 +30,7 @@ type delivery struct {
 	cut         *agentlink.CutTurn // the cut turn this one carries on; nil for a message
 	told        int64              // the note whose denial its prompt tells the agent of; 0 for none
 	offer       bool               // a task not yet started (agentlink.WithTaskOffer)
+	check       bool               // the server's status check (agentlink.WithStatusCheck)
 	brief       string             // what the offered task asks
 }
 
@@ -202,6 +203,15 @@ func (q *turnQueue) cancelTurn(taskID int64, seq uint64) {
 	defer q.mu.Unlock()
 	if ch := q.chains[taskID]; ch != nil {
 		ch.cancelled = max(ch.cancelled, seq+1)
+	}
+}
+
+// dropChecks drops the status checks waiting behind the task's turn.
+func (q *turnQueue) dropChecks(taskID int64) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if ch := q.chains[taskID]; ch != nil {
+		ch.parked = slices.DeleteFunc(ch.parked, func(d delivery) bool { return d.check })
 	}
 }
 

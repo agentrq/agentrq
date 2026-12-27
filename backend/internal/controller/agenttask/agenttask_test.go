@@ -562,3 +562,27 @@ func TestBlockAfterDeny(t *testing.T) {
 		t.Errorf("announced %v", got)
 	}
 }
+
+func TestEmptyMessageFieldIsTheWorkspaces(t *testing.T) {
+	e := newEnv(t, model.Workspace{ID: memParent})
+	e.repo.EXPECT().EmptyMessageField(gomock.Any(), memParent, int64(5), memUser, int64(7), "deniedCommand").Return(errRepo)
+	if err := e.c.EmptyMessageField(context.Background(), 5, 7, "deniedCommand"); !errors.Is(err, errRepo) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// The note of a turn ended on a denial starts nothing: its task may have been
+// handed to another agent meanwhile, which is still to be offered it.
+func TestADenialNoteStartsNothing(t *testing.T) {
+	ctx := context.Background()
+	repo := newEnv(t, model.Workspace{ID: memParent})
+	row := model.Task{ID: 5, WorkspaceID: memParent, UserID: memUser, Status: "notstarted", Assignee: "agent"}
+	repo.repo.EXPECT().SystemGetTask(gomock.Any(), int64(5)).Return(row, nil)
+	repo.repo.EXPECT().GetTask(gomock.Any(), memParent, int64(5), memUser).Return(row, nil).AnyTimes()
+	repo.ids.EXPECT().NextID().Return(int64(9)).AnyTimes()
+	repo.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	repo.repo.EXPECT().SystemGetWorkspace(gomock.Any(), gomock.Any()).Return(model.Workspace{ID: memParent}, nil).AnyTimes()
+	if _, err := repo.c.Reply(ctx, monoflake.ID(5).String(), "note", nil, map[string]any{"deniedCommand": "rm"}); err != nil {
+		t.Fatal(err)
+	}
+}
