@@ -63,7 +63,9 @@ func New(db Pool) Repository {
 }
 
 // NewWithBeats is New with Beat run on beats, so that a beat does not wait
-// behind db's reads.
+// behind db's reads. A beat that fails there runs on db instead: beats may
+// have to dial again, which a full database refuses, while db holds
+// connections that are open.
 func NewWithBeats(db, beats Pool) Repository {
 	return &repository{db: db, beats: beats}
 }
@@ -89,8 +91,18 @@ func (r *repository) Migrate(ctx context.Context) error {
 }
 
 func (r *repository) Beat(ctx context.Context, row model.ClusterInstanceRow, restart bool, live time.Duration) (model.ClusterBeat, error) {
+	b, err := beatOn(ctx, r.beats, row, restart, live)
+	// A beat out of time has none left for another try.
+	if err != nil && ctx.Err() == nil && r.beats != r.db {
+		return beatOn(ctx, r.db, row, restart, live)
+	}
+	return b, err
+}
+
+// beatOn is Beat on db.
+func beatOn(ctx context.Context, db Pool, row model.ClusterInstanceRow, restart bool, live time.Duration) (model.ClusterBeat, error) {
 	b := model.ClusterBeat{Changed: true}
-	err := r.beats.QueryRowContext(ctx, sqlMembersBeat, row.InstanceID, row.UpstreamAddr, row.InternalAddr, row.Draining, restart, live.Seconds()).Scan(&b.StartedAt, &b.SeenAt)
+	err := db.QueryRowContext(ctx, sqlMembersBeat, row.InstanceID, row.UpstreamAddr, row.InternalAddr, row.Draining, restart, live.Seconds()).Scan(&b.StartedAt, &b.SeenAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.ClusterBeat{}, nil
 	}
