@@ -33,18 +33,23 @@ func TestRepository_WorkflowWritesOnlyWhatIsThere(t *testing.T) {
 	if _, err := repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 5, UserID: crudOther, WorkflowID: 3}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a step into another account's workflow: %v", err)
 	}
-	if _, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 99, UserID: crudUser, WorkflowID: 3}, "Title"); !errors.Is(err, ErrNotFound) {
+	if _, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 99, UserID: crudUser, WorkflowID: 3}, write("Title")); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an update of a step that is gone: %v", err)
 	}
-	if _, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 99}, "Title"); !errors.Is(err, ErrNotFound) {
+	if _, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 99}, write("Title")); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an update in a workflow that is gone: %v", err)
 	}
-	got, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 3, Title: "two"}, "Title")
+	got, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 3, Title: "two"}, write("Title"))
 	if err != nil || got.Title != "two" || got.WorkspaceID != crudWS || !got.AllowAllCommands {
 		t.Errorf("a new title: %+v, %v", got, err)
 	}
-	// A move from where it is now takes no allow-all along.
-	got, err = repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 3, WorkspaceID: crudWS + 1}, "WorkspaceID")
+	// What is written is chosen over the step as it stands.
+	got, err = repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 3, WorkspaceID: crudWS + 1}, func(now model.WorkflowStep) []string {
+		if now.Title != "two" || now.WorkspaceID != crudWS {
+			t.Errorf("chosen over %+v", now)
+		}
+		return []string{"WorkspaceID", "AllowAllCommands"}
+	})
 	if err != nil || got.WorkspaceID != crudWS+1 || got.AllowAllCommands {
 		t.Errorf("a move: %+v, %v", got, err)
 	}
@@ -85,7 +90,7 @@ func TestRepository_WorkflowWrites_StatementFailures(t *testing.T) {
 		return err
 	}
 	update := func(r Repository) error {
-		_, err := r.UpdateWorkflowStep(ctx, step, "Title")
+		_, err := r.UpdateWorkflowStep(ctx, step, write("Title"))
 		return err
 	}
 	notify := func(r Repository) error {
@@ -112,4 +117,9 @@ func TestRepository_WorkflowWrites_StatementFailures(t *testing.T) {
 			wantInjected(t, tc.name, tc.call(repo))
 		})
 	}
+}
+
+// write names the fields to write, whatever the row holds.
+func write(columns ...string) func(model.WorkflowStep) []string {
+	return func(model.WorkflowStep) []string { return columns }
 }

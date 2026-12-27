@@ -5,8 +5,8 @@
 import { test, expect } from '../lib/fixtures.js'
 import { signIn, unique, watchTraffic } from '../lib/app.js'
 
-// Two browsers on one trigger, one workflow step and one workflow text. What
-// one saves, the other's Save puts nothing back.
+// Two browsers on one trigger, workflow step, workflow text or scheduled task.
+// What one saves, the other's Save puts nothing back.
 const ok = async (res) => {
   expect(res.ok(), `${res.url()} answered ${res.status()}`).toBe(true)
   return res.json()
@@ -143,4 +143,49 @@ test('a workflow step and a workflow text left open do not either', async ({ bro
   await context.close()
   // The refused save answers 409.
   traffic.expectClean({ allow: ['409 /text'] })
+})
+
+test('a scheduled task left open does not put back what was changed elsewhere', async ({ browser, page, workspace }) => {
+  const tasks = `/api/v1/workspaces/${workspace.id}/tasks`
+  const { task } = await ok(await page.request.post(tasks, {
+    data: { task: { title: 'Report', body: 'write it', createdBy: 'human', assignee: 'agent', status: 'cron', cronSchedule: '0 9 * * *' } },
+  }))
+  const read = async () => (await ok(await page.request.get(`${tasks}/${task.id}`))).task
+  const { context, other } = await second(browser)
+  const open = async (p, titled) => {
+    await p.goto(`/workspaces/${workspace.id}/tasks/${task.id}/edit`)
+    await expect(title(p)).toHaveValue(titled)
+  }
+  const title = (p) => p.locator('#taskForm input').first()
+  const body = (p) => p.locator('#taskForm textarea')
+  // The same key the form answers to.
+  const save = (p) => body(p).press('Control+Enter')
+  await open(page, 'Report')
+  await open(other, 'Report')
+  const traffic = watchTraffic(page)
+
+  await body(other).fill('written on the second page')
+  await save(other)
+  await expect.poll(async () => (await read()).body).toBe('written on the second page')
+  await title(page).fill('renamed on the first page')
+  await save(page)
+  await expect.poll(async () => (await read()).title).toBe('renamed on the first page')
+  expect(await read()).toMatchObject({ body: 'written on the second page', cronSchedule: '0 9 * * *' })
+
+  // The same field on both: nothing is written until one is chosen.
+  await open(page, 'renamed on the first page')
+  await open(other, 'renamed on the first page')
+  await title(other).fill('the second page’s title')
+  await save(other)
+  await expect.poll(async () => (await read()).title).toBe('the second page’s title')
+  await title(page).fill('the first page’s title')
+  await save(page)
+  const clash = page.getByTestId('conflict-title')
+  await expect(clash).toContainText('the second page’s title')
+  expect((await read()).title).toBe('the second page’s title')
+  await clash.getByRole('button', { name: 'Keep mine' }).click()
+  await save(page)
+  await expect.poll(async () => (await read()).title).toBe('the first page’s title')
+  traffic.expectClean()
+  await context.close()
 })

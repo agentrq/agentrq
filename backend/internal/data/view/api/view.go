@@ -450,6 +450,9 @@ type (
 		Timing           TaskTiming            `json:"timing"`
 		PanoDocs         []TaskPanoDoc         `json:"panoDocs,omitempty"`
 		AgentDraft       *AgentDraft           `json:"agentDraft,omitempty"`
+		// UpdatesKeepOmitted says an edit of the task's schedule may name only
+		// what it changes, with keepOmitted.
+		UpdatesKeepOmitted bool `json:"updatesKeepOmitted,omitempty"`
 	}
 
 	// AgentDraft is the answer a native agent is still writing, so a page
@@ -842,8 +845,26 @@ type (
 		Content   map[string]any `json:"content,omitempty"`
 	}
 
+	// UpdateScheduledTaskRequest is the whole task: a field left out is
+	// emptied. With KeepOmitted it is only what changes.
 	UpdateScheduledTaskRequest struct {
-		Task Task `json:"task"`
+		KeepOmitted bool                 `json:"keepOmitted,omitempty"`
+		Task        ScheduledTaskChanges `json:"task"`
+	}
+
+	// ScheduledTaskChanges is what an edit of a scheduled task sets. The four
+	// chosen fields are one choice: any of them sent replaces it.
+	ScheduledTaskChanges struct {
+		Title            *string `json:"title"`
+		Body             *string `json:"body"`
+		Assignee         *string `json:"assignee"`
+		CronSchedule     *string `json:"cronSchedule"`
+		AllowAllCommands *bool   `json:"allowAllCommands"`
+		ClearContext     *bool   `json:"clearContext"`
+		ChosenAgent      *string `json:"chosenAgent"`
+		ChosenModel      *string `json:"chosenModel"`
+		ChosenEffort     *string `json:"chosenEffort"`
+		ChosenMode       *string `json:"chosenMode"`
 	}
 
 	UpdateScheduledTaskResponse struct {

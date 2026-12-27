@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -62,7 +63,8 @@ func TestUpdateWorkflowStep(t *testing.T) {
 			columns: []string{"EmitEventID", "AllowAllCommands"}},
 		{name: "the steps cannot be read", setup: func(e *testEnv) {}, want: down},
 		{name: "a step that is gone", req: entity.UpdateWorkflowStepRequest{ID: 99, Title: &title}, want: entity.ErrNotFound},
-		{name: "an empty title", req: entity.UpdateWorkflowStepRequest{Title: &empty}, wantMsg: "title is required"},
+		{name: "an empty title", req: entity.UpdateWorkflowStepRequest{Title: &empty}, want: entity.ErrTitleRequired},
+		{name: "an empty assignee", req: entity.UpdateWorkflowStepRequest{Assignee: &empty}, want: entity.ErrInvalidAssignee},
 		{name: "a workspace that cannot be read", req: entity.UpdateWorkflowStepRequest{WorkspaceID: &two},
 			setup: func(e *testEnv) {
 				e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{}, down)
@@ -109,13 +111,13 @@ func TestUpdateWorkflowStep(t *testing.T) {
 				tc.setup(e)
 			}
 			if tc.written != nil {
-				var columns []any
-				for _, c := range tc.columns {
-					columns = append(columns, c)
-				}
-				e.repo.EXPECT().UpdateWorkflowStep(gomock.Any(), gomock.Any(), columns...).DoAndReturn(func(_ context.Context, s model.WorkflowStep, _ ...string) (model.WorkflowStep, error) {
+				e.repo.EXPECT().UpdateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s model.WorkflowStep, columnsOver func(model.WorkflowStep) []string) (model.WorkflowStep, error) {
 					if want := tc.written(stored); !reflect.DeepEqual(s, want) {
 						t.Errorf("written %+v, want %+v", s, want)
+					}
+					// Over the step as it was read.
+					if columns := columnsOver(stored); !slices.Equal(columns, tc.columns) {
+						t.Errorf("columns %v, want %v", columns, tc.columns)
 					}
 					return s, tc.writeAs
 				})
@@ -140,5 +142,64 @@ func TestUpdateWorkflowStep(t *testing.T) {
 
 	if _, err := newTestController(t).controller.UpdateWorkflowStep(context.Background(), entity.UpdateWorkflowStepRequest{ID: 7}); err == nil {
 		t.Error("an update by nobody was taken")
+	}
+}
+
+// The write names allow-all for a step that moves from where it now is, which
+// is not always where it was read.
+func TestUpdateWorkflowStepMovedSinceItWasRead(t *testing.T) {
+	e := newTestController(t)
+	stored := model.WorkflowStep{ID: 7, WorkflowID: 5, UserID: testUserID, EventID: 1, WorkspaceID: 1, Title: "old", Assignee: "agent"}
+	two := int64(2)
+	e.repo.EXPECT().ListWorkflowStepsByWorkflow(gomock.Any(), int64(5), testUserID).Return([]model.WorkflowStep{stored}, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), two, testUserID).Return(model.Workspace{ID: two}, nil)
+	e.repo.EXPECT().UpdateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s model.WorkflowStep, columnsOver func(model.WorkflowStep) []string) (model.WorkflowStep, error) {
+		elsewhere := stored
+		elsewhere.AllowAllCommands = true
+		if columns, want := columnsOver(elsewhere), []string{"WorkspaceID", "AllowAllCommands"}; !slices.Equal(columns, want) || s.AllowAllCommands {
+			t.Errorf("writes %v of %+v, want %v with allow-all off", columns, s, want)
+		}
+		return s, nil
+	})
+	if _, err := e.controller.UpdateWorkflowStep(context.Background(), entity.UpdateWorkflowStepRequest{ID: 7, WorkflowID: 5, UserID: testUserIDStr, WorkspaceID: &two}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What an edit of a scheduled task may not set, and what a new assignee takes
+// along when the edit does not say.
+func TestUpdateScheduledTaskSetting(t *testing.T) {
+	stored := model.Task{ID: 10, WorkspaceID: 1, Status: "cron", Title: "t", Assignee: "agent", AllowAllCommands: true, CronSchedule: "0 9 * * *"}
+	all := entity.KeptSchedule{Title: true, Body: true, CronSchedule: true, Assignee: true, AllowAllCommands: true, ClearContext: true, Choice: true}
+	untitled, handed, nobody := all, all, all
+	untitled.Title, handed.Assignee, nobody.Assignee = false, false, false
+
+	for name, tc := range map[string]struct {
+		req     entity.UpdateScheduledTaskRequest
+		want    error
+		columns []any
+	}{
+		"an emptied title":     {req: entity.UpdateScheduledTaskRequest{Keep: untitled}, want: entity.ErrTitleRequired},
+		"nobody to work on it": {req: entity.UpdateScheduledTaskRequest{Keep: nobody, Assignee: "cat"}, want: entity.ErrInvalidAssignee},
+		"handed to a person":   {req: entity.UpdateScheduledTaskRequest{Keep: handed, Assignee: "human"}, columns: []any{"Assignee", "AllowAllCommands"}},
+		"the same assignee":    {req: entity.UpdateScheduledTaskRequest{Keep: handed, Assignee: "agent"}, columns: []any{"Assignee"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestController(t)
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(stored, nil)
+			if tc.columns != nil {
+				e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), tc.columns...).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+					if m.Assignee != tc.req.Assignee || m.AllowAllCommands != (tc.req.Assignee == "agent") {
+						t.Errorf("written %q, allow-all %v", m.Assignee, m.AllowAllCommands)
+					}
+					return m, nil
+				})
+			}
+			tc.req.WorkspaceID, tc.req.TaskID, tc.req.UserID = 1, 10, testUserIDStr
+			if _, err := e.controller.UpdateScheduledTask(context.Background(), tc.req); !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }

@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * A trigger, a workflow step and a workflow's text, each left open while the
- * same thing changes somewhere else: a save writes only what was changed here.
+ * A trigger, a workflow step, a workflow's text and a scheduled task, each left
+ * open while the same thing changes somewhere else: a save writes only what was
+ * changed here.
  */
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
@@ -23,6 +24,7 @@ const { default: EventDetailView } = await import('../src/views/EventDetailView.
 const { default: WorkflowDetailView } = await import('../src/views/WorkflowDetailView.vue')
 const { apiFetch } = await import('../src/api')
 const { default: EventTriggerForm } = await import('../src/components/EventTriggerForm.vue')
+const { default: TaskFormView } = await import('../src/views/TaskFormView.vue')
 
 const API = '/api/v1'
 const workspaces = [{ id: 'w1', name: 'backend' }, { id: 'w2', name: 'notes' }]
@@ -41,6 +43,10 @@ const trigger = () => ({
   id: 't1', eventId: 'ev1', workspaceId: 'w1', title: 'Triage it', body: 'Look', assignee: 'agent',
   allowAllCommands: false, cronSchedule: '0 9 * * *', emitEventId: '', createdAt: '2026-11-20T10:00:00Z',
 })
+const scheduled = () => ({
+  id: 'k1', workspaceId: 'w1', title: 'Report', body: 'Write it', assignee: 'agent', status: 'cron',
+  cronSchedule: '0 9 * * *', allowAllCommands: false, clearContext: false,
+})
 const step = () => ({
   id: 's1', workflowId: 'wf1', eventId: 'ev1', workspaceId: 'w1', title: 'Write the guide', body: 'do it',
   assignee: 'agent', allowAllCommands: false, emitEventId: 'ev2',
@@ -49,6 +55,16 @@ const step = () => ({
 function answer(method, path, body) {
   const kept = server.keeps ? { updatesKeepOmitted: true } : {}
   const { keepOmitted, ...fields } = body ?? {}
+  if (path === '/workspaces/w1') return [{ workspace: { id: 'w1', name: 'backend' } }]
+  if (path === '/workflows') return [{ workflows: [] }]
+  if (path === '/workspaces/w1/tasks/k1') {
+    if (!server.task) return [{ error: { message: 'not found' } }, 404]
+    return [{ task: { ...server.task }, ...kept }]
+  }
+  if (path === '/workspaces/w1/tasks/k1/scheduled') {
+    Object.assign(server.task, fields.task)
+    return [{ task: { ...server.task } }]
+  }
   if (path === '/events') return [{ events }]
   if (path === '/events/ev1') return [{ event: events[0] }]
   if (path === '/events/ev1/triggers') {
@@ -99,6 +115,7 @@ beforeEach(() => {
   server = {
     keeps: true,
     trigger: trigger(),
+    task: scheduled(),
     steps: [step()],
     workflow: { id: 'wf1', name: 'release', startEventId: 'ev1' },
     text: 'workflow: release\nevent: issue_opened\n- agent:backend\n',
@@ -167,6 +184,23 @@ const saveTrigger = () => click(q('trigger-submit'))
 const triggerTitle = () => q('trigger-form').querySelector('[data-test="trigger-title"]')
 
 describe('a trigger left open', () => {
+  it('lets either side of the instructions be taken', async () => {
+    await editTrigger()
+    const body = () => q('trigger-form').querySelector('textarea')
+    server.trigger.body = 'Theirs'
+    await set(body(), 'Mine')
+    await saveTrigger()
+    await click(button(q('conflict-body'), 'Use the saved one'))
+    expect(body().value).toBe('Theirs')
+
+    server.trigger.body = 'Theirs again'
+    await set(body(), 'Mine again')
+    await saveTrigger()
+    await click(button(q('conflict-body'), 'Keep mine'))
+    await saveTrigger()
+    expect(sent).toEqual([['PATCH', '/events/ev1/triggers/t1', { keepOmitted: true, body: 'Mine again' }]])
+  })
+
   it('sends only what was changed, so a change made elsewhere stays', async () => {
     await editTrigger()
     server.trigger.body = 'Written elsewhere'
@@ -583,5 +617,142 @@ describe('closing the tab while a save is on its way', () => {
     expect(asked()).toBe(false)
     answers['/read'].done()
     await read
+  })
+})
+
+const taskTitle = () => document.querySelector('#taskForm input')
+const taskBody = () => document.querySelector('#taskForm textarea')
+const editTask = () => mount(TaskFormView, { id: 'w1', taskId: 'k1' })
+async function saveTask() {
+  document.querySelector('#taskForm').dispatchEvent(new Event('submit', { cancelable: true }))
+  await flush()
+}
+const segment = (test) => click(q(test).querySelector('input'))
+async function repeat(preset) {
+  await click(q('task-schedule'))
+  await set(q('task-repeat-preset'), preset)
+  await click(q('task-schedule'))
+}
+const put = (task, keepOmitted = true) => ['PUT', '/workspaces/w1/tasks/k1/scheduled', keepOmitted ? { keepOmitted, task } : { task }]
+const chosenAgent = (model) => ({ chosenAgent: 'codex-acp', chosenModel: model, chosenEffort: '', chosenMode: '' })
+
+describe('a scheduled task left open', () => {
+  it('sends only what was changed, so a change made elsewhere stays', async () => {
+    await editTask()
+    Object.assign(server.task, { body: 'Written elsewhere', cronSchedule: '0 10 * * *', allowAllCommands: true, ...chosenAgent('gpt-5') })
+    await set(taskTitle(), 'Weekly report')
+    await saveTask()
+    expect(sent).toEqual([put({ title: 'Weekly report' })])
+    expect(toasts()).toContain('Task Updated')
+  })
+
+  it('writes nothing when nothing was changed', async () => {
+    await editTask()
+    server.task.title = 'Renamed elsewhere'
+    await saveTask()
+    expect(sent).toEqual([])
+    expect(toasts()).toContain('No changes to save')
+  })
+
+  it('shows both of a text changed in both places, and saves the one chosen', async () => {
+    await editTask()
+    Object.assign(server.task, { title: 'Their title', body: 'Their words' })
+    await set(taskTitle(), 'My title')
+    await set(taskBody(), 'My words')
+    await saveTask()
+    expect(sent).toEqual([])
+    expect(q('conflict-title').textContent).toContain('Their title')
+    expect(q('conflict-body').textContent).toContain('My words')
+    expect(document.activeElement.textContent).toContain('Also changed somewhere else')
+
+    await click(button(q('conflict-title'), 'Keep mine'))
+    await click(button(q('conflict-body'), 'Use the saved one'))
+    expect(taskBody().value).toBe('Their words')
+    await saveTask()
+    expect(sent).toEqual([put({ title: 'My title' })])
+  })
+
+  it('names the schedule and switches changed in both places', async () => {
+    server.task.cronSchedule = '0 9 * * *'
+    await editTask()
+    Object.assign(server.task, { cronSchedule: '0 * * * *', assignee: 'human', ...chosenAgent('gpt-5') })
+    await repeat('15min')
+    await click(q('task-yolo'))
+    await saveTask()
+    expect(sent).toEqual([])
+    expect(q('conflict-cronSchedule').textContent).toContain('Schedule also changed somewhere else')
+    expect(q('conflict-cronSchedule').textContent).toContain('Hourly')
+    expect(q('conflict-cronSchedule').textContent).toContain('Every 15m')
+    // Allow-all was turned on for an agent's task.
+    expect(q('conflict-assignee').textContent).toContain('Human')
+    await click(button(q('conflict-assignee'), 'Keep mine'))
+    await click(button(q('conflict-cronSchedule'), 'Keep mine'))
+    await saveTask()
+    // The agent chosen elsewhere was taken into the form, and goes back.
+    expect(sent).toEqual([put({ assignee: 'agent', cronSchedule: '*/15 * * * *', allowAllCommands: true, ...chosenAgent('gpt-5') })])
+  })
+
+  it('asks before repeating a task that was given allow-all elsewhere', async () => {
+    server.task.cronSchedule = '30 7 1 2 *'
+    await editTask()
+    server.task.allowAllCommands = true
+    await click(q('task-schedule'))
+    await segment('task-schedule-repeated')
+    await click(q('task-schedule'))
+    await saveTask()
+    expect(sent).toEqual([])
+    expect(q('conflict-allowAllCommands').textContent).toContain('YOLO mode also changed somewhere else')
+    await click(button(q('conflict-allowAllCommands'), 'Use the saved one'))
+    await saveTask()
+    expect(Object.keys(sent[0][2].task)).toEqual(['cronSchedule'])
+  })
+
+  it('takes no allow-all or agent along to a person', async () => {
+    Object.assign(server.task, { allowAllCommands: true, ...chosenAgent('gpt-5') })
+    await editTask()
+    await segment('task-assignee-human')
+    await saveTask()
+    expect(sent).toEqual([put({ assignee: 'human', allowAllCommands: false, chosenAgent: '', chosenModel: '', chosenEffort: '', chosenMode: '' })])
+  })
+
+  it('takes away a schedule that was removed elsewhere, and says what each was', async () => {
+    server.task.cronSchedule = '30 7 1 2 *'
+    await editTask()
+    server.task.cronSchedule = ''
+    await set(taskTitle(), 'Now and then')
+    await saveTask()
+    expect(sent).toEqual([put({ title: 'Now and then' })])
+  })
+
+  it('shows a schedule run once against none', async () => {
+    server.task.cronSchedule = '30 7 1 2 *'
+    await editTask()
+    server.task.cronSchedule = ''
+    await click(q('task-schedule'))
+    await segment('task-schedule-repeated')
+    await set(q('task-repeat-preset'), '15min')
+    await saveTask()
+    expect(q('conflict-cronSchedule').textContent).toContain('Not scheduled')
+  })
+
+  it('sends a server that keeps nothing the whole task, with what was changed elsewhere', async () => {
+    server.keeps = false
+    await editTask()
+    Object.assign(server.task, { body: 'Written elsewhere', clearContext: true })
+    await set(taskTitle(), 'Weekly report')
+    await saveTask()
+    expect(sent).toEqual([put({
+      title: 'Weekly report', body: 'Written elsewhere', assignee: 'agent', cronSchedule: '0 9 * * *',
+      allowAllCommands: false, clearContext: true,
+    }, false)])
+  })
+
+  it('says so when the task was deleted meanwhile', async () => {
+    await editTask()
+    server.task = null
+    await set(taskTitle(), 'Too late')
+    await saveTask()
+    expect(sent).toEqual([])
+    expect(toasts()).toContain('This task was deleted somewhere else')
   })
 })

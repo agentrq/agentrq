@@ -318,7 +318,10 @@ func (c *controller) UpdateWorkflowStep(ctx context.Context, req entity.UpdateWo
 	setUnless(req.AllowAllCommands == nil && !moved && s.Assignee == prev.Assignee, &s.AllowAllCommands, valueOf(req.AllowAllCommands))
 
 	if s.Title == "" {
-		return nil, fmt.Errorf("title is required")
+		return nil, entity.ErrTitleRequired
+	}
+	if req.Assignee != nil && !validAssignee(s.Assignee) {
+		return nil, entity.ErrInvalidAssignee
 	}
 	if moved {
 		if err := c.checkActionWorkspace(ctx, s.WorkspaceID, uid); err != nil {
@@ -340,7 +343,15 @@ func (c *controller) UpdateWorkflowStep(ctx context.Context, req entity.UpdateWo
 		}
 	}
 
-	updated, err := c.repository.UpdateWorkflowStep(ctx, s, changedStep(prev, s)...)
+	updated, err := c.repository.UpdateWorkflowStep(ctx, s, func(now model.WorkflowStep) []string {
+		columns := changedStep(prev, s)
+		// Moved from where it is now, not only from where it was read, it
+		// takes no allow-all along.
+		if slices.Contains(columns, "WorkspaceID") && now.WorkspaceID != s.WorkspaceID && !slices.Contains(columns, "AllowAllCommands") {
+			columns = append(columns, "AllowAllCommands")
+		}
+		return columns
+	})
 	if err != nil {
 		return nil, err
 	}

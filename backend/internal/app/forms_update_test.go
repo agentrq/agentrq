@@ -303,3 +303,72 @@ func TestTwoNotificationSwitchesAtOnceBothStay(t *testing.T) {
 		}
 	})
 }
+
+func TestAScheduledTaskChangeKeepsWhatItLeavesOut(t *testing.T) {
+	withFormThings(t, func(t *testing.T, c *apitest.Checker, f formThings) {
+		tasks := "/workspaces/" + f.workspace + "/tasks"
+		id := field(t, c.Expect(http.StatusCreated, http.MethodPost, tasks, map[string]any{"task": map[string]any{
+			"title": "Report", "body": "write it", "assignee": "agent", "createdBy": "human",
+			"status": "cron", "cronSchedule": "0 9 * * *", "allowAllCommands": true, "clearContext": true,
+			"chosenAgent": "codex-acp", "chosenModel": "gpt-5", "chosenEffort": "high", "chosenMode": "plan",
+		}}), "task.id")
+		scheduled := tasks + "/" + id + "/scheduled"
+
+		type kept struct {
+			title, body, assignee, cron, agent, model, effort, mode string
+			allowAll, clearContext                                  bool
+		}
+		read := func() kept {
+			t.Helper()
+			var got view.GetTaskResponse
+			if err := json.Unmarshal(c.Expect(http.StatusOK, http.MethodGet, tasks+"/"+id, nil), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !got.UpdatesKeepOmitted {
+				t.Fatal("the task does not say an update keeps what it is not sent")
+			}
+			tk := got.Task
+			return kept{tk.Title, tk.Body, tk.Assignee, tk.CronSchedule, tk.ChosenAgent, tk.ChosenModel, tk.ChosenEffort, tk.ChosenMode, tk.AllowAllCommands, tk.ClearContext}
+		}
+		change := func(fields map[string]any) kept {
+			t.Helper()
+			c.Expect(http.StatusOK, http.MethodPut, scheduled, map[string]any{"keepOmitted": true, "task": fields})
+			return read()
+		}
+
+		want := read()
+		want.title = "Weekly report"
+		if got := change(map[string]any{"title": want.title}); got != want {
+			t.Fatalf("after a new title: %+v, want %+v", got, want)
+		}
+		if got := change(map[string]any{}); got != want {
+			t.Fatalf("after an empty change: %+v, want %+v", got, want)
+		}
+		want.body, want.clearContext = "", false
+		if got := change(map[string]any{"body": "", "clearContext": false}); got != want {
+			t.Fatalf("after emptying: %+v, want %+v", got, want)
+		}
+		want.cron = "0 10 * * *"
+		if got := change(map[string]any{"cronSchedule": want.cron}); got != want {
+			t.Fatalf("after a new schedule: %+v, want %+v", got, want)
+		}
+		want.agent, want.model, want.effort, want.mode = "", "", "", ""
+		if got := change(map[string]any{"chosenAgent": ""}); got != want {
+			t.Fatalf("after dropping the chosen agent: %+v, want %+v", got, want)
+		}
+		// Handed to a person, it takes no allow-all along.
+		want.assignee, want.allowAll = "human", false
+		if got := change(map[string]any{"assignee": "human"}); got != want {
+			t.Fatalf("after handing it to a person: %+v, want %+v", got, want)
+		}
+		c.Expect(http.StatusUnprocessableEntity, http.MethodPut, scheduled, map[string]any{"keepOmitted": true, "task": map[string]any{"title": ""}})
+
+		// A client that does not ask for this sends the whole task, and what
+		// it leaves out is emptied, as before.
+		c.Expect(http.StatusOK, http.MethodPut, scheduled, map[string]any{"task": map[string]any{"title": "Whole", "assignee": "agent"}})
+		if got, whole := read(), (kept{title: "Whole", assignee: "agent"}); got != whole {
+			t.Fatalf("after a whole update: %+v, want %+v", got, whole)
+		}
+		c.Expect(http.StatusUnprocessableEntity, http.MethodPut, scheduled, map[string]any{"task": map[string]any{"body": "no title"}})
+	})
+}

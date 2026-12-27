@@ -532,6 +532,10 @@ describe('a new or edited task', () => {
     api.getTask.mockResolvedValueOnce({ task: { ...TASK, clearContext: true, cronSchedule: '0 9 * * *' } })
     await open('form', { path: '/workspaces/w1/tasks/t1/edit', params: { id: 'w1', taskId: 't1' } })
     expect(field('#taskForm').style.display).toBe('')
+    field('#taskForm input').value = 'Renamed'
+    field('#taskForm input').dispatchEvent(new Event('input', { bubbles: true }))
+    api.getTask.mockResolvedValueOnce({ task: { ...TASK, clearContext: true, cronSchedule: '0 9 * * *' } })
+    await pass()
     field('#taskForm').dispatchEvent(new Event('submit', { cancelable: true }))
     await pass()
     expect(api.updateScheduledTask.mock.calls[0][7]).toBe(true)

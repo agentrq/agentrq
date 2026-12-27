@@ -1453,7 +1453,7 @@ func TestUpdateScheduledTask_AllowsSubHourlyCronWithHumanAudience(t *testing.T) 
 	})
 
 	resp, err := e.controller.UpdateScheduledTask(ctx, entity.UpdateScheduledTaskRequest{
-		WorkspaceID: 1, TaskID: 10, CronSchedule: "*/15 * * * *", UserID: testUserIDStr,
+		WorkspaceID: 1, TaskID: 10, Title: "t", CronSchedule: "*/15 * * * *", UserID: testUserIDStr,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1471,7 +1471,7 @@ func TestUpdateScheduledTask_RejectsSubHourlyCronWithoutHumanAudience(t *testing
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 
 	_, err := e.controller.UpdateScheduledTask(context.Background(), entity.UpdateScheduledTaskRequest{
-		WorkspaceID: 1, TaskID: 10, CronSchedule: "*/15 * * * *", UserID: testUserIDStr,
+		WorkspaceID: 1, TaskID: 10, Title: "t", CronSchedule: "*/15 * * * *", UserID: testUserIDStr,
 	})
 	if err == nil {
 		t.Fatal("expected error for sub-hourly cron schedule without human audience")

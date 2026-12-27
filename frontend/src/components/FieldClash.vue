@@ -14,6 +14,8 @@ import { COMPACT_SECONDARY_BUTTON, HELP } from '../utils/formStyles'
 defineProps({
   saved: { type: String, required: true },
   mine: { type: String, required: true },
+  // Which field, where the block does not sit under it.
+  name: { type: String, default: '' },
   // A whole document rather than a line: monospaced, and more of it shown.
   code: Boolean,
 })
@@ -25,7 +27,7 @@ const VALUE = 'mt-0.5 overflow-y-auto custom-scrollbar whitespace-pre-wrap break
 <template>
   <div role="status" tabindex="-1"
        class="mt-2 space-y-2 rounded-sm border-l-2 border-amber-500 pl-3 py-1 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25">
-    <p class="text-xs font-bold text-gray-900 dark:text-zinc-100">Also changed somewhere else. Choose which to keep.</p>
+    <p class="text-xs font-bold text-gray-900 dark:text-zinc-100">{{ name ? `${name} also` : 'Also' }} changed somewhere else. Choose which to keep.</p>
     <dl class="grid grid-cols-1 sm:grid-cols-2 gap-2">
       <div class="min-w-0">
         <dt :class="HELP">Saved now</dt>

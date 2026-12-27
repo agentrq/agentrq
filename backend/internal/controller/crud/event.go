@@ -284,7 +284,7 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 	}
 
 	if req.Title == "" && !req.Keep.Title {
-		return nil, fmt.Errorf("title is required")
+		return nil, entity.ErrTitleRequired
 	}
 
 	// The stored trigger, for the event it belongs to and what the request

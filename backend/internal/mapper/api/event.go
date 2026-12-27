@@ -148,8 +148,7 @@ func FromHTTPRequestToUpdateEventTriggerRequestEntity(c fiber.Ctx) *entity.Updat
 	rq.EmitEventID = monoflake.IDFromBase62(emitEventID).Int64()
 	if payload.KeepOmitted {
 		// An id that does not read as one is refused, not taken for none.
-		// Nor is an empty title one.
-		if !keep.Title && rq.Title == "" || workspaceID != "" && rq.WorkspaceID == 0 || targetID != "" && rq.TargetID == 0 || emitEventID != "" && rq.EmitEventID == 0 {
+		if workspaceID != "" && rq.WorkspaceID == 0 || targetID != "" && rq.TargetID == 0 || emitEventID != "" && rq.EmitEventID == 0 {
 			return nil
 		}
 		rq.Keep = keep

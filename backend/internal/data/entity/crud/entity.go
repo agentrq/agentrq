@@ -977,6 +977,12 @@ type (
 		Title        bool
 		Body         bool
 		CronSchedule bool
+		// Of the run settings, not read with KeepRunSettings.
+		Assignee         bool
+		AllowAllCommands bool
+		ClearContext     bool
+		// Choice is the agent, model, reasoning level and mode.
+		Choice bool
 	}
 
 	UpdateScheduledTaskResponse struct {
@@ -3553,6 +3559,9 @@ var ErrVersionConflict = dataerr.ErrVersionConflict
 // ErrInvalidAssignee is a task given to neither "human" nor "agent": every
 // caller but the REST API fills in a default, so an empty one is refused too.
 const ErrInvalidAssignee err = "assignee must be human or agent"
+
+// ErrTitleRequired refuses an update that empties a title.
+const ErrTitleRequired err = "title is required"
 
 // ErrStatsWindow refuses a stats window outside the dates tasks can close in:
 // the latency chart has a bucket for each of its hours, days or months, so a

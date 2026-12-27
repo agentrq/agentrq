@@ -182,9 +182,6 @@ func FromHTTPRequestToUpdateWorkflowStepRequestEntity(c fiber.Ctx) *entity.Updat
 		Assignee:         payload.Assignee,
 		AllowAllCommands: payload.AllowAllCommands,
 	}
-	if payload.Title != nil && *payload.Title == "" || payload.Assignee != nil && *payload.Assignee == "" {
-		return nil
-	}
 	// An id that does not read as one is refused, not taken for none: only an
 	// empty emit event means none.
 	if v := payload.WorkspaceID; v != nil {

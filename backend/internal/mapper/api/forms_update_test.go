@@ -30,8 +30,6 @@ func TestUpdateWorkflowStepRequest(t *testing.T) {
 		{"no event to fire", target, `{"emitEventId":""}`, only(func(r *entity.UpdateWorkflowStepRequest) { r.EmitEventID = &none })},
 		{"a workspace that is no id", target, `{"workspaceId":"0"}`, nil},
 		{"an event that is no id", target, `{"emitEventId":"0"}`, nil},
-		{"an empty title", target, `{"title":""}`, nil},
-		{"an empty assignee", target, `{"assignee":""}`, nil},
 		{"not JSON", target, `{`, nil},
 		{"step 0", "/workflows/" + b62(5) + "/steps/0", `{}`, nil},
 	})
@@ -46,7 +44,6 @@ func TestTriggerUpdateThatKeepsWhatItLeavesOut(t *testing.T) {
 	checkRequest(t, route, FromHTTPRequestToUpdateEventTriggerRequestEntity, []requestCase[entity.UpdateEventTriggerRequest]{
 		{"a title alone", target, `{"keepOmitted":true,"title":"Ship"}`, &entity.UpdateEventTriggerRequest{ID: 30, Title: "Ship", Keep: titled}},
 		{"nothing named", target, `{"keepOmitted":true}`, &entity.UpdateEventTriggerRequest{ID: 30, Keep: all}},
-		{"an empty title", target, `{"keepOmitted":true,"title":""}`, nil},
 		{"a workspace that is no id", target, `{"keepOmitted":true,"workspaceId":"0"}`, nil},
 		{"a target that is no id", target, `{"keepOmitted":true,"targetKind":"box","targetId":"0"}`, nil},
 		{"an event that is no id", target, `{"keepOmitted":true,"emitEventId":"0"}`, nil},

@@ -516,7 +516,7 @@ type Repository interface {
 	// workflows with only its workflow, events and workspace read.
 	ListWorkflowStepLinksByUser(ctx context.Context, userID int64) ([]model.WorkflowStep, error)
 	DeleteWorkflowStep(ctx context.Context, id int64, userID int64) error
-	UpdateWorkflowStep(ctx context.Context, s model.WorkflowStep, columns ...string) (model.WorkflowStep, error)
+	UpdateWorkflowStep(ctx context.Context, s model.WorkflowStep, columnsOver func(now model.WorkflowStep) []string) (model.WorkflowStep, error)
 	// SystemListWorkflowStepsByEvent resolves the fan-out for one hop of a
 	// workflow run. Deliberately userID-free: the consumer runs outside any
 	// request and keys off the workflow the originating task already carried.
@@ -3606,11 +3606,10 @@ func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowSte
 	return s, nil
 }
 
-// UpdateWorkflowStep writes the fields of s it names over the step that is
-// still there, and returns it as it now stands. A write that moves it, from
-// where it is now and not where the caller read it, names allow-all too: it
-// takes none along that was turned on for another workspace.
-func (r *repository) UpdateWorkflowStep(ctx context.Context, s model.WorkflowStep, columns ...string) (model.WorkflowStep, error) {
+// UpdateWorkflowStep writes fields of s over the step that is still there, and
+// returns it as it now stands. columnsOver is given the step as stored, held
+// meanwhile, and names the fields to write.
+func (r *repository) UpdateWorkflowStep(ctx context.Context, s model.WorkflowStep, columnsOver func(now model.WorkflowStep) []string) (model.WorkflowStep, error) {
 	var out model.WorkflowStep
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := holdWorkflow(tx, s.WorkflowID, s.UserID); err != nil {
@@ -3624,10 +3623,7 @@ func (r *repository) UpdateWorkflowStep(ctx context.Context, s model.WorkflowSte
 		if err != nil {
 			return err
 		}
-		if slices.Contains(columns, "WorkspaceID") && now.WorkspaceID != s.WorkspaceID {
-			columns = append(slices.Clone(columns), "AllowAllCommands")
-		}
-		out, err = updateRowIn(tx, s, owned(s.ID, s.UserID), workflowStepColumns, columns)
+		out, err = updateRowIn(tx, s, owned(s.ID, s.UserID), workflowStepColumns, columnsOver(now))
 		return err
 	})
 	if err != nil {

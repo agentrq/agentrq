@@ -936,21 +936,19 @@ function chosenFields(choice) {
 }
 
 // choice replaces the { agent, model, effort } the task's runs are on; none clears it.
-export async function updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands, clearContext = false, choice = null) {
+// With `changed`, only the fields it names are sent ('choice' being the chosen
+// agent), for a server that keeps the rest.
+export async function updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands, clearContext = false, choice = null, changed) {
+  const fields = { title, body, assignee, cronSchedule, allowAllCommands, clearContext };
+  const task = changed ? {} : { ...fields, ...chosenFields(choice) };
+  for (const key of changed ?? []) {
+    if (key === 'choice') Object.assign(task, { chosenAgent: '', chosenModel: '', chosenEffort: '', chosenMode: '' }, chosenFields(choice));
+    else task[key] = fields[key];
+  }
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/scheduled`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      task: {
-        title,
-        body,
-        assignee,
-        cronSchedule,
-        allowAllCommands,
-        clearContext,
-        ...chosenFields(choice)
-      }
-    })
+    body: JSON.stringify(changed ? { keepOmitted: true, task } : { task })
   });
   if (!res.ok) throw new Error('Failed to update scheduled task');
   return res.json();

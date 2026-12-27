@@ -1379,6 +1379,13 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	if m.Status != "cron" && m.Status != "notstarted" {
 		return nil, entity.ErrTaskNotEditable
 	}
+	// An agent's tool may still empty a title, as it always could.
+	if !req.KeepRunSettings && !req.Keep.Title && req.Title == "" {
+		return nil, entity.ErrTitleRequired
+	}
+	if !req.KeepRunSettings && !req.Keep.Assignee && req.Assignee != "" && !validAssignee(req.Assignee) {
+		return nil, entity.ErrInvalidAssignee
+	}
 	if req.Keep.CronSchedule {
 		req.CronSchedule = m.CronSchedule
 	}
@@ -1419,14 +1426,30 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		columns = append(columns, "Body")
 	}
 	var choice entity.Task
+	keptChoice := req.KeepRunSettings || req.Keep.Choice
 	if !req.KeepRunSettings {
-		columns = append(columns, assign(&m, req.Assignee)...)
-		columns = append(columns, "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID")
-		m.AllowAllCommands = req.AllowAllCommands
-		m.ClearContext = req.ClearContext
+		if !req.Keep.Assignee {
+			// What changes hands stops running commands unprompted unless the
+			// update says otherwise.
+			if req.Keep.AllowAllCommands && req.Assignee != m.Assignee {
+				req.Keep.AllowAllCommands, req.AllowAllCommands = false, false
+			}
+			columns = append(columns, assign(&m, req.Assignee)...)
+		}
+		if !req.Keep.AllowAllCommands {
+			m.AllowAllCommands = req.AllowAllCommands
+			columns = append(columns, "AllowAllCommands")
+		}
+		if !req.Keep.ClearContext {
+			m.ClearContext = req.ClearContext
+			columns = append(columns, "ClearContext")
+		}
+	}
+	if !keptChoice {
 		choice = entity.Task{ChosenAgent: req.ChosenAgent, ChosenModel: req.ChosenModel, ChosenEffort: req.ChosenEffort, ChosenMode: req.ChosenMode}
 		c.fileTaskChoice(ctx, &choice)
 		putTaskChoice(&m, choice)
+		columns = append(columns, "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID")
 	}
 	m.UpdatedAt = time.Now()
 
@@ -1443,7 +1466,7 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		Actor:        entity.ActorHuman,
 	})
 	task := modelMapper.FromTaskModelToTaskEntity(updated)
-	if req.KeepRunSettings {
+	if keptChoice {
 		// Best effort: the change is written, and the names only describe it.
 		named := []entity.Task{task}
 		_ = c.nameTaskChoices(ctx, named)
