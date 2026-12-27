@@ -235,7 +235,7 @@ AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 ### 哪个镜像需要许可证密钥？
 
 - **`agentrq/agentrq`：不需要。** 按 [AGPL-3.0](LICENSE) 直接自托管即可，无需发送邮件，也无需填写密钥。
-- **`agentrq/agentrq-pro`：需要许可证密钥，个人使用免费。**发送邮件至 [license@agentrq.com](mailto:license@agentrq.com)，并注明服务器的主机名（例如 `agentrq.example.com`），每个密钥对应一个主机。然后在初始设置步骤或管理员的 License 标签页中填写，详见 [Running it](https://github.com/agentrq/agentrq-pro#running-it)。
+- **`agentrq/agentrq-pro`：需要许可证密钥，个人使用免费。** 发送邮件至 [license@agentrq.com](mailto:license@agentrq.com)，并注明服务器的主机名（例如 `agentrq.example.com`），每个密钥对应一个主机。然后在初始设置步骤或管理员的 License 标签页中填写，详见 [Running it](https://github.com/agentrq/agentrq-pro#running-it)。
 
 [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) 额外提供：
 
