@@ -325,6 +325,7 @@ type Repository interface {
 	TouchMachine(ctx context.Context, id int64, at time.Time, instanceID string) error
 	ReleaseMachine(ctx context.Context, id int64, instanceID string) error
 	CreateSession(ctx context.Context, s model.Session, again bool) (model.Session, error)
+	ReplaceSession(ctx context.Context, old int64, s model.Session) (model.Session, bool, error)
 	GetSession(ctx context.Context, id, userID int64) (model.Session, error)
 	RecordMachineMetrics(ctx context.Context, m model.Machine) error
 	RecordAvailableVersion(ctx context.Context, id int64, version string) error

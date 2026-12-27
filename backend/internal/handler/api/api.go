@@ -147,6 +147,7 @@ type (
 	// share.
 	agentLauncher interface {
 		Launch(ctx context.Context, rq agentlaunch.Request) (*entity.CreateSessionResponse, error)
+		Restart(ctx context.Context, rq agentlaunch.RestartRequest) (*entity.CreateSessionResponse, error)
 		SetClaudeOption(ctx context.Context, rq agentlaunch.ClaudeOptionRequest) (*entity.SessionView, error)
 		SignInWays(ctx context.Context, rq agentlaunch.SignInWaysRequest) (*entity.AgentSignIn, error)
 		SaveAgentKey(ctx context.Context, rq agentlaunch.SaveAgentKeyRequest) (*entity.AgentSignIn, error)

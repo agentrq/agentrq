@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -24,6 +25,7 @@ import (
 const (
 	_routePathMachineSessions = "/machines/:id/sessions"
 	_routePathSession         = "/sessions/:id"
+	_routePathSessionRestart  = "/sessions/:id/restart"
 	// Deliberately a child of the socket's own path rather than a sibling.
 	// The socket lives on the stdlib mux, which matches exact paths only, so
 	// this longer path falls through to Fiber — see the routing note in
@@ -36,6 +38,7 @@ func (h *handler) registerSessionRoutes() {
 	h.router.Get(_routePathMachineSessions, h.listSessions()).Name("machine_session:list")
 	h.router.Get(_routePathSession, h.getSession()).Name("session:read")
 	h.router.Delete(_routePathSession, h.killSession()).Name("session:delete")
+	h.router.Post(_routePathSessionRestart, h.restartSession()).Name("session:restart")
 	h.router.Post(_routePathSessionTerminalTicket, h.terminalTicket()).Name("session_terminal:create")
 }
 
@@ -142,6 +145,44 @@ func (h *handler) listSessions() fiber.Handler {
 			return c.Send(e)
 		}
 		return c.JSON(rs)
+	}
+}
+
+// restartSession stops a session's agent and starts it again as a new session
+// in its place, through the launcher the supervisor's restartAgent uses too.
+func (h *handler) restartSession() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+
+		// The new terminal's size; without one it keeps the old one's.
+		var payload struct {
+			Cols uint16 `json:"cols,omitempty"`
+			Rows uint16 `json:"rows,omitempty"`
+		}
+		if len(c.Body()) > 0 {
+			if err := c.Bind().Body(&payload); err != nil {
+				c.Status(http.StatusUnprocessableEntity)
+				return c.Send(_invalidPayload)
+			}
+		}
+
+		ctx, cancel := newContext(c)
+		defer cancel()
+
+		session, err := h.launcher.Restart(ctx, agentlaunch.RestartRequest{
+			UserID:    signedin.AccountID(c),
+			SessionID: c.Params("id"),
+			Cols:      payload.Cols,
+			Rows:      payload.Rows,
+		})
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+
+		c.Status(http.StatusAccepted)
+		return c.JSON(session)
 	}
 }
 

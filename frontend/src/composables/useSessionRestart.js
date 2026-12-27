@@ -3,24 +3,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * Restarting an agent's session: stop it, count down, start it again.
+ * Restarting an agent's session: one call, which the server answers once the
+ * old agent has ended and the new one is on its way.
  *
- * Two calls the page already makes, stop and launch, with nothing new on the
- * server or the daemon. The countdown gives the old agent time to end, since
- * a workspace whose agent is still running refuses a launch. It starts the
- * same kind in the same workspace on the same machine, with what that
- * workspace last launched with, as the launch form would open on.
+ * The server does the stopping and the starting, as the old session was
+ * started, so that a restart is not taken for a new agent: a stop and then a
+ * launch were refused where a limit had been lowered below what runs, after
+ * the agent was already gone.
  */
 
 import { ref, onUnmounted } from 'vue'
 import * as api from '../api'
 import { launchTerminalSize } from './useLaunchTerminalSize'
-import { initialParams, launchParamsPayload } from './useAgentLaunch'
-
-/** How long a restart waits between stopping and starting. */
-export const RESTART_DELAY_SECONDS = 10
-
-const second = () => new Promise((resolve) => setTimeout(resolve, 1000))
 
 /** Whether a session names everything a restart needs to start it again. */
 export function canRestart(session) {
@@ -28,24 +22,22 @@ export function canRestart(session) {
 }
 
 /**
- * @param {object} [deps] the API functions and the one-second wait, swapped in tests
+ * @param {object} [deps] the API functions and the terminal's size, swapped in tests
  */
 export function useSessionRestart(deps = {}) {
   const {
-    killSession = (...a) => api.killSession(...a),
-    launchAgent = (...a) => api.launchAgent(...a),
+    restartSession = (...a) => api.restartSession(...a),
     recordTelemetry = (...a) => api.recordTelemetry(...a),
     measureTerminalSize = launchTerminalSize,
-    wait = second,
   } = deps
 
-  // The session being restarted, and the seconds left before it starts again.
+  // The session being restarted.
   const session = ref(null)
-  const countdown = ref(0)
   const error = ref('')
   let gone = false
 
-  // A page left mid-countdown starts nothing: nobody is there to see it.
+  // A page left meanwhile is taken nowhere, and told nothing: the restart goes
+  // on without it.
   onUnmounted(() => {
     gone = true
   })
@@ -56,44 +48,28 @@ export function useSessionRestart(deps = {}) {
     session.value = target
     error.value = ''
     try {
-      await killSession(target.id)
-      for (let left = RESTART_DELAY_SECONDS; left > 0; left--) {
-        countdown.value = left
-        await wait()
-        if (gone) return null
-      }
-      countdown.value = 0
-      const { workspaceId, machineId, kind } = target
       const { cols, rows } = await measureTerminalSize()
-      const created = await launchAgent(workspaceId, {
-        machineId,
-        kind,
-        cols,
-        rows,
-        ...launchParamsPayload(kind, initialParams(kind, workspaceId)),
-      })
-      if (created?.session) {
-        recordTelemetry(api.TELEMETRY_UI_SESSION_RESTART, workspaceId)
-        return created.session
+      const created = await restartSession(target.id, { cols, rows })
+      if (!created?.session) {
+        error.value = 'Failed to restart the session'
+        return null
       }
-      error.value = 'Failed to restart the session'
-      return null
+      recordTelemetry(api.TELEMETRY_UI_SESSION_RESTART, target.workspaceId)
+      return gone ? null : created.session
     } catch (e) {
-      error.value = e?.message || 'Failed to restart the session'
+      if (!gone) error.value = e?.message || 'Failed to restart the session'
       return null
     } finally {
       session.value = null
-      countdown.value = 0
     }
   }
 
-  return { session, countdown, error, restart }
+  return { session, error, restart }
 }
 
-/** What a Restart button says: its name, then the countdown, then that it is starting. */
-export function restartLabel(restarting, countdown) {
-  if (!restarting) return 'Restart'
-  return countdown ? `Restarting in ${countdown}` : 'Restarting…'
+/** What a Restart button says. */
+export function restartLabel(restarting) {
+  return restarting ? 'Restarting…' : 'Restart'
 }
 
 /**
@@ -110,7 +86,7 @@ export function sessionConfirm(action, label) {
   if (action === 'restart') {
     return {
       title: 'Restart this session',
-      message: `${label} stops now and starts again in ${RESTART_DELAY_SECONDS} seconds as a new session. ${cutOff}`,
+      message: `${label} stops now and starts again as a new session. ${cutOff}`,
       confirmLabel: 'Restart',
     }
   }

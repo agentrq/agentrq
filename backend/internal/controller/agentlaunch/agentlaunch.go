@@ -43,6 +43,8 @@ type (
 		ActiveSessionsForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error)
 		GetMachine(ctx context.Context, req entity.GetMachineRequest) (*entity.GetMachineResponse, error)
 		CreateSession(ctx context.Context, req entity.CreateSessionRequest) (*entity.CreateSessionResponse, error)
+		GetSession(ctx context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error)
+		TakeBackReplaced(ctx context.Context, sessionID string, machineID int64)
 		UpdateSessionState(ctx context.Context, req entity.UpdateSessionStateRequest) error
 		RecordTelemetry(ctx context.Context, rq entity.RecordTelemetryRequest) error
 		RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
@@ -85,6 +87,9 @@ type (
 		TokenKey string
 		// AgainWait and AgainPoll are StartAgain's; zero, its defaults.
 		AgainWait, AgainPoll time.Duration
+		// EndWait and EndPoll are how long, and how often, a restart looks
+		// for the old agent's end; zero, its defaults.
+		EndWait, EndPoll time.Duration
 		// License limits the agents one account runs at once; nil, none.
 		License license.Limiter
 
@@ -146,12 +151,14 @@ func busy(message string) error { return entity.NewLaunchError(entity.ErrLaunchB
 // that can refuse does so before a session row exists or a frame is sent, so a
 // refused launch leaves nothing behind to clean up.
 func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessionResponse, error) {
-	return l.launch(ctx, rq, nil)
+	return l.launch(ctx, rq, nil, nil)
 }
 
 // launch is Launch, asking wanted, when set, once the session's row is there
-// whether to start it still: nil to go on.
-func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) (*entity.CreateSessionResponse, error) {
+// whether to start it still: nil to go on. old, when set, is the running
+// session this one restarts: it takes old's place, which is checked and kept
+// before old is stopped.
+func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, old *entity.SessionView) (*entity.CreateSessionResponse, error) {
 	workspaceID := monoflake.IDFromBase62(rq.WorkspaceID).Int64()
 	machineID := monoflake.IDFromBase62(rq.MachineID).Int64()
 	if workspaceID == 0 || machineID == 0 {
@@ -181,40 +188,18 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) 
 	// calls, which makes that easy to hit. Held per workspace (and agent) on
 	// this instance; a launch on another instance still relies on the row.
 	if !l.claim(key) {
+		if old != nil {
+			return nil, busy(entity.NotRestartable)
+		}
 		return nil, busy("this workspace already has " + agentWord(key.agent) + " starting")
 	}
 	defer l.release(key)
 
-	// The gate, and it is two questions rather than one.
-	//
-	// Checked here rather than only in the UI because two people can press
-	// the button at the same moment, and only the server-side check makes
-	// that race come out with one agent.
-	//
-	// The live connection answers "is an agent talking to this workspace
-	// right now". It does not answer "has one been started and not
-	// finished connecting yet", and that window is seconds long — easily
-	// long enough to press the button twice, which is how two agents end
-	// up sharing one .mcp.json and racing each other for the same tasks.
-	// The session row answers that half, and survives a backend restart
-	// into the bargain.
-	connected := l.Agents.IsAgentConnected(workspaceID)
-	if key.agent != "" {
-		connected = l.Agents.IsAgentConnectedAs(workspaceID, key.agent)
-	}
-	if connected {
-		return nil, busy("this workspace already has " + agentWord(key.agent) + " connected")
-	}
-	active, err := l.Crud.ActiveSessionForWorkspace(ctx, entity.ActiveSessionRequest{
-		UserID:      rq.UserID,
-		WorkspaceID: rq.WorkspaceID,
-		Agent:       key.agent,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if active != nil {
-		return nil, busy("this workspace already has " + agentWord(key.agent) + " " + active.Status + " on a machine")
+	// A restart adds no agent: the one it replaces is what is there.
+	if old == nil {
+		if err := l.vacant(ctx, rq, workspaceID, key.agent); err != nil {
+			return nil, err
+		}
 	}
 
 	root, err := l.root(ctx, ws, rq.UserID)
@@ -226,7 +211,8 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) 
 		return nil, err
 	}
 
-	if max := license.LimitsOf(ctx, l.License).MaxRunningAgentsPerUser; max > 0 {
+	// One restarted, or started again, has its place already.
+	if max := license.LimitsOf(ctx, l.License).MaxRunningAgentsPerUser; max > 0 && old == nil && wanted == nil {
 		n, err := l.Crud.CountRunningAgents(ctx, rq.UserID)
 		if err != nil {
 			return nil, err
@@ -246,8 +232,13 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) 
 		return nil, busy("that machine is disabled")
 	}
 	// The same words as agentrqd's own refusal, which still stands behind
-	// this one with its own --max-per-profile.
-	if limit := machine.Machine.SessionLimit; limit > 0 && machine.Machine.Sessions >= limit {
+	// this one with its own --max-per-profile: so a restart over the limit,
+	// which that would refuse once the old agent ended, is refused here.
+	running := machine.Machine.Sessions
+	if old != nil && old.MachineID == rq.MachineID {
+		running--
+	}
+	if limit := machine.Machine.SessionLimit; limit > 0 && running >= limit {
 		return nil, busy(fmt.Sprintf("%d agents already running on this machine, and the limit is %d",
 			machine.Machine.Sessions, limit))
 	}
@@ -346,7 +337,12 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) 
 		start.CoreMCPURL = l.URLs.CoreMCPURL() + "?token=" + coreToken
 	}
 
+	var replaces string
+	if old != nil {
+		replaces = old.ID
+	}
 	session, err := l.Crud.CreateSession(ctx, entity.CreateSessionRequest{
+		Replaces:    replaces,
 		UserID:      rq.UserID,
 		MachineID:   rq.MachineID,
 		WorkspaceID: rq.WorkspaceID,
@@ -368,6 +364,17 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) 
 	}
 	start.SessionID = uint64(monoflake.IDFromBase62(session.Session.ID).Int64())
 
+	if old != nil {
+		// The old agent has given up its place: from here the restart goes
+		// through though who asked has gone, as an agent restarting itself does.
+		ctx = context.WithoutCancel(ctx)
+		if err := l.end(ctx, rq.UserID, old, session.Session.ID); err != nil {
+			l.markSessionFailed(machineID, session.Session.ID, err.Error())
+			l.Crud.TakeBackReplaced(ctx, old.ID, machineID)
+			return nil, err
+		}
+	}
+
 	// A stop before the row was there could not find it; a later one does.
 	if wanted != nil {
 		if err := wanted(); err != nil {
@@ -384,14 +391,21 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) 
 		zlog.Error().Err(err).
 			Interface("start", start.Redacted()).
 			Msg("[launch] could not reach the machine")
+		if old != nil {
+			return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable,
+				"the agent was stopped, but could not be started again: could not reach that machine")
+		}
 		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
 	}
 	// This one stands in for any still waiting to be started again.
 	l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, key.agent)
 	line := auditedFor(ctx, audit.MachineTerminalStart, rq.UserID).Str("workspace_id", rq.WorkspaceID).Str("machine_id", rq.MachineID).
 		Str("session_id", session.Session.ID).Str("kind", rq.Kind)
-	if wanted != nil {
+	switch {
+	case wanted != nil:
 		line = line.Str("cause", "secret_replaced")
+	case old != nil:
+		line = line.Str("cause", "restart")
 	}
 	line.Msg("terminal started")
 
@@ -399,7 +413,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) 
 	// in: a launch refused above never reached a machine, and a launch that
 	// timed out here is a delivery failure, not a spin-up.
 	// A restart is nobody's launch.
-	if launchAction, ok := launchAction(rq.Kind); ok && wanted == nil {
+	if launchAction, ok := launchAction(rq.Kind); ok && wanted == nil && old == nil {
 		if err := l.Crud.RecordTelemetry(ctx, entity.RecordTelemetryRequest{
 			Action:      launchAction,
 			WorkspaceID: workspaceID,
@@ -412,6 +426,43 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) 
 	}
 
 	return session, nil
+}
+
+// vacant refuses a launch into a workspace that has the agent already: agent
+// names it, or is blank for any.
+func (l *Launcher) vacant(ctx context.Context, rq Request, workspaceID int64, agent string) error {
+	// The gate, and it is two questions rather than one.
+	//
+	// Checked here rather than only in the UI because two people can press
+	// the button at the same moment, and only the server-side check makes
+	// that race come out with one agent.
+	//
+	// The live connection answers "is an agent talking to this workspace
+	// right now". It does not answer "has one been started and not
+	// finished connecting yet", and that window is seconds long — easily
+	// long enough to press the button twice, which is how two agents end
+	// up sharing one .mcp.json and racing each other for the same tasks.
+	// The session row answers that half, and survives a backend restart
+	// into the bargain.
+	connected := l.Agents.IsAgentConnected(workspaceID)
+	if agent != "" {
+		connected = l.Agents.IsAgentConnectedAs(workspaceID, agent)
+	}
+	if connected {
+		return busy("this workspace already has " + agentWord(agent) + " connected")
+	}
+	active, err := l.Crud.ActiveSessionForWorkspace(ctx, entity.ActiveSessionRequest{
+		UserID:      rq.UserID,
+		WorkspaceID: rq.WorkspaceID,
+		Agent:       agent,
+	})
+	if err != nil {
+		return err
+	}
+	if active != nil {
+		return busy("this workspace already has " + agentWord(agent) + " " + active.Status + " on a machine")
+	}
+	return nil
 }
 
 // root is the parent of a fork, and any other workspace itself.

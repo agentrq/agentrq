@@ -146,6 +146,7 @@ var routeScopes = map[string]string{
 	"GET /machines/:id/sessions":                  "machine_session:list",
 	"GET /sessions/:id":                           "session:read",
 	"DELETE /sessions/:id":                        "session:delete",
+	"POST /sessions/:id/restart":                  "session:restart",
 	"POST /sessions/:id/terminal/ticket":          "session_terminal:create",
 	"GET /acp-registry/agents":                    "acp_registry_agent:list",
 
@@ -287,6 +288,7 @@ var namedInRequest = map[string]string{
 	"DELETE /machines/:id/custom-agents/:agentId": "",
 	"PUT /machines/:id/agent-sign-in/key":         "",
 	"DELETE /sessions/:id":                        "",
+	"POST /sessions/:id/restart":                  "",
 	"POST /sessions/:id/terminal/ticket":          "",
 
 	"POST /pano":                 "the tasks it links to",

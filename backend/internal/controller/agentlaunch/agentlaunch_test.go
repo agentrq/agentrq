@@ -64,6 +64,23 @@ type fakeCrud struct {
 
 	liveAgents int
 	runningErr error
+
+	// read answers GetSession, and tookBack are the sessions given their
+	// place again.
+	read     func(id string) (entity.SessionView, error)
+	tookBack []string
+}
+
+func (f *fakeCrud) GetSession(_ context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error) {
+	s, err := f.read(req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	return &entity.GetSessionResponse{Session: s}, nil
+}
+
+func (f *fakeCrud) TakeBackReplaced(_ context.Context, sessionID string, _ int64) {
+	f.tookBack = append(f.tookBack, sessionID)
 }
 
 func (f *fakeCrud) CountRunningAgents(context.Context, string) (int, error) {

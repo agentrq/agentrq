@@ -88,11 +88,12 @@ const (
 		"getText (workflowId) reads the whole graph as an indented document, and replaceFromText (workflowId, text) rewrites the whole graph from one; the events and workspaces it names must already exist, and an unknown name leaves the workflow untouched. " +
 		"listTasks (workflowId): the tasks it has spawned."
 	machinesToolDescription = "Run agents on the account's machines. Each machine runs agentrqd, which starts and stops coding agents (claude-code, or another agent through acp-gateway) in a workspace's working directory. " +
-		"Use it to see where agents run, to start an agent for a workspace that has none, or to stop one. " + twoInputs +
+		"Use it to see where agents run, to start an agent for a workspace that has none, or to restart or stop one. " + twoInputs +
 		"list: every machine's id, name, OS, agentrqd version, whether it is enabled and online, and the agents on it with their workspaces and state. " +
 		"createEnrolmentCode: a one-time code a human uses to enrol a new machine; it is shown once and expires shortly, so hand it on at once (the agentrq://guides/agentrqd-setup resource has the steps). " +
 		"launchAgent (workspaceId, machineId from list, kind claude-code or acp-gateway, optional model and effort): starts an agent, which connects a few seconds later and picks up its tasks; refused while the workspace already has an agent or has no working directory, or when the machine is disabled, offline or runs an agentrqd too old for what was asked. " +
-		"stopAgent (workspaceId): stops that workspace's agent at once, ending whatever it is in the middle of. An error means it may still be running."
+		"stopAgent (workspaceId): stops that workspace's agent at once, ending whatever it is in the middle of. An error means it may still be running. " +
+		"restartAgent (workspaceId): stops it and starts it again as it was started; use it, not stopAgent then launchAgent, since a restart takes no new place under a limit on how many agents run."
 	helpToolDescription = "How to call this server's tools. Every tool here takes an action and its payload: call help when you do not know an action's fields. Read-only. " +
 		"With no action, every tool and its actions; with action set to a tool, like task, its actions; with tool.action, like task.create, that action's payload and an example."
 )
@@ -234,6 +235,9 @@ func (s *WorkspaceServer) machinesActions() []mcpevent.ToolAction {
 		mcpevent.NewToolAction("stopAgent", "Stop the agent a workspace is running on a machine, ending whatever it is in the middle of.", s.handleStopAgent).
 			WithDetails("stopped is false when none was running on a machine.").
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl"}`),
+		mcpevent.NewToolAction("restartAgent", "Stop the agent a workspace is running and start it again on the same machine, as it was started.", s.handleRestartAgent).
+			WithDetails("It ends whatever the agent is in the middle of. A limit on how many agents run does not refuse it, as it takes no new place; whatever else would refuse the start does so before the agent is stopped. restarted is false when none was running on a machine.").
+			WithExample(`{"workspaceId": "0ZzhYQG2qtl"}`),
 	}
 }
 
@@ -341,6 +345,7 @@ var legacyTools = map[string]mcpevent.LegacyTool{
 	"createEnrolmentCode":     {Tool: "machines", Action: "createEnrolmentCode"},
 	"launchAgent":             {Tool: "machines", Action: "launchAgent"},
 	"stopAgent":               {Tool: "machines", Action: "stopAgent"},
+	"restartAgent":            {Tool: "machines", Action: "restartAgent"},
 }
 
 // actionToolNames are the tools a flat call to is folded into a payload.

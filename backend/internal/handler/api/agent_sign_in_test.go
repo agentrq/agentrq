@@ -32,6 +32,10 @@ type fakeSignIn struct {
 	started []agentlaunch.SignInRequest
 }
 
+func (f *fakeSignIn) Restart(context.Context, agentlaunch.RestartRequest) (*entity.CreateSessionResponse, error) {
+	return nil, nil
+}
+
 func (f *fakeSignIn) SignInWays(_ context.Context, rq agentlaunch.SignInWaysRequest) (*entity.AgentSignIn, error) {
 	f.listed = append(f.listed, rq)
 	return f.ways, f.err

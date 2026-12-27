@@ -1,0 +1,337 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package agentlaunch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/mustafaturan/monoflake"
+
+	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/daemon/wire"
+)
+
+var session7 = monoflake.ID(7).String()
+
+// restartable is a launcher whose workspace runs session 7 on machine 5,
+// which says it has ended once it is asked to stop. change alters what a read
+// of session id answers after that.
+func restartable(caps ...string) (*Launcher, *fakeCrud, *conn, *entity.SessionView) {
+	l, crud, c := launcher(caps...)
+	old := &entity.SessionView{
+		ID: session7, MachineID: machine5, WorkspaceID: workspace1, Kind: "claude-code", Agent: "claude-code",
+		Status: machinectrl.SessionRunning, Model: "opus", Cols: 100, Rows: 30,
+	}
+	l.EndWait, l.EndPoll = time.Second, time.Millisecond
+	crud.active = old
+	crud.machine.Sessions = 1
+	crud.read = func(id string) (entity.SessionView, error) {
+		switch {
+		case id == session9:
+			return entity.SessionView{ID: session9, Status: machinectrl.SessionStarting}, nil
+		case len(c.sent) > 0: // asked to stop
+			return entity.SessionView{}, entity.ErrNotFound
+		}
+		return *old, nil
+	}
+	return l, crud, c, old
+}
+
+func restartOf(id string) RestartRequest { return RestartRequest{UserID: "user-1", SessionID: id} }
+
+func ops(c *conn) []wire.Op {
+	var out []wire.Op
+	for _, m := range c.sent {
+		out = append(out, m.Op)
+	}
+	return out
+}
+
+// The old agent is stopped, then the new one is started as the old one was, in
+// its place: over every limit on how many run, and with the agent connected.
+func TestRestart_TakesTheOldOnesPlace(t *testing.T) {
+	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+	l.Agents = fakeAgents{connected: true}
+	l.License = limits(license.Limits{MaxRunningAgentsPerUser: 1})
+	crud.liveAgents = 5
+	crud.machine.SessionLimit = 1
+
+	res, err := l.Restart(t.Context(), restartOf(session7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Session.ID != session9 {
+		t.Errorf("session = %+v", res.Session)
+	}
+	if got := ops(c); len(got) != 2 || got[0] != wire.OpKillSession || got[1] != wire.OpStartSession {
+		t.Fatalf("sent %v, want a kill then a start", got)
+	}
+	var k wire.KillSession
+	var s wire.StartSession
+	_ = json.Unmarshal(c.sent[0].Body, &k)
+	_ = json.Unmarshal(c.sent[1].Body, &s)
+	if k.SessionID != 7 || s.SessionID != 9 || s.Model != "opus" || s.Cols != 100 || s.Rows != 30 {
+		t.Errorf("killed %d, started %+v", k.SessionID, s)
+	}
+	if len(crud.created) != 1 || crud.created[0].Replaces != session7 || crud.created[0].Restart {
+		t.Errorf("created %+v", crud.created)
+	}
+	// Nobody's launch, and nobody's stop.
+	if len(crud.counted) != 0 || len(crud.killed) != 0 || len(crud.stopAsked) != 0 || len(crud.tookBack) != 0 {
+		t.Errorf("counted %+v, killed %+v, stop asked %v, took back %v", crud.counted, crud.killed, crud.stopAsked, crud.tookBack)
+	}
+}
+
+func TestRestart_SizesTheNewTerminal(t *testing.T) {
+	l, _, c, _ := restartable(wire.CapabilityClaudeOptions)
+	rq := restartOf(session7)
+	rq.Cols, rq.Rows = 180, 50
+	if _, err := l.Restart(t.Context(), rq); err != nil {
+		t.Fatal(err)
+	}
+	var s wire.StartSession
+	_ = json.Unmarshal(c.sent[1].Body, &s)
+	if s.Cols != 180 || s.Rows != 50 {
+		t.Errorf("started %+v", s)
+	}
+}
+
+// Whatever would refuse the start does so before the old agent is touched.
+func TestRestart_RefusedBeforeAnythingIsStopped(t *testing.T) {
+	down := errors.New("database unavailable")
+	for name, tc := range map[string]struct {
+		change func(*Launcher, *fakeCrud, *entity.SessionView)
+		kind   error
+		want   string
+	}{
+		"it has ended":            {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = machinectrl.SessionExited }, entity.ErrLaunchBusy, entity.NotRestartable},
+		"it was asked to stop":    {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.StopAsked = true }, entity.ErrLaunchBusy, entity.NotRestartable},
+		"its machine is away":     {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = "away" }, entity.ErrLaunchBusy, entity.NotRestartable},
+		"it is a sign-in":         {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Kind = "acp-login" }, entity.ErrLaunchInvalid, "a sign-in cannot be restarted"},
+		"the machine is silent":   {func(l *Launcher, _ *fakeCrud, _ *entity.SessionView) { l.Machines = machinectrl.NewRegistry("x") }, entity.ErrLaunchBusy, "that machine is not connected"},
+		"the machine is disabled": {func(_ *Launcher, f *fakeCrud, _ *entity.SessionView) { f.machine.Enabled = false }, entity.ErrLaunchBusy, "that machine is disabled"},
+		"the machine's limit was lowered": {func(_ *Launcher, f *fakeCrud, _ *entity.SessionView) {
+			f.machine.SessionLimit, f.machine.Sessions = 1, 2
+		}, entity.ErrLaunchBusy, "2 agents already running on this machine, and the limit is 1"},
+		"the folder is gone": {func(_ *Launcher, f *fakeCrud, _ *entity.SessionView) { f.workspace.WorkingDirectory = "" }, entity.ErrLaunchNoFolder, "set this workspace's working directory before launching an agent"},
+		"another restart of it is under way": {func(l *Launcher, _ *fakeCrud, _ *entity.SessionView) {
+			l.claim(launchKey{workspaceID: 1, agent: "claude-code"})
+		}, entity.ErrLaunchBusy, entity.NotRestartable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, crud, c, old := restartable(wire.CapabilityClaudeOptions)
+			tc.change(l, crud, old)
+			_, err := l.Restart(t.Context(), restartOf(session7))
+			wantRefusal(t, err, tc.kind, tc.want)
+			if len(c.sent) != 0 || len(crud.created) != 0 {
+				t.Errorf("sent %v, created %+v", ops(c), crud.created)
+			}
+		})
+	}
+
+	// A session that is not the caller's, or a read or write that fails.
+	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+	crud.createErr = down
+	if _, err := l.Restart(t.Context(), restartOf(session7)); !errors.Is(err, down) {
+		t.Errorf("err = %v", err)
+	}
+	crud.read = func(string) (entity.SessionView, error) { return entity.SessionView{}, entity.ErrNotFound }
+	if _, err := l.Restart(t.Context(), restartOf(session7)); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("err = %v", err)
+	}
+	if len(c.sent) != 0 {
+		t.Errorf("sent %v", ops(c))
+	}
+}
+
+// socket fails at the frame numbered failAt, counted from 1.
+type socket struct {
+	*conn
+	failAt, n int
+}
+
+func (s *socket) Send(f wire.Frame) error {
+	if s.n++; s.n == s.failAt {
+		return errors.New("socket closed")
+	}
+	return s.conn.Send(f)
+}
+
+// Where the old agent cannot be stopped, or does not end, the new one is not
+// started and the old one is taken back.
+func TestRestart_NotStartedUnlessTheOldOneEnds(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change   func(*Launcher, *fakeCrud, *conn)
+		kind     error
+		want     string
+		tookBack int
+	}{
+		"the kill cannot be sent": {func(l *Launcher, _ *fakeCrud, c *conn) { l.Machines.Add(5, &socket{conn: c, failAt: 1}) },
+			entity.ErrLaunchUnreachable, "could not reach that machine", 1},
+		"the machine goes as it is taken": {func(l *Launcher, f *fakeCrud, _ *conn) {
+			l.Tokens = dropping{l}
+		}, entity.ErrLaunchBusy, "that machine is not connected", 1},
+		"it does not end": {func(l *Launcher, f *fakeCrud, _ *conn) {
+			l.EndWait = 10 * time.Millisecond
+			f.read = func(string) (entity.SessionView, error) {
+				return entity.SessionView{ID: session7, Status: machinectrl.SessionRunning, Kind: "claude-code", MachineID: machine5, WorkspaceID: workspace1}, nil
+			}
+		}, entity.ErrLaunchBusy, "the agent has not stopped yet, so it was not started again. It should stop once its machine answers again", 1},
+		"the new one was asked to stop": {func(_ *Launcher, f *fakeCrud, c *conn) {
+			read := f.read
+			f.read = func(id string) (entity.SessionView, error) {
+				s, err := read(id)
+				s.StopAsked = id == session9
+				return s, err
+			}
+		}, entity.ErrLaunchBusy, "the agent was asked to stop, so it was not started again", 1},
+		"the start cannot be sent": {func(l *Launcher, _ *fakeCrud, c *conn) {
+			s := &socket{conn: c, failAt: 2}
+			l.Machines.Add(5, s)
+		}, entity.ErrLaunchUnreachable, "the agent was stopped, but could not be started again: could not reach that machine", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+			tc.change(l, crud, c)
+			l.Machines.SetCapabilities(5, mustGet(t, l), []string{wire.CapabilityClaudeOptions})
+			_, err := l.Restart(t.Context(), restartOf(session7))
+			wantRefusal(t, err, tc.kind, tc.want)
+			for _, op := range ops(c) {
+				if op == wire.OpStartSession {
+					t.Errorf("started all the same: %v", ops(c))
+				}
+			}
+			if len(crud.failed) != 1 || crud.failed[0].SessionID != session9 || len(crud.tookBack) != tc.tookBack {
+				t.Errorf("failed %+v, took back %v", crud.failed, crud.tookBack)
+			}
+		})
+	}
+}
+
+func mustGet(t *testing.T, l *Launcher) machinectrl.Conn {
+	t.Helper()
+	c, err := l.Machines.Get(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// dropping loses the machine's socket as the token is minted, after the
+// checks.
+type dropping struct{ l *Launcher }
+
+func (d dropping) CreateMCPToken(string, string, string) (string, error) {
+	d.l.Machines.Drop(5)
+	return "tok", nil
+}
+func (dropping) CreateSupervisorLaunchToken(string, string) (string, error) { return "", nil }
+
+// A read that fails while it waits is read again, and one of the new session
+// that fails stops the restart.
+func TestRestart_ReadsThatFail(t *testing.T) {
+	down := errors.New("database unavailable")
+	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+	read, n := crud.read, 0
+	crud.read = func(id string) (entity.SessionView, error) {
+		if id == session7 && len(c.sent) > 0 {
+			if n++; n == 1 {
+				return entity.SessionView{}, down
+			}
+			return entity.SessionView{ID: session7, Status: machinectrl.SessionKilled}, nil
+		}
+		if id == session9 {
+			return entity.SessionView{}, down
+		}
+		return read(id)
+	}
+	if _, err := l.Restart(t.Context(), restartOf(session7)); !errors.Is(err, down) || n != 2 {
+		t.Errorf("err = %v after %d reads", err, n)
+	}
+	if len(crud.failed) != 1 || len(c.sent) != 1 {
+		t.Errorf("failed %+v, sent %v", crud.failed, ops(c))
+	}
+}
+
+// An agent may restart itself: its request ends with it.
+func TestRestart_GoesOnWhenTheCallerIsGone(t *testing.T) {
+	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+	l.EndWait, l.EndPoll = 0, 0 // the defaults
+	ctx, cancel := context.WithCancel(t.Context())
+	read := crud.read
+	crud.read = func(id string) (entity.SessionView, error) {
+		if len(c.sent) > 0 {
+			cancel()
+		}
+		return read(id)
+	}
+	if _, err := l.Restart(ctx, restartOf(session7)); err != nil {
+		t.Fatal(err)
+	}
+	if got := ops(c); len(got) != 2 {
+		t.Errorf("sent %v", got)
+	}
+}
+
+// Every running agent of the workspace is restarted, and none is not an error.
+func TestRestartAgents(t *testing.T) {
+	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+	got, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
+	if err != nil || got == nil || got.ID != session9 {
+		t.Fatalf("restarted %+v, %v", got, err)
+	}
+	if len(ops(c)) != 2 {
+		t.Errorf("sent %v", ops(c))
+	}
+
+	crud.active = nil
+	if got, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1}); got != nil || err != nil {
+		t.Errorf("with none running: %+v, %v", got, err)
+	}
+	if _, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1"}); !errors.Is(err, entity.ErrLaunchInvalid) {
+		t.Errorf("no workspace named: %v", err)
+	}
+	crud.activeErr = errors.New("database unavailable")
+	if _, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1}); !errors.Is(err, crud.activeErr) {
+		t.Errorf("err = %v", err)
+	}
+
+	l, crud, _, old := restartable(wire.CapabilityClaudeOptions)
+	old.StopAsked = true
+	if _, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1}); !errors.Is(err, entity.ErrLaunchBusy) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A daemon that answers each kill decides: one that could not end the agent
+// keeps it, and says why; one that says nothing is judged by the row.
+func TestRestart_WaitsForTheMachinesAnswer(t *testing.T) {
+	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+	answers := stopAnswers{conn: c, reg: l.Machines, why: "kill: permission denied"}
+	l.Machines.Add(5, answers)
+	l.Machines.SetCapabilities(5, answers, []string{wire.CapabilityClaudeOptions, wire.CapabilityStopResult})
+	_, err := l.Restart(t.Context(), restartOf(session7))
+	wantRefusal(t, err, entity.ErrLaunchStillRunning, "the agent could not be stopped and is still running: kill: permission denied")
+	if !slices.Equal(ops(c), []wire.Op{wire.OpKillSession}) || !slices.Equal(crud.tookBack, []string{session7}) {
+		t.Errorf("sent %v, took back %v", ops(c), crud.tookBack)
+	}
+
+	// No answer in time, and the row says it ended all the same.
+	l, _, c, _ = restartable(wire.CapabilityClaudeOptions)
+	l.Machines.SetCapabilities(5, c, []string{wire.CapabilityClaudeOptions, wire.CapabilityStopResult})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	s := entity.SessionView{ID: session7, MachineID: machine5, WorkspaceID: workspace1}
+	if err := l.end(ctx, "user-1", &s, session9); err != nil {
+		t.Errorf("unanswered, then ended: %v", err)
+	}
+}

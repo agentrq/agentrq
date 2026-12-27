@@ -23,6 +23,7 @@ import (
 type AgentLauncher interface {
 	Launch(ctx context.Context, rq agentlaunch.Request) (*entity.CreateSessionResponse, error)
 	Stop(ctx context.Context, rq agentlaunch.StopRequest) (*entity.SessionView, error)
+	RestartAgents(ctx context.Context, rq agentlaunch.StopRequest) (*entity.SessionView, error)
 }
 
 type LaunchAgentParams struct {
@@ -38,6 +39,10 @@ type LaunchAgentParams struct {
 
 type StopAgentParams struct {
 	WorkspaceID string `json:"workspaceId" jsonschema:"The workspace whose agent to stop (base62)"`
+}
+
+type RestartAgentParams struct {
+	WorkspaceID string `json:"workspaceId" jsonschema:"The workspace whose agent to restart (base62)"`
 }
 
 func (s *WorkspaceServer) handleListMachines(ctx context.Context, req *mcp.CallToolRequest, args struct{}) (*mcp.CallToolResult, any, error) {
@@ -88,6 +93,18 @@ func (s *WorkspaceServer) handleStopAgent(ctx context.Context, req *mcp.CallTool
 		return errorResponse(err), nil, nil
 	}
 	return jsonResponse(map[string]any{"stopped": session != nil, "session": session}), nil, nil
+}
+
+func (s *WorkspaceServer) handleRestartAgent(ctx context.Context, req *mcp.CallToolRequest, args RestartAgentParams) (*mcp.CallToolResult, any, error) {
+	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "restartAgent", parseID(args.WorkspaceID))
+	session, err := s.launcher.RestartAgents(ctx, agentlaunch.StopRequest{
+		UserID:      getUserID(ctx),
+		WorkspaceID: args.WorkspaceID,
+	})
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	return jsonResponse(map[string]any{"restarted": session != nil, "session": session}), nil, nil
 }
 
 // handleCreateEnrolmentCode mints the code; it never enrols anything itself.

@@ -182,6 +182,33 @@ func (r *repository) CreateSession(ctx context.Context, s model.Session, again b
 	return s, nil
 }
 
+// ReplaceSession records s in the place of the session old, of the same
+// account, which goes away, and says whether it did. It runs no
+// AgentStarting hook: the agent has its place already, so how many there are
+// stays as it was. One write, so of two callers one does: old must still be
+// starting or running, and not asked to stop.
+func (r *repository) ReplaceSession(ctx context.Context, old int64, s model.Session) (model.Session, bool, error) {
+	replaced := false
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.Session{}).
+			Where("id = ? AND user_id = ? AND status IN ? AND stop_asked = ?", old, s.UserID, []string{"starting", "running"}, false).
+			Updates(map[string]any{"status": "away", "updated_at": time.Now()})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		replaced = true
+		return tx.Create(&s).Error
+	})
+	// On Postgres at REPEATABLE READ, the one who came second is told so.
+	if writtenMeanwhile(err) {
+		return model.Session{}, false, nil
+	}
+	if err != nil || !replaced {
+		return model.Session{}, false, err
+	}
+	return s, true, nil
+}
+
 // GetSession reads one session belonging to a user.
 //
 // Scoped by the query rather than by a check after it, so a session belonging

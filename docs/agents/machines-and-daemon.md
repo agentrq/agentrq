@@ -663,6 +663,16 @@ the button to find out whether they could press the button. It is never the
 authority: two people can press at once, and only the server sees both.
 
 **Every launch gate lives in `controller/agentlaunch`**, which the REST route
-and the supervisor's `launchAgent`/`stopAgent` both call. A gate added to the
+and the supervisor's `launchAgent`/`restartAgent` both call. A gate added to the
 handler instead is one the supervisor walks straight past.
+
+**A restart is one call (`Launcher.Restart`), never a stop and then a launch**:
+apart, the server takes the second for a new agent, and a limit lowered below
+what runs stops the agent and refuses its return. Every gate runs first; then
+one write gives the new row the old one's place (`ReplaceSession`: no
+`AgentStarting` hook, and of two restarts one gets it); only then is the old
+agent stopped, and the new one started once the old one has ended. A new gate
+that counts agents must leave a restart out. If the old one does not end, the
+new row is failed and the old one taken back; a server that stops in between
+leaves a `starting` row the next heartbeat removes.
 

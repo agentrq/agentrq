@@ -30,6 +30,7 @@ type SessionController interface {
 	StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error)
 	RecordStopAsked(ctx context.Context, userID, sessionID string)
 	KeepStopped(ctx context.Context, userID string, s entity.SessionView)
+	TakeBackReplaced(ctx context.Context, sessionID string, machineID int64)
 	StartedAgain(ctx context.Context, sessionID string) error
 	ClaimRestart(ctx context.Context, sessionID, holder string, hold time.Duration) (bool, error)
 	ReleaseRestart(ctx context.Context, sessionID, holder string)
@@ -69,6 +70,7 @@ func toSessionView(s model.Session) entity.SessionView {
 		Autocompact:     s.Autocompact,
 		Mode:            s.Mode,
 		AllowUnverified: s.AllowUnverified,
+		StopAsked:       s.StopAsked,
 	}
 	if s.WorkspaceID != 0 {
 		v.WorkspaceID = monoflake.ID(s.WorkspaceID).String()
@@ -110,7 +112,7 @@ func (c *controller) CreateSession(ctx context.Context, req entity.CreateSession
 		AllowUnverified: req.AllowUnverified,
 		TokenKey:        req.TokenKey,
 	}
-	created, err := c.repository.CreateSession(ctx, m, req.Restart)
+	created, err := c.saveSession(ctx, m, req)
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +134,28 @@ func (c *controller) CreateSession(ctx context.Context, req entity.CreateSession
 		})
 	}
 	return &entity.CreateSessionResponse{Session: toSessionView(created)}, nil
+}
+
+// saveSession writes the row of a session about to be started: a new one, or
+// one in the place of the session it replaces.
+func (c *controller) saveSession(ctx context.Context, m model.Session, req entity.CreateSessionRequest) (model.Session, error) {
+	if req.Replaces == "" {
+		return c.repository.CreateSession(ctx, m, req.Restart)
+	}
+	created, replaced, err := c.repository.ReplaceSession(ctx, monoflake.IDFromBase62(req.Replaces).Int64(), m)
+	if err == nil && !replaced {
+		err = entity.NewLaunchError(entity.ErrLaunchBusy, entity.NotRestartable)
+	}
+	return created, err
+}
+
+// TakeBackReplaced gives a session that was to be replaced its place again,
+// where it has not ended: the new one was not started. Best effort, as a
+// heartbeat naming it does the same.
+func (c *controller) TakeBackReplaced(ctx context.Context, sessionID string, machineID int64) {
+	if _, err := c.repository.ResumeSession(ctx, monoflake.IDFromBase62(sessionID).Int64(), machineID); err != nil {
+		zlog.Warn().Err(err).Str("session", sessionID).Msg("[session] could not take back a session that was not replaced")
+	}
 }
 
 // UpdateSessionState records what the daemon reported.
