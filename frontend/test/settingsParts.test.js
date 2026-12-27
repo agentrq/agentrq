@@ -139,6 +139,12 @@ describe('SettingRow', () => {
     expect(q(el, 'field-error').nextElementSibling.textContent, 'what puts the error right follows it').toBe('Reload')
   })
 
+  it('leaves saying the error aloud to a page that does', () => {
+    const el = row({ announced: true, error: 'Type a number.' })
+    expect(q(el, 'field-error').hasAttribute('role')).toBe(false)
+    expect(describedBy(el.querySelector('input'))).toEqual(['Type a number.'])
+  })
+
   it('keeps a switch beside its label where the panel is narrow', () => {
     const columns = (props) => q(row(props), 'setting-row').className
     expect(columns({ beside: true })).toContain(' grid-cols-[minmax(0,1fr)_auto]')
