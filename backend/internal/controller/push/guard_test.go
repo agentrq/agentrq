@@ -190,6 +190,7 @@ func TestSaveSubscriptionTakesOnlyAPushServicesAddress(t *testing.T) {
 		"https://169.254.169.254/a",
 		"https://0.0.0.0/a",
 		"https://2130706433/a",
+		"https://127.1/a",
 		"not an address",
 		"https://%zz/a",
 	} {

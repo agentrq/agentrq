@@ -59,7 +59,7 @@ type (
 func New(p Params) Service {
 	client := p.HTTPClient
 	if client == nil {
-		client = egress.GuardedClient(fetchTimeout, false)
+		client = egress.PublicClient(fetchTimeout)
 	}
 	// A provider's picture link may redirect; each hop is https, and connects
 	// through the same checks.

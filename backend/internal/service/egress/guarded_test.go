@@ -223,3 +223,87 @@ func TestAGuardedClientSpeaksHTTP2(t *testing.T) {
 		t.Errorf("spoke %s", res.Proto)
 	}
 }
+
+// An address that never answers, as over a broken IPv6 route, leaves the next
+// one its turn within the request's time.
+func TestADeadAddressLeavesTheNextItsTurn(t *testing.T) {
+	var dialed []string
+	d := &guardedDialer{
+		lookup: lookupOf("2606:4700::1", "93.184.216.34"),
+		dial: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			dialed = append(dialed, addr)
+			if len(dialed) == 1 {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(5 * time.Second):
+					return nil, errDown
+				}
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, errDown
+		},
+		proxy:   func(*http.Request) (*url.URL, error) { return nil, nil },
+		own:     noOwn,
+		timeout: 200 * time.Millisecond,
+	}
+	start := time.Now()
+	if _, err := d.DialContext(context.Background(), "tcp", "x.io:443"); !errors.Is(err, errDown) || len(dialed) != 2 || time.Since(start) > 2*time.Second {
+		t.Errorf("dialed %q in %v: %v", dialed, time.Since(start), err)
+	}
+}
+
+// On a network with no IPv4 of its own, NAT64 stands for the address it
+// carries: a public one is reached.
+func TestNAT64IsJudgedByTheAddressItCarries(t *testing.T) {
+	d := &guardedDialer{
+		lookup: lookupOf("64:ff9b::5db8:d822"), // 93.184.216.34
+		dial:   func(context.Context, string, string) (net.Conn, error) { return nil, errDown },
+		proxy:  func(*http.Request) (*url.URL, error) { return nil, nil },
+		own:    noOwn,
+	}
+	if _, err := d.DialContext(context.Background(), "tcp", "x.io:443"); !errors.Is(err, errDown) {
+		t.Errorf("a public address over NAT64: %v", err)
+	}
+}
+
+// A server behind a proxy may have no DNS for outside names: a public name it
+// cannot resolve goes to the proxy, for a client that says so, and nothing
+// else does.
+func TestAProxyResolvesWhatThisMachineCannot(t *testing.T) {
+	noSuch := func(context.Context, string, string) ([]net.IP, error) { return nil, errDown }
+	proxied := func(*http.Request) (*url.URL, error) { return url.Parse("http://proxy.example:3128") }
+	direct := func(*http.Request) (*url.URL, error) { return nil, nil }
+	for name, tc := range map[string]struct {
+		host   string
+		proxy  func(*http.Request) (*url.URL, error)
+		lets   bool
+		dialed string
+	}{
+		"a public name":                 {"push.example.com", proxied, true, "proxy.example:3128"},
+		"no proxy":                      {"push.example.com", direct, true, ""},
+		"a client that does not say so": {"push.example.com", proxied, false, ""},
+		"a name with no dot":            {"intranet", proxied, true, ""},
+		"under localhost":               {"api.localhost", proxied, true, ""},
+		"a short form of an address":    {"127.1", proxied, true, ""},
+	} {
+		dialed := ""
+		d := &guardedDialer{
+			lookup: noSuch, proxy: tc.proxy, own: noOwn, proxyResolves: tc.lets,
+			dial: func(_ context.Context, _, addr string) (net.Conn, error) { dialed = addr; return nil, errDown },
+		}
+		_, err := d.DialContext(context.Background(), "tcp", tc.host+":443")
+		if !errors.Is(err, errDown) || dialed != tc.dialed {
+			t.Errorf("%s: dialed %q, %v", name, dialed, err)
+		}
+	}
+}
+
+func TestThePublicClientLeavesNamesToTheProxy(t *testing.T) {
+	c := PublicClient(time.Second)
+	if c.Timeout != time.Second {
+		t.Errorf("timeout = %v", c.Timeout)
+	}
+}

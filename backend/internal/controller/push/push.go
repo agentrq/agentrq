@@ -102,7 +102,7 @@ func New(p Params) Controller {
 		ids:      p.IDGen,
 		basePath: p.BasePath,
 		keptOut:  p.KeptOut,
-		vapid:    newVAPIDTokens(egress.GuardedClient(sendTimeout, false)),
+		vapid:    newVAPIDTokens(egress.PublicClient(sendTimeout)),
 	}
 }
 
@@ -122,15 +122,13 @@ func checkEndpoint(endpoint string) error {
 	if err != nil || u.Scheme != "https" || u.User != nil {
 		return entity.ErrPushEndpoint
 	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if ip := net.ParseIP(host); ip != nil {
+	if ip := net.ParseIP(u.Hostname()); ip != nil {
 		if egress.IsLoopback(ip) || egress.IsSpecialUseIP(ip) {
 			return entity.ErrPushEndpoint
 		}
 		return nil
 	}
-	// A name with no dot, or under localhost, is this machine's or its network's.
-	if !strings.Contains(host, ".") || strings.HasSuffix(host, ".localhost") {
+	if !egress.PublicName(u.Hostname()) {
 		return entity.ErrPushEndpoint
 	}
 	return nil
