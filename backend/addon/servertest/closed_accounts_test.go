@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gorilla/websocket"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
@@ -336,5 +338,65 @@ func TestAnAddOnThatClosesNobodyChangesNoAnswer(t *testing.T) {
 		if with[i] != want {
 			t.Errorf("without the add-on's ClosedAccounts:\n%.300s\nwith it, closing nobody:\n%.300s", want, with[i])
 		}
+	}
+}
+
+// A closed account opens no terminal and shares no site: neither socket is
+// opened for it, by a cookie or by a ticket made while it was open.
+func TestAClosedAccountOpensNoSocket(t *testing.T) {
+	c := &closer{}
+	s := start(t, Options{AddOns: []addon.AddOn{c.addOn()}})
+	const machine, session = int64(7001), int64(7002)
+	for _, row := range []any{
+		&model.Machine{ID: machine, UserID: alice},
+		&model.Session{ID: session, UserID: alice, MachineID: machine, WorkspaceID: api},
+	} {
+		if err := s.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	forTerminal, err := s.tokens.CreateTerminalTicket(b62(alice), strconv.FormatInt(session, 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	forBrowser, err := s.tokens.CreateBrowserTicket(b62(alice))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.close(t, alice)
+
+	get := func(path string, cookie bool) int {
+		r := httptest.NewRequest("GET", "http://localhost"+path, nil)
+		if cookie {
+			s.SignIn(r, alice)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w.Code
+	}
+	terminal := "/api/v1/sessions/" + b62(session) + "/terminal"
+	// Not found, not the answer for a machine that is not connected, which
+	// says the session would have been served.
+	if got := get(terminal, true); got != http.StatusNotFound {
+		t.Errorf("a terminal by the cookie: %d", got)
+	}
+	if got := get(terminal+"?ticket="+forTerminal, false); got != http.StatusNotFound {
+		t.Errorf("a terminal by a ticket: %d", got)
+	}
+
+	web := httptest.NewServer(s)
+	t.Cleanup(web.Close)
+	ws, res, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(web.URL, "http")+
+		"/api/v1/browser/connect?browser=b1&ticket="+forBrowser, nil)
+	if err == nil {
+		ws.Close()
+		t.Error("a browser was connected")
+	} else if res == nil || res.StatusCode != http.StatusForbidden {
+		t.Errorf("a browser: %v %v", res, err)
+	}
+	var browsers int64
+	s.db.Model(&model.SiteBrowser{}).Count(&browsers)
+	if browsers != 0 {
+		t.Errorf("%d browsers stored for a closed account", browsers)
 	}
 }

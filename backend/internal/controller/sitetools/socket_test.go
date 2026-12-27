@@ -1986,3 +1986,17 @@ func TestConnectRefusedWhileTheStoreFails(t *testing.T) {
 		t.Fatalf("got %v, %v", res, err)
 	}
 }
+
+// A closed account's browser is neither connected nor stored.
+func TestConnectRefusedForAClosedAccount(t *testing.T) {
+	store := newMemStore()
+	r := newRig(t, store, func(h *Handler) { h.Closed = func(userID int64) bool { return userID == testUser } })
+	res, err := http.Get("http" + strings.TrimPrefix(r.url, "ws") + "/?ticket=good&browser=b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden || r.hub.Online(testUser, "b1") {
+		t.Errorf("status = %d, online %v", res.StatusCode, r.hub.Online(testUser, "b1"))
+	}
+}

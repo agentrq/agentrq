@@ -1120,7 +1120,7 @@ func New(cfg Config) (*App, error) {
 	// The browser's terminal socket, on the mux for the same hijacking reason.
 	mux.Handle("/api/v1/sessions/{id}/terminal", &machine.ViewerHandler{
 		Relay:   machineRelay,
-		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn, Allowed: access.TerminalAllowed(checker, authn)},
+		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn, Allowed: access.TerminalAllowed(checker, authn), Closed: closed.Closed},
 		KeptOut: access.OrClosed(access.KeptOut(authn, crudCtrl), closed),
 		SessionID: func(r *http.Request) uint64 {
 			return uint64(monoflake.IDFromBase62(r.PathValue("id")).Int64())
@@ -1137,6 +1137,7 @@ func New(cfg Config) (*App, error) {
 		Hub:       siteHub,
 		Store:     siteshare.Store{Repo: repo, IDs: ids},
 		Auth:      browserTicketAuth(tokenSvc),
+		Closed:    closed.Closed,
 		KeptOut:   access.OrClosed(access.KeptOut(authn, crudCtrl), closed),
 		OnShare:   countSiteShare(crudCtrl, true),
 		OnUnshare: countSiteShare(crudCtrl, false),

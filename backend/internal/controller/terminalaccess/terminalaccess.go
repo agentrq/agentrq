@@ -34,6 +34,9 @@ type Lookup struct {
 	// machineID, and answers the watch an open terminal keeps; nil without an
 	// add-on that decides.
 	Allowed func(r *http.Request, who auth.Identity, workspaceID, machineID int64) (machine.Watch, error)
+	// Closed is whether an account is closed, which opens no terminal, not by
+	// a ticket made while it was open either. nil closes nobody.
+	Closed func(userID int64) bool
 }
 
 // viewer is the base62 id of who is asking, by whichever of the two credentials the
@@ -79,6 +82,9 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 	userID := monoflake.IDFromBase62(viewer).Int64()
 	if userID == 0 {
 		return machine.Attachment{}, fmt.Errorf("app: unreadable subject")
+	}
+	if l.Closed != nil && l.Closed(userID) {
+		return machine.Attachment{}, fmt.Errorf("app: the account is closed")
 	}
 
 	// Scoped to the user by the query itself rather than by a check after it.

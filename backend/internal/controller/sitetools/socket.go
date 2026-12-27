@@ -81,6 +81,9 @@ type Handler struct {
 	Auth      func(r *http.Request) (userID int64, err error)
 	OnShare   func(userID, workspaceID int64, origin string)
 	OnUnshare func(userID, workspaceID int64, origin string)
+	// Closed is whether an account is closed, whose browser is not connected.
+	// Optional.
+	Closed func(userID int64) bool
 	// KeptOut closes its channel once a person with a browser connected may no
 	// longer be here, which closes the socket. Optional.
 	KeptOut func(ctx context.Context, userID int64) <-chan struct{}
@@ -174,6 +177,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	userID, err := h.Auth(r)
 	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	// Asked before anything is stored or sent: its ticket may be from before.
+	if h.Closed != nil && h.Closed(userID) {
+		http.Error(w, "the account is closed", http.StatusForbidden)
 		return
 	}
 	browserID := r.URL.Query().Get("browser")
