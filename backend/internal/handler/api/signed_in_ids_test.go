@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -33,6 +35,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -287,6 +290,7 @@ func (m idMCP) Get(_ int64, userID string) workspaceServer {
 	m.seen.note(userID)
 	return idWorkspaceServer{}
 }
+func (idMCP) Delete(int64)                                     {}
 func (idMCP) Remove(int64)                                     {}
 func (idMCP) IsAgentConnected(int64) bool                      { return false }
 func (idMCP) IsAgentConnectedAs(int64, string) bool            { return false }
@@ -332,37 +336,11 @@ func (idWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, s
 	return false
 }
 
-// idServer is the server's own signed-in routes, over a real database in
-// which the account owns a workspace, a task, a machine and a session and the
-// person owns nothing, with a person signed in who works on that account.
-func idServer(t *testing.T) (*fiber.App, *seenIDs) {
+// idServer is the server's own signed-in routes over db, with a person signed
+// in who works on another account.
+func idServer(t *testing.T, db *gorm.DB) (*fiber.App, *seenIDs) {
 	t.Helper()
 	seen := &seenIDs{}
-
-	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	conn, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = conn.Close() })
-	if err := db.AutoMigrate(model.Migrated()...); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	now := time.Now()
-	for _, row := range []any{
-		&model.Workspace{ID: seededWorkspace, UserID: accountNumber, Name: "seeded", CreatedAt: now, UpdatedAt: now},
-		&model.Task{ID: seededTask, UserID: accountNumber, WorkspaceID: seededWorkspace, Title: "seeded", Status: "notstarted", Assignee: "human", CreatedBy: "human", CreatedAt: now, UpdatedAt: now},
-		&model.Machine{ID: seededMachine, UserID: accountNumber, Name: "seeded", TokenHash: "hash", Enabled: true, CreatedAt: now, UpdatedAt: now},
-		&model.Session{ID: seededSession, UserID: accountNumber, MachineID: seededMachine, WorkspaceID: seededWorkspace, Kind: "claude-code", Status: "running", CreatedAt: now, UpdatedAt: now},
-	} {
-		if err := db.Create(row).Error; err != nil {
-			t.Fatalf("seeding %T: %v", row, err)
-		}
-	}
 	note := func(tx *gorm.DB) { seen.note(tx.Statement.Vars...) }
 	cb := db.Callback()
 	for name, err := range map[string]error{
@@ -426,6 +404,76 @@ type idDB struct{ db *gorm.DB }
 
 func (d *idDB) Conn(ctx context.Context) *gorm.DB { return d.db.WithContext(ctx) }
 func (d *idDB) Close(context.Context)             {}
+
+// idDatabases are the databases the routes are walked over: SQLite, and
+// Postgres where AGENTRQ_TEST_POSTGRES_DSN names a server.
+func idDatabases(t *testing.T) map[string]gorm.Dialector {
+	t.Helper()
+	out := map[string]gorm.Dialector{"sqlite": sqlite.Open("file::memory:")}
+	server := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN")
+	if server == "" {
+		return out
+	}
+	admin, err := gorm.Open(postgres.Open(server), dbconn.GormConfig())
+	if err != nil {
+		t.Fatalf("open postgres: %v", err)
+	}
+	name := fmt.Sprintf("signed_in_ids_%d", time.Now().UnixNano())
+	if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {
+		t.Fatalf("create database: %v", err)
+	}
+	t.Cleanup(func() {
+		admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)")
+		if conn, err := admin.DB(); err == nil {
+			_ = conn.Close()
+		}
+	})
+	out["postgres"] = postgres.Open(server + " dbname=" + name)
+	return out
+}
+
+func openIDDatabase(t *testing.T, dialector gorm.Dialector) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(dialector, dbconn.GormConfig())
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One connection: SQLite's memory database is one connection's.
+	conn.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := db.AutoMigrate(model.Migrated()...); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return db
+}
+
+// seedIDs empties db, then gives the account a workspace, a task, a machine
+// and a session; the person owns nothing.
+func seedIDs(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	all := model.Migrated()
+	slices.Reverse(all)
+	for _, m := range all {
+		if err := db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(m).Error; err != nil {
+			t.Fatalf("emptying %T: %v", m, err)
+		}
+	}
+	now := time.Now()
+	for _, row := range []any{
+		&model.Workspace{ID: seededWorkspace, UserID: accountNumber, Name: "seeded", CreatedAt: now, UpdatedAt: now},
+		&model.Task{ID: seededTask, UserID: accountNumber, WorkspaceID: seededWorkspace, Title: "seeded", Status: "notstarted", Assignee: "human", CreatedBy: "human", CreatedAt: now, UpdatedAt: now},
+		&model.Machine{ID: seededMachine, UserID: accountNumber, Name: "seeded", TokenHash: "hash", Enabled: true, CreatedAt: now, UpdatedAt: now},
+		&model.Session{ID: seededSession, UserID: accountNumber, MachineID: seededMachine, WorkspaceID: seededWorkspace, Kind: "claude-code", Status: "running", CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatalf("seeding %T: %v", row, err)
+		}
+	}
+}
 
 // idCase is one route: whose id it works by, the body it needs to get that
 // far, and its query.
@@ -603,7 +651,13 @@ var idCases = map[string]idCase{
 // works on another account, and checks which of the two ids it used. A route
 // with no case here fails, so a new one has to say which it is.
 func TestEveryRouteWorksByThePersonOrTheAccount(t *testing.T) {
-	app, _ := idServer(t)
+	for name, dialector := range idDatabases(t) {
+		t.Run(name, func(t *testing.T) { walkIDRoutes(t, openIDDatabase(t, dialector)) })
+	}
+}
+
+func walkIDRoutes(t *testing.T, db *gorm.DB) {
+	app, seen := idServer(t, db)
 
 	ids := strings.NewReplacer(
 		"{W}", monoflake.ID(seededWorkspace).String(),
@@ -629,8 +683,9 @@ func TestEveryRouteWorksByThePersonOrTheAccount(t *testing.T) {
 			t.Errorf("%s has no case in idCases: does it work by the person or the account?", route)
 			continue
 		}
-		// A server of its own: one route deletes what another reads.
-		app, seen := idServer(t)
+		// Seeded anew: one route deletes what another reads.
+		seedIDs(t, db)
+		seen.take()
 		method, path, _ := strings.Cut(route, " ")
 		req := httptest.NewRequest(method, "/api/v1"+fillPath(path)+ids.Replace(tc.query), strings.NewReader(ids.Replace(tc.body)))
 		if tc.body != "" {

@@ -130,6 +130,8 @@ jobs:
           go test ./internal/repository/accounts/ ./addon/addontest/
           # The server started in a test, as an add-on's tests start it.
           go test ./addon/servertest/
+          # Every signed-in route, by the person's id or the account's.
+          go test ./internal/handler/api/ -run TestEveryRouteWorksByThePersonOrTheAccount
         working-directory: backend
         env:
           AGENTRQ_TEST_POSTGRES_DSN: host=localhost port=5432 user=postgres password=postgres dbname=agentrq sslmode=disable
