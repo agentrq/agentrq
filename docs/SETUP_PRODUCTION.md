@@ -641,7 +641,11 @@ orchestrator's termination grace period.
 
 After the delay, live-update and agent event streams are ended, so their
 clients reconnect to another instance at once. Other requests get up to 15
-seconds to finish, and emails already queued are sent, before the process exits.
+seconds to finish, then background work and queued events, such as emails, get
+up to 15 more, before the process exits. Set the platform's stop limit (Docker's
+`stop_grace_period`, ECS's `stopTimeout`, Kubernetes'
+`terminationGracePeriodSeconds`) to at least the drain delay plus 30 seconds: a
+process killed sooner leaves that work undone.
 
 ### A database outage in cluster mode
 
@@ -806,14 +810,19 @@ gzip -c agentrq-hook-github_1.0.0.wasm | curl -s "$AGENTRQ_BASE_URL/admin/v1/hoo
 The admin chooses the license the server runs under, on the first admin page after
 signing in at `/admin`: until then every admin page opens that setup step, and the
 server runs under the GNU AGPLv3. It can be changed later on the Config page's License
-tab. A save takes effect at once on the instance that took it; the others take it when
-they restart.
+tab. A save takes effect at once on the instance that took it, and within a few seconds
+on the others; add-ons keep the key they started with until a restart.
 
 A licensed edition needs a key that holds. Once its key expires, every user sees a
 banner for 7 days, and then the server locks: users see a locked page, the API and
 agents' MCP calls are refused, and only the admin pages work. A key that is missing, not
 genuine, or for another host locks at once. Your data is kept, and saving a key that
 holds on the admin's License tab unlocks the server straight away.
+
+A server with more people than its key allows, after a key for fewer is saved or when two
+take the last place at once, warns everybody and removes nobody. The admin pages say how
+many there are and how many the key allows; only new accounts are refused until a key for
+more people is saved or accounts are removed.
 
 | Variable | Default | Description |
 |---|---|---|

@@ -38,7 +38,7 @@ func patchTaskTitle(t *testing.T, body string, rename func(ctx context.Context, 
 	t.Helper()
 	userID := monoflake.ID(100).String()
 	bus := eventbus.New()
-	events := bus.Subscribe(1, userID)
+	events := bus.Subscribe(1, userID, userID)
 	h := &handler{crud: &mockCrudUpdateTaskTitle{updateTaskTitleFunc: rename}, bus: bus}
 
 	app := fiber.New()

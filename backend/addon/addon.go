@@ -194,7 +194,8 @@ type Host struct {
 	SendFile func(c fiber.Ctx, f File) error
 	// Events sends the server's events, as this instance makes them, until
 	// ctx ends; the channel is closed then. Read it without pause: an event
-	// the add-on is too slow to take is dropped.
+	// the add-on is too slow to take is dropped. The add-on's Stop waits for
+	// its reader, which may still be busy when the channel closes.
 	Events func(ctx context.Context) (<-chan Event, error)
 	// Snapshot is the resource an event is about, as the REST API returns
 	// it, under its key in an event's data: task, message, workspace,
@@ -394,6 +395,21 @@ type Parts struct {
 	// Routes registers routes on the signed-in /api/v1 router. Name each with
 	// its scope, as in r.Get(path, h).Name("project:read").
 	Routes func(r fiber.Router)
+	// PublicRoutes registers routes that need no sign-in, on a router at
+	// /api/v1/public/addons/<Name>, for requests from outside that prove who
+	// sent them, such as by a signature. The route checks that proof itself,
+	// over c.BodyRaw(), before it does anything.
+	//
+	// Nothing of a session reaches it: the request's cookies are removed, as
+	// is an Authorization that holds a bearer, or a credential with no scheme,
+	// whatever it says, and Host.PersonID and Host.AccountID are empty. A body
+	// over 1 MiB is refused with 413 and an encoded one with 415, and the
+	// server's rate limits count the request as any other. Its audit lines name
+	// an outside service. With the add-on off, the path is not found. In
+	// cluster mode any instance may answer, whichever account the request is
+	// about: make a task with Host.CreateTask here, not Host.PostTask, which
+	// offers it to the agent from the instance it runs on.
+	PublicRoutes func(r fiber.Router)
 	// AdminRoutes registers routes for the add-on's pages of the admin pages,
 	// on a router at /admin/v1/addons/<Name> that only a signed-in admin
 	// reaches. An admin is no account: Host.PersonID is the admin's id there,

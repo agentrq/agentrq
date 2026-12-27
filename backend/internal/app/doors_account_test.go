@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -107,6 +108,28 @@ func TestAStreamListensToTheAccountAPersonWorksOn(t *testing.T) {
 		if time.Now().After(until) {
 			t.Fatal("the account's stream is still subscribed")
 		}
+	}
+}
+
+// Deleting the person ends their stream of another account, though the account
+// stays.
+func TestAStreamOfAnotherAccountEndsWithThePerson(t *testing.T) {
+	tokens := newTestTokenService(t)
+	person, account := monoflake.ID(5).String(), monoflake.ID(9).String()
+	bus := eventbus.New()
+	srv := httptest.NewServer(eventsHandler(nil, bus, onAccount{auth.NewAuthenticator(tokens), person, account, nil}, tokens))
+	defer srv.Close()
+	resp, cancel, _ := connect(t, srv, "/", newTestToken(t, tokens, person), 5*time.Second)
+	defer cancel()
+	defer resp.Body.Close()
+	for until := time.Now().Add(5 * time.Second); !bus.UserSubscribed(account); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("never subscribed")
+		}
+	}
+	bus.CloseUser(person)
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Errorf("the stream did not end: %v", err)
 	}
 }
 

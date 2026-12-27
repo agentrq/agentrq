@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/service/recovery/recoverytest"
@@ -27,10 +28,10 @@ func TestAPanicHandlingASlackRequestIsRecovered(t *testing.T) {
 		}
 	}
 	recoverytest.Want(t, "[slack/events] handling an event", func() {
-		post(eventsHandler(acceptAll{}, nil, nil), "application/json", `{"type":"event_callback"}`)
+		post(eventsHandler(acceptAll{}, nil, nil, &sync.WaitGroup{}), "application/json", `{"type":"event_callback"}`)
 	})
 	recoverytest.Want(t, "[slack/interactions] handling an action", func() {
-		post(interactionsHandler(acceptAll{}, nil), "application/x-www-form-urlencoded",
+		post(interactionsHandler(acceptAll{}, nil, &sync.WaitGroup{}), "application/x-www-form-urlencoded",
 			url.Values{"payload": {`{"type":"block_actions","actions":[{"action_id":"` + approvalPrefix + `x"}]}`}}.Encode())
 	})
 }

@@ -172,7 +172,7 @@ func TestFlushActivity_AfterTheEngineEnded(t *testing.T) {
 	tc := s.proj.rememberCall(toolCallUpdate{ToolCallID: "c1", Kind: &kind})
 	s.proj.setRow("c1", 100)
 	tc.activity.timer = time.NewTimer(time.Hour)
-	e.flushActivity(s, "c1")
+	e.flushActivity(s, "c1", tc.activity)
 	if got := rec.streamed(); len(got) != 0 {
 		t.Fatalf("streamed %+v after the engine ended, want nothing", got)
 	}
@@ -187,7 +187,7 @@ func TestFlushActivity_AfterTheTurnEnded(t *testing.T) {
 	tc := s.proj.rememberCall(toolCallUpdate{ToolCallID: "c1", Kind: &kind})
 	s.proj.setRow("c1", 100)
 	tc.activity.timer = time.NewTimer(time.Hour)
-	e.flushActivity(s, "c1")
+	e.flushActivity(s, "c1", tc.activity)
 	if got := rec.streamed(); len(got) != 0 {
 		t.Fatalf("streamed %+v with no task, want nothing", got)
 	}

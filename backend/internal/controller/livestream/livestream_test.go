@@ -45,8 +45,8 @@ func TestPublishWorkspaceListChange(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			bus := eventbus.New()
-			mine := bus.Subscribe(0, monoflake.ID(owner).String())
-			theirs := bus.Subscribe(0, monoflake.ID(other).String())
+			mine := bus.Subscribe(0, monoflake.ID(owner).String(), monoflake.ID(owner).String())
+			theirs := bus.Subscribe(0, monoflake.ID(other).String(), monoflake.ID(other).String())
 			tc.ev.UserID, tc.ev.WorkspaceID, tc.ev.ResourceID = owner, workspace, workspace
 
 			if got := publishWorkspaceListChange(bus, tc.ev); got != tc.handled {
@@ -142,7 +142,7 @@ func TestForwardCRUDEvent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bus := eventbus.New()
-			ch := bus.Subscribe(0, monoflake.ID(memUser).String())
+			ch := bus.Subscribe(0, monoflake.ID(memUser).String(), monoflake.ID(memUser).String())
 
 			ForwardCRUDEvent(context.Background(), repo, nil, bus, tc.ev)
 
@@ -218,7 +218,7 @@ func TestForwardCRUDEvent_NamesEachReply(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bus := eventbus.New()
-			ch := bus.Subscribe(0, monoflake.ID(memUser).String())
+			ch := bus.Subscribe(0, monoflake.ID(memUser).String(), monoflake.ID(memUser).String())
 
 			ForwardCRUDEvent(context.Background(), repo, tc.agents, bus, entity.CRUDEvent{WorkspaceID: memParent, UserID: memUser, ResourceType: entity.ResourceMessage, Action: entity.ActionMessageCreate, ResourceID: answered})
 
@@ -290,7 +290,7 @@ func TestForwardCRUDEvent_NamesTheAgent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bus := eventbus.New()
-			ch := bus.Subscribe(0, monoflake.ID(memUser).String())
+			ch := bus.Subscribe(0, monoflake.ID(memUser).String(), monoflake.ID(memUser).String())
 
 			ForwardCRUDEvent(context.Background(), repo, tc.agents, bus, entity.CRUDEvent{WorkspaceID: memParent, UserID: memUser, ResourceType: entity.ResourceTask, Action: entity.ActionTaskUpdate, ResourceID: task})
 
