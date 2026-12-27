@@ -71,3 +71,29 @@ func TestAnOlderOngoingTaskStillCounts(t *testing.T) {
 		t.Errorf("the ongoing task itself: %v", err)
 	}
 }
+
+// A lookup that fails does not say that nothing is ongoing.
+func TestAFailedOngoingLookupRefusesTheChange(t *testing.T) {
+	lost := errors.New("connection lost")
+	for name, run := range map[string]func(e *testEnv) error{
+		"a status change": func(e *testEnv) error {
+			_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{WorkspaceID: 1, TaskID: 10, Status: "ongoing", UserID: testUserIDStr})
+			return err
+		},
+		"an approval": func(e *testEnv) error {
+			_, err := e.controller.RespondToTask(context.Background(), entity.RespondToTaskRequest{WorkspaceID: 1, TaskID: 10, Action: "allow", UserID: testUserIDStr})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestController(t)
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil).AnyTimes()
+			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "notstarted", Assignee: "agent"}, nil).AnyTimes()
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "notstarted", Assignee: "agent"}, nil).AnyTimes()
+			e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return(nil, lost)
+			if err := run(e); !errors.Is(err, lost) {
+				t.Errorf("got %v", err)
+			}
+		})
+	}
+}

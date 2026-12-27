@@ -606,8 +606,8 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		}
 		// Enforce single ongoing task per workspace
 		uid := monoflake.IDFromBase62(req.UserID).Int64()
-		if c.anotherOngoing(ctx, req.WorkspaceID, req.TaskID, uid) {
-			return nil, entity.ErrAnotherTaskOngoing
+		if err := c.anotherOngoing(ctx, req.WorkspaceID, req.TaskID, uid); err != nil {
+			return nil, err
 		}
 		m.Status = "ongoing"
 		changed = append(changed, "Status")
@@ -794,8 +794,8 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	if req.Status == "ongoing" {
 		// Enforce single ongoing task per workspace
 		uid := monoflake.IDFromBase62(req.UserID).Int64()
-		if c.anotherOngoing(ctx, req.WorkspaceID, req.TaskID, uid) {
-			return nil, entity.ErrAnotherTaskOngoing
+		if err := c.anotherOngoing(ctx, req.WorkspaceID, req.TaskID, uid); err != nil {
+			return nil, err
 		}
 	}
 
@@ -1477,12 +1477,14 @@ var ValidTaskResponseActions = []string{
 	"text",
 }
 
-// anotherOngoing reports whether the workspace has an ongoing task other than
-// taskID. It asks for ongoing tasks alone: a list of every task holds only the
-// newest 100.
-func (c *controller) anotherOngoing(ctx context.Context, workspaceID, taskID, uid int64) bool {
+// anotherOngoing refuses taskID while another task of the workspace is ongoing.
+// It lists ongoing tasks alone: a list of every task holds only the newest 100.
+func (c *controller) anotherOngoing(ctx context.Context, workspaceID, taskID, uid int64) error {
 	tasks, err := c.repository.ListTasks(ctx, base.TaskFilter{WorkspaceID: workspaceID, Status: []string{"ongoing"}, Limit: 2}, uid)
-	return err == nil && slices.ContainsFunc(tasks, func(t model.Task) bool { return t.ID != taskID })
+	if err == nil && slices.ContainsFunc(tasks, func(t model.Task) bool { return t.ID != taskID }) {
+		return entity.ErrAnotherTaskOngoing
+	}
+	return err
 }
 
 func isValidTaskStatus(status string) bool {

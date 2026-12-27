@@ -817,9 +817,8 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 
 	if c.mcp != nil && resp != nil {
 		shouldNotifyMCP := true
-		// Each asked for by its status: a list of every task holds only the
-		// newest 100. Two rows, as one of them may be the new task. A list
-		// that fails holds nothing back.
+		// Asked by status, as a list of every task holds only the newest 100;
+		// two rows, one perhaps the new task. A failed list holds nothing back.
 		for _, busy := range []base.TaskFilter{
 			{Status: []string{"ongoing"}},
 			{Status: []string{"notstarted"}, Assignee: "agent"},
