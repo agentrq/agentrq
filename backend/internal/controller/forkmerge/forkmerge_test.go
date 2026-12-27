@@ -347,6 +347,48 @@ func TestMerge_AgentDoesNotStop(t *testing.T) {
 	}
 }
 
+// A daemon that says it could not stop the agent stops the merge with why, and
+// one whose answer cannot be read is still waited on.
+func TestMerge_AgentCouldNotBeStopped(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reply wire.Op
+		want  string
+	}{
+		"said why":   {wire.OpStopResult, "could not be stopped: kill: permission denied"},
+		"unreadable": {wire.OpError, "has not stopped yet"},
+	} {
+		c := &fakeCrud{session: forkSession(), status: machinectrl.SessionRunning, machineOK: true}
+		reg := machinectrl.NewRegistry("pod-a")
+		d := &replyingDaemon{killingDaemon: killingDaemon{crud: c}, reg: reg, reply: tc.reply}
+		reg.Add(machineID, d)
+		reg.SetCapabilities(machineID, d, []string{wire.CapabilityStopResult})
+
+		_, err := merger(c, reg, &servers{}, 30*time.Millisecond).Merge(context.Background(), request())
+		if err == nil || !errors.Is(err, entity.ErrForkAgentRunning) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if c.got() != "check,kill" {
+			t.Errorf("%s: steps = %v, nothing may move", name, c.steps)
+		}
+	}
+}
+
+// replyingDaemon answers a kill with reply.
+type replyingDaemon struct {
+	killingDaemon
+	reg   *machinectrl.Registry
+	reply wire.Op
+}
+
+func (d *replyingDaemon) Send(fr wire.Frame) error {
+	ctl, err := wire.ParseControl(fr)
+	if err != nil {
+		return err
+	}
+	go d.reg.Deliver(wire.Control{ID: ctl.ID, Op: d.reply, Body: []byte(`{"error":"kill: permission denied"}`)})
+	return d.killingDaemon.Send(fr)
+}
+
 // The session row cannot be read back: the merge stops there.
 func TestMerge_SessionUnreadable(t *testing.T) {
 	c := &fakeCrud{session: forkSession(), sessErr: errors.New("database unavailable"), machineOK: true}

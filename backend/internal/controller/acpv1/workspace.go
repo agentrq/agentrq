@@ -88,6 +88,13 @@ type Workspace interface {
 	// question, whose card AskHuman then waits on.
 	TakenRequest(ctx context.Context, linkID string, t agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(id string)) (id, behavior string)
 	TakenQuestion(ctx context.Context, t agentlink.CutTurn, q agentlink.Question) *agentlink.TakenQuestion
+	// AnswerNow is what a person's answer to the link's request or question
+	// comes to now, asked before one the agent may not have is sent again;
+	// false for one that stands as it was given. AgentHasAnswer records that
+	// the agent has it, AgentLeftRequest that it withdrew the request first.
+	AnswerNow(ctx context.Context, linkID, requestID string) (behavior string, ok bool)
+	AgentHasAnswer(ctx context.Context, linkID, requestID string)
+	AgentLeftRequest(ctx context.Context, linkID, requestID string)
 	// LeaveTurn lets go of a turn that goes on elsewhere, before the detach.
 	LeaveTurn(linkID string, taskID int64)
 	// CloseCutTurn closes the cards of a cut turn nobody takes over, and with
@@ -96,6 +103,11 @@ type Workspace interface {
 	// CloseLeftTurns closes the turns marked in the workspace that no agent
 	// here runs or is to carry on.
 	CloseLeftTurns(ctx context.Context)
+	// AgentHasMessages records that the task's agent has these messages of the
+	// person's.
+	AgentHasMessages(ctx context.Context, taskID int64, ids []int64)
+	// AgentReadsMessages tells the page so, and has them wait on.
+	AgentReadsMessages(taskID int64, ids []int64)
 	// WrittenSince is what the person wrote in the task between two times.
 	WrittenSince(ctx context.Context, taskID int64, after, until time.Time) ([]agentlink.Message, error)
 	CutAgentTurns(ctx context.Context, linkID, agent string) ([]agentlink.CutTurn, error)

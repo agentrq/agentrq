@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,8 +21,13 @@ func TestWorkspaceMCP_Workspace(t *testing.T) {
 	// one in a status they leave out.
 	for status, n := range map[string]int{"notstarted": 1, "ongoing": 1, "completed": 2, "rejected": 1, "blocked": 1, "cron": 1} {
 		for range n {
-			id := monoflake.ID(env.create(t, map[string]any{"title": status, "body": "Counted"})).String()
-			if status != "notstarted" {
+			task := map[string]any{"title": status, "body": "Counted"}
+			// A task is scheduled when it is made, never by its status.
+			if status == "cron" {
+				task["cronSchedule"] = "0 9 * * *"
+			}
+			id := monoflake.ID(env.create(t, task)).String()
+			if status != "notstarted" && status != "cron" {
 				if text, refused := env.agent.tool("task", "updateStatus", map[string]any{"taskId": id, "status": status}); refused {
 					t.Fatal(text)
 				}
@@ -56,7 +62,7 @@ func TestWorkspaceMCP_PublishEventStoresItsTasks(t *testing.T) {
 	if _, err := env.repo.CreateWorkflow(ctx, model.Workflow{ID: workflowID, UserID: pinUserID, Name: "flow", StartEventID: eventID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 4_300_020, WorkflowID: workflowID, EventID: eventID, UserID: pinUserID, WorkspaceID: pinWorkspaceID, Title: "step", Body: "{{EVENT_PAYLOAD}}", Assignee: "human"}); err != nil {
+	if _, err := env.repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 4_300_020, WorkflowID: workflowID, EventID: eventID, UserID: pinUserID, WorkspaceID: pinWorkspaceID, Title: "step", Body: "{{EVENT_PAYLOAD}}", Assignee: "human"}, func([]model.WorkflowStep) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.repo.CreateTask(ctx, model.Task{ID: runID, WorkspaceID: pinWorkspaceID, UserID: pinUserID, Status: "ongoing", Assignee: "agent", Title: "run", WorkflowID: workflowID, WorkflowDepth: 1}); err != nil {
@@ -113,8 +119,8 @@ func TestWorkspaceMCP_Memory(t *testing.T) {
 	}
 }
 
-// An archived workspace's agent reads its tasks but changes none of them;
-// its memory is not held back.
+// An archived workspace's agent reads its tasks and memory, and changes
+// neither.
 func TestWorkspaceMCP_ArchivedWorkspace(t *testing.T) {
 	archived := time.Now()
 	env := newPinEnv(t, "claude-code", func(w *model.Workspace) { w.ArchivedAt = &archived })
@@ -146,7 +152,29 @@ func TestWorkspaceMCP_ArchivedWorkspace(t *testing.T) {
 	if text, refused := env.agent.tool("task", "get", map[string]any{"taskId": id}); text != "Task details:\nID: "+id+"\nStatus: notstarted\nDetails: Left as it was" || refused {
 		t.Errorf("get answered %q (refused: %v)", text, refused)
 	}
-	if text, refused := env.agent.tool("memory", "save", map[string]any{"name": "notes.md", "content": "Kept"}); text != `Saved "notes.md" (4 bytes), now at version 1.` || refused {
+	if text, refused := env.agent.tool("memory", "save", map[string]any{"name": "notes.md", "content": "Kept"}); text != `failed to save memory "notes.md": workspace is archived and read-only` || !refused {
 		t.Errorf("memory save answered %q (refused: %v)", text, refused)
+	}
+	if text, refused := env.agent.tool("memory", "load", map[string]any{"name": "notes.md"}); refused {
+		t.Errorf("memory load answered %q (refused)", text)
+	}
+}
+
+// The statistics count every task, not only the newest 100.
+func TestWorkspaceMCP_WorkspaceCountsEveryTask(t *testing.T) {
+	env := newPinEnv(t, "claude-code")
+	old := time.Now().Add(-time.Hour)
+	for i := range int64(102) {
+		status, at := "notstarted", time.Now()
+		if i == 0 {
+			status, at = "ongoing", old
+		}
+		if _, err := env.repo.CreateTask(context.Background(), model.Task{ID: 4_300_000 + i, CreatedAt: at, WorkspaceID: pinWorkspaceID, UserID: pinUserID, CreatedBy: "human", Assignee: "agent", Status: status, Title: "Counted", Body: "Counted"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := "Task Statistics:\n- Not Started: 101\n- Ongoing: 1\n"
+	if text, refused := env.agent.tool("workspace", "get", nil); !strings.Contains(text, want) || refused {
+		t.Errorf("get answered\n%s\n(refused: %v), want it to hold\n%s", text, refused, want)
 	}
 }

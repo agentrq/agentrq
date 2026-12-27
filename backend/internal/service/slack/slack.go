@@ -31,6 +31,10 @@ const responseHost = "hooks.slack.com"
 // respondTimeout is how long that answer may take; Slack's URL needs no token.
 const respondTimeout = 10 * time.Second
 
+// postTimeout bounds a post: Slack's client has no limit of its own, and one
+// that never answers would hold its caller for good.
+var postTimeout = 10 * time.Second
+
 const (
 	errResponseURL err = "slack: not a response URL of Slack's"
 	errDisabled    err = "slack: service disabled"
@@ -77,11 +81,23 @@ type Service interface {
 	// threadTS, if the message was in one.
 	Respond(ctx context.Context, responseURL, threadTS, text string) error
 
+	// DownloadFile reads a file Slack keeps, at most maxBytes of it, with the
+	// bot token. An address that is not Slack's file host is ErrNotFileHost, a
+	// longer file ErrFileTooLarge. A redirect off the host is not followed.
+	DownloadFile(ctx context.Context, token, fileURL string, maxBytes int64) ([]byte, error)
+
 	// OAuth v2 Flow
 	ExchangeCode(ctx context.Context, code string, redirectURI string) (Installation, error)
 	// TeamOf is the team a bot token is of, as Installation has it, and that
 	// team's organisation.
 	TeamOf(ctx context.Context, token string) (teamID, enterpriseID string, err error)
+	// OrganisationTeams are the workspaces of its organisation that an
+	// organisation-wide install's token is approved for.
+	OrganisationTeams(ctx context.Context, token string) ([]string, error)
+	// PostEphemeral posts text in the thread for userID alone.
+	PostEphemeral(ctx context.Context, token, channelID, userID, threadTS, text string) error
+	// RevokeToken ends a bot token at Slack; its bot leaves its channels.
+	RevokeToken(ctx context.Context, token string) error
 
 	// Security
 	VerifyRequest(r *http.Request, body []byte) error
@@ -89,6 +105,8 @@ type Service interface {
 
 type service struct {
 	cfg Config
+	// files carries the requests for files; nil is http.DefaultTransport.
+	files http.RoundTripper
 }
 
 // New returns a new Slack Service. When Slack is disabled the service
@@ -219,6 +237,41 @@ func (s *service) PostThreadReply(ctx context.Context, token, channelID, threadT
 	return ts, nil
 }
 
+func (s *service) PostEphemeral(ctx context.Context, token, channelID, userID, threadTS, text string) error {
+	if !s.IsEnabled() {
+		return errDisabled
+	}
+	ctx, cancel := context.WithTimeout(ctx, postTimeout)
+	defer cancel()
+	_, err := slackapi.New(token).PostEphemeralContext(ctx, channelID, userID,
+		slackapi.MsgOptionText(text, false), slackapi.MsgOptionTS(threadTS))
+	if err != nil {
+		return fmt.Errorf("slack: post for one person in %s: %w", channelID, err)
+	}
+	return nil
+}
+
+func (s *service) OrganisationTeams(ctx context.Context, token string) ([]string, error) {
+	if !s.IsEnabled() {
+		return nil, errDisabled
+	}
+	client := slackapi.New(token)
+	var ids []string
+	for cursor := ""; ; {
+		teams, next, err := client.ListTeamsContext(ctx, slackapi.ListTeamsParameters{Cursor: cursor})
+		if err != nil {
+			return nil, fmt.Errorf("slack: list the organisation's teams: %w", err)
+		}
+		for _, t := range teams {
+			ids = append(ids, t.ID)
+		}
+		if next == "" {
+			return ids, nil
+		}
+		cursor = next
+	}
+}
+
 // UpdateMessage replaces the blocks of an existing message.
 func (s *service) UpdateMessage(ctx context.Context, token, channelID, ts string, blocks []slackapi.Block) error {
 	if !s.IsEnabled() {
@@ -294,6 +347,31 @@ func (s *service) TeamOf(ctx context.Context, token string) (string, string, err
 		return "", "", errNoTeam
 	}
 	return team, resp.EnterpriseID, nil
+}
+
+func (s *service) RevokeToken(ctx context.Context, token string) error {
+	if !s.IsEnabled() {
+		return errDisabled
+	}
+	if _, err := slackapi.New(token).SendAuthRevokeContext(ctx, token); err != nil {
+		return fmt.Errorf("slack: auth revoke: %w", err)
+	}
+	return nil
+}
+
+// IsTokenDead reports whether err is Slack saying the token it was asked with
+// works no more, and never will.
+func IsTokenDead(err error) bool {
+	return err != nil && (strings.Contains(err.Error(), "token_revoked") || strings.Contains(err.Error(), "account_inactive"))
+}
+
+// RetryAfter is how long Slack asks to wait, when err is its rate limit.
+func RetryAfter(err error) (time.Duration, bool) {
+	var limited *slackapi.RateLimitedError
+	if errors.As(err, &limited) {
+		return limited.RetryAfter, true
+	}
+	return 0, false
 }
 
 // VerifyRequest validates a Slack webhook request using HMAC-SHA256.
@@ -389,29 +467,89 @@ func BuildSystemMessageBlocks(text string) []slackapi.Block {
 // their value.
 const PermissionButtonOfCard = "card"
 
-// BuildPermissionRequestBlocks builds blocks for an MCP tool permission request
-// with Allow / Deny buttons, which name the message cardID that shows it. The
-// agent's own request id is not in them: it may be longer than Slack takes.
-func BuildPermissionRequestBlocks(workspaceID, taskID, cardID, toolDesc string) []slackapi.Block {
-	return []slackapi.Block{
-		slackapi.NewSectionBlock(
-			slackapi.NewTextBlockObject(slackapi.MarkdownType,
-				fmt.Sprintf("🔧 *Tool Call Request:* %s", escapeMarkdown(toolDesc)), false, false),
-			nil, nil,
-		),
-		slackapi.NewActionBlock("",
-			slackapi.NewButtonBlockElement(
-				fmt.Sprintf("task_permission:%s:%s:%s:allow", workspaceID, taskID, cardID),
-				PermissionButtonOfCard,
-				slackapi.NewTextBlockObject(slackapi.PlainTextType, "✅ Allow", true, false),
-			),
-			slackapi.NewButtonBlockElement(
-				fmt.Sprintf("task_permission:%s:%s:%s:deny", workspaceID, taskID, cardID),
-				PermissionButtonOfCard,
-				slackapi.NewTextBlockObject(slackapi.PlainTextType, "❌ Deny", true, false),
-			),
-		),
+// InputShown is the block_id of the buttons under a request's whole input. Not
+// their value: a server of before it takes any but PermissionButtonOfCard for a
+// request id.
+const InputShown = "input_shown"
+
+// PermissionRequest is a permission card as its message shows it.
+type PermissionRequest struct {
+	WorkspaceID, TaskID string
+	CardID              string // the message that shows it, which its buttons name
+	TaskURL             string
+	Tool                string
+	Label, Main         string // the command, path or address, and which it is
+	Args                string
+	Agent               string // the agent's own words
+	// Whole says that all of the input is in Main and Args. Allow is offered
+	// then alone; otherwise a link to the task is.
+	Whole bool
+	// Result is what became of it. It takes the place of the buttons.
+	Result string
+}
+
+const (
+	notWhole = "⚠️ This is not all of it. Open the task to read the rest before you allow it."
+	noInput  = "⚠️ The agent did not send what it will do. Open the task to decide."
+	// The same, once it is answered.
+	wasNotWhole = "This is not all of it. The task has the rest."
+	hadNoInput  = "The agent did not send what it would do."
+)
+
+// BuildPermissionRequestBlocks draws a permission request: what will run, the
+// agent's words apart from it, and its buttons. The agent's own request id is
+// not in them: it may be longer than Slack takes.
+//
+// All of it is plain text or preformatted, where Slack reads no marks, links or
+// mentions.
+func BuildPermissionRequestBlocks(r PermissionRequest) []slackapi.Block {
+	blocks := []slackapi.Block{slackapi.NewSectionBlock(plainText("🔧 Tool call request: "+r.Tool), nil, nil)}
+	code := func(label, text string) {
+		if text != "" {
+			blocks = append(blocks, slackapi.NewContextBlock("", plainText(label)),
+				slackapi.NewRichTextBlock("", &slackapi.RichTextPreformatted{Type: slackapi.RTEPreformatted,
+					Elements: []slackapi.RichTextSectionElement{slackapi.NewRichTextSectionTextElement(text, nil)}}))
+		}
 	}
+	code(r.Label, r.Main)
+	if r.Main == "" {
+		code("Arguments", r.Args)
+	} else {
+		code("Other arguments", r.Args)
+	}
+	missing := ""
+	switch settled := r.Result != ""; {
+	case r.Main+r.Args == "" && settled:
+		missing = hadNoInput
+	case r.Main+r.Args == "":
+		missing = noInput
+	case !r.Whole && settled:
+		missing = wasNotWhole
+	case !r.Whole:
+		missing = notWhole
+	}
+	if missing != "" {
+		blocks = append(blocks, slackapi.NewSectionBlock(plainText(missing), nil, nil))
+	}
+	if r.Agent != "" {
+		blocks = append(blocks, slackapi.NewContextBlock("", plainText("The agent's own words: "+r.Agent)))
+	}
+	if r.Result != "" {
+		return append(blocks, BuildResultBlocks(r.Result)...)
+	}
+	answer := func(label, behavior string) slackapi.BlockElement {
+		return slackapi.NewButtonBlockElement(fmt.Sprintf("task_permission:%s:%s:%s:%s", r.WorkspaceID, r.TaskID, r.CardID, behavior),
+			PermissionButtonOfCard, slackapi.NewTextBlockObject(slackapi.PlainTextType, label, true, false))
+	}
+	if r.Whole {
+		return append(blocks, slackapi.NewActionBlock(InputShown, answer("✅ Allow", "allow"), answer("❌ Deny", "deny")))
+	}
+	return append(blocks, slackapi.NewActionBlock("", answer("❌ Deny", "deny"), openButton(r.TaskURL)))
+}
+
+// plainText shows s as it is, ":emoji:" included.
+func plainText(s string) *slackapi.TextBlockObject {
+	return slackapi.NewTextBlockObject(slackapi.PlainTextType, s, false, false)
 }
 
 // BuildResultBlocks builds a simple outcome block replacing interactive buttons.

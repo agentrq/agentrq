@@ -128,10 +128,11 @@ func TestVerdicts(t *testing.T) {
 		var mu sync.Mutex
 		wait := func(id, sessionID string) {
 			e.mu.Lock()
-			e.permissions[id] = &pendingPermission{sessionID: sessionID, options: options, settle: func(o permissionOutcome) {
+			e.permissions[id] = &pendingPermission{sessionID: sessionID, options: options, settle: func(o permissionOutcome, _ string) bool {
 				mu.Lock()
 				got[id] = o
 				mu.Unlock()
+				return true
 			}}
 			e.mu.Unlock()
 		}
@@ -351,8 +352,8 @@ func TestPermissions(t *testing.T) {
 		e := l.(*link).e
 		got := make(chan permissionOutcome, 2)
 		e.mu.Lock()
-		e.permissions["same-session"] = &pendingPermission{sessionID: "sess-1", settle: func(o permissionOutcome) { got <- o }}
-		e.permissions["other-session"] = &pendingPermission{sessionID: "sess-9", settle: func(o permissionOutcome) { got <- o }}
+		e.permissions["same-session"] = &pendingPermission{sessionID: "sess-1", settle: func(o permissionOutcome, _ string) bool { got <- o; return true }}
+		e.permissions["other-session"] = &pendingPermission{sessionID: "sess-9", settle: func(o permissionOutcome, _ string) bool { got <- o; return true }}
 		e.mu.Unlock()
 		a.request(5, methodRequestPermission, request)
 		a.expectParams(methodSessionCancel, `{"sessionId":"sess-1"}`)
@@ -418,7 +419,7 @@ func TestPermissions(t *testing.T) {
 		e.mu.Lock()
 		e.permissions[asked.RequestID] = &pendingPermission{sessionID: "sess-1", ask: asked,
 			options: []permissionOption{{OptionID: "approved", Kind: "allow_once"}},
-			settle:  func(o permissionOutcome) { later <- o }}
+			settle:  func(o permissionOutcome, _ string) bool { later <- o; return true }}
 		e.mu.Unlock()
 		a.write(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":9}}`)
 		a.answerTo(9)

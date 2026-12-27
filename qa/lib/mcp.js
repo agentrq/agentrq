@@ -119,3 +119,18 @@ export async function restartBackend(env = {}) {
     }
   }
 }
+
+// The next push a session's stream gets within ms, or null. It answers the
+// server's pings, as a client does: one may come before any push.
+export async function nextPush(origin, token, session, stream, ms) {
+  const deadline = Date.now() + ms
+  for (;;) {
+    // All the time left at once: a chunk that comes after next gave up is lost.
+    const line = await stream.next(deadline - Date.now()).catch(() => null)
+    if (!line) return null
+    if (!line.startsWith('data: ')) continue
+    const m = JSON.parse(line.slice(6))
+    if (m.method !== 'ping') return line
+    await mcpPost(origin, token, { jsonrpc: '2.0', id: m.id, result: {} }, { session })
+  }
+}

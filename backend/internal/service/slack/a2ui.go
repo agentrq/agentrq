@@ -65,12 +65,15 @@ func BuildCardBlocks(sender, text string, metadata any, taskURL string) []slacka
 		slackapi.NewContextBlock("", slackapi.NewTextBlockObject(slackapi.MarkdownType, senderPrefix(sender), false, false)),
 	}, content...)
 	if d.more {
-		button := slackapi.NewButtonBlockElement(OpenActionID, "",
-			slackapi.NewTextBlockObject(slackapi.PlainTextType, "Open in AgentRQ", false, false))
-		button.URL = taskURL
-		blocks = append(blocks, slackapi.NewActionBlock("", button))
+		blocks = append(blocks, slackapi.NewActionBlock("", openButton(taskURL)))
 	}
 	return blocks
+}
+
+func openButton(taskURL string) *slackapi.ButtonBlockElement {
+	button := slackapi.NewButtonBlockElement(OpenActionID, "", plainText("Open in AgentRQ"))
+	button.URL = taskURL
+	return button
 }
 
 // cardMessages is a message's card: a reply's, or a question asked as one.

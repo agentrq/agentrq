@@ -89,15 +89,15 @@ func IsLoopback(ip net.IP) bool {
 
 // serverOnly is an address only the server's own machine should reach,
 // private networks allowed or not: loopback, one of the server's own
-// addresses, and link-local, where a cloud's metadata service answers with
-// the instance's credentials. An IPv6 address carrying an IPv4 one (NAT64,
-// 6to4) is checked as that one too.
+// addresses, and link-local and isMetadata, where a cloud's metadata service
+// answers with the instance's credentials. An IPv6 address carrying an IPv4
+// one (NAT64, 6to4) is checked as that one too.
 func serverOnly(ip net.IP, own []net.Addr) bool {
 	for _, a := range []net.IP{ip, embeddedIPv4(ip)} {
 		if a == nil {
 			continue
 		}
-		if IsLoopback(a) || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() {
+		if IsLoopback(a) || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || isMetadata(a) {
 			return true
 		}
 		for _, o := range own {

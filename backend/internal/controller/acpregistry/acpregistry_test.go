@@ -5,6 +5,7 @@
 package acpregistry
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
@@ -368,5 +372,43 @@ func TestNewUsesTheRealClockAndTimings(t *testing.T) {
 	c := New(URL, http.DefaultClient, encodeIDs)
 	if c.ttl != TTL || c.retry != RetryAfter || c.now == nil {
 		t.Fatalf("New = ttl %v, retry %v; want %v, %v and a clock", c.ttl, c.retry, TTL, RetryAfter)
+	}
+}
+
+// slowLog is a log that is slow to write to, so a reader that does not wait
+// for the line reads none.
+type slowLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *slowLog) Write(p []byte) (int, error) {
+	time.Sleep(50 * time.Millisecond)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *slowLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+// A registry's address may hold a secret anywhere in its path, so the line
+// about a failed fetch names its host only.
+func TestAFailedFetchLogsTheRegistrysHostOnly(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	var log slowLog
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	zlog.Logger = zerolog.New(&log)
+
+	if _, err := newCatalogue(gone.URL+"/kept-out/registry.json", &fakeClock{}).Load(context.Background()); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Load = %v", err)
+	}
+	if out := log.String(); strings.Contains(out, "kept-out") || !strings.Contains(out, `"url":"`+gone.URL+`"`) {
+		t.Errorf("log = %s", out)
 	}
 }

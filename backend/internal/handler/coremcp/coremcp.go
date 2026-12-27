@@ -47,6 +47,8 @@ type Params struct {
 	Agents AgentPresence
 	// Notifier sends a follow-up to an agent working on its task.
 	Notifier TaskNotifier
+	// Servers are the workspaces' running MCP servers, told of a rename.
+	Servers  WorkspaceServers
 	TokenSvc auth.TokenService
 	// Authz asks the add-on that decides what a signed-in person may do;
 	// nil without one.
@@ -137,6 +139,7 @@ func New(p Params) (Handler, error) {
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
 	srv.notifier = p.Notifier
+	srv.servers = p.Servers
 	srv.workspaceMCPURL = p.Deployment.WorkspaceMCPURL()
 	if p.Pano != nil {
 		srv.pano = p.Pano
@@ -456,7 +459,7 @@ func (h *handler) oauthRegisterHandler() http.Handler {
 
 func (h *handler) streamableHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ev := zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("remote", r.RemoteAddr)
+		ev := zlog.Debug().Str("method", r.Method).Str("path", svclog.Path(r.URL.Path)).Str("remote", r.RemoteAddr)
 		svclog.Headers(ev, r.Header).Msg("CoreMCP call")
 
 		if wantsSetupPage(r) {

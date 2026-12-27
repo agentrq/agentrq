@@ -13,15 +13,18 @@ import (
 )
 
 // askedQuestion is where the card of a question waited on here is.
-type askedQuestion struct{ taskID, cardID int64 }
+type askedQuestion struct {
+	taskID, cardID int64
+	link           string // the native agent's that asked, "" for none
+}
 
-func (ps *WorkspaceServer) placeQuestion(requestID string, taskID, cardID int64) {
+func (ps *WorkspaceServer) placeQuestion(requestID string, q askedQuestion) {
 	ps.elicitationsMu.Lock()
 	defer ps.elicitationsMu.Unlock()
 	if ps.questions == nil {
 		ps.questions = make(map[string]askedQuestion)
 	}
-	ps.questions[requestID] = askedQuestion{taskID, cardID}
+	ps.questions[requestID] = q
 }
 
 // questionsWhere is the request ids of the waiting questions that which picks.

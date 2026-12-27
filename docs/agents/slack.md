@@ -4,6 +4,11 @@
   channel (Slack Connect), so a command, a mention and a button all count only
   for a link whose `TeamID` the signed request names (`controller/slack/teams.go`).
   A new way in from Slack must pass its teams too.
+- **Only the connected side answers and approves** (`ownSide`), on proof of the
+  person's own workspace (`user.team_id` or `user_team`, never `team`): a new
+  way to act from Slack goes through it. Never judge by how the channel looks
+  when asked: it may have been disconnected since. Slack names no `user_team`
+  in an ordinary channel, so there the signed event's own shared flag counts.
 - **An organisation-wide install has no team**: its link stores the
   organisation's id as `TeamID`, and requests carry both ids. Matching the
   team alone locks these installs out.
@@ -32,6 +37,15 @@
   update. An old one's request id may hold colons, so the fields before it are
   read from the left and the answer from the right. Keep the `task_permission:`
   prefix and the workspace after it: the cluster proxy routes a click by them.
+- **Allow stands only beside the whole input** (`service/toolinput`, and
+  `useToolInput.js` for the app's lists, with one set of cases). Too long, cut by
+  its agent, or not sent: a link to the task instead. The description is the
+  agent's words and is never shown unmarked, in push and email too.
+  An Allow counts only from a row of buttons called `input_shown`: older messages
+  live on and never showed the input. The row says it and not the button's value,
+  which an older server beside this one would take for a request id.
+- **What an agent sent goes to Slack as plain or preformatted text**, never
+  mrkdwn: there it could draw links, mentions and code of its own.
 - **A card that still waits keeps its buttons** when a click is refused: an
   agent that asks again, after a restart or on another server, reuses its card
   and no new buttons are posted.
@@ -50,6 +64,12 @@
   the card. Written from here, a click that is refused leaves its name there.
 - **`slackctrl.Accounts` and the controller pick a command's link with the same
   `commandLink`**, or a cluster runs it on the wrong owner.
+- **End a token (`controller/slacklinks`) before a link that holds it is
+  deleted**, and only where no link left may use its bot: `auth.revoke` takes
+  the bot out of its team's channels, for every workspace linked there.
+- **Drop a link as dead only on `token_revoked` or `account_inactive`, asked
+  again with its token**: an uninstall event can arrive after a reinstall, and
+  `invalid_auth` may be only an IP allowlist.
 - **`channel_not_found` deletes the link only when it is the link's own
   channel** (`DeleteSlackWorkspaceLinkTo`): a moved task still posts to its old
   thread, which the new workspace's team may not have.
@@ -61,3 +81,7 @@
 - **Check a connect's state before spending it**: its account and workspace
   first, then `RedeemOAuthCode`, then Slack. Spent first, a stranger opening
   the link would use up the person's own.
+- **A Slack file is fetched only from `files.slack.com`**, redirects too, by the
+  Slack service (`DownloadFile`): the request carries the bot token. A remote
+  file's address is whoever added it's, so it is named in the message, never
+  fetched.

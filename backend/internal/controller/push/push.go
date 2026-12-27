@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -21,8 +22,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
+	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
@@ -225,7 +228,7 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 			c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeTaskCreate, taskCreatePayload(c.basePath, ws.Name, workspaceIDStr, t))
 		// Not ActionTaskComplete: a completion raises ActionTaskUpdate too, and
 		// would notify twice.
-		case ev.Action == entity.ActionTaskUpdate && triggers.TaskStatusUpdated:
+		case ev.Action == entity.ActionTaskUpdate && ev.StatusChanged && triggers.TaskStatusUpdated:
 			c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeTaskUpdate, taskStatusPayload(c.basePath, ws.Name, workspaceIDStr, t))
 		}
 		return
@@ -354,10 +357,17 @@ func taskStatusPayload(basePath, wsName, workspaceIDStr string, t model.Task) pu
 	}
 }
 
+// replyPayload is an agent's message. An approval names the tool alone: the
+// message's text is the agent's description, which is not what will run.
 func replyPayload(basePath, workspaceIDStr string, t model.Task, m model.Message) pushPayload {
+	title, body := "Reply on: ", truncate(m.Text, 100)
+	if messageType(m) == "permission_request" {
+		title = "Approval needed: "
+		body = fmt.Sprintf("The agent asks to use %s. Open the task to see what will run.", truncate(toolinput.OfCard(m.Metadata).Tool, 40))
+	}
 	return pushPayload{
-		Title: fmt.Sprintf("Reply on: %s", truncate(t.Title, 55)),
-		Body:  truncate(m.Text, 100),
+		Title: title + truncate(t.Title, 55),
+		Body:  body,
 		URL:   taskURL(basePath, workspaceIDStr, t.ID),
 		Tag:   fmt.Sprintf("reply-%d", m.ID),
 	}
@@ -424,7 +434,13 @@ func (c *controller) sendToUser(ctx context.Context, userID int64, workspaceID, 
 			HTTPClient:      c.vapid,
 		})
 		if err != nil {
-			zlog.Warn().Err(err).Str("endpoint", sub.Endpoint).Msg("[push] failed to send notification")
+			// The endpoint lets its holder send to this browser: neither
+			// the error nor the line holds more of it than its host.
+			var failed *url.Error
+			if errors.As(err, &failed) {
+				err = failed.Err
+			}
+			zlog.Warn().Err(err).Str("endpoint", svclog.Origin(sub.Endpoint)).Msg("[push] failed to send notification")
 			continue
 		}
 		reason, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
@@ -448,7 +464,7 @@ func (c *controller) sendToUser(ctx context.Context, userID int64, workspaceID, 
 		case resp.StatusCode >= 300:
 			// Any other refusal is ours to fix, such as Apple's 403 BadJwtToken.
 			zlog.Warn().Int("status", resp.StatusCode).Str("reason", string(reason)).
-				Str("endpoint", sub.Endpoint).Msg("[push] push service refused notification")
+				Str("endpoint", svclog.Origin(sub.Endpoint)).Msg("[push] push service refused notification")
 		}
 	}
 }

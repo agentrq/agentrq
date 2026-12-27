@@ -17,6 +17,12 @@ on:
       - '.github/workflows/backend.yml'
   workflow_dispatch:
 
+# A new commit of a pull request ends the runs of the one before it. Any other
+# run has a group of its own, so nothing ends it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -128,6 +134,8 @@ jobs:
           # The skipped ones read the source, and the other job runs them.
           go test ./internal/repository/base/ -skip TestSQLTextIsConstant
           go test ./internal/repository/accounts/ ./addon/addontest/
+          # Drops the packets of its own connections, which the runner's sudo allows.
+          AGENTRQ_TEST_DROP_PACKETS=1 go test -v -run 'TestPGADroppedConnection|TestPGAShortUserTimeout' ./internal/repository/postgres/
           # The server started in a test, as an add-on's tests start it.
           go test ./addon/servertest/
         working-directory: backend

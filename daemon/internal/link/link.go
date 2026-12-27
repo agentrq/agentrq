@@ -86,6 +86,11 @@ type Link struct {
 	ListAgentSignIn func(ctx context.Context, profile, agent string) wire.AgentSignIn
 	SaveAgentKey    func(ctx context.Context, profile string, req wire.SaveAgentKey) (wire.AgentSignIn, error)
 
+	// siblings are the daemon's links; nil for one on its own.
+	siblings *Siblings
+	// owed are sessions to start again on the next connection, under mu.
+	owed []restore.Session
+
 	streams  *streams
 	viewers  *viewerCount
 	restored bool
@@ -230,6 +235,7 @@ func (l *Link) once(ctx context.Context) error {
 
 	// Once, on the first connection that works. A reconnect is not a restart,
 	// and restoring again would start a second copy of everything.
+	restored := l.Supervisor.Restoring()
 	if !l.restored {
 		l.restored = true
 		for _, s := range l.Pending {
@@ -237,6 +243,10 @@ func (l *Link) once(ctx context.Context) error {
 		}
 		l.Pending = nil
 	}
+	for _, s := range l.takeOwed() {
+		l.Restore(connCtx, conn, s)
+	}
+	restored()
 
 	return l.serve(connCtx, ws, conn)
 }
@@ -377,6 +387,9 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		go l.acpGateway(conn, c)
 	case wire.OpSessionLimit:
 		l.sessionLimit(c)
+	case wire.OpKillSession:
+		// Its own goroutine: a program slow to leave takes seconds.
+		go l.stopSession(ctx, conn, c)
 	case wire.OpRemoveForkDir:
 		// Its own goroutine too: git and deleting a whole tree can take a
 		// minute, and every session on the machine rides this socket.
@@ -391,6 +404,25 @@ func (l *Link) handle(ctx context.Context, conn *Conn, c wire.Control) {
 	if err := l.Supervisor.Handle(ctx, l.Profile, c, conn); err != nil {
 		l.Log.Warn("control message failed", "op", string(c.Op), "error", err)
 	}
+}
+
+// stopSession passes a kill to the supervisor, and tells a server that waits
+// for the answer whether the agent ended.
+func (l *Link) stopSession(ctx context.Context, conn *Conn, c wire.Control) {
+	err := l.Supervisor.Handle(ctx, l.Profile, c, conn)
+	if err != nil {
+		l.Log.Warn("could not stop a session", "error", err)
+	}
+	// A server older than the answer sends no id.
+	var req wire.KillSession
+	if c.ID == "" || json.Unmarshal(c.Body, &req) != nil {
+		return
+	}
+	res := wire.StopResult{SessionID: req.SessionID}
+	if err != nil {
+		res.Error = strings.TrimPrefix(err.Error(), supervisor.ErrStillRunning.Error()+": ")
+	}
+	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpStopResult, Body: mustJSON(res)})
 }
 
 // capturingReporter passes state reports through and remembers the last
@@ -457,13 +489,13 @@ func (l *Link) updateNow(ctx context.Context, conn *Conn, c wire.Control) {
 	go func() {
 		if err := l.Updater.Apply(ctx, req.Version); err != nil {
 			l.Log.Error("update refused", "approved", req.Version, "error", err)
-			l.report(conn, c.ID, err.Error())
+			l.report(conn, c.ID, toldTo(l.Profile, err))
 			// A release came out after the offer. Offer it now, or the panel
 			// keeps the old version and the button fails until the hourly check.
 			if errors.Is(err, ErrNotWhatWasApproved) {
 				l.Updater.Check(ctx, conn)
 			}
-			l.recoverFrom(ctx, conn, err)
+			l.recoverFrom(err)
 		}
 	}()
 }
@@ -477,31 +509,36 @@ func (l *Link) restartNow(ctx context.Context, conn *Conn, c wire.Control) {
 	go func() {
 		if err := l.Restarter.Now(ctx); err != nil {
 			l.Log.Error("restart failed", "error", err)
-			l.report(conn, c.ID, err.Error())
-			l.recoverFrom(ctx, conn, err)
+			l.report(conn, c.ID, toldTo(l.Profile, err))
+			l.recoverFrom(err)
 		}
 	}()
 }
 
 // recoverFrom starts again, in this process, the agents a handover stopped for
-// a restart that did not happen — the next daemon was going to, and there is
-// not one. Only this link's; another profile's are reported lost.
-func (l *Link) recoverFrom(ctx context.Context, conn *Conn, err error) {
-	if !errors.Is(err, ErrNotRestarted) {
+// a restart that did not happen: the next daemon was going to, and there is
+// not one. Every profile's, each over its own link.
+func (l *Link) recoverFrom(err error) {
+	var off *calledOff
+	if !errors.As(err, &off) {
 		return
 	}
-	note, takeErr := restore.Take(l.Restarter.StateDir, time.Now())
-	if takeErr != nil {
-		l.Log.Warn("cannot bring the stopped sessions back", "error", takeErr)
+	if off.broughtBack != nil {
+		defer off.broughtBack()
 	}
-	for _, s := range note.Sessions {
-		if s.Profile != l.Profile {
-			l.Log.Warn("a session of another profile was stopped and is not coming back", "session", s.ID)
+	owed := map[*Link][]restore.Session{}
+	for _, s := range off.sessions {
+		peer := l.peer(s.Profile)
+		if peer == nil {
+			l.Log.Warn("a session of a profile with no connection was stopped and is not coming back", "session", s.ID)
+			l.Supervisor.Abandon(s.ID)
 			continue
 		}
-		l.Restore(ctx, conn, s)
+		owed[peer] = append(owed[peer], s)
 	}
-	l.Supervisor.Abandon()
+	for peer, sessions := range owed {
+		peer.bringBack(sessions)
+	}
 }
 
 // sessionLimit applies the server's limit for this profile, which wins over
@@ -538,7 +575,7 @@ func (l *Link) caps() *wire.SessionCaps {
 
 // capabilities is what the hello says this daemon can do.
 func (l *Link) capabilities() []string {
-	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn}
+	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn, wire.CapabilityStopResult}
 	if l.Restarter != nil {
 		caps = append(caps, wire.CapabilityRestart)
 	}

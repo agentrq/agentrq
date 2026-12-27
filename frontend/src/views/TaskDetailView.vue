@@ -346,6 +346,8 @@
                             :read-only="cardReadOnly(m)" :busy="cardsSending.has(m.id)" @action="sendCardAction(m, $event)"
                             :with-text="!(isProgressCard(m) && cardPins.isCollapsed(m.id))"
                             :class="isProgressCard(m) && cardPins.isCollapsed(m.id) ? FOLDED_CARD : ''" :data-collapsed="isProgressCard(m) && cardPins.isCollapsed(m.id) ? 'true' : undefined" data-quote-source />
+               <!-- A permission request's text is its description, which its card shows as the agent's words. -->
+               <template v-else-if="m.metadata?.type === 'permission_request'" />
                <MarkdownBody v-else-if="!rawMessages.has(m.id)" :text="m.text" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" data-quote-source />
                <div v-else data-quote-source class="text-[13px] font-medium text-gray-800 dark:text-zinc-200 leading-relaxed whitespace-pre-wrap break-words">{{ m.text }}</div>
 
@@ -364,31 +366,31 @@
                        <span class="text-[9px] font-semibold text-gray-500 dark:text-zinc-500">Action</span>
                        <div class="relative mt-0.5">
                          <pre class="text-[10px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-3 pr-8 rounded-sm overflow-x-auto whitespace-pre-wrap break-all custom-scrollbar">{{ permMeta(m).toolName }}</pre>
-                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolName)"
+                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolNameSent)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-action')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                            <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                          </button>
                        </div>
                      </div>
-                     <div v-if="permMeta(m).inputPreview" class="relative">
-                       <pre class="text-[10px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-3 pr-8 rounded-sm overflow-x-auto whitespace-pre-wrap break-all custom-scrollbar">{{ permMeta(m).inputPreview }}</pre>
-                       <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputPreview)"
-                               class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
-                         <svg v-if="!copiedMessages.has(m.id + '-payload')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                         <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
-                       </button>
-                     </div>
+                     <ApprovalInput v-if="permMeta(m).inputPreview" :input="toolInput(m)" :copied="copiedMessages.has(m.id + '-payload')"
+                                    @copy="copyMessageText(m.id + '-payload', copyOfInput(permMeta(m).inputSent))" @opened="openedInputs.add(m.id)" />
+                     <p v-if="!toolInput(m).sent" data-test="input-missing" class="text-[10px] font-medium text-amber-700 dark:text-amber-500">
+                       {{ toolInput(m).main || toolInput(m).args ? 'The agent sent only a part of this. What it will do may be more than what is shown.' : 'The agent did not send what it will do.' }}
+                     </p>
+                     <p v-if="toolInput(m).agent" data-test="agent-words" class="text-[11px] text-gray-600 dark:text-zinc-400 break-words">The agent's own words: {{ toolInput(m).agent }}</p>
 
                      <!-- Pending verdict buttons -->
                      <div v-if="!readOnly" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
                         <button @click="handleVerdict(m, 'allow')"
-                                :disabled="!!workspace.archivedAt"
-                                :class="CHAT_PRIMARY_BUTTON">
+                                :disabled="!!workspace.archivedAt || notRead(m)"
+                                :aria-describedby="notRead(m) ? `allow-waits-${m.id}` : undefined"
+                                :class="[CHAT_PRIMARY_BUTTON, DISABLED_BUTTON]">
                           Allow Once
                         </button>
                         <button @click="handleVerdict(m, 'allow_always')"
-                                :disabled="!!workspace.archivedAt"
+                                :disabled="!!workspace.archivedAt || notRead(m)"
+                                :aria-describedby="notRead(m) ? `allow-waits-${m.id}` : undefined"
                                 class="px-3 py-1.5 rounded-sm bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-100 border border-gray-200 dark:border-zinc-700 text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
                           Always Allow
                         </button>
@@ -397,6 +399,7 @@
                                 :class="CHAT_DANGER_BUTTON">
                           Deny
                         </button>
+                        <span v-if="notRead(m)" :id="`allow-waits-${m.id}`" data-test="allow-waits" class="self-center text-[10px] text-gray-500 dark:text-zinc-400">Show all of it to allow.</span>
                      </div>
                    </template>
 
@@ -429,7 +432,7 @@
                           :class="m.metadata.status === 'allow' || m.metadata.status === 'allow_always' ? 'border-gray-200 dark:border-zinc-700' : 'border-red-200 dark:border-red-500/20'">
                        <div class="relative mb-2">
                          <pre class="text-[9px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-gray-300 dark:border-transparent p-2 pr-8 rounded overflow-x-auto whitespace-pre-wrap break-all">{{ permMeta(m).toolName }}</pre>
-                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolName)"
+                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolNameSent)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-action')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                            <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
@@ -437,7 +440,7 @@
                        </div>
                        <div v-if="permMeta(m).inputPreview" class="relative mb-2">
                          <pre class="text-[9px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-gray-300 dark:border-transparent p-2 pr-8 rounded overflow-x-auto whitespace-pre-wrap break-all">{{ permMeta(m).inputPreview }}</pre>
-                         <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputPreview)"
+                         <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputSent)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-payload')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                            <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
@@ -786,7 +789,11 @@
                  </div>
                </div>
           <!-- Message actions sit under the message, where the eye lands when it has read it. -->
-          <div class="flex items-center gap-1.5 mt-1 self-end">
+          <div class="relative flex items-center gap-1.5 mt-1 self-end">
+                   <!-- In the buttons' row, so it comes and goes without moving
+                        anything: beside them on a phone, and in their place
+                        until the pointer brings them on a wide page. -->
+                   <span v-if="notWithAgent(m)" data-test="not-with-agent" class="text-[10px] leading-none font-medium whitespace-nowrap text-gray-500 dark:text-zinc-400 @min-[40rem]:absolute @min-[40rem]:right-0 @min-[40rem]:pointer-events-none @min-[40rem]:group-hover:opacity-0 transition-opacity duration-150">Not with the agent yet</span>
                    <!-- MD and copy work on a message not yet sent too; forking
                         from one does not, as there is nothing on the server to fork. -->
                    <div class="flex items-center gap-1 @min-[40rem]:opacity-0 @min-[40rem]:group-hover:opacity-100 transition-opacity duration-150">
@@ -1096,6 +1103,7 @@ import { useViewport } from '../composables/useViewport';
 import { useSpeechToText } from '../composables/useSpeechToText';
 import { usePendingSend } from '../composables/usePendingSend';
 import { useQueuedMessages } from '../composables/useQueuedMessages';
+import { useWaitingMessages } from '../composables/useWaitingMessages';
 import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } from '../composables/useChatScroll';
 import { useEventBus } from '../useEventBus';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -1115,6 +1123,8 @@ import {
   telemetryText,
 } from '../composables/useAgentTelemetry';
 import { belongsInThread, messagesSince, recentToolCalls } from '../composables/useTrajectory';
+import { copyOfInput, foldedOnCard, readToolInput, visible } from '../composables/useToolInput';
+import ApprovalInput from '../components/ApprovalInput.vue';
 import { groupTurns, summarize, useActivityShown } from '../composables/useToolActivity';
 import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
 import { agentDisplayName, messageWriter } from '../composables/useAgentPicker';
@@ -1138,7 +1148,7 @@ import { draftEnded, draftReplacedBy, useAgentDraft, withDraft } from '../compos
 import A2uiSurface from '../components/a2ui/A2uiSurface.vue';
 import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
-import { BUTTON_ROW, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
+import { DISABLED_BUTTON, BUTTON_ROW, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
 import DateTimeInput from '../components/DateTimeInput.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import { isCardMetadata } from '../a2ui/surface.js';
@@ -1376,19 +1386,41 @@ function copySelection() {
 const isDragging = ref(false);
 let dragCounter = 0;
 
+// Read once a card: a thread is drawn again at every message.
+const toolInputs = new WeakMap();
+function toolInput(m) {
+  if (!toolInputs.has(m.metadata)) toolInputs.set(m.metadata, readToolInput(m.metadata));
+  return toolInputs.get(m.metadata);
+}
+
+// No Allow for what has not been shown: a folded card waits to be opened once.
+// The one place that decides it: answer false here to take the rule out.
+const openedInputs = ref(new Set());
+// Worked out once a card: it reads all of an input, which may be a whole file,
+// and is asked several times at every redraw.
+const folded = new WeakMap();
+function isFolded(m) {
+  if (!folded.has(m.metadata)) folded.set(m.metadata, !!permMeta(m).inputPreview && foldedOnCard(toolInput(m)));
+  return folded.get(m.metadata);
+}
+const notRead = (m) => !openedInputs.value.has(m.id) && isFolded(m);
+
 // Normalizes permission_request metadata: the API now sends camelCase keys,
 // but messages persisted before that change still have snake_case keys.
 function permMeta(m) {
   const md = m.metadata || {};
-  const toolName = md.toolName ?? md.tool_name;
-  const rawPreview = md.inputPreview ?? md.input_preview;
+  const toolNameSent = md.toolName ?? md.tool_name ?? '';
+  const inputSent = md.inputPreview ?? md.input_preview ?? '';
   // Some harnesses relay the same command as both toolName and inputPreview
   // (no distinct structured payload) — don't render it twice in that case.
-  const inputPreview = rawPreview && rawPreview !== toolName ? rawPreview : null;
+  const inputPreview = inputSent && inputSent !== toolNameSent ? visible(inputSent) : null;
   return {
     requestId: md.requestId ?? md.request_id,
-    toolName,
+    toolName: visible(toolNameSent),
     inputPreview,
+    // As the agent sent them, for Copy.
+    toolNameSent,
+    inputSent,
     // Empty for every verdict a person gave, which is how "you did this" is
     // said: an absent field, exactly as every message written before extensions
     // existed has it. Present only when something answered in your place, and
@@ -1679,6 +1711,8 @@ watch(agentBusy, (busy) => {
   if (!autoscrollPaused.value) scrollToBottom();
 });
 const busyClockTimer = setInterval(() => { busyClock.value = Date.now(); }, 1000);
+// Not on somebody else's task: that page is not told when the agent has them.
+const { onEvent: givenToAgent, notWithAgent } = useWaitingMessages({ task: () => (inMode.value ? null : task.value), now: () => busyClock.value });
 onUnmounted(() => clearInterval(busyClockTimer));
 // What it is doing, in words: its last three tool calls since the turn began or
 // the agent last spoke, newest at the foot. The trajectory has them all, filterable; this is the glance.
@@ -2576,6 +2610,7 @@ watch(events, (evts) => {
     }
   }
 
+  givenToAgent(last);
   if (last.type === 'taskPlan.updated') applyTaskPlan(last.payload, taskId.value);
 
   // One tool call, never the whole task: see upsertToolCall.
