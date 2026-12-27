@@ -398,6 +398,10 @@ through those, never with a column `Update`, or the change leaves no history.
 questions in `CreateMessage`/`UpdateMessageMetadata`; never make it a task
 status, since the poller and every count read the status.
 
+**A status email or push goes out only for a task update whose event carries
+`StatusChanged`**, copied from the row the write returned: a new status write
+that leaves it off tells nobody.
+
 **A question nobody waits for must not stay pending**, or its buttons can only
 fail and the task needs input for good. `askHuman` closes it however the wait
 ends: also when the caller's connection drops (`mcp.CallerGone`, since a call's

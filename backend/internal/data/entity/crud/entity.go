@@ -1174,6 +1174,9 @@ type (
 		// NotStored counts the event on Prometheus only, never in the
 		// database: an add-on's count of a failure.
 		NotStored bool `json:"notStored,omitempty"`
+		// StatusChanged is set on an ActionTaskUpdate whose write changed the
+		// task's status, the only one a status update is sent for.
+		StatusChanged bool `json:"statusChanged,omitempty"`
 	}
 
 	// Push subscription entities

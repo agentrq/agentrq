@@ -186,13 +186,14 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 			PubSubID: entity.PubSubTopicCRUD,
 			Event: entity.CRUDEvent{
-				Action:       action,
-				WorkspaceID:  c.workspaceID,
-				UserID:       uid,
-				ResourceType: entity.ResourceTask,
-				ResourceID:   updated.ID,
-				Actor:        entity.ActorAgent,
-				Origin:       entity.OriginMCP,
+				StatusChanged: updated.StatusChanged,
+				Action:        action,
+				WorkspaceID:   c.workspaceID,
+				UserID:        uid,
+				ResourceType:  entity.ResourceTask,
+				ResourceID:    updated.ID,
+				Actor:         entity.ActorAgent,
+				Origin:        entity.OriginMCP,
 			},
 		})
 	}
