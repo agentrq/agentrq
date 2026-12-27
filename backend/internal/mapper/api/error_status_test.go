@@ -37,6 +37,7 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"a locked title", fmt.Errorf("rename: %w", entity.ErrTaskTitleLocked), http.StatusConflict, "rename: " + entity.ErrTaskTitleLocked.Error()},
 		{"another task ongoing", entity.ErrAnotherTaskOngoing, http.StatusConflict, entity.ErrAnotherTaskOngoing.Error()},
 		{"a task past editing", entity.ErrTaskNotEditable, http.StatusConflict, entity.ErrTaskNotEditable.Error()},
+		{"a closed task", fmt.Errorf("respond: %w", &entity.TaskClosedError{Status: "rejected"}), http.StatusConflict, "This task is already rejected, so nothing was changed. Reopen it first."},
 		{"allow-all, the person's", entity.ErrPersonSetsAllowAll, http.StatusForbidden, entity.ErrPersonSetsAllowAll.Error()},
 		{"the supervisor's name, the person's", entity.ErrPersonNamesSupervisor, http.StatusForbidden, entity.ErrPersonNamesSupervisor.Error()},
 		{"Slack link used", entity.ErrSlackConnectUsed, http.StatusConflict, entity.ErrSlackConnectUsed.Error()},

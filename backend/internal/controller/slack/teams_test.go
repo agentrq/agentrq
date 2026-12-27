@@ -254,9 +254,9 @@ func TestAButtonCountsForItsOwnTeam(t *testing.T) {
 		}
 		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T1"), nil)
-		err := press(f.controller(), SlackBlockAction{ActionID: name, ChannelID: "C1", Teams: []string{"T2", ""}})
-		if !errors.Is(err, errOtherTeam) || err.Error() != string(errOtherTeam) || len(f.slack.updates) != 0 {
-			t.Errorf("%s: %v, updates %v", name, err, f.slack.updates)
+		err := press(f.controller(), SlackBlockAction{ActionID: name, ChannelID: "C1", Teams: []string{"T2", ""}, ResponseURL: "https://hooks.slack.com/actions/x"})
+		if !errors.Is(err, errOtherTeam) || err.Error() != string(errOtherTeam) || len(f.slack.updates) != 0 || len(f.slack.responds) != 0 {
+			t.Errorf("%s: %v, updates %v, responds %v", name, err, f.slack.updates, f.slack.responds)
 		}
 	}
 }
