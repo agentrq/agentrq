@@ -102,10 +102,23 @@ func leaseClusterNode(ctx context.Context, db dbconn.DBConn, cl ClusterConfig, c
 	return l, nil
 }
 
+// openClusterPools opens the pools cluster mode's liveness has beside db:
+// one for the heartbeat, and one for the rest of it.
+func openClusterPools(db dbconn.DBConn) (rest, beats dbconn.DBConn, err error) {
+	if rest, err = asideOf(db, clusterConns); err != nil {
+		return nil, nil, err
+	}
+	if beats, err = asideOf(db, clusterBeatConns); err != nil {
+		rest.Close(context.Background())
+		return nil, nil, err
+	}
+	return rest, beats, nil
+}
+
 // joinClusterMembers puts the node in the live list kept in db. checkCluster
 // demands Postgres, so only a database handed to New, in tests, can be
 // another, and that runs without a live list.
-func joinClusterMembers(ctx context.Context, n *clusterNode, db dbconn.DBConn, cl ClusterConfig) error {
+func joinClusterMembers(ctx context.Context, n *clusterNode, db, beats dbconn.DBConn, cl ClusterConfig) error {
 	conn := db.Conn(ctx)
 	if conn.Dialector.Name() != "postgres" {
 		zlog.Warn().Msg("[cluster] the database is not Postgres: this instance keeps no live list and never fences")
@@ -115,7 +128,11 @@ func joinClusterMembers(ctx context.Context, n *clusterNode, db dbconn.DBConn, c
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrClusterMembershipPool, err)
 	}
-	return n.joinMembers(ctx, membersrepo.New(sqlDB), cl.UpstreamAddr, cl.InternalAddr, clustermembers.DefaultTimings)
+	beatDB, err := beats.Conn(ctx).DB()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrClusterMembershipPool, err)
+	}
+	return n.joinMembers(ctx, membersrepo.NewWithBeats(sqlDB, beatDB), cl.UpstreamAddr, cl.InternalAddr, clustermembers.DefaultTimings)
 }
 
 // homeSlack runs each Slack request on its account's owner only, which
