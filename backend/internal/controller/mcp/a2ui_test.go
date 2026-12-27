@@ -131,7 +131,7 @@ func TestHandleReply_AnInvalidCardIsRefusedWithTheValidatorsWords(t *testing.T) 
 	if e.replies != 0 || len(e.events) != 0 {
 		t.Errorf("a refused card was posted (%d) or counted (%v)", e.replies, e.events)
 	}
-	if _, err := storage.LoadAttachment(e.store, 0, 100, 42, monoflake.ID(900).String()); err == nil {
+	if _, err := storage.LoadAttachment(e.store, 0, 100, storage.AttachmentRef{TaskID: 42, ID: monoflake.ID(900).String()}); err == nil {
 		t.Error("the refused reply's file is still stored")
 	}
 }
@@ -164,18 +164,22 @@ func TestHandleReply_AServersOwnValidatorIsUsed(t *testing.T) {
 	}
 }
 
-func TestHandleReply_AFailedPostDeletesItsFiles(t *testing.T) {
-	e := newA2UIReplyEnv(t)
-	e.replyErr = errors.New("task not found")
-	res, _, _ := e.ps.handleReply(context.Background(), nil, a2uiReplyParams(a2uiTestCard))
-	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "failed to deliver reply: task not found") {
-		t.Errorf("reply = %v", res)
-	}
-	if _, err := storage.LoadAttachment(e.store, 0, 100, 42, monoflake.ID(900).String()); err == nil {
-		t.Error("the failed reply's file is still stored")
-	}
-	if len(e.events) != 0 {
-		t.Errorf("a failed reply was counted: %v", e.events)
+// A reply that was not posted leaves no file; one that may have been, the
+// failure coming late, keeps the files its message names.
+func TestHandleReply_AFailedPostsFiles(t *testing.T) {
+	for failure, kept := range map[error]bool{errors.New("task not found"): false, entity.MayBeStoredError{Err: errors.New("lost while committing")}: true} {
+		e := newA2UIReplyEnv(t)
+		e.replyErr = failure
+		res, _, _ := e.ps.handleReply(context.Background(), nil, a2uiReplyParams(a2uiTestCard))
+		if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "failed to deliver reply: "+failure.Error()) {
+			t.Errorf("reply = %v", res)
+		}
+		if _, err := storage.LoadAttachment(e.store, 0, 100, storage.AttachmentRef{TaskID: 42, ID: monoflake.ID(900).String()}); (err == nil) != kept {
+			t.Errorf("%v: the file is kept: %v, want %v", failure, err == nil, kept)
+		}
+		if len(e.events) != 0 {
+			t.Errorf("a failed reply was counted: %v", e.events)
+		}
 	}
 }
 
@@ -190,10 +194,10 @@ func TestHandleReply_ARefusedCardKeepsAFileItDidNotStore(t *testing.T) {
 	if res, _, _ := e.ps.handleReply(context.Background(), nil, p); !res.IsError {
 		t.Fatal("an invalid card was accepted")
 	}
-	if _, err := storage.LoadAttachment(e.store, 0, 100, 42, "theirs"); err != nil {
+	if _, err := storage.LoadAttachment(e.store, 0, 100, storage.AttachmentRef{TaskID: 42, ID: "theirs"}); err != nil {
 		t.Errorf("the refused reply deleted a file it never stored: %v", err)
 	}
-	if _, err := storage.LoadAttachment(e.store, 0, 100, 42, monoflake.ID(900).String()); err == nil {
+	if _, err := storage.LoadAttachment(e.store, 0, 100, storage.AttachmentRef{TaskID: 42, ID: monoflake.ID(900).String()}); err == nil {
 		t.Error("the refused reply's own file is still stored")
 	}
 }

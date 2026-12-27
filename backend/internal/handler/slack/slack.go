@@ -187,6 +187,7 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 				Value:     act.Value,
 				ChannelID: interaction.Channel.ID,
 				MessageTS: interaction.Message.Ts,
+				ThreadTS:  interaction.Message.ThreadTs,
 				UserID:    interaction.User.ID,
 				UserName:  interaction.User.Username,
 				Teams:     interaction.teams(),
@@ -338,7 +339,8 @@ type interaction struct {
 		ID string `json:"id"`
 	} `json:"channel"`
 	Message struct {
-		Ts string `json:"ts"`
+		Ts       string `json:"ts"`
+		ThreadTs string `json:"thread_ts"`
 	} `json:"message"`
 	Actions []struct {
 		ActionID string `json:"action_id"`

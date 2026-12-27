@@ -9,7 +9,7 @@
  * One attachment, previewed in full screen, with Download, Open in browser,
  * Copy link and Close. Draws nothing while `attachment` is null; Escape closes it.
  */
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { downloadAttachment, isHtmlFile, isInlineImage } from '../composables/useAttachmentDownload'
 import { useEscapeKey } from '../composables/useEscapeKey'
@@ -41,6 +41,22 @@ useEscapeKey(() => {
   emit('close')
 })
 
+// A file can be gone from storage: deleting a schedule once took its runs'.
+const gone = ref(false)
+
+// The headers alone say it: the file itself is not read a second time.
+async function checkGone() {
+  const att = props.attachment
+  const res = await fetch(props.src, { method: 'HEAD' }).catch(() => null)
+  if (res?.status === 404 && att === props.attachment) gone.value = true
+}
+
+// A frame says nothing when its file is not there, so it is asked first.
+watch(() => props.attachment, (att) => {
+  gone.value = false
+  if (att && (att.mimeType?.includes('pdf') || isHtmlFile(att))) checkGone()
+}, { immediate: true })
+
 // The file is read whole before it is saved, which takes a while for a large
 // one: the button says so, and a second click waits for the first.
 const downloading = ref(false)
@@ -49,7 +65,10 @@ async function download() {
   if (downloading.value) return
   downloading.value = true
   try {
-    await downloadAttachment(props.attachment, { source: props.src, fallback: props.publicLink || props.src })
+    const att = props.attachment
+    const saved = await downloadAttachment(att, { source: props.src, fallback: props.publicLink || props.src })
+    // Another file may be open by now.
+    if (saved === null && att === props.attachment) gone.value = true
   } finally {
     downloading.value = false
   }
@@ -74,13 +93,14 @@ async function copyLink() {
        :class="platformStore.isMacDesktop ? 'pt-10' : 'pt-[env(safe-area-inset-top)]'">
     <!-- The padding keeps clear of a phone's notch, and of the Mac app's title bar, which is drawn over the page. -->
     <div class="flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center">
-      <img v-if="isInlineImage(attachment)" :src="src" class="w-full h-full object-scale-down" />
-      <video v-else-if="attachment.mimeType?.startsWith('video/')" controls autoplay :src="src" class="w-full h-full" />
+      <p v-if="gone" role="alert" class="p-8 text-sm font-bold text-white">File no longer available</p>
+      <img v-else-if="isInlineImage(attachment)" :src="src" class="w-full h-full object-scale-down" @error="checkGone()" />
+      <video v-else-if="attachment.mimeType?.startsWith('video/')" controls autoplay :src="src" class="w-full h-full" @error="checkGone()" />
       <div v-else-if="attachment.mimeType?.startsWith('audio/')" class="p-16 flex flex-col items-center gap-6">
         <div class="w-20 h-20 rounded-full bg-gray-900 dark:bg-white flex items-center justify-center shadow-lg">
           <svg class="w-10 h-10 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
         </div>
-        <audio controls autoplay :src="src" class="w-[min(400px,70vw)]" />
+        <audio controls autoplay :src="src" class="w-[min(400px,70vw)]" @error="checkGone()" />
       </div>
       <HtmlPageFrame v-else-if="isHtmlFile(attachment)" :key="src" :src="src" class="w-full h-full" />
       <iframe v-else-if="attachment.mimeType?.includes('pdf')" :src="src" class="w-full h-full" frameborder="0"></iframe>

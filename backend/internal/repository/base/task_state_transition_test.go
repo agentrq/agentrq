@@ -234,8 +234,14 @@ func TestTaskStateTransitions_GoneWithTheirTaskAndWorkspace(t *testing.T) {
 		name   string
 		delete func(Repository) error
 	}{
-		{"task", func(r Repository) error { return r.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID) }},
-		{"workspace", func(r Repository) error { return r.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID) }},
+		{"task", func(r Repository) error {
+			_, err := r.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID)
+			return err
+		}},
+		{"workspace", func(r Repository) error {
+			_, err := r.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID)
+			return err
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := deleteTaskDB(t)
@@ -376,10 +382,12 @@ func TestTaskStateTransitions_StatementFailures(t *testing.T) {
 			return err
 		}},
 		{"delete task's history", "delete", "task_state_transitions", func(r Repository, _ model.Task) error {
-			return r.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID)
+			_, err := r.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID)
+			return err
 		}},
 		{"delete workspace's history", "delete", "task_state_transitions", func(r Repository, _ model.Task) error {
-			return r.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID)
+			_, err := r.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID)
+			return err
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
