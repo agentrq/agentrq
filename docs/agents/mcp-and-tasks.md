@@ -109,6 +109,10 @@ handed over when an agent is back. A new path that pushes a person's message
 names it with `agentlink.WithMessages`, or it is given twice; one that pushes
 nothing, as the supervisor's own reply, must not store the mark. A client that
 never answered a ping has what was written, or it is given it for ever.
+It waits for the agent its task names (`awaitsItsAgent`): after a restart
+another may be back first, and a push would give it the task. A permission
+answer is written again likewise (`unheardVerdict`), but never after a Stop, nor
+once its request id is asked again: an old allow would run a new command.
 Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
