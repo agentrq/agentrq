@@ -464,39 +464,71 @@ function humanizeToolName(name) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-// [name pattern, what it did, icon kind]. WebSearch is before Search-like names
-// so the longer phrase wins.
+// [name pattern, what it did, what it asks to do, icon kind]. WebSearch is
+// before Search-like names so the longer phrase wins.
 const TOOL_VERBS = [
-  [/^websearch/i, 'Searched the web for', 'search'],
-  [/^(bash|shell|exec|execute|run)/i, 'Ran', 'run'],
-  [/^read/i, 'Read', 'read'],
-  [/^(multi)?edit/i, 'Edited', 'edit'],
-  [/^(write|create)/i, 'Wrote', 'edit'],
-  [/^(grep|glob|search|find)/i, 'Searched for', 'search'],
-  [/^(web)?fetch/i, 'Fetched', 'read'],
-  [/^(task|agent)$/i, 'Delegated', 'tool'],
+  [/^websearch/i, 'Searched the web for', 'search the web for', 'search'],
+  [/^(bash|shell|exec|execute|run)/i, 'Ran', 'run', 'run'],
+  [/^read/i, 'Read', 'read', 'read'],
+  [/^(multi)?edit/i, 'Edited', 'edit', 'edit'],
+  [/^(write|create)/i, 'Wrote', 'write', 'edit'],
+  [/^delete(_?files?)?$/i, 'Deleted', 'delete', 'edit'],
+  [/^move(_?files?)?$/i, 'Moved', 'move', 'edit'],
+  [/^(grep|glob|search|find)/i, 'Searched for', 'search for', 'search'],
+  [/^(web)?fetch/i, 'Fetched', 'fetch', 'read'],
+  [/^(task|agent)$/i, 'Delegated', 'delegate', 'tool'],
 ];
+
+/** Whether a call was refused: it never ran. */
+export const isRefused = (call) => call?.status === 'denied' || call?.status === 'deny';
+
+/**
+ * Whether a call was stopped before it ended: by a Stop, a timeout or a moved
+ * task. A native agent's may have been running, so it is not "never ran".
+ */
+export const isCancelled = (call) => call?.status === 'cancelled' || call?.status === 'cancel';
+
+/** Whether a call cannot be said to have run: waiting, refused or cancelled. */
+export const isUndone = (call) => call?.status === 'pending' || isRefused(call) || isCancelled(call);
+
+/**
+ * A call in words that say whether it ran: `did` once it was allowed, "Wants
+ * to ..." while it waits for a person, "Not allowed to ..." when refused,
+ * "Cancelled: ..." when stopped.
+ *
+ * @param {{status?: string}} call
+ * @param {string} did
+ * @param {string} todo what it does, as in "run npm test"
+ */
+export function sayCall(call, did, todo) {
+  if (call?.status === 'pending') return `Wants to ${todo}`;
+  if (isCancelled(call)) return `Cancelled: ${todo}`;
+  return isRefused(call) ? `Not allowed to ${todo}` : did;
+}
 
 /** Which icon a tool call gets: what kind of thing it did. */
 export function toolCallKind(call) {
   const raw = String(call?.toolName ?? '').trim();
-  return TOOL_VERBS.find(([pattern]) => pattern.test(raw))?.[2] ?? 'tool';
+  return TOOL_VERBS.find(([pattern]) => pattern.test(raw))?.[3] ?? 'tool';
 }
 
 /**
  * A tool call as a person would say it: "Ran npm test", "Read src/app.js",
- * "Get task (agentrq-workspace)". The agent's tool names are for machines.
+ * "Get task (agentrq-workspace)". The agent's tool names are for machines. One
+ * that waits for a person, was refused or was cancelled says so: see sayCall.
  *
- * @param {{toolName?: string, inputPreview?: string, description?: string}} call
+ * @param {{toolName?: string, inputPreview?: string, description?: string, status?: string}} call
  * @returns {string}
  */
 export function describeToolCall(call) {
   const raw = String(call?.toolName ?? '').trim();
-  if (!raw) return 'Used a tool';
+  if (!raw) return sayCall(call, 'Used a tool', 'use a tool');
+  // For a tool that is only named.
+  const use = (name) => sayCall(call, name, `use ${name}`);
   // A call the agent gave neither a name nor a kind is recorded as "Unknown
   // Tool", its title kept as the description: say the title, such as Kiro's
   // "Tool Load", rather than "Unknown tool: Tool Load".
-  if (raw === 'Unknown Tool' && call.description && call.description !== raw) return truncate(call.description, 80);
+  if (raw === 'Unknown Tool' && call.description && call.description !== raw) return use(truncate(call.description, 80));
   // A description that only repeats the name says nothing more.
   const gist = toolInputGist(call.inputPreview) || (call.description === raw ? '' : truncate(call.description, 80));
 
@@ -507,13 +539,13 @@ export function describeToolCall(call) {
     // the preview may be cut off.
     const action = /"action"\s*:\s*"([A-Za-z]+)"/.exec(call.inputPreview ?? '')?.[1];
     const tool = action ? `${mcp[2]} ${action}` : mcp[2];
-    return `${humanizeToolName(tool)} (${mcp[1].replace(/^claude_ai_/, '').replace(/_/g, ' ')})`;
+    return use(`${humanizeToolName(tool)} (${mcp[1].replace(/^claude_ai_/, '').replace(/_/g, ' ')})`);
   }
 
-  if (/^todowrite$/i.test(raw)) return 'Updated the to-do list';
+  if (/^todowrite$/i.test(raw)) return sayCall(call, 'Updated the to-do list', 'update the to-do list');
   const verb = TOOL_VERBS.find(([pattern]) => pattern.test(raw));
-  if (verb) return gist ? `${verb[1]} ${gist}` : verb[1];
-  return gist ? `${humanizeToolName(raw)}: ${gist}` : humanizeToolName(raw);
+  if (verb) return sayCall(call, ...[verb[1], verb[2]].map((words) => (gist ? `${words} ${gist}` : words)));
+  return use(gist ? `${humanizeToolName(raw)}: ${gist}` : humanizeToolName(raw));
 }
 
 /**
