@@ -328,6 +328,8 @@ func TestWorkflowRoutes(t *testing.T) {
 			body: `{"title":""}`, err: entity.ErrTitleRequired, status: http.StatusUnprocessableEntity,
 			want:     entity.UpdateWorkflowStepRequest{ID: 300, WorkflowID: 5, UserID: "user-1", Title: ptrTo("")},
 			contains: []string{"title is required"}},
+		{name: "update step that is no JSON", method: http.MethodPatch, path: "/workflows/" + wfID + "/steps/" + wfStepID,
+			body: `{`, status: http.StatusUnprocessableEntity, contains: []string{"invalid request payload"}},
 		{name: "update step that closes a cycle", method: http.MethodPatch, path: "/workflows/" + wfID + "/steps/" + wfStepID,
 			body: `{"title":"Ship"}`, err: crud.ErrWorkflowCycle, status: http.StatusConflict,
 			want:     entity.UpdateWorkflowStepRequest{ID: 300, WorkflowID: 5, UserID: "user-1", Title: ptrTo("Ship")},
