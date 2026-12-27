@@ -193,9 +193,7 @@ test('a saved secret never reaches the page: it is replaced or removed there, no
   const token = 'prometheus.token'
   await page.getByTestId('config-tab-prometheus').click()
   await page.getByTestId(`config-generate-${token}`).click()
-  await page.getByTestId('config-save').click()
-  await page.getByTestId('config-reason').fill('QA')
-  await page.getByTestId('config-reason-confirm').click()
+  await save()
   const inLine = async () => {
     const [a, b] = await Promise.all(['generate', 'remove'].map((n) => page.getByTestId(`config-${n}-${token}`).boundingBox()))
     expect([b.y, b.height]).toEqual([a.y, a.height])
