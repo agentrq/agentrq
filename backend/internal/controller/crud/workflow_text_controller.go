@@ -5,8 +5,14 @@
 package crud
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -74,7 +80,40 @@ func (c *controller) GetWorkflowText(ctx context.Context, req entity.GetWorkflow
 	}
 
 	text := RenderWorkflowText(workflow.Name, eventNames[workflow.StartEventID], textSteps)
-	return &entity.GetWorkflowTextResponse{Text: text}, nil
+	return &entity.GetWorkflowTextResponse{Text: text, Version: workflowVersion(workflow, steps)}, nil
+}
+
+// WorkflowChangedError refuses a text save over a workflow that is no longer
+// the one the text was edited from, and carries what it now reads.
+type WorkflowChangedError struct {
+	Text    string
+	Version string
+}
+
+func (e *WorkflowChangedError) Error() string {
+	return "the workflow was changed after this text was opened"
+}
+
+const errWorkflowStale err = "workflow text: stale version"
+
+// workflowVersion names what a text save writes over: the workflow's name and
+// start event, and every step with all it holds, the parts the text does not
+// show included.
+func workflowVersion(w model.Workflow, steps []model.WorkflowStep) string {
+	type step struct {
+		ID, EventID, WorkspaceID, EmitEventID int64
+		Title, Body, Assignee                 string
+		AllowAllCommands                      bool
+	}
+	held := make([]step, len(steps))
+	for i, s := range steps {
+		held[i] = step{s.ID, s.EventID, s.WorkspaceID, s.EmitEventID, s.Title, s.Body, s.Assignee, s.AllowAllCommands}
+	}
+	slices.SortFunc(held, func(a, b step) int { return cmp.Compare(a.ID, b.ID) })
+	// Of numbers, texts and switches alone, which always encode.
+	b, _ := json.Marshal([]any{w.Name, w.StartEventID, held})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16])
 }
 
 func (c *controller) ReplaceWorkflowFromText(ctx context.Context, req entity.ReplaceWorkflowFromTextRequest) (*entity.ReplaceWorkflowFromTextResponse, error) {
@@ -147,15 +186,29 @@ func (c *controller) ReplaceWorkflowFromText(ctx context.Context, req entity.Rep
 		})
 	}
 
-	if err := c.repository.ReplaceWorkflowSteps(ctx, req.ID, uid, steps); err != nil {
-		return nil, err
-	}
-
 	// The document also carries the workflow's own name and start event, so a
 	// rename in text mode takes effect too.
 	workflow.Name = parsed.Name
 	workflow.StartEventID = startEventID
-	updated, err := c.repository.UpdateWorkflow(ctx, workflow, "Name", "StartEventID")
+	var check func(model.Workflow, []model.WorkflowStep) error
+	if req.Version != "" {
+		check = func(now model.Workflow, was []model.WorkflowStep) error {
+			if workflowVersion(now, was) != req.Version {
+				return errWorkflowStale
+			}
+			return nil
+		}
+	}
+	updated, err := c.repository.ReplaceWorkflow(ctx, workflow, steps, check)
+	if errors.Is(err, errWorkflowStale) {
+		// Read after the transaction: the text takes the names of events and
+		// workspaces, which only another connection could read within it.
+		now, err := c.GetWorkflowText(ctx, entity.GetWorkflowTextRequest{ID: req.ID, UserID: req.UserID})
+		if err != nil {
+			return nil, err
+		}
+		return nil, &WorkflowChangedError{Text: now.Text, Version: now.Version}
+	}
 	if err != nil {
 		return nil, err
 	}

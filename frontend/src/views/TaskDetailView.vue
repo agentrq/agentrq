@@ -346,6 +346,8 @@
                             :read-only="cardReadOnly(m)" :busy="cardsSending.has(m.id)" @action="sendCardAction(m, $event)"
                             :with-text="!(isProgressCard(m) && cardPins.isCollapsed(m.id))"
                             :class="isProgressCard(m) && cardPins.isCollapsed(m.id) ? FOLDED_CARD : ''" :data-collapsed="isProgressCard(m) && cardPins.isCollapsed(m.id) ? 'true' : undefined" data-quote-source />
+               <!-- A permission request's text is its description, which its card shows as the agent's words. -->
+               <template v-else-if="m.metadata?.type === 'permission_request'" />
                <MarkdownBody v-else-if="!rawMessages.has(m.id)" :text="m.text" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" data-quote-source />
                <div v-else data-quote-source class="text-[13px] font-medium text-gray-800 dark:text-zinc-200 leading-relaxed whitespace-pre-wrap break-words">{{ m.text }}</div>
 
@@ -364,7 +366,7 @@
                        <span class="text-[9px] font-semibold text-gray-500 dark:text-zinc-500">Action</span>
                        <div class="relative mt-0.5">
                          <pre class="text-[10px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-3 pr-8 rounded-sm overflow-x-auto whitespace-pre-wrap break-all custom-scrollbar">{{ permMeta(m).toolName }}</pre>
-                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolName)"
+                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolNameSent)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-action')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                            <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
@@ -373,12 +375,16 @@
                      </div>
                      <div v-if="permMeta(m).inputPreview" class="relative">
                        <pre class="text-[10px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-3 pr-8 rounded-sm overflow-x-auto whitespace-pre-wrap break-all custom-scrollbar">{{ permMeta(m).inputPreview }}</pre>
-                       <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputPreview)"
+                       <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputSent)"
                                class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                          <svg v-if="!copiedMessages.has(m.id + '-payload')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                          <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                        </button>
                      </div>
+                     <p v-if="!toolInput(m).sent" data-test="input-missing" class="text-[10px] font-medium text-amber-700 dark:text-amber-500">
+                       {{ toolInput(m).main || toolInput(m).args ? 'The agent sent only a part of this. What it will do may be more than what is shown.' : 'The agent did not send what it will do.' }}
+                     </p>
+                     <p v-if="toolInput(m).agent" data-test="agent-words" class="text-[11px] text-gray-600 dark:text-zinc-400 break-words">The agent's own words: {{ toolInput(m).agent }}</p>
 
                      <!-- Pending verdict buttons -->
                      <div v-if="!readOnly" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
@@ -429,7 +435,7 @@
                           :class="m.metadata.status === 'allow' || m.metadata.status === 'allow_always' ? 'border-gray-200 dark:border-zinc-700' : 'border-red-200 dark:border-red-500/20'">
                        <div class="relative mb-2">
                          <pre class="text-[9px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-gray-300 dark:border-transparent p-2 pr-8 rounded overflow-x-auto whitespace-pre-wrap break-all">{{ permMeta(m).toolName }}</pre>
-                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolName)"
+                         <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolNameSent)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-action')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                            <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
@@ -437,7 +443,7 @@
                        </div>
                        <div v-if="permMeta(m).inputPreview" class="relative mb-2">
                          <pre class="text-[9px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-gray-300 dark:border-transparent p-2 pr-8 rounded overflow-x-auto whitespace-pre-wrap break-all">{{ permMeta(m).inputPreview }}</pre>
-                         <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputPreview)"
+                         <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputSent)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-payload')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                            <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
@@ -1120,6 +1126,7 @@ import {
   telemetryText,
 } from '../composables/useAgentTelemetry';
 import { belongsInThread, messagesSince, recentToolCalls } from '../composables/useTrajectory';
+import { readToolInput, visible } from '../composables/useToolInput';
 import { groupTurns, summarize, useActivityShown } from '../composables/useToolActivity';
 import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
 import { agentDisplayName, messageWriter } from '../composables/useAgentPicker';
@@ -1381,19 +1388,29 @@ function copySelection() {
 const isDragging = ref(false);
 let dragCounter = 0;
 
+// Read once a card: a thread is drawn again at every message.
+const toolInputs = new WeakMap();
+function toolInput(m) {
+  if (!toolInputs.has(m.metadata)) toolInputs.set(m.metadata, readToolInput(m.metadata));
+  return toolInputs.get(m.metadata);
+}
+
 // Normalizes permission_request metadata: the API now sends camelCase keys,
 // but messages persisted before that change still have snake_case keys.
 function permMeta(m) {
   const md = m.metadata || {};
-  const toolName = md.toolName ?? md.tool_name;
-  const rawPreview = md.inputPreview ?? md.input_preview;
+  const toolNameSent = md.toolName ?? md.tool_name ?? '';
+  const inputSent = md.inputPreview ?? md.input_preview ?? '';
   // Some harnesses relay the same command as both toolName and inputPreview
   // (no distinct structured payload) — don't render it twice in that case.
-  const inputPreview = rawPreview && rawPreview !== toolName ? rawPreview : null;
+  const inputPreview = inputSent && inputSent !== toolNameSent ? visible(inputSent) : null;
   return {
     requestId: md.requestId ?? md.request_id,
-    toolName,
+    toolName: visible(toolNameSent),
     inputPreview,
+    // As the agent sent them, for Copy.
+    toolNameSent,
+    inputSent,
     // Empty for every verdict a person gave, which is how "you did this" is
     // said: an absent field, exactly as every message written before extensions
     // existed has it. Present only when something answered in your place, and

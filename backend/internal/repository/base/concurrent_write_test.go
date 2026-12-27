@@ -267,7 +267,7 @@ func TestAWriteBringsNothingBack(t *testing.T) {
 				t.Errorf("update = %v, want ErrNotFound", err)
 			}
 			step := model.WorkflowStep{ID: 4, UserID: cwUser, WorkflowID: 3, EventID: 1, WorkspaceID: cwWorkspace}
-			if err := r.ReplaceWorkflowSteps(ctx, 3, cwUser, []model.WorkflowStep{step}); !errors.Is(err, ErrNotFound) {
+			if _, err := r.ReplaceWorkflow(ctx, read, []model.WorkflowStep{step}, nil); !errors.Is(err, ErrNotFound) {
 				t.Errorf("replace steps = %v, want ErrNotFound", err)
 			}
 			cwNone(t, db, &model.Workflow{}, "id = ?", 3)
@@ -449,7 +449,7 @@ func TestANamedWriteThatFailsIsPassedOn(t *testing.T) {
 		if _, err := r.UpdateEvent(ctx, 1, cwUser, "g"); err == nil || errors.Is(err, ErrNotFound) {
 			t.Errorf("update with no table = %v", err)
 		}
-		if err := r.ReplaceWorkflowSteps(ctx, 3, cwUser, nil); err == nil || errors.Is(err, ErrNotFound) {
+		if _, err := r.ReplaceWorkflow(ctx, model.Workflow{ID: 3, UserID: cwUser}, nil, nil); err == nil || errors.Is(err, ErrNotFound) {
 			t.Errorf("replace steps with no table = %v", err)
 		}
 	})

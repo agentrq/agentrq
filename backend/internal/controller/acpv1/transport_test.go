@@ -26,10 +26,10 @@ func TestReplayRing(t *testing.T) {
 	t.Run("frames past what the peer received come back in order", func(t *testing.T) {
 		r := newRing()
 		for _, f := range frames(5) {
-			r.push(f)
+			r.push(&kept{frame: f})
 		}
 		got, ok := r.after(2)
-		if !ok || len(got) != 3 || string(got[0]) != string(frames(5)[2]) {
+		if !ok || len(got) != 3 || string(got[0].frame) != string(frames(5)[2]) {
 			t.Fatalf("after(2) returned %d frames, ok=%v, want frames 3 to 5", len(got), ok)
 		}
 	})
@@ -37,7 +37,7 @@ func TestReplayRing(t *testing.T) {
 	t.Run("an acknowledged frame is gone and asking for it is a gap", func(t *testing.T) {
 		r := newRing()
 		for _, f := range frames(5) {
-			r.push(f)
+			r.push(&kept{frame: f})
 		}
 		r.ack(3)
 		if got, ok := r.after(3); !ok || len(got) != 2 {
@@ -50,7 +50,7 @@ func TestReplayRing(t *testing.T) {
 
 	t.Run("a peer claiming more than was sent cannot resume", func(t *testing.T) {
 		r := newRing()
-		r.push(frames(1)[0])
+		r.push(&kept{frame: frames(1)[0]})
 		if _, ok := r.after(5); ok {
 			t.Fatal("after(5) with one frame sent said ok, want refused")
 		}
@@ -59,7 +59,7 @@ func TestReplayRing(t *testing.T) {
 	t.Run("overflowing the ring makes the connection unresumable but keeps counting", func(t *testing.T) {
 		r := newRing()
 		for i := 0; i <= replayMaxFrames; i++ {
-			r.push([]byte("{}"))
+			r.push(&kept{frame: []byte("{}")})
 		}
 		if _, ok := r.after(0); ok {
 			t.Fatal("after(0) on an overflowed ring said ok, want refused")
@@ -72,20 +72,20 @@ func TestReplayRing(t *testing.T) {
 	t.Run("acknowledging everything then pushing keeps sequence numbers", func(t *testing.T) {
 		r := newRing()
 		for _, f := range frames(3) {
-			r.push(f)
+			r.push(&kept{frame: f})
 		}
 		r.ack(3)
-		r.push(frames(4)[3])
+		r.push(&kept{frame: frames(4)[3]})
 		got, ok := r.after(3)
-		if !ok || len(got) != 1 || string(got[0]) != string(frames(4)[3]) {
-			t.Fatalf("after(3) returned %q, ok=%v, want frame 4 alone", got, ok)
+		if !ok || len(got) != 1 || string(got[0].frame) != string(frames(4)[3]) {
+			t.Fatalf("after(3) returned %d frames, ok=%v, want frame 4 alone", len(got), ok)
 		}
 	})
 
 	t.Run("the ring compacts once half of it is spent", func(t *testing.T) {
 		r := newRing()
 		for _, f := range frames(10) {
-			r.push(f)
+			r.push(&kept{frame: f})
 		}
 		r.ack(6)
 		if len(r.frames) != 4 || r.head != 0 {
@@ -102,15 +102,15 @@ func TestReplayRing(t *testing.T) {
 
 	t.Run("the byte cap breaks the ring as the frame cap does", func(t *testing.T) {
 		r := newRing()
-		r.push(make([]byte, replayMaxBytes))
+		r.push(&kept{frame: make([]byte, replayMaxBytes)})
 		if _, ok := r.after(0); !ok {
 			t.Fatal("after(0) at exactly the byte cap was refused, want ok")
 		}
-		r.push([]byte("{"))
+		r.push(&kept{frame: []byte("{")})
 		if _, ok := r.after(0); ok {
 			t.Fatal("after(0) one byte past the cap said ok, want refused")
 		}
-		r.push([]byte("{}"))
+		r.push(&kept{frame: []byte("{}")})
 		if !r.broken || r.sent != 3 || r.frames != nil {
 			t.Fatalf("a broken ring kept frames=%d sent=%d broken=%v, want none kept, 3 counted", len(r.frames), r.sent, r.broken)
 		}
@@ -254,7 +254,7 @@ func TestConnection(t *testing.T) {
 	t.Run("a control frame for a bridge that stopped reading drops it into grace", func(t *testing.T) {
 		srvWS, _ := socketPair(t)
 		c := newConnection("A", 100, "user-1", bridgeMeta{})
-		c.ws, c.out = srvWS, make(chan []byte) // nobody reads out
+		c.ws, c.out = srvWS, make(chan outgoing) // nobody reads out
 		c.Control(control{Kind: "ack", Received: ptr(int64(1))})
 		if attachedNow(c) {
 			t.Fatal("the socket was still attached after its queue was full, want it dropped")
