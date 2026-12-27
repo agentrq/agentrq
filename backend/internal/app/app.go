@@ -1028,44 +1028,45 @@ func New(cfg Config) (*App, error) {
 	apiGroup := fiberApp.Group("/api/v1")
 	appAdmins := appadminsrepo.New(db)
 	apiHandler, err := handlerapi.New(handlerapi.Params{
-		ClusterStatus:    clusterState,
-		Crud:             crudCtrl,
-		TokenSvc:         tokenSvc,
-		Authn:            authn,
-		AddOnAuthn:       signInAddOn,
-		NoProviders:      noProviders,
-		AddOnSignInOff:   signInOff,
-		Authz:            checker,
-		MCPManager:       mcpManager,
-		MachineRegistry:  machineRegistry,
-		TerminalTexts:    terminalTexts,
-		EventBus:         bus,
-		ForkMerger:       forkMerger,
-		Launcher:         launcher,
-		ACPModeAsks:      acpv1.ModeAsks,
-		BaseURL:          deployment.AppURL(),
-		Deployment:       deployment,
-		Domain:           cfg.App.Domain,
-		CookieSecure:     deployment.Secure,
-		BasePath:         cfg.App.BasePath,
-		RootLoginEnabled: cfg.Auth.RootLoginEnabled,
-		RootToken:        cfg.Auth.RootAccessToken,
-		RedirectDomains:  cfg.Auth.AllowedRedirectDomains,
-		Sentry:           frontendSentry(cfg.SentryFrontend, cfg.ConfigSvc),
-		Router:           apiGroup,
-		Root:             fiberApp,
-		SlackCtrl:        slackCtrl,
-		PushCtrl:         pushCtrl,
-		Hooks:            hookCtrl,
-		AddOnRoutes:      addOnRoutes(addOns),
-		AddOnAdminRoutes: addOnAdminRoutes(addOns),
-		AddOns:           addOnNames(addOns),
-		LinkedAddOns:     linkedAddOnNames(addon.Registered()),
-		AppConfig:        cfg.AppConfig,
-		License:          cfg.LicenseSvc,
-		Regions:          cfg.RegionCtrl,
-		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
-		Mail:             mailCtrl,
+		ClusterStatus:     clusterState,
+		Crud:              crudCtrl,
+		TokenSvc:          tokenSvc,
+		Authn:             authn,
+		AddOnAuthn:        signInAddOn,
+		NoProviders:       noProviders,
+		AddOnSignInOff:    signInOff,
+		Authz:             checker,
+		MCPManager:        mcpManager,
+		MachineRegistry:   machineRegistry,
+		TerminalTexts:     terminalTexts,
+		EventBus:          bus,
+		ForkMerger:        forkMerger,
+		Launcher:          launcher,
+		ACPModeAsks:       acpv1.ModeAsks,
+		BaseURL:           deployment.AppURL(),
+		Deployment:        deployment,
+		Domain:            cfg.App.Domain,
+		CookieSecure:      deployment.Secure,
+		BasePath:          cfg.App.BasePath,
+		RootLoginEnabled:  cfg.Auth.RootLoginEnabled,
+		RootToken:         cfg.Auth.RootAccessToken,
+		RedirectDomains:   cfg.Auth.AllowedRedirectDomains,
+		Sentry:            frontendSentry(cfg.SentryFrontend, cfg.ConfigSvc),
+		Router:            apiGroup,
+		Root:              fiberApp,
+		SlackCtrl:         slackCtrl,
+		PushCtrl:          pushCtrl,
+		Hooks:             hookCtrl,
+		AddOnRoutes:       addOnRoutes(addOns),
+		AddOnAdminRoutes:  addOnAdminRoutes(addOns),
+		AddOnPublicRoutes: addOnPublicRoutes(addOns),
+		AddOns:            addOnNames(addOns),
+		LinkedAddOns:      linkedAddOnNames(addon.Registered()),
+		AppConfig:         cfg.AppConfig,
+		License:           cfg.LicenseSvc,
+		Regions:           cfg.RegionCtrl,
+		LoginIcons:        loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
+		Mail:              mailCtrl,
 		AppAdmins: appadmin.New(appadmin.Params{
 			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			OtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
@@ -1221,7 +1222,7 @@ func New(cfg Config) (*App, error) {
 		svclog.AddRoutes(route.Path)
 	}
 
-	var finalRouter = publicFilesFirst(mux, fiberHandler)
+	var finalRouter = handlerapi.PublicBody(publicFilesFirst(mux, fiberHandler), deployment.CoreMCPHosts())
 	// Inside the throttles, so a locked server still counts what it refuses.
 	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
 	// By the server's own check, never the add-on's: this runs on every request,
@@ -1288,6 +1289,10 @@ func New(cfg Config) (*App, error) {
 	if lease != nil {
 		probes.WaitWhile(lease.Lapsed)
 	}
+
+	// Outside every gate above: net/http reads what is left of a refused
+	// request's body before the refusal goes out.
+	finalRouter = handlerapi.PublicDeadline(finalRouter, deployment.CoreMCPHosts())
 
 	serverSvc, err := server.New(server.Params{
 		Config: server.Config{

@@ -268,6 +268,17 @@ func addOnRoutes(built []builtAddOn) []handlerapi.AddOnRoutes {
 	return routes
 }
 
+// addOnPublicRoutes are the add-ons' routes that need no sign-in.
+func addOnPublicRoutes(built []builtAddOn) []handlerapi.AddOnRoutes {
+	var routes []handlerapi.AddOnRoutes
+	for _, b := range built {
+		if b.parts.PublicRoutes != nil {
+			routes = append(routes, handlerapi.AddOnRoutes{AddOn: b.name, Add: b.parts.PublicRoutes})
+		}
+	}
+	return routes
+}
+
 // addOnAdminRoutes are the add-ons' routes for the admin pages.
 func addOnAdminRoutes(built []builtAddOn) []handlerapi.AddOnRoutes {
 	var routes []handlerapi.AddOnRoutes
