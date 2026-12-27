@@ -220,7 +220,7 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 			c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeTaskCreate, taskCreatePayload(c.basePath, ws.Name, workspaceIDStr, t))
 		// Not ActionTaskComplete: a completion raises ActionTaskUpdate too, and
 		// would notify twice.
-		case ev.Action == entity.ActionTaskUpdate && triggers.TaskStatusUpdated:
+		case ev.Action == entity.ActionTaskUpdate && ev.StatusChanged && triggers.TaskStatusUpdated:
 			c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeTaskUpdate, taskStatusPayload(c.basePath, ws.Name, workspaceIDStr, t))
 		}
 		return
