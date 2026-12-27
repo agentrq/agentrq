@@ -39,6 +39,9 @@ type scheduler struct {
 	idgen  idgen.Service
 	bus    *eventbus.Bus
 	pubsub pubsub.Service
+	// unreadable is the schedule of each task the last tick skipped, told of
+	// already. Only the tick uses it.
+	unreadable map[int64]string
 }
 
 func New(repo base.Repository, idgen idgen.Service, bus *eventbus.Bus, ps pubsub.Service) Service {
@@ -93,6 +96,8 @@ func (s *scheduler) tickAt(grace context.Context, now time.Time) {
 		return
 	}
 
+	told := s.unreadable
+	s.unreadable = map[int64]string{}
 	for _, c := range crons {
 		if grace.Err() != nil {
 			return
@@ -103,7 +108,10 @@ func (s *scheduler) tickAt(grace context.Context, now time.Time) {
 
 		sched, err := schedule.Parse(c.CronSchedule)
 		if err != nil {
-			zlog.Warn().Err(err).Int64("task_id", c.ID).Str("schedule", c.CronSchedule).Msg("scheduler: invalid cron schedule")
+			if told[c.ID] != c.CronSchedule {
+				zlog.Warn().Err(err).Int64("task_id", c.ID).Str("schedule", c.CronSchedule).Msg("scheduler: skipped a schedule that cannot be read")
+			}
+			s.unreadable[c.ID] = c.CronSchedule
 			continue
 		}
 

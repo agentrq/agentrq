@@ -289,7 +289,11 @@ func (ps *WorkspaceServer) askFiled(ctx context.Context, call *permissionCall, a
 	case call.answer.Behavior != "":
 		_ = ps.giveKept(ctx, call)
 	default:
-		asked = ps.askOrRefuse(ctx, call, ask, client)
+		var err error
+		// A withdrawn request, or one whose turn moves, is its link's to end.
+		if asked, err = ps.askCall(ctx, call, client); err != nil && ctx.Err() == nil {
+			ps.refuseUnasked(ctx, call, err)
+		}
 	}
 	done = true
 	return asked, anew
@@ -451,7 +455,7 @@ func (ps *WorkspaceServer) refuseArchived(ctx context.Context, call *permissionC
 
 // askCall puts a call that has no card yet to the rules, the task's allow-all or
 // the person, and reports whether a person was asked. An error says that nobody
-// could be: see askOrRefuse. The caller has its lock.
+// could be: see refuseUnasked. The caller has its lock.
 func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, client clientIdentity) (bool, error) {
 	p := call.p
 	taskID, cardID := ps.cardPlace(call)
@@ -478,11 +482,9 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		ps.refuseCall(ctx, call)
 		return false, nil
 	}
-	var task entity.Task
-	err := error(entity.ErrNotFound)
 	if taskID != 0 {
 		// Before any rule: a task that cannot be read may have been closed.
-		if task, err = ps.getTask(ctx, taskID); err != nil && !errors.Is(err, entity.ErrNotFound) {
+		if _, err := ps.taskRow(ctx, taskID); err != nil && !errors.Is(err, entity.ErrNotFound) {
 			return false, err
 		}
 	}
@@ -492,6 +494,10 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	}
 	if taskID == 0 {
 		return false, errNoTask
+	}
+	task, err := ps.getTask(ctx, taskID)
+	if err != nil && !errors.Is(err, entity.ErrNotFound) {
+		return false, err
 	}
 	if err == nil {
 		if cardID = openCard(task, p); cardID != 0 { // from before a restart

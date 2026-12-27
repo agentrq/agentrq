@@ -87,380 +87,28 @@ func (l *fakeLink) delivered() []string {
 	return tasks
 }
 
-// aWhile is long enough for several tries.
-const aWhile = 60 * time.Millisecond
-
 const nativeAsk = "acp1:a:s1:c1"
-
-// quickly has the tries of a request, and of telling of its refusal, follow at
-// once.
-func quickly(t *testing.T) {
-	t.Helper()
-	retrySoon(t)
-	waits, within := askWaits, tellWithin
-	askWaits = []time.Duration{time.Millisecond, time.Millisecond}
-	t.Cleanup(func() { askWaits, tellWithin = waits, within })
-}
 
 // outage is a bench whose database can be taken away, with a connection that
 // asks.
 func outage(t *testing.T, session string) (c *cards, link *fakeLink, away *atomic.Bool) {
 	t.Helper()
-	quickly(t)
 	c = newCards(t)
 	link = attachLink(c.ps, session)
-	away = databaseOf(c)
-	t.Cleanup(func() { c.ps.forgetRefusals(func(*refusal) bool { return true }) })
-	return c, link, away
+	// Its tasks are an agent's: only one of those hears of a refusal.
+	get := c.ps.getTask
+	c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		task, err := get(ctx, id)
+		task.Assignee = "agent"
+		return task, err
+	}
+	return c, link, databaseOf(c)
 }
 
-func (c *cards) refusals() int {
-	c.ps.callsMu.Lock()
-	defer c.ps.callsMu.Unlock()
-	return len(c.ps.refusals)
-}
-
-const toldToAskAgain = "Nobody said no. Ask again if you still need it."
-
-// A request made while the database is away is refused, and its agent told to
-// ask again once it is back: once, and nothing is allowed.
-func TestARequestMadeWhileTheDatabaseIsAwayIsRefusedAndToldOf(t *testing.T) {
-	for _, a := range []struct {
-		name, session string
-		p             agentlink.PermissionRequest
-	}{
-		{"a native agent, which names its task", "acp1:a", inTask(bash(nativeAsk, "ls"), 42)},
-		{"a session on its task", "one", bash("1", "ls")},
-		{"a session on no known task", "new", bash("1", "ls")},
-	} {
-		t.Run(a.name, func(t *testing.T) {
-			c, link, away := outage(t, a.session)
-			away.Store(true)
-			c.ask(a.session, a.p)
-			wantSent(t, link, a.p.RequestID+"=deny")
-			time.Sleep(aWhile)
-			if got := link.delivered(); len(got) != 0 {
-				t.Fatalf("told while away: %q", got)
-			}
-
-			away.Store(false)
-			eventually(t, "the agent is not told", func() bool { return len(link.delivered()) == 1 })
-			time.Sleep(aWhile)
-			if got := link.delivered(); len(got) != 1 || !strings.Contains(got[0], "Bash") || !strings.Contains(got[0], toldToAskAgain) {
-				t.Fatalf("told %q", got)
-			}
-			if !strings.Contains(c.said(42), toldToAskAgain) {
-				t.Errorf("the task says %q", c.said(42))
-			}
-			if c.asked(42) != 0 || c.refusals() != 0 {
-				t.Errorf("%d cards, %d refusals", c.asked(42), c.refusals())
-			}
-			wantSent(t, link, a.p.RequestID+"=deny")
-		})
-	}
-}
-
-// A database that is back within the tries is asked as ever.
-func TestARequestIsAskedWhenTheDatabaseIsBackWithinItsTries(t *testing.T) {
-	c, link, away := outage(t, "one")
-	askWaits = []time.Duration{50 * time.Millisecond, 50 * time.Millisecond}
-	away.Store(true)
-	time.AfterFunc(20*time.Millisecond, func() { away.Store(false) })
-	c.ask("one", bash("1", "ls"))
-	if c.asked(42) != 1 || len(link.told()) != 0 || c.refusals() != 0 {
-		t.Fatalf("%d cards, told %q", c.asked(42), link.told())
-	}
-}
-
-// Nothing is allowed by a read that failed: not by allow-all, and not by a rule
-// when the task itself could not be looked up.
-func TestNothingIsAllowedByARequestTheDatabaseFailed(t *testing.T) {
-	t.Run("a task that allows all", func(t *testing.T) {
-		c, link, away := outage(t, "one")
-		get := c.ps.getTask
-		c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
-			task, err := get(ctx, id)
-			task.AllowAllCommands = true
-			return task, err
-		}
-		away.Store(true)
-		c.ask("one", bash("1", "ls"))
-		wantSent(t, link, "1=deny")
-	})
-	t.Run("a rule, on a task that cannot be read", func(t *testing.T) {
-		quickly(t)
-		c := newCards(t, "Bash")
-		link := attachLink(c.ps, "one")
-		away := databaseOf(c)
-		away.Store(true)
-		t.Cleanup(func() { c.ps.forgetRefusals(func(*refusal) bool { return true }) })
-		c.ask("one", bash("1", "ls"))
-		wantSent(t, link, "1=deny")
-		away.Store(false)
-		eventually(t, "the agent is not told", func() bool { return len(link.delivered()) == 1 })
-	})
-	t.Run("a rule, with no task to be found", func(t *testing.T) {
-		quickly(t)
-		c := newCards(t, "Bash")
-		link := attachLink(c.ps, "new")
-		databaseOf(c).Store(true)
-		t.Cleanup(func() { c.ps.forgetRefusals(func(*refusal) bool { return true }) })
-		c.ask("new", bash("1", "ls"))
-		wantSent(t, link, "1=deny")
-	})
-}
-
-// A request that fails for more than an outage is told of once: asked again it
-// is only refused, or agent and server would go round for ever.
-func TestARequestThatGoesOnFailingIsToldOfOnce(t *testing.T) {
-	c, link, _ := outage(t, "one")
-	posts := 0
-	post := c.ps.reply
-	c.ps.reply = func(ctx context.Context, chat, text string, a []entity.Attachment, md any) (int64, error) {
-		if md != nil {
-			posts++
-			return 0, errors.New("too long")
-		}
-		return post(ctx, chat, text, a, md)
-	}
-	c.ask("one", bash("1", "ls"))
-	wantSent(t, link, "1=deny")
-	eventually(t, "the agent is not told", func() bool { return len(link.delivered()) == 1 })
-	c.ask("one", bash("2", "ls"))
-	wantSent(t, link, "1=deny", "2=deny")
-	time.Sleep(aWhile)
-	if posts != 6 || len(link.delivered()) != 1 || c.refusals() != 0 {
-		t.Errorf("%d tries, told %q, %d refusals", posts, link.delivered(), c.refusals())
-	}
-	was := toldFor
-	toldFor = 0
-	defer func() { toldFor = was }()
-	c.ask("one", bash("3", "ls"))
-	eventually(t, "not told of it later", func() bool { return len(link.delivered()) == 2 })
-}
-
-// While the database takes no write, asking again cannot work: nobody is told to.
-func TestNobodyIsToldToAskAgainUntilTheTaskCanBeWrittenOn(t *testing.T) {
-	c, link, _ := outage(t, "one")
-	c.fails(errors.New("read only"))
-	c.ask("one", bash("1", "ls"))
-	wantSent(t, link, "1=deny")
-	time.Sleep(aWhile)
-	if got := link.delivered(); len(got) != 0 || c.refusals() != 1 {
-		t.Fatalf("told %q, %d refusals", got, c.refusals())
-	}
-	c.fails(nil)
-	eventually(t, "the agent is not told", func() bool { return len(link.delivered()) == 1 })
-}
-
-func (c *cards) fails(err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.postErr = err
-}
-
-// What did reach the database of a refused request waits on nobody.
-func TestWhatARefusedRequestLeftIsClosed(t *testing.T) {
-	c, link, away := outage(t, "one")
-	post := c.ps.reply
-	c.ps.reply = func(ctx context.Context, chat, text string, a []entity.Attachment, md any) (int64, error) {
-		id, err := post(ctx, chat, text, a, md)
-		if err == nil && md != nil {
-			away.Store(true) // stored, and the answer lost
-			return 0, errNoDatabase
-		}
-		return id, err
-	}
-	c.ask("one", bash("1", "ls"))
-	wantSent(t, link, "1=deny")
-	away.Store(false)
-	eventually(t, "the agent is not told", func() bool { return len(link.delivered()) == 1 })
-	c.want(t, 42, "cancelled ")
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.rows) != 1 || c.rows[0].Status != "cancelled" {
-		t.Errorf("rows %+v", c.rows)
-	}
-}
-
-// Two commands of one task refused are told of in one message.
-func TestRefusalsOfATaskAreToldOfOnce(t *testing.T) {
-	c, link, away := outage(t, "one")
-	away.Store(true)
-	c.ask("one", bash("1", "ls"))
-	c.ask("one", agentlink.PermissionRequest{RequestID: "2", ToolName: "Write"})
-	c.ask("one", bash("3", "pwd"))
-	away.Store(false)
-	eventually(t, "the agent is not told", func() bool { return len(link.delivered()) > 0 })
-	time.Sleep(aWhile)
-	if got := link.delivered(); len(got) != 1 || !strings.Contains(got[0], "about Bash, Write:") {
-		t.Fatalf("told %q", got)
-	}
-}
-
-// What is remembered is dropped when there is no longer anybody to tell, or
-// anything to ask again for.
-func TestARefusalNobodyIsToldOf(t *testing.T) {
-	for name, meanwhile := range map[string]func(t *testing.T, c *cards){
-		"its task was stopped": func(t *testing.T, c *cards) { c.ps.StopTask(context.Background(), 42) },
-		"its task is completed": func(t *testing.T, c *cards) {
-			get := c.ps.getTask
-			c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
-				task, err := get(ctx, id)
-				task.Status = "completed"
-				return task, err
-			}
-		},
-		"its task was closed and opened again": func(t *testing.T, c *cards) {
-			c.ps.SetClosings(func(context.Context, int64, time.Time) (int, error) { return 1, nil })
-		},
-		"its task is gone": func(t *testing.T, c *cards) {
-			c.ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, entity.ErrNotFound }
-		},
-		"the workspace was archived": func(t *testing.T, c *cards) {
-			c.ps.SetArchivedCheck(func(context.Context) (bool, time.Time, error) { return true, time.Time{}, nil })
-		},
-		"it is too old": func(*testing.T, *cards) {},
-	} {
-		t.Run(name, func(t *testing.T) {
-			c, link, away := outage(t, "one")
-			if name == "it is too old" {
-				tellWithin = 0
-			}
-			sayAgain = 30 * time.Millisecond
-			away.Store(true)
-			c.ask("one", bash("1", "ls"))
-			if name != "it is too old" {
-				meanwhile(t, c)
-				away.Store(false)
-			}
-			eventually(t, "still remembered", func() bool { return c.refusals() == 0 })
-			if got := link.delivered(); len(got) != 0 {
-				t.Errorf("told %q", got)
-			}
-		})
-	}
-}
-
-// A read that fails as the agent is told is tried again.
-func TestAReadThatFailsAsARefusalIsToldIsTriedAgain(t *testing.T) {
-	var broken atomic.Int32
-	for name, breaks := range map[string]func(c *cards){
-		"of the closings": func(c *cards) {
-			c.ps.SetClosings(func(context.Context, int64, time.Time) (int, error) {
-				if broken.Add(1) < 3 {
-					return 0, errNoDatabase
-				}
-				return 0, nil
-			})
-		},
-		"of the archive": func(c *cards) {
-			c.ps.SetArchivedCheck(func(context.Context) (bool, time.Time, error) {
-				if broken.Add(1) < 3 {
-					return false, time.Time{}, errNoDatabase
-				}
-				return false, time.Time{}, nil
-			})
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			broken.Store(0)
-			c, link, away := outage(t, "one")
-			away.Store(true)
-			c.ask("one", bash("1", "ls"))
-			breaks(c)
-			away.Store(false)
-			eventually(t, "the agent is not told", func() bool { return len(link.delivered()) == 1 })
-		})
-	}
-}
-
-// A native agent that left is not told: its next connection is another one.
-func TestANativeAgentThatLeftIsNotTold(t *testing.T) {
-	c, link, away := outage(t, "acp1:a")
-	sayAgain = 30 * time.Millisecond
-	away.Store(true)
-	c.ask("acp1:a", inTask(bash(nativeAsk, "ls"), 42))
-	c.ps.DetachAgentLink(context.Background(), "acp1:a")
-	away.Store(false)
-	eventually(t, "still remembered", func() bool { return c.refusals() == 0 })
-	if got := link.delivered(); len(got) != 0 {
-		t.Errorf("told %q", got)
-	}
-}
-
-// An agent that has asked again since is not told to.
-func TestAnAgentThatAskedAgainIsNotTold(t *testing.T) {
-	c, link, away := outage(t, "one")
-	sayAgain = 30 * time.Millisecond
-	away.Store(true)
-	c.ask("one", bash("1", "ls"))
-	c.ask("one", bash("2", "make"))
-	away.Store(false)
-	c.ask("one", bash("3", "ls"))
-	if c.refusals() != 1 || c.asked(42) != 1 {
-		t.Fatalf("%d refusals, %d cards: one command is still to be told of", c.refusals(), c.asked(42))
-	}
-	c.ask("one", bash("4", "make"))
-	if c.refusals() != 0 {
-		t.Fatalf("%d refusals", c.refusals())
-	}
-	time.Sleep(aWhile)
-	if got := link.delivered(); len(got) != 0 {
-		t.Errorf("told %q", got)
-	}
-}
-
-// The call is not locked between the tries: a Stop, or the agent, goes through
-// at once, and the request is then left alone.
-func TestARequestSettledBetweenItsTriesIsLeftAlone(t *testing.T) {
-	for name, meanwhile := range map[string]func(c *cards, cancel context.CancelFunc){
-		"stopped":   func(c *cards, _ context.CancelFunc) { c.ps.StopTask(context.Background(), 42) },
-		"withdrawn": func(_ *cards, cancel context.CancelFunc) { cancel() },
-		"asked again": func(c *cards, _ context.CancelFunc) {
-			c.ps.callsMu.Lock()
-			c.ps.calls[0].asks++
-			c.ps.callsMu.Unlock()
-		},
-		"the server closed": func(c *cards, _ context.CancelFunc) { c.ps.Close() },
-	} {
-		t.Run(name, func(t *testing.T) {
-			c, link, away := outage(t, "one")
-			askWaits = []time.Duration{100 * time.Millisecond}
-			c.ps.done = make(chan struct{})
-			away.Store(true)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			asked := make(chan struct{})
-			go func() {
-				defer close(asked)
-				c.ps.relayPermissionRequest(ctx, "one", bash("1", "ls"), clientIdentity{})
-			}()
-			time.Sleep(30 * time.Millisecond)
-			meanwhile(c, cancel)
-			<-asked
-			want := 0
-			if name == "stopped" {
-				want = 1 // nothing could stop the agent, so Stop refused it
-			}
-			if got := link.told(); len(got) != want || c.asked(42) != 0 || c.refusals() != 0 {
-				t.Errorf("told %q, %d cards, %d refusals", got, c.asked(42), c.refusals())
-			}
-		})
-	}
-}
-
-// A request of an agent with no open task is on no card: it is refused in words.
-func TestARequestWithNoTaskIsRefused(t *testing.T) {
-	quickly(t)
-	c := newCards(t)
-	c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
-	log := loggedSession(t, c.ps, "lost")
-	c.ask("lost", bash("1", "ls"))
-	eventually(t, "not refused", func() bool { return log.has(`"behavior":"deny"`) && log.has("no open task") })
-	if c.refusals() != 0 {
-		t.Error("remembered")
-	}
+func (c *cards) marked() (n int) {
+	c.ps.checksMu.Lock()
+	defer c.ps.checksMu.Unlock()
+	return len(c.ps.checks)
 }
 
 // loggedSession is an MCP session of ps under id, and what it was sent.
@@ -488,28 +136,206 @@ func loggedSession(t *testing.T, ps *WorkspaceServer, id string) *syncBuffer {
 
 func (b *syncBuffer) has(words string) bool { return strings.Contains(b.String(), words) }
 
-// An MCP agent is told on its session, and not while it is gone.
-func TestAnMCPAgentIsToldOnItsSession(t *testing.T) {
-	quickly(t)
-	c := newCards(t)
-	c.ps.sessionTasks["mcp"] = 42
-	log := loggedSession(t, c.ps, "mcp")
-	away := databaseOf(c)
-	away.Store(true)
-	c.ask("mcp", bash("1", "ls"))
-	eventually(t, "not refused", func() bool { return log.has(`"behavior":"deny"`) })
-	away.Store(false)
-	eventually(t, "not told", func() bool { return log.has(toldToAskAgain) })
+// A request made while the database is away is refused at once, and its agent
+// told to ask again once it is back: once, and nothing is allowed.
+func TestARequestMadeWhileTheDatabaseIsAwayIsRefused(t *testing.T) {
+	for _, a := range []struct {
+		name, session string
+		p             agentlink.PermissionRequest
+	}{
+		{"a native agent, which names its task", "acp1:a", inTask(bash(nativeAsk, "ls"), 42)},
+		{"a session on its task", "one", bash("1", "ls")},
+	} {
+		t.Run(a.name, func(t *testing.T) {
+			ctx := context.Background()
+			c, link, away := outage(t, a.session)
+			away.Store(true)
+			c.ask(a.session, a.p)
+			wantSent(t, link, a.p.RequestID+"=deny")
+			c.ps.sendRefusalChecks(ctx)
+			if got := link.delivered(); len(got) != 0 || c.marked() != 1 {
+				t.Fatalf("while away: told %q, %d marks", got, c.marked())
+			}
 
-	c.ps.sessionTasks["gone"] = 42
-	away.Store(true)
-	c.ask("gone", bash("2", "ls"))
-	away.Store(false)
-	time.Sleep(aWhile)
-	if c.refusals() != 1 {
-		t.Errorf("%d refusals: a session that may come back is not given up on", c.refusals())
+			away.Store(false)
+			c.ps.sendRefusalChecks(ctx)
+			c.ps.sendRefusalChecks(ctx)
+			if got := link.delivered(); len(got) != 1 || !strings.Contains(got[0], refusalCheck) {
+				t.Fatalf("told %q", got)
+			}
+			if c.asked(42) != 0 || c.marked() != 0 {
+				t.Errorf("%d cards, %d marks", c.asked(42), c.marked())
+			}
+			wantSent(t, link, a.p.RequestID+"=deny")
+		})
 	}
-	c.ps.forgetRefusals(func(*refusal) bool { return true })
+}
+
+// A card that fails every time would be refused and told of for ever.
+func TestATaskIsToldOfARefusalOnceInAWhile(t *testing.T) {
+	ctx := context.Background()
+	c, link, _ := outage(t, "one")
+	post := c.ps.reply
+	c.ps.reply = func(ctx context.Context, chat, text string, a []entity.Attachment, md any) (int64, error) {
+		if md != nil {
+			return 0, errors.New("too long")
+		}
+		return post(ctx, chat, text, a, md)
+	}
+	for _, id := range []string{"1", "2"} {
+		c.ask("one", bash(id, "ls"))
+		c.ps.sendRefusalChecks(ctx)
+	}
+	if got := link.delivered(); len(got) != 1 {
+		t.Errorf("told %q", got)
+	}
+	wantSent(t, link, "1=deny", "2=deny")
+	if len(c.rows) != 2 || c.rows[0].Status != "cancelled" || c.rows[1].Status != "cancelled" {
+		t.Errorf("rows %+v", c.rows)
+	}
+}
+
+// Nothing is allowed by a read that failed: not by allow-all, and not by a rule.
+func TestNothingIsAllowedByARequestTheDatabaseFailed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rules   []string
+		session string
+	}{
+		"a task that allows all":           {nil, "one"},
+		"a rule, on a task that is unread": {[]string{"Bash"}, "one"},
+		"a rule, with no task to be found": {[]string{"Bash"}, "new"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t, tc.rules...)
+			link := attachLink(c.ps, tc.session)
+			databaseOf(c).Store(true)
+			c.ask(tc.session, bash("1", "ls"))
+			wantSent(t, link, "1=deny")
+		})
+	}
+	t.Run("the thread unread though the row is", func(t *testing.T) {
+		c, link, _ := outage(t, "one")
+		row := c.ps.getTask
+		c.ps.getTaskRow = row
+		c.ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, errNoDatabase }
+		c.ask("one", bash("1", "ls"))
+		wantSent(t, link, "1=deny")
+	})
+}
+
+// A rule answers without the task's thread being read.
+func TestARuleReadsNoThread(t *testing.T) {
+	c := newCards(t, "Bash")
+	attachLink(c.ps, "one")
+	get := c.ps.getTask
+	c.ps.getTaskRow = get
+	var threads atomic.Int32
+	c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		threads.Add(1)
+		return get(ctx, id)
+	}
+	c.ask("one", bash("1", "ls"))
+	if n := threads.Load(); n != 0 {
+		t.Errorf("the thread was read %d times", n)
+	}
+}
+
+// A request withdrawn, or moving to another connection, is its link's to end.
+func TestAWithdrawnRequestIsNotRefused(t *testing.T) {
+	c, link, away := outage(t, "one")
+	away.Store(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.ps.relayPermissionRequest(ctx, "one", bash("1", "ls"), clientIdentity{})
+	if got := link.told(); len(got) != 0 || c.marked() != 0 {
+		t.Errorf("told %q, %d marks", got, c.marked())
+	}
+}
+
+// A request of an agent with no open task is on no card: it is refused in words.
+func TestARequestWithNoTaskIsRefused(t *testing.T) {
+	c := newCards(t)
+	c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
+	log := loggedSession(t, c.ps, "lost")
+	t.Cleanup(streamFor(c.ps, "lost"))
+	c.ask("lost", bash("1", "ls"))
+	eventually(t, "not refused", func() bool { return log.has(`"behavior":"deny"`) && log.has("no open task") })
+	if c.marked() != 0 {
+		t.Error("marked")
+	}
+}
+
+// The word is sent only to an agent's ongoing task, and waits for an agent.
+func TestWhoHearsOfARefusal(t *testing.T) {
+	change := func(edit func(*entity.Task)) func(c *cards) {
+		return func(c *cards) {
+			get := c.ps.getTask
+			c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+				task, err := get(ctx, id)
+				edit(&task)
+				return task, err
+			}
+		}
+	}
+	for name, meanwhile := range map[string]func(c *cards){
+		"its task was stopped":   func(c *cards) { c.ps.StopTask(context.Background(), 42) },
+		"its task is completed":  change(func(t *entity.Task) { t.Status = "completed" }),
+		"its task is a person's": change(func(t *entity.Task) { t.Assignee = "human" }),
+		"its task is gone": func(c *cards) {
+			c.ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, entity.ErrNotFound }
+		},
+		"stopped as it is read": func(c *cards) {
+			get := c.ps.getTask
+			c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+				c.ps.dropCheck(id)
+				return get(ctx, id)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, link, away := outage(t, "one")
+			away.Store(true)
+			c.ask("one", bash("1", "ls"))
+			away.Store(false)
+			meanwhile(c)
+			c.ps.sendRefusalChecks(context.Background())
+			if got := link.delivered(); len(got) != 0 || c.marked() != 0 {
+				t.Errorf("told %q, %d marks", got, c.marked())
+			}
+		})
+	}
+	t.Run("no agent is connected", func(t *testing.T) {
+		c := newCards(t)
+		c.ps.checkSoon(42)
+		c.ps.sendRefusalChecks(context.Background())
+		if c.marked() != 1 {
+			t.Error("the mark was dropped")
+		}
+	})
+}
+
+// The poller is what sends it.
+func TestThePollerTellsOfARefusal(t *testing.T) {
+	c := newCards(t)
+	link := attachLink(c.ps, "one")
+	get := c.ps.getTask
+	c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		task, err := get(ctx, id)
+		task.Assignee = "agent"
+		return task, err
+	}
+	c.ps.lastUpdateCheckAt = time.Now()
+	c.ps.checkSoon(42)
+	c.ps.pollOnce(countsNothing{})
+	if got := link.delivered(); len(got) != 1 || !strings.Contains(got[0], refusalCheck) {
+		t.Errorf("told %q", got)
+	}
+}
+
+type countsNothing struct{ TaskLister }
+
+func (countsNothing) CountTasks(context.Context, ListTasksFilter) (int64, error) {
+	return 0, errNoDatabase
 }
 
 func askMessage(t *testing.T, p agentlink.PermissionRequest) []byte {
@@ -521,160 +347,59 @@ func askMessage(t *testing.T, p agentlink.PermissionRequest) []byte {
 	return b
 }
 
-// The request of a sender who cannot be checked is asked if the check can be
-// made within the tries, and refused otherwise.
+// The request of a sender who cannot be checked is refused at once.
 func TestAPermissionRequestOfAnUncheckedSender(t *testing.T) {
+	ctx := context.Background()
 	bench := func(t *testing.T) (*cards, *syncBuffer) {
-		quickly(t)
 		c := newCards(t)
 		c.ps.sessionTasks["mcp"] = 42
-		t.Cleanup(func() { c.ps.forgetRefusals(func(*refusal) bool { return true }) })
-		return c, loggedSession(t, c.ps, "mcp")
+		log := loggedSession(t, c.ps, "mcp")
+		t.Cleanup(streamFor(c.ps, "mcp"))
+		return c, log
 	}
-	says := func(ok bool, err error) func(context.Context) (bool, error) {
-		return func(context.Context) (bool, error) { return ok, err }
-	}
-	ctx := context.Background()
+	open := func(c *cards) int { return len(c.ps.callsWhere(func(*permissionCall) bool { return true })) }
 
 	t.Run("not one to take", func(t *testing.T) {
 		c, _ := bench(t)
 		for name, got := range map[string]bool{
-			"not JSON":           c.ps.RefuseUnchecked(ctx, "mcp", []byte("{"), says(true, nil)),
-			"another method":     c.ps.RefuseUnchecked(ctx, "mcp", []byte(`{"method":"ping"}`), says(true, nil)),
-			"of another session": c.ps.RefuseUnchecked(ctx, "nobody", askMessage(t, bash("1", "ls")), says(true, nil)),
-			"of no access":       c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls")), says(false, nil)),
+			"not JSON":           c.ps.RefuseUnchecked(ctx, "mcp", []byte("{")),
+			"another method":     c.ps.RefuseUnchecked(ctx, "mcp", []byte(`{"method":"ping"}`)),
+			"of another session": c.ps.RefuseUnchecked(ctx, "nobody", askMessage(t, bash("1", "ls"))),
 		} {
 			if got {
 				t.Errorf("%s: taken", name)
 			}
 		}
-		if c.asked(42) != 0 {
-			t.Error("asked")
-		}
 	})
-	t.Run("checked within the tries", func(t *testing.T) {
-		c, _ := bench(t)
-		if !c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls")), says(true, nil)) || c.asked(42) != 1 {
-			t.Errorf("%d cards", c.asked(42))
-		}
-	})
-	t.Run("never checked", func(t *testing.T) {
+	t.Run("refused", func(t *testing.T) {
 		c, log := bench(t)
-		var back atomic.Bool
-		admit := func(context.Context) (bool, error) {
-			if !back.Load() {
-				return false, errNoDatabase
-			}
-			return true, nil
-		}
-		if !c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls")), admit) {
+		if !c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls"))) {
 			t.Fatal("not taken")
 		}
 		eventually(t, "not refused", func() bool { return log.has(`"behavior":"deny"`) })
-		time.Sleep(aWhile)
-		if c.asked(42) != 0 || log.has(toldToAskAgain) {
-			t.Fatal("told or asked while unchecked")
-		}
-		back.Store(true)
-		eventually(t, "not told", func() bool { return log.has(toldToAskAgain) })
-		if c.asked(42) != 0 {
-			t.Error("asked")
-		}
-	})
-	t.Run("found to have no access", func(t *testing.T) {
-		c, log := bench(t)
-		var checks atomic.Int32
-		admit := func(context.Context) (bool, error) {
-			if checks.Add(1) <= int32(len(askWaits)) {
-				return false, errNoDatabase
-			}
-			return false, nil
-		}
-		c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls")), admit)
-		eventually(t, "still remembered", func() bool { return c.refusals() == 0 })
-		if log.has(toldToAskAgain) {
-			t.Error("told")
+		if c.asked(42) != 0 || c.marked() != 1 || open(c) != 0 {
+			t.Errorf("%d cards, %d marks, %d calls", c.asked(42), c.marked(), open(c))
 		}
 	})
 	t.Run("one already on its card", func(t *testing.T) {
 		c, log := bench(t)
 		c.ask("mcp", bash("1", "ls"))
-		c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls")), says(false, errNoDatabase))
-		time.Sleep(aWhile)
+		c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls")))
+		time.Sleep(50 * time.Millisecond)
 		if log.has(`"behavior":"deny"`) {
 			t.Fatal("refused, though it waits on its card")
 		}
 		// Another command under the id: the old card must not answer it.
-		c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "make")), says(false, errNoDatabase))
+		c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "make")))
 		eventually(t, "not refused", func() bool { return log.has(`"behavior":"deny"`) })
-		c.ps.callsMu.Lock()
-		defer c.ps.callsMu.Unlock()
-		if len(c.ps.calls) != 1 || c.ps.calls[0].replacedAt != c.ps.calls[0].asks {
-			t.Errorf("the old card is not replaced")
+		if open(c) != 0 {
+			t.Error("the old card is still held")
 		}
-	})
-	t.Run("the server closed", func(t *testing.T) {
-		c, log := bench(t)
-		c.ps.done = make(chan struct{})
-		c.ps.Close()
-		askWaits = []time.Duration{time.Hour}
-		if !c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls")), says(true, nil)) || c.asked(42) != 0 || log.has(`"behavior"`) {
-			t.Error("acted after the server closed")
-		}
+		c.want(t, 42, "cancelled")
 	})
 }
 
-// An agent on no task is told on its session alone.
-func TestAnAgentOnNoTaskIsToldOnItsSession(t *testing.T) {
-	quickly(t)
-	c := newCards(t)
-	var none atomic.Bool
-	list := c.ps.listTasks
-	c.ps.listTasks = func(ctx context.Context, f ListTasksFilter) ([]entity.Task, error) {
-		if none.Load() {
-			return nil, nil
-		}
-		return list(ctx, f)
-	}
-	log := loggedSession(t, c.ps, "new")
-	away := databaseOf(c)
-	sayAgain = 30 * time.Millisecond
-	away.Store(true)
-	c.ask("new", bash("1", "ls"))
-	none.Store(true)
-	away.Store(false)
-	eventually(t, "not told", func() bool { return log.has(toldToAskAgain) })
-	if c.said(42) != "" || c.refusals() != 0 {
-		t.Errorf("the task says %q, %d refusals", c.said(42), c.refusals())
-	}
-}
-
-// A Stop as the agent is being told: nobody is told.
-func TestARefusalDroppedAsItIsToldIsNotSaid(t *testing.T) {
-	for _, when := range []string{"as its task is read", "as the word is written"} {
-		t.Run(when, func(t *testing.T) {
-			c, link, away := outage(t, "one")
-			drop := func() { c.ps.forgetRefusals(func(*refusal) bool { return true }) }
-			away.Store(true)
-			c.ask("one", bash("1", "ls"))
-			if when == "as its task is read" {
-				c.ps.SetClosings(func(context.Context, int64, time.Time) (int, error) { drop(); return 0, nil })
-			} else {
-				c.mu.Lock()
-				c.posting = drop
-				c.mu.Unlock()
-			}
-			away.Store(false)
-			time.Sleep(aWhile)
-			if got := link.delivered(); len(got) != 0 {
-				t.Errorf("told %q", got)
-			}
-		})
-	}
-}
-
-// A request of an unchecked sender is filed under the task its session was last
-// known to be on, read from memory.
+// The task a session was last known to be on is read from memory.
 func TestTheTaskASessionWasLastOn(t *testing.T) {
 	c := newCards(t)
 	c.ps.sessionTaken = map[string][]takenTask{"taker": {{id: 7}, {id: 8}}}
@@ -684,33 +409,9 @@ func TestTheTaskASessionWasLastOn(t *testing.T) {
 			t.Errorf("%s: task %d, want %d", session, got, want)
 		}
 	}
-}
-
-// Another session's request with the same id is not this one's.
-func TestAnotherSessionsCallIsLeftAlone(t *testing.T) {
-	quickly(t)
-	c := newCards(t)
-	t.Cleanup(func() { c.ps.forgetRefusals(func(*refusal) bool { return true }) })
-	c.ask("one", bash("1", "ls"))
-	log := loggedSession(t, c.ps, "mcp")
-	c.ps.RefuseUnchecked(context.Background(), "mcp", askMessage(t, bash("1", "make")),
-		func(context.Context) (bool, error) { return false, errNoDatabase })
-	eventually(t, "not refused", func() bool { return log.has(`"behavior":"deny"`) })
-	c.ps.callsMu.Lock()
-	defer c.ps.callsMu.Unlock()
-	if len(c.ps.calls) != 1 || c.ps.calls[0].replacedAt == c.ps.calls[0].asks {
-		t.Error("another session's card was replaced")
-	}
-}
-
-// A server shutting down waits no longer.
-func TestAPauseEndsAsTheServerStops(t *testing.T) {
-	c := newCards(t)
-	stopping := make(chan struct{})
-	close(stopping)
-	c.ps.stopping = stopping
-	if c.ps.pause(time.Hour) {
-		t.Error("waited")
+	c.ps.checkSoon(0)
+	if c.marked() != 0 {
+		t.Error("marked no task")
 	}
 }
 
@@ -731,22 +432,5 @@ func TestRunningIsAServerThatIsUp(t *testing.T) {
 	m.Remove(1)
 	if m.Running(1) != nil {
 		t.Error("still up")
-	}
-}
-
-// A workspace given to another server as its agent is being told says nothing.
-func TestAClosedServerTellsNobody(t *testing.T) {
-	c, link, away := outage(t, "one")
-	c.ps.done = make(chan struct{})
-	c.ps.SetClosings(func(context.Context, int64, time.Time) (int, error) {
-		c.ps.Close()
-		return 0, nil
-	})
-	away.Store(true)
-	c.ask("one", bash("1", "ls"))
-	away.Store(false)
-	time.Sleep(aWhile)
-	if got := link.delivered(); len(got) != 0 {
-		t.Errorf("told %q", got)
 	}
 }

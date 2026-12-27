@@ -14,10 +14,33 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
+// ErrInvalid is any schedule that is refused; the error's text says why, for
+// whoever sent it.
+const ErrInvalid err = "invalid cron schedule"
+
+// refusal is an ErrInvalid with a text of its own.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+
+func (r refusal) Is(target error) bool { return target == ErrInvalid }
+
+// ErrMissing refuses a scheduled task with no schedule.
+const ErrMissing refusal = "cronSchedule is required for a scheduled task"
+
+const (
+	errNoFields   err = "a time zone must be followed by 5 fields (minute hour dom month dow)"
+	errUnreadable err = "it cannot be read"
+)
+
 // ValidateCronSyntax validates a standard 5-field cron schedule.
 func ValidateCronSyntax(schedule string) error {
 	if _, err := Parse(schedule); err != nil {
-		return fmt.Errorf("invalid cron schedule: %w", err)
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	return nil
 }
@@ -28,7 +51,7 @@ func ValidateCronSyntax(schedule string) error {
 func ValidateCronGranularity(schedule string) error {
 	fields := strings.Fields(schedule)
 	if len(fields) != 5 {
-		return fmt.Errorf("cron schedule must have exactly 5 fields (minute hour dom month dow)")
+		return refusal("cron schedule must have exactly 5 fields (minute hour dom month dow)")
 	}
 
 	minuteField := fields[0]
@@ -36,22 +59,35 @@ func ValidateCronGranularity(schedule string) error {
 		strings.Contains(minuteField, "/") ||
 		strings.Contains(minuteField, "-") ||
 		strings.Contains(minuteField, ",") {
-		return fmt.Errorf("cron schedule granularity too fine: minute field must be a single fixed value (0-59), not %q - only hourly or coarser schedules are allowed", minuteField)
+		return refusal(fmt.Sprintf("cron schedule granularity too fine: minute field must be a single fixed value (0-59), not %q - only hourly or coarser schedules are allowed", minuteField))
 	}
 
 	minute, err := strconv.Atoi(minuteField)
 	if err != nil || minute < 0 || minute > 59 {
-		return fmt.Errorf("cron schedule minute field must be a valid integer between 0 and 59, got %q", minuteField)
+		return refusal(fmt.Sprintf("cron schedule minute field must be a valid integer between 0 and 59, got %q", minuteField))
 	}
 
 	return ValidateCronSyntax(schedule)
 }
 
 // Parse reads a 5-field schedule as the scheduler runs it: in UTC, unless it
-// names a time zone of its own.
-func Parse(spec string) (cron.Schedule, error) {
-	return cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow).Parse(spec)
+// names a time zone of its own. The library panics on some it cannot read, so
+// this is the one place that calls it: a panic there is an error here.
+func Parse(spec string) (s cron.Schedule, err error) {
+	defer func() {
+		if recover() != nil {
+			s, err = nil, errUnreadable
+		}
+	}()
+	if strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=") {
+		if _, fields, _ := strings.Cut(spec, " "); strings.TrimSpace(fields) == "" {
+			return nil, errNoFields
+		}
+	}
+	return parse(spec)
 }
+
+var parse = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow).Parse
 
 // OneTime reports whether a schedule runs once: it names one minute of one
 // date, that is a single minute, hour, day and month and any day of the week,

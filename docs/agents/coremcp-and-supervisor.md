@@ -113,7 +113,8 @@ supervisor invisible until a reload — which is how forks and task deletes were
 
 **`awaitingReply` is one rule written twice**: `replyState` in Go for the
 fields, `awaitingReplyClause` in SQL for the filter, so paging holds. Change
-both, and the shared cases in both tests, or list and filter disagree.
+both, and the shared cases in both tests, or list and filter disagree. Its
+card half is [waiting for a person](mcp-and-tasks.md#waiting-for-a-person).
 
 **`task.changes` orders by change time in SQL (`pgTaskChangedAt`) and sets a
 cut list's `now` from the same rule in Go**: change both, or a page skips tasks.

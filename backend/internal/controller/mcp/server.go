@@ -182,8 +182,9 @@ type WorkspaceServer struct {
 	// waited for.
 	callsMu  sync.Mutex
 	calls    []*permissionCall // the open permission requests
-	refusals []*refusal        // those refused unasked, still to be told of
-	told     []told            // those told of lately
+	checksMu sync.Mutex
+	checks   map[int64]bool      // tasks whose agent is to hear of a refusal
+	checked  map[int64]time.Time // when each last did
 	// takingMu makes finding the card of a turn taken over, and waiting on it,
 	// one step for an answer to that card.
 	takingMu sync.Mutex
@@ -1059,9 +1060,7 @@ func (ps *WorkspaceServer) StopTask(ctx context.Context, taskID int64) StopOutco
 // A turn cut off earlier ends here too, or a stopped task would carry on once
 // its agent is back.
 func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
-	// A stopped task's agent is not told to ask again. One whose task could not
-	// be read may be this one's.
-	ps.forgetRefusals(func(r *refusal) bool { return r.taskID == taskID || r.taskID == 0 })
+	ps.dropCheck(taskID) // a stopped task's agent is not told to ask again
 	var cut agentlink.CutTurn
 	moving := ps.turnMoves(ctx, taskID)
 	if moving {
@@ -1464,6 +1463,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	if ps.writable(context.Background()) != nil {
 		return 0
 	}
+	ps.sendRefusalChecks(context.Background())
 
 	// Ask only how many of the agent's own tasks are ongoing — a COUNT, not a
 	// row fetch. Every tick needs this number and nothing else about those

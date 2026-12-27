@@ -5,6 +5,7 @@
 package coremcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -20,6 +21,7 @@ import (
 func TestReplyState(t *testing.T) {
 	cases := []struct {
 		name     string
+		status   string // "ongoing" when empty
 		msgs     []entity.Message
 		awaiting bool
 		lastBy   string
@@ -48,7 +50,7 @@ func TestReplyState(t *testing.T) {
 			message(1, "agent", "Waiting for approval.", nil),
 		}},
 		{name: "a pending elicitation", awaiting: true, lastBy: "agent", msgs: []entity.Message{
-			message(0, "agent", "Pick a name", map[string]any{"type": "elicitation_request", "status": "pending"}),
+			message(0, "agent", "Pick a name", map[string]any{"type": "elicitation_request", "status": "pending", "expiresAt": "2099-01-01T00:00:00Z"}),
 		}},
 		{name: "an answered elicitation", lastBy: "agent", msgs: []entity.Message{
 			message(0, "agent", "Merge it?", map[string]any{"type": "elicitation_request", "status": "accept"}),
@@ -56,11 +58,17 @@ func TestReplyState(t *testing.T) {
 		{name: "an allowed permission request", msgs: []entity.Message{
 			message(0, "agent", "Run git push?", map[string]any{"type": "permission_request", "status": "allow"}),
 		}},
+		{name: "a question past its deadline", lastBy: "agent", msgs: []entity.Message{
+			message(0, "agent", "Pick a name", map[string]any{"type": "elicitation_request", "status": "pending", "expiresAt": "2020-01-01T00:00:00Z"}),
+		}},
+		{name: "a card left on a completed task", status: "completed", msgs: []entity.Message{
+			message(0, "agent", "Run git push", map[string]any{"type": "permission_request", "status": "pending"}),
+		}},
 		{name: "no messages"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := replyState(c.msgs)
+			got := replyState(entity.Task{Status: cmp.Or(c.status, "ongoing"), Messages: c.msgs}, time.Now())
 			if got.AwaitingReply != c.awaiting {
 				t.Errorf("awaitingReply = %v, want %v", got.AwaitingReply, c.awaiting)
 			}

@@ -43,12 +43,16 @@ export function elicitRows(m) {
 // carried an expiresAt are past their deadline once this has passed.
 export const ELICIT_MAX_WAIT_MS = 60 * 60 * 1000;
 
+// When a question stops taking an answer, in epoch milliseconds.
+export function elicitDeadline(m) {
+  const expiresAt = Date.parse(m.metadata?.expiresAt);
+  return Number.isNaN(expiresAt) ? Date.parse(m.createdAt) + ELICIT_MAX_WAIT_MS : expiresAt;
+}
+
 // A question still pending after its deadline has nobody waiting for its
 // answer: the server closes it, but one it could not close (a restart) would
 // otherwise offer buttons that can only fail.
 export function isElicitExpired(m, now) {
   if (m.metadata?.status !== 'pending') return false;
-  const expiresAt = Date.parse(m.metadata.expiresAt);
-  const deadline = Number.isNaN(expiresAt) ? Date.parse(m.createdAt) + ELICIT_MAX_WAIT_MS : expiresAt;
-  return now >= deadline;
+  return now >= elicitDeadline(m);
 }

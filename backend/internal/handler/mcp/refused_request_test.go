@@ -89,43 +89,40 @@ func doorProcess(t *testing.T, door crud.Controller) (*process, *atomic.Int32) {
 const askBody = `{"jsonrpc":"2.0","method":"notifications/claude/channel/permission_request","params":{"request_id":"r1","tool_name":"Bash","description":"run","input_preview":"ls"}}`
 
 // Claude Code sends a permission request once. One that comes while the access
-// check cannot be made is taken: asked if the check can be made within a few
-// seconds, and refused otherwise, with word to ask again once it can.
-func TestAPermissionRequestSentWhileTheDatabaseIsAway(t *testing.T) {
-	away := errors.New("database unavailable")
-	for name, backAfter := range map[string]time.Duration{"back within the tries": 100 * time.Millisecond, "away for longer": 0} {
-		t.Run(name, func(t *testing.T) {
-			crud := &flakyCrud{allowed: true}
-			p, cards := doorProcess(t, crud)
-			token := mintWorkspaceToken(t, streamWorkspaceID, "access")
-			session := initialize(t, p, token)
-			lines := p.open(t, token, session)
-			until := func(words string) {
-				t.Helper()
-				for line := next(t, lines); !strings.Contains(line, words); line = next(t, lines) {
-				}
-			}
+// check cannot be made is refused at once, or the agent waits for ever.
+func TestAPermissionRequestSentWhileTheDatabaseIsAwayIsRefused(t *testing.T) {
+	crud := &flakyCrud{allowed: true}
+	p, cards := doorProcess(t, crud)
+	token := mintWorkspaceToken(t, streamWorkspaceID, "access")
+	session := initialize(t, p, token)
+	lines := p.open(t, token, session)
 
-			crud.says(false, away)
-			if backAfter != 0 {
-				time.AfterFunc(backAfter, func() { crud.says(true, nil) })
-			}
-			if status, _, _ := p.post(t, token, session, askBody); status != http.StatusOK {
-				t.Fatalf("the request was answered %d, want 200", status)
-			}
-			if backAfter != 0 {
-				if n := cards.Load(); n != 1 {
-					t.Fatalf("%d cards, want one", n)
-				}
-				return
-			}
-			until(`"behavior":"deny"`)
-			crud.says(true, nil)
-			until("Ask again if you still need it.")
-			if n := cards.Load(); n != 1 { // the word of it on the task, and no card
-				t.Errorf("%d messages posted", n)
-			}
-		})
+	crud.says(false, errors.New("database unavailable"))
+	if status, _, _ := p.post(t, token, session, askBody); status != http.StatusOK {
+		t.Fatalf("the request was answered %d, want 200", status)
+	}
+	for line := next(t, lines); !strings.Contains(line, `"behavior":"deny"`); line = next(t, lines) {
+	}
+	if n := cards.Load(); n != 0 {
+		t.Errorf("%d cards", n)
+	}
+}
+
+// A refusal sent while the agent's stream is down is held, and handed over as
+// it opens one.
+func TestARefusalWaitsForTheAgentsStream(t *testing.T) {
+	crud := &flakyCrud{allowed: true}
+	p, _ := doorProcess(t, crud)
+	token := mintWorkspaceToken(t, streamWorkspaceID, "access")
+	session := initialize(t, p, token)
+
+	crud.says(false, errors.New("database unavailable"))
+	if status, _, _ := p.post(t, token, session, askBody); status != http.StatusOK {
+		t.Fatalf("the request was answered %d, want 200", status)
+	}
+	crud.says(true, nil)
+	lines := p.open(t, token, session)
+	for line := next(t, lines); !strings.Contains(line, `"behavior":"deny"`); line = next(t, lines) {
 	}
 }
 
