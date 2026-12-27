@@ -14,13 +14,13 @@ const (
 	// ErrPublishedKey is a key anybody can read.
 	ErrPublishedKey err = "AGENTRQ_SECRETS_ENCRYPTION_KEY is a value written in this server's files and guides: set a key of your own, for example from openssl rand -hex 16"
 	// ErrNoOtherKey is no key to move from.
-	ErrNoOtherKey err = "set AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY to the key the database was written with, 32 bytes long"
+	ErrNoOtherKey err = "AGENTRQ_SECRETS_ENCRYPTION_KEY must hold two keys, 32 bytes each: put the new key first and the old one, which the database was written with, after a comma"
 	// ErrSameKeys is nothing to move from or to.
-	ErrSameKeys err = "AGENTRQ_SECRETS_ENCRYPTION_KEY and AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY are the same: put the new key in the first and the old one in the second"
+	ErrSameKeys err = "the two keys in AGENTRQ_SECRETS_ENCRYPTION_KEY are the same: put the new key first and the old one after a comma"
 	// ErrNoConfig is a database no server has stored its settings in.
 	ErrNoConfig err = "this database holds no settings of a server: check that the command is run with the server's database settings"
 	// ErrUnreadable is a value neither key opens.
-	ErrUnreadable err = "neither key opens some values, so nothing was changed: give the key they were written with as AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, or run again with --skip-unreadable to leave them as they are"
+	ErrUnreadable err = "neither key opens some values, so nothing was changed: put the key they were written with after the comma in AGENTRQ_SECRETS_ENCRYPTION_KEY, or run again with --skip-unreadable to leave them as they are"
 	// ErrUnreadableSettings is a server's own settings neither key opens: no
 	// server starts on them, so they are never left as they are.
 	ErrUnreadableSettings err = "neither key opens the server's own settings, so nothing was changed: one of the two is not a key this database was written with"

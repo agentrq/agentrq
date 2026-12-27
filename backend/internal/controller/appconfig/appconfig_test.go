@@ -112,6 +112,9 @@ func TestNewRefusesAKeyAESCannotUse(t *testing.T) {
 	if _, err := New(Params{Key: "short"}); err == nil || !strings.Contains(err.Error(), "must be 32 bytes, not 5") {
 		t.Fatalf("New with a short key: %v", err)
 	}
+	if _, err := New(Params{Key: testKey, OtherKey: "short"}); err == nil || !strings.Contains(err.Error(), "32 bytes, not 5") {
+		t.Fatalf("New with a short other key: %v", err)
+	}
 }
 
 func TestTheTableName(t *testing.T) {

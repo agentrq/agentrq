@@ -145,20 +145,16 @@ v0.29.0, if it was blank or an example from a guide. The log line then says
 
 **Error**: the server stops at start with one of
 
-- `auth.secretsEncryptionKey: the config is encrypted with it, so it must be 32 bytes`
+- `AGENTRQ_SECRETS_ENCRYPTION_KEY must be one key of exactly 32 bytes`
 - `cannot decrypt it with auth.secretsEncryptionKey`
-- `an env var is set to different values under its new and old names`
 
-**Cause**: `AGENTRQ_SECRETS_ENCRYPTION_KEY` (`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`
-up to v0.28.2) is not exactly 32 bytes, or what the database stores was
-encrypted with another key.
+**Cause**: `AGENTRQ_SECRETS_ENCRYPTION_KEY` is not exactly 32 bytes, or what the
+database stores was encrypted with another key.
 
-**Solution**: with the key under both names, remove
-`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`. For the rest:
+**Solution**:
 
-- The key was changed by mistake: put the earlier value back in `.env`, under
-  the new name only, and run `docker compose up -d`. If none was set before,
-  empty the variable again.
+- The key was changed by mistake: put the earlier value back in `.env` and run
+  `docker compose up -d`. If none was set before, empty the variable again.
 - The database was restored from a backup made before a change of the key: do
   not change the key back. [Give the server the backup's key too and run
   `rekey`](ENCRYPTION_KEY.md#backups).

@@ -27,6 +27,10 @@
 - **A renamed env var keeps its old name working** (`config.renamedEnv`), and
   two different values stop the start. A renamed *stored* field also needs its
   rows rewritten before `reconcile`, which leaves the old field out.
+- **`AGENTRQ_SECRETS_ENCRYPTION_KEY` holds two keys while it changes**, told
+  apart only in `config.splitSecretsKey`, by length: a comma can be part of a
+  key, and a wrong split writes what nobody can read. The second key is no
+  setting. No guide names the variable's old name.
 - **A new server refuses a published or blank encryption key**; one that has
   run starts as before. An unset or empty key is filled in code
   (`orBuiltInKey`), never yaml, which keeps an empty env var and would leave
@@ -67,9 +71,8 @@
 - **A rollback reconciles like a start**, so a version from an older release
   never drops the settings added since.
 - Env-only, never stored: `postgres`, `sqlite`, `idgen` (`envOnlyBlocks`) and
-  `auth.rootAccessToken`, `auth.secretsEncryptionKey`,
-  `auth.secretsEncryptionOtherKey`, `mcp.host`, `regions.current`,
-  `regions.home` (`envOnlyFields`). The admin pages show the last three.
+  `auth.rootAccessToken`, `auth.secretsEncryptionKey`, `mcp.host`,
+  `regions.current`, `regions.home` (`envOnlyFields`). The admin pages show the last three.
   `mcp.host` is env-only because the cluster proxy hands it to every
   instance: a stored value would outlive a change there.
 - **A server with accounts can't change its region** (`controller/region`):
