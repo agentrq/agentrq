@@ -133,6 +133,41 @@ describe('NoAnswer', () => {
     expect(toasts.notifyError).not.toHaveBeenCalled()
   })
 
+  it('starts again though the page is left while it counts down', async () => {
+    await mount({ since })
+    await press('no-answer-restart')
+    await press('confirm-yes')
+    app.unmount()
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(api.launchAgent).toHaveBeenCalledWith('w1', expect.objectContaining({ machineId: 'm1' }))
+    await mount({ since: null })
+  })
+
+  it('counts down for its own workspace alone, and starts one at a time', async () => {
+    await mount({ since })
+    await press('no-answer-restart')
+    await press('confirm-yes')
+    api.fetchWorkspaceSessions.mockResolvedValue([{ id: 's3', workspaceId: 'w2', machineId: 'm1', kind: 'codex' }])
+    Object.assign(props, { workspaceId: 'w2', sessionId: 's3' })
+    await flush()
+    expect(at('no-answer-text').textContent).toContain('No answer for')
+    expect(at('no-answer-restart').disabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(at('no-answer-restart').disabled).toBe(false)
+  })
+
+  it.each([
+    ['another agent is named', { sessionId: 's2' }],
+    ['the agent answers', { since: null }],
+  ])('asks nothing more once %s', async (_, change) => {
+    await mount({ since })
+    await press('no-answer-stop')
+    Object.assign(props, change)
+    await flush()
+    expect(at('confirm')).toBeNull()
+    expect(api.killSession).not.toHaveBeenCalled()
+  })
+
   it('says when it could not be started again', async () => {
     api.launchAgent.mockRejectedValue(new Error('no room'))
     await mount({ since })

@@ -135,14 +135,25 @@ func TestRecordSessionActivity_NamesWhoToTell(t *testing.T) {
 		{ID: 2, UserID: testUserID, WorkspaceID: 8, QuietSince: ago(20 * time.Minute)}, // answers again
 		{ID: 3, UserID: testUserID, WorkspaceID: 9},                                    // quiet from now
 		{ID: 4, UserID: testUserID, WorkspaceID: 6, QuietSince: ago(20 * time.Minute)}, // now at its limit
+		{ID: 5, UserID: testUserID, WorkspaceID: 5, QuietSince: ago(20 * time.Minute)}, // answers, another does not
 	}
 	said := []entity.SessionActivity{{SessionID: 1, Quiet: true, At: now}, {SessionID: 2, At: now},
-		{SessionID: 3, Quiet: true, At: now}, {SessionID: 4, Quiet: true, UsageLimited: true, At: now}}
-	ids := []int64{1, 2, 3, 4}
+		{SessionID: 3, Quiet: true, At: now}, {SessionID: 4, Quiet: true, UsageLimited: true, At: now}, {SessionID: 5, At: now}}
+	ids := []int64{1, 2, 3, 4, 5}
 	env.repo.EXPECT().SessionsOnMachine(gomock.Any(), int64(11), ids).Return(rows, nil)
-	env.repo.EXPECT().RecordSessionActivity(gomock.Any(), int64(11), gomock.Len(4)).Return(nil)
-	env.repo.EXPECT().LatestOngoingAgentTasks(gomock.Any(), testUserID).Return(map[int64]int64{7: 1, 8: 2, 9: 3, 6: 4}, nil)
-	env.repo.EXPECT().WorkspacesAwaitingAPerson(gomock.Any(), testUserID, []int64{7}).Return(nil, nil)
+	env.repo.EXPECT().RecordSessionActivity(gomock.Any(), int64(11), gomock.Len(5)).Return(nil)
+	// As the write left them, with the agent on another machine that keeps
+	// workspace 5 waiting.
+	env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return([]model.Session{
+		{ID: 1, WorkspaceID: 7, QuietSince: rows[0].QuietSince},
+		{ID: 2, WorkspaceID: 8},
+		{ID: 3, WorkspaceID: 9, QuietSince: &now},
+		{ID: 4, WorkspaceID: 6, QuietSince: rows[3].QuietSince, UsageLimited: true},
+		{ID: 5, WorkspaceID: 5},
+		{ID: 6, WorkspaceID: 5, QuietSince: ago(30 * time.Minute)},
+	}, nil)
+	env.repo.EXPECT().LatestOngoingAgentTasks(gomock.Any(), testUserID).Return(map[int64]int64{7: 1, 8: 2, 9: 3, 6: 4, 5: 5}, nil)
+	env.repo.EXPECT().WorkspacesAwaitingAPerson(gomock.Any(), testUserID, []int64{7, 5}).Return(nil, nil)
 
 	rs, err := env.controller.RecordSessionActivity(t.Context(), entity.RecordSessionActivityRequest{MachineID: 11, Sessions: said})
 	if err != nil {
@@ -156,7 +167,7 @@ func TestRecordSessionActivity_NamesWhoToTell(t *testing.T) {
 	if i := slices.IndexFunc(rs.NoAnswer, func(n entity.NoAnswer) bool { return n.WorkspaceID == ws(7) }); i < 0 || rs.NoAnswer[i].SessionID != ws(1) {
 		t.Errorf("named %+v, not the quiet session", rs.NoAnswer)
 	}
-	if len(got) != 3 || !got[ws(7)] || got[ws(8)] || got[ws(6)] || !slices.ContainsFunc(rs.NoAnswer, func(n entity.NoAnswer) bool { return n.WorkspaceID == ws(8) }) {
+	if len(got) != 4 || !got[ws(5)] || !got[ws(7)] || got[ws(8)] || got[ws(6)] || !slices.ContainsFunc(rs.NoAnswer, func(n entity.NoAnswer) bool { return n.WorkspaceID == ws(8) }) {
 		t.Errorf("told %v", got)
 	}
 }
@@ -167,6 +178,29 @@ func TestRecordSessionActivity_RecordsWhatItCannotTell(t *testing.T) {
 	env.repo.EXPECT().SessionsOnMachine(gomock.Any(), int64(11), []int64{1}).Return(nil, errors.New("database unavailable"))
 	env.repo.EXPECT().RecordSessionActivity(gomock.Any(), int64(11), gomock.Len(1)).Return(nil)
 	rs, err := env.controller.RecordSessionActivity(t.Context(), entity.RecordSessionActivityRequest{MachineID: 11, Sessions: []entity.SessionActivity{{SessionID: 1}}})
+	if err != nil || len(rs.NoAnswer) != 0 {
+		t.Errorf("= %+v, %v", rs, err)
+	}
+}
+
+// Nor is anybody told when the other agents cannot be read.
+func TestRecordSessionActivity_TellsNobodyWithoutTheOthers(t *testing.T) {
+	env := newTestController(t)
+	env.repo.EXPECT().SessionsOnMachine(gomock.Any(), int64(11), []int64{1}).Return([]model.Session{{ID: 1, UserID: testUserID, WorkspaceID: 7, QuietSince: ago(20 * time.Minute)}}, nil)
+	env.repo.EXPECT().RecordSessionActivity(gomock.Any(), int64(11), gomock.Len(1)).Return(nil)
+	env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, errors.New("database unavailable"))
+	rs, err := env.controller.RecordSessionActivity(t.Context(), entity.RecordSessionActivityRequest{MachineID: 11, Sessions: []entity.SessionActivity{{SessionID: 1}}})
+	if err != nil || len(rs.NoAnswer) != 0 {
+		t.Errorf("= %+v, %v", rs, err)
+	}
+}
+
+// A heartbeat with no agent quiet for long reads nothing more.
+func TestRecordSessionActivity_AsksNothingMoreWhileAllAnswer(t *testing.T) {
+	env := newTestController(t)
+	env.repo.EXPECT().SessionsOnMachine(gomock.Any(), int64(11), []int64{1}).Return([]model.Session{{ID: 1, UserID: testUserID, WorkspaceID: 7, QuietSince: ago(time.Minute)}}, nil)
+	env.repo.EXPECT().RecordSessionActivity(gomock.Any(), int64(11), gomock.Len(1)).Return(nil)
+	rs, err := env.controller.RecordSessionActivity(t.Context(), entity.RecordSessionActivityRequest{MachineID: 11, Sessions: []entity.SessionActivity{{SessionID: 1, Quiet: true, At: time.Now()}}})
 	if err != nil || len(rs.NoAnswer) != 0 {
 		t.Errorf("= %+v, %v", rs, err)
 	}

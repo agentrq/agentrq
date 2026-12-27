@@ -28,7 +28,8 @@ export function canRestart(session) {
 }
 
 /**
- * @param {object} [deps] the API functions and the one-second wait, swapped in tests
+ * @param {object} [deps] the API functions and the one-second wait, swapped in
+ *   tests; `leaveEnds: false` starts the agent again though the page is left
  */
 export function useSessionRestart(deps = {}) {
   const {
@@ -37,6 +38,7 @@ export function useSessionRestart(deps = {}) {
     recordTelemetry = (...a) => api.recordTelemetry(...a),
     measureTerminalSize = launchTerminalSize,
     wait = second,
+    leaveEnds = true,
   } = deps
 
   // The session being restarted, and the seconds left before it starts again.
@@ -47,7 +49,7 @@ export function useSessionRestart(deps = {}) {
 
   // A page left mid-countdown starts nothing: nobody is there to see it.
   onUnmounted(() => {
-    gone = true
+    gone = leaveEnds
   })
 
   /** Answers the new session, or null with `error` set. */

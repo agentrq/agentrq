@@ -95,31 +95,25 @@ func (c *controller) RecordSessionActivity(ctx context.Context, req entity.Recor
 		zlog.Warn().Err(readErr).Int64("machine_id", req.MachineID).Msg("[machine] could not read whether its agents answer")
 		return rs, nil
 	}
-	turns := modelMapper.FromSessionModelsToAgentTurnEntities(rows)
-	heard := make(map[int64]entity.SessionActivity, len(req.Sessions))
-	for _, s := range req.Sessions {
-		heard[s.SessionID] = s
-	}
 	tell := map[int64]bool{}
 	var uid int64
-	for i := range turns {
-		row, said := &turns[i], heard[turns[i].SessionID]
+	for _, row := range rows {
 		uid = row.UserID
 		if row.QuietSince != nil && time.Since(*row.QuietSince) >= noAnswerAfter {
 			tell[row.WorkspaceID] = true
 		}
-		switch {
-		case !said.Quiet:
-			row.QuietSince = nil
-		case row.QuietSince == nil:
-			row.QuietSince = &said.At
-		}
-		row.UsageLimited = said.UsageLimited
 	}
-	quiet := c.noAnswer(ctx, uid, turns)
-	for ws := range quiet {
-		tell[ws] = true
+	if len(tell) == 0 {
+		return rs, nil
 	}
+	// Decided from every live session: a workspace's quiet agent may be on
+	// another machine than the one heard from.
+	live, err := c.repository.ListLiveSessionsByUser(ctx, uid)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("machine_id", req.MachineID).Msg("[machine] could not read whether its agents answer")
+		return rs, nil
+	}
+	quiet := c.noAnswer(ctx, uid, modelMapper.FromSessionModelsToAgentTurnEntities(live))
 	for ws := range tell {
 		n := entity.NoAnswer{WorkspaceID: monoflake.ID(ws).String()}
 		if q, ok := quiet[ws]; ok {

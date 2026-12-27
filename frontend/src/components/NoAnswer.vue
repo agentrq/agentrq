@@ -28,8 +28,13 @@ const props = defineProps({
 })
 
 const { notifySuccess, notifyError } = useToasts()
-const restarter = useSessionRestart()
+// Confirmed, it goes through though the page is left: the old agent is
+// stopped by then.
+const restarter = useSessionRestart({ leaveEnds: false })
 const { countdown, session: restarting } = restarter
+
+// This workspace's: the view stays when another one is opened.
+const here = computed(() => (restarting.value?.workspaceId === props.workspaceId ? restarting.value : null))
 
 // Read for Start again alone, which needs its machine and kind.
 const session = ref(null)
@@ -76,6 +81,8 @@ async function restart() {
 const confirmOpen = ref(false)
 // Outlives the dialog's closing, so its words stay put while it fades out.
 const confirming = ref('stop')
+// The dialog asks about one agent: another one, or none, closes it.
+watch(() => [props.sessionId, !props.since], () => { confirmOpen.value = false })
 const copy = computed(() => {
   const said = sessionConfirm(confirming.value, 'The agent')
   if (confirming.value !== 'restart') return said
@@ -98,17 +105,17 @@ function confirmAction() {
 </script>
 
 <template>
-  <div v-if="since || restarting" data-testid="no-answer" role="status"
+  <div v-if="since || here" data-testid="no-answer" role="status"
        class="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 border-b border-yellow-200 dark:border-yellow-900 bg-yellow-50 dark:bg-yellow-950/30 text-[11px] font-medium text-yellow-700 dark:text-yellow-400">
     <span class="flex items-center gap-2 min-w-0">
       <span class="w-1.5 h-1.5 shrink-0 rounded-full bg-yellow-500" aria-hidden="true"></span>
-      <span v-if="restarting" data-testid="no-answer-text">{{ restartLabel(restarting, countdown) }}</span>
+      <span v-if="here" data-testid="no-answer-text">{{ restartLabel(here, countdown) }}</span>
       <span v-else data-testid="no-answer-text">No answer for {{ minutes }} minutes</span>
     </span>
-    <span v-if="!restarting" class="flex flex-wrap items-center gap-2">
+    <span v-if="!here" class="flex flex-wrap items-center gap-2">
       <button type="button" data-testid="no-answer-interrupt" :disabled="!sessionId" :class="CHAT_SECONDARY_BUTTON" @click="interrupt">Interrupt (Esc)</button>
       <button type="button" data-testid="no-answer-stop" :disabled="!sessionId" :class="CHAT_SECONDARY_BUTTON" @click="ask('stop')">Stop</button>
-      <button type="button" data-testid="no-answer-restart" :disabled="!canRestart(session)" :class="CHAT_SECONDARY_BUTTON" @click="ask('restart')">Start again</button>
+      <button type="button" data-testid="no-answer-restart" :disabled="!canRestart(session) || !!restarting" :class="CHAT_SECONDARY_BUTTON" @click="ask('restart')">Start again</button>
     </span>
   </div>
   <DeleteModal :show="confirmOpen" :title="copy.title" :message="copy.message" :confirm-label="copy.confirmLabel"

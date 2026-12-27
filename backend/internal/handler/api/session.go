@@ -263,7 +263,7 @@ func (h *handler) interruptSession() fiber.Handler {
 			return c.Send(mapper.FromMessageToHTTPResponse(msg, status))
 		}
 		auditOK(c, audit.MachineTerminalInterrupt).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
-			Str("machine_id", rs.Session.MachineID).Msg("terminal interrupted")
+			Str("machine_id", rs.Session.MachineID).Msg("terminal interrupt sent")
 		c.Status(http.StatusAccepted)
 		return nil
 	}
