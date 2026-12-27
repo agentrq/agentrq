@@ -30,10 +30,15 @@ type supervisorListens interface {
 }
 
 // crudInMemory runs the CRUD consumers that hold state in this instance's
-// memory: the supervisor's listens, and allow-all.
-func crudInMemory(repo base.Repository, listens supervisorListens, servers outstandingAllower) func(context.Context, entity.CRUDEvent) {
+// memory: the supervisor's listens, allow-all, and the requests of a task that
+// was closed or deleted.
+func crudInMemory(repo base.Repository, listens supervisorListens, servers interface {
+	outstandingAllower
+	closedTaskRefuser
+}) func(context.Context, entity.CRUDEvent) {
 	return func(ctx context.Context, event entity.CRUDEvent) {
 		livestream.NotifyTaskListeners(ctx, repo, listens, event)
 		allowWhenAllowAll(ctx, servers, event)
+		refuseWhenTaskClosed(ctx, repo, servers, event)
 	}
 }

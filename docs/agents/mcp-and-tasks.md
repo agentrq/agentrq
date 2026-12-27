@@ -82,7 +82,7 @@ answering and closing all hold it, so an agent that comes back meanwhile waits
 and gets the answer. Do not look a call up by its id alone, nor wait for its
 lock while holding `callsMu` or `takingMu`. Its card is written before the call
 is forgotten: what the server does not know, it reads from the card. A card another
-server answered or closed wins over what a call still holds (`endIfSettled`).
+server answered or closed wins over what a call still holds (`settleFromCard`).
 A card a restart left with no call on any server here (a moved task leaves its
 call with the old workspace's) is closed, `cancelled` and `expired`, once an
 answer to it comes or the agent asks something new (`closeLeftCards`): pending,
@@ -95,6 +95,11 @@ until the first has returned.
 Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
+
+**A completed or rejected task takes no approval.** The repository refuses it
+under the row lock (`DecideTask`) and closes the waiting permission cards in the
+same write (`taskClosed` on the card); the server then refuses their requests,
+never allows them. Approve through `RespondToTask`, never a status write.
 
 A POST whose call is still unanswered sends an SSE comment every 25 s. Keep
 it: `elicit` waits up to an hour, and a silent connection is dropped by Bun's

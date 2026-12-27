@@ -49,7 +49,12 @@ type cardMetadata struct {
 	Expired       bool           `json:"expired"`
 	Native        bool           `json:"nativeAgent"`
 	Schema        map[string]any `json:"requestedSchema"`
+	TaskClosed    string         `json:"taskClosed"`
 }
+
+// closedByTask reports whether a permission card was refused because its task
+// was completed or rejected while it waited.
+func (c cardMetadata) closedByTask() bool { return c.TaskClosed != "" && c.Status == "deny" }
 
 // asksFor reports whether a permission card asks about the very call p is.
 func (c cardMetadata) asksFor(p agentlink.PermissionRequest) bool {
@@ -152,6 +157,10 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 	taskID, cardID := ps.cardPlace(call)
 	given := c.Status
 	switch {
+	case c.closedByTask():
+		ps.unhold(ctx, taskID, cardID)
+		ps.endCall(call, callAnswered)
+		return call.p.RequestID, "deny"
 	case c.Status == "pending" && call.answer.Behavior == "":
 		if p.ToolCallRowID != 0 {
 			call.row = p.ToolCallRowID

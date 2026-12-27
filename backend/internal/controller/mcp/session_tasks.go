@@ -189,8 +189,7 @@ func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agent
 		return false
 	}
 	if p.TaskID != "" {
-		closed := t.Status == "completed" || t.Status == "rejected"
-		return monoflake.IDFromBase62(p.TaskID).Int64() == t.ID && !closed && ps.notAnothers(sessID, t)
+		return monoflake.IDFromBase62(p.TaskID).Int64() == t.ID && !isClosed(t) && ps.notAnothers(sessID, t)
 	}
 	ps.sessionTasksMu.RLock()
 	taken := slices.Clone(ps.sessionTaken[sessID])
@@ -545,6 +544,9 @@ func (ps *WorkspaceServer) rememberGuess(sessID string, t entity.Task) {
 	}
 	ps.sessionGuesses[sessID] = guess
 }
+
+// isClosed reports whether a task is done with: completed or rejected.
+func isClosed(t entity.Task) bool { return t.Status == "completed" || t.Status == "rejected" }
 
 // isOpen reports whether a task is being worked on.
 func isOpen(t entity.Task) bool { return t.Status == "ongoing" || t.Status == "blocked" }

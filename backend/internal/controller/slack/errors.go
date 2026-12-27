@@ -18,6 +18,7 @@ func (e err) Error() string { return string(e) }
 // What Slack is told of an error that is the server's own. Such an error is
 // never posted, as others read the channel: it goes to the log.
 const (
+	taskDeleted    = "⚠️ This task was deleted, so nothing was changed."
 	answerNotSaved = "⚠️ Your answer could not be saved. Please try again, or answer in AgentRQ."
 	taskNotCreated = "⚠️ Your task could not be created. Please try again, or create it in AgentRQ."
 )
@@ -27,6 +28,20 @@ const (
 var taskRefusals = []error{
 	entity.ErrAnotherTaskOngoing, entity.ErrPersonSetsAllowAll,
 	entity.ErrWorkspaceArchived, entity.ErrRateLimited, entity.ErrNotFound,
+}
+
+// finalRefusal is what replaces a task's buttons when no later press of them
+// can work, and false for a refusal that may pass, or an error of the server's
+// own: the buttons then stay.
+func finalRefusal(err error) (string, bool) {
+	var closed *entity.TaskClosedError
+	if errors.As(err, &closed) {
+		return "⚠️ This task is already " + closed.Status + ", so nothing was changed. To work on it again, reopen it in AgentRQ.", true
+	}
+	if errors.Is(err, entity.ErrNotFound) {
+		return taskDeleted, true
+	}
+	return "", false
 }
 
 // refusalText is what err says to the person, and false for an error of the

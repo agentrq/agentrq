@@ -516,7 +516,7 @@ func TestRespondToTask_Allow(t *testing.T) {
 	e.idgen.EXPECT().NextID().Return(int64(100)) // attachment ID (always server-generated)
 	e.idgen.EXPECT().NextID().Return(int64(101)) // message ID
 	e.storage.EXPECT().Save(gomock.Any(), "data1").Return(nil)
-	e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
+	e.repo.EXPECT().DecideTask(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(updated, nil)
 
 	resp, err := e.controller.RespondToTask(context.Background(), entity.RespondToTaskRequest{
@@ -541,7 +541,7 @@ func TestRespondToTask_AllowAll(t *testing.T) {
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{task}, nil)
 	e.idgen.EXPECT().NextID().Return(int64(100))
-	e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
+	e.repo.EXPECT().DecideTask(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(updated, nil)
 
 	resp, err := e.controller.RespondToTask(context.Background(), entity.RespondToTaskRequest{
@@ -564,7 +564,7 @@ func TestRespondToTask_Reject(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	e.idgen.EXPECT().NextID().Return(int64(100))
-	e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
+	e.repo.EXPECT().DecideTask(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(updated, nil)
 
 	resp, err := e.controller.RespondToTask(context.Background(), entity.RespondToTaskRequest{

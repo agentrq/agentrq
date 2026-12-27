@@ -8,6 +8,14 @@ type err string
 
 func (e err) Error() string { return string(e) }
 
+// TaskClosedError refuses to approve or reject a task that is completed or
+// rejected already. It is shown to the person as it is.
+type TaskClosedError struct{ Status string }
+
+func (e *TaskClosedError) Error() string {
+	return "This task is already " + e.Status + ", so nothing was changed. Reopen it first."
+}
+
 // AnswerRefusal is why an answer to an agent's request was not used, written
 // for whoever gave it: it is shown to them as it is.
 type AnswerRefusal string

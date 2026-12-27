@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -354,6 +355,51 @@ func TestPostThreadReplyReportsTheSlackError(t *testing.T) {
 	_, err := New(enabledCfg).PostThreadReply(context.Background(), "xoxb", "C1", "111.222", BuildResultBlocks("reply"))
 	if err == nil || !strings.Contains(err.Error(), "thread_not_found") {
 		t.Fatalf("err = %v, want thread_not_found", err)
+	}
+}
+
+// A press is answered at its own URL, to its presser alone, and only at
+// Slack's.
+func TestRespond(t *testing.T) {
+	var got map[string]any
+	var path string
+	status := http.StatusOK
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(status)
+	}))
+	defer server.Close()
+	target, _ := url.Parse(server.URL)
+	orig := http.DefaultTransport
+	http.DefaultTransport = redirectTransport{target: target, base: orig}
+	defer func() { http.DefaultTransport = orig }()
+
+	svc, ctx := New(enabledCfg), context.Background()
+	if err := svc.Respond(ctx, "https://hooks.slack.com/actions/T1/2/secret", "1.1", "hello"); err != nil {
+		t.Fatalf("Respond: %v", err)
+	}
+	if path != "/actions/T1/2/secret" || got["text"] != "hello" || got["response_type"] != "ephemeral" || got["replace_original"] != false || got["thread_ts"] != "1.1" {
+		t.Errorf("sent %v to %s", got, path)
+	}
+
+	status = http.StatusNotFound
+	if err := svc.Respond(ctx, "https://hooks.slack.com/actions/T1/2/secret", "", "hello"); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %v, want the failure without the URL", err)
+	}
+	// The URL stays out of an error of the request itself too.
+	http.DefaultTransport = redirectTransport{target: &url.URL{Scheme: "http", Host: "127.0.0.1:1"}, base: orig}
+	if err := svc.Respond(ctx, "https://hooks.slack.com/actions/T1/2/secret", "", "hello"); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %v, want the failure without the URL", err)
+	}
+
+	for _, elsewhere := range []string{"", "http://hooks.slack.com/a", "https://example.com/a", "https://hooks.slack.com.example.com/a", "https://hooks.slack.com:8443/a", "://"} {
+		if err := svc.Respond(ctx, elsewhere, "", "hello"); !errors.Is(err, errResponseURL) {
+			t.Errorf("%q: err = %v, want it refused", elsewhere, err)
+		}
+	}
+	if err := New(Config{}).Respond(ctx, "https://hooks.slack.com/a", "", "hello"); !errors.Is(err, errDisabled) {
+		t.Errorf("err = %v, want disabled", err)
 	}
 }
 
