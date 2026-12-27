@@ -107,3 +107,14 @@ func TestSendLater_AQueueThatRefuses(t *testing.T) {
 		})
 	}
 }
+
+func TestSendLater_HoldsOnlySoMany(t *testing.T) {
+	c := &controller{}
+	c.waiting.Store(maxWaiting)
+
+	c.sendLater(time.Hour, emailTask{})
+
+	if got := c.waiting.Load(); got != maxWaiting {
+		t.Errorf("waiting = %d, want %d", got, maxWaiting)
+	}
+}

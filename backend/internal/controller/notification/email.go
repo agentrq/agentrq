@@ -36,6 +36,10 @@ type emailTask struct {
 // again; after the last it is given up.
 var retryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 
+// maxWaiting bounds the emails held to be sent again, as the queue is bounded:
+// a server that refuses at once drains the queue as fast as it fills.
+const maxWaiting = 1000
+
 func (c *controller) handleEmailTask(ctx context.Context, t memq.Task) error {
 	task, ok := t.Val.(emailTask)
 	if !ok {
@@ -75,8 +79,14 @@ func refusedForAWhile(err error) bool {
 // is lost, as the queue is.
 func (c *controller) sendLater(delay time.Duration, task emailTask) {
 	task.Retries++
+	if c.waiting.Add(1) > maxWaiting {
+		c.waiting.Add(-1)
+		zlog.Warn().Msg("[notification] too many emails wait to be sent again, one is given up")
+		return
+	}
 	time.AfterFunc(delay, func() {
 		defer recovery.Log("[notification] sending an email again")
+		c.waiting.Add(-1)
 		err := c.memq.AddTask(context.Background(), memq.AddTaskRequest{QueueID: c.queueID, Task: memq.Task{Val: task}})
 		if err != nil && !errors.Is(err, memq.ErrQueueClosed) {
 			zlog.Error().Err(err).Msg("[notification] failed to enqueue email")

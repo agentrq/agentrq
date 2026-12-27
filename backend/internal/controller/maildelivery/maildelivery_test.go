@@ -136,6 +136,13 @@ func TestRedact_TheWholeAddress(t *testing.T) {
 	}
 }
 
+func TestRedact_AnAddressInBrackets(t *testing.T) {
+	got := redact(errors.New("550 ada@[192.0.2.1] and <bo@[IPv6:2001:db8::1]> unavailable")).Error()
+	if want := "550 <address> and <<address>> unavailable"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // With no mail server there is nothing to keep, and no test to send.
 func TestNotSetUp(t *testing.T) {
 	c, srv, _ := setUp(t, false)

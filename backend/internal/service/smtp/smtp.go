@@ -7,7 +7,6 @@ package smtp
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"mime"
 	"net"
@@ -122,7 +121,7 @@ func (s *service) deliver(ctx context.Context, addr string, implicit bool, auth 
 			}
 		}
 		if ok, _ := client.Extension("AUTH"); !ok {
-			return errors.New("smtp: server doesn't support AUTH")
+			return errNoAuth
 		}
 	}
 	if err := client.Auth(auth); err != nil {

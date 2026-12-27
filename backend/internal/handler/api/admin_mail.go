@@ -42,6 +42,11 @@ func (h *handler) getAdminMailStatus() fiber.Handler {
 
 func (h *handler) sendAdminTestEmail() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		// The session cookie goes with another site's post from the same domain,
+		// which needs no preflight.
+		if h.fromAnotherSite(c) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": _errOtherSite})
+		}
 		rq := mapper.FromHTTPRequestToSendTestEmailRequestEntity(c)
 		if rq == nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)

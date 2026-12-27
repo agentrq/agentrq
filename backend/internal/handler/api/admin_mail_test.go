@@ -71,6 +71,14 @@ func TestAdminMailRoutes(t *testing.T) {
 		t.Errorf("asked %+v", got)
 	}
 
+	// Another site's page on the same domain has the cookie, and may not send.
+	asked := len(mail.asked)
+	foreign, _ := adminRequest(t, app, http.MethodPost, "/admin/v1/email/test", `{"to":"them@example.org"}`,
+		map[string]string{"Cookie": cookie.Name + "=" + cookie.Value, "Sec-Fetch-Site": "same-site", "Origin": "https://other.example.com", "Content-Type": "text/plain"})
+	if foreign.StatusCode != http.StatusForbidden || len(mail.asked) != asked {
+		t.Errorf("from another site: %d, asked %+v", foreign.StatusCode, mail.asked[asked:])
+	}
+
 	mail.fine = true
 	if code, body := call(http.MethodGet, "/admin/v1/email", ""); code != http.StatusOK || body != `{"setUp":true,"testAddress":"ada@example.com"}` {
 		t.Errorf("status with no failure: %d %s", code, body)

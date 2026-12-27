@@ -31,8 +31,9 @@ const (
 
 // addresses is anything that reads as an email address: a mail server's reply
 // often repeats the recipient's.
-// The part before the @ may hold ' { and }.
-var addresses = regexp.MustCompile(`[^\s<>()\[\],;:"]+@[^\s<>()\[\]{},;:"']+`)
+// The part before the @ may hold ' { and }, and the part after it may be an
+// address in brackets.
+var addresses = regexp.MustCompile(`[^\s<>()\[\],;:"]+@(\[[^\[\]\s]*\]|[^\s<>()\[\]{},;:"']+)`)
 
 // Controller is the server's mail sender. Everything that sends goes through
 // its Send, which keeps the outcome and returns an error without addresses.
