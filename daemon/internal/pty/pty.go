@@ -43,6 +43,12 @@ type Session interface {
 	// Resize tells the process its window changed.
 	Resize(cols, rows uint16) error
 
+	// Terminate asks the process to end and leaves the terminal open, so that
+	// one which will not go can still be watched and typed into: a hang-up to
+	// it and what it started, or with force a kill. An error is a signal the
+	// machine refused; only Wait says whether the process has ended.
+	Terminate(force bool) error
+
 	// Wait blocks until the process exits and reports its exit code. A process
 	// killed by a signal reports a non-zero code rather than an error: dying is
 	// a normal outcome for a session, not a failure of this package.
@@ -200,7 +206,8 @@ func (s *session) Wait() (int, error) {
 	return s.exitCode, s.waitErr
 }
 
-// Close kills the process and releases the pseudo-terminal.
+// Close kills the process and releases the pseudo-terminal. It ends the
+// terminal whether or not the process goes: see Terminate.
 //
 // Closing the PTY first is deliberate: on Unix it delivers EOF to the child,
 // which is how a well-behaved process is asked to leave. The kill is what

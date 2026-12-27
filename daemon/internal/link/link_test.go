@@ -150,15 +150,17 @@ func (b *fakeBackend) connections() int {
 // ── a pseudo-terminal that is a pipe ─────────────────────────────────────────
 
 type fakeTTY struct {
-	out    *io.PipeReader
-	outW   *io.PipeWriter
-	mu     sync.Mutex
-	wrote  []byte
-	cols   uint16
-	rows   uint16
-	done   chan struct{}
-	code   int
-	closed bool
+	out   *io.PipeReader
+	outW  *io.PipeWriter
+	mu    sync.Mutex
+	wrote []byte
+	cols  uint16
+	rows  uint16
+	done  chan struct{}
+	// refused is what every signal to it answers, when set.
+	refused error
+	code    int
+	closed  bool
 }
 
 func newTTY() *fakeTTY {
@@ -213,6 +215,16 @@ func (f *fakeTTY) Close() error {
 }
 
 func (f *fakeTTY) Kill() error { return f.Close() }
+
+func (f *fakeTTY) Terminate(bool) error {
+	f.mu.Lock()
+	refused := f.refused
+	f.mu.Unlock()
+	if refused != nil {
+		return refused
+	}
+	return f.Close()
+}
 
 // ── the harness ──────────────────────────────────────────────────────────────
 
@@ -416,6 +428,9 @@ func TestHelloDescribesTheMachine(t *testing.T) {
 		t.Errorf("capabilities = %v, want %q", hello.Capabilities, wire.CapabilityACPVersion)
 	}
 	// Nor one whose sessions are only this profile's.
+	if !slices.Contains(hello.Capabilities, wire.CapabilityStopResult) {
+		t.Errorf("capabilities = %v, want %q", hello.Capabilities, wire.CapabilityStopResult)
+	}
 	if !slices.Contains(hello.Capabilities, wire.CapabilityProfileSessions) {
 		t.Errorf("capabilities = %v, want %q", hello.Capabilities, wire.CapabilityProfileSessions)
 	}
@@ -1209,5 +1224,56 @@ func TestAnUnreadableLimitChangesNothing(t *testing.T) {
 	l.sessionLimit(wire.Control{Op: wire.OpSessionLimit, Body: json.RawMessage(`{"limit":0}`)})
 	if own, _ := sup.Caps("work"); own != (supervisor.Cap{Limit: 0, From: "server"}) {
 		t.Errorf("after the server's 0, the cap = %+v; want no cap, from the server", own)
+	}
+}
+
+// A server that waits for the answer to a stop hears whether the agent ended,
+// by the id it sent, and an agent that would not go stays reachable.
+func TestAStopIsAnswered(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b)
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a", MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
+	}))
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
+
+	stop := func(id string, session uint64) wire.StopResult {
+		t.Helper()
+		body, _ := json.Marshal(wire.KillSession{SessionID: session})
+		f, err := wire.ControlFrame(wire.Control{ID: id, Op: wire.OpKillSession, Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.send(t, f)
+		// A refused kill is waited on for the supervisor's whole grace.
+		deadline := time.Now().Add(supervisor.KillGrace + 5*time.Second)
+		for time.Now().Before(deadline) {
+			for _, c := range b.controls(t, wire.OpStopResult) {
+				var res wire.StopResult
+				if c.ID == id && json.Unmarshal(c.Body, &res) == nil {
+					return res
+				}
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("%s was not answered", id)
+		return wire.StopResult{}
+	}
+
+	h.tty.mu.Lock()
+	h.tty.refused = errors.New("kill: permission denied")
+	h.tty.mu.Unlock()
+	if res := stop("first", 7); res.SessionID != 7 || res.Error != "kill: permission denied" {
+		t.Errorf("answer = %+v, want the reason", res)
+	}
+	if got := h.sup.Running("work"); len(got) != 1 {
+		t.Errorf("running = %v, want the agent still listed", got)
+	}
+
+	h.tty.mu.Lock()
+	h.tty.refused = nil
+	h.tty.mu.Unlock()
+	if res := stop("second", 7); res.Error != "" {
+		t.Errorf("answer = %+v, want stopped", res)
 	}
 }
