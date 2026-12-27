@@ -230,22 +230,28 @@ func (ps *WorkspaceServer) endIfAnswered(c *permissionCall, asks int) bool {
 // The same request arriving again means that the agent reconnected while it
 // waits, not that it wants to ask twice.
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
+	ps.relayFrom(ctx, sessionID, p, client, nil)
+}
+
+// relayFrom is relayPermissionRequest for a sender that admit, when not nil,
+// has still to be checked by.
+func (ps *WorkspaceServer) relayFrom(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity, admit func(context.Context) (bool, error)) {
 	// Another request may have the id now, and must not get the last one's answer.
 	// A native agent's says which answer it has, and may have the last one yet.
 	ps.forgetVerdicts(func(v *unheardVerdict) bool {
 		return v.sessID == sessionID && v.requestID == p.RequestID && v.id == ""
 	})
 	taskID := ps.knownTask(ctx, sessionID, p.TaskID)
-	for ps.fileAndAsk(ctx, sessionID, taskID, p, client) {
+	for ps.fileAndAsk(ctx, sessionID, taskID, p, client, admit) {
 		zlog.Info().Str("request_id", p.RequestID).Msg("a permission request was closed as it was asked again; asking anew")
 	}
 }
 
 // fileAndAsk handles one asking; true when the call it asked again was closed
 // meanwhile, and it is a new question now.
-func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, taskID int64, p agentlink.PermissionRequest, client clientIdentity) (anew bool) {
+func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, taskID int64, p agentlink.PermissionRequest, client clientIdentity, admit func(context.Context) (bool, error)) (anew bool) {
 	call, ask, filed, older := ps.fileCall(sessionID, taskID, p)
-	asked, anew := ps.askFiled(ctx, call, ask, filed, older, client)
+	asked, anew := ps.askFiled(ctx, call, ask, filed, older, client, admit)
 	if asked {
 		// For a switch to allow-all made on another server meanwhile.
 		ps.recheckAllowAll(ctx, call)
@@ -257,7 +263,7 @@ func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, tas
 // that a person was asked, anew what fileAndAsk answers. A panic must leave
 // neither the lock held, which every answer for the task would wait on, nor the
 // agent waiting on a card nobody was shown.
-func (ps *WorkspaceServer) askFiled(ctx context.Context, call *permissionCall, ask int, filed bool, older []*permissionCall, client clientIdentity) (asked, anew bool) {
+func (ps *WorkspaceServer) askFiled(ctx context.Context, call *permissionCall, ask int, filed bool, older []*permissionCall, client clientIdentity, admit func(context.Context) (bool, error)) (asked, anew bool) {
 	locked, done := filed, false
 	defer func() {
 		if !locked {
@@ -280,6 +286,9 @@ func (ps *WorkspaceServer) askFiled(ctx context.Context, call *permissionCall, a
 		if call.refused {
 			call.refused, call.answer = false, entity.PermissionVerdict{}
 		}
+	}
+	if admit != nil {
+		call.admit = admit
 	}
 	switch _, asks := ps.waitsOn(call); {
 	case asks != ask: // asked once more since, and that one goes on
@@ -354,9 +363,13 @@ func (ps *WorkspaceServer) tellRefused(ctx context.Context, call *permissionCall
 		return
 	}
 	// Not "human", as a message of the person's says.
+	meta := map[string]string{"user": "agentrq", "ts": time.Now().Format(time.RFC3339)}
+	if chat != "" {
+		meta["chat_id"], meta["message_id"] = chat, chat
+	}
 	ps.notifySession(ctx, session, "notifications/claude/channel", map[string]any{
 		"content": text,
-		"meta":    map[string]string{"chat_id": chat, "message_id": chat, "user": "agentrq", "ts": time.Now().Format(time.RFC3339)},
+		"meta":    meta,
 	})
 }
 
@@ -452,6 +465,12 @@ func (ps *WorkspaceServer) refuseArchived(ctx context.Context, call *permissionC
 // askCall puts a call that has no card yet to the rules, the task's allow-all or
 // the person, and reports whether a person was asked. The caller has its lock.
 func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, client clientIdentity) bool {
+	if admitted, err := ps.admit(ctx, call); err != nil {
+		ps.askLater(ctx, call, client)
+		return false
+	} else if !admitted {
+		return false
+	}
 	p := call.p
 	taskID, cardID := ps.cardPlace(call)
 	if cardID != 0 {
@@ -867,6 +886,11 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 	if call.end != callOpen || ps.replaced(call) {
 		return errAnswered(call)
 	}
+	// Nobody was asked yet: asking again reads the rules, the task and the
+	// sender first.
+	if call.later && origin != verdictFromHuman {
+		return fmt.Errorf("request not asked yet: %s", call.p.RequestID)
+	}
 	// Neither a person nor allow-all approves in an archived workspace.
 	if v.Behavior != "deny" && ps.writable(ctx) != nil {
 		return ErrArchivedAnswer
@@ -1052,6 +1076,11 @@ func (ps *WorkspaceServer) closeCall(ctx context.Context, call *permissionCall) 
 	if call.end != callOpen {
 		return
 	}
+	ps.closeLocked(ctx, call)
+}
+
+// closeLocked is closeCall for a caller that has the call's lock.
+func (ps *WorkspaceServer) closeLocked(ctx context.Context, call *permissionCall) {
 	if taskID, cardID := ps.cardPlace(call); cardID != 0 && ps.updateMessageMetadata != nil {
 		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled"})
 	}

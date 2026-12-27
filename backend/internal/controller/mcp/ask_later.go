@@ -46,25 +46,34 @@ func (ps *WorkspaceServer) askLater(ctx context.Context, call *permissionCall, c
 func (ps *WorkspaceServer) askAgain(ctx context.Context, call *permissionCall, since time.Time, client clientIdentity, last bool) (done, asked bool) {
 	call.lock(nil)
 	defer call.unlock()
-	defer func() { call.later = !done }()
+	_, ask := ps.waitsOn(call)
+	returned := false
+	defer func() {
+		call.later = !done
+		if !returned {
+			ps.askCut(ctx, call, ask) // a panic ends the retries: nobody else would
+		}
+	}()
+	done, asked = ps.tryAsking(ctx, call, since, client, last)
+	returned = true
+	return done, asked
+}
+
+// tryAsking is askAgain for a caller that has the call's lock.
+func (ps *WorkspaceServer) tryAsking(ctx context.Context, call *permissionCall, since time.Time, client clientIdentity, last bool) (done, asked bool) {
 	if !ps.stillUnasked(call) {
 		return true, false
 	}
 	session, _ := ps.waitsOn(call)
 	if _, linked := ps.agentLink(session); ps.replaced(call) || !linked && nativeRequest(call.p.RequestID) {
 		// Its agent is gone, or its turn is on its way to be asked elsewhere.
-		ps.endCall(call, callClosed)
+		ps.dropCall(ctx, call)
 		return true, false
 	}
-	if call.admit != nil {
-		switch admitted, err := call.admit(ctx); {
-		case err != nil:
-			return ps.askAgainLater(ctx, call, last), false
-		case !admitted:
-			ps.endCall(call, callClosed)
-			return true, false
-		}
-		call.admit = nil
+	if admitted, err := ps.admit(ctx, call); err != nil {
+		return ps.askAgainLater(ctx, call, last), false
+	} else if !admitted {
+		return true, false
 	}
 	if taskID, _ := ps.cardPlace(call); taskID != 0 {
 		_, err := ps.taskRow(ctx, taskID)
@@ -78,7 +87,7 @@ func (ps *WorkspaceServer) askAgain(ctx context.Context, call *permissionCall, s
 			return true, false
 		case err != nil:
 			return ps.askAgainLater(ctx, call, last), false
-		case closings > 0:
+		case closings > 0 && !ps.autoAllows(call.p.AutoAllowName(), call.p.InputPreview): // the rules still allow those
 			ps.refuseUnasked(ctx, call, taskID, "Its task was completed or rejected before anybody could be asked", "")
 			return true, false
 		}
@@ -88,6 +97,30 @@ func (ps *WorkspaceServer) askAgain(ctx context.Context, call *permissionCall, s
 		return ps.askAgainLater(ctx, call, last), false
 	}
 	return true, asked
+}
+
+// admit checks the sender of a call that came while it could not be, and drops
+// the call of one who may not use the workspace. The caller has its lock.
+func (ps *WorkspaceServer) admit(ctx context.Context, call *permissionCall) (bool, error) {
+	if call.admit == nil {
+		return true, nil
+	}
+	admitted, err := call.admit(ctx)
+	if err != nil {
+		return false, err
+	}
+	call.admit = nil
+	if !admitted {
+		ps.dropCall(ctx, call)
+	}
+	return admitted, nil
+}
+
+// dropCall ends a call that nobody is to answer: nothing of it may go on saying
+// that it waits for a person. The caller has its lock.
+func (ps *WorkspaceServer) dropCall(ctx context.Context, call *permissionCall) {
+	ps.markCallRow(ctx, call, "cancelled")
+	ps.closeLocked(ctx, call)
 }
 
 // stillUnasked reports whether a call waits for somebody to be asked: it has no
@@ -142,17 +175,6 @@ func (ps *WorkspaceServer) KeepPermissionRequest(ctx context.Context, sessionID 
 	if json.Unmarshal(data, &msg) != nil || msg.Method != permissionRequestMethod || !ps.Connected(sessionID) {
 		return false
 	}
-	ctx = context.WithoutCancel(ctx)
-	taskID := ps.knownTask(ctx, sessionID, msg.Params.TaskID)
-	call, _, filed, older := ps.fileCall(sessionID, taskID, msg.Params)
-	if !filed {
-		return true // kept, or asked, already: its answer goes to this session
-	}
-	defer call.unlock()
-	for _, c := range older {
-		ps.closeCall(ctx, c)
-	}
-	call.admit = admit
-	ps.askLater(ctx, call, clientIdentity{})
+	ps.relayFrom(context.WithoutCancel(ctx), sessionID, msg.Params, clientIdentity{}, admit)
 	return true
 }

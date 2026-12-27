@@ -338,7 +338,15 @@ func refuseOtherRegion(w http.ResponseWriter, err error) bool {
 // stream), POST (messages) and DELETE, through its Streamable HTTP handler.
 func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) {
 	userID := claims.Subject
-	ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID)
+	check := r.Context()
+	if isPingAnswer(peekBody(r)) {
+		// The server waits only so long for it: a database that hangs must not
+		// cost the agent its stream.
+		var cancel context.CancelFunc
+		check, cancel = context.WithTimeout(check, pingCheckTimeout)
+		defer cancel()
+	}
+	ok, err := h.crud.CheckWorkspaceAccess(check, workspaceID, userID)
 	if err != nil {
 		if !h.serveUnchecked(w, r, workspaceID, claims) {
 			sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
@@ -380,6 +388,20 @@ func agentContext(r *http.Request, claims *auth.Claims) context.Context {
 	return audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceMCP, claims.Subject))
 }
 
+// pingCheckTimeout is how long the access check of an answer to a ping may
+// take, less than a client has to answer one. A test may shorten it.
+var pingCheckTimeout = 2 * time.Second
+
+// peekBody reads a POST's body and puts it back.
+func peekBody(r *http.Request) []byte {
+	if r.Method != http.MethodPost {
+		return nil
+	}
+	body, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return body
+}
+
 // serveUnchecked serves the two things a connected agent may send while the
 // access check cannot be made, and reports whether this was one. A permission
 // request is kept, as an agent sends it once, and the check is made again before
@@ -391,9 +413,8 @@ func (h *handler) serveUnchecked(w http.ResponseWriter, r *http.Request, workspa
 	if srv == nil || r.Method != http.MethodPost || !srv.Connected(sessionID) {
 		return false
 	}
-	body, _ := io.ReadAll(r.Body)
+	body := peekBody(r)
 	if isPingAnswer(body) {
-		r.Body = io.NopCloser(bytes.NewReader(body))
 		srv.Handler().ServeHTTP(w, r.WithContext(agentContext(r, claims)))
 		return true
 	}

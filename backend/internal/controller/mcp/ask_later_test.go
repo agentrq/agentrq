@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/mustafaturan/monoflake"
 )
 
 // databaseOf has every read and write of a bench fail while the returned flag
@@ -435,4 +437,117 @@ func TestARequestWhoseThreadCannotBeReadIsKept(t *testing.T) {
 	}
 	away.Store(false)
 	eventually(t, "nobody is asked", func() bool { return c.asked(42) == 1 })
+}
+
+// An agent uses an id again: the allow it had and has not confirmed is for the
+// last request, and must not be given to the kept one.
+func TestAKeptRequestIsNotGivenTheLastOnesAnswer(t *testing.T) {
+	c := newCards(t)
+	namedSession(t, c.ps, "one")
+	c.ps.unheard = []*unheardVerdict{{sessID: "one", requestID: "r1"}, {sessID: "two", requestID: "r1"}}
+	never := func(context.Context) (bool, error) { return false, errNoDatabase }
+	if !c.ps.KeepPermissionRequest(context.Background(), "one", permissionNotification("r1", "Bash"), never) {
+		t.Fatal("not kept")
+	}
+	c.ps.confirmingMu.Lock()
+	defer c.ps.confirmingMu.Unlock()
+	if len(c.ps.unheard) != 1 || c.ps.unheard[0].sessID != "two" {
+		t.Errorf("answers still to be said: %+v", c.ps.unheard)
+	}
+}
+
+// Allow-all turned on while a request is kept does not answer it: its sender is
+// still to be checked, and its task read.
+func TestAllowAllTurnedOnDoesNotAnswerARequestNobodyWasAskedAbout(t *testing.T) {
+	retrySoon(t)
+	c := newCards(t)
+	namedSession(t, c.ps, "one")
+	link := attachLink(c.ps, "one")
+	var allowed, checked atomic.Bool
+	get := c.ps.getTask
+	c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		task, err := get(ctx, id)
+		task.AllowAllCommands = allowed.Load()
+		return task, err
+	}
+	admit := func(context.Context) (bool, error) {
+		if !checked.Load() {
+			return false, errNoDatabase
+		}
+		return true, nil
+	}
+	body := []byte(`{"method":"notifications/claude/channel/permission_request","params":{"request_id":"r1","tool_name":"Bash","task_id":"` + monoflake.ID(42).String() + `"}}`)
+	if !c.ps.KeepPermissionRequest(context.Background(), "one", body, admit) {
+		t.Fatal("not kept")
+	}
+	allowed.Store(true)
+	if n := c.ps.AllowOutstandingRequests(context.Background(), 42); n != 0 || len(verdictsOf(link)) != 0 {
+		t.Fatalf("allowed %d, told %q, its sender not checked", n, verdictsOf(link))
+	}
+	checked.Store(true)
+	eventually(t, "allow-all does not allow it once it can be asked", func() bool {
+		return slices.Equal(verdictsOf(link), []string{"r1=allow"})
+	})
+}
+
+// What the workspace's rules allow is allowed on a closed task when it is asked
+// at once, and so it is after an outage.
+func TestAKeptRequestTheRulesAllowIsAllowedThoughItsTaskClosed(t *testing.T) {
+	retrySoon(t)
+	c := newCards(t, "Read")
+	link := attachLink(c.ps, "one")
+	away := databaseOf(c)
+	var closed atomic.Bool
+	c.ps.SetClosings(func(context.Context, int64, time.Time) (int, error) {
+		if closed.Load() {
+			return 1, nil
+		}
+		return 0, nil
+	})
+	away.Store(true)
+	// Named by nothing, the rules would allow it before its task was looked up.
+	c.ask("one", agentlink.PermissionRequest{RequestID: "1", ToolName: "Read"})
+	closed.Store(true)
+	away.Store(false)
+	eventually(t, "it is not allowed", func() bool { return slices.Equal(verdictsOf(link), []string{"1=allow"}) })
+}
+
+// A call dropped for its sender leaves nothing that says it waits for a person,
+// the row its agent's engine recorded included.
+func TestADroppedRequestsRowIsNotLeftPending(t *testing.T) {
+	c := newCards(t)
+	namedSession(t, c.ps, "one")
+	c.ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{ID: 42, Status: "ongoing"}, nil }
+	var row atomic.Value
+	c.ps.updateToolCallStatus = func(_ context.Context, id int64, status, _ string) error {
+		row.Store(fmt.Sprintf("%d %s", id, status))
+		return nil
+	}
+	p := bash("r1", "ls")
+	p.ToolCallRowID = 7
+	c.ps.relayFrom(context.Background(), "one", p, clientIdentity{}, func(context.Context) (bool, error) { return false, nil })
+	if row.Load() != "7 cancelled" || len(callsNamed(c.ps, "r1")) != 0 || c.asked(42) != 0 {
+		t.Errorf("row %v, %d calls, %d cards", row.Load(), len(callsNamed(c.ps, "r1")), c.asked(42))
+	}
+}
+
+// A panic ends the retries: the request is refused, not left to wait for ever.
+func TestAKeptRequestWhoseRetryPanicsIsRefused(t *testing.T) {
+	retrySoon(t)
+	c := newCards(t)
+	link := attachLink(c.ps, "one")
+	var back, panicked atomic.Bool
+	get := c.ps.getTask
+	c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		if !back.Load() {
+			return entity.Task{}, errNoDatabase
+		}
+		if panicked.CompareAndSwap(false, true) {
+			panic("a retry")
+		}
+		return get(ctx, id)
+	}
+	c.ask("one", bash("1", "ls"))
+	back.Store(true)
+	eventually(t, "the request is left", func() bool { return slices.Equal(verdictsOf(link), []string{"1=deny"}) })
 }

@@ -15,11 +15,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/mustafaturan/monoflake"
 )
+
+// hungCrud is a database that answers nothing while hung is set.
+type hungCrud struct {
+	flakyCrud
+	hung atomic.Bool
+}
+
+func (c *hungCrud) CheckWorkspaceAccess(ctx context.Context, id int64, user string) (bool, error) {
+	if c.hung.Load() {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	return c.flakyCrud.CheckWorkspaceAccess(ctx, id, user)
+}
 
 // flakyCrud answers the access check as it was last told to.
 type flakyCrud struct {
@@ -43,7 +58,7 @@ func (c *flakyCrud) says(allowed bool, err error) {
 
 // doorProcess is a server whose workspace has task 42 ongoing, and counts the
 // cards it posts.
-func doorProcess(t *testing.T, crud *flakyCrud) (*process, *atomic.Int32) {
+func doorProcess(t *testing.T, door crud.Controller) (*process, *atomic.Int32) {
 	t.Helper()
 	var cards atomic.Int32
 	task := entity.Task{ID: 42, Status: "ongoing", Assignee: "agent"}
@@ -62,7 +77,7 @@ func doorProcess(t *testing.T, crud *flakyCrud) (*process, *atomic.Int32) {
 		)
 	})
 	mux := http.NewServeMux()
-	New(Params{MCPManager: manager, TokenSvc: streamTokens, Crud: crud, CIMD: &fakeCIMD{}, BaseURL: "https://agentrq.com", Mux: mux})
+	New(Params{MCPManager: manager, TokenSvc: streamTokens, Crud: door, CIMD: &fakeCIMD{}, BaseURL: "https://agentrq.com", Mux: mux})
 	p := &process{manager: manager, server: httptest.NewServer(mux)}
 	t.Cleanup(func() {
 		p.server.Close()
@@ -149,6 +164,27 @@ func TestAPingIsStillAnsweredWhileTheDatabaseIsAway(t *testing.T) {
 	crud.says(false, nil)
 	if status, _, _ := p.post(t, token, session, pong); status == http.StatusAccepted {
 		t.Error("an answer of somebody with no access was taken")
+	}
+}
+
+// A database that hangs must not cost the stream either: the server waits only
+// so long for the answer to its ping.
+func TestAPingIsAnsweredInTimeWhileTheDatabaseHangs(t *testing.T) {
+	was := pingCheckTimeout
+	pingCheckTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { pingCheckTimeout = was })
+	crud := &hungCrud{flakyCrud: flakyCrud{allowed: true}}
+	p, _ := doorProcess(t, crud)
+	token := mintWorkspaceToken(t, streamWorkspaceID, "access")
+	session := initialize(t, p, token)
+
+	crud.hung.Store(true)
+	start := time.Now()
+	if status, _, _ := p.post(t, token, session, `{"jsonrpc":"2.0","id":1,"result":{}}`); status != http.StatusAccepted {
+		t.Errorf("answered %d, want 202", status)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("answered after %s", took)
 	}
 }
 
