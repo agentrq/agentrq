@@ -144,3 +144,18 @@ func TestAnArchivedWorkspaceRunsOnlyReadingSiteTools(t *testing.T) {
 		t.Errorf("a reading tool was refused: %q", text)
 	}
 }
+
+// A server told its workspace was archived refuses at once, whatever it could
+// read.
+func TestAServerToldItIsArchivedTakesNoQuestion(t *testing.T) {
+	ps, _ := newLinkServer(t)
+	at := time.Now()
+	ps.UpdateArchivedAt(&at)
+	if err := ps.writable(context.Background()); !errors.Is(err, entity.ErrWorkspaceArchived) {
+		t.Errorf("writable: %v", err)
+	}
+	ps.UpdateArchivedAt(nil)
+	if err := ps.writable(context.Background()); err != nil {
+		t.Errorf("after unarchive: %v", err)
+	}
+}
