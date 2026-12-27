@@ -45,6 +45,9 @@ only while `hooks.allowUserHooks` is on.
   lost looks failed to its own worker: writing over `routed` or `published`
   loses the tasks or makes them twice.
 - **A stop releases what it cuts short**, or it waits out the lease.
+- **A held delivery is kept by `held_until`, never by its error**, and its
+  registration's dedup keys with it: processing clears the error before it
+  publishes, and two copies of one request may both be held.
 - **The workers start after the listeners and the add-ons**, or a waiting
   delivery is published with nobody told.
 - **A hook has at most half the workers**, and a worker takes the next due

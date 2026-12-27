@@ -127,6 +127,7 @@ import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import ToastSilence from '../components/ToastSilence.vue';
 import { DANGER_BUTTON, HELP, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
+import { closedAccount } from '../utils/closedAccount';
 import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
 import { useServerWait } from '../composables/useServerWait';
@@ -168,7 +169,9 @@ const connectionsOffered = ref(null);
 const addOnTabs = shallowRef(null);
 onAddOns().then((on) => { addOnTabs.value = accountSettingsTabs(on); });
 const TABS = computed(() => [
-  ...withAddOnTabs(BUILT_IN_TABS, addOnTabs.value ?? []).filter((t) => t.id !== 'connections' || connectionsOffered.value),
+  // A closed account has no presets to read.
+  ...withAddOnTabs(BUILT_IN_TABS, addOnTabs.value ?? []).filter((t) => (t.id !== 'connections' || connectionsOffered.value)
+    && (t.id !== 'presets' || !closedAccount.value)),
   DANGER_TAB,
 ]);
 

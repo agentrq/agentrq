@@ -604,6 +604,11 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	addOnsBuilt(cfg.AppConfig, addOnsOff)
+	// Read before the first request, so a restart opens nobody.
+	closing := addOnClosedAccounts(addOns)
+	closed := newClosedAccounts(closing, db, ids, cfg.InTest)
+	addOnSvc.closed = closed
+	closed.Start(appCtx)
 	if err := chooseAccounts(appCtx, db, kept, addOnAccounts(addOns)); err != nil {
 		return nil, err
 	}
@@ -685,6 +690,7 @@ func New(cfg Config) (*App, error) {
 		HookStorage:        hookStorageSvc,
 		AccountDeleted:     deletedAccounts.Add,
 		AccountIDs:         accountIDs,
+		Closed:             closed.Closed,
 	})
 	// Before Git Sync, whose workers call the add-ons.
 	addOnSvc.workspaces = crudCtrl
@@ -700,6 +706,7 @@ func New(cfg Config) (*App, error) {
 		Targets:    addOnTriggers(addOns),
 	})
 	hookCtrl := hook.New(hook.Params{
+		Closed:     closed.Closed,
 		Repository: repo,
 		Storage:    hookStorageSvc,
 		Runner:     hookrunner.New(appCtx, hookrunner.Config{MaxPayloadSize: hookSettings.MaxPayloadSize}),
@@ -814,6 +821,9 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
+		if closed != nil {
+			srv.SetClosed(closed, monoflake.IDFromBase62(workspaceOwner).Int64())
+		}
 		srv.SetWritableCheck(agentWorkspace.Writable)
 		srv.SetArchivedCheck(agentWorkspace.Archived)
 		srv.SetTaskCounter(tasks.CountTasks)
@@ -850,6 +860,7 @@ func New(cfg Config) (*App, error) {
 		TokenKey:      cfg.Auth.SecretsEncryptionKey,
 		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		BaseURL:       cfg.App.BaseURL,
+		Closed:        closed.Notice,
 	})
 	if err := slackCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
@@ -860,7 +871,7 @@ func New(cfg Config) (*App, error) {
 		slackLinks.Sweep(jobsCtx)
 	}))
 
-	sendsNothing := access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait)
+	sendsNothing := access.SentNothing(access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait), closed)
 	notificationSvc, err := notification.New(notification.Params{
 		Repository: repo,
 		PubSub:     pubsubSvc,
@@ -998,6 +1009,7 @@ func New(cfg Config) (*App, error) {
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
 		AddOns:              addOnSupervisorParts(addOns, taskAgentCtrl.Register),
+		Closed:              coreClosed(closed),
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)
 	}
@@ -1013,6 +1025,7 @@ func New(cfg Config) (*App, error) {
 		CoreMCPHosts: deployment.CoreMCPHosts(),
 		Deployment:   deployment,
 		Mux:          mux,
+		Closed:       consentClosed(closed),
 	}); err != nil {
 		return nil, fmt.Errorf("mcp handler: %w", err)
 	}
@@ -1024,6 +1037,8 @@ func New(cfg Config) (*App, error) {
 	if cfg.Cluster.Enabled {
 		clusterState = newClusterStatus(cfg, lease, startedAt, func(ctx context.Context) (entity.ClusterInstances, error) { return cluster.instances(ctx) })
 	}
+
+	closedGate := apiClosed(closed)
 
 	// API Handler
 	apiGroup := fiberApp.Group("/api/v1")
@@ -1037,6 +1052,7 @@ func New(cfg Config) (*App, error) {
 		NoProviders:       noProviders,
 		AddOnSignInOff:    signInOff,
 		Authz:             checker,
+		Closed:            closedGate,
 		MCPManager:        mcpManager,
 		MachineRegistry:   machineRegistry,
 		TerminalTexts:     terminalTexts,
@@ -1163,15 +1179,16 @@ func New(cfg Config) (*App, error) {
 			// Workspace 0: a machine belongs to an account, not a workspace,
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
-		}, newRestarter(cfg, crudCtrl, launcher), terminalTexts),
+		}, newRestarter(cfg, crudCtrl, launcher, closed.Closed), terminalTexts),
 		Gone: func(machineID int64) { terminalTexts.Disconnected(machineID) },
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
 	mux.Handle("/api/v1/sessions/{id}/terminal", &machine.ViewerHandler{
 		Relay:   machineRelay,
-		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn, Allowed: access.TerminalAllowed(checker, authn)},
+		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn, Allowed: access.TerminalAllowed(checker, authn), Closed: closed.Closed},
 		KeptOut: access.KeptOut(authn, crudCtrl),
+		Shut:    access.OrClosed(closed),
 		SessionID: func(r *http.Request) uint64 {
 			return uint64(monoflake.IDFromBase62(r.PathValue("id")).Int64())
 		},
@@ -1187,7 +1204,9 @@ func New(cfg Config) (*App, error) {
 		Hub:       siteHub,
 		Store:     siteshare.Store{Repo: repo, IDs: ids},
 		Auth:      browserTicketAuth(tokenSvc),
+		Closed:    closed.Closed,
 		KeptOut:   access.KeptOut(authn, crudCtrl),
+		Shut:      access.OrClosed(closed),
 		OnShare:   countSiteShare(crudCtrl, true),
 		OnUnshare: countSiteShare(crudCtrl, false),
 		MayShare:  access.ShareAllowed(checker, authn, crudCtrl),
@@ -1213,8 +1232,9 @@ func New(cfg Config) (*App, error) {
 		Close: closeAccount(acpV1Hub, mcpManager, siteHub, machineRelay, bus),
 	}))
 
-	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
-	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
+	streams := handlerapi.ClosedStreams(closedGate, authn, tokenSvc, eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
+	mux.Handle("/api/v1/workspaces/{id}/events", streams)
+	mux.Handle("/api/v1/events/stream", streams)
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
 
@@ -1328,7 +1348,7 @@ func New(cfg Config) (*App, error) {
 	// The scheduler for the same reason: it reads the schedules at once, and
 	// announces the runs that came due while no server ran.
 	// And the crud controller's workers, all of them started by now.
-	jobs = append(jobs, scheduler.New(repo, ids, bus, pubsubSvc).Start(jobsCtx), ending(crudCtrl.WaitForWorkers))
+	jobs = append(jobs, scheduler.New(repo, ids, bus, pubsubSvc, closed.Closed).Start(jobsCtx), ending(crudCtrl.WaitForWorkers))
 
 	if cluster != nil {
 		cluster.serve()
@@ -1368,9 +1388,9 @@ func newLauncher(cfg Config, d hosts.Deployment, c agentlaunch.Crud, agents agen
 }
 
 // newRestarter builds what starts agents again after their secret is replaced.
-func newRestarter(cfg Config, sessions agentlaunch.RestartSessions, l *agentlaunch.Launcher) *agentlaunch.Restarter {
+func newRestarter(cfg Config, sessions agentlaunch.RestartSessions, l *agentlaunch.Launcher, closed func(int64) bool) *agentlaunch.Restarter {
 	return agentlaunch.NewRestarter(agentlaunch.RestarterParams{
-		Config: cfg.AppConfig, Secret: cfg.Auth.MCPJWTSecret, Sessions: sessions, Launch: l.StartAgain,
+		Config: cfg.AppConfig, Secret: cfg.Auth.MCPJWTSecret, Sessions: sessions, Launch: l.StartAgain, Closed: closed,
 		Fingerprint: func(secret string) string {
 			return security.SecretFingerprint(cfg.Auth.SecretsEncryptionKey, secret)
 		},

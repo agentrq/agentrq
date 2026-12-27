@@ -13,6 +13,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/agentrq/agentrq/backend/internal/service/dberr"
+	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -177,6 +178,9 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &triggerErr) {
 		code = http.StatusUnprocessableEntity
 		msg = triggerErr.Message
+	} else if errors.Is(err, schedule.ErrInvalid) {
+		code = http.StatusBadRequest
+		msg = err.Error()
 	} else if errors.Is(err, entity.ErrInvalidAssignee) || errors.Is(err, entity.ErrStatsWindow) || errors.Is(err, entity.ErrTitleRequired) ||
 		errors.Is(err, entity.ErrInvalidTaskStatus) || errors.Is(err, entity.ErrPushEndpoint) {
 		code = http.StatusUnprocessableEntity

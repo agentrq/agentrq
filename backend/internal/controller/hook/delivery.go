@@ -179,6 +179,11 @@ func (c *controller) Receive(ctx context.Context, in entity.HookIncoming) (int64
 		refusedRequest(in, "invalid_token").Str("user_id", monoflake.ID(reg.UserID).String()).Msg("hook request refused")
 		return 0, base.ErrNotFound
 	}
+	// Told only to who has the token.
+	if c.accountClosed(reg.UserID) {
+		refusedRequest(in, "account_closed").Str("user_id", monoflake.ID(reg.UserID).String()).Msg("hook request refused")
+		return 0, &entity.HookError{Kind: entity.HookForbidden, Message: "the account is closed"}
+	}
 	if !c.q.requests.add(monoflake.ID(reg.ID).String(), now) {
 		return 0, throttled("too many requests to this hook URL")
 	}
@@ -445,7 +450,7 @@ func (c *controller) work(stop context.Context, d model.DueHookDelivery) {
 	ctx := context.WithoutCancel(stop)
 	claims := d.Claims + 1 // ours
 	if d.Status == model.HookDeliveryRouted {
-		if routed, ok := c.claimed(ctx, d.ID, claims); ok {
+		if routed, ok := c.claimed(ctx, d.ID, claims); ok && !c.wait(ctx, routed) {
 			c.publish(ctx, stop, routed)
 		}
 		return
@@ -458,7 +463,7 @@ func (c *controller) work(stop context.Context, d model.DueHookDelivery) {
 // attempt picks it up; a stop of this instance releases it at once.
 func (c *controller) process(ctx, stop context.Context, id int64, claims int32) {
 	d, ok := c.claimed(ctx, id, claims)
-	if !ok {
+	if !ok || c.wait(ctx, d) {
 		return
 	}
 	start := c.now()
@@ -677,6 +682,26 @@ func (c *controller) republish(ctx context.Context, d model.HookDelivery, pendin
 	d.Pending, _ = json.Marshal(pending) // plain structs
 	d.NextAttemptAt, d.Error = c.now().Add(backoff[min(pending[0].Failed, len(backoff))-1]), why
 	c.saveDelivery(ctx, d)
+}
+
+// closedWait is how long a delivery of a closed account waits before it is
+// looked at again.
+const closedWait = time.Minute
+
+func (c *controller) accountClosed(userID int64) bool {
+	return c.closed != nil && c.closed(userID)
+}
+
+// wait puts a delivery of a closed account back for later, as no attempt, and
+// reports whether it did.
+func (c *controller) wait(ctx context.Context, d model.HookDelivery) bool {
+	if !c.accountClosed(d.UserID) {
+		return false
+	}
+	if err := c.repo.HoldHookDelivery(ctx, d.ID, d.Claims, c.now().Add(closedWait)); err != nil {
+		zlog.Error().Err(err).Int64("delivery", d.ID).Msg("hooks: hold delivery")
+	}
+	return true
 }
 
 // release gives up a delivery this instance is too near its stop to finish.
