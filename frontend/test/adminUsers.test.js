@@ -167,6 +167,19 @@ describe('AdminUsersView', () => {
     expect(lastToast()).toBe('Saved. Admins can sign in with Okta.')
   })
 
+  it('asks no more for a secret once the stored one is kept again', async () => {
+    const seen = serve(page(SUPER, OKTA, []))
+    const el = await mount(AdminUsersView)
+    await vi.waitFor(() => expect(q(el, 'oidc-issuer')).not.toBeNull())
+    await type(q(el, 'oidc-issuer'), 'https://other.example')
+    q(el, 'oidc-form').querySelector('form').requestSubmit()
+    await settle()
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: Client secret')
+    await type(q(el, 'oidc-issuer'), OKTA.issuer)
+    expect([q(el, 'wrong-fields'), q(el, 'field-error')]).toEqual([null, null])
+    expect(seen.some((s) => s.key.startsWith('PUT'))).toBe(false)
+  })
+
   it('puts the stored settings back, and turns the provider off', async () => {
     serve({ ...page(SUPER, OKTA, []), [`PUT ${API}/oidc`]: [[{ ...OKTA, enabled: false }, 200]] })
     const el = await mount(AdminUsersView)

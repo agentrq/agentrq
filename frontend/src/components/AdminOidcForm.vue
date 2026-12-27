@@ -135,6 +135,8 @@ async function goToFirst() {
   await nextTick()
   if (wrongFields.value.length) goToField(wrongFields.value[0].id)
 }
+// Typed back as stored, the provider asks for no secret any more.
+watch(keepsSecret, (kept) => { if (kept) delete errors.value.clientSecret })
 // The next secret typed in an emptied field is hidden again.
 watch(() => draft.value.clientSecret, (secret) => { if (!secret) revealed.value = false })
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(stored()))
