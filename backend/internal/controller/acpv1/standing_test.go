@@ -219,3 +219,77 @@ func TestACancelledRequestConfirmsNoAnswer(t *testing.T) {
 		t.Fatal("delivered twice")
 	}
 }
+
+// A verdict that comes just as its request ends is the answer, or is left when
+// the agent withdrew: never one that its card alone knows of.
+func TestAVerdictAsItsRequestEnds(t *testing.T) {
+	request := `{"sessionId":"sess-1","toolCall":{"toolCallId":"c1","title":"ls"},"options":[{"optionId":"approved","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}`
+	for range 40 {
+		rec, a, l := midTurn(t, agentOpts{})
+		a.request(5, methodRequestPermission, request)
+		asked := rec.permissionRequests(t, 1)[0]
+		asked.AnswerID = "answer:1"
+		given := make(chan bool)
+		go func() { given <- l.DeliverVerdict(context.Background(), asked, "allow") }()
+		a.write(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":5}}`)
+		go func() { // answers the ping that follows an answer
+			for {
+				if _, _, err := a.ws.ReadMessage(); err != nil {
+					return
+				}
+			}
+		}()
+		if <-given {
+			rec.wait(t, func() bool {
+				return slices.Contains(rec.leftRequests, "answer:1") || slices.Contains(rec.hasAnswer, "answer:1")
+			})
+		} else {
+			rec.wait(t, func() bool { return slices.Contains(rec.closed, asked.RequestID) })
+		}
+	}
+}
+
+// Both at once, for certain: the verdict is there before the wait begins.
+func TestAVerdictAtTheVeryMomentItsRequestEnds(t *testing.T) {
+	request := `{"sessionId":"sess-1","toolCall":{"toolCallId":"c1","title":"ls"},"options":[{"optionId":"approved","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}`
+	was := defaultPermissionWait
+	t.Cleanup(func() { defaultPermissionWait = was })
+	for _, withdrawn := range []bool{false, true} {
+		if defaultPermissionWait = was; !withdrawn {
+			defaultPermissionWait = time.Nanosecond
+		}
+		for range 30 { // which of the two the engine sees first is a coin's toss
+			rec, a, l := midTurn(t, agentOpts{})
+			given, asked, ended := make(chan bool, 1), make(chan bool), make(chan bool)
+			rec.onPermission = func(p agentlink.PermissionRequest) {
+				close(asked)
+				<-ended
+				p.AnswerID = "answer:1"
+				given <- l.DeliverVerdict(context.Background(), p, "allow")
+			}
+			a.request(5, methodRequestPermission, request)
+			<-asked
+			if withdrawn {
+				a.write(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":5}}`)
+				time.Sleep(5 * time.Millisecond)
+			}
+			close(ended)
+			go func() { // answers the ping that follows an answer
+				for {
+					if _, _, err := a.ws.ReadMessage(); err != nil {
+						return
+					}
+				}
+			}()
+			if !<-given {
+				t.Fatal("nobody took the verdict")
+			}
+			rec.wait(t, func() bool {
+				return slices.Contains(rec.leftRequests, "answer:1") || slices.Contains(rec.hasAnswer, "answer:1")
+			})
+			if len(rec.closedRequests()) != 0 {
+				t.Fatal("the card was closed over its answer")
+			}
+		}
+	}
+}
