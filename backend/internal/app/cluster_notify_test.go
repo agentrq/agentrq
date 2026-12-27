@@ -55,7 +55,7 @@ func TestAddOnGatesInClusterMode(t *testing.T) {
 		t.Error("off: listening with no page open")
 	}
 	user := monoflake.ID(testEventAccount).String()
-	ch := offBus.Subscribe(0, user)
+	ch := offBus.Subscribe(0, user, user)
 	defer offBus.Unsubscribe(0, user, ch)
 	if !off.listening(testEventAccount) || !off.anyListening() {
 		t.Error("off: a page open here is not listening")

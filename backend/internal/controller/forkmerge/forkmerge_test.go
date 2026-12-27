@@ -222,8 +222,8 @@ func TestMerge_KillsTheAgentFirst(t *testing.T) {
 	reg.Add(machineID, d)
 	s := &servers{}
 	m := merger(c, reg, s, time.Second)
-	forkEvents := m.Bus.Subscribe(forkID, userID)
-	parentEvents := m.Bus.Subscribe(parentID, userID)
+	forkEvents := m.Bus.Subscribe(forkID, userID, userID)
+	parentEvents := m.Bus.Subscribe(parentID, userID, userID)
 
 	rs, err := m.Merge(context.Background(), request())
 	if err != nil || rs.MovedTasks != 1 {

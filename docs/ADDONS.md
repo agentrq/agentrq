@@ -400,6 +400,47 @@ func init() {
     a type a page could run is downloaded, and what is shown inline is
     sandboxed.
 
+### Requests from outside
+
+A route that takes a request from outside, with no one signed in, goes in
+`Parts.PublicRoutes`, on a router at `/api/v1/public/addons/<name>`:
+
+```go
+PublicRoutes: func(r fiber.Router) { // under /api/v1/public/addons/notes
+	r.Post("/events", func(c fiber.Ctx) error {
+		body := c.BodyRaw()
+		if !signed(c.Get("X-Signature"), body) {
+			return c.SendStatus(fiber.StatusUnauthorized)
+		}
+		return take(h, c, body)
+	})
+},
+```
+
+- **Anybody can call it.** Check the sender's proof, such as a signature over
+  `c.BodyRaw()`, before the route does anything, and expect a request twice.
+- Nothing of a session reaches it: cookies are removed, `h.PersonID(c)` and
+  `h.AccountID(c)` are empty, and no scope or name is asked of the route. An `Authorization` that holds
+  `Bearer …`, or a value with no scheme, alone or in a list, is removed,
+  whatever it says: a sender proves itself in a header of its own, or under
+  another scheme.
+- Its answer starts no session: any `Set-Cookie` is removed.
+- A body over 1 MiB is refused with 413, and one with a `Content-Encoding`
+  with 415. A sender has 30 s to send the body (408). The server's rate limits
+  count the request as any other, and a server with a locked license refuses it.
+- A panic is answered with 500, and only its type is logged, as its text may
+  quote the request. Go's own errors, such as an index out of range, are kept.
+  An error the route returns is answered and logged as written: keep the
+  request out of it.
+- `h.Audit(c, action)` names an outside service, and no user, and so does an
+  audit line written from `c.Context()`.
+- With the add-on off, its paths are not found (404).
+- In cluster mode any instance may answer, whichever account the request is
+  about: keep nothing in memory that only one instance would know, and make a
+  task with `CreateTask`, not `PostTask`, which offers it to the agent from the
+  instance it runs on. A signed-in route under `/public` stops the start.
+- Describe it in the add-on's `openapi.yaml` with `security: []`.
+
 ### The config page
 
 The admin config page draws an add-on's block as a form from the stored JSON.
