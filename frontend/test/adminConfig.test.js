@@ -350,6 +350,24 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-smtp.host').value).toBe('two')
   })
 
+  it('says no more that a block was changed meanwhile once it is saved', async () => {
+    const [smtp] = blocks()
+    serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [smtp] }, 200]],
+      [`PUT ${CONFIGS}/smtp`]: [[{ error: { message: 'the config was changed meanwhile', code: 422 } }, 422], [smtp, 200]],
+    })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    await type(q(el, 'config-smtp.host'), 'mine')
+    for (const there of [true, false]) {
+      q(el, 'config-save').click()
+      await giveReason()
+      await settle()
+      await nextTick()
+      expect(q(el, 'config-conflict') !== null).toBe(there)
+    }
+  })
+
   it('reads a block again that somebody else saved, and keeps what is changed in another tab', async () => {
     const [smtp, ...others] = blocks()
     const theirs = { ...smtp, value: { ...smtp.value, host: 'theirs' }, revision: 'r9' }

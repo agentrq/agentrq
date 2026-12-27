@@ -459,6 +459,7 @@ async function save(key) {
   refusal.forget(key)
   const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
   if (!saved) return showRefusal(key)
+  if (conflict.value === key) conflict.value = ''
   reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl

@@ -73,6 +73,18 @@ describe('SettingsPanel', () => {
     expect(press(bar.querySelector('a')), 'a link of the bar').toBe(true)
     expect(press(bar.querySelector('p'))).toBe(false)
   })
+
+  it('does so for a button among the settings too, which has the focus once it is clicked', () => {
+    const el = panel({}, { default: () => [h('input'), h('button', { type: 'button', class: 'more' }, [h('span', 'More')]), h('p', 'Help')] })
+    const [input, button] = [el.querySelector('input'), el.querySelector('.more')]
+    input.focus()
+    expect(button.firstChild.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))).toBe(false)
+    expect(document.activeElement).toBe(input)
+    button.firstChild.click()
+    expect(document.activeElement).toBe(button)
+    const words = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    expect(el.querySelector('p:last-child').dispatchEvent(words), 'words can be selected').toBe(true)
+  })
 })
 
 describe('StickyActions', () => {
