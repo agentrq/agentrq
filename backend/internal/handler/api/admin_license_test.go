@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // fakeLicense answers State with st.
@@ -90,7 +92,7 @@ func TestAuthenticatedUserCarriesTheLicenseNotice(t *testing.T) {
 			h := &handler{license: tc.lic}
 			app := fiber.New()
 			app.Get("/auth/user", func(c fiber.Ctx) error {
-				c.Locals("user_id", "u1")
+				signedin.Set(c, "u1", "u1")
 				return h.getAuthenticatedUser()(c)
 			})
 			status, body := hookRequest(t, app, http.MethodGet, "/auth/user", nil, nil)

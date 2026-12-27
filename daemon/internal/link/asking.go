@@ -70,7 +70,7 @@ func (l *Link) watchQuestions(ctx context.Context, conn *Conn) {
 			// still hold what the last one said.
 			start, ok := since[id]
 			what := said{asking: ok && now.Sub(start) >= askingAfter}
-			if what.asking {
+			if what.asking && !l.streams.isSignIn(id) {
 				what.question = p.Screen.Question()
 			}
 			if was, known := told[id]; worthTelling(was, known, what, now.Sub(toldAt[id])) {

@@ -155,15 +155,15 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	// the read to, and only for the two states worth counting: the report
 	// itself must not fail over telemetry, so this never returns an error.
 	var counted *model.Session
-	var waiting, quiet int64
+	var waiting, waitingUser, quiet int64
 	if req.UserID != "" && (req.Status == machinerules.SessionRunning || machinerules.SessionTerminal(req.Status)) {
 		if uid := monoflake.IDFromBase62(req.UserID).Int64(); uid != 0 {
 			// A sign-in is no agent's session, and is not counted as one. One
 			// kept to be started again had its end counted when it was kept:
 			// a killed session is reported twice.
 			if s, err := c.repository.GetSession(ctx, id, uid); err == nil && s.Kind != model.SessionKindACPLogin {
-				if s.Asking && machinerules.SessionTerminal(req.Status) {
-					waiting = s.WorkspaceID
+				if s.Asking && s.MachineID == req.MachineID && machinerules.SessionTerminal(req.Status) {
+					waiting, waitingUser = s.WorkspaceID, uid
 				}
 				if s.QuietSince != nil && machinerules.SessionTerminal(req.Status) {
 					quiet = s.WorkspaceID
@@ -183,7 +183,7 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	if err != nil {
 		return err
 	}
-	if waiting != 0 && req.QuestionEnded != nil {
+	if waiting != 0 && req.QuestionEnded != nil && !c.otherAsking(ctx, waitingUser, waiting, id) {
 		req.QuestionEnded(monoflake.ID(waiting).String())
 	}
 	if quiet != 0 && req.NoAnswerEnded != nil {

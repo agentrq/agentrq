@@ -63,6 +63,7 @@ account is in. See [Regions](SETUP_PRODUCTION.md#regions-optional).
 2. Under **Request URL**, enter: `https://<your-domain>/slack/events` (or your Ngrok tunnel URL: `https://<your-subdomain>.ngrok-free.app/slack/events`)
 3. Under **Subscribe to bot events**, click **Add Bot User Event** and select:
    - `app_mention` (Triggered when the user mentions the bot in a task thread)
+   - `app_uninstalled` and `tokens_revoked` (Sent when the app is removed from a Slack team; the server then removes its links and their bot tokens. Without them, a link goes at the next message posted to it)
 4. Click **Save Changes**.
 
 ### Enable Interactive Components
@@ -102,7 +103,9 @@ Restart your backend server (`make dev`) to load the new settings.
    - **Automatic Provisioning (Recommended)**: If left blank, the app automatically creates a secure private channel named `agentrq-<workspace-name>` and invites the installer.
    - **Manual Provisioning**: Enter your preferred Slack Channel ID and Name manually in the input fields. A channel another account has already linked in the same Slack workspace is refused.
 
-Commands, replies and buttons count only for the Slack workspace you authorized. In a channel shared with another Slack workspace (Slack Connect), each side links its own AgentRQ workspace, and `/t` goes to the one of the side it was typed in. A task's thread belongs to everyone in its channel: people of the other side can answer it by mentioning your app, and press its buttons.
+Commands, replies and buttons count only for the Slack workspace you authorized. In a channel shared with another Slack workspace (Slack Connect), each side links its own AgentRQ workspace, and `/t` goes to the one of the side it was typed in. Everybody in the channel can read a task's thread, but only people of the Slack workspace (or organisation) that connected AgentRQ can answer it or press its buttons. Anybody else is told so, only to them.
+
+In an Enterprise Grid, an app installed for one workspace cannot tell who else belongs to the organisation: colleagues of its other workspaces can read a task's thread, but cannot press its buttons, or answer where Slack names their workspace. An organisation-wide install lets them.
 
 ---
 

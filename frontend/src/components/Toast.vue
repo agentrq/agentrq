@@ -370,6 +370,12 @@ function pillsFor(toast) {
   line-clamp: 4;
 }
 
+/* An error with a link ends in what to do about it: a phone needs six lines. */
+.toast.error.clickable .toast-message {
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+}
+
 /* Without a title the message is the headline. */
 .toast-message.solo {
   margin-top: 0;

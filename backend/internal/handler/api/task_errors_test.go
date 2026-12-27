@@ -13,9 +13,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
@@ -23,8 +27,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // The error paths of the task routes: a request the mapper refuses, a
@@ -88,14 +91,14 @@ func (m *errPathCrud) RespondToTask(context.Context, entity.RespondToTaskRequest
 	if m.err != nil {
 		return nil, m.err
 	}
-	return &entity.RespondToTaskResponse{Task: m.task, Reopened: m.reopened}, nil
+	return &entity.RespondToTaskResponse{Task: m.task, MessageID: 101, Reopened: m.reopened}, nil
 }
 
 func (m *errPathCrud) ReplyToTask(context.Context, entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
-	return &entity.ReplyToTaskResponse{Task: m.task, Reopened: m.reopened}, nil
+	return &entity.ReplyToTaskResponse{Task: m.task, MessageID: 101, Reopened: m.reopened}, nil
 }
 
 func (m *errPathCrud) UpdateTaskStatus(context.Context, entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error) {
@@ -193,7 +196,7 @@ func (m *errPathCrud) CloseExpiredElicitation(context.Context, entity.CloseExpir
 func errPathTaskApp(h *handler) *fiber.App {
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", errPathUser)
+		signedin.Set(c, errPathUser, errPathUser)
 		return c.Next()
 	})
 	h.router = app
@@ -456,6 +459,10 @@ func TestRespond_ABareRejectionTellsTheAgentNothing(t *testing.T) {
 		if resp.StatusCode != http.StatusOK || srv.notifiedContent != want {
 			t.Errorf("%s: %d %s, agent was told %q, want %q", body, resp.StatusCode, answer, srv.notifiedContent, want)
 		}
+		// Not named, one that waits is given to the agent a second time.
+		if want != "" && !slices.Equal(srv.notifiedMessages, []int64{101}) {
+			t.Errorf("%s: told of messages %v, want 101", body, srv.notifiedMessages)
+		}
 	}
 }
 
@@ -498,8 +505,8 @@ func TestReply_TellsTheAgentItReopenedTheTask(t *testing.T) {
 				if reopened {
 					want += "\nThis reply reopened the task (now ongoing); mark it completed again when done."
 				}
-				if srv.notifiedContent != want {
-					t.Errorf("agent was told %q, want %q", srv.notifiedContent, want)
+				if srv.notifiedContent != want || !slices.Equal(srv.notifiedMessages, []int64{101}) {
+					t.Errorf("agent was told %q of messages %v, want %q of 101", srv.notifiedContent, srv.notifiedMessages, want)
 				}
 			})
 		}
@@ -730,7 +737,7 @@ func TestSSEEvents(t *testing.T) {
 		// The stream never ends on its own, so the route reads the first two
 		// frames itself and answers with them, which also closes the stream.
 		app.Get("/workspaces/:id/events", func(c fiber.Ctx) error {
-			c.Locals("user_id", errPathUser)
+			signedin.Set(c, errPathUser, errPathUser)
 			if err := h.sseEvents()(c); err != nil {
 				return err
 			}

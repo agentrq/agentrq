@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -42,6 +43,9 @@ func (c *controller) RecordSessionAsking(ctx context.Context, req entity.RecordS
 		return rs, nil
 	}
 	rs.WorkspaceID = monoflake.ID(s.WorkspaceID).String()
+	if !req.Asking {
+		rs.StillAsking = c.otherAsking(ctx, s.UserID, s.WorkspaceID, s.ID)
+	}
 	if changed && req.Asking {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionSessionAsking,
@@ -53,6 +57,20 @@ func (c *controller) RecordSessionAsking(ctx context.Context, req entity.RecordS
 		})
 	}
 	return rs, nil
+}
+
+// otherAsking reports whether an agent of the workspace other than sessionID's
+// has a question waiting: pages hold one flag for the workspace. A failed
+// lookup answers no, as [controller.liveAgents] does.
+func (c *controller) otherAsking(ctx context.Context, uid, workspaceID, sessionID int64) bool {
+	sessions, err := c.repository.ListLiveSessionsByUser(ctx, uid)
+	if err != nil {
+		zlog.Warn().Err(err).Msg("could not read which agents are asking; the workspace is said to have none")
+		return false
+	}
+	return slices.ContainsFunc(sessions, func(s model.Session) bool {
+		return s.WorkspaceID == workspaceID && s.ID != sessionID && s.Asking
+	})
 }
 
 // liveAgents is what the reads of workspaces carry of their agents: those with

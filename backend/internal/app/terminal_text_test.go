@@ -264,3 +264,14 @@ func TestPGAClusterShowsTheTerminalTextOnTheInstanceWithTheMachine(t *testing.T)
 	}
 	onOneServerOnly(t, dsn, a, b)
 }
+
+// A daemon whose connection here ended may be connected to another server now.
+func TestAQuestionGoesWithTheDaemonsConnection(t *testing.T) {
+	a := newTestApp(t)
+	d := runAgent(t, a)
+	d.say(t, wire.OpSessionAsking, wire.SessionAsking{SessionID: d.sessionID, Asking: true, Question: theQuestion})
+	eventually(t, "the question never reached the page", func() bool { return pageText(t, a, d).Question == theQuestion })
+
+	_ = d.ws.Close()
+	eventually(t, "the question stayed after the connection ended", func() bool { return pageText(t, a, d).Question == "" })
+}

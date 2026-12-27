@@ -67,9 +67,10 @@ const (
 	AdminHookEnable         Action = "admin.hook.enable"
 	AdminHookDelete         Action = "admin.hook.delete"
 	// Who may sign in to the admin pages, and the provider they do it with.
-	AdminUserCreate Action = "admin.user.create"
-	AdminUserDelete Action = "admin.user.delete"
-	AdminOidcUpdate Action = "admin.oidc.update"
+	AdminUserCreate    Action = "admin.user.create"
+	AdminUserDelete    Action = "admin.user.delete"
+	AdminOidcUpdate    Action = "admin.oidc.update"
+	AdminTestEmailSend Action = "admin.test_email.send"
 	// Everything stored encrypted was encrypted with a new key.
 	AdminEncryptionKeyRotate Action = "admin.encryption_key.rotate"
 )

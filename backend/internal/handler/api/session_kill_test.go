@@ -20,6 +20,7 @@ import (
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -60,7 +61,7 @@ func killApp(c crud.Controller, reg *machinectrl.Registry) *fiber.App {
 	h := &handler{crud: c, machineRegistry: reg}
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "user-1", "user-1")
 		return ctx.Next()
 	})
 	app.Delete(_routePathSession, h.killSession())
@@ -271,7 +272,7 @@ func TestInterruptSession(t *testing.T) {
 	} {
 		h := &handler{crud: &killCrud{session: tc.session}, machineRegistry: tc.reg}
 		app := fiber.New()
-		app.Use(func(c fiber.Ctx) error { c.Locals("user_id", "user-1"); return c.Next() })
+		app.Use(func(c fiber.Ctx) error { signedin.Set(c, "user-1", "user-1"); return c.Next() })
 		app.Post(_routePathSessionInterrupt, h.interruptSession())
 		res, err := app.Test(httptest.NewRequest(http.MethodPost, "/sessions/"+monoflake.ID(500).String()+"/interrupt", nil))
 		if err != nil || res.StatusCode != tc.want {
@@ -280,7 +281,7 @@ func TestInterruptSession(t *testing.T) {
 	}
 	// A session that cannot be read, as another account's, is interrupted by nobody.
 	app := fiber.New()
-	app.Use(func(c fiber.Ctx) error { c.Locals("user_id", "user-1"); return c.Next() })
+	app.Use(func(c fiber.Ctx) error { signedin.Set(c, "user-1", "user-1"); return c.Next() })
 	app.Post(_routePathSessionInterrupt, (&handler{crud: &killCrud{unread: entity.ErrNotFound}, machineRegistry: registry(takes, wire.CapabilityInterrupt)}).interruptSession())
 	if res, err := app.Test(httptest.NewRequest(http.MethodPost, "/sessions/"+monoflake.ID(500).String()+"/interrupt", nil)); err != nil || res.StatusCode != http.StatusNotFound {
 		t.Errorf("unread: status = %v, %v", res.StatusCode, err)

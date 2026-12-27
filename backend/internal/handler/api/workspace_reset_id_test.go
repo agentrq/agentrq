@@ -11,12 +11,14 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type mockCrudResetWorkspaceID struct {
@@ -37,7 +39,7 @@ func resetApp(ctrl *mockCrudResetWorkspaceID, mgr *fakeMCPManager) *fiber.App {
 	app := fiber.New()
 	h := &handler{crud: ctrl, mcpManager: mgr, bus: eventbus.New(), router: app.Group("")}
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return c.Next()
 	})
 	_ = h.registerWorkspaceRoutes()

@@ -79,7 +79,7 @@ func TestOnlyTheLeavingTurnKeepsItsCards(t *testing.T) {
 	a := askingMidTurn(t, rec, true)
 	e, _ := engineOf(t, rec)
 	e.mu.Lock()
-	e.permissions["other"] = &pendingPermission{sessionID: "other", settle: func(permissionOutcome) {}}
+	e.permissions["other"] = &pendingPermission{sessionID: "other", settle: func(permissionOutcome, string) bool { return true }}
 	e.mu.Unlock()
 	a.hub.CloseAll("bye")
 	rec.gone(t)

@@ -21,6 +21,7 @@ type (
 		Name                 string `gorm:"type:varchar(128)"`
 		Description          string `gorm:"type:text"`
 		ArchivedAt           *time.Time
+		UnarchivedAt         *time.Time     // last taken out of the archive: an approval from before that its agent has not got is a no
 		Icon                 string         `gorm:"type:text"`
 		NotificationSettings datatypes.JSON `gorm:"type:text"`
 		AutoAllowedTools     datatypes.JSON `gorm:"type:text"`
@@ -68,6 +69,9 @@ type (
 		// ClosedCards are the waiting cards that the write returning this
 		// task closed, as it completed or rejected the task. Not stored.
 		ClosedCards []int64 `gorm:"-"`
+		// StatusChanged says the write returning this task changed its
+		// status, compared under the row's lock. Not stored.
+		StatusChanged bool `gorm:"-"`
 
 		CronSchedule string `gorm:"type:varchar(64)"`
 		// CronDueAt is, for a schedule, the minute it is next due, in Unix
@@ -494,11 +498,12 @@ type (
 		ID int64 `gorm:"primaryKey;autoIncrement:false"`
 		// idx_messages_user_id_created_at serves the supervisor's task
 		// changes: an account's messages created after a time.
-		CreatedAt   time.Time `gorm:"index:idx_messages_user_id_created_at,priority:2"`
-		TaskID      int64     `gorm:"index:idx_messages_task_id;uniqueIndex:uk_messages_task_id_client_key,priority:1"`
-		UserID      int64     `gorm:"index:idx_messages_user_id;index:idx_messages_user_id_created_at,priority:1"`
-		Sender      string    `gorm:"type:varchar(16)"` // "human" | "agent"
-		Text        string    `gorm:"type:text"`
+		CreatedAt time.Time `gorm:"index:idx_messages_user_id_created_at,priority:2"`
+		// idx_messages_waiting holds only the messages waiting for an agent.
+		TaskID      int64  `gorm:"index:idx_messages_task_id;uniqueIndex:uk_messages_task_id_client_key,priority:1;index:idx_messages_waiting,where:waits_for_agent"`
+		UserID      int64  `gorm:"index:idx_messages_user_id;index:idx_messages_user_id_created_at,priority:1"`
+		Sender      string `gorm:"type:varchar(16)"` // "human" | "agent"
+		Text        string `gorm:"type:text"`
 		Attachments datatypes.JSON
 		Metadata    datatypes.JSON
 		// ByWorkspaceID is the workspace whose agent wrote the message: its
@@ -517,6 +522,10 @@ type (
 		// written any other way. The unique index lets a message sent again,
 		// since its answer was lost, in only once.
 		ClientKey string `gorm:"type:varchar(64);not null;default:'';uniqueIndex:uk_messages_task_id_client_key,priority:2,where:client_key <> ''"`
+		// WaitsForAgent is set on a person's message until the agent is known
+		// to have it. Positive, so that the rows of an older server, which
+		// does not know the column, wait for nobody.
+		WaitsForAgent bool `gorm:"not null;default:false"`
 	}
 
 	// Telemetry record for user and workspace actions

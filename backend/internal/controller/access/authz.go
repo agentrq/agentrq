@@ -51,7 +51,7 @@ func AsPerson(checker *authz.Checker, authn auth.Authenticator, r *http.Request,
 		}
 		refused, err := checker.Allow(ctx, now, scope, objects...)
 		if errors.Is(err, authz.ErrForbidden) {
-			authz.Refused(r, audit.RequestSourceAPI, now.UserID, scope, refused)
+			authz.Refused(r, audit.RequestSourceAPI, now.PersonID, scope, refused)
 		}
 		return err
 	}
@@ -102,12 +102,12 @@ func TerminalAllowed(checker *authz.Checker, authn auth.Authenticator) func(r *h
 
 // ShareAllowed asks about a website a person shares into a workspace from the
 // extension; nil without an add-on that decides.
-func ShareAllowed(checker *authz.Checker, authn auth.Authenticator, accounts Accounts) func(ctx context.Context, r *http.Request, userID, workspaceID int64) error {
+func ShareAllowed(checker *authz.Checker, authn auth.Authenticator, accounts Accounts) func(ctx context.Context, r *http.Request, personID, workspaceID int64) error {
 	if checker == nil {
 		return nil
 	}
-	return func(ctx context.Context, r *http.Request, userID, workspaceID int64) error {
-		who, err := identityOf(ctx, accounts, userID)
+	return func(ctx context.Context, r *http.Request, personID, workspaceID int64) error {
+		who, err := identityOf(ctx, accounts, personID)
 		if err != nil {
 			return err
 		}

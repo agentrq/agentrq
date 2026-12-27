@@ -14,11 +14,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type mockCrudElicitation struct {
@@ -52,7 +54,7 @@ func postElicitationAnswerOf(t *testing.T, refused error, closeFunc func(ctx con
 	}
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/elicitation", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.respondToElicitation()(c)
 	})
 
@@ -161,7 +163,7 @@ func TestRespondToElicitation_ACardsAnswerReachesTheAgent(t *testing.T) {
 	trail := captureAudit(t)
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/elicitation", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.respondToElicitation()(c)
 	})
 	req := httptest.NewRequest(http.MethodPost,
@@ -200,6 +202,32 @@ func TestRespondToElicitation_HeldForTheAgent(t *testing.T) {
 	}
 }
 
+// A second answer is refused, and the page must not take the question for a
+// cancelled one.
+func TestRespondToElicitation_AnsweredBefore(t *testing.T) {
+	h := &handler{
+		crud:       &mockCrudElicitation{},
+		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitErr: mcpctrl.ErrAnsweredBefore}},
+	}
+	h.crud.(*mockCrudElicitation).checkWorkspaceAccessFunc = func(context.Context, int64, string) (bool, error) { return true, nil }
+	app := fiber.New()
+	app.Post("/:id/:taskID", func(c fiber.Ctx) error {
+		c.Locals("user_id", monoflake.ID(100).String())
+		return h.respondToElicitation()(c)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/"+monoflake.ID(1).String()+"/"+monoflake.ID(2).String(), bytes.NewBufferString(`{"requestId":"req-1","action":"decline"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body elicitationError
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	if resp.StatusCode != http.StatusConflict || body.Error != mcpctrl.ErrAnsweredBefore.Error() || body.Closed {
+		t.Errorf("%d %+v", resp.StatusCode, body)
+	}
+}
+
 // A question that still waits, maybe on another server, stays open: the person
 // is told so, and nothing says it expired.
 func TestRespondToElicitation_NotHeldHere(t *testing.T) {
@@ -210,7 +238,7 @@ func TestRespondToElicitation_NotHeldHere(t *testing.T) {
 	h.crud.(*mockCrudElicitation).checkWorkspaceAccessFunc = func(context.Context, int64, string) (bool, error) { return true, nil }
 	app := fiber.New()
 	app.Post("/:id/:taskID", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.respondToElicitation()(c)
 	})
 	req := httptest.NewRequest(http.MethodPost, "/"+monoflake.ID(1).String()+"/"+monoflake.ID(2).String(), bytes.NewBufferString(`{"requestId":"req-1","action":"decline"}`))

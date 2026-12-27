@@ -8,10 +8,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 // pingTestSession opens a session on a workspace server the way a client
@@ -120,6 +124,55 @@ func TestPingSessionsKeepsSessionBackOnANewStream(t *testing.T) {
 	if status, out := call(); status != http.StatusOK {
 		t.Fatalf("the call after the old stream's ping failed: %d %s", status, out)
 	}
+}
+
+// A client back while its dead stream is pinged waits for that same ping, and
+// gets its new stream at the moment the ping fails: never may the eviction
+// close it. Many at once, as each has only a chance to meet it.
+func TestPingSessionsLeavesTheStreamAClientIsBeingGiven(t *testing.T) {
+	p := startSessionProcess(t, auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"}))
+	ps, url := p.ps, p.server.URL
+	const clients = 40
+	sessions := make([]string, clients)
+	for i := range sessions {
+		sessions[i], _ = postOnlySession(t, url)
+		openPushStream(t, url, sessions[i]) // answers no ping
+	}
+	ended := make(chan error, clients)
+	ps.pingSessions(streamlessSessionTTL, 500*time.Millisecond)
+	for _, session := range sessions {
+		go func() { ended <- holdPushStream(url, session, time.Second) }()
+	}
+	for range clients {
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// holdPushStream opens the session's push stream, and fails unless it stays
+// open for as long as given.
+func holdPushStream(url, session string, long time.Duration) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Mcp-Session-Id", session)
+	req.Header.Set("MCP-Protocol-Version", "2025-11-25")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET answered %d", resp.StatusCode)
+	}
+	held := time.AfterFunc(long, cancel)
+	_, err = io.Copy(io.Discard, resp.Body)
+	if held.Stop() {
+		return fmt.Errorf("the new stream was closed: %v", err)
+	}
+	return nil
 }
 
 // A client that answers a ping with an error is still there: it keeps its

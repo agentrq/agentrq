@@ -11,7 +11,10 @@
 // sees the same contract however its task was created.
 package eventinstruction
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Params describes the publish a task should perform when it finishes.
 type Params struct {
@@ -29,6 +32,12 @@ type Params struct {
 	TaskID string
 	// PayloadGuidelines is optional prose from the event definition.
 	PayloadGuidelines string
+}
+
+// In reports whether a task's body already carries its own instruction, not
+// only one quoted from another task.
+func In(body, taskID string) bool {
+	return strings.Contains(body, fmt.Sprintf("taskId: %q, payload: ", taskID))
 }
 
 // Build returns the instruction to append to a task body, including the leading

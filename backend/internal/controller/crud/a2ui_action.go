@@ -70,6 +70,8 @@ func (c *controller) SendA2uiAction(ctx context.Context, req entity.SendA2uiActi
 			Sender:    "human",
 			Text:      text,
 			Metadata:  datatypes.JSON(action),
+
+			WaitsForAgent: waitsForAgent(m),
 		}
 		return msg, answered, nil
 	})

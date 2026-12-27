@@ -34,11 +34,11 @@ on:
 permissions:
   contents: read
 
-# A newer commit of a pull request stops the run of the older one. Each push to
-# main has a group of its own, so none is skipped.
+# A new commit of a pull request ends the runs of the one before it. Any other
+# run has a group of its own, so nothing ends it.
 concurrency:
-  group: browser-tests-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true

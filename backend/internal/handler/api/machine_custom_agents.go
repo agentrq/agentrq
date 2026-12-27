@@ -10,14 +10,16 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/audit"
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -131,7 +133,7 @@ func (h *handler) changeCustomAgents(c fiber.Ctx, machineID int64, ask wire.Cont
 		machinectrl.LookupKey{MachineID: machineID, Op: wire.OpListAcpAgents},
 		machinectrl.LookupKey{MachineID: machineID, Op: wire.OpListAcpModels, Agent: agentID},
 	)
-	userID := c.Locals("user_id").(string)
+	userID := signedin.AccountID(c)
 	// Audited: the agent is a program this machine will run.
 	audited, msg := audit.MachineCustomAgentSave, "custom ACP agent saved"
 	if action == entity.ActionMachineCustomAgentRemove {
@@ -151,7 +153,7 @@ func (h *handler) ownedMachine(c fiber.Ctx) (int64, bool) {
 	ctx, cancel := newContext(c)
 	defer cancel()
 	if _, err := h.crud.GetMachine(ctx, entity.GetMachineRequest{
-		UserID: c.Locals("user_id").(string), MachineID: c.Params("id"),
+		UserID: signedin.AccountID(c), MachineID: c.Params("id"),
 	}); err != nil {
 		e, status := mapper.FromErrorToHTTPResponse(err)
 		c.Set(_headerContentType, _mimeJSON)

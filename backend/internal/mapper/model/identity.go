@@ -16,7 +16,7 @@ import (
 // FromAddOnIdentityToIdentity is who an add-on answered a session stands for.
 func FromAddOnIdentityToIdentity(id addon.Identity) auth.Identity {
 	return auth.Identity{
-		UserID: monoflake.ID(id.UserID).String(), OrganizationID: id.OrganizationID,
+		PersonID: monoflake.ID(id.UserID).String(), OrganizationID: id.OrganizationID,
 		Email: id.Email, Name: id.Name, Picture: id.Picture,
 	}
 }
@@ -25,17 +25,17 @@ func FromAddOnIdentityToIdentity(id addon.Identity) auth.Identity {
 // told.
 func FromIdentityToAddOnIdentity(id auth.Identity) addon.Identity {
 	return addon.Identity{
-		UserID: monoflake.IDFromBase62(id.UserID).Int64(), OrganizationID: id.OrganizationID,
+		UserID: monoflake.IDFromBase62(id.PersonID).Int64(), OrganizationID: id.OrganizationID,
 		Email: id.Email, Name: id.Name, Picture: id.Picture,
 	}
 }
 
 // FromUserEntityToIdentity is who the account userID is, as read into u.
 func FromUserEntityToIdentity(userID int64, u entity.User) auth.Identity {
-	return auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}
+	return auth.Identity{PersonID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}
 }
 
 // FromUserModelToIdentity is who the account userID is, as read into u.
 func FromUserModelToIdentity(userID int64, u model.User) auth.Identity {
-	return auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}
+	return auth.Identity{PersonID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}
 }

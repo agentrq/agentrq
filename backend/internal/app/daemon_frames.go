@@ -132,7 +132,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 				question = a.Question
 			}
 			texts.Asking(ctx, s.Identity.UserID, s.Identity.MachineID, int64(a.SessionID), question)
-			announceAsking(notify, s.Identity, rs.WorkspaceID, a.Asking)
+			announceAsking(notify, s.Identity, rs.WorkspaceID, a.Asking || rs.StillAsking)
 			return nil
 		case wire.OpSessionScreen:
 			var sc wire.SessionScreen

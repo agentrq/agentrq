@@ -37,13 +37,32 @@ type streams struct {
 	order []uint64
 	// unsent holds the last screens of ends that no connection took.
 	unsent map[uint64]string
+	// reading closes once a stream's terminal has been read to its end.
+	reading map[uint64]<-chan struct{}
+	// signIns are the sessions that are a sign-in: what their terminal shows
+	// is its dialog's alone, and nothing of it is taken.
+	signIns map[uint64]bool
+}
+
+// signIn marks a session as a sign-in, before it has a stream.
+func (s *streams) signIn(id uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.signIns[id] = true
+}
+
+func (s *streams) isSignIn(id uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.signIns[id]
 }
 
 // endedScreens is how many closed streams' screens are kept.
 const endedScreens = 16
 
 func newStreams() *streams {
-	return &streams{pumps: map[uint64]*stream.Pump{}, stop: map[uint64]chan struct{}{}, ended: map[uint64]*stream.Screen{}, unsent: map[uint64]string{}}
+	return &streams{pumps: map[uint64]*stream.Pump{}, stop: map[uint64]chan struct{}{}, ended: map[uint64]*stream.Screen{}, unsent: map[uint64]string{},
+		reading: map[uint64]<-chan struct{}{}, signIns: map[uint64]bool{}}
 }
 
 // add starts pumping a session's terminal to the backend.
@@ -92,6 +111,9 @@ func (s *streams) place(id uint64, cols, rows uint16, sender stream.Sender, repl
 // channel closes once the terminal has been read to its end.
 func (s *streams) run(id uint64, p *stream.Pump, r io.Reader) <-chan struct{} {
 	read := make(chan struct{})
+	s.mu.Lock()
+	s.reading[id] = read
+	s.mu.Unlock()
 	go func() {
 		_ = p.Run(r)
 		close(read)
@@ -122,17 +144,29 @@ func (s *streams) get(id uint64) (*stream.Pump, bool) {
 }
 
 // lastScreen is what a session's terminal shows, or showed when its stream
-// closed, as plain text.
+// closed, as plain text. A program's end is known before what it printed last
+// is read, so that is waited for, as long as an exit's reason is. A sign-in has
+// none.
 func (s *streams) lastScreen(id uint64) string {
 	s.mu.Lock()
 	screen := s.ended[id]
 	delete(s.ended, id)
+	var read <-chan struct{}
 	if p, ok := s.pumps[id]; ok {
-		screen = p.Screen
+		screen, read = p.Screen, s.reading[id]
+	}
+	if s.signIns[id] {
+		screen = nil
 	}
 	s.mu.Unlock()
 	if screen == nil {
 		return ""
+	}
+	if read != nil {
+		select {
+		case <-read:
+		case <-time.After(lastWordsWait):
+		}
 	}
 	return screen.Text()
 }
@@ -179,6 +213,7 @@ func (s *streams) remove(id uint64) {
 	done, ok := s.stop[id]
 	delete(s.pumps, id)
 	delete(s.stop, id)
+	delete(s.reading, id)
 	s.mu.Unlock()
 	if ok {
 		close(done)

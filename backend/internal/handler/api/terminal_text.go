@@ -5,11 +5,20 @@
 package api
 
 import (
+	"context"
+
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
+
+// terminalReader is what this package reads of the *terminaltext.Store.
+type terminalReader interface {
+	OfWorkspace(ctx context.Context, userID, workspaceID, machineID int64) entity.TerminalText
+}
 
 // getTerminalText answers what the workspace's terminals showed, to who may
 // open them; empty when this server holds nothing to show.
@@ -22,7 +31,7 @@ func (h *handler) getTerminalText() fiber.Handler {
 		defer cancel()
 
 		text := h.terminalTexts.OfWorkspace(ctx,
-			monoflake.IDFromBase62(c.Locals("user_id").(string)).Int64(),
+			monoflake.IDFromBase62(signedin.AccountID(c)).Int64(),
 			monoflake.IDFromBase62(c.Params("id")).Int64(), 0)
 		return c.Send(mapper.FromTerminalTextEntityToHTTPResponse(text))
 	}

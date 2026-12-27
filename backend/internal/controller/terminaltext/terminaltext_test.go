@@ -62,7 +62,7 @@ func (r *fakeRepo) set(change func()) {
 
 func (r *fakeRepo) session(id int64, status string) {
 	r.set(func() {
-		r.sessions[id] = model.Session{ID: id, UserID: owner, MachineID: laptop, WorkspaceID: workspace, Status: status, Kind: "claude-code"}
+		r.sessions[id] = model.Session{ID: id, UserID: owner, MachineID: laptop, WorkspaceID: workspace, Status: status, Kind: "claude-code", Asking: true}
 	})
 }
 
@@ -334,7 +334,7 @@ func TestOfTwoAskingTheNewestIsReadAndAMachinesOwn(t *testing.T) {
 	const server = laptop + 1
 	repo.set(func() {
 		repo.machines[server] = model.Machine{ID: server, UserID: owner, Enabled: true}
-		repo.sessions[501] = model.Session{ID: 501, UserID: owner, MachineID: server, WorkspaceID: workspace, Status: "running"}
+		repo.sessions[501] = model.Session{ID: 501, UserID: owner, MachineID: server, WorkspaceID: workspace, Status: "running", Asking: true}
 	})
 	s.Asking(t.Context(), owner, server, 501, "newer?")
 	s.Asking(t.Context(), owner, laptop, 500, "older?")
@@ -345,5 +345,40 @@ func TestOfTwoAskingTheNewestIsReadAndAMachinesOwn(t *testing.T) {
 	}
 	if got := s.OfWorkspace(t.Context(), owner, workspace, laptop); got.Question != "older?" {
 		t.Errorf("the laptop's = %q", got.Question)
+	}
+}
+
+// A machine that is no longer connected here may have moved to another server:
+// its question is that one's to show. A last screen is history, and stays.
+func TestADisconnectedMachinesQuestionIsForgotten(t *testing.T) {
+	s, repo := newStore(t, Params{})
+	repo.session(501, "running")
+	s.Asking(t.Context(), owner, laptop, 500, "q?")
+	s.Screen(t.Context(), owner, laptop, 501, "bye")
+
+	s.Disconnected(laptop + 1)
+	if s.OfWorkspace(t.Context(), owner, workspace, 0).Question == "" {
+		t.Fatal("another machine's end forgot the question")
+	}
+	s.Disconnected(laptop)
+	if got := s.OfWorkspace(t.Context(), owner, workspace, 0); got.Question != "" || got.Screen != "bye" {
+		t.Errorf("after the connection ended: question %q, screen %q", got.Question, got.Screen)
+	}
+	var none *Store
+	none.Disconnected(laptop)
+}
+
+// A question answered through another server is one this server still holds:
+// the session's row says it no longer waits.
+func TestAQuestionTheRowNoLongerSaysIsNotRead(t *testing.T) {
+	s, repo := newStore(t, Params{})
+	s.Asking(t.Context(), owner, laptop, 500, "q?")
+	repo.set(func() {
+		row := repo.sessions[500]
+		row.Asking = false
+		repo.sessions[500] = row
+	})
+	if got := s.OfWorkspace(t.Context(), owner, workspace, 0); got.Question != "" {
+		t.Errorf("question = %q", got.Question)
 	}
 }

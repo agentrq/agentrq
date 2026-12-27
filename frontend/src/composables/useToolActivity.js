@@ -13,7 +13,7 @@
  * name as the trajectory does.
  */
 import { ref, watch } from 'vue';
-import { toolCallKind, describeToolCall } from './useTrajectory';
+import { toolCallKind, describeToolCall, isCancelled, isRefused, isUndone, sayCall, firstLine } from './useTrajectory';
 import { formatElapsed, isAPlainReply } from './useAgentTurn';
 import { isMobileDevice } from './useNativeDictation';
 
@@ -107,12 +107,16 @@ export function unwrapCommand(command) {
   return cmd;
 }
 
-/** The command a call ran, unwrapped, or '' when its input names none. */
+/**
+ * The command a call ran, unwrapped, or '' when its input names none. One not
+ * known to have run is whole: a `sudo` or a `cd` is part of what was asked for.
+ */
 export function commandOf(call) {
   const input = inputOf(call);
-  const command = COMMAND_KEYS.map((k) => input?.[k]).find((c) => c != null);
-  if (Array.isArray(command)) return unwrapCommand(command.join(' '));
-  return typeof command === 'string' ? unwrapCommand(command) : '';
+  const given = COMMAND_KEYS.map((k) => input?.[k]).find((c) => c != null);
+  const command = Array.isArray(given) ? given.join(' ') : given;
+  if (typeof command !== 'string') return '';
+  return isUndone(call) ? command.trim() : unwrapCommand(command);
 }
 
 const PATH_KEYS = ['file_path', 'filePath', 'path', 'notebook_path', 'TargetFile', 'AbsolutePath'];
@@ -138,24 +142,42 @@ export function liveLabel(call, live) {
   const file = filesOf(call, live)[0];
   // pi, through pi-acp, sends a command only as the call's title, which the
   // row keeps as its description.
-  if (kind === 'run') return `Running ${commandOf(call) || call.description || call.toolName}`;
+  if (kind === 'run') return `Running ${firstLine(commandOf(call) || call.description || call.toolName)}`;
   if (kind === 'read' && file) return `Reading ${shortPath(file)}`;
-  if (kind === 'edit' && file) return `Editing ${shortPath(file)}`;
+  if (kind === 'edit' && file) return `${CHANGING[changeOf(call, live)]} ${shortPath(file)}`;
   return describeToolCall(call);
 }
 
-/** A call's row, in words: the command it ran or the file it read or changed, else as the trajectory says it. */
+// Only the start of a name, past an MCP server's prefix: a path or a title
+// after it may say "delete" about a file that is only edited.
+const CHANGE_NAME = /^(?:mcp__.+?__)?(delete|move)(?:_?files?)?(?![a-z])/i;
+const CHANGING = { edit: 'Editing', delete: 'Deleting', move: 'Moving' };
+
+/** What a call does to its file: delete and move share edit's icon, not its word. */
+export function changeOf(call, live) {
+  const kind = live?.kind ?? CHANGE_NAME.exec(call.toolName ?? '')?.[1].toLowerCase();
+  return kind === 'delete' || kind === 'move' ? kind : 'edit';
+}
+
+/**
+ * A call's row, in words: the command it ran or the file it read or changed,
+ * else as the trajectory says it. One that has not run says so.
+ */
 export function rowLabel(call, live) {
   const kind = activityKind(call, live);
   const file = filesOf(call, live)[0];
-  if (kind === 'run' && commandOf(call)) return commandOf(call);
-  if (kind === 'read' && file) return `Read ${shortPath(file)}`;
-  if (kind === 'edit' && file) return `Edit ${shortPath(file)}`;
+  const command = kind === 'run' ? firstLine(commandOf(call)) : '';
+  if (command) return sayCall(call, command, `run ${command}`);
+  if (kind === 'read' && file) return sayCall(call, `Read ${shortPath(file)}`, `read ${shortPath(file)}`);
+  if (kind === 'edit' && file) {
+    const change = `${changeOf(call, live)} ${shortPath(file)}`;
+    return sayCall(call, change.charAt(0).toUpperCase() + change.slice(1), change);
+  }
   return describeToolCall(call);
 }
 
 // A call that ended badly, or waits on a person: its group never folds.
-const UNSETTLED = new Set(['failed', 'denied', 'cancelled', 'pending']);
+const UNSETTLED = new Set(['failed', 'denied', 'cancelled', 'cancel', 'pending']);
 
 export const isUnsettled = (call) => UNSETTLED.has(call?.status);
 
@@ -223,7 +245,9 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * What a turn did, in one sentence: "Read 4 files, changed 2 files, ran 3
- * commands". Files are counted once, however many calls touched them.
+ * commands". Files are counted once, however many calls touched them. A call
+ * that waits for a person, was refused or was cancelled is counted as that,
+ * not as work done.
  *
  * @param {object[]} calls
  * @param {Record<string, object>} live the streamed activity, by call id
@@ -231,7 +255,11 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 export function summarize(calls, live = {}) {
   const files = { read: new Set(), edit: new Set() };
   const counts = { read: 0, edit: 0, run: 0, search: 0, tool: 0 };
+  const waiting = calls.filter((c) => c.status === 'pending');
+  const refused = calls.filter(isRefused);
+  const cancelled = calls.filter(isCancelled);
   for (const call of calls) {
+    if (isUndone(call)) continue;
     const kind = activityKind(call, live[call.id]);
     counts[kind] += 1;
     if (kind === 'read' || kind === 'edit') {
@@ -244,6 +272,9 @@ export function summarize(calls, live = {}) {
   if (counts.run) parts.push(`ran ${plural(counts.run, 'command', 'commands')}`);
   if (counts.search) parts.push(`searched ${plural(counts.search, 'time', 'times')}`);
   if (counts.tool) parts.push(`used ${plural(counts.tool, 'tool', 'tools')}`);
+  if (waiting.length) parts.push(`${waiting.length} waiting for you`);
+  if (refused.length) parts.push(`${refused.length} not allowed`);
+  if (cancelled.length) parts.push(`${cancelled.length} cancelled`);
   const sentence = parts.join(', ');
   return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }

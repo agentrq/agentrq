@@ -108,7 +108,7 @@ pseudo-terminals, and streams them to the browser.
   egress TLS went to the proxy (`tls: first record does not look like a TLS
   handshake`) while enrolment, on net/http, worked.
 - **A `/model` or `/effort` the server types waits in agentrqd while a question is open in Claude Code**, one at a time per session: its Enter would answer the question. The server's own `asking` check can't see a question for its first 5 s, and a `/model` may bring one up itself. Each connection tells the backend every session's `asking` once, so it never keeps a stale `true` from the last one. **The workspace list and read carry it as `agentAsking`**, since the `agent.asking` event is never sent again: without it a reload or reconnect drops the yellow, and a page's own copy from load brings an answered question back (#1669).
-- **Terminal text stays in one server's memory** (`controller/terminaltext`): it can hold a secret, so no database, log, event or push, and only for who may open that terminal.
+- **Terminal text stays in one server's memory** (`controller/terminaltext`): it can hold a secret, so no database, log, event or push, and only for who may open that terminal. Its API path is never cached by the service worker, a server forgets a machine's question when the daemon's connection to it ends, and a sign-in's screen never leaves the daemon.
 - **"No answer" is only said, and only from a Claude Code screen that stands still** (`stream/quiet.go`, checked on recorded screens): a command still running or a thought still shown counts as alive. Never while it waits for a person, never an automatic interrupt, and never Esc into an open question, where it answers it.
 - **A machine coming online is pushed; one going offline is not.** The hello
   and every heartbeat's `machine.updated` carry `online: true`, which is what
@@ -212,6 +212,13 @@ Two details in `cmdServe` are load-bearing and easy to undo:
   `Expect`) keeps naming them until restored — or the backend deletes the rows
   and the restored agents run unlisted. Both commands are sent only to a daemon
   ≥ `wire.MinRemoteControlVersion` with the `restart`/`update` capability.
+- **A restart begins only with nothing in motion** (`BeginRestart`): one at a
+  time, and none while an agent on any profile is starting or being restored; an
+  update tries again, a person is told to. One that waited for starters would
+  lose agents to whatever happened meanwhile.
+- **From then to the exec no start and, once the note is closed (`Seal`), no
+  stop is taken**: a stop is left out of the note or refused, never confirmed and
+  undone. Agents still waiting for their connection are not carried over.
 - **`agentrqd update` never swaps the binary under a running daemon**; it asks
   that daemon, through a request file, for the panel's handover. A swap under it
   would leave the old version running, and its agents would not be restored.

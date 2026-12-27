@@ -11,14 +11,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // ── mock workflow crud controller ─────────────────────────────────────────────
@@ -66,6 +69,14 @@ func (m *mockWorkflowCrud) UpdateWorkflow(_ context.Context, rq entity.UpdateWor
 func (m *mockWorkflowCrud) DeleteWorkflow(_ context.Context, rq entity.DeleteWorkflowRequest) error {
 	m.got = rq
 	return m.err
+}
+
+func (m *mockWorkflowCrud) UpdateWorkflowStep(_ context.Context, rq entity.UpdateWorkflowStepRequest) (*entity.UpdateWorkflowStepResponse, error) {
+	m.got = rq
+	if m.err != nil {
+		return nil, m.err
+	}
+	return &entity.UpdateWorkflowStepResponse{WorkflowStep: entity.WorkflowStep{ID: rq.ID, WorkflowID: rq.WorkflowID, Title: *rq.Title}}, nil
 }
 
 func (m *mockWorkflowCrud) CreateWorkflowStep(_ context.Context, rq entity.CreateWorkflowStepRequest) (*entity.CreateWorkflowStepResponse, error) {
@@ -119,7 +130,7 @@ func (m *mockWorkflowCrud) ReplaceWorkflowFromText(_ context.Context, rq entity.
 func workflowApp(c crud.Controller) *fiber.App {
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "user-1", "user-1")
 		return ctx.Next()
 	})
 	h := &handler{crud: c, router: app}
@@ -309,6 +320,31 @@ func TestWorkflowRoutes(t *testing.T) {
 			want:   entity.DeleteWorkflowStepRequest{ID: 300, WorkflowID: 5, UserID: "user-1"}},
 
 		// ── tasks ──
+		// ── update step ──
+		{name: "update step", method: http.MethodPatch, path: "/workflows/" + wfID + "/steps/" + wfStepID,
+			body:     `{"title":"Ship"}`,
+			status:   http.StatusOK,
+			want:     entity.UpdateWorkflowStepRequest{ID: 300, WorkflowID: 5, UserID: "user-1", Title: ptrTo("Ship")},
+			contains: []string{`"title":"Ship"`}},
+		{name: "update step with an empty title", method: http.MethodPatch, path: "/workflows/" + wfID + "/steps/" + wfStepID,
+			body: `{"title":""}`, err: entity.ErrTitleRequired, status: http.StatusUnprocessableEntity,
+			want:     entity.UpdateWorkflowStepRequest{ID: 300, WorkflowID: 5, UserID: "user-1", Title: ptrTo("")},
+			contains: []string{"title is required"}},
+		{name: "update step that is no JSON", method: http.MethodPatch, path: "/workflows/" + wfID + "/steps/" + wfStepID,
+			body: `{`, status: http.StatusUnprocessableEntity, contains: []string{"invalid request payload"}},
+		{name: "update step that closes a cycle", method: http.MethodPatch, path: "/workflows/" + wfID + "/steps/" + wfStepID,
+			body: `{"title":"Ship"}`, err: crud.ErrWorkflowCycle, status: http.StatusConflict,
+			want:     entity.UpdateWorkflowStepRequest{ID: 300, WorkflowID: 5, UserID: "user-1", Title: ptrTo("Ship")},
+			contains: []string{crud.ErrWorkflowCycle.Error()}},
+		{name: "update step that is gone", method: http.MethodPatch, path: "/workflows/" + wfID + "/steps/" + wfStepID,
+			body: `{"title":"Ship"}`, err: base.ErrNotFound, status: http.StatusNotFound,
+			want: entity.UpdateWorkflowStepRequest{ID: 300, WorkflowID: 5, UserID: "user-1", Title: ptrTo("Ship")}},
+		{name: "replace a text of a workflow changed since", method: http.MethodPut, path: "/workflows/" + wfID + "/text",
+			body: `{"text":"mine","version":"v1"}`, err: &crud.WorkflowChangedError{Text: "theirs", Version: "v2"},
+			status:   http.StatusConflict,
+			want:     entity.ReplaceWorkflowFromTextRequest{ID: 5, UserID: "user-1", Text: "mine", Version: "v1"},
+			contains: []string{`"text":"theirs"`, `"version":"v2"`, "was changed"}},
+
 		{name: "list tasks", method: http.MethodGet, path: "/workflows/" + wfID + "/tasks",
 			status:   http.StatusOK,
 			want:     entity.ListTasksFromWorkflowRequest{WorkflowID: 5, UserID: "user-1"},
@@ -377,6 +413,9 @@ func ptrTo[T any](v T) *T { return &v }
 // equalWorkflowRequest compares requests by value, following the pointer
 // fields of UpdateWorkflowRequest rather than their addresses.
 func equalWorkflowRequest(got, want any) bool {
+	if g, ok := got.(entity.UpdateWorkflowStepRequest); ok {
+		return reflect.DeepEqual(g, want)
+	}
 	g, ok := got.(entity.UpdateWorkflowRequest)
 	if !ok {
 		return got == want

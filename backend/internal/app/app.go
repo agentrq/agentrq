@@ -47,6 +47,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/controller/maildelivery"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
@@ -56,6 +57,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	"github.com/agentrq/agentrq/backend/internal/controller/slackevents"
+	"github.com/agentrq/agentrq/backend/internal/controller/slacklinks"
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
@@ -77,6 +79,7 @@ import (
 	appadminsrepo "github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	mailfailuresrepo "github.com/agentrq/agentrq/backend/internal/repository/mailfailures"
 	slackeventsrepo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -255,7 +258,9 @@ type (
 		// calls come all at once: nothing limits how fast an account writes,
 		// a Git Sync push waits for no more changes, and the add-on that signs
 		// people in is soon asked again about an open connection. It logs to the
-		// process's logger as it is, which the test has set up.
+		// process's logger as it is, which the test has set up, and pushes and
+		// copies sign-in pictures over the process's default transport, which
+		// the test answers for.
 		InTest bool `yaml:"-"`
 	}
 
@@ -472,7 +477,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("avatars: %w", err)
 	}
-	avatarSvc := newAvatars(avatarStorageSvc, image.New())
+	avatarSvc := newAvatars(avatarStorageSvc, image.New(), outsideClient(cfg.InTest))
 
 	loginIconStorageSvc, err := newLoginIconStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, handlerapi.PublicFilesLoginIcon), filesURL+"/"+handlerapi.PublicFilesLoginIcon)
 	if err != nil {
@@ -491,7 +496,13 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("memq: %w", err)
 	}
-	smtpSvc := smtp.New(cfg.SMTP)
+	// Every email goes through it, so the admin pages can say when none does.
+	mailCtrl := maildelivery.New(maildelivery.Params{
+		SMTP:     smtp.New(cfg.SMTP),
+		SetUp:    cfg.SMTP.Enabled && cfg.SMTP.Host != "",
+		Failures: mailfailuresrepo.New(db),
+		Admins:   appadminsrepo.New(db),
+	})
 	slackSvc := slacksvc.New(cfg.Slack)
 	zlog.Info().
 		Bool("configured_enabled", cfg.Slack.Enabled).
@@ -568,7 +579,7 @@ func New(cfg Config) (*App, error) {
 	// once it exists.
 	addOnSvc := &addOnServices{
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
-		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
+		mailer: smtpMailer(cfg.SMTP, mailCtrl), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		accounts: kept.Store,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
@@ -616,7 +627,14 @@ func New(cfg Config) (*App, error) {
 	workspaceSkills := addOnWorkspaceSkills(addOns)
 	// Built below, once the accounts it asks about can be read.
 	var terminalTexts *terminaltext.Store
+	slackLinks := slacklinks.New(slacklinks.Params{
+		Repository:    repo,
+		SlackSvc:      slackSvc,
+		TokenKey:      cfg.Auth.SecretsEncryptionKey,
+		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
+	})
 	crudCtrl := crud.New(crud.Params{
+		SlackLinks:       slackLinks,
 		IDGen:            ids,
 		Repository:       repo,
 		Storage:          storageSvc,
@@ -777,6 +795,9 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
+		srv.SetWritableCheck(agentWorkspace.Writable)
+		srv.SetArchivedCheck(agentWorkspace.Archived)
+		srv.SetTaskCounter(tasks.CountTasks)
 		if sharedMemory != nil {
 			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
 		}
@@ -784,8 +805,11 @@ func New(cfg Config) (*App, error) {
 			srv.SetSkillGroups(*workspaceSkills)
 		}
 		srv.SetAgentSessions(tasks.Sessions())
+		srv.SetWaitingMessages(tasks.Waiting())
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.SetTaskRow(tasks.GetTaskRow)
+		srv.SetClosings(tasks.Closings)
+		srv.SetEvents(crudCtrl.GetEvent)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()
@@ -794,6 +818,8 @@ func New(cfg Config) (*App, error) {
 	if cfg.Cluster.Enabled {
 		mcpManager.SetRouted()
 	}
+
+	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
 
 	slackCtrl := slackctrl.New(slackctrl.Params{
 		Repository:    repo,
@@ -809,13 +835,15 @@ func New(cfg Config) (*App, error) {
 	if err := slackCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
 	}
+	// Once a start, beside the requests: what an earlier release left.
+	recovery.Go("slack: removing the links of workspaces that are gone", func() { slackLinks.Sweep(appCtx) })
 
 	sendsNothing := access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait)
 	notificationSvc, err := notification.New(notification.Params{
 		Repository: repo,
 		PubSub:     pubsubSvc,
 		MemQ:       mqSvc,
-		SMTP:       smtpSvc,
+		SMTP:       mailCtrl,
 		BaseURL:    cfg.App.BaseURL,
 
 		SMTPEnabled: cfg.SMTP.Enabled && cfg.SMTP.Host != "",
@@ -835,6 +863,7 @@ func New(cfg Config) (*App, error) {
 		IDGen:      ids,
 		BasePath:   cfg.App.BasePath,
 		KeptOut:    sendsNothing,
+		Client:     outsideClient(cfg.InTest),
 	})
 	if err := pushCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start push controller")
@@ -921,6 +950,7 @@ func New(cfg Config) (*App, error) {
 		Agents:     mcpManager,
 		Terminals:  terminalTexts,
 		Notifier:   mcpManager,
+		Servers:    mcpManager,
 		TokenSvc:   tokenSvc,
 		Authn:      authn,
 		Authz:      checker,
@@ -1000,6 +1030,7 @@ func New(cfg Config) (*App, error) {
 		License:          cfg.LicenseSvc,
 		Regions:          cfg.RegionCtrl,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
+		Mail:             mailCtrl,
 		AppAdmins: appadmin.New(appadmin.Params{
 			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			OtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
@@ -1096,6 +1127,7 @@ func New(cfg Config) (*App, error) {
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
 		}, newRestarter(cfg, crudCtrl, launcher), terminalTexts),
+		Gone: func(machineID int64) { terminalTexts.Disconnected(machineID) },
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
@@ -1148,6 +1180,11 @@ func New(cfg Config) (*App, error) {
 	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
+
+	// The log shows the fixed words of these routes, add-ons' included.
+	for _, route := range fiberApp.GetRoutes(true) {
+		svclog.AddRoutes(route.Path)
+	}
 
 	var finalRouter = publicFilesFirst(mux, fiberHandler)
 	// Inside the throttles, so a locked server still counts what it refuses.
@@ -1439,7 +1476,7 @@ type terminalViewCounter interface {
 func countTerminalView(rec terminalViewCounter, open bool) func(*http.Request, uint64, machine.Attachment) {
 	return func(_ *http.Request, sessionID uint64, at machine.Attachment) {
 		rec.RecordTerminalView(context.Background(), entity.RecordTerminalViewRequest{
-			UserID:      at.UserID,
+			UserID:      at.AccountID,
 			WorkspaceID: at.WorkspaceID,
 			SessionID:   int64(sessionID),
 			Open:        open,
@@ -1473,7 +1510,8 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		userID := who.UserID
+		// Who may is the person's; what is watched is the account's.
+		personID, accountID := who.PersonID, who.AccountID()
 
 		workspaceIDParam := r.PathValue("id")
 		var workspaceID int64
@@ -1489,11 +1527,11 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		// is not there, and an add-on failing too.
 		scope, objects := access.StreamQuestion(workspaceID)
 		if refused, err := checker.Allow(r.Context(), who, scope, objects...); err != nil {
-			authzanswer.Answer(w, r, audit.RequestSourceAPI, userID, scope, refused, err)
+			authzanswer.Answer(w, r, audit.RequestSourceAPI, personID, scope, refused, err)
 			return
 		}
 		if workspaceID != 0 {
-			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
+			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, accountID); err != nil || !ok {
 				if checker != nil {
 					authzanswer.NotFound(w)
 					return
@@ -1508,8 +1546,8 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		w.Header().Set("Connection", "keep-alive")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 
-		ch := bus.Subscribe(workspaceID, userID)
-		defer bus.Unsubscribe(workspaceID, userID, ch)
+		ch := bus.Subscribe(workspaceID, accountID)
+		defer bus.Unsubscribe(workspaceID, accountID, ch)
 
 		flusher, ok := w.(http.Flusher)
 		if !ok {

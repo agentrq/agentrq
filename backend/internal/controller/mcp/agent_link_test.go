@@ -29,6 +29,7 @@ type fakeLink struct {
 	free    int
 	hasTask map[int64]bool
 	holds   map[int64]bool
+	queues  bool // holds a task it is given, as a real one does
 
 	mu       sync.Mutex
 	tasks    []string // fmtTask(taskID, content)
@@ -41,6 +42,8 @@ type fakeLink struct {
 	// unreachable makes SetEffort fail, as a link gone mid-call does.
 	unreachable bool
 	attachments []agentlink.Attachment
+	typed       []string  // of each of tasks
+	messages    [][]int64 // of each of tasks
 }
 
 // attachLink attaches a new fakeLink to ps under id.
@@ -52,11 +55,16 @@ func attachLink(ps *WorkspaceServer, id string) *fakeLink {
 
 func (l *fakeLink) ID() string { return l.id }
 
-func (l *fakeLink) DeliverTask(_ context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
+func (l *fakeLink) DeliverTask(ctx context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.tasks = append(l.tasks, fmtTask(taskID, content))
+	l.typed = append(l.typed, agentlink.TypedOf(ctx))
+	l.messages = append(l.messages, agentlink.MessagesOf(ctx))
 	l.attachments = append(l.attachments, attachments...)
+	if l.queues {
+		l.holds = map[int64]bool{taskID: true}
+	}
 }
 
 func (l *fakeLink) CancelTask(_ context.Context, taskID int64) bool {
@@ -102,7 +110,11 @@ func (l *fakeLink) SetMode(_ context.Context, sessionID, modeID string) bool {
 
 func (l *fakeLink) Dispatch(taskID int64) (bool, int) { return l.owns[taskID], l.free }
 
-func (l *fakeLink) Holds(taskID int64) bool { return l.holds[taskID] }
+func (l *fakeLink) Holds(taskID int64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.holds[taskID]
+}
 
 func (l *fakeLink) Token() string { return l.token }
 

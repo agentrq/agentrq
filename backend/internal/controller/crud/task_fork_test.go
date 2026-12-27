@@ -335,3 +335,16 @@ func TestForkMetadata_ClosesAPendingCardQuestionKeepingItsCard(t *testing.T) {
 		t.Errorf("forked question = %s, want it closed with its card", got)
 	}
 }
+
+// Nobody comes for an answer in the fork: closing it leaves the copy alone.
+func TestForkMetadata_KeepsNoAnswerForAnAgent(t *testing.T) {
+	got := string(forkMetadata(datatypes.JSON(`{"content":{"a":"b"},"heldForAgent":true,"status":"accept","type":"elicitation_request"}`)))
+	if got != `{"content":{"a":"b"},"status":"accept","type":"elicitation_request"}` {
+		t.Errorf("forked answer = %s", got)
+	}
+	for _, same := range []string{``, `not json`, `{"type":"plan","b":1,"a":2}`, `{"type":"elicitation_request", "status":"accept"}`} {
+		if got := string(forkMetadata(datatypes.JSON(same))); got != same {
+			t.Errorf("forked %q as %q", same, got)
+		}
+	}
+}
