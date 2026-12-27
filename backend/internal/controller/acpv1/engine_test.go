@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,8 @@ import (
 // recorder is a Workspace that writes down everything the engine asked of it.
 // log keeps the order of the replies and telemetry, as the human reads them.
 type recorder struct {
+	shut      atomic.Bool
+	closing   chan struct{}
 	mu        sync.Mutex
 	links     []agentlink.Link
 	replies   []string // "taskID|text"
@@ -136,6 +139,27 @@ type recordedCall struct {
 type askedQuestion struct {
 	taskID int64
 	q      agentlink.Question
+}
+
+func (r *recorder) AccountClosed() bool { return r.shut.Load() }
+
+func (r *recorder) AccountClosing(context.Context) <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing == nil {
+		r.closing = make(chan struct{})
+	}
+	return r.closing
+}
+
+// closeAndOpen closes the account and opens it again before anybody looks.
+func (r *recorder) closeAndOpen() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing != nil {
+		close(r.closing)
+		r.closing = nil
+	}
 }
 
 func (r *recorder) AttachAgentLink(l agentlink.Link) {

@@ -415,6 +415,20 @@ Claude Code is doing.
 (`entity.ErrTaskStarted`): once taken up, the body is the brief its agent
 works from.
 
+## Waiting for a person
+
+A task waits while it is open and holds a pending approval, or a pending
+question within its deadline, **however many messages came after**: asking only
+the newest message hid it as soon as anybody wrote. One rule in three places:
+`data/card` (Go), `pending_card.go` (SQL: Pending on Me, counts, lists,
+`awaitingReply`) and `useWaiting.js` (web). The SQL starts with
+`idx_messages_pending`'s condition word for word, or every message is read.
+
+Postgres builds that index `CONCURRENTLY`, after the migration lock: inside it,
+the build and a second starting server wait for each other, and a plain
+`CREATE INDEX` stops an older server's writes. No event says a deadline passed:
+the web app's `expiries` reruns the lists and fetches the counts again.
+
 ## Status history is written by the repository
 
 `task_state_transitions` gets a row from `CreateTask`, `CreateTaskWithMessages`

@@ -10,16 +10,12 @@ import (
 	"errors"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/data/card"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/mustafaturan/monoflake"
 )
-
-// elicitationMaxWait is the longest the elicit tool waits (mcp's
-// elicitMaxTimeout; that package imports this one). Questions asked before
-// they carried an expiresAt are past their deadline once this has passed.
-const elicitationMaxWait = time.Hour
 
 const errElicitationAnswered err = "the elicitation is answered"
 
@@ -44,7 +40,7 @@ func (c *controller) CloseExpiredElicitation(ctx context.Context, req entity.Clo
 		if !ok {
 			continue
 		}
-		if time.Now().Before(elicitationDeadline(meta, msg.CreatedAt)) {
+		if time.Now().Before(card.Deadline(meta, msg.CreatedAt)) {
 			return &entity.CloseExpiredElicitationResponse{}, nil
 		}
 		// Looked at again under the lock: an answer may have just come in.
@@ -100,13 +96,4 @@ func questionClosedWith(msg model.Message, requestID string) string {
 		return ""
 	}
 	return meta.TaskClosed
-}
-
-func elicitationDeadline(meta map[string]any, askedAt time.Time) time.Time {
-	if s, ok := meta["expiresAt"].(string); ok {
-		if at, err := time.Parse(time.RFC3339, s); err == nil {
-			return at
-		}
-	}
-	return askedAt.Add(elicitationMaxWait)
 }

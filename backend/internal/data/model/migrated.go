@@ -39,6 +39,7 @@ func Migrated() []any {
 		&Workflow{},
 		&WorkflowStep{},
 		&ToolCall{},
+		&ClosedAccountsMark{},
 		&TaskPlan{},
 		&TaskAgentSession{},
 		&TaskStateTransition{},

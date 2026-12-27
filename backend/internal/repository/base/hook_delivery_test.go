@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -485,6 +486,105 @@ func TestDeleteHookDeliveriesBefore(t *testing.T) {
 	}
 	if _, err := r.DeleteHookDeliveriesBefore(ctx, t0); err == nil {
 		t.Error("without the deliveries table: no error")
+	}
+}
+
+// A delivery held for a closed account outlives the retention for as long as
+// it is held; any other goes with it, one still failing to publish too.
+func TestDeleteHookDeliveriesBefore_KeepsThoseHeld(t *testing.T) {
+	ctx := context.Background()
+	for name, r := range deliveryRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			rows := []model.HookDelivery{
+				delivery(70, 1, model.HookDeliveryProcessing, t0),
+				delivery(71, 1, model.HookDeliveryRouted, t0),
+				delivery(72, 1, model.HookDeliveryRouted, t0),
+				delivery(73, 1, model.HookDeliveryQueued, t0),
+				delivery(74, 1, model.HookDeliveryFailed, t0),
+			}
+			rows[2].Error = "publishing failed"
+			rows[4].Error = model.HookDeliveryHeld // replayed while closed, say, and failed
+			for _, d := range rows {
+				d.ReceivedAt = t0.Add(-48 * time.Hour)
+				if err := r.CreateHookDelivery(ctx, d); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Held: claimed, then put back as no attempt.
+			for _, id := range []int64{70, 71} {
+				if err := r.HoldHookDelivery(ctx, id, 0, t0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if d, err := r.GetHookDelivery(ctx, 70); err != nil || d.Status != model.HookDeliveryQueued || d.Error != model.HookDeliveryHeld || d.Attempts != -1 {
+				t.Fatalf("held = %+v, %v", d, err)
+			}
+			if n, err := r.DeleteHookDeliveriesBefore(ctx, t0.Add(-24*time.Hour)); err != nil || n != 3 {
+				t.Fatalf("deleted %d, %v; want 3", n, err)
+			}
+			var left []int64
+			r.db.Conn(ctx).Model(&model.HookDelivery{}).Order("id").Pluck("id", &left)
+			if !slices.Equal(left, []int64{70, 71}) {
+				t.Errorf("left %v", left)
+			}
+		})
+	}
+}
+
+// A held delivery that is taken up again stays while it is worked: routing
+// clears its error, and another server may sweep before it is published.
+func TestDeleteHookDeliveriesBefore_KeepsOneTakenUpAgain(t *testing.T) {
+	ctx := context.Background()
+	for name, r := range deliveryRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			d := delivery(75, 1, model.HookDeliveryProcessing, t0)
+			d.ReceivedAt = t0.Add(-48 * time.Hour)
+			if err := r.CreateHookDelivery(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.HoldHookDelivery(ctx, 75, 0, t0); err != nil {
+				t.Fatal(err)
+			}
+			held, err := r.GetHookDelivery(ctx, 75)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held.Error = ""
+			if _, err := r.RouteHookDelivery(ctx, held, []model.HookPendingEvent{{HookEvent: "push", EventID: 1, DedupKey: "k"}}); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := r.DeleteHookDeliveriesBefore(ctx, t0.Add(-24*time.Hour)); err != nil || n != 0 {
+				t.Errorf("deleted %d, %v; want none", n, err)
+			}
+			var keys int64
+			r.db.Conn(ctx).Model(&model.HookDeliveryKey{}).Count(&keys)
+			if keys != 1 {
+				t.Errorf("%d dedup keys left", keys)
+			}
+			// A retention after it was last held, it goes as any other.
+			if n, err := r.DeleteHookDeliveriesBefore(ctx, t0.Add(time.Hour)); err != nil || n != 1 {
+				t.Errorf("a retention on: deleted %d, %v; want 1", n, err)
+			}
+			r.db.Conn(ctx).Model(&model.HookDeliveryKey{}).Count(&keys)
+			if keys != 0 {
+				t.Errorf("%d dedup keys left after it", keys)
+			}
+			// One finished keeps no keys, however lately it was held.
+			done := delivery(76, 2, model.HookDeliveryPublished, t0)
+			until := t0.Add(time.Hour)
+			done.HeldUntil = &until
+			if err := r.CreateHookDelivery(ctx, done); err != nil {
+				t.Fatal(err)
+			}
+			r.db.Conn(ctx).Create(&model.HookDeliveryKey{RegistrationID: 2, DedupKey: "done", CreatedAt: t0.Add(-48 * time.Hour)})
+			if _, err := r.DeleteHookDeliveriesBefore(ctx, t0.Add(-24*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			r.db.Conn(ctx).Model(&model.HookDeliveryKey{}).Count(&keys)
+			if keys != 0 {
+				t.Errorf("%d keys kept for a finished delivery", keys)
+			}
+		})
 	}
 }
 

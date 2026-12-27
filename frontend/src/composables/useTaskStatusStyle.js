@@ -25,27 +25,7 @@
  * harness; a plain function is testable, a template expression is not.
  */
 
-/**
- * Whether the task is waiting on the person rather than the agent.
- *
- * Kept local to this module: it is the same rule `pendingOnHuman` applies in
- * `useTaskGroups`, but that one filters a list while this one asks about a
- * single task, and importing across composables to share four lines would only
- * couple the two.
- *
- * @param {object} t
- */
-function isPendingOnHuman(t) {
-  if (!t || typeof t !== 'object') return false;
-  if (t.status === 'completed' || t.status === 'rejected') return false;
-  if (t.status === 'notstarted' && t.assignee === 'human') return true;
-  return !!(
-    t.messages &&
-    t.messages.some(
-      (m) => m.metadata?.type === 'permission_request' && m.metadata?.status === 'pending'
-    )
-  );
-}
+import { waitsOnPerson } from './useWaiting';
 
 /**
  * Resolve a task (or a bare status string, or `pending`) to one of the colour
@@ -55,7 +35,7 @@ function isPendingOnHuman(t) {
  * @returns {'pending'|'ongoing'|'notstarted'|'completed'|'rejected'|'blocked'|'cron'|'unknown'}
  */
 export function taskStatusTone(task) {
-  if (isPendingOnHuman(task)) return 'pending';
+  if (waitsOnPerson(task)) return 'pending';
 
   const status = typeof task === 'string' ? task : task?.status;
   switch (status) {

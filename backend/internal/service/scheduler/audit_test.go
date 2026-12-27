@@ -56,7 +56,7 @@ func TestAScheduledRunIsNotAudited(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			repo := mock_repo.NewMockRepository(ctrl)
 			ids := mock_idgen.NewMockService(ctrl)
-			s := New(repo, ids, eventbus.New(), nil).(*scheduler)
+			s := New(repo, ids, eventbus.New(), nil, nil).(*scheduler)
 
 			var wrote audit.Client
 			write := func(ctx context.Context, _ model.Task) (bool, error) {

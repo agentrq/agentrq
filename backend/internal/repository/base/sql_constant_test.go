@@ -35,32 +35,32 @@ var sqlTextArg = map[string]int{
 // placeholder. A fragment is a non-constant operand of a + or of
 // fmt.Sprintf, or the whole argument when it is neither.
 var dynamicSQL = map[string]string{
-	"listTasks:metadataExpr":                           "the per-database metadata filter",
-	"listTasks:orderBy":                                "the per-database sort order, and an ORDER BY picked from constants by the status filter",
-	"GetNextTask:sortExpr":                             "the per-database sort order",
-	"taskCountsByCategory:metadataExpr":                "the per-database metadata filter",
-	"ListTaskPreviews:queueExpr":                       "the per-database sort order",
-	"syncNeedsInput:pendingRequestClause(tx)":          "pendingRequestClause, a per-database constant",
-	"closeWaitingCards:waitingCardClause(tx)":          "waitingCardClause, a per-database constant",
-	"AnswerCard:setAnsweredExpr(tx)":                   "setAnsweredExpr, a per-database constant",
-	"listTasks:awaitingReplyClause(r.conn(ctx))":       "awaitingReplyClause, a per-database constant",
-	"awaitingReplyMessages:clause":                     "the per-database reply messages filter",
-	"ListTaskChanges:changed":                          "the per-database changed-tasks filter",
-	"ListTaskChanges:order":                            "the per-database change-time order",
-	"CountNewMessages:clause":                          "the per-database conversation filter",
-	"ListNewestMessages:clause":                        "the per-database conversation filter",
-	"moveAccountRows:column":                           "a column name read from our own models",
-	"detailedStats:scopeClause":                        "a scope its three callers pass as a literal",
-	"detailedStats:dateExpr":                           "the per-database date buckets",
-	"detailedStats:bucketExpr":                         "the per-database date buckets",
-	"telemetryCounts:table":                            "a rollup table name its callers pass as a literal",
-	"moveTelemetry:table":                              "the rollup table names in telemetryRollupTables",
-	"addAccountTelemetry:table":                        "the rollup table names in telemetryRollupTables",
-	"addAccountLatencies:table":                        "the three latency table constants",
-	"ListTaskLatencyRollups:taskLatencyRollupTable[g]": "a table from taskLatencyRollupTable",
-	"mergeTaskLatencyRollups:from":                     "latency table constants from its two callers",
-	"writeTaskLatencyRollups:table":                    "latency table constants from every caller",
-	"moveTaskLatencyRollups:table":                     "the three latency table constants",
+	"listTasks:orderBy":                                  "the per-database sort order, and an ORDER BY picked from constants by the status filter",
+	"GetNextTask:sortExpr":                               "the per-database sort order",
+	"ListTaskPreviews:queueExpr":                         "the per-database sort order",
+	"syncNeedsInput:pendingRequestClause(tx)":            "pendingRequestClause, a per-database constant",
+	"closeWaitingCards:waitingCardClause(tx)":            "waitingCardClause, a per-database constant",
+	"AnswerCard:setAnsweredExpr(tx)":                     "setAnsweredExpr, a per-database constant",
+	"listTasks:awaitingReplyClause(r.conn(ctx))":         "awaitingReplyClause, a per-database constant",
+	"listTasks:lastOrPendingCardClause(r.conn(ctx))":     "lastOrPendingCardClause, a per-database constant",
+	"tasksWithPendingCard:tasksWithPendingCardClause(q)": "tasksWithPendingCardClause, a per-database constant",
+	"awaitingReplyMessages:clause":                       "the per-database reply messages filter",
+	"ListTaskChanges:changed":                            "the per-database changed-tasks filter",
+	"ListTaskChanges:order":                              "the per-database change-time order",
+	"CountNewMessages:clause":                            "the per-database conversation filter",
+	"ListNewestMessages:clause":                          "the per-database conversation filter",
+	"moveAccountRows:column":                             "a column name read from our own models",
+	"detailedStats:scopeClause":                          "a scope its three callers pass as a literal",
+	"detailedStats:dateExpr":                             "the per-database date buckets",
+	"detailedStats:bucketExpr":                           "the per-database date buckets",
+	"telemetryCounts:table":                              "a rollup table name its callers pass as a literal",
+	"moveTelemetry:table":                                "the rollup table names in telemetryRollupTables",
+	"addAccountTelemetry:table":                          "the rollup table names in telemetryRollupTables",
+	"addAccountLatencies:table":                          "the three latency table constants",
+	"ListTaskLatencyRollups:taskLatencyRollupTable[g]":   "a table from taskLatencyRollupTable",
+	"mergeTaskLatencyRollups:from":                       "latency table constants from its two callers",
+	"writeTaskLatencyRollups:table":                      "latency table constants from every caller",
+	"moveTaskLatencyRollups:table":                       "the three latency table constants",
 }
 
 // TestSQLTextIsConstant fails when SQL text reaching GORM is not a
@@ -229,8 +229,8 @@ func (r *repository) sqlProbe(req TaskFilter, tc model.ToolCall, cond model.Task
 	r.conn(nil).Where(fmt.Sprintf("LIMIT %d", len(rows)))
 }
 
-func listTasks(r *repository, req TaskFilter, metadataExpr string) {
-	r.conn(nil).Where("a = " + metadataExpr + " AND b = " + req.Assignee)
+func listTasks(r *repository, req TaskFilter, orderBy string) {
+	r.conn(nil).Where("a = " + orderBy + " AND b = " + req.Assignee)
 }
 `
 	fset, imp := sourceTypes()
