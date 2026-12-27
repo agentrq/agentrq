@@ -639,7 +639,7 @@ Bug reports go in a [GitHub issue](https://github.com/agentrq/agentrq/issues/new
 AgentRQ is dual-licensed:
 
 - **Open source:** [AGPL-3.0-only](LICENSE).
-- **Commercial:** a [commercial licence](LICENSE-COMMERCIAL) from Contextual, Inc., for proprietary use without the AGPL's obligations. It lets you modify the source for internal use while your subscription lasts, without changing its branding or licensing, though Contextual makes no warranty that updates will apply to modified code. Contact [hi@agentrq.com](mailto:hi@agentrq.com).
+- **Commercial:** a [commercial licence](LICENSE-COMMERCIAL) from Contextual, Inc., for proprietary use without the AGPL's obligations. It lets you modify the source for internal use while your subscription lasts, without changing its branding or licensing, though Contextual makes no warranty that updates will apply to modified code. Contact [license@agentrq.com](mailto:license@agentrq.com).
 
 [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) is a separate image with a license of its own, free for personal use and paid per user for commercial use: see [Which Image Needs a License Key?](#which-image-needs-a-license-key).
 
