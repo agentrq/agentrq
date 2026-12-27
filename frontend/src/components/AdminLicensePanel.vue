@@ -36,7 +36,7 @@
           spellcheck="false" v-bind="noAutofill()" :placeholder="keyPlaceholder" :class="[FIELD, 'font-mono text-[11px] break-all pr-10']"></textarea>
         <input v-else id="license-key" data-test="license-key" type="password" :value="shownKey" @input="type($event.target.value)"
           spellcheck="false" v-bind="noAutofill(true)" :placeholder="keyPlaceholder" :class="[FIELD, 'font-mono pr-10']" />
-        <SecretRevealButton data-test="license-key-reveal" class="top-0 h-[42px] pointer-coarse:h-11" :revealed="revealed" label="license key"
+        <SecretRevealButton v-if="shownKey" data-test="license-key-reveal" class="top-0 h-[42px] pointer-coarse:h-11" :revealed="revealed" label="license key"
           @toggle="revealed = !revealed" />
       </div>
       <p :class="HELP">
@@ -65,7 +65,7 @@
  * The license the server runs under: an edition, with a key for a licensed
  * one, and how that key stands now. A save takes effect at once.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ConfigReasonField from './ConfigReasonField.vue'
 import LicenseStatusNote from './LicenseStatusNote.vue'
@@ -136,7 +136,7 @@ const error = ref('')
 // Why it changes, if the admin says: kept through a save that is refused.
 const reason = ref('')
 
-// The key shown in the clear, to read it through.
+// The key typed shown in the clear, to read it through.
 const revealed = ref(false)
 
 // A stored key comes as the mask, never itself: the field is then empty, and
@@ -144,10 +144,15 @@ const revealed = ref(false)
 const shownKey = computed(() => (key.value === SECRET_MASK ? '' : key.value))
 const keyPlaceholder = computed(() => (key.value === SECRET_MASK ? 'Set. Type a new key to replace it' : 'eyJhbGciOiJFZERTQSIs…'))
 
-/** Takes the key typed; emptied, a stored key stays as it is. */
-function type(text) {
+/** Takes the key typed; emptied, a stored key stays as it is, and the next one typed is hidden. */
+async function type(text) {
   const typed = text.trim()
   key.value = typed === '' && stored.value.key === SECRET_MASK ? SECRET_MASK : typed
+  if (typed || !revealed.value) return
+  revealed.value = false
+  await nextTick()
+  // Hidden, it is another field: the typing goes on in it.
+  document.getElementById('license-key').focus()
 }
 
 const needsKey = computed(() => edition.value !== 'agplv3')
@@ -160,6 +165,7 @@ function cancel() {
   edition.value = stored.value.edition
   key.value = stored.value.key
   reason.value = ''
+  revealed.value = false
   error.value = ''
 }
 
@@ -179,7 +185,10 @@ async function save() {
     stored.value = { edition: saved.value?.edition || 'agplv3', key: saved.value?.key || '' }
     // The key sent is now the stored one, which only its mask stands for. One
     // typed since, and a reason for it, are the next change.
-    if (key.value === sentKey) key.value = stored.value.key
+    if (key.value === sentKey) {
+      key.value = stored.value.key
+      revealed.value = false
+    }
     if (!changed.value || reason.value === sentReason) reason.value = ''
     // Before the status is read, which may fail on its own.
     emit('saved', saved)

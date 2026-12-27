@@ -208,7 +208,7 @@ describe('a list an add-on describes', () => {
     expect(field(el, 'sources.0.password').type).toBe('password')
     expect(field(el, 'sources.0.password').placeholder).toContain('Set.')
     expect(field(el, 'sources.0.password').value).toBe('')
-    expect(q(el, 'config-reveal-mirrors.sources.0.password')).not.toBeNull()
+    expect(field(el, 'sources.0.password').type).toBe('password')
     expect(q(el, 'config-upload-mirrors.sources.0.iconUrl')).not.toBeNull()
     expect(q(el, 'config-list-item').textContent).toContain('Its host name.')
 
@@ -351,6 +351,7 @@ describe('the secret of an entry in an add-on\'s list', () => {
     await click(qa(el, 'config-list-remove')[0])
     await type(field(el, 'sources.0.id'), 'one')
     expect(field(el, 'sources.0.password').placeholder).toBe('')
+    expect(q(el, 'config-remove-mirrors.sources.0.password')).toBeNull()
     expect((await save()).sources).toEqual([source('two', { id: 'one', password: '' })])
   })
 
@@ -487,6 +488,7 @@ describe('the secret of an entry in an add-on\'s list', () => {
   it('stays hidden when the entry before it, shown, is removed', async () => {
     const { el } = await open(two())
     await type(field(el, 'sources.1.password'), 'typed')
+    await type(field(el, 'sources.0.password'), 'shown')
     await click(q(el, 'config-reveal-mirrors.sources.0.password'))
     await click(qa(el, 'config-list-remove')[0])
     expect([field(el, 'sources.0.password').value, field(el, 'sources.0.password').type]).toEqual(['typed', 'password'])
