@@ -180,7 +180,7 @@ func TestPGADroppedConnectionIsGivenUp(t *testing.T) {
 
 	// A write under way when its connection goes: the database finishes it.
 	written := make(chan error, 1)
-	go func() { written <- db.Exec("INSERT INTO " + table + " SELECT 1 FROM pg_sleep(3)").Error }()
+	go func() { written <- db.Exec("INSERT INTO " + table + " SELECT 1 FROM pg_sleep(10)").Error }()
 	// Past the second the driver reuses a connection without a ping within.
 	time.Sleep(1500 * time.Millisecond)
 	f.drop(t)
@@ -214,5 +214,44 @@ func TestPGADroppedConnectionIsGivenUp(t *testing.T) {
 	}
 	if rows != 1 {
 		t.Errorf("%d rows, want the one write, once", rows)
+	}
+}
+
+// A query the database has acknowledged leaves nothing to resend: only the
+// probes notice, and a shorter tcp_user_timeout needs earlier ones.
+func TestPGAShortUserTimeoutHoldsForAQuietConnection(t *testing.T) {
+	dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN")
+	if dsn == "" || os.Getenv("AGENTRQ_TEST_DROP_PACKETS") == "" {
+		t.Skip("AGENTRQ_TEST_POSTGRES_DSN and AGENTRQ_TEST_DROP_PACKETS are not both set")
+	}
+	cfg, err := pgconn.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := forwardTo(t, net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))))
+	db, err := openDB(dsn + " tcp_user_timeout=5000 host=127.0.0.1 port=" + strconv.Itoa(f.ln.Addr().(*net.TCPAddr).Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
+
+	answered := make(chan error, 1)
+	go func() { answered <- db.Exec("SELECT pg_sleep(30)").Error }()
+	time.Sleep(1500 * time.Millisecond)
+	f.drop(t)
+
+	start := time.Now()
+	select {
+	case err := <-answered:
+		t.Logf("the query was given up after %s: %v", time.Since(start).Round(time.Second), err)
+		if err == nil {
+			t.Error("a query whose connection was dropped reported success")
+		}
+	case <-time.After(11 * time.Second):
+		t.Error("still waiting 11 s after the drop, with a timeout of 5 s")
 	}
 }

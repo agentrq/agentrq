@@ -19,7 +19,8 @@ const (
 	// query is not cut: its server's TCP stack still acknowledges.
 	deadPeerTimeout = 30 * time.Second
 	// Probes give a quiet connection something to have acknowledged. The count
-	// decides only where there is no user timeout.
+	// decides only where there is no user timeout. These are the longest: see
+	// probes.
 	keepAliveIdle     = 10 * time.Second
 	keepAliveInterval = 5 * time.Second
 	keepAliveCount    = 4
@@ -32,13 +33,24 @@ func dialer(timeout time.Duration) *net.Dialer {
 		return &net.Dialer{}
 	}
 	return &net.Dialer{
-		KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: keepAliveIdle, Interval: keepAliveInterval, Count: keepAliveCount},
+		KeepAliveConfig: probes(timeout),
 		Control: func(network, _ string, c syscall.RawConn) error {
 			if !strings.HasPrefix(network, "tcp") {
 				return nil
 			}
 			return setUserTimeout(c, timeout)
 		},
+	}
+}
+
+// probes are keepalives early enough for timeout: a quiet connection is given
+// up no sooner than the first probe after it. The system takes whole seconds.
+func probes(timeout time.Duration) net.KeepAliveConfig {
+	return net.KeepAliveConfig{
+		Enable:   true,
+		Idle:     min(keepAliveIdle, max(timeout/3, time.Second)),
+		Interval: min(keepAliveInterval, max(timeout/6, time.Second)),
+		Count:    keepAliveCount,
 	}
 }
 

@@ -29,3 +29,17 @@ func TestUserTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestProbesComeBeforeAShortTimeout(t *testing.T) {
+	for timeout, want := range map[time.Duration][2]time.Duration{
+		deadPeerTimeout:  {10 * time.Second, 5 * time.Second},
+		time.Hour:        {10 * time.Second, 5 * time.Second},
+		12 * time.Second: {4 * time.Second, 2 * time.Second},
+		5 * time.Second:  {5 * time.Second / 3, time.Second},
+		time.Millisecond: {time.Second, time.Second},
+	} {
+		if got := dialer(timeout).KeepAliveConfig; got.Idle != want[0] || got.Interval != want[1] || !got.Enable {
+			t.Errorf("%s: %+v", timeout, got)
+		}
+	}
+}
