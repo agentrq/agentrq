@@ -6,10 +6,12 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/daemon/internal/pty"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -168,5 +170,115 @@ func TestAnExpectedSessionAlreadyRunningIsNamedOnce(t *testing.T) {
 	s.Expect("work", 5, 6)
 	if got := s.Running("work"); !slices.Equal(got, []uint64{5, 6}) {
 		t.Errorf("Running() = %v", got)
+	}
+}
+
+// An agent whose program is not being started yet has nothing to be started
+// again from: it is stopped, as one a person stopped is.
+func TestHandOverDoesNotCountOnAForkStillBeingMade(t *testing.T) {
+	st := &recordingStarter{}
+	s := New(st.start, 0, 0)
+	s.Home = t.TempDir()
+	preparing := make(chan struct{})
+	s.PrepareDir = func(ctx context.Context, _, _, _ string, _ Progress) (string, error) {
+		close(preparing)
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	req := gatewayRequest(t, 3)
+	req.Fork = &wire.ForkSpec{From: t.TempDir(), ID: forkID}
+	started := make(chan error, 1)
+	go func() {
+		_, err := s.Start(t.Context(), "work", req)
+		started <- err
+	}()
+	<-preparing
+
+	live, stuck := s.HandOver(t.Context(), time.Second)
+	if len(live) != 1 || live[0].HandedOver() || len(stuck) != 0 {
+		t.Errorf("handed over %v, stuck %v", live, stuck)
+	}
+	if err := <-started; !errors.Is(err, ErrStoppedWhileStarting) {
+		t.Errorf("Start = %v", err)
+	}
+	if got := s.Running("work"); len(got) != 0 {
+		t.Errorf("Running() = %v, want none", got)
+	}
+}
+
+// handedOverAtSpawn starts a session whose program appears only once a
+// hand-over, of the given wait, has begun and the test lets it.
+func handedOverAtSpawn(t *testing.T, wait time.Duration, spawned func() (pty.Session, error)) (*Supervisor, *Session, chan []*Session, error) {
+	t.Helper()
+	handed := make(chan []*Session, 1)
+	var s *Supervisor
+	s = New(func(context.Context, pty.Spec) (pty.Session, error) {
+		go func() {
+			live, _ := s.HandOver(context.Background(), wait)
+			handed <- live
+		}()
+		sess, err := s.Get(1)
+		if err != nil {
+			t.Error(err)
+		}
+		for state, _, _ := sess.State(); state != StateKilled; state, _, _ = sess.State() {
+			time.Sleep(time.Millisecond)
+		}
+		if wait < 100*time.Millisecond {
+			live := <-handed
+			handed <- live
+		}
+		return spawned()
+	}, 0, 0)
+	sess, err := s.Start(t.Context(), "work", gatewayRequest(t, 1))
+	return s, sess, handed, err
+}
+
+// A start that fails while a restart waits for it is nothing to start again.
+func TestHandOverForgetsAStartThatFailed(t *testing.T) {
+	no := errors.New("no such program")
+	s, _, handed, err := handedOverAtSpawn(t, 5*time.Second, func() (pty.Session, error) { return nil, no })
+	if !errors.Is(err, no) {
+		t.Fatalf("Start = %v", err)
+	}
+	if live := <-handed; len(live) != 1 || live[0].HandedOver() {
+		t.Errorf("handed over %v", live)
+	}
+	if got := s.Running("work"); len(got) != 0 {
+		t.Errorf("Running() = %v, want none", got)
+	}
+}
+
+// A restart that gave up on a slow start leaves the agent running.
+func TestAnAgentTooSlowToStartForAHandOverStays(t *testing.T) {
+	s, sess, handed, err := handedOverAtSpawn(t, 40*time.Millisecond, func() (pty.Session, error) { return newFakePTY(), nil })
+	if err != nil {
+		t.Fatalf("Start = %v", err)
+	}
+	<-handed
+	if state, _, _ := sess.State(); state != StateRunning || sess.HandedOver() {
+		t.Errorf("state = %s, handed over %v", state, sess.HandedOver())
+	}
+	if got := s.Running("work"); !slices.Equal(got, []uint64{1}) {
+		t.Errorf("Running() = %v", got)
+	}
+}
+
+// Only the profile whose session it is takes it out of those coming back.
+func TestOnlyItsOwnProfileDropsASession(t *testing.T) {
+	s := New((&recordingStarter{}).start, 0, 0)
+	s.Expect("work", 8)
+	s.Drop("home", 8)
+	if s.Dropped(8) || !slices.Equal(s.Running("work"), []uint64{8}) {
+		t.Errorf("dropped by another profile: Running() = %v", s.Running("work"))
+	}
+	s.Drop("work", 8)
+	if !s.Dropped(8) || len(s.Running("work")) != 0 {
+		t.Errorf("Running() = %v after the stop", s.Running("work"))
+	}
+	req := gatewayRequest(t, 8)
+	req.Restored = true
+	if _, err := s.Start(t.Context(), "work", req); !errors.Is(err, ErrStoppedWhileStarting) {
+		t.Errorf("Start = %v, want the stopped one refused", err)
 	}
 }

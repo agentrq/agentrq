@@ -47,6 +47,8 @@ func (s *Supervisor) Handle(ctx context.Context, profile string, c wire.Control,
 		}
 		// Only the profile's own. Another profile's session is somebody
 		// else's, perhaps on another server, and is answered as gone.
+		// Stopped is stopped: a restart under way does not start it again.
+		s.Drop(profile, req.SessionID)
 		if s.Owns(profile, req.SessionID) {
 			if err := s.Kill(req.SessionID); err != nil && !errors.Is(err, ErrNoSuchSession) {
 				return err

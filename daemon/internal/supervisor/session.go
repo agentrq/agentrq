@@ -237,6 +237,11 @@ type Supervisor struct {
 	// heartbeat between the stop and the restart would have the backend
 	// delete their rows.
 	returning map[uint64]string
+	// dropped are sessions somebody stopped while a restart was going to start
+	// them again.
+	dropped map[uint64]bool
+	// handingOver is held by the restart under way; see [Supervisor.BeginRestart].
+	handingOver sync.Mutex
 }
 
 // New makes a supervisor with both caps set, as flags would.
@@ -257,6 +262,7 @@ func NewWithCaps(start Starter, caps Caps) *Supervisor {
 		sessions:          map[uint64]*Session{},
 		profiles:          map[uint64]string{},
 		returning:         map[uint64]string{},
+		dropped:           map[uint64]bool{},
 	}
 }
 
@@ -400,6 +406,10 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %d", ErrAlreadyExists, req.ID)
 	}
+	if req.Restored && s.dropped[req.ID] {
+		s.mu.Unlock()
+		return nil, ErrStoppedWhileStarting
+	}
 	// Another profile's session coming back after a handover keeps its id.
 	if owner, back := s.returning[req.ID]; back && owner != profile {
 		s.mu.Unlock()
@@ -443,6 +453,8 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 
 	// From here, any failure has to release the reservation.
 	release := func() {
+		// A start that failed is nothing to start again.
+		s.forget(sess)
 		s.mu.Lock()
 		delete(s.sessions, req.ID)
 		delete(s.profiles, req.ID)
@@ -610,8 +622,9 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 
 	sess.mu.Lock()
 	sess.tty = tty
-	// Stopped while it was being spawned, when there was no program to end.
-	asked := sess.state == StateKilled
+	// Stopped while it was being spawned, when there was no program to end. A
+	// restart that waits for this one ends it itself, and starts it again.
+	asked := sess.stopAsked && !sess.handedOver
 	sess.state = StateRunning
 	sess.mu.Unlock()
 
@@ -704,6 +717,55 @@ func (s *Supervisor) reap(sess *Session) {
 	// Announced only now, with the state written. Anyone waiting on the end of
 	// this session sees the answer rather than racing for it.
 	close(sess.ended)
+}
+
+// Drop takes a profile's session out of those a restart starts again, because
+// somebody stopped it: whether its program has ended yet or not.
+func (s *Supervisor) Drop(profile string, id uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owner, back := s.returning[id]
+	if sess, ok := s.sessions[id]; ok {
+		sess.mu.Lock()
+		defer sess.mu.Unlock()
+		if sess.handedOver {
+			owner, back = s.profiles[id], true
+		}
+		if back && owner == profile {
+			sess.handedOver = false
+		}
+	}
+	if back && owner == profile {
+		delete(s.returning, id)
+		s.dropped[id] = true
+	}
+}
+
+// Dropped reports whether somebody stopped a session a restart meant to start
+// again.
+func (s *Supervisor) Dropped(id uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dropped[id]
+}
+
+// forget takes a session whose start failed out of those coming back.
+func (s *Supervisor) forget(sess *Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess.mu.Lock()
+	sess.handedOver = false
+	sess.mu.Unlock()
+	delete(s.returning, sess.ID)
+}
+
+// BeginRestart claims the daemon's one restart, false while another profile's
+// is under way. done gives it up when the restart did not happen.
+func (s *Supervisor) BeginRestart() (done func(), ok bool) {
+	if !s.handingOver.TryLock() {
+		return nil, false
+	}
+	return s.handingOver.Unlock, true
 }
 
 // Kill ends a session, and returns only once its program has ended or with
@@ -961,7 +1023,8 @@ func (s *Supervisor) StopAll(ctx context.Context, wait time.Duration) []uint64 {
 //
 // A login is stopped too, but it is not coming back: its end is reported as
 // any other's, or the dialog waiting on it is never told. Nor is one somebody
-// had already asked to stop.
+// had already asked to stop, or one whose program is not yet being started,
+// which there is nothing to start again from.
 //
 // A session that could not be stopped is answered with why, keeps its row and
 // its terminal, and must not be started again.
@@ -972,7 +1035,7 @@ func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) ([]*Sessi
 	for _, sess := range live {
 		sess.mu.Lock()
 		asked[sess.ID] = sess.stopAsked
-		back := sess.Kind != KindACPLogin && !sess.stopAsked
+		back := sess.Kind != KindACPLogin && !sess.stopAsked && (sess.tty != nil || sess.spawning) && s.sessions[sess.ID] == sess
 		sess.handedOver = back
 		sess.mu.Unlock()
 		if back {
@@ -999,7 +1062,7 @@ func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) ([]*Sessi
 			sess.mu.Lock()
 			// The hand-over's own stop is no person's: a later end is
 			// reported as what it was.
-			sess.handedOver, sess.stopAsked = false, asked[sess.ID]
+			sess.handedOver, sess.stopAsked = false, asked[sess.ID] || s.dropped[sess.ID]
 			sess.mu.Unlock()
 			delete(s.returning, sess.ID)
 			stuck[sess.ID] = err

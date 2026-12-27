@@ -24,6 +24,9 @@ const HandOverGrace = 5 * time.Second
 // restart, so this process has to start them again itself.
 var ErrNotRestarted = errors.New("the daemon stopped its agents and could not restart")
 
+// ErrRestarting means another profile's restart of this daemon is under way.
+var ErrRestarting = errors.New("a restart of this machine is already under way")
+
 // calledOff is a restart that did not happen after the agents were stopped:
 // what to start again, and which agents would not stop.
 type calledOff struct {
@@ -98,7 +101,18 @@ func (r *Restarter) Now(ctx context.Context) error {
 // handOver does the part an update and a restart share. install runs once the
 // agents have gone and undo if the restart then fails; both are nil for a
 // restart.
-func (r *Restarter) handOver(ctx context.Context, reason, to string, install, undo func() error) error {
+func (r *Restarter) handOver(ctx context.Context, reason, to string, install, undo func() error) (failed error) {
+	// One at a time: a second would write its note over the first one's.
+	done, ok := r.Supervisor.BeginRestart()
+	if !ok {
+		return ErrRestarting
+	}
+	// Kept once the daemon is on its way out.
+	defer func() {
+		if failed != nil {
+			done()
+		}
+	}()
 	live := r.Supervisor.Live()
 	note := restore.File{
 		Reason:      reason,
@@ -160,33 +174,48 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 			stayed = append(stayed, stuckAgent{profile: r.Supervisor.Profile(sess.ID), why: err})
 		}
 	}
-	written := len(note.Sessions)
-	note.Sessions = slices.DeleteFunc(note.Sessions, func(s restore.Session) bool { return !back[s.ID] })
-	if len(note.Sessions) != written {
-		if err := restore.Write(r.StateDir, note); err != nil {
-			r.Log.Warn("could not rewrite the note of the sessions to start again", "error", err)
-		}
-	}
 	off := func(cause error) error {
 		return &calledOff{sessions: note.Sessions, stuck: stayed, cause: cause}
 	}
-	if len(stuck) > 0 {
-		return off(errors.Join(why...))
+	// prune takes out of the note what must not come back, as it stands now. A
+	// note that cannot be rewritten still names them: nothing restarts on it.
+	prune := func() error {
+		written := len(note.Sessions)
+		note.Sessions = slices.DeleteFunc(note.Sessions, func(s restore.Session) bool { return !back[s.ID] || r.Supervisor.Dropped(s.ID) })
+		if len(note.Sessions) == written {
+			return nil
+		}
+		if err := restore.Write(r.StateDir, note); err != nil {
+			return fmt.Errorf("could not save which agents to start again: %w", err)
+		}
+		return nil
+	}
+	saved := prune()
+	if len(stuck) > 0 || saved != nil {
+		return off(errors.Join(append(why, saved)...))
 	}
 
-	if install != nil {
-		if err := install(); err != nil {
-			return off(err)
-		}
-	}
-	if err := r.Restart(r.Mode, r.BinaryPath, restartArgs()); err != nil {
-		r.Log.Error("the daemon could not restart", "error", err)
+	// undone puts back what install replaced, for a restart called off after it.
+	undone := func(err error) error {
 		if undo != nil {
 			if undoErr := undo(); undoErr != nil {
 				return off(errors.Join(err, undoErr))
 			}
 		}
 		return off(err)
+	}
+	if install != nil {
+		if err := install(); err != nil {
+			return off(err)
+		}
+	}
+	// A stop may have arrived while the new release was put in place.
+	if err := prune(); err != nil {
+		return undone(err)
+	}
+	if err := r.Restart(r.Mode, r.BinaryPath, restartArgs()); err != nil {
+		r.Log.Error("the daemon could not restart", "error", err)
+		return undone(err)
 	}
 	return nil
 }

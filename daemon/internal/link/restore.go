@@ -111,6 +111,9 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 		Rows:           s.Rows,
 	})
 	if err != nil {
+		if l.Supervisor.Dropped(s.ID) {
+			return // stopped meanwhile, and its server has been told
+		}
 		l.Log.Warn("a session did not come back", "session", s.ID, "error", err)
 		l.Supervisor.Abandon(s.ID)
 		report(supervisor.StateFailed, err.Error())
