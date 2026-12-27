@@ -734,6 +734,7 @@ func TestOnMessageUpdatedOfAMovedTask(t *testing.T) {
 			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(tt.own, tt.ownErr)
 			f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C-OLD").Return(tt.links, tt.listErr)
 			if tt.dropped != 0 {
+				f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil) // for the token to end
 				f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), tt.dropped, "C-OLD").Return(nil)
 			}
 			_ = f.controller().OnMessageUpdated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42, UserID: 100})

@@ -5,10 +5,10 @@
 package mcp
 
 import (
-	"sync/atomic"
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 

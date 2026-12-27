@@ -406,8 +406,8 @@ type elicitationResponse struct {
 	Content map[string]any `json:"content,omitempty"`
 	// Reason is why a question was cancelled with its task: read as a person
 	// who did not answer, the agent would reopen the task to ask again.
-	Reason string `json:"reason,omitempty"`
-	at time.Time // when it was given
+	Reason string    `json:"reason,omitempty"`
+	at     time.Time // when it was given
 }
 
 // cancelledWith is the answer to a question whose task was closed: how is
