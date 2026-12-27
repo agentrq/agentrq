@@ -705,6 +705,8 @@ func TestStreamableGETStream(t *testing.T) {
 		t.Fatalf("the answered ping failed: %v", err)
 	}
 
+	// The client is there, and says so, so another GET is not given its stream.
+	go func() { shAnswerPing(hs.URL, id, get.next(t), `"result":{}`) }()
 	second, body := func() (*http.Response, string) {
 		req, _ := http.NewRequest(http.MethodGet, hs.URL, nil)
 		req.Header.Set("Accept", "text/event-stream")
@@ -1409,7 +1411,7 @@ func TestStreamableSendRouting(t *testing.T) {
 	t.Run("a push made in another session's call goes to the push stream", func(t *testing.T) {
 		other := h.newSession(srv, "other")
 		w := httptest.NewRecorder()
-		st := sess.attachStandalone(w)
+		st := shAttach(t, sess, w)
 		st.open()
 		defer sess.detachStandalone(st)
 		note, _ := jsonrpc.NewNotification("notifications/x", nil)
@@ -1422,7 +1424,7 @@ func TestStreamableSendRouting(t *testing.T) {
 	})
 
 	t.Run("a stream whose writer fails", func(t *testing.T) {
-		st := sess.attachStandalone(shBrokenWriter{httptest.NewRecorder()})
+		st := shAttach(t, sess, shBrokenWriter{httptest.NewRecorder()})
 		st.open()
 		defer sess.detachStandalone(st)
 		note, _ := jsonrpc.NewNotification("notifications/x", nil)
@@ -1432,7 +1434,7 @@ func TestStreamableSendRouting(t *testing.T) {
 	})
 
 	t.Run("a closed session takes no push", func(t *testing.T) {
-		st := sess.attachStandalone(httptest.NewRecorder())
+		st := shAttach(t, sess, httptest.NewRecorder())
 		sess.close()
 		sess.close()
 		note, _ := jsonrpc.NewNotification("notifications/x", nil)
@@ -1456,6 +1458,18 @@ func TestStreamableSendRouting(t *testing.T) {
 		}
 		h.forget(h.newSession(srv, ""))
 	})
+}
+
+// shAttach opens the push stream of a session that has none.
+func shAttach(t *testing.T, sess *httpSession, w http.ResponseWriter) *stream {
+	t.Helper()
+	ctx, end := context.WithCancel(context.Background())
+	t.Cleanup(end)
+	st, tookOver, err := sess.attachStandalone(ctx, end, w)
+	if err != nil || tookOver {
+		t.Fatalf("attach: took over %v, %v", tookOver, err)
+	}
+	return st
 }
 
 type shBrokenWriter struct{ *httptest.ResponseRecorder }
@@ -1505,7 +1519,7 @@ func TestStreamableStreamUnits(t *testing.T) {
 		srv := shServer(nil)
 		sess := shHandler(srv, nil).newSession(srv, "s")
 		w := httptest.NewRecorder()
-		st := sess.attachStandalone(w)
+		st := shAttach(t, sess, w)
 		note, _ := jsonrpc.NewNotification("notifications/x", nil)
 		if err := sess.send(context.Background(), note); err != nil {
 			t.Fatal(err)

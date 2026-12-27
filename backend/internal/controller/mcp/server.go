@@ -1095,6 +1095,10 @@ var maxStreamlessSessions = 100
 // at 60-100 s. A test may shorten it.
 var pingInterval = 60 * time.Second
 
+// sessionPingTimeout is how long a client has to answer one. A test may
+// shorten it.
+var sessionPingTimeout = 3 * time.Second
+
 // StartPing pings all connected MCP client sessions every minute to keep connections alive.
 // If a session's underlying stream is already closed or times out, it is explicitly closed
 // so it leaves the server's session registry, preventing repeated errors.
@@ -1128,6 +1132,7 @@ func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
 		idle time.Duration
 	}
 	var streamless []streamlessSession
+	timeout := sessionPingTimeout
 	for sess := range ps.mcpServer.Sessions() {
 		sess := sess // shadow for closure capture
 		if idle, ok := sess.Streamless(); ok {
@@ -1136,9 +1141,13 @@ func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
 		}
 		go func() {
 			defer recovery.Log("mcp: pinging a session")
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
+			stream := sess.PushStream()
 			if err := sess.Ping(ctx, nil); err != nil {
+				if sess.PushStream() != stream {
+					return // the client is back on another
+				}
 				errStr := err.Error()
 				// Treat timeout, stream closed, or already closed as reasons to evict
 				if errors.Is(err, context.DeadlineExceeded) ||

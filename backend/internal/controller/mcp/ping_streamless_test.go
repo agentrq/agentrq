@@ -103,6 +103,25 @@ func TestPingSessionsEvictsSessionThatLostItsStream(t *testing.T) {
 	}
 }
 
+// A client that came back on a new stream while the old one's ping went
+// unanswered keeps its session, and the stream it has just been given.
+func TestPingSessionsKeepsSessionBackOnANewStream(t *testing.T) {
+	ps, url, session, call := pingTestSession(t)
+	old := sessionPingTimeout
+	sessionPingTimeout = 600 * time.Millisecond
+	t.Cleanup(func() { sessionPingTimeout = old })
+	_, cancel := openPushStream(t, url, session)
+	ps.pingSessions(streamlessSessionTTL)
+	settle() // the ping is out
+	cancel()
+	settle()
+	openPushStream(t, url, session)
+	time.Sleep(500 * time.Millisecond) // its time is up
+	if status, out := call(); status != http.StatusOK {
+		t.Fatalf("the call after the old stream's ping failed: %d %s", status, out)
+	}
+}
+
 // A client that answers a ping with an error is still there: it keeps its
 // session.
 func TestPingSessionsKeepsSessionAnsweringWithAnError(t *testing.T) {
