@@ -71,6 +71,26 @@ describe('ToolActivityGroup', () => {
     expect(qa(waiting.el, 'tool-activity-row')).toHaveLength(1)
   })
 
+  it('sets a command that ran as code, and one that has not as words', () => {
+    const { el } = mount(ToolActivityGroup, { group: {
+      calls: ['allowed', 'pending', 'denied'].map((status) => ({ id: status, toolName: 'Bash', inputPreview: '{"command":"npm test"}', status })), startedAt: 0, endedAt: 0,
+    } })
+    const labels = qa(el, 'tool-activity-row').map((r) => r.querySelector('button > span'))
+    expect(labels.map((l) => l.textContent)).toEqual(['npm test', 'Wants to run npm test', 'Not allowed to run npm test'])
+    expect(labels.map((l) => l.classList.contains('font-mono'))).toEqual([true, false, false])
+  })
+
+  it('sets a cancelled command as words, with its chip', () => {
+    const { el } = mount(ToolActivityGroup, { group: {
+      calls: ['cancelled', 'cancel'].map((status) => ({ id: status, toolName: 'Bash', inputPreview: '{"command":"npm test"}', status })), startedAt: 0, endedAt: 0,
+    } })
+    const labels = qa(el, 'tool-activity-row').map((r) => r.querySelector('button > span'))
+    expect(labels.map((l) => l.textContent)).toEqual(Array(2).fill('Cancelled: run npm test'))
+    expect(labels.map((l) => l.classList.contains('font-mono'))).toEqual([false, false])
+    expect(qa(el, 'tool-activity-status').map((s) => s.textContent)).toEqual(['Stopped', 'Stopped'])
+    expect(q(el, 'tool-activity-toggle').textContent).toContain('2 cancelled')
+  })
+
   it('opens a call\'s inspector, says so once, and shows its diff counts', async () => {
     const inspected = []
     const group = { calls: [{ id: 'e', toolName: 'Edit', status: 'completed' }], startedAt: 0, endedAt: 0 }
@@ -132,6 +152,11 @@ describe('ToolActivityGroup', () => {
 })
 
 describe('ToolCallInspector', () => {
+  it('shows the whole command of a call that waits', () => {
+    const { el } = mount(ToolCallInspector, { call: { id: 'c', toolName: 'Bash', inputPreview: '{"command":"cd /etc && sudo make"}', status: 'pending' }, live: null })
+    expect(q(el, 'tool-command').textContent).toBe('$ cd /etc && sudo make')
+  })
+
   it('shows a command, its files, its output without colour codes, and its diff', () => {
     const { el } = mount(ToolCallInspector, {
       call: { id: 'c', toolName: 'Bash', inputPreview: '{"command":"sudo make"}', status: 'completed' },
@@ -170,6 +195,12 @@ describe('ToolCallInspector', () => {
     const edit = mount(ToolCallInspector, { call: { toolName: 'Edit', status: 'allowed' } })
     expect(q(edit.el, 'tool-diff-gone')).toBeNull()
     expect(q(edit.el, 'tool-output-gone')).toBeNull()
+  })
+
+  it.each(['Delete', 'move_file'])('promises no diff of a %s, which had none', (toolName) => {
+    const { el } = mount(ToolCallInspector, { call: { toolName, inputPreview: '{"file_path":"a.go"}', status: 'completed' } })
+    expect(q(el, 'tool-diff-gone')).toBeNull()
+    expect(q(el, 'tool-output-gone')).not.toBeNull()
   })
 
   it('says a call seen here said nothing', () => {

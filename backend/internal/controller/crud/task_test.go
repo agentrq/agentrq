@@ -1370,7 +1370,10 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 			return m, nil
 		}
 		if withMessage {
-			e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ model.Message, m model.Task, columns ...string) (model.Task, error) {
+			e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, msg model.Message, m model.Task, columns ...string) (model.Task, error) {
+				if waits := assignee == "agent" && from != "notstarted" && from != "cron"; msg.WaitsForAgent != waits {
+					t.Errorf("waits for the agent: %v, want %v", msg.WaitsForAgent, waits)
+				}
 				return update(ctx, m, columns...)
 			})
 		} else {
@@ -1397,7 +1400,12 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 					expect(t, e, path == "respond", assignee, from, want)
 					e.idgen.EXPECT().NextID().Return(int64(101))
 					if path == "reply" {
-						e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
+						e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, msg model.Message) error {
+							if waits := byAgent && from != "notstarted" && from != "cron"; msg.WaitsForAgent != waits {
+								t.Errorf("waits for the agent: %v, want %v", msg.WaitsForAgent, waits)
+							}
+							return nil
+						})
 					}
 					reopened, err := sendFn(e.controller, "hello")
 					if err != nil {

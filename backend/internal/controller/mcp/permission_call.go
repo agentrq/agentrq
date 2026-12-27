@@ -208,6 +208,8 @@ func (ps *WorkspaceServer) endIfAnswered(c *permissionCall, asks int) bool {
 // The same request arriving again means that the agent reconnected while it
 // waits, not that it wants to ask twice.
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
+	// Another request may have the id now, and must not get the last one's answer.
+	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.sessID == sessionID && v.call.p.RequestID == p.RequestID })
 	taskID := ps.knownTask(ctx, sessionID, p.TaskID)
 	for ps.fileAndAsk(ctx, sessionID, taskID, p, client) {
 		zlog.Info().Str("request_id", p.RequestID).Msg("a permission request was closed as it was asked again; asking anew")
@@ -580,7 +582,11 @@ func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall)
 			Msg("permission verdict could not be delivered; holding it for the agent's next connection")
 		return ErrVerdictHeld
 	}
-	ps.markAnswered(ctx, call, held)
+	unheard := ps.awaitHeard(call)
+	ps.markAnswered(ctx, call, held || unheard != nil)
+	if unheard != nil {
+		ps.keptOnCard(ctx, unheard)
+	}
 	for !ps.endIfAnswered(call, asks) {
 		// Asked again as the connection it left took the answer.
 		if had, asks, ok = ps.hand(ctx, call, behavior, had); !ok {
@@ -632,7 +638,7 @@ func (ps *WorkspaceServer) hand(ctx context.Context, call *permissionCall, behav
 		if session == had && had != "" && !native {
 			return session, asks, true
 		}
-		if ps.deliverVerdict(ctx, session, call.p, behavior) || session == had && had != "" {
+		if ps.tellVerdict(ctx, session, call, behavior) || session == had && had != "" {
 			return session, asks, true
 		}
 		if _, now := ps.waitsOn(call); now == asks {
@@ -849,6 +855,7 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 	// telling the agent and closing the card, the card would stay open for good.
 	ctx := context.WithoutCancel(stream)
 	ps.streamedSince(sessID)
+	ps.tellUnheard(ctx, sessID)
 	var waiting []*permissionCall
 	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.session == sessID }) {
 		// An answer under way may have missed the stream. Not waited for once the

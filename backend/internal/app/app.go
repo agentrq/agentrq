@@ -774,6 +774,7 @@ func New(cfg Config) (*App, error) {
 			srv.SetSkillGroups(*workspaceSkills)
 		}
 		srv.SetAgentSessions(tasks.Sessions())
+		srv.SetWaitingMessages(tasks.Waiting())
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.SetTaskRow(tasks.GetTaskRow)
 		srv.Extend(addOnTools, addOnGets)
@@ -784,6 +785,8 @@ func New(cfg Config) (*App, error) {
 	if cfg.Cluster.Enabled {
 		mcpManager.SetRouted()
 	}
+
+	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
 
 	slackCtrl := slackctrl.New(slackctrl.Params{
 		Repository:    repo,

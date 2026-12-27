@@ -156,6 +156,15 @@ type WorkspaceServer struct {
 	updateToolCallStatus UpdateToolCallStatusFunc
 	plans                TaskPlanStore
 	agentSessions        AgentSessionStore
+	waiting              WaitingMessages
+	confirmingMu         sync.Mutex
+	confirming           map[string]*confirming // by session id
+	pushing              map[int64]int          // the messages being written now, under confirmingMu
+	unheard              []*unheardVerdict      // answers the client may not have; guarded by confirmingMu
+	handOverMu           sync.Mutex             // one hand-over at a time, or two would give a message twice
+	away                 map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
+	handOverAge          time.Duration          // handOverAge; set with waiting, as is the next
+	confirmTimeout       time.Duration          // sessionPingTimeout
 	bus                  *eventbus.Bus
 	idgen                idgen.Service
 	storage              storage.Service
@@ -670,7 +679,10 @@ func NewWorkspaceServer(
 	streamOpts := &mcp.StreamableHTTPOptions{
 		CrossOriginProtection: cp,
 		TrustedHost:           hosts.IsOwnHost,
-		OnStreamOpen:          ps.streamOpened,
+		OnStreamOpen: func(ctx context.Context, sessID string) {
+			ps.streamOpened(ctx, sessID)
+			ps.handOverOnStream(sessID)
+		},
 		OnStreamChange: func(delta int64) {
 			if ps.openStreams != nil {
 				ps.openStreams.Add(delta)
@@ -790,6 +802,10 @@ func (ps *WorkspaceServer) IsAgentConnected() bool {
 // that matters — the poller — keeps offering the task until the agent takes it
 // and moves it to ongoing, rather than deciding from here whether it landed.
 func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID int64, content string, attachments ...entity.Attachment) {
+	if ps.handOverWith(ctx, taskID) {
+		return
+	}
+	defer ps.pushes(agentlink.MessagesOf(ctx))()
 	zlog.Debug().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Msg("send MCP channel notification")
 
 	// A task that names its agent goes to that agent alone, never to another
@@ -855,8 +871,13 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 		}
 
 		zlog.Debug().Str("session_id", svclog.Mark(sessID)).Str("auth", authStatus).Msg("found active session")
+		stream := sess.PushStream()
 		if err := sess.Notify(ctx, "notifications/claude/channel", params); err != nil {
 			zlog.Error().Err(err).Msg("MCP notify error for session")
+			continue
+		}
+		if ps.linkOf(sessID) == nil { // else a native agent's own, whose link has the message
+			ps.confirm(sess, sent{stream: stream, taskID: taskID, ids: agentlink.MessagesOf(ctx)})
 		}
 	}
 	zlog.Debug().Int("sessions", sessionCount).Msg("MCP notification sent")
@@ -906,6 +927,18 @@ func (ps *WorkspaceServer) isStreaming(sessID string) bool {
 	n, token := ps.streaming[sessID], ps.streamTokens[sessID]
 	ps.streamingMu.RUnlock()
 	return n > 0 && !ps.isLinkToken(token)
+}
+
+// linkOf is the link whose agent streams on this session for its tools, or nil.
+func (ps *WorkspaceServer) linkOf(sessID string) agentlink.Link {
+	ps.streamingMu.RLock()
+	token := ps.streamTokens[sessID]
+	ps.streamingMu.RUnlock()
+	links := ps.agentLinks()
+	if i := slices.IndexFunc(links, func(l agentlink.Link) bool { return token != "" && l.Token() == token }); i >= 0 {
+		return links[i]
+	}
+	return nil
 }
 
 // isLinkToken reports whether an attached link presented token.
@@ -992,6 +1025,15 @@ type StopOutcome struct {
 // Acted reports whether the stop request changed anything at all.
 func (o StopOutcome) Acted() bool { return o.Stopped || o.ApprovalsDenied > 0 }
 
+// StopTask is the person's Stop: what they sent before it starts nothing after.
+func (ps *WorkspaceServer) StopTask(ctx context.Context, taskID int64) StopOutcome {
+	out := ps.SendCancelNotification(ctx, taskID)
+	if out.Acted() {
+		ps.dropWaiting(ctx, taskID)
+	}
+	return out
+}
+
 // SendCancelNotification asks whatever is working on a task to stop, reporting
 // how far it got.
 //
@@ -1012,6 +1054,7 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
 	}
 	ps.MarkAgentTurn(ctx, taskID, time.Time{})
+	ps.refuseUnheard(taskID)
 	sent := 0
 	for _, link := range ps.agentLinks() {
 		if link.CancelTask(ctx, taskID) {
@@ -1184,10 +1227,8 @@ func (ps *WorkspaceServer) pingSessions(ttl, timeout time.Duration) {
 		}
 		go func() {
 			defer recovery.Log("mcp: pinging a session")
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
 			stream := sess.PushStream()
-			if err := sess.Ping(ctx, nil); err != nil {
+			if err := sess.Reach(context.Background(), timeout); err != nil {
 				if sess.PushStream() != stream {
 					return // the client is back on another
 				}
@@ -2433,6 +2474,10 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 	if params.IncludeConversation {
 		sb.WriteString("\n\nConversation:\n")
 		sb.WriteString(buildConversationJSON(task, params.Cursor, params.Limit))
+		read, _, _ := conversationPage(task, params.Cursor, params.Limit)
+		if ps.mayRun(ps.readerOf(req), task) { // another agent may only be looking
+			ps.given(ctx, task.ID, waitingIn(read))
+		}
 	}
 
 	return &mcp.CallToolResult{
@@ -2461,6 +2506,18 @@ func (ps *WorkspaceServer) taskDetails(ctx context.Context, task entity.Task) st
 // filtered out (the LLM doesn't need allow/deny history) and attachments include
 // metadata only (no base64 data).
 func buildConversationJSON(task entity.Task, cursor, limit int) string {
+	messages, total, end := conversationPage(task, cursor, limit)
+	b, _ := json.Marshal(map[string]any{
+		"messages": conversationItems(messages),
+		"total":    total,
+		"cursor":   end,
+	})
+	return string(b)
+}
+
+// conversationPage is the messages buildConversationJSON answers with, how
+// many there are in all, and where the next page starts.
+func conversationPage(task entity.Task, cursor, limit int) (page []entity.Message, total, end int) {
 	if limit <= 0 {
 		limit = 5
 	}
@@ -2486,22 +2543,16 @@ func buildConversationJSON(task entity.Task, cursor, limit int) string {
 		messages = append(messages, m)
 	}
 
-	total := len(messages)
+	total = len(messages)
 	start := cursor
 	if start > total {
 		start = total
 	}
-	end := start + limit
+	end = start + limit
 	if end > total {
 		end = total
 	}
-
-	b, _ := json.Marshal(map[string]any{
-		"messages": conversationItems(messages[start:end]),
-		"total":    total,
-		"cursor":   end,
-	})
-	return string(b)
+	return messages[start:end], total, end
 }
 
 // conversationItems is messages as an agent reads them.

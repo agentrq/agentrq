@@ -375,7 +375,8 @@ func a2uiElicitEnv(t *testing.T) (*a2uiReplyEnv, *map[string]any) {
 func answer(t *testing.T, ps *WorkspaceServer, action string, content map[string]any) {
 	go func() {
 		requestID := monoflake.ID(900).String()
-		for range 500 {
+		// The first question compiles the A2UI schemas: seconds under -race.
+		for range 5000 {
 			if ps.RespondToElicitation(requestID, action, content) == nil {
 				return
 			}
