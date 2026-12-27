@@ -66,7 +66,7 @@ type (
 		Markdown string          `json:"markdown" jsonschema:"The doc's full markdown, replacing what it had. A fenced a2ui block holds an A2UI card the doc draws: a chart, tabs, cards, images, video or audio (the agentrq skill's references/pano-a2ui.md)."`
 		TTLDays  int             `json:"ttlDays,omitempty" jsonschema:"How many days the doc lives from this save before it is deleted. Leave it out to keep the doc's own, the server's default for a new doc."`
 		Color    string          `json:"color,omitempty" jsonschema:"enum: yellow, pink, green, blue, orange, purple, amber"`
-		Files    []PanoFileParam `json:"files,omitempty" jsonschema:"Linked files, each linked from the markdown by its filename."`
+		Files    []PanoFileParam `json:"files,omitempty" jsonschema:"Linked files, each linked from the markdown by its filename: at most 128 letters, digits, '.', '_' or '-', starting with a letter or digit. A call is at most 4 MiB, base64 included."`
 	}
 	PanoEditPayload struct {
 		ID      string       `json:"id" jsonschema:"The doc's ID (base62)."`
@@ -82,11 +82,11 @@ type (
 	}
 	PanoCommentPayload struct {
 		ID      string `json:"id" jsonschema:"The doc's ID (base62)."`
-		Comment string `json:"comment" jsonschema:"The comment's text."`
+		Comment string `json:"comment" jsonschema:"The comment's text, at most 16 KiB."`
 	}
 	PanoAttachPayload struct {
 		ID    string          `json:"id" jsonschema:"The doc's ID (base62)."`
-		Files []PanoFileParam `json:"files" jsonschema:"The attachments: {filename, mimeType, data (base64)}."`
+		Files []PanoFileParam `json:"files" jsonschema:"The attachments: {filename, mimeType, data (base64)}. A filename is at most 255 bytes; a call at most 4 MiB, base64 included."`
 	}
 	PanoDeletePayload struct {
 		ID string `json:"id" jsonschema:"The doc's ID (base62)."`
@@ -296,7 +296,8 @@ func PanoActions(pano crud.PanoController, userID string, workspaceID int64) []T
 			v := panoDocViewOf(rs.Doc)
 			v.Markdown = ""
 			return jsonResult(v), nil, nil
-		}).WithExample(`{"title": "Release plan", "markdown": "# Release plan\n\n- [ ] Tag v0.9.20", "color": "green"}`),
+		}).WithExample(`{"title": "Release plan", "markdown": "# Release plan\n\n- [ ] Tag v0.9.20", "color": "green"}`).
+			WithFieldNote("ttlDays", fmt.Sprintf("From 1 to %d.", crud.PanoMaxTTLDays)),
 		NewToolAction("edit", "Change part of a doc without sending it whole: append text, or replace a text that occurs exactly once. Needs the version you read. Returns the doc without its markdown.", func(ctx context.Context, _ *mcp.CallToolRequest, p PanoEditPayload) (*mcp.CallToolResult, any, error) {
 			id, bad := docID(p.ID)
 			if bad != nil {

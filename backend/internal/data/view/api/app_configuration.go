@@ -69,16 +69,18 @@ type (
 		Value json.RawMessage `json:"value"`
 		// Revision, if set, refuses the save once the block has another.
 		Revision string `json:"revision"`
-		// Reason is why, in at most 255 characters.
+		// Reason is why, in at most 255 characters; it may be left out.
 		Reason string `json:"reason"`
 	}
 
 	// AppConfigurationHistory is a replaced version of the whole config.
 	AppConfigurationHistory struct {
-		Version        int64     `json:"version"`
-		OverriddenAt   time.Time `json:"overriddenAt"`
-		OverriddenBy   string    `json:"overriddenBy"`
-		OverrideReason string    `json:"overrideReason"`
+		Version      int64     `json:"version"`
+		OverriddenAt time.Time `json:"overriddenAt"`
+		OverriddenBy string    `json:"overriddenBy"`
+		// OverrideReason is empty when none was given, and "[ROLLBACK]" alone
+		// for a rollback without one.
+		OverrideReason string `json:"overrideReason"`
 	}
 
 	ListAppConfigurationHistoriesResponse struct {
@@ -87,7 +89,7 @@ type (
 	}
 
 	RollbackAppConfigurationRequest struct {
-		// Reason is why, in at most 244 characters.
+		// Reason is why, in at most 244 characters; it may be left out.
 		Reason string `json:"reason"`
 	}
 )

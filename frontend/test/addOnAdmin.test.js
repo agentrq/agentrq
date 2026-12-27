@@ -19,7 +19,6 @@ vi.mock('../addons/index.js', async () => ({ default: [(await import('./addOnFix
 import AdminConfigView from '../src/views/AdminConfigView.vue'
 import { boards as fixture } from './addOnFixture.js'
 import { CONFIG_HELP } from '../src/utils/adminConfigHelp'
-import { giveReason } from './configReason'
 
 const CONFIGS = '/admin/v1/configurations'
 const RouterLink = { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) }
@@ -87,7 +86,6 @@ describe('an add-on an env var turned on', () => {
     // Any other setting is saved, beside enabled as it is stored.
     await type(q(el, 'config-boards.maxPerTeam'), '5')
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
     expect(JSON.parse(seen.at(-1).init.body).value).toEqual({ enabled: false, maxPerTeam: 5 })
     expect(enabled().getAttribute('aria-checked')).toBe('true')
@@ -158,9 +156,8 @@ describe('an add-on\'s config block', () => {
     expect(sections[0].querySelector('div').className).toContain('opacity-60')
     await type(q(el, 'config-boards.maxPerTeam'), '0')
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
-    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { ...boards, enabled: false, maxPerTeam: 0 }, reason: 'why' })
+    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { ...boards, enabled: false, maxPerTeam: 0 } })
   })
 
   it('shows no sections when the block has none of their settings', async () => {
