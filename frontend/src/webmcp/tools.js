@@ -822,15 +822,16 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       name: 'createTask',
       description:
         'Create a task in a workspace. Assign it to an agent to have it worked on, or to a human ' +
-        'to make it a to-do. A cronSchedule makes it recurring, and must be hourly at coarsest: ' +
-        'the minute field is a single fixed number.',
+        'to make it a to-do. A cronSchedule schedules it, at most hourly: the minute field is a ' +
+        'single fixed number. It runs once only when hour, day of month and month are single ' +
+        'values too and day of week is "*"; every other schedule repeats.',
       properties: {
         workspaceId: WORKSPACE_ID,
         title: str('Short title.'),
         body: str('The task itself, in markdown.'),
         assignee: str('"agent" or "human". Defaults to "agent".'),
         status: str('Initial status. Defaults to "notstarted".'),
-        cronSchedule: str('Optional cron expression, making this a recurring task.'),
+        cronSchedule: str('Optional cron expression in UTC: once for one date and time, otherwise repeating.'),
         allowAllCommands: bool('Let the agent run commands without asking each time.'),
         eventId: str('Optional event this task publishes when it completes.'),
         workflowId: str('Optional workflow this task belongs to.'),
@@ -1109,7 +1110,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         title: str('New title.'),
         body: str('New body.'),
         assignee: str('"agent" or "human".'),
-        cronSchedule: str('New cron expression.'),
+        cronSchedule: str('New cron expression, in UTC.'),
         allowAllCommands: bool('Whether runs may execute commands unprompted.'),
       },
       required: ['workspaceId', 'taskId'],

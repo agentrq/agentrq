@@ -17,9 +17,9 @@ const (
 	SlackOwner  = "owner"
 )
 
-// NodeLease exports the node number this instance holds and its failed
-// renewals, each read at every scrape.
-func (m *Metrics) NodeLease(node, failures func() float64) {
+// NodeLease exports the node number this instance holds, its failed renewals
+// and whether the lease is lapsed, each read at every scrape.
+func (m *Metrics) NodeLease(node, failures, lapsed func() float64) {
 	if m.registerer == nil {
 		return
 	}
@@ -30,8 +30,12 @@ func (m *Metrics) NodeLease(node, failures func() float64) {
 		}, node),
 		prometheus.NewCounterFunc(prometheus.CounterOpts{
 			Name: "agentrq_cluster_node_lease_renewals_failed_total",
-			Help: "Renewals of this instance's node lease that failed. They are retried every 3 s; failing for 25 s, or finding the number held by another instance, the instance exits.",
+			Help: "Renewals of this instance's node lease that failed. They are retried every 3 s; failing for 25 s lapses the lease, failing for 10 minutes, or finding the number held by another instance, exits the instance.",
 		}, failures),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "agentrq_cluster_node_lease_lapsed",
+			Help: "1 while this instance's node lease could have expired: it then mints no id, leaves the database alone and answers requests 503.",
+		}, lapsed),
 	)
 }
 

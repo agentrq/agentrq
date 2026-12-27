@@ -102,8 +102,13 @@ describe('reading a stored cron line back', () => {
     ['0 */2 * * *', '2hour'],
     ['30 8 * * *', 'daily'],
     ['30 8,20 * * *', '12hour'],
-    ['30 8,10 * * *', 'daily'],
-    ['30 8 1 * *', 'custom'],
+    ['30 8,10 * * *', 'saved'],
+    ['30 8 15 * *', 'saved'],
+    ['0 9 1 */3 *', 'saved'],
+    ['0 9 1 1 MON', 'saved'],
+    ['0 9 * * 1-5', 'saved'],
+    ['0 */3 * * *', 'saved'],
+    ['CRON_TZ=Europe/Paris 0 9 * * *', 'saved'],
   ])('reads %s as %s', (cron, preset) => {
     const opts = useTaskOptions()
     opts.parseCronToUI(cron)
@@ -125,6 +130,95 @@ describe('reading a stored cron line back', () => {
     opts.parseCronToUI('0 12 * * 0')
     vi.useRealTimers()
     expect(['weekly', 'custom']).toContain(opts.repeatPreset.value)
+  })
+})
+
+// A task's schedule is sent with every save of it, so one the pickers only
+// approximate would be written over, or a missed task armed again.
+describe('a saved schedule', () => {
+  const parsed = async (cron, missedAt) => {
+    const opts = useTaskOptions()
+    opts.parseCronToUI(cron, missedAt)
+    await nextTick()
+    return opts
+  }
+
+  it.each([
+    '0 9 1 */3 *',
+    '0 9 1 JAN-MAR *',
+    '0 9 1 1 MON',
+    '30 8,10 * * *',
+    '0 9 15 * *',
+    '0 9 * * 1-5',
+    '5 9 1 jan *',
+    '0 9 29 2 *',
+  ])('%s is sent back as it was', async (cron) => {
+    expect((await parsed(cron)).cronSchedule.value).toBe(cron)
+  })
+
+  it('that repeats is replaced once another frequency is picked', async () => {
+    const opts = await parsed('0 9 1 */3 *')
+    expect(await schedule(opts, 'repeated', { repeatPreset: 'hourly' })).toBe('0 * * * *')
+    expect(await schedule(opts, 'repeated', { repeatPreset: 'saved' })).toBe('0 9 1 */3 *')
+  })
+
+  it('that runs once is replaced once its date is changed, and back when it is not', async () => {
+    const opts = await parsed('5 9 1 jan *')
+    const before = opts.oneTimeDate.value
+    expect(await schedule(opts, 'onetime', { oneTimeDate: '2030-03-04T05:06' })).not.toBe('5 9 1 jan *')
+    expect(await schedule(opts, 'onetime', { oneTimeDate: before })).toBe('5 9 1 jan *')
+  })
+
+  it('shows the date of its next run, a leap day with its own year', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-27T00:00:00Z'))
+    const opts = await parsed('0 12 29 2 *')
+    expect(opts.oneTimeDate.value.slice(0, 7)).toBe('2028-02')
+    vi.useRealTimers()
+  })
+
+  it('that was missed shows the run it missed, and says so', async () => {
+    const opts = await parsed('0 12 1 3 *', '2026-03-01T12:00:00Z')
+    expect(opts.oneTimeDate.value.slice(0, 7)).toBe('2026-03')
+    expect(opts.cronSchedule.value).toBe('0 12 1 3 *')
+    expect(opts.nextRunPreview.value).toContain('Missed')
+    expect(await schedule(opts, 'onetime', { oneTimeDate: '2030-03-04T05:06' })).not.toBe('0 12 1 3 *')
+    expect(opts.nextRunPreview.value).not.toContain('Missed')
+  })
+
+  it('with a date that never comes keeps it, with no date to show', async () => {
+    const opts = await parsed('0 9 31 2 *')
+    expect(opts.oneTimeDate.value).toBe('')
+    expect(opts.cronSchedule.value).toBe('0 9 31 2 *')
+  })
+
+  it('gives no schedule to a one-time choice with no date, over a saved repeating one', async () => {
+    const opts = await parsed('0 9 1 */3 *')
+    expect(await schedule(opts, 'onetime')).toBe('')
+  })
+
+  // The line has no year, so it is the one saved, and that one is spent.
+  it('that was missed and is moved a year on is a new line', async () => {
+    const opts = await parsed('0 12 1 3 *', '2026-03-01T12:00:00Z')
+    const nextYear = opts.oneTimeDate.value.replace('2026', '2027')
+    expect(await schedule(opts, 'onetime', { oneTimeDate: nextYear })).toBe('0 12 1 3 ?')
+    expect(opts.nextRunPreview.value).not.toContain('Missed')
+  })
+
+  it.each(['0 9 * * 1-5', '0 9 * * MON', '0 9 * * */2'])('%s offers days of its own under Custom', async (cron) => {
+    const opts = await parsed(cron)
+    expect(await schedule(opts, 'repeated', { repeatPreset: 'custom' })).toMatch(/^\d+ \d+ \* \* [0-6](,[0-6])*$/)
+  })
+
+  it('offers "As saved" for a repeating line only', async () => {
+    expect((await parsed('0 9 1 */3 *')).savedRepeats.value).toBe(true)
+    expect((await parsed('5 9 1 1 *')).savedRepeats.value).toBe(false)
+  })
+
+  it('is forgotten when the form starts over', async () => {
+    const opts = await parsed('0 9 1 */3 *')
+    opts.reset({})
+    expect(opts.saved.value).toBe('')
   })
 })
 

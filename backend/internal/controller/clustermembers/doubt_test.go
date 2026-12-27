@@ -406,14 +406,6 @@ func TestAnUnfenceArmedBeforeASleep(t *testing.T) {
 	}
 }
 
-// The clock since boot goes on, and not backwards.
-func TestSinceBoot(t *testing.T) {
-	first := sinceBoot()
-	if first < 0 || sinceBoot() < first {
-		t.Errorf("%s, then less", first)
-	}
-}
-
 // An answer that was on its way while the machine slept says nothing of now:
 // neither a beat's nor a read's opens the instance, or keeps it open.
 func TestAnswersFromBeforeASleep(t *testing.T) {

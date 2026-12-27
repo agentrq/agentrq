@@ -61,6 +61,7 @@ const (
 	ErrClusterInternalNoHost err = "has no host: the internal listener never binds every interface"
 	ErrClusterListen         err = "cluster: listen on cluster.internalAddr"
 	ErrClusterMembershipPool err = "cluster: the membership pool"
+	ErrClusterGuard          err = "cluster: guard the database against a lapsed node lease"
 )
 
 // clusterBlobStores are the stores that must all be in S3: another instance
