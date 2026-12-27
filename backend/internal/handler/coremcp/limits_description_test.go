@@ -33,16 +33,19 @@ func TestLimitsAreStatedBeforeTheyRefuse(t *testing.T) {
 	for where, c := range map[string]struct {
 		text, want string
 	}{
-		"events description":    {descriptions["events"], "at most 129 characters"},
-		"workflows description": {descriptions["workflows"], "name, formed as an event's"},
-		"events.create help":    {help(server.eventsActions(), "create"), resourceName},
-		"workflows.create help": {help(server.workflowsActions(), "create"), resourceName},
-		"workflows.update help": {help(server.workflowsActions(), "update"), resourceName},
-		"workspace.create help": {help(server.workspaceActions(), "create"), "at most 128 characters"},
-		"workspace.update help": {help(server.workspaceActions(), "update"), "at most 128 characters"},
-		"task.create help":      {help(server.taskActions(), "create"), "at most 255 characters"},
-		"task.create files":     {help(server.taskActions(), "create"), "at most 4 MiB"},
-		"skills.search help":    {help(server.skillsActions(), "search"), "3 to 256 characters"},
+		"events description":         {descriptions["events"], "at most 129 characters"},
+		"workflows description":      {descriptions["workflows"], "name, formed as an event's"},
+		"events.create help":         {help(server.eventsActions(), "create"), resourceName},
+		"workflows.create help":      {help(server.workflowsActions(), "create"), resourceName},
+		"workflows.update help":      {help(server.workflowsActions(), "update"), resourceName},
+		"workspace.create help":      {help(server.workspaceActions(), "create"), "at most 128 characters"},
+		"workspace.update help":      {help(server.workspaceActions(), "update"), "at most 128 characters"},
+		"task.create help":           {help(server.taskActions(), "create"), "at most 255 characters"},
+		"events.createTrigger title": {help(server.eventsActions(), "createTrigger"), "Task title, at most 255 characters"},
+		"events.updateTrigger title": {help(server.eventsActions(), "updateTrigger"), "Task title, at most 255 characters"},
+		"workflows.createStep title": {help(server.workflowsActions(), "createStep"), "Task title, at most 255 characters"},
+		"task.create files":          {help(server.taskActions(), "create"), "at most 4 MiB"},
+		"skills.search help":         {help(server.skillsActions(), "search"), "3 to 256 characters"},
 	} {
 		if !strings.Contains(c.text, c.want) {
 			t.Errorf("%s does not say %q:\n%s", where, c.want, c.text)

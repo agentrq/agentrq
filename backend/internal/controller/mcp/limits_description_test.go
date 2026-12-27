@@ -31,7 +31,7 @@ func TestLimitsAreStatedBeforeTheyRefuse(t *testing.T) {
 		return ActionHelp("tool", actions, action).Content[0].(*mcp.TextContent).Text
 	}
 
-	memoryName := fmt.Sprintf("at most %d characters", MaxMemoryNameLength)
+	memoryName := fmt.Sprintf("at most %d characters, a workspace id in front not counted", MaxMemoryNameLength)
 	catalogs := []string{`"` + a2uiVersion + `"`, a2ui.BasicCatalogID, a2ui.AgentRQCatalogID, fmt.Sprintf("%d KiB", a2ui.MaxBytes>>10), fmt.Sprintf("%d components", a2ui.MaxComponents), fmt.Sprintf("%d levels deep", a2ui.MaxDepth)}
 	title, _ := reflect.TypeFor[model.Task]().FieldByName("Title")
 	_, width, _ := strings.Cut(title.Tag.Get("gorm"), "varchar(")
@@ -62,6 +62,21 @@ func TestLimitsAreStatedBeforeTheyRefuse(t *testing.T) {
 			if !strings.Contains(c.text, w) {
 				t.Errorf("%s does not say %q:\n%s", where, w, c.text)
 			}
+		}
+	}
+}
+
+// A name may start with a workspace id, which the limit does not count.
+func TestMemoryNameLimitLeavesOutTheWorkspace(t *testing.T) {
+	longest := strings.Repeat("a", MaxMemoryNameLength-len(".md")) + ".md"
+	for name, ok := range map[string]bool{
+		longest:                   true,
+		"0ZzhYQG2qtl/" + longest:  true,
+		"a" + longest:             false,
+		"0ZzhYQG2qtl/a" + longest: false,
+	} {
+		if _, err := resolveMemoryName(name); (err == nil) != ok {
+			t.Errorf("resolveMemoryName(%q) = %v, want accepted: %v", name, err, ok)
 		}
 	}
 }

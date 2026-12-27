@@ -66,7 +66,7 @@ const (
 func memoryToolDescription() string {
 	return "This workspace's memory: notes that outlive a task, shared by every agent working here. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
 		"Names are lowercase words joined by single hyphens and ending in .md, like local-env.md. " +
-		fmt.Sprintf("Limits: a name at most %d characters, a memory at most %d KiB. ", MaxMemoryNameLength, MaxMemoryBytes/1024) +
+		fmt.Sprintf("Limits: a name at most %d characters, a workspace id in front not counted; a memory at most %d KiB. ", MaxMemoryNameLength, MaxMemoryBytes/1024) +
 		"load {name}: a memory, " + DefaultMemoryName + " (the index) when no name is given; call it at the start of a task. save {name, content, version}: replaces a memory whole; changing one needs the version load showed, and if refused, load again, merge, retry. delete {name}: removes one."
 }
 
@@ -116,7 +116,7 @@ func (ps *WorkspaceServer) memoryActions() []ToolAction {
 			WithFieldNote("name", ps.memoryHelp.SaveName).
 			WithDetails("There is no append: pass the full new content. Send the version load showed; leave it out only to create a memory. If another agent saved it since, the save is refused: load it again, merge your change in, and retry with the new version, so neither agent's learnings are lost. With no name it writes " + DefaultMemoryName + ", which should stay an index linking named memories as [title](memory://<name>). " +
 				sentence(ps.memoryHelp.SaveDetails) +
-				fmt.Sprintf("Names are lowercase words joined by single hyphens and ending in .md, at most %d characters. ", MaxMemoryNameLength) +
+				fmt.Sprintf("Names are lowercase words joined by single hyphens and ending in .md, at most %d characters, a workspace id in front not counted. ", MaxMemoryNameLength) +
 				fmt.Sprintf("A memory holds at most %d KiB; a larger one is refused rather than truncated, so split it and index the parts.", MaxMemoryBytes/1024)).
 			WithExample(`{"name": "deploys.md", "content": "# How we ship\n\nTag main, then ...", "version": 3}`),
 		NewToolAction("delete", "Delete a memory; with no name, "+DefaultMemoryName+" itself.", ps.handleDeleteMemory).
