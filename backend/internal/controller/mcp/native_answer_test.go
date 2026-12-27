@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
 // lineLink is a native link that says when its agent has an answer, on a line
@@ -900,5 +901,65 @@ func TestAnAnswerForAMovingTurnThatCannotBeSaved(t *testing.T) {
 	m.fails(errNoDatabase)
 	if err := m.ps.answerCall(context.Background(), call, entity.PermissionVerdict{Behavior: "allow"}, verdictFromHuman); !errors.Is(err, errAnswerNotSaved) || call.end != callOpen {
 		t.Fatalf("answered %v, the call ended %v", err, call.end)
+	}
+}
+
+// However many answers are kept for clients that never come back, a native
+// agent's stays listed: a close still refuses it.
+func TestANativeAnswerIsNeverDropped(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.ps.AttachAgentLink(lineLink{&fakeLink{id: lineID}})
+	m.asked(t)
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:line:s1:c1", "allow")); err != nil {
+		t.Fatal(err)
+	}
+	for range maxUnheardVerdicts + 5 {
+		m.ps.keepUnheard(&unheardVerdict{sessID: "gone", sess: &mcp.ServerSession{}, given: "allow"})
+	}
+	if n := m.ps.unheardLen(); n != maxUnheardVerdicts+1 {
+		t.Errorf("%d kept, want %d of clients and the agent's", n, maxUnheardVerdicts)
+	}
+	m.close("deny", "rejected")
+	if b, ok := m.ps.AnswerNow(ctx, lineID, "acp1:line:s1:c1"); !ok || b != "deny" {
+		t.Errorf("the agent's answer is %q, %v, want deny", b, ok)
+	}
+}
+
+// "Allow always" makes its rule once the answer is taken, and one that is not
+// used makes none.
+func TestAnAllowAlwaysThatIsNotUsedMakesNoRule(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		writes error // as its card is written
+		away   bool
+		rules  int
+	}{
+		"taken":            {nil, false, 1},
+		"kept, agent away": {nil, true, 1},
+		"not saved":        {errNoDatabase, false, 0},
+		"its task closed":  {&entity.TaskClosedError{Status: "rejected"}, false, 0},
+	} {
+		m := newMoving(t)
+		link := &fakeLink{id: lineID}
+		m.ps.AttachAgentLink(lineLink{link})
+		m.asked(t)
+		rules, toldBefore := 0, false
+		m.ps.allowTool = func(_ context.Context, rule string) ([]string, error) {
+			rules++
+			toldBefore = len(link.told()) > 0
+			return []string{rule}, nil
+		}
+		m.fails(c.writes)
+		if c.away {
+			m.ps.DetachAgentLink(ctx, lineID)
+		}
+		_ = m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:line:s1:c1", "allow_always"))
+		if rules != c.rules {
+			t.Errorf("%s: %d rules, want %d", name, rules, c.rules)
+		}
+		if toldBefore {
+			t.Errorf("%s: the agent went on before its rule was saved", name)
+		}
 	}
 }

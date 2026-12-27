@@ -39,6 +39,9 @@ type permissionCall struct {
 	// unsaved says that its allow could not be written on its card: it did not
 	// go out.
 	unsaved bool
+	// ruled says that the rule of an "allow always" was saved: once, as the
+	// person may have removed it since.
+	ruled bool
 	// lost is what became of its task before its allow went out, "" if nothing:
 	// its agent was told no instead.
 	lost string
@@ -677,10 +680,6 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 	if call.answer.Behavior != "" && origin != verdictFromHuman {
 		return fmt.Errorf("request already answered: %s", call.p.RequestID)
 	}
-	taskID, _ := ps.cardPlace(call)
-	if v.Behavior == "allow_always" {
-		ps.allowAlways(ctx, call, taskID)
-	}
 	call.answer = v
 	behavior := verdictFor(v.Behavior)
 	ps.countVerdict(ctx, behavior, origin)
@@ -710,6 +709,9 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 			ps.markRow(ctx, call.row, "pending")
 		}
 	}
+	if err == nil || errors.Is(err, ErrVerdictHeld) {
+		ps.allowAlways(ctx, call)
+	}
 	return err
 }
 
@@ -735,12 +737,15 @@ func (ps *WorkspaceServer) countVerdict(ctx context.Context, behavior string, or
 	}
 }
 
-// allowAlways saves the rule that a person's "allow always" for a call makes.
-func (ps *WorkspaceServer) allowAlways(ctx context.Context, call *permissionCall, taskID int64) {
+// allowAlways saves the rule that a person's "allow always" for a call makes,
+// once the answer is taken: one refused, or not saved, makes none.
+func (ps *WorkspaceServer) allowAlways(ctx context.Context, call *permissionCall) {
 	tool := call.p.AutoAllowName()
-	if tool == "" || ps.allowTool == nil {
+	if call.answer.Behavior != "allow_always" || call.ruled || tool == "" || ps.allowTool == nil {
 		return
 	}
+	call.ruled = true
+	taskID, _ := ps.cardPlace(call)
 	rule := ps.buildAutoAllowRule(tool, &call.p)
 	ps.autoAllowedToolsMu.Lock()
 	defer ps.autoAllowedToolsMu.Unlock()

@@ -117,6 +117,9 @@ func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call 
 	if call.lost != "" {
 		behavior = "deny"
 	}
+	if saved {
+		ps.allowAlways(ctx, call) // before the agent goes on, and asks for the next like it
+	}
 	told = saved && ps.deliverVerdict(ctx, sessID, p, behavior)
 	if told && !native && confirms {
 		ps.confirm(v.sess, sent{stream: stream, verdict: v})
@@ -154,7 +157,21 @@ func (ps *WorkspaceServer) keepUnheard(v *unheardVerdict) {
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	ps.unheard = append(ps.unheard, v)
-	ps.unheard = ps.unheard[max(0, len(ps.unheard)-maxUnheardVerdicts):]
+	// Those of a native agent's link end with it. One dropped before would go out
+	// as it was given, whatever refused it since.
+	over := -maxUnheardVerdicts
+	for _, o := range ps.unheard {
+		if o.sess != nil {
+			over++
+		}
+	}
+	ps.unheard = slices.DeleteFunc(ps.unheard, func(o *unheardVerdict) bool {
+		if over <= 0 || o.sess == nil {
+			return false
+		}
+		over--
+		return true
+	})
 }
 
 // keepAnswer is keepUnheard for a native agent's question, nil for one that was
