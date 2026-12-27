@@ -45,6 +45,13 @@ gateway, CLI or extension installed before the merge may still call it.
 
 Payloads are strict: a wrong field name is refused, and the refusal ends with the action's fields and its example. The one alias, skills.search `query` for `q`, was a human decision (sent with `q`, refused); add no other without one.
 
+## A limit is said before it refuses
+
+A name or value limit a tool enforces is in its description or the field's help,
+or agents meet it first as a refusal. The text repeats the number, so add the
+pair to `limits_description_test.go`; a limit an admin sets is read as the tool
+is added, never a constant.
+
 ## What an agent reports leaves with its link
 
 Models, commands and the usage ring come only from native ACP
