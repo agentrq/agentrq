@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"io"
 	"net/http"
@@ -159,7 +160,7 @@ func (c *Catalogue) refresh(ctx context.Context, done chan struct{}) {
 	close(done)
 
 	if err != nil {
-		zlog.Warn().Err(err).Str("url", c.url).Msg("acp registry: fetch failed")
+		zlog.Warn().Err(err).Str("url", svclog.URL(c.url)).Msg("acp registry: fetch failed")
 	}
 }
 

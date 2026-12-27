@@ -15,6 +15,8 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	zlog "github.com/rs/zerolog/log"
+
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 )
 
 type err string
@@ -54,10 +56,15 @@ func Go(what string, f func()) {
 	}()
 }
 
+// Write is Report without Sentry, for a panic Sentry has already been told of.
+func Write(what string, v any) {
+	zlog.Error().Str("in", what).Str("panic", svclog.Scrub(fmt.Sprint(v))).Bytes("stack", debug.Stack()).Msg("recovered from a panic")
+}
+
 // Report writes the error line of v, a panic recovered elsewhere. Call it
 // while that panic is being recovered, for the stack to be its own.
 func Report(what string, v any) {
-	zlog.Error().Str("in", what).Str("panic", fmt.Sprint(v)).Bytes("stack", debug.Stack()).Msg("recovered from a panic")
+	Write(what, v)
 	// Does nothing unless Sentry is set up.
 	sentry.CurrentHub().Clone().Recover(v)
 }

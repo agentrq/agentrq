@@ -48,6 +48,15 @@ var loggedHeaders = map[string]bool{
 var fileKey = regexp.MustCompile(`w-[0-9A-Za-z]{11}/[0-9A-Za-z]{11}/[0-9A-Za-z]{11}` +
 	`|u-[0-9A-Za-z]{11}/(?:skill|pano)-[0-9A-Za-z]{11}/[0-9A-Za-z]{11}`)
 
+// storageLink is a public file link, or a stored file's path, in a text.
+var storageLink = regexp.MustCompile(`(?i)(/storage/(?:artifacts|skills)/)([^\s"'?#]*[^\s"'?#:;,.)])`)
+
+// queryValue is a query parameter in a text: its name, then its value.
+var queryValue = regexp.MustCompile(`([?&][A-Za-z0-9_.%\[\]-]+=)[^&\s"'#<>]*[^&\s"'#<>:;,.)]`)
+
+// userInfo is the user and password of an address in a text.
+var userInfo = regexp.MustCompile(`://[^/\s"'?#]+@`)
+
 // An error names the file it failed on, in any line that holds one.
 func init() {
 	zerolog.ErrorMarshalFunc = marshalError
@@ -60,8 +69,16 @@ func marshalError(err error) any {
 	return Scrub(err.Error())
 }
 
-// Scrub is s with each file key in it marked.
+// Scrub is s, a text such as an error's, with what an address in it keeps
+// secret hidden: a file link or key is marked, and query values and a user's
+// password are left out.
 func Scrub(s string) string {
+	s = userInfo.ReplaceAllString(s, "://*@")
+	s = queryValue.ReplaceAllString(s, "${1}*")
+	s = storageLink.ReplaceAllStringFunc(s, func(link string) string {
+		m := storageLink.FindStringSubmatch(link)
+		return m[1] + Mark(m[2])
+	})
 	return fileKey.ReplaceAllStringFunc(s, Mark)
 }
 
@@ -93,22 +110,98 @@ func Headers(ev *zerolog.Event, h http.Header) *zerolog.Event {
 	return ev
 }
 
-// Path is a request path as a log may hold it: a public file's link and an
-// attachment's id, the last part of its link, are marked.
-func Path(p string) string {
-	// However the slashes and the case are written, a link stays one edit
-	// from working.
-	seg := strings.FieldsFunc(p, func(r rune) bool { return r == '/' })
-	if len(seg) > 2 && strings.EqualFold(seg[0], "storage") {
-		return "/storage/" + seg[1] + "/" + Mark(strings.Join(seg[2:], "/"))
+// plainSegment is a path segment written as a route's or an id's is.
+var plainSegment = regexp.MustCompile(`^[A-Za-z0-9._~-]*$`)
+
+// keyStart is the first part of a stored file's key.
+var keyStart = regexp.MustCompile(`^[wu]-[0-9A-Za-z]{11}$`)
+
+// tokenLength is how long a path segment is before it is taken for a token;
+// an id is far shorter.
+const tokenLength = 40
+
+// routeWords are what a path that is not plain may still show. One missing
+// here is hidden too.
+var routeWords = words(".well-known acp admin api artifacts attachments auth authorize browser " +
+	"callback commands connect daemon events files hooks in interactions invitations login " +
+	"logout mcp oauth oauth-authorization-server oauth-protected-resource oauth2 " +
+	"openid-configuration pano register sessions skills slack storage tasks teams terminal " +
+	"token v1 workspace workspaces")
+
+func words(list string) map[string]bool {
+	set := map[string]bool{}
+	for _, w := range strings.Fields(list) {
+		set[w] = true
 	}
-	parts := strings.Split(p, "/")
-	for i := 1; i < len(parts); i++ {
-		if strings.EqualFold(parts[i-1], "attachments") {
-			parts[i] = Mark(parts[i])
+	return set
+}
+
+// Path is a request path as a log may hold it, whether it is given as sent or
+// as read. In a plain one, what carries a secret is marked: a public file's
+// link, the id that ends one (an attachment's or a Pano file's), what follows
+// a hook's address and anything long enough to be a token. Any other path
+// keeps only its route words, as what is secret in it cannot be told.
+func Path(p string) string {
+	seg := strings.Split(p, "/")
+	if !plain(seg) {
+		for i, s := range seg {
+			if s != "" && s != "." && s != ".." && !routeWords[strings.ToLower(s)] {
+				seg[i] = "*"
+			}
+		}
+		return strings.Join(seg, "/")
+	}
+	pano := false
+	for i := 1; i < len(seg); i++ {
+		before := strings.ToLower(seg[i-1])
+		pano = pano || before == "pano"
+		switch {
+		case seg[i] == "":
+		case before == "storage":
+			return joinPath(append(seg[:i], storedFile(seg[i:])...))
+		case keyStart.MatchString(seg[i]),
+			i >= 3 && strings.EqualFold(seg[i-3], "hooks") && strings.EqualFold(seg[i-2], "in"):
+			return joinPath(append(seg[:i], Mark(strings.Join(seg[i:], "/"))))
+		case before == "attachments",
+			before == "files" && pano,
+			len(seg[i]) >= tokenLength,
+			strings.HasPrefix(seg[i], "eyJ"): // how a signed token starts
+			seg[i] = Mark(seg[i])
 		}
 	}
-	return strings.Join(parts, "/")
+	return joinPath(seg)
+}
+
+// plain reports whether a path, split at its slashes, is written as routes
+// are: nothing encoded, doubled or relative.
+func plain(seg []string) bool {
+	for i, s := range seg {
+		if s == "." || s == ".." || s == "" && i > 0 && i < len(seg)-1 || !plainSegment.MatchString(s) {
+			return false
+		}
+	}
+	return true
+}
+
+// storedFile is what a log holds of the segments after "storage": the kind of
+// file, then the mark of the rest of the link.
+func storedFile(seg []string) []string {
+	if seg[len(seg)-1] == "" {
+		seg = seg[:len(seg)-1]
+	}
+	known := routeWords[strings.ToLower(seg[0])]
+	switch {
+	case len(seg) > 1 && known:
+		return []string{seg[0], Mark(strings.Join(seg[1:], "/"))}
+	case len(seg) == 1 && (known || len(seg[0]) < 11):
+		return seg
+	}
+	return []string{Mark(strings.Join(seg, "/"))}
+}
+
+// joinPath puts a plain path together, marking a file key still in it.
+func joinPath(seg []string) string {
+	return fileKey.ReplaceAllStringFunc(strings.Join(seg, "/"), Mark)
 }
 
 // URL is a request's URL as a log may hold it: its path as Path has it,
@@ -118,5 +211,16 @@ func URL(raw string) string {
 	if err != nil {
 		return ""
 	}
-	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: Path(u.Path)}).String()
+	// Put together by hand: url.URL would encode the "*" of a hidden part.
+	return Origin(raw) + Path(u.Path)
+}
+
+// Origin is all a log may hold of an address whose path is itself a secret,
+// such as a web push endpoint: its scheme and host.
+func Origin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 }

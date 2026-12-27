@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
@@ -20,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
@@ -426,7 +428,13 @@ func (c *controller) sendToUser(ctx context.Context, userID int64, workspaceID, 
 			HTTPClient:      c.vapid,
 		})
 		if err != nil {
-			zlog.Warn().Err(err).Str("endpoint", sub.Endpoint).Msg("[push] failed to send notification")
+			// The endpoint lets its holder send to this browser: neither
+			// the error nor the line holds more of it than its host.
+			var failed *url.Error
+			if errors.As(err, &failed) {
+				err = failed.Err
+			}
+			zlog.Warn().Err(err).Str("endpoint", svclog.Origin(sub.Endpoint)).Msg("[push] failed to send notification")
 			continue
 		}
 		reason, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
@@ -450,7 +458,7 @@ func (c *controller) sendToUser(ctx context.Context, userID int64, workspaceID, 
 		case resp.StatusCode >= 300:
 			// Any other refusal is ours to fix, such as Apple's 403 BadJwtToken.
 			zlog.Warn().Int("status", resp.StatusCode).Str("reason", string(reason)).
-				Str("endpoint", sub.Endpoint).Msg("[push] push service refused notification")
+				Str("endpoint", svclog.Origin(sub.Endpoint)).Msg("[push] push service refused notification")
 		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/gofiber/fiber/v3"
+	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
@@ -213,6 +214,28 @@ func TestSentryReportsFewerHeadersAndAddresses(t *testing.T) {
 	}
 	if want := "http://localhost/storage/artifacts/" + svclog.Mark("w-a/b/kept-out"); r.URL != want {
 		t.Errorf("url = %q, want %q", r.URL, want)
+	}
+}
+
+// A panic's value may quote an address: the report and the line keep what is
+// secret in it out.
+func TestAPanicNamingAnAddressIsScrubbed(t *testing.T) {
+	transport := withSentry(t)
+	var log lockedLog
+	zlog.Logger = zerolog.New(&log)
+	app := fiber.New()
+	app.Use(sentryFiber()...)
+	app.Get("/boom", func(fiber.Ctx) error { panic("asking /mcp?token=kept-out") })
+	if _, err := app.Test(httptest.NewRequest(http.MethodGet, "/boom", nil)); err != nil {
+		t.Fatal(err)
+	}
+	e := redactSentryRequest(&sentry.Event{Exception: []sentry.Exception{{Value: "open /x?code=kept-out"}}}, nil)
+	all := log.String() + e.Exception[0].Value
+	for _, got := range transport.Events() {
+		all += fmt.Sprintf("%s %+v", got.Message, got.Exception)
+	}
+	if strings.Contains(all, "kept-out") || !strings.Contains(log.String(), `"panic":"asking /mcp?token=*"`) {
+		t.Errorf("reported %s", all)
 	}
 }
 

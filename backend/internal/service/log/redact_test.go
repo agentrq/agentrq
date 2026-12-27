@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 )
 
 func TestMark(t *testing.T) {
@@ -67,20 +68,72 @@ func TestHeaders(t *testing.T) {
 }
 
 func TestPath(t *testing.T) {
+	const id = "00000000003"
 	for in, want := range map[string]string{
 		"/storage/artifacts/w-a/b/c":                  "/storage/artifacts/" + Mark("w-a/b/c"),
-		"/storage/skills/u-a/b/c":                     "/storage/skills/" + Mark("u-a/b/c"),
+		"/storage/skills/u-a/b/c/":                    "/storage/skills/" + Mark("u-a/b/c"),
+		"/x/Storage/artifacts/w-a/b/c":                "/x/Storage/artifacts/" + Mark("w-a/b/c"),
 		"/storage/c":                                  "/storage/c",
-		"//Storage//artifacts/w-a/b//c/":              "/storage/artifacts/" + Mark("w-a/b/c"),
+		"/storage/w-00000000001":                      "/storage/" + Mark("w-00000000001"),
+		"/storage/other/b/c":                          "/storage/" + Mark("other/b/c"),
+		"/x/w-00000000001/00000000002/" + id:          "/x/" + Mark("w-00000000001/00000000002/"+id),
+		"/x/w-00000000001/0000":                       "/x/" + Mark("w-00000000001/0000"),
 		"/api/v1/workspaces/w/tasks/t/attachments/a":  "/api/v1/workspaces/w/tasks/t/attachments/" + Mark("a"),
 		"/api/v1/workspaces/w/tasks/t/Attachments/a/": "/api/v1/workspaces/w/tasks/t/Attachments/" + Mark("a") + "/",
 		"/api/v1/pano/d/attachments":                  "/api/v1/pano/d/attachments",
+		"/api/v1/pano/d/files/" + id:                  "/api/v1/pano/d/files/" + Mark(id),
+		"/api/v1/skills/s/files/notes.md":             "/api/v1/skills/s/files/notes.md",
+		"/api/v1/hooks/in/" + id:                      "/api/v1/hooks/in/" + id,
+		"/api/v1/hooks/in/" + id + "/kept-out/more":   "/api/v1/hooks/in/" + id + "/" + Mark("kept-out/more"),
+		"/invite/" + strings.Repeat("k", 43):          "/invite/" + Mark(strings.Repeat("k", 43)),
+		"/mcp/eyJhbGci.e30.c2ln":                      "/mcp/" + Mark("eyJhbGci.e30.c2ln"),
 		"/api/v1/workspaces":                          "/api/v1/workspaces",
-		"":                                            "",
+		"/.well-known/oauth-protected-resource/mcp":   "/.well-known/oauth-protected-resource/mcp",
+		"": "",
+
+		// Not plain: only the route's words are left.
+		"/storage/artifacts/x/../w-a/b/c":   "/storage/artifacts/*/../*/*/*",
+		"/x/./storage/artifacts/w-a/b/c":    "/*/./storage/artifacts/*/*/*",
+		"//Storage//artifacts/w-a/b//c/":    "//Storage//artifacts/*/*//*/",
+		"/storage%2Fartifacts%2Fw-a%2Fb":    "/*",
+		"/storage/artifacts/w-a%252Fb":      "/storage/artifacts/*",
+		"/mcp/workspace?token=kept-out":     "/mcp/*",
+		"/hooks/in/" + id + "&token=secret": "/hooks/in/*",
+		"/api;token=kept-out":               "/*",
+		`/storage\artifacts\w-a`:            "/*",
+		"*":                                 "*",
 	} {
 		if got := Path(in); got != want {
 			t.Errorf("Path(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestScrub(t *testing.T) {
+	for in, want := range map[string]string{
+		`Get "https://u:p@host/x?state=kept&code=out": EOF`: `Get "https://*@host/x?state=*&code=*": EOF`,
+		"parse /mcp?token=kept-out: bad":                    "parse /mcp?token=*: bad",
+		"open /data/storage/artifacts/abc/def: denied":      "open /data/storage/artifacts/" + Mark("abc/def") + ": denied",
+		"GET /Storage/skills/a%2Fb, refused":                "GET /Storage/skills/" + Mark("a%2Fb") + ", refused",
+		"open /var/lib/agentrq/storage/x.db: busy":          "open /var/lib/agentrq/storage/x.db: busy",
+		"why? because a=b":                                  "why? because a=b",
+	} {
+		if got := Scrub(in); got != want {
+			t.Errorf("Scrub(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestWhatALibraryLogsIsScrubbed(t *testing.T) {
+	var out bytes.Buffer
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	zlog.Logger = zerolog.New(&out)
+	if _, err := (writer{level: zerolog.WarnLevel}).Write([]byte("http: panic serving /storage/artifacts/kept/out\n")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "kept/out") {
+		t.Errorf("line = %s", out.String())
 	}
 }
 
@@ -96,7 +149,7 @@ func TestAnErrorIsWrittenWithoutFileKeys(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &line); err != nil {
 		t.Fatal(err)
 	}
-	want := "openat " + Mark(att) + ": no such file; Get https://host/skills/" + Mark(skill) + "?x=1: timeout"
+	want := "openat " + Mark(att) + ": no such file; Get https://host/skills/" + Mark(skill) + "?x=*: timeout"
 	if line["error"] != want {
 		t.Errorf("error = %q, want %q", line["error"], want)
 	}
@@ -118,9 +171,21 @@ func TestURL(t *testing.T) {
 		"https://u:p@host/mcp?token=kept-out#frag": "https://host/mcp",
 		"http://host/storage/artifacts/w-a/b/c":    "http://host/storage/artifacts/" + Mark("w-a/b/c"),
 		"http://host/%zz":                          "",
+		"http://host/a/../storage/artifacts/w-a":   "http://host/*/../storage/artifacts/*",
 	} {
 		if got := URL(in); got != want {
 			t.Errorf("URL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestOrigin(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://u:p@push.example/send/kept-out?k=out#f": "https://push.example",
+		"http://host/%zz": "",
+	} {
+		if got := Origin(in); got != want {
+			t.Errorf("Origin(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
