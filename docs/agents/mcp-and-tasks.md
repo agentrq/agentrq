@@ -93,8 +93,8 @@ server answered or closed wins over what a call still holds (`settleFromCard`).
 A card a restart left with no call is closed, `cancelled` and `expired`, once
 the agent asks something new (`closeLeftCards`), or, in cluster mode only
 (`SetRouted`), once an answer to it comes: pending, it would hold `respond` for
-good. A server alone never closes on an answer (`ErrNotHeld`): another server
-on the database may hold the request. Its tool call row is cancelled with it: the app
+good. A server alone never closes on an answer, nor keeps one, a question's too
+(`ErrNotHeld`): another server on the database may hold the request. Its tool call row is cancelled with it: the app
 drops an answered card from the chat, and the row is what stays. `expired` is not
 a status of its own, so that whatever reads the card reads `cancelled`.
 A stream that drops takes nothing more, even while `streamOpened` still runs

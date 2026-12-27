@@ -384,7 +384,14 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	}
 	// Its task may have closed or moved as the card was posted, or found: that
 	// found no request waiting on the card.
-	if row, err := ps.taskRow(ctx, taskID); err == nil && isClosed(row) || errors.Is(err, entity.ErrNotFound) {
+	row, err := ps.taskRow(ctx, taskID)
+	if cardID == 0 && errors.Is(err, entity.ErrNotFound) {
+		// The task left before the card: nobody was asked, and nobody will be.
+		call.stopped = true
+		ps.refuseCall(ctx, call)
+		return false
+	}
+	if err == nil && isClosed(row) || errors.Is(err, entity.ErrNotFound) {
 		if closed, settled := ps.settleFromCard(ctx, call); settled {
 			if closed == taskMovedAway { // the move's write did not see this card
 				ps.closedAtWrite(ctx, taskID, cardID, map[string]any{"status": "cancelled", "taskClosed": closed})
@@ -682,7 +689,8 @@ func (ps *WorkspaceServer) refuseIfOpen(ctx context.Context, call *permissionCal
 	call.lock(nil)
 	defer call.unlock()
 	if call.end == callOpen {
-		call.stopped = stopped
+		// One a move stopped stays so, whatever refuses it again.
+		call.stopped = call.stopped || stopped
 		ps.refuseCall(ctx, call)
 	}
 }

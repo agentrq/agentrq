@@ -249,3 +249,49 @@ func TestAnAnswerWhenItsCardCannotBeRead(t *testing.T) {
 	}
 	wantSent(t, one, "r=allow")
 }
+
+// A request whose task left before its card could be posted is refused: no card
+// would ever ask for it.
+func TestATaskMovedBeforeItsCardIsPosted(t *testing.T) {
+	c := newCards(t)
+	one := attachLink(c.ps, "one")
+	gone := func(context.Context, int64) (entity.Task, error) { return entity.Task{}, entity.ErrNotFound }
+	c.ps.getTask, c.postErr = gone, entity.ErrNotFound
+	c.ps.SetTaskRow(gone)
+	c.ask("one", bash("r", "ls"))
+	wantSent(t, one, "r=deny")
+	if len(c.rows) != 1 || c.rows[0].Status != "cancelled" {
+		t.Errorf("tool calls %+v", c.rows)
+	}
+}
+
+// A call a move stopped is not later written as denied by the person.
+func TestACallAMoveStoppedStaysStopped(t *testing.T) {
+	ctx := context.Background()
+	c := newCards(t)
+	c.ask("one", bash("r", "ls")) // no connection: it stays open
+	all := func(*permissionCall) bool { return true }
+	c.ps.refuse(ctx, true, all)
+	c.ps.refuse(ctx, false, all)
+	if len(c.rows) != 1 || c.rows[0].Status != "cancelled" {
+		t.Errorf("tool calls %+v", c.rows)
+	}
+}
+
+// A question at a server alone that does not hold it stays open, a native
+// agent's too: its agent may wait on another server, which reads no kept answer.
+func TestAQuestionAtAServerAloneStaysOpen(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.ps.routed = false
+	m.says(6, 1, "agent", whichOne)
+	held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil)
+	if held || !errors.Is(err, ErrNotHeld) || m.card(t, 6)["status"] != "pending" {
+		t.Errorf("held %v, %v, card %v", held, err, m.card(t, 6))
+	}
+	// Past its deadline it waits nowhere.
+	m.msgs[0].MetadataJSON = []byte(`{"type":"elicitation_request","requestId":"q1","status":"pending","expiresAt":"2020-01-01T00:00:00Z"}`)
+	if held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil); held || err != nil {
+		t.Errorf("past its deadline: %v, %v", held, err)
+	}
+}

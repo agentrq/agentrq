@@ -583,25 +583,33 @@ func (ps *WorkspaceServer) movingCall(ctx context.Context, v entity.PermissionVe
 
 // HoldElicitationAnswer keeps the answer to a question nobody here waits on, on
 // its card, for whoever takes over the turn that asked it. False when the
-// turn is not on its way, or the card no longer waits.
-func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int64, requestID, action string, content map[string]any) bool {
-	if ps.updateMessageMetadata == nil || !ps.turnMoves(ctx, taskID) {
-		return false
+// turn is not on its way, or the card no longer waits. Outside cluster mode no
+// answer is kept, as the agent may wait on another server, which would not read
+// it: a question that still waits is ErrNotHeld.
+func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int64, requestID, action string, content map[string]any) (bool, error) {
+	if ps.updateMessageMetadata == nil || ps.routed && !ps.turnMoves(ctx, taskID) {
+		return false, nil
 	}
 	ps.takingMu.Lock()
 	defer ps.takingMu.Unlock()
 	if ps.RespondToElicitation(requestID, action, content) == nil {
-		return true // its turn was taken over a moment ago
+		return true, nil // its turn was taken over a moment ago
 	}
 	msgID, c, ok := ps.pendingQuestion(ctx, taskID, requestID)
-	if !ok || !c.Native || time.Now().After(c.ExpiresAt) {
-		return false
+	if !ok || time.Now().After(c.ExpiresAt) {
+		return false, nil
+	}
+	if !ps.routed {
+		return false, ErrNotHeld
+	}
+	if !c.Native {
+		return false, nil
 	}
 	update := map[string]any{"status": action, messageMetadataHeld: true}
 	if content != nil {
 		update["content"] = content
 	}
-	return ps.updateMessageMetadata(ctx, taskID, msgID, update) == nil
+	return ps.updateMessageMetadata(ctx, taskID, msgID, update) == nil, nil
 }
 
 // CloseCutTurn closes what a cut turn left for the next one to take over, when

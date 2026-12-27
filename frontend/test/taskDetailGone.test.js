@@ -180,6 +180,19 @@ describe('TaskDetailView when its task leaves the workspace', () => {
     expect(allow(el)).toBeTruthy()
   })
 
+  it('reads it again on a page of all workspaces too, whose address names the workspace otherwise', async () => {
+    route.path = '/kanban/chat/ws1/t1'
+    route.params = { workspaceId: 'ws1', taskId: 't1' }
+    const el = await mount()
+    await publish('task.deleted', { id: 't1', workspaceId: 'ws1' })
+
+    route.params = { workspaceId: 'ws2', taskId: 't1' }
+    await settle()
+
+    expect(getTask).toHaveBeenLastCalledWith('ws2', 't1')
+    expect(gone(el)).toBeNull()
+  })
+
   it('reads nothing again for another workspace address while the task is there', async () => {
     await mount()
 

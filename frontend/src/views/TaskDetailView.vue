@@ -1204,7 +1204,7 @@ const gone = ref(false);
 // Why the task could not be read, when the server has not answered with it yet.
 const failed = ref('');
 const goneCopy = computed(() => mode.value?.copy?.gone
-  || { title: 'Task not found', text: 'This task does not exist, or it was deleted.' });
+  || { title: 'Task not found', text: 'This task does not exist, or it was deleted or moved.' });
 const workspace = computed(() => (inMode.value
   ? modeWorkspace.value
   : workspaceStore.getWorkspace(workspaceId.value) || localWorkspace.value));
@@ -2125,7 +2125,7 @@ async function load() {
 }
 
 // A task moved to another workspace is opened there under the same id.
-watch(() => route.params.id, () => { if (gone.value) load(); });
+watch(workspaceId, () => { if (gone.value) load(); });
 
 // Automatically reload task when route param changes (important for nested routes)
 watch(() => route.params.taskId, (newTaskId, oldTaskId) => {
