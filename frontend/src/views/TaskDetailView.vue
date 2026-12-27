@@ -822,7 +822,7 @@
         <template v-if="agentAsking">
           <span class="w-1.5 h-1.5 rounded-full bg-yellow-500 dark:bg-yellow-400 animate-pulse" aria-hidden="true"></span>
           <span class="shrink-0">{{ workingAgent }} is waiting for you in its terminal · {{ busyElapsed }}</span>
-          <RouterLink v-if="askingTerminalPath" :to="askingTerminalPath" data-testid="agent-asking-terminal"
+          <RouterLink v-if="terminalQuestionPath || askingTerminalPath" :to="terminalQuestionPath || askingTerminalPath" data-testid="agent-asking-terminal"
                       class="shrink-0 underline underline-offset-2 hover:text-yellow-700 dark:hover:text-yellow-300 transition-colors">Open terminal</RouterLink>
         </template>
         <template v-else>
@@ -1672,7 +1672,11 @@ const { to: askingTerminalPath } = useWorkspaceTerminal({
   workspaceId: computed(() => (agentAsking.value ? workspaceId.value : null)),
   fetchWorkspaceSession: (id) => api.fetchWorkspaceSession(id),
 });
-const { question: terminalQuestion } = useTerminalText({ workspaceId, asking: agentAsking });
+const { question: terminalQuestion, questionPath: terminalQuestionPath } = useTerminalText({ workspaceId, asking: agentAsking });
+// The workspace says it itself while this task does not.
+const emit = defineEmits(['shows-question']);
+watch(agentAsking, (shows) => emit('shows-question', shows), { immediate: true });
+onUnmounted(() => emit('shows-question', false));
 const busyClock = ref(Date.now());
 const busyFallbackStart = ref(Date.now());
 // On appearing only, and scrolled into view: it sits below the last message,

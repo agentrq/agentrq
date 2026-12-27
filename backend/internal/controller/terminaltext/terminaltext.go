@@ -92,7 +92,7 @@ func (s *Store) Asking(ctx context.Context, userID, machineID, sessionID int64, 
 	if s == nil {
 		return
 	}
-	question = clean(question, questionLines, questionBytes, false)
+	question = clean(question, questionLines, questionBytes)
 	if question == "" {
 		s.Answered(machineID, sessionID)
 		return
@@ -109,7 +109,7 @@ func (s *Store) Screen(ctx context.Context, userID, machineID, sessionID int64, 
 	if s == nil {
 		return
 	}
-	text = clean(text, screenLines, screenBytes, true)
+	text = clean(text, screenLines, screenBytes)
 	if text == "" {
 		return
 	}
@@ -163,10 +163,11 @@ func (s *Store) Close() {
 	}
 }
 
-// OfWorkspace is what userID may read of a workspace's terminals: a waiting
-// question, and the newest last screen. Only what this server holds: the
+// OfWorkspace is what userID may read of a workspace's terminals: the newest
+// session's waiting question, and the newest last screen; of one machine's
+// terminals alone unless machineID is zero. Only what this server holds: the
 // server with the machine's connection.
-func (s *Store) OfWorkspace(ctx context.Context, userID, workspaceID int64) entity.TerminalText {
+func (s *Store) OfWorkspace(ctx context.Context, userID, workspaceID, machineID int64) entity.TerminalText {
 	var out entity.TerminalText
 	if s == nil {
 		return out
@@ -175,7 +176,7 @@ func (s *Store) OfWorkspace(ctx context.Context, userID, workspaceID int64) enti
 	mine := map[int64]held{}
 	for id := range s.held {
 		s.expireLocked(id)
-		if h, ok := s.held[id]; ok && h.userID == userID && h.workspaceID == workspaceID {
+		if h, ok := s.held[id]; ok && h.userID == userID && h.workspaceID == workspaceID && (machineID == 0 || h.machineID == machineID) {
 			mine[id] = *h
 		}
 	}
@@ -189,7 +190,7 @@ func (s *Store) OfWorkspace(ctx context.Context, userID, workspaceID int64) enti
 			}
 			continue
 		}
-		if h.question != "" && live {
+		if h.question != "" && live && id > out.QuestionSessionID {
 			out.QuestionSessionID, out.Question = id, h.question
 		}
 		if h.screen != "" && h.screenAt.After(out.ScreenAt) {
@@ -358,7 +359,7 @@ func (s *Store) capScreensLocked(userID int64) {
 
 // clean keeps only what prints of text, at most maxLines lines and maxBytes
 // bytes: the last of them with fromEnd, else the first.
-func clean(text string, maxLines, maxBytes int, fromEnd bool) string {
+func clean(text string, maxLines, maxBytes int) string {
 	text = strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n':
@@ -371,21 +372,10 @@ func clean(text string, maxLines, maxBytes int, fromEnd bool) string {
 		return -1
 	}, text)
 	lines := strings.Split(strings.Trim(text, "\n"), "\n")
-	if len(lines) > maxLines {
-		if fromEnd {
-			lines = lines[len(lines)-maxLines:]
-		} else {
-			lines = lines[:maxLines]
-		}
-	}
-	text = strings.Join(lines, "\n")
+	// The end is kept: of a question, its choices.
+	text = strings.Join(lines[max(0, len(lines)-maxLines):], "\n")
 	if len(text) > maxBytes {
-		if fromEnd {
-			text = text[len(text)-maxBytes:]
-		} else {
-			text = text[:maxBytes]
-		}
-		text = strings.ToValidUTF8(text, "")
+		text = strings.ToValidUTF8(text[len(text)-maxBytes:], "")
 	}
 	return strings.TrimRight(text, " \n")
 }

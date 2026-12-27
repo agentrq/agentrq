@@ -12,7 +12,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
-const opened = vi.hoisted(() => ({ taskId: undefined }))
+const opened = vi.hoisted(() => ({ taskId: undefined, shows: false }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: 'ws1', taskId: opened.taskId }, path: '/workspaces/ws1', query: {} }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -59,7 +59,11 @@ async function mount(asking) {
   setActivePinia(pinia)
   app = createApp({ render: () => h(WorkspaceDetailView) })
   app.use(pinia)
-  app.component('RouterView', stub)
+  // The open task, which says whether it shows the question itself.
+  app.component('RouterView', {
+    emits: ['shows-question'],
+    setup: (_, { emit }) => { if (opened.shows) emit('shows-question', true); return () => null },
+  })
   app.component('RouterLink', stub)
   app.directive('click-outside', {})
   app.mount(el)
@@ -120,17 +124,27 @@ describe('a question waiting in the agent\'s terminal', () => {
 
 describe('the question\'s text', () => {
   const text = () => el.querySelector('[data-testid="terminal-question-text"]')
-  afterEach(() => { opened.taskId = undefined })
+  afterEach(() => { opened.taskId = undefined; opened.shows = false })
 
   it('is shown at the workspace', async () => {
     await mount(true)
     expect(text().textContent).toBe('Do you want to proceed?')
   })
 
-  it('is left to the open task, which says it itself', async () => {
-    opened.taskId = 't1'
+  it('is left to an open task that says it itself', async () => {
+    Object.assign(opened, { taskId: 't1', shows: true })
     await mount(true)
     expect(el.querySelector('[data-testid="terminal-question"]')).toBeNull()
+  })
+})
+
+describe('the question beside an open task that does not show it', () => {
+  afterEach(() => { opened.taskId = undefined })
+
+  it('stays at the workspace', async () => {
+    opened.taskId = 't1'
+    await mount(true)
+    expect(el.querySelector('[data-testid="terminal-question-text"]').textContent).toBe('Do you want to proceed?')
   })
 })
 

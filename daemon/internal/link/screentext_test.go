@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -89,5 +91,88 @@ func TestOnlyTheLastClosedScreensAreKept(t *testing.T) {
 	// Taken once, and nothing for a session never seen.
 	if s.lastScreen(endedScreens+2) != "" || s.lastScreen(999) != "" {
 		t.Error("a screen was handed out twice")
+	}
+}
+
+// A launch still reports to the connection it began on, which a reconnect has
+// closed: its end and last screen go to the one the link holds now.
+func TestAnEndIsReportedOnTheConnectionHeldNow(t *testing.T) {
+	now := &Conn{out: make(chan []byte, 4), done: make(chan struct{})}
+	was := &Conn{out: make(chan []byte, 4), done: make(chan struct{}),
+		live:       func() *Conn { return now },
+		lastScreen: func(uint64) string { return "from the old one" }}
+	now.lastScreen = func(uint64) string { return "bye" }
+	close(was.done)
+	if err := was.ReportSessionState(wire.SessionState{SessionID: 9, State: "exited"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(now.out) != 2 || len(was.out) != 0 {
+		t.Fatalf("sent %d on the new connection, %d on the old", len(now.out), len(was.out))
+	}
+	// Between connections there is none to send on.
+	was.live = func() *Conn { return nil }
+	if err := was.ReportSessionState(wire.SessionState{SessionID: 9, State: "exited"}); err == nil {
+		t.Error("sent on a closed connection")
+	}
+}
+
+// Two reports of one end: neither state passes the screen.
+func TestTheSecondReportOfAnEndWaitsForTheScreen(t *testing.T) {
+	taken := make(chan struct{})
+	give := make(chan string)
+	first := true
+	var mu sync.Mutex
+	c := &Conn{out: make(chan []byte, 8), done: make(chan struct{})}
+	c.lastScreen = func(uint64) string {
+		mu.Lock()
+		mine := first
+		first = false
+		mu.Unlock()
+		if !mine {
+			return ""
+		}
+		close(taken)
+		return <-give
+	}
+	end := func(done *sync.WaitGroup) {
+		done.Go(func() { _ = c.ReportSessionState(wire.SessionState{SessionID: 9, State: "killed"}) })
+	}
+	var both sync.WaitGroup
+	end(&both)
+	<-taken
+	end(&both)
+	time.Sleep(20 * time.Millisecond)
+	if len(c.out) != 0 {
+		t.Error("an end was said before the screen")
+	}
+	give <- "bye"
+	both.Wait()
+	f, err := wire.Decode(<-c.out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctl, err := wire.ParseControl(f); err != nil || ctl.Op != wire.OpSessionScreen {
+		t.Errorf("first sent %v %v", ctl.Op, err)
+	}
+}
+
+func TestAChangedQuestionIsNotSentEverySecond(t *testing.T) {
+	q := func(text string) said { return said{asking: true, question: text} }
+	for _, c := range []struct {
+		was, now said
+		known    bool
+		since    time.Duration
+		want     bool
+	}{
+		{said{}, said{}, false, 0, true},
+		{q("a"), q("a"), true, time.Hour, false},
+		{q("a"), q("b"), true, time.Second, false},
+		{q("a"), q("b"), true, rewordAfter, true},
+		{q("a"), said{}, true, 0, true},
+		{said{}, q("a"), true, 0, true},
+	} {
+		if got := worthTelling(c.was, c.known, c.now, c.since); got != c.want {
+			t.Errorf("worthTelling(%+v, %v, %+v, %v) = %v", c.was, c.known, c.now, c.since, got)
+		}
 	}
 }

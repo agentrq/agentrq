@@ -55,6 +55,10 @@ type Conn struct {
 
 	// lastScreen is what a session's terminal showed last; nil for none.
 	lastScreen func(id uint64) string
+	// live is the link's connection now, nil between connections.
+	live func() *Conn
+	// ending keeps a session's last screen ahead of every report of its end.
+	ending sync.Mutex
 
 	pingEvery time.Duration
 }
@@ -100,13 +104,35 @@ func (c *Conn) Send(f wire.Frame) error {
 
 // ReportSessionState sends a state change, satisfying supervisor.Reporter.
 func (c *Conn) ReportSessionState(st wire.SessionState) error {
-	// The screen goes first: the backend forgets a session on hearing it ended.
-	if supervisor.State(st.State).Terminal() && c.lastScreen != nil {
-		if text := c.lastScreen(st.SessionID); text != "" {
-			_ = c.Control(wire.Control{Op: wire.OpSessionScreen, Body: mustJSON(wire.SessionScreen{SessionID: st.SessionID, Text: text})})
+	// A launch reports its session's end on the connection it began on, which
+	// a reconnect has since replaced.
+	if c.live != nil && c.closed() {
+		if now := c.live(); now != nil {
+			c = now
+		}
+	}
+	if supervisor.State(st.State).Terminal() {
+		// A kill and the exit both report one end. The second waits, or its
+		// report could pass the screen the first is sending.
+		c.ending.Lock()
+		defer c.ending.Unlock()
+		// The screen goes first: the backend forgets a session on hearing it ended.
+		if c.lastScreen != nil {
+			if text := c.lastScreen(st.SessionID); text != "" {
+				_ = c.Control(wire.Control{Op: wire.OpSessionScreen, Body: mustJSON(wire.SessionScreen{SessionID: st.SessionID, Text: text})})
+			}
 		}
 	}
 	return c.Control(wire.Control{Op: wire.OpSessionState, Body: mustJSON(st)})
+}
+
+func (c *Conn) closed() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // Control sends a control message.

@@ -40,11 +40,12 @@ describe('useTerminalText', () => {
   })
 
   it('shows the question while it waits, and asks again', async () => {
-    api.getTerminalText.mockResolvedValue({ question: 'Proceed?' })
+    api.getTerminalText.mockResolvedValue({ question: 'Proceed?', questionSessionId: 'sA' })
     const asking = ref(true)
     const t = use({ workspaceId: ref('w'), asking })
     await flush()
     expect(t.question.value).toBe('Proceed?')
+    expect(t.questionPath.value).toBe('/sessions/sA')
     expect(t.screen.value).toBe('')
     // Gone at the server, as when the right to it is lost: gone here too.
     api.getTerminalText.mockResolvedValue({})
@@ -64,13 +65,40 @@ describe('useTerminalText', () => {
     await flush()
     expect(t.screen.value).toBe('')
     api.getTerminalText.mockResolvedValue({ screen: 'bye', screenAt: '2026-01-01T10:00:00Z' })
-    await vi.advanceTimersByTimeAsync(AFTER_STOP)
+    await vi.advanceTimersByTimeAsync(AFTER_STOP[0])
     expect(t.screen.value).toBe('bye')
     expect(t.screenAt.value).toBe('2026-01-01T10:00:00Z')
     api.getTerminalText.mockResolvedValue({})
     await vi.advanceTimersByTimeAsync(SCREEN_POLL)
     expect(t.screen.value).toBe('')
     expect(t.screenAt.value).toBe(null)
+  })
+
+  it('looks for a late last screen a few times, then stops', async () => {
+    const connected = ref(true)
+    use({ workspaceId: ref('w'), asking: ref(false), connected })
+    connected.value = false
+    await flush()
+    api.getTerminalText.mockClear()
+    for (const wait of AFTER_STOP) await vi.advanceTimersByTimeAsync(wait)
+    expect(api.getTerminalText).toHaveBeenCalledTimes(AFTER_STOP.length)
+    await vi.advanceTimersByTimeAsync(SCREEN_POLL * 3)
+    expect(api.getTerminalText).toHaveBeenCalledTimes(AFTER_STOP.length)
+  })
+
+  it('keeps what it shows while the server does not answer, not once it refuses', async () => {
+    api.getTerminalText.mockResolvedValue({ screen: 'bye' })
+    const t = use({ workspaceId: ref('w'), asking: ref(false), connected: ref(false) })
+    await flush()
+    api.getTerminalText.mockRejectedValue(Object.assign(new Error('bad gateway'), { status: 502 }))
+    await vi.advanceTimersByTimeAsync(SCREEN_POLL)
+    expect(t.screen.value).toBe('bye')
+    api.getTerminalText.mockRejectedValue(new Error('offline'))
+    await vi.advanceTimersByTimeAsync(SCREEN_POLL)
+    expect(t.screen.value).toBe('bye')
+    api.getTerminalText.mockRejectedValue(Object.assign(new Error('no'), { status: 403 }))
+    await vi.advanceTimersByTimeAsync(SCREEN_POLL)
+    expect(t.screen.value).toBe('')
   })
 
   it('drops what a refused or late answer would show', async () => {
@@ -84,7 +112,17 @@ describe('useTerminalText', () => {
     first({ question: 'of one' })
     await flush()
     expect(t.question.value).toBe('')
-    api.getTerminalText.mockRejectedValue(new Error('403'))
+    expect(t.questionPath.value).toBe('')
+    // A late failure of an earlier read is as stale as a late answer.
+    let fail
+    api.getTerminalText.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+    workspaceId.value = 'late'
+    await flush()
+    workspaceId.value = 'two'
+    await flush()
+    fail(new Error('offline'))
+    await flush()
+    api.getTerminalText.mockRejectedValue(Object.assign(new Error('no'), { status: 403 }))
     workspaceId.value = 'three'
     await flush()
     expect(t.question.value).toBe('')

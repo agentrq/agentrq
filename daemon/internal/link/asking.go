@@ -17,6 +17,9 @@ import (
 var (
 	askingAfter = 5 * time.Second
 	askingPoll  = time.Second
+	// rewordAfter is how soon a waiting question's changed text is sent again:
+	// a dialog that redraws itself must not be sent every second.
+	rewordAfter = 5 * time.Second
 )
 
 // said is what the backend was last told about one session.
@@ -25,11 +28,10 @@ type said struct {
 	question string
 }
 
-// knownAs reports whether the backend was told just this about a session on
-// this connection.
-func knownAs(told map[uint64]said, id uint64, now said) bool {
-	was, ok := told[id]
-	return ok && was == now
+// worthTelling reports whether now is news to a backend told was, since ago,
+// on this connection.
+func worthTelling(was said, known bool, now said, since time.Duration) bool {
+	return !known || was.asking != now.asking || was.question != now.question && since >= rewordAfter
 }
 
 // watchQuestions tells the backend when a session's agent has shown a question
@@ -41,8 +43,9 @@ func (l *Link) watchQuestions(ctx context.Context, conn *Conn) {
 	defer tick.Stop()
 	since := map[uint64]time.Time{}
 	told := map[uint64]said{}
+	toldAt := map[uint64]time.Time{}
 	tell := func(id uint64, what said) {
-		told[id] = what
+		told[id], toldAt[id] = what, time.Now()
 		if err := conn.Control(wire.Control{Op: wire.OpSessionAsking, Body: mustJSON(wire.SessionAsking{SessionID: id, Asking: what.asking, Question: what.question})}); err != nil {
 			l.Log.Debug("could not say whether a session is asking", "session", id, "error", err)
 		}
@@ -70,7 +73,7 @@ func (l *Link) watchQuestions(ctx context.Context, conn *Conn) {
 			if what.asking {
 				what.question = p.Screen.Question()
 			}
-			if !knownAs(told, id, what) {
+			if was, known := told[id]; worthTelling(was, known, what, now.Sub(toldAt[id])) {
 				tell(id, what)
 			}
 		}
@@ -82,6 +85,7 @@ func (l *Link) watchQuestions(ctx context.Context, conn *Conn) {
 				tell(id, said{})
 			}
 			delete(told, id)
+			delete(toldAt, id)
 			delete(since, id)
 		}
 	}

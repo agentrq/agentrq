@@ -23,7 +23,7 @@ func (h *handler) getTerminalText() fiber.Handler {
 
 		text := h.terminalTexts.OfWorkspace(ctx,
 			monoflake.IDFromBase62(c.Locals("user_id").(string)).Int64(),
-			monoflake.IDFromBase62(c.Params("id")).Int64())
+			monoflake.IDFromBase62(c.Params("id")).Int64(), 0)
 		return c.Send(mapper.FromTerminalTextEntityToHTTPResponse(text))
 	}
 }

@@ -13,11 +13,13 @@
 
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import * as api from '../api'
+import { terminalPath } from './useTerminalView'
 
 export const ASKING_POLL = 10_000
 export const SCREEN_POLL = 30_000
-// The last screen can arrive a moment after the agent is seen gone.
-export const AFTER_STOP = 3_000
+// The last screen can arrive after the agent is seen gone: looked for again
+// after each of these.
+export const AFTER_STOP = [3_000, 10_000, 30_000]
 
 /**
  * @param {object} deps refs: `workspaceId`, `asking` (a question waits in the
@@ -36,7 +38,7 @@ export function useTerminalText({
 
   const stopped = () => connected !== undefined && connected.value === false
 
-  async function load(again = 0) {
+  async function load(later = []) {
     clearTimeout(timer)
     const mine = ++run
     const id = workspaceId.value
@@ -45,15 +47,21 @@ export function useTerminalText({
       return
     }
     let got = {}
+    let away = false
     try {
       got = (await getTerminalText(id)) || {}
-    } catch {
-      // Nothing to show: the page still says where the question waits.
+    } catch (err) {
+      // A refusal takes the text with it; a server that did not answer says
+      // nothing about it.
+      away = !(err?.status >= 400 && err.status < 500)
+      if (away && mine === run) got = text.value
     }
     if (mine !== run) return
     text.value = got
-    const wait = asking.value ? ASKING_POLL : got.screen ? SCREEN_POLL : again
-    if (wait) timer = setTimeout(load, wait)
+    let [wait, ...rest] = later
+    if (asking.value) wait = ASKING_POLL
+    else if (got.screen || away) wait = SCREEN_POLL
+    if (wait) timer = setTimeout(() => load(rest), wait)
   }
 
   watch(
@@ -61,7 +69,7 @@ export function useTerminalText({
     ([id, , up], [wasId, , wasUp] = []) => {
       // Never one workspace's text under another's name.
       if (id !== wasId) text.value = {}
-      load(wasUp === true && up === false ? AFTER_STOP : 0)
+      load(wasUp === true && up === false ? AFTER_STOP : [])
     },
     { immediate: true },
   )
@@ -75,5 +83,8 @@ export function useTerminalText({
   const screen = computed(() => (stopped() ? text.value.screen || '' : ''))
   const screenAt = computed(() => (screen.value ? text.value.screenAt : null))
 
-  return { question, screen, screenAt }
+  // The terminal the shown question waits in.
+  const questionPath = computed(() => (question.value ? terminalPath({ id: text.value.questionSessionId }) : ''))
+
+  return { question, questionPath, screen, screenAt }
 }

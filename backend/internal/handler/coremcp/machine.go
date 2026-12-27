@@ -54,7 +54,7 @@ func (s *WorkspaceServer) handleListMachines(ctx context.Context, req *mcp.CallT
 	for i := range res.Machines {
 		for j := range res.Machines[i].Agents {
 			a := &res.Machines[i].Agents[j]
-			a.Terminal = s.agentTerminal(ctx, getUserID(ctx), parseID(a.WorkspaceID), false)
+			a.Terminal = s.agentTerminal(ctx, getUserID(ctx), parseID(a.WorkspaceID), parseID(a.MachineID), false)
 		}
 	}
 	return jsonResponse(res), nil, nil

@@ -169,6 +169,12 @@ func (l *Link) once(ctx context.Context) error {
 
 	conn := newConn(ws, l.PingEvery)
 	conn.lastScreen = l.streams.lastScreen
+	conn.live = func() *Conn {
+		if live := l.current(); live != nil {
+			return live.conn
+		}
+		return nil
+	}
 	defer func() {
 		l.setLive(nil)
 		_ = conn.Close()
