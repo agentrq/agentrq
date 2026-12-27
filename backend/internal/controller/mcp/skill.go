@@ -97,7 +97,7 @@ func (r *SkillRefusal) Error() string { return r.Message }
 // SearchSkillsParams is the input to the searchSkills tool. Every field is
 // optional.
 type SearchSkillsParams struct {
-	Q      string `json:"q,omitempty" jsonschema:"Text to find in a skill's name or description, ignoring case; at least 3 characters. Leave it out to list every skill."`
+	Q      string `json:"q,omitempty" jsonschema:"Text to find in a skill's name or description, ignoring case; 3 to 256 characters. Leave it out to list every skill."`
 	Limit  int    `json:"limit,omitempty" jsonschema:"How many skills to return, at most 100. Leave it out to return every match."`
 	Offset int    `json:"offset,omitempty" jsonschema:"How many matches to skip, for the next page."`
 }

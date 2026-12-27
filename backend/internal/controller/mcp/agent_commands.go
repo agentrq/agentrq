@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 )
 
 // HandleAgentCommands records the slash commands a session reports it offers.
@@ -52,7 +53,7 @@ func (ps *WorkspaceServer) HandleAgentCommands(ctx context.Context, sessionID st
 	ps.agentCommandsMu.Unlock()
 
 	zlog.Debug().
-		Str("session_id", sessionID).
+		Str("session_id", svclog.Mark(sessionID)).
 		Int("commands", len(p.Commands)).
 		Bool("changed", changed).
 		Msg("recorded the slash commands the agent offers")

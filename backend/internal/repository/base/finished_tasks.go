@@ -61,11 +61,22 @@ func messageEdited(tx *gorm.DB, taskID int64) error {
 		UpdateColumn("updated_at", now).Error
 }
 
-// CountFinishedTasks counts the user's finished tasks untouched since before.
-func (r *repository) CountFinishedTasks(ctx context.Context, userID int64, before time.Time) (int64, error) {
+// CountFinishedTasks counts the user's finished tasks untouched since before,
+// but for those of except, each named once.
+func (r *repository) CountFinishedTasks(ctx context.Context, userID int64, before time.Time, except []int64) (int64, error) {
 	var n int64
-	err := finishedTasks(r.conn(ctx), userID, before).Count(&n).Error
-	return n, err
+	if err := finishedTasks(r.conn(ctx), userID, before).Count(&n).Error; err != nil {
+		return 0, err
+	}
+	for some := range slices.Chunk(except, fileNamerBatch) {
+		var m int64
+		if err := finishedTasks(r.conn(ctx), userID, before).Where("tasks.id IN ?", some).Count(&m).Error; err != nil {
+			return 0, err
+		}
+		n -= m
+	}
+	// One of them may have been finished between the two.
+	return max(n, 0), nil
 }
 
 // ListFinishedTasks returns up to limit of the user's finished tasks untouched
@@ -79,12 +90,21 @@ func (r *repository) ListFinishedTasks(ctx context.Context, userID int64, before
 
 // DeleteFinishedTask is DeleteTask for a task that is still finished and
 // untouched since before, read again once nobody can touch it; ErrNotFound,
-// and nothing deleted, for any other, or one somebody is touching.
-func (r *repository) DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time) ([]model.TaskAttachment, error) {
+// and nothing deleted, for any other, or one somebody is touching. docs is the
+// stamp the caller found no doc showing its files at: ErrDocsChanged when it is
+// another by now, as a doc may have been saved while this waited its turn.
+func (r *repository) DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time, docs model.DocsStamp) ([]model.TaskAttachment, error) {
 	var files []model.TaskAttachment
 	err := r.change(ctx, func(tx *gorm.DB) (err error) {
 		if err := heldFinishedTask(tx, workspaceID, taskID, userID, before); err != nil {
 			return err
+		}
+		now, err := docsStamp(tx)
+		if err != nil {
+			return err
+		}
+		if now != docs {
+			return ErrDocsChanged
 		}
 		files, err = deleteTask(tx, workspaceID, taskID, userID)
 		return err

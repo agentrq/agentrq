@@ -299,13 +299,6 @@ const publishedKey = computed(() => blocks.value?.find((b) => b.key === AUTH)?.p
 /** Those this instance made anew at its start. */
 const renewed = computed(() => (blocks.value?.find((b) => b.key === AUTH)?.secretsRenewed ?? []).filter((s) => s in SECRETS))
 
-// A reason goes with the edits it is for: saved, cancelled, or put back by hand
-// and left so. A password emptied to type it again is as stored for a moment.
-function dropReasons() {
-  for (const t of navTabs.value) if (!t.dirty) delete reasons[t.id]
-}
-const moved = onNextField(dropReasons)
-
 /**
  * What is saved and not used until a restart, by the server that answered:
  * the settings' paths, for the mark beside each, and their tabs, for the title.
@@ -318,6 +311,13 @@ const waitingNote = computed(() => {
   if (!tabs.length) return ''
   return `${clusterShown.value ? 'This instance waits' : 'Waiting'} for a restart: ${tabs.join(', ')}`
 })
+
+// A reason goes with the edits it is for: saved, cancelled, or put back by hand
+// and left so. A password emptied to type it again is as stored for a moment.
+function dropReasons() {
+  for (const t of navTabs.value) if (!t.dirty) delete reasons[t.id]
+}
+const moved = onNextField(dropReasons)
 
 const unsaved = computed(() => navTabs.value.some((t) => t.dirty))
 

@@ -15,6 +15,7 @@ import (
 
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 )
 
 // SentryConfig turns error reporting to Sentry on. Off by default.
@@ -25,6 +26,9 @@ type SentryConfig struct {
 
 // sentryFlushTimeout bounds how long shutdown waits for queued events.
 const sentryFlushTimeout = 2 * time.Second
+
+// sentryFiltered is what Sentry puts for a value it hid.
+const sentryFiltered = "[Filtered]"
 
 // sentryTransport replaces the HTTP transport in tests; nil sends to the DSN.
 var sentryTransport sentry.Transport
@@ -79,10 +83,30 @@ func startSentry(c SentryConfig, cfgSvc config.Service) error {
 		Environment:      cfgSvc.Env(),
 		AttachStacktrace: true,
 		Transport:        sentryTransport,
+		BeforeSend:       redactSentryRequest,
 	}); err != nil {
 		return fmt.Errorf("sentry.%w: %w", errDSNInvalid, err)
 	}
 	return nil
+}
+
+// redactSentryRequest leaves of a reported request only what a log may hold.
+// Sentry's own filter hides the names it knows; this one shows the names a log
+// lists.
+func redactSentryRequest(e *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+	r := e.Request
+	if r == nil {
+		return e
+	}
+	for name, value := range r.Headers {
+		// What Sentry already hid stays hidden.
+		if value != sentryFiltered {
+			r.Headers[name] = svclog.Header(name, value)
+		}
+	}
+	r.QueryString, r.Cookies, r.Data = "", "", ""
+	r.URL = svclog.URL(r.URL)
+	return e
 }
 
 // sentryFiber reports a Fiber handler's panic, then answers it 500 through

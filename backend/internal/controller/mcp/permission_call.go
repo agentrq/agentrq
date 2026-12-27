@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -344,7 +345,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		return false
 	}
 	if taskID == 0 {
-		zlog.Warn().Str("request_id", p.RequestID).Str("session_id", sessionID).Msg("could not relay permission request: no active task")
+		zlog.Warn().Str("request_id", p.RequestID).Str("session_id", svclog.Mark(sessionID)).Msg("could not relay permission request: no active task")
 		return false
 	}
 	if task, err := ps.getTask(ctx, taskID); err == nil {
@@ -356,7 +357,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 			return false
 		}
 	}
-	zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", sessionID).Msg("relaying permission request")
+	zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", svclog.Mark(sessionID)).Msg("relaying permission request")
 	if call.row == 0 {
 		call.row = ps.persistToolCall(ctx, taskID, p, "pending")
 	}

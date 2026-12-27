@@ -79,6 +79,14 @@ type Authenticator interface {
 	Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{}
 }
 
+// SessionCookie is the token to read of values, the `at` cookies a request
+// carries: see OwnCookie. It says nothing of who that is, or whether it holds:
+// ask an Authenticator.
+func SessionCookie(tokens TokenService, values []string) string {
+	// Not a method value, which would panic on no tokens before any check.
+	return OwnCookie(values, func(token string) (*Claims, error) { return tokens.ValidateSessionToken(token) })
+}
+
 type sessionAuthenticator struct{ tokens TokenService }
 
 // NewAuthenticator is the server's own Authenticator: it accepts a token
