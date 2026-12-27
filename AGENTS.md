@@ -167,6 +167,10 @@ area they belong to — while adding a route, or a single API call.
 - **SQL text is constant; values go through `?`.** Never paste request input
   into a query, an ORDER BY, a column or a table name. A test in the
   repository fails on SQL built at run time outside a short reviewed list.
+- **Paths are read the same way everywhere**: `service/server` refuses one
+  with "." or ".." segments or a "#", and any CONNECT, before any check or
+  route. A new public listener needs the same, or its checks and its router can
+  disagree.
 - **Host names are built and matched only in `service/hosts`**: the app's, the
   MCP servers', and the certificate's. A copy elsewhere is missed when the
   names change, and its requests are refused or sent to the wrong server.
@@ -195,7 +199,8 @@ area they belong to — while adding a route, or a single API call.
   `loadShell`, its end in `stopShell` (`App.vue`): one started on mount also
   runs on the login page. `test/shellRequests.test.js` counts the requests.
 - **A form left open sends only what was changed in it**, never the whole of
-  what it loaded, or Save puts back what changed elsewhere. A workspace setting
+  what it loaded, or Save puts back what changed elsewhere
+  (`useChangedElsewhere` does this for a form). A workspace setting
   goes in `settingsForm` and, as a pointer, in `view.WorkspaceChanges`; a
   server that sends no `updatesKeepOmitted` empties what it is not sent.
 - **Never introduce an absolute API URL in the frontend.** It addresses the API

@@ -62,6 +62,7 @@ const (
 	AccountWorkflowReplace      Action = "account.workflow.replace"
 	AccountWorkflowStepCreate   Action = "account.workflow.step.create"
 	AccountWorkflowStepDelete   Action = "account.workflow.step.delete"
+	AccountWorkflowStepUpdate   Action = "account.workflow.step.update"
 )
 
 // The Chrome extension and the sites it shares.
