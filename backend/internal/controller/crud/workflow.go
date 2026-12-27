@@ -233,14 +233,6 @@ func (c *controller) CreateWorkflowStep(ctx context.Context, req entity.CreateWo
 		}
 	}
 
-	existing, err := c.repository.ListWorkflowStepsByWorkflow(ctx, req.WorkflowID, uid)
-	if err != nil {
-		return nil, err
-	}
-	if wouldCreateCycle(existing, req.EventID, req.EmitEventID) {
-		return nil, ErrWorkflowCycle
-	}
-
 	now := time.Now()
 	m := model.WorkflowStep{
 		ID:               c.idgen.NextID(),
@@ -257,7 +249,14 @@ func (c *controller) CreateWorkflowStep(ctx context.Context, req entity.CreateWo
 		AllowAllCommands: req.AllowAllCommands,
 	}
 
-	created, err := c.repository.CreateWorkflowStep(ctx, m)
+	created, err := c.repository.CreateWorkflowStep(ctx, m, func(steps []model.WorkflowStep) error {
+		// Against the steps as they are now: two saves at once would each
+		// pass against ones read before.
+		if wouldCreateCycle(steps, m.EventID, m.EmitEventID) {
+			return ErrWorkflowCycle
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -352,9 +351,18 @@ func (c *controller) UpdateWorkflowStep(ctx context.Context, req entity.UpdateWo
 		if slices.Contains(columns, "WorkspaceID") && now.WorkspaceID != s.WorkspaceID && !slices.Contains(columns, "AllowAllCommands") {
 			columns = append(columns, "AllowAllCommands")
 		}
-		// Turned on, it is for the workspace it was turned on for.
-		if s.AllowAllCommands && !prev.AllowAllCommands && !slices.Contains(columns, "WorkspaceID") {
-			columns = append(columns, "WorkspaceID")
+		// Handed over from whoever has it now, not only from whoever had it
+		// when read, it takes no allow-all along.
+		if slices.Contains(columns, "Assignee") && now.Assignee != s.Assignee && !slices.Contains(columns, "AllowAllCommands") {
+			columns = append(columns, "AllowAllCommands")
+		}
+		// Turned on, it is for the workspace and assignee it was turned on for.
+		if s.AllowAllCommands && !prev.AllowAllCommands {
+			for _, column := range []string{"WorkspaceID", "Assignee"} {
+				if !slices.Contains(columns, column) {
+					columns = append(columns, column)
+				}
+			}
 		}
 		return columns, nil
 	})

@@ -373,54 +373,76 @@ func TestAScheduledTaskChangeKeepsWhatItLeavesOut(t *testing.T) {
 	})
 }
 
-// Two steps changed at the same moment, each to fire what the other reacts to,
-// must not both be stored: the event would go round for ever.
-func TestTwoStepChangesAtOnceCloseNoLoop(t *testing.T) {
+// Two steps saved at the same moment, each to fire what the other reacts to,
+// must not both be stored: the event would go round for ever. Either may be a
+// step that is there or a new one.
+func TestStepsSavedAtOnceCloseNoLoop(t *testing.T) {
 	appOnSQLiteAndPostgres(t, func(t *testing.T, a *App, signIn func(*http.Request)) {
 		c := apitest.New(t, a.server.(http.Handler), signIn, "../../openapi.yaml")
 		f := madeFormThings(t, a, c)
 		steps := "/workflows/" + f.flow + "/steps"
-		made := func(event string) string {
+		made := func(event, emit string) string {
 			return steps + "/" + field(t, c.Expect(http.StatusCreated, http.MethodPost, steps, map[string]any{
-				"eventId": event, "workspaceId": f.workspace, "title": "step",
+				"eventId": event, "workspaceId": f.workspace, "title": "step", "emitEventId": emit,
 			}), "workflowStep.id")
 		}
-		first, second := made(f.start), made(f.next)
-		read := func() (loop bool) {
-			t.Helper()
-			var got view.ListWorkflowStepsResponse
-			if err := json.Unmarshal(c.Expect(http.StatusOK, http.MethodGet, steps, nil), &got); err != nil {
-				t.Fatal(err)
-			}
-			return got.WorkflowSteps[0].EmitEventID != "" && got.WorkflowSteps[1].EmitEventID != ""
-		}
 		// Sent without the checker, which two goroutines cannot share.
-		emit := func(path, event string) {
-			r := httptest.NewRequest(http.MethodPatch, "http://localhost/api/v1"+path, strings.NewReader(`{"emitEventId":"`+event+`"}`))
+		send := func(method, path, body string) {
+			r := httptest.NewRequest(method, "http://localhost/api/v1"+path, strings.NewReader(body))
 			r.Header.Set("Content-Type", "application/json")
 			signIn(r)
 			a.server.(http.Handler).ServeHTTP(httptest.NewRecorder(), r)
 		}
-		const rounds = 40
-		loops := 0
-		for range rounds {
-			var wg sync.WaitGroup
-			for path, event := range map[string]string{first: f.next, second: f.start} {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					emit(path, event)
-				}()
-			}
-			wg.Wait()
-			if read() {
-				loops++
-			}
-			c.Expect(http.StatusOK, http.MethodPatch, first, map[string]any{"emitEventId": ""})
-			c.Expect(http.StatusOK, http.MethodPatch, second, map[string]any{"emitEventId": ""})
+		// The two saves that make a step on event fire emit: a change to one
+		// that is there, or a new one.
+		change := func(event, emit string) func() {
+			path := made(event, "")
+			return func() { send(http.MethodPatch, path, `{"emitEventId":"`+emit+`"}`) }
 		}
-		if loops > 0 {
-			t.Fatalf("a loop was stored in %d of %d rounds", loops, rounds)
+		create := func(event, emit string) func() {
+			return func() {
+				send(http.MethodPost, steps, `{"eventId":"`+event+`","workspaceId":"`+f.workspace+`","title":"step","emitEventId":"`+emit+`"}`)
+			}
+		}
+		for _, tc := range []struct {
+			name        string
+			first, next func(event, emit string) func()
+		}{
+			{"two changes", change, change},
+			{"a change and a new step", change, create},
+			{"two new steps", create, create},
+		} {
+			const rounds = 40
+			loops := 0
+			for range rounds {
+				saves := []func(){tc.first(f.start, f.next), tc.next(f.next, f.start)}
+				var wg sync.WaitGroup
+				for _, save := range saves {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						save()
+					}()
+				}
+				wg.Wait()
+				var got view.ListWorkflowStepsResponse
+				if err := json.Unmarshal(c.Expect(http.StatusOK, http.MethodGet, steps, nil), &got); err != nil {
+					t.Fatal(err)
+				}
+				fired := map[string]bool{}
+				for _, s := range got.WorkflowSteps {
+					if s.EmitEventID != "" {
+						fired[s.EventID] = true
+					}
+					c.Expect(http.StatusNoContent, http.MethodDelete, steps+"/"+s.ID, nil)
+				}
+				if len(fired) == 2 {
+					loops++
+				}
+			}
+			if loops > 0 {
+				t.Errorf("%s: a loop was stored in %d of %d rounds", tc.name, loops, rounds)
+			}
 		}
 	})
 }

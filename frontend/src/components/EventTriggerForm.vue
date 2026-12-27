@@ -173,6 +173,10 @@ async function sendChanges() {
     const held = []
     if (form.allowAllCommands && !opened.allowAllCommands) held.push('target', 'assignee')
     if (form.target !== opened.target || form.assignee !== opened.assignee) held.push('allowAllCommands')
+    // A target takes none of how a task runs: what was changed of it here is
+    // not dropped without saying where the trigger now is.
+    const runs = ['assignee', 'allowAllCommands', 'emitEventId'].some((key) => form[key] !== opened[key])
+    if (runs && parseTarget(targetValue(trigger)).kind) held.push('target')
     const changed = changes(fieldsOf(trigger), held)
     if (!changed) {
       await nextTick()

@@ -55,7 +55,7 @@ const step = () => ({
 function answer(method, path, body) {
   const kept = server.keeps ? { updatesKeepOmitted: true } : {}
   const { keepOmitted, ...fields } = body ?? {}
-  if (path === '/workspaces/w1') return [{ workspace: { id: 'w1', name: 'backend' } }]
+  if (path === '/workspaces/w1') return [{ workspace: server.ws ?? { id: 'w1', name: 'backend' } }]
   if (path === '/workflows') return [{ workflows: [] }]
   if (path === '/workspaces/w1/tasks/k1') {
     if (!server.task) return [{ error: { message: 'not found' } }, 404]
@@ -163,7 +163,7 @@ async function mount(view, params) {
   document.body.append(el)
   const pinia = createPinia()
   setActivePinia(pinia)
-  useWorkspaceStore().workspaces = workspaces
+  useWorkspaceStore().workspaces = server.ws ? [server.ws] : workspaces
   const app = createApp({ render: () => h(view) })
   app.use(pinia)
   app.component('RouterLink', { props: ['to'], setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()) })
@@ -707,6 +707,21 @@ describe('the trigger form on its own, read again at each save', () => {
     expect(sends()).toEqual({ keepOmitted: true, emitEventId: '' })
   })
 
+  it.each([
+    ['who works on it', () => choose('trigger-assignee-human')],
+    ['the event it fires', () => set(q('trigger-emit'), 'ev2')],
+  ])('asks before dropping %s, changed here while the trigger moved to a target elsewhere', async (_, change) => {
+    const { saved, sends } = await form(trigger())
+    await change()
+    saved.trigger = carded()
+    await saveTrigger()
+    expect(clash('target').textContent).toContain('Roadmap')
+    expect(sends()).toBeUndefined()
+    await pressIn('target', 'Keep mine')
+    await saveTrigger()
+    expect(sends()).toMatchObject({ workspaceId: 'w1' })
+  })
+
   it('sends an older server a target\'s trigger whole', async () => {
     const { sends } = await form(carded(), { keeps: false })
     await set(body(), 'Mine')
@@ -854,6 +869,25 @@ describe('a scheduled task left open', () => {
     await segment('task-assignee-human')
     await saveTask()
     expect(sent).toEqual([put({ assignee: 'human', allowAllCommands: false, chosenAgent: '', chosenModel: '', chosenEffort: '', chosenMode: '' })])
+  })
+
+  it('asks before dropping a model picked for a task handed to a person elsewhere', async () => {
+    server.ws = {
+      id: 'w1', name: 'backend', agentConnected: true, agentClient: { name: 'codex-acp', title: 'Codex' },
+      agentModels: { configId: 'model', currentModel: 'gpt-5', canSet: true, models: [{ id: 'gpt-5', name: 'GPT-5' }, { id: 'gpt-5-mini', name: 'GPT-5 mini' }] },
+    }
+    await editTask()
+    await click(q('agent-picker-chip'))
+    await click(document.querySelector('[data-model="gpt-5-mini"]'))
+    await click(q('agent-picker-chip'))
+    server.task.assignee = 'human'
+    await saveTask()
+    expect(sent).toEqual([])
+    expect(toasts()).toEqual([])
+    expect(q('conflict-assignee').textContent).toContain('Assignee also changed somewhere else')
+    await click(button(q('conflict-assignee'), 'Keep mine'))
+    await saveTask()
+    expect(sent).toEqual([put({ assignee: 'agent', allowAllCommands: false, ...chosenAgent('gpt-5-mini') })])
   })
 
   it('takes away a schedule that was removed elsewhere, and says what each was', async () => {

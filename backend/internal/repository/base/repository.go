@@ -510,7 +510,7 @@ type Repository interface {
 	DeleteWorkflow(ctx context.Context, id int64, userID int64) error
 
 	// WorkflowSteps
-	CreateWorkflowStep(ctx context.Context, s model.WorkflowStep) (model.WorkflowStep, error)
+	CreateWorkflowStep(ctx context.Context, s model.WorkflowStep, check func(steps []model.WorkflowStep) error) (model.WorkflowStep, error)
 	ListWorkflowStepsByWorkflow(ctx context.Context, workflowID int64, userID int64) ([]model.WorkflowStep, error)
 	// ListWorkflowStepLinksByUser returns every step of an account's
 	// workflows with only its workflow, events and workspace read.
@@ -3593,9 +3593,18 @@ func holdWorkflow(tx *gorm.DB, id, userID int64) (model.Workflow, error) {
 	return w, err
 }
 
-func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowStep) (model.WorkflowStep, error) {
+// CreateWorkflowStep adds s to its workflow. check is given the workflow's
+// steps as stored, with the workflow held meanwhile, and may refuse.
+func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowStep, check func(steps []model.WorkflowStep) error) (model.WorkflowStep, error) {
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := holdWorkflow(tx, s.WorkflowID, s.UserID); err != nil {
+			return err
+		}
+		var steps []model.WorkflowStep
+		if err := tx.Where("workflow_id = ? AND user_id = ?", s.WorkflowID, s.UserID).Find(&steps).Error; err != nil {
+			return err
+		}
+		if err := check(steps); err != nil {
 			return err
 		}
 		return tx.Create(&s).Error
