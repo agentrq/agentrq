@@ -29,6 +29,22 @@ Postgres one, on a fresh database each run.
 
 Run some of the specs by naming them: `npx playwright test escape forks`.
 
+## In CI
+
+The **Browser tests** workflow (`.github/workflows/browser-tests.yml`) runs the
+whole suite on SQLite and on Postgres, side by side, for a pull request that
+touches the web app, the server or these tests, and for every push to `main`.
+
+- A failed test is tried once more. One that passes only then is listed as
+  **flaky**, and the run is still red: the second try starts in a new
+  workspace, which can hide a real fault.
+- A red run keeps `failed-sqlite` or `failed-postgres` for seven days, at the
+  bottom of its page: each failed test's screenshot and trace, and the
+  server's log. Open a trace with `npx playwright show-trace trace.zip`.
+- Anyone may download those files, so `.github/scripts/qa_artifacts.py` takes
+  the tokens out first. A test whose page showed a token has no pictures; its
+  trace still shows the page. If a token is left, nothing is kept.
+
 ## Add-ons' specs
 
 An add-on's repository runs its specs with this rig: its Playwright config

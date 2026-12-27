@@ -1,0 +1,129 @@
+name: Browser tests
+
+# qa/: the real web app against a real server, on SQLite and on Postgres.
+# A pull request from a fork runs it too, so it has no secrets and may only read.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - 'backend/**'
+      - 'qa/**'
+      # The server is built with the daemon's wire format, and the hook tests
+      # upload the built-in hooks.
+      - 'daemon/**'
+      - 'wasm-hooks/**'
+      - 'Makefile'
+      - '.github/scripts/qa_artifacts*.py'
+      - '.github/workflows/browser-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: SQLite
+            database: sqlite
+          - name: Postgres
+            database: postgres
+            image: postgres:18-alpine
+    services:
+      postgres:
+        # Empty for SQLite, which starts no service.
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: agentrq
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Use npm 12.2.0
+        run: npm install -g npm@12.2.0
+
+      - name: Install the web app's dependencies
+        run: npm ci
+        working-directory: frontend
+
+      - name: Install Playwright and its browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+        working-directory: qa
+
+      # The tag makes the server take the license keys in qa/lib/license.js.
+      - name: Build the server and the built-in hooks
+        run: |
+          (cd backend/cmd/server && go build -tags agentrq_qa -o "$RUNNER_TEMP/agentrq-server" .)
+          make wasm-hooks
+
+      # Made here, so the log hides them and the clean-up below knows them.
+      - name: Make the run's own tokens
+        run: |
+          for name in QA_ROOT_TOKEN AGENTRQ_AUTH_JWT_SECRET AGENTRQ_SECRETS_ENCRYPTION_KEY; do
+            value=$(openssl rand -hex 16)
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
+
+      # A failed test is tried once more, to tell a flaky one from a broken
+      # one. Either fails the run: the second try gets a new workspace, which
+      # can hide a real fault.
+      - name: Run the browser tests
+        run: npx playwright test --reporter=list,github --retries=1 --fail-on-flaky-tests
+        working-directory: qa
+        env:
+          QA_BACKEND_CMD: ${{ runner.temp }}/agentrq-server 2>>${{ runner.temp }}/server.log
+          QA_WASM_HOOKS_BUILT: '1'
+          QA_POSTGRES_HOST: ${{ matrix.image && 'localhost' }}
+
+      # Anyone may download an artifact, and a trace holds every request.
+      - name: Take the tokens out of what the failed tests left
+        id: clean
+        if: failure()
+        run: |
+          python3 -m unittest discover -s .github/scripts -p 'qa_artifacts_test.py'
+          python3 .github/scripts/qa_artifacts.py qa/test-results "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/failed"
+
+      - name: Keep the screenshots, traces and the server's log
+        if: failure() && steps.clean.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-${{ matrix.database }}
+          path: ${{ runner.temp }}/failed
+          if-no-files-found: ignore
+          retention-days: 7
