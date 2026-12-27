@@ -230,13 +230,16 @@ func TestWorkspaceTools_StoreEveryOptionalField(t *testing.T) {
 		}
 		check(t, rec.updated, name)
 		// The rest is left as stored: nothing was read to be sent back.
-		want := entity.KeptSettings{AllowAllCommands: true, ClearContextDefault: true, InputSendDelaySeconds: true, WorkingDirectory: true}
+		// And so are the notification switches it did not name.
+		want := entity.KeptSettings{AllowAllCommands: true, ClearContextDefault: true, InputSendDelaySeconds: true, WorkingDirectory: true,
+			Notifications: entity.KeptNotifications{TaskStatusUpdated: true, TaskReceivedMessage: true, WorkspaceArchived: true, WorkspaceUnarchived: true, AgentNeedsInput: true}}
 		if rec.keep != want || rec.updated.ID != testWorkspace {
 			t.Errorf("asked to keep %+v of %d, want %+v", rec.keep, rec.updated.ID, want)
 		}
 		if res, _, _ = srv.handleUpdateWorkspace(authedContext(), nil, UpdateWorkspaceParams{ID: base62(testWorkspace)}); res.IsError {
 			t.Fatalf("update of nothing failed: %s", toolText(res))
 		}
+		want.Notifications = entity.KeptNotifications{}
 		if want.Name, want.Description, want.SelfLearningLoopNote = true, true, true; rec.keep != want {
 			t.Errorf("asked to keep %+v, want everything", rec.keep)
 		}

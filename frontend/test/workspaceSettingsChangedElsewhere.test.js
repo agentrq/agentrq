@@ -346,3 +346,60 @@ describe('against a server that does not keep what is left out', () => {
     })
   })
 })
+
+describe('reads that overlap', () => {
+  // Answers in the order asked for, or not.
+  function held() {
+    const answers = []
+    getWorkspace.mockImplementation(() => new Promise((resolve) => {
+      const workspace = structuredClone(server.workspace)
+      answers.push(() => resolve({ workspace, ...(server.keeps && { updatesKeepOmitted: true }) }))
+    }))
+    return answers
+  }
+
+  it('drops an answer older than what is shown', async () => {
+    await open()
+    const answers = held()
+    await changedElsewhere({ workingDirectory: '/srv/first' })
+    await changedElsewhere({ workingDirectory: '/srv/second' })
+    answers[1]()
+    answers[0]()
+    await settle()
+
+    expect(el.querySelector('#workingDirectory').value).toBe('/srv/second')
+  })
+
+  it('saves from its own read when a later one is still on its way', async () => {
+    server.keeps = false
+    await open()
+    await type('#workspaceMission', 'ship it')
+    const answers = held()
+    server.workspace.selfLearningLoopNote = 'newer note'
+    el.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    await changedElsewhere({})
+    answers[0]()
+    await settle()
+
+    expect(sent().selfLearningLoopNote).toBe('newer note')
+  })
+
+  it('says nothing when a read asked for by a change fails', async () => {
+    await open()
+    getWorkspace.mockRejectedValue(new Error('gone'))
+    await changedElsewhere({})
+
+    expect(toasts.value).toEqual([])
+  })
+
+  it('says why when the read before a save fails, and writes nothing', async () => {
+    await open()
+    await type('#workspaceMission', 'ship it')
+    getWorkspace.mockRejectedValue(new Error('gone'))
+    await save()
+
+    expect(updateWorkspace).not.toHaveBeenCalled()
+    expect(toasts.value.at(-1).message).toBe('Failed to save settings: gone')
+  })
+})

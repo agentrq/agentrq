@@ -1036,11 +1036,13 @@ function showSlack() {
   slackForm.value.channelName = slackConfig.value?.channelName || '';
 }
 
-// Reads overlap, and only the last one asked for is taken.
-let reads = 0;
+// Reads overlap: each is numbered, and an answer older than what the page
+// already shows is dropped.
+let asked = 0;
+let taken = 0;
 
 async function load() {
-  const seq = ++reads;
+  const seq = ++asked;
   const id = workspaceId.value;
   loading.value = true;
   workspace.value = null;
@@ -1053,7 +1055,8 @@ async function load() {
   voiceLanguage.value = localStorage.getItem(`stt_lang_${id}`) || 'auto';
   try {
     const res = await read(() => getWorkspace(id));
-    if (seq !== reads) return;
+    if (seq !== asked) return;
+    taken = seq;
     workspace.value = res.workspace;
     edits.show(res.workspace);
     showSlack();
@@ -1065,17 +1068,19 @@ async function load() {
     await refreshPushStatus();
     await refreshDesktopAlerts();
   } catch (err) {
-    if (seq !== reads) return;
+    if (seq !== asked) return;
     notifyError("Failed to load workspace settings: " + err.message);
     router.push('/');
   } finally {
-    if (seq === reads) loading.value = false;
+    if (seq === asked) loading.value = false;
   }
 }
 
 // A fresh read of the same workspace: what was not touched here shows what it
 // is now, and nothing typed is lost.
-function apply(fresh) {
+function apply(seq, fresh) {
+  if (seq <= taken) return;
+  taken = seq;
   workspace.value = fresh;
   edits.take(fresh);
   showSlack();
@@ -1084,10 +1089,10 @@ function apply(fresh) {
 // `quiet` says nothing of a failed read: Save reads again, and says why.
 async function refresh({ quiet = false } = {}) {
   if (loading.value) return;
-  const seq = ++reads;
+  const seq = ++asked;
   try {
     const res = await getWorkspace(workspaceId.value);
-    if (seq === reads) apply(res.workspace);
+    apply(seq, res.workspace);
   } catch (err) {
     if (!quiet) notifyError(err.message);
   }
@@ -1112,19 +1117,19 @@ async function save() {
   const id = workspaceId.value;
   try {
     // Read again first: a change that no event told of must not be put back.
-    const seq = ++reads;
+    const seq = ++asked;
     const fresh = await getWorkspace(id);
     if (id !== workspaceId.value) return;
-    if (seq === reads) apply(fresh.workspace);
+    apply(seq, fresh.workspace);
     if (clashes.value.length) return await goToClash(clashes.value[0]);
 
-    const changes = changesMade(form.value, was.value, fresh.workspace);
+    const changes = changesMade(form.value, was.value, workspace.value);
     const changed = Object.keys(changes).length > 0;
     if (changed) {
       const sent = edits.snapshot();
       // A server that does not say it keeps what is left out empties it
       // instead, so it is sent everything, as it was just read.
-      const body = fresh.updatesKeepOmitted ? changes : workspaceUpdatePayload(sent, fresh.workspace);
+      const body = fresh.updatesKeepOmitted ? changes : workspaceUpdatePayload(sent, workspace.value);
       const res = await updateWorkspace(id, body);
       workspaceStore.updateWorkspaceMetadata(res.workspace);
       if (id !== workspaceId.value) return;
@@ -1132,7 +1137,7 @@ async function save() {
       // in the answer read, such as the texts its agent gets instead, stays.
       workspace.value = { ...workspace.value, ...res.workspace };
       // A read asked for before this answer may predate the save.
-      reads++;
+      taken = asked;
       edits.accept(sent, res.workspace);
     }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/dberr"
@@ -265,7 +266,7 @@ type UpdateWorkspaceParams struct {
 	ID                   string         `json:"id" jsonschema:"Workspace ID (base62)."`
 	Name                 *string        `json:"name,omitempty" jsonschema:"A new name, in kebab-case."`
 	Description          *string        `json:"description,omitempty" jsonschema:"A new mission."`
-	NotificationSettings map[string]any `json:"notificationSettings,omitempty" jsonschema:"New notification settings, as the web app stores them."`
+	NotificationSettings map[string]any `json:"notificationSettings,omitempty" jsonschema:"Notification settings to change, as the web app stores them; one left out stays as it is."`
 	SelfLearningLoopNote *string        `json:"selfLearningLoopNote,omitempty" jsonschema:"A new self-learning note."`
 }
 
@@ -616,9 +617,9 @@ func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.Ca
 	}
 	if args.NotificationSettings != nil {
 		b, _ := json.Marshal(args.NotificationSettings)
-		var ns entity.NotificationSettings
-		if err := json.Unmarshal(b, &ns); err == nil {
-			workspace.NotificationSettings = &ns
+		var changes view.NotificationChanges
+		if err := json.Unmarshal(b, &changes); err == nil {
+			workspace.NotificationSettings, keep.Notifications = apiMapper.FromNotificationChangesViewToEntity(&changes)
 		}
 	}
 
