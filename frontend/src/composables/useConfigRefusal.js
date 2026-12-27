@@ -49,8 +49,9 @@ export function useConfigRefusal(draftOf) {
       return `${place}: ${named.message}`
     },
 
-    /** Goes to the field of the setting marked. */
+    /** Goes to the field of the setting marked, if one is. */
     async goTo() {
+      if (!refusal.value) return
       const { path } = refusal.value
       await nextTick()
       return goToField(`config-input-${path}`)
