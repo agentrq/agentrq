@@ -13,10 +13,12 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // registerAccountRoutes serves what holds in every workspace of an account:
@@ -47,7 +49,7 @@ func (h *handler) deleteAccount() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.PersonID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if err := h.crud.DeleteAccount(ctx, *rq); err != nil {
@@ -70,7 +72,7 @@ func (h *handler) exportAccountData() fiber.Handler {
 		name, _ := c.Locals("user_name").(string)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.ExportAccountData(ctx, entity.ExportAccountDataRequest{UserID: c.Locals("user_id").(string), Email: email, Name: name})
+		rs, err := h.crud.ExportAccountData(ctx, entity.ExportAccountDataRequest{UserID: signedin.PersonID(c), Email: email, Name: name})
 		var throttled *entity.AccountExportThrottled
 		if errors.As(err, &throttled) {
 			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(retryAfterSeconds(throttled.RetryAt, time.Now())))
@@ -103,7 +105,7 @@ func (h *handler) getAccountSettings() fiber.Handler {
 		c.Set(_headerContentType, _mimeJSON)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.GetAccountSettings(ctx, entity.GetAccountSettingsRequest{UserID: c.Locals("user_id").(string)})
+		rs, err := h.crud.GetAccountSettings(ctx, entity.GetAccountSettingsRequest{UserID: signedin.PersonID(c)})
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
@@ -121,7 +123,7 @@ func (h *handler) updateAccountSettings() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.PersonID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()

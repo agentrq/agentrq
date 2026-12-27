@@ -16,6 +16,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -41,7 +42,7 @@ func (h *handler) listAgentSignIn() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		out, err := h.launcher.SignInWays(ctx, agentlaunch.SignInWaysRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: c.Params("id"),
 			Agent:     strings.Clone(c.Query("agent")),
 		})
@@ -62,7 +63,7 @@ func (h *handler) saveAgentKey() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		out, err := h.launcher.SaveAgentKey(ctx, agentlaunch.SaveAgentKeyRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: c.Params("id"),
 			Agent:     payload.Agent,
 			Way:       payload.Way,
@@ -91,7 +92,7 @@ func (h *handler) startAgentSignIn() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		session, err := h.launcher.SignIn(ctx, agentlaunch.SignInRequest{
-			UserID:          c.Locals("user_id").(string),
+			UserID:          signedin.AccountID(c),
 			WorkspaceID:     c.Params("id"),
 			MachineID:       payload.MachineID,
 			Agent:           payload.Agent,

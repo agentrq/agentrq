@@ -9,14 +9,16 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/audit"
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 const (
@@ -59,7 +61,7 @@ func (h *handler) terminalTicket() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		// Scoped to the caller, and read before anything is minted: this is
 		// what decides whether they may watch this session at all. A ticket
@@ -111,7 +113,7 @@ func (h *handler) getSession() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.GetSession(ctx, entity.GetSessionRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			SessionID: c.Params("id"),
 		})
 		if err != nil {
@@ -131,7 +133,7 @@ func (h *handler) listSessions() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.ListSessions(ctx, entity.ListSessionsRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: c.Params("id"),
 		})
 		if err != nil {
@@ -158,7 +160,7 @@ func (h *handler) killSession() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		// Read first, scoped to the caller: this is what decides whether they
 		// may touch this session at all, and it also names the machine to send
