@@ -35,12 +35,29 @@ func (d database) Conn(context.Context) *gorm.DB { return d.db }
 func (database) Close(context.Context)           {}
 
 // daemon is a machine's socket whose agentrqd reports each agent it is asked
-// to stop as ended.
+// to stop as ended, unless it is frozen.
 type daemon struct {
 	mu      sync.Mutex
 	crud    crud.Controller
+	frozen  bool
 	started []uint64
 	stopped []uint64
+}
+
+// killed reports session id as ended.
+func (d *daemon) killed(id uint64) {
+	now := time.Now()
+	_ = d.crud.UpdateSessionState(context.Background(), entity.UpdateSessionStateRequest{
+		SessionID: monoflake.ID(int64(id)).String(), MachineID: 5,
+		Status: machinectrl.SessionKilled, EndedAt: &now,
+	})
+}
+
+// sent is how many starts and kills the daemon was sent.
+func (d *daemon) sent() (started, stopped int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.started), len(d.stopped)
 }
 
 func (d *daemon) Send(f wire.Frame) error {
@@ -59,23 +76,46 @@ func (d *daemon) Send(f wire.Frame) error {
 		var k wire.KillSession
 		_ = json.Unmarshal(c.Body, &k)
 		d.stopped = append(d.stopped, k.SessionID)
-		go func() {
-			now := time.Now()
-			_ = d.crud.UpdateSessionState(context.Background(), entity.UpdateSessionStateRequest{
-				SessionID: monoflake.ID(int64(k.SessionID)).String(), MachineID: 5,
-				Status: machinectrl.SessionKilled, EndedAt: &now,
-			})
-		}()
+		if !d.frozen {
+			go d.killed(k.SessionID)
+		}
 	}
 	return nil
 }
 
 func (d *daemon) Close() error { return nil }
 
-// An organization over its limit of agents, on a database with the server's
-// own controller and repository under an add-on's hook: stopping an agent and
-// launching it again is refused, and restarting it is not.
-func TestRestart_OverTheLimit(t *testing.T) {
+var overLimit = &addon.Refusal{Status: http.StatusForbidden, Message: "Your organization has reached its limit of active agents."}
+
+// rig is two server instances of one database, with the server's own
+// controller and repository under an add-on's limit of agents, and a machine.
+type rig struct {
+	t        *testing.T
+	db       *gorm.DB
+	userID   string
+	limit    int64
+	asked    int
+	crud     crud.Controller
+	agent    *daemon
+	one, two *Launcher
+}
+
+func (r *rig) launch(workspace int64) (string, error) {
+	res, err := r.one.Launch(r.t.Context(), Request{UserID: r.userID, WorkspaceID: monoflake.ID(workspace).String(), MachineID: machine5, Kind: "claude-code"})
+	if err != nil {
+		return "", err
+	}
+	return res.Session.ID, nil
+}
+
+// running is how many agents fill a place.
+func (r *rig) running() (n int64) {
+	r.db.Model(&model.Session{}).Where("status IN ?", []string{"starting", "running"}).Count(&n)
+	return n
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "t.db")+"?_pragma=busy_timeout(5000)&_txlock=immediate"), &gorm.Config{TranslateError: true})
 	if err != nil {
 		t.Fatal(err)
@@ -95,16 +135,15 @@ func TestRestart_OverTheLimit(t *testing.T) {
 		}
 	}
 
-	limit, asked := int64(2), 0
-	refused := &addon.Refusal{Status: http.StatusForbidden, Message: "Your organization has reached its limit of active agents."}
+	r := &rig{t: t, db: db, userID: userID, limit: 2}
 	base.SetHooks([]addon.Hooks{{AgentStarting: func(tx *gorm.DB, s addon.AgentSession) error {
-		asked++
+		r.asked++
 		var n int64
 		if err := tx.Model(&model.Session{}).Where("user_id = ? AND status IN ?", s.UserID, []string{"starting", "running"}).Count(&n).Error; err != nil {
 			return err
 		}
-		if n > limit {
-			return refused
+		if n > r.limit {
+			return overLimit
 		}
 		return nil
 	}}})
@@ -127,18 +166,16 @@ func TestRestart_OverTheLimit(t *testing.T) {
 		}
 	}
 	one, two := server(), server()
-	launch := func(workspace int64) (string, error) {
-		res, err := one.Launch(t.Context(), Request{UserID: userID, WorkspaceID: monoflake.ID(workspace).String(), MachineID: machine5, Kind: "claude-code"})
-		if err != nil {
-			return "", err
-		}
-		return res.Session.ID, nil
-	}
-	running := func() (n int64) {
-		db.Model(&model.Session{}).Where("status IN ?", []string{"starting", "running"}).Count(&n)
-		return n
-	}
+	r.crud, r.agent, r.one, r.two = c, agent, one, two
+	return r
+}
 
+// An organization over its limit of agents: stopping an agent and launching it
+// again is refused, and restarting it is not.
+func TestRestart_OverTheLimit(t *testing.T) {
+	r := newRig(t)
+	db, userID, one, two := r.db, r.userID, r.one, r.two
+	launch, running := r.launch, r.running
 	first, err := launch(1)
 	if err != nil {
 		t.Fatal(err)
@@ -146,15 +183,15 @@ func TestRestart_OverTheLimit(t *testing.T) {
 	if _, err := launch(2); err != nil {
 		t.Fatal(err)
 	}
-	limit = 1 // lowered below what is in use: and the license's is 2, in use
-	asked = 0
+	r.limit = 1 // lowered below what is in use: and the license's is 2, in use
+	r.asked = 0
 
 	res, err := one.Restart(t.Context(), RestartRequest{UserID: userID, SessionID: first})
 	if err != nil {
 		t.Fatalf("restart over the limit: %v", err)
 	}
-	if asked != 0 || running() != 2 || res.Session.ID == first {
-		t.Errorf("the add-on was asked %d times; %d run; new session %s", asked, running(), res.Session.ID)
+	if r.asked != 0 || running() != 2 || res.Session.ID == first {
+		t.Errorf("the add-on was asked %d times; %d run; new session %s", r.asked, running(), res.Session.ID)
 	}
 
 	// Two restarts of one session at the same moment, on two instances.
@@ -192,10 +229,202 @@ func TestRestart_OverTheLimit(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	var got *addon.Refusal
-	if _, err := launch(1); !errors.As(err, &got) || got != refused {
+	if _, err := launch(1); !errors.As(err, &got) || got != overLimit {
 		t.Errorf("stop then launch: %v", err)
 	}
 	if running() != 1 {
 		t.Errorf("%d run", running())
+	}
+}
+
+// held is a rig over its limit with a frozen agent in workspace 1 being
+// restarted by the first server: mid-restart, for as long as the test likes.
+func held(t *testing.T, wait time.Duration) (r *rig, old string, done chan error) {
+	t.Helper()
+	r = newRig(t)
+	old, err := r.launch(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.db.Model(&model.Session{}).Where("id = ?", monoflake.IDFromBase62(old).Int64()).Updates(map[string]any{"status": "running", "token_key": "aaaaaaaa1111"})
+	r.limit = 1
+	r.agent.frozen = true
+	r.one.EndWait = wait
+	done = make(chan error, 1)
+	go func() {
+		_, err := r.one.Restart(context.Background(), RestartRequest{UserID: r.userID, SessionID: old})
+		done <- err
+	}()
+	for _, stopped := r.agent.sent(); stopped == 0; _, stopped = r.agent.sent() {
+		time.Sleep(time.Millisecond)
+	}
+	return r, old, done
+}
+
+func (r *rig) session(id string) (row model.Session) {
+	r.db.Limit(1).Find(&row, monoflake.IDFromBase62(id).Int64())
+	return row
+}
+
+// started is the start frames sent since the first launch.
+func (r *rig) restarts() int {
+	started, _ := r.agent.sent()
+	return started - 1
+}
+
+// Until the agent has ended it is the one agent there is: to a fork merge, a
+// launch, a reconnecting machine, another restart and a replaced secret.
+func TestRestart_TheOldAgentStaysUntilItHasEnded(t *testing.T) {
+	r, old, done := held(t, 5*time.Second)
+	id := monoflake.IDFromBase62(old).Int64()
+	ws := monoflake.ID(1).String()
+
+	// What a fork merge stops.
+	active, err := r.crud.ActiveSessionsForWorkspace(t.Context(), entity.ActiveSessionRequest{UserID: r.userID, WorkspaceID: ws})
+	if err != nil || len(active.Sessions) != 1 || active.Sessions[0].ID != old {
+		t.Errorf("active %+v, %v", active, err)
+	}
+	// It fills its place.
+	if _, err := r.launch(1); !errors.Is(err, entity.ErrLaunchBusy) {
+		t.Errorf("a launch beside it: %v", err)
+	}
+	var refusal *addon.Refusal
+	if _, err := r.launch(2); !errors.As(err, &refusal) || r.running() != 1 {
+		t.Errorf("a launch over the limit: %v", err)
+	}
+	// A machine that reconnects and names it is not told to stop it.
+	res, err := r.crud.ReconcileSessions(t.Context(), entity.ReconcileSessionsRequest{MachineID: 5, UserID: 7, Running: []int64{id}, Scoped: true})
+	if err != nil || len(res.Stop) != 0 {
+		t.Errorf("reconnect: %+v, %v", res, err)
+	}
+	// Nor does a replaced secret keep it to be started a second time.
+	v, err := r.crud.StaleSession(t.Context(), entity.StaleSessionRequest{MachineID: 5, UserID: 7, SessionID: id, TokenKey: "aaaaaaaa2222"})
+	if v != nil || err != nil {
+		t.Errorf("stale: %+v, %v", v, err)
+	}
+	// Another restart, on either server, is refused.
+	for _, l := range []*Launcher{r.one, r.two} {
+		_, err := l.RestartAgents(context.Background(), StopRequest{UserID: r.userID, WorkspaceID: ws})
+		wantRefusal(t, err, entity.ErrLaunchBusy, entity.NotRestartable)
+	}
+	if r.restarts() != 0 || r.session(old).Status != "running" {
+		t.Errorf("%d starts sent; old %+v", r.restarts(), r.session(old))
+	}
+
+	r.agent.killed(uint64(id))
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if r.restarts() != 1 || r.running() != 1 || r.session(old).ID != 0 {
+		t.Errorf("%d starts sent, %d run; old %+v", r.restarts(), r.running(), r.session(old))
+	}
+}
+
+// The end of the old agent may be said only by a heartbeat without it, the
+// report having been lost.
+func TestRestart_TheReportOfTheEndIsLost(t *testing.T) {
+	r, _, done := held(t, 5*time.Second)
+	r.db.Model(&model.Session{}).Where("1 = 1").Update("created_at", time.Now().Add(-time.Hour))
+	if _, err := r.crud.ReconcileSessions(t.Context(), entity.ReconcileSessionsRequest{MachineID: 5, UserID: 7, Scoped: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if r.restarts() != 1 || r.running() != 1 {
+		t.Errorf("%d starts sent, %d run", r.restarts(), r.running())
+	}
+}
+
+// A stop asked while it waits ends the agent, and nothing is started.
+func TestRestart_StoppedWhileItWaits(t *testing.T) {
+	r, old, done := held(t, 5*time.Second)
+	if _, err := r.two.Stop(t.Context(), StopRequest{UserID: r.userID, WorkspaceID: monoflake.ID(1).String()}); err != nil {
+		t.Fatal(err)
+	}
+	wantRefusal(t, <-done, entity.ErrLaunchBusy, "the agent was asked to stop, so it was not started again")
+	r.agent.killed(uint64(monoflake.IDFromBase62(old).Int64()))
+	if r.restarts() != 0 || r.session(old).ID != 0 {
+		t.Errorf("%d starts sent; old %+v", r.restarts(), r.session(old))
+	}
+}
+
+// One that does not end in time keeps its row, without the mark, and ends as
+// any other when its machine answers again.
+func TestRestart_GivesUpOnAFrozenAgent(t *testing.T) {
+	r, old, done := held(t, 50*time.Millisecond)
+	wantRefusal(t, <-done, entity.ErrLaunchBusy, "the agent has not stopped yet, so it was not started again. It should stop once its machine answers again")
+	if got := r.session(old); got.Status != "running" || got.RestartUntil != nil || got.EndedAt != nil {
+		t.Errorf("old %+v", got)
+	}
+	r.agent.killed(uint64(monoflake.IDFromBase62(old).Int64()))
+	if r.session(old).ID != 0 || r.restarts() != 0 {
+		t.Errorf("old %+v, %d starts sent", r.session(old), r.restarts())
+	}
+}
+
+// A server that stops in the middle of a restart leaves a mark that runs out.
+// An agent it never told to stop lives on; one that ended holds no place once
+// the mark has run out.
+func TestRestart_TheServerStopsInTheMiddle(t *testing.T) {
+	r := newRig(t)
+	old, err := r.launch(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := monoflake.IDFromBase62(old).Int64()
+	mark := func() {
+		t.Helper()
+		if ok, err := r.crud.MarkSessionRestarting(t.Context(), r.userID, old, "gone", time.Minute); !ok || err != nil {
+			t.Fatalf("marked %v, %v", ok, err)
+		}
+	}
+	expire := func() {
+		r.db.Model(&model.Session{}).Where("id = ?", id).Update("restart_until", time.Now().UTC().Add(-time.Second))
+	}
+	reconcile := func(running ...int64) {
+		t.Helper()
+		r.db.Model(&model.Session{}).Where("id = ?", id).Update("created_at", time.Now().Add(-time.Hour))
+		res, err := r.crud.ReconcileSessions(t.Context(), entity.ReconcileSessionsRequest{MachineID: 5, UserID: 7, Running: running, Scoped: true})
+		if err != nil || len(res.Stop) != 0 {
+			t.Fatalf("reconcile: %+v, %v", res, err)
+		}
+	}
+
+	// Never told to stop: its machine names it, before and after.
+	mark()
+	reconcile(id)
+	expire()
+	reconcile(id)
+	if got := r.session(old); got.ID == 0 || got.EndedAt != nil {
+		t.Errorf("alive %+v", got)
+	}
+
+	// Told to stop: its end is kept while the mark lasts, then the machine's
+	// next heartbeat, or the sweep for a machine not heard from, removes it.
+	for name, end := range map[string]func(){
+		"heartbeat": func() { reconcile() },
+		"sweep": func() {
+			if n, err := r.crud.DeleteFinishedSessions(t.Context()); n != 1 || err != nil {
+				t.Errorf("swept %d, %v", n, err)
+			}
+		},
+	} {
+		if r.session(old).ID == 0 {
+			if old, err = r.launch(1); err != nil {
+				t.Fatal(err)
+			}
+			id = monoflake.IDFromBase62(old).Int64()
+		}
+		mark()
+		r.agent.killed(uint64(id))
+		if r.running() != 1 {
+			t.Errorf("%s: %d run while the mark lasts", name, r.running())
+		}
+		expire()
+		end()
+		if r.session(old).ID != 0 || r.running() != 0 {
+			t.Errorf("%s: left %+v", name, r.session(old))
+		}
 	}
 }

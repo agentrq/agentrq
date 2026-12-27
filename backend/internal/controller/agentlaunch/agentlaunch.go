@@ -9,6 +9,7 @@ package agentlaunch
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,7 +45,8 @@ type (
 		GetMachine(ctx context.Context, req entity.GetMachineRequest) (*entity.GetMachineResponse, error)
 		CreateSession(ctx context.Context, req entity.CreateSessionRequest) (*entity.CreateSessionResponse, error)
 		GetSession(ctx context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error)
-		TakeBackReplaced(ctx context.Context, sessionID string, machineID int64)
+		MarkSessionRestarting(ctx context.Context, userID, sessionID, holder string, hold time.Duration) (bool, error)
+		AbandonRestart(ctx context.Context, sessionID, holder string)
 		UpdateSessionState(ctx context.Context, req entity.UpdateSessionStateRequest) error
 		RecordTelemetry(ctx context.Context, rq entity.RecordTelemetryRequest) error
 		RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
@@ -158,7 +160,7 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 // whether to start it still: nil to go on. old, when set, is the running
 // session this one restarts: it takes old's place, which is checked and kept
 // before old is stopped.
-func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, old *entity.SessionView) (*entity.CreateSessionResponse, error) {
+func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, old *replacing) (*entity.CreateSessionResponse, error) {
 	workspaceID := monoflake.IDFromBase62(rq.WorkspaceID).Int64()
 	machineID := monoflake.IDFromBase62(rq.MachineID).Int64()
 	if workspaceID == 0 || machineID == 0 {
@@ -308,6 +310,10 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		Rows:            rq.Rows,
 	}
 
+	if old != nil && old.check {
+		return nil, nil
+	}
+
 	// The credential is minted only once everything else has passed: a
 	// token created and then discarded by a later refusal is a token that
 	// existed for no reason.
@@ -340,21 +346,47 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		start.CoreMCPURL = l.URLs.CoreMCPURL() + "?token=" + coreToken
 	}
 
-	var replaces string
+	var replaces, holder string
+	// The old agent keeps its row, and its place, until its machine says it
+	// has ended.
 	if old != nil {
-		replaces = old.ID
+		replaces, holder = old.ID, rand.Text()
+		// Past the wait for its end, so no other restart begins meanwhile.
+		wait, _ := l.endWaits()
+		marked, err := l.Crud.MarkSessionRestarting(ctx, rq.UserID, old.ID, holder, 2*wait)
+		if err != nil {
+			return nil, err
+		}
+		if !marked {
+			return nil, busy(entity.NotRestartable)
+		}
+		// From here the restart goes through though who asked has gone, as an
+		// agent restarting itself does.
+		ctx = context.WithoutCancel(ctx)
+		// Once the new one is in its place there is no mark to take off, and
+		// this changes nothing.
+		defer l.Crud.AbandonRestart(ctx, old.ID, holder)
+		if err := l.end(ctx, rq.UserID, &old.SessionView); err != nil {
+			return nil, err
+		}
+		// The daemon may have reconnected meanwhile, as another version.
+		if now, _ := l.Machines.Get(machineID); now != conn {
+			return nil, busy("the agent was stopped, but its machine reconnected meanwhile, so it was not started again: start it from its workspace")
+		}
 	}
+
 	session, err := l.Crud.CreateSession(ctx, entity.CreateSessionRequest{
-		Replaces:    replaces,
-		UserID:      rq.UserID,
-		MachineID:   rq.MachineID,
-		WorkspaceID: rq.WorkspaceID,
-		Kind:        rq.Kind,
-		Agent:       agent,
-		Model:       rq.Model,
-		Effort:      rq.Effort,
-		Cols:        rq.Cols,
-		Rows:        rq.Rows,
+		Replaces:       replaces,
+		ReplacesHolder: holder,
+		UserID:         rq.UserID,
+		MachineID:      rq.MachineID,
+		WorkspaceID:    rq.WorkspaceID,
+		Kind:           rq.Kind,
+		Agent:          agent,
+		Model:          rq.Model,
+		Effort:         rq.Effort,
+		Cols:           rq.Cols,
+		Rows:           rq.Rows,
 
 		Autocompact:     rq.Autocompact,
 		Mode:            rq.Mode,
@@ -367,32 +399,11 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	}
 	start.SessionID = uint64(monoflake.IDFromBase62(session.Session.ID).Int64())
 
-	if old != nil {
-		// The old agent has given up its place: from here the restart goes
-		// through though who asked has gone, as an agent restarting itself does.
-		ctx = context.WithoutCancel(ctx)
-		if err := l.end(ctx, rq.UserID, old, session.Session.ID); err != nil {
-			l.markSessionFailed(machineID, session.Session.ID, err.Error())
-			l.Crud.TakeBackReplaced(ctx, old.ID, machineID)
-			return nil, err
-		}
-	}
-
 	// A stop before the row was there could not find it; a later one does.
 	if wanted != nil {
 		if err := wanted(); err != nil {
 			l.markSessionFailed(machineID, session.Session.ID, "not started: "+err.Error())
 			return nil, err
-		}
-	}
-
-	// A restart waits for the old agent to end, and the daemon may have
-	// reconnected meanwhile, as another version.
-	if old != nil {
-		if now, _ := l.Machines.Get(machineID); now != conn {
-			reason := "the agent was stopped, but its machine reconnected meanwhile, so it was not started again: start it from its workspace"
-			l.markSessionFailed(machineID, session.Session.ID, reason)
-			return nil, busy(reason)
 		}
 	}
 

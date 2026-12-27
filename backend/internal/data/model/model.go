@@ -802,7 +802,8 @@ type (
 		// again. Its row is kept as away, which an older release deletes.
 		RestartAt *time.Time
 		// RestartClaim and RestartUntil are the claim of whoever is starting it,
-		// so that several instances start it once.
+		// so that several instances start it once. With no RestartAt they mark
+		// a live session a person or a supervisor is restarting.
 		RestartClaim string `gorm:"type:varchar(32)"`
 		RestartUntil *time.Time
 	}

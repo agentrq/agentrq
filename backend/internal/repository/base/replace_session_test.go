@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -18,8 +19,154 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// A session is replaced only while it is its owner's, starting or running,
-// and not asked to stop; the new one takes its place with no hook asked.
+// sessions is a table of sessions of account 7 on machine 5, to restart.
+type sessions struct {
+	t  *testing.T
+	db *gorm.DB
+	r  Repository
+}
+
+func (s sessions) add(row model.Session) {
+	s.t.Helper()
+	if row.UserID == 0 {
+		row.UserID, row.MachineID, row.WorkspaceID = 7, 5, 1
+	}
+	if row.Status == "" {
+		row.Status = "running"
+	}
+	if row.CreatedAt.IsZero() {
+		row.CreatedAt = time.Now().Add(-time.Hour)
+	}
+	if err := s.db.Create(&row).Error; err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// get is the row, or the zero one once it is gone.
+func (s sessions) get(id int64) (row model.Session) {
+	s.db.Limit(1).Find(&row, id)
+	return row
+}
+
+func (s sessions) mark(id int64, holder string, until time.Duration) bool {
+	s.t.Helper()
+	now := time.Now().UTC()
+	ok, err := s.r.MarkSessionRestarting(s.t.Context(), id, 7, holder, now, now.Add(until))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return ok
+}
+
+// report is the daemon saying id was killed, again as one to start again.
+func (s sessions) report(id int64, again bool) {
+	s.t.Helper()
+	now, code := time.Now(), 3
+	var err error
+	if again {
+		err = s.r.KeepSessionForRestart(s.t.Context(), id, 5, &code, now, false)
+	} else {
+		err = s.r.UpdateSessionState(s.t.Context(), id, 5, "killed", &code, &now, false)
+	}
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if err := s.r.DeleteFinishedSession(s.t.Context(), id); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func onSessions(t *testing.T, fn func(t *testing.T, s sessions)) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if err := db.AutoMigrate(&model.Session{}, &model.Machine{}); err != nil {
+			t.Fatal(err)
+		}
+		fn(t, sessions{t, db, r})
+	})
+}
+
+// A session is marked only while it is its owner's, starting or running, not
+// ended, not asked to stop, and under no mark that has yet to run out.
+func TestMarkSessionRestarting(t *testing.T) {
+	onSessions(t, func(t *testing.T, s sessions) {
+		ended := time.Now()
+		for _, row := range []model.Session{
+			{ID: 1}, {ID: 2, Status: "starting"}, {ID: 3, StopAsked: true}, {ID: 4, Status: "away"},
+			{ID: 5, EndedAt: &ended}, {ID: 6, RestartAt: &ended},
+		} {
+			s.add(row)
+		}
+		for _, id := range []int64{3, 4, 5, 6, 9} {
+			if s.mark(id, "a", time.Minute) {
+				t.Errorf("marked %d", id)
+			}
+		}
+		now := time.Now().UTC()
+		if ok, err := s.r.MarkSessionRestarting(t.Context(), 1, 8, "a", now, now.Add(time.Minute)); ok || err != nil {
+			t.Errorf("another account's: %v %v", ok, err)
+		}
+		if !s.mark(1, "a", time.Minute) || !s.mark(2, "a", -time.Second) {
+			t.Fatal("not marked")
+		}
+		if s.mark(1, "b", time.Minute) {
+			t.Error("marked twice")
+		}
+		// One that ran out is no mark.
+		if !s.mark(2, "b", time.Minute) || s.get(2).RestartClaim != "b" {
+			t.Errorf("row %+v", s.get(2))
+		}
+		if got := s.get(1); got.Status != "running" || got.RestartClaim != "a" || got.RestartAt != nil {
+			t.Errorf("row %+v", got)
+		}
+	})
+}
+
+// The end of a marked session keeps the row and its status, so it goes on
+// filling its place. One asked to stop, and one whose mark has run out, end as
+// any other.
+func TestTheEndOfASessionBeingRestarted(t *testing.T) {
+	onSessions(t, func(t *testing.T, s sessions) {
+		for _, again := range []bool{false, true} {
+			base := int64(1)
+			if again {
+				base = 11
+			}
+			held, stopped, expired := base, base+1, base+2
+			for _, id := range []int64{held, stopped, expired} {
+				s.add(model.Session{ID: id})
+			}
+			s.mark(held, "a", time.Minute)
+			s.mark(stopped, "a", time.Minute)
+			s.mark(expired, "a", -time.Second)
+			if err := s.r.RecordStopAsked(t.Context(), stopped, 7); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []int64{held, stopped, expired} {
+				s.report(id, again)
+				s.report(id, again) // a killed one is reported twice
+			}
+			if got := s.get(held); got.Status != "running" || got.EndedAt == nil || got.RestartAt != nil || got.ExitCode == nil || *got.ExitCode != 3 {
+				t.Errorf("again %v: held %+v", again, got)
+			}
+			for _, id := range []int64{stopped, expired} {
+				got := s.get(id)
+				switch {
+				case !again:
+					if got.ID != 0 {
+						t.Errorf("session %d is %+v", id, got)
+					}
+				// Told to start it again, it goes away, and waits for that
+				// unless asked to stop.
+				case got.Status != "away" || (got.RestartAt == nil) != (id == stopped):
+					t.Errorf("again: session %d is %+v", id, got)
+				}
+			}
+		}
+	})
+}
+
+// Only the restart that marked an ended session takes its place, with no hook
+// asked; one asked to stop, or not ended, is not taken.
 func TestReplaceSession(t *testing.T) {
 	asked := 0
 	SetHooks([]addon.Hooks{{AgentStarting: func(*gorm.DB, addon.AgentSession) error {
@@ -28,70 +175,56 @@ func TestReplaceSession(t *testing.T) {
 	}}})
 	t.Cleanup(func() { SetHooks(nil) })
 
-	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.Session{}); err != nil {
+	onSessions(t, func(t *testing.T, s sessions) {
+		for id := int64(1); id <= 4; id++ {
+			s.add(model.Session{ID: id})
+			s.mark(id, "a", time.Minute)
+		}
+		for _, id := range []int64{1, 3, 4} {
+			s.report(id, false)
+		}
+		if err := s.r.RecordStopAsked(t.Context(), 3, 7); err != nil {
 			t.Fatal(err)
 		}
-		add := func(id int64, status string, stopAsked bool) {
-			t.Helper()
-			if err := db.Create(&model.Session{ID: id, UserID: 7, MachineID: 5, WorkspaceID: 1, Status: status, StopAsked: stopAsked}).Error; err != nil {
-				t.Fatal(err)
-			}
-		}
-		add(1, "running", false)
-		add(2, "starting", false)
-		add(3, "running", true)
-		add(4, "away", false)
-		status := func(id int64) string {
-			var s model.Session
-			if err := db.First(&s, id).Error; err != nil {
-				return ""
-			}
-			return s.Status
-		}
 		next := model.Session{ID: 10, UserID: 7, MachineID: 5, WorkspaceID: 1, Status: "starting"}
-
-		for name, old := range map[string]struct{ id, user int64 }{
-			"asked to stop": {3, 7}, "away": {4, 7}, "not there": {9, 7}, "another account's": {1, 8},
+		for name, c := range map[string]struct {
+			old, user int64
+			holder    string
+		}{
+			"not ended": {2, 7, "a"}, "asked to stop": {3, 7, "a"}, "another's mark": {1, 7, "b"},
+			"another account's": {1, 8, "a"}, "not there": {9, 7, "a"},
 		} {
-			s := next
-			s.UserID = old.user
-			if _, ok, err := r.ReplaceSession(t.Context(), old.id, s); ok || err != nil {
+			row := next
+			row.UserID = c.user
+			if _, ok, err := s.r.ReplaceSession(t.Context(), c.old, c.holder, row); ok || err != nil {
 				t.Errorf("%s: replaced %v, %v", name, ok, err)
 			}
 		}
-		if status(10) != "" || status(1) != "running" || status(3) != "running" {
-			t.Errorf("a refused replace wrote: %q %q %q", status(10), status(1), status(3))
+		if s.get(10).ID != 0 || s.get(1).ID == 0 || s.get(3).ID == 0 {
+			t.Errorf("a refused replace wrote")
 		}
 
-		for i, old := range []int64{1, 2} {
-			s := next
-			s.ID += int64(i)
-			got, ok, err := r.ReplaceSession(t.Context(), old, s)
-			if err != nil || !ok || got.ID != s.ID || status(old) != "away" || status(s.ID) != "starting" {
-				t.Errorf("replace %d: %+v %v %v; old %q, new %q", old, got, ok, err, status(old), status(s.ID))
-			}
+		got, ok, err := s.r.ReplaceSession(t.Context(), 1, "a", next)
+		if err != nil || !ok || got.ID != 10 || s.get(1).ID != 0 || s.get(10).Status != "starting" {
+			t.Errorf("replaced %+v %v %v", got, ok, err)
 		}
 
 		// The write of the new one fails: the old one keeps its place.
-		add(5, "running", false)
-		taken := next
-		taken.ID = 10
-		if _, ok, err := r.ReplaceSession(t.Context(), 5, taken); ok || err == nil || status(5) != "running" {
-			t.Errorf("replaced %v, %v; old %q", ok, err, status(5))
+		if _, ok, err := s.r.ReplaceSession(t.Context(), 4, "a", next); ok || err == nil || s.get(4).ID == 0 {
+			t.Errorf("replaced %v, %v", ok, err)
 		}
 
 		// Postgres at REPEATABLE READ tells the second of two so: no error.
-		if err := db.Callback().Create().Before("gorm:create").Register("meanwhile", func(tx *gorm.DB) {
+		if err := s.db.Callback().Create().Before("gorm:create").Register("meanwhile", func(tx *gorm.DB) {
 			_ = tx.AddError(&pgconn.PgError{Code: "40001"})
 		}); err != nil {
 			t.Fatal(err)
 		}
-		taken.ID = 30
-		if _, ok, err := r.ReplaceSession(t.Context(), 5, taken); ok || err != nil || status(5) != "running" {
-			t.Errorf("written meanwhile: replaced %v, %v; old %q", ok, err, status(5))
+		next.ID = 30
+		if _, ok, err := s.r.ReplaceSession(t.Context(), 4, "a", next); ok || err != nil || s.get(4).ID == 0 {
+			t.Errorf("written meanwhile: replaced %v, %v", ok, err)
 		}
-		if err := db.Callback().Create().Remove("meanwhile"); err != nil {
+		if err := s.db.Callback().Create().Remove("meanwhile"); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -100,26 +233,114 @@ func TestReplaceSession(t *testing.T) {
 	}
 }
 
-// Of several replacing one session at once, one does, at each isolation level
-// an operator may set.
-func TestReplaceSessionOnce(t *testing.T) {
-	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.Session{}); err != nil {
+// A restart given up takes its own mark off, and an ended session with it.
+func TestAbandonSessionRestart(t *testing.T) {
+	onSessions(t, func(t *testing.T, s sessions) {
+		for id := int64(1); id <= 3; id++ {
+			s.add(model.Session{ID: id})
+			s.mark(id, "a", time.Minute)
+		}
+		s.report(2, false)
+		s.report(3, false)
+		for _, c := range []struct {
+			id     int64
+			holder string
+		}{{1, "a"}, {2, "a"}, {3, "b"}} {
+			if err := s.r.AbandonSessionRestart(t.Context(), c.id, c.holder); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := s.get(1); got.Status != "running" || got.RestartClaim != "" || got.RestartUntil != nil {
+			t.Errorf("abandoned %+v", got)
+		}
+		if s.get(2).ID != 0 || s.get(3).RestartClaim != "a" {
+			t.Errorf("ended %+v, another's %+v", s.get(2), s.get(3))
+		}
+		// Its end is any session's end from here on.
+		s.report(1, false)
+		if s.get(1).ID != 0 {
+			t.Errorf("row %+v", s.get(1))
+		}
+	})
+}
+
+// A heartbeat that does not name a session being restarted says it has ended:
+// its row is kept for the restart, until the mark runs out.
+func TestReconcileASessionBeingRestarted(t *testing.T) {
+	onSessions(t, func(t *testing.T, s sessions) {
+		for id := int64(1); id <= 4; id++ {
+			s.add(model.Session{ID: id})
+		}
+		s.add(model.Session{ID: 5, Status: "starting", CreatedAt: time.Now()})
+		s.mark(1, "a", time.Minute)  // named by the machine
+		s.mark(2, "a", time.Minute)  // not named
+		s.mark(3, "a", -time.Second) // not named, its mark run out
+		s.mark(4, "a", time.Minute)  // not named, asked to stop
+		s.mark(5, "a", time.Minute)  // not named, too new to have been heard of
+		if err := s.r.RecordStopAsked(t.Context(), 4, 7); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.r.ReconcileSessions(t.Context(), 5, []int64{1}, time.Now().Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.get(1); got.ID == 0 || got.EndedAt != nil {
+			t.Errorf("named %+v", got)
+		}
+		if got := s.get(2); got.Status != "running" || got.EndedAt == nil {
+			t.Errorf("not named %+v", got)
+		}
+		if s.get(3).ID != 0 || s.get(4).ID != 0 {
+			t.Errorf("run out %+v, asked to stop %+v", s.get(3), s.get(4))
+		}
+		if got := s.get(5); got.ID == 0 || got.EndedAt != nil {
+			t.Errorf("too new %+v", got)
+		}
+		// With nothing running at all.
+		if err := s.r.ReconcileSessions(t.Context(), 5, nil, time.Now().Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.get(1); got.ID == 0 || got.EndedAt == nil {
+			t.Errorf("gone %+v", got)
+		}
+	})
+}
+
+// A server that stopped in the middle of a restart leaves no dead agent: the
+// sweep removes it once the mark has run out, its machine heard from or not.
+func TestTheSweepEndsARestartNobodyFinished(t *testing.T) {
+	onSessions(t, func(t *testing.T, s sessions) {
+		ended, past, later := time.Now().UTC().Add(-time.Hour), time.Now().UTC().Add(-time.Second), time.Now().UTC().Add(time.Minute)
+		s.add(model.Session{ID: 1, EndedAt: &ended, RestartClaim: "a", RestartUntil: &past})
+		s.add(model.Session{ID: 2, EndedAt: &ended, RestartClaim: "a", RestartUntil: &later})
+		s.add(model.Session{ID: 3, RestartClaim: "a", RestartUntil: &past})
+		// One waiting to be started again, under a claim that ran out.
+		s.add(model.Session{ID: 4, Status: "away", EndedAt: &ended, RestartAt: &ended, RestartClaim: "a", RestartUntil: &past})
+		if n, err := s.r.DeleteFinishedSessions(t.Context()); n != 1 || err != nil {
+			t.Errorf("deleted %d, %v", n, err)
+		}
+		if s.get(1).ID != 0 || s.get(2).ID == 0 || s.get(3).ID == 0 || s.get(4).ID == 0 {
+			t.Errorf("left %+v %+v %+v %+v", s.get(1), s.get(2), s.get(3), s.get(4))
+		}
+	})
+}
+
+// Of several restarting one session at once, one marks it, and one takes its
+// place, at each isolation level an operator may set.
+func TestRestartASessionOnce(t *testing.T) {
+	onSessions(t, func(t *testing.T, s sessions) {
 		levels := []sql.IsolationLevel{sql.LevelDefault}
-		if db.Dialector.Name() == "postgres" {
+		if s.db.Dialector.Name() == "postgres" {
 			levels = append(levels, sql.LevelRepeatableRead)
 		}
 		var id atomic.Int64
 		for _, level := range levels {
 			if level != sql.LevelDefault {
 				var name string
-				db.Raw("SELECT current_database()").Scan(&name)
-				if err := db.Exec("ALTER DATABASE " + name + " SET default_transaction_isolation = 'repeatable read'").Error; err != nil {
+				s.db.Raw("SELECT current_database()").Scan(&name)
+				if err := s.db.Exec("ALTER DATABASE " + name + " SET default_transaction_isolation = 'repeatable read'").Error; err != nil {
 					t.Fatal(err)
 				}
-				pool, err := db.DB()
+				pool, err := s.db.DB()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -128,26 +349,37 @@ func TestReplaceSessionOnce(t *testing.T) {
 			}
 			for range 5 {
 				old := id.Add(1)
-				if err := db.Create(&model.Session{ID: old, UserID: 7, Status: "running"}).Error; err != nil {
-					t.Fatal(err)
-				}
+				s.add(model.Session{ID: old})
 				var won atomic.Int32
-				var wg sync.WaitGroup
-				for range 4 {
-					wg.Go(func() {
-						_, ok, err := r.ReplaceSession(t.Context(), old, model.Session{ID: 1000 + id.Add(1), UserID: 7, Status: "starting"})
-						if err != nil {
-							t.Error(err)
-						}
-						if ok {
-							won.Add(1)
-						}
-					})
+				race := func(fn func() (bool, error)) {
+					t.Helper()
+					won.Store(0)
+					var wg sync.WaitGroup
+					for range 4 {
+						wg.Go(func() {
+							ok, err := fn()
+							if err != nil {
+								t.Error(err)
+							}
+							if ok {
+								won.Add(1)
+							}
+						})
+					}
+					wg.Wait()
+					if won.Load() != 1 {
+						t.Errorf("%s: %d won session %d", level, won.Load(), old)
+					}
 				}
-				wg.Wait()
-				if won.Load() != 1 {
-					t.Errorf("%s: %d replaced session %d", level, won.Load(), old)
-				}
+				race(func() (bool, error) {
+					now := time.Now().UTC()
+					return s.r.MarkSessionRestarting(t.Context(), old, 7, "a", now, now.Add(time.Minute))
+				})
+				s.report(old, false)
+				race(func() (bool, error) {
+					_, ok, err := s.r.ReplaceSession(t.Context(), old, "a", model.Session{ID: 1000 + id.Add(1), UserID: 7, Status: "starting"})
+					return ok, err
+				})
 			}
 		}
 	})

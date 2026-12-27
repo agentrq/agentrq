@@ -65,10 +65,12 @@ type fakeCrud struct {
 	liveAgents int
 	runningErr error
 
-	// read answers GetSession, and tookBack are the sessions given their
-	// place again.
-	read     func(id string) (entity.SessionView, error)
-	tookBack []string
+	// read answers GetSession; marked are the sessions a restart marked, by
+	// holder, and abandoned those whose mark it took off.
+	read      func(id string) (entity.SessionView, error)
+	marked    map[string]string
+	abandoned []string
+	refuse    func(sessionID string) (bool, error)
 }
 
 func (f *fakeCrud) GetSession(_ context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error) {
@@ -79,8 +81,21 @@ func (f *fakeCrud) GetSession(_ context.Context, req entity.GetSessionRequest) (
 	return &entity.GetSessionResponse{Session: s}, nil
 }
 
-func (f *fakeCrud) TakeBackReplaced(_ context.Context, sessionID string, _ int64) {
-	f.tookBack = append(f.tookBack, sessionID)
+func (f *fakeCrud) MarkSessionRestarting(_ context.Context, _, sessionID, holder string, hold time.Duration) (bool, error) {
+	if f.refuse != nil {
+		if ok, err := f.refuse(sessionID); !ok || err != nil {
+			return ok, err
+		}
+	}
+	if f.marked == nil {
+		f.marked = map[string]string{}
+	}
+	f.marked[sessionID] = holder
+	return holder != "" && hold > 0, nil
+}
+
+func (f *fakeCrud) AbandonRestart(_ context.Context, sessionID, _ string) {
+	f.abandoned = append(f.abandoned, sessionID)
 }
 
 func (f *fakeCrud) CountRunningAgents(context.Context, string) (int, error) {

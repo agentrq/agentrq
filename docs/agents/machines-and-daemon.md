@@ -669,11 +669,25 @@ handler instead is one the supervisor walks straight past.
 
 **A restart is one call (`Launcher.Restart`), never a stop and then a launch**:
 apart, the server takes the second for a new agent, and a limit lowered below
-what runs stops the agent and refuses its return. Every gate runs first; then
-one write gives the new row the old one's place (`ReplaceSession`: no
-`AgentStarting` hook, and of two restarts one gets it); only then is the old
-agent stopped, and the new one started once the old one has ended. A new gate
-that counts agents must leave a restart out. If the old one does not end, the
-new row is failed and the old one taken back; a server that stops in between
-leaves a `starting` row the next heartbeat removes.
+what runs stops the agent and refuses its return. A gate that counts agents must
+leave a restart out, and every gate runs before anything is stopped.
+
+**The old agent keeps its row until its machine says it ended.** Never write a
+second row, or free the first, before that: a fork merge, a stop, a reconnect
+and every count must see one agent, the real one.
+
+- The row is marked (`restart_claim` and `restart_until`, with no `restart_at`):
+  one write, so of two restarts one gets it.
+- The end of a marked row sets `ended_at` and leaves its status, whether a state
+  report says it or a heartbeat without the session. One asked to stop is not
+  held.
+- One transaction then puts the new row in its place (`ReplaceSession`: no
+  `AgentStarting` hook), and the start goes out on the connection the gates
+  checked.
+- A refused or unanswered stop takes the mark off. A mark past `restart_until`
+  is no mark: an agent never told to stop lives on, and an ended row goes at the
+  next heartbeat, or at the sweep when its machine is not heard from. A server
+  that stops in the middle leaves nothing else behind.
+- The server's own restart after a replaced secret does not use the mark: while
+  it waits, its `away` row fills no place.
 

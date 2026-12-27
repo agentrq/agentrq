@@ -30,7 +30,8 @@ type SessionController interface {
 	StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error)
 	RecordStopAsked(ctx context.Context, userID, sessionID string)
 	KeepStopped(ctx context.Context, userID string, s entity.SessionView)
-	TakeBackReplaced(ctx context.Context, sessionID string, machineID int64)
+	MarkSessionRestarting(ctx context.Context, userID, sessionID, holder string, hold time.Duration) (bool, error)
+	AbandonRestart(ctx context.Context, sessionID, holder string)
 	StartedAgain(ctx context.Context, sessionID string) error
 	ClaimRestart(ctx context.Context, sessionID, holder string, hold time.Duration) (bool, error)
 	ReleaseRestart(ctx context.Context, sessionID, holder string)
@@ -142,20 +143,31 @@ func (c *controller) saveSession(ctx context.Context, m model.Session, req entit
 	if req.Replaces == "" {
 		return c.repository.CreateSession(ctx, m, req.Restart)
 	}
-	created, replaced, err := c.repository.ReplaceSession(ctx, monoflake.IDFromBase62(req.Replaces).Int64(), m)
+	created, replaced, err := c.repository.ReplaceSession(ctx, monoflake.IDFromBase62(req.Replaces).Int64(), req.ReplacesHolder, m)
 	if err == nil && !replaced {
 		err = entity.NewLaunchError(entity.ErrLaunchBusy, entity.NotRestartable)
 	}
 	return created, err
 }
 
-// TakeBackReplaced gives a session that was to be replaced its place again,
-// where it has not ended: the new one was not started. Best effort, as a
-// heartbeat naming it does the same.
-func (c *controller) TakeBackReplaced(ctx context.Context, sessionID string, machineID int64) {
-	if _, err := c.repository.ResumeSession(ctx, monoflake.IDFromBase62(sessionID).Int64(), machineID); err != nil {
-		zlog.Warn().Err(err).Str("session", sessionID).Msg("[session] could not take back a session that was not replaced")
+// MarkSessionRestarting marks a session as being restarted, for hold at most,
+// and says whether it did: not where another restart of it is under way.
+func (c *controller) MarkSessionRestarting(ctx context.Context, userID, sessionID, holder string, hold time.Duration) (bool, error) {
+	now := time.Now().UTC()
+	return c.repository.MarkSessionRestarting(ctx, monoflake.IDFromBase62(sessionID).Int64(), monoflake.IDFromBase62(userID).Int64(), holder, now, now.Add(hold))
+}
+
+// AbandonRestart takes the mark off a session that was not restarted. Best
+// effort: the mark runs out by itself.
+func (c *controller) AbandonRestart(ctx context.Context, sessionID, holder string) {
+	if err := c.repository.AbandonSessionRestart(ctx, monoflake.IDFromBase62(sessionID).Int64(), holder); err != nil {
+		zlog.Warn().Err(err).Str("session", sessionID).Msg("[session] could not give up restarting it")
 	}
+}
+
+// restarting reports whether s is marked as being restarted.
+func restarting(s model.Session) bool {
+	return s.RestartAt == nil && s.RestartUntil != nil && s.RestartUntil.After(time.Now())
 }
 
 // UpdateSessionState records what the daemon reported.
@@ -189,7 +201,8 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 				if s.Asking && s.MachineID == req.MachineID && machinerules.SessionTerminal(req.Status) {
 					waiting, waitingUser = s.WorkspaceID, uid
 				}
-				if s.RestartAt == nil {
+				// Nor one held for a restart, which has been counted.
+				if s.RestartAt == nil && s.EndedAt == nil {
 					counted = &s
 				}
 			}
@@ -450,8 +463,9 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 			}
 			continue
 		}
-		// One never known to have run is left to end as any other.
-		if s.StopAsked || (s.Status != machinerules.SessionRunning && s.RestartAt == nil) {
+		// One never known to have run is left to end as any other, and one
+		// being restarted to that restart.
+		if s.StopAsked || restarting(s) || (s.Status != machinerules.SessionRunning && s.RestartAt == nil) {
 			continue
 		}
 		if s.RestartAt == nil {
@@ -537,7 +551,7 @@ func (c *controller) StaleSession(ctx context.Context, req entity.StaleSessionRe
 		return nil, err
 	}
 	for _, s := range stale {
-		if s.ID == req.SessionID && !s.StopAsked && (s.Status == machinerules.SessionRunning || s.RestartAt != nil) {
+		if s.ID == req.SessionID && !s.StopAsked && !restarting(s) && (s.Status == machinerules.SessionRunning || s.RestartAt != nil) {
 			v := toSessionView(s)
 			return &v, nil
 		}

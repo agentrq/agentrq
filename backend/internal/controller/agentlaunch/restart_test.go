@@ -21,11 +21,13 @@ import (
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
-var session7 = monoflake.ID(7).String()
+var (
+	session7  = monoflake.ID(7).String()
+	stoppedAt = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+)
 
 // restartable is a launcher whose workspace runs session 7 on machine 5,
-// which says it has ended once it is asked to stop. change alters what a read
-// of session id answers after that.
+// which says it has ended once it is asked to stop.
 func restartable(caps ...string) (*Launcher, *fakeCrud, *conn, *entity.SessionView) {
 	l, crud, c := launcher(caps...)
 	old := &entity.SessionView{
@@ -35,14 +37,12 @@ func restartable(caps ...string) (*Launcher, *fakeCrud, *conn, *entity.SessionVi
 	l.EndWait, l.EndPoll = time.Second, time.Millisecond
 	crud.active = old
 	crud.machine.Sessions = 1
-	crud.read = func(id string) (entity.SessionView, error) {
-		switch {
-		case id == session9:
-			return entity.SessionView{ID: session9, Status: machinectrl.SessionStarting}, nil
-		case len(c.sent) > 0: // asked to stop
-			return entity.SessionView{}, entity.ErrNotFound
+	crud.read = func(string) (entity.SessionView, error) {
+		s := *old
+		if len(c.sent) > 0 { // asked to stop
+			s.EndedAt = &stoppedAt
 		}
-		return *old, nil
+		return s, nil
 	}
 	return l, crud, c, old
 }
@@ -83,12 +83,13 @@ func TestRestart_TakesTheOldOnesPlace(t *testing.T) {
 	if k.SessionID != 7 || s.SessionID != 9 || s.Model != "opus" || s.Cols != 100 || s.Rows != 30 {
 		t.Errorf("killed %d, started %+v", k.SessionID, s)
 	}
-	if len(crud.created) != 1 || crud.created[0].Replaces != session7 || crud.created[0].Restart {
-		t.Errorf("created %+v", crud.created)
+	if len(crud.created) != 1 || crud.created[0].Replaces != session7 || crud.created[0].Restart ||
+		crud.created[0].ReplacesHolder == "" || crud.created[0].ReplacesHolder != crud.marked[session7] {
+		t.Errorf("created %+v, marked %v", crud.created, crud.marked)
 	}
 	// Nobody's launch, and nobody's stop.
-	if len(crud.counted) != 0 || len(crud.killed) != 0 || len(crud.stopAsked) != 0 || len(crud.tookBack) != 0 {
-		t.Errorf("counted %+v, killed %+v, stop asked %v, took back %v", crud.counted, crud.killed, crud.stopAsked, crud.tookBack)
+	if len(crud.counted) != 0 || len(crud.killed) != 0 || len(crud.stopAsked) != 0 {
+		t.Errorf("counted %+v, killed %+v, stop asked %v", crud.counted, crud.killed, crud.stopAsked)
 	}
 }
 
@@ -135,24 +136,27 @@ func TestRestart_RefusedBeforeAnythingIsStopped(t *testing.T) {
 			tc.change(l, crud, old)
 			_, err := l.Restart(t.Context(), restartOf(session7))
 			wantRefusal(t, err, tc.kind, tc.want)
-			if len(c.sent) != 0 || len(crud.created) != 0 {
-				t.Errorf("sent %v, created %+v", ops(c), crud.created)
+			if len(c.sent) != 0 || len(crud.created) != 0 || len(crud.marked) != 0 {
+				t.Errorf("sent %v, created %+v, marked %v", ops(c), crud.created, crud.marked)
 			}
 		})
 	}
 
 	// A session that is not the caller's, or a read or write that fails.
 	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
-	crud.createErr = down
+	crud.refuse = func(string) (bool, error) { return false, down }
 	if _, err := l.Restart(t.Context(), restartOf(session7)); !errors.Is(err, down) {
 		t.Errorf("err = %v", err)
 	}
+	crud.refuse = func(string) (bool, error) { return false, nil } // another restart has it
+	_, err := l.Restart(t.Context(), restartOf(session7))
+	wantRefusal(t, err, entity.ErrLaunchBusy, entity.NotRestartable)
 	crud.read = func(string) (entity.SessionView, error) { return entity.SessionView{}, entity.ErrNotFound }
 	if _, err := l.Restart(t.Context(), restartOf(session7)); !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("err = %v", err)
 	}
-	if len(c.sent) != 0 {
-		t.Errorf("sent %v", ops(c))
+	if len(c.sent) != 0 || len(crud.created) != 0 || len(crud.abandoned) != 0 {
+		t.Errorf("sent %v, created %+v, abandoned %v", ops(c), crud.created, crud.abandoned)
 	}
 }
 
@@ -178,8 +182,8 @@ func TestRestart_TheMachineReconnects(t *testing.T) {
 	l.Machines.SetCapabilities(5, first, []string{wire.CapabilityClaudeOptions})
 	_, err := l.Restart(t.Context(), restartOf(session7))
 	wantRefusal(t, err, entity.ErrLaunchBusy, "the agent was stopped, but its machine reconnected meanwhile, so it was not started again: start it from its workspace")
-	if !slices.Equal(ops(c), []wire.Op{wire.OpKillSession}) || len(next.sent) != 0 || len(crud.failed) != 1 {
-		t.Errorf("sent %v, then %v, failed %+v", ops(c), ops(next), crud.failed)
+	if !slices.Equal(ops(c), []wire.Op{wire.OpKillSession}) || len(next.sent) != 0 || len(crud.created) != 0 || len(crud.abandoned) != 1 {
+		t.Errorf("sent %v, then %v, created %+v", ops(c), ops(next), crud.created)
 	}
 }
 
@@ -196,47 +200,45 @@ func (s *socket) Send(f wire.Frame) error {
 	return s.conn.Send(f)
 }
 
-// Where the old agent cannot be stopped, or does not end, the new one is not
-// started and the old one is taken back.
+// Where the old agent cannot be stopped, does not end, or is asked to stop, the
+// new one is not started and the mark is taken off.
 func TestRestart_NotStartedUnlessTheOldOneEnds(t *testing.T) {
+	asked := "the agent was asked to stop, so it was not started again"
 	for name, tc := range map[string]struct {
-		change   func(*Launcher, *fakeCrud, *conn)
-		kind     error
-		want     string
-		tookBack int
+		change func(*Launcher, *fakeCrud, *conn)
+		kind   error
+		want   string
 	}{
 		"the kill cannot be sent": {func(l *Launcher, _ *fakeCrud, c *conn) { l.Machines.Add(5, &socket{conn: c, failAt: 1}) },
-			entity.ErrLaunchUnreachable, "could not reach that machine", 1},
-		"the machine goes as it is taken": {func(l *Launcher, f *fakeCrud, _ *conn) {
-			l.Tokens = dropping{l}
-		}, entity.ErrLaunchBusy, "that machine is not connected", 1},
+			entity.ErrLaunchUnreachable, "could not reach that machine"},
+		"the machine goes as it is taken": {func(l *Launcher, _ *fakeCrud, _ *conn) { l.Tokens = dropping{l} },
+			entity.ErrLaunchBusy, "that machine is not connected"},
 		"it does not end": {func(l *Launcher, f *fakeCrud, _ *conn) {
 			l.EndWait = 10 * time.Millisecond
-			f.read = func(string) (entity.SessionView, error) {
-				return entity.SessionView{ID: session7, Status: machinectrl.SessionRunning, Kind: "claude-code", MachineID: machine5, WorkspaceID: workspace1}, nil
-			}
-		}, entity.ErrLaunchBusy, "the agent has not stopped yet, so it was not started again. It should stop once its machine answers again", 1},
-		"the new one was asked to stop": {func(_ *Launcher, f *fakeCrud, c *conn) {
 			read := f.read
 			f.read = func(id string) (entity.SessionView, error) {
 				s, err := read(id)
-				s.StopAsked = id == session9
+				s.EndedAt = nil
 				return s, err
 			}
-		}, entity.ErrLaunchBusy, "the agent was asked to stop, so it was not started again", 1},
-		"the new one is gone, stopped before its machine was told to start it": {func(_ *Launcher, f *fakeCrud, _ *conn) {
+		}, entity.ErrLaunchBusy, "the agent has not stopped yet, so it was not started again. It should stop once its machine answers again"},
+		"it was asked to stop meanwhile": {func(_ *Launcher, f *fakeCrud, c *conn) {
 			read := f.read
 			f.read = func(id string) (entity.SessionView, error) {
-				if id == session9 {
+				s, err := read(id)
+				s.StopAsked = len(c.sent) > 0
+				return s, err
+			}
+		}, entity.ErrLaunchBusy, asked},
+		"its row has gone, stopped meanwhile": {func(_ *Launcher, f *fakeCrud, c *conn) {
+			read := f.read
+			f.read = func(id string) (entity.SessionView, error) {
+				if len(c.sent) > 0 {
 					return entity.SessionView{}, entity.ErrNotFound
 				}
 				return read(id)
 			}
-		}, entity.ErrLaunchBusy, "the agent was asked to stop, so it was not started again", 1},
-		"the start cannot be sent": {func(l *Launcher, _ *fakeCrud, c *conn) {
-			s := &socket{conn: c, failAt: 2}
-			l.Machines.Add(5, s)
-		}, entity.ErrLaunchUnreachable, "the agent was stopped, but could not be started again: could not reach that machine", 0},
+		}, entity.ErrLaunchBusy, asked},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
@@ -249,10 +251,32 @@ func TestRestart_NotStartedUnlessTheOldOneEnds(t *testing.T) {
 					t.Errorf("started all the same: %v", ops(c))
 				}
 			}
-			if len(crud.failed) != 1 || crud.failed[0].SessionID != session9 || len(crud.tookBack) != tc.tookBack {
-				t.Errorf("failed %+v, took back %v", crud.failed, crud.tookBack)
+			if len(crud.created) != 0 || !slices.Equal(crud.abandoned, []string{session7}) {
+				t.Errorf("created %+v, abandoned %v", crud.created, crud.abandoned)
 			}
 		})
+	}
+}
+
+// Once the old agent has ended, a place that cannot be taken starts nothing,
+// and a start that cannot be sent is recorded as failed.
+func TestRestart_TheNewOneCannotBeStarted(t *testing.T) {
+	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+	crud.createErr = errors.New("database unavailable")
+	if _, err := l.Restart(t.Context(), restartOf(session7)); !errors.Is(err, crud.createErr) {
+		t.Errorf("err = %v", err)
+	}
+	if len(c.sent) != 1 || !slices.Equal(crud.abandoned, []string{session7}) {
+		t.Errorf("sent %v, abandoned %v", ops(c), crud.abandoned)
+	}
+
+	l, crud, c, _ = restartable(wire.CapabilityClaudeOptions)
+	l.Machines.Add(5, &socket{conn: c, failAt: 2})
+	l.Machines.SetCapabilities(5, mustGet(t, l), []string{wire.CapabilityClaudeOptions})
+	_, err := l.Restart(t.Context(), restartOf(session7))
+	wantRefusal(t, err, entity.ErrLaunchUnreachable, "the agent was stopped, but could not be started again: could not reach that machine")
+	if len(crud.failed) != 1 || crud.failed[0].SessionID != session9 {
+		t.Errorf("failed %+v", crud.failed)
 	}
 }
 
@@ -275,29 +299,18 @@ func (d dropping) CreateMCPToken(string, string, string) (string, error) {
 }
 func (dropping) CreateSupervisorLaunchToken(string, string) (string, error) { return "", nil }
 
-// A read that fails while it waits is read again, and one of the new session
-// that fails stops the restart.
+// A read that fails while it waits is read again.
 func TestRestart_ReadsThatFail(t *testing.T) {
-	down := errors.New("database unavailable")
-	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+	l, crud, _, _ := restartable(wire.CapabilityClaudeOptions)
 	read, n := crud.read, 0
 	crud.read = func(id string) (entity.SessionView, error) {
-		if id == session7 && len(c.sent) > 0 {
-			if n++; n == 1 {
-				return entity.SessionView{}, down
-			}
-			return entity.SessionView{ID: session7, Status: machinectrl.SessionKilled}, nil
-		}
-		if id == session9 {
-			return entity.SessionView{}, down
+		if n++; n == 2 {
+			return entity.SessionView{}, errors.New("database unavailable")
 		}
 		return read(id)
 	}
-	if _, err := l.Restart(t.Context(), restartOf(session7)); !errors.Is(err, down) || n != 2 {
+	if _, err := l.Restart(t.Context(), restartOf(session7)); err != nil || n != 3 {
 		t.Errorf("err = %v after %d reads", err, n)
-	}
-	if len(crud.failed) != 1 || len(c.sent) != 1 {
-		t.Errorf("failed %+v, sent %v", crud.failed, ops(c))
 	}
 }
 
@@ -359,29 +372,55 @@ func TestRestartAgents(t *testing.T) {
 	}
 }
 
-// Every agent is tried, and those restarted are named beside those that were
-// not, so they are not asked again.
-func TestRestartAgents_SaysWhichWereRestarted(t *testing.T) {
-	l, crud, _, old := restartable(wire.CapabilityClaudeOptions)
-	gone := func(id int64) entity.SessionView {
+// three is a workspace running session 7 and two ACP agents beside it.
+func three(t *testing.T) (*Launcher, *fakeCrud, *conn, func(int64) entity.SessionView) {
+	l, crud, c, old := restartable(wire.CapabilityClaudeOptions, wire.CapabilityACPVersion)
+	l.ACPEnabled = func(string) bool { return true }
+	acp := func(id int64) entity.SessionView {
 		s := *old
 		s.ID, s.Kind, s.Agent = monoflake.ID(id).String(), "acp-gateway", "codex-acp"
 		return s
 	}
-	read := crud.read
+	first, read := acp(901), crud.read
 	crud.read = func(id string) (entity.SessionView, error) {
-		if id == gone(901).ID || id == gone(902).ID {
-			return entity.SessionView{}, entity.ErrNotFound
+		for _, n := range []int64{901, 902} {
+			if id == acp(n).ID {
+				return acp(n), nil
+			}
 		}
 		return read(id)
 	}
-	first := gone(901)
-	crud.active, crud.others = &first, []entity.SessionView{*old, gone(902)}
+	crud.active, crud.others = &first, []entity.SessionView{*old, acp(902)}
+	return l, crud, c, acp
+}
 
+// Every agent is tried, and those restarted are named beside those that were
+// not, so they are not asked again.
+func TestRestartAgents_SaysWhichWereRestarted(t *testing.T) {
+	l, crud, _, _ := three(t)
+	crud.refuse = func(id string) (bool, error) { return id == session7, nil }
 	got, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
 	want := "restarted claude-code, but not codex-acp, codex-acp: "
-	if got != nil || !errors.Is(err, entity.ErrNotFound) || !strings.HasPrefix(err.Error(), want) {
+	if got != nil || !errors.Is(err, entity.ErrLaunchBusy) || !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+// Where one of several would be refused, none is stopped.
+func TestRestartAgents_RefusedBeforeAnyIsStopped(t *testing.T) {
+	l, crud, c, acp := three(t)
+	read := crud.read
+	crud.read = func(id string) (entity.SessionView, error) {
+		s, err := read(id)
+		if id == acp(902).ID {
+			s.MachineID = monoflake.ID(6).String() // a machine not connected
+		}
+		return s, err
+	}
+	_, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
+	wantRefusal(t, err, entity.ErrLaunchBusy, "that machine is not connected")
+	if len(c.sent) != 0 || len(crud.marked) != 0 || len(crud.created) != 0 {
+		t.Errorf("sent %v, marked %v, created %+v", ops(c), crud.marked, crud.created)
 	}
 }
 
@@ -394,8 +433,8 @@ func TestRestart_WaitsForTheMachinesAnswer(t *testing.T) {
 	l.Machines.SetCapabilities(5, answers, []string{wire.CapabilityClaudeOptions, wire.CapabilityStopResult})
 	_, err := l.Restart(t.Context(), restartOf(session7))
 	wantRefusal(t, err, entity.ErrLaunchStillRunning, "the agent could not be stopped and is still running: kill: permission denied")
-	if !slices.Equal(ops(c), []wire.Op{wire.OpKillSession}) || !slices.Equal(crud.tookBack, []string{session7}) {
-		t.Errorf("sent %v, took back %v", ops(c), crud.tookBack)
+	if !slices.Equal(ops(c), []wire.Op{wire.OpKillSession}) || !slices.Equal(crud.abandoned, []string{session7}) {
+		t.Errorf("sent %v, abandoned %v", ops(c), crud.abandoned)
 	}
 
 	// No answer in time, and the row says it ended all the same.
@@ -404,7 +443,7 @@ func TestRestart_WaitsForTheMachinesAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
 	s := entity.SessionView{ID: session7, MachineID: machine5, WorkspaceID: workspace1}
-	if err := l.end(ctx, "user-1", &s, session9); err != nil {
+	if err := l.end(ctx, "user-1", &s); err != nil {
 		t.Errorf("unanswered, then ended: %v", err)
 	}
 }

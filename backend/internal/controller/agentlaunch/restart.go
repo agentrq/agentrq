@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,6 +41,12 @@ type RestartRequest struct {
 // would refuse the start does so before anything is stopped. Of two restarts
 // of one session, on any instance, one goes on.
 func (l *Launcher) Restart(ctx context.Context, rq RestartRequest) (*entity.CreateSessionResponse, error) {
+	return l.restart(ctx, rq, false)
+}
+
+// restart is Restart. With check it only refuses what Restart would: nothing
+// is stopped or started, and both results are nil.
+func (l *Launcher) restart(ctx context.Context, rq RestartRequest, check bool) (*entity.CreateSessionResponse, error) {
 	got, err := l.Crud.GetSession(ctx, entity.GetSessionRequest{UserID: rq.UserID, SessionID: rq.SessionID})
 	if err != nil {
 		return nil, err
@@ -62,13 +69,20 @@ func (l *Launcher) Restart(ctx context.Context, rq RestartRequest) (*entity.Crea
 	if rq.Cols > 0 && rq.Rows > 0 {
 		again.Cols, again.Rows = rq.Cols, rq.Rows
 	}
-	return l.launch(ctx, again, nil, &s)
+	return l.launch(ctx, again, nil, &replacing{SessionView: s, check: check})
+}
+
+// replacing is the session a launch restarts; with check, nothing is done.
+type replacing struct {
+	entity.SessionView
+	check bool
 }
 
 // RestartAgents restarts a workspace's running agents: the one rq.Agent names,
 // else every one, one after another. One being stopped is left to stop. It
-// answers the newest new session, or nil when none was running. Every one is
-// tried, and an error names those restarted, so they are not asked again.
+// answers the newest new session, or nil when none was running. Where one
+// would be refused, none is stopped. Once they are, every one is tried, and an
+// error names those restarted, so they are not asked again.
 func (l *Launcher) RestartAgents(ctx context.Context, rq StopRequest) (*entity.SessionView, error) {
 	if monoflake.IDFromBase62(rq.WorkspaceID).Int64() == 0 {
 		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace to restart its agent")
@@ -83,13 +97,19 @@ func (l *Launcher) RestartAgents(ctx context.Context, rq StopRequest) (*entity.S
 	}
 	// The one asking may be among them, and its request end with it.
 	ctx = context.WithoutCancel(ctx)
+	sessions := slices.DeleteFunc(slices.Clone(active.Sessions), func(s entity.SessionView) bool { return s.StopAsked })
+	// One alone is checked as it is restarted.
+	if len(sessions) > 1 {
+		for _, s := range sessions {
+			if _, err := l.restart(ctx, RestartRequest{UserID: rq.UserID, SessionID: s.ID}, true); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var newest *entity.SessionView
 	var restarted, failed []string
 	var refused error
-	for _, s := range active.Sessions {
-		if s.StopAsked {
-			continue
-		}
+	for _, s := range sessions {
 		res, err := l.Restart(ctx, RestartRequest{UserID: rq.UserID, SessionID: s.ID})
 		if err != nil {
 			failed = append(failed, entity.SessionAgent(s.Kind, s.Agent))
@@ -112,14 +132,11 @@ func (l *Launcher) RestartAgents(ctx context.Context, rq StopRequest) (*entity.S
 	return nil, fmt.Errorf("restarted %s, but not %s: %w", strings.Join(restarted, ", "), strings.Join(failed, ", "), refused)
 }
 
-// end stops old, which next has replaced, and returns once its machine says it
-// ended: nil to start next, an error when old is still there or next is no
+// end stops old, marked as being restarted, and returns once its machine says
+// it ended: nil to take its place, an error when it is still there or is no
 // longer wanted.
-func (l *Launcher) end(ctx context.Context, userID string, old *entity.SessionView, next string) error {
-	wait, poll := l.EndWait, l.EndPoll
-	if wait == 0 {
-		wait, poll = endWait, endPoll
-	}
+func (l *Launcher) end(ctx context.Context, userID string, old *entity.SessionView) error {
+	wait, poll := l.endWaits()
 	// From before the stop, which may itself wait for the machine.
 	deadline := time.After(wait)
 
@@ -144,12 +161,16 @@ func (l *Launcher) end(ctx context.Context, userID string, old *entity.SessionVi
 	line.Msg("terminal stopped")
 
 	for {
-		ended, err := l.ended(ctx, userID, old.ID)
-		if err != nil {
+		got, err := l.Crud.GetSession(ctx, entity.GetSessionRequest{UserID: userID, SessionID: old.ID})
+		switch {
+		// Somebody may have asked it to stop while the restart waited: the row
+		// says so, or has gone with the agent.
+		case errors.Is(err, entity.ErrNotFound) || err == nil && got.Session.StopAsked:
+			return busy("the agent was asked to stop, so it was not started again")
+		case err != nil:
 			zlog.Warn().Err(err).Str("session", old.ID).Msg("[launch] could not read whether the restarted agent has ended")
-		}
-		if ended {
-			break
+		case got.Session.EndedAt != nil:
+			return nil
 		}
 		select {
 		case <-deadline:
@@ -157,27 +178,13 @@ func (l *Launcher) end(ctx context.Context, userID string, old *entity.SessionVi
 		case <-time.After(poll):
 		}
 	}
-	// Somebody may have asked to stop the new one while it waited. Its
-	// machine, asked to stop one it has not started, says it was killed, and
-	// the row goes.
-	got, err := l.Crud.GetSession(ctx, entity.GetSessionRequest{UserID: userID, SessionID: next})
-	if err != nil && !errors.Is(err, entity.ErrNotFound) {
-		return err
-	}
-	if err != nil || got.Session.StopAsked || machinectrl.SessionTerminal(got.Session.Status) {
-		return busy("the agent was asked to stop, so it was not started again")
-	}
-	return nil
 }
 
-// ended reports whether a session is over: its row is gone, or says so.
-func (l *Launcher) ended(ctx context.Context, userID, sessionID string) (bool, error) {
-	got, err := l.Crud.GetSession(ctx, entity.GetSessionRequest{UserID: userID, SessionID: sessionID})
-	switch {
-	case errors.Is(err, entity.ErrNotFound):
-		return true, nil
-	case err != nil:
-		return false, err
+// endWaits are how long a restart waits for an agent to end, and how often it
+// looks.
+func (l *Launcher) endWaits() (wait, poll time.Duration) {
+	if l.EndWait == 0 {
+		return endWait, endPoll
 	}
-	return machinectrl.SessionTerminal(got.Session.Status), nil
+	return l.EndWait, l.EndPoll
 }

@@ -3287,9 +3287,11 @@ type (
 		// Restart is the server starting an ended agent again: no person
 		// asked for it, and it is not counted as one's.
 		Restart bool
-		// Replaces is the running session a restart puts this one in the place
-		// of, blank for a launch. It takes no new place.
-		Replaces string
+		// Replaces is the ended session a restart puts this one in the place
+		// of, blank for a launch, and ReplacesHolder the restart that marked
+		// it. It takes no new place.
+		Replaces       string
+		ReplacesHolder string
 	}
 
 	// RecordSessionAskingRequest is a daemon saying whether a session's agent
