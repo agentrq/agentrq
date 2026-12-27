@@ -149,9 +149,13 @@ func answeredInto(t *testing.T, r *waitingRig, dead bool) (*closing, func()) {
 // is what closing the task goes by.
 func TestACardSaysThatItsAnswerIsKept(t *testing.T) {
 	r := newWaitingRig(t)
-	if cs, _ := answeredInto(t, r, false); cs.kept() {
-		t.Error("kept, though the client has it")
+	cs, _ := answeredInto(t, r, false)
+	for deadline := time.Now().Add(3 * time.Second); cs.kept(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("kept, though the client has it")
+		}
 	}
+	cs.want(t, 42, "allow")
 
 	r = newWaitingRig(t)
 	cs, drop := answeredInto(t, r, true)
@@ -168,32 +172,14 @@ func TestACardSaysThatItsAnswerIsKept(t *testing.T) {
 		}
 	}
 	cs.want(t, 42, "allow")
-
-	// Had just as its card was written.
-	call := &permissionCall{p: bash("req-1", "ls")}
-	v := &unheardVerdict{taskID: 42, cardID: cs.msgs[42][0].ID, call: call, heard: make(chan struct{})}
-	r.ps.unheard = []*unheardVerdict{v}
-	if r.ps.awaitHeard(call) != v {
-		t.Fatal("not to be kept")
-	}
-	_ = r.ps.patchMessage(context.Background(), 42, v.cardID, map[string]any{messageMetadataHeld: true})
-	close(v.heard)
-	if r.ps.keptOnCard(context.Background(), v); cs.kept() {
-		t.Error("kept, though the client had it meanwhile")
-	}
-	// Stopped as its card was about to be written.
-	v = &unheardVerdict{taskID: 42, cardID: 1, call: call, heard: make(chan struct{})}
-	r.ps.unheard = []*unheardVerdict{v}
-	time.AfterFunc(heardAtOnce/5, func() { r.ps.forgetVerdicts(func(*unheardVerdict) bool { return true }) })
-	if r.ps.awaitHeard(call) != nil {
-		t.Error("kept, though nobody waits for it")
-	}
 }
 
 // What closes an answer is its card, and its task only for one that a rule
 // gave without a card: a request may be asked on a closed task, and allowed.
 func TestWhatClosesAnAnswer(t *testing.T) {
 	refused := entity.Message{ID: 7, MetadataJSON: []byte(`{"type":"permission_request","status":"deny","taskClosed":"completed"}`)}
+	stopped := entity.Message{ID: 7, MetadataJSON: []byte(`{"type":"elicitation_request","status":"cancel","taskClosed":"stopped"}`)}
+	waits := entity.Message{ID: 7, MetadataJSON: []byte(`{"type":"permission_request","status":"pending"}`)}
 	kept := entity.Message{ID: 7, MetadataJSON: []byte(`{"type":"permission_request","status":"allow","heldForAgent":true}`)}
 	for name, c := range map[string]struct {
 		card   int64
@@ -201,6 +187,8 @@ func TestWhatClosesAnAnswer(t *testing.T) {
 		closed bool
 	}{
 		"its card refused":               {7, entity.Task{Status: "ongoing", Messages: []entity.Message{refused}}, true},
+		"stopped at another server":      {7, entity.Task{Status: "ongoing", Messages: []entity.Message{stopped}}, true},
+		"waiting yet":                    {7, entity.Task{Status: "ongoing", Messages: []entity.Message{waits}}, false},
 		"another's card refused":         {8, entity.Task{Status: "ongoing", Messages: []entity.Message{refused}}, false},
 		"asked after the task completed": {7, entity.Task{Status: "completed", Messages: []entity.Message{kept}}, false},
 		"no card, a closed task":         {0, entity.Task{Status: "completed"}, true},
@@ -278,9 +266,9 @@ func TestAnAnswerHeardOnAnotherSession(t *testing.T) {
 	card := cs.msgs[42][0].ID
 	_ = r.ps.patchMessage(context.Background(), 42, card, map[string]any{messageMetadataHeld: true})
 	call := &permissionCall{p: bash("req-1", "ls")}
-	left := &unheardVerdict{sessID: "one", taskID: 42, cardID: card, call: call, held: true, heard: make(chan struct{})}
-	now := &unheardVerdict{sessID: "two", taskID: 42, cardID: card, call: call, heard: make(chan struct{})}
-	other := &unheardVerdict{sessID: "one", taskID: 42, call: &permissionCall{}, heard: make(chan struct{})}
+	left := &unheardVerdict{sessID: "one", taskID: 42, cardID: card, call: call, held: true}
+	now := &unheardVerdict{sessID: "two", taskID: 42, cardID: card, call: call}
+	other := &unheardVerdict{sessID: "one", taskID: 42, call: &permissionCall{}}
 	r.ps.unheard = []*unheardVerdict{left, now, other}
 	r.ps.hears(context.Background(), now)
 	r.ps.hears(context.Background(), left)  // its own ping, answered late

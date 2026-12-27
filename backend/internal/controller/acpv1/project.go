@@ -345,6 +345,15 @@ func (p *projector) allow(id string) {
 	}
 }
 
+// refuse takes back what allow marked.
+func (p *projector) refuse(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if el := p.calls[id]; el != nil {
+		el.Value.(*toolCall).allowed = false
+	}
+}
+
 // setRow remembers the row recorded for a call still in flight.
 func (p *projector) setRow(id string, row int64) {
 	p.mu.Lock()

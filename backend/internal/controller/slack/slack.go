@@ -22,8 +22,10 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/controller/slacklinks"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
@@ -170,6 +172,7 @@ type SlackBlockAction struct {
 
 type controller struct {
 	closed   func(userID int64) *entity.AccountClosed
+	links    slacklinks.Controller
 	repo     base.Repository
 	slack    slacksvc.Service
 	crud     CRUDRespondToTask
@@ -194,6 +197,7 @@ func (c *controller) keys() security.Keys {
 func New(p Params) Controller {
 	return &controller{
 		closed:   p.Closed,
+		links:    slacklinks.New(slacklinks.Params{Repository: p.Repository, SlackSvc: p.SlackSvc, TokenKey: p.TokenKey, TokenOtherKey: p.TokenOtherKey}),
 		repo:     p.Repository,
 		slack:    p.SlackSvc,
 		crud:     p.Crud,
@@ -505,6 +509,7 @@ func (c *controller) RemoveWorkspaceChannel(ctx context.Context, req entity.Remo
 		}
 	}
 
+	c.endToken(ctx, req.WorkspaceID)
 	if err := c.repo.DeleteSlackWorkspaceLink(ctx, req.WorkspaceID); err != nil {
 		return err
 	}
@@ -612,6 +617,7 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 		link = model.SlackWorkspaceLink{WorkspaceID: workspaceID}
 	}
 
+	old := link
 	moved := link.TeamID != in.TeamID
 	link.AccessToken = encToken
 	link.TokenNonce = nonce
@@ -637,6 +643,10 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 		if link, err = c.linkNewChannel(ctx, link, slacksvc.BuildChannelNameFromWorkspace(ws.Name, workspaceID), in); err != nil {
 			return err
 		}
+	}
+	// The token of the team it moved from is nobody's now.
+	if moved && old.AccessToken != "" {
+		c.links.EndReplaced(ctx, mapper.FromSlackWorkspaceLinkModelToSlackLinkEntity(old))
 	}
 	audit.SuccessFromContext(ctx, audit.WorkspaceSlackConnect).Str("workspace_id", monoflake.ID(workspaceID).String()).Str("slack_team_id", in.TeamID).Msg("slack connected")
 
@@ -679,9 +689,13 @@ func (c *controller) linkNewChannel(ctx context.Context, link model.SlackWorkspa
 // ─── Inbound Slack events ──────────────────────────────────────────────────────
 
 // HandleSlackEvent processes incoming Events API payloads.
-// It handles app_mention events in threads, routing the message text to ReplyToTask.
+// It handles app_mention events in threads, routing the message text to ReplyToTask,
+// and drops dead links when the app is removed from a team.
 func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPayload) error {
 	ev := payload.Event
+	if ev.Type == "app_uninstalled" || ev.Type == "tokens_revoked" {
+		return c.dropRevokedLinks(ctx, payload)
+	}
 	if ev.Type != "app_mention" {
 		return nil
 	}
@@ -1576,19 +1590,83 @@ func (c *controller) fromModelMessageToEntity(m model.Message) entity.Message {
 	return res
 }
 
-// handleSlackError drops the workspace's link when Slack says channelID is
-// gone and it is the link's own: a moved task's thread is in a channel the
-// link's team may not have.
+// handleSlackError drops the workspace's link when Slack says its token
+// works no more, or that channelID is gone and it is the link's own: a moved
+// task's thread is in a channel the link's team may not have.
 func (c *controller) handleSlackError(ctx context.Context, workspaceID int64, channelID string, err error) {
 	if err == nil {
 		return
 	}
+	if slacksvc.IsTokenDead(err) {
+		if link, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID); err == nil {
+			c.dropDeadLink(ctx, link)
+		}
+		return
+	}
 	if strings.Contains(err.Error(), "channel_not_found") {
 		zlog.Warn().Int64("workspaceID", workspaceID).Msg("[slack] channel_not_found received, deleting slack connection for workspace")
+		c.links.End(ctx, func(l entity.SlackLink) bool {
+			return l.WorkspaceID == workspaceID && l.ChannelID == channelID
+		})
 		if delErr := c.repo.DeleteSlackWorkspaceLinkTo(ctx, workspaceID, channelID); delErr != nil {
 			zlog.Error().Err(delErr).Int64("workspaceID", workspaceID).Msg("[slack] failed to delete slack workspace link after channel_not_found")
 		}
 	}
+}
+
+// endToken ends the token of the workspace's link, which is about to be
+// deleted.
+func (c *controller) endToken(ctx context.Context, workspaceID int64) {
+	c.links.End(ctx, func(l entity.SlackLink) bool { return l.WorkspaceID == workspaceID })
+}
+
+// deadCheckTimeout bounds asking Slack whether a token still works.
+const deadCheckTimeout = 5 * time.Second
+
+// dropDeadLink deletes link if Slack says its token works no more: asked, as
+// the app may have been installed again since.
+func (c *controller) dropDeadLink(ctx context.Context, link model.SlackWorkspaceLink) {
+	token, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
+	if err != nil {
+		return
+	}
+	asked, cancel := context.WithTimeout(ctx, deadCheckTimeout)
+	_, _, err = c.slack.TeamOf(asked, token)
+	cancel()
+	if !slacksvc.IsTokenDead(err) {
+		return
+	}
+	// Not a link connected again while Slack was asked.
+	gone, err := c.repo.DeleteSlackWorkspaceLinkWithToken(ctx, link.WorkspaceID, link.AccessToken)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("workspaceID", link.WorkspaceID).Msg("[slack] could not remove a link whose token Slack ended")
+		return
+	}
+	if !gone {
+		return
+	}
+	line := audit.SuccessFromContext(ctx, audit.WorkspaceSlackDisconnect).Str("workspace_id", monoflake.ID(link.WorkspaceID).String()).Str("reason", "token_revoked")
+	// No client is behind an event or a post: the line names the owner itself.
+	if ws, err := c.repo.SystemGetWorkspace(ctx, link.WorkspaceID); err == nil {
+		line = line.Str("user_id", monoflake.ID(ws.UserID).String())
+	}
+	line.Msg("slack token ended at slack")
+}
+
+// dropRevokedLinks deletes the links of an event's teams whose tokens Slack
+// ended: the app was removed there.
+func (c *controller) dropRevokedLinks(ctx context.Context, p SlackEventPayload) error {
+	links, err := c.repo.ListSlackWorkspaceLinks(ctx)
+	if err != nil {
+		return fmt.Errorf("slack: failed to read the workspace links: %w", err)
+	}
+	teams, _ := p.teams()
+	for _, l := range links {
+		if ofTeam(l.SlackWorkspaceLink, teams) {
+			c.dropDeadLink(ctx, l.SlackWorkspaceLink)
+		}
+	}
+	return nil
 }
 
 func formatSlackAttachments(atts []entity.Attachment) string {
