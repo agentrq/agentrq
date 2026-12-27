@@ -46,9 +46,9 @@ export function settingPlace(path, block, lists) {
   for (const step of steps) {
     if (value === null || typeof value !== 'object' || !Object.hasOwn(value, step)) return ''
     if (Array.isArray(value)) {
-      // The entry's own name stands for the list's.
+      // The entry's own name, or its id, stands for the list's.
       const { title = 'name', noun = 'entry' } = lists[at] ?? {}
-      names.splice(-1, 1, value[step]?.[title] || `New ${noun}`)
+      names.splice(-1, 1, value[step]?.[title] || value[step]?.id || `New ${noun}`)
     } else {
       names.push(settingLabel(step))
       at = `${at}.${step}`

@@ -24,22 +24,20 @@
     </div>
     <template v-for="key in orderedKeys" :key="key">
       <SettingsCategory v-if="isGroup(fields[key])" class="mt-4 first:mt-0" data-test="config-group" :title="label(key)" :name="`${path}.${key}`" :note="note(key)" :help="help(key)">
-        <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" />
+        <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" @failed="emit('failed')" />
       </SettingsCategory>
 
-      <SettingsCategory v-else-if="isList(key, fields[key])" class="mt-4 first:mt-0" data-test="config-list" :title="list(key).label || label(key)" :name="`${path}.${key}`" :note="note(key)" :help="help(key)">
+      <SettingsCategory v-else-if="isList(key, fields[key])" class="mt-4 first:mt-0" data-test="config-list" :untitled="orderedKeys.length === 1 && !path.includes('.')" :title="list(key).label || label(key)" :name="`${path}.${key}`" :note="note(key)" :help="help(key)">
         <!-- Keyed by the entry, not its place: what is revealed or uploading stays with it. -->
-        <div v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item" class="py-4 border-t border-line first:border-t-0">
-          <div class="flex items-center justify-between gap-4">
-            <h4 class="min-w-0 truncate text-sm/6 font-semibold text-ink" :title="entryName(key, item) || undefined">{{ entryName(key, item) || `New ${list(key).noun}` }}</h4>
-            <button type="button" data-test="config-list-remove" @click="remove(key, i, $event)"
-              :aria-label="`Remove ${entryName(key, item) || `new ${list(key).noun}`}`" :class="QUIET_DANGER_BUTTON" class="shrink-0">
-              Remove
-            </button>
-          </div>
+        <SettingsEntry v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item" :name="entryName(key, item) || `New ${list(key).noun}`"
+          :note="item.id === entryName(key, item) ? '' : item.id" :open="opened.get(entryKey(item, i))" @update:open="opened.set(entryKey(item, i), $event)">
           <AdminConfigFields :fields="item" :original="storedEntry(original[key], item)" :path="`${path}.${key}.${i}`"
-            :renamed="renamed || isRenamed(item)" :order="Object.keys(list(key).fields ?? {})" />
-        </div>
+            :renamed="renamed || isRenamed(item)" :order="Object.keys(list(key).fields ?? {})" @failed="opened.set(entryKey(item, i), true)" />
+          <button type="button" data-test="config-list-remove" @click="remove(key, i, $event)"
+            :aria-label="`Remove ${list(key).noun} ${entryName(key, item) ?? ''}`.trim()" :class="QUIET_DANGER_BUTTON" class="mt-3">
+            Remove {{ list(key).noun }}
+          </button>
+        </SettingsEntry>
         <button type="button" data-test="config-list-add" @click="add(key, $event)" :class="SECONDARY_BUTTON" class="mt-2">
           Add {{ list(key).noun }}
         </button>
@@ -144,7 +142,7 @@ for (const [path, own] of Object.entries(adminConfig().callbacks)) {
  * under its name; built from the shared parts of a settings page. A setting added to the server appears here as
  * it is, with no change to the page. Edits are made in place on `fields`.
  */
-import { computed, inject, nextTick, reactive, ref, watch } from 'vue'
+import { computed, inject, nextTick, reactive, ref, toRaw, watch } from 'vue'
 import CopiedIcon from './CopiedIcon.vue'
 import DeleteModal from './DeleteModal.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
@@ -152,6 +150,7 @@ import FieldError from './FieldError.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
 import SettingRow from './SettingRow.vue'
 import SettingsCategory from './SettingsCategory.vue'
+import SettingsEntry from './SettingsEntry.vue'
 import { noAutofill, REQUIRED_SECRETS, SECRET_MASK } from '../utils/secretFields'
 import { settingLabel as label, settingWords } from '../utils/settingName'
 import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
@@ -181,6 +180,8 @@ const props = defineProps({
   // entry's; one it does not name comes after them. Empty for the server's.
   order: { type: Array, default: () => [] },
 })
+// An upload in these settings failed: the list entry they are in opens to show it.
+const emit = defineEmits(['failed'])
 
 // The setting the last save was refused for, { holder, field, message }.
 const refusal = inject('configRefusal', { value: null })
@@ -420,9 +421,26 @@ function list(key) {
 }
 const isList = (key, value) => Array.isArray(value) && !!list(key)
 
+// Which entries are open, by entryKey: one just added, to be filled in, one
+// opened by hand and one a save was refused for.
+const opened = reactive(new Map())
+
+const within = (value, holder) => value !== null && typeof value === 'object' && (toRaw(value) === toRaw(holder) || Object.values(value).some((v) => within(v, holder)))
+
+// The entry with the setting a save was refused for opens, to show it.
+// Also when its block is shown again: one instance shows every tab's block.
+watch([refusal, () => props.fields], ([now]) => {
+  if (!now) return
+  for (const [key, value] of Object.entries(props.fields)) {
+    if (isList(key, value)) value.forEach((item, i) => { if (within(item, now.holder)) opened.set(entryKey(item, i), true) })
+  }
+}, { immediate: true })
+
 /** Adds an entry to a list, and goes to its first field. */
 async function add(key, { currentTarget }) {
   props.fields[key].push(list(key).item(props.fields[key]))
+  // It stays open when it is saved.
+  opened.set(entryKey(props.fields[key].at(-1), props.fields[key].length - 1), true)
   await nextTick()
   currentTarget.previousElementSibling.querySelector('input, [role=switch]')?.focus()
 }
@@ -434,11 +452,11 @@ async function remove(key, i, { currentTarget }) {
   await nextTick()
   // The button went with its entry: focus goes to what is now in its place.
   const next = entries.children[i]
-  ;(next.querySelector('[data-test="config-list-remove"]') ?? next).focus()
+  ;(next.querySelector('[data-test="settings-entry-toggle"]') ?? next).focus()
 }
 
-/** What an entry is called in its heading. */
-const entryName = (key, item) => item[list(key).title ?? 'name']
+/** What an entry is called in its heading: by its name, or by its id without one. */
+const entryName = (key, item) => item[list(key).title ?? 'name'] || item.id
 
 const { addToast } = useToasts()
 
@@ -473,6 +491,7 @@ async function upload(key, event) {
     uploadErrors[key] = err.message
   } finally {
     uploading.delete(key)
+    if (uploadErrors[key]) emit('failed')
   }
 }
 const inputId = (key) => `config-input-${props.path}.${key}`
