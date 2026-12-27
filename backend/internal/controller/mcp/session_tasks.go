@@ -186,7 +186,7 @@ func (ps *WorkspaceServer) idle(ctx context.Context, sessID string, t entity.Tas
 // guess would approve one task's commands by another's setting. Never for one the
 // human has taken over: its commands are theirs to approve.
 func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agentlink.PermissionRequest, t entity.Task) bool {
-	if !t.AllowAllCommands || t.Assignee == "human" {
+	if !t.AllowAllCommands || t.Assignee == "human" || ps.AccountClosed() {
 		return false
 	}
 	if p.TaskID != "" {

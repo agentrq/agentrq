@@ -488,7 +488,8 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		ps.refuseTaken(ctx, call, taskID, status)
 		return false
 	}
-	if closing >= 0 && ps.autoAllows(p.AutoAllowName(), p.InputPreview) {
+	// A closed account's calls wait on its person: nothing allows them by itself.
+	if closing >= 0 && !ps.AccountClosed() && ps.autoAllows(p.AutoAllowName(), p.InputPreview) {
 		ps.allowUnasked(ctx, call, taskID, client)
 		return false
 	}
@@ -1135,6 +1136,24 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 	}
 	for _, call := range waiting {
 		ps.recheckAllowAll(ctx, call)
+	}
+}
+
+// giveHeld gives what was kept back while the account was closed, to the
+// sessions whose push stream stayed open through it.
+func (ps *WorkspaceServer) giveHeld(ctx context.Context) {
+	ps.confirmingMu.Lock()
+	var sessions []string
+	for _, v := range ps.unheard {
+		sessions = append(sessions, v.sessID)
+	}
+	ps.confirmingMu.Unlock()
+	for _, sessID := range sessions {
+		ps.tellUnheard(ctx, sessID)
+	}
+	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.session != "" }) {
+		call.lock(nil)
+		ps.settleKept(ctx, call)
 	}
 }
 

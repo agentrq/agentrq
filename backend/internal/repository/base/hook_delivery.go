@@ -63,13 +63,21 @@ func (r *repository) ListDueHookDeliveries(ctx context.Context, now time.Time, b
 // delivery is due at once: an attempt cut short goes back to the queue and is
 // not counted. It does nothing once the delivery has been claimed again.
 func (r *repository) ReleaseHookDelivery(ctx context.Context, id int64, claims int32, now time.Time) error {
+	return r.release(ctx, id, claims, map[string]any{"next_attempt_at": now})
+}
+
+// HoldHookDelivery gives up a claim as ReleaseHookDelivery does, on a delivery
+// of a closed account, which is due at until and marked as held.
+func (r *repository) HoldHookDelivery(ctx context.Context, id int64, claims int32, until time.Time) error {
+	return r.release(ctx, id, claims, map[string]any{"next_attempt_at": until, "held_until": until, "error": model.HookDeliveryHeld})
+}
+
+func (r *repository) release(ctx context.Context, id int64, claims int32, set map[string]any) error {
+	set["attempts"] = gorm.Expr("CASE WHEN status = ? THEN attempts - 1 ELSE attempts END", model.HookDeliveryProcessing)
+	set["status"] = gorm.Expr("CASE WHEN status = ? THEN ? ELSE status END", model.HookDeliveryProcessing, model.HookDeliveryQueued)
 	return r.conn(ctx).Model(&model.HookDelivery{}).
 		Where("id = ? AND claims = ? AND status IN ?", id, claims, []int16{model.HookDeliveryProcessing, model.HookDeliveryRouted}).
-		Updates(map[string]any{
-			"next_attempt_at": now,
-			"attempts":        gorm.Expr("CASE WHEN status = ? THEN attempts - 1 ELSE attempts END", model.HookDeliveryProcessing),
-			"status":          gorm.Expr("CASE WHEN status = ? THEN ? ELSE status END", model.HookDeliveryProcessing, model.HookDeliveryQueued),
-		}).Error
+		Updates(set).Error
 }
 
 // PublishHookDelivery stores the tasks a routed delivery's events make and
@@ -255,11 +263,16 @@ func (r *repository) ReplayHookDelivery(ctx context.Context, id, registrationID,
 
 // DeleteHookDeliveriesBefore removes the deliveries received, and the dedup
 // keys made, before the retention's start, and returns how many deliveries
-// went.
+// went. One held for a closed account since then stays while it is unfinished,
+// and so do its registration's keys: two copies of one request may both be
+// held, and the second must still find the first's.
 func (r *repository) DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) (int64, error) {
-	res := r.conn(ctx).Where("received_at < ?", before).Delete(&model.HookDelivery{})
+	unfinished := []int16{model.HookDeliveryQueued, model.HookDeliveryProcessing, model.HookDeliveryRouted}
+	res := r.conn(ctx).Where("received_at < ? AND (status NOT IN ? OR held_until IS NULL OR held_until < ?)", before, unfinished, before).
+		Delete(&model.HookDelivery{})
 	if res.Error != nil {
 		return 0, res.Error
 	}
-	return res.RowsAffected, r.conn(ctx).Where("created_at < ?", before).Delete(&model.HookDeliveryKey{}).Error
+	held := r.conn(ctx).Model(&model.HookDelivery{}).Select("registration_id").Where("held_until >= ? AND status IN ?", before, unfinished)
+	return res.RowsAffected, r.conn(ctx).Where("created_at < ? AND registration_id NOT IN (?)", before, held).Delete(&model.HookDeliveryKey{}).Error
 }

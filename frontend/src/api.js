@@ -14,6 +14,7 @@ import { createAuthedFetch } from './composables/useAuthedFetch';
 import { whileSaving } from './utils/whileSaving';
 import { apiBreaker } from './utils/circuitBreaker';
 import { watchForLock } from './utils/licenseLock';
+import { watchForClosed } from './utils/closedAccount';
 import { onForgetPerson, sessionEnded } from './utils/personState';
 import { tooManyAttempts } from './utils/tooManyAttempts';
 
@@ -29,7 +30,7 @@ import { tooManyAttempts } from './utils/tooManyAttempts';
  * rather than hammering it.
  */
 const authedFetch = createAuthedFetch({
-  fetchImpl: watchForLock(apiBreaker.wrap((input, init) => fetch(input, init))),
+  fetchImpl: watchForClosed(watchForLock(apiBreaker.wrap((input, init) => fetch(input, init)))),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
   onSessionEnded: sessionEnded,
 });

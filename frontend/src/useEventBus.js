@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { accountNoter, noteAccount } from './utils/closedAccount';
 import { ref, onUnmounted, unref, getCurrentInstance, watch } from 'vue';
 import { API_BASE_URL, apiFetch } from './api';
 import { apiBreaker, spread } from './utils/circuitBreaker';
@@ -39,9 +40,17 @@ export const RESUME_PING_MS = 40000;
 // any other call: a plain fetch would send a still-renewable session to login.
 async function checkAuth() {
   if (sharedAuthCheckPromise) return sharedAuthCheckPromise;
+  const note = accountNoter();
   sharedAuthCheckPromise = apiFetch(`${API_BASE_URL}/auth/user`)
-    .then(res => res.status)
-    .catch(() => null)
+    .then(async (res) => {
+      // A stream cut because the account closed: noted here, as an idle page
+      // asks nothing else.
+      const user = res.ok ? await res.json().catch(() => null) : null;
+      const closed = user?.closed || null;
+      // `account` is what to pass on to the other tabs; null, nothing.
+      return { status: res.status, account: user && note(closed) ? { closed } : null };
+    })
+    .catch(() => ({ status: null, account: null }))
     .finally(() => { sharedAuthCheckPromise = null; });
   return sharedAuthCheckPromise;
 }
@@ -237,9 +246,10 @@ function createConnection(url, sink) {
         return;
       }
 
-      const status = await checkAuth();
+      const { status, account } = await checkAuth();
       // Closed while it asked: another tab leads now, or nobody needs it.
       if (closed) return;
+      if (account) sink.account(account.closed);
       if (status === 401) {
         sink.unauthorized();
         return;
@@ -564,6 +574,11 @@ function sinkFor(url) {
       streams.get(url)?.unauthorized();
       post({ t: 'unauthorized', url });
     },
+    // Only this tab asks who is signed in after a stream is cut: the others
+    // hear from it that the account closed, or opened.
+    account(closed) {
+      post({ t: 'account', closed });
+    },
   };
 }
 
@@ -629,6 +644,10 @@ function receive(message) {
     // claim is heard by the others.
     awaitLeader();
     if (!locks) campaign(false, Math.random() * CLAIM_MS);
+    return;
+  }
+  if (message.t === 'account') {
+    noteAccount(message.closed);
     return;
   }
   if (message.pinging || message.t === 'alive') pingingUrls.add(message.url);

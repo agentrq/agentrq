@@ -97,6 +97,9 @@ type (
 		// GitSyncDelay is how long a queued push waits for more changes to
 		// join it; 0 is 3 seconds.
 		GitSyncDelay time.Duration
+		// Closed is whether an account is closed: nothing of it is pushed
+		// until it is open. nil closes nobody.
+		Closed func(userID int64) bool
 		// MemoryPeers is the workspaces whose memory a workspace's agent
 		// reads, such as its team workspace's members'. Nil pushes only the
 		// workspace's own. MemoryPeersBy names the add-on that gives them:
@@ -228,14 +231,18 @@ type (
 		gitSyncJoined  sync.Map
 		gitSyncNotify  chan struct{}
 		gitSyncPending sync.Map
-		gitSyncDelay   time.Duration
-		gitBreakerMu   sync.Mutex
-		gitBreakers    map[string]gitBreaker
-		memoryPeers    MemoryPeers
-		memoryPeersBy  string
-		gitLegacyBy    string
-		gitSyncAddOns  []*GitSyncAddOn
-		addOns         AddOns
+		closed         func(userID int64) bool
+		// gitSyncHeld are the pushes this process has put by until their
+		// account is open.
+		gitSyncHeld   sync.Map
+		gitSyncDelay  time.Duration
+		gitBreakerMu  sync.Mutex
+		gitBreakers   map[string]gitBreaker
+		memoryPeers   MemoryPeers
+		memoryPeersBy string
+		gitLegacyBy   string
+		gitSyncAddOns []*GitSyncAddOn
+		addOns        AddOns
 
 		accountDeleted func(userID int64)
 		accountIDs     AccountIDs
@@ -295,6 +302,7 @@ func New(p Params) Controller {
 		gitSync:          p.GitSync,
 		queue:            p.Queue,
 		gitSyncOnJoin:    p.GitSyncRetryOnJoin,
+		closed:           p.Closed,
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     cmp.Or(p.GitSyncDelay, gitSyncDelay),
 		memoryPeers:      p.MemoryPeers,
