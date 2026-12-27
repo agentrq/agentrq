@@ -45,6 +45,7 @@ type WorkspaceServer struct {
 	launcher     AgentLauncher
 	agents       AgentPresence
 	notifier     TaskNotifier
+	servers      WorkspaceServers
 	baseURL      string
 	// workspaceMCPURL is the mcpUrl each workspace is answered with.
 	workspaceMCPURL string
@@ -55,6 +56,12 @@ type WorkspaceServer struct {
 	// lists them.
 	addOns     AddOns
 	addOnTools []mcpevent.ActionTool
+}
+
+// WorkspaceServers tells a workspace's running MCP server what the workspace
+// is called now.
+type WorkspaceServers interface {
+	UpdateMetadata(workspaceID int64, name, description, icon string)
 }
 
 // ForkMerger is forkmerge.Merger: the merge REST runs too, so mergeFork stops
@@ -646,6 +653,9 @@ func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.Ca
 	})
 	if err != nil {
 		return errorResponse(err), nil, nil
+	}
+	if s.servers != nil {
+		s.servers.UpdateMetadata(workspace.ID, res.Workspace.Name, res.Workspace.Description, res.Workspace.Icon)
 	}
 
 	b := apiMapper.FromUpdateWorkspaceResponseEntityToMCPResponse(&res.Workspace, s.workspaceMCPURL)

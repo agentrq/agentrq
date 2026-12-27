@@ -767,6 +767,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
 		srv.SetWritableCheck(agentWorkspace.Writable)
+		srv.SetTaskCounter(tasks.CountTasks)
 		if sharedMemory != nil {
 			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
 		}
@@ -913,6 +914,7 @@ func New(cfg Config) (*App, error) {
 		Launcher:   launcher,
 		Agents:     mcpManager,
 		Notifier:   mcpManager,
+		Servers:    mcpManager,
 		TokenSvc:   tokenSvc,
 		Authn:      authn,
 		Authz:      checker,

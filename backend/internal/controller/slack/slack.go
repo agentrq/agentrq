@@ -845,23 +845,17 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 
 	if c.mcp != nil && resp != nil {
 		shouldNotifyMCP := true
-		listRs, listErr := c.repo.ListTasks(ctx, base.TaskFilter{WorkspaceID: link.WorkspaceID}, ws.UserID)
-		if listErr == nil {
-			hasOngoing := false
-			hasOtherNotStarted := false
-			for _, t := range listRs {
-				if t.ID == resp.Task.ID {
-					continue // skip the newly created task itself
-				}
-				if t.Status == "ongoing" {
-					hasOngoing = true
-				}
-				if t.Status == "notstarted" && t.Assignee == "agent" {
-					hasOtherNotStarted = true
-				}
-			}
-			if hasOngoing || hasOtherNotStarted {
+		// Asked by status, as a list of every task holds only the newest 100;
+		// two rows, one perhaps the new task. A failed list holds nothing back.
+		for _, busy := range []base.TaskFilter{
+			{Status: []string{"ongoing"}},
+			{Status: []string{"notstarted"}, Assignee: "agent"},
+		} {
+			busy.WorkspaceID, busy.Limit = link.WorkspaceID, 2
+			rows, err := c.repo.ListTasks(ctx, busy, ws.UserID)
+			if err == nil && slices.ContainsFunc(rows, func(t model.Task) bool { return t.ID != resp.Task.ID }) {
 				shouldNotifyMCP = false
+				break
 			}
 		}
 
