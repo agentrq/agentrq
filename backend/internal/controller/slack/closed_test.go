@@ -110,6 +110,8 @@ func TestAClosedAccountTellsAGuestNothing(t *testing.T) {
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
 	p := mention("carry on", "1.1")
 	p.IsExtSharedChannel, p.Event.UserTeam = new(true), "T2"
+	// The side check records the link's team.
+	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 	if err := f.controller().HandleSlackEvent(context.Background(), p); err != nil {
 		t.Error(err)
 	}
