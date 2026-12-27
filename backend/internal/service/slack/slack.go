@@ -491,6 +491,11 @@ func BuildResultBlocks(text string) []slackapi.Block {
 	}
 }
 
+// Link is label linked to url, in mrkdwn.
+func Link(url, label string) string {
+	return "<" + url + "|" + escapeMarkdown(label) + ">"
+}
+
 // BuildChannelNameFromWorkspace generates a Slack-safe private channel name.
 // Format: agentrq-<slug(name, 60 chars)>-<base36(workspaceID)>
 // The slug gives way so that the whole fits in Slack's 80 characters.

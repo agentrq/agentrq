@@ -9,6 +9,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 )
 
 type err string
@@ -30,6 +31,16 @@ const (
 var taskRefusals = []error{
 	entity.ErrAnotherTaskOngoing, entity.ErrPersonSetsAllowAll,
 	entity.ErrWorkspaceArchived, entity.ErrRateLimited, entity.ErrNotFound,
+}
+
+// refusal is refusalText, with a task in the way named and linked.
+func (c *controller) refusal(err error) (string, bool) {
+	var ongoing *entity.OngoingTaskError
+	if errors.As(err, &ongoing) {
+		link := slacksvc.Link(c.taskURL(ongoing.WorkspaceID, ongoing.TaskID), ongoing.Name())
+		return ongoing.Sentence(link), true
+	}
+	return refusalText(err)
 }
 
 // finalRefusal is what replaces a task's buttons when no later press of them

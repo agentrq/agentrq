@@ -2081,3 +2081,30 @@ func TestOnAgentAskingUnlinksWhenTheChannelIsGone(t *testing.T) {
 	f.slack.postErr = errChannelNotFound
 	f.controller().onAgentAsking(context.Background(), 42)
 }
+
+// A refused approval names the task in the way, linked, and says what a title
+// holds as text.
+func TestHandleTaskApprovalNamesTheTaskInTheWay(t *testing.T) {
+	for _, tc := range []struct {
+		title, want string
+	}{
+		{"Fix <!channel> & co|now", "⚠️ Action failed: <https://app.agentrq.com/workspaces/%s/tasks/%s|«Fix &lt;!channel&gt; &amp; co|now»> and 2 more are still ongoing in this workspace. Finish them first."},
+		{"", "⚠️ Action failed: <https://app.agentrq.com/workspaces/%s/tasks/%s|An untitled task> and 2 more are still ongoing in this workspace. Finish them first."},
+	} {
+		f := newFlowFixture(t)
+		f.crud.respondToTaskFunc = func(context.Context, entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
+			return nil, &entity.OngoingTaskError{WorkspaceID: 42, TaskID: 11, Title: tc.title, More: 2}
+		}
+		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+
+		c := f.controller()
+		if err := c.HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow")); !errors.Is(err, entity.ErrAnotherTaskOngoing) {
+			t.Fatalf("err = %v", err)
+		}
+		want := fmt.Sprintf(tc.want, monoflake.ID(42), monoflake.ID(11))
+		if !slices.Equal(f.slack.replies, []string{"C1/5.5 " + want}) {
+			t.Errorf("replies = %q, want %q", f.slack.replies, want)
+		}
+	}
+}

@@ -105,7 +105,10 @@ export async function getWorkspace(id) {
 // reader of the API's error shape goes through here.
 async function responseError(res, fallback) {
   const body = await res.json().catch(() => null);
-  return new Error(body?.error?.message || fallback);
+  const error = new Error(body?.error?.message || fallback);
+  // A start or approval refused for another task names it: see ongoingTaskLink.
+  if (body?.error?.ongoingTask) error.ongoingTask = body.error.ongoingTask;
+  return error;
 }
 
 // A refusal that says why — a parent that still has forks, a fork that is
@@ -275,7 +278,12 @@ export async function respondToTask(workspaceId, taskId, action, text = '', atta
     });
     // Answered: the server has the message, however long its body takes.
     answered();
-    if (!res.ok) throw readError(res, 'Failed to respond to task');
+    if (!res.ok) {
+      // An approval refused for another task says which.
+      const refused = res.status === 409 ? await responseError(res, 'Failed to respond to task') : null;
+      if (refused?.ongoingTask) throw Object.assign(refused, { status: res.status });
+      throw readError(res, 'Failed to respond to task');
+    }
     return res.json();
   });
 }

@@ -203,11 +203,16 @@ const errSinceRequired err = "since is required: an RFC3339 time, like 2026-10-2
 // error goes to the log only.
 func errorResponse(err error) *mcp.CallToolResult {
 	err = dberr.Public(err, "[coremcp] a tool call failed in the database")
+	text := err.Error()
+	var ongoing *entity.OngoingTaskError
+	if errors.As(err, &ongoing) {
+		text = apiMapper.FromOngoingTaskErrorToToolText(ongoing)
+	}
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{
 			&mcp.TextContent{
-				Text: err.Error(),
+				Text: text,
 			},
 		},
 	}

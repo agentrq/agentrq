@@ -1344,6 +1344,15 @@ type (
 		StepCount int      `json:"stepCount"`
 	}
 
+	// OngoingTask is the ongoing task a start or approval was refused for,
+	// with the count of the others ongoing beside it.
+	OngoingTask struct {
+		ID          string `json:"id"`
+		WorkspaceID string `json:"workspaceId"`
+		Title       string `json:"title"`
+		More        int64  `json:"more"`
+	}
+
 	// WorkflowTextError reports a parse or validation failure with the source
 	// line, so the editor can mark the offending row rather than showing a bare
 	// message above the document.
