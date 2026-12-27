@@ -141,7 +141,7 @@ func TestPostgresPoolFromTheEnv(t *testing.T) {
 	}
 	for _, c := range []struct{ name, open, idle, says string }{
 		{"not a number", "lots", "", `AGENTRQ_POSTGRES_MAX_OPEN_CONNS is "lots"`},
-		{"too small", "1", "", "AGENTRQ_POSTGRES_MAX_OPEN_CONNS is 1"},
+		{"too small", "0", "", "AGENTRQ_POSTGRES_MAX_OPEN_CONNS is 0"},
 		{"negative", "", "-1", "AGENTRQ_POSTGRES_MAX_IDLE_CONNS is -1"},
 		{"idle above open", "5", "8", "AGENTRQ_POSTGRES_MAX_IDLE_CONNS is 8"},
 		// Accepted sizes: the start goes on to read the DSN.

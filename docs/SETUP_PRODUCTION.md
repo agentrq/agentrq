@@ -96,7 +96,7 @@ start:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AGENTRQ_POSTGRES_MAX_OPEN_CONNS` | `100` | The most connections the pool opens. At least `2` |
+| `AGENTRQ_POSTGRES_MAX_OPEN_CONNS` | `100` | The most connections the pool opens. At least `1` |
 | `AGENTRQ_POSTGRES_MAX_IDLE_CONNS` | `10`, or the open limit when that is smaller | How many it keeps open while idle |
 
 A database accepts only so many connections, often about 100 on a small managed
@@ -107,17 +107,31 @@ servers × 2 × (AGENTRQ_POSTGRES_MAX_OPEN_CONNS + connections outside the pool)
 ```
 
 - **× 2**: during a rolling update the new servers run beside the old ones.
-- **Outside the pool**: in cluster mode (`AGENTRQ_CLUSTER_ENABLED`), one
-  connection per server, which it listens for notifications on; none otherwise.
-  Everything else, migrations and the lock a start takes for them included,
-  uses the pool.
+- **Outside the pool**: in cluster mode (`AGENTRQ_CLUSTER_ENABLED`), 4
+  connections per server: 1 it listens for notifications on, and up to 3 for
+  its heartbeat, the list of instances and its node lease, so that a busy pool
+  never stops it. None without cluster mode: migrations, and the lock a start
+  takes for them, use the pool.
 - **Leave room** for your own sessions and backups, and for the connections the
   database reserves (`superuser_reserved_connections`, `3` by default; managed
   services often reserve more).
 
 For example, two servers in cluster mode on a database that accepts 100
-connections: with `AGENTRQ_POSTGRES_MAX_OPEN_CONNS=20` they take at most
-`2 × 2 × (20 + 1) = 84`, which leaves 16.
+connections: with `AGENTRQ_POSTGRES_MAX_OPEN_CONNS=15` they take at most
+`2 × 2 × (15 + 4) = 76`, which leaves 24.
+
+A small pool is safe: the server never waits for a second connection while it
+holds one. It only queues sooner, and in trials with 50 busy clients a pool of 5
+kept 99 in 100 requests under half a second.
+
+**When the pool is full**, a request waits for a connection to come free. The
+server puts no time limit on that wait, so set one where you need it, at your
+proxy or load balancer. `/readyz` gives up after 2 seconds and answers `503`.
+
+**When Postgres refuses a connection** (`sorry, too many clients already`), the
+request fails with `500`, `/readyz` answers `503`, and the server log names the
+reason. It recovers by itself once there is room. A server that cannot connect
+at its start tries 8 times over about a minute and a half, then exits.
 
 ### 3. Configure TLS/SSL
 

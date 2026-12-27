@@ -22,14 +22,13 @@ func TestPoolSize(t *testing.T) {
 		{name: "unset keeps today's numbers", wantOpen: 100, wantIdle: 10},
 		{name: "both set", open: "15", idle: "3", wantOpen: 15, wantIdle: 3},
 		{name: "a small pool shrinks the idle default", open: "5", wantOpen: 5, wantIdle: 5},
-		{name: "the smallest pool", open: "2", wantOpen: 2, wantIdle: 2},
+		{name: "the smallest pool", open: "1", wantOpen: 1, wantIdle: 1},
 		{name: "no idle connections", idle: "0", wantOpen: 100, wantIdle: 0},
 		{name: "as many idle as open", open: "20", idle: "20", wantOpen: 20, wantIdle: 20},
 		{name: "open not a number", open: "many", want: ErrPoolNotANumber, says: `AGENTRQ_POSTGRES_MAX_OPEN_CONNS is "many"`},
 		{name: "idle not a number", idle: "2.5", want: ErrPoolNotANumber, says: `AGENTRQ_POSTGRES_MAX_IDLE_CONNS is "2.5"`},
-		{name: "one connection", open: "1", want: ErrPoolTooSmall, says: "AGENTRQ_POSTGRES_MAX_OPEN_CONNS is 1, and the smallest is 2"},
 		// database/sql reads 0 as no limit at all.
-		{name: "no connection", open: "0", want: ErrPoolTooSmall},
+		{name: "no connection", open: "0", want: ErrPoolTooSmall, says: "AGENTRQ_POSTGRES_MAX_OPEN_CONNS is 0, and the smallest is 1"},
 		{name: "negative open", open: "-5", want: ErrPoolTooSmall},
 		{name: "negative idle", idle: "-1", want: ErrPoolIdleNegative, says: "AGENTRQ_POSTGRES_MAX_IDLE_CONNS is -1"},
 		{name: "idle above open", open: "5", idle: "6", want: ErrPoolIdleAboveOpen, says: "AGENTRQ_POSTGRES_MAX_IDLE_CONNS is 6, and AGENTRQ_POSTGRES_MAX_OPEN_CONNS is 5"},
@@ -83,7 +82,7 @@ func TestNewSizesThePool(t *testing.T) {
 // A wrong size stops the start before anything is dialed.
 func TestNewRefusesAWrongPoolSize(t *testing.T) {
 	attempts, _ := fakeDB(t, 0)
-	_, err := New(Params{Config: mockConfig(t, postgresConfig{Enabled: true, DSN: "host=db", MaxOpenConns: "1"}, nil)})
+	_, err := New(Params{Config: mockConfig(t, postgresConfig{Enabled: true, DSN: "host=db", MaxOpenConns: "0"}, nil)})
 	if !errors.Is(err, ErrPoolTooSmall) {
 		t.Errorf("got %v, want ErrPoolTooSmall", err)
 	}

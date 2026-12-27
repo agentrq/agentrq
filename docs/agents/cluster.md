@@ -96,6 +96,9 @@ serves, and the signed calls it accepts.
   being the call's own.
 - **Membership** (`controller/clustermembers`), on Postgres only: a database
   handed to `New` that is not Postgres, in tests, runs without it.
+  - **It and the node lease have a pool of their own** (`repopg.Aside`,
+    `clusterConns`). On the server's pool, requests that hold every
+    connection fence the instance after 3 s and end the process after 25 s.
   - Every second each instance upserts its row in the UNLOGGED
     `cluster_instances` (`cluster.upstreamAddr`, `internalAddr`, `last_seen`
     = `now()`). Shutdown sets `draining` first, and waits, before anything

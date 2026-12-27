@@ -77,7 +77,7 @@ SQLite is used by default (zero config). Switch to PostgreSQL for production wor
 | `AGENTRQ_POSTGRES_DBNAME` | `agentrq` | PostgreSQL database name |
 | `AGENTRQ_POSTGRES_SSL_MODE` | `disable` | TLS to PostgreSQL: `disable`, `require` (TLS, any certificate), `verify-ca` or `verify-full` (TLS, and the certificate checked; `verify-full` also checks the host name). A bad value stops startup |
 | `AGENTRQ_POSTGRES_SSL_ROOT_CERT` | — | CA file to check the server's certificate with; empty uses the system's CAs |
-| `AGENTRQ_POSTGRES_MAX_OPEN_CONNS` | `100` | The most connections one server's pool opens, at least `2`. [Sizing it](docs/SETUP_PRODUCTION.md#sizing-the-connection-pool) |
+| `AGENTRQ_POSTGRES_MAX_OPEN_CONNS` | `100` | The most connections one server's pool opens, at least `1`. [Sizing it](docs/SETUP_PRODUCTION.md#sizing-the-connection-pool) |
 | `AGENTRQ_POSTGRES_MAX_IDLE_CONNS` | `10` | How many the pool keeps open while idle: never more than the open limit, and unset it follows a smaller one. A wrong value of either stops startup |
 
 ### Optional — SMTP

@@ -13,12 +13,12 @@ const (
 	defaultMaxOpenConns = 100
 	defaultMaxIdleConns = 10
 
-	// MinOpenConns is the smallest pool the server runs on. In cluster mode
-	// the instance that publishes the list of instances keeps one of the
-	// pool's connections to itself for as long as it does, so a pool of one
-	// would leave it nothing to answer a request with, or to renew its node
-	// lease on.
-	MinOpenConns = 2
+	// MinOpenConns is the smallest pool the server runs on: nothing takes a
+	// second connection while it holds one, and cluster mode's liveness has
+	// a pool of its own (see Aside). Keep it so: with a small pool, a query
+	// outside its transaction, or under open rows, waits for itself. database/sql
+	// reads 0 as no limit at all.
+	MinOpenConns = 1
 
 	_envMaxOpenConns = "AGENTRQ_POSTGRES_MAX_OPEN_CONNS"
 	_envMaxIdleConns = "AGENTRQ_POSTGRES_MAX_IDLE_CONNS"
