@@ -113,6 +113,18 @@ func TestTasksShown(t *testing.T) {
 	asks(14)
 	want("the rest", 14)
 
+	// One linked to is asked for no file, there or gone.
+	many[2].Version++
+	docs(many...)
+	read([]int64{3}, nil, model.ShownFile{DocID: 3, TaskID: 15}, model.ShownFile{DocID: 3, TaskID: 91})
+	asks(14, 15, 91)
+	want("two linked to, one gone", 14, 15)
+	many[2].Version++
+	docs(many...)
+	read([]int64{3}, nil)
+	asks(14)
+	want("linked to no more", 14)
+
 	// 90 and more are gone: who still names their file stays, once each.
 	names := func(err error) {
 		e.repo.EXPECT().ListAccountFiles(gomock.Any(), testUserID).Return([]model.TaskAttachment{{TaskID: 22, ID: "f"}, {TaskID: 21, ID: "f"}, {TaskID: 22, ID: "f"}, {TaskID: 23, ID: "x"}}, err)
@@ -181,6 +193,10 @@ func TestShowsFileOf(t *testing.T) {
 
 	shown()
 	want("no file is shown", false, nil)
+	shown(model.ShownFile{DocID: 1, TaskID: 10})
+	want("it is linked to", true, nil)
+	shown(model.ShownFile{DocID: 1, TaskID: 7})
+	want("only its schedule is", false, nil)
 	shown(schedules, model.ShownFile{DocID: 1, TaskID: 10, ID: "own"})
 	want("its own is", true, nil)
 	shown(schedules)

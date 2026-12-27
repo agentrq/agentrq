@@ -22,8 +22,8 @@ import (
 
 // A doc shows a task's file in every form its address has, itself or in a
 // comment, once for each doc, also where a character of it is escaped as
-// Markdown, HTML or an address may. A link to the task itself or another kind of
-// file is none.
+// Markdown, HTML or an address may. A link to the task itself is one with no id,
+// and another kind of file none.
 func TestListFilesShownInDocs(t *testing.T) {
 	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx := context.Background()
@@ -64,7 +64,7 @@ func TestListFilesShownInDocs(t *testing.T) {
 		}
 		got, err := r.ListFilesShownInDocs(ctx, []int64{1, 2, 3, 5})
 		slices.SortFunc(got, func(a, b model.ShownFile) int { return int(100*(a.DocID-b.DocID) + a.TaskID - b.TaskID) })
-		if want := []model.ShownFile{{DocID: 1, TaskID: 1, ID: id(900)}, {DocID: 1, TaskID: 2, ID: id(900)}, {DocID: 1, TaskID: 3, ID: "old-1_a"}, {DocID: 2, TaskID: 1, ID: id(900)}, {DocID: 2, TaskID: 6, ID: id(900)},
+		if want := []model.ShownFile{{DocID: 1, TaskID: 1, ID: id(900)}, {DocID: 1, TaskID: 2, ID: id(900)}, {DocID: 1, TaskID: 3, ID: "old-1_a"}, {DocID: 1, TaskID: 4}, {DocID: 2, TaskID: 1, ID: id(900)}, {DocID: 2, TaskID: 6, ID: id(900)},
 			{DocID: 5, TaskID: 1, ID: id(900)}, {DocID: 5, TaskID: 2, ID: id(900)}, {DocID: 5, TaskID: 3, ID: id(900)}, {DocID: 5, TaskID: 4, ID: id(900)}, {DocID: 5, TaskID: 6, ID: "old_1"}}; err != nil || !slices.Equal(got, want) {
 			t.Errorf("shown %+v, %v, want %+v", got, err, want)
 		}
@@ -111,6 +111,38 @@ func TestListFilesShownInDocs(t *testing.T) {
 			}
 			if err := db.Callback().Query().Remove("fail_nth"); err != nil {
 				t.Fatal(err)
+			}
+		}
+	})
+}
+
+// A doc links to a task by any page of the app that opens it, with the server's
+// name or without, in Markdown or HTML, and with characters escaped.
+func TestListFilesShownInDocs_Links(t *testing.T) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		id := func(n int64) string { return monoflake.ID(n).String() }
+		ws, task := id(1), id(42)
+		page := "/workspaces/" + ws + "/tasks/" + task
+		linked := map[string]bool{
+			"see [it](" + page + ") there": true, "https://old.example" + page + "?a=1#m": true, `<a href="` + page + `">it</a>`: true,
+			"<https://a.example" + page + "/instances>": true, "[it][1]\n\n[1]: " + page + "/edit": true,
+			strings.ReplaceAll(page, "/", `\/`): true, strings.ReplaceAll(page, "/", "&#47;"): true, "https://b.example/?to=" + url.QueryEscape(page): true,
+			"/tasks/active/" + ws + "/" + task: true, "/workspaces/" + ws + "/board/chat/" + task: true, "/kanban/chat/" + ws + "/" + task: true,
+			"/pano/chat/" + ws + "/" + task: true, "/pano/" + id(5) + "/chat/" + ws + "/" + task: true, "/teams/" + id(6) + "/tasks/" + task: true,
+			"/workspaces/" + ws: false, page[:len(page)-1]: false, "/workspaces/" + ws + "/tasks/new": false, "task " + task: false, "/pano/" + task: false, "/tasks/active": false,
+		}
+		var ids int64
+		for text, want := range linked {
+			ids += 2
+			mustCreate(t, db, &model.PanoDoc{ID: ids, UserID: delUser, Version: 1, Markdown: text})
+			mustCreate(t, db, &model.PanoDoc{ID: ids + 1, UserID: delUser, Version: 1})
+			mustCreate(t, db, &model.PanoComment{ID: ids, DocID: ids + 1, Body: text})
+			for what, doc := range map[string]int64{"a doc": ids, "a comment": ids + 1} {
+				got, err := r.ListFilesShownInDocs(context.Background(), []int64{doc})
+				if err != nil || slices.Contains(got, model.ShownFile{DocID: doc, TaskID: 42}) != want || !want && len(got) > 0 {
+					t.Errorf("%q in %s: %+v, %v, want it linked %v", text, what, got, err, want)
+				}
 			}
 		}
 	})

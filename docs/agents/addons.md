@@ -118,8 +118,9 @@ are in agentrq-pro.
   order deadlocks with one of them.
 - **A finished task with a link to a Pano doc is never deleted as old**: the
   doc ticks its item by the task's status, and would untick finished work.
-  Nor is one a file of which any account's doc, or a comment on it, shows by
-  its address: the picture would be a 404 there. `shownFiles` reads a doc once
+  Nor is one that any account's doc, or a comment on it, links to anywhere in
+  its text or shows a file of by its address: either would lead nowhere. A new
+  page a task opens on goes in `taskAddress` too. `shownFiles` reads a doc once
   a version, so a write to `markdown` that leaves `version` alone is missed.
   The deletion compares the docs' stamp again once it holds its rows: a doc
   saved while it waited would lose its file.
