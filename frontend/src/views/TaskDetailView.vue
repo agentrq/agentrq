@@ -787,6 +787,8 @@
                </div>
           <!-- Message actions sit under the message, where the eye lands when it has read it. -->
           <div class="flex items-center gap-1.5 mt-1 self-end">
+                   <!-- Left of the buttons, in their row: it comes and goes without moving anything. -->
+                   <span v-if="notWithAgent(m)" data-test="not-with-agent" class="text-[10px] leading-none font-medium text-gray-500 dark:text-zinc-400">Not with the agent yet</span>
                    <!-- MD and copy work on a message not yet sent too; forking
                         from one does not, as there is nothing on the server to fork. -->
                    <div class="flex items-center gap-1 @min-[40rem]:opacity-0 @min-[40rem]:group-hover:opacity-100 transition-opacity duration-150">
@@ -1096,6 +1098,7 @@ import { useViewport } from '../composables/useViewport';
 import { useSpeechToText } from '../composables/useSpeechToText';
 import { usePendingSend } from '../composables/usePendingSend';
 import { useQueuedMessages } from '../composables/useQueuedMessages';
+import { useWaitingMessages } from '../composables/useWaitingMessages';
 import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } from '../composables/useChatScroll';
 import { useEventBus } from '../useEventBus';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -1679,6 +1682,7 @@ watch(agentBusy, (busy) => {
   if (!autoscrollPaused.value) scrollToBottom();
 });
 const busyClockTimer = setInterval(() => { busyClock.value = Date.now(); }, 1000);
+const { onEvent: givenToAgent, notWithAgent } = useWaitingMessages({ task: () => task.value, now: () => busyClock.value });
 onUnmounted(() => clearInterval(busyClockTimer));
 // What it is doing, in words: its last three tool calls since the turn began or
 // the agent last spoke, newest at the foot. The trajectory has them all, filterable; this is the glance.
@@ -2563,6 +2567,7 @@ watch(events, (evts) => {
     }
   }
 
+  givenToAgent(last);
   if (last.type === 'taskPlan.updated') applyTaskPlan(last.payload, taskId.value);
 
   // One tool call, never the whole task: see upsertToolCall.

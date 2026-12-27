@@ -62,6 +62,7 @@ export default defineConfig({
         'src/composables/useStreamReconnect.js',
         'src/composables/useServerWait.js',
         'src/composables/useToastSilence.js',
+        'src/composables/useWaitingMessages.js',
         'src/components/ToastSilence.vue',
         'src/composables/useHiddenTabNotifications.js',
         'src/composables/useNotificationClick.js',
