@@ -739,8 +739,8 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 	case err == nil:
 		call.marked, call.tried = true, nil
 		return lost, true
-	case !allows:
-		return lost, true // a no needs nobody's leave
+	case !allows && len(call.tried) == 0:
+		return lost, true // a no needs nobody's leave, but over an allow the card may say
 	case errors.As(err, &closed):
 		lost = closed.Status
 	case errors.Is(err, entity.ErrNotFound):

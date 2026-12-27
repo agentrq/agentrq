@@ -152,6 +152,49 @@ func TestAClosedCardOfAnUnsavedAllowStaysClosed(t *testing.T) {
 	}
 }
 
+// A no that cannot be saved over an allow the card may still say is not taken
+// for given: the card would go on saying Allowed, for another server to act on.
+func TestANoThatCannotBeSavedOverAnUnsavedAllow(t *testing.T) {
+	retrySoon(t)
+	ctx := context.Background()
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(lineLink{link})
+	m.asked(t)
+	var away atomic.Bool
+	away.Store(true)
+	for _, status := range []string{"pending", "deny"} {
+		m.writes(status, func(write func() error) error {
+			if away.Load() {
+				return errNoDatabase
+			}
+			return write()
+		})
+	}
+	m.writes("allow", func(write func() error) error {
+		if err := write(); err != nil {
+			return err
+		}
+		return errNoDatabase
+	})
+	for _, answer := range []string{"allow", "deny"} {
+		if err := m.ps.SendPermissionVerdict(ctx, byID(42, lineRequest, answer)); !errors.Is(err, entity.ErrAnswerNotSaved) {
+			t.Fatalf("%s answered %v", answer, err)
+		}
+	}
+	if told := link.told(); len(told) != 0 {
+		t.Fatalf("the agent heard %q", told)
+	}
+	away.Store(false)
+	eventually(t, "the card does not wait again", func() bool { return m.card(t, 5)["status"] == "pending" })
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, lineRequest, "deny")); err != nil {
+		t.Fatal(err)
+	}
+	if told := link.told(); !slices.Equal(told, []string{lineRequest + "=deny"}) {
+		t.Errorf("the agent heard %q", told)
+	}
+}
+
 // A card that cannot be put back to waiting is put back later, and until then
 // its answer is not taken for another server's.
 func TestACardThatCannotWaitAgainYet(t *testing.T) {

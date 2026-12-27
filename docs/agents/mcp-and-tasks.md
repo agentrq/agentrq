@@ -137,12 +137,9 @@ task is refused, one deleted by another server included (`settleFromCard`).
 before writing a question, a permission card, a memory or an approval, and
 before any auto-allow. Refusing a permission request writes nothing and says no
 person denied it; a person may still deny or dismiss what was waiting. An
-answer on its way to its agent goes by `UnarchivedAt`, not by the state now: one
-given before it is a no. Its `answeredAt` on the card also tells the server its
-own answer when the write was reported as failed (`tried`). Delivered, the time
-moves to `hadAnswerAt`: an answer given again without it reads as older than any
-archive, and is refused. Stamp an answer as it arrives, not as it is read, and keep
-every unsaved one in `tried`: the card may still say an earlier of them.
+answer goes by `UnarchivedAt`, so it is stamped as it arrives and the card keeps
+the time, or a valid allow is refused; an unsaved one stays in `tried`, or the
+card goes on saying an allow nobody has.
 
 **Waiting questions close the same way**, as `cancel` with `taskClosed`, and the
 waiting `elicit` is answered then, with a `reason`: without one an agent takes it
