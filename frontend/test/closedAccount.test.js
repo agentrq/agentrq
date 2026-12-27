@@ -347,6 +347,26 @@ describe('a closed account', () => {
     await vi.waitFor(() => expect(find('account-closed')).not.toBeNull())
   })
 
+  it('is not taken for closed by a read begun before its person was forgotten', async () => {
+    await open('/settings')
+    await goTo('/login')
+    let answerUser
+    server.override['auth/user'] = () => new Promise((resolve) => { answerUser = resolve })
+    const moving = router.push('/settings')
+    await vi.waitFor(() => expect(answerUser).toBeTypeOf('function'))
+
+    const { forgetPersonState } = await import('../src/utils/personState')
+    const { closedAccount } = await import('../src/utils/closedAccount')
+    forgetPersonState()
+    delete server.override['auth/user']
+    answerUser(json(200, { ...USER, closed: CLOSED }))
+    await moving
+    await settle()
+
+    expect(closedAccount.value).toBeNull()
+    expect(find('account-closed')).toBeNull()
+  })
+
   it('leaves the operator\'s pages alone', async () => {
     await open('/admin/login')
     const { noteAccount } = await import('../src/utils/closedAccount')

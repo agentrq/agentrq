@@ -5,7 +5,6 @@
 package closedaccounts
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -72,7 +71,7 @@ func Check(p Params, first string) error {
 		return fmt.Errorf("%s closes accounts already", first)
 	}
 	if p.List == nil || p.Message == "" || len(p.Pages) == 0 {
-		return errors.New("ClosedAccounts needs List, Message and Pages")
+		return errIncomplete
 	}
 	for _, page := range p.Pages {
 		if !strings.HasPrefix(page, "/") || strings.HasPrefix(page, "//") || strings.ContainsAny(page, "?#") {

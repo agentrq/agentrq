@@ -6,7 +6,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
@@ -33,7 +32,7 @@ func ClosedMiddleware(refused func(ctx context.Context, method string) *entity.A
 			if method == "tools/call" {
 				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: no.Message}}}, nil
 			}
-			return nil, errors.New(no.Message)
+			return nil, err(no.Message)
 		}
 	}
 }

@@ -37,9 +37,6 @@ const (
 	quickTries = 3
 )
 
-// errSlow is a read that did not answer in readWait.
-var errSlow = errors.New("no answer in time")
-
 // Marks is the mark every instance watches: see repository/closedmarks.
 type Marks interface {
 	Read(ctx context.Context) (int64, error)
@@ -237,7 +234,7 @@ func (a *Accounts) read(ctx context.Context) error {
 	recovery.Go("accounts: asking which are closed", func() {
 		defer cancel()
 		// Said even by a panic, or the caller would wait it out.
-		err := errors.New("the add-on panicked")
+		var err error = errPanicked
 		defer func() {
 			<-a.asking
 			answered <- err
