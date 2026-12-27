@@ -733,8 +733,7 @@ not answer, the last list holds for 5 minutes, and then nobody is closed: an
 account is never closed by a failure.
 
 `Pages` are paths of the web app, without a query. A route `Open` names is open
-to closed accounts, so name only what the pages need. An add-on's own public
-routes (`PublicRoutes`) are nobody's session and are not asked about.
+to closed accounts, so name only what the pages need.
 
 ## Testing one
 
