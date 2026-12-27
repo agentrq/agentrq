@@ -43,7 +43,8 @@ touches the web app, the server or these tests, and for every push to `main`.
   server's log. Open a trace with `npx playwright show-trace trace.zip`.
 - Anyone may download those files, so `.github/scripts/qa_artifacts.py` takes
   the tokens out first. A test whose page showed a token has no pictures; its
-  trace still shows the page. If a token is left, nothing is kept.
+  trace still shows the page. The script knows a token by its name or its form:
+  add a new kind of token there, with a test.
 
 ## Add-ons' specs
 

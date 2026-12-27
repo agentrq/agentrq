@@ -102,9 +102,11 @@ jobs:
 
       # A failed test is tried once more, to tell a flaky one from a broken
       # one. Either fails the run: the second try gets a new workspace, which
-      # can hide a real fault.
+      # can hide a real fault. The run ends itself after 20 minutes, so that one
+      # with many hanging tests still leaves its files: a job over its own limit
+      # is cancelled and keeps nothing.
       - name: Run the browser tests
-        run: npx playwright test --reporter=list,github --retries=1 --fail-on-flaky-tests
+        run: npx playwright test --reporter=list,github --retries=1 --fail-on-flaky-tests --global-timeout=1200000
         working-directory: qa
         env:
           QA_BACKEND_CMD: ${{ runner.temp }}/agentrq-server 2>>${{ runner.temp }}/server.log
