@@ -1139,6 +1139,8 @@ func TestHandleMCPPermission_Success_Allow(t *testing.T) {
 			SlackChannelID: "C123",
 		}, nil)
 
+	mockRepo.EXPECT().ListMessages(gomock.Any(), taskID).Return(nil, nil)
+
 	action := SlackBlockAction{
 		ActionID:  actionID,
 		ChannelID: "C123",

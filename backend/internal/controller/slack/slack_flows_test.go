@@ -493,7 +493,7 @@ func TestOnMessageCreatedReplacesButtonsAnsweredMeanwhile(t *testing.T) {
 	f.expectThreadAndLink(t)
 	f.slack.replyTS = []string{"2.2"}
 	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(1), gomock.Any()).Return(model.Message{Metadata: metaJSON(map[string]any{
-		"type": "permission_request", "status": "deny", "slack_channel_id": "C1", "slack_message_ts": "2.2",
+		"type": "permission_request", "status": "deny", "slack_channel_id": "C1", "slack_message_ts": "2.2", "toolName": "Bash", "inputPreview": `{"command":"ls"}`,
 	})}, nil)
 	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
 
@@ -503,7 +503,7 @@ func TestOnMessageCreatedReplacesButtonsAnsweredMeanwhile(t *testing.T) {
 	if err := f.controller().OnMessageCreated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
 		t.Fatalf("OnMessageCreated: %v", err)
 	}
-	if len(f.slack.updates) != 1 || !strings.HasPrefix(f.slack.updates[0], "C1/2.2 ❌ Denied") {
+	if len(f.slack.updates) != 1 || !strings.HasPrefix(f.slack.updates[0], "C1/2.2 "+askedLs+"❌ Denied") {
 		t.Errorf("updates = %v", f.slack.updates)
 	}
 }
@@ -1572,10 +1572,12 @@ func TestHandleMCPPermissionKeepsTheButtonsOfAnUnreadCard(t *testing.T) {
 
 // A click that comes too late leaves the message saying what became of the
 // request, whoever clicked: the buttons' own message names the card.
+const askedLs = "🔧 Tool call request: Bash | ls | "
+
 func TestHandleMCPPermissionTooLate(t *testing.T) {
 	expired := "⚠️ This permission request has expired (agent was restarted)."
 	card := func(id int64, more map[string]any) model.Message {
-		m := map[string]any{"type": "permission_request", "requestId": "R1"}
+		m := map[string]any{"type": "permission_request", "requestId": "R1", "toolName": "Bash", "inputPreview": `{"command":"ls"}`}
 		maps.Copy(m, more)
 		return model.Message{ID: id, Metadata: metaJSON(m)}
 	}
@@ -1612,6 +1614,9 @@ func TestHandleMCPPermissionTooLate(t *testing.T) {
 			f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(thread, tt.err)
 			if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "deny")); !errors.Is(err, f.mcp.verdictErr) {
 				t.Fatalf("err = %v", err)
+			}
+			if tt.want != expired && tt.want != taskGone {
+				tt.want = askedLs + tt.want // what was asked stays
 			}
 			if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 "+tt.want {
 				t.Errorf("updates = %v, want %q", f.slack.updates, tt.want)
@@ -1659,11 +1664,11 @@ func TestHandleMCPPermissionTooLateFindsItsCardByID(t *testing.T) {
 	f.mcp.verdictErr = errors.New("unknown request ID (expired): ")
 	f.expectPermissionLookups(t)
 	f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return([]model.Message{
-		{ID: 5, Metadata: metaJSON(map[string]any{"type": "permission_request", "status": "deny"})}}, nil)
+		{ID: 5, Metadata: metaJSON(map[string]any{"type": "permission_request", "status": "deny", "toolName": "Bash", "inputPreview": `{"command":"ls"}`})}}, nil)
 	action := permissionAction(42, "allow")
 	action.ActionID, action.Value = postedButton(t, 5, "allow")
 	_ = f.controller().HandleMCPPermission(context.Background(), action)
-	if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 ❌ Denied by operator (via Web UI)" {
+	if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 "+askedLs+"❌ Denied by operator (via Web UI)" {
 		t.Errorf("updates = %v", f.slack.updates)
 	}
 }
@@ -1672,11 +1677,11 @@ func TestHandleMCPPermissionTooLateFindsItsCardByID(t *testing.T) {
 func TestOnMessageUpdatedClosesTheButtons(t *testing.T) {
 	f := newFlowFixture(t)
 	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
-	msg := entity.Message{ID: 1, Metadata: map[string]any{"type": "permission_request", "status": "cancelled", "slack_channel_id": "C1", "slack_message_ts": "5.5"}}
+	msg := entity.Message{ID: 1, Metadata: map[string]any{"type": "permission_request", "status": "cancelled", "slack_channel_id": "C1", "slack_message_ts": "5.5", "toolName": "Bash", "inputPreview": `{"command":"ls"}`}}
 	if err := f.controller().OnMessageUpdated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 🚫 Closed: the agent no longer waits for an answer." {
+	if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 "+askedLs+"🚫 Closed: the agent no longer waits for an answer." {
 		t.Errorf("updates = %v", f.slack.updates)
 	}
 }

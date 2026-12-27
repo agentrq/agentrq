@@ -36,25 +36,55 @@ function shorten(text, most) {
   return all.length > most ? { text: `${all.slice(0, most).join('')}…`, whole: false } : { text, whole: true };
 }
 
-function parse(text) {
-  // A number the browser cannot hold would be shown as another.
-  let exact = true;
+function isJSON(text) {
   try {
-    const value = JSON.parse(text, (_, v) => {
-      if (Number.isInteger(v) && !Number.isSafeInteger(v)) exact = false;
-      return v;
-    });
-    return { value, valid: true, exact };
+    JSON.parse(text);
+    return true;
   } catch {
-    return { value: null, valid: false, exact };
+    return false;
   }
 }
+
+/**
+ * A JSON object's members in their order, each value as it was written: parsed,
+ * a long number would become another. null when the text is not an object, or
+ * names one twice: which of the two the tool takes is not known here.
+ */
+function members(text) {
+  if (!text.startsWith('{')) return null;
+  const found = new Map();
+  let depth = 0;
+  let key = null;
+  let raw = '';
+  for (const token of text.match(/"(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+/g)) {
+    if ('}]'.includes(token)) depth -= 1;
+    if (depth === 0 || (depth === 1 && token === ',')) {
+      if (key !== null) {
+        if (found.has(key)) return null;
+        found.set(key, raw);
+      }
+      key = null;
+      raw = '';
+    } else if (key === null) {
+      key = JSON.parse(token);
+    } else if (raw !== '' || token !== ':') {
+      raw += token;
+    }
+    if ('{['.includes(token)) depth += 1;
+  }
+  return found;
+}
+
+// How text that is JSON starts, or a string of it that never ends. Much of what
+// a shell takes starts with a bracket or a quote too.
+const CUT_JSON = /^[{[]\s*(["{[\d]|$)|^"(\\.|[^"\\])*\\?$/;
 
 /**
  * A permission card's metadata as a person is shown it: `main`, the command, the
  * path or the address, called `label`; `args`, every other argument, one a line;
  * and `agent`, the agent's own words, never what will run. `whole` is false when
- * the agent sent no input, or less than all of it.
+ * the agent sent no input, or less than all of it, or a tool name too long to
+ * show; `sent` is false for the first two alone.
  */
 export function readToolInput(metadata) {
   const md = metadata ?? {};
@@ -62,29 +92,31 @@ export function readToolInput(metadata) {
   const description = md.description || '';
   const preview = (md.inputPreview || md.input_preview || md.args || '').trim();
   const tool = shorten(name, MAX_TOOL);
-  const { value, valid, exact } = parse(preview);
+  const valid = isJSON(preview);
+  const args = valid ? members(preview) : null;
   let agent = oneLine(description);
   if (agent === name) agent = '';
-  const input = { tool: tool.text, label: '', main: '', args: '', agent, whole: tool.whole && exact && !ELIDED.test(preview) };
+  const input = { tool: tool.text, label: '', main: '', args: '', agent, sent: !ELIDED.test(preview) };
 
   if (preview === '' || preview === 'null') {
-    input.whole = false;
-  } else if (!valid || typeof value !== 'object' || Array.isArray(value)) {
+    input.sent = false;
+  } else if (!args) {
     input.label = 'Input';
     input.main = visible(preview);
-    if (!valid && /^[{["]|(…|\.\.\.)$/.test(preview)) input.whole = false;
+    if (!valid && (preview.endsWith('…') || CUT_JSON.test(preview))) input.sent = false;
   } else {
-    const isText = (key) => typeof value[key] === 'string' && value[key] !== '';
-    const [key, label] = MAIN_FIELDS.find(([k]) => isText(k)) ?? ['', ''];
-    if (label) Object.assign(input, { label, main: visible(value[key]) });
+    const text = (key) => (args.get(key)?.startsWith('"') ? JSON.parse(args.get(key)) : '');
+    const [key, label] = MAIN_FIELDS.find(([k]) => text(k)) ?? ['', ''];
+    if (label) Object.assign(input, { label, main: visible(text(key)) });
     // Shown in full as the agent's words.
-    const repeated = (k) => k === 'description' && value[k] === description && agent !== '' && shorten(agent, MAX_AGENT).whole;
-    input.args = Object.keys(value)
+    const repeated = (k) => k === 'description' && text(k) === description && agent !== '' && shorten(agent, MAX_AGENT).whole;
+    input.args = [...args.keys()]
       .filter((k) => !(label && k === key) && !repeated(k))
-      .map((k) => visible(`${/^[A-Za-z0-9_.-]+$/.test(k) ? k : JSON.stringify(k)}: ${JSON.stringify(value[k])}`))
+      .map((k) => visible(`${/^[A-Za-z0-9_.-]+$/.test(k) ? k : JSON.stringify(k)}: ${args.get(k).startsWith('"') ? JSON.stringify(text(k)) : args.get(k)}`))
       .join('\n');
-    if (Object.keys(value).length === 0) input.whole = false;
+    if (args.size === 0) input.sent = false;
   }
+  input.whole = input.sent && tool.whole;
   input.agent = agent === input.main ? '' : shorten(agent, MAX_AGENT).text;
   return input;
 }

@@ -33,6 +33,8 @@ func TestHandleMCPPermissionAnswersTheRequestOfItsButton(t *testing.T) {
 			t.Run(requestID+" "+behavior, func(t *testing.T) {
 				f := newFlowFixture(t)
 				f.expectPermissionLookups(t)
+				// The card is not found: the message says the answer alone.
+				f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(nil, nil)
 				mcp := &mockMCP{}
 				c := f.controller()
 				c.mcp = mcp
@@ -58,6 +60,8 @@ func TestHandleMCPPermissionAnswersTheCardOfItsButton(t *testing.T) {
 	for _, behavior := range []string{"allow", "deny"} {
 		f := newFlowFixture(t)
 		f.expectPermissionLookups(t)
+		f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return([]model.Message{{ID: math.MaxInt64, Metadata: metaJSON(map[string]any{
+			"type": "permission_request", "toolName": "Bash", "inputPreview": `{"command":"ls"}`})}}, nil)
 		mcp := &mockMCP{}
 		c := f.controller()
 		c.mcp = mcp
@@ -73,6 +77,10 @@ func TestHandleMCPPermissionAnswersTheCardOfItsButton(t *testing.T) {
 		if got := mcp.capturedVerdict; got == nil || got.PermissionVerdict != want {
 			t.Errorf("verdict = %+v, want %+v", got, want)
 		}
+		if len(f.slack.updates) != 1 || !strings.HasPrefix(f.slack.updates[0], "C1/5.5 "+askedLs) || !strings.HasSuffix(f.slack.updates[0], " by <@U_REVIEWER>") ||
+			strings.Contains(f.slack.updates[0], "task_permission") {
+			t.Errorf("updates = %v, want what was asked, its answer and no buttons", f.slack.updates)
+		}
 	}
 }
 
@@ -80,7 +88,7 @@ func TestHandleMCPPermissionAnswersTheCardOfItsButton(t *testing.T) {
 // card for an answer.
 func postedButton(t *testing.T, card int64, behavior string) (id, value string) {
 	t.Helper()
-	b, err := json.Marshal((&controller{}).permissionBlocks(42, 9, card, map[string]any{"toolName": "Bash", "inputPreview": `{"command":"ls"}`}))
+	b, err := json.Marshal((&controller{}).permissionBlocks(42, 9, card, map[string]any{"toolName": "Bash", "inputPreview": `{"command":"ls"}`}, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +178,7 @@ func TestARequestAskedAsItsTaskIsPostedGetsItsButtons(t *testing.T) {
 func postedText(t *testing.T, tool, description, preview string) string {
 	t.Helper()
 	b, err := json.Marshal((&controller{baseURL: "https://x"}).permissionBlocks(42, 9, 5, map[string]any{
-		"toolName": tool, "description": description, "inputPreview": preview}))
+		"toolName": tool, "description": description, "inputPreview": preview}, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

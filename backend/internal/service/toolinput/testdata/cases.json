@@ -363,6 +363,146 @@
     "agent": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\u2026",
     "whole": true
    }
+  },
+  {
+   "name": "the same argument twice",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\":\"make\",\"\\u0063ommand\":\"ls\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "{\"command\":\"make\",\"\\u0063ommand\":\"ls\"}",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "numbers kept as they were written",
+   "tool": "pay",
+   "description": "",
+   "preview": "{\"amount\":1e400,\"id\":12345678901234567890,\"rate\":1.50,\"2\":[ 1.0, {\"a\": \"\\u0041\"} ]}",
+   "want": {
+    "tool": "pay",
+    "label": "",
+    "main": "",
+    "args": "amount: 1e400\nid: 12345678901234567890\nrate: 1.50\n2: [1.0,{\"a\":\"\\u0041\"}]",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "an argument with a name of the language",
+   "tool": "x",
+   "description": "",
+   "preview": "{\"__proto__\":{\"a\":1}}",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "__proto__: {\"a\":1}",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text ending in three dots",
+   "tool": "Bash",
+   "description": "",
+   "preview": "go test ./...",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "go test ./...",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with a bracket",
+   "tool": "Bash",
+   "description": "",
+   "preview": "[ -f x ] && rm x",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "[ -f x ] && rm x",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with a brace",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{ ls; }",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "{ ls; }",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with a quote",
+   "tool": "Bash",
+   "description": "",
+   "preview": "\"my tool\" --go",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "\"my tool\" --go",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "JSON cut after its first character",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "{",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "a JSON text cut",
+   "tool": "Bash",
+   "description": "",
+   "preview": "\"ls -la \\\" x",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "\"ls -la \\\" x",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "a JSON list cut",
+   "tool": "Bash",
+   "description": "",
+   "preview": "[{\"a\":1},",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "[{\"a\":1},",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
   }
  ],
  "cuts": [

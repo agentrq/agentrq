@@ -295,7 +295,7 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 	}
 
 	if asks {
-		ts, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, c.permissionBlocks(task.WorkspaceID, task.ID, msg.ID, msg.Metadata))
+		ts, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, c.permissionBlocks(task.WorkspaceID, task.ID, msg.ID, msg.Metadata, ""))
 		if err != nil {
 			zlog.Warn().Err(err).Msg("[slack] failed to post permission request buttons")
 			c.handleSlackError(ctx, task.WorkspaceID, thread.SlackChannelID, err)
@@ -332,8 +332,9 @@ func (c *controller) taskURL(workspaceID, taskID int64) string {
 const inputRows = 14
 
 // permissionBlocks are the permission card cardID, which holds metadata, with
-// its buttons. Allow is among them only when the message shows the whole input.
-func (c *controller) permissionBlocks(workspaceID, taskID, cardID int64, metadata any) []slackapi.Block {
+// its buttons, or with result, what became of it, in their place. Allow is among
+// them only when the message shows the whole input.
+func (c *controller) permissionBlocks(workspaceID, taskID, cardID int64, metadata any, result string) []slackapi.Block {
 	in := toolinput.OfCard(metadata)
 	main, allMain := toolinput.Cut(in.Main, inputRows)
 	args, allArgs := toolinput.Cut(in.Args, inputRows)
@@ -341,7 +342,7 @@ func (c *controller) permissionBlocks(workspaceID, taskID, cardID int64, metadat
 		WorkspaceID: monoflake.ID(workspaceID).String(), TaskID: monoflake.ID(taskID).String(), CardID: monoflake.ID(cardID).String(),
 		TaskURL: c.taskURL(workspaceID, taskID),
 		Tool:    in.Tool, Label: in.Label, Main: main, Args: args, Agent: in.Agent,
-		Whole: in.Whole && allMain && allArgs,
+		Whole: in.Whole && allMain && allArgs, Result: result,
 	})
 }
 
@@ -414,7 +415,7 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 	}
 
 	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, slackChannelID, slackMessageTS,
-		slacksvc.BuildResultBlocks(label))
+		c.permissionBlocks(task.WorkspaceID, task.ID, msg.ID, metaMap, label))
 	c.handleSlackError(ctx, task.WorkspaceID, slackChannelID, updateErr)
 	return updateErr
 }
@@ -982,7 +983,12 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	verdictErr := c.mcp.SendPermissionVerdict(ctx, workspaceID, ownerID, v)
 	var blocks []slackapi.Block
 	if verdictErr == nil {
-		blocks = slacksvc.BuildResultBlocks(settledLabel(map[string]any{"status": behavior, "decided_in_slack": true, "slack_user_id": action.UserID}))
+		result := settledLabel(map[string]any{"status": behavior, "decided_in_slack": true, "slack_user_id": action.UserID})
+		if cardID, card := c.buttonCard(ctx, v, action.MessageTS); card != nil {
+			blocks = c.permissionBlocks(workspaceID, taskID, cardID, card, result)
+		} else {
+			blocks = slacksvc.BuildResultBlocks(result)
+		}
 	} else {
 		blocks = c.refusedBlocks(ctx, v, action.MessageTS, workspaceID, verdictErr)
 	}
@@ -1039,7 +1045,7 @@ func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdi
 		if expired {
 			note = "⚠️ Your answer was not used: the agent is not connected right now. Try again once it is back."
 		}
-		return append(c.permissionBlocks(workspaceID, v.TaskID, cardID, card),
+		return append(c.permissionBlocks(workspaceID, v.TaskID, cardID, card, ""),
 			slacksvc.BuildResultBlocks(note)...)
 	}
 	if card == nil && note == answerNotSaved && !expired {
@@ -1047,12 +1053,13 @@ func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdi
 	}
 	if expired {
 		// What became of it stays.
-		if note = settledLabel(card); note == "" {
-			note = "⚠️ This permission request has expired (agent was restarted)."
-			if card == nil {
-				if _, err := c.repo.SystemGetTask(ctx, v.TaskID); errors.Is(err, base.ErrNotFound) {
-					note = taskGone
-				}
+		if note = settledLabel(card); note != "" {
+			return c.permissionBlocks(workspaceID, v.TaskID, cardID, card, note)
+		}
+		note = "⚠️ This permission request has expired (agent was restarted)."
+		if card == nil {
+			if _, err := c.repo.SystemGetTask(ctx, v.TaskID); errors.Is(err, base.ErrNotFound) {
+				note = taskGone
 			}
 		}
 	}

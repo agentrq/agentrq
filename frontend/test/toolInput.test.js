@@ -18,19 +18,18 @@ const join = (parts) => parts.map(([s, n]) => s.repeat(n)).join('')
 
 describe('what a permission card asks to run', () => {
   it.each(cases)('$name', ({ tool, description, preview, want }) => {
-    expect(readToolInput({ toolName: tool, description, inputPreview: preview })).toEqual(want)
+    expect(readToolInput({ toolName: tool, description, inputPreview: preview })).toEqual({ ...want, sent: expect.any(Boolean) })
   })
 
   it('is read from an older card too', () => {
-    const want = { tool: 'Bash', label: 'Command', main: 'ls', args: '', agent: '', whole: true }
+    const want = { tool: 'Bash', label: 'Command', main: 'ls', args: '', agent: '', whole: true, sent: true }
     expect(readToolInput({ tool_name: 'Bash', input_preview: '{"command":"ls"}' })).toEqual(want)
-    expect(readToolInput(undefined)).toEqual({ tool: '', label: '', main: '', args: '', agent: '', whole: false })
+    expect(readToolInput(undefined)).toEqual({ tool: '', label: '', main: '', args: '', agent: '', whole: false, sent: false })
   })
 
-  it('is not whole with a number the browser would show as another', () => {
-    expect(readToolInput({ inputPreview: '{"id":12345678901234567890}' }).whole).toBe(false)
-    expect(readToolInput({ inputPreview: '{"a":[{"id":12345678901234567890}]}' }).whole).toBe(false)
-    expect(readToolInput({ inputPreview: '{"a":[{"id":1234}]}' }).whole).toBe(true)
+  it('tells a tool name too long to show from an input the agent cut', () => {
+    expect(readToolInput({ toolName: 'x'.repeat(200), inputPreview: '{"a":1}' })).toMatchObject({ whole: false, sent: true })
+    expect(readToolInput({ toolName: 'Bash', inputPreview: '{"command":"l' })).toMatchObject({ whole: false, sent: false })
   })
 
   it('shows what cannot be seen', () => {

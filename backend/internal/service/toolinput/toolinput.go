@@ -49,6 +49,10 @@ var mainFields = []struct{ name, label string }{
 // it cannot write.
 var elided = regexp.MustCompile(`⋯ [\d,]+ code points elided ⋯|\(value unserializable\)`)
 
+// cutJSON is how text that is JSON starts, or a string of it that never ends.
+// Much of what a shell takes starts with a bracket or a quote too.
+var cutJSON = regexp.MustCompile(`^[{\[]\s*(["{\[\d]|$)|^"(\\.|[^"\\])*\\?$`)
+
 var plainKey = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 type argument struct {
@@ -70,8 +74,7 @@ func Read(tool, description, preview string) Input {
 		in.Whole = false
 	case !isObject:
 		in.Label, in.Main = "Input", Visible(preview)
-		cut := strings.HasSuffix(preview, "…") || strings.HasSuffix(preview, "...")
-		if !json.Valid([]byte(preview)) && (cut || strings.ContainsRune(`{["`, rune(preview[0]))) {
+		if !json.Valid([]byte(preview)) && (strings.HasSuffix(preview, "…") || cutJSON.MatchString(preview)) {
 			in.Whole = false
 		}
 	default:
@@ -115,7 +118,8 @@ func (in *Input) fill(args []argument, description string) {
 	in.Args = strings.Join(lines, "\n")
 }
 
-// arguments are a JSON object's members in their order; false when s is not one.
+// arguments are a JSON object's members in their order; false when s is not one,
+// or names one twice: which of the two the tool takes is not known here.
 func arguments(s string) ([]argument, bool) {
 	if !json.Valid([]byte(s)) {
 		return nil, false
@@ -125,13 +129,19 @@ func arguments(s string) ([]argument, bool) {
 		return nil, false
 	}
 	var args []argument
+	seen := map[string]bool{}
 	for d.More() {
-		name, _ := d.Token()
+		token, _ := d.Token()
+		name := fmt.Sprint(token)
+		if seen[name] {
+			return nil, false
+		}
+		seen[name] = true
 		var raw json.RawMessage
 		_ = d.Decode(&raw)
 		var line bytes.Buffer
 		_ = json.Compact(&line, raw)
-		args = append(args, argument{fmt.Sprint(name), line.Bytes()})
+		args = append(args, argument{name, line.Bytes()})
 	}
 	return args, true
 }

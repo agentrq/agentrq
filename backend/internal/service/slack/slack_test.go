@@ -646,7 +646,16 @@ func TestBuildPermissionRequestBlocks(t *testing.T) {
 	if got := strings.Join(actionIDs(t, blocks[len(blocks)-1]), ","); got != "task_permission:W:T:M:deny,open_in_agentrq" || len(blocks) != 6 {
 		t.Errorf("not whole: %d blocks, action ids %q", len(blocks), got)
 	}
+	r.Result = "✅ Allowed by <@U1>"
+	blocks = BuildPermissionRequestBlocks(r)
+	if len(blocks) != 6 || sectionText(t, blocks[3]) != wasNotWhole || sectionText(t, blocks[5]) != r.Result {
+		t.Errorf("answered: %d blocks", len(blocks))
+	}
 	r.Args, r.Agent = "", ""
+	if blocks = BuildPermissionRequestBlocks(r); len(blocks) != 3 || sectionText(t, blocks[1]) != hadNoInput {
+		t.Errorf("answered, nothing sent: %d blocks", len(blocks))
+	}
+	r.Result = ""
 	if blocks = BuildPermissionRequestBlocks(r); len(blocks) != 3 || sectionText(t, blocks[1]) != noInput {
 		t.Errorf("nothing sent: %d blocks", len(blocks))
 	}

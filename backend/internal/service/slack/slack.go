@@ -401,11 +401,16 @@ type PermissionRequest struct {
 	// Whole says that all of the input is in Main and Args. Allow is offered
 	// then alone; otherwise a link to the task is.
 	Whole bool
+	// Result is what became of it. It takes the place of the buttons.
+	Result string
 }
 
 const (
 	notWhole = "⚠️ This is not all of it. Open the task to read the rest before you allow it."
 	noInput  = "⚠️ The agent did not send what it will do. Open the task to decide."
+	// The same, once it is answered.
+	wasNotWhole = "This is not all of it. The task has the rest."
+	hadNoInput  = "The agent did not send what it would do."
 )
 
 // BuildPermissionRequestBlocks draws a permission request: what will run, the
@@ -429,13 +434,25 @@ func BuildPermissionRequestBlocks(r PermissionRequest) []slackapi.Block {
 	} else {
 		code("Other arguments", r.Args)
 	}
-	if r.Main+r.Args == "" {
-		blocks = append(blocks, slackapi.NewSectionBlock(plainText(noInput), nil, nil))
-	} else if !r.Whole {
-		blocks = append(blocks, slackapi.NewSectionBlock(plainText(notWhole), nil, nil))
+	missing := ""
+	switch settled := r.Result != ""; {
+	case r.Main+r.Args == "" && settled:
+		missing = hadNoInput
+	case r.Main+r.Args == "":
+		missing = noInput
+	case !r.Whole && settled:
+		missing = wasNotWhole
+	case !r.Whole:
+		missing = notWhole
+	}
+	if missing != "" {
+		blocks = append(blocks, slackapi.NewSectionBlock(plainText(missing), nil, nil))
 	}
 	if r.Agent != "" {
 		blocks = append(blocks, slackapi.NewContextBlock("", plainText("The agent's own words: "+r.Agent)))
+	}
+	if r.Result != "" {
+		return append(blocks, BuildResultBlocks(r.Result)...)
 	}
 	answer := func(label, behavior string) slackapi.BlockElement {
 		return slackapi.NewButtonBlockElement(fmt.Sprintf("task_permission:%s:%s:%s:%s", r.WorkspaceID, r.TaskID, r.CardID, behavior),

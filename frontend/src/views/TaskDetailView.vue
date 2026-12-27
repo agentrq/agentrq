@@ -381,7 +381,7 @@
                          <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                        </button>
                      </div>
-                     <p v-if="!toolInput(m).whole" data-test="input-missing" class="text-[10px] font-medium text-amber-700 dark:text-amber-500">
+                     <p v-if="!toolInput(m).sent" data-test="input-missing" class="text-[10px] font-medium text-amber-700 dark:text-amber-500">
                        {{ toolInput(m).main || toolInput(m).args ? 'The agent sent only a part of this. What it will do may be more than what is shown.' : 'The agent did not send what it will do.' }}
                      </p>
                      <p v-if="toolInput(m).agent" data-test="agent-words" class="text-[11px] text-gray-600 dark:text-zinc-400 break-words">The agent's own words: {{ toolInput(m).agent }}</p>

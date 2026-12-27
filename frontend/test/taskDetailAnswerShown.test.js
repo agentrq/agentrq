@@ -272,6 +272,13 @@ describe('what the permission card shows', () => {
     expect(button(el, 'Allow Once')).toBeTruthy()
   })
 
+  it('says nothing of the kind about an input it shows in full', async () => {
+    card = asks({ toolName: 'x'.repeat(200), inputPreview: '{"id":12345678901234567890}' })
+    const el = await mount()
+    expect(el.textContent).toContain('{"id":12345678901234567890}')
+    expect(el.querySelector('[data-test="input-missing"]')).toBe(null)
+  })
+
   it('says when its agent sent nothing', async () => {
     card = asks({ inputPreview: '{}' })
     const el = await mount()
