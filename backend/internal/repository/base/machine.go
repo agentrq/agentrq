@@ -183,7 +183,7 @@ func (r *repository) CreateSession(ctx context.Context, s model.Session, again b
 }
 
 // errTried rolls TryStartAgain's transaction back.
-var errTried = errors.New("tried only")
+const errTried err = "tried only"
 
 // TryStartAgain runs the AgentStarting hooks as if the session's agent, which
 // still runs, were starting, and answers their refusal. Nothing they write
