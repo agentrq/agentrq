@@ -78,6 +78,9 @@ type (
 		// Machines are the daemon sockets this instance holds, to stop a
 		// deleted account's agents. May be nil.
 		Machines *machine.Registry
+		// MachineGone hears of a machine removed or disabled here, so what
+		// was kept of its terminals goes with it. Nil tells nobody.
+		MachineGone func(machineID int64)
 		// GitSyncRetryOnJoin, in cluster mode, leaves the accounts whose
 		// last push failed out of StartGitSync: each is queued by
 		// GitSyncJoined on the one instance it is routed to instead.
@@ -221,6 +224,7 @@ type (
 		accountDeleted func(userID int64)
 		accountIDs     AccountIDs
 		machines       *machine.Registry
+		machineGone    func(machineID int64)
 		// deletionNotify wakes the worker clearing deleted accounts, and
 		// deletionRetry is how long it waits after a failure.
 		deletionNotify chan struct{}
@@ -286,6 +290,7 @@ func New(p Params) Controller {
 		accountDeleted:   p.AccountDeleted,
 		accountIDs:       p.AccountIDs,
 		machines:         p.Machines,
+		machineGone:      p.MachineGone,
 		deletionNotify:   make(chan struct{}, 1),
 		deletionRetry:    deletionRetry,
 		reconnectGrace:   reconnectGrace,

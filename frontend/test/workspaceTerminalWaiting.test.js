@@ -12,8 +12,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
+const opened = vi.hoisted(() => ({ taskId: undefined, shows: false }))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { id: 'ws1' }, path: '/workspaces/ws1', query: {} }),
+  useRoute: () => ({ params: { id: 'ws1', taskId: opened.taskId }, path: '/workspaces/ws1', query: {} }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   RouterView: { render: () => null },
 }))
@@ -31,6 +32,7 @@ vi.mock('../src/api', async (importOriginal) => ({
   fetchWorkspaces: () => Promise.resolve({ workspaces: [ops()] }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   fetchWorkspaceSession: () => Promise.resolve(session.current),
+  getTerminalText: () => Promise.resolve({ question: 'Do you want to proceed?' }),
 }))
 const stub = { render: () => null }
 vi.mock('../src/components/TaskFeed.vue', () => ({ default: stub }))
@@ -57,7 +59,12 @@ async function mount(asking) {
   setActivePinia(pinia)
   app = createApp({ render: () => h(WorkspaceDetailView) })
   app.use(pinia)
-  app.component('RouterView', stub)
+  // The open task, which says whether it shows the question itself.
+  app.component('RouterView', {
+    emits: ['shows-question'],
+    setup: (_, { emit }) => { if (opened.shows) emit('shows-question', true); return () => null },
+  })
+  app.component('RouterLink', stub)
   app.directive('click-outside', {})
   app.mount(el)
   await new Promise((r) => setTimeout(r, 30))
@@ -112,6 +119,32 @@ describe('a question waiting in the agent\'s terminal', () => {
     await nextTick()
     expect(terminal().className).toContain('text-emerald-600')
     expect(dot().className).not.toContain('bg-yellow-400')
+  })
+})
+
+describe('the question\'s text', () => {
+  const text = () => el.querySelector('[data-testid="terminal-question-text"]')
+  afterEach(() => { opened.taskId = undefined; opened.shows = false })
+
+  it('is shown at the workspace', async () => {
+    await mount(true)
+    expect(text().textContent).toBe('Do you want to proceed?')
+  })
+
+  it('is left to an open task that says it itself', async () => {
+    Object.assign(opened, { taskId: 't1', shows: true })
+    await mount(true)
+    expect(el.querySelector('[data-testid="terminal-question"]')).toBeNull()
+  })
+})
+
+describe('the question beside an open task that does not show it', () => {
+  afterEach(() => { opened.taskId = undefined })
+
+  it('stays at the workspace', async () => {
+    opened.taskId = 't1'
+    await mount(true)
+    expect(el.querySelector('[data-testid="terminal-question-text"]').textContent).toBe('Do you want to proceed?')
   })
 })
 

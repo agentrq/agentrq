@@ -39,6 +39,7 @@ import (
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
+	"github.com/agentrq/agentrq/backend/internal/controller/terminaltext"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -81,7 +82,10 @@ type (
 		// process holding it can do that — the database change alone leaves a
 		// connected daemon running until it next tries to authenticate.
 		MachineRegistry *machinectrl.Registry
-		EventBus        *eventbus.Bus
+		// TerminalTexts is what agents' terminals showed, as held here; nil
+		// holds none.
+		TerminalTexts *terminaltext.Store
+		EventBus      *eventbus.Bus
 		// ForkMerger merges a fork back, stopping its agent first; CoreMCP
 		// shares it.
 		ForkMerger forkMerger
@@ -172,6 +176,7 @@ type (
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller
 		machineRegistry  *machinectrl.Registry
+		terminalTexts    terminalReader
 		acpLookups       *machinectrl.LookupCache
 		acpRegistry      acpregistry.Controller
 		bus              *eventbus.Bus
@@ -235,6 +240,7 @@ func New(p Params) (Handler, error) {
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterStatus:    p.ClusterStatus,
 		machineRegistry:  p.MachineRegistry,
+		terminalTexts:    p.TerminalTexts,
 		acpLookups:       machinectrl.NewLookupCache(machinectrl.LookupCacheTTL),
 		acpRegistry:      acpregistry.New(acpregistry.URL, http.DefaultClient, mapper.FromAcpRegistryAgentsEntityToHTTPResponse),
 		bus:              p.EventBus,
@@ -892,6 +898,7 @@ func (h *handler) registerWorkspaceRoutes() error {
 	r.Post("/:id/unarchive", h.unarchiveWorkspace()).Name("workspace:unarchive")
 	r.Post("/:id/reset-id", h.resetWorkspaceID()).Name("workspace_id:reset")
 	r.Get("/:id/stats", h.getWorkspaceStats()).Name("workspace_stats:read")
+	r.Get("/:id/terminal-text", h.getTerminalText()).Name("workspace_terminal_text:read")
 	r.Get("/:id/stats/latency", h.getTaskLatencyStats(true)).Name("workspace_stats_latency:read")
 	r.Get("/:id/memories", h.listWorkspaceMemories()).Name("workspace_memory:list")
 	r.Get("/:id/memories/:name", h.getWorkspaceMemory()).Name("workspace_memory:read")

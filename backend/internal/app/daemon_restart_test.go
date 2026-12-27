@@ -184,7 +184,7 @@ func TestAnEndedAgentOfTheFormerSecretStartsAgain(t *testing.T) {
 			rec := &recordedState{stale: tc.stale, err: tc.recErr, settled: make(chan string, 4)}
 			again, launched := againOn(storedSecret{secret: tc.stored}, rec, tc.launchErr)
 			handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec,
-				func(_ string, e eventbus.Event) { events <- e.Payload.(map[string]any) }, again)
+				func(_ string, e eventbus.Event) { events <- e.Payload.(map[string]any) }, again, nil)
 			if err := handle(t.Context(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 5}}, frame(tc.state)); err != nil {
 				t.Fatal(err)
 			}
@@ -237,7 +237,7 @@ func TestAnEndIsNotRecordedWhileItIsUnknownWhetherTheAgentStartsAgain(t *testing
 			again, launched := againOn(tc.stored, &tc.rec, nil)
 			events := make(chan map[string]any, 4)
 			handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), &tc.rec,
-				func(_ string, e eventbus.Event) { events <- e.Payload.(map[string]any) }, again)
+				func(_ string, e eventbus.Event) { events <- e.Payload.(map[string]any) }, again, nil)
 			if err := handle(t.Context(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 5}}, f); err != nil {
 				t.Fatal(err)
 			}
