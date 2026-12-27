@@ -30,6 +30,16 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	return b, code
 }
 
+// FromWaitingMessageToHTTPResponse is a 503 saying message, in the API's
+// error shape.
+func FromWaitingMessageToHTTPResponse(message string) []byte {
+	e := httpError{}
+	e.Error.Code = http.StatusServiceUnavailable
+	e.Error.Message = message
+	b, _ := json.Marshal(e)
+	return b
+}
+
 // FromErrorToStatus is the status and message the REST API answers err
 // with: 500 and a message that says nothing for an error it does not know.
 func FromErrorToStatus(err error) (int, string) {

@@ -64,6 +64,7 @@ import (
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ddos"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/leasegate"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ratelimit"
 	"github.com/agentrq/agentrq/backend/internal/handler/authzanswer"
@@ -400,7 +401,7 @@ func New(cfg Config) (*App, error) {
 	// idgen.node is unset; off, it is configured or derived, as ever.
 	var lease nodelease.Controller
 	if cfg.Cluster.Enabled {
-		if lease, err = leaseClusterNode(appCtx, liveness, cfg.Cluster, cfg.Idgen.Node); err != nil {
+		if lease, err = leaseClusterNode(appCtx, liveness, db, cfg.Cluster, cfg.Idgen.Node); err != nil {
 			return nil, err
 		}
 	}
@@ -1159,6 +1160,11 @@ func New(cfg Config) (*App, error) {
 		// Outside clients.Middleware, so it sees the proxy's own address.
 		finalRouter = cluster.record(finalRouter)
 		cluster.formerAccounts = accountIDs.All()
+		if lease != nil {
+			cluster.lapsed = lease.Lapsed
+			// Outermost, so a refused request reaches no handler or throttle.
+			finalRouter = leasegate.New(lease.Lapsed, metricsPath)(finalRouter)
+		}
 		if err := joinClusterMembers(appCtx, cluster, liveness, beats, cfg.Cluster); err != nil {
 			return nil, err
 		}
@@ -1190,6 +1196,9 @@ func New(cfg Config) (*App, error) {
 	}
 
 	probes := health.New(pingDB(db))
+	if lease != nil {
+		probes.WaitWhile(lease.Lapsed)
+	}
 
 	serverSvc, err := server.New(server.Params{
 		Config: server.Config{

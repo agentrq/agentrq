@@ -405,6 +405,9 @@ func (e *engineV1) ending(cause error) {
 // off, every waiting permission answered and its card closed, and the link
 // gone.
 func (e *engineV1) teardown() {
+	// Deferred, so a panic on the way, as a refused id makes, still ends the
+	// engine.
+	defer e.stop()
 	e.ending(e.c.Err())
 	e.mu.Lock()
 	cause, attached, leaving := e.cause, e.attached, e.leaving
@@ -458,7 +461,6 @@ func (e *engineV1) teardown() {
 			e.blockEndedTasks(agentCtx, idle)
 		}
 	}
-	e.stop()
 }
 
 // tellCut tells of what the connection's end cut off: a note and an end for

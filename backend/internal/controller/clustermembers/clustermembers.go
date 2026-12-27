@@ -122,6 +122,10 @@ type Params struct {
 	Timings Timings
 	Metrics Metrics
 	Fencer  Fencer
+	// Silent, while it reports true, has the instance neither beat nor hold
+	// the members lock, as its node number lease is lapsed: it fences, and
+	// the next list leaves it out. Nil is never.
+	Silent func() bool
 }
 
 // membership is this instance's part in the cluster's live list.
@@ -131,6 +135,7 @@ type membership struct {
 	t       Timings
 	metrics Metrics
 	fencer  Fencer
+	silent  func() bool
 
 	draining atomic.Bool
 	// started is set by the first beat that lands, which set started_at.
@@ -174,7 +179,7 @@ type membership struct {
 	// doubt is whether a list that leaves this instance out may be stored,
 	// unread; see doubt.go.
 	doubt *doubt
-	// boot is the time since the machine started, sinceBoot when nil.
+	// boot is the time since the machine started, bootclock.Since when nil.
 	boot func() time.Duration
 	// wake makes the tick loop tick now, and asking the ask loop ask.
 	wake, asking chan struct{}
@@ -210,7 +215,7 @@ func newMembership(ctx context.Context, p Params) (*membership, error) {
 	if err := p.Repository.Migrate(ctx); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCreateTables, err)
 	}
-	ms := &membership{repo: p.Repository, self: p.Self, t: p.Timings, metrics: p.Metrics, fencer: p.Fencer, wake: make(chan struct{}, 1), asking: make(chan struct{}, 1)}
+	ms := &membership{repo: p.Repository, self: p.Self, t: p.Timings, metrics: p.Metrics, fencer: p.Fencer, silent: p.Silent, wake: make(chan struct{}, 1), asking: make(chan struct{}, 1)}
 	// The first beat, here, so a start under a live instance's id stops.
 	sent := ms.now()
 	beat, err := ms.write(ctx)
