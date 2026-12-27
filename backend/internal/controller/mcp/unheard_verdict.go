@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -40,6 +41,9 @@ type unheardVerdict struct {
 	given          string          // the person's, or a rule's
 	card           string          // what its card says for given
 	closings       int             // of its task as it was given, for one without a card
+
+	saying    sync.Mutex // held while its card and its tool call are written
+	rowDenied bool       // its tool call says denied, under saying
 
 	// Under confirmingMu.
 	behavior string             // to be written next: a no, once an allow was refused
@@ -250,12 +254,22 @@ func (ps *WorkspaceServer) refuseUnheard(ctx context.Context, taskID int64) {
 // be a no, and its tool call say so, though its agent may never come for it.
 func (ps *WorkspaceServer) refuseUnheardOn(ctx context.Context, cardID int64) {
 	for _, v := range ps.unheardWhere(func(v *unheardVerdict) bool { return v.cardID == cardID && permits(v.behavior) }) {
-		ps.confirmingMu.Lock()
+		ps.refuseKept(ctx, v)
+	}
+}
+
+func (ps *WorkspaceServer) refuseKept(ctx context.Context, v *unheardVerdict) {
+	v.saying.Lock()
+	defer v.saying.Unlock()
+	ps.confirmingMu.Lock()
+	kept := slices.Contains(ps.unheard, v)
+	if kept {
 		v.behavior = v.refusal()
-		ps.confirmingMu.Unlock()
-		if v.row != 0 {
-			ps.markRow(ctx, v.row, "denied")
-		}
+	}
+	ps.confirmingMu.Unlock()
+	if kept && v.row != 0 {
+		ps.markRow(ctx, v.row, "denied")
+		v.rowDenied = true
 	}
 }
 
@@ -363,7 +377,10 @@ func (ps *WorkspaceServer) countClosings(ctx context.Context, v *unheardVerdict)
 func (ps *WorkspaceServer) keptOnCard(ctx context.Context, v *unheardVerdict) {
 	select {
 	case <-v.heard:
-		ps.unhold(ctx, v.taskID, v.cardID)
+		ps.confirmingMu.Lock()
+		refused := v.refused()
+		ps.confirmingMu.Unlock()
+		ps.sayTold(ctx, v, refused)
 	default:
 	}
 }
@@ -384,38 +401,38 @@ func (ps *WorkspaceServer) hears(ctx context.Context, v *unheardVerdict) {
 			return true
 		})
 	}
-	refused := permits(v.given) && !permits(v.wrote)
+	refused := v.refused()
 	ps.confirmingMu.Unlock()
 	if !told {
 		return
 	}
-	if refused && v.row != 0 {
+	v.saying.Lock()
+	defer v.saying.Unlock()
+	switch {
+	case refused && v.row != 0:
 		ps.markRow(ctx, v.row, "denied")
+	case !refused && v.rowDenied:
+		ps.markRow(ctx, v.row, "allowed")
 	}
-	if v.cardID == 0 {
-		return
+	if v.cardID != 0 && (held || refused) {
+		ps.sayTold(ctx, v, refused)
 	}
-	if !held && !refused {
-		return
+}
+
+// refused reports whether the agent was told no in place of the answer given.
+// Under confirmingMu.
+func (v *unheardVerdict) refused() bool { return permits(v.given) && !permits(v.wrote) }
+
+// sayTold has a card say what its agent was told, whatever closed it or its
+// task since: one write, as a close may come at the same moment.
+func (ps *WorkspaceServer) sayTold(ctx context.Context, v *unheardVerdict, refused bool) {
+	update := map[string]any{messageMetadataHeld: nil}
+	if !refused {
+		update["status"], update[messageMetadataClosed] = v.card, nil
+	} else if c := ps.cardNow(ctx, v.taskID, v.cardID); c.Status == "" || permits(c.Status) {
+		update["status"] = v.refusal()
 	}
-	c := ps.cardNow(ctx, v.taskID, v.cardID)
-	if refused {
-		update := map[string]any{messageMetadataHeld: nil}
-		if c.Status == "" || permits(c.Status) {
-			update["status"] = v.refusal()
-		}
-		_ = ps.patchMessage(ctx, v.taskID, v.cardID, update)
-		return
-	}
-	if c.Status != "" && c.Status != v.card {
-		// Closed, or stopped, once it was on its way: the agent has it all the same.
-		_ = ps.patchMessage(ctx, v.taskID, v.cardID, map[string]any{"status": v.card, messageMetadataHeld: nil, messageMetadataClosed: nil})
-		if v.row != 0 && permits(v.given) {
-			ps.markRow(ctx, v.row, "allowed")
-		}
-		return
-	}
-	ps.unhold(ctx, v.taskID, v.cardID)
+	_ = ps.patchMessage(ctx, v.taskID, v.cardID, update)
 }
 
 // forgetVerdicts has the answers that which picks written no more: their

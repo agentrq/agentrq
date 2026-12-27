@@ -495,8 +495,8 @@ func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCal
 	update := map[string]any{"status": call.answer.Behavior}
 	if held {
 		update[messageMetadataHeld] = true
-	} else if permits(call.answer.Behavior) && ps.cardNow(ctx, taskID, cardID).TaskClosed != "" {
-		update[messageMetadataClosed] = nil // closed as the agent got it
+	} else if permits(call.answer.Behavior) {
+		update[messageMetadataClosed] = nil // the agent has it, though the task may have closed meanwhile
 	}
 	if call.answer.DecidedBy != "" { // absent says that the user decided
 		update["decidedBy"] = call.answer.DecidedBy

@@ -256,6 +256,12 @@ func (a *away) until(what string, is func() bool) {
 	}
 }
 
+func (a *away) cardSays(status string) bool {
+	var m model.Message
+	a.s.must(a.s.DB().Take(&m, a.asked.ID).Error)
+	return strings.Contains(string(m.Metadata), `"status":"`+status) || strings.Contains(string(m.Metadata), `"status": "`+status)
+}
+
 // back is the agent back on line, on the other server if there is one, and what
 // it hears last.
 func (a *away) back(want string) {
@@ -265,7 +271,7 @@ func (a *away) back(want string) {
 	} else {
 		a.n.goOn(a.other, a.task.ID, a.asks)
 	}
-	if heard := a.n.hears(); heard[len(heard)-1] != want || a.other == nil && len(heard) != 1 {
+	if heard := a.n.hears(); heard[len(heard)-1] != want || a.other == nil && len(heard) != 1 && heard[0] != "session/cancel" {
 		a.t.Fatalf("the agent heard %v, want %s", heard, want)
 	}
 }
@@ -345,13 +351,9 @@ func TestANativeAgentsApprovalCountsWhileItsTaskIsOpen(t *testing.T) {
 		"allow": {askToRun, nil, func(a *away) { a.says("/permission", "behavior", "allow") }, allowed, refused, "allow", "deny", "allowed", "denied"},
 		"allow all": {askToRun, nil, func(a *away) {
 			a.do(http.MethodPatch, "/allow_all", `{"allowAll":{"value":true}}`)
-			a.until("the request is allowed", func() bool {
-				var m model.Message
-				a.s.must(a.s.DB().Take(&m, a.asked.ID).Error)
-				return strings.Contains(string(m.Metadata), `"allow"`)
-			})
+			a.until("the request is allowed", func() bool { return a.cardSays("allow") })
 		}, allowed, refused, "allow", "deny", "allowed", "denied"},
-		"rule":     {askToRun, []string{"Execute"}, func(a *away) { time.Sleep(500 * time.Millisecond) }, allowed, refused, "", "", "auto_allowed", "denied"},
+		"rule":     {askToRun, []string{"ls"}, func(a *away) { time.Sleep(500 * time.Millisecond) }, allowed, refused, "", "", "auto_allowed", "denied"},
 		"question": {askWhich, nil, func(a *away) { a.says("/elicitation", "action", "accept") }, chosen, taken, "accept", "cancel", "", ""},
 	} {
 		for name, c := range since {
@@ -363,6 +365,9 @@ func TestANativeAgentsApprovalCountsWhileItsTaskIsOpen(t *testing.T) {
 					t.Run(fmt.Sprintf("%s/%s/servers=%d/postgres=%v", kind, name, servers, onPostgres), func(t *testing.T) {
 						a := newAway(t, onPostgres, servers, k.asks, k.rules...)
 						k.answer(a)
+						if servers == 2 && kind == "question" {
+							a.until("the card has the answer", func() bool { return a.cardSays("accept") })
+						}
 						c.do(a)
 						if c.counts {
 							a.back(k.yes)
@@ -377,9 +382,6 @@ func TestANativeAgentsApprovalCountsWhileItsTaskIsOpen(t *testing.T) {
 						default:
 							a.back(noTask)
 						}
-						if name == "stopped" {
-							a.n.call("session/cancel") // the end of the turn, after the no
-						}
 						if c.gone {
 							a.shows("", "")
 						} else {
@@ -388,6 +390,56 @@ func TestANativeAgentsApprovalCountsWhileItsTaskIsOpen(t *testing.T) {
 					})
 				}
 			}
+		}
+	}
+}
+
+// Asked on, the agent is told no when nobody can say what became of its task.
+func TestANativeAgentIsToldNoWhenItsTaskCannotBeRead(t *testing.T) {
+	for _, onPostgres := range []bool{false, true} {
+		t.Run(fmt.Sprintf("postgres=%v", onPostgres), func(t *testing.T) {
+			a := newAway(t, onPostgres, 1, askToRun)
+			a.says("/permission", "behavior", "allow")
+			a.s.FailDB(func(op string, tx *gorm.DB) error {
+				if op == "query" && tx.Statement.Table == "tasks" {
+					return errors.New("the database is away")
+				}
+				return nil
+			})
+			a.back(refused)
+			a.s.FailDB(nil)
+			a.shows("deny", "denied")
+		})
+	}
+}
+
+// A close at the very moment the agent is back: whoever wins, the agent, the
+// card and the tool call say the same.
+func TestANativeAgentsApprovalAndACloseAtTheSameMoment(t *testing.T) {
+	for _, onPostgres := range []bool{false, true} {
+		for i := range 8 {
+			t.Run(fmt.Sprintf("postgres=%v/%d", onPostgres, i), func(t *testing.T) {
+				a := newAway(t, onPostgres, 1, askToRun)
+				a.says("/permission", "behavior", "allow")
+				closed := make(chan int, 1)
+				go func() {
+					time.Sleep(time.Duration(i) * 3 * time.Millisecond)
+					code, _ := a.s.Call(1, http.MethodPatch, a.path+"/status", `{"status":{"value":"completed"}}`)
+					closed <- code
+				}()
+				a.n.back()
+				heard := a.n.hears()
+				a.n.readOn()
+				if code := <-closed; code != http.StatusOK {
+					t.Fatalf("closing answered %d", code)
+				}
+				time.Sleep(300 * time.Millisecond) // whatever is still being written
+				if heard[len(heard)-1] == allowed {
+					a.shows("allow", "allowed")
+				} else {
+					a.shows("deny", "denied")
+				}
+			})
 		}
 	}
 }
