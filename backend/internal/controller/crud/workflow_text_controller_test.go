@@ -132,8 +132,11 @@ func TestReplaceWorkflowFromText_ReplacesStepsAndRenames(t *testing.T) {
 	expectTextLookups(e)
 	next := int64(400)
 	e.idgen.EXPECT().NextID().DoAndReturn(func() int64 { next++; return next }).Times(3)
-	e.repo.EXPECT().ReplaceWorkflowSteps(gomock.Any(), int64(5), testUserID, gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ int64, _ int64, steps []model.WorkflowStep) error {
+	e.repo.EXPECT().ReplaceWorkflow(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Nil()).DoAndReturn(
+		func(_ context.Context, w model.Workflow, steps []model.WorkflowStep, _ func(model.Workflow, []model.WorkflowStep) error) (model.Workflow, error) {
+			if w.ID != 5 || w.UserID != testUserID || w.Name != "renamed" || w.StartEventID != 1 {
+				t.Errorf("unexpected workflow update: %+v", w)
+			}
 			want := []model.WorkflowStep{
 				{EventID: 1, WorkspaceID: 20, EmitEventID: 2, Title: "renamed: code_changed"},
 				{EventID: 2, WorkspaceID: 21, Title: "renamed: doc_updated"},
@@ -150,13 +153,6 @@ func TestReplaceWorkflowFromText_ReplacesStepsAndRenames(t *testing.T) {
 				if s.WorkflowID != 5 || s.UserID != testUserID || s.Body != defaultStepBody || s.Assignee != "agent" || s.ID == 0 {
 					t.Errorf("step %d has the wrong defaults: %+v", i, s)
 				}
-			}
-			return nil
-		})
-	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, w model.Workflow, _ ...string) (model.Workflow, error) {
-			if w.Name != "renamed" || w.StartEventID != 1 {
-				t.Errorf("unexpected workflow update: %+v", w)
 			}
 			return w, nil
 		})
@@ -214,17 +210,7 @@ func TestReplaceWorkflowFromText_RepositoryErrors(t *testing.T) {
 			setup: func(e *testEnv) {
 				expectTextLookups(e)
 				e.idgen.EXPECT().NextID().Return(int64(400)).Times(3)
-				e.repo.EXPECT().ReplaceWorkflowSteps(gomock.Any(), int64(5), testUserID, gomock.Any()).Return(errWorkflowRepo)
-			},
-			want: errWorkflowRepo,
-		},
-		{
-			name: "updating the workflow fails",
-			setup: func(e *testEnv) {
-				expectTextLookups(e)
-				e.idgen.EXPECT().NextID().Return(int64(400)).Times(3)
-				e.repo.EXPECT().ReplaceWorkflowSteps(gomock.Any(), int64(5), testUserID, gomock.Any()).Return(nil)
-				e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Workflow{}, errWorkflowRepo)
+				e.repo.EXPECT().ReplaceWorkflow(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Workflow{}, errWorkflowRepo)
 			},
 			want: errWorkflowRepo,
 		},
@@ -320,6 +306,61 @@ func TestReplaceWorkflowFromText_DocumentErrors(t *testing.T) {
 			}
 			if !strings.Contains(te.Msg, tt.wantMsg) {
 				t.Errorf("message %q does not contain %q", te.Msg, tt.wantMsg)
+			}
+		})
+	}
+}
+
+// A save of a text opened before the workflow changed is refused with what it
+// now reads, and nothing of it is written.
+func TestReplaceWorkflowFromText_Stale(t *testing.T) {
+	was := model.Workflow{ID: 5, UserID: testUserID, Name: "release"}
+	steps := []model.WorkflowStep{{ID: 2, Title: "b"}, {ID: 1, Title: "a"}}
+	version := workflowVersion(was, []model.WorkflowStep{{ID: 1, Title: "a"}, {ID: 2, Title: "b"}})
+
+	for _, tc := range []struct {
+		name string
+		// held is what the workflow reads at the write, readErr what fails
+		// the read that answers a refusal.
+		held    []model.WorkflowStep
+		readErr error
+	}{
+		{name: "unchanged, whatever the order", held: steps},
+		{name: "changed", held: []model.WorkflowStep{{ID: 1, Title: "a"}}},
+		{name: "changed, and gone before it is read again", held: nil, readErr: base.ErrNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestController(t)
+			expectTextLookups(e)
+			e.idgen.EXPECT().NextID().Return(int64(400)).Times(3)
+			e.repo.EXPECT().ReplaceWorkflow(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Not(gomock.Nil())).DoAndReturn(
+				func(_ context.Context, w model.Workflow, _ []model.WorkflowStep, check func(model.Workflow, []model.WorkflowStep) error) (model.Workflow, error) {
+					return w, check(was, tc.held)
+				})
+			stale := tc.name != "unchanged, whatever the order"
+			if stale {
+				e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(5), testUserID).Return(was, tc.readErr)
+				if tc.readErr == nil {
+					e.repo.EXPECT().ListWorkflowStepsByWorkflow(gomock.Any(), int64(5), testUserID).Return(nil, nil)
+					e.repo.EXPECT().ListEventsByUser(gomock.Any(), testUserID).Return(textEvents, nil)
+					e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return(textWorkspaces, nil)
+				}
+			}
+			_, err := e.controller.ReplaceWorkflowFromText(context.Background(), entity.ReplaceWorkflowFromTextRequest{
+				ID: 5, UserID: testUserIDStr, Text: replaceDoc, Version: version,
+			})
+			var changed *WorkflowChangedError
+			switch {
+			case !stale:
+				if err != nil {
+					t.Errorf("err = %v", err)
+				}
+			case tc.readErr != nil:
+				if !errors.Is(err, tc.readErr) {
+					t.Errorf("err = %v, want %v", err, tc.readErr)
+				}
+			case !errors.As(err, &changed) || changed.Version == version || !strings.Contains(changed.Text, "release") || changed.Error() == "":
+				t.Errorf("err = %+v", err)
 			}
 		})
 	}

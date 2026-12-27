@@ -5,6 +5,7 @@
 package acpv1
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,15 @@ type pendingPermission struct {
 	sessionID string
 	ask       agentlink.PermissionRequest
 	options   []permissionOption
-	settle    func(permissionOutcome) // answers once; later calls do nothing
+	// settle answers once, and is false after that. answerID is "" for a
+	// request that nobody answered.
+	settle func(o permissionOutcome, answerID string) bool
+}
+
+// settled is what ended a request's wait.
+type settled struct {
+	outcome  permissionOutcome
+	answerID string
 }
 
 // requestPermission puts a tool call through the workspace's permission
@@ -80,10 +89,13 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), ToolCallRowID: row,
 		RuleName: title,
 	}
-	answer := make(chan permissionOutcome, 1)
+	answer := make(chan settled, 1)
 	var once sync.Once
 	p := &pendingPermission{sessionID: req.SessionID, ask: ask, options: req.Options,
-		settle: func(o permissionOutcome) { once.Do(func() { answer <- o }) }}
+		settle: func(o permissionOutcome, answerID string) (first bool) {
+			once.Do(func() { answer <- settled{o, answerID}; first = true })
+			return first
+		}}
 	// wait has the verdict on requestID reach this request.
 	wait := func(requestID string) {
 		e.mu.Lock()
@@ -92,7 +104,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		e.mu.Unlock()
 		if earlier != nil {
 			// Asked again for the same call: the new question takes the card over.
-			earlier.settle(cancelled.Outcome)
+			earlier.settle(cancelled.Outcome, "")
 		}
 	}
 	open := false // its card is open already
@@ -108,7 +120,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 				s.proj.allow(req.ToolCall.ToolCallID)
 			}
 			e.ws.SetToolCallStatus(ctx, row, status, "")
-			return requestPermissionResponse{Outcome: o}, nil
+			return e.answered(s, id, req, o), nil
 		}
 		if id != "" {
 			ask.RequestID, open = id, true
@@ -138,12 +150,18 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		defer t.Stop()
 		timeout = t.C
 	}
-	select {
-	case o := <-answer:
-		if allows(req.Options, o) {
+	give := func(a settled) any {
+		if a.answerID == "" {
+			return cancelled // no answer of anybody's, whose arrival would be another's
+		}
+		if allows(req.Options, a.outcome) {
 			s.proj.allow(req.ToolCall.ToolCallID)
 		}
-		return requestPermissionResponse{Outcome: o}, nil
+		return e.answered(s, a.answerID, req, a.outcome)
+	}
+	select {
+	case a := <-answer:
+		return give(a), nil
 	case <-timeout:
 		// The turn is cancelled as well as the call: "cancelled" is the answer
 		// a client gives because it cancelled, and answering alone would leave
@@ -171,6 +189,23 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		// The agent withdrew the request, or the connection ended for good.
 		e.ws.ClosePermissionRequest(context.WithoutCancel(ctx), requestID)
 		return cancelled, nil
+	}
+}
+
+// answered is the answer to a request, which the workspace may take back until
+// the agent's side has it. id is the answer's, or the request's.
+func (e *engineV1) answered(s *session, id string, req requestPermissionRequest, o permissionOutcome) standing {
+	return standing{
+		result: requestPermissionResponse{Outcome: o},
+		now: func(ctx context.Context) any {
+			if behavior, ok := e.ws.AnswerNow(ctx, e.linkID, id); ok && behavior != "allow" && allows(req.Options, o) {
+				s.proj.refuse(req.ToolCall.ToolCallID)
+				return requestPermissionResponse{Outcome: outcomeFor(req.Options, behavior)}
+			}
+			return requestPermissionResponse{Outcome: o}
+		},
+		had:  func() { e.ws.AgentHasAnswer(context.WithoutCancel(e.ctx), e.linkID, id) },
+		left: func() { e.ws.AgentLeftRequest(context.WithoutCancel(e.ctx), e.linkID, id) },
 	}
 }
 
@@ -292,15 +327,13 @@ func allowOwnTool(options []permissionOption) permissionOutcome {
 // is not waiting: the agent may ask about another under its id.
 func (e *engineV1) verdict(asked agentlink.PermissionRequest, behavior string) bool {
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	p := e.permissions[asked.RequestID]
 	if p == nil || !p.ask.SameCall(asked) {
-		e.mu.Unlock()
 		return false
 	}
 	delete(e.permissions, asked.RequestID)
-	e.mu.Unlock()
-	p.settle(outcomeFor(p.options, behavior))
-	return true
+	return p.settle(outcomeFor(p.options, behavior), cmp.Or(asked.AnswerID, asked.RequestID))
 }
 
 var persistentOption = regexp.MustCompile(`(?i)always|remember|don'?t ask`)
@@ -346,7 +379,7 @@ func (e *engineV1) settlePermissions(acpSessionID string) []string {
 	}
 	e.mu.Unlock()
 	for _, p := range settle {
-		p.settle(permissionOutcome{Outcome: "cancelled"})
+		p.settle(permissionOutcome{Outcome: "cancelled"}, "")
 	}
 	return ids
 }

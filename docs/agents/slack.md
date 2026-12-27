@@ -32,6 +32,15 @@
   update. An old one's request id may hold colons, so the fields before it are
   read from the left and the answer from the right. Keep the `task_permission:`
   prefix and the workspace after it: the cluster proxy routes a click by them.
+- **Allow stands only beside the whole input** (`service/toolinput`, and
+  `useToolInput.js` for the app's lists, with one set of cases). Too long, cut by
+  its agent, or not sent: a link to the task instead. The description is the
+  agent's words and is never shown unmarked, in push and email too.
+  An Allow counts only from a row of buttons called `input_shown`: older messages
+  live on and never showed the input. The row says it and not the button's value,
+  which an older server beside this one would take for a request id.
+- **What an agent sent goes to Slack as plain or preformatted text**, never
+  mrkdwn: there it could draw links, mentions and code of its own.
 - **A card that still waits keeps its buttons** when a click is refused: an
   agent that asks again, after a restart or on another server, reuses its card
   and no new buttons are posted.
@@ -61,3 +70,7 @@
 - **Check a connect's state before spending it**: its account and workspace
   first, then `RedeemOAuthCode`, then Slack. Spent first, a stranger opening
   the link would use up the person's own.
+- **A Slack file is fetched only from `files.slack.com`**, redirects too, by the
+  Slack service (`DownloadFile`): the request carries the bot token. A remote
+  file's address is whoever added it's, so it is named in the message, never
+  fetched.

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,8 +66,8 @@ func TestSendA2uiAction_DeliversTheClickToTheAgent(t *testing.T) {
 	}
 	want := "[Reply to task " + errPathTask + "] Approve\n[A2UI action] " +
 		`{"context":{"env":"prod"},"messageId":"` + monoflake.ID(500).String() + `","name":"approve","surfaceId":"deploy"}`
-	if srv.notifiedTaskID != 2 || srv.notifiedContent != want {
-		t.Errorf("agent told %d %q\nwant %q", srv.notifiedTaskID, srv.notifiedContent, want)
+	if srv.notifiedTaskID != 2 || srv.notifiedContent != want || !slices.Equal(srv.notifiedMessages, []int64{600}) {
+		t.Errorf("agent told %d %q of messages %v\nwant %q of 600", srv.notifiedTaskID, srv.notifiedContent, srv.notifiedMessages, want)
 	}
 	if got := errPathEventType(t, ch); got != "reply.received" {
 		t.Errorf("event = %q, want reply.received", got)

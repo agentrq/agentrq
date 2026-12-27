@@ -64,14 +64,20 @@ export function useExtensionSettingsTabs({ surfaces = useExtensionSurfaces() } =
   /** Which workspace the loaded tabs belong to, so a stale list is not reused. */
   const loadedFor = ref('');
 
+  let wanted = '';
+
   async function load(workspaceId) {
     const id = String(workspaceId ?? '');
+    wanted = id;
     if (!surfaces.available || !id) {
       entries.value = [];
       loadedFor.value = '';
       return;
     }
-    entries.value = await surfaces.entriesFor('workspace-settings-tab', { workspaceId: id });
+    const found = await surfaces.entriesFor('workspace-settings-tab', { workspaceId: id });
+    // Another workspace was asked for meanwhile: its tabs are the ones to show.
+    if (wanted !== id) return;
+    entries.value = found;
     loadedFor.value = id;
   }
 

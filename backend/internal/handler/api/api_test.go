@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -516,6 +517,9 @@ func TestStopTask_NothingRunningOnAnAgentThatCanStop(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), errNothingToStop) {
 		t.Errorf("answered %d %s, want 409 %q", resp.StatusCode, body, errNothingToStop)
+	}
+	if !slices.Equal(srv.stopped, []int64{2}) {
+		t.Errorf("stopped %v, want task 2 as the person's own Stop", srv.stopped)
 	}
 }
 

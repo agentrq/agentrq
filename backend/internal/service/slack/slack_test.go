@@ -636,19 +636,28 @@ func TestBuildSystemAndResultBlocksKeepMentions(t *testing.T) {
 }
 
 func TestBuildPermissionRequestBlocks(t *testing.T) {
-	blocks := BuildPermissionRequestBlocks("W", "T", "M", "bash <ls>")
-	if len(blocks) != 2 {
-		t.Fatalf("blocks = %d, want text and buttons", len(blocks))
+	r := PermissionRequest{WorkspaceID: "W", TaskID: "T", CardID: "M", TaskURL: "https://x/t", Tool: "Bash", Label: "Command", Main: "ls", Args: "n: 1", Agent: "Lists", Whole: true}
+	blocks := BuildPermissionRequestBlocks(r)
+	if got := strings.Join(actionIDs(t, blocks[len(blocks)-1]), ","); got != "task_permission:W:T:M:allow,task_permission:W:T:M:deny" || len(blocks) != 7 {
+		t.Errorf("whole: %d blocks, action ids %q", len(blocks), got)
 	}
-	if got := sectionText(t, blocks[0]); !strings.Contains(got, "bash &lt;ls&gt;") {
-		t.Errorf("text = %q, want the tool escaped", got)
+	r.Whole, r.Main = false, ""
+	blocks = BuildPermissionRequestBlocks(r)
+	if got := strings.Join(actionIDs(t, blocks[len(blocks)-1]), ","); got != "task_permission:W:T:M:deny,open_in_agentrq" || len(blocks) != 6 {
+		t.Errorf("not whole: %d blocks, action ids %q", len(blocks), got)
 	}
-	want := "task_permission:W:T:M:allow,task_permission:W:T:M:deny"
-	if got := strings.Join(actionIDs(t, blocks[1]), ","); got != want {
-		t.Errorf("action ids = %q, want %q", got, want)
+	r.Result = "✅ Allowed by <@U1>"
+	blocks = BuildPermissionRequestBlocks(r)
+	if len(blocks) != 6 || sectionText(t, blocks[3]) != wasNotWhole || sectionText(t, blocks[5]) != r.Result {
+		t.Errorf("answered: %d blocks", len(blocks))
 	}
-	if _, err := json.Marshal(blocks); err != nil {
-		t.Errorf("blocks do not marshal: %v", err)
+	r.Args, r.Agent = "", ""
+	if blocks = BuildPermissionRequestBlocks(r); len(blocks) != 3 || sectionText(t, blocks[1]) != hadNoInput {
+		t.Errorf("answered, nothing sent: %d blocks", len(blocks))
+	}
+	r.Result = ""
+	if blocks = BuildPermissionRequestBlocks(r); len(blocks) != 3 || sectionText(t, blocks[1]) != noInput {
+		t.Errorf("nothing sent: %d blocks", len(blocks))
 	}
 }
 

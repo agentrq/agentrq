@@ -97,6 +97,46 @@ func TestUpdateEventTrigger_IntoATarget(t *testing.T) {
 	}
 }
 
+// An update that names only a title leaves the rest as stored.
+func TestUpdateEventTrigger_KeepsWhatItLeavesOut(t *testing.T) {
+	e := newTestController(t)
+	prev := model.EventTrigger{ID: 500, EventID: 100, WorkspaceID: 1, Title: "old", Body: "b", Assignee: "agent", CronSchedule: "0 9 * * *", AllowAllCommands: true}
+	e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(500), testUserID).Return(prev, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().UpdateEventTrigger(gomock.Any(), int64(500), testUserID, gomock.Any(), "Title").DoAndReturn(func(_ context.Context, _, _ int64, m model.EventTrigger, _ ...string) (model.EventTrigger, error) {
+		if m.Title != "new" || m.Body != "b" || m.WorkspaceID != 1 || m.CronSchedule != "0 9 * * *" || !m.AllowAllCommands {
+			t.Errorf("stored %+v", m)
+		}
+		return m, nil
+	})
+	if _, err := e.controller.UpdateEventTrigger(context.Background(), entity.UpdateEventTriggerRequest{
+		ID: 500, UserID: testUserIDStr, Title: "new",
+		Keep: entity.KeptTriggerFields{Place: true, Body: true, Assignee: true, CronSchedule: true, EmitEventID: true, AllowAllCommands: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only a task emits an event, so a move into a target does not carry one over
+// from an update that left it out.
+func TestUpdateEventTrigger_MovedIntoATargetDropsItsEmit(t *testing.T) {
+	e := newTestController(t)
+	withAddOns(e, AddOns{Triggers: []*addon.TriggerTarget{(&boxes{}).target()}})
+	e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(500), testUserID).Return(model.EventTrigger{ID: 500, EventID: 100, WorkspaceID: 1, Title: "Ship", EmitEventID: 3}, nil)
+	e.repo.EXPECT().UpdateEventTrigger(gomock.Any(), int64(500), testUserID, gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _, _ int64, m model.EventTrigger, _ ...string) (model.EventTrigger, error) {
+		if m.TargetKind != "box" || m.EmitEventID != 0 || m.Title != "Ship" {
+			t.Errorf("stored %+v", m)
+		}
+		return m, nil
+	})
+	if _, err := e.controller.UpdateEventTrigger(context.Background(), entity.UpdateEventTriggerRequest{
+		ID: 500, UserID: testUserIDStr, TargetKind: "box", TargetID: 7,
+		Keep: entity.KeptTriggerFields{Title: true, Body: true, Assignee: true, CronSchedule: true, EmitEventID: true, AllowAllCommands: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // What a trigger names is refused unless it is one workspace or one target
 // an add-on that is on has and takes.
 func TestCheckTriggerTarget(t *testing.T) {

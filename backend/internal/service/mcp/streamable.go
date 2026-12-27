@@ -983,6 +983,18 @@ func (ss *ServerSession) PushStream() uint64 {
 	return s.opened
 }
 
+// Streaming reports whether a notification of no call's has a stream to go out
+// on now.
+func (ss *ServerSession) Streaming() bool {
+	s, ok := ss.out.(*httpSession)
+	if !ok {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.standalone != nil || slices.ContainsFunc(s.streams, func(st *stream) bool { return st.listen })
+}
+
 // attachStandalone claims the push stream for a GET, whose context is ctx and
 // which end ends. A held stream is taken over only once its client answers no
 // ping: always refused, a client back from a network cut stays deaf; always
@@ -1022,24 +1034,9 @@ func (s *httpSession) attachStandalone(ctx context.Context, end context.CancelFu
 	}
 }
 
-// answers pings the client on the push stream and reports whether it answered
-// in time, be it with an error.
+// answers reports whether the client answers a ping on the push stream in time.
 func (s *httpSession) answers(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, s.handler.probe)
-	defer cancel()
-	answered := make(chan bool, 1)
-	// On its own: a write stuck on the stream holds a ping past its time.
-	recovery.Go("mcp: pinging a push stream", func() {
-		err := s.session.Ping(ctx, nil)
-		var refused *jsonrpc.Error
-		answered <- err == nil || errors.As(err, &refused) && !errors.Is(err, errRejected)
-	})
-	select {
-	case ok := <-answered:
-		return ok
-	case <-ctx.Done():
-		return false
-	}
+	return s.session.Reach(ctx, s.handler.probe) == nil
 }
 
 func (s *httpSession) detachStandalone(st *stream) {

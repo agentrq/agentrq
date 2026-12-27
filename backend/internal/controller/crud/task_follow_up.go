@@ -74,6 +74,8 @@ func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRe
 		Sender:    "human",
 		Text:      req.Text,
 		Metadata:  followUpMetadata,
+		// Not one the poller is to offer again: its follow-ups go with it.
+		WaitsForAgent: m.Status == "ongoing",
 	}
 	if err := c.repository.CreateMessage(ctx, msg); err != nil {
 		return nil, err
