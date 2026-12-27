@@ -6,6 +6,7 @@ package appconfig
 
 import (
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -47,7 +48,8 @@ func (c *controller) tellSaved(key string, next config.Service) {
 	c.running.mu.Lock()
 	defer c.running.mu.Unlock()
 	if c.running.blocks != nil {
-		c.running.blocks[key] = effective(next, key)
+		// Cloned: a request's own memory is used again after it.
+		c.running.blocks[strings.Clone(key)] = effective(next, key)
 	}
 }
 

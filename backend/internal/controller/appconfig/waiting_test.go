@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"gorm.io/gorm"
 
@@ -132,6 +133,17 @@ func TestABlockPutInUseAtOnceDoesNotWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantWaits(t, "rolled back at once too", one, map[string][]string{})
+}
+
+// A block's name comes in the memory of its request, which the next one gets.
+func TestABlockInUseIsKnownPastItsRequest(t *testing.T) {
+	c := server(t, testDB(t), Params{Saved: func(string, config.Service) bool { return true }})
+	name := []byte("license")
+	if _, err := c.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: unsafe.String(&name[0], len(name)), Value: []byte(`{"edition":"commercial"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	copy(name, "another")
+	wantWaits(t, "after another request", c, map[string][]string{})
 }
 
 // An add-on its env var holds on is on whatever another server stores.
