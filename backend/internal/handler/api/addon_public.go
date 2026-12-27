@@ -6,6 +6,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
@@ -118,7 +120,8 @@ func (h *handler) ownCredential(value string) bool {
 			return true
 		}
 	}
-	if _, err := h.tokenSvc.ValidateSessionToken(token); err == nil {
+	// Whether this server signed it, not whether its person may still come in.
+	if _, err := auth.NewAuthenticator(h.tokenSvc).Authenticate(context.Background(), token); err == nil {
 		return true
 	}
 	if _, err := h.tokenSvc.ValidateRefreshToken(token); err == nil {
