@@ -103,7 +103,8 @@ in the same write (`taskClosed` on the card); their requests are refused. An
 allow kept for the agent can still be written after that: read `closedByTask`,
 not the status, before handing one out. A
 request asked after that is still put to the person: a session's task is partly
-a guess, and agents go on working after completing one.
+a guess, and agents go on working after completing one. An answer for a deleted
+task is refused, one deleted by another server included (`settleFromCard`).
 
 **Waiting questions close the same way**, as `cancel` with `taskClosed`, and the
 waiting `elicit` is answered then. An answer written after that is not used: read
