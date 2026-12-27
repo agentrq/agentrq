@@ -97,7 +97,7 @@
             </div>
             <button v-if="canGenerate(key, fields[key])" type="button" :data-test="`config-generate-${path}.${key}`"
               :aria-label="`Generate ${settingWords(key)}`" @click="generate(key)"
-              class="shrink-0 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/10">
+              :class="['self-center pointer-coarse:min-h-11', CHAT_SECONDARY_BUTTON]">
               Generate
             </button>
             <!-- One width for its two words, so the field stays as wide. -->
