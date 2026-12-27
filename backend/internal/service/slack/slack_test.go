@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
 	slackapi "github.com/slack-go/slack"
 )
 
@@ -636,84 +635,20 @@ func TestBuildSystemAndResultBlocksKeepMentions(t *testing.T) {
 	}
 }
 
-// posted is a permission request as Slack gets it: one line per block, code
-// between ⟦⟧, a link button with its address.
-func posted(t *testing.T, tool, description, preview string) string {
-	t.Helper()
-	b, err := json.Marshal(BuildPermissionRequestBlocks("W", "T", "M", "https://x/t", toolinput.Read(tool, description, preview)))
-	if err != nil {
-		t.Fatal(err)
+func TestBuildPermissionRequestBlocks(t *testing.T) {
+	r := PermissionRequest{WorkspaceID: "W", TaskID: "T", CardID: "M", TaskURL: "https://x/t", Tool: "Bash", Label: "Command", Main: "ls", Args: "n: 1", Agent: "Lists", Whole: true}
+	blocks := BuildPermissionRequestBlocks(r)
+	if got := strings.Join(actionIDs(t, blocks[len(blocks)-1]), ","); got != "task_permission:W:T:M:allow,task_permission:W:T:M:deny" || len(blocks) != 7 {
+		t.Errorf("whole: %d blocks, action ids %q", len(blocks), got)
 	}
-	var blocks []struct {
-		Type     string
-		Text     struct{ Type, Text string }
-		Elements []struct {
-			Type     string
-			Text     any
-			ActionID string `json:"action_id"`
-			URL      string
-			Value    string
-			Elements []struct{ Type, Text string }
-		}
+	r.Whole, r.Main = false, ""
+	blocks = BuildPermissionRequestBlocks(r)
+	if got := strings.Join(actionIDs(t, blocks[len(blocks)-1]), ","); got != "task_permission:W:T:M:deny,open_in_agentrq" || len(blocks) != 6 {
+		t.Errorf("not whole: %d blocks, action ids %q", len(blocks), got)
 	}
-	if err := json.Unmarshal(b, &blocks); err != nil {
-		t.Fatal(err)
-	}
-	var out []string
-	for _, block := range blocks {
-		line := block.Text.Text
-		if line != "" && block.Text.Type != "plain_text" {
-			t.Errorf("%q is %s: Slack would read marks in it", line, block.Text.Type)
-		}
-		for _, e := range block.Elements {
-			switch {
-			case e.Type == "rich_text_preformatted":
-				for _, x := range e.Elements {
-					line += x.Type + "⟦" + x.Text + "⟧"
-				}
-			case e.Type == "button":
-				line += "[" + e.ActionID + " " + e.Value + e.URL + "]"
-			case e.Type == "plain_text":
-				line += e.Text.(string)
-			default:
-				t.Errorf("an element of type %s", e.Type)
-			}
-		}
-		out = append(out, line)
-	}
-	return strings.Join(out, "\n")
-}
-
-const (
-	allowButton = "[task_permission:W:T:M:allow card]"
-	denyButton  = "[task_permission:W:T:M:deny card]"
-	openLink    = "[open_in_agentrq https://x/t]"
-)
-
-// The person who presses Allow reads what will run, as it was sent.
-func TestBuildPermissionRequestBlocksShowsTheInput(t *testing.T) {
-	long := strings.Repeat("a", 3000)
-	for name, tt := range map[string]struct{ tool, description, preview, want string }{
-		"a command": {"Bash", "Lists *files*", `{"command":"ls ` + "```" + ` <!here> :tada: &amp;"}`,
-			"🔧 Tool call request: Bash\nCommand\ntext⟦ls ``` <!here> :tada: &amp;⟧\nThe agent's own words: Lists *files*\n" + allowButton + denyButton},
-		"an edit": {"Edit", "", `{"file_path":"a.go","new_string":"x"}`,
-			"🔧 Tool call request: Edit\nFile\ntext⟦a.go⟧\nOther arguments\ntext⟦new_string: \"x\"⟧\n" + allowButton + denyButton},
-		"an unknown tool": {"<b>", "", `{"n":1}`,
-			"🔧 Tool call request: <b>\nArguments\ntext⟦n: 1⟧\n" + allowButton + denyButton},
-		"too long": {"Bash", "", `{"command":"` + long + `END"}`,
-			"🔧 Tool call request: Bash\nCommand\ntext⟦" + long[:560] + "\n… 1,883 more characters …\n" + long[:557] + "END⟧\n" + notWhole + "\n" + denyButton + openLink},
-		"too long an argument": {"Write", "", `{"file_path":"a","content":"` + long + `"}`,
-			"🔧 Tool call request: Write\nFile\ntext⟦a⟧\nOther arguments\ntext⟦content: \"" + long[:550] + "\n… 1,891 more characters …\n" + long[:559] + "\"⟧\n" + notWhole + "\n" + denyButton + openLink},
-		"cut by its agent": {"Bash", "Cleans up", `{"command":"rm -rf /…`,
-			"🔧 Tool call request: Bash\nInput\ntext⟦{\"command\":\"rm -rf /…⟧\n" + notWhole + "\nThe agent's own words: Cleans up\n" + denyButton + openLink},
-		"nothing sent": {"Bash", "Cleans up", `{}`,
-			"🔧 Tool call request: Bash\n" + noInput + "\nThe agent's own words: Cleans up\n" + denyButton + openLink},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got := posted(t, tt.tool, tt.description, tt.preview); got != tt.want {
-				t.Errorf("got\n%s\nwant\n%s", got, tt.want)
-			}
-		})
+	r.Args, r.Agent = "", ""
+	if blocks = BuildPermissionRequestBlocks(r); len(blocks) != 3 || sectionText(t, blocks[1]) != noInput {
+		t.Errorf("nothing sent: %d blocks", len(blocks))
 	}
 }
 

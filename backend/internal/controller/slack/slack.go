@@ -327,11 +327,22 @@ func (c *controller) taskURL(workspaceID, taskID int64) string {
 	return c.baseURL + "/workspaces/" + monoflake.ID(workspaceID).String() + "/tasks/" + monoflake.ID(taskID).String()
 }
 
+// inputRows is how much of a request's input a message shows. Slack takes more,
+// but nobody reads to the end of it before pressing Allow.
+const inputRows = 14
+
 // permissionBlocks are the permission card cardID, which holds metadata, with
-// its buttons.
+// its buttons. Allow is among them only when the message shows the whole input.
 func (c *controller) permissionBlocks(workspaceID, taskID, cardID int64, metadata any) []slackapi.Block {
-	return slacksvc.BuildPermissionRequestBlocks(monoflake.ID(workspaceID).String(), monoflake.ID(taskID).String(),
-		monoflake.ID(cardID).String(), c.taskURL(workspaceID, taskID), toolinput.OfCard(metadata))
+	in := toolinput.OfCard(metadata)
+	main, allMain := toolinput.Cut(in.Main, inputRows)
+	args, allArgs := toolinput.Cut(in.Args, inputRows)
+	return slacksvc.BuildPermissionRequestBlocks(slacksvc.PermissionRequest{
+		WorkspaceID: monoflake.ID(workspaceID).String(), TaskID: monoflake.ID(taskID).String(), CardID: monoflake.ID(cardID).String(),
+		TaskURL: c.taskURL(workspaceID, taskID),
+		Tool:    in.Tool, Label: in.Label, Main: main, Args: args, Agent: in.Agent,
+		Whole: in.Whole && allMain && allArgs,
+	})
 }
 
 // postCard posts a message's A2UI card to the thread as Block Kit; false when

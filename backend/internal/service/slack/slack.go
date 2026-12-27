@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
 	slackapi "github.com/slack-go/slack"
 )
 
@@ -390,58 +389,62 @@ func BuildSystemMessageBlocks(text string) []slackapi.Block {
 // their value.
 const PermissionButtonOfCard = "card"
 
-// inputRows is how much of a request's input a message shows. Slack takes more,
-// but nobody reads to the end of it before pressing Allow.
-const inputRows = 14
+// PermissionRequest is a permission card as its message shows it.
+type PermissionRequest struct {
+	WorkspaceID, TaskID string
+	CardID              string // the message that shows it, which its buttons name
+	TaskURL             string
+	Tool                string
+	Label, Main         string // the command, path or address, and which it is
+	Args                string
+	Agent               string // the agent's own words
+	// Whole says that all of the input is in Main and Args. Allow is offered
+	// then alone; otherwise a link to the task is.
+	Whole bool
+}
 
 const (
 	notWhole = "⚠️ This is not all of it. Open the task to read the rest before you allow it."
 	noInput  = "⚠️ The agent did not send what it will do. Open the task to decide."
 )
 
-// BuildPermissionRequestBlocks builds blocks for an MCP tool permission request:
-// what will run, the agent's words apart from it, and Allow / Deny buttons, which
-// name the message cardID that shows it. The agent's own request id is not in
-// them: it may be longer than Slack takes. An input that is not shown whole has
-// a link to the task in place of Allow.
+// BuildPermissionRequestBlocks draws a permission request: what will run, the
+// agent's words apart from it, and its buttons. The agent's own request id is
+// not in them: it may be longer than Slack takes.
 //
 // All of it is plain text or preformatted, where Slack reads no marks, links or
 // mentions.
-func BuildPermissionRequestBlocks(workspaceID, taskID, cardID, taskURL string, in toolinput.Input) []slackapi.Block {
-	blocks := []slackapi.Block{slackapi.NewSectionBlock(plainText("🔧 Tool call request: "+in.Tool), nil, nil)}
-	whole := in.Whole
-	show := func(label, text string) {
-		if text == "" {
-			return
+func BuildPermissionRequestBlocks(r PermissionRequest) []slackapi.Block {
+	blocks := []slackapi.Block{slackapi.NewSectionBlock(plainText("🔧 Tool call request: "+r.Tool), nil, nil)}
+	code := func(label, text string) {
+		if text != "" {
+			blocks = append(blocks, slackapi.NewContextBlock("", plainText(label)),
+				slackapi.NewRichTextBlock("", &slackapi.RichTextPreformatted{Type: slackapi.RTEPreformatted,
+					Elements: []slackapi.RichTextSectionElement{slackapi.NewRichTextSectionTextElement(text, nil)}}))
 		}
-		text, all := toolinput.Cut(text, inputRows)
-		whole = whole && all
-		blocks = append(blocks, slackapi.NewContextBlock("", plainText(label)),
-			slackapi.NewRichTextBlock("", &slackapi.RichTextPreformatted{Type: slackapi.RTEPreformatted,
-				Elements: []slackapi.RichTextSectionElement{slackapi.NewRichTextSectionTextElement(text, nil)}}))
 	}
-	show(in.Label, in.Main)
-	if in.Main == "" {
-		show("Arguments", in.Args)
+	code(r.Label, r.Main)
+	if r.Main == "" {
+		code("Arguments", r.Args)
 	} else {
-		show("Other arguments", in.Args)
+		code("Other arguments", r.Args)
 	}
-	if in.Main+in.Args == "" {
+	if r.Main+r.Args == "" {
 		blocks = append(blocks, slackapi.NewSectionBlock(plainText(noInput), nil, nil))
-	} else if !whole {
+	} else if !r.Whole {
 		blocks = append(blocks, slackapi.NewSectionBlock(plainText(notWhole), nil, nil))
 	}
-	if in.Agent != "" {
-		blocks = append(blocks, slackapi.NewContextBlock("", plainText("The agent's own words: "+in.Agent)))
+	if r.Agent != "" {
+		blocks = append(blocks, slackapi.NewContextBlock("", plainText("The agent's own words: "+r.Agent)))
 	}
 	answer := func(label, behavior string) slackapi.BlockElement {
-		return slackapi.NewButtonBlockElement(fmt.Sprintf("task_permission:%s:%s:%s:%s", workspaceID, taskID, cardID, behavior),
+		return slackapi.NewButtonBlockElement(fmt.Sprintf("task_permission:%s:%s:%s:%s", r.WorkspaceID, r.TaskID, r.CardID, behavior),
 			PermissionButtonOfCard, slackapi.NewTextBlockObject(slackapi.PlainTextType, label, true, false))
 	}
-	if whole {
+	if r.Whole {
 		return append(blocks, slackapi.NewActionBlock("", answer("✅ Allow", "allow"), answer("❌ Deny", "deny")))
 	}
-	return append(blocks, slackapi.NewActionBlock("", answer("❌ Deny", "deny"), openButton(taskURL)))
+	return append(blocks, slackapi.NewActionBlock("", answer("❌ Deny", "deny"), openButton(r.TaskURL)))
 }
 
 // plainText shows s as it is, ":emoji:" included.
