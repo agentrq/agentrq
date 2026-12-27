@@ -1068,9 +1068,9 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 }
 
 // cancel is SendCancelNotification, and, without stop, EndTurn. A Stop takes
-// the turn's mark. Send now leaves it to a turn held here, which ends itself
-// (one still queued to be carried on would be dropped, with no footer, for want
-// of it), and takes it from one on its way: that is what stops it on arrival.
+// the turn's mark. Send now takes it only from a turn on its way, which that
+// stops on arrival; a link takes it from the running one it cancels. One still
+// queued to be carried on keeps it, or it would be dropped with no footer.
 func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool) StopOutcome {
 	var cut agentlink.CutTurn
 	moving := ps.turnMoves(ctx, taskID)
