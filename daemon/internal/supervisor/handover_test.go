@@ -204,7 +204,9 @@ func TestAStartThatHangsDoesNotHoldRestartsBackForGood(t *testing.T) {
 		t.Errorf("handed over %v, stuck %v", handed, stuck)
 	}
 	close(spawn)
-	<-started
+	if err := <-started; err == nil {
+		t.Error("the hung start reported a session")
+	}
 }
 
 // What waits for the restart runs once it is given up, and at once without one.
