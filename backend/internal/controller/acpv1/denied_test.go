@@ -334,7 +334,7 @@ func TestAStoppedPromptWithNoAnswerTellsNothing(t *testing.T) {
 // What the engine answers itself is no work waiting: the task still waits for
 // the person.
 func TestADenialWithOnlyALocalCommandWaiting(t *testing.T) {
-	for name, command := range map[string]string{"mode": "/mode", "logout": "/logout"} {
+	for name, command := range map[string]string{"mode": "/mode", "logout": "/logout", "typed": "/logout"} {
 		t.Run(name, func(t *testing.T) {
 			var rec *recorder
 			var a *agent
@@ -349,7 +349,11 @@ func TestADenialWithOnlyALocalCommandWaiting(t *testing.T) {
 			} else {
 				rec, a, l, p = firstTurn(t, agentOpts{})
 			}
-			l.DeliverTask(agentlink.WithMessages(context.Background(), 55), 42, command)
+			ctx, content := agentlink.WithMessages(context.Background(), 55), command
+			if name == "typed" { // as Slack sends one: named for the task, with what was typed
+				ctx, content = agentlink.WithTyped(ctx, command), "[Reply to task x] "+command
+			}
+			l.DeliverTask(ctx, 42, content)
 			rec.mu.Lock()
 			rec.denied = "rm x"
 			rec.mu.Unlock()
@@ -396,5 +400,11 @@ func TestADenialByAnExtension(t *testing.T) {
 	want = "The extension \"guard\" denied this command:\nrm x\nDo not run it again unless the person asks for it.\n\ngo on"
 	if got := promptText(t, a.expect("session/prompt")); got != want {
 		t.Errorf("prompted with %q", got)
+	}
+}
+
+func TestNothingIsBehindATaskWithNoTurn(t *testing.T) {
+	if got := newTurnQueue(nil, nil).behind(1); got != nil {
+		t.Errorf("behind %v", got)
 	}
 }

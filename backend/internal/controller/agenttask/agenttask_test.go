@@ -540,3 +540,25 @@ func TestCreateTaskSaysWhenTheTaskMayBeThere(t *testing.T) {
 		})
 	}
 }
+
+// A task blocked after a denial is announced as the agent's change; one that
+// was not to be blocked is not.
+func TestBlockAfterDeny(t *testing.T) {
+	ctx := context.Background()
+	since := time.Now()
+	e := newEnv(t, model.Workspace{ID: memParent})
+	row := model.Task{ID: 5, WorkspaceID: memParent, Status: "blocked", StatusChanged: true}
+	gomock.InOrder(
+		e.repo.EXPECT().BlockUntouchedTask(gomock.Any(), memParent, int64(5), memUser, since, []int64{7}).Return(row, true, nil),
+		e.repo.EXPECT().BlockUntouchedTask(gomock.Any(), memParent, int64(5), memUser, since, []int64{7}).Return(model.Task{}, false, errRepo),
+	)
+	if blocked, err := e.c.BlockAfterDeny(ctx, 5, since, []int64{7}); !blocked || err != nil {
+		t.Fatalf("blocked %v, %v", blocked, err)
+	}
+	if blocked, err := e.c.BlockAfterDeny(ctx, 5, since, []int64{7}); blocked || !errors.Is(err, errRepo) {
+		t.Fatalf("blocked %v, %v", blocked, err)
+	}
+	if got := e.actions(); !equalActions(got, []entity.Action{entity.ActionTaskUpdate}) {
+		t.Errorf("announced %v", got)
+	}
+}
