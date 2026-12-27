@@ -34,6 +34,17 @@ func (heldNode) Lease() entity.ClusterNodeLease { return entity.ClusterNodeLease
 func (heldNode) Failures() int64                { return 1 }
 func (heldNode) Lapsed() bool                   { return false }
 
+// boundedRecorder keeps the read deadline set on its request.
+type boundedRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (r *boundedRecorder) SetReadDeadline(t time.Time) error {
+	r.deadline = t
+	return nil
+}
+
 // lapsedNode is a heldNode whose lease is lapsed.
 type lapsedNode struct{ heldNode }
 
@@ -293,6 +304,13 @@ func TestPGALapsedNodeLeaseRefusesAndComesBack(t *testing.T) {
 	}
 	if code, body := get(http.MethodGet, "/api/v1/workspaces", "application/json"); code != http.StatusServiceUnavailable || !strings.Contains(body, leasegate.Message) {
 		t.Errorf("a request while lapsed: %d %s", code, body)
+	}
+	// A public route's body is bounded by then too: net/http reads what is
+	// left of it before the refusal goes out, however long it takes.
+	bound := &boundedRecorder{ResponseRecorder: httptest.NewRecorder()}
+	a.server.(http.Handler).ServeHTTP(bound, httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/public/addons/x", strings.NewReader("{")))
+	if bound.Code != http.StatusServiceUnavailable || bound.deadline.IsZero() || time.Until(bound.deadline) > time.Minute {
+		t.Errorf("a public request while lapsed: %d, its body read until %v", bound.Code, bound.deadline)
 	}
 	if code, body := get(http.MethodGet, "/readyz", ""); code != http.StatusServiceUnavailable || body != "waiting for database" {
 		t.Errorf("readiness while lapsed: %d %q", code, body)
