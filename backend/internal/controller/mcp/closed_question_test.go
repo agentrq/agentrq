@@ -182,40 +182,78 @@ func TestAnAnswerWrittenAsItsTaskClosesIsNotUsed(t *testing.T) {
 	}
 }
 
-// Its old workspace finds neither a moved task nor a deleted one, but only the
-// moved one still has its card.
+// moved has task's card closed as a move closes it, and its old workspace find
+// the task no longer.
+func (c *closing) moved(task int64) []byte {
+	meta := c.close(task, taskMovedAway)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.readErr = entity.ErrNotFound
+	return meta
+}
+
+func gotMoved(t *testing.T, answer <-chan elicitationResponse) {
+	t.Helper()
+	select {
+	case r := <-answer:
+		if r.Action != "cancel" || !strings.Contains(r.Reason, "was moved") {
+			t.Errorf("the agent heard %+v", r)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the agent heard nothing")
+	}
+}
+
+// A move cancels the question in its write: the agent hears it at once.
+func TestAMovedTaskCancelsItsWaitingQuestion(t *testing.T) {
+	c := newClosing(t)
+	m := serversOf(c.ps)
+	answer := c.question(t, 42)
+	id := c.waited(t, 701)
+	m.RefuseCardRequest(context.Background(), 701, c.moved(42))
+	gotMoved(t, answer)
+	c.want(t, 42, "cancel")
+	if m.HoldsCard(701) {
+		t.Error("the question is still held")
+	}
+	c.ps.endQuestion(id, taskMovedAway) // gone already
+}
+
+// Its old workspace finds neither a moved task nor a deleted one. A move made
+// on another server is heard of only when the person answers: not used.
 func TestAnAnswerWhoseTaskLeftTheWorkspace(t *testing.T) {
-	for name, tc := range map[string]struct {
-		write error
-		want  string
-	}{
-		"moved":   {nil, "accept"},
-		"deleted": {entity.ErrNotFound, "cancel"},
-	} {
+	for name, write := range map[string]error{"moved": nil, "deleted": entity.ErrNotFound} {
 		t.Run(name, func(t *testing.T) {
 			c := newClosing(t)
 			answer := c.question(t, 42)
 			id := c.waited(t, 701)
-			c.mu.Lock()
-			c.readErr = entity.ErrNotFound
-			c.mu.Unlock()
-			write := c.ps.updateMessageMetadata
-			c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, metadata any) error {
-				if tc.write != nil {
-					return tc.write
+			c.moved(42)
+			merge := c.ps.updateMessageMetadata
+			c.ps.updateMessageMetadata = func(ctx context.Context, task, card int64, metadata any) error {
+				if write != nil {
+					return write
 				}
-				return write(ctx, task, id, metadata)
+				return merge(ctx, task, card, metadata)
 			}
+			err := c.ps.RespondToElicitation(id, "accept", nil)
 			var closed *entity.TaskClosedError
-			if err := c.ps.RespondToElicitation(id, "accept", nil); errors.As(err, &closed) != (tc.write != nil) {
+			if name == "moved" && !errors.Is(err, ErrTaskGone) || name == "deleted" && (!errors.As(err, &closed) || closed.Status != "deleted") {
 				t.Errorf("the person is told %v", err)
 			}
-			got(t, answer, tc.want)
-			if tc.write == nil {
-				c.want(t, 42, "accept")
-			}
+			got(t, answer, "cancel")
 		})
 	}
+}
+
+// The move comes between the card's post and the wait for it, unseen by the
+// move itself.
+func TestATaskMovedAsItsQuestionIsPosted(t *testing.T) {
+	c := newClosing(t)
+	c.mu.Lock()
+	c.readErr = entity.ErrNotFound
+	c.mu.Unlock()
+	gotMoved(t, c.question(t, 42))
+	c.want(t, 42, "cancel")
 }
 
 func TestADeletedWorkspaceAnswersWhatWaits(t *testing.T) {
@@ -268,26 +306,6 @@ func TestAQuestionWhoseTaskGoesAsItIsAskedIsCancelled(t *testing.T) {
 			got(t, c.question(t, 42), "cancel")
 		})
 	}
-}
-
-// Moved as it is asked, its card goes on asking, so the agent waits on.
-func TestAQuestionWhoseTaskMovesAsItIsAskedWaits(t *testing.T) {
-	c := newClosing(t)
-	c.readErr = entity.ErrNotFound
-	written := make(chan struct{}, 4)
-	c.ps.updateMessageMetadata = func(context.Context, int64, int64, any) error { written <- struct{}{}; return nil }
-	answer := c.question(t, 42)
-	id := c.waited(t, 701)
-	<-written
-	select {
-	case r := <-answer:
-		t.Fatalf("answered %+v while the card asks", r)
-	case <-time.After(50 * time.Millisecond):
-	}
-	if err := c.ps.RespondToElicitation(id, "accept", nil); err != nil {
-		t.Fatal(err)
-	}
-	got(t, answer, "accept")
 }
 
 // As with a permission request, one asked after the task closed is the person's

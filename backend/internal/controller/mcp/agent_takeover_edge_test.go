@@ -150,7 +150,7 @@ func TestAnswerDuringTheReplay(t *testing.T) {
 	t.Run("to a question just waited on again", func(t *testing.T) {
 		m, _ := server(t)
 		ch := m.ps.awaitAnswer("q1")
-		if !m.ps.HoldElicitationAnswer(ctx, 42, "q1", "decline", nil) || (<-ch).Action != "decline" || m.card(t, 6)["status"] != "pending" {
+		if held, _ := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "decline", nil); !held || (<-ch).Action != "decline" || m.card(t, 6)["status"] != "pending" {
 			t.Fatalf("card %v; want the answer handed to who waits", m.card(t, 6))
 		}
 	})
@@ -192,7 +192,7 @@ func TestMarkLeftBehindAnMCPAgent(t *testing.T) {
 	t.Run("nor is the answer to its question held", func(t *testing.T) {
 		m := newMoving(t)
 		m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`)
-		if m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil) {
+		if held, _ := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil); held {
 			t.Fatal("held for an agent that will not come back for it")
 		}
 	})
@@ -463,7 +463,7 @@ func TestTakenRequestOfACardThatGoes(t *testing.T) {
 func TestHoldElicitationAnswerToAnUnreadableTask(t *testing.T) {
 	m := newMoving(t)
 	m.readErr = errNoDatabase
-	if m.ps.HoldElicitationAnswer(context.Background(), 42, "q1", "accept", nil) {
+	if held, _ := m.ps.HoldElicitationAnswer(context.Background(), 42, "q1", "accept", nil); held {
 		t.Error("an answer was kept on a card nobody read")
 	}
 }
