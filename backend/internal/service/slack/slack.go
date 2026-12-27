@@ -87,6 +87,14 @@ type Service interface {
 	// TeamOf is the team a bot token is of, as Installation has it, and that
 	// team's organisation.
 	TeamOf(ctx context.Context, token string) (teamID, enterpriseID string, err error)
+	// SharedOutside reports whether the channel is shared with another
+	// organisation.
+	SharedOutside(ctx context.Context, token, channelID string) (bool, error)
+	// OrganisationTeams are the workspaces of its organisation that an
+	// organisation-wide install's token is approved for.
+	OrganisationTeams(ctx context.Context, token string) ([]string, error)
+	// PostEphemeral posts text in the thread for userID alone.
+	PostEphemeral(ctx context.Context, token, channelID, userID, threadTS, text string) error
 	// RevokeToken ends a bot token at Slack; its bot leaves its channels.
 	RevokeToken(ctx context.Context, token string) error
 
@@ -226,6 +234,50 @@ func (s *service) PostThreadReply(ctx context.Context, token, channelID, threadT
 		return "", fmt.Errorf("slack: post thread reply to %s/%s: %w", channelID, threadTS, err)
 	}
 	return ts, nil
+}
+
+func (s *service) PostEphemeral(ctx context.Context, token, channelID, userID, threadTS, text string) error {
+	if !s.IsEnabled() {
+		return errDisabled
+	}
+	_, err := slackapi.New(token).PostEphemeralContext(ctx, channelID, userID,
+		slackapi.MsgOptionText(text, false), slackapi.MsgOptionTS(threadTS))
+	if err != nil {
+		return fmt.Errorf("slack: post for one person in %s: %w", channelID, err)
+	}
+	return nil
+}
+
+func (s *service) SharedOutside(ctx context.Context, token, channelID string) (bool, error) {
+	if !s.IsEnabled() {
+		return false, errDisabled
+	}
+	channel, err := slackapi.New(token).GetConversationInfoContext(ctx, &slackapi.GetConversationInfoInput{ChannelID: channelID})
+	if err != nil {
+		return false, fmt.Errorf("slack: conversation info of %s: %w", channelID, err)
+	}
+	return channel.IsExtShared, nil
+}
+
+func (s *service) OrganisationTeams(ctx context.Context, token string) ([]string, error) {
+	if !s.IsEnabled() {
+		return nil, errDisabled
+	}
+	client := slackapi.New(token)
+	var ids []string
+	for cursor := ""; ; {
+		teams, next, err := client.ListTeamsContext(ctx, slackapi.ListTeamsParameters{Cursor: cursor})
+		if err != nil {
+			return nil, fmt.Errorf("slack: list the organisation's teams: %w", err)
+		}
+		for _, t := range teams {
+			ids = append(ids, t.ID)
+		}
+		if next == "" {
+			return ids, nil
+		}
+		cursor = next
+	}
 }
 
 // UpdateMessage replaces the blocks of an existing message.

@@ -331,7 +331,7 @@ func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 	f := newFixture()
 	payload := `{
 		"type":"block_actions",
-		"user":{"id":"U1","username":"ada"},
+		"user":{"id":"U1","username":"ada","team_id":"T9"},
 		"channel":{"id":"C1"},
 		"response_url":"https://hooks.slack.com/actions/x",
 		"message":{"ts":"111.222","thread_ts":"100.000"},
@@ -346,7 +346,7 @@ func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 	}
 
 	approval := receive(t, f.ctrl.approvals)
-	want := slackctrl.SlackBlockAction{ActionID: "task_respond:W:T:allow", ChannelID: "C1", MessageTS: "111.222", ThreadTS: "100.000", UserID: "U1", UserName: "ada", Teams: []string{"", ""}, ResponseURL: "https://hooks.slack.com/actions/x"}
+	want := slackctrl.SlackBlockAction{ActionID: "task_respond:W:T:allow", ChannelID: "C1", MessageTS: "111.222", ThreadTS: "100.000", UserID: "U1", UserName: "ada", UserTeam: "T9", Teams: []string{"T9", ""}, ResponseURL: "https://hooks.slack.com/actions/x"}
 	if !reflect.DeepEqual(approval, want) {
 		t.Errorf("approval = %+v, want %+v", approval, want)
 	}

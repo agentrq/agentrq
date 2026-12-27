@@ -721,3 +721,71 @@ func TestBuildChannelNameFromWorkspace(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedOutside(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer string
+		want, fails  bool
+	}{
+		{"shared with another organisation", `{"ok":true,"channel":{"id":"C1","is_shared":true,"is_ext_shared":true}}`, true, false},
+		{"shared inside the organisation", `{"ok":true,"channel":{"id":"C1","is_shared":true,"is_org_shared":true}}`, false, false},
+		{"refused", `{"ok":false,"error":"channel_not_found"}`, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeSlackAPI(t, map[string]func(url.Values) string{"conversations.info": reply(tc.answer)})
+			got, err := New(enabledCfg).SharedOutside(context.Background(), "xoxb", "C1")
+			if got != tc.want || (err != nil) != tc.fails || api.forms[0].Get("channel") != "C1" {
+				t.Errorf("%v, %v, %v", got, err, api.forms)
+			}
+		})
+	}
+}
+
+func TestOrganisationTeamsReadsEveryPage(t *testing.T) {
+	api := newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.teams.list": func(form url.Values) string {
+		if form.Get("cursor") == "" {
+			return `{"ok":true,"teams":[{"id":"T1"}],"response_metadata":{"next_cursor":"more"}}`
+		}
+		return `{"ok":true,"teams":[{"id":"T2"}]}`
+	}})
+	teams, err := New(enabledCfg).OrganisationTeams(context.Background(), "xoxb")
+	if err != nil || !slices.Equal(teams, []string{"T1", "T2"}) || len(api.methods()) != 2 {
+		t.Errorf("%v, %v after %v", teams, err, api.methods())
+	}
+}
+
+func TestOrganisationTeamsSlackRefuses(t *testing.T) {
+	newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.teams.list": reply(`{"ok":false,"error":"invalid_auth"}`)})
+	if teams, err := New(enabledCfg).OrganisationTeams(context.Background(), "xoxb"); err == nil || teams != nil {
+		t.Errorf("a refusal: %v, %v", teams, err)
+	}
+}
+
+func TestPostEphemeral(t *testing.T) {
+	api := newFakeSlackAPI(t, map[string]func(url.Values) string{"chat.postEphemeral": reply(`{"ok":true,"message_ts":"1.2"}`)})
+	if err := New(enabledCfg).PostEphemeral(context.Background(), "xoxb", "C1", "U9", "1.1", "no"); err != nil {
+		t.Fatal(err)
+	}
+	f := api.forms[0]
+	if f.Get("channel") != "C1" || f.Get("user") != "U9" || f.Get("thread_ts") != "1.1" || f.Get("text") != "no" {
+		t.Errorf("sent %v", f)
+	}
+}
+
+func TestPostEphemeralSlackRefuses(t *testing.T) {
+	newFakeSlackAPI(t, map[string]func(url.Values) string{"chat.postEphemeral": reply(`{"ok":false,"error":"user_not_in_channel"}`)})
+	if err := New(enabledCfg).PostEphemeral(context.Background(), "xoxb", "C1", "U9", "1.1", "no"); err == nil {
+		t.Error("a refusal is not reported")
+	}
+}
+
+func TestADisabledServiceAsksNothingOfAPersonsSide(t *testing.T) {
+	svc, ctx := New(Config{}), context.Background()
+	_, shared := svc.SharedOutside(ctx, "xoxb", "C1")
+	_, teams := svc.OrganisationTeams(ctx, "xoxb")
+	for _, err := range []error{shared, teams, svc.PostEphemeral(ctx, "xoxb", "C1", "U9", "1.1", "no")} {
+		if err == nil {
+			t.Error("a disabled service called Slack")
+		}
+	}
+}

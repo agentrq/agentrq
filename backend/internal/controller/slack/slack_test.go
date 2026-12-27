@@ -54,6 +54,18 @@ func (s *stubSlackService) DownloadFile(context.Context, string, string, int64) 
 }
 func (s *stubSlackService) RevokeToken(context.Context, string) error { return nil }
 
+func (s *stubSlackService) SharedOutside(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func (s *stubSlackService) OrganisationTeams(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+func (s *stubSlackService) PostEphemeral(context.Context, string, string, string, string, string) error {
+	return nil
+}
+
 func (s *stubSlackService) TeamOf(ctx context.Context, token string) (string, string, error) {
 	return "", "", nil
 }

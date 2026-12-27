@@ -165,6 +165,90 @@ func (c *controller) claimChannel(ctx context.Context, link model.SlackWorkspace
 	return claim()
 }
 
+// In a channel shared with another organisation, only people of the side that
+// connected Slack approve and answer.
+
+// otherSide is what somebody of the other side is told.
+const otherSide = "Only people of the company that connected AgentRQ can answer or approve here, so nothing was done."
+
+// unchecked is what somebody is told when Slack could not be asked which side
+// they are of.
+const unchecked = "AgentRQ could not check which company you belong to, so nothing was done. Please try again."
+
+// sideDeadline bounds asking Slack which side a person is of.
+const sideDeadline = 5 * time.Second
+
+// ownSide reports whether a person of the Slack workspace team may act for
+// link in the channel. shared is what the request says of the channel being
+// shared with another organisation, nil when it says nothing. An error means
+// Slack could not be asked, and the answer is then false.
+func (c *controller) ownSide(ctx context.Context, link model.SlackWorkspaceLink, token, channelID, team string, shared *bool) (bool, error) {
+	if team != "" && team == link.TeamID {
+		return true, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, sideDeadline)
+	defer cancel()
+	// An organisation-wide install is linked by the organisation's id, and its
+	// people are of its workspaces: they may act whatever the channel is.
+	var listErr error
+	ofOrganisation := func() bool {
+		if team == "" || link.EnterpriseID == nil || *link.EnterpriseID != link.TeamID {
+			return false
+		}
+		var teams []string
+		teams, listErr = c.slack.OrganisationTeams(ctx, token)
+		return slices.Contains(teams, team)
+	}
+	if ofOrganisation() {
+		return true, nil
+	}
+	if shared == nil {
+		is, err := c.slack.SharedOutside(ctx, token, channelID)
+		if err != nil {
+			return false, err
+		}
+		shared = &is
+	}
+	if !*shared {
+		return true, nil
+	}
+	// A link saved without its team or organisation: its own token says.
+	if team != "" && (link.TeamID == "" || link.EnterpriseID == nil) {
+		if err := c.learnTeam(ctx, &link); err != nil {
+			return false, err
+		}
+		may := team == link.TeamID || ofOrganisation()
+		return may, listErr
+	}
+	return false, listErr
+}
+
+// sideRefusal is what a person who may not act is told, "" for one who may.
+func (c *controller) sideRefusal(ctx context.Context, link model.SlackWorkspaceLink, token, channelID, team string, shared *bool) string {
+	may, err := c.ownSide(ctx, link, token, channelID, team, shared)
+	switch {
+	case may:
+		return ""
+	case err != nil:
+		zlog.Warn().Err(err).Int64("workspaceID", link.WorkspaceID).Msg("[slack] could not tell which side a person is of")
+		return unchecked
+	}
+	return otherSide
+}
+
+// ownSidePressed reports whether whoever pressed a button may, and tells them
+// alone when not: the message stays as it is.
+func (c *controller) ownSidePressed(ctx context.Context, link model.SlackWorkspaceLink, token string, action SlackBlockAction) bool {
+	why := c.sideRefusal(ctx, link, token, action.ChannelID, action.UserTeam, nil)
+	if why == "" {
+		return true
+	}
+	if err := c.slack.Respond(ctx, action.ResponseURL, action.ThreadTS, why); err != nil {
+		zlog.Warn().Err(err).Int64("workspaceID", link.WorkspaceID).Msg("[slack] could not tell a person their press was refused")
+	}
+	return false
+}
+
 func slackLinksWhere(links []model.SlackChannelLink, keep func(model.SlackChannelLink) bool) []model.SlackChannelLink {
 	var kept []model.SlackChannelLink
 	for _, l := range links {
@@ -197,7 +281,7 @@ func (p SlackEventPayload) countsFor(link model.SlackWorkspaceLink) bool {
 		return true
 	}
 	// Shared with another organisation, or between teams of the link's own.
-	shared := p.IsExtSharedChannel || slices.ContainsFunc(orgs, func(org string) bool {
+	shared := p.IsExtSharedChannel != nil && *p.IsExtSharedChannel || slices.ContainsFunc(orgs, func(org string) bool {
 		return org != "" && (link.EnterpriseID == nil || *link.EnterpriseID == org)
 	})
 	return shared && link.BotUserID != "" && strings.Contains(p.Event.Text, "<@"+link.BotUserID+">")

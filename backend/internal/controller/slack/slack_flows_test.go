@@ -68,6 +68,16 @@ type fakeSlack struct {
 	teamErr error
 	ended   []string // the tokens asked to be ended
 
+	// What tells a person's side: whether a channel is shared with another
+	// organisation, and the organisation's workspaces.
+	sharedOutside    bool
+	sharedOutsideErr error
+	orgTeams         []string
+	orgTeamsErr      error
+	sideAsked        []string
+	ephemerals       []string
+	ephemeralErr     error
+
 	posts   []string
 	replies []string
 	updates []string
@@ -163,6 +173,30 @@ func (f *fakeSlack) RevokeToken(_ context.Context, token string) error {
 	return nil
 }
 
+func (f *fakeSlack) SharedOutside(ctx context.Context, _, channelID string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := ctx.Deadline(); !ok {
+		return false, errors.New("a call to Slack with no deadline")
+	}
+	f.sideAsked = append(f.sideAsked, "info "+channelID)
+	return f.sharedOutside, f.sharedOutsideErr
+}
+
+func (f *fakeSlack) OrganisationTeams(context.Context, string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sideAsked = append(f.sideAsked, "teams")
+	return f.orgTeams, f.orgTeamsErr
+}
+
+func (f *fakeSlack) PostEphemeral(_ context.Context, _, channelID, userID, threadTS, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ephemerals = append(f.ephemerals, strings.Join([]string{channelID, userID, threadTS, text}, " "))
+	return f.ephemeralErr
+}
+
 func (f *fakeSlack) TeamOf(ctx context.Context, token string) (string, string, error) {
 	return f.team, f.team, f.teamErr
 }
@@ -207,11 +241,15 @@ func (a *accessCRUD) CheckWorkspaceAccess(ctx context.Context, id int64, userID 
 // verdictMCP is an MCPManager whose verdicts fail with verdictErr.
 type verdictMCP struct {
 	mockMCP
-	verdictErr error
-	notified   []entity.Attachment
+	verdictErr  error
+	verdictFunc func() // told of each verdict
+	notified    []entity.Attachment
 }
 
 func (m *verdictMCP) SendPermissionVerdict(ctx context.Context, workspaceID int64, userID string, v entity.PermissionVerdict) error {
+	if m.verdictFunc != nil {
+		m.verdictFunc()
+	}
 	return m.verdictErr
 }
 
