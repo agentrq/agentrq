@@ -341,8 +341,8 @@ func (idWorkspaceServer) CloseCutTurn(context.Context, agentlink.CutTurn, bool) 
 func (idWorkspaceServer) RespondToElicitation(string, string, map[string]any) error {
 	return nil
 }
-func (idWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, string, map[string]any) bool {
-	return false
+func (idWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, string, map[string]any) (bool, error) {
+	return false, nil
 }
 
 // idServer is the server's own signed-in routes over db, with a person signed

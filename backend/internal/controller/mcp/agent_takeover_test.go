@@ -47,6 +47,7 @@ func newMoving(t *testing.T) *moving {
 	running := m.turn
 	m.store.running = &running
 	ps := m.ps
+	ps.routed = true // as in cluster mode, where a turn moves between servers
 	ps.SetAgentSessions(m.store)
 	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
 		m.mu.Lock()
@@ -340,7 +341,7 @@ func TestTakenQuestion(t *testing.T) {
 	t.Run("one answered meanwhile hands its answer over, once", func(t *testing.T) {
 		m := newMoving(t)
 		m.says(6, 1, "agent", whichOne)
-		if !m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", map[string]any{"a": "b"}) {
+		if held, _ := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", map[string]any{"a": "b"}); !held {
 			t.Fatal("the answer was not held")
 		}
 		c := m.ps.TakenQuestion(ctx, m.turn, q)
@@ -367,7 +368,10 @@ func TestTakenQuestion(t *testing.T) {
 	})
 
 	t.Run("an answer is held only for a question whose turn is on its way", func(t *testing.T) {
-		held := func(m *moving) bool { return m.ps.HoldElicitationAnswer(ctx, 42, "q1", "decline", nil) }
+		held := func(m *moving) bool {
+			held, _ := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "decline", nil)
+			return held
+		}
 		m := newMoving(t)
 		if held(m) {
 			t.Error("held with no such card")
@@ -383,7 +387,8 @@ func TestTakenQuestion(t *testing.T) {
 			t.Error("held for a turn a link here runs")
 		}
 		link.holds = nil
-		if !held(m) || m.ps.HoldElicitationAnswer(ctx, 0, "q1", "decline", nil) {
+		ofNone, _ := m.ps.HoldElicitationAnswer(ctx, 0, "q1", "decline", nil)
+		if !held(m) || ofNone {
 			t.Error("a question on its way was not held, or one of no task was")
 		}
 		m.ps.updateMessageMetadata = nil

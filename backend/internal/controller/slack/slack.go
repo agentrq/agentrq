@@ -998,6 +998,9 @@ func settledLabel(card map[string]any) string {
 		}
 		return "❌ Denied by " + by
 	case "cancelled":
+		if closed, _ := card["taskClosed"].(string); closed != "" {
+			return "🚫 Stopped: the task was " + closed + "."
+		}
 		return "🚫 Closed: the agent no longer waits for an answer."
 	}
 	return ""
