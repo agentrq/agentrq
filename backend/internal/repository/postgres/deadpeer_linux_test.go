@@ -50,8 +50,14 @@ func TestDialer_SetsHowLongADeadPeerIsWaitedFor(t *testing.T) {
 		if got := option(unix.IPPROTO_TCP, unix.TCP_USER_TIMEOUT); got != tc.want {
 			t.Errorf("%s: TCP_USER_TIMEOUT %d, want %d", tc.timeout, got, tc.want)
 		}
-		if on, idle, every := option(unix.SOL_SOCKET, unix.SO_KEEPALIVE), option(unix.IPPROTO_TCP, unix.TCP_KEEPIDLE), option(unix.IPPROTO_TCP, unix.TCP_KEEPINTVL); on == 0 || idle != 10 || every != 5 {
-			t.Errorf("keepalive %d after %d s every %d s", on, idle, every)
+		// With 0 the probes are Go's own, or an idle connection would still be
+		// dropped after half a minute.
+		wantIdle, wantEvery := 10, 5
+		if tc.timeout == 0 {
+			wantIdle, wantEvery = 15, 15
+		}
+		if on, idle, every := option(unix.SOL_SOCKET, unix.SO_KEEPALIVE), option(unix.IPPROTO_TCP, unix.TCP_KEEPIDLE), option(unix.IPPROTO_TCP, unix.TCP_KEEPINTVL); on == 0 || idle != wantIdle || every != wantEvery {
+			t.Errorf("%s: keepalive %d after %d s every %d s", tc.timeout, on, idle, every)
 		}
 		_ = conn.Close()
 	}
@@ -132,12 +138,8 @@ func (f *forwarder) drop(t *testing.T) {
 	}
 }
 
-// After a failover nothing closes the connections of the pool: a query must
-// not wait for TCP to give up on one, and a write whose answer was lost is
-// reported, never sent again.
-//
-// It changes the machine's firewall, for its own connections, so it runs only
-// where AGENTRQ_TEST_DROP_PACKETS says it may (root, or sudo without asking).
+// No query waits for TCP to give up, and a lost write is reported, not resent.
+// It changes the firewall, so only where AGENTRQ_TEST_DROP_PACKETS is set.
 func TestPGADroppedConnectionIsGivenUp(t *testing.T) {
 	dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN")
 	if dsn == "" || os.Getenv("AGENTRQ_TEST_DROP_PACKETS") == "" {

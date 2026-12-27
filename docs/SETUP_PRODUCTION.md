@@ -136,7 +136,9 @@ proxy or load balancer. `/readyz` gives up after 2 seconds and answers `503`.
 nothing at the other end. On Linux the server drops one after 30 seconds without
 an acknowledgement, and a request that was using it fails or takes another. A
 long query is not cut: its database still acknowledges. Set `tcp_user_timeout`
-(milliseconds) in the DSN to change the 30 seconds, or `0` for the system's own.
+(milliseconds, or with a unit) in the DSN to change the 30 seconds, or `0` for
+the system's own. The database is sent the value too, so a pooler such as
+PgBouncer has to be told to ignore it (`ignore_startup_parameters`).
 
 **When Postgres refuses a connection** (`sorry, too many clients already`), a
 request that needed a new one fails with `500`, and the server log names the
