@@ -68,6 +68,14 @@ type fakeSlack struct {
 	teamErr error
 	ended   []string // the tokens asked to be ended
 
+	// What tells a person's side: whether a channel is shared with another
+	// organisation, and the organisation's workspaces.
+	orgTeams     []string
+	orgTeamsErr  error
+	sideAsked    []string
+	ephemerals   []string
+	ephemeralErr error
+
 	posts   []string
 	replies []string
 	updates []string
@@ -163,6 +171,20 @@ func (f *fakeSlack) RevokeToken(_ context.Context, token string) error {
 	return nil
 }
 
+func (f *fakeSlack) OrganisationTeams(context.Context, string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sideAsked = append(f.sideAsked, "teams")
+	return f.orgTeams, f.orgTeamsErr
+}
+
+func (f *fakeSlack) PostEphemeral(_ context.Context, _, channelID, userID, threadTS, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ephemerals = append(f.ephemerals, strings.Join([]string{channelID, userID, threadTS, text}, " "))
+	return f.ephemeralErr
+}
+
 func (f *fakeSlack) TeamOf(ctx context.Context, token string) (string, string, error) {
 	return f.team, f.team, f.teamErr
 }
@@ -207,11 +229,15 @@ func (a *accessCRUD) CheckWorkspaceAccess(ctx context.Context, id int64, userID 
 // verdictMCP is an MCPManager whose verdicts fail with verdictErr.
 type verdictMCP struct {
 	mockMCP
-	verdictErr error
-	notified   []entity.Attachment
+	verdictErr  error
+	verdictFunc func() // told of each verdict
+	notified    []entity.Attachment
 }
 
 func (m *verdictMCP) SendPermissionVerdict(ctx context.Context, workspaceID int64, userID string, v entity.PermissionVerdict) error {
+	if m.verdictFunc != nil {
+		m.verdictFunc()
+	}
 	return m.verdictErr
 }
 
@@ -281,6 +307,7 @@ func authorizedLink(t *testing.T, workspaceID int64) model.SlackWorkspaceLink {
 		TokenNonce:       nonce,
 		SlackChannelID:   "C1",
 		SlackChannelName: "agentrq-demo",
+		TeamID:           "T1",
 	}
 }
 
@@ -1028,6 +1055,8 @@ func TestConnectWorkspaceKeepsAnAssignedChannel(t *testing.T) {
 
 func mention(text, threadTS string, files ...SlackFile) SlackEventPayload {
 	var p SlackEventPayload
+	p.IsExtSharedChannel = new(false) // an ordinary channel, which Slack says of every event
+	p.TeamID = "T1"
 	p.Event.Type = "app_mention"
 	p.Event.Channel = "C1"
 	p.Event.ThreadTS = threadTS
@@ -1356,6 +1385,8 @@ func approvalAction(ws, task int64, verb string) SlackBlockAction {
 		ChannelID: "C1",
 		MessageTS: "5.5",
 		UserID:    "U_REVIEWER",
+		UserTeam:  "T1",
+		Teams:     []string{"T1"},
 	}
 }
 
@@ -1532,6 +1563,8 @@ func permissionAction(ws int64, behavior string) SlackBlockAction {
 		MessageTS: "5.5",
 		UserID:    "U_REVIEWER",
 		UserName:  "ada",
+		UserTeam:  "T1",
+		Teams:     []string{"T1"},
 		BlockID:   slacksvc.InputShown,
 	}
 }
