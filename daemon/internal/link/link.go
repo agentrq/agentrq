@@ -426,7 +426,12 @@ func (l *Link) interrupt(c wire.Control) {
 		return
 	}
 	pump, ok := l.streams.get(req.SessionID)
-	if !ok || !l.Supervisor.Owns(l.Profile, req.SessionID) || pump.Screen.Asking() {
+	if !ok || !l.Supervisor.Owns(l.Profile, req.SessionID) {
+		l.Log.Info("no session to interrupt", "session", req.SessionID)
+		return
+	}
+	if pump.Screen.Asking() {
+		l.Log.Info("not interrupting a session with an open question", "session", req.SessionID)
 		return
 	}
 	sess, err := l.Supervisor.Get(req.SessionID)

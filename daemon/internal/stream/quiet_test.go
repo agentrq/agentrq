@@ -50,6 +50,15 @@ func TestStillTurn(t *testing.T) {
 		"a silent command": {
 			[]string{"  ⎿  $ sleep 600 (4s)", "  (ctrl+b to run in background)", "✽ Sketching… (4s · ↓ 20 tokens)"},
 			[]string{"  ⎿  $ sleep 600 (9s)", "  (ctrl+b to run in background)", "✽ Sketching… (9s · ↓ 20 tokens)"}, false},
+		"a silent command under tmux": {
+			[]string{"  ⎿  $ sleep 600 (59s)", "  (ctrl+b twice to run in background)", "✢ Ionizing… (59s · ↓ 20 tokens)"},
+			[]string{"  ⎿  $ sleep 600 (1m 9s)", "  (ctrl+b twice to run in background)", "✢ Ionizing… (1m 9s · ↓ 20 tokens)"}, false},
+		"a long MCP call": {
+			[]string{"● Calling slow…", "· Sprouting… (59s · ↓ 40 tokens)"},
+			[]string{"  Calling slow…", "✢ Sprouting… (1m 9s · ↓ 40 tokens)"}, false},
+		"a tool still running": {
+			[]string{"● Fetch(https://example.com)", "  ⎿  Running…", "· Sprouting… (59s · ↓ 40 tokens)"},
+			[]string{"● Fetch(https://example.com)", "  ⎿  Running…", "✢ Sprouting… (1m 9s · ↓ 40 tokens)"}, false},
 		"a thought that is not shown": {
 			[]string{"* Razzle-dazzling… (9m 59s · thinking)"},
 			[]string{"✶ Razzle-dazzling… (10m 14s · thinking)"}, false},

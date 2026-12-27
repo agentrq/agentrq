@@ -22,14 +22,17 @@ var (
 	apiLine = regexp.MustCompile(`^[·✢✳✶✻✽*] (?:Waiting for API response|API error) ·`)
 	// elapsed is a running time, as beside a tool's name: "· 1m 5s".
 	elapsed = regexp.MustCompile(`[·(] ?(?:\d+[hm] )*\d+s\b`)
+	// toolRuns is a tool call that has not answered, which may take long: an
+	// MCP call ("Calling github…") or the line under a tool's name.
+	toolRuns = regexp.MustCompile(`^\s*(?:[●⏺] )?Calling .+…|⎿\s+Running…`)
 )
 
 const (
 	// turnFooter is under the input box while a turn can be interrupted.
 	turnFooter = "esc to interrupt"
-	// commandRuns is shown while a command Claude Code started has not ended,
-	// though it may print nothing.
-	commandRuns = "(ctrl+b to run in background)"
+	// commandRuns ends the hint shown while a command Claude Code started has
+	// not ended, though it may print nothing. Its key differs, as under tmux.
+	commandRuns = "to run in background)"
 )
 
 // quietLocked reports whether the screen shows the same turn with no sign of
@@ -42,8 +45,8 @@ func (p *Pump) quietLocked(sign string, still bool) bool {
 
 // stillTurn is what the screen shows of a turn with no sign of life in it: the
 // same text again means nothing has happened since. ok is false for a screen
-// that shows no turn, one not recognised, a command still running or a thought
-// under way.
+// that shows no turn, one not recognised, a command or tool still running or a
+// thought under way.
 func (s *Screen) stillTurn() (sign string, ok bool) {
 	s.mu.Lock()
 	lines := s.linesLocked()
@@ -54,7 +57,7 @@ func (s *Screen) stillTurn() (sign string, ok bool) {
 		switch {
 		case apiLine.MatchString(line) || workingLine.MatchString(line):
 			working, footer = i, false
-		case strings.Contains(line, commandRuns):
+		case strings.Contains(line, commandRuns) || toolRuns.MatchString(line):
 			return "", false
 		case strings.Contains(line, turnFooter):
 			footer = true
