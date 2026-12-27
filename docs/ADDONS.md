@@ -687,6 +687,7 @@ people.
 | `PATCH /workflows/:id` | its start event |
 | `PUT /workflows/:id/text` | events and workspaces |
 | `POST /workflows/:id/steps` | events, a workspace |
+| `PATCH /workflows/:id/steps/:stepID` | an event to emit, a workspace |
 | `POST /hooks/registrations` | a hook, events |
 | `PATCH /hooks/registrations/:id` | a hook, events |
 

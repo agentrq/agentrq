@@ -639,8 +639,39 @@ func TestUpdateTaskStatus_CronRejected(t *testing.T) {
 	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
 		WorkspaceID: 1, TaskID: 10, Status: "ongoing", UserID: testUserIDStr,
 	})
-	if err == nil {
-		t.Fatal("expected error for chronic task")
+	if !errors.Is(err, entity.ErrTaskScheduled) {
+		t.Fatalf("expected ErrTaskScheduled, got %v", err)
+	}
+}
+
+func TestUpdateTaskStatus_UnknownStatusRejected(t *testing.T) {
+	e := newTestController(t)
+
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "ongoing"}, nil)
+
+	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
+		WorkspaceID: 1, TaskID: 10, Status: "done", UserID: testUserIDStr,
+	})
+	if !errors.Is(err, entity.ErrInvalidTaskStatus) || err.Error() != "invalid task status: done. Use ongoing, blocked, completed, rejected or notstarted" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A status in capitals is the status it names, held to the same rule of one
+// ongoing task.
+func TestUpdateTaskStatus_AnyCase(t *testing.T) {
+	e := newTestController(t)
+
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "notstarted"}, nil)
+	e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{{ID: 11, WorkspaceID: 1, Status: "ongoing"}}, nil)
+
+	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
+		WorkspaceID: 1, TaskID: 10, Status: "OnGoing", UserID: testUserIDStr,
+	})
+	if !errors.Is(err, entity.ErrAnotherTaskOngoing) {
+		t.Fatalf("got %v", err)
 	}
 }
 
@@ -1339,7 +1370,10 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 			return m, nil
 		}
 		if withMessage {
-			e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ model.Message, m model.Task, columns ...string) (model.Task, error) {
+			e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, msg model.Message, m model.Task, columns ...string) (model.Task, error) {
+				if waits := assignee == "agent" && from != "notstarted" && from != "cron"; msg.WaitsForAgent != waits {
+					t.Errorf("waits for the agent: %v, want %v", msg.WaitsForAgent, waits)
+				}
 				return update(ctx, m, columns...)
 			})
 		} else {
@@ -1366,7 +1400,12 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 					expect(t, e, path == "respond", assignee, from, want)
 					e.idgen.EXPECT().NextID().Return(int64(101))
 					if path == "reply" {
-						e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
+						e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, msg model.Message) error {
+							if waits := byAgent && from != "notstarted" && from != "cron"; msg.WaitsForAgent != waits {
+								t.Errorf("waits for the agent: %v, want %v", msg.WaitsForAgent, waits)
+							}
+							return nil
+						})
 					}
 					reopened, err := sendFn(e.controller, "hello")
 					if err != nil {
@@ -1491,7 +1530,7 @@ func TestUpdateScheduledTask_AllowsSubHourlyCronWithHumanAudience(t *testing.T) 
 	})
 
 	resp, err := e.controller.UpdateScheduledTask(ctx, entity.UpdateScheduledTaskRequest{
-		WorkspaceID: 1, TaskID: 10, CronSchedule: "*/15 * * * *", UserID: testUserIDStr,
+		WorkspaceID: 1, TaskID: 10, Title: "t", CronSchedule: "*/15 * * * *", UserID: testUserIDStr,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1509,7 +1548,7 @@ func TestUpdateScheduledTask_RejectsSubHourlyCronWithoutHumanAudience(t *testing
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 
 	_, err := e.controller.UpdateScheduledTask(context.Background(), entity.UpdateScheduledTaskRequest{
-		WorkspaceID: 1, TaskID: 10, CronSchedule: "*/15 * * * *", UserID: testUserIDStr,
+		WorkspaceID: 1, TaskID: 10, Title: "t", CronSchedule: "*/15 * * * *", UserID: testUserIDStr,
 	})
 	if err == nil {
 		t.Fatal("expected error for sub-hourly cron schedule without human audience")

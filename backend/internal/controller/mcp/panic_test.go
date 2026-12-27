@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery/recoverytest"
@@ -48,7 +49,7 @@ func TestAPanicAllowingAToolLeavesTheListUnlocked(t *testing.T) {
 	ps.allowTool = func(context.Context, string) ([]string, error) { panic("boom") }
 	recoverytest.Want(t, "test", func() {
 		defer recovery.Log("test")
-		ps.allowAlways(context.Background(), &permissionCall{p: agentlink.PermissionRequest{RequestID: "r", ToolName: "Read"}}, 1)
+		ps.allowAlways(context.Background(), &permissionCall{answer: entity.PermissionVerdict{Behavior: "allow_always"}, p: agentlink.PermissionRequest{RequestID: "r", ToolName: "Read"}})
 	})
 	if ps.autoAllows("Read", "") {
 		t.Error("a rule that was not stored is allowed")

@@ -91,7 +91,7 @@ func newCards(t *testing.T, allowed ...string) *cards {
 			if m.ID == id {
 				md := map[string]any{}
 				_ = json.Unmarshal(m.MetadataJSON, &md)
-				if err := entity.CheckClosedQuestion(md, metadata.(map[string]any)); err != nil {
+				if err := entity.CheckClosedCard(md, metadata.(map[string]any)); err != nil {
 					return err
 				}
 				maps.Copy(md, metadata.(map[string]any))
@@ -530,7 +530,7 @@ func TestAClosedLeftCardCancelsItsRow(t *testing.T) {
 	for _, card := range []int64{701, 703} {
 		wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, card, "allow")))
 	}
-	c.ps.closeLeftRow(ctx, 42, 999) // no such card
+	c.ps.closeLeftRow(ctx, 42, 999, "pending", "cancelled") // no such card
 	// The two "ls" rows are alike: the one recorded after card 701 is not its.
 	if got, want := c.rowStatuses(), "cancelled pending denied"; got != want {
 		t.Errorf("the rows say %q, want %q", got, want)

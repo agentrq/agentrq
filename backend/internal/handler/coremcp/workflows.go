@@ -208,7 +208,7 @@ func (s *WorkspaceServer) handleListWorkflowSteps(ctx context.Context, req *mcp.
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromListWorkflowStepsResponseEntityToHTTPResponse(res))), nil, nil
+	return textResponse(string(apiMapper.FromListWorkflowStepsResponseEntityToMCPResponse(res))), nil, nil
 }
 
 func (s *WorkspaceServer) handleDeleteWorkflowStep(ctx context.Context, req *mcp.CallToolRequest, args DeleteWorkflowStepParams) (*mcp.CallToolResult, any, error) {

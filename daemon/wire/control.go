@@ -16,12 +16,16 @@ import (
 type Op string
 
 const (
-	OpHello           Op = "hello"           // daemon → backend, first message
-	OpHeartbeat       Op = "heartbeat"       // daemon → backend, liveness + metrics
-	OpStartSession    Op = "startSession"    // backend → daemon
-	OpKillSession     Op = "killSession"     // backend → daemon
-	OpRemoveForkDir   Op = "removeForkDir"   // backend → daemon, a merge asked for the folder to go
-	OpSessionState    Op = "sessionState"    // daemon → backend
+	OpHello         Op = "hello"         // daemon → backend, first message
+	OpHeartbeat     Op = "heartbeat"     // daemon → backend, liveness + metrics
+	OpStartSession  Op = "startSession"  // backend → daemon
+	OpKillSession   Op = "killSession"   // backend → daemon
+	OpRemoveForkDir Op = "removeForkDir" // backend → daemon, a merge asked for the folder to go
+	OpSessionState  Op = "sessionState"  // daemon → backend
+	// OpStopResult answers an [OpKillSession] that carried an id, once the
+	// agent's program has ended or could not be ended. Needs
+	// [CapabilityStopResult].
+	OpStopResult      Op = "stopResult"      // daemon → backend, reply
 	OpAttach          Op = "attach"          // backend → daemon
 	OpDetach          Op = "detach"          // backend → daemon
 	OpUpdateAvailable Op = "updateAvailable" // daemon → backend
@@ -144,6 +148,10 @@ const CapabilityAcpGateway = "acpGateway"
 // [AcpModelsList] whether an agent is signed in or installed.
 const CapabilityAgentSignIn = "agentSignIn"
 
+// CapabilityStopResult is a daemon that answers [OpKillSession] with an
+// [OpStopResult]. An older one is only asked, and says nothing when it fails.
+const CapabilityStopResult = "stopResult"
+
 // CapabilityRestart is a daemon that honours [OpRestart], and CapabilityUpdate
 // one that can also install an [OpUpdateNow]. An older daemon ignores the op,
 // so the backend refuses to send either unless it is listed here and the
@@ -220,6 +228,13 @@ type Heartbeat struct {
 	// Caps are the session caps this daemon applies to the profile on the
 	// socket, and where each came from. Absent from an older daemon.
 	Caps *SessionCaps `json:"caps,omitempty"`
+}
+
+// StopResult is the payload of [OpStopResult].
+type StopResult struct {
+	SessionID uint64 `json:"sessionId"`
+	// Error is why the agent is still running; empty when it has ended.
+	Error string `json:"error,omitempty"`
 }
 
 // SessionLimit is the payload of [OpSessionLimit]. 0 is no cap.

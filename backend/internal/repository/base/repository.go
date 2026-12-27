@@ -72,6 +72,7 @@ type Repository interface {
 	ListWorkspaces(ctx context.Context, userID int64, includeArchived bool) ([]model.Workspace, error)
 	DeleteWorkspace(ctx context.Context, id int64, userID int64) ([]model.TaskAttachment, error)
 	UpdateWorkspace(ctx context.Context, p model.Workspace, columns ...string) (model.Workspace, error)
+	UpdateWorkspaceNotifications(ctx context.Context, p model.Workspace, merge func(stored datatypes.JSON) datatypes.JSON, columns ...string) (model.Workspace, error)
 	AllowWorkspaceTool(ctx context.Context, id, userID int64, rule string) (model.Workspace, error)
 	// SetWorkingDirectory writes a workspace's folder and nothing else.
 	SetWorkingDirectory(ctx context.Context, id, userID int64, dir string) error
@@ -140,6 +141,17 @@ type Repository interface {
 	// rejected by then.
 	DecideTask(ctx context.Context, m model.Message, t model.Task, columns ...string) (model.Task, error)
 	HasMessage(ctx context.Context, taskID int64, clientKey string) (bool, error)
+	// ListTasksWaitedOn lists the tasks of these workspaces that have a message
+	// waiting for their agent, with only what says where they are.
+	ListTasksWaitedOn(ctx context.Context, workspaceIDs []int64) ([]model.Task, error)
+	// ListWaitingMessages lists a task's messages waiting for its agent,
+	// oldest first.
+	ListWaitingMessages(ctx context.Context, taskID int64) ([]model.Message, error)
+	// AgentHasMessages records that the task's agent has these messages, and
+	// returns how many still waited.
+	AgentHasMessages(ctx context.Context, taskID int64, ids []int64) (int64, error)
+	// DropWaitingMessages has none of the task's messages wait any more.
+	DropWaitingMessages(ctx context.Context, taskID int64) (int64, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error
 	// MergeMessageMetadata changes what a message's metadata holds, with what
@@ -391,6 +403,8 @@ type Repository interface {
 
 	// Account deletion
 	DeleteAccount(ctx context.Context, userID int64, at time.Time) error
+	// AccountDeleted reports whether the account was deleted.
+	AccountDeleted(ctx context.Context, userID int64) (bool, error)
 	ClearDeletedAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error)
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
 	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
@@ -439,7 +453,9 @@ type Repository interface {
 	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
 	CountUsers(ctx context.Context) (int64, error)
 	UpdateUser(ctx context.Context, u model.User) (model.User, error)
-	GetNextTask(ctx context.Context, workspaceID int64, userID int64) (model.Task, error)
+	// GetNextTask is the agent task waiting longest to be started among those
+	// naming one of agentIDs, 0 standing for no agent.
+	GetNextTask(ctx context.Context, workspaceID int64, userID int64, agentIDs []int64) (model.Task, error)
 	GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error)
 
 	// Slack integration
@@ -462,6 +478,17 @@ type Repository interface {
 	// ListSlackWorkspaceLinksByChannel lists the channel's links whose
 	// workspace is still there, the oldest workspace first.
 	ListSlackWorkspaceLinksByChannel(ctx context.Context, channelID string) ([]model.SlackChannelLink, error)
+	// ListSlackWorkspaceLinks lists every link whose workspace is there.
+	ListSlackWorkspaceLinks(ctx context.Context) ([]model.SlackChannelLink, error)
+	// ListSlackWorkspaceLinksWithoutWorkspace lists, by workspace id from
+	// after, at most limit links whose workspace is gone.
+	ListSlackWorkspaceLinksWithoutWorkspace(ctx context.Context, after int64, limit int) ([]model.SlackWorkspaceLink, error)
+	// DeleteSlackWorkspaceLinkWithoutWorkspace deletes the link if its
+	// workspace is still gone, and reports whether it did.
+	DeleteSlackWorkspaceLinkWithoutWorkspace(ctx context.Context, workspaceID int64) (bool, error)
+	// DeleteSlackWorkspaceLinkWithToken deletes the workspace's link if it
+	// still holds token, as stored, and reports whether it did.
+	DeleteSlackWorkspaceLinkWithToken(ctx context.Context, workspaceID int64, token string) (bool, error)
 	DeleteSlackWorkspaceLink(ctx context.Context, workspaceID int64) error
 	// DeleteSlackWorkspaceLinkTo deletes the workspace's link if it is to the channel.
 	DeleteSlackWorkspaceLinkTo(ctx context.Context, workspaceID int64, channelID string) error
@@ -509,18 +536,19 @@ type Repository interface {
 	DeleteWorkflow(ctx context.Context, id int64, userID int64) error
 
 	// WorkflowSteps
-	CreateWorkflowStep(ctx context.Context, s model.WorkflowStep) (model.WorkflowStep, error)
+	CreateWorkflowStep(ctx context.Context, s model.WorkflowStep, check func(steps []model.WorkflowStep) error) (model.WorkflowStep, error)
 	ListWorkflowStepsByWorkflow(ctx context.Context, workflowID int64, userID int64) ([]model.WorkflowStep, error)
 	// ListWorkflowStepLinksByUser returns every step of an account's
 	// workflows with only its workflow, events and workspace read.
 	ListWorkflowStepLinksByUser(ctx context.Context, userID int64) ([]model.WorkflowStep, error)
 	DeleteWorkflowStep(ctx context.Context, id int64, userID int64) error
+	UpdateWorkflowStep(ctx context.Context, s model.WorkflowStep, columnsOver func(now model.WorkflowStep, others []model.WorkflowStep) ([]string, error)) (model.WorkflowStep, error)
 	// SystemListWorkflowStepsByEvent resolves the fan-out for one hop of a
 	// workflow run. Deliberately userID-free: the consumer runs outside any
 	// request and keys off the workflow the originating task already carried.
 	SystemListWorkflowStepsByEvent(ctx context.Context, workflowID int64, eventID int64) ([]model.WorkflowStep, error)
 	ListTasksByWorkflowID(ctx context.Context, workflowID int64, userID int64) ([]model.Task, error)
-	ReplaceWorkflowSteps(ctx context.Context, workflowID int64, userID int64, steps []model.WorkflowStep) error
+	ReplaceWorkflow(ctx context.Context, w model.Workflow, steps []model.WorkflowStep, check func(model.Workflow, []model.WorkflowStep) error) (model.Workflow, error)
 }
 
 type repository struct {
@@ -682,6 +710,27 @@ func (r *repository) UpdateWorkspace(ctx context.Context, p model.Workspace, col
 	var out model.Workspace
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
+		out, err = updateWorkspace(tx, p, columns)
+		return err
+	})
+	if err != nil {
+		return model.Workspace{}, err
+	}
+	return out, nil
+}
+
+// UpdateWorkspaceNotifications is UpdateWorkspace for a change of part of the
+// notification settings: merge is given them as stored, held meanwhile, and
+// answers what to store. Merged with a copy read earlier, a switch turned
+// since would be turned back.
+func (r *repository) UpdateWorkspaceNotifications(ctx context.Context, p model.Workspace, merge func(stored datatypes.JSON) datatypes.JSON, columns ...string) (model.Workspace, error) {
+	var out model.Workspace
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		now, err := lockWorkspace(tx, p.ID, p.UserID)
+		if err != nil {
+			return err
+		}
+		p.NotificationSettings = merge(now.NotificationSettings)
 		out, err = updateWorkspace(tx, p, columns)
 		return err
 	})
@@ -1652,7 +1701,7 @@ func (r *repository) CountTasks(ctx context.Context, req TaskFilter, userID int6
 	return count, nil
 }
 
-func (r *repository) GetNextTask(ctx context.Context, workspaceID int64, userID int64) (model.Task, error) {
+func (r *repository) GetNextTask(ctx context.Context, workspaceID int64, userID int64, agentIDs []int64) (model.Task, error) {
 	var t model.Task
 	dialect := r.conn(ctx).Dialector.Name()
 	var sortExpr string
@@ -1665,6 +1714,8 @@ func (r *repository) GetNextTask(ctx context.Context, workspaceID int64, userID 
 
 	err := r.conn(ctx).
 		Where("workspace_id = ? AND user_id = ? AND status = ? AND assignee = ?", workspaceID, userID, "notstarted", "agent").
+		// A row older than the column holds NULL: it names no agent.
+		Where("COALESCE(agent_id, 0) IN ?", agentIDs).
 		Order(fmt.Sprintf("%s ASC, id ASC", sortExpr)).
 		First(&t).Error
 
@@ -2989,22 +3040,56 @@ func slackChannelTaken(tx *gorm.DB, link model.SlackWorkspaceLink, unknown bool)
 }
 
 func (r *repository) ListSlackWorkspaceLinksByChannel(ctx context.Context, channelID string) ([]model.SlackChannelLink, error) {
-	var links []model.SlackChannelLink
 	db := r.conn(ctx)
+	return channelLinks(db, slackLinksOn(db, channelID))
+}
+
+func (r *repository) ListSlackWorkspaceLinks(ctx context.Context) ([]model.SlackChannelLink, error) {
+	db := r.conn(ctx)
+	return channelLinks(db, slackLinksThere(db))
+}
+
+// channelLinks reads the links query selects, each with its workspace's
+// account and archiving.
+func channelLinks(db, query *gorm.DB) ([]model.SlackChannelLink, error) {
+	var links []model.SlackChannelLink
 	var selected []string
 	for _, c := range columnsOf(db, &model.SlackWorkspaceLink{}) {
 		selected = append(selected, "slack_workspace_links."+c)
 	}
-	err := slackLinksOn(db, channelID).Select(append(selected, "workspaces.user_id", "workspaces.archived_at")).Order("slack_workspace_links.workspace_id").Find(&links).Error
+	err := query.Select(append(selected, "workspaces.user_id", "workspaces.archived_at")).Order("slack_workspace_links.workspace_id").Find(&links).Error
 	return links, err
+}
+
+// noWorkspace holds for a link whose workspace is gone.
+const noWorkspace = "NOT EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = slack_workspace_links.workspace_id)"
+
+func (r *repository) ListSlackWorkspaceLinksWithoutWorkspace(ctx context.Context, after int64, limit int) ([]model.SlackWorkspaceLink, error) {
+	var links []model.SlackWorkspaceLink
+	err := r.conn(ctx).Where("workspace_id > ?", after).Where(noWorkspace).Order("workspace_id").Limit(limit).Find(&links).Error
+	return links, err
+}
+
+func (r *repository) DeleteSlackWorkspaceLinkWithoutWorkspace(ctx context.Context, workspaceID int64) (bool, error) {
+	res := r.conn(ctx).Where("workspace_id = ?", workspaceID).Where(noWorkspace).Delete(&model.SlackWorkspaceLink{})
+	return res.RowsAffected > 0, res.Error
+}
+
+func (r *repository) DeleteSlackWorkspaceLinkWithToken(ctx context.Context, workspaceID int64, token string) (bool, error) {
+	res := r.conn(ctx).Delete(&model.SlackWorkspaceLink{}, "workspace_id = ? AND access_token = ?", workspaceID, token)
+	return res.RowsAffected > 0, res.Error
 }
 
 // slackLinksOn is the channel's links whose workspace is still there: older
 // releases left a deleted workspace's link.
 func slackLinksOn(db *gorm.DB, channelID string) *gorm.DB {
+	return slackLinksThere(db).Where("slack_workspace_links.slack_channel_id = ?", channelID)
+}
+
+// slackLinksThere is every link whose workspace is there.
+func slackLinksThere(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.SlackWorkspaceLink{}).
-		Joins("JOIN workspaces ON workspaces.id = slack_workspace_links.workspace_id").
-		Where("slack_workspace_links.slack_channel_id = ?", channelID)
+		Joins("JOIN workspaces ON workspaces.id = slack_workspace_links.workspace_id")
 }
 
 func (r *repository) DeleteSlackWorkspaceLink(ctx context.Context, workspaceID int64) error {
@@ -3574,11 +3659,72 @@ func (r *repository) DeleteWorkflow(ctx context.Context, id int64, userID int64)
 
 // ── WorkflowSteps ──────────────────────────────────────────────────────────────
 
-func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowStep) (model.WorkflowStep, error) {
-	if err := r.conn(ctx).Create(&s).Error; err != nil {
+// holdWorkflow reads a workflow for tx, and keeps it from being written until
+// tx ends. Its steps are written only while it is held, so what a text save
+// compares with is what it replaces. ErrNotFound when the user has none such.
+func holdWorkflow(tx *gorm.DB, id, userID int64) (model.Workflow, error) {
+	var w model.Workflow
+	err := owned(id, userID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&w).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return w, ErrNotFound
+	}
+	return w, err
+}
+
+// CreateWorkflowStep adds s to its workflow. check is given the workflow's
+// steps as stored, with the workflow held meanwhile, and may refuse.
+func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowStep, check func(steps []model.WorkflowStep) error) (model.WorkflowStep, error) {
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := holdWorkflow(tx, s.WorkflowID, s.UserID); err != nil {
+			return err
+		}
+		var steps []model.WorkflowStep
+		if err := tx.Where("workflow_id = ? AND user_id = ?", s.WorkflowID, s.UserID).Find(&steps).Error; err != nil {
+			return err
+		}
+		if err := check(steps); err != nil {
+			return err
+		}
+		return tx.Create(&s).Error
+	})
+	if err != nil {
 		return model.WorkflowStep{}, err
 	}
 	return s, nil
+}
+
+// UpdateWorkflowStep writes fields of s over the step that is still there, and
+// returns it as it now stands. columnsOver is given the step and the
+// workflow's others as stored, held meanwhile, and names the fields to write,
+// or refuses.
+func (r *repository) UpdateWorkflowStep(ctx context.Context, s model.WorkflowStep, columnsOver func(now model.WorkflowStep, others []model.WorkflowStep) ([]string, error)) (model.WorkflowStep, error) {
+	var out model.WorkflowStep
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := holdWorkflow(tx, s.WorkflowID, s.UserID); err != nil {
+			return err
+		}
+		var others []model.WorkflowStep
+		// Held too: a step is deleted without holding the workflow.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("workflow_id = ? AND user_id = ?", s.WorkflowID, s.UserID).Find(&others).Error; err != nil {
+			return err
+		}
+		at := slices.IndexFunc(others, func(o model.WorkflowStep) bool { return o.ID == s.ID })
+		if at < 0 {
+			return ErrNotFound
+		}
+		now := others[at]
+		columns, err := columnsOver(now, slices.Delete(others, at, at+1))
+		if err != nil {
+			return err
+		}
+		out, err = updateRowIn(tx, s, owned(s.ID, s.UserID), workflowStepColumns, columns)
+		return err
+	})
+	if err != nil {
+		return model.WorkflowStep{}, err
+	}
+	return out, nil
 }
 
 func (r *repository) ListWorkflowStepsByWorkflow(ctx context.Context, workflowID int64, userID int64) ([]model.WorkflowStep, error) {
@@ -3619,30 +3765,46 @@ func (r *repository) ListTasksByWorkflowID(ctx context.Context, workflowID int64
 	return tasks, err
 }
 
-// ReplaceWorkflowSteps swaps a workflow's whole edge set in one transaction.
+// ReplaceWorkflow swaps a workflow's name, start event and whole edge set in
+// one transaction. check, when given, sees the workflow and its steps as they
+// stand, held until the write, and refuses it with an error.
 //
 // Text mode edits the graph as a document, so the save is a replace rather than
 // a diff. Doing it transactionally matters: a partial apply would leave a
 // half-rewired graph live, and the consumer reads these rows the moment an
 // event fires.
-func (r *repository) ReplaceWorkflowSteps(ctx context.Context, workflowID int64, userID int64, steps []model.WorkflowStep) error {
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		// Held until the steps are written: a workflow deleted meanwhile
-		// must not get them back.
-		var there []model.Workflow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
-			Where("id = ? AND user_id = ?", workflowID, userID).Find(&there).Error; err != nil {
+func (r *repository) ReplaceWorkflow(ctx context.Context, w model.Workflow, steps []model.WorkflowStep, check func(model.Workflow, []model.WorkflowStep) error) (model.Workflow, error) {
+	var out model.Workflow
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// A workflow deleted meanwhile must not get its steps back.
+		now, err := holdWorkflow(tx, w.ID, w.UserID)
+		if err != nil {
 			return err
 		}
-		if len(there) == 0 {
-			return ErrNotFound
+		ofIt := func(db *gorm.DB) *gorm.DB { return db.Where("workflow_id = ? AND user_id = ?", w.ID, w.UserID) }
+		if check != nil {
+			var was []model.WorkflowStep
+			// Held too: a step is deleted without holding the workflow.
+			if err := ofIt(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Find(&was).Error; err != nil {
+				return err
+			}
+			if err := check(now, was); err != nil {
+				return err
+			}
 		}
-		if err := tx.Where("workflow_id = ? AND user_id = ?", workflowID, userID).Delete(&model.WorkflowStep{}).Error; err != nil {
+		if err := ofIt(tx).Delete(&model.WorkflowStep{}).Error; err != nil {
 			return err
 		}
-		if len(steps) == 0 {
-			return nil
+		if len(steps) > 0 {
+			if err := tx.Create(&steps).Error; err != nil {
+				return err
+			}
 		}
-		return tx.Create(&steps).Error
+		out, err = updateRowIn(tx, w, owned(w.ID, w.UserID), workflowColumns, []string{"Name", "StartEventID"})
+		return err
 	})
+	if err != nil {
+		return model.Workflow{}, err
+	}
+	return out, nil
 }

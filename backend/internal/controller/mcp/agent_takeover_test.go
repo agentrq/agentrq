@@ -66,6 +66,9 @@ func newMoving(t *testing.T) *moving {
 			if m.msgs[i].ID == id {
 				md := map[string]any{}
 				_ = json.Unmarshal(m.msgs[i].MetadataJSON, &md)
+				if err := entity.CheckClosedCard(md, asMap(t, metadata)); err != nil {
+					return err
+				}
 				maps.Copy(md, asMap(t, metadata))
 				m.msgs[i].MetadataJSON, _ = json.Marshal(md)
 			}

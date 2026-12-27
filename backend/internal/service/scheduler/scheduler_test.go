@@ -10,6 +10,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -42,29 +43,32 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 func TestScheduler(t *testing.T) {
 	bus := eventbus.New()
 
+	// The bubble ends only once the poller has: one still stopping would write
+	// into the log of a test after it.
 	t.Run("StartStop", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-		mockRepo := mock_repo.NewMockRepository(ctrl)
-		mockIdgen := mock_idgen.NewMockService(ctrl)
-		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
-		read := make(chan struct{})
-		mockRepo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").
-			DoAndReturn(func(context.Context, string) ([]model.Task, error) {
-				close(read)
-				return nil, nil
-			})
+		synctest.Test(t, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+			mockRepo := mock_repo.NewMockRepository(ctrl)
+			mockIdgen := mock_idgen.NewMockService(ctrl)
+			mockPubSub := mock_pubsub.NewMockService(ctrl)
+			s := New(mockRepo, mockIdgen, bus, mockPubSub)
+			read := false
+			mockRepo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").
+				DoAndReturn(func(context.Context, string) ([]model.Task, error) {
+					read = true
+					return nil, nil
+				})
 
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		s.Start(ctx)
-		// Well before the first minute is up.
-		select {
-		case <-read:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the schedules were not read at the start")
-		}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s.Start(ctx)
+			// Well before the first minute is up.
+			synctest.Wait()
+			if !read {
+				t.Fatal("the schedules were not read at the start")
+			}
+		})
 	})
 
 	t.Run("TickNoCrons", func(t *testing.T) {

@@ -337,7 +337,7 @@ func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 		"message":{"ts":"111.222","thread_ts":"100.000"},
 		"actions":[
 			{"action_id":"task_respond:W:T:allow"},
-			{"action_id":"task_permission:W:T:R:deny","value":"card"},
+			{"action_id":"task_permission:W:T:R:deny","value":"card","block_id":"input_shown"},
 			{"action_id":"something_else"}
 		]}`
 	rr := f.serve(formRequest("/slack/interactions", url.Values{"payload": {payload}}))
@@ -351,7 +351,7 @@ func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 		t.Errorf("approval = %+v, want %+v", approval, want)
 	}
 	permission := receive(t, f.ctrl.permissions)
-	want.ActionID, want.Value = "task_permission:W:T:R:deny", "card"
+	want.ActionID, want.Value, want.BlockID = "task_permission:W:T:R:deny", "card", "input_shown"
 	if !reflect.DeepEqual(permission, want) {
 		t.Errorf("permission = %+v, want %+v", permission, want)
 	}
