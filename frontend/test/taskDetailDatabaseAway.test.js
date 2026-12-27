@@ -18,8 +18,9 @@ vi.mock('vue-router', () => ({
 }))
 
 let heard = []
+const events = ref([])
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: (f) => { heard.push(f); return () => {} }, events: ref([]), isConnected: ref(true) }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: (f) => { heard.push(f); return () => {} }, events, isConnected: ref(true) }),
 }))
 
 const notifyError = vi.fn()
@@ -37,6 +38,7 @@ let failing
 let answered
 let calls
 let messages
+let agentSupportsStop
 const task = () => ({
   id: 't1', workspaceId: 'ws1', title: 'Ship it', status: 'ongoing', assignee: 'agent', body: '', toolCalls: [],
   messages: [
@@ -49,14 +51,15 @@ async function server(input, init) {
   calls.push(`${init?.method ?? 'GET'} ${path}`)
   if (path === '/auth/user') return json(200, { id: 'u1', name: 'Dev' })
   if (path.startsWith('/telemetry')) return json(200, {})
-  if (failing) return failing(path)
+  const failed = failing?.(path)
+  if (failed) return failed
   if (path.endsWith('/permission')) { answered = JSON.parse(init.body).behavior; return json(200, {}) }
   if (path.endsWith('/respond')) {
     const { text, clientKey } = JSON.parse(init.body).response
     messages.push({ id: `h${messages.length}`, sender: 'human', text, clientKey, createdAt: '2026-10-03T05:00:00Z' })
     return json(200, { task: task() })
   }
-  if (path === '/workspaces/ws1') return json(200, { workspace: { id: 'ws1', name: 'Ops', agentConnected: true } })
+  if (path === '/workspaces/ws1') return json(200, { workspace: { id: 'ws1', name: 'Ops', agentConnected: true, agentSupportsStop } })
   if (path === '/workspaces/ws1/tasks/t1') return json(200, { task: task() })
   return json(200, {})
 }
@@ -67,6 +70,14 @@ const settle = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 const line = () => el.querySelector('[data-test=database-away]')?.textContent.trim()
 const unsent = () => el.querySelector('[data-test=verdict-unsent]')?.textContent.trim()
 const button = (label) => [...el.querySelectorAll('button')].find((b) => b.textContent.trim() === label)
+const say = () => heard.forEach((f) => f({ type: 'server.databaseAway', payload: null }))
+async function type(text) {
+  const box = el.querySelector('textarea')
+  box.value = text
+  box.dispatchEvent(new Event('input'))
+  await settle()
+  box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true }))
+}
 const reads = () => calls.filter((c) => c === 'GET /workspaces/ws1').length
 
 beforeEach(async () => {
@@ -75,7 +86,7 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', vi.fn(server))
   localStorage.clear()
   notifyError.mockReset()
-  heard = []; calls = []; messages = []; failing = null; answered = undefined
+  heard = []; calls = []; messages = []; failing = null; answered = undefined; agentSupportsStop = false; events.value = []
   const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
   el = document.createElement('div')
   document.body.appendChild(el)
@@ -150,7 +161,6 @@ describe('a server with no database', () => {
 
   it('looks for itself once the server says so, on a page nobody uses', async () => {
     failing = away
-    const say = () => heard.forEach((f) => f({ type: 'server.databaseAway', payload: null }))
     say()
     await settle(100)
     expect(line()).toBe(LINE)
@@ -166,22 +176,80 @@ describe('a server with no database', () => {
     expect(line()).toBeUndefined()
   })
 
-  it('keeps a message, without a toast, and sends it once by itself', async () => {
+  it('keeps messages, with one toast at most, and sends each once by itself', async () => {
     failing = away
-    const box = el.querySelector('textarea')
-    box.value = 'hold on'
-    box.dispatchEvent(new Event('input'))
-    await settle()
-    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true }))
+    await type('hold on')
     await settle(100)
     expect(line()).toBe(LINE)
     expect(el.textContent).toContain('hold on')
-    expect(notifyError).not.toHaveBeenCalled()
+    // Before the line there was nothing to say it; from there on it does.
+    expect(notifyError).toHaveBeenCalledTimes(1)
+    await type('and this')
+    await settle(20000)
+    expect(notifyError).toHaveBeenCalledTimes(1)
 
     failing = null
     await settle(60000)
-    expect(messages.map((m) => m.text)).toEqual(['hold on'])
+    expect(messages.map((m) => m.text).join('|')).toMatch(/^hold on\b/)
+    expect(new Set(messages.map((m) => m.text)).size).toBe(messages.length)
     expect(line()).toBeUndefined()
+  })
+
+  // SQLite, its file locked: reads go on, writes do not.
+  it('does not send again and again while only writes fail, and says so once', async () => {
+    failing = (path) => (path.endsWith('/respond') ? away() : undefined)
+    await type('hold on')
+    await settle(100)
+    expect(notifyError).toHaveBeenCalledTimes(1)
+    await settle(120000)
+    expect(calls.filter((c) => c.endsWith('/respond'))).toHaveLength(1)
+    expect(notifyError).toHaveBeenCalledTimes(1)
+    expect(line()).toBeUndefined()
+    expect(el.textContent).toContain('hold on')
+  })
+
+  it('says a message was not sent when its page has been left', async () => {
+    let answer
+    failing = (path) => (path.endsWith('/respond') ? new Promise((resolve) => { answer = () => resolve(away()) }) : undefined)
+    await type('hold on')
+    await settle(100)
+    app.unmount()
+    answer()
+    await settle(100)
+    expect(notifyError).toHaveBeenCalledTimes(1)
+  })
+
+  it('has one look at a time, however long it takes', async () => {
+    failing = () => new Promise(() => {})
+    for (let i = 0; i < 4; i += 1) { say(); await settle(10000) }
+    expect(calls.filter((c) => c === 'GET /auth/user' || c === 'GET /workspaces/ws1').length).toBeLessThanOrEqual(2)
+  })
+
+  // The look read the task before its agent's turn began.
+  it('keeps what the live stream told while it looked', async () => {
+    const footer = (extra) => ({ id: 'u1', sender: 'agent', text: '', createdAt: '2026-10-03T04:51:00Z', metadata: { type: 'agent_usage', reportedAt: '2026-10-03T04:51:00Z', ...extra } })
+    answered = 'allow'
+    messages = [footer({})]
+    agentSupportsStop = true
+    say()
+    await settle(100)
+    let answer
+    const old = task()
+    failing = (path) => (path === '/workspaces/ws1/tasks/t1' ? new Promise((resolve) => { answer = () => resolve(json(200, { task: old })) }) : undefined)
+    say()
+    await settle(100)
+    messages = [footer({ turnStartedAt: '2026-10-03T04:52:00Z' })]
+    events.value = [...events.value, { type: 'task.updated', payload: task() }]
+    await settle(100)
+    await type('not into the turn')
+    await settle(100)
+    failing = null
+    answer()
+    await settle(100)
+    await type('nor this one')
+    await settle(10000)
+    expect(calls.some((c) => c.endsWith('/respond'))).toBe(false)
+    expect(el.textContent).toContain('not into the turn')
   })
 
   it('says nothing of a database when it is the server that is gone', async () => {

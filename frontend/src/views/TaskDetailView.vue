@@ -2066,6 +2066,7 @@ const { read, abandon, waiting } = useServerWait();
 async function loadModeTask() {
   try {
     const res = await read(() => pageMode.getTask(taskId.value));
+    loading = false;
     databaseAway.value = false;
     modeWorkspace.value = res.workspace || { id: res.task.workspaceId, name: '' };
     modeOwner.value = res.owner || res.task.owner || null;
@@ -2078,6 +2079,7 @@ async function loadModeTask() {
     connect();
     nextTick(scrollToBottom);
   } catch (err) {
+    loading = false;
     if (err.status === 404) gone.value = true;
     else if (pageMode.lost(err)) pageMode.leave();
     else loadFailed(err);
@@ -2103,9 +2105,10 @@ function dropOtherTask() {
 watch(waiting, (away) => { if (away) dropOtherTask(); });
 
 // One call failing is not yet an outage, so the task is read again: only while
-// that fails too is it said, and once it works what was kept is sent.
+// that fails too is it said. One look at a time, or a slow server gets more.
+let loading = false;
 function lookAgain() {
-  if (!waiting.value) load();
+  if (!loading) load({ again: true });
 }
 watch(databaseAway, (away) => { if (away) lookAgain(); });
 onEvent((event) => { if (event?.type === DATABASE_AWAY_EVENT) lookAgain(); });
@@ -2125,7 +2128,8 @@ let asked;
 // from this device; and whether that answer is being drawn.
 let answered = null;
 let answering = false;
-async function load() {
+async function load({ again = false } = {}) {
+  loading = true;
   if (waiting.value) dropOtherTask();
   abandon();
   clearTimeout(switching);
@@ -2140,11 +2144,16 @@ async function load() {
     // this; nothing merges into it.
     paintCached();
 
-    const [me, pRes, tRes] = await read(async () => [
-      await fetchUser(),
-      await getWorkspace(workspaceId.value),
-      await getTask(workspaceId.value, taskId.value),
-    ]);
+    let tries = 0;
+    const [me, pRes, tRes] = await read(async () => {
+      tries += 1;
+      return [
+        await fetchUser(),
+        await getWorkspace(workspaceId.value),
+        await getTask(workspaceId.value, taskId.value),
+      ];
+    });
+    loading = false;
     databaseAway.value = false;
     user.value = me;
     localWorkspace.value = pRes.workspace;
@@ -2153,8 +2162,10 @@ async function load() {
     // above, and the server's answer replaces it outright — a conversation is
     // the one thing where showing something stale is worse than showing
     // nothing, so nothing local survives this line.
+    // Looked at again, the task on screen follows the stream, which may have
+    // told more since this was read.
     answering = true;
-    task.value = tRes.task;
+    task.value = again && answered === asked ? applyTaskUpdate(task.value, tRes.task) : tRes.task;
     answered = asked;
     isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
     stateTransitions.value = tRes.stateTransitions || [];
@@ -2170,10 +2181,12 @@ async function load() {
       // the turn ended while the page was closed. This is the only other
       // moment it can be known, and by now the task is real rather than null.
       // Still one message: it starts a turn, and the watcher takes it from
-      // there.
-      if (!agentWorking.value) sendNextQueued();
+      // there. A look that worked at once saw no outage end: what failed is a
+      // write, and sending it again now would go round without a pause.
+      if (!agentWorking.value && !(again && tries === 1)) sendNextQueued();
     });
   } catch(err) {
+    loading = false;
     console.error(err);
     if (err.status === 404 && !answered) gone.value = true;
     else loadFailed(err);
@@ -2412,8 +2425,8 @@ async function deliverMessage(item, to) {
     },
     messages: threadOf(to),
   });
-  // Without its database the page says so in one line, not at each message.
-  if (error && !databaseAway.value) notifyError(`Failed to deliver message: ${error.message}. It is kept in its task's queue.`);
+  // While the page shows the line, it says so for every message.
+  if (error && !(databaseAway.value && waiting.value && viewing())) notifyError(`Failed to deliver message: ${error.message}. It is kept in its task's queue.`);
   // Only adopt the reply if that task is still the one being shown; otherwise
   // this would paint another task's thread over the current one. Merged, not
   // assigned: the answer was built before a turn that ended at once revised
