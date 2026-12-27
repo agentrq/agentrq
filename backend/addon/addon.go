@@ -345,9 +345,10 @@ type Host struct {
 	PostTask func(ctx context.Context, t NewTask) (PostedTask, error)
 	// CountFinishedTasks counts userID's finished tasks: completed or
 	// rejected, and touched by nobody since before, by a change, a message, a
-	// tool call or its plan. Not among them: one a Pano doc is linked to, and
-	// one other tasks sit under, its runs or sub-tasks, until those are gone.
-	// before must be a day ago or longer.
+	// tool call or its plan. Not among them: one a Pano doc is linked to or
+	// shows a file of, itself or in a comment, and one other tasks sit under,
+	// its runs or sub-tasks, until those are gone. before must be a day ago or
+	// longer.
 	CountFinishedTasks func(ctx context.Context, userID int64, before time.Time) (int64, error)
 	// DeleteFinishedTasks deletes those tasks, with their messages and files,
 	// as the server deletes a task: the add-ons' hooks run and task.deleted
