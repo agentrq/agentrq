@@ -49,12 +49,17 @@ func newClusterMetrics(registerer prometheus.Registerer) *clustermetrics.Metrics
 }
 
 // clusterNodeLeaseMetrics exports the lease's node number and its failed
-// renewals; with no lease, nothing.
+// renewals and whether it is lapsed; with no lease, nothing.
 func clusterNodeLeaseMetrics(m *clustermetrics.Metrics, l nodelease.Controller) {
 	if l == nil {
 		return
 	}
-	m.NodeLease(func() float64 { return float64(l.Lease().Node) }, func() float64 { return float64(l.Failures()) })
+	m.NodeLease(func() float64 { return float64(l.Lease().Node) }, func() float64 { return float64(l.Failures()) }, func() float64 {
+		if l.Lapsed() {
+			return 1
+		}
+		return 0
+	})
 }
 
 // requireDaemonAccount refuses an agentrqd connect naming no account, in
@@ -76,11 +81,15 @@ func migrateClusterSchema(conn *gorm.DB) error {
 // leaseHostname is os.Hostname; a var so a test can fail it.
 var leaseHostname = os.Hostname
 
+// leaseTimings are the node lease's periods; tests shorten them.
+var leaseTimings = nodelease.DefaultTimings
+
 // leaseClusterNode holds this instance's node number in db, configured when
-// set, else leased, and starts renewing it. checkCluster demands Postgres,
+// set, else leased, and starts renewing it; guarded is the server's database,
+// refused while the lease is lapsed. checkCluster demands Postgres,
 // so only a database handed to New, in tests, can be another, and that runs
 // without a lease, on the configured or derived node: nil.
-func leaseClusterNode(ctx context.Context, db dbconn.DBConn, cl ClusterConfig, configured uint16) (nodelease.Controller, error) {
+func leaseClusterNode(ctx context.Context, db, guarded dbconn.DBConn, cl ClusterConfig, configured uint16) (nodelease.Controller, error) {
 	conn := db.Conn(ctx)
 	if conn.Name() != "postgres" {
 		zlog.Warn().Msg("[cluster] the database is not Postgres: this instance leases no node number")
@@ -94,9 +103,15 @@ func leaseClusterNode(ctx context.Context, db dbconn.DBConn, cl ClusterConfig, c
 	if err != nil {
 		return nil, err
 	}
-	l := nodelease.New(nodelease.Params{Repository: repo, Holder: holder})
+	l := nodelease.New(nodelease.Params{Timings: leaseTimings, Repository: repo, Holder: holder})
 	if _, err := l.Claim(ctx, configured); err != nil {
 		return nil, err
+	}
+	// Lapsed, the instance leaves the database alone, but for the lease's own
+	// statements, on db, and the readiness ping: both use the pool itself.
+	if err := dbconn.Refuse(guarded.Conn(ctx), l.Lapsed); err != nil {
+		l.Release(ctx)
+		return nil, fmt.Errorf("%w: %w", ErrClusterGuard, err)
 	}
 	l.Start()
 	return l, nil

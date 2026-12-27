@@ -83,10 +83,10 @@
                     <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
                   </button>
                   <!-- A scheduled task says when it next runs, not when it was made. -->
-                  <span v-if="t.status === 'cron'" data-test="card-next-run" title="Next run"
+                  <span v-if="t.status === 'cron'" data-test="card-next-run" :title="t.missedAt ? 'Not started' : 'Next run'"
                         class="flex items-center gap-1 text-[10px] text-gray-500 dark:text-zinc-400 font-medium uppercase tracking-wider tabular-nums">
                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                    {{ getNextRunLabel(t.cronSchedule) }}
+                    {{ getNextRunLabel(t.cronSchedule, t.missedAt) }}
                   </span>
                   <span v-else class="text-[10px] text-gray-500 dark:text-zinc-400 font-medium uppercase tracking-wider tabular-nums">
                     {{ formatTime(t.createdAt) }}
@@ -352,6 +352,8 @@ function upsert(t) {
   } else {
     const prev = tasks.value[idx];
     const next = { ...prev, ...t };
+    // Left out of a task that is no longer missed, so the merge would keep it.
+    if (t.createdAt) next.missedAt = t.missedAt;
     // A move that brings no timing (a drag, a live update) times itself.
     if (!('timing' in t) && t.status && t.status !== prev.status) next.timing = timingAfterMove(prev.timing, t.status, t.updatedAt);
     tasks.value[idx] = next;

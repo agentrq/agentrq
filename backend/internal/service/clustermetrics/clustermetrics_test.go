@@ -62,7 +62,7 @@ func TestEverySeriesStartsAtZero(t *testing.T) {
 func TestEveryCountLands(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	m := New(reg, testLabels)
-	m.NodeLease(func() float64 { return 3 }, func() float64 { return 2 })
+	m.NodeLease(func() float64 { return 3 }, func() float64 { return 2 }, func() float64 { return 1 })
 	m.OwnedSize(func() int { return 4 })
 	m.Notice("event", "applied")
 	m.Swept(5)
@@ -122,8 +122,8 @@ func TestEveryCountLands(t *testing.T) {
 		}
 	}
 
-	scrape, err := testutil.GatherAndCount(reg, "agentrq_cluster_node", "agentrq_cluster_node_lease_renewals_failed_total", "agentrq_cluster_owned_accounts")
-	if err != nil || scrape != 3 {
+	scrape, err := testutil.GatherAndCount(reg, "agentrq_cluster_node", "agentrq_cluster_node_lease_renewals_failed_total", "agentrq_cluster_node_lease_lapsed", "agentrq_cluster_owned_accounts")
+	if err != nil || scrape != 4 {
 		t.Fatalf("read at scrape: %d series, %v", scrape, err)
 	}
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(`
@@ -138,7 +138,7 @@ agentrq_cluster_owned_accounts 4
 // Without a registerer, as with prometheus off, every count is a no-op.
 func TestWithoutARegistererNothingIsCounted(t *testing.T) {
 	m := New(nil, testLabels)
-	m.NodeLease(nil, nil)
+	m.NodeLease(nil, nil, nil)
 	m.OwnedSize(nil)
 	m.Notice("event", "applied")
 	m.Swept(1)

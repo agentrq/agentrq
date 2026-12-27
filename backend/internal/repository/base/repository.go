@@ -401,7 +401,10 @@ type Repository interface {
 	SystemListTasksByStatus(ctx context.Context, status string) ([]model.Task, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)
-	SystemStartOneTimeTask(ctx context.Context, t model.Task) (bool, error)
+	SystemStartOneTimeTask(ctx context.Context, t, read model.Task) (bool, error)
+	// SystemSetCronDue records when the schedule of task id is next due,
+	// while it is still that schedule.
+	SystemSetCronDue(ctx context.Context, id int64, schedule string, dueAt int64) error
 	GetDetailedWorkspaceStats(ctx context.Context, workspaceID int64, startTime, endTime int64) (model.DetailedStats, error)
 	// GetDetailedStatsOfWorkspaces is GetDetailedWorkspaceStats summed over
 	// the given workspaces, whoever owns them.
@@ -1668,7 +1671,7 @@ func (r *repository) GetNextTask(ctx context.Context, workspaceID int64, userID 
 // taskColumns are the fields an UpdateTask may name.
 var taskColumns = map[string]bool{
 	"Status": true, "SortOrder": true, "Assignee": true, "Body": true, "Title": true,
-	"WorkspaceID": true, "AllowAllCommands": true, "GivenBackAt": true, "CronSchedule": true, "ClearContext": true,
+	"WorkspaceID": true, "AllowAllCommands": true, "GivenBackAt": true, "CronSchedule": true, "CronDueAt": true, "ClearContext": true,
 	"AgentID": true, "AgentModelID": true, "AgentEffortID": true, "AgentModeID": true,
 }
 
@@ -2394,21 +2397,28 @@ func (r *repository) SystemCreateCronRun(ctx context.Context, t model.Task) (boo
 }
 
 // SystemStartOneTimeTask turns a one-time cron template into its own run: it
-// becomes notstarted with no schedule, keeping its ID, and takes t's body and
-// timestamps. Only a task still in cron is changed, so when several backend
-// instances tick the same minute exactly one of them gets true.
-func (r *repository) SystemStartOneTimeTask(ctx context.Context, t model.Task) (bool, error) {
+// becomes notstarted with no schedule, keeping its ID, and takes t's timestamps
+// and, when it differs, body. read is the task as the scheduler read it: only
+// one still in cron, on that schedule, is changed, so a time given to it since
+// is kept, and of several backend instances exactly one gets true. A body to be
+// written goes only over the one it was made from.
+func (r *repository) SystemStartOneTimeTask(ctx context.Context, t, read model.Task) (bool, error) {
 	started := false
 	err := r.change(ctx, func(tx *gorm.DB) error {
-		res := tx.Model(&model.Task{}).
-			Where("id = ? AND status = ?", t.ID, "cron").
-			Updates(map[string]any{
-				"status":        "notstarted",
-				"cron_schedule": "",
-				"body":          t.Body,
-				"created_at":    t.CreatedAt,
-				"updated_at":    t.UpdatedAt,
-			})
+		q := tx.Model(&model.Task{}).
+			Where("id = ? AND status = ? AND cron_schedule = ?", t.ID, "cron", read.CronSchedule)
+		columns := map[string]any{
+			"status":        "notstarted",
+			"cron_schedule": "",
+			"cron_due_at":   0,
+			"created_at":    t.CreatedAt,
+			"updated_at":    t.UpdatedAt,
+		}
+		if t.Body != read.Body {
+			columns["body"] = t.Body
+			q = q.Where("body = ?", read.Body)
+		}
+		res := q.Updates(columns)
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}
@@ -2420,6 +2430,14 @@ func (r *repository) SystemStartOneTimeTask(ctx context.Context, t model.Task) (
 		return recordTaskStateTransition(tx, t, from, model.TaskStateFromStatus("notstarted"))
 	})
 	return started && err == nil, err
+}
+
+// SystemSetCronDue leaves updated_at alone: it says when a person, or their
+// agent, last wrote the task.
+func (r *repository) SystemSetCronDue(ctx context.Context, id int64, schedule string, dueAt int64) error {
+	return r.conn(ctx).Model(&model.Task{}).
+		Where("id = ? AND status = ? AND cron_schedule = ?", id, "cron", schedule).
+		UpdateColumn("cron_due_at", dueAt).Error
 }
 
 func (r *repository) GetDetailedWorkspaceStats(ctx context.Context, workspaceID int64, startTime, endTime int64) (model.DetailedStats, error) {
@@ -3154,7 +3172,7 @@ func (r *repository) ListTaskPreviews(ctx context.Context, userID int64, perWork
 	}
 	var tasks []model.Task
 	err := r.conn(ctx).Raw(`SELECT tasks.id, tasks.workspace_id, tasks.title, tasks.status, tasks.assignee,
-		tasks.cron_schedule, tasks.created_at, tasks.updated_at
+		tasks.cron_schedule, tasks.cron_due_at, tasks.created_at, tasks.updated_at
 		FROM tasks JOIN (
 			SELECT id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY
 				CASE status WHEN 'ongoing' THEN 0 WHEN 'blocked' THEN 1 WHEN 'notstarted' THEN 2 WHEN 'cron' THEN 3 ELSE 4 END,
