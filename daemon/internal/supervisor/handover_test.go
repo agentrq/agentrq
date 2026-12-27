@@ -32,7 +32,7 @@ func TestHandOverStopsTheSessionsAndKeepsNamingThem(t *testing.T) {
 		}
 	}
 
-	handed := s.HandOver(t.Context(), 5*time.Second)
+	handed, _ := s.HandOver(t.Context(), 5*time.Second)
 	if len(handed) != 2 || !handed[0].HandedOver() || !handed[1].HandedOver() {
 		t.Fatalf("handed over %v", handed)
 	}
@@ -100,7 +100,7 @@ func TestAHandOverReportsTheEndOfALogin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handed := s.HandOver(t.Context(), 5*time.Second)
+	handed, _ := s.HandOver(t.Context(), 5*time.Second)
 	if len(handed) != 2 {
 		t.Fatalf("stopped %d sessions, want both", len(handed))
 	}

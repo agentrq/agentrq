@@ -5,8 +5,12 @@
 package machine
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -21,7 +25,23 @@ const (
 	ErrNoConnections err = "machine connections are not available on this server"
 	// ErrUnreachable is KillSession's answer when the kill could not be sent.
 	ErrUnreachable err = "could not reach that machine"
+	// ErrStopUnanswered is a daemon that did not say whether the agent ended.
+	ErrStopUnanswered err = "the machine did not say whether the agent stopped, so it may still be running"
 )
+
+// stopTimeout covers agentrqd's wait for the agent to leave, its wait after
+// killing it, and the answer's way back.
+const stopTimeout = 20 * time.Second
+
+// maxStopReason is how much of a daemon's reason is shown.
+const maxStopReason = 200
+
+// StillRunningError is a stop the daemon could not carry out.
+type StillRunningError struct{ Why string }
+
+func (e *StillRunningError) Error() string {
+	return "the agent could not be stopped and is still running: " + e.Why
+}
 
 // KillSession asks the daemon holding a session to kill it. It returns once
 // the request is on its way, not once the agent is dead: the daemon reports
@@ -40,6 +60,41 @@ func KillSession(r *Registry, machineID int64, sessionID string) error {
 	return nil
 }
 
+// Stop stops a session and answers once the daemon says its agent has ended,
+// with a *StillRunningError when it could not end it. A daemon older than
+// that answer is only asked, as by KillSession. r may be nil.
+func Stop(ctx context.Context, r *Registry, machineID int64, sessionID string) error {
+	if r == nil {
+		return ErrNoConnections
+	}
+	if !r.HasCapability(machineID, wire.CapabilityStopResult) {
+		return KillSession(r, machineID, sessionID)
+	}
+	ctx, cancel := context.WithTimeout(ctx, stopTimeout)
+	defer cancel()
+	reply, err := r.Ask(ctx, machineID, killControl(monoflake.IDFromBase62(sessionID).Int64()), stopTimeout)
+	switch {
+	case errors.Is(err, ErrRequestTimeout), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return ErrStopUnanswered
+	case err != nil:
+		zlog.Error().Err(err).Str("session", sessionID).Msg("[session] could not reach the machine")
+		return ErrUnreachable
+	}
+	var res wire.StopResult
+	if reply.Op != wire.OpStopResult || json.Unmarshal(reply.Body, &res) != nil {
+		return ErrStopUnanswered
+	}
+	if res.Error == "" {
+		return nil
+	}
+	// The daemon's words, shown to a person: kept short and on one line.
+	why := []rune(strings.Join(strings.FieldsFunc(res.Error, unicode.IsControl), " "))
+	why = why[:min(len(why), maxStopReason)]
+	zlog.Warn().Int64("machine_id", machineID).Str("session", sessionID).Str("reason", string(why)).
+		Msg("[session] the machine could not stop an agent")
+	return &StillRunningError{Why: string(why)}
+}
+
 // StopSession asks a daemon to kill one of its sessions, through send, which
 // writes to the socket it is on, and says whether it was asked.
 func StopSession(machineID, sessionID int64, send func(wire.Frame) error) bool {
@@ -50,10 +105,15 @@ func StopSession(machineID, sessionID int64, send func(wire.Frame) error) bool {
 	return true
 }
 
-func killFrame(sessionID int64) wire.Frame {
-	// Neither can fail: a plain struct, and a control message with its op.
+func killControl(sessionID int64) wire.Control {
+	// Cannot fail: a plain struct.
 	body, _ := json.Marshal(wire.KillSession{SessionID: uint64(sessionID)})
-	frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpKillSession, Body: body})
+	return wire.Control{Op: wire.OpKillSession, Body: body}
+}
+
+func killFrame(sessionID int64) wire.Frame {
+	// Cannot fail: a control message with its op.
+	frame, _ := wire.ControlFrame(killControl(sessionID))
 	return frame
 }
 

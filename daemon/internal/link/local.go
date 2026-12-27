@@ -60,6 +60,6 @@ func (l *Link) UpdateLocally(version string) error {
 		}
 	}
 	err := l.Updater.applyFrom(live.ctx, feed, version)
-	l.recoverFrom(live.ctx, live.conn, err)
+	l.recoverFrom(err)
 	return err
 }
