@@ -2329,6 +2329,16 @@ func (ps *WorkspaceServer) currentWorkflowRun(ctx context.Context, req *mcp.Call
 	return WorkflowRunContext{WorkflowID: task.WorkflowID, Depth: task.WorkflowDepth}, nil
 }
 
+// taskCount is how many tasks filter names. A server given no counter counts
+// its list instead, which holds the newest 100.
+func (ps *WorkspaceServer) taskCount(ctx context.Context, filter ListTasksFilter) (int64, error) {
+	if ps.countTasks != nil {
+		return ps.countTasks(ctx, filter)
+	}
+	tasks, err := ps.listTasks(ctx, filter)
+	return int64(len(tasks)), err
+}
+
 func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.CallToolRequest, params any) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "getWorkspace", clientIdentityFromRequest(req))
 	ps.metadataMu.RLock()
@@ -2344,7 +2354,7 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 	// Counted, not listed: a list holds only the newest 100.
 	stats := map[string]int64{}
 	for _, status := range []string{"notstarted", "ongoing", "completed", "rejected", "blocked"} {
-		n, err := ps.countTasks(ctx, ListTasksFilter{Status: []string{status}})
+		n, err := ps.taskCount(ctx, ListTasksFilter{Status: []string{status}})
 		if err != nil {
 			return toolError("failed to fetch stats: %v", err), nil, nil
 		}

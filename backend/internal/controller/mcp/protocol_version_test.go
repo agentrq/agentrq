@@ -477,3 +477,17 @@ func TestInitializeAdvertisesTheRelease(t *testing.T) {
 		t.Errorf("serverInfo.version = %q, want the release %q", got, config.Release())
 	}
 }
+
+// A server given no counter answers all the same, by the list it has.
+func TestWorkspaceGetWithoutACounter(t *testing.T) {
+	ps := &WorkspaceServer{listTasks: func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		return []entity.Task{{Status: "ongoing"}}, nil
+	}}
+	res, _, err := ps.handleGetWorkspace(context.Background(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resultText(t, res); res.IsError || !strings.Contains(got, "Ongoing: 1") {
+		t.Errorf("answered %q", got)
+	}
+}
