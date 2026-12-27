@@ -86,3 +86,15 @@ func TestAFileThatIsLeftDoesNotStopTheMessage(t *testing.T) {
 		t.Errorf("downloads %q", f.slack.downloads)
 	}
 }
+
+// A file that was not got, as one Slack refuses or one too slow, is named:
+// a message of files alone does not arrive empty.
+func TestAFileThatCannotBeDownloadedIsNamed(t *testing.T) {
+	f := newFlowFixture(t)
+	f.slack.fileErrs = map[string]error{"slow": context.DeadlineExceeded}
+	got := replyOfFiles(t, f, SlackFile{ID: "F1", Name: "slow.bin", URLPrivateDownload: "slow", Permalink: "https://team.slack.com/files/slow"})
+	want := "see\n[File not downloaded: \"slow.bin\" could not be downloaded: https://team.slack.com/files/slow]"
+	if got.Text != want || len(got.Attachments) != 0 {
+		t.Errorf("text %q, %d attachments; want %q", got.Text, len(got.Attachments), want)
+	}
+}

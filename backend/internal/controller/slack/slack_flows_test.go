@@ -1004,10 +1004,11 @@ func TestHandleSlackEventRepliesWithoutAttachmentsItCannotFetch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleSlackEvent: %v", err)
 	}
-	if got.Text != "see files" || len(got.Attachments) != 0 || got.SlackUser != "U_USER" || got.UserID != monoflake.ID(100).String() {
+	const said = "see files\n[File not downloaded: \"gone.txt\" could not be downloaded]"
+	if got.Text != said || len(got.Attachments) != 0 || got.SlackUser != "U_USER" || got.UserID != monoflake.ID(100).String() {
 		t.Errorf("reply = %+v", got)
 	}
-	want := "[Reply to task " + monoflake.ID(9).String() + "] see files"
+	want := "[Reply to task " + monoflake.ID(9).String() + "] " + said
 	if f.mcp.pushed != want {
 		t.Errorf("pushed %q, want %q", f.mcp.pushed, want)
 	}

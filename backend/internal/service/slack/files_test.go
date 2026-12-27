@@ -88,9 +88,9 @@ func TestDownloadFileChecksEveryRedirect(t *testing.T) {
 		asked int
 	}{
 		"on the file host": {[]string{"/other"}, nil, 2},
-		"to another host":  {[]string{"https://example.com/a?key=secret"}, ErrNotFileHost, 1},
-		"to plain http":    {[]string{"http://files.slack.com/a"}, ErrNotFileHost, 1},
-		"a later one":      {[]string{"/other", "https://example.com/a"}, ErrNotFileHost, 2},
+		"to another host":  {[]string{"https://example.com/a?key=secret"}, errRedirectedAway, 1},
+		"to plain http":    {[]string{"http://files.slack.com/a"}, errRedirectedAway, 1},
+		"a later one":      {[]string{"/other", "https://example.com/a"}, errRedirectedAway, 2},
 		"without end":      {[]string{"/1", "/2", "/3", "/4", "/5", "/6", "/7"}, errRedirects, fileRedirects + 1},
 	} {
 		t.Run(name, func(t *testing.T) {

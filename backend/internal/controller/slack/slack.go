@@ -1096,8 +1096,8 @@ func stripBotMention(text, botUserID string) string {
 	return strings.TrimSpace(strings.ReplaceAll(text, mention, ""))
 }
 
-// maxFileBytes is the largest file taken from Slack: what a request to the API
-// may weigh, attachments and all.
+// maxFileBytes is the largest file taken from Slack, each: what a whole request
+// to the API may weigh. Slack puts at most ten files on a message.
 const maxFileBytes = 4 << 20
 
 // slackFiles is a mention's files as attachments, and a line for the message
@@ -1126,6 +1126,8 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 				leave(f, "is over 4 MB", f.Permalink)
 			case errors.Is(err, slacksvc.ErrNotFileHost):
 				leave(f, "has an address that is not Slack's", cmp.Or(f.Permalink, f.URLPrivate))
+			default:
+				leave(f, "could not be downloaded", f.Permalink)
 			}
 			continue
 		}

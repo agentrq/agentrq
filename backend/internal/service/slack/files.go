@@ -25,13 +25,16 @@ const (
 )
 
 const (
-	// ErrNotFileHost is an address, given or redirected to, that is not https
-	// on Slack's file host.
+	// ErrNotFileHost is an address that is not https on Slack's file host.
 	ErrNotFileHost err = "slack: not a file address of Slack's"
 	// ErrFileTooLarge is a file over the size asked for.
 	ErrFileTooLarge err = "slack: the file is too large"
 
 	errRedirects err = "slack: too many redirects"
+	// errRedirectedAway is Slack not serving the file, as to a token that may
+	// not read files: it sends the request to a sign-in page, which is not
+	// followed.
+	errRedirectedAway err = "slack: the file was redirected off the file host"
 )
 
 func isFileURL(u *url.URL) bool { return u.Scheme == "https" && u.Host == fileHost }
@@ -55,7 +58,7 @@ func (s *service) DownloadFile(ctx context.Context, token, fileURL string, maxBy
 				return errRedirects
 			}
 			if !isFileURL(next.URL) {
-				return ErrNotFileHost
+				return errRedirectedAway
 			}
 			return nil
 		},
