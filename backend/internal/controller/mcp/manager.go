@@ -7,6 +7,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -79,6 +80,45 @@ func (m *Manager) cardHeld(cardID int64) bool {
 		}
 	}
 	return false
+}
+
+// HoldsCard reports whether a request here still waits on a card.
+func (m *Manager) HoldsCard(cardID int64) bool { return m.cardHeld(cardID) }
+
+// RefuseCardRequest refuses the request that waits on a card, when the card,
+// by its metadata, was refused because its task was closed. On whichever server
+// here holds it: a moved task leaves its requests with the server that was
+// asked.
+func (m *Manager) RefuseCardRequest(ctx context.Context, cardID int64, metadata []byte) {
+	var card cardMetadata
+	if json.Unmarshal(metadata, &card) != nil || !card.closedByTask() {
+		return
+	}
+	m.refuse(ctx, func(c *permissionCall) bool { return c.cardID == cardID })
+}
+
+// RefuseTaskRequests refuses every request that waits on a task, as the task
+// was deleted.
+func (m *Manager) RefuseTaskRequests(ctx context.Context, taskID int64) {
+	m.refuse(ctx, func(c *permissionCall) bool { return c.taskID == taskID })
+}
+
+// refuse refuses the calls that which picks. The servers are read first: a
+// refusal reaches the agent, which may take long.
+func (m *Manager) refuse(ctx context.Context, which func(*permissionCall) bool) {
+	m.mu.RLock()
+	servers := make([]*WorkspaceServer, 0, len(m.servers))
+	for _, srv := range m.servers {
+		if srv != nil {
+			servers = append(servers, srv)
+		}
+	}
+	m.mu.RUnlock()
+	for _, srv := range servers {
+		for _, call := range srv.callsWhere(which) {
+			srv.refuseIfOpen(ctx, call)
+		}
+	}
 }
 
 // Remove tears down a workspace's MCP server, stopping its background goroutines.

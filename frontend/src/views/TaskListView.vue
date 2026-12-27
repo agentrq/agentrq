@@ -213,7 +213,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchGlobalTasks, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask } from '../api';
+import { fetchGlobalTasks, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask, respondToTask } from '../api';
 import { answerPendingPermission } from '../composables/usePendingPermission';
 import { useToasts } from '../composables/useToasts';
 import { useCron } from '../composables/useCron';
@@ -463,7 +463,9 @@ const handleAction = async (task, action) => {
         await updateTaskAssignee(task.workspaceId, task.id, 'agent');
         notifySuccess('Task assigned to agent');
       } else {
-        await updateTaskStatus(task.workspaceId, task.id, 'rejected');
+        // Not a status change: the server refuses this one for a task closed
+        // since the page last heard of it.
+        await respondToTask(task.workspaceId, task.id, 'reject');
         notifySuccess('Task rejected');
       }
       await fetchInitial();

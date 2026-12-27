@@ -60,6 +60,7 @@ const moveTask = vi.fn(async () => ({}))
 const updateTaskOrder = vi.fn(async () => ({}))
 const updateTaskAssignee = vi.fn(async () => ({}))
 const updateTaskStatus = vi.fn(async () => ({}))
+const respondToTask = vi.fn(async () => ({}))
 const sendPermissionVerdict = vi.fn(async () => ({}))
 
 vi.mock('../src/api', async (importOriginal) => ({
@@ -73,6 +74,7 @@ vi.mock('../src/api', async (importOriginal) => ({
   updateTaskOrder: (...a) => updateTaskOrder(...a),
   updateTaskAssignee: (...a) => updateTaskAssignee(...a),
   updateTaskStatus: (...a) => updateTaskStatus(...a),
+  respondToTask: (...a) => respondToTask(...a),
   sendPermissionVerdict: (...a) => sendPermissionVerdict(...a),
 }))
 
@@ -475,7 +477,8 @@ describe('Assign to agent, Deny and Allow', () => {
         const el = await view.mount()
         ;[...rowOf(el, 'task h1').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Deny').click()
         await settle()
-        expect(updateTaskStatus).toHaveBeenCalledWith('w1', 'h1', 'rejected')
+        expect(respondToTask).toHaveBeenCalledWith('w1', 'h1', 'reject')
+        expect(updateTaskStatus).not.toHaveBeenCalled()
         expect(updateTaskAssignee).not.toHaveBeenCalled()
       })
 

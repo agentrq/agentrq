@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -72,6 +73,16 @@ type fakeSlack struct {
 	updates []string
 	creates []string
 	invites []string
+
+	responds   []string
+	respondErr error
+}
+
+func (f *fakeSlack) Respond(_ context.Context, responseURL, threadTS, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.responds = append(f.responds, responseURL+" "+threadTS+" "+text)
+	return f.respondErr
 }
 
 func (f *fakeSlack) IsEnabled() bool  { return !f.disabled }
@@ -1281,31 +1292,96 @@ func TestHandleTaskApprovalNeedsUsableCredentials(t *testing.T) {
 			}
 			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
 			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(tt.link, tt.linkErr)
-			err := f.controller().HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow"))
+			action := approvalAction(42, 9, "allow")
+			action.ResponseURL = "https://hooks.slack.com/actions/x"
+			err := f.controller().HandleTaskApproval(context.Background(), action)
 			if err == nil || !strings.HasPrefix(err.Error(), tt.wantErr) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
+			}
+			// The presser is told, as the message cannot be changed.
+			want := []string{action.ResponseURL + "  " + answerNotSaved}
+			if !slices.Equal(f.slack.responds, want) {
+				t.Errorf("responds = %q, want %q", f.slack.responds, want)
 			}
 		})
 	}
 }
 
-func TestHandleTaskApprovalShowsARefusalInSlack(t *testing.T) {
-	f := newFlowFixture(t)
-	f.crud.respondToTaskFunc = func(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
-		return nil, fmt.Errorf("task 9: %w", entity.ErrAnotherTaskOngoing)
-	}
-	f.slack.updateErr = errChannelNotFound
-	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
-	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
-	f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C1").Return(nil)
+// A refusal that may pass keeps the buttons, for the next press.
+func TestHandleTaskApprovalKeepsTheButtonsOfATemporaryRefusal(t *testing.T) {
+	for _, refusal := range []error{entity.ErrAnotherTaskOngoing, entity.ErrRateLimited, entity.ErrWorkspaceArchived, &addon.Refusal{Status: 403, Message: "not for you"}} {
+		t.Run(refusal.Error(), func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.crud.respondToTaskFunc = func(context.Context, entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
+				return nil, fmt.Errorf("task 9: %w", refusal)
+			}
+			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
+			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
 
-	err := f.controller().HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow"))
-	if !errors.Is(err, entity.ErrAnotherTaskOngoing) {
-		t.Fatalf("err = %v, want the respond error", err)
+			err := f.controller().HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow"))
+			if !errors.Is(err, refusal) {
+				t.Fatalf("err = %v, want the respond error", err)
+			}
+			if want := []string{"C1/5.5 ⚠️ Action failed: " + refusal.Error()}; !slices.Equal(f.slack.replies, want) || len(f.slack.updates) != 0 {
+				t.Errorf("replies = %q, updates = %q; want %q under the buttons", f.slack.replies, f.slack.updates, want)
+			}
+		})
 	}
-	want := "C1/5.5 ⚠️ Action failed: another task is already ongoing in this workspace"
-	if len(f.slack.updates) != 1 || f.slack.updates[0] != want {
-		t.Errorf("updates = %q, want %q", f.slack.updates, want)
+}
+
+// A task that is closed or gone takes no press: the buttons go, and the message
+// says why.
+func TestHandleTaskApprovalRemovesTheButtonsOfATaskThatIsClosedOrGone(t *testing.T) {
+	for want, refusal := range map[string]error{
+		"⚠️ This task is already rejected, so nothing was changed. To work on it again, reopen it in AgentRQ.":  &entity.TaskClosedError{Status: "rejected"},
+		"⚠️ This task is already completed, so nothing was changed. To work on it again, reopen it in AgentRQ.": &entity.TaskClosedError{Status: "completed"},
+		taskGone: entity.ErrNotFound,
+	} {
+		t.Run(want, func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.crud.respondToTaskFunc = func(context.Context, entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
+				return nil, refusal
+			}
+			f.slack.updateErr = errChannelNotFound
+			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
+			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+			f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C1").Return(nil)
+
+			err := f.controller().HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow"))
+			if !errors.Is(err, refusal) {
+				t.Fatalf("err = %v, want the respond error", err)
+			}
+			if !slices.Equal(f.slack.updates, []string{"C1/5.5 " + want}) || len(f.slack.replies) != 0 {
+				t.Errorf("updates = %q, replies = %q; want %q in place of the buttons", f.slack.updates, f.slack.replies, want)
+			}
+		})
+	}
+}
+
+// A press whose workspace cannot be read is answered through its own URL; one
+// that fails is only logged.
+func TestAPressNothingCanBeReadForIsAnswered(t *testing.T) {
+	ws, task := monoflake.ID(42).String(), monoflake.ID(9).String()
+	for name, press := range map[string]func(*controller, SlackBlockAction) error{
+		"task_respond:" + ws + ":" + task + ":allow": func(c *controller, a SlackBlockAction) error {
+			return c.HandleTaskApproval(context.Background(), a)
+		},
+		"task_permission:" + ws + ":" + task + ":R1:allow": func(c *controller, a SlackBlockAction) error {
+			return c.HandleMCPPermission(context.Background(), a)
+		},
+	} {
+		for _, failed := range []error{nil, errDatabase} {
+			f := newFlowFixture(t)
+			f.slack.respondErr = failed
+			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{}, errDatabase)
+			err := press(f.controller(), SlackBlockAction{ActionID: name, ChannelID: "C1", ThreadTS: "1.1", ResponseURL: "https://hooks.slack.com/actions/x"})
+			if !errors.Is(err, errDatabase) {
+				t.Fatalf("%s: err = %v", name, err)
+			}
+			if want := []string{"https://hooks.slack.com/actions/x 1.1 " + answerNotSaved}; !slices.Equal(f.slack.responds, want) {
+				t.Errorf("%s: responds = %q, want %q", name, f.slack.responds, want)
+			}
+		}
 	}
 }
 
@@ -1499,9 +1575,13 @@ func TestHandleMCPPermissionTooLate(t *testing.T) {
 		err  error
 		want string
 	}{
-		"allowed in Slack":     {map[string]any{"status": "allow", "decided_in_slack": true, "slack_user_id": "U1", "slack_message_ts": "5.5"}, nil, "✅ Allowed by <@U1>"},
-		"allowed on the web":   {map[string]any{"status": "allow_always", "slack_message_ts": "5.5"}, nil, "✅ Allowed by operator (via Web UI)"},
-		"denied on the web":    {map[string]any{"status": "deny", "slack_message_ts": "5.5"}, nil, "❌ Denied by operator (via Web UI)"},
+		"allowed in Slack":   {map[string]any{"status": "allow", "decided_in_slack": true, "slack_user_id": "U1", "slack_message_ts": "5.5"}, nil, "✅ Allowed by <@U1>"},
+		"allowed on the web": {map[string]any{"status": "allow_always", "slack_message_ts": "5.5"}, nil, "✅ Allowed by operator (via Web UI)"},
+		"denied on the web":  {map[string]any{"status": "deny", "slack_message_ts": "5.5"}, nil, "❌ Denied by operator (via Web UI)"},
+		"its task rejected":  {map[string]any{"status": "deny", "taskClosed": "rejected", "slack_message_ts": "5.5"}, nil, "❌ Denied: the task was rejected."},
+		"its task completed": {map[string]any{"status": "deny", "taskClosed": "completed", "slack_message_ts": "5.5"}, nil, "❌ Denied: the task was completed."},
+		// Allowed as the task closed: the command ran, so it says so.
+		"allowed first":        {map[string]any{"status": "allow", "taskClosed": "rejected", "slack_message_ts": "5.5"}, nil, "✅ Allowed by operator (via Web UI)"},
 		"closed":               {map[string]any{"status": "cancelled", "slack_message_ts": "5.5"}, nil, "🚫 Closed: the agent no longer waits for an answer."},
 		"card without buttons": {map[string]any{"status": "deny"}, nil, expired},
 		"unreadable":           {nil, errors.New("database unavailable"), expired},
