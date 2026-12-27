@@ -52,9 +52,10 @@ func (c *controller) CountFinishedTasks(ctx context.Context, req entity.Finished
 // DeleteFinishedTasks deletes the account's tasks that are completed or
 // rejected and untouched since req.Before, as DeleteTask deletes one, those of
 // an archived workspace too. Each goes in a transaction of its own, so nobody
-// waits for more than one. One whose file a doc shows by its address stays, as
-// the doc would lose it. It tries up to req.Most, by id from after req.After
-// on; one it cannot delete is passed over, and its error joined to the others'.
+// waits for more than one. One a doc links to, or shows a file of by its
+// address, stays, as the doc would lose it. It tries up to req.Most, by id from
+// after req.After on; one it cannot delete is passed over, and its error joined
+// to the others'.
 func (c *controller) DeleteFinishedTasks(ctx context.Context, req entity.FinishedTasksRequest) (entity.FinishedTasksResponse, error) {
 	rs := entity.FinishedTasksResponse{Last: req.After}
 	if err := checkFinishedBefore(req.Before); err != nil {

@@ -15,8 +15,8 @@ import (
 // shownDocsBatch is how many docs are read at once.
 const shownDocsBatch = 100
 
-// shownFiles remembers the tasks' files each doc shows by their address, so
-// that a text is read once for each of its versions: every finished task to
+// shownFiles remembers the tasks each doc links to, and the tasks' files it
+// shows by their address, so that a text is read once for each of its versions: every finished task to
 // delete asks.
 type shownFiles struct {
 	turn chan struct{} // held by who reads
@@ -39,7 +39,8 @@ func (s *shownInAll) lost(there map[int64]int64) map[string]bool {
 type shownInAll struct {
 	// stamp is the docs' when this was made: while it is the same, so is this.
 	stamp entity.DocsStamp
-	// ids are the tasks a file is shown as one of, in order, gone ones too.
+	// ids are the tasks linked to, or a file is shown as one of, in order, gone
+	// ones too.
 	ids []int64
 	// tasks are those of ids each file is shown as one of.
 	tasks map[string][]int64
@@ -113,7 +114,9 @@ func (c *controller) shownNow(ctx context.Context) (*shownInAll, error) {
 	all := &shownInAll{stamp: stamp, tasks: map[string][]int64{}}
 	for _, d := range s.docs {
 		for _, f := range d.files {
-			all.tasks[f.ID] = append(all.tasks[f.ID], f.TaskID)
+			if f.ID != "" {
+				all.tasks[f.ID] = append(all.tasks[f.ID], f.TaskID)
+			}
 			all.ids = append(all.ids, f.TaskID)
 		}
 	}
@@ -123,8 +126,8 @@ func (c *controller) shownNow(ctx context.Context) (*shownInAll, error) {
 	return all, nil
 }
 
-// tasksShown are the account's tasks a doc would lose a file it shows with:
-// those showsFileOf says yes to.
+// tasksShown are the account's tasks a doc links to or would lose a file it
+// shows with: those showsFileOf says yes to.
 func (c *controller) tasksShown(ctx context.Context, userID int64) ([]int64, error) {
 	shown, err := c.shownNow(ctx)
 	if err != nil {
@@ -155,15 +158,15 @@ func (c *controller) tasksShown(ctx context.Context, userID int64) ([]int64, err
 	return slices.Compact(ids), nil
 }
 
-// showsFileOf says whether a doc would lose a file it shows with the account's
-// task: one of the task's own, or one it names of a schedule that is gone, as a
+// showsFileOf says whether a doc links to the account's task, or would lose a
+// file it shows with it: one of the task's own, or one it names of a schedule that is gone, as a
 // run does. The stamp is the docs' it was asked at.
 func (c *controller) showsFileOf(ctx context.Context, userID, taskID int64) (bool, entity.DocsStamp, error) {
 	shown, err := c.shownNow(ctx)
 	if err != nil {
 		return false, entity.DocsStamp{}, err
 	}
-	if _, own := slices.BinarySearch(shown.ids, taskID); own || len(shown.ids) == 0 {
+	if _, own := slices.BinarySearch(shown.ids, taskID); own || len(shown.tasks) == 0 {
 		return own, shown.stamp, nil
 	}
 	named, err := c.repository.ListTaskFiles(ctx, userID, []int64{taskID})

@@ -222,8 +222,8 @@ func init() {
     the add-on's route to answer with 201. It refuses as `CreateTask` does.
   - `CountFinishedTasks` and `DeleteFinishedTasks`, the tasks of an account
     that are completed or rejected and that nobody has touched since a time,
-    a day ago or longer. A task a Pano doc is linked to stays as long as the
-    doc does, and one that other tasks sit under, a former schedule with its
+    a day ago or longer. A task a Pano doc links to or shows a file of, itself
+    or in a comment, stays as long as the doc does, and one that other tasks sit under, a former schedule with its
     runs or a task with sub-tasks, until they are gone. Such a task is counted
     only then, so the first count can be smaller than what goes in the end:
     delete again in a later round. They are deleted as a person deletes one,

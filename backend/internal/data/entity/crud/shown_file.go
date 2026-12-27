@@ -20,7 +20,7 @@ type (
 	}
 
 	// ShownFile is a task's file that a Pano doc, or a comment on it, shows by
-	// its address.
+	// its address, or with no ID the task itself, which the doc links to.
 	ShownFile struct {
 		DocID, TaskID int64
 		ID            string

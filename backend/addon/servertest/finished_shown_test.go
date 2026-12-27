@@ -18,8 +18,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// An old finished task whose file a doc shows stays, whichever way the doc
-// writes the address, and so does a run that alone still names the file of a
+// An old finished task that a doc links to or shows a file of stays, whichever
+// way the doc writes the address, and so does a run that alone still names the file of a
 // schedule deleted by hand. The rest go, as many as were counted, and nothing
 // is written to the log as an error.
 func TestFinishedTasksWhoseFilesDocsShow(t *testing.T) {
@@ -38,11 +38,13 @@ func TestFinishedTasksWhoseFilesDocsShow(t *testing.T) {
 			address := func(o ownedTask) string { return "/storage/artifacts/w-" + o.workspace + "/" + o.id + "/" + o.file }
 
 			plain, escaped, coded, commented, free := s.task(ws, ""), s.task(ws, ""), s.task(ws, ""), s.task(ws, ""), s.task(ws, "")
+			linked, entity, html, elsewhere := s.task(ws, ""), s.task(ws, ""), s.task(ws, ""), s.task(ws, "")
 			schedule, unseen := s.task(ws, "30 3 15 6 *"), s.task(ws, "30 3 15 6 *")
 			run, other := s.run(schedule, 1), s.run(unseen, 1)
 			body, err := json.Marshal(map[string]string{"title": "d", "markdown": strings.Join([]string{
 				"![](" + address(plain) + ")", "![](" + strings.ReplaceAll(address(escaped), "-", `\-`) + ")",
 				"![](https://files.example" + strings.ReplaceAll(address(coded), "-", "%2D") + ")", "![](" + address(schedule) + ")",
+				"Done in [this one](https://old.example" + linked.path() + ") and " + strings.ReplaceAll(entity.path(), "/", "&#47;"), `<a href="` + html.path() + `">x</a>`,
 			}, "\n")})
 			s.must(err)
 			code, answer := s.Call(1, http.MethodPost, "/pano", string(body))
@@ -50,12 +52,12 @@ func TestFinishedTasksWhoseFilesDocsShow(t *testing.T) {
 			if code/100 != 2 || json.Unmarshal([]byte(answer), &rs) != nil {
 				t.Fatalf("saving a doc: %d %s", code, answer)
 			}
-			if code, answer := s.Call(1, http.MethodPost, "/pano/"+rs.Doc.ID+"/comments", `{"body":"see `+address(commented)+`"}`); code/100 != 2 {
+			if code, answer := s.Call(1, http.MethodPost, "/pano/"+rs.Doc.ID+"/comments", `{"body":"see `+address(commented)+` and `+elsewhere.path()+`"}`); code/100 != 2 {
 				t.Fatalf("commenting: %d %s", code, answer)
 			}
 			s.delete(schedule.path())
 			s.delete(unseen.path())
-			for _, o := range []ownedTask{plain, escaped, coded, commented, free, run, other} {
+			for _, o := range []ownedTask{plain, escaped, coded, commented, linked, entity, html, elsewhere, free, run, other} {
 				s.must(s.DB().Model(&model.Task{ID: monoflake.IDFromBase62(o.id).Int64()}).
 					UpdateColumns(map[string]any{"status": "completed", "updated_at": time.Now().Add(-100 * 24 * time.Hour)}).Error)
 			}
@@ -67,7 +69,7 @@ func TestFinishedTasksWhoseFilesDocsShow(t *testing.T) {
 			if n, last, err := h.DeleteFinishedTasks(t.Context(), 1, before, 0, 100); err != nil || n != 2 || last != 0 {
 				t.Errorf("deleted %d up to %d, %v, want 2", n, last, err)
 			}
-			s.holds("after the clean-up", plain, escaped, coded, commented, schedule)
+			s.holds("after the clean-up", plain, escaped, coded, commented, linked, entity, html, elsewhere, schedule)
 			if n, err := h.CountFinishedTasks(t.Context(), 1, before); err != nil || n != 0 {
 				t.Errorf("counted %d, %v after it, want none", n, err)
 			}

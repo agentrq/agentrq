@@ -19,32 +19,48 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// taskFileAddress is a task's file in a text: its public link, on this server
-// or a bucket, or the API's own path to it.
-var taskFileAddress = regexp.MustCompile(`/(?:w-[0-9A-Za-z]{11}/([0-9A-Za-z]{11})/|tasks/([0-9A-Za-z]{11})/attachments/)([0-9A-Za-z_-]+)`)
+// taskAddress is a task in a text, by any page of the app it opens on, or a
+// file of one: its public link, on this server or a bucket, or the API's own
+// path to it.
+var taskAddress = regexp.MustCompile(`/w-[0-9A-Za-z]{11}/([0-9A-Za-z]{11})/([0-9A-Za-z_-]+)` +
+	`|/(?:tasks(?:/[a-z-]+/[0-9A-Za-z]{11})?|chat(?:/[0-9A-Za-z]{11})?)/([0-9A-Za-z]{11})(?:/attachments/([0-9A-Za-z_-]+))?`)
 
-// escaped is a character a text may write in another way and the reader's
-// browser, or a bucket, still finds: after Markdown's backslash, or as its code
-// in an address.
-var escaped = regexp.MustCompile(`\\[!-/:-@\[-\x60{-~]|%[2-7][0-9A-Fa-f]`)
-
-// unescaped is text with every character written as itself.
+// unescaped is text with every character written as itself that it may write
+// in another way and the reader's browser, or a bucket, still finds: as its
+// HTML code, after Markdown's backslash, or as its code in an address. A loop,
+// as a pattern makes the first look at many docs several times as long.
 func unescaped(text string) string {
-	return escaped.ReplaceAllStringFunc(html.UnescapeString(text), func(s string) string {
-		if s[0] == '\\' {
-			return s[1:]
+	text = html.UnescapeString(text)
+	if !strings.ContainsAny(text, `\%`) {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c == '\\' && i+1 < len(text) && text[i+1] > ' ' && text[i+1] < 0x7f && !isAlphanumeric(text[i+1]) {
+			i++
+			c = text[i]
+		} else if c == '%' && i+2 < len(text) {
+			if code, err := strconv.ParseUint(text[i+1:i+3], 16, 8); err == nil && code > ' ' && code < 0x7f {
+				i += 2
+				c = byte(code)
+			}
 		}
-		code, _ := strconv.ParseUint(s[1:], 16, 8)
-		return string(rune(code))
-	})
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
-// naming are the rows whose text in column may hold a file's address: where it
-// is kept, or the API's path. Neither word can be written with an escape but by
-// letters nobody escapes.
+func isAlphanumeric(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
+// naming are the rows whose text in column may hold a taskAddress. None of the
+// words can be written with an escape but by letters nobody escapes.
 func naming(q *gorm.DB, column string) *gorm.DB {
 	col := clause.Column{Name: column}
-	return q.Where(clause.Or(clause.Like{Column: col, Value: "%artifacts%"}, clause.Like{Column: col, Value: "%attachments%"}))
+	return q.Where(clause.Or(clause.Like{Column: col, Value: "%artifacts%"}, clause.Like{Column: col, Value: "%tasks%"}, clause.Like{Column: col, Value: "%chat%"}))
 }
 
 // GetPanoDocsStamp returns the stamp of every account's docs.
@@ -84,8 +100,8 @@ func (r *repository) ListPanoDocVersions(ctx context.Context) ([]model.DocVersio
 	return docs, nil
 }
 
-// ListFilesShownInDocs returns the tasks' files the docs and their comments
-// show by their address, as it is or with characters escaped, each once for a
+// ListFilesShownInDocs returns the tasks the docs and their comments link to,
+// as a file with no id, and the tasks' files they show by their address, as it is or with characters escaped, each once for a
 // doc.
 func (r *repository) ListFilesShownInDocs(ctx context.Context, docIDs []int64) ([]model.ShownFile, error) {
 	var docs []model.PanoDoc
@@ -98,9 +114,9 @@ func (r *repository) ListFilesShownInDocs(ctx context.Context, docIDs []int64) (
 	}
 	seen := map[model.ShownFile]bool{}
 	var out []model.ShownFile
-	add := func(docID int64, text string) {
-		for _, m := range taskFileAddress.FindAllStringSubmatch(text, -1) {
-			f := model.ShownFile{DocID: docID, TaskID: monoflake.IDFromBase62(m[1] + m[2]).Int64(), ID: m[3]}
+	find := func(docID int64, text string) {
+		for _, m := range taskAddress.FindAllStringSubmatch(text, -1) {
+			f := model.ShownFile{DocID: docID, TaskID: monoflake.IDFromBase62(m[1] + m[3]).Int64(), ID: m[2] + m[4]}
 			if !seen[f] {
 				f.ID = strings.Clone(f.ID) // or the whole text is kept with it
 				seen[f] = true
@@ -108,13 +124,17 @@ func (r *repository) ListFilesShownInDocs(ctx context.Context, docIDs []int64) (
 			}
 		}
 	}
+	add := func(docID int64, text string) {
+		find(docID, text)
+		if plain := unescaped(text); plain != text {
+			find(docID, plain)
+		}
+	}
 	for _, d := range docs {
 		add(d.ID, d.Markdown)
-		add(d.ID, unescaped(d.Markdown))
 	}
 	for _, c := range comments {
 		add(c.DocID, c.Body)
-		add(c.DocID, unescaped(c.Body))
 	}
 	return out, nil
 }
