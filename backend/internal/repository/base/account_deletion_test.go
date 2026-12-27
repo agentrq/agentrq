@@ -373,11 +373,17 @@ func TestClearDeletedAccount(t *testing.T) {
 		if _, err := r.ClearDeletedAccount(ctx, delUser, dbT0); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("cleared an account that is not deleted: %v", err)
 		}
+		if deleted, err := r.AccountDeleted(ctx, delUser); deleted || err != nil {
+			t.Errorf("an account that is there: deleted %v, %v", deleted, err)
+		}
 		if countRows(db, &model.Workspace{}, "1 = 1") != 1 {
 			t.Fatal("an account that is not deleted lost its workspace")
 		}
 		if _, err := deleteWhole(r, delUser, dbT0); err != nil {
 			t.Fatal(err)
+		}
+		if deleted, err := r.AccountDeleted(ctx, delUser); !deleted || err != nil {
+			t.Errorf("a deleted account: deleted %v, %v", deleted, err)
 		}
 		mustCreate(t, db, &model.Telemetry{UserID: delUser, WorkspaceID: 1}, &model.Workspace{ID: 1001, UserID: delUser, Name: "late"})
 		if _, err := r.ClearDeletedAccount(ctx, delUser, dbT0); err != nil {
@@ -397,6 +403,11 @@ func TestClearDeletedAccount(t *testing.T) {
 	failAll(t, db)
 	_, err := r.ClearDeletedAccount(context.Background(), delUser, dbT0)
 	wantInjected(t, "ClearDeletedAccount", err)
+	deleted, err := r.AccountDeleted(context.Background(), delUser)
+	wantInjected(t, "AccountDeleted", err)
+	if deleted {
+		t.Error("an account that cannot be read is not called deleted")
+	}
 }
 
 // The accounts deleted lately go by deleted_at alone: one never deleted, whose
