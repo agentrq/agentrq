@@ -66,8 +66,11 @@ postgres:
   # against the CA file AGENTRQ_POSTGRES_SSL_ROOT_CERT, or the system's CAs
   # when it is empty).
   dsn: "host=${AGENTRQ_POSTGRES_HOST:localhost} user=${AGENTRQ_POSTGRES_USER:postgres} password=${AGENTRQ_POSTGRES_PASSWORD:postgres} dbname=${AGENTRQ_POSTGRES_DBNAME:agentrq} port=${AGENTRQ_POSTGRES_PORT:5432} sslmode=${AGENTRQ_POSTGRES_SSL_MODE:disable} sslrootcert='${AGENTRQ_POSTGRES_SSL_ROOT_CERT:}' TimeZone=UTC"
-  maxIdleConns: 10
-  maxOpenConns: 100
+  # The connection pool of one server: docs/SETUP_PRODUCTION.md says how to
+  # size it against the database's limit. maxOpenConns is 100 unless set;
+  # maxIdleConns, unset, is 10, or maxOpenConns when that is smaller.
+  maxIdleConns: ${AGENTRQ_POSTGRES_MAX_IDLE_CONNS:}
+  maxOpenConns: ${AGENTRQ_POSTGRES_MAX_OPEN_CONNS:}
   maxConnLifetime: 1h
 
 auth:

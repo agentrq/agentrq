@@ -379,6 +379,8 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_POSTGRES_DBNAME` | If Postgres | `agentrq` | PostgreSQL database name |
 | `AGENTRQ_POSTGRES_SSL_MODE` | No | `disable` | TLS to PostgreSQL: `disable`, `require` (TLS, any certificate), `verify-ca` or `verify-full` (TLS, and the certificate checked; `verify-full` also checks the host name). A bad value stops startup |
 | `AGENTRQ_POSTGRES_SSL_ROOT_CERT` | No | — | CA file to check the server's certificate with; empty uses the system's CAs |
+| `AGENTRQ_POSTGRES_MAX_OPEN_CONNS` | No | `100` | The most connections one server's pool opens, at least `2`. [Sizing it](docs/SETUP_PRODUCTION.md#sizing-the-connection-pool) |
+| `AGENTRQ_POSTGRES_MAX_IDLE_CONNS` | No | `10` | How many the pool keeps open while idle: never more than the open limit, and unset it follows a smaller one. A wrong value of either stops startup |
 | `AGENTRQ_AUTH_JWT_SECRET` | Yes | — | Signs people's sessions and what agents and MCP clients hold: `openssl rand -hex 32`. Read at the first start only |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; [change it with `rekey`](docs/ENCRYPTION_KEY.md)). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Counts only while an add-on signs people in: without one, root sign-in is always on (before v0.31.0 it counts always). After a wrong token its address waits 10 minutes: behind a proxy, set `AGENTRQ_TRUSTED_PROXIES`, or everyone waits. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |

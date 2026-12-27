@@ -89,6 +89,36 @@ To use the included PostgreSQL service:
 docker compose --profile postgres up -d
 ```
 
+#### Sizing the connection pool
+
+Each server keeps its own pool of connections, set in env vars and read at every
+start:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AGENTRQ_POSTGRES_MAX_OPEN_CONNS` | `100` | The most connections the pool opens. At least `2` |
+| `AGENTRQ_POSTGRES_MAX_IDLE_CONNS` | `10`, or the open limit when that is smaller | How many it keeps open while idle |
+
+A database accepts only so many connections, often about 100 on a small managed
+one. Keep this below that limit:
+
+```
+servers × 2 × (AGENTRQ_POSTGRES_MAX_OPEN_CONNS + connections outside the pool)
+```
+
+- **× 2**: during a rolling update the new servers run beside the old ones.
+- **Outside the pool**: in cluster mode (`AGENTRQ_CLUSTER_ENABLED`), one
+  connection per server, which it listens for notifications on; none otherwise.
+  Everything else, migrations and the lock a start takes for them included,
+  uses the pool.
+- **Leave room** for your own sessions and backups, and for the connections the
+  database reserves (`superuser_reserved_connections`, `3` by default; managed
+  services often reserve more).
+
+For example, two servers in cluster mode on a database that accepts 100
+connections: with `AGENTRQ_POSTGRES_MAX_OPEN_CONNS=20` they take at most
+`2 × 2 × (20 + 1) = 84`, which leaves 16.
+
 ### 3. Configure TLS/SSL
 
 The server serves HTTP and HTTPS itself, and obtains and renews its own

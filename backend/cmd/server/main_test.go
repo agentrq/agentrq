@@ -26,6 +26,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/app"
+	"github.com/agentrq/agentrq/backend/internal/repository/postgres"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
 
@@ -117,6 +118,41 @@ func (failing) Populate(string, any) error { return errors.New("bad yaml") }
 func TestLoadConfigNamesTheBadBlock(t *testing.T) {
 	if _, err := app.LoadConfig(failing{}); err == nil || !strings.HasSuffix(err.Error(), ": bad yaml") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// The pool's sizes come from the env through the bundled config, and a wrong
+// one stops the start before the database is dialed.
+func TestPostgresPoolFromTheEnv(t *testing.T) {
+	start := func(t *testing.T, open, idle string) error {
+		t.Helper()
+		t.Setenv("AGENTRQ_POSTGRES_ENABLED", "true")
+		// An sslmode the driver cannot read: a start that gets past the sizes
+		// stops at once, without dialing.
+		t.Setenv("AGENTRQ_POSTGRES_SSL_MODE", "no-such-mode")
+		t.Setenv("AGENTRQ_POSTGRES_MAX_OPEN_CONNS", open)
+		t.Setenv("AGENTRQ_POSTGRES_MAX_IDLE_CONNS", idle)
+		svc, err := config.NewFS(bundled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = postgres.New(postgres.Params{Config: svc})
+		return err
+	}
+	for _, c := range []struct{ name, open, idle, says string }{
+		{"not a number", "lots", "", `AGENTRQ_POSTGRES_MAX_OPEN_CONNS is "lots"`},
+		{"too small", "1", "", "AGENTRQ_POSTGRES_MAX_OPEN_CONNS is 1"},
+		{"negative", "", "-1", "AGENTRQ_POSTGRES_MAX_IDLE_CONNS is -1"},
+		{"idle above open", "5", "8", "AGENTRQ_POSTGRES_MAX_IDLE_CONNS is 8"},
+		// Accepted sizes: the start goes on to read the DSN.
+		{"unset", "", "", "postgres.dsn"},
+		{"small", "15", "5", "postgres.dsn"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := start(t, c.open, c.idle); err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("err = %v, want it to say %q", err, c.says)
+			}
+		})
 	}
 }
 
