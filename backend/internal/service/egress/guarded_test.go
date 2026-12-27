@@ -9,11 +9,14 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -224,34 +227,146 @@ func TestAGuardedClientSpeaksHTTP2(t *testing.T) {
 	}
 }
 
-// An address that never answers, as over a broken IPv6 route, leaves the next
-// one its turn within the request's time.
-func TestADeadAddressLeavesTheNextItsTurn(t *testing.T) {
-	var dialed []string
-	d := &guardedDialer{
-		lookup: lookupOf("2606:4700::1", "93.184.216.34"),
+// dials is a host's addresses answered one by one, as how says, and what was
+// dialed in which order.
+type dials struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (d *dials) dialer(timeout time.Duration, how func(ctx context.Context, addr string) (net.Conn, error), ips ...string) *guardedDialer {
+	return &guardedDialer{
+		lookup: lookupOf(ips...),
 		dial: func(ctx context.Context, _, addr string) (net.Conn, error) {
-			dialed = append(dialed, addr)
-			if len(dialed) == 1 {
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case <-time.After(5 * time.Second):
-					return nil, errDown
-				}
-			}
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, errDown
+			d.mu.Lock()
+			d.seen = append(d.seen, addr)
+			d.mu.Unlock()
+			return how(ctx, addr)
 		},
 		proxy:   func(*http.Request) (*url.URL, error) { return nil, nil },
 		own:     noOwn,
-		timeout: 200 * time.Millisecond,
+		timeout: timeout,
 	}
+}
+
+func (d *dials) dialed() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.seen)
+}
+
+// silent never answers, as over a broken IPv6 route.
+func silent(ctx context.Context) (net.Conn, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// The other kind of address is tried a moment after one that does not answer,
+// which is given up once another has the connection.
+func TestASilentAddressHoldsNobodyUp(t *testing.T) {
+	var d dials
+	given := make(chan struct{}, 2)
+	conn, _ := net.Pipe()
+	g := d.dialer(10*time.Second, func(ctx context.Context, addr string) (net.Conn, error) {
+		if addr == "93.184.216.34:443" {
+			return conn, nil
+		}
+		defer func() { given <- struct{}{} }()
+		return silent(ctx)
+	}, "2606:4700::1", "2606:4700::2", "93.184.216.34")
 	start := time.Now()
-	if _, err := d.DialContext(context.Background(), "tcp", "x.io:443"); !errors.Is(err, errDown) || len(dialed) != 2 || time.Since(start) > 2*time.Second {
-		t.Errorf("dialed %q in %v: %v", dialed, time.Since(start), err)
+	got, err := g.DialContext(context.Background(), "tcp", "x.io:443")
+	if err != nil || got != conn || time.Since(start) > 2*time.Second {
+		t.Fatalf("got %v in %v: %v", got, time.Since(start), err)
+	}
+	if want := []string{"[2606:4700::1]:443", "93.184.216.34:443"}; !slices.Equal(d.dialed(), want) {
+		t.Errorf("dialed %q, want %q", d.dialed(), want)
+	}
+	select {
+	case <-given:
+	case <-time.After(2 * time.Second):
+		t.Error("the silent address is still dialed")
+	}
+}
+
+// A slow address is not given up when the next one is tried, and wins if it
+// is the one that answers.
+func TestASlowAddressStillWins(t *testing.T) {
+	var d dials
+	conn, _ := net.Pipe()
+	g := d.dialer(10*time.Second, func(ctx context.Context, addr string) (net.Conn, error) {
+		if addr != "93.184.216.34:443" {
+			return silent(ctx)
+		}
+		select {
+		case <-time.After(2 * nextAfter):
+			return conn, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}, "93.184.216.34", "93.184.216.35")
+	if got, err := g.DialContext(context.Background(), "tcp", "x.io:443"); err != nil || got != conn || len(d.dialed()) != 2 {
+		t.Errorf("got %v after dialing %q: %v", got, d.dialed(), err)
+	}
+}
+
+// A failure starts the next at once, and the first one's error is told.
+func TestAFailedAddressLeavesTheNextItsTurnAtOnce(t *testing.T) {
+	var d dials
+	second := errors.New("refused too")
+	g := d.dialer(0, func(_ context.Context, addr string) (net.Conn, error) {
+		if addr == "93.184.216.34:443" {
+			return nil, errDown
+		}
+		return nil, second
+	}, "93.184.216.34", "93.184.216.35")
+	start := time.Now()
+	if _, err := g.DialContext(context.Background(), "tcp", "x.io:443"); !errors.Is(err, errDown) || len(d.dialed()) != 2 || time.Since(start) >= nextAfter {
+		t.Errorf("dialed %q in %v: %v", d.dialed(), time.Since(start), err)
+	}
+}
+
+// A time too short to wait nextAfter still has every address tried.
+func TestADeadAddressLeavesTheNextItsTurn(t *testing.T) {
+	var d dials
+	g := d.dialer(200*time.Millisecond, func(ctx context.Context, addr string) (net.Conn, error) {
+		if addr == "[2606:4700::1]:443" {
+			return silent(ctx)
+		}
+		return nil, errDown
+	}, "2606:4700::1", "93.184.216.34")
+	start := time.Now()
+	if _, err := g.DialContext(context.Background(), "tcp", "x.io:443"); !errors.Is(err, errDown) || len(d.dialed()) != 2 || time.Since(start) > 2*time.Second {
+		t.Errorf("dialed %q in %v: %v", d.dialed(), time.Since(start), err)
+	}
+}
+
+// A connection made after another has won is closed, and a dial that panics is
+// one that failed.
+func TestASpareConnectionIsClosedAndAPanicHeard(t *testing.T) {
+	var d dials
+	won, _ := net.Pipe()
+	spare, peer := net.Pipe()
+	release := make(chan struct{})
+	g := d.dialer(10*time.Second, func(_ context.Context, addr string) (net.Conn, error) {
+		if addr == "93.184.216.34:443" {
+			<-release
+			return spare, nil
+		}
+		return won, nil
+	}, "93.184.216.34", "93.184.216.35")
+	if got, err := g.DialContext(context.Background(), "tcp", "x.io:443"); err != nil || got != won {
+		t.Fatalf("got %v: %v", got, err)
+	}
+	close(release)
+	_ = peer.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("the spare connection reads %v, want it closed", err)
+	}
+
+	g = d.dialer(10*time.Second, func(context.Context, string) (net.Conn, error) { panic("boom") }, "93.184.216.34")
+	if _, err := g.DialContext(context.Background(), "tcp", "x.io:443"); !errors.Is(err, errNoAttempt) {
+		t.Errorf("a dial that panics: %v", err)
 	}
 }
 

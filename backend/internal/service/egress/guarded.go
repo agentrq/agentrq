@@ -5,6 +5,7 @@
 package egress
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // guardedDialer connects to a host only at an address it has checked,
@@ -29,8 +32,8 @@ type guardedDialer struct {
 	// proxyResolves lets the proxy have a public name this machine cannot
 	// resolve.
 	proxyResolves bool
-	// timeout is what connecting may take, shared by a host's addresses; zero
-	// is no limit of its own.
+	// timeout is what connecting may take, to whichever of a host's addresses;
+	// zero is no limit of its own.
 	timeout time.Duration
 	// own lists the server's own addresses, which no URL may reach.
 	own func() ([]net.Addr, error)
@@ -90,17 +93,7 @@ func (d *guardedDialer) DialContext(ctx context.Context, network, addr string) (
 	if p == nil {
 		// Dial the addresses checked, never the name: resolving it again
 		// would reopen the window between the check and the connection.
-		// Each in turn, as a client does when the first is unreachable.
-		// Each gets its share of the time, so one that never answers, as
-		// over a broken IPv6 route, leaves the next its turn.
-		share := d.timeout / time.Duration(len(ips))
-		var conn net.Conn
-		for _, ip := range ips {
-			if conn, err = d.dialWithin(ctx, share, network, net.JoinHostPort(ip.String(), port)); err == nil || ctx.Err() != nil {
-				break
-			}
-		}
-		return conn, err
+		return d.dialFirst(ctx, network, port, ips)
 	}
 	return Tunnel(ctx, d.dial, p, d.proxyTLS, network, addr)
 }
@@ -116,14 +109,103 @@ func (d *guardedDialer) proxyFor(ctx context.Context, addr string) (*url.URL, er
 	return d.proxy(&http.Request{URL: &url.URL{Scheme: scheme, Host: addr}})
 }
 
-// dialWithin dials addr, giving up after limit; zero is no limit of its own.
-func (d *guardedDialer) dialWithin(ctx context.Context, limit time.Duration, network, addr string) (net.Conn, error) {
-	if limit > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, limit)
-		defer cancel()
+// nextAfter is how long an address has before the next one is tried as well,
+// as net.Dialer does between IPv6 and IPv4.
+const nextAfter = 300 * time.Millisecond
+
+// dialFirst connects to whichever of ips answers first. The next address is
+// tried as soon as one fails or after nextAfter, and none is given up for it:
+// one behind a broken IPv6 route holds nobody up, and a slow one still wins.
+func (d *guardedDialer) dialFirst(ctx context.Context, network, port string, ips []net.IP) (net.Conn, error) {
+	ips = alternate(ips)
+	wait := nextAfter
+	var cancel context.CancelFunc
+	if d.timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, d.timeout)
+		// A short time still has room to start every address.
+		wait = min(wait, d.timeout/time.Duration(len(ips)))
+	} else {
+		ctx, cancel = context.WithCancel(ctx)
 	}
-	return d.dial(ctx, network, addr)
+
+	type attempt struct {
+		conn net.Conn
+		err  error
+	}
+	done := make(chan attempt, len(ips))
+	started, pending := 0, 0
+	start := func() {
+		to := net.JoinHostPort(ips[started].String(), port)
+		started, pending = started+1, pending+1
+		recovery.Go("egress: dialing an address", func() {
+			a := attempt{err: errNoAttempt}
+			defer func() { done <- a }() // also after a panic, or nobody hears of it
+			a.conn, a.err = d.dial(ctx, network, to)
+		})
+	}
+	defer func() {
+		cancel()
+		// One that connects after the first is closed.
+		left := pending
+		recovery.Go("egress: closing spare connections", func() {
+			for range left {
+				if a := <-done; a.conn != nil && a.err == nil {
+					_ = a.conn.Close()
+				}
+			}
+		})
+	}()
+
+	start()
+	next := time.NewTimer(wait)
+	defer next.Stop()
+	var failed error
+	for {
+		more := next.C
+		if started == len(ips) {
+			more = nil
+		}
+		select {
+		case <-more:
+			start()
+			next.Reset(wait)
+		case a := <-done:
+			pending--
+			if a.err == nil {
+				return a.conn, nil
+			}
+			failed = cmp.Or(failed, a.err)
+			if started < len(ips) && ctx.Err() == nil {
+				start()
+				next.Reset(wait)
+			} else if pending == 0 {
+				return nil, failed
+			}
+		}
+	}
+}
+
+// alternate has the two kinds of address take turns, the first one's kind
+// first, so that the second attempt is over the other.
+func alternate(ips []net.IP) []net.IP {
+	var first, other []net.IP
+	for _, ip := range ips {
+		if (ip.To4() == nil) == (ips[0].To4() == nil) {
+			first = append(first, ip)
+		} else {
+			other = append(other, ip)
+		}
+	}
+	turns := make([]net.IP, 0, len(ips))
+	for i := range ips {
+		if i < len(first) {
+			turns = append(turns, first[i])
+		}
+		if i < len(other) {
+			turns = append(turns, other[i])
+		}
+	}
+	return turns
 }
 
 // PublicName is a host name that can be one outside this machine's network: it
