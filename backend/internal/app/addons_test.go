@@ -55,10 +55,10 @@ func (p *probe) addOn() addon.AddOn {
 					r.Get("/probe/ping", func(c fiber.Ctx) error { return c.SendString("pong") }).Name("probe:read")
 					r.Get("/probe/workspaces/:id", func(c fiber.Ctx) error {
 						id := monoflake.IDFromBase62(c.Params("id")).Int64()
-						if err := h.CanOpenWorkspace(c.Context(), h.UserID(c), id); err != nil {
-							return c.Status(fiber.StatusNotFound).SendString(h.UserID(c))
+						if err := h.CanOpenWorkspace(c.Context(), h.AccountID(c), id); err != nil {
+							return c.Status(fiber.StatusNotFound).SendString(h.AccountID(c))
 						}
-						return c.SendString(h.UserID(c))
+						return c.SendString(h.AccountID(c))
 					}).Name("probe_workspace:read")
 					// A core path and middleware, which must take nothing over.
 					r.Use(func(c fiber.Ctx) error { return c.SendString("taken") })
@@ -430,7 +430,7 @@ func TestAddOnHost(t *testing.T) {
 		t.Errorf("another's workspace: %v", err)
 	}
 	app := fiber.New()
-	app.Get("/", func(c fiber.Ctx) error { return c.SendString("[" + h.UserID(c) + "]") })
+	app.Get("/", func(c fiber.Ctx) error { return c.SendString("[" + h.AccountID(c) + "]") })
 	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil))
 	if err != nil {
 		t.Fatal(err)

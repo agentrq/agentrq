@@ -15,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
@@ -107,7 +108,7 @@ func TestAuthenticatedUserNamesTheAddOnsOn(t *testing.T) {
 		h := &handler{addOns: tc.addOns, linkedAddOns: tc.linked}
 		app := fiber.New()
 		app.Get("/auth/user", func(c fiber.Ctx) error {
-			c.Locals("user_id", "u1")
+			signedin.Set(c, "u1", "u1")
 			return h.getAuthenticatedUser()(c)
 		})
 		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/auth/user", nil))

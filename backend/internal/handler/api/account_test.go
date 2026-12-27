@@ -14,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type accountCrud struct {
@@ -56,7 +58,7 @@ func accountRequest(t *testing.T, c crud.Controller, method, path, body string) 
 	t.Helper()
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "user-1", "user-1")
 		return ctx.Next()
 	})
 	h := &handler{crud: c, router: app.Group("")}
@@ -148,7 +150,7 @@ func TestDeleteAccount(t *testing.T) {
 	c := &accountCrud{}
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "user-1", "user-1")
 		return ctx.Next()
 	})
 	h := &handler{crud: c, router: app.Group("")}

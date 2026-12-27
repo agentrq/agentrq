@@ -198,6 +198,7 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller, handli
 				ChannelID: interaction.Channel.ID,
 				MessageTS: interaction.Message.Ts,
 				ThreadTS:  interaction.Message.ThreadTs,
+				UserTeam:  interaction.User.TeamID,
 				UserID:    interaction.User.ID,
 				UserName:  interaction.User.Username,
 				Teams:     interaction.teams(),

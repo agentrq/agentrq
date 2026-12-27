@@ -182,6 +182,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
+import { ongoingTaskLink } from '../utils/ongoingTask';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, respondToTask } from '../api';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
@@ -542,7 +543,7 @@ async function onDrop(e, colId) {
       if (res?.task) upsert(res.task);
     } catch (err) {
       upsert({ id: task.id, ...snapshot }); // revert
-      notifyError('Move failed: ' + ((err && err.message) || 'failed to move task'));
+      notifyError('Move failed: ' + ((err && err.message) || 'failed to move task'), null, ongoingTaskLink(err));
     }
     return;
   }
@@ -570,7 +571,7 @@ async function onDrop(e, colId) {
   } catch (err) {
     upsert({ id: task.id, status: snapshot.status, sortOrder: snapshot.sortOrder, timing: snapshot.timing }); // revert
     const msg = (err && err.message) || 'failed to move task';
-    notifyError('Move failed: ' + msg);
+    notifyError('Move failed: ' + msg, null, ongoingTaskLink(err));
   }
 }
 

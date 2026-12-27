@@ -379,9 +379,13 @@ func init() {
     keeps what it gave last, files and all. Every add-on's that gives one
     counts.
 - A route that takes a workspace id checks it first:
-  `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
-  (the user owns it; a fork is its forker's own workspace), and a route
+  `h.CanOpenWorkspace(ctx, h.AccountID(c), id)` makes the server's own check
+  (the account owns it; a fork is its forker's own workspace), and a route
   answers its error as not found.
+- A request names two ids: `h.PersonID(c)`, who is signed in, and
+  `h.AccountID(c)`, the account whose things they work on. Today they are the
+  same; an add-on can let several people work in one account. Read and write by
+  `AccountID`, except what is the person's own and who did something.
 - A route runs as the server's own do:
   - `h.Request(c)` is the context to work in: the request's deadline, the
     signed-in caller (so `Caller` reads it) and its audit client. Cancel it
@@ -466,8 +470,9 @@ adminPage: { // at /admin/notes, the add-on's name
 
 - Only a signed-in admin reaches the routes, the superadmin or another. A
   person signed in to the app, root too, is answered 401.
-- **An admin is no account.** `h.UserID(c)` is the admin's id there, for a
+- **An admin is no account.** `h.PersonID(c)` is the admin's id there, for a
   record of who changed what: never read or write an account's rows by it.
+  `h.AccountID(c)` is empty.
   `h.Request`, `h.Audit` and `h.AuditRefused` work as on any route, and name
   the admin.
 - The page draws itself in `components/AdminLayout.vue`, as the server's own

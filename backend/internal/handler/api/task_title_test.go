@@ -13,11 +13,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // mockCrudUpdateTaskTitle answers exactly UpdateTaskTitle.
@@ -41,7 +43,7 @@ func patchTaskTitle(t *testing.T, body string, rename func(ctx context.Context, 
 
 	app := fiber.New()
 	app.Patch("/api/v1/workspaces/:id/tasks/:taskID/title", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.updateTaskTitle()(c)
 	})
 	req := httptest.NewRequest(http.MethodPatch,
@@ -136,7 +138,7 @@ func TestCreateTask_PassesAMissingTitleOnToTheController(t *testing.T) {
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{}}, bus: eventbus.New()}
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.createTask()(c)
 	})
 

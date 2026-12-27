@@ -34,6 +34,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 
 	"github.com/glebarez/sqlite"
@@ -813,7 +814,7 @@ func TestAddOnRoutesRunAsTheServersOwn(t *testing.T) {
 	}
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", "u7")
+		signedin.Set(c, "u7", "u7")
 		return c.Next()
 	})
 	var client audit.Client

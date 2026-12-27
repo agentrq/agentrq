@@ -615,7 +615,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		}
 		// Enforce single ongoing task per workspace
 		uid := monoflake.IDFromBase62(req.UserID).Int64()
-		if err := c.anotherOngoing(ctx, req.WorkspaceID, req.TaskID, uid); err != nil {
+		if err := c.anotherOngoing(ctx, m, uid); err != nil {
 			return nil, err
 		}
 		m.Status = "ongoing"
@@ -809,7 +809,7 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	if req.Status == "ongoing" {
 		// Enforce single ongoing task per workspace
 		uid := monoflake.IDFromBase62(req.UserID).Int64()
-		if err := c.anotherOngoing(ctx, req.WorkspaceID, req.TaskID, uid); err != nil {
+		if err := c.anotherOngoing(ctx, m, uid); err != nil {
 			return nil, err
 		}
 	}
@@ -1513,14 +1513,30 @@ var ValidTaskResponseActions = []string{
 	"text",
 }
 
-// anotherOngoing refuses taskID while another task of the workspace is ongoing.
-// It lists ongoing tasks alone: a list of every task holds only the newest 100.
-func (c *controller) anotherOngoing(ctx context.Context, workspaceID, taskID, uid int64) error {
-	tasks, err := c.repository.ListTasks(ctx, base.TaskFilter{WorkspaceID: workspaceID, Status: []string{"ongoing"}, Limit: 2}, uid)
-	if err == nil && slices.ContainsFunc(tasks, func(t model.Task) bool { return t.ID != taskID }) {
-		return entity.ErrAnotherTaskOngoing
+// anotherOngoing refuses task while another of its workspace is ongoing,
+// naming the one that changed last. It lists ongoing tasks alone: a list of
+// every task holds only the newest 100.
+func (c *controller) anotherOngoing(ctx context.Context, task model.Task, uid int64) error {
+	filter := base.TaskFilter{WorkspaceID: task.WorkspaceID, Status: []string{"ongoing"}, Limit: 2}
+	tasks, err := c.repository.ListTasks(ctx, filter, uid)
+	if err != nil {
+		return err
 	}
-	return err
+	i := slices.IndexFunc(tasks, func(t model.Task) bool { return t.ID != task.ID })
+	if i < 0 {
+		return nil
+	}
+	// The refusal stands without its count.
+	ongoing, err := c.repository.CountTasks(ctx, filter, uid)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("could not count the ongoing tasks: the refusal names one alone")
+	}
+	// The count holds the named task, and task's own if it is ongoing already.
+	more := ongoing - 1
+	if task.Status == "ongoing" {
+		more--
+	}
+	return &entity.OngoingTaskError{WorkspaceID: task.WorkspaceID, TaskID: tasks[i].ID, Title: tasks[i].Title, More: max(more, 0)}
 }
 
 func isValidTaskStatus(status string) bool {

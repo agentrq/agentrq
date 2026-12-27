@@ -92,7 +92,7 @@ func slackCommand(t *testing.T, a *App, remote, account, text string) (int, stri
 // slackMention sends text as a mention in a thread of testSlackChannel, as
 // Slack does.
 func slackMention(a *App, thread, text string) int {
-	body := `{"type":"event_callback","event_id":"Ev1","team_id":"T1","event":{"type":"app_mention","user":"U1","text":"` + text +
+	body := `{"type":"event_callback","event_id":"Ev1","team_id":"T1","event":{"type":"app_mention","user":"U1","user_team":"T1","text":"` + text +
 		`","channel":"` + testSlackChannel + `","thread_ts":"` + thread + `"}}`
 	ts, sig := signSlack(body)
 	req := httptest.NewRequest(http.MethodPost, "http://localhost/slack/events", strings.NewReader(body))
