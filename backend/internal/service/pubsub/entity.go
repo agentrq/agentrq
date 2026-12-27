@@ -28,11 +28,19 @@ type (
 
 	SubscribeRequest struct {
 		PubSubID int64
+		// Tells is set by a subscriber that publishes while it handles an
+		// event. Close ends the highest first, so that what it publishes
+		// still reaches those below it.
+		Tells int
 	}
 
+	// SubscribeResponse is a subscriber's events. Who reads them calls Done
+	// once it has handled the last, so that Close can wait for it.
 	SubscribeResponse struct {
 		ID     int64
 		Events chan any
+
+		done func()
 	}
 
 	UnsubscribeRequest struct {
@@ -40,3 +48,10 @@ type (
 		ID       int64
 	}
 )
+
+// Done says the subscriber has handled the last of its events.
+func (r *SubscribeResponse) Done() {
+	if r.done != nil {
+		r.done()
+	}
+}

@@ -278,6 +278,8 @@ type WorkspaceServer struct {
 	// offered the oldest pending task and nothing else, and a task the agent
 	// never picked up hid every task created after it. Guarded by pollMu.
 	lastOfferedTaskID int64
+	// looks is the Manager's; nil for a server that has none.
+	looks *looks
 
 	// done is closed by Close to stop the StartPing/StartPoller ticker goroutines, so a
 	// removed workspace server does not leak them for the lifetime of the process.
@@ -1467,6 +1469,13 @@ func (ps *WorkspaceServer) StartPoller(tasks TaskLister) {
 // or 0 for a tick that offered none.
 func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	defer recovery.Log("mcp: offering the next task")
+	if ps.looks != nil {
+		ps.looks.underWay.RLock()
+		defer ps.looks.underWay.RUnlock()
+		if ps.looks.stopped.Load() {
+			return 0
+		}
+	}
 	ps.pollMu.Lock()
 	defer ps.pollMu.Unlock()
 	if ps.writable(context.Background()) != nil {

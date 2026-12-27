@@ -350,6 +350,7 @@ func (s *addOnServices) events(ctx context.Context) (<-chan addon.Event, error) 
 		}
 	}()
 	go func() {
+		defer res.Done()
 		defer close(out)
 		for ev := range buf {
 			e, ok := s.readEvent(ctx, ev)

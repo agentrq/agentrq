@@ -293,6 +293,7 @@ func (c *controller) Start(ctx context.Context) error {
 
 	// Consume CRUD Events
 	go func() {
+		defer crudRes.Done()
 		for {
 			select {
 			case <-ctx.Done():
@@ -310,6 +311,7 @@ func (c *controller) Start(ctx context.Context) error {
 
 	// Consume MCP Events
 	go func() {
+		defer mcpRes.Done()
 		for {
 			select {
 			case <-ctx.Done():
