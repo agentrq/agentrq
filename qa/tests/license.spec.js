@@ -38,8 +38,6 @@ test('an admin chooses the license before anything else, and a licensed edition 
   await expect(page.getByTestId('license-save')).toBeDisabled()
   await page.getByTestId('license-key').fill('not-a-key')
   await page.getByTestId('license-save').click()
-  await page.getByTestId('config-reason').fill('QA: a key that is none')
-  await page.getByTestId('config-reason-confirm').click()
   await expect(page.getByTestId('license-error')).toContainText('license.key: the license key is not genuine')
   await page.screenshot({ path: test.info().outputPath('license-refused.png'), fullPage: true })
   expect((await (await page.request.get(LICENSE)).json()).status, 'nothing was saved').toBe('unset')
@@ -48,10 +46,6 @@ test('an admin chooses the license before anything else, and a licensed edition 
   await page.getByTestId('license-edition-agplv3').click()
   await expect(page.getByTestId('license-key')).toHaveCount(0)
   await page.getByTestId('license-save').click()
-  // The reason a refused save was given is still there.
-  await expect(page.getByTestId('config-reason')).toHaveValue('QA: a key that is none')
-  await page.getByTestId('config-reason').fill('QA: the AGPLv3')
-  await page.getByTestId('config-reason-confirm').click()
   // The regions come next; a server told of no region of its own has none.
   await expect(page).toHaveURL(/\/admin\/setup\?step=regions$/)
   await expect(page.getByRole('heading', { name: 'Regions (optional)' })).toBeVisible()
@@ -159,9 +153,8 @@ test('the admin pages stay open on a locked server, and a good key saved there u
     await expect(page).toHaveURL(/\/license-locked$/)
 
     await fresh.getByTestId('license-key').fill(goodKey)
-    await fresh.getByTestId('license-save').click()
     await fresh.getByTestId('config-reason').fill('QA: a key that holds')
-    await fresh.getByTestId('config-reason-confirm').click()
+    await fresh.getByTestId('license-save').click()
     await expect(fresh.getByTestId('license-panel').getByTestId('license-status')).toHaveAttribute('data-status', 'ok')
     await expect(fresh.getByTestId('admin-license-banner'), 'the banner over every admin page').toHaveCount(0)
     await fresh.screenshot({ path: test.info().outputPath('unlocked-admin-config.png') })

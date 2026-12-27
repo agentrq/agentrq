@@ -96,6 +96,15 @@ func TestAdminConfigUpdatesABlock(t *testing.T) {
 		t.Fatalf("the controller got %+v", cfg.rq)
 	}
 
+	for body, given := range map[string]bool{`{"value":{}}`: false, `{"value":{},"reason":" "}`: false, `{"value":{},"reason":"new relay"}`: true} {
+		trail := captureAudit(t)
+		if status, _ := hookRequest(t, app, http.MethodPut, "/admin/v1/configurations/smtp", []byte(body), auth); status != http.StatusOK {
+			t.Errorf("update with %s = %d", body, status)
+		}
+		trail.one(map[string]any{"action": "admin.config.update", "reason_given": given})
+		trail.never("new relay")
+	}
+
 	hookRequest(t, app, http.MethodPut, "/admin/v1/configurations/smtp", []byte(`{"value":{},"reason":"why","revision":"r1"}`), auth)
 	if cfg.rq.Revision != "r1" {
 		t.Errorf("the controller got the revision %q", cfg.rq.Revision)
@@ -138,7 +147,17 @@ func TestAdminConfigRollsBack(t *testing.T) {
 	if got, _ := json.Marshal(line["changes"]); string(got) != `{"smtp":[]}` {
 		t.Errorf("audited the changes %s", got)
 	}
+	if line["reason_given"] != true {
+		t.Errorf("reason_given = %v for a rollback with one", line["reason_given"])
+	}
 	trail.never("mail is down")
+	for _, body := range []string{`{}`, `{"reason":" "}`} {
+		trail = captureAudit(t)
+		if status, _ := hookRequest(t, app, http.MethodPost, url, []byte(body), auth); status != http.StatusNoContent {
+			t.Errorf("a rollback with %s = %d", body, status)
+		}
+		trail.one(map[string]any{"action": "admin.config.rollback", "reason_given": false})
+	}
 
 	if status, _ := hookRequest(t, app, http.MethodPost, url, []byte(`not json`), auth); status != http.StatusBadRequest {
 		t.Errorf("a body that is not JSON = %d", status)
