@@ -18,7 +18,7 @@
     <template v-else-if="status">
       <div v-if="status.failingSince" data-test="mail-failing" role="alert"
         class="p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs/5 text-amber-800 dark:text-amber-200">
-        <p class="font-bold">Email is not going out.</p>
+        <p class="font-bold">The last email did not go out.</p>
         <p class="mt-1">Sending has failed since {{ when(status.failingSince) }}, last at {{ when(status.lastFailedAt) }}. The mail server's answer:</p>
         <p data-test="mail-reason" class="mt-1 font-mono break-words">{{ status.reason }}</p>
       </div>

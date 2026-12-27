@@ -56,7 +56,7 @@ describe('the admin email status', () => {
   it('says since when email fails and why', async () => {
     serve({ [`GET ${STATUS}`]: [[failing, 200]] })
     const { find, text } = await mount()
-    expect(text('mail-failing')).toContain('Email is not going out.')
+    expect(text('mail-failing')).toContain('The last email did not go out.')
     expect(text('mail-reason')).toBe('554 Message rejected: <address>')
     expect(find('mail-ok')).toBeNull()
     expect(find('mail-test-to')).toBeNull()
