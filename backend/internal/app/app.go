@@ -857,12 +857,11 @@ func New(cfg Config) (*App, error) {
 		ExposeHeaders: []string{"mcp-session-id", "mcp-protocol-version"},
 	}))
 	fiberApp.Use(fiberzerolog.New(fiberzerolog.Config{
-		Logger: &zlog.Logger,
+		GetLogger: accessLogger,
 		Fields: []string{
 			"ip",
 			"latency",
 			"method",
-			"path",
 			"error",
 			"status",
 		},

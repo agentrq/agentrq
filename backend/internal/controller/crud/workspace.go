@@ -21,6 +21,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -329,7 +330,7 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 					failing += time.Since(start)
 					failed++
 				}
-				zlog.Warn().Err(err).Str("key", storage.AttachmentKey(m.ID, a.TaskID, a.ID)).
+				zlog.Warn().Err(err).Str("key", svclog.Mark(storage.AttachmentKey(m.ID, a.TaskID, a.ID))).
 					Msg("workspace id reset: a file that could not be copied is left behind")
 			case !ok && storage.Refused(err):
 				refused, refusal = refused+1, err
@@ -369,10 +370,10 @@ func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved [
 				copied = append(copied, a)
 			}
 		case !ok && storage.Refused(err) && storage.RefusalMeansMissing(c.storage, storage.AttachmentPrefix(newID)+"probe") == nil:
-			zlog.Warn().Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
+			zlog.Warn().Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", svclog.Mark(a.ID)).
 				Msg("workspace id reset: a file attached meanwhile, refused by the bucket, is taken for missing")
 		default:
-			zlog.Error().Err(err).Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
+			zlog.Error().Err(err).Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", svclog.Mark(a.ID)).
 				Msg("workspace id reset: a file attached meanwhile was not copied")
 		}
 	}

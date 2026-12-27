@@ -27,6 +27,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
@@ -458,14 +459,7 @@ func (h *handler) oauthRegisterHandler() http.Handler {
 func (h *handler) streamableHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ev := zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("remote", r.RemoteAddr)
-		for k, v := range r.Header {
-			if k == "Authorization" || k == "Cookie" {
-				ev = ev.Str("h_"+strings.ToLower(k), "[REDACTED]")
-				continue
-			}
-			ev = ev.Str("h_"+strings.ToLower(k), strings.Join(v, ", "))
-		}
-		ev.Msg("CoreMCP call")
+		svclog.Headers(ev, r.Header).Msg("CoreMCP call")
 
 		if wantsSetupPage(r) {
 			h.serveSetupPage(w, r)
