@@ -2234,7 +2234,11 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 		return fmt.Errorf("elicitation request %q not found (expired)", requestID)
 	}
 	if placed && action != "cancel" {
-		if closed, _ := ps.closedWith(context.Background(), q.taskID, q.cardID); closed != "" {
+		closed, err := ps.closedWith(context.Background(), q.taskID, q.cardID)
+		if errors.Is(err, entity.ErrNotFound) {
+			closed = ps.closedAtWrite(context.Background(), q.taskID, q.cardID, map[string]any{}) // deleted, or moved
+		}
+		if closed != "" {
 			_ = ps.RespondToElicitation(requestID, "cancel", nil)
 			return &entity.TaskClosedError{Status: closed}
 		}

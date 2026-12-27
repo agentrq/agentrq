@@ -620,7 +620,7 @@ func (ps *WorkspaceServer) settleFromCard(ctx context.Context, call *permissionC
 	t, err := ps.getTask(ctx, taskID)
 	// Not found here is a moved task, whose card can still be written, or one
 	// deleted, perhaps on another server, unheard here.
-	if errors.Is(err, entity.ErrNotFound) && ps.patchMessage(ctx, taskID, cardID, map[string]any{}) {
+	if errors.Is(err, entity.ErrNotFound) && errors.Is(ps.patchMessage(ctx, taskID, cardID, map[string]any{}), entity.ErrNotFound) {
 		ps.refuseCall(ctx, call)
 		return "deleted", true
 	}

@@ -206,8 +206,9 @@ func TestAnAnswerWhoseTaskLeftTheWorkspace(t *testing.T) {
 				}
 				return write(ctx, task, id, metadata)
 			}
-			if err := c.ps.RespondToElicitation(id, "accept", nil); err != nil {
-				t.Fatal(err)
+			var closed *entity.TaskClosedError
+			if err := c.ps.RespondToElicitation(id, "accept", nil); errors.As(err, &closed) != (tc.write != nil) {
+				t.Errorf("the person is told %v", err)
 			}
 			got(t, answer, tc.want)
 			if tc.write == nil {
