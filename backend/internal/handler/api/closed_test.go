@@ -5,8 +5,8 @@
 package api
 
 import (
+	"context"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -17,18 +17,33 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/closedaccounts"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
+type noMarks struct{}
+
+func (noMarks) Read(context.Context) (int64, error) { return 0, nil }
+func (noMarks) Set(context.Context, int64) error    { return nil }
+
 // Every route behind the sign-in is refused a closed account but those named
 // here: a route added tomorrow is closed without anyone saying so.
 func TestEveryRouteIsClosedByDefault(t *testing.T) {
-	if got, want := slices.Sorted(maps.Keys(ownRoutes)), []string{
-		"account:delete", "account:export", "account_settings:read", "auth_user:read", "push_subscription:delete",
-	}; !slices.Equal(got, want) {
-		t.Fatalf("the person's own routes are %v, want %v", got, want)
+	closed := closedaccounts.New(closedaccounts.Params{
+		List:    func(context.Context) ([]int64, error) { return []int64{42}, nil },
+		Marks:   noMarks{},
+		Pages:   []string{"/billing"},
+		Message: "closed here",
+		Open:    []string{"billing:read"},
+
+		NextMark: func() int64 { return 1 },
+	})
+	if err := closed.Changed(context.Background()); err != nil {
+		t.Fatal(err)
 	}
+	// The person's own, which closedaccounts' test holds to these five.
+	ownRoutes := []string{"auth_user:read", "account_settings:read", "account:export", "account:delete", "push_subscription:delete"}
 
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "closed-api-secret", MCPSecret: "closed-mcp-secret"})
 	session, err := tokens.CreateToken(monoflake.ID(42).String(), "a@example.com", "A", "")
@@ -43,12 +58,7 @@ func TestEveryRouteIsClosedByDefault(t *testing.T) {
 		TokenSvc: tokens,
 		PushCtrl: struct{ pushctrl.Controller }{},
 		Sentry:   Sentry{DSN: "https://key@sentry.example.com/1"},
-		Closed: &Closed{
-			Is:      func(userID int64) bool { return userID == 42 },
-			Pages:   []string{"/billing"},
-			Message: "closed here",
-			Open:    []string{"billing:read"},
-		},
+		Closed:   closed,
 		AddOnRoutes: []AddOnRoutes{{AddOn: "billing", Add: func(r fiber.Router) {
 			r.Get("/billing", ok).Name("billing:read")
 			r.Get("/brand-new", ok).Name("brandnew:read")
@@ -73,7 +83,7 @@ func TestEveryRouteIsClosedByDefault(t *testing.T) {
 	refused := 0
 	for _, r := range app.GetRoutes(true) {
 		path, under := cutAPIPrefix(r.Path)
-		if !under || publicRoutes[r.Method+" "+path] || ownRoutes[r.Name] || r.Name == "billing:read" {
+		if !under || publicRoutes[r.Method+" "+path] || slices.Contains(ownRoutes, r.Name) || r.Name == "billing:read" {
 			continue
 		}
 		res, body := do(r.Method, param.ReplaceAllString(r.Path, "1"))

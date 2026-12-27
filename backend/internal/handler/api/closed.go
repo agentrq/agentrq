@@ -6,13 +6,13 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
-	"slices"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
@@ -23,28 +23,16 @@ import (
 // show its page.
 const HeaderAccountState = "X-AgentRQ-Account-State"
 
-// Closed is what the server knows of the closed accounts: see
-// addon.ClosedAccounts for each field.
-type Closed struct {
-	Is func(userID int64) bool
+// ClosedAccounts is what the REST API and the live events ask of the closed
+// accounts: see closedaccounts.Accounts.
+type ClosedAccounts interface {
+	Notice(userID int64) *entity.AccountClosed
+	RefusesRoute(userID int64, route string) *entity.AccountClosed
 	// Watch is closed once the account is.
-	Watch   func(ctx context.Context, userID int64) <-chan struct{}
-	Pages   []string
-	Message string
-	Open    []string
+	Watch(ctx context.Context, userID int64) <-chan struct{}
 }
 
-// ownRoutes are the person's own, open whatever account is closed.
-var ownRoutes = map[string]bool{
-	"auth_user:read":           true,
-	"account_settings:read":    true,
-	"account:export":           true,
-	"account:delete":           true,
-	"push_subscription:delete": true,
-}
-
-// closedMiddleware refuses a closed account every signed-in route but those it
-// keeps: a new route is closed by default. It comes right after
+// closedMiddleware asks about every signed-in route. It comes right after
 // authMiddleware, before anything is looked up.
 func (h *handler) closedMiddleware() fiber.Handler {
 	return func(c fiber.Ctx) error {
@@ -53,11 +41,13 @@ func (h *handler) closedMiddleware() fiber.Handler {
 		if route == nil || route.Name == "" && route.Path == "/*" {
 			return c.Next()
 		}
-		if ownRoutes[route.Name] || route.Name != "" && slices.Contains(h.closed.Open, route.Name) || !h.closed.Is(accountWorkedOn(c)) {
+		no := h.closed.RefusesRoute(accountWorkedOn(c), route.Name)
+		if no == nil {
 			return c.Next()
 		}
 		c.Set(HeaderAccountState, "closed")
-		return c.Status(fiber.StatusForbidden).JSON(h.closed.refusal())
+		c.Set(fiber.HeaderContentType, _mimeJSON)
+		return c.Status(fiber.StatusForbidden).Send(mapper.FromAccountClosedEntityToHTTPResponse(*no))
 	}
 }
 
@@ -66,20 +56,10 @@ func accountWorkedOn(c fiber.Ctx) int64 {
 	return monoflake.IDFromBase62(SignedIn(c).UserID).Int64()
 }
 
-// refusal is the one body a closed account is answered with.
-func (c *Closed) refusal() map[string]any {
-	return map[string]any{"error": map[string]any{
-		"message": c.Message,
-		"code":    http.StatusForbidden,
-		"reason":  "account_closed",
-		"page":    c.Pages[0],
-	}}
-}
-
 // ClosedStreams keeps a closed account from the live events next serves, and
 // ends a stream open when its account closes. With no add-on that closes
 // accounts it is next itself.
-func ClosedStreams(closed *Closed, authn auth.Authenticator, tokens auth.TokenService, next http.Handler) http.Handler {
+func ClosedStreams(closed ClosedAccounts, authn auth.Authenticator, tokens auth.TokenService, next http.Handler) http.Handler {
 	if closed == nil {
 		return next
 	}
@@ -91,11 +71,11 @@ func ClosedStreams(closed *Closed, authn auth.Authenticator, tokens auth.TokenSe
 			return
 		}
 		userID := monoflake.IDFromBase62(who.UserID).Int64()
-		if closed.Is(userID) {
+		if no := closed.Notice(userID); no != nil {
 			w.Header().Set("Content-Type", _mimeJSON)
 			w.Header().Set(HeaderAccountState, "closed")
 			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(closed.refusal())
+			_, _ = w.Write(mapper.FromAccountClosedEntityToHTTPResponse(*no))
 			return
 		}
 		ctx, cancel := context.WithCancel(r.Context())

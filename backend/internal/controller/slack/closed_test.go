@@ -20,8 +20,12 @@ import (
 // 100. Its CRUD and MCP fakes answer nothing, so a call of them fails.
 func closedFixture(t *testing.T) *flowFixture {
 	f := newFlowFixture(t)
-	f.params.Closed = func(userID int64) bool { return userID == 100 }
-	f.params.ClosedMessage = "closed here"
+	f.params.Closed = func(userID int64) *entity.AccountClosed {
+		if userID != 100 {
+			return nil
+		}
+		return &entity.AccountClosed{Message: "closed here"}
+	}
 	return f
 }
 

@@ -53,40 +53,28 @@ func TestAClosedAccountsAgentIsSentNothing(t *testing.T) {
 	}
 }
 
-func TestClosedMiddlewareKeepsOnlyTheConnection(t *testing.T) {
-	closed := true
+// What is refused is answered with the notice's message: a tool as its own
+// answer, so the agent reads it.
+func TestClosedMiddleware(t *testing.T) {
 	reached := ""
-	handle := ClosedMiddleware(func(context.Context) bool { return closed }, "closed here")(
-		func(_ context.Context, method string, _ mcp.Request) (mcp.Result, error) {
-			reached = method
-			return nil, nil
-		})
-	call := func(method string) (mcp.Result, error) {
-		reached = ""
-		return handle(context.Background(), method, nil)
-	}
-	for _, method := range []string{
-		"initialize", "server/discover", "ping", "tools/list", "prompts/list", "logging/setLevel", "resources/unsubscribe",
-		"notifications/initialized", "notifications/claude/channel/permission_request",
-	} {
-		if _, err := call(method); err != nil || reached != method {
-			t.Errorf("%s: %v", method, err)
+	handle := ClosedMiddleware(func(_ context.Context, method string) *entity.AccountClosed {
+		if method == "ping" {
+			return nil
 		}
+		return &entity.AccountClosed{Message: "closed here"}
+	})(func(_ context.Context, method string, _ mcp.Request) (mcp.Result, error) {
+		reached = method
+		return nil, nil
+	})
+	if _, err := handle(context.Background(), "ping", nil); err != nil || reached != "ping" {
+		t.Errorf("let through: %v, reached %q", err, reached)
 	}
-	for _, method := range []string{
-		"resources/list", "resources/read", "resources/templates/list", "resources/subscribe",
-		"subscriptions/listen", "prompts/get", "completion/complete", "something/new",
-	} {
-		if _, err := call(method); err == nil || err.Error() != "closed here" || reached != "" {
-			t.Errorf("%s: %v, reached %q", method, err, reached)
-		}
+	reached = ""
+	if _, err := handle(context.Background(), "resources/read", nil); err == nil || err.Error() != "closed here" || reached != "" {
+		t.Errorf("resources/read: %v, reached %q", err, reached)
 	}
-	res, err := call("tools/call")
+	res, err := handle(context.Background(), "tools/call", nil)
 	if r, _ := res.(*mcp.CallToolResult); err != nil || r == nil || !r.IsError || r.Content[0].(*mcp.TextContent).Text != "closed here" || reached != "" {
 		t.Errorf("tools/call: %+v %v", res, err)
-	}
-	closed = false
-	if _, err := call("tools/call"); err != nil || reached != "tools/call" {
-		t.Errorf("open again: %v", err)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 const closedMessage = "This account is closed."
@@ -100,6 +101,20 @@ func TestAClosedAccountKeepsOnlyWhatIsItsPersons(t *testing.T) {
 	} {
 		if status, body := call(alice, r.method, r.path, r.body); !refusedAsClosed(status, body) {
 			t.Errorf("%s %s: %d %s", r.method, r.path, status, body)
+		}
+	}
+	// However its path is written: the gate goes by the route that answers,
+	// not by the path asked. A redirect to the plain path is gated there.
+	for _, path := range []string{
+		"/WorkSpaces", "/workspaces/", "//workspaces", "/account/settings/%2e%2e/%2e%2e/workspaces",
+		"/closer/billing/%2e%2e/other", "/closer%2fbilling", "/auth/user/../../workspaces",
+	} {
+		if status, body := call(alice, "GET", path, ""); status < http.StatusMultipleChoices && !refusedAsClosed(status, body) &&
+			!strings.HasPrefix(body, `{"accountSettings"`) && !strings.Contains(body, `"id":"`+b62(alice)+`"`) && body != "in" {
+			t.Errorf("GET %s: %d %.200s", path, status, body)
+		}
+		if _, body := call(alice, "GET", path, ""); strings.Contains(body, b62(api)) {
+			t.Errorf("GET %s answered a closed account its workspaces: %.200s", path, body)
 		}
 	}
 	for _, path := range []string{"/account/settings", "/account/export", "/closer/billing"} {
@@ -231,5 +246,53 @@ func TestAClosedAccountsAgentIsRefused(t *testing.T) {
 	c.close(t)
 	if text, refused := create(agent); refused {
 		t.Errorf("open again: %s", text)
+	}
+}
+
+// The account-wide server refuses the same, and neither server lets a new app
+// into a closed account.
+func TestAClosedAccountsAppsAreRefused(t *testing.T) {
+	c := &closer{}
+	s := start(t, Options{AddOns: []addon.AddOn{c.addOn()}})
+	token, err := s.tokens.CreateSupervisorToken(b62(alice), auth.SupervisorResource, "access")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listWorkspaces := func() string {
+		r := httptest.NewRequest("POST", "http://localhost/mcp", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"workspace","arguments":{"action":"list"}}}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	const consent = "?redirect_uri=cursor://callback&response_type=code&state=s&code_challenge=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU&code_challenge_method=S256"
+	authorize := func(path string) (int, string) {
+		r := httptest.NewRequest("GET", "http://localhost"+path+consent, nil)
+		s.SignIn(r, alice)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	pages := []string{"/mcp/oauth2/authorize", "/mcp/workspace/oauth2/authorize"}
+
+	if got := listWorkspaces(); strings.Contains(got, closedMessage) || !strings.Contains(got, `"result"`) {
+		t.Fatalf("open: %s", got)
+	}
+	for _, path := range pages {
+		if status, body := authorize(path); status != http.StatusOK {
+			t.Fatalf("%s, open: %d %.200s", path, status, body)
+		}
+	}
+	c.close(t, alice)
+	if got := listWorkspaces(); !strings.Contains(got, closedMessage) || !strings.Contains(got, `"isError":true`) {
+		t.Errorf("closed: %s", got)
+	}
+	for _, path := range pages {
+		if status, body := authorize(path); status != http.StatusForbidden || strings.TrimSpace(body) != closedMessage {
+			t.Errorf("%s: %d %.200s", path, status, body)
+		}
 	}
 }

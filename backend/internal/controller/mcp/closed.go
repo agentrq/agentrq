@@ -7,50 +7,44 @@ package mcp
 import (
 	"context"
 	"errors"
-	"strings"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
-// What a closed account's agent gets: see addon.ClosedAccounts.
-
-// openMethods are what it still does, connecting and hearing what the server
-// has, beside sending notifications: a permission it asks for is recorded, for
-// its person to answer once the account is open.
-var openMethods = map[string]bool{
-	"initialize":            true,
-	"server/discover":       true,
-	"ping":                  true,
-	"tools/list":            true,
-	"prompts/list":          true,
-	"logging/setLevel":      true,
-	"resources/unsubscribe": true,
+// Closing is the closed accounts, as an MCP server asks of them: see
+// closedaccounts.Accounts.
+type Closing interface {
+	Closed(userID int64) bool
+	RefusesMethod(userID int64, method string) *entity.AccountClosed
 }
 
-// ClosedMiddleware refuses a closed account's agent every other method, saying
-// message. Its connection stays, and a request already open goes on.
-func ClosedMiddleware(closed func(context.Context) bool, message string) mcp.Middleware {
+// ClosedMiddleware answers what refused turns down with its message.
+func ClosedMiddleware(refused func(ctx context.Context, method string) *entity.AccountClosed) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if openMethods[method] || strings.HasPrefix(method, "notifications/") || !closed(ctx) {
+			no := refused(ctx, method)
+			if no == nil {
 				return next(ctx, method, req)
 			}
 			// As a tool's own answer, so the agent reads why.
 			if method == "tools/call" {
-				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: message}}}, nil
+				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: no.Message}}}, nil
 			}
-			return nil, errors.New(message)
+			return nil, errors.New(no.Message)
 		}
 	}
 }
 
-// SetClosed gives the server whether its workspace's account is closed, as it
-// is now. While it is, its agent is sent nothing, is answered nothing by
-// itself, and is refused message. Called before the server is handed out,
-// never after.
-func (ps *WorkspaceServer) SetClosed(closed func() bool, message string) {
-	ps.accountClosed = closed
-	ps.mcpServer.AddReceivingMiddleware(ClosedMiddleware(func(context.Context) bool { return closed() }, message))
+// SetClosed gives the server the closed accounts and its workspace's owner.
+// While that account is closed, its agent is sent nothing, is answered nothing
+// by itself, and is refused. Called before the server is handed out, never
+// after.
+func (ps *WorkspaceServer) SetClosed(c Closing, ownerID int64) {
+	ps.accountClosed = func() bool { return c.Closed(ownerID) }
+	ps.mcpServer.AddReceivingMiddleware(ClosedMiddleware(func(_ context.Context, method string) *entity.AccountClosed {
+		return c.RefusesMethod(ownerID, method)
+	}))
 }
 
 func (ps *WorkspaceServer) closedAccount() bool {

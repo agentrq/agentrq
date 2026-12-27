@@ -772,9 +772,8 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
-		if closing != nil {
-			owner := monoflake.IDFromBase62(workspaceOwner).Int64()
-			srv.SetClosed(func() bool { return closed.Closed(owner) }, closing.Message)
+		if closed != nil {
+			srv.SetClosed(closed, monoflake.IDFromBase62(workspaceOwner).Int64())
 		}
 		if sharedMemory != nil {
 			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
@@ -804,8 +803,7 @@ func New(cfg Config) (*App, error) {
 		TokenKey:      cfg.Auth.SecretsEncryptionKey,
 		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		BaseURL:       cfg.App.BaseURL,
-		Closed:        closed.Closed,
-		ClosedMessage: closedMessage(closing),
+		Closed:        closed.Notice,
 	})
 	if err := slackCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
@@ -932,7 +930,7 @@ func New(cfg Config) (*App, error) {
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
 		AddOns:              addOnSupervisorParts(addOns, taskAgentCtrl.Register),
-		Closed:              mcpClosed(closing, closed),
+		Closed:              coreClosed(closed),
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)
 	}
@@ -948,7 +946,7 @@ func New(cfg Config) (*App, error) {
 		CoreMCPHosts: deployment.CoreMCPHosts(),
 		Deployment:   deployment,
 		Mux:          mux,
-		Closed:       mcpClosed(closing, closed),
+		Closed:       consentClosed(closed),
 	}); err != nil {
 		return nil, fmt.Errorf("mcp handler: %w", err)
 	}
@@ -961,7 +959,7 @@ func New(cfg Config) (*App, error) {
 		clusterState = newClusterStatus(cfg, lease, startedAt, func(ctx context.Context) (entity.ClusterInstances, error) { return cluster.instances(ctx) })
 	}
 
-	closedGate := apiClosed(closing, closed)
+	closedGate := apiClosed(closed)
 
 	// API Handler
 	apiGroup := fiberApp.Group("/api/v1")

@@ -34,6 +34,7 @@ const (
 // that hold none, with why. A new table fails the test below until it is
 // here or DeleteAccount deletes from it.
 var notTheAccounts = map[string]string{
+	"ClosedAccountsMark":      "the server's: one mark, no account",
 	"DeletedFile":             "the files still to remove, by storage key; each goes with its file",
 	"FlatAttachment":          "whose an old attachment is: made nobody's, so no row claims the file again",
 	"RevokedWorkspace":        "what refuses a deleted workspace's tokens; ids only",

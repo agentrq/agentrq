@@ -65,10 +65,9 @@ type Params struct {
 	// TokenOtherKey only opens what TokenKey does not.
 	TokenOtherKey string
 	BaseURL       string
-	// Closed is whether an account is closed: nothing is sent to its channel
-	// and nothing from there is taken, saying ClosedMessage. Nil, none is.
-	Closed        func(userID int64) bool
-	ClosedMessage string
+	// Closed is what a closed account is told: nothing is sent to its channel
+	// and nothing from there is taken. Nil, or answering nil, none is.
+	Closed func(userID int64) *entity.AccountClosed
 }
 
 // ConnectProvider names Slack in the state of a connect.
@@ -161,17 +160,16 @@ type SlackBlockAction struct {
 }
 
 type controller struct {
-	closed        func(userID int64) bool
-	closedMessage string
-	repo          base.Repository
-	slack         slacksvc.Service
-	crud          CRUDRespondToTask
-	mcp           MCPManager
-	pubsub        pubsub.Service
-	tokenSvc      auth.TokenService
-	tokenKey      string
-	otherKey      string
-	baseURL       string
+	closed   func(userID int64) *entity.AccountClosed
+	repo     base.Repository
+	slack    slacksvc.Service
+	crud     CRUDRespondToTask
+	mcp      MCPManager
+	pubsub   pubsub.Service
+	tokenSvc auth.TokenService
+	tokenKey string
+	otherKey string
+	baseURL  string
 	// threads holds, by task id, a channel that closes once the task's thread
 	// is posted, or could not be.
 	threads sync.Map
@@ -184,17 +182,16 @@ func (c *controller) keys() security.Keys {
 // New creates a new Slack controller.
 func New(p Params) Controller {
 	return &controller{
-		closed:        p.Closed,
-		closedMessage: p.ClosedMessage,
-		repo:          p.Repository,
-		slack:         p.SlackSvc,
-		crud:          p.Crud,
-		mcp:           p.MCPManager,
-		pubsub:        p.PubSub,
-		tokenSvc:      p.TokenSvc,
-		tokenKey:      p.TokenKey,
-		otherKey:      p.TokenOtherKey,
-		baseURL:       p.BaseURL,
+		closed:   p.Closed,
+		repo:     p.Repository,
+		slack:    p.SlackSvc,
+		crud:     p.Crud,
+		mcp:      p.MCPManager,
+		pubsub:   p.PubSub,
+		tokenSvc: p.TokenSvc,
+		tokenKey: p.TokenKey,
+		otherKey: p.TokenOtherKey,
+		baseURL:  p.BaseURL,
 	}
 }
 
@@ -778,8 +775,8 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 	if err != nil {
 		return "⚠️ Failed to resolve linked workspace.", true, err
 	}
-	if c.accountClosed(ws.UserID) {
-		return "⚠️ " + c.closedMessage, true, nil
+	if no := c.closedNotice(ws.UserID); no != nil {
+		return "⚠️ " + no.Message, true, nil
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
@@ -887,8 +884,8 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 		return fmt.Errorf("slack: workspace not found: %w", err)
 	}
 	// The card keeps its buttons: what waits is not answered.
-	if c.accountClosed(ws.UserID) {
-		c.answerClosed(ctx, action)
+	if no := c.closedNotice(ws.UserID); no != nil {
+		c.answerClosed(ctx, action, no)
 		return nil
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
@@ -963,8 +960,8 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 		return fmt.Errorf("slack: workspace not found: %w", err)
 	}
 	// The card keeps its buttons: what waits is not answered.
-	if c.accountClosed(ws.UserID) {
-		c.answerClosed(ctx, action)
+	if no := c.closedNotice(ws.UserID); no != nil {
+		c.answerClosed(ctx, action, no)
 		return nil
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
@@ -1102,16 +1099,21 @@ func (c *controller) unanswered(ctx context.Context, action SlackBlockAction, ca
 	}
 }
 
-func (c *controller) accountClosed(userID int64) bool {
-	return c.closed != nil && c.closed(userID)
+func (c *controller) closedNotice(userID int64) *entity.AccountClosed {
+	if c.closed == nil {
+		return nil
+	}
+	return c.closed(userID)
 }
 
+func (c *controller) accountClosed(userID int64) bool { return c.closedNotice(userID) != nil }
+
 // answerClosed tells who pressed a button that the account is closed.
-func (c *controller) answerClosed(ctx context.Context, action SlackBlockAction) {
+func (c *controller) answerClosed(ctx context.Context, action SlackBlockAction, no *entity.AccountClosed) {
 	if action.ResponseURL == "" {
 		return
 	}
-	if err := c.slack.Respond(ctx, action.ResponseURL, action.ThreadTS, "⚠️ "+c.closedMessage); err != nil {
+	if err := c.slack.Respond(ctx, action.ResponseURL, action.ThreadTS, "⚠️ "+no.Message); err != nil {
 		zlog.Warn().Err(err).Msg("[slack] could not answer a press")
 	}
 }

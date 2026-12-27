@@ -46,8 +46,11 @@ type Marks interface {
 // Params are the controller's dependencies.
 type Params struct {
 	// List is the add-on's: the ids of the closed accounts.
-	List  func(ctx context.Context) ([]int64, error)
-	Marks Marks
+	List func(ctx context.Context) ([]int64, error)
+	// Message, Pages and Open are the add-on's too: see addon.ClosedAccounts.
+	Message     string
+	Pages, Open []string
+	Marks       Marks
 	// NextMark is a value no earlier mark had.
 	NextMark func() int64
 	// MarkEvery, ReadEvery, RetryEvery, ReadWait and KeptFor are the defaults

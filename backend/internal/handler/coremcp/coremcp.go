@@ -34,6 +34,13 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
+// ClosedAccounts is what the server and its consent page ask of the closed
+// accounts.
+type ClosedAccounts interface {
+	mcpevent.Closing
+	oauthconsent.Closed
+}
+
 type Params struct {
 	Crud crud.Controller
 	// Pano is the Pano the supervisor reads and writes; Crud's when nil.
@@ -73,13 +80,13 @@ type Params struct {
 	// AddOns are what the add-ons that are on add to the server.
 	AddOns AddOns
 	// Closed are the closed accounts, whose apps are refused; nil, none.
-	Closed *oauthconsent.Closed
+	Closed ClosedAccounts
 }
 
 type Handler interface{}
 
 type handler struct {
-	closed        *oauthconsent.Closed
+	closed        oauthconsent.Closed
 	coremcpServer *WorkspaceServer
 	crud          crud.Controller
 	tokenSvc      auth.TokenService
@@ -682,7 +689,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 			return
 		}
 
-		if h.closed.Refused(w, userID) {
+		if oauthconsent.Refused(w, h.closed, userID) {
 			return
 		}
 

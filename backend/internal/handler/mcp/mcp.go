@@ -93,13 +93,13 @@ type Params struct {
 	Deployment hosts.Deployment
 	Mux        *http.ServeMux
 	// Closed are the closed accounts, which let no app in; nil, none.
-	Closed *oauthconsent.Closed
+	Closed oauthconsent.Closed
 }
 
 type Handler interface{}
 
 type handler struct {
-	closed     *oauthconsent.Closed
+	closed     oauthconsent.Closed
 	mcpManager *mcpctrl.Manager
 	crud       crud.Controller
 	tokenSvc   auth.TokenService
@@ -499,7 +499,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 		http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
 		return oauthconsent.Request{}, "", auth.Identity{}, false
 	}
-	if h.closed.Refused(w, userID) {
+	if oauthconsent.Refused(w, h.closed, userID) {
 		return oauthconsent.Request{}, "", auth.Identity{}, false
 	}
 

@@ -8,26 +8,26 @@ import (
 	"net/http"
 
 	"github.com/mustafaturan/monoflake"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
-// Closed is what the MCP servers are told of the closed accounts: see
-// addon.ClosedAccounts. A nil one closes none.
-type Closed struct {
-	Is      func(userID int64) bool
-	Message string
-}
-
-// Account is whether userID is closed.
-func (c *Closed) Account(userID string) bool {
-	return c != nil && c.Is(monoflake.IDFromBase62(userID).Int64())
+// Closed is the closed accounts, as a consent page asks of them: see
+// closedaccounts.Accounts.
+type Closed interface {
+	Notice(userID int64) *entity.AccountClosed
 }
 
 // Refused answers a closed account's request to let an app in, and reports
-// whether it did.
-func (c *Closed) Refused(w http.ResponseWriter, userID string) bool {
-	if !c.Account(userID) {
+// whether it did. A nil c closes none.
+func Refused(w http.ResponseWriter, c Closed, userID string) bool {
+	if c == nil {
 		return false
 	}
-	http.Error(w, c.Message, http.StatusForbidden)
+	no := c.Notice(monoflake.IDFromBase62(userID).Int64())
+	if no == nil {
+		return false
+	}
+	http.Error(w, no.Message, http.StatusForbidden)
 	return true
 }

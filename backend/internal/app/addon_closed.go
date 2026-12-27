@@ -6,36 +6,37 @@ package app
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/closedaccounts"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
+	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
 	"github.com/agentrq/agentrq/backend/internal/repository/closedmarks"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 )
 
-// checkAddOnClosed refuses an add-on's ClosedAccounts that would leave a
-// closed account with nowhere to go, or a second one.
+// closedParams are c's, as the controller takes them.
+func closedParams(c *addon.ClosedAccounts) closedaccounts.Params {
+	return closedaccounts.Params{List: c.List, Message: c.Message, Pages: c.Pages, Open: c.Open}
+}
+
+// checkAddOnClosed asks the controller whether an add-on's ClosedAccounts can
+// stand.
 func checkAddOnClosed(name string, c *addon.ClosedAccounts, before []builtAddOn) error {
 	if c == nil {
 		return nil
 	}
-	if c.List == nil || c.Message == "" || len(c.Pages) == 0 {
-		return fmt.Errorf("add-on %s: ClosedAccounts needs List, Message and Pages", name)
-	}
-	for _, p := range c.Pages {
-		if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") {
-			return fmt.Errorf("add-on %s: ClosedAccounts names the page %q, which is not a path of the web app", name, p)
-		}
-	}
+	first := ""
 	for _, b := range before {
 		if b.parts.ClosedAccounts != nil {
-			return fmt.Errorf("add-on %s: %s closes accounts already", name, b.name)
+			first = b.name
 		}
+	}
+	if err := closedaccounts.Check(closedParams(c), first); err != nil {
+		return fmt.Errorf("add-on %s: %w", name, err)
 	}
 	return nil
 }
@@ -56,34 +57,34 @@ func newClosedAccounts(c *addon.ClosedAccounts, db dbconn.DBConn, ids idgen.Serv
 	if c == nil {
 		return nil
 	}
-	p := closedaccounts.Params{List: c.List, Marks: closedmarks.New(db), NextMark: ids.NextID}
+	p := closedParams(c)
+	p.Marks, p.NextMark = closedmarks.New(db), ids.NextID
 	if inTest {
 		p.MarkEvery, p.ReadEvery = 20*time.Millisecond, 100*time.Millisecond
 	}
 	return closedaccounts.New(p)
 }
 
-// apiClosed is what the REST handler and the live events are told of c; nil
-// without it.
-func apiClosed(c *addon.ClosedAccounts, held *closedaccounts.Accounts) *handlerapi.Closed {
+// Each of these is the closed accounts as one server asks of them, and no
+// value at all, rather than a nil one, where none are closed.
+
+func apiClosed(c *closedaccounts.Accounts) handlerapi.ClosedAccounts {
 	if c == nil {
 		return nil
 	}
-	return &handlerapi.Closed{Is: held.Closed, Watch: held.Watch, Pages: c.Pages, Message: c.Message, Open: c.Open}
+	return c
 }
 
-// mcpClosed is what the MCP servers' handlers are told of c; nil without it.
-func mcpClosed(c *addon.ClosedAccounts, held *closedaccounts.Accounts) *oauthconsent.Closed {
+func coreClosed(c *closedaccounts.Accounts) handlercoremcp.ClosedAccounts {
 	if c == nil {
 		return nil
 	}
-	return &oauthconsent.Closed{Is: held.Closed, Message: c.Message}
+	return c
 }
 
-// closedMessage is what a closed account is told; empty without c.
-func closedMessage(c *addon.ClosedAccounts) string {
+func consentClosed(c *closedaccounts.Accounts) oauthconsent.Closed {
 	if c == nil {
-		return ""
+		return nil
 	}
-	return c.Message
+	return c
 }
