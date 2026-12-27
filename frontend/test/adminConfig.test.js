@@ -45,6 +45,8 @@ function serve(replies) {
     if (url === '/admin/v1/license') return Promise.resolve(new Response(JSON.stringify({ status: 'notNeeded' }), { status: 200 }))
     // Cluster mode is off here; its tab has tests of its own.
     if (url === '/admin/v1/cluster') return Promise.resolve(new Response(JSON.stringify({ error: 'Not Found' }), { status: 404 }))
+    // The SMTP tab's delivery status has tests of its own.
+    if (url === '/admin/v1/email' && !replies[`GET ${url}`]) return Promise.resolve(new Response(JSON.stringify({ setUp: false }), { status: 200 }))
     seen.push({ url, init })
     const key = `${init.method || 'GET'} ${url}`
     const [body, status] = replies[key]?.shift() ?? [{ error: { message: 'not found' } }, 404]
@@ -1057,6 +1059,14 @@ describe('AdminConfigView', () => {
   it('goes to the sign-in once the admin session has ended', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ error: 'admin session required' }, 401]] })
     await mount()
+    expect(replace).toHaveBeenCalledWith('/admin/login')
+  })
+
+  it('goes there too when reading how email stands finds it ended', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], 'GET /admin/v1/email': [[{ error: 'admin session required' }, 401]] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    await settle()
     expect(replace).toHaveBeenCalledWith('/admin/login')
   })
 

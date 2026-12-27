@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -48,6 +50,9 @@ type (
 
 		smtpEnabled bool
 		keptOut     func(ctx context.Context, userID int64) bool
+		retryDelays []time.Duration
+		// waiting is the emails held to be sent again.
+		waiting atomic.Int64
 	}
 )
 
@@ -71,6 +76,7 @@ func New(p Params) (Controller, error) {
 
 		smtpEnabled: p.SMTPEnabled,
 		keptOut:     p.KeptOut,
+		retryDelays: retryDelays,
 	}
 
 	// Add workers for email queue
