@@ -25,6 +25,10 @@ const (
 	maxFrame   = 1 << 20
 )
 
+// keepalive is what each ping carries and its pong carries back, which tells an
+// answer from a pong nobody asked for.
+const keepalive = "agentrqd"
+
 // SendQueue is how many frames may be waiting to go out.
 //
 // Bounded, and that bound is the whole point. A terminal producing more than
@@ -47,11 +51,17 @@ type Conn struct {
 
 	closeOnce sync.Once
 	closeErr  error
+
+	pingEvery time.Duration
 }
 
 // NewConn wraps an open socket.
 func NewConn(ws *websocket.Conn) *Conn {
-	c := &Conn{ws: ws, out: make(chan []byte, SendQueue), done: make(chan struct{})}
+	return newConn(ws, pingPeriod)
+}
+
+func newConn(ws *websocket.Conn, pingEvery time.Duration) *Conn {
+	c := &Conn{ws: ws, out: make(chan []byte, SendQueue), done: make(chan struct{}), pingEvery: pingEvery}
 	go c.write()
 	return c
 }
@@ -130,7 +140,7 @@ func (c *Conn) Close() error {
 
 // write is the single writer.
 func (c *Conn) write() {
-	ping := time.NewTicker(pingPeriod)
+	ping := time.NewTicker(c.pingEvery)
 	defer ping.Stop()
 	for {
 		select {
@@ -147,7 +157,7 @@ func (c *Conn) write() {
 			// into a connection that eventually fails, rather than one that
 			// stays open forever on both sides.
 			_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
-			if err := c.ws.WriteMessage(websocket.PingMessage, nil); err != nil {
+			if err := c.ws.WriteMessage(websocket.PingMessage, []byte(keepalive)); err != nil {
 				_ = c.Close()
 				return
 			}

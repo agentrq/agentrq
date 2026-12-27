@@ -66,6 +66,13 @@ describe('downloadAttachment', () => {
     expect(clicked).toEqual([{ href: links.fallback, download: 'r.pdf', target: '_blank', rel: 'noopener noreferrer', attached: true }])
   })
 
+  it('follows nothing when the file is gone', async () => {
+    const fetchImpl = vi.fn(() => Promise.resolve({ ok: false, status: 404 }))
+    const saved = await downloadAttachment({ id: 'a1', filename: 'r.pdf' }, links, { fetchImpl, urls, schedule })
+    expect(saved).toBeNull()
+    expect(clicked).toEqual([])
+  })
+
   it('follows the signed-in route in place when that is all there is and the read fails', async () => {
     const fetchImpl = vi.fn(() => Promise.reject(new Error('offline')))
     await downloadAttachment({ id: 'a1', filename: 'r.pdf' }, { source: links.source, fallback: links.source }, { fetchImpl, urls, schedule })

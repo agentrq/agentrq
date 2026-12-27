@@ -365,7 +365,7 @@ func TestPanoRepository_DocTaskLinks(t *testing.T) {
 	}
 
 	// A deleted task drops out of the doc's tasks, and its links go with it.
-	if err := r.DeleteTask(ctx, 7, 32, skUser); err != nil {
+	if _, err := r.DeleteTask(ctx, 7, 32, skUser); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := r.ListPanoDocTasks(ctx, skUser, []int64{1}); len(got) != 1 || got[0].TaskID != 31 {
