@@ -415,7 +415,8 @@ PublicRoutes: func(r fiber.Router) { // under /api/v1/public/addons/notes
   `c.BodyRaw()`, before the route does anything, and expect a request twice.
 - Nothing of a session reaches it: cookies are removed, `h.UserID(c)` is empty,
   and no scope or name is asked of the route. `Authorization` is left as the
-  sender's own, and removed when it holds a token of this server's.
+  sender's own, and removed when it holds the root access token, or a session,
+  agent or admin token of this server's.
 - Its answer starts no session: any `Set-Cookie` is removed.
 - A body over 1 MiB is refused with 413, and one with a `Content-Encoding`
   with 415. A sender has 30 s to send the body (408). The server's rate limits

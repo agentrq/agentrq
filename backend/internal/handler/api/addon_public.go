@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp"
 
 	"github.com/agentrq/agentrq/backend/audit"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -86,8 +87,12 @@ func (h *handler) publicRequest(c fiber.Ctx) (err error) {
 	if len(c.Request().Body()) > _maxPublicBody {
 		return publicRefusal(c, fiber.StatusRequestEntityTooLarge, _bodyTooLarge)
 	}
+	// What the earlier middleware set on the answer, kept over a panic.
+	before := &fasthttp.ResponseHeader{}
+	c.Response().Header.CopyTo(before)
 	defer func() {
 		if v := recover(); v != nil {
+			before.CopyTo(&c.Response().Header)
 			err = publicPanic(c, v)
 		}
 		c.Response().Header.Del(fiber.HeaderSetCookie)
@@ -97,16 +102,21 @@ func (h *handler) publicRequest(c fiber.Ctx) (err error) {
 }
 
 // ownCredential is whether an Authorization value holds a token this server
-// takes: the root access token, or one it signed. Any other is the sender's
-// own, and the route reads it.
+// takes: the root access token, or a session, refresh, agent or admin token it
+// signed. Any other is the sender's own, and the route reads it.
 func (h *handler) ownCredential(value string) bool {
 	fields := strings.Fields(value)
 	if len(fields) == 0 {
 		return false
 	}
 	token := fields[len(fields)-1]
-	if h.rootToken != "" && security.SecureCompare(token, h.rootToken) {
-		return true
+	if h.rootToken != "" {
+		if security.SecureCompare(token, h.rootToken) {
+			return true
+		}
+		if _, err := h.adminTokenClaims(token); err == nil {
+			return true
+		}
 	}
 	if _, err := h.tokenSvc.ValidateSessionToken(token); err == nil {
 		return true

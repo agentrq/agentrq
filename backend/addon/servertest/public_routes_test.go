@@ -48,6 +48,7 @@ func outsideAddOn() addon.AddOn {
 						return c.SendString("ok")
 					})
 					r.Post("/panic", func(c fiber.Ctx) error {
+						c.Set(fiber.HeaderContentEncoding, "gzip")
 						c.Cookie(&fiber.Cookie{Name: "at", Value: "planted"})
 						panic("cannot take " + string(c.BodyRaw()) + " " + c.Get("X-Signature"))
 					})
@@ -232,6 +233,10 @@ func TestAPublicRouteThatPanicsAnswers500(t *testing.T) {
 	if got := w.Header().Values("Set-Cookie"); len(got) != 0 {
 		t.Errorf("the answer sets %q", got)
 	}
+	// Of the route's headers, none; of those set before it, all.
+	if w.Header().Get("Content-Encoding") != "" || w.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("the headers: %v", w.Header())
+	}
 	// Go's own error quotes nothing of the request, and is kept.
 	if w := sendPublic(s, "POST", publicBase+"/fault", ""); w.Code != http.StatusInternalServerError {
 		t.Errorf("a fault: %d %s", w.Code, w.Body)
@@ -254,10 +259,11 @@ func TestAPublicRouteThatPanicsAnswers500(t *testing.T) {
 }
 
 func TestAPublicRouteReadsNoTokenOfTheServers(t *testing.T) {
-	s := start(t, Options{
-		AddOns: []addon.AddOn{outsideAddOn()},
-		Config: map[string]string{"auth": "{rootLoginEnabled: true, rootAccessToken: servertest-root-token-0123456789}"},
-	})
+	s := start(t, Options{AddOns: []addon.AddOn{outsideAddOn()}})
+	// Signs the superadmin in, for its token.
+	if status, body := s.CallAdmin("GET", "/session", ""); status != http.StatusOK {
+		t.Fatalf("admin session: %d %s", status, body)
+	}
 	signedIn := httptest.NewRequest("GET", "http://localhost/", nil)
 	s.SignIn(signedIn, alice)
 	at, err := signedIn.Cookie("at")
@@ -267,11 +273,12 @@ func TestAPublicRouteReadsNoTokenOfTheServers(t *testing.T) {
 	agent, err := s.tokens.CreateMCPToken(b62(alice), b62(alice), "access")
 	s.must(err)
 	for name, value := range map[string]string{
+		"an admin's":     "Bearer " + s.admin,
 		"a session":      "Bearer " + at.Value,
 		"a bare session": at.Value,
 		"a refresh":      "bearer " + refresh,
 		"an agent's":     "Bearer " + agent,
-		"root's token":   "Bearer servertest-root-token-0123456789",
+		"root's token":   "Bearer " + superadminToken,
 	} {
 		w := sendPublic(s, "POST", publicBase+"/events", "", "Authorization", value)
 		if got := w.Header().Get("X-Signature"); w.Code != http.StatusOK || got != "" {
