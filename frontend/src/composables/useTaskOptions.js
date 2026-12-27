@@ -91,6 +91,12 @@ export function useTaskOptions() {
    * it was. One they cannot say is shown "As saved".
    */
   function parseCronToUI(cron, missedAt = '') {
+    if (!cron) {
+      scheduleType.value = 'none'
+      saved.value = savedMissedAt = cronSchedule.value = ''
+      savedDate = null
+      return
+    }
     const parts = cron.split(' ')
     saved.value = cron
     savedDate = null

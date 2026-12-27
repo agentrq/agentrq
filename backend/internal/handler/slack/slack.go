@@ -185,6 +185,7 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 			action := slackctrl.SlackBlockAction{
 				ActionID:  act.ActionID,
 				Value:     act.Value,
+				BlockID:   act.BlockID,
 				ChannelID: interaction.Channel.ID,
 				MessageTS: interaction.Message.Ts,
 				ThreadTS:  interaction.Message.ThreadTs,
@@ -349,6 +350,7 @@ type interaction struct {
 	Actions     []struct {
 		ActionID string `json:"action_id"`
 		Value    string `json:"value"`
+		BlockID  string `json:"block_id"`
 	} `json:"actions"`
 }
 

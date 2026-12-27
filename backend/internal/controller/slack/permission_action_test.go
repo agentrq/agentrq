@@ -34,6 +34,8 @@ func TestHandleMCPPermissionAnswersTheRequestOfItsButton(t *testing.T) {
 			t.Run(requestID+" "+behavior, func(t *testing.T) {
 				f := newFlowFixture(t)
 				f.expectPermissionLookups(t)
+				// The card is not found: the message says the answer alone.
+				f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(nil, nil)
 				mcp := &mockMCP{}
 				c := f.controller()
 				c.mcp = mcp
@@ -59,6 +61,8 @@ func TestHandleMCPPermissionAnswersTheCardOfItsButton(t *testing.T) {
 	for _, behavior := range []string{"allow", "deny"} {
 		f := newFlowFixture(t)
 		f.expectPermissionLookups(t)
+		f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return([]model.Message{{ID: math.MaxInt64, Metadata: metaJSON(map[string]any{
+			"type": "permission_request", "toolName": "Bash", "inputPreview": `{"command":"ls"}`})}}, nil)
 		mcp := &mockMCP{}
 		c := f.controller()
 		c.mcp = mcp
@@ -74,6 +78,10 @@ func TestHandleMCPPermissionAnswersTheCardOfItsButton(t *testing.T) {
 		if got := mcp.capturedVerdict; got == nil || got.PermissionVerdict != want {
 			t.Errorf("verdict = %+v, want %+v", got, want)
 		}
+		if len(f.slack.updates) != 1 || !strings.HasPrefix(f.slack.updates[0], "C1/5.5 "+askedLs) || !strings.HasSuffix(f.slack.updates[0], " by <@U_REVIEWER>") ||
+			strings.Contains(f.slack.updates[0], "task_permission") {
+			t.Errorf("updates = %v, want what was asked, its answer and no buttons", f.slack.updates)
+		}
 	}
 }
 
@@ -81,11 +89,12 @@ func TestHandleMCPPermissionAnswersTheCardOfItsButton(t *testing.T) {
 // card for an answer.
 func postedButton(t *testing.T, card int64, behavior string) (id, value string) {
 	t.Helper()
-	b, err := json.Marshal(slacksvc.BuildPermissionRequestBlocks(monoflake.ID(42).String(), monoflake.ID(9).String(), monoflake.ID(card).String(), "bash"))
+	b, err := json.Marshal((&controller{}).permissionBlocks(42, 9, card, map[string]any{"toolName": "Bash", "inputPreview": `{"command":"ls"}`}, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var blocks []struct {
+		BlockID  string `json:"block_id"`
 		Elements []struct {
 			ActionID string `json:"action_id"`
 			Value    string `json:"value"`
@@ -97,6 +106,9 @@ func postedButton(t *testing.T, card int64, behavior string) (id, value string) 
 	for _, block := range blocks {
 		for _, e := range block.Elements {
 			if strings.HasSuffix(e.ActionID, ":"+behavior) {
+				if block.BlockID != slacksvc.InputShown {
+					t.Errorf("block_id = %q", block.BlockID)
+				}
 				return e.ActionID, e.Value
 			}
 		}
@@ -137,7 +149,7 @@ func TestARequestAskedAsItsTaskIsPostedGetsItsButtons(t *testing.T) {
 		var thread *model.SlackTaskThread
 		f.repo.EXPECT().SystemGetTask(gomock.Any(), int64(9)).Return(model.Task{ID: 9, WorkspaceID: 42}, nil).Times(2)
 		f.repo.EXPECT().SystemGetMessage(gomock.Any(), int64(5)).Return(model.Message{ID: 5, TaskID: 9, Sender: "agent",
-			Metadata: metaJSON(map[string]any{"type": "permission_request", "status": "pending", "requestId": "R1"})}, nil)
+			Metadata: metaJSON(map[string]any{"type": "permission_request", "status": "pending", "requestId": "R1", "toolName": "Bash", "inputPreview": `{"command":"ls"}`})}, nil)
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil).AnyTimes()
 		f.repo.EXPECT().UpsertSlackTaskThread(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, saved model.SlackTaskThread) error {
 			thread = &saved
@@ -171,5 +183,89 @@ func TestSettledLabelOfAStoppedAllow(t *testing.T) {
 	card := map[string]any{"status": "deny", "taskClosed": "stopped", "decided_in_slack": true, "slack_user_id": "U1"}
 	if got := settledLabel(card); got != "❌ Denied: the task was stopped." {
 		t.Errorf("says %q", got)
+	}
+}
+
+// postedText is a permission request as Slack gets it: one line per block, code
+// between ⟦⟧, a link button with its address.
+func postedText(t *testing.T, tool, description, preview string) string {
+	t.Helper()
+	b, err := json.Marshal((&controller{baseURL: "https://x"}).permissionBlocks(42, 9, 5, map[string]any{
+		"toolName": tool, "description": description, "inputPreview": preview}, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var blocks []struct {
+		Type     string
+		Text     struct{ Type, Text string }
+		Elements []struct {
+			Type     string
+			Text     any
+			ActionID string `json:"action_id"`
+			URL      string
+			Value    string
+			Elements []struct{ Type, Text string }
+		}
+	}
+	if err := json.Unmarshal(b, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, block := range blocks {
+		line := block.Text.Text
+		if line != "" && block.Text.Type != "plain_text" {
+			t.Errorf("%q is %s: Slack would read marks in it", line, block.Text.Type)
+		}
+		for _, e := range block.Elements {
+			switch {
+			case e.Type == "rich_text_preformatted":
+				for _, x := range e.Elements {
+					line += x.Type + "⟦" + x.Text + "⟧"
+				}
+			case e.Type == "button":
+				line += "[" + e.ActionID + " " + e.Value + e.URL + "]"
+			case e.Type == "plain_text":
+				line += e.Text.(string)
+			default:
+				t.Errorf("an element of type %s", e.Type)
+			}
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
+const (
+	allowButton = "[task_permission:0000000000g:00000000009:00000000005:allow card]"
+	denyButton  = "[task_permission:0000000000g:00000000009:00000000005:deny card]"
+	openLink    = "[open_in_agentrq https://x/workspaces/0000000000g/tasks/00000000009]"
+	notWhole    = "⚠️ This is not all of it. Open the task to read the rest before you allow it."
+	noInput     = "⚠️ The agent did not send what it will do. Open the task to decide."
+)
+
+// The person who presses Allow reads what will run, as it was sent.
+func TestPermissionBlocksShowTheInput(t *testing.T) {
+	long := strings.Repeat("a", 3000)
+	for name, tt := range map[string]struct{ tool, description, preview, want string }{
+		"a command": {"Bash", "Lists *files*", `{"command":"ls ` + "```" + ` <!here> :tada: &amp;"}`,
+			"🔧 Tool call request: Bash\nCommand\ntext⟦ls ``` <!here> :tada: &amp;⟧\nThe agent's own words: Lists *files*\n" + allowButton + denyButton},
+		"an edit": {"Edit", "", `{"file_path":"a.go","new_string":"x"}`,
+			"🔧 Tool call request: Edit\nFile\ntext⟦a.go⟧\nOther arguments\ntext⟦new_string: \"x\"⟧\n" + allowButton + denyButton},
+		"an unknown tool": {"<b>", "", `{"n":1}`,
+			"🔧 Tool call request: <b>\nArguments\ntext⟦n: 1⟧\n" + allowButton + denyButton},
+		"too long": {"Bash", "", `{"command":"` + long + `END"}`,
+			"🔧 Tool call request: Bash\nCommand\ntext⟦" + long[:560] + "\n… 1,883 more characters …\n" + long[:557] + "END⟧\n" + notWhole + "\n" + denyButton + openLink},
+		"too long an argument": {"Write", "", `{"file_path":"a","content":"` + long + `"}`,
+			"🔧 Tool call request: Write\nFile\ntext⟦a⟧\nOther arguments\ntext⟦content: \"" + long[:550] + "\n… 1,891 more characters …\n" + long[:559] + "\"⟧\n" + notWhole + "\n" + denyButton + openLink},
+		"cut by its agent": {"Bash", "Cleans up", `{"command":"rm -rf /…`,
+			"🔧 Tool call request: Bash\nInput\ntext⟦{\"command\":\"rm -rf /…⟧\n" + notWhole + "\nThe agent's own words: Cleans up\n" + denyButton + openLink},
+		"nothing sent": {"Bash", "Cleans up", `{}`,
+			"🔧 Tool call request: Bash\n" + noInput + "\nThe agent's own words: Cleans up\n" + denyButton + openLink},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := postedText(t, tt.tool, tt.description, tt.preview); got != tt.want {
+				t.Errorf("got\n%s\nwant\n%s", got, tt.want)
+			}
+		})
 	}
 }

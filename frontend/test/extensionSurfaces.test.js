@@ -455,3 +455,36 @@ describe('invokeQuietly', () => {
     expect(await surfaces.invokeQuietly({}, {})).toEqual({ ok: false, reason: '' });
   });
 });
+
+describe('a draw that answers after the screen moved on', () => {
+  const held = () => {
+    let answer;
+    const promise = new Promise((resolve, reject) => { answer = { resolve, reject }; });
+    return { promise, ...answer };
+  };
+
+  it('is not shown once dismissed', async () => {
+    const late = held();
+    const surfaces = useExtensionSurfaces({ bridge: fakeBridge({ invoke: vi.fn(() => late.promise) }) });
+    const drawing = surfaces.invoke({ owner: 'a', id: 'b' }, {});
+    surfaces.dismiss();
+    expect(surfaces.busy.value).toBe(false);
+    late.resolve({ ok: true, view: view() });
+    await drawing;
+    expect(surfaces.panel.value).toBeNull();
+  });
+
+  it('neither replaces the newer draw nor says its own failure over it', async () => {
+    const late = held();
+    const invoke = vi.fn()
+      .mockImplementationOnce(() => late.promise)
+      .mockImplementationOnce(async () => ({ ok: true, view: view({ title: 'Newer' }) }));
+    const surfaces = useExtensionSurfaces({ bridge: fakeBridge({ invoke }) });
+    const older = surfaces.invoke({ owner: 'a', id: 'b' }, {});
+    await surfaces.invoke({ owner: 'a', id: 'b' }, {});
+    late.reject(new Error('gone'));
+    await older;
+    expect(surfaces.panel.value.title).toBe('Newer');
+    expect(surfaces.error.value).toBe('');
+  });
+});

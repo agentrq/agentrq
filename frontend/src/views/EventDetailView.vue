@@ -31,7 +31,7 @@ import SegmentedControl from '../components/SegmentedControl.vue'
 
 const route = useRoute()
 const router = useRouter()
-const { notifyError, notifySuccess } = useToasts()
+const { notifyError, notifySuccess, notifyInfo } = useToasts()
 const workspaceStore = useWorkspaceStore()
 const saveKeys = submitHint(usesCommandKey())
 
@@ -158,6 +158,27 @@ function startEditTrigger(t) {
 function closeTriggerForm() {
   showNewTrigger.value = false
   editingTriggerId.value = null
+}
+
+// The trigger being edited as it is saved now, so the form sends only what was
+// changed in it.
+async function readTrigger() {
+  const data = await fetchEventTriggers(eventId)
+  const trigger = (data.eventTriggers ?? []).find((t) => t.id === editingTriggerId.value) ?? null
+  return { trigger, keeps: !!data.updatesKeepOmitted }
+}
+
+// Nothing to write: the list still takes what changed elsewhere.
+function triggerUnchanged() {
+  closeTriggerForm()
+  notifyInfo('No changes to save')
+  loadTriggers({ quiet: true })
+}
+
+function triggerGone() {
+  closeTriggerForm()
+  notifyError('This trigger was deleted somewhere else')
+  loadTriggers({ quiet: true })
 }
 
 async function handleSubmitTrigger(payload) {
@@ -379,7 +400,8 @@ const SECTION_HELP = 'text-xs text-gray-500 dark:text-zinc-400 mt-0.5'
         </TriggerRows>
         <EventTriggerForm v-if="showNewTrigger || editingTrigger" :key="editingTriggerId ?? 'new'" :trigger="editingTrigger"
           :workspaces="triggerWorkspaces" :sources="sources" :events="allEvents"
-          :busy="submittingTrigger" @submit="handleSubmitTrigger" @cancel="closeTriggerForm" />
+          :busy="submittingTrigger" :read="readTrigger" @submit="handleSubmitTrigger" @cancel="closeTriggerForm"
+          @unchanged="triggerUnchanged" @gone="triggerGone" />
       </template>
 
       <!-- Runs: what the event made each time it fired -->

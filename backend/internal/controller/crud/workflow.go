@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -33,6 +34,7 @@ type WorkflowStepController interface {
 	CreateWorkflowStep(ctx context.Context, req entity.CreateWorkflowStepRequest) (*entity.CreateWorkflowStepResponse, error)
 	ListWorkflowSteps(ctx context.Context, req entity.ListWorkflowStepsRequest) (*entity.ListWorkflowStepsResponse, error)
 	DeleteWorkflowStep(ctx context.Context, req entity.DeleteWorkflowStepRequest) error
+	UpdateWorkflowStep(ctx context.Context, req entity.UpdateWorkflowStepRequest) (*entity.UpdateWorkflowStepResponse, error)
 	ListTasksFromWorkflow(ctx context.Context, req entity.ListTasksFromWorkflowRequest) (*entity.ListTasksFromWorkflowResponse, error)
 }
 
@@ -231,14 +233,6 @@ func (c *controller) CreateWorkflowStep(ctx context.Context, req entity.CreateWo
 		}
 	}
 
-	existing, err := c.repository.ListWorkflowStepsByWorkflow(ctx, req.WorkflowID, uid)
-	if err != nil {
-		return nil, err
-	}
-	if wouldCreateCycle(existing, req.EventID, req.EmitEventID) {
-		return nil, ErrWorkflowCycle
-	}
-
 	now := time.Now()
 	m := model.WorkflowStep{
 		ID:               c.idgen.NextID(),
@@ -255,7 +249,14 @@ func (c *controller) CreateWorkflowStep(ctx context.Context, req entity.CreateWo
 		AllowAllCommands: req.AllowAllCommands,
 	}
 
-	created, err := c.repository.CreateWorkflowStep(ctx, m)
+	created, err := c.repository.CreateWorkflowStep(ctx, m, func(steps []model.WorkflowStep) error {
+		// Against the steps as they are now: two saves at once would each
+		// pass against ones read before.
+		if wouldCreateCycle(steps, m.EventID, m.EmitEventID) {
+			return ErrWorkflowCycle
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +285,124 @@ func (c *controller) DeleteWorkflowStep(ctx context.Context, req entity.DeleteWo
 	}
 	auditOwnedWrite(ctx, audit.AccountWorkflowStepDelete, uid).Str("workflow_step_id", monoflake.ID(req.ID).String()).Msg("workflow step deleted")
 	return nil
+}
+
+// UpdateWorkflowStep writes over a step what the request names of it, and
+// holds the result to what a new step is held to.
+func (c *controller) UpdateWorkflowStep(ctx context.Context, req entity.UpdateWorkflowStepRequest) (*entity.UpdateWorkflowStepResponse, error) {
+	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	if uid == 0 {
+		return nil, fmt.Errorf("invalid userID")
+	}
+
+	steps, err := c.repository.ListWorkflowStepsByWorkflow(ctx, req.WorkflowID, uid)
+	if err != nil {
+		return nil, err
+	}
+	at := slices.IndexFunc(steps, func(s model.WorkflowStep) bool { return s.ID == req.ID })
+	if at < 0 {
+		return nil, entity.ErrNotFound
+	}
+	prev := steps[at]
+
+	s := prev
+	setUnless(req.WorkspaceID == nil, &s.WorkspaceID, valueOf(req.WorkspaceID))
+	setUnless(req.EmitEventID == nil, &s.EmitEventID, valueOf(req.EmitEventID))
+	setUnless(req.Title == nil, &s.Title, valueOf(req.Title))
+	setUnless(req.Body == nil, &s.Body, valueOf(req.Body))
+	setUnless(req.Assignee == nil, &s.Assignee, valueOf(req.Assignee))
+	moved := s.WorkspaceID != prev.WorkspaceID
+	// Allow-all was given for a workspace and an agent's task.
+	setUnless(req.AllowAllCommands == nil && !moved && s.Assignee == prev.Assignee, &s.AllowAllCommands, valueOf(req.AllowAllCommands))
+
+	if s.Title == "" {
+		return nil, entity.ErrTitleRequired
+	}
+	if req.Assignee != nil && !validAssignee(s.Assignee) {
+		return nil, entity.ErrInvalidAssignee
+	}
+	if moved {
+		if err := c.checkActionWorkspace(ctx, s.WorkspaceID, uid); err != nil {
+			return nil, err
+		}
+	}
+	// One the person turned on there stays on through an edit of the rest.
+	if s.AllowAllCommands && (!prev.AllowAllCommands || moved) {
+		if err := c.refuseAllowAll(ctx, s.WorkspaceID, uid); err != nil {
+			return nil, err
+		}
+	}
+	fires := s.EmitEventID != prev.EmitEventID && s.EmitEventID != 0
+	if fires {
+		if _, err := c.repository.GetEvent(ctx, s.EmitEventID, uid); err != nil {
+			return nil, notFoundAs("emit event", err)
+		}
+	}
+
+	updated, err := c.repository.UpdateWorkflowStep(ctx, s, func(now model.WorkflowStep, others []model.WorkflowStep) ([]string, error) {
+		// Against the others as they are now: two changes at once would
+		// each pass against the ones read before.
+		if fires && wouldCreateCycle(others, s.EventID, s.EmitEventID) {
+			return nil, ErrWorkflowCycle
+		}
+		columns := changedStep(prev, s)
+		// Moved from where it is now, not only from where it was read, it
+		// takes no allow-all along.
+		if slices.Contains(columns, "WorkspaceID") && now.WorkspaceID != s.WorkspaceID && !slices.Contains(columns, "AllowAllCommands") {
+			columns = append(columns, "AllowAllCommands")
+		}
+		// Handed over from whoever has it now, not only from whoever had it
+		// when read, it takes no allow-all along.
+		if slices.Contains(columns, "Assignee") && now.Assignee != s.Assignee && !slices.Contains(columns, "AllowAllCommands") {
+			columns = append(columns, "AllowAllCommands")
+		}
+		// Turned on, it is for the workspace and assignee it was turned on for.
+		if s.AllowAllCommands && !prev.AllowAllCommands {
+			for _, column := range []string{"WorkspaceID", "Assignee"} {
+				if !slices.Contains(columns, column) {
+					columns = append(columns, column)
+				}
+			}
+		}
+		return columns, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	auditOwnedWrite(ctx, audit.AccountWorkflowStepUpdate, uid).Str("workflow_step_id", monoflake.ID(req.ID).String()).
+		Str("workflow_id", monoflake.ID(req.WorkflowID).String()).Bool("allow_all", updated.AllowAllCommands).Msg("workflow step changed")
+	return &entity.UpdateWorkflowStepResponse{WorkflowStep: modelMapper.FromWorkflowStepModelToWorkflowStepEntity(updated)}, nil
+}
+
+// valueOf is what p points at, or nothing.
+func valueOf[T any](p *T) T {
+	var v T
+	if p != nil {
+		v = *p
+	}
+	return v
+}
+
+// changedStep names what differs between a step as stored and as asked for:
+// the only fields an update writes.
+func changedStep(before, after model.WorkflowStep) []string {
+	var changed []string
+	for _, f := range []struct {
+		column  string
+		changed bool
+	}{
+		{"WorkspaceID", before.WorkspaceID != after.WorkspaceID},
+		{"EmitEventID", before.EmitEventID != after.EmitEventID},
+		{"Title", before.Title != after.Title},
+		{"Body", before.Body != after.Body},
+		{"Assignee", before.Assignee != after.Assignee},
+		{"AllowAllCommands", before.AllowAllCommands != after.AllowAllCommands},
+	} {
+		if f.changed {
+			changed = append(changed, f.column)
+		}
+	}
+	return changed
 }
 
 func (c *controller) ListTasksFromWorkflow(ctx context.Context, req entity.ListTasksFromWorkflowRequest) (*entity.ListTasksFromWorkflowResponse, error) {
