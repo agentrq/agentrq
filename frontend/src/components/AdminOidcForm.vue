@@ -109,7 +109,8 @@ const secretHelp = computed(() => {
   return keepsSecret.value ? 'Belongs to the issuer and client ID above.' : 'Another issuer or client ID needs its own secret.'
 })
 const fieldId = (key) => `oidc-input-${key}`
-const wrongFields = computed(() => [...FIELDS, { key: 'icon', label: 'Icon' }].filter((f) => errors.value[f.key]).map((f) => ({ id: fieldId(f.key), label: f.label })))
+// Turned off, the provider shows no fields to go to.
+const wrongFields = computed(() => !draft.value.enabled ? [] : [...FIELDS, { key: 'icon', label: 'Icon' }].filter((f) => errors.value[f.key]).map((f) => ({ id: fieldId(f.key), label: f.label })))
 
 /** The settings a provider cannot do without that are empty. */
 function missing() {
@@ -134,8 +135,6 @@ async function goToFirst() {
   await nextTick()
   if (wrongFields.value.length) goToField(wrongFields.value[0].id)
 }
-// Read again, the provider is shown as it is now, unless something is being changed.
-watch(() => props.provider, (_, was) => { if (JSON.stringify(draft.value) === JSON.stringify(stored(was))) draft.value = stored() })
 // The next secret typed in an emptied field is hidden again.
 watch(() => draft.value.clientSecret, (secret) => { if (!secret) revealed.value = false })
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(stored()))

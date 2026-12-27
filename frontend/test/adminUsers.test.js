@@ -200,21 +200,47 @@ describe('AdminUsersView', () => {
     expect(q(el, 'wrong-fields')).toBeNull()
   })
 
-  it.each([
-    ['shows the provider as it is now once it is read again', false, 'New name', true],
-    ['keeps what is being changed when the provider is read again', true, 'Mine', false],
-  ])('%s', async (_, change, name, clean) => {
+  it('reads the admins alone again after one is deleted, not the provider being saved', async () => {
+    const replies = { ...page(SUPER, OKTA, [ADA, BOB]) }
+    for (const { id } of [ADA, BOB]) replies[`DELETE ${API}/admins/${id}`] = [[undefined, 204]]
+    replies[`GET ${API}/admins`].push([{ admins: [BOB] }, 200], [{ error: { message: 'db down' } }, 500])
+    const seen = serve(replies)
+    const el = await mount(AdminUsersView)
+    await type(q(el, 'oidc-name'), 'Mine')
+    const remove = async () => {
+      await click(q(el, 'admin-delete'))
+      const dialog = el.querySelector('[role=dialog]')
+      expect(q(el, 'admin-users').contains(dialog), 'over the whole page').toBe(false)
+      await click([...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Delete'))
+    }
+    await remove()
+    expect(all(el, 'admin-row')).toHaveLength(1)
+    expect(q(el, 'oidc-name').value).toBe('Mine')
+    expect(seen.filter((s) => s.key === `GET ${API}/oidc`)).toHaveLength(1)
+
+    await remove()
+    expect(q(el, 'admins-error').textContent).toContain('db down')
+    expect(all(el, 'admin-row'), 'as last read').toHaveLength(1)
+  })
+
+  it('goes to sign in when the session ends as the admins are read again', async () => {
     const replies = { ...page(SUPER, OKTA, [ADA]), [`DELETE ${API}/admins/${ADA.id}`]: [[undefined, 204]] }
-    replies[`GET ${API}/oidc`] = [[OKTA, 200], [{ ...OKTA, name: 'New name' }, 200]]
-    replies[`GET ${API}/admins`].push([{ admins: [] }, 200])
+    replies[`GET ${API}/admins`].push([{}, 401])
     serve(replies)
     const el = await mount(AdminUsersView)
-    if (change) await type(q(el, 'oidc-name'), 'Mine')
     await click(q(el, 'admin-delete'))
-    const dialog = el.querySelector('[role=dialog]')
-    expect(q(el, 'admin-users').contains(dialog), 'over the whole page').toBe(false)
-    await click([...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Delete'))
-    expect([q(el, 'oidc-name').value, q(el, 'oidc-save').disabled]).toEqual([name, clean])
+    await click([...el.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Delete'))
+    expect(replace).toHaveBeenCalledWith('/admin/login')
+  })
+
+  it('has no field to check once the provider is turned off', async () => {
+    serve(page(SUPER, { ...OFF, enabled: true }, []))
+    const el = await mount(AdminUsersView)
+    await type(q(el, 'oidc-name'), 'Okta')
+    await click(q(el, 'oidc-save'))
+    expect(q(el, 'wrong-fields')).not.toBeNull()
+    await click(q(el, 'oidc-enabled'))
+    expect(q(el, 'wrong-fields')).toBeNull()
   })
 
   it('lists the admins, adds one and deletes one', async () => {

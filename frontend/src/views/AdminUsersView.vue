@@ -31,7 +31,7 @@
           <!-- Hidden, not gone: what is typed on one tab is there after a look at the other. -->
           <AdminOidcForm v-show="tab === OIDC" :provider="provider" :readonly="!superadmin" @saved="saved" @signed-out="signedOut" />
           <AdminUserList v-show="tab === USERS" :admins="admins" :session="session" :readonly="!superadmin"
-            @added="admins = [...admins, $event]" @deleted="load" @signed-out="signedOut" />
+            @added="admins = [...admins, $event]" @deleted="readAdmins" @signed-out="signedOut" />
         </template>
       </div>
     </div>
@@ -85,6 +85,18 @@ async function load() {
     error.value = err.message
   } finally {
     loading.value = false
+  }
+}
+
+/** Reads the admins alone again: the provider may be being saved meanwhile. */
+async function readAdmins() {
+  error.value = ''
+  try {
+    const list = await fetchAdmins()
+    if (!list) return signedOut()
+    admins.value = list
+  } catch (err) {
+    error.value = err.message
   }
 }
 
