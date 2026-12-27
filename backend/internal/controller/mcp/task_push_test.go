@@ -664,3 +664,108 @@ func TestManagerSendChannelNotificationPassesTheFilesOn(t *testing.T) {
 		t.Fatalf("the link got %+v, want spec.pdf", l.attachments)
 	}
 }
+
+// Every workspace's poller is told to stop before any look under way is waited
+// for, so one stuck look keeps no other polling.
+func TestAStuckLookKeepsNoOtherPollerRunning(t *testing.T) {
+	servers := map[int64]*WorkspaceServer{1: pushServer(t), 2: pushServer(t)}
+	m := NewManager(func(id int64, _ string) *WorkspaceServer { return servers[id] })
+	for id, ps := range servers {
+		ps.done = make(chan struct{})
+		ps.pollMu.Lock()
+		m.Get(id, "user")
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		m.StopPolling()
+	}()
+	for id, ps := range servers {
+		select {
+		case <-ps.done:
+		case <-time.After(2 * time.Second):
+			t.Errorf("workspace %d still polls", id)
+		}
+	}
+	for _, ps := range servers {
+		ps.pollMu.Unlock()
+	}
+	<-stopped
+}
+
+// Once the server stops polling, a tick that was already due finds no task.
+func TestNoTaskIsOfferedOnceThePollingIsStopped(t *testing.T) {
+	ps := pushServer(t)
+	ps.done = make(chan struct{})
+	m := NewManager(func(int64, string) *WorkspaceServer { return ps })
+	m.Get(1, "user")
+	m.StopPolling()
+
+	if got := ps.pollOnce(listTasksFunc(func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		t.Error("the tasks were read")
+		return nil, nil
+	})); got != 0 {
+		t.Errorf("offered %d", got)
+	}
+	select {
+	case <-ps.done:
+	default:
+		t.Error("the server was not closed")
+	}
+}
+
+// A look for a task still under way on a server removed since is waited for as
+// well: nothing reads the database once the polling is stopped.
+func TestStopPollingWaitsForTheLookOfARemovedServer(t *testing.T) {
+	ps := pushServer(t)
+	ps.done = make(chan struct{})
+	attachLink(ps, "acp1:a")
+	m := NewManager(func(int64, string) *WorkspaceServer { return ps })
+	m.Get(100, "user")
+	looking, release := make(chan struct{}), make(chan struct{})
+	go ps.pollOnce(listTasksFunc(func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		close(looking)
+		<-release
+		return nil, nil
+	}))
+	select {
+	case <-looking:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no look for a task")
+	}
+	m.Remove(100)
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		m.StopPolling()
+	}()
+	select {
+	case <-stopped:
+		t.Error("stopped during a look")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-stopped
+}
+
+// A server made after the polling was stopped, for a Slack message handled
+// late, does not begin to poll.
+func TestAServerMadeAfterTheStopDoesNotPoll(t *testing.T) {
+	ps := pushServer(t)
+	ps.done = make(chan struct{})
+	attachLink(ps, "acp1:a")
+	m := NewManager(func(int64, string) *WorkspaceServer { return ps })
+	m.StopPolling()
+	m.Get(100, "user")
+
+	select {
+	case <-ps.done:
+	default:
+		t.Error("the server was not closed")
+	}
+	ps.pollOnce(listTasksFunc(func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		t.Error("the tasks were read")
+		return nil, nil
+	}))
+}
