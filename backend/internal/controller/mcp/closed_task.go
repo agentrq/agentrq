@@ -4,12 +4,7 @@
 
 package mcp
 
-import (
-	"context"
-	"errors"
-
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-)
+import "context"
 
 // askedQuestion is where the card of a question waited on here is.
 type askedQuestion struct{ taskID, cardID int64 }
@@ -36,16 +31,17 @@ func (ps *WorkspaceServer) questionsWhere(which func(askedQuestion) bool) []stri
 	return ids
 }
 
-// closedWith reports whether a question's card was closed with its task, or
-// deleted with it. A task that closed before the question was asked has not: the
-// question is put to the person as any other.
-func (ps *WorkspaceServer) closedWith(ctx context.Context, taskID, cardID int64) bool {
+// closedWith reports whether a question's card was closed with its task. A task
+// that closed before the question was asked has not closed it: the question is
+// put to the person as any other. ErrNotFound is a task that is not in this
+// workspace: deleted, or only moved.
+func (ps *WorkspaceServer) closedWith(ctx context.Context, taskID, cardID int64) (bool, error) {
 	if ps.getTask == nil {
-		return false // nowhere to read it from
+		return false, nil // nowhere to read it from
 	}
 	row, err := ps.taskRow(ctx, taskID)
 	if err != nil {
-		return errors.Is(err, entity.ErrNotFound)
+		return false, err
 	}
-	return isClosed(row) && ps.cardNow(ctx, taskID, cardID).TaskClosed != ""
+	return isClosed(row) && ps.cardNow(ctx, taskID, cardID).TaskClosed != "", nil
 }

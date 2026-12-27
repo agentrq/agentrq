@@ -124,6 +124,70 @@ func TestAnAnswerAfterItsTaskClosedIsNotUsed(t *testing.T) {
 	c.want(t, 42, "cancel")
 }
 
+// Its old workspace finds neither a moved task nor a deleted one, but only the
+// moved one still has its card.
+func TestAnAnswerWhoseTaskLeftTheWorkspace(t *testing.T) {
+	for name, tc := range map[string]struct {
+		write error
+		want  string
+	}{
+		"moved":   {nil, "accept"},
+		"deleted": {entity.ErrNotFound, "cancel"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newClosing(t)
+			answer := c.question(t, 42)
+			id := c.waited(t, 701)
+			c.mu.Lock()
+			c.readErr = entity.ErrNotFound
+			c.mu.Unlock()
+			write := c.ps.updateMessageMetadata
+			c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, metadata any) error {
+				if tc.write != nil {
+					return tc.write
+				}
+				return write(ctx, task, id, metadata)
+			}
+			if err := c.ps.RespondToElicitation(id, "accept", nil); err != nil {
+				t.Fatal(err)
+			}
+			got(t, answer, tc.want)
+			if tc.write == nil {
+				c.want(t, 42, "accept")
+			}
+		})
+	}
+}
+
+func TestADeletedWorkspaceAnswersWhatWaits(t *testing.T) {
+	c := newClosing(t)
+	m := serversOf(c.ps)
+	one := attachLink(c.ps, "one")
+	c.ask("one", bash("r", "ls"))
+	answer := c.question(t, 43)
+	c.waited(t, 702)
+
+	m.Delete(3) // another one, with no server here
+	select {
+	case r := <-answer:
+		t.Fatalf("answered %v by another workspace's end", r)
+	default:
+	}
+	m.Delete(100)
+	m.Delete(100)
+	got(t, answer, "cancel")
+	for range 400 {
+		if !m.HoldsCard(701) && len(c.ps.callsWhere(func(*permissionCall) bool { return true })) == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	wantSent(t, one, "r=deny")
+	if _, kept := m.servers[100]; kept {
+		t.Error("the server is kept")
+	}
+}
+
 // The close found the card, but no question waiting on it yet.
 func TestAQuestionWhoseTaskGoesAsItIsAskedIsCancelled(t *testing.T) {
 	for name, goes := range map[string]func(*closing){

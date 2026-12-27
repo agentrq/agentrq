@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // Manager holds a registry of per-workspace MCP servers.
@@ -131,24 +132,34 @@ func (m *Manager) all() []*WorkspaceServer {
 // refuse refuses the calls that which picks.
 func (m *Manager) refuse(ctx context.Context, which func(*permissionCall) bool) {
 	for _, srv := range m.all() {
-		for _, call := range srv.callsWhere(which) {
-			srv.refuseIfOpen(ctx, call)
-		}
+		srv.refuse(ctx, which)
+	}
+}
+
+func (ps *WorkspaceServer) refuse(ctx context.Context, which func(*permissionCall) bool) {
+	for _, call := range ps.callsWhere(which) {
+		ps.refuseIfOpen(ctx, call)
 	}
 }
 
 // cancelQuestions answers "cancel" to the waiting questions that which picks.
 func (m *Manager) cancelQuestions(which func(askedQuestion) bool) {
 	for _, srv := range m.all() {
-		for _, requestID := range srv.questionsWhere(which) {
-			// An error is a question answered or given up meanwhile.
-			_ = srv.RespondToElicitation(requestID, "cancel", nil)
-		}
+		srv.cancelQuestions(which)
+	}
+}
+
+func (ps *WorkspaceServer) cancelQuestions(which func(askedQuestion) bool) {
+	for _, requestID := range ps.questionsWhere(which) {
+		// An error is a question answered or given up meanwhile.
+		_ = ps.RespondToElicitation(requestID, "cancel", nil)
 	}
 }
 
 // Remove tears down a workspace's MCP server, stopping its background goroutines.
-func (m *Manager) Remove(workspaceID int64) {
+func (m *Manager) Remove(workspaceID int64) { m.remove(workspaceID) }
+
+func (m *Manager) remove(workspaceID int64) *WorkspaceServer {
 	m.mu.Lock()
 	srv := m.servers[workspaceID]
 	delete(m.servers, workspaceID)
@@ -156,6 +167,21 @@ func (m *Manager) Remove(workspaceID int64) {
 	if srv != nil {
 		srv.Close() // stop StartPing/StartPoller so they don't leak
 	}
+	return srv
+}
+
+// Delete is Remove for a workspace that was deleted, and its tasks with it:
+// nobody can answer what waits here any more, so its agent is told no. Not for
+// one that only got a new id, whose cards wait for its agent to come back.
+func (m *Manager) Delete(workspaceID int64) {
+	srv := m.remove(workspaceID)
+	if srv == nil {
+		return
+	}
+	srv.cancelQuestions(func(askedQuestion) bool { return true })
+	recovery.Go("mcp: refusing for a deleted workspace", func() {
+		srv.refuse(context.Background(), func(*permissionCall) bool { return true })
+	})
 }
 
 // Accounts are the user ids that own a server here.

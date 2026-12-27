@@ -360,6 +360,9 @@ func TestTakenQuestion(t *testing.T) {
 			if c == nil || c.Answer == nil || c.Answer.Action != "cancel" {
 				t.Fatalf("%s: card = %+v, want it cancelled", written, c)
 			}
+			if card := m.card(t, 6); card["status"] != "cancel" || card["heldForAgent"] != nil {
+				t.Errorf("%s: the card says %v", written, card)
+			}
 		}
 	})
 

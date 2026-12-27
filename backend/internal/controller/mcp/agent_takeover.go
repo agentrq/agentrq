@@ -294,7 +294,9 @@ func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTur
 	taken := &agentlink.TakenQuestion{MessageID: m.ID, ID: c.RequestID, ExpiresAt: c.ExpiresAt}
 	switch {
 	case c.TaskClosed != "": // whatever was written on the card since
-		ps.unhold(ctx, t.TaskID, m.ID)
+		if (c.Status != "cancel" || c.Held) && ps.updateMessageMetadata != nil {
+			ps.patchMessage(ctx, t.TaskID, m.ID, map[string]any{"status": "cancel", messageMetadataHeld: nil})
+		}
 		taken.Answer = &agentlink.Answer{Action: "cancel"}
 		return taken
 	case c.Status == "pending" && time.Now().Before(c.ExpiresAt):

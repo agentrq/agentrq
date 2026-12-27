@@ -1074,11 +1074,15 @@ func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID 
 
 // patchMessage merges metadata into a message's. One that fails leaves its
 // card as it was, and is logged.
-func (ps *WorkspaceServer) patchMessage(ctx context.Context, taskID, msgID int64, metadata map[string]any) {
-	// Not found: the task was deleted, and its card with it.
-	if err := ps.updateMessageMetadata(ctx, taskID, msgID, metadata); err != nil && !errors.Is(err, entity.ErrNotFound) {
+func (ps *WorkspaceServer) patchMessage(ctx context.Context, taskID, msgID int64, metadata map[string]any) (gone bool) {
+	err := ps.updateMessageMetadata(ctx, taskID, msgID, metadata)
+	if errors.Is(err, entity.ErrNotFound) {
+		return true // the task was deleted, and its card with it
+	}
+	if err != nil {
 		zlog.Error().Err(err).Int64("taskID", taskID).Int64("messageID", msgID).Msg("failed to update the message's card")
 	}
+	return false
 }
 
 // closeOutstandingRequests marks a stopped task's approval requests as no
@@ -2129,7 +2133,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	ps.placeQuestion(requestID, taskID, msgID)
 	// Its task may have closed as the card was posted, or found: that close
 	// found no question waiting here.
-	if ps.closedWith(ctx, taskID, msgID) {
+	if closed, err := ps.closedWith(ctx, taskID, msgID); closed || errors.Is(err, entity.ErrNotFound) {
 		return elicitationResponse{Action: "cancel"}, nil
 	}
 
@@ -2146,10 +2150,13 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 			if reaches != nil && !reaches() {
 				metaUpdate[messageMetadataHeld] = true
 			}
-			ps.patchMessage(context.Background(), taskID, msgID, metaUpdate)
+			if ps.patchMessage(context.Background(), taskID, msgID, metaUpdate) {
+				return elicitationResponse{Action: "cancel"}, nil
+			}
 			// Read after the write: the card says its task closed only if that
-			// was before the answer, which is then not used.
-			if resp.Action != "cancel" && ps.closedWith(context.Background(), taskID, msgID) {
+			// was before the answer, which is then not used. A task not found is
+			// a moved one, as its card is there: the answer stands.
+			if closed, _ := ps.closedWith(context.Background(), taskID, msgID); closed && resp.Action != "cancel" {
 				ps.closeQuestion(taskID, msgID, "cancel")
 				return elicitationResponse{Action: "cancel"}, nil
 			}
