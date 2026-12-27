@@ -283,6 +283,9 @@ type SessionActivity struct {
 	// and ResetsAt when it said the limit lifts, nil when it did not say.
 	UsageLimited bool       `json:"usageLimited,omitempty"`
 	ResetsAt     *time.Time `json:"resetsAt,omitempty"`
+	// Quiet is a turn whose screen showed no sign of life since the last
+	// heartbeat. An agentrqd that cannot tell never says so.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // SessionAsking is the payload of [OpSessionAsking].
