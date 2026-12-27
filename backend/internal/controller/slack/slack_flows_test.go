@@ -1998,7 +1998,7 @@ func TestStartDoesNothingWhenSlackIsDisabled(t *testing.T) {
 
 func TestStartFailsWhenItCannotSubscribe(t *testing.T) {
 	f := newFlowFixture(t)
-	f.pubsub.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD}).Return(nil, errors.New("closed"))
+	f.pubsub.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Tells: 1}).Return(nil, errors.New("closed"))
 	if err := f.controller().Start(context.Background()); err == nil {
 		t.Fatal("expected an error")
 	}
