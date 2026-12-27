@@ -132,6 +132,8 @@ type ServerSession struct {
 	onClose func()
 
 	seq atomic.Int64
+	// answered is set once the client has answered a request of the server's.
+	answered atomic.Bool
 }
 
 func newServerSession(s *Server, id string, out outbound, versions []string) *ServerSession {
@@ -258,6 +260,7 @@ func (ss *ServerSession) deliverResponse(resp *jsonrpc.Response) {
 	ch, ok := ss.calls[resp.ID]
 	ss.mu.Unlock()
 	if ok {
+		ss.answered.Store(true)
 		select {
 		case ch <- resp:
 		default:

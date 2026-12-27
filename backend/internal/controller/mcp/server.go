@@ -1095,11 +1095,15 @@ var maxStreamlessSessions = 100
 // at 60-100 s. A test may shorten it.
 var pingInterval = 60 * time.Second
 
+// sessionPingTimeout is how long a client has to answer one. A test may
+// shorten it.
+var sessionPingTimeout = 3 * time.Second
+
 // StartPing pings all connected MCP client sessions every minute to keep connections alive.
 // If a session's underlying stream is already closed or times out, it is explicitly closed
 // so it leaves the server's session registry, preventing repeated errors.
 func (ps *WorkspaceServer) StartPing() {
-	interval, ttl := pingInterval, streamlessSessionTTL
+	interval, ttl, timeout := pingInterval, streamlessSessionTTL, sessionPingTimeout
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -1109,19 +1113,20 @@ func (ps *WorkspaceServer) StartPing() {
 				return
 			case <-ticker.C:
 			}
-			ps.pingSessions(ttl)
+			ps.pingSessions(ttl, timeout)
 		}
 	}()
 }
 
-// pingSessions is one round of StartPing; ttl is streamlessSessionTTL.
+// pingSessions is one round of StartPing; ttl is streamlessSessionTTL, timeout
+// how long a client has to answer, read once there: see sessionPingTimeout.
 //
 // A session whose client never opened a push stream is not pinged: a ping
 // has no way to reach it, so it would fail at once and close a session its
 // client is still using, and that client's next call would be 404 for good.
 // Such a session goes only after ttl with no request, or when the workspace
 // holds more than maxStreamlessSessions of them.
-func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
+func (ps *WorkspaceServer) pingSessions(ttl, timeout time.Duration) {
 	defer recovery.Log("mcp: pinging sessions")
 	type streamlessSession struct {
 		sess *mcp.ServerSession
@@ -1136,9 +1141,13 @@ func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
 		}
 		go func() {
 			defer recovery.Log("mcp: pinging a session")
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
+			stream := sess.PushStream()
 			if err := sess.Ping(ctx, nil); err != nil {
+				if sess.PushStream() != stream {
+					return // the client is back on another
+				}
 				errStr := err.Error()
 				// Treat timeout, stream closed, or already closed as reasons to evict
 				if errors.Is(err, context.DeadlineExceeded) ||

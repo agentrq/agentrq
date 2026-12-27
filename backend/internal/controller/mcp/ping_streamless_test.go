@@ -55,7 +55,7 @@ func TestPingSessionsKeepsStreamlessSession(t *testing.T) {
 	if status, out := call(); status != http.StatusOK {
 		t.Fatalf("first call: %d %s", status, out)
 	}
-	ps.pingSessions(streamlessSessionTTL)
+	ps.pingSessions(streamlessSessionTTL, sessionPingTimeout)
 	settle()
 	if status, out := call(); status != http.StatusOK || strings.Contains(out, "session not found") {
 		t.Fatalf("the call after a ping round: %d %s", status, out)
@@ -65,7 +65,7 @@ func TestPingSessionsKeepsStreamlessSession(t *testing.T) {
 // One left idle past the TTL goes.
 func TestPingSessionsClosesIdleStreamlessSession(t *testing.T) {
 	ps, _, _, call := pingTestSession(t)
-	ps.pingSessions(0)
+	ps.pingSessions(0, sessionPingTimeout)
 	settle()
 	if status, out := call(); status != http.StatusNotFound || !strings.Contains(out, "session not found") {
 		t.Fatalf("the call after its session idled out: %d %s", status, out)
@@ -80,7 +80,7 @@ func TestPingSessionsCapsStreamlessSessions(t *testing.T) {
 	old := maxStreamlessSessions
 	maxStreamlessSessions = 1
 	t.Cleanup(func() { maxStreamlessSessions = old })
-	ps.pingSessions(streamlessSessionTTL)
+	ps.pingSessions(streamlessSessionTTL, sessionPingTimeout)
 	if status, out := older(); status != http.StatusNotFound {
 		t.Fatalf("the longest idle session past the cap: %d %s", status, out)
 	}
@@ -96,10 +96,29 @@ func TestPingSessionsEvictsSessionThatLostItsStream(t *testing.T) {
 	_, cancel := openPushStream(t, url, session)
 	cancel()
 	settle()
-	ps.pingSessions(streamlessSessionTTL)
+	ps.pingSessions(streamlessSessionTTL, sessionPingTimeout)
 	settle()
 	if status, out := call(); status != http.StatusNotFound || !strings.Contains(out, "session not found") {
 		t.Fatalf("the call after its push stream closed: %d %s", status, out)
+	}
+}
+
+// A client that came back on a new stream while the old one's ping went
+// unanswered keeps its session, and the stream it has just been given.
+func TestPingSessionsKeepsSessionBackOnANewStream(t *testing.T) {
+	ps, url, session, call := pingTestSession(t)
+	old := sessionPingTimeout
+	sessionPingTimeout = 600 * time.Millisecond
+	t.Cleanup(func() { sessionPingTimeout = old })
+	_, cancel := openPushStream(t, url, session)
+	ps.pingSessions(streamlessSessionTTL, sessionPingTimeout)
+	settle() // the ping is out
+	cancel()
+	settle()
+	openPushStream(t, url, session)
+	time.Sleep(500 * time.Millisecond) // its time is up
+	if status, out := call(); status != http.StatusOK {
+		t.Fatalf("the call after the old stream's ping failed: %d %s", status, out)
 	}
 }
 
@@ -108,7 +127,7 @@ func TestPingSessionsEvictsSessionThatLostItsStream(t *testing.T) {
 func TestPingSessionsKeepsSessionAnsweringWithAnError(t *testing.T) {
 	ps, url, session, call := pingTestSession(t)
 	push, _ := openPushStream(t, url, session)
-	ps.pingSessions(streamlessSessionTTL)
+	ps.pingSessions(streamlessSessionTTL, sessionPingTimeout)
 	var ping struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
