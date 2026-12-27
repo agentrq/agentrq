@@ -367,7 +367,7 @@ func TestARequestKeptTooLongIsRefused(t *testing.T) {
 // it is not, and refused after about an hour of no answer.
 func TestKeepPermissionRequest(t *testing.T) {
 	retrySoon(t)
-	keptOnly(t, 500*time.Millisecond)
+	keptOnly(t, 1500*time.Millisecond)
 	ctx := context.Background()
 	body := permissionNotification("r1", "Bash")
 	for _, sender := range []string{"admitted", "not admitted", "never checked"} {
@@ -541,6 +541,13 @@ func TestAKeptRequestTheRulesAllowIsAllowedThoughItsTaskClosed(t *testing.T) {
 	eventually(t, "it is not allowed", func() bool { return slices.Equal(verdictsOf(link), []string{"1=allow"}) })
 }
 
+// held puts a request with the kept ones, with no try of its own to come.
+func held(ps *WorkspaceServer, k *keptRequest) {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	ps.keepLocked(k)
+}
+
 // rowWrites records what is written to tool call rows.
 func rowWrites(c *cards) func() string {
 	var mu sync.Mutex
@@ -577,6 +584,7 @@ func TestTheRecordedRowOfAKeptRequest(t *testing.T) {
 		"its sender may not": {want: "7 cancelled", end: func(c *cards) {
 			k := c.ps.arrived("acp1:a", p, clientIdentity{})
 			k.admit = func(context.Context) (bool, error) { return false, nil }
+			held(c.ps, k)
 			c.ps.tryKept(ctx, k)
 		}},
 		"it is withdrawn": {want: "7 cancelled", end: func(c *cards) {
@@ -850,6 +858,7 @@ func TestARequestGivenUpOnInAnArchivedWorkspaceSaysNothing(t *testing.T) {
 	c.ps.SetWritableCheck(func(context.Context, bool) error { return entity.ErrWorkspaceArchived })
 	k := c.ps.arrived("one", bash("1", "ls"), clientIdentity{})
 	k.about = 42
+	held(c.ps, k)
 	time.Sleep(time.Millisecond)
 	c.ps.tryKept(context.Background(), k)
 	wantSent(t, link, "1=deny")
@@ -944,7 +953,7 @@ func TestKeptRequestsThatAreNotOneAnother(t *testing.T) {
 	if got := keptOf(c.ps); len(got) != 3 {
 		t.Fatalf("kept %q", got)
 	}
-	c.ps.unkeepAsCalls(func(k *keptRequest) bool { return k.about == 43 })
+	c.ps.unkeepAsCalls(context.Background(), func(k *keptRequest) bool { return k.about == 43 })
 	if got := keptOf(c.ps); len(got) != 2 {
 		t.Errorf("kept %q", got)
 	}
@@ -1019,5 +1028,238 @@ func TestAKeptRequestChecksThatFailOrFindNothing(t *testing.T) {
 		back.Store(true)
 		eventually(t, what+": nobody is asked", func() bool { return c.asked(42) == 1 })
 		wantSent(t, link)
+	}
+}
+
+// A request whose id its agent used for another command while it was being
+// asked, and that then could not be asked, is dropped: asked again it would take
+// the newer one's place, and its answer the newer one's command.
+func TestAReplacedRequestIsNotKept(t *testing.T) {
+	retrySoon(t)
+	c := newCards(t)
+	link := attachLink(c.ps, "one")
+	post := c.ps.reply
+	posting, fail := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	c.ps.reply = func(ctx context.Context, chat, text string, a []entity.Attachment, md any) (int64, error) {
+		first := false
+		once.Do(func() { first = true })
+		if !first {
+			return post(ctx, chat, text, a, md)
+		}
+		close(posting)
+		<-fail
+		return 0, errNoDatabase
+	}
+	var done sync.WaitGroup
+	done.Add(2)
+	go func() { defer done.Done(); c.ask("one", bash("r", "ls")) }()
+	<-posting
+	go func() { defer done.Done(); c.ask("one", bash("r", "make")) }()
+	eventually(t, "the second is not filed", func() bool { return len(callsNamed(c.ps, "r")) == 2 })
+	close(fail)
+	done.Wait()
+	time.Sleep(aWhile)
+	c.want(t, 42, "pending")
+	if got := keptOf(c.ps); len(got) != 0 {
+		t.Errorf("kept %q", got)
+	}
+	if rows := c.rowStatuses(); rows != "cancelled pending" {
+		t.Errorf("the tool calls say %q", rows)
+	}
+	wantSent(t, link)
+}
+
+// A Stop or a withdrawal reaches a request whose next try is under way.
+func TestWhatEndsARequestReachesOneBeingTried(t *testing.T) {
+	retrySoon(t)
+	ctx := context.Background()
+	for _, by := range []string{"a Stop", "a withdrawal"} {
+		c := newCards(t)
+		namedSession(t, c.ps, "one")
+		link := attachLink(c.ps, "one")
+		trying, checked := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		if !c.ps.KeepPermissionRequest(ctx, "one", permissionNotification("r1", "Bash"), func(context.Context) (bool, error) {
+			once.Do(func() { close(trying) })
+			<-checked
+			return true, nil
+		}) {
+			t.Fatal("not kept")
+		}
+		<-trying
+		if by == "a Stop" {
+			c.ps.StopTask(ctx, 42)
+		} else {
+			c.ps.ClosePermissionRequest(ctx, "r1")
+		}
+		close(checked)
+		time.Sleep(aWhile)
+		if n := c.asked(42); n != 0 {
+			t.Errorf("%s: %d cards", by, n)
+		}
+		if got := verdictsOf(link); slices.Contains(got, "r1=allow") {
+			t.Errorf("%s: told %q", by, got)
+		}
+	}
+}
+
+// A sender still to be checked takes no other session's kept request with it.
+func TestASenderNotAdmittedDropsNoOtherSessionsRequest(t *testing.T) {
+	retrySoon(t)
+	c := newCards(t)
+	namedSession(t, c.ps, "two")
+	away := databaseOf(c)
+	away.Store(true)
+	c.ask("one", bash("r1", "ls"))
+	body := []byte(`{"method":"notifications/claude/channel/permission_request","params":{"request_id":"r1","tool_name":"Bash","description":"run","input_preview":"ls"}}`)
+	if !c.ps.KeepPermissionRequest(context.Background(), "two", body, func(context.Context) (bool, error) { return false, nil }) {
+		t.Fatal("not kept")
+	}
+	away.Store(false)
+	eventually(t, "the first one's is lost", func() bool { return c.asked(42) == 1 })
+}
+
+// Allow-all answers a kept request only for the task it was asked for: one
+// whose task was never known, or that its session has left, asks a person.
+func TestAllowAllAnswersAKeptRequestOnlyForItsOwnTask(t *testing.T) {
+	retrySoon(t)
+	for name, taken := range map[string][]takenTask{
+		"its task was never known":   nil,
+		"its session was on another": {{id: 43, n: 1}},
+	} {
+		c := newCards(t)
+		c.ps.sessionTasks = nil
+		get := c.ps.getTask
+		c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+			task, err := get(ctx, id)
+			task.AllowAllCommands = true
+			return task, err
+		}
+		if taken != nil {
+			c.ps.sessionTaken = map[string][]takenTask{"new": taken}
+		}
+		link := attachLink(c.ps, "new")
+		away := databaseOf(c)
+		away.Store(true)
+		c.ask("new", bash("1", "ls"))
+		// Its session took up task 42 since.
+		c.ps.sessionTasksMu.Lock()
+		c.ps.sessionTaken = map[string][]takenTask{"new": {{id: 42, n: 2}}}
+		c.ps.sessionTasksMu.Unlock()
+		away.Store(false)
+		eventually(t, name+": nobody is asked", func() bool { return c.asked(42) == 1 })
+		time.Sleep(aWhile)
+		if got := verdictsOf(link); len(got) != 0 {
+			t.Errorf("%s: told %q", name, got)
+		}
+	}
+}
+
+// The task a session is on is remembered for when nothing can be read.
+func TestLastTaskOf(t *testing.T) {
+	c := newCards(t)
+	c.ps.sessionTaken = map[string][]takenTask{"took": {{id: 7}, {id: 8}}}
+	c.ps.sessionGuesses = map[string]sessionGuess{"guessed": {taskID: 9}}
+	for session, want := range map[string]int64{"one": 42, "took": 8, "guessed": 9, "unknown": 0} {
+		if got := c.ps.lastTaskOf(session); got != want {
+			t.Errorf("%s: %d, want %d", session, got, want)
+		}
+	}
+}
+
+// A rule removed while the stored ones are being read is not put back.
+func TestReadingTheRulesPutsNoneBack(t *testing.T) {
+	c := newCards(t, "Bash")
+	reading, read := make(chan struct{}), make(chan struct{})
+	c.ps.SetRules(func(context.Context) ([]string, error) {
+		close(reading)
+		<-read
+		return []string{"Bash"}, nil
+	})
+	var done sync.WaitGroup
+	done.Add(2)
+	go func() { defer done.Done(); _ = c.ps.reloadRules(context.Background()) }()
+	<-reading
+	go func() { defer done.Done(); c.ps.UpdateAutoAllowedTools(nil) }()
+	time.Sleep(aWhile)
+	close(read)
+	done.Wait()
+	if c.ps.autoAllows("Bash", "ls") {
+		t.Error("the removed rule is back")
+	}
+}
+
+// A card stored although its write failed does not stay waiting when the
+// request is stopped before the next try.
+func TestAStopClosesACardStoredByAFailedWrite(t *testing.T) {
+	c := newCards(t)
+	retryNever(t, c.ps)
+	link := attachLink(c.ps, "one")
+	post := c.ps.reply
+	var failed atomic.Bool
+	c.ps.reply = func(ctx context.Context, chat, text string, a []entity.Attachment, md any) (int64, error) {
+		id, err := post(ctx, chat, text, a, md)
+		if !failed.Swap(true) {
+			return 0, errNoDatabase
+		}
+		return id, err
+	}
+	c.ask("one", bash("1", "ls"))
+	c.ps.StopTask(context.Background(), 42)
+	if got := c.statuses(42); strings.Contains(got, "pending") {
+		t.Errorf("the cards say %q", got)
+	}
+	wantSent(t, link, "1=deny")
+}
+
+// Given up on with its sender never checked, a request gets the no and nothing
+// is written on a task.
+func TestAnUncheckedSenderGivenUpOnGetsOnlyTheNo(t *testing.T) {
+	retrySoon(t)
+	keptOnly(t, time.Nanosecond)
+	c := newCards(t)
+	namedSession(t, c.ps, "one")
+	link := attachLink(c.ps, "one")
+	if !c.ps.KeepPermissionRequest(context.Background(), "one", permissionNotification("r1", "Bash"), func(context.Context) (bool, error) {
+		return false, errNoDatabase
+	}) {
+		t.Fatal("not kept")
+	}
+	eventually(t, "it is not refused", func() bool { return slices.Equal(verdictsOf(link), []string{"r1=deny"}) })
+	if said := c.said(42); said != "" || c.asked(42) != 0 {
+		t.Errorf("the task says %q, %d cards", said, c.asked(42))
+	}
+}
+
+// A sender still to be checked gets no hold on a call that is open already: not
+// when it is given up on, and not when the task is stopped.
+func TestAnUncheckedRepeatTakesNoOpenCall(t *testing.T) {
+	ctx := context.Background()
+	body := []byte(`{"method":"notifications/claude/channel/permission_request","params":{"request_id":"1","tool_name":"Bash","description":"run","input_preview":"ls"}}`)
+	for _, by := range []string{"given up", "a Stop"} {
+		c := newCards(t)
+		retryNever(t, c.ps)
+		namedSession(t, c.ps, "two")
+		one, two := attachLink(c.ps, "one"), attachLink(c.ps, "two")
+		c.ask("one", bash("1", "ls"))
+		if !c.ps.KeepPermissionRequest(ctx, "two", body, func(context.Context) (bool, error) { return false, errNoDatabase }) {
+			t.Fatal("not kept")
+		}
+		if by == "a Stop" {
+			c.ps.StopTask(ctx, 42)
+			wantSent(t, one, "1=deny")
+		} else {
+			c.ps.callsMu.Lock()
+			k := c.ps.kept[0]
+			c.ps.callsMu.Unlock()
+			k.until = time.Time{}
+			c.ps.tryKept(ctx, k)
+			if got := c.ps.askedBy("1"); got != "one" {
+				t.Errorf("%s: the request waits on %q", by, got)
+			}
+			c.want(t, 42, "pending")
+		}
+		wantSent(t, two)
 	}
 }

@@ -60,12 +60,10 @@ type permissionCall struct {
 	// stopped says that the call's task was moved or deleted: nothing more is
 	// written on its card.
 	stopped bool
-	// What a kept request brought with it: see keptRequest.
-	since time.Time
-	seq   uint64
-	again bool
-	about int64
-	wait  time.Duration
+	from    keptRequest // the asking it was last put by
+	// elsewhere says that this is not the task it was asked for: allow-all
+	// does not answer it.
+	elsewhere bool
 
 	// Under the server's callsMu.
 	taskID  int64
@@ -138,6 +136,11 @@ func (ps *WorkspaceServer) outstandingCalls(taskID int64) []*permissionCall {
 func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.PermissionRequest) (call *permissionCall, ask int, filed bool, older []*permissionCall) {
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
+	return ps.fileCallLocked(session, taskID, p)
+}
+
+// fileCallLocked is fileCall for a caller that has callsMu.
+func (ps *WorkspaceServer) fileCallLocked(session string, taskID int64, p agentlink.PermissionRequest) (call *permissionCall, ask int, filed bool, older []*permissionCall) {
 	for _, c := range ps.calls {
 		switch {
 		case c.p.RequestID != p.RequestID:
@@ -257,8 +260,10 @@ func (ps *WorkspaceServer) askRequest(ctx context.Context, k *keptRequest) {
 // fileAndAsk handles one asking; true when the call it asked again was closed
 // meanwhile, and it is a new question now.
 func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, k *keptRequest, taskID int64) (anew bool) {
-	ps.takeKept(ctx, k)
-	call, ask, filed, older := ps.fileCall(k.session, taskID, k.p)
+	call, ask, filed, older, ok := ps.fileKept(ctx, k, taskID)
+	if !ok {
+		return false // ended meanwhile
+	}
 	k.filed = true
 	asked, anew := ps.askFiled(ctx, call, ask, filed, older, k)
 	if asked {
@@ -296,7 +301,7 @@ func (ps *WorkspaceServer) askFiled(ctx context.Context, call *permissionCall, a
 			call.refused, call.answer = false, entity.PermissionVerdict{}
 		}
 	}
-	call.since, call.seq, call.again, call.about, call.wait = k.since, k.seq, k.again, k.about, k.wait
+	call.from = *k
 	call.row = cmp.Or(call.row, k.row)
 	switch _, asks := ps.waitsOn(call); {
 	case asks != ask: // asked once more since, and that one goes on
@@ -504,7 +509,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		ps.refuseCall(ctx, call)
 		return false
 	}
-	if call.again && !ps.stillWanted(ctx, call, taskID, client) {
+	if call.from.again && !ps.stillWanted(ctx, call, taskID, client) {
 		return false
 	}
 	if ps.autoAllows(p.AutoAllowName(), p.InputPreview) {
@@ -525,7 +530,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		if cardID = openCard(task, p); cardID != 0 { // from before a restart, or a post that failed
 			ps.placeCall(call, taskID, cardID)
 		}
-		if ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
+		if !call.elsewhere && ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
 			ps.allowUnasked(ctx, call, taskID, client)
 			return false
 		}
@@ -1096,7 +1101,7 @@ func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, call *permission
 		return // nobody was asked
 	}
 	t, err := ps.getTask(ctx, taskID)
-	if err != nil || waitedForHuman(t, call.p.RequestID) || !ps.allowsAllCall(ctx, call, t) {
+	if err != nil || call.elsewhere || waitedForHuman(t, call.p.RequestID) || !ps.allowsAllCall(ctx, call, t) {
 		return
 	}
 	if ps.answerCall(ctx, call, entity.PermissionVerdict{Behavior: "allow"}, verdictAutomatic) == nil {

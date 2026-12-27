@@ -1109,8 +1109,8 @@ func (ps *WorkspaceServer) ReleaseTask(ctx context.Context, taskID int64) {
 // holding a question whose reply would never arrive.
 func (ps *WorkspaceServer) denyOutstandingRequests(ctx context.Context, taskID int64, which func(requestID string) bool) int {
 	denied := 0
-	ps.unkeepAsCalls(func(k *keptRequest) bool {
-		return k.about == taskID && (which == nil || which(k.p.RequestID))
+	ps.unkeepAsCalls(ctx, func(k *keptRequest) bool {
+		return k.of == taskID && (which == nil || which(k.p.RequestID))
 	})
 	for _, call := range ps.outstandingCalls(taskID) {
 		if which != nil && !which(call.p.RequestID) {
@@ -1176,7 +1176,7 @@ func (ps *WorkspaceServer) patchMessage(ctx context.Context, taskID, msgID int64
 // questions for the rest of the workspace's life, and the task would keep
 // showing as waiting on someone.
 func (ps *WorkspaceServer) closeOutstandingRequests(ctx context.Context, taskID int64) {
-	ps.unkeepAsCalls(func(k *keptRequest) bool { return k.about == taskID })
+	ps.unkeepAsCalls(ctx, func(k *keptRequest) bool { return k.of == taskID })
 	for _, call := range ps.outstandingCalls(taskID) {
 		ps.closeCall(ctx, call)
 	}

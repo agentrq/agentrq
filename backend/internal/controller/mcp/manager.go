@@ -228,7 +228,7 @@ func (m *Manager) Delete(workspaceID int64) {
 	}
 	srv.cancelQuestions(func(askedQuestion) bool { return true })
 	recovery.Go("mcp: refusing for a deleted workspace", func() {
-		srv.unkeepAsCalls(func(*keptRequest) bool { return true })
+		srv.unkeepAsCalls(context.Background(), func(*keptRequest) bool { return true })
 		srv.refuse(context.Background(), false, func(*permissionCall) bool { return true })
 	})
 }
