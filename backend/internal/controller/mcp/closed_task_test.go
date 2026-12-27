@@ -11,6 +11,7 @@ import (
 	"maps"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
@@ -267,6 +268,8 @@ func TestATakenRequestOfAClosedTaskIsRefused(t *testing.T) {
 	for name, metadata := range map[string]string{
 		"waiting":      `{"type":"permission_request","requestId":"acp1:old:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"deny","taskClosed":"rejected"}`,
 		"allowed held": `{"type":"permission_request","requestId":"acp1:old:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"deny","taskClosed":"completed","heldForAgent":true}`,
+		// The allow read the card just before the task closed, and wrote after.
+		"allowed as it closed": `{"type":"permission_request","requestId":"acp1:old:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"allow","taskClosed":"rejected","heldForAgent":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMoving(t)
@@ -279,6 +282,60 @@ func TestATakenRequestOfAClosedTaskIsRefused(t *testing.T) {
 			if held := m.card(t, 5)["heldForAgent"]; held != nil {
 				t.Errorf("still held: %v", held)
 			}
+			if status := m.card(t, 5)["status"]; status != "deny" {
+				t.Errorf("the card says %v", status)
+			}
 		})
+	}
+}
+
+// The turn is taken over before this server hears that the task closed: an
+// allow it still keeps for the agent is not handed out.
+func TestATakenRequestKeptHereIsRefusedOnceItsTaskCloses(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.says(5, 1, "agent", `{"type":"permission_request","requestId":"acp1:old:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"pending"}`)
+	attachLink(m.ps, "acp1:new")
+	call := fileAsked(m.ps, "acp1:old", 42, 5, agentlink.PermissionRequest{RequestID: "acp1:old:s1:c1", ToolName: "Bash", Description: "ls", InputPreview: "{}"})
+	call.answer, call.row = entity.PermissionVerdict{Behavior: "allow"}, 9
+	_ = m.ps.updateMessageMetadata(ctx, 42, 5, map[string]any{"status": "deny", "taskClosed": "rejected"})
+
+	id, behavior := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {})
+	if id != "acp1:old:s1:c1" || behavior != "deny" {
+		t.Errorf("TakenRequest = %q, %q", id, behavior)
+	}
+	if status := m.card(t, 5)["status"]; status != "deny" {
+		t.Errorf("the card says %v", status)
+	}
+	if len(m.statuses) == 0 || m.statuses[len(m.statuses)-1] != "9|denied" {
+		t.Errorf("rows say %q", m.statuses)
+	}
+	if m.ps.callsWhere(func(c *permissionCall) bool { return c == call }) != nil {
+		t.Error("the request is still held")
+	}
+}
+
+// After a restart a request goes on on the card it had: a task that closes
+// just then finds no request on it.
+func TestARequestWhoseTaskClosesAsItIsAskedAgainIsRefused(t *testing.T) {
+	c := newClosing(t)
+	c.ask("one", bash("r", "ls"))
+	c.ps.calls = nil // the restart
+	three := attachLink(c.ps, "three")
+	c.ps.sessionTasks["three"] = 42
+	read := c.ps.getTask
+	c.ps.getTaskRow = read
+	c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		task, err := read(ctx, id)
+		if err == nil && openCard(task, bash("r", "ls")) != 0 {
+			c.close(42, "rejected")
+		}
+		return task, err
+	}
+	c.ask("three", bash("r", "ls"))
+	wantSent(t, three, "r=deny")
+	c.want(t, 42, "deny")
+	if serversOf(c.ps).HoldsCard(701) {
+		t.Error("the request is still held")
 	}
 }

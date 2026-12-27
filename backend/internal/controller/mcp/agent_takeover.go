@@ -53,8 +53,11 @@ type cardMetadata struct {
 }
 
 // closedByTask reports whether a permission card was refused because its task
-// was completed or rejected while it waited.
-func (c cardMetadata) closedByTask() bool { return c.TaskClosed != "" && c.Status == "deny" }
+// was completed or rejected while it waited. An allow kept for the agent counts
+// too: it read the card before the task closed, and was written after.
+func (c cardMetadata) closedByTask() bool {
+	return c.TaskClosed != "" && (c.Status == "deny" || c.Held)
+}
 
 // asksFor reports whether a permission card asks about the very call p is.
 func (c cardMetadata) asksFor(p agentlink.PermissionRequest) bool {
@@ -145,6 +148,10 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 		}
 		if call.end == callOpen {
 			defer call.unlock()
+			// Its task may have closed with this server yet to hear of it.
+			if now := ps.cardNow(ctx, t.TaskID, m.ID); now.closedByTask() {
+				c = now
+			}
 			return ps.takeCall(ctx, linkID, call, c, p, wait)
 		}
 		call.unlock() // answered or closed meanwhile, as its card says by now
@@ -158,7 +165,12 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 	given := c.Status
 	switch {
 	case c.closedByTask():
-		ps.unhold(ctx, taskID, cardID)
+		if call.row != 0 {
+			ps.markRow(ctx, call.row, "denied")
+		}
+		if ps.updateMessageMetadata != nil {
+			ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "deny", messageMetadataHeld: nil})
+		}
 		ps.endCall(call, callAnswered)
 		return call.p.RequestID, "deny"
 	case c.Status == "pending" && call.answer.Behavior == "":
@@ -183,6 +195,16 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 		return call.p.RequestID, "allow"
 	}
 	return call.p.RequestID, "deny" // as a verdict of any other name is taken live
+}
+
+// cardNow is what a card says as it is stored, nothing when it cannot be read.
+func (ps *WorkspaceServer) cardNow(ctx context.Context, taskID, cardID int64) cardMetadata {
+	t, err := ps.getTask(ctx, taskID)
+	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
+	if err != nil || i < 0 {
+		return cardMetadata{}
+	}
+	return cardOf(t.Messages[i])
 }
 
 func (ps *WorkspaceServer) moveCall(c *permissionCall, session string) {

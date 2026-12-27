@@ -99,7 +99,9 @@ denied it, never a person (`askCut`).
 **A completed or rejected task is not approved or rejected again.** The
 repository refuses that under the row lock (`DecideTask`, so approve through
 `RespondToTask`, never a status write) and closes the waiting permission cards
-in the same write (`taskClosed` on the card); their requests are refused. A
+in the same write (`taskClosed` on the card); their requests are refused. An
+allow kept for the agent can still be written after that: read `closedByTask`,
+not the status, before handing one out. A
 request asked after that is still put to the person: a session's task is partly
 a guess, and agents go on working after completing one.
 

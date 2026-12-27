@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/golang/mock/gomock"
 )
@@ -35,7 +37,7 @@ func (r *refusals) RefuseTaskRequests(_ context.Context, taskID int64) {
 func TestRefuseClosedTaskRequests(t *testing.T) {
 	repo := mock_repo.NewMockRepository(gomock.NewController(t))
 	repo.EXPECT().SystemGetMessage(gomock.Any(), int64(51)).Return(model.Message{Metadata: []byte(`{"taskClosed":"rejected"}`)}, nil)
-	repo.EXPECT().SystemGetMessage(gomock.Any(), int64(52)).Return(model.Message{}, errors.New("down"))
+	repo.EXPECT().SystemGetMessage(gomock.Any(), int64(52)).Return(model.Message{}, base.ErrNotFound) // gone: not read again
 	servers := &refusals{}
 	for _, event := range []entity.CRUDEvent{
 		{Action: entity.ActionMessageUpdate, ResourceID: 51},
@@ -50,5 +52,31 @@ func TestRefuseClosedTaskRequests(t *testing.T) {
 	want := []string{`card 51 {"taskClosed":"rejected"}`, "task 41"}
 	if !slices.Equal(servers.told, want) {
 		t.Errorf("told %q, want %q", servers.told, want)
+	}
+}
+
+// Nobody can answer a closed card by hand, so a read that fails is tried again.
+func TestRefuseClosedTaskRequests_ReadsAgain(t *testing.T) {
+	for name, tc := range map[string]struct {
+		failures int
+		want     []string
+	}{
+		"back at the last try": {readTries - 1, []string{`card 51 {"taskClosed":"rejected"}`}},
+		"down for good":        {readTries, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				repo := mock_repo.NewMockRepository(gomock.NewController(t))
+				repo.EXPECT().SystemGetMessage(gomock.Any(), int64(51)).Return(model.Message{}, errors.New("down")).Times(tc.failures)
+				if tc.failures < readTries {
+					repo.EXPECT().SystemGetMessage(gomock.Any(), int64(51)).Return(model.Message{Metadata: []byte(`{"taskClosed":"rejected"}`)}, nil)
+				}
+				servers := &refusals{}
+				RefuseClosedTaskRequests(t.Context(), repo, servers, entity.CRUDEvent{Action: entity.ActionMessageUpdate, ResourceID: 51})
+				if !slices.Equal(servers.told, tc.want) {
+					t.Errorf("told %q, want %q", servers.told, tc.want)
+				}
+			})
+		})
 	}
 }

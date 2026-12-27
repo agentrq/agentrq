@@ -366,7 +366,8 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	if call.row == 0 {
 		call.row = ps.persistToolCall(ctx, taskID, p, "pending")
 	}
-	if cardID == 0 {
+	posted := cardID == 0
+	if posted {
 		cardID, _ = ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, map[string]any{
 			"type":         messageTypePermission,
 			"requestId":    p.RequestID,
@@ -376,13 +377,15 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 			"status":       "pending",
 		})
 		ps.placeCall(call, taskID, cardID)
-		// Its task may have closed as the card was posted: that close found no
-		// request waiting on the card.
-		if row, err := ps.taskRow(ctx, taskID); err == nil && isClosed(row) {
-			if _, settled := ps.settleFromCard(ctx, call); settled {
-				return false
-			}
+	}
+	// Its task may have closed as the card was posted, or found: that close
+	// found no request waiting on the card.
+	if row, err := ps.taskRow(ctx, taskID); err == nil && isClosed(row) {
+		if _, settled := ps.settleFromCard(ctx, call); settled {
+			return false
 		}
+	}
+	if posted {
 		// The agent went on to something new. A native one's cards close with its turn.
 		ps.closeLeftCards(ctx, taskID, func(_ entity.Message, c cardMetadata) bool { return !nativeRequest(c.RequestID) })
 	}
