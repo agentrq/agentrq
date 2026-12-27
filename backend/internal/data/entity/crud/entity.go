@@ -1162,6 +1162,13 @@ type (
 		User User
 	}
 
+	// LicenseSeats is how many accounts there are, and the most the license
+	// allows; both zero when it sets no number.
+	LicenseSeats struct {
+		Accounts int64
+		Max      int64
+	}
+
 	// CRUDEvent is the central structure for all CRUD events published via PubSub
 	CRUDEvent struct {
 		Action       Action       `json:"action"`
@@ -3297,6 +3304,9 @@ type (
 	// RecordSessionAskingResponse names the session's workspace, blank for none.
 	RecordSessionAskingResponse struct {
 		WorkspaceID string
+		// StillAsking is set when this session's question is gone and another
+		// of the workspace's agents still has one waiting.
+		StillAsking bool
 	}
 
 	// RecordSessionOptionsRequest is the model or effort last asked of a
@@ -3355,6 +3365,16 @@ type (
 		Model          string     `json:"model,omitempty"`
 		TaskID         string     `json:"taskId,omitempty"`
 		LastActivityAt *time.Time `json:"lastActivityAt,omitempty"`
+		// Terminal is what its terminal showed, to who may open it.
+		Terminal *AgentTerminal `json:"terminal,omitempty"`
+	}
+	// AgentTerminal is an agent's terminal text as a supervisor reads it. It
+	// is terminal output, never to be stored or logged.
+	AgentTerminal struct {
+		Note         string     `json:"note"`
+		Question     string     `json:"question,omitempty"`
+		LastScreen   string     `json:"lastScreen,omitempty"`
+		LastScreenAt *time.Time `json:"lastScreenAt,omitempty"`
 	}
 	CreateSessionResponse struct {
 		Session SessionView `json:"session"`
@@ -3388,6 +3408,10 @@ type (
 		// Again keeps the row of a session that ended, until its agent has
 		// been started again (StartedAgain).
 		Again bool
+		// QuestionEnded, when set, is told the workspace of a session that
+		// ended with a question waiting on its terminal: its row goes, so no
+		// report that the question is gone can be recorded any more.
+		QuestionEnded func(workspaceID string)
 	}
 
 	// TerminalTicketResponse is the credential a page presents when it opens
@@ -3632,6 +3656,9 @@ func (e *OngoingTaskError) Sentence(name string) string {
 	return name + " is still ongoing in this workspace. Finish it first."
 }
 
+// Over is whether there are more accounts than the license allows.
+func (s LicenseSeats) Over() bool { return s.Max > 0 && s.Accounts > s.Max }
+
 // ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
 // shown to the person as it is.
 const ErrWorkspaceArchived err = "workspace is archived and read-only"
@@ -3684,6 +3711,9 @@ const (
 	// ErrSlackConnectOff is Slack switched off while the person was there. The
 	// state is not spent.
 	ErrSlackConnectOff err = "Slack was switched off on this server, so nothing was connected. Ask the server's admin."
+	// ErrSlackConnectOtherTeam is Slack added to a team that cannot see the
+	// channel a connected workspace has.
+	ErrSlackConnectOtherTeam err = "Slack was added to another Slack workspace, where AgentRQ cannot see this channel, so nothing changed. To move there, disconnect the channel first, then choose Add to Slack."
 	// ErrSlackConnectFailed is Slack refusing, or not answering.
 	ErrSlackConnectFailed err = "Slack did not finish the connection. Choose Add to Slack to try again."
 )

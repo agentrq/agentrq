@@ -42,14 +42,30 @@ func (u *inUse) started(keys []string, cfg config.Service) {
 // tellSaved hands the block key, as saved in next, to Params.Saved, and
 // records it as in use where that took all of it.
 func (c *controller) tellSaved(key string, next config.Service) {
-	if c.saved == nil || !c.saved(key, next) {
+	c.telling.Lock()
+	defer c.telling.Unlock()
+	c.tell(key, next)
+}
+
+// tell is tellSaved, under telling.
+func (c *controller) tell(key string, next config.Service) {
+	c.told++
+	if c.saved == nil {
+		return
+	}
+	if c.handed == nil {
+		c.handed = map[string]map[string]any{}
+	}
+	// Cloned: a request's own memory is used again after it.
+	key = strings.Clone(key)
+	c.handed[key] = effective(next, key)
+	if !c.saved(key, next) {
 		return
 	}
 	c.running.mu.Lock()
 	defer c.running.mu.Unlock()
 	if c.running.blocks != nil {
-		// Cloned: a request's own memory is used again after it.
-		c.running.blocks[strings.Clone(key)] = effective(next, key)
+		c.running.blocks[key] = effective(next, key)
 	}
 }
 
@@ -63,8 +79,14 @@ func (c *controller) waiting(key string, cfg config.Service) []string {
 	if c.running.blocks == nil {
 		return nil
 	}
+	return c.changes(key, c.running.blocks[key], cfg)
+}
+
+// changes names the settings of the block key under cfg that differ from
+// block, under running.mu.
+func (c *controller) changes(key string, block map[string]any, cfg config.Service) []string {
 	out := []string{}
-	eachChange("", c.running.blocks[key], effective(cfg, key), func(path, _ string, before, after any) {
+	eachChange("", block, effective(cfg, key), func(path, _ string, before, after any) {
 		switch {
 		case unset(before) && unset(after): // null and "" read the same
 		case key == "app" && path == "baseUrl" && c.atRegionsURL(c.running.cfg) && c.atRegionsURL(cfg):

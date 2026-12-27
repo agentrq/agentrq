@@ -292,6 +292,13 @@ func (f idForks) Merge(_ context.Context, rq entity.MergeForkRequest) (*entity.M
 	return nil, entity.ErrNotFound
 }
 
+type idTerminals struct{ seen *seenIDs }
+
+func (r idTerminals) OfWorkspace(_ context.Context, userID, _, _ int64) entity.TerminalText {
+	r.seen.note(userID)
+	return entity.TerminalText{}
+}
+
 // idMCP is a server with no agent connected.
 type idMCP struct{ seen *seenIDs }
 
@@ -394,6 +401,7 @@ func idServer(t *testing.T, db *gorm.DB, asked bool) (*fiber.App, *seenIDs) {
 	}
 	h := made.(*handler)
 	h.mcpManager = idMCP{seen}
+	h.terminalTexts = idTerminals{seen}
 	// The real one fetches the public catalogue over the network.
 	h.acpRegistry = fakeAcpRegistry{body: []byte(`{"agents":[]}`)}
 
@@ -602,6 +610,7 @@ var idCases = map[string]idCase{
 	"GET /workspaces/:id/stats":                                   {uses: usesAccount},
 	"GET /workspaces/:id/stats/latency":                           {uses: usesAccount},
 	"GET /workspaces/:id/tasks":                                   {uses: usesAccount},
+	"GET /workspaces/:id/terminal-text":                           {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID":                           {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/attachments/:attachmentID": {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/plan":                      {uses: usesAccount},

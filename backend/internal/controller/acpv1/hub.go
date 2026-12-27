@@ -130,6 +130,19 @@ func (h *Hub) lookup(id string, workspaceID int64, userID string) (*connection, 
 	return c, true
 }
 
+// others are the workspace's connections besides c.
+func (h *Hub) others(c *connection) []*connection {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var cs []*connection
+	for _, o := range h.byID {
+		if o != c && o.workspaceID == c.workspaceID && o.userID == c.userID {
+			cs = append(cs, o)
+		}
+	}
+	return cs
+}
+
 // stillEnding finds, as lookup does, a connection that is over while its engine
 // may still be writing the end of its turn.
 func (h *Hub) stillEnding(id string, workspaceID int64, userID string) (*connection, bool) {

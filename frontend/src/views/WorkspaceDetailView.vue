@@ -122,6 +122,11 @@
         </div>
       </div>
 
+      <!-- What the agent's terminal shows: its waiting question, or a stopped
+           agent's last screen. -->
+      <TerminalText :asking="questionHere" :question="terminalQuestion" :screen="terminalScreen"
+                    :screen-at="terminalScreenAt" :to="terminalQuestionPath || (terminalOffered ? terminalPath : '')" class="shrink-0" />
+
       <!-- Content Area (Split Pane) -->
       <div class="flex flex-col @min-[48rem]:flex-row flex-1 min-h-0 w-full bg-transparent">
         <!-- Tasks Sidebar (Left Pane) -->
@@ -147,7 +152,7 @@
     <!-- Task Detail / Analytics Pane (Right) -->
     <div v-show="selectedTaskId || isFullPane || !isMobile || startAgentShown"
          class="flex-1 min-w-0 flex flex-col h-full bg-transparent">
-      <router-view v-if="selectedTaskId || isFullPane" />
+      <router-view v-if="selectedTaskId || isFullPane" @shows-question="taskShowsQuestion = $event" />
       
       <!-- Empty state when no task is selected -->
       <!-- On a phone that opened it from the toolbar, a page of its own like
@@ -264,6 +269,8 @@ import ToolbarDivider from '../components/ToolbarDivider.vue';
 import ToolbarIconButton from '../components/ToolbarIconButton.vue';
 import LoadingState from '../components/LoadingState.vue';
 import StartAgentPanel from '../components/StartAgentPanel.vue';
+import TerminalText from '../components/TerminalText.vue';
+import { useTerminalText } from '../composables/useTerminalText';
 import CopyField from '../components/CopyField.vue';
 import { SERVE_COMMAND } from '../composables/useDaemonInstall';
 
@@ -345,6 +352,16 @@ const {
 // read, or the event stream said since. Never a copy kept from the page's
 // load: a list read again after the answer would bring it back.
 const terminalWaiting = computed(() => workspace.value?.agentAsking === true);
+// An open task that says it under its own working line is left to say it, so
+// it is not said twice.
+const taskShowsQuestion = ref(false);
+const questionHere = computed(() => terminalWaiting.value && !(selectedTaskId.value && taskShowsQuestion.value));
+const { question: terminalQuestion, questionPath: terminalQuestionPath, screen: terminalScreen, screenAt: terminalScreenAt } = useTerminalText({
+  workspaceId,
+  asking: questionHere,
+  // Unknown until the workspace is read: nothing is asked for before.
+  connected: computed(() => workspace.value?.agentConnected),
+});
 
 // Reported by the panel, which is the thing that knows whether any machine is
 // online: with one, the offline state says to start the agent; with none, to

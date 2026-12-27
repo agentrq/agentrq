@@ -22,6 +22,7 @@ vi.mock('vue-router', () => ({
 const RouterLink = { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) }
 
 import { fetchAdminLicense } from '../src/api'
+import { licensePeople } from '../src/utils/license'
 import { useToasts } from '../src/composables/useToasts'
 import AdminLicensePanel from '../src/components/AdminLicensePanel.vue'
 import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../src/utils/formStyles'
@@ -120,13 +121,42 @@ describe('LicenseStatusNote', () => {
       .toBe('Licensed for b.example, with no end date: no limit on accounts, no limit on running agents per account.')
   })
 
+  it('says there are more people than the key allows, after a key that does not hold', async () => {
+    const over = { ...OK, accounts: 12, key: { ...OK.key, maxUsers: 10 } }
+    const el = await mount(LicenseStatusNote, { status: over })
+    expect(el.textContent.trim()).toBe('12 people have an account, and the license allows 10. Get a license for more people, or remove accounts. Until then nobody new can sign up.')
+    expect(q(el, 'license-status').className).toContain('amber')
+    // Exactly as many as allowed is the key in order.
+    const full = await mount(LicenseStatusNote, { status: { ...over, accounts: 10 } })
+    expect(full.textContent).toContain('10 accounts')
+    expect(q(full, 'license-status').className).not.toContain('amber')
+    expect(await text({ ...over, status: 'expired', reason: 'it ended' })).toBe('The license key does not hold: it ended.')
+  })
+
   it('marks a key that does not hold', async () => {
     const el = await mount(LicenseStatusNote, { status: { status: 'otherServer', reason: 'x' } })
     expect(q(el, 'license-status').className).toContain('amber')
   })
 })
 
+describe('licensePeople', () => {
+  it('counts the people against the number the key allows', () => {
+    expect(licensePeople(null)).toBe('')
+    expect(licensePeople(OK)).toBe('')
+    expect(licensePeople({ ...OK, accounts: 3 })).toBe('3 of 5 people')
+    expect(licensePeople({ accounts: 0, key: { maxUsers: 1 } })).toBe('0 of 1 person')
+  })
+})
+
 describe('AdminLicensePanel', () => {
+  it('shows the people beside the key, when the key limits them', async () => {
+    serve({ [`GET ${LICENSE}`]: [[{ ...OK, accounts: 4 }, 200], [OK, 200]] })
+    const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: 'k1' } })
+    expect(q(el, 'license-people').textContent).toBe('4 of 5 people')
+    const none = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: 'k1' } })
+    expect(q(none, 'license-people')).toBeNull()
+  })
+
   it('starts on the AGPLv3, with no key, and saves it', async () => {
     const seen = serve({
       [`GET ${LICENSE}`]: [[{ status: 'unset', setupRequired: true }, 200], [{ status: 'notNeeded' }, 200]],
@@ -391,6 +421,18 @@ describe('AdminLayout', () => {
     expect(replace).not.toHaveBeenCalled()
   })
 
+  it('says there are more people than the key allows on every page', async () => {
+    serve({ [`GET ${LICENSE}`]: [[{ ...OK, accounts: 6 }, 200]] })
+    const el = await mount(AdminLayout)
+    expect(q(el, 'admin-license-banner').textContent).toContain('6 people have an account, and the license allows 5.')
+    expect(el.querySelectorAll('[data-test="admin-license-banner"]')).toHaveLength(1)
+  })
+
+  it('does not say it again on a page that says it itself', async () => {
+    serve({ [`GET ${LICENSE}`]: [[{ ...OK, accounts: 6 }, 200]] })
+    expect(q(await mount(AdminLayout, { licenseShown: true }), 'admin-license-banner')).toBeNull()
+  })
+
   it('shows nothing for a license that holds, or one it cannot read', async () => {
     serve({ [`GET ${LICENSE}`]: [[OK, 200]] })
     expect(q(await mount(AdminLayout), 'admin-license-banner')).toBeNull()
@@ -430,6 +472,22 @@ describe('AdminSetupView', () => {
     expect(replace).toHaveBeenCalledWith('/admin/hooks')
   })
 
+  it('warns on the regions step of a key saved for fewer people than there are', async () => {
+    route.path = '/admin/setup'
+    const over = { ...OK, accounts: 6 }
+    serve({
+      [`GET ${LICENSE}`]: [[{ status: 'unset' }, 200], [{ status: 'unset' }, 200], [over, 200], [over, 200]],
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'license', value: { edition: '', key: '' } }] }, 200]],
+      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'agplv3', key: '' } }, 200]],
+    })
+    const el = await mount(AdminSetupView)
+    q(el, 'license-save').click()
+    await settle()
+    await nextTick()
+    expect(q(el, 'setup-step').textContent).toBe('Setup · step 2 of 2')
+    expect(q(el, 'admin-license-banner').textContent).toContain('6 people have an account')
+  })
+
   it('starts empty without a stored block, signs in again, and says what failed', async () => {
     route.path = '/admin/setup'
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: [] }, 200]] })
@@ -449,15 +507,25 @@ describe('AdminConfigView', () => {
     const other = { edition: 'commercial', status: 'otherServer', reason: 'it names another server', locked: true }
     serve({
       [`GET ${LICENSE}`]: [[other, 200], [other, 200], [OK, 200], [OK, 200]],
-      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'license', value: { edition: 'commercial', key: MASK } }] }, 200]],
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'license', value: { edition: 'commercial', key: MASK } }, { key: 'app', value: { port: 3000 } }] }, 200]],
       [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'commercial', key: MASK } }, 200]],
     })
     const el = await mount(AdminConfigView)
+    // The License tab says it once, in its own note; another tab, over the page.
+    expect(q(el, 'license-status').textContent).toContain('it names another server')
+    expect(q(el, 'admin-license-banner')).toBeNull()
+    q(el, 'config-tab-app').click()
+    await nextTick()
     expect(q(el, 'admin-license-banner').textContent).toContain('it names another server')
+    q(el, 'config-tab-license').click()
+    await settle()
     await typeKey(el, 'a-good-key')
     q(el, 'license-save').click()
     await settle()
     await nextTick()
+    q(el, 'config-tab-app').click()
+    await nextTick()
+    expect(q(el, 'config-panel'), 'the other tab').not.toBeNull()
     expect(q(el, 'admin-license-banner')).toBeNull()
   })
 

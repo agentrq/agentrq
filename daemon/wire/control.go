@@ -53,6 +53,9 @@ const (
 	// OpSessionAsking says a session's agent has shown a question waiting for a
 	// person for a while, or no longer does. An older backend ignores it.
 	OpSessionAsking Op = "sessionAsking" // daemon → backend
+	// OpSessionScreen is what a session's terminal showed last, sent before the
+	// report of its end. An older backend ignores it.
+	OpSessionScreen Op = "sessionScreen" // daemon → backend
 	// OpSessionLimit is the most agents the server lets this machine's
 	// account run there. An older daemon ignores it and keeps its own caps.
 	OpSessionLimit Op = "sessionLimit" // backend → daemon
@@ -263,6 +266,13 @@ const (
 	CapFromAuto    = "auto"
 )
 
+// SessionScreen is the payload of [OpSessionScreen]; Text is terminal output,
+// as [SessionAsking.Question] is.
+type SessionScreen struct {
+	SessionID uint64 `json:"sessionId"`
+	Text      string `json:"text"`
+}
+
 // SessionActivity is one session's terminal, as the heartbeat reports it.
 type SessionActivity struct {
 	SessionID uint64 `json:"sessionId"`
@@ -279,6 +289,10 @@ type SessionActivity struct {
 type SessionAsking struct {
 	SessionID uint64 `json:"sessionId"`
 	Asking    bool   `json:"asking"`
+	// Question is what the terminal shows of the question and its choices, as
+	// plain text. It can hold anything the agent printed, a secret too: it is
+	// terminal output, never logged or stored. Absent from an older daemon.
+	Question string `json:"question,omitempty"`
 }
 
 // Presence names everyone attached to a session.
