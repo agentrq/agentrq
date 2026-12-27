@@ -822,6 +822,9 @@ func (l *Link) launch(ctx context.Context, conn *Conn, c wire.Control, req wire.
 	// Wrapped so the reason a start was refused can be logged here as well as
 	// sent. The supervisor reports it and then returns nil, which is right for
 	// the connection and useless to the person at the machine.
+	if supervisor.Kind(req.Kind) == supervisor.KindACPLogin {
+		l.streams.signIn(req.SessionID)
+	}
 	rep := &capturingReporter{to: conn}
 	var once sync.Once
 	rep.beforeRunning = func() { once.Do(func() { rep.lastWords = l.stream(conn, req) }) }

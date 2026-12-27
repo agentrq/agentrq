@@ -280,3 +280,52 @@ func TestAnEndWithNoConnectionKeepsTheLastScreen(t *testing.T) {
 		t.Fatalf("screens = %+v", screens)
 	}
 }
+
+// A program's end is known before what it printed last is read.
+func TestTheLastScreenWaitsForTheTerminalToBeRead(t *testing.T) {
+	s := newStreams()
+	out, in := io.Pipe()
+	s.add(7, 80, 24, out, discard{})
+	if _, err := io.WriteString(in, "working\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_, _ = io.WriteString(in, "the last words")
+		_ = in.Close()
+	}()
+	if got := s.lastScreen(7); !strings.Contains(got, "the last words") {
+		t.Errorf("lastScreen = %q", got)
+	}
+}
+
+// A sign-in's terminal shows its link and code, which are its own dialog's:
+// neither its question nor its last screen leaves the machine.
+func TestASignInsScreenIsNeverTaken(t *testing.T) {
+	quickQuestions(t)
+	b := newBackend(t)
+	h := start(t, b)
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{SessionID: 8, Kind: "acp-login", Dir: t.TempDir(), Agent: "a", AuthMethod: "terminal-login"}))
+	waitFor(t, func() bool { return len(h.link.streams.all()) == 1 }, "the sign-in never started")
+	if _, err := h.tty.outW.Write(permissionQuestion); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		for _, c := range b.controls(t, wire.OpSessionAsking) {
+			var a wire.SessionAsking
+			if json.Unmarshal(c.Body, &a) == nil && a.Asking {
+				if a.Question != "" {
+					t.Errorf("the question was sent: %q", a.Question)
+				}
+				return true
+			}
+		}
+		return false
+	}, "the sign-in was never said to be asking")
+
+	b.send(t, controlFrame(t, wire.OpKillSession, wire.KillSession{SessionID: 8}))
+	waitFor(t, func() bool { return len(states(t, b, 8)) > 1 }, "its end was never told")
+	if got := b.controls(t, wire.OpSessionScreen); len(got) != 0 {
+		t.Errorf("sent %s", got[0].Body)
+	}
+}

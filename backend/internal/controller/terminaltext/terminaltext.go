@@ -150,6 +150,23 @@ func (s *Store) DropMachine(machineID int64) {
 	}
 }
 
+// Disconnected forgets the questions of a machine whose connection here ended:
+// it may be connected to another server now, which shows what it asks. A
+// daemon back on this one says so again.
+func (s *Store) Disconnected(machineID int64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, h := range s.held {
+		if h.machineID == machineID {
+			h.question = ""
+			s.tidyLocked(id)
+		}
+	}
+}
+
 // Close forgets everything.
 func (s *Store) Close() {
 	if s == nil {
@@ -210,7 +227,7 @@ func (s *Store) session(ctx context.Context, userID, machineID, sessionID int64)
 }
 
 // may asks whether h's person may still read it: the machine is theirs and on,
-// and the terminal may be opened. live is that the session has not ended. An
+// and the terminal may be opened. live is that the session still waits. An
 // ended one's row is removed, and its screen is read all the same: whose it was
 // was checked as it arrived. An error that is not authz.ErrUnavailable is a no.
 func (s *Store) may(ctx context.Context, sessionID int64, h held) (live bool, err error) {
@@ -233,7 +250,9 @@ func (s *Store) may(ctx context.Context, sessionID int64, h held) (live bool, er
 	if err != nil {
 		return false, unavailable(err)
 	}
-	return sess.MachineID == h.machineID && !machine.SessionTerminal(sess.Status), nil
+	// Asking is what any server last recorded: one answered through another is
+	// not this server's to show.
+	return sess.MachineID == h.machineID && sess.Asking && !machine.SessionTerminal(sess.Status), nil
 }
 
 // unavailable marks a failed read as no answer: only a row that is not there

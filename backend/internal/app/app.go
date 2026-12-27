@@ -1096,6 +1096,7 @@ func New(cfg Config) (*App, error) {
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
 		}, newRestarter(cfg, crudCtrl, launcher), terminalTexts),
+		Gone: func(machineID int64) { terminalTexts.Disconnected(machineID) },
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
