@@ -266,13 +266,19 @@ func (ps *WorkspaceServer) handleCallSiteTool(ctx context.Context, req *mcp.Call
 	}
 	raw, _ := json.Marshal(args)
 
-	if !tool.ReadOnly() && !slices.Contains(share.AlwaysAllow, tool.Name) {
-		allowed, err := ps.approveSiteCall(ctx, taskID, userID, share.Origin, tool.Name, args)
-		if err != nil {
+	if !tool.ReadOnly() {
+		// One allowed always would run with nobody asked.
+		if err := ps.writable(ctx); err != nil {
 			return siteToolError("%v", err), nil, nil
 		}
-		if !allowed {
-			return siteToolError("denied by the human"), nil, nil
+		if !slices.Contains(share.AlwaysAllow, tool.Name) {
+			allowed, err := ps.approveSiteCall(ctx, taskID, userID, share.Origin, tool.Name, args)
+			if err != nil {
+				return siteToolError("%v", err), nil, nil
+			}
+			if !allowed {
+				return siteToolError("denied by the human"), nil, nil
+			}
 		}
 	}
 

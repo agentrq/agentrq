@@ -56,6 +56,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	"github.com/agentrq/agentrq/backend/internal/controller/slackevents"
+	"github.com/agentrq/agentrq/backend/internal/controller/slacklinks"
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
@@ -612,7 +613,14 @@ func New(cfg Config) (*App, error) {
 	base.SetHooks(addOnHooks(addon.Registered()))
 	sharedMemory, sharedMemoryBy := addOnWorkspaceMemory(addOns)
 	workspaceSkills := addOnWorkspaceSkills(addOns)
+	slackLinks := slacklinks.New(slacklinks.Params{
+		Repository:    repo,
+		SlackSvc:      slackSvc,
+		TokenKey:      cfg.Auth.SecretsEncryptionKey,
+		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
+	})
 	crudCtrl := crud.New(crud.Params{
+		SlackLinks:       slackLinks,
 		IDGen:            ids,
 		Repository:       repo,
 		Storage:          storageSvc,
@@ -766,6 +774,8 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
+		srv.SetWritableCheck(agentWorkspace.Writable)
+		srv.SetTaskCounter(tasks.CountTasks)
 		if sharedMemory != nil {
 			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
 		}
@@ -776,6 +786,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetWaitingMessages(tasks.Waiting())
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.SetTaskRow(tasks.GetTaskRow)
+		srv.SetClosings(tasks.Closings)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()
@@ -801,6 +812,8 @@ func New(cfg Config) (*App, error) {
 	if err := slackCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
 	}
+	// Once a start, beside the requests: what an earlier release left.
+	recovery.Go("slack: removing the links of workspaces that are gone", func() { slackLinks.Sweep(appCtx) })
 
 	sendsNothing := access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait)
 	notificationSvc, err := notification.New(notification.Params{
@@ -912,6 +925,7 @@ func New(cfg Config) (*App, error) {
 		Launcher:   launcher,
 		Agents:     mcpManager,
 		Notifier:   mcpManager,
+		Servers:    mcpManager,
 		TokenSvc:   tokenSvc,
 		Authn:      authn,
 		Authz:      checker,

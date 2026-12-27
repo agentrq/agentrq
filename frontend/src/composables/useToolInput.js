@@ -1,0 +1,164 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * What a permission card asks to run, for the places that show it beside an
+ * Allow. The server reads it the same way for Slack
+ * (backend/internal/service/toolinput), whose cases test both.
+ */
+
+const MAX_TOOL = 128;
+const MAX_AGENT = 300;
+// Where a line is taken to wrap.
+const COLUMNS = 80;
+
+// The arguments shown as they are, the first found alone, and what each is.
+const MAIN_FIELDS = [
+  ['command', 'Command'],
+  ['file_path', 'File'], ['filePath', 'File'], ['notebook_path', 'File'], ['path', 'File'],
+  ['url', 'Address'],
+];
+
+// What Claude Code writes for what it left out ("⋯ 40 code points elided ⋯" and
+// others like it), or for a value it cannot write.
+const ELIDED = /⋯[^⋯]*elided|\(value unserializable\)/;
+
+// Characters that show nothing, or change how the others are shown.
+const UNSEEN = /[^\p{L}\p{M}\p{N}\p{P}\p{S} \n\t]|[\u034F\u115F\u1160\u17B4\u17B5\u2800\u3164\uFFA0\u180B-\u180F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
+
+// The combining marks one letter keeps: written languages need no more, and many
+// are drawn over the lines around them.
+const PILED = /(?<=\p{M}{4})\p{M}/gu;
+
+const written = (c) => `⟨U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`;
+
+/** The text with every character a person could not see, or that hides others, written out, as ⟨U+200B⟩. */
+export const visible = (text) => text.replace(PILED, written).replace(UNSEEN, written);
+
+const oneLine = (text) => visible(text.split(/[ \n\t]+/).filter(Boolean).join(' '));
+
+function shorten(text, most) {
+  const all = [...text];
+  return all.length > most ? { text: `${all.slice(0, most).join('')}…`, whole: false } : { text, whole: true };
+}
+
+function isJSON(text) {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A JSON object's members in their order, each value as it was written: parsed,
+ * a long number would become another. null when the text is not an object, or
+ * names one twice: which of the two the tool takes is not known here.
+ */
+function members(text) {
+  if (!text.startsWith('{')) return null;
+  const found = new Map();
+  let depth = 0;
+  let key = null;
+  let raw = '';
+  for (const token of text.match(/"(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+/g)) {
+    if ('}]'.includes(token)) depth -= 1;
+    if (depth === 0 || (depth === 1 && token === ',')) {
+      if (key !== null) {
+        if (found.has(key)) return null;
+        found.set(key, raw);
+      }
+      key = null;
+      raw = '';
+    } else if (key === null) {
+      key = JSON.parse(token);
+    } else if (raw !== '' || token !== ':') {
+      raw += token;
+    }
+    if ('{['.includes(token)) depth += 1;
+  }
+  return found;
+}
+
+// How text that is JSON starts, or a string of it that never ends. Much of what
+// a shell takes starts with a bracket or a quote too, but a space follows its bracket.
+const CUT_JSON = /^\{\s*("|$)|^(\[(\n\s*)?)+(["{\d]|$)|^"(\\.|[^"\\])*\\?$/;
+
+/**
+ * A permission card's metadata as a person is shown it: `main`, the command, the
+ * path or the address, called `label`; `args`, every other argument, one a line;
+ * and `agent`, the agent's own words, never what will run. `whole` is false when
+ * the agent sent no input, or less than all of it, or a tool name too long to
+ * show; `sent` is false for the first two alone.
+ */
+export function readToolInput(metadata) {
+  const md = metadata ?? {};
+  const name = oneLine(md.toolName || md.tool_name || md.tool || '');
+  const description = md.description || '';
+  const preview = (md.inputPreview || md.input_preview || md.args || '').trim();
+  const tool = shorten(name, MAX_TOOL);
+  const valid = isJSON(preview);
+  const args = valid ? members(preview) : null;
+  let agent = oneLine(description);
+  if (agent === name) agent = '';
+  const input = { tool: tool.text, label: '', main: '', args: '', agent, sent: !ELIDED.test(preview) };
+
+  if (preview === '' || preview === 'null') {
+    input.sent = false;
+  } else if (!args) {
+    input.label = 'Input';
+    input.main = visible(preview);
+    if (!valid && (preview.endsWith('…') || CUT_JSON.test(preview))) input.sent = false;
+  } else {
+    const text = (key) => (args.get(key)?.startsWith('"') ? JSON.parse(args.get(key)) : '');
+    const [key, label] = MAIN_FIELDS.find(([k]) => text(k)) ?? ['', ''];
+    if (label) Object.assign(input, { label, main: visible(text(key)) });
+    // Shown in full as the agent's words.
+    const repeated = (k) => k === 'description' && text(k) === description && agent !== '' && shorten(agent, MAX_AGENT).whole;
+    const others = [...args.keys()].filter((k) => !(label && k === key));
+    // The only argument is shown as one too.
+    input.args = others.filter((k) => !repeated(k) || (!label && others.length === 1))
+      .map((k) => visible(`${/^[A-Za-z0-9_.-]+$/.test(k) ? k : JSON.stringify(k)}: ${args.get(k).startsWith('"') ? JSON.stringify(text(k)) : args.get(k)}`))
+      .join('\n');
+    if (args.size === 0) input.sent = false;
+  }
+  input.whole = input.sent && tool.whole;
+  input.agent = agent === input.main ? '' : shorten(agent, MAX_AGENT).text;
+  return input;
+}
+
+// How many of the characters fit in `rows` lines.
+function fitting(chars, rows) {
+  let row = 1;
+  let column = 0;
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] === '\n') {
+      row += 1;
+      column = 0;
+    } else {
+      column += 1;
+      if (column > COLUMNS) {
+        row += 1;
+        column = 1;
+      }
+    }
+    if (row > rows) return i;
+  }
+  return chars.length;
+}
+
+/**
+ * The text in at most `rows` lines: its beginning and its end, with how much is
+ * left out between them. `whole` is false when it is not all of it.
+ */
+export function cutInput(text, rows) {
+  const chars = [...text];
+  if (fitting(chars, rows) === chars.length) return { text, whole: true };
+  const head = fitting(chars, rows / 2);
+  const tail = chars.length - fitting([...chars].reverse(), rows / 2);
+  const left = tail - head;
+  const more = `${left.toLocaleString('en-US')} more ${left === 1 ? 'character' : 'characters'}`;
+  return { text: `${chars.slice(0, head).join('')}\n… ${more} …\n${chars.slice(tail).join('')}`, whole: false };
+}

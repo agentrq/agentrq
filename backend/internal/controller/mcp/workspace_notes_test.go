@@ -91,7 +91,7 @@ func TestHandleGetTaskCarriesTheNotesOnlyWhileTheTaskIsHandedOver(t *testing.T) 
 	for status, want := range map[string]int{"notstarted": 1, "ongoing": 0, "blocked": 0} {
 		task := entity.Task{ID: 42, Body: "Do it.", Status: status, AgentNoteID: 5}
 		ps, recorded := notesServer(t)
-		ps.getNextTask = func(context.Context) (entity.Task, error) { return task, nil }
+		ps.getNextTask = func(context.Context, []string) (entity.Task, error) { return task, nil }
 		ps.getTask = func(context.Context, int64) (entity.Task, error) { return task, nil }
 
 		for _, params := range []GetTaskParams{{}, {TaskID: monoflake.ID(42).String()}} {

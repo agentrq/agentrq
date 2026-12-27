@@ -41,6 +41,7 @@ func (ps *WorkspaceServer) DetachAgentLink(ctx context.Context, id string) {
 	// Deferred, so a panic below, as a refused id makes, cannot leave a gone
 	// agent shown as connected.
 	defer ps.refreshConnected()
+	ps.leaveUnheard(context.WithoutCancel(ctx), id)
 	ps.agentSessionEnded(context.WithoutCancel(ctx), id)
 }
 

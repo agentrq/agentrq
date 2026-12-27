@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -319,7 +320,11 @@ func TestUpdateWorkspace_Full(t *testing.T) {
 
 	ws := activeWorkspace()
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil)
-	e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, w model.Workspace, _ ...string) (model.Workspace, error) {
+	e.repo.EXPECT().UpdateWorkspaceNotifications(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, w model.Workspace, merge func(datatypes.JSON) datatypes.JSON, _ ...string) (model.Workspace, error) {
+		// A switch turned since the read stays turned.
+		if got := string(merge(datatypes.JSON(`{"AgentNeedsInput":true}`))); !strings.Contains(got, `"AgentNeedsInput":true`) || !strings.Contains(got, `"TaskCreated":true`) {
+			t.Errorf("merged as %s", got)
+		}
 		w.Description = "desc"
 		w.Icon = "icon"
 		w.SelfLearningLoopNote = "Be mindful."
@@ -330,6 +335,8 @@ func TestUpdateWorkspace_Full(t *testing.T) {
 	resp, err := e.controller.UpdateWorkspace(context.Background(), entity.UpdateWorkspaceRequest{
 		UserID:    testUserIDStr,
 		Workspace: entity.Workspace{ID: 1, Name: "updated", Description: "desc", AutoAllowedTools: []string{"*"}, NotificationSettings: &entity.NotificationSettings{TaskCreated: true}, AllowAllCommands: true, SelfLearningLoopNote: "Be mindful.", InputSendDelaySeconds: 10},
+		// The switch it does not name is left to what is stored at the write.
+		Keep: entity.KeptSettings{Notifications: entity.KeptNotifications{AgentNeedsInput: true}},
 	})
 
 	if err != nil {

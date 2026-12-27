@@ -95,6 +95,9 @@ export function useExtensionSurfaces({
    * own registration, its own lookup and its own failure modes.
    */
   let drawnBy = null;
+  // Counts the draws and dismissals: an answer to any but the last is dropped,
+  // or a slow one would draw over the screen the person has moved on to.
+  let drawing = 0;
 
   /**
    * What extensions offer for this surface and this context.
@@ -125,12 +128,14 @@ export function useExtensionSurfaces({
    */
   async function invoke(target, context = {}) {
     if (!available) return;
+    const draw = ++drawing;
     busy.value = true;
     error.value = '';
     panel.value = null;
 
     try {
       const result = await bridge.invoke(target, plain(context));
+      if (draw !== drawing) return;
       if (!result?.ok) {
         error.value = result?.reason || 'That did not work.';
         return;
@@ -152,9 +157,9 @@ export function useExtensionSurfaces({
       for (const key of Object.keys(values)) delete values[key];
       Object.assign(values, drawn.view.values);
     } catch (err) {
-      error.value = err?.message || 'That did not work.';
+      if (draw === drawing) error.value = err?.message || 'That did not work.';
     } finally {
-      busy.value = false;
+      if (draw === drawing) busy.value = false;
     }
   }
 
@@ -197,6 +202,8 @@ export function useExtensionSurfaces({
   }
 
   function dismiss() {
+    drawing++;
+    busy.value = false;
     panel.value = null;
     error.value = '';
     drawnBy = null;

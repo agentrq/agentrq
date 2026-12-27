@@ -982,6 +982,12 @@ type (
 		Title        bool
 		Body         bool
 		CronSchedule bool
+		// Of the run settings, not read with KeepRunSettings.
+		Assignee         bool
+		AllowAllCommands bool
+		ClearContext     bool
+		// Choice is the agent, model, reasoning level and mode.
+		Choice bool
 	}
 
 	UpdateScheduledTaskResponse struct {
@@ -1559,6 +1565,21 @@ type (
 		EmitEventID      int64
 		TargetKind       string
 		TargetID         int64
+		// Keep names what the request did not carry, and so what stays as
+		// stored.
+		Keep KeptTriggerFields
+	}
+
+	// KeptTriggerFields are the parts of a trigger an update leaves alone. The
+	// place is the workspace, or the add-on's target.
+	KeptTriggerFields struct {
+		Place            bool
+		Title            bool
+		Body             bool
+		Assignee         bool
+		CronSchedule     bool
+		AllowAllCommands bool
+		EmitEventID      bool
 	}
 
 	UpdateEventTriggerResponse struct {
@@ -1702,6 +1723,24 @@ type (
 		WorkflowSteps []WorkflowStep
 	}
 
+	// UpdateWorkflowStepRequest is what changes of a step: a nil field stays
+	// as it is.
+	UpdateWorkflowStepRequest struct {
+		ID               int64
+		WorkflowID       int64
+		UserID           string
+		WorkspaceID      *int64
+		EmitEventID      *int64
+		Title            *string
+		Body             *string
+		Assignee         *string
+		AllowAllCommands *bool
+	}
+
+	UpdateWorkflowStepResponse struct {
+		WorkflowStep WorkflowStep
+	}
+
 	DeleteWorkflowStepRequest struct {
 		ID         int64
 		WorkflowID int64
@@ -1725,13 +1764,16 @@ type (
 	}
 
 	GetWorkflowTextResponse struct {
-		Text string
+		Text    string
+		Version string
 	}
 
 	ReplaceWorkflowFromTextRequest struct {
 		ID     int64
 		UserID string
 		Text   string
+		// Version, when set, is the workflow the text was edited from.
+		Version string
 	}
 
 	ReplaceWorkflowFromTextResponse struct {
@@ -3526,6 +3568,9 @@ var ErrVersionConflict = dataerr.ErrVersionConflict
 // caller but the REST API fills in a default, so an empty one is refused too.
 const ErrInvalidAssignee err = "assignee must be human or agent"
 
+// ErrTitleRequired refuses an update that empties a title.
+const ErrTitleRequired err = "title is required"
+
 // ErrStatsWindow refuses a stats window outside the dates tasks can close in:
 // the latency chart has a bucket for each of its hours, days or months, so a
 // window from year -292 billion would never finish answering. Its text is
@@ -3547,6 +3592,14 @@ const ErrAnotherTaskOngoing err = "another task is already ongoing in this works
 // ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
 // shown to the person as it is.
 const ErrWorkspaceArchived err = "workspace is archived and read-only"
+
+// ErrTaskScheduled refuses a status change to a scheduled task, which stays
+// one.
+const ErrTaskScheduled err = "cannot update status of a chronic task template; it must remain in 'cron' state"
+
+// ErrInvalidTaskStatus refuses a state no task can hold; the state sent
+// follows its text.
+const ErrInvalidTaskStatus err = "invalid task status"
 
 // ErrRateLimited refuses an account that has made too many of them. Its text is
 // shown to the person as it is.

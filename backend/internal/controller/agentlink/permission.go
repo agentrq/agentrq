@@ -25,6 +25,9 @@ type PermissionRequest struct {
 	Answered bool `json:"-"`
 	// CallID is the agent's own id for the call, kept on its row.
 	CallID string `json:"-"`
+	// AnswerID names the answer a link is handed with the request: an agent may
+	// use a request's id again, and has the one answer, not the other.
+	AnswerID string `json:"-"`
 }
 
 // AutoAllowName is the name "allow always" rules match for the request.

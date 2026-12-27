@@ -915,6 +915,17 @@ func TestProcessEvent_PermissionRequest_AgentNeedsInput_Notifies(t *testing.T) {
 	c.processEvent(context.Background(), messageEvent())
 }
 
+// The push of an approval names the tool and says where its input is: the
+// agent's description could be taken for what will run.
+func TestReplyPayload_PermissionRequest(t *testing.T) {
+	m := model.Message{ID: 20, Text: "Lists files", Metadata: []byte(`{"type":"permission_request","toolName":"Bash","description":"Lists files"}`)}
+	got := replyPayload("", "w", model.Task{ID: 5, Title: "Fix bug"}, m)
+	want := pushPayload{Title: "Approval needed: Fix bug", Body: "The agent asks to use Bash. Open the task to see what will run.", URL: got.URL, Tag: "reply-20"}
+	if got != want || !strings.HasSuffix(got.URL, "/tasks/"+monoflake.ID(5).String()) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
 // The triggers are read from the settings as the workspace stores them.
 func TestEventTriggers(t *testing.T) {
 	got := eventTriggers(model.Workspace{NotificationSettings: allTriggers})

@@ -316,6 +316,8 @@ func validStepRequest() entity.CreateWorkflowStepRequest {
 	}
 }
 
+type stepCheck = func([]model.WorkflowStep) error
+
 // expectStepLookups sets up the lookups that precede the title check.
 func expectStepLookups(e *testEnv) {
 	e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(5), testUserID).Return(model.Workflow{ID: 5}, nil)
@@ -327,10 +329,12 @@ func TestCreateWorkflowStep_Success(t *testing.T) {
 	e := newTestController(t)
 	expectStepLookups(e)
 	e.repo.EXPECT().GetEvent(gomock.Any(), int64(11), testUserID).Return(model.Event{ID: 11}, nil)
-	e.repo.EXPECT().ListWorkflowStepsByWorkflow(gomock.Any(), int64(5), testUserID).Return([]model.WorkflowStep{step(1, 10)}, nil)
 	e.idgen.EXPECT().NextID().Return(int64(300))
-	e.repo.EXPECT().CreateWorkflowStep(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, s model.WorkflowStep) (model.WorkflowStep, error) {
+	e.repo.EXPECT().CreateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, s model.WorkflowStep, check stepCheck) (model.WorkflowStep, error) {
+			if err := check([]model.WorkflowStep{step(1, 10)}); err != nil {
+				return model.WorkflowStep{}, err
+			}
 			if s.ID != 300 || s.WorkflowID != 5 || s.UserID != testUserID || s.EventID != 10 ||
 				s.WorkspaceID != 20 || s.EmitEventID != 11 || s.Title != "do it" ||
 				s.Body != "{{EVENT_PAYLOAD}}" || s.Assignee != "agent" || !s.AllowAllCommands {
@@ -351,10 +355,11 @@ func TestCreateWorkflowStep_Success(t *testing.T) {
 func TestCreateWorkflowStep_LeafStepSkipsTheEmitLookup(t *testing.T) {
 	e := newTestController(t)
 	expectStepLookups(e)
-	e.repo.EXPECT().ListWorkflowStepsByWorkflow(gomock.Any(), int64(5), testUserID).Return(nil, nil)
 	e.idgen.EXPECT().NextID().Return(int64(300))
-	e.repo.EXPECT().CreateWorkflowStep(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, s model.WorkflowStep) (model.WorkflowStep, error) { return s, nil })
+	e.repo.EXPECT().CreateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, s model.WorkflowStep, check stepCheck) (model.WorkflowStep, error) {
+			return s, check(nil)
+		})
 
 	rq := validStepRequest()
 	rq.EmitEventID = 0
@@ -434,20 +439,16 @@ func TestCreateWorkflowStep_Errors(t *testing.T) {
 			wantMsg: "emit event not found",
 		},
 		{
-			name: "listing existing steps fails",
-			setup: func(e *testEnv) {
-				expectStepLookups(e)
-				e.repo.EXPECT().GetEvent(gomock.Any(), int64(11), testUserID).Return(model.Event{ID: 11}, nil)
-				e.repo.EXPECT().ListWorkflowStepsByWorkflow(gomock.Any(), int64(5), testUserID).Return(nil, errWorkflowRepo)
-			},
-			wantErr: errWorkflowRepo,
-		},
-		{
 			name: "step closes a cycle",
 			setup: func(e *testEnv) {
 				expectStepLookups(e)
 				e.repo.EXPECT().GetEvent(gomock.Any(), int64(11), testUserID).Return(model.Event{ID: 11}, nil)
-				e.repo.EXPECT().ListWorkflowStepsByWorkflow(gomock.Any(), int64(5), testUserID).Return([]model.WorkflowStep{step(11, 10)}, nil)
+				e.idgen.EXPECT().NextID().Return(int64(300))
+				// As the steps stand under the lock.
+				e.repo.EXPECT().CreateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ model.WorkflowStep, check stepCheck) (model.WorkflowStep, error) {
+						return model.WorkflowStep{}, check([]model.WorkflowStep{step(11, 10)})
+					})
 			},
 			wantErr: ErrWorkflowCycle,
 		},
@@ -456,9 +457,8 @@ func TestCreateWorkflowStep_Errors(t *testing.T) {
 			setup: func(e *testEnv) {
 				expectStepLookups(e)
 				e.repo.EXPECT().GetEvent(gomock.Any(), int64(11), testUserID).Return(model.Event{ID: 11}, nil)
-				e.repo.EXPECT().ListWorkflowStepsByWorkflow(gomock.Any(), int64(5), testUserID).Return(nil, nil)
 				e.idgen.EXPECT().NextID().Return(int64(300))
-				e.repo.EXPECT().CreateWorkflowStep(gomock.Any(), gomock.Any()).Return(model.WorkflowStep{}, errWorkflowRepo)
+				e.repo.EXPECT().CreateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).Return(model.WorkflowStep{}, errWorkflowRepo)
 			},
 			wantErr: errWorkflowRepo,
 		},
