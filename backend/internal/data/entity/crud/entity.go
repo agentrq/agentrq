@@ -3297,6 +3297,9 @@ type (
 	// RecordSessionAskingResponse names the session's workspace, blank for none.
 	RecordSessionAskingResponse struct {
 		WorkspaceID string
+		// StillAsking is set when this session's question is gone and another
+		// of the workspace's agents still has one waiting.
+		StillAsking bool
 	}
 
 	// RecordSessionOptionsRequest is the model or effort last asked of a
@@ -3355,6 +3358,16 @@ type (
 		Model          string     `json:"model,omitempty"`
 		TaskID         string     `json:"taskId,omitempty"`
 		LastActivityAt *time.Time `json:"lastActivityAt,omitempty"`
+		// Terminal is what its terminal showed, to who may open it.
+		Terminal *AgentTerminal `json:"terminal,omitempty"`
+	}
+	// AgentTerminal is an agent's terminal text as a supervisor reads it. It
+	// is terminal output, never to be stored or logged.
+	AgentTerminal struct {
+		Note         string     `json:"note"`
+		Question     string     `json:"question,omitempty"`
+		LastScreen   string     `json:"lastScreen,omitempty"`
+		LastScreenAt *time.Time `json:"lastScreenAt,omitempty"`
 	}
 	CreateSessionResponse struct {
 		Session SessionView `json:"session"`
@@ -3388,6 +3401,10 @@ type (
 		// Again keeps the row of a session that ended, until its agent has
 		// been started again (StartedAgain).
 		Again bool
+		// QuestionEnded, when set, is told the workspace of a session that
+		// ended with a question waiting on its terminal: its row goes, so no
+		// report that the question is gone can be recorded any more.
+		QuestionEnded func(workspaceID string)
 	}
 
 	// TerminalTicketResponse is the credential a page presents when it opens

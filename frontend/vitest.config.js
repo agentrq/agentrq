@@ -258,6 +258,8 @@ export default defineConfig({
         'src/composables/useSpinUp.js',
         'src/components/SpinUpPopover.vue',
         'src/composables/useLaunchTerminalSize.js',
+        'src/composables/useTerminalText.js',
+        'src/components/TerminalText.vue',
         'src/composables/useWorkspaceTerminal.js',
         'src/composables/useTerminalView.js',
         'src/composables/useTerminalKeys.js',

@@ -174,7 +174,7 @@ func (h *handler) endSession(c fiber.Ctx) {
 			h.clearSession(c)
 			return
 		}
-		signedin.Set(c, who.UserID, who.UserID)
+		signedin.Set(c, who.PersonID, who.AccountID())
 	}
 	h.clearSession(c)
 	h.crud.RecordSignIn(c.Context(), entity.RecordSignInRequest{UserID: monoflake.IDFromBase62(signedin.PersonID(c)).Int64(), SignOut: true})

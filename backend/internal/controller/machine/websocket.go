@@ -86,6 +86,9 @@ type Handler struct {
 	// OnFrame handles a frame from the daemon. Returning an error ends the
 	// connection.
 	OnFrame func(ctx context.Context, s *Session, f wire.Frame) error
+	// Gone is told that a machine's connection here ended with none replacing
+	// it. Optional.
+	Gone func(machineID int64)
 }
 
 // upgrader accepts the connection.
@@ -154,6 +157,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 		return
 	}
+	session.gone = h.Gone
 
 	connectLine(audit.RequestSuccess(r, audit.MachineConnect, audit.ActorMachine, audit.RequestSourceAPI), id).Msg("machine connected")
 	h.run(session, ws, conn)

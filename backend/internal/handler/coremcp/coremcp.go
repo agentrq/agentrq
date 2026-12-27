@@ -45,6 +45,8 @@ type Params struct {
 	Launcher AgentLauncher
 	// Agents says whether an agent is attached to a workspace, and its model.
 	Agents AgentPresence
+	// Terminals is what agents' terminals showed; nil shows none.
+	Terminals TerminalTexts
 	// Notifier sends a follow-up to an agent working on its task.
 	Notifier TaskNotifier
 	// Servers are the workspaces' running MCP servers, told of a rename.
@@ -138,6 +140,7 @@ func New(p Params) (Handler, error) {
 	srv.forks = p.ForkMerger
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
+	srv.terminals = p.Terminals
 	srv.notifier = p.Notifier
 	srv.servers = p.Servers
 	srv.workspaceMCPURL = p.Deployment.WorkspaceMCPURL()
@@ -612,7 +615,7 @@ const scopeSupervisorToken = "supervisor_token:create"
 
 func (h *handler) oauthAuthorizeHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var userID, email string
+		var personID, accountID, email string
 		var who auth.Identity
 		if token := auth.SessionCookie(h.tokenSvc, auth.CookieValues(r, "at")); token != "" {
 			signedIn, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), token)
@@ -622,7 +625,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 			}
 			if err == nil {
 				who = signedIn
-				userID = who.UserID
+				personID, accountID = who.PersonID, who.AccountID()
 				email = who.Email
 			}
 		}
@@ -671,7 +674,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 			return
 		}
 
-		if userID == "" {
+		if personID == "" {
 			returnURL := hosts.ReturnURL(h.requestOrigin(r), h.baseURL, r.Host, r.URL.Path)
 			if r.URL.RawQuery != "" {
 				returnURL += "?" + r.URL.RawQuery
@@ -682,14 +685,15 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 
 		// The app is given the whole account, which no REST route does.
 		if refused, err := h.authz.Allow(r.Context(), who, scopeSupervisorToken); err != nil {
-			authzanswer.Answer(w, r, audit.RequestSourceCoreMCP, userID, scopeSupervisorToken, refused, err)
+			authzanswer.Answer(w, r, audit.RequestSourceCoreMCP, personID, scopeSupervisorToken, refused, err)
 			return
 		}
 
 		// Being signed in is not consent: the person sees who is asking and
 		// for what, and the code is issued only when they press Allow.
 		oauthconsent.Serve(w, r, h.tokenSvc, oauthconsent.Request{
-			UserID:                 userID,
+			PersonID:               personID,
+			AccountID:              accountID,
 			Email:                  email,
 			Client:                 client,
 			RedirectURI:            redirectURI,
@@ -700,11 +704,11 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 			Levels:                 supervisorLevels,
 			Selected:               requestedLevel(r.URL.Query().Get("scope")),
 			Issue: func(level string) (string, error) {
-				return h.tokenSvc.CreateOAuthCodeToken(userID, levelResource(level), codeChallenge)
+				return h.tokenSvc.CreateOAuthCodeToken(accountID, levelResource(level), codeChallenge)
 			},
 			Decided: func(allowed bool, level string) {
 				h.crud.RecordOAuthConsent(r.Context(), entity.RecordOAuthConsentRequest{
-					UserID:   monoflake.IDFromBase62(userID).Int64(),
+					UserID:   monoflake.IDFromBase62(accountID).Int64(),
 					Allowed:  allowed,
 					ReadOnly: level == levelReadOnly,
 				})

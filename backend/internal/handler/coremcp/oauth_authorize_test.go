@@ -46,13 +46,15 @@ func (authorizeTokenSvc) CreateSupervisorLaunchToken(userID, workspaceID string)
 func (authorizeTokenSvc) CreateOAuthCodeToken(userID, workspaceID, codeChallenge string) (string, error) {
 	return "code-token", nil
 }
-func (authorizeTokenSvc) CreateTerminalTicket(userID, sessionID string) (string, error) {
+func (authorizeTokenSvc) CreateTerminalTicket(personID, accountID, sessionID string) (string, error) {
 	return "", nil
 }
 func (authorizeTokenSvc) ValidateTerminalTicket(tokenStr, sessionID string) (*auth.Claims, error) {
 	return nil, nil
 }
-func (authorizeTokenSvc) CreateBrowserTicket(userID string) (string, error) { return "", nil }
+func (authorizeTokenSvc) CreateBrowserTicket(personID, accountID string) (string, error) {
+	return "", nil
+}
 func (authorizeTokenSvc) ValidateBrowserTicket(tokenStr string) (*auth.Claims, error) {
 	return nil, nil
 }

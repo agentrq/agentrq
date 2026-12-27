@@ -154,7 +154,8 @@ area they belong to — while adding a route, or a single API call.
 - **A handler reads the signed-in id from `service/signedin`**: `PersonID` for
   what is the person's own and who did something, `AccountID` for everything
   else. Both are the same today, so a wrong one shows only in
-  `TestEveryRouteWorksByThePersonOrTheAccount`, where a new route needs a case.
+  `TestEveryRouteWorksByThePersonOrTheAccount`, where a new route needs a case. A door beside REST asks `auth.Identity.PersonID`
+  or `AccountID()` the same way, and a ticket it takes carries both.
 - **An add-on's tables are named `addon_<add-on>_<table, plural>`**, set by
   the model's `TableName`; `addon.Register` refuses any other, so an add-on
   never collides with a core table or another add-on's.

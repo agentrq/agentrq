@@ -26,8 +26,11 @@ const errAnotherAccount err = "the add-on answered another account than the sess
 
 // Identity is who a session stands for.
 type Identity struct {
-	// UserID is the account's base62 id.
-	UserID string
+	// PersonID is who is signed in, base62.
+	PersonID string
+	// Account is the account the person works on, when it is not their own.
+	// AccountID reads it.
+	Account string
 	// OrganizationID is the organization the person works in, as an add-on
 	// answers it; 0 without one.
 	OrganizationID int64
@@ -36,6 +39,9 @@ type Identity struct {
 	Picture        string
 }
 
+// AccountID is the account whose things the person works on.
+func (i Identity) AccountID() string { return cmp.Or(i.Account, i.PersonID) }
+
 // IsRoot is whether the session is root's.
 func (i Identity) IsRoot() bool { return i.Email == rootaccount.Email }
 
@@ -43,7 +49,7 @@ func (i Identity) IsRoot() bool { return i.Email == rootaccount.Email }
 // them.
 func (i Identity) Claims() *Claims {
 	return &Claims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: i.UserID, Audience: jwt.ClaimStrings{ActorHumanAudience}},
+		RegisteredClaims: jwt.RegisteredClaims{Subject: i.PersonID, Audience: jwt.ClaimStrings{ActorHumanAudience}},
 		Email:            i.Email,
 		Name:             i.Name,
 		Picture:          i.Picture,
@@ -107,7 +113,7 @@ func (a sessionAuthenticator) Authenticate(_ context.Context, token string) (Ide
 	if err != nil {
 		return Identity{}, err
 	}
-	return Identity{UserID: claims.Subject, Email: claims.Email, Name: claims.Name, Picture: claims.Picture}, nil
+	return Identity{PersonID: claims.Subject, Email: claims.Email, Name: claims.Name, Picture: claims.Picture}, nil
 }
 
 func (a sessionAuthenticator) Recheck(context.Context, Identity) error { return nil }
@@ -193,7 +199,7 @@ func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token st
 		return Identity{}, err
 	case err != nil:
 		return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
-	case theirs.UserID != who.UserID:
+	case theirs.PersonID != who.PersonID:
 		return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, errAnotherAccount)
 	}
 	// The rest is the server's own: an add-on that answers an id and an
@@ -251,7 +257,7 @@ func (a addOnAuthenticator) Identify(ctx context.Context, who Identity) (Identit
 	if who.IsRoot() {
 		return who, nil
 	}
-	token, err := a.tokens.CreateToken(who.UserID, who.Email, who.Name, who.Picture)
+	token, err := a.tokens.CreateToken(who.PersonID, who.Email, who.Name, who.Picture)
 	if err != nil {
 		return Identity{}, err
 	}
