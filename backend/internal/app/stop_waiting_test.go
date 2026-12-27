@@ -291,20 +291,22 @@ func TestSendNowKeepsWhatWaits(t *testing.T) {
 	})
 }
 
-// Sent on a task not started yet, a held message is not pushed: the task is
-// offered whole first, and the message follows its turn.
-func TestAHeldMessageOfATaskNotStartedFollowsItsOffer(t *testing.T) {
+// Sent on a task not started yet, a held message is not pushed by itself: that
+// would start the task without its body. It waits for the task to be offered.
+func TestAHeldMessageOfATaskNotStartedIsNotPushed(t *testing.T) {
 	r := newStopRig(t)
 	r.call(http.MethodPost, r.path+"/stop", nil, http.StatusOK, nil)
 	<-r.agent.cancels
 	r.agent.end(r.first, "cancelled")
 	r.waits("second words", false, true)
+	// With another task ongoing, nothing offers this one meanwhile.
+	if _, err := testRepo(r.app).CreateTask(t.Context(), model.Task{ID: stopWorkspace + 1, WorkspaceID: stopWorkspace, UserID: stopUser, Title: "Other", Assignee: "agent", Status: "ongoing"}); err != nil {
+		t.Fatal(err)
+	}
 	r.call(http.MethodPatch, r.path+"/status", map[string]any{"status": map[string]any{"value": "notstarted"}}, http.StatusOK, nil)
 	r.call(http.MethodPost, r.path+"/messages/"+r.second+"/send", nil, http.StatusOK, nil)
-	work := r.agent.prompted("the work")
-	r.agent.end(work, "end_turn")
-	r.agent.end(r.agent.prompted("second words"), "end_turn")
-	r.waits("second words", false, false)
+	r.agent.notPrompted()
+	r.waits("second words", true, false)
 }
 
 // The mark is the message's own: the server that takes over, after this one is
