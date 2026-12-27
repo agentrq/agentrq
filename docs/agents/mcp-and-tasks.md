@@ -109,6 +109,9 @@ a guess, and agents go on working after completing one.
 waiting `elicit` is answered then. An answer written after that is not used: read
 `taskClosed`, not the status, as `askOnCard` and `TakenQuestion` do. A site
 tool's approval is such a question, so a late "allow" would run the tool.
+A task not found in the workspace may only have moved: its answer still counts
+while the card can be written. A deleted workspace goes through
+`Manager.Delete`, not `Remove`, which would leave its agent waiting.
 
 **A bare rejection over REST tells the agent nothing** (`respondToTask`): a
 stale board's Deny would otherwise start a native agent on the rejected task.
