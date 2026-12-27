@@ -118,6 +118,8 @@ describe('NoAnswer', () => {
     await mount({ since })
     await press('no-answer-restart')
     expect(at('confirm').textContent).toContain('The task and its messages are kept; what the agent had in its head is not.')
+    expect(at('confirm').textContent).toContain('Start the agent again|')
+    expect(at('confirm-yes').textContent).toBe('Start again')
     await press('confirm-yes')
     expect(api.killSession).toHaveBeenCalledWith('s1')
     // The old agent gone, the page says it answers again: the count goes on.

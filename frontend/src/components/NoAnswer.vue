@@ -67,7 +67,12 @@ const confirming = ref('stop')
 const copy = computed(() => {
   const said = sessionConfirm(confirming.value, 'The agent')
   if (confirming.value !== 'restart') return said
-  return { ...said, message: `${said.message} The task and its messages are kept; what the agent had in its head is not.` }
+  return {
+    ...said,
+    title: 'Start the agent again',
+    confirmLabel: 'Start again',
+    message: `${said.message} The task and its messages are kept; what the agent had in its head is not.`,
+  }
 })
 function ask(action) {
   confirming.value = action
@@ -82,7 +87,7 @@ function confirmAction() {
 
 <template>
   <div v-if="since || restarting" data-testid="no-answer" role="status"
-       class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 border-b border-yellow-200 dark:border-yellow-900 bg-yellow-50 dark:bg-yellow-950/30 text-[11px] font-medium text-yellow-700 dark:text-yellow-400">
+       class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 border-b border-yellow-200 dark:border-yellow-900 bg-yellow-50 dark:bg-yellow-950/30 text-[11px] font-medium text-yellow-700 dark:text-yellow-400">
     <span class="flex items-center gap-2 min-w-0">
       <span class="w-1.5 h-1.5 shrink-0 rounded-full bg-yellow-500" aria-hidden="true"></span>
       <span v-if="restarting" data-testid="no-answer-text">{{ restartLabel(restarting, countdown) }}</span>
