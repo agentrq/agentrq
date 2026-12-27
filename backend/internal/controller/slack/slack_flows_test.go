@@ -71,6 +71,7 @@ type fakeSlack struct {
 	// What tells a person's side: whether a channel is shared with another
 	// organisation, and the organisation's workspaces.
 	sharedOutside    bool
+	orgShared        bool
 	sharedOutsideErr error
 	orgTeams         []string
 	orgTeamsErr      error
@@ -173,14 +174,14 @@ func (f *fakeSlack) RevokeToken(_ context.Context, token string) error {
 	return nil
 }
 
-func (f *fakeSlack) SharedOutside(ctx context.Context, _, channelID string) (bool, error) {
+func (f *fakeSlack) SharedOutside(ctx context.Context, _, channelID string) (bool, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := ctx.Deadline(); !ok {
-		return false, errors.New("a call to Slack with no deadline")
+		return false, false, errors.New("a call to Slack with no deadline")
 	}
 	f.sideAsked = append(f.sideAsked, "info "+channelID)
-	return f.sharedOutside, f.sharedOutsideErr
+	return f.sharedOutside, f.orgShared, f.sharedOutsideErr
 }
 
 func (f *fakeSlack) OrganisationTeams(context.Context, string) ([]string, error) {

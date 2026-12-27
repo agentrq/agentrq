@@ -217,10 +217,14 @@ func (c *controller) ownSide(ctx context.Context, link model.SlackWorkspaceLink,
 		return true, nil
 	}
 	if shared == nil {
-		is, err := c.slack.SharedOutside(ctx, token, channelID)
+		outside, organisation, err := c.slack.SharedOutside(ctx, token, channelID)
 		if err != nil {
 			return false, errors.Join(learnErr, err)
 		}
+		// Asked after a press: a channel disconnected in between reads as shared
+		// with nobody. Somebody of another workspace is a colleague only where
+		// the organisation's workspaces share the channel.
+		is := outside || team != "" && !organisation
 		shared = &is
 	}
 	if !*shared {

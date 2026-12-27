@@ -54,8 +54,8 @@ func (s *stubSlackService) DownloadFile(context.Context, string, string, int64) 
 }
 func (s *stubSlackService) RevokeToken(context.Context, string) error { return nil }
 
-func (s *stubSlackService) SharedOutside(context.Context, string, string) (bool, error) {
-	return false, nil
+func (s *stubSlackService) SharedOutside(context.Context, string, string) (bool, bool, error) {
+	return false, false, nil
 }
 
 func (s *stubSlackService) OrganisationTeams(context.Context, string) ([]string, error) {

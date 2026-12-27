@@ -30,6 +30,13 @@ func orgInstall(t *testing.T) model.SlackWorkspaceLink {
 	return l
 }
 
+// gridInstall is a link of the workspace T1, one of the organisation E1's.
+func gridInstall(t *testing.T) model.SlackWorkspaceLink {
+	l := teamLink(t, 42, "T1")
+	l.EnterpriseID = new("E1")
+	return l
+}
+
 var (
 	errAsk          = errors.New("slack unavailable")
 	errMissingScope = errors.New("slack: conversation info of C1: missing_scope")
@@ -43,19 +50,21 @@ var sideCases = []struct {
 	team    string // the person's
 	shared  bool
 	orgTeam []string
-	askErr  error
-	want    bool
+	// orgShared is whether workspaces of the organisation share the channel.
+	orgShared bool
+	askErr    error
+	want      bool
 }{
 	{name: "own workspace, shared channel", link: teamInstall, team: "T1", shared: true, want: true},
 	{name: "own workspace, its own channel", link: teamInstall, team: "T1", want: true},
 	{name: "the other company", link: teamInstall, team: "T2", shared: true},
-	{name: "another workspace of the company, a channel not shared outside", link: teamInstall, team: "T2", want: true},
+	{name: "another workspace of the company, a channel not shared outside", link: gridInstall, team: "T2", orgShared: true, want: true},
 	{name: "no workspace named, shared channel", link: teamInstall, team: "", shared: true},
 	{name: "no workspace named, a channel not shared", link: teamInstall, team: "", want: true},
 	{name: "organisation-wide, a workspace of it", link: orgInstall, team: "T7", shared: true, orgTeam: []string{"T6", "T7"}, want: true},
 	{name: "organisation-wide, the other company", link: orgInstall, team: "T2", shared: true, orgTeam: []string{"T6", "T7"}},
 	{name: "organisation-wide, its workspaces cannot be read", link: orgInstall, team: "T7", shared: true, askErr: errAsk},
-	{name: "organisation-wide, its workspaces cannot be read, a channel not shared", link: orgInstall, team: "T7", askErr: errAsk, want: true},
+	{name: "organisation-wide, its workspaces cannot be read, a channel not shared", link: orgInstall, team: "T7", orgShared: true, askErr: errAsk, want: true},
 	{name: "organisation-wide, no workspace named", link: orgInstall, team: "", shared: true, orgTeam: []string{"T7"}},
 }
 
@@ -76,7 +85,7 @@ func TestWhoMayPressAButton(t *testing.T) {
 		for kind, id := range []string{approve, permit} {
 			t.Run(tc.name+", "+[]string{"task approval", "permission"}[kind], func(t *testing.T) {
 				f := newFlowFixture(t)
-				f.slack.sharedOutside, f.slack.orgTeams = tc.shared, tc.orgTeam
+				f.slack.sharedOutside, f.slack.orgShared, f.slack.orgTeams = tc.shared, tc.orgShared, tc.orgTeam
 				f.slack.orgTeamsErr = tc.askErr
 				acted := false
 				f.crud.respondToTaskFunc = func(context.Context, entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
@@ -159,18 +168,20 @@ func TestWhoMayAnswerInAThread(t *testing.T) {
 // Slack, and refused when Slack cannot tell.
 func TestOwnSideAsksWhetherTheChannelIsShared(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		shared bool
-		err    error
-		want   string
+		name        string
+		shared, org bool
+		err         error
+		want        string
 	}{
-		{"not shared", false, nil, ""},
-		{"shared", true, nil, otherSide},
-		{"Slack cannot say", false, errAsk, unchecked},
-		{"a channel it may not read", false, errMissingScope, unreadable},
+		{"shared by the organisation's workspaces", false, true, nil, ""},
+		{"shared with nobody", false, false, nil, otherSide},
+		{"shared", true, false, nil, otherSide},
+		{"shared by both", true, true, nil, otherSide},
+		{"Slack cannot say", false, false, errAsk, unchecked},
+		{"a channel it may not read", false, false, errMissingScope, unreadable},
 	} {
 		f := newFlowFixture(t)
-		f.slack.sharedOutside, f.slack.sharedOutsideErr = tc.shared, tc.err
+		f.slack.sharedOutside, f.slack.orgShared, f.slack.sharedOutsideErr = tc.shared, tc.org, tc.err
 		if got := f.controller().sideRefusal(context.Background(), teamInstall(t), "xoxb", "C1", "T2", nil); got != tc.want {
 			t.Errorf("%s: %q", tc.name, got)
 		}
@@ -252,5 +263,14 @@ func TestARefusalThatCannotBeSentChangesNothing(t *testing.T) {
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
 	if err := f.controller().HandleSlackEvent(context.Background(), p); err != nil || len(f.slack.ephemerals) != 1 {
 		t.Errorf("%v, told %v", err, f.slack.ephemerals)
+	}
+}
+
+// A channel disconnected between the press and the question reads as shared
+// with nobody: the workspace the press names is what is left to go by.
+func TestAPressByAnotherCompanyJustAfterADisconnectDoesNotCount(t *testing.T) {
+	f := newFlowFixture(t)
+	if got := f.controller().sideRefusal(context.Background(), teamInstall(t), "xoxb", "C1", "T2", nil); got != otherSide {
+		t.Errorf("told %q", got)
 	}
 }

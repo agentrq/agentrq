@@ -7,6 +7,8 @@
 - **In a channel shared with another organisation only the connected side
   answers and approves** (`ownSide`; the person's `user.team_id` or
   `user_team`, never `team`): a new way to act from Slack goes through it.
+  A press is checked after the fact, so a channel read as not shared proves
+  nothing: another workspace counts only where the organisation shares it.
 - **An organisation-wide install has no team**: its link stores the
   organisation's id as `TeamID`, and requests carry both ids. Matching the
   team alone locks these installs out.

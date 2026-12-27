@@ -88,8 +88,8 @@ type Service interface {
 	// team's organisation.
 	TeamOf(ctx context.Context, token string) (teamID, enterpriseID string, err error)
 	// SharedOutside reports whether the channel is shared with another
-	// organisation.
-	SharedOutside(ctx context.Context, token, channelID string) (bool, error)
+	// organisation, and organisation whether its own workspaces share it.
+	SharedOutside(ctx context.Context, token, channelID string) (outside, organisation bool, err error)
 	// OrganisationTeams are the workspaces of its organisation that an
 	// organisation-wide install's token is approved for.
 	OrganisationTeams(ctx context.Context, token string) ([]string, error)
@@ -248,15 +248,15 @@ func (s *service) PostEphemeral(ctx context.Context, token, channelID, userID, t
 	return nil
 }
 
-func (s *service) SharedOutside(ctx context.Context, token, channelID string) (bool, error) {
+func (s *service) SharedOutside(ctx context.Context, token, channelID string) (outside, organisation bool, err error) {
 	if !s.IsEnabled() {
-		return false, errDisabled
+		return false, false, errDisabled
 	}
 	channel, err := slackapi.New(token).GetConversationInfoContext(ctx, &slackapi.GetConversationInfoInput{ChannelID: channelID})
 	if err != nil {
-		return false, fmt.Errorf("slack: conversation info of %s: %w", channelID, err)
+		return false, false, fmt.Errorf("slack: conversation info of %s: %w", channelID, err)
 	}
-	return channel.IsExtShared, nil
+	return channel.IsExtShared, channel.IsOrgShared, nil
 }
 
 func (s *service) OrganisationTeams(ctx context.Context, token string) ([]string, error) {
