@@ -99,6 +99,7 @@ func TestGlance(t *testing.T) {
 		"only blank lines":        {Input{Main: "\n \n"}, ""},
 		"one line":                {Input{Main: "ls -la"}, "ls -la"},
 		"two lines":               {Input{Main: "# list\nls"}, "# list (and 1 more line)"},
+		"a blank Windows line":    {Input{Main: Visible("\r\nls\r\npwd\r\n")}, "ls⟨U+000D⟩ (and 1 more line)"},
 		"blank lines at the ends": {Input{Main: "\n\n  # list\n\nls\n\n"}, "# list (and 2 more lines)"},
 		"two hundred":             {Input{Main: strings.Repeat("x\n", 200)}, "x (and 199 more lines)"},
 		"one long line":           {Input{Main: strings.Repeat("é", 11)}, "éééééééééé…"},

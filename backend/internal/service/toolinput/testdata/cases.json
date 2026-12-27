@@ -727,6 +727,20 @@
     "agent": "",
     "whole": true
    }
+  },
+  {
+   "name": "the agent’s words hold the command of several lines",
+   "tool": "shell",
+   "description": "shell · # tidy\nrm -rf build",
+   "preview": "{\"command\": \"# tidy\\nrm -rf build\"}",
+   "want": {
+    "tool": "shell",
+    "label": "Command",
+    "main": "# tidy\nrm -rf build",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
   }
  ],
  "cuts": [

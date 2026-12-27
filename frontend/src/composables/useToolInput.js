@@ -144,9 +144,11 @@ export function readToolInput(metadata) {
     if (args.size === 0) input.sent = false;
   }
   input.whole = input.sent && tool.whole;
-  // An agent may give what runs as its words: joined into one line, a comment
-  // in it would seem to cover what follows.
-  input.agent = agent === input.main || (agent !== '' && agent === oneLine(ran)) ? '' : shorten(agent, MAX_AGENT).text;
+  // An agent may give what runs as its words, or in them ("shell · …"): joined
+  // into one line, a comment in it would seem to cover what follows.
+  const joined = oneLine(ran);
+  const repeats = agent !== '' && (agent === joined || (ran.includes('\n') && agent.includes(joined)));
+  input.agent = agent === input.main || repeats ? '' : shorten(agent, MAX_AGENT).text;
   return input;
 }
 

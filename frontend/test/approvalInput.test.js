@@ -61,6 +61,13 @@ describe('ApprovalInput', () => {
     expect(at(el, 'fold').getAttribute('aria-expanded')).toBe('true')
   })
 
+  it('keeps each right to left word in its own place', () => {
+    const command = 'cp \u05d0\u05d0 \u05d1\u05d1 > 2'
+    const el = mount({ input: input({ main: command }) })
+    expect(at(el, 'main').textContent).toBe(command)
+    expect([...at(el, 'main').querySelectorAll('bdi')].map((b) => b.textContent)).toEqual(['\u05d0\u05d0', '\u05d1\u05d1'])
+  })
+
   it('draws nothing for no input', () => {
     const el = mount({ input: input({ label: '' }) })
     expect(el.querySelector('pre')).toBe(null)

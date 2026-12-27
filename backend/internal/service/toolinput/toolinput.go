@@ -86,9 +86,9 @@ func Read(tool, description, preview string) Input {
 	default:
 		ran = in.fill(args, description)
 	}
-	// An agent may give what runs as its words: joined into one line, a comment
-	// in it would seem to cover what follows.
-	if in.Agent == in.Main || in.Agent != "" && in.Agent == oneLine(ran) {
+	// An agent may give what runs as its words, or in them ("shell · …"): joined
+	// into one line, a comment in it would seem to cover what follows.
+	if joined := oneLine(ran); in.Agent == in.Main || in.Agent != "" && (in.Agent == joined || strings.Contains(ran, "\n") && strings.Contains(in.Agent, joined)) {
 		in.Agent = ""
 	}
 	in.Agent, _ = shorten(in.Agent, maxAgent)
@@ -260,10 +260,10 @@ func counted(n int, unit string) string {
 // part when it did. "" when nothing was sent.
 func Glance(in Input, most int) string {
 	lines := strings.Split(cmp.Or(in.Main, in.Args), "\n")
-	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+	for len(lines) > 0 && blankLine(lines[0]) {
 		lines = lines[1:]
 	}
-	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+	for len(lines) > 0 && blankLine(lines[len(lines)-1]) {
 		lines = lines[:len(lines)-1]
 	}
 	if len(lines) == 0 {
@@ -277,6 +277,11 @@ func Glance(in Input, most int) string {
 		first += " (not all of it)"
 	}
 	return first
+}
+
+// blankLine reports whether a line shows nothing but a Windows line end.
+func blankLine(s string) bool {
+	return strings.TrimSpace(strings.TrimSuffix(s, "⟨U+000D⟩")) == ""
 }
 
 // fitting is how many of n characters fit in rows lines.

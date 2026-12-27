@@ -136,6 +136,7 @@ export default defineConfig({
         'src/composables/usePendingPermission.js',
         'src/components/PermissionAnswer.vue',
         'src/components/ApprovalInput.vue',
+        'src/components/CodeText.js',
         'src/composables/useWorkflowLabels.js',
         'src/composables/useWorkflowLayout.js',
         'src/composables/usePendingSend.js',

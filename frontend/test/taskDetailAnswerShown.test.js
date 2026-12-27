@@ -299,6 +299,9 @@ describe('what the permission card shows', () => {
     expect(allows().map((b) => b.disabled)).toEqual([true, true])
     expect(button(el, 'Deny').disabled).toBe(false)
     expect(el.querySelector('[data-test="allow-waits"]').textContent).toBe('Show all of it to allow.')
+    // A screen reader hears why the buttons are off.
+    const why = el.querySelector('[data-test="allow-waits"]').id
+    expect(allows().map((b) => b.getAttribute('aria-describedby'))).toEqual([why, why])
     expect(shown(el).startsWith('echo 1\n')).toBe(true)
     expect(shown(el).endsWith('\necho 200')).toBe(true)
     const fold = el.querySelector('[data-test="approval-fold"]')
@@ -312,6 +315,7 @@ describe('what the permission card shows', () => {
     // Read once, it stays allowed.
     expect(allows().map((b) => b.disabled)).toEqual([false, false])
     expect(el.querySelector('[data-test="allow-waits"]')).toBe(null)
+    expect(allows().map((b) => b.getAttribute('aria-describedby'))).toEqual([null, null])
     sendPermissionVerdict.mockResolvedValue({})
     button(el, 'Allow Once').click()
     await settle()
