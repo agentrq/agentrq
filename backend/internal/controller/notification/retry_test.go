@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/textproto"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
@@ -95,18 +96,14 @@ func TestHandleEmailTask_SendsAgainAFewTimes(t *testing.T) {
 // A queue that has closed, or is full, loses the retry and no more.
 func TestSendLater_AQueueThatRefuses(t *testing.T) {
 	for _, err := range []error{memq.ErrQueueClosed, memq.ErrQueueFull} {
-		ctrl := gomock.NewController(t)
-		asked := make(chan struct{})
-		mq := mock_memq.NewMockService(ctrl)
-		mq.EXPECT().AddTask(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, memq.AddTaskRequest) error {
-			defer close(asked)
-			return err
+		// The bubble ends the timer's goroutine, and what it logs, here: left
+		// running it races a later test that captures the log.
+		synctest.Test(t, func(t *testing.T) {
+			mq := mock_memq.NewMockService(gomock.NewController(t))
+			mq.EXPECT().AddTask(gomock.Any(), gomock.Any()).Return(err)
+			(&controller{memq: mq}).sendLater(time.Millisecond, emailTask{})
+			time.Sleep(time.Second)
+			synctest.Wait()
 		})
-		(&controller{memq: mq}).sendLater(time.Millisecond, emailTask{})
-		select {
-		case <-asked:
-		case <-time.After(5 * time.Second):
-			t.Fatal("not queued")
-		}
 	}
 }
