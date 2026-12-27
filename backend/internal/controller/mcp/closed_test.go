@@ -148,3 +148,17 @@ func TestAnAnswerSentAgainToAClosedAccountIsNoAllow(t *testing.T) {
 		}
 	}
 }
+
+// An agent that leaves after a Stop refused its allow was not told yes.
+func TestARequestLeftAfterAStopStaysRefused(t *testing.T) {
+	c := newCards(t)
+	v := &unheardVerdict{sessID: "l", requestID: "r", given: "allow", call: &permissionCall{}}
+	c.ps.keepUnheard(v)
+	c.ps.confirmingMu.Lock()
+	v.behavior = "deny" // as refuseUnheard does, with the allow still written
+	c.ps.confirmingMu.Unlock()
+	c.ps.AgentLeftRequest(context.Background(), "l", "r")
+	if v.wrote != "deny" || !v.refused() {
+		t.Errorf("the agent is taken to have been told %q", v.wrote)
+	}
+}

@@ -229,6 +229,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s := newSocket(h, r, conn, personID, accountID, browserID)
 	s.connectionID = by.ConnectionID
 	defer func() {
+		// First: what runs in the background may hold what finish waits for.
+		cancel()
 		h.Hub.Remove(accountID, browserID, conn)
 		_ = conn.Close()
 		s.finish()

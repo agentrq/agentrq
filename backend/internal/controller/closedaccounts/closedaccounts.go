@@ -83,6 +83,8 @@ type Accounts struct {
 	// end of its context must not be joined by more, each holding what it
 	// holds, such as a database connection.
 	asking chan struct{}
+	// stopped is set as the server stops. Guarded by asking.
+	stopped bool
 }
 
 // New returns the accounts, none of them closed until Start or Changed.
@@ -166,8 +168,9 @@ func (a *Accounts) Start(ctx context.Context) <-chan struct{} {
 		for {
 			select {
 			case <-ctx.Done():
-				// A List under way may use what stops next.
+				// A List under way may use what stops next, and none begins after.
 				a.asking <- struct{}{}
+				a.stopped = true
 				<-a.asking
 				return
 			case <-ticker.C:
@@ -235,6 +238,10 @@ func (a *Accounts) read(ctx context.Context) error {
 		return errSlow
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	if a.stopped {
+		<-a.asking
+		return errStopped
 	}
 	asked := a.p.Now()
 	ctx, cancel := context.WithTimeout(ctx, a.p.ReadWait)

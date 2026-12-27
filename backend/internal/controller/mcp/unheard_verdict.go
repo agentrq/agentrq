@@ -353,6 +353,8 @@ func (ps *WorkspaceServer) AgentLeftRequest(ctx context.Context, linkID, request
 	ps.confirmingMu.Lock()
 	if permits(v.behavior) {
 		v.behavior, v.wrote, v.left = v.refusal(), v.refusal(), true
+	} else {
+		v.wrote = v.behavior // refused meanwhile, as by a Stop
 	}
 	ps.confirmingMu.Unlock()
 	ps.hears(ctx, v)

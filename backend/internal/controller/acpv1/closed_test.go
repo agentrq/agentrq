@@ -54,6 +54,16 @@ func TestAnAllowTakenOverWaitsForTheAccount(t *testing.T) {
 	}{
 		"opened":          {func(a *agent, rec *recorder) { rec.shut.Store(false) }, `"optionId":"yes"`, ""},
 		"opened, to a no": {func(a *agent, rec *recorder) { rec.stands = "deny"; rec.shut.Store(false) }, `"optionId":"no"`, ""},
+		"closed again as it is written": {func(_ *agent, rec *recorder) {
+			rec.onStatus = func() { rec.shut.Store(true) }
+			rec.shut.Store(false)
+		}, `"optionId":"no"`, ""},
+		"taken over by another while it waits": {func(_ *agent, rec *recorder) {
+			rec.mu.Lock()
+			rec.cut[0].CarryOns++
+			rec.mu.Unlock()
+			rec.shut.Store(false)
+		}, `"outcome":"cancelled"`, ""},
 		"withdrawn while it waits": {func(a *agent, _ *recorder) {
 			a.write(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"1:5"}}`)
 		}, "-32800", card},
@@ -83,12 +93,19 @@ func TestAnAllowTakenOverWaitsForTheAccount(t *testing.T) {
 					t.Fatalf("answered %s, want %s", got, c.says)
 				}
 			}
-			if name == "opened, to a no" {
-				// Its agent reports the refused call failed: the row stays refused.
+			if name == "taken over by another while it waits" {
+				rec.read(func() {
+					if len(rec.callStatus) != 0 {
+						t.Errorf("the former holder wrote %q", rec.callStatus)
+					}
+				})
+			}
+			if name == "opened, to a no" || name == "withdrawn while it waits" {
+				// Its agent reports the refused call failed: the row is not moved.
 				a.write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"old-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"c9","status":"failed"}}}`)
 				a.quiet()
 				rec.read(func() {
-					if !slices.Equal(rec.callStatus, []string{"7|denied"}) {
+					if want := map[string][]string{"opened, to a no": {"7|denied"}}[name]; !slices.Equal(rec.callStatus, want) {
 						t.Errorf("the row was moved %q", rec.callStatus)
 					}
 				})
@@ -113,6 +130,12 @@ func TestNothingSentAgainAllowsAClosedAccount(t *testing.T) {
 	held := e.answered(s, "v1", req, "", outcomeFor(req.Options, "allow"))
 	if got := held.now(context.Background()).(requestPermissionResponse); got.Outcome.OptionID != "no" {
 		t.Errorf("the request is answered %+v", got)
+	}
+	// One that offers no way to say no is told the request was cancelled.
+	only := requestPermissionRequest{Options: []permissionOption{{OptionID: "y", Name: "Yes", Kind: "other"}}}
+	held = e.answered(s, "v3", only, "", outcomeFor(only.Options, "allow"))
+	if got := held.now(context.Background()).(requestPermissionResponse); got.Outcome != (permissionOutcome{Outcome: "cancelled"}) {
+		t.Errorf("with no refusal offered it is answered %+v", got)
 	}
 	question := e.elicited(agentlink.Answer{ID: "v2", Action: "accept"}).(standing)
 	if got := question.now(context.Background()).(createElicitationResponse); got.Action != "cancel" {

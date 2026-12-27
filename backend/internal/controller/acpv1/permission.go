@@ -135,7 +135,13 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 					return cancelled, nil // whoever takes the turn over goes on with the card
 				}
 				if ctx.Err() != nil {
+					s.proj.refuse(req.ToolCall.ToolCallID, asks)
 					e.ws.AgentLeftRequest(context.WithoutCancel(ctx), e.linkID, id)
+					return cancelled, nil
+				}
+				// Another may have taken the turn over meanwhile, and it writes
+				// what became of the call.
+				if e.ws.HolderOfTurn(ctx, *turn) != agentlink.TurnMine {
 					return cancelled, nil
 				}
 				if now, ok := e.ws.AnswerNow(ctx, e.linkID, id); ok && now != "allow" {
@@ -248,6 +254,7 @@ func whatAsks(p agentlink.PermissionRequest, u toolCallUpdate) string {
 // the agent's side has it. id is the answer's, or the request's.
 func (e *engineV1) answered(s *session, id string, req requestPermissionRequest, asks string, o permissionOutcome) standing {
 	return standing{
+		shut:   func() bool { return allows(req.Options, o) && e.ws.AccountClosed() },
 		result: requestPermissionResponse{Outcome: o},
 		now: func(ctx context.Context) any {
 			behavior, ok := e.ws.AnswerNow(ctx, e.linkID, id)
@@ -461,7 +468,7 @@ func outcomeFor(options []permissionOption, behavior string) permissionOutcome {
 		}
 	}
 	for _, o := range once {
-		if allow || !strings.HasPrefix(o.Kind, "allow") {
+		if allow || !looksLikeAllow(o) {
 			return permissionOutcome{Outcome: "selected", OptionID: o.OptionID}
 		}
 	}

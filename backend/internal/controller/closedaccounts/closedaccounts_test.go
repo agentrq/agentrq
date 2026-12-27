@@ -31,6 +31,7 @@ type addOn struct {
 	mark    int64
 	markErr error
 	next    int64
+	onSet   func() // runs before a mark is stored
 }
 
 func (a *addOn) set(f func(a *addOn)) {
@@ -64,6 +65,9 @@ func (a *addOn) Read(context.Context) (int64, error) {
 }
 
 func (a *addOn) Set(_ context.Context, mark int64) error {
+	if a.onSet != nil {
+		a.onSet()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.markErr != nil {
@@ -398,4 +402,30 @@ func TestAStopWaitsForAListUnderWay(t *testing.T) {
 	if !closed(none.Start(context.Background())) {
 		t.Error("nothing to wait for")
 	}
+}
+
+// A change still storing its mark as the server stops asks for no list after
+// the stop was answered for.
+func TestNoListIsAskedForAfterAStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		add := &addOn{onSet: func() { <-release }}
+		a := instance(add)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := a.Start(ctx)
+		asked := add.read()
+		changed := make(chan error, 1)
+		go func() { changed <- a.Changed(context.Background()) }()
+		synctest.Wait()
+		cancel()
+		<-done
+		close(release)
+		if err := <-changed; err == nil {
+			t.Error("the change was not told that the list was not read")
+		}
+		synctest.Wait()
+		if got := add.read(); got != asked {
+			t.Errorf("the list was asked for %d times after the stop", got-asked)
+		}
+	})
 }

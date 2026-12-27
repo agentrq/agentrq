@@ -100,6 +100,7 @@ type recorder struct {
 	writtenAfter time.Time
 	writtenErr   error
 	has          []int64                           // the person's messages the agent is known to have
+	onStatus     func()                            // runs as a tool call's status is written
 	stands       string                            // what a kept answer comes to now, "" for as it was given
 	leftRequests []string                          // the answered requests the agent withdrew
 	onPermission func(agentlink.PermissionRequest) // called as a request is taken, unless nil
@@ -254,6 +255,9 @@ func (r *recorder) RecordToolCall(_ context.Context, taskID int64, c agentlink.T
 }
 
 func (r *recorder) SetToolCallStatus(_ context.Context, id int64, status, output string) {
+	if r.onStatus != nil {
+		r.onStatus()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry := fmt.Sprintf("%d|%s", id, status)

@@ -2076,3 +2076,66 @@ func TestConnectRefusedForAnAccountThatClosedMeanwhile(t *testing.T) {
 		t.Errorf("answered %v, online %v", res, r.hub.Online(testUser, "b1"))
 	}
 }
+
+// stuckStore keeps a share being saved until its caller gives up.
+type stuckStore struct {
+	*memStore
+	stuck          *atomic.Bool
+	entered, ended chan error
+}
+
+func (s stuckStore) Upsert(ctx context.Context, share Share, connectionID int64, made bool) (int64, bool, error) {
+	if !s.stuck.Load() {
+		return s.memStore.Upsert(ctx, share, connectionID, made)
+	}
+	s.entered <- nil
+	<-ctx.Done()
+	s.ended <- ctx.Err()
+	return 0, false, ctx.Err()
+}
+
+// An account closing ends a share being saved in the background, rather than
+// waiting it out.
+func TestAClosingAccountCancelsWhatASocketHasUnderWay(t *testing.T) {
+	const origin = "https://site.example.com"
+	mem := newMemStore()
+	// Shared before, so it waits to be asked about rather than being refused.
+	mem.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1"}
+	mem.holders[origin+" b1"] = true
+	store := stuckStore{mem, new(atomic.Bool), make(chan error, 8), make(chan error, 8)}
+	var down atomic.Bool
+	down.Store(true)
+	shut := make(chan struct{})
+	r := newRig(t, mem, func(h *Handler) {
+		h.Store = store
+		h.RecheckPeriod = 10 * time.Millisecond
+		h.Shut = func(context.Context, int64, <-chan struct{}) <-chan struct{} { return shut }
+		h.MayShare = func(context.Context, *http.Request, int64, int64) error {
+			if down.Load() {
+				return authz.ErrUnavailable
+			}
+			return nil
+		}
+	})
+	ws, _ := r.dial(t)
+	if err := ws.WriteJSON(announce(origin, wsID, Tool{Name: "t", Description: "d"})); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // it is left unanswered
+	store.stuck.Store(true)
+	down.Store(false)
+	select {
+	case <-store.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the share was not asked about again")
+	}
+	close(shut)
+	select {
+	case err := <-store.ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("ended by %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the save went on after the account closed")
+	}
+}
