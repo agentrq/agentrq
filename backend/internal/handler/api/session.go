@@ -149,6 +149,9 @@ func (h *handler) listSessions() fiber.Handler {
 // happened, and a row that says "killed" for a process still running would be
 // worse than one that takes a moment to catch up — the kill switch people
 // trust is the one that never lies about having worked.
+//
+// With ?restart=true the page starts the agent again afterwards: one that
+// could not start again is not stopped.
 func (h *handler) killSession() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
@@ -175,6 +178,12 @@ func (h *handler) killSession() fiber.Handler {
 			// caller asked for it to be dead, and it is.
 			c.Status(http.StatusNoContent)
 			return nil
+		}
+
+		if c.Query("restart") == "true" && h.launcher != nil {
+			if err := h.launcher.MayRestart(ctx, userID, rs.Session.ID); err != nil {
+				return sendError(c, err)
+			}
 		}
 
 		machineID := monoflake.IDFromBase62(rs.Session.MachineID).Int64()

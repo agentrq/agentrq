@@ -7,13 +7,16 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -190,5 +193,59 @@ func TestKillSessionUndelivered(t *testing.T) {
 		if res.StatusCode != tc.want || len(c.kills) != 0 {
 			t.Errorf("%s: status = %d, kills %v", name, res.StatusCode, c.kills)
 		}
+	}
+}
+
+type mayRestart struct {
+	agentLauncher
+	asked []string
+	err   error
+}
+
+func (m *mayRestart) MayRestart(_ context.Context, userID, sessionID string) error {
+	m.asked = append(m.asked, userID+" "+sessionID)
+	return m.err
+}
+
+// A stop for a restart is refused when the agent could not start again, and
+// then nothing was asked to stop. Any other stop is never asked about.
+func TestKillSessionForARestart(t *testing.T) {
+	id := monoflake.ID(500).String()
+	for name, tc := range map[string]struct {
+		query         string
+		err           error
+		status, asked int
+	}{
+		"could start again":     {"?restart=true", nil, http.StatusAccepted, 1},
+		"could not start again": {"?restart=true", &addon.Refusal{Status: http.StatusForbidden, Message: "No more agents."}, http.StatusForbidden, 1},
+		"a plain stop":          {"", errors.New("not asked"), http.StatusAccepted, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg := machinectrl.NewRegistry("pod-a")
+			reg.Add(11, &stubDaemonConn{})
+			c, l := &killCrud{session: runningSession()}, &mayRestart{err: tc.err}
+			h := &handler{crud: c, machineRegistry: reg, launcher: l}
+			app := fiber.New()
+			app.Use(func(ctx fiber.Ctx) error {
+				ctx.Locals("user_id", "user-1")
+				return ctx.Next()
+			})
+			app.Delete(_routePathSession, h.killSession())
+			res, err := app.Test(httptest.NewRequest(http.MethodDelete, "/sessions/"+id+tc.query, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(res.Body)
+			if res.StatusCode != tc.status || len(l.asked) != tc.asked || tc.asked == 1 && l.asked[0] != "user-1 "+id {
+				t.Errorf("status %d, asked %v, said %s", res.StatusCode, l.asked, body)
+			}
+			stopped := tc.status == http.StatusAccepted
+			if (len(c.kills) == 1) != stopped || (len(c.kept) == 1) != stopped {
+				t.Errorf("counted %v, kept stopped %v", c.kills, c.kept)
+			}
+			if !stopped && !strings.Contains(string(body), "No more agents.") {
+				t.Errorf("said %s", body)
+			}
+		})
 	}
 }

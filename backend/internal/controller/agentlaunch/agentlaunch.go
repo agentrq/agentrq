@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -50,6 +51,7 @@ type (
 		ClaimRestart(ctx context.Context, sessionID, holder string, hold time.Duration) (bool, error)
 		ReleaseRestart(ctx context.Context, sessionID, holder string)
 		ForgetRestarts(ctx context.Context, userID, workspaceID, agent string)
+		TryStartAgain(ctx context.Context, userID, sessionID string) error
 		RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error
 		CountRunningAgents(ctx context.Context, userID string) (int, error)
 	}
@@ -139,6 +141,11 @@ type (
 )
 
 func busy(message string) error { return entity.NewLaunchError(entity.ErrLaunchBusy, message) }
+
+// overLicense refuses one more agent to an account that has n.
+func overLicense(n, max int) error {
+	return busy(fmt.Sprintf("%d agents already running or starting on your machines, and this server's license allows %d at once", n, max))
+}
 
 // Launch starts an agent for a workspace on a chosen machine.
 //
@@ -234,7 +241,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) 
 		// The account's launches in flight count too, or parallel launches
 		// in its workspaces would all pass the same count.
 		if n, ok := l.holdSeat(rq.UserID, n, max); !ok {
-			return nil, busy(fmt.Sprintf("%d agents already running or starting on your machines, and this server's license allows %d at once", n, max))
+			return nil, overLicense(n, max)
 		}
 		defer l.freeSeat(rq.UserID)
 	}
@@ -501,6 +508,31 @@ func (l *Launcher) freeSeat(userID string) {
 	if l.starting[userID]--; l.starting[userID] <= 0 {
 		delete(l.starting, userID)
 	}
+}
+
+// keepsRunning begins the refusal of a restart, before what refuses it.
+const keepsRunning = "The agent was not stopped, because it could not start again. "
+
+// MayRestart refuses the restart of a running session whose agent could not
+// start again once stopped, so that it is asked before the stop: by the
+// license, or by an add-on. Others may take the place in between.
+func (l *Launcher) MayRestart(ctx context.Context, userID, sessionID string) error {
+	if max := license.LimitsOf(ctx, l.License).MaxRunningAgentsPerUser; max > 0 {
+		n, err := l.Crud.CountRunningAgents(ctx, userID)
+		if err != nil {
+			return err
+		}
+		// Its own place is free by then.
+		if n--; n >= max {
+			return busy(keepsRunning + overLicense(n, max).Error())
+		}
+	}
+	err := l.Crud.TryStartAgain(ctx, userID, sessionID)
+	var refusal *addon.Refusal
+	if errors.As(err, &refusal) {
+		return &addon.Refusal{Status: refusal.Status, Message: keepsRunning + refusal.Message}
+	}
+	return err
 }
 
 // Stop asks the machines running a workspace's agents to stop them: the one

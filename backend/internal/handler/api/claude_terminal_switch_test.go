@@ -23,6 +23,7 @@ import (
 
 // fakeClaude stands for the launcher's switch typed into a Claude Code terminal.
 type fakeClaude struct {
+	agentLauncher
 	asked []agentlaunch.ClaudeOptionRequest
 	err   error
 }

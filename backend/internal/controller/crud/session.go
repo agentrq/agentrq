@@ -31,6 +31,7 @@ type SessionController interface {
 	RecordStopAsked(ctx context.Context, userID, sessionID string)
 	KeepStopped(ctx context.Context, userID string, s entity.SessionView)
 	StartedAgain(ctx context.Context, sessionID string) error
+	TryStartAgain(ctx context.Context, userID, sessionID string) error
 	ClaimRestart(ctx context.Context, sessionID, holder string, hold time.Duration) (bool, error)
 	ReleaseRestart(ctx context.Context, sessionID, holder string)
 	ForgetRestarts(ctx context.Context, userID, workspaceID, agent string)
@@ -566,6 +567,12 @@ func (c *controller) KeepStopped(ctx context.Context, userID string, s entity.Se
 	if s.Kind != model.SessionKindACPLogin {
 		c.ForgetRestarts(ctx, userID, s.WorkspaceID, entity.SessionAgent(s.Kind, s.Agent))
 	}
+}
+
+// TryStartAgain answers what would refuse a running session's agent a new
+// start, were it stopped now, and changes nothing.
+func (c *controller) TryStartAgain(ctx context.Context, userID, sessionID string) error {
+	return c.repository.TryStartAgain(ctx, monoflake.IDFromBase62(sessionID).Int64(), monoflake.IDFromBase62(userID).Int64())
 }
 
 // mayResume reports whether an away session may run again: its workspace is

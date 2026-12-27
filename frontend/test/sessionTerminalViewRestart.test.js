@@ -96,7 +96,7 @@ describe('SessionTerminalView: restarting the session', () => {
     await restartConfirmed()
     await settle()
 
-    expect(killSession).toHaveBeenCalledWith('sess-1')
+    expect(killSession).toHaveBeenCalledWith('sess-1', { restart: true })
     expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ machineId: 'm1', kind: 'claude-code' }))
     expect(push).toHaveBeenCalledWith('/sessions/sess-2')
   })

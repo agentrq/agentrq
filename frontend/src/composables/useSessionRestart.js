@@ -5,8 +5,8 @@
 /**
  * Restarting an agent's session: stop it, count down, start it again.
  *
- * Two calls the page already makes, stop and launch, with nothing new on the
- * server or the daemon. The countdown gives the old agent time to end, since
+ * Two calls the page already makes, stop and launch. The stop says it is for a
+ * restart, so an agent that could not start again keeps running. The countdown gives the old agent time to end, since
  * a workspace whose agent is still running refuses a launch. It starts the
  * same kind in the same workspace on the same machine, with what that
  * workspace last launched with, as the launch form would open on.
@@ -56,7 +56,7 @@ export function useSessionRestart(deps = {}) {
     session.value = target
     error.value = ''
     try {
-      await killSession(target.id)
+      await killSession(target.id, { restart: true })
       for (let left = RESTART_DELAY_SECONDS; left > 0; left--) {
         countdown.value = left
         await wait()

@@ -692,9 +692,12 @@ export async function saveAgentKey(machineId, { agent, way, key }) {
  * Answers 202 for the same reason as launching: the daemon reports what
  * actually happened, and a UI that marked the session dead on its own would be
  * a kill switch that lies about having worked.
+ *
+ * With `restart`, the server refuses, and stops nothing, when the agent could
+ * not start again.
  */
-export async function killSession(sessionId) {
-  const res = await apiFetch(`${API_BASE_URL}/sessions/${sessionId}`, { method: 'DELETE' });
+export async function killSession(sessionId, { restart = false } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/sessions/${sessionId}${restart ? '?restart=true' : ''}`, { method: 'DELETE' });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     throw new Error(body?.error?.message || body?.error || 'Failed to stop the session');

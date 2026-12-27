@@ -8,11 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
@@ -29,6 +31,8 @@ var (
 
 // fakeCrud answers what a launch or a stop reads, and keeps what it writes.
 type fakeCrud struct {
+	tried        []string // user/session
+	tryErr       error
 	stopAsked    []string
 	forgotten    []string // workspace/agent, in order
 	claims       []string // the holders that asked for a session
@@ -68,6 +72,11 @@ type fakeCrud struct {
 
 func (f *fakeCrud) CountRunningAgents(context.Context, string) (int, error) {
 	return f.liveAgents, f.runningErr
+}
+
+func (f *fakeCrud) TryStartAgain(_ context.Context, userID, sessionID string) error {
+	f.tried = append(f.tried, userID+"/"+sessionID)
+	return f.tryErr
 }
 
 func (f *fakeCrud) RecordSessionOptions(_ context.Context, req entity.RecordSessionOptionsRequest) error {
@@ -886,5 +895,40 @@ func TestSetClaudeOption_TypesNothingItShouldNot(t *testing.T) {
 				t.Errorf("typed %+v and recorded %+v, want nothing", c.frames, f.options)
 			}
 		})
+	}
+}
+
+// A restart is refused before the stop, by what would refuse the start after
+// it: its own place counts as free.
+func TestMayRestart(t *testing.T) {
+	l, crud, _ := launcher(wire.CapabilityClaudeOptions)
+	ctx := context.Background()
+	if err := l.MayRestart(ctx, "u1", "s1"); err != nil || len(crud.tried) != 1 || crud.tried[0] != "u1/s1" {
+		t.Errorf("no limit: %v, tried %v", err, crud.tried)
+	}
+
+	l.License = limits{MaxRunningAgentsPerUser: 2}
+	crud.liveAgents = 2
+	if err := l.MayRestart(ctx, "u1", "s1"); err != nil {
+		t.Errorf("at the license's limit: %v", err)
+	}
+	crud.liveAgents = 3
+	wantRefusal(t, l.MayRestart(ctx, "u1", "s1"), entity.ErrLaunchBusy,
+		"The agent was not stopped, because it could not start again. 2 agents already running or starting on your machines, and this server's license allows 2 at once")
+	crud.runningErr = errors.New("no database")
+	if err := l.MayRestart(ctx, "u1", "s1"); !errors.Is(err, crud.runningErr) {
+		t.Errorf("not counted: %v", err)
+	}
+
+	l.License = nil
+	crud.tryErr = fmt.Errorf("hook: %w", &addon.Refusal{Status: 403, Message: "No more agents."})
+	var refusal *addon.Refusal
+	if err := l.MayRestart(ctx, "u1", "s1"); !errors.As(err, &refusal) || refusal.Status != 403 ||
+		err.Error() != "The agent was not stopped, because it could not start again. No more agents." {
+		t.Errorf("an add-on's refusal: %v", err)
+	}
+	crud.tryErr = entity.ErrNotFound
+	if err := l.MayRestart(ctx, "u1", "s1"); err != entity.ErrNotFound {
+		t.Errorf("any other error: %v", err)
 	}
 }

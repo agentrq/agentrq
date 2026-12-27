@@ -146,6 +146,7 @@ type (
 		SignInWays(ctx context.Context, rq agentlaunch.SignInWaysRequest) (*entity.AgentSignIn, error)
 		SaveAgentKey(ctx context.Context, rq agentlaunch.SaveAgentKeyRequest) (*entity.AgentSignIn, error)
 		SignIn(ctx context.Context, rq agentlaunch.SignInRequest) (*entity.CreateSessionResponse, error)
+		MayRestart(ctx context.Context, userID, sessionID string) error
 	}
 
 	// forkMerger is forkmerge.Merger, the one merge REST and CoreMCP share.

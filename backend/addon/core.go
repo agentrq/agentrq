@@ -71,7 +71,9 @@ type Hooks struct {
 	// machine, its row saved as starting, before the machine is asked: an
 	// error leaves no session, and nothing starts. One started again after it
 	// ended runs none, since it was let start already, and neither does an
-	// agent's sign-in, which is no agent.
+	// agent's sign-in, which is no agent. Before a person's Restart stops an
+	// agent it is tried with the session that still runs, in a transaction
+	// that always rolls back: an error leaves the agent running.
 	AgentStarting func(tx *gorm.DB, s AgentSession) error
 	// AccountDeleting runs as a person deletes their account, before its
 	// email address is erased: erase the address, email, from every row that

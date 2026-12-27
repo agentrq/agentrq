@@ -182,6 +182,39 @@ func (r *repository) CreateSession(ctx context.Context, s model.Session, again b
 	return s, nil
 }
 
+// errTried rolls TryStartAgain's transaction back.
+var errTried = errors.New("tried only")
+
+// TryStartAgain runs the AgentStarting hooks as if the session's agent, which
+// still runs, were starting, and answers their refusal. Nothing they write
+// stays. A sign-in, which runs none, is never refused.
+func (r *repository) TryStartAgain(ctx context.Context, id, userID int64) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
+		// Written first, so that nobody changes the row meanwhile.
+		res := tx.Model(&model.Session{}).Where("id = ? AND user_id = ?", id, userID).UpdateColumn("status", "starting")
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		var s model.Session
+		if err := tx.Where("id = ?", id).Take(&s).Error; err != nil {
+			return err
+		}
+		if s.Kind != model.SessionKindACPLogin {
+			if err := Hooks().AgentStarting(tx, addon.AgentSession{ID: s.ID, UserID: s.UserID, WorkspaceID: s.WorkspaceID, MachineID: s.MachineID}); err != nil {
+				return err
+			}
+		}
+		return errTried
+	})
+	if errors.Is(err, errTried) {
+		return nil
+	}
+	return err
+}
+
 // GetSession reads one session belonging to a user.
 //
 // Scoped by the query rather than by a check after it, so a session belonging

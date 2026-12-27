@@ -102,7 +102,9 @@ are in agentrq-pro.
   Build**: the server reads who was deleted only after it, and refuses to start
   while `users` is still there.
 - **`AgentStarting` never runs for an agent started again**: refused then, a
-  person's running agent would be gone after a secret was replaced.
+  person's running agent would be gone after a secret was replaced. A person's
+  Restart is a new start, so it is asked **before the stop**
+  (`Launcher.MayRestart`); letting it pass unasked would be a way around a limit.
 - **A task's workspace changes in two places**, `UpdateTask` and
   `MergeForkIntoParent`: both run `TaskMoved`.
 - **`Host` answers core's refusals as `*addon.Refusal`**, through

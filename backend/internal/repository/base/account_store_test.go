@@ -208,6 +208,52 @@ func TestAgentStartingHook(t *testing.T) {
 	}
 }
 
+// Whether a running agent could start again is asked of the hooks as its start
+// would be, and leaves the row, and what they queue, as if it never was.
+func TestTryStartAgain(t *testing.T) {
+	rec := &hookRec{}
+	db, r := hooked(t, rec)
+	ctx := context.Background()
+	for _, s := range []model.Session{
+		{ID: 50, UserID: 10, WorkspaceID: 100, MachineID: 12, Kind: "claude-code", Status: "running"},
+		{ID: 51, UserID: 10, WorkspaceID: 101, MachineID: 12, Kind: model.SessionKindACPLogin, Status: "running"},
+	} {
+		if err := db.Create(&s).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := func(id int64) (s string) {
+		db.Model(&model.Session{}).Where("id = ?", id).Pluck("status", &s)
+		return s
+	}
+	if err := r.TryStartAgain(ctx, 50, 10); err != nil || status(50) != "running" {
+		t.Errorf("let start: %v, now %q", err, status(50))
+	}
+	if got := rec.took(); got != "AgentStarting 50 10 100 12" {
+		t.Errorf("let start, it ran %q", got)
+	}
+	rec.fail = "AgentStarting"
+	if err := r.TryStartAgain(ctx, 50, 10); !errors.Is(err, errHook) || status(50) != "running" {
+		t.Errorf("refused: %v, now %q", err, status(50))
+	}
+	rec.took()
+	if err := r.TryStartAgain(ctx, 51, 10); err != nil {
+		t.Errorf("a sign-in: %v", err)
+	}
+	if err := r.TryStartAgain(ctx, 50, 11); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another account's: %v", err)
+	}
+	if got := rec.took(); got != "" {
+		t.Errorf("a sign-in or another account's ran %q", got)
+	}
+	if err := db.Migrator().DropTable(&model.Session{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.TryStartAgain(ctx, 50, 10); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("no table: %v", err)
+	}
+}
+
 // What an add-on does itself runs the others' hooks through Hooks.
 func TestHooksOfWhatIsCreated(t *testing.T) {
 	rec := &hookRec{}

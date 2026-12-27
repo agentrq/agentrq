@@ -98,7 +98,7 @@ describe('useSessionRestart', () => {
     const next = await restarter.restart(SESSION)
 
     expect(next).toEqual({ id: 's2' })
-    expect(d.killSession).toHaveBeenCalledWith('s1')
+    expect(d.killSession).toHaveBeenCalledWith('s1', { restart: true })
     expect(RESTART_DELAY_SECONDS).toBe(10)
     expect(seen).toEqual([10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
     expect(d.launchAgent).toHaveBeenCalledWith('ws1', {
@@ -203,7 +203,7 @@ describe('useSessionRestart', () => {
       expect(restarter.countdown.value).toBe(9)
       await vi.advanceTimersByTimeAsync(9000)
       expect(await done).toEqual({ id: 'new' })
-      expect(api.killSession).toHaveBeenCalledWith('s1')
+      expect(api.killSession).toHaveBeenCalledWith('s1', { restart: true })
       expect(api.launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ machineId: 'm1' }))
       expect(recordTelemetry).toHaveBeenCalledWith('ui_session_restart', 'ws1')
     } finally {
