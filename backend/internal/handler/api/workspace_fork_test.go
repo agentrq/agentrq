@@ -193,8 +193,8 @@ func TestMergeForkRoute_MovesAndTells(t *testing.T) {
 	mgr := &fakeMCPManager{}
 	bus := eventbus.New()
 	user := monoflake.ID(100).String()
-	forkCh := bus.Subscribe(wfForkID, user)
-	parentCh := bus.Subscribe(wfParentID, user)
+	forkCh := bus.Subscribe(wfForkID, user, user)
+	parentCh := bus.Subscribe(wfParentID, user, user)
 	app := forkApp(ctrl, mgr, bus)
 
 	status, body := send(t, app, http.MethodPost, "/workspaces/"+monoflake.ID(wfForkID).String()+"/merge", "")

@@ -105,6 +105,10 @@ type (
 		// AddOns are the add-ons' blocks, by key. One with an EnabledEnv is
 		// on in every config the controller makes, whatever is stored.
 		AddOns map[string]entity.AppConfigurationAddOn
+		// ServerLicensed, if set, is whether the server's license, as it is
+		// now, covers the add-on reading block. It is asked at each List and
+		// Update, for the add-ons with a LicenseField.
+		ServerLicensed func(block string) bool
 		// Adopts are the settings the add-ons take over, in or out of use.
 		Adopts []Adoption
 		// CheckAddOn, if set, refuses a config the add-on reading block would
@@ -142,6 +146,8 @@ type (
 		adopts []Adoption
 		// checkAddOn is Params.CheckAddOn.
 		checkAddOn func(string, config.Service) error
+		// licensed is Params.ServerLicensed.
+		licensed func(block string) bool
 
 		appURL func(config.Service) string
 		signIn func(config.Service) []string
@@ -171,7 +177,7 @@ func New(p Params) (Controller, error) {
 	if p.OtherKey != "" && len(p.OtherKey) != 32 {
 		return nil, fmt.Errorf("auth.secretsEncryptionOtherKey: what it opens was encrypted with a key of 32 bytes, not %d", len(p.OtherKey))
 	}
-	return &controller{other: p.OtherKey, db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: maps.Clone(p.AddOns), adopts: p.Adopts, checkAddOn: p.CheckAddOn, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
+	return &controller{other: p.OtherKey, db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: maps.Clone(p.AddOns), adopts: p.Adopts, checkAddOn: p.CheckAddOn, licensed: p.ServerLicensed, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -539,6 +545,9 @@ func (c *controller) checkEnabled(key string, block, old map[string]any) error {
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
 	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key), WaitsForRestart: c.waiting(key, cfg)}
+	if a := out.AddOn; a != nil && a.LicenseField != "" && c.licensed != nil {
+		a.ServerLicensed = c.licensed(key)
+	}
 	if key == "auth" {
 		out.UnusedAccounts = c.unused.Load()
 	}

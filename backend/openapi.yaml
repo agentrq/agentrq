@@ -2142,6 +2142,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/InvalidSchedule' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -2588,6 +2589,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '400': { $ref: '#/components/responses/InvalidSchedule' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '409': { description: 'The task is neither scheduled nor not started.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
@@ -3035,6 +3037,7 @@ paths:
                 properties:
                   eventTrigger: { $ref: '#/components/schemas/EventTrigger' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/InvalidSchedule' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /events/{id}/triggers/{triggerID}:
@@ -3073,6 +3076,7 @@ paths:
                 properties:
                   eventTrigger: { $ref: '#/components/schemas/EventTrigger' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/InvalidSchedule' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
     delete:
       tags: [Events]
@@ -3978,6 +3982,11 @@ components:
 
     RateLimited:
       description: Too many of these from the account in a short time; try again shortly.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    InvalidSchedule:
+      description: The `cronSchedule` cannot be read or is not allowed; the message says why.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }

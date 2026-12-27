@@ -38,7 +38,7 @@ func TestAudit_SiteTools(t *testing.T) {
 	l.only(t, audit.WorkspaceSiteToolAlwaysAllow, by(map[string]any{"tool": "star"}))
 
 	conn := &browserConn{hub: hub, reply: sitetools.Frame{Text: "3 results"}}
-	hub.Add(7, "b1", conn)
+	hub.Add(7, 7, "b1", conn)
 	share := entity.SiteShare{WorkspaceID: 70, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here"}
 	if _, _, err := b.Call(agentCtx, 7, share, "search", json.RawMessage(`{"q":"secret"}`)); err != nil {
 		t.Fatal(err)

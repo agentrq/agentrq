@@ -50,8 +50,13 @@ type Hub struct {
 
 	// One lock for both maps, so a Call cannot find a conn and then miss the
 	// Remove that fails its pending entry.
-	mu      sync.Mutex
-	conns   map[browserKey]Conn
+	mu    sync.Mutex
+	conns map[browserKey]Conn
+	// persons is who connected each browser of conns.
+	persons map[browserKey]int64
+	// gone are the deleted ids CloseAccount was told of: one that passed its
+	// check just before must not be added just after.
+	gone    map[int64]bool
 	pending map[string]pendingCall
 }
 
@@ -63,6 +68,8 @@ func NewHub(instanceID string, ids func() string) *Hub {
 		ids:        ids,
 		deadline:   CallDeadline,
 		conns:      map[browserKey]Conn{},
+		persons:    map[browserKey]int64{},
+		gone:       map[int64]bool{},
 		pending:    map[string]pendingCall{},
 	}
 }
@@ -70,14 +77,19 @@ func NewHub(instanceID string, ids func() string) *Hub {
 // InstanceID names this process.
 func (h *Hub) InstanceID() string { return h.instanceID }
 
-// Add records a browser's socket, returning any connection it displaced for
-// the caller to close outside the lock.
-func (h *Hub) Add(userID int64, browserID string, c Conn) (displaced Conn) {
+// Add records a browser's socket, of the account userID and connected by
+// personID, returning any connection it displaced for the caller to close
+// outside the lock: c itself, not recorded, when either is deleted.
+func (h *Hub) Add(personID, userID int64, browserID string, c Conn) (displaced Conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.gone[personID] || h.gone[userID] {
+		return c
+	}
 	k := browserKey{userID, browserID}
 	displaced = h.conns[k]
 	h.conns[k] = c
+	h.persons[k] = personID
 	return displaced
 }
 
@@ -92,6 +104,7 @@ func (h *Hub) Remove(userID int64, browserID string, c Conn) {
 		return
 	}
 	delete(h.conns, k)
+	delete(h.persons, k)
 	for id, p := range h.pending {
 		if p.key == k {
 			p.ch <- reply{err: ErrOffline}
@@ -100,13 +113,15 @@ func (h *Hub) Remove(userID int64, browserID string, c Conn) {
 	}
 }
 
-// CloseAccount closes the sockets of the user's browsers held here. Each
+// CloseAccount closes the sockets held here of the user's browsers, and of
+// those the user connected to another account. Each
 // one's handler then removes it, as when the browser goes.
 func (h *Hub) CloseAccount(userID int64) {
 	h.mu.Lock()
+	h.gone[userID] = true
 	var conns []Conn
 	for k, c := range h.conns {
-		if k.userID == userID {
+		if k.userID == userID || h.persons[k] == userID {
 			conns = append(conns, c)
 		}
 	}

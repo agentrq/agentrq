@@ -57,6 +57,11 @@ type AppConfigurationAddOn struct {
 	LicenseURL     string
 	LicenseEmail   string
 	LicenseSubject string
+	// LicenseField is the setting of the block that holds the add-on's own
+	// license key, if it has one, and ServerLicensed whether it needs none,
+	// as the server's license, as it is now, covers the add-on.
+	LicenseField   string
+	ServerLicensed bool
 	// EnabledEnv is the env var that turned the add-on on when the server
 	// started, whatever the block's enabled says; empty when none did.
 	EnabledEnv string

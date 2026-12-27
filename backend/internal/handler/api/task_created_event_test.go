@@ -34,7 +34,7 @@ func assertNoLiveEvent(t *testing.T, events chan []byte) {
 func TestCreateTask_LeavesTaskCreatedToTheForwarder(t *testing.T) {
 	userID := monoflake.ID(100).String()
 	bus := eventbus.New()
-	events := bus.Subscribe(1, userID)
+	events := bus.Subscribe(1, userID, userID)
 	defer bus.Unsubscribe(1, userID, events)
 
 	created := entity.Task{ID: 61, WorkspaceID: 1, CreatedBy: "human", Assignee: "human", Status: "notstarted", Title: "Review the release notes"}
@@ -66,7 +66,7 @@ func TestCreateTask_LeavesTaskCreatedToTheForwarder(t *testing.T) {
 func TestForkTask_LeavesTaskCreatedToTheForwarder(t *testing.T) {
 	userID := monoflake.ID(100).String()
 	bus := eventbus.New()
-	events := bus.Subscribe(1, userID)
+	events := bus.Subscribe(1, userID, userID)
 	defer bus.Unsubscribe(1, userID, events)
 
 	h := &handler{crud: &mockCrudForkTask{}, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{}}, bus: bus}
