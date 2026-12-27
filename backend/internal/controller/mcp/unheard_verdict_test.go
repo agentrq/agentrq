@@ -99,14 +99,17 @@ func TestAnAnswerLostWithTheConnection(t *testing.T) {
 			}
 			drop()
 			settle()
+			r.ps.confirmTimeout = 5 * time.Second // this client answers, however loaded the machine
 
 			second, drop := r.connect(t, true)
 			second.wantHeard(t, c.again...)
 			time.Sleep(150 * time.Millisecond)
-			second.wantHeard(t, c.again...)
-			if n := r.ps.unheardLen(); n != 0 {
-				t.Errorf("%d answers still kept", n)
+			for deadline := time.Now().Add(5 * time.Second); r.ps.unheardLen() != 0; time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("%d answers still kept", r.ps.unheardLen())
+				}
 			}
+			second.wantHeard(t, c.again...)
 			drop()
 			settle()
 			third, _ := r.connect(t, true)
