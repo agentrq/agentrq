@@ -159,6 +159,7 @@ func TestATaskMovedAsItsCardIsPosted(t *testing.T) {
 	}
 	c.ask("one", bash("r", "ls"))
 	wantSent(t, one, "r=deny")
+	c.want(t, 42, "cancelled") // no button on it where the task is now
 }
 
 // An answer a server alone could not deliver is kept here and not on the card,

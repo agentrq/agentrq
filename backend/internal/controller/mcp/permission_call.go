@@ -385,7 +385,10 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	// Its task may have closed or moved as the card was posted, or found: that
 	// found no request waiting on the card.
 	if row, err := ps.taskRow(ctx, taskID); err == nil && isClosed(row) || errors.Is(err, entity.ErrNotFound) {
-		if _, settled := ps.settleFromCard(ctx, call); settled {
+		if closed, settled := ps.settleFromCard(ctx, call); settled {
+			if closed == taskMovedAway { // the move's write did not see this card
+				ps.closedAtWrite(ctx, taskID, cardID, map[string]any{"status": "cancelled", "taskClosed": closed})
+			}
 			return false
 		}
 	}

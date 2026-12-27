@@ -2163,7 +2163,8 @@ const handleVerdict = async (m, behavior) => {
     notifySuccess("Verdict sent successfully");
   } catch (err) {
     // The server's own sentence, or "Failed to send verdict" when it gave none.
-    notifyError(err.message);
+    // A TypeError is fetch's own: the server was not reached.
+    notifyError(err instanceof TypeError ? `Failed to send verdict: ${err.message}` : err.message);
   }
 };
 
@@ -2558,7 +2559,12 @@ watch(events, (evts) => {
   // Deleted or moved while open, or gone from the team: no other event says so.
   if (last.type === 'task.deleted' && last.payload?.id === taskId.value) {
     if (inMode.value) loadModeTask();
-    else gone.value = true;
+    else {
+      // Forgotten, or a reconnect's 404 would leave it on screen again.
+      task.value = null;
+      answered = null;
+      gone.value = true;
+    }
   }
 
   if (['task.updated', 'task.created', 'reply.received', 'respond.ack', 'status.updated'].includes(last.type)) {

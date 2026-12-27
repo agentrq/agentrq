@@ -1103,9 +1103,10 @@ func TestMoveTask_AnnouncesTheRequestsItCancelled(t *testing.T) {
 // instead of silently leaving tool-call rows pointing at the old workspace.
 func TestMoveTask_UpdateToolCallsWorkspaceIDError(t *testing.T) {
 	e := newTestController(t)
+	events := publishedBy(t, e)
 
 	task := model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID}
-	updated := model.Task{ID: 10, WorkspaceID: 2, UserID: testUserID}
+	updated := model.Task{ID: 10, WorkspaceID: 2, UserID: testUserID, ClosedCards: []int64{100}}
 
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
@@ -1122,6 +1123,10 @@ func TestMoveTask_UpdateToolCallsWorkspaceIDError(t *testing.T) {
 	}
 	if resp != nil {
 		t.Errorf("expected nil response, got %v", resp)
+	}
+	// The move is made: what it cancelled is still announced.
+	if !slices.ContainsFunc(*events, func(ev entity.CRUDEvent) bool { return ev.Action == entity.ActionMessageUpdate && ev.ResourceID == 100 }) {
+		t.Errorf("the cancelled card was not announced: %v", *events)
 	}
 }
 

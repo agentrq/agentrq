@@ -19,8 +19,9 @@ vi.mock('vue-router', () => ({
 }))
 
 const events = ref([])
+const isConnected = ref(false)
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected: ref(false) }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected }),
 }))
 
 vi.mock('../src/composables/useSpeechToText', () => ({
@@ -102,6 +103,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
   localStorage.clear()
   events.value = []
+  isConnected.value = false
   route.params = { id: 'ws1', taskId: 't1' }
   getTask.mockClear()
 })
@@ -128,6 +130,22 @@ describe('TaskDetailView when its task leaves the workspace', () => {
 
     expect(gone(el)).toBeNull()
     expect(allow(el)).toBeTruthy()
+  })
+
+  it('keeps saying so when the live stream reconnects', async () => {
+    const el = await mount()
+    isConnected.value = true
+    await settle()
+    await publish('task.deleted', { id: 't1', workspaceId: 'ws1' })
+
+    getTask.mockRejectedValueOnce(Object.assign(new Error('Task not found'), { status: 404 }))
+    isConnected.value = false
+    await settle()
+    isConnected.value = true
+    await settle()
+
+    expect(gone(el).textContent).toContain('Task not found')
+    expect(allow(el)).toBeFalsy()
   })
 
   it('reads the task again where it was moved to', async () => {
