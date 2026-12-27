@@ -83,7 +83,8 @@
           </div>
 
           <div v-else class="flex flex-wrap min-w-0 gap-2 self-start">
-            <div class="relative flex-1" :class="canRemove(key) ? 'min-w-44' : 'min-w-0'">
+            <!-- Where it is narrow, a line of its own: beside a button, what it says would be cut. -->
+            <div class="relative min-w-0 grow" :class="canRemove(key) ? 'basis-full @xl:basis-0' : 'basis-0'">
               <input :id="inputId(key)" :aria-describedby="describedBy(key)" :aria-invalid="refused(key) ? 'true' : undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(fields[key])"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
                 @input="fields[key] = parse($event.target.value, fields[key], original[key])" spellcheck="false"
