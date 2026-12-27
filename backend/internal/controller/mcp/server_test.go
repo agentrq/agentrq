@@ -350,7 +350,7 @@ func TestWorkspaceServer_HandleReply(t *testing.T) {
 		t.Errorf("a reply without ui has metadata %#v", gotMetadata)
 	}
 	// Plain text is stored as if it had come in base64.
-	if b, err := storage.LoadAttachment(store, 0, 100, 42, monoflake.ID(901).String()); err != nil || string(b) != "# hi" {
+	if b, err := storage.LoadAttachment(store, 0, 100, storage.AttachmentRef{TaskID: 42, ID: monoflake.ID(901).String()}); err != nil || string(b) != "# hi" {
 		t.Errorf("stored text = %q, %v", b, err)
 	}
 }

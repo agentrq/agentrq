@@ -329,7 +329,7 @@ func TestDeleteWorkspace_DeletesItsSiteShares(t *testing.T) {
 	upsert(t, r, share(1, ssUser, ssWS, ssOrigin))
 	upsert(t, r, share(2, ssUser, ssWS2, "https://example.com"))
 
-	if err := r.DeleteWorkspace(context.Background(), ssWS, ssUser); err != nil {
+	if _, err := r.DeleteWorkspace(context.Background(), ssWS, ssUser); err != nil {
 		t.Fatalf("DeleteWorkspace: %v", err)
 	}
 	left, err := r.ListSiteSharesForUser(context.Background(), ssUser)
@@ -493,7 +493,8 @@ func TestSiteShareEnds(t *testing.T) {
 							if err := tx.Create(&model.Workspace{ID: step.gone, UserID: ssUser, Name: "fork", ForkOfID: one}).Error; err != nil {
 								return err
 							}
-							return deleteWorkspaceRows(tx, step.gone, ssUser)
+							_, err := deleteWorkspaceRows(tx, step.gone, ssUser)
+							return err
 						})
 					} else if step.forget {
 						err = r.ForgetSiteShare(ctx, ssBy(ssUser, step.browser), ssOrigin)
