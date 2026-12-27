@@ -3,11 +3,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import json
+import shutil
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlencode
 
 import qa_artifacts as qa
 
@@ -71,6 +73,24 @@ class QaArtifacts(unittest.TestCase):
         left = b"".join(self.left("t").values())
         for token in (b"cdefghijklmnop", b"qrstuvwx12", b"p@ssw0rd", b"tick,et", b"7X4A"):
             self.assertNotIn(token, left)
+
+    def test_a_password_goes_whole_whatever_is_in_it(self):
+        for password in ('longpassword"SECOND-HALF', 'pa"ssw0rd-long', "back\\slash-SECOND", "one line\nSECOND line", "with spaces SECOND", "a&b<c>SECOND-HALF"):
+            with self.subTest(password):
+                body = json.dumps({"password": password})
+                field = ["INPUT", {"type": "password", "__playwright_value_": password}]
+                self.leave("t", {"0-trace.trace": "\n".join([snapshot(field), json.dumps({"fill": password}), json.dumps({"body": body}), json.dumps({"log": json.dumps(body)})]),
+                                 "resources/a.json": body, "resources/b.txt": urlencode({"client_secret": password, "x": "1"})})
+                self.clean()
+                left = b"".join(self.left("t").values())
+                self.assertNotIn(b"SECOND", left)
+                self.assertNotIn(b"ssw0rd", left)
+                shutil.rmtree(self.results), shutil.rmtree(self.out)
+
+    def test_the_first_field_of_a_form_is_read(self):
+        self.leave("t", {"resources/a.txt": "consent_token=first-field-1&client_secret=second-field-2", "0-trace.trace": json.dumps({"text": "consent_token=third-field-3&x=1"})})
+        self.clean()
+        self.assertNotRegex(b"".join(self.left("t").values()), rb"(first|second|third)-field")
 
     def test_a_token_made_in_the_page_is_found_in_its_field(self):
         made = ["INPUT", {"type": "text", "data-test": "config-prometheus.token", "__playwright_value_": "made-in-the-page"}]
