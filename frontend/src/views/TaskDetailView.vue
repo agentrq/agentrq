@@ -399,6 +399,7 @@
                                 :class="CHAT_DANGER_BUTTON">
                           Deny
                         </button>
+                        <span v-if="unsentAnswers.has(m.id)" role="status" data-test="verdict-unsent" class="self-center text-[10px] font-medium text-amber-700 dark:text-amber-500">Not sent: the server could not take your answer. Please answer again.</span>
                         <span v-if="notRead(m)" :id="`allow-waits-${m.id}`" data-test="allow-waits" class="self-center text-[10px] text-gray-500 dark:text-zinc-400">Show all of it to allow.</span>
                      </div>
                    </template>
@@ -1051,7 +1052,8 @@
 
         <!-- Status Warning Messages -->
         <!-- A staged handoff is what Send does now, whatever the agent it leaves is doing. -->
-        <ComposerNotice v-if="stagedHandoff" tone="gray" data-test="handoff-notice">{{ handoffNotice(workspace, stagedHandoff) }}</ComposerNotice>
+        <ComposerNotice v-if="databaseAway && waiting" tone="amber" role="status" data-test="database-away">{{ DATABASE_AWAY }}</ComposerNotice>
+        <ComposerNotice v-else-if="stagedHandoff" tone="gray" data-test="handoff-notice">{{ handoffNotice(workspace, stagedHandoff) }}</ComposerNotice>
         <ComposerNotice v-else-if="!workspace.agentConnected && task.assignee !== 'human'" tone="red" pulse>Agent Offline. Messages cannot be delivered.</ComposerNotice>
 
         <!-- Said rather than left for someone to work out: a Send that does
@@ -1096,6 +1098,7 @@ import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
+import { DATABASE_AWAY, DATABASE_AWAY_EVENT, databaseAway } from '../utils/databaseAway';
 import CopiedIcon from '../components/CopiedIcon.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
@@ -2063,6 +2066,7 @@ const { read, abandon, waiting } = useServerWait();
 async function loadModeTask() {
   try {
     const res = await read(() => pageMode.getTask(taskId.value));
+    databaseAway.value = false;
     modeWorkspace.value = res.workspace || { id: res.task.workspaceId, name: '' };
     modeOwner.value = res.owner || res.task.owner || null;
     task.value = res.task;
@@ -2097,6 +2101,14 @@ function dropOtherTask() {
   if (!inMode.value) paintCached();
 }
 watch(waiting, (away) => { if (away) dropOtherTask(); });
+
+// One call failing is not yet an outage, so the task is read again: only while
+// that fails too is it said, and once it works what was kept is sent.
+function lookAgain() {
+  if (!waiting.value) load();
+}
+watch(databaseAway, (away) => { if (away) lookAgain(); });
+onEvent((event) => { if (event?.type === DATABASE_AWAY_EVENT) lookAgain(); });
 onUnmounted(() => clearTimeout(switching));
 
 function loadFailed(err) {
@@ -2133,6 +2145,7 @@ async function load() {
       await getWorkspace(workspaceId.value),
       await getTask(workspaceId.value, taskId.value),
     ]);
+    databaseAway.value = false;
     user.value = me;
     localWorkspace.value = pRes.workspace;
     workspaceStore.updateWorkspaceMetadata(pRes.workspace);
@@ -2198,13 +2211,22 @@ async function handleFileUpload(e) {
   e.target.value = '';
 }
 
+// The cards whose answer never reached the server, by message id: each says so
+// itself until it is answered again.
+const unsentAnswers = ref(new Set());
+
 const handleVerdict = async (m, behavior) => {
   const { requestId } = permMeta(m);
+  unsentAnswers.value.delete(m.id);
   try {
     await sendPermissionVerdict(workspaceId.value, taskId.value, requestId, behavior, m.id);
     markAnswered(requestId, { status: behavior }, m.id);
     notifySuccess("Verdict sent successfully");
   } catch (err) {
+    if (err.status === 503) {
+      unsentAnswers.value.add(m.id);
+      return;
+    }
     // The server's own sentence, or "Failed to send verdict" when it gave none.
     // A TypeError is fetch's own: the server was not reached.
     notifyError(err instanceof TypeError ? `Failed to send verdict: ${err.message}` : err.message);
@@ -2390,7 +2412,8 @@ async function deliverMessage(item, to) {
     },
     messages: threadOf(to),
   });
-  if (error) notifyError(`Failed to deliver message: ${error.message}. It is kept in its task's queue.`);
+  // Without its database the page says so in one line, not at each message.
+  if (error && !databaseAway.value) notifyError(`Failed to deliver message: ${error.message}. It is kept in its task's queue.`);
   // Only adopt the reply if that task is still the one being shown; otherwise
   // this would paint another task's thread over the current one. Merged, not
   // assigned: the answer was built before a turn that ended at once revised

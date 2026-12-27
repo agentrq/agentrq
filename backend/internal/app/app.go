@@ -1288,7 +1288,7 @@ func New(cfg Config) (*App, error) {
 		probes.WaitWhile(lease.Lapsed)
 	}
 	jobs = append(jobs, ending(func() {
-		probes.WatchDatabase(jobsCtx, func() { bus.Broadcast(eventbus.Event{Type: eventDatabaseAway}) })
+		probes.WatchDatabase(jobsCtx, func() { bus.Broadcast(eventbus.Event{Type: eventDatabaseAway, Payload: struct{}{}}) })
 	}))
 
 	serverSvc, err := server.New(server.Params{

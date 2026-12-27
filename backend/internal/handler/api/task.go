@@ -25,6 +25,7 @@ import (
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
@@ -1188,6 +1189,9 @@ func (h *handler) respondToElicitation() fiber.Handler {
 				UserID:      userID,
 				RequestID:   rq.RequestID,
 			})
+			if dberr.Away(err) {
+				return notChecked(c, err, "")
+			}
 			if err == nil && rs.Closed {
 				h.bus.Publish(workspaceID, userID, eventbus.Event{
 					Type:    "task.updated",
