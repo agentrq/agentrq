@@ -259,8 +259,6 @@ func TestCreateTask_ArchivedWorkspace(t *testing.T) {
 func TestCreateTask_InvalidCronSchedule(t *testing.T) {
 	e := newTestController(t)
 
-	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-
 	_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
 		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", Status: "cron", CronSchedule: "not-a-cron"},
@@ -325,8 +323,6 @@ func TestCreateTask_AllowsSubHourlyCronWithHumanAudience(t *testing.T) {
 
 func TestCreateTask_RejectsSubHourlyCronWithoutHumanAudience(t *testing.T) {
 	e := newTestController(t)
-
-	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 
 	_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,

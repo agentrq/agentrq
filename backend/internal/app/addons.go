@@ -19,6 +19,8 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // offByDefault is the block an add-on without defaults is seeded with.
@@ -54,10 +56,31 @@ func addOnBlocks() map[string]entity.AppConfigurationAddOn {
 		out[a.Block] = entity.AppConfigurationAddOn{
 			Name: a.Name, License: a.License, LicenseURL: a.LicenseURL,
 			LicenseEmail: a.LicenseEmail, LicenseSubject: a.LicenseSubject,
-			EnabledEnv: enabledByEnv(a),
+			LicenseField: a.LicenseField,
+			EnabledEnv:   enabledByEnv(a),
 		}
 	}
 	return out
+}
+
+// serverLicensed is whether l, the server's license as it is now, covers the
+// add-on that reads block, by that add-on's own word. A server that is locked
+// or has no key covers none, nor does one whose add-on panics.
+func serverLicensed(l license.Service, block string) (covered bool) {
+	if l == nil {
+		return false
+	}
+	key := licenseKey(l)
+	if key == "" || l.State(context.Background()).Locked {
+		return false
+	}
+	for _, a := range addon.Registered() {
+		if a.Block == block && a.LicensedBy != nil {
+			defer recovery.Log("LicensedBy of the add-on " + a.Name)
+			return a.LicensedBy(licenseEdition(l), key, licenseNamesOf(l))
+		}
+	}
+	return false
 }
 
 // enabledByEnv is the add-on's EnabledEnv when it turns the add-on on, and
@@ -263,6 +286,17 @@ func addOnRoutes(built []builtAddOn) []handlerapi.AddOnRoutes {
 	for _, b := range built {
 		if b.parts.Routes != nil {
 			routes = append(routes, handlerapi.AddOnRoutes{AddOn: b.name, Add: b.parts.Routes})
+		}
+	}
+	return routes
+}
+
+// addOnPublicRoutes are the add-ons' routes that need no sign-in.
+func addOnPublicRoutes(built []builtAddOn) []handlerapi.AddOnRoutes {
+	var routes []handlerapi.AddOnRoutes
+	for _, b := range built {
+		if b.parts.PublicRoutes != nil {
+			routes = append(routes, handlerapi.AddOnRoutes{AddOn: b.name, Add: b.parts.PublicRoutes})
 		}
 	}
 	return routes

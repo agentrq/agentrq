@@ -109,6 +109,17 @@ type AddOn struct {
 	// license names its contact too: the warning offers it as a mail link.
 	LicenseEmail   string
 	LicenseSubject string
+	// LicenseField is the setting at the top of the block that holds the
+	// add-on's own license key, such as licenseKey, by a name IsSecret knows,
+	// or its key would be shown, and LicensedBy whether the
+	// server's license covers the add-on without one: the admin's config page
+	// does not show the setting while it does. An add-on declares both or
+	// neither. LicensedBy is given what Host.LicenseEdition, LicenseKey and
+	// LicenseNames would be now, not at the start, and is asked each time the
+	// page reads the config, by several requests at once: it logs nothing. It
+	// is not asked of a server that has no key, or is locked.
+	LicenseField string
+	LicensedBy   func(edition, key string, names []string) bool
 }
 
 // Config reads the server's config.
@@ -395,6 +406,21 @@ type Parts struct {
 	// Routes registers routes on the signed-in /api/v1 router. Name each with
 	// its scope, as in r.Get(path, h).Name("project:read").
 	Routes func(r fiber.Router)
+	// PublicRoutes registers routes that need no sign-in, on a router at
+	// /api/v1/public/addons/<Name>, for requests from outside that prove who
+	// sent them, such as by a signature. The route checks that proof itself,
+	// over c.BodyRaw(), before it does anything.
+	//
+	// Nothing of a session reaches it: the request's cookies are removed, as
+	// is an Authorization that holds a bearer, or a credential with no scheme,
+	// whatever it says, and Host.PersonID and Host.AccountID are empty. A body
+	// over 1 MiB is refused with 413 and an encoded one with 415, and the
+	// server's rate limits count the request as any other. Its audit lines name
+	// an outside service. With the add-on off, the path is not found. In
+	// cluster mode any instance may answer, whichever account the request is
+	// about: make a task with Host.CreateTask here, not Host.PostTask, which
+	// offers it to the agent from the instance it runs on.
+	PublicRoutes func(r fiber.Router)
 	// AdminRoutes registers routes for the add-on's pages of the admin pages,
 	// on a router at /admin/v1/addons/<Name> that only a signed-in admin
 	// reaches. An admin is no account: Host.PersonID is the admin's id there,
@@ -642,6 +668,9 @@ func check(a AddOn, before []AddOn) error {
 	if err := checkLicenseContact(a); err != nil {
 		return err
 	}
+	if err := checkLicenseField(a, def); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, t := range a.Telemetry {
 		if !telemetryPattern.MatchString(t.Name) {
@@ -710,6 +739,28 @@ func checkLicenseContact(a AddOn) error {
 	}
 	if len(a.LicenseSubject) > maxLicenseSubject || strings.ContainsAny(a.LicenseSubject, "\r\n") {
 		return fmt.Errorf("%s's license subject is not one line of up to %d bytes", a.Name, maxLicenseSubject)
+	}
+	return nil
+}
+
+// checkLicenseField refuses a LicenseField without its LicensedBy, or the other
+// way round, and one that is no text setting of def, the add-on's Defaults.
+func checkLicenseField(a AddOn, def map[string]any) error {
+	if a.LicenseField == "" {
+		if a.LicensedBy != nil {
+			return fmt.Errorf("%s says when the server's license covers it but not which setting holds its own key", a.Name)
+		}
+		return nil
+	}
+	if a.LicensedBy == nil {
+		return fmt.Errorf("%s names the license setting %s but not when the server's license covers it", a.Name, a.LicenseField)
+	}
+	v, ok := def[a.LicenseField]
+	if _, text := v.(string); !ok || !text && v != nil || a.LicenseField == "enabled" {
+		return fmt.Errorf("%s names %q for its license key, which is no text setting at the top of its defaults", a.Name, a.LicenseField)
+	}
+	if !IsSecret(a.LicenseField) {
+		return fmt.Errorf("%s names %q for its license key, which the config page and the audit log would show: end it in LicenseKey", a.Name, a.LicenseField)
 	}
 	return nil
 }

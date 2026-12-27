@@ -83,7 +83,7 @@ func TestSocketAdaptersRefuseWhatTheyCannotSend(t *testing.T) {
 	if err := v.Send(bad); err == nil {
 		t.Error("the viewer socket sent a frame of an unknown type")
 	}
-	v.closed = true
+	v.closed.Store(true)
 	if err := v.Send(good); !errors.Is(err, websocket.ErrCloseSent) {
 		t.Errorf("a closed viewer socket = %v, want ErrCloseSent", err)
 	}

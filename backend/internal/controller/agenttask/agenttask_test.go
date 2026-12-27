@@ -73,7 +73,7 @@ func newEnv(t *testing.T, started model.Workspace) env {
 		c:      New(Deps{Repo: repo, PubSub: ps, Bus: bus, IDs: ids}, memParent, owner, started),
 		repo:   repo,
 		ids:    ids,
-		stream: bus.Subscribe(memParent, owner),
+		stream: bus.Subscribe(memParent, owner, owner),
 		events: events,
 	}
 }

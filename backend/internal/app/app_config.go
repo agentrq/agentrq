@@ -86,6 +86,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 	check := func(next config.Service) error { return checkStoredConfig(next, regions) }
 	stored, err := appconfig.New(appconfig.Params{
 		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, OtherKey: yamlCfg.Auth.SecretsEncryptionOtherKey, Check: check, AddOns: addOnBlocks(), Adopts: addOnAdoptions(), CheckAddOn: checkAddOnBlock, AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
+		ServerLicensed: func(block string) bool { return serverLicensed(lic, block) },
 		Saved: func(key string, next config.Service) bool {
 			return licenseSaved(lic, key, next, len(addon.Registered()) > 0)
 		},

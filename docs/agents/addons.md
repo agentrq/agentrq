@@ -45,6 +45,16 @@ are in agentrq-pro.
   variables must match.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
+- **`PublicRoutes` go under `/api/v1/public/addons/<name>`, before the sign-in
+  middleware**, and the 404 for the rest of `/public` stays between them: a
+  core route under `/public` would be open to anybody.
+- **A public route's `Authorization` is dropped by how it is written**
+  (a bearer or a schemeless credential, anywhere in its list), never by what it
+  holds: comparing it with a token shows a right guess apart from a wrong one.
+- **A public route's body is bounded in net/http** (`PublicDeadline`,
+  `PublicBody`): Fiber reads it whole, and for ever, before any route runs.
+  The deadline wraps every gate that may refuse one; neither touches an MCP
+  host, where every path is MCP's.
 - **`AdminRoutes` go under `/admin/v1/addons/<name>`, never on `/admin/v1`
   itself**: a `Use` there runs on core's admin routes, config among them.
 - **The admin pages read which add-ons are on from `/admin/v1/session`**, not
@@ -146,6 +156,9 @@ are in agentrq-pro.
 - **`LicenseURL` must be https**: the admin page puts it in an `href`. So
   does a `mailto:` of `LicenseEmail` and `LicenseSubject`, which is why the
   email must be a bare address and the subject one line.
+- **`LicensedBy` is asked at every read of the config, never kept**, as a saved
+  license counts at once. While it says yes the page hides `LicenseField`, still
+  sends it, and shows it once a refused save may be about it.
 - **A `textLinks` link is a relative path marked `data-app-link`, which
   `App.vue` hands to the router.** An absolute URL breaks the desktop app,
   and any other relative link is drawn as dead text on purpose.

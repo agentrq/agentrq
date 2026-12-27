@@ -232,7 +232,7 @@ export async function createTask(workspaceId, title, body, assignee = 'agent', a
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(panoDocId ? { task, panoDocId } : { task })
   });
-  if (!res.ok) throw new Error('Failed to create task');
+  if (!res.ok) throw await refusal(res, 'Failed to create task');
   return res.json();
 }
 
@@ -970,7 +970,7 @@ export async function updateScheduledTask(workspaceId, taskId, title, body, assi
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(changed ? { keepOmitted: true, task } : { task })
   });
-  if (!res.ok) throw new Error('Failed to update scheduled task');
+  if (!res.ok) throw await refusal(res, 'Failed to update scheduled task');
   return res.json();
 }
 
@@ -1606,7 +1606,7 @@ export async function createEventTrigger(eventId, trigger) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) throw new Error('Failed to create event trigger');
+  if (!res.ok) throw await refusal(res, 'Failed to create event trigger');
   return res.json();
 }
 
@@ -1619,7 +1619,7 @@ export async function updateEventTrigger(eventId, triggerId, trigger) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) throw new Error('Failed to update event trigger');
+  if (!res.ok) throw await refusal(res, 'Failed to update event trigger');
   return res.json();
 }
 
@@ -2118,7 +2118,8 @@ export async function updateAdminConfiguration(key, value, reason, revision) {
     body: JSON.stringify({ value, reason: reason || undefined, revision })
   });
   if (res.status === 401) return null;
-  if (!res.ok) throw await responseError(res, 'Failed to save the config');
+  // The status tells a value the server refused from a save that failed.
+  if (!res.ok) throw Object.assign(await responseError(res, 'Failed to save the config'), { status: res.status });
   return res.json();
 }
 
