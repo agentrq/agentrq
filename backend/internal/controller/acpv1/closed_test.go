@@ -83,6 +83,16 @@ func TestAnAllowTakenOverWaitsForTheAccount(t *testing.T) {
 					t.Fatalf("answered %s, want %s", got, c.says)
 				}
 			}
+			if name == "opened, to a no" {
+				// Its agent reports the refused call failed: the row stays refused.
+				a.write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"old-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"c9","status":"failed"}}}`)
+				a.quiet()
+				rec.read(func() {
+					if !slices.Equal(rec.callStatus, []string{"7|denied"}) {
+						t.Errorf("the row was moved %q", rec.callStatus)
+					}
+				})
+			}
 			rec.read(func() {
 				if want := strings.Fields(c.left); !slices.Equal(rec.leftRequests, want) {
 					t.Errorf("left %v, want %v", rec.leftRequests, want)

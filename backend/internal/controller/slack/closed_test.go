@@ -273,7 +273,16 @@ func TestAStopEndsThePostingOfWhatWasHeld(t *testing.T) {
 		events := make(chan any)
 		f.pubsub.EXPECT().Subscribe(gomock.Any(), gomock.Any()).Return(&pubsub.SubscribeResponse{Events: events}, nil)
 		f.repo.EXPECT().SystemGetTask(gomock.Any(), gomock.Any()).Return(model.Task{ID: 9, WorkspaceID: 42, UserID: 100}, nil).AnyTimes()
-		f.repo.EXPECT().SystemGetMessage(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id int64) (model.Message, error) {
+		var cut atomic.Bool
+		f.repo.EXPECT().SystemGetMessage(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, id int64) (model.Message, error) {
+			if !shut.Load() {
+				// What is on its way as the stop comes is finished, or a task
+				// is posted and its thread never recorded.
+				time.Sleep(postGap)
+				if ctx.Err() != nil {
+					cut.Store(true)
+				}
+			}
 			return model.Message{ID: id, TaskID: 9, Sender: "agent", Text: "note"}, nil
 		}).AnyTimes()
 		f.repo.EXPECT().GetSlackTaskThreadByTask(gomock.Any(), int64(9)).Return(model.SlackTaskThread{}, errNotFound).AnyTimes()
@@ -296,6 +305,9 @@ func TestAStopEndsThePostingOfWhatWasHeld(t *testing.T) {
 		c.telling.Wait()
 		if took := time.Since(stopped); took >= 2*postGap {
 			t.Errorf("the stop waited %s", took)
+		}
+		if cut.Load() {
+			t.Error("the post under way was cancelled")
 		}
 	})
 }

@@ -140,6 +140,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 				}
 				if now, ok := e.ws.AnswerNow(ctx, e.linkID, id); ok && now != "allow" {
 					o, status = outcomeFor(req.Options, now), "denied"
+					s.proj.refuse(req.ToolCall.ToolCallID, asks)
 				}
 			}
 			e.ws.SetToolCallStatus(ctx, row, status, "")
