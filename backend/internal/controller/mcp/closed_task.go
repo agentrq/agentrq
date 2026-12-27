@@ -37,15 +37,15 @@ func (ps *WorkspaceServer) questionsWhere(which func(askedQuestion) bool) []stri
 }
 
 // closedWith reports whether a question's card was closed with its task, or
-// deleted with it. A task that closed before the question was asked has not: the
-// question is put to the person as any other.
+// deleted with it. The card's mark stands once the task is reopened, as another
+// server may have closed it unheard here. A task that closed before the question
+// was asked left no mark: the question is put to the person as any other.
 func (ps *WorkspaceServer) closedWith(ctx context.Context, taskID, cardID int64) bool {
 	if ps.getTask == nil {
 		return false // nowhere to read it from
 	}
-	row, err := ps.taskRow(ctx, taskID)
-	if err != nil {
+	if _, err := ps.taskRow(ctx, taskID); err != nil {
 		return errors.Is(err, entity.ErrNotFound)
 	}
-	return isClosed(row) && ps.cardNow(ctx, taskID, cardID).TaskClosed != ""
+	return ps.cardNow(ctx, taskID, cardID).TaskClosed != ""
 }
