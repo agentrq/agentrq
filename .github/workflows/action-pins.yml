@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# A new commit of a pull request ends the runs of the one before it. Any other
+# run has a group of its own, so nothing ends it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   pins:
     name: Every action is pinned to a commit
