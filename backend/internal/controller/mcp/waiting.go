@@ -119,7 +119,7 @@ func (ps *WorkspaceServer) confirmAll(sess *mcp.ServerSession, c *confirming) {
 		for _, s := range asked {
 			// A task is had only by one that answered, or it is given again.
 			if s.task && (!answered || s.stream != stream) {
-				ps.forgetHanded(s.taskID, sess.ID())
+				ps.forgetHandedOn(s.taskID, sess.ID(), s.stream)
 			}
 			if !has || s.stream != stream {
 				continue // it may have been lost with the stream before

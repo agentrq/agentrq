@@ -822,6 +822,9 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 			return
 		}
 		defer done()
+		if !ps.toHandOver(ctx, taskID, handOver) {
+			return
+		}
 	}
 	// Only one not started is remembered as had: it alone is offered again.
 	once := handOver == "notstarted" && ps.waiting != nil
@@ -1331,7 +1334,7 @@ func (ps *WorkspaceServer) prepareTerminalFor(ctx context.Context, task entity.T
 	}
 	ps.markPrepared(task.ID)
 	if prep.Clear {
-		ps.forgetAllHanded()
+		ps.forgetCleared()
 		ps.emitTelemetry(ctx, ActionMCPClearContext, "clear", clientIdentity{})
 	}
 	select {

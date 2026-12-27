@@ -34,6 +34,12 @@ type Params struct {
 	PayloadGuidelines string
 }
 
+// opening is how every instruction Build writes begins.
+const opening = "[On completion, before marking this task completed: call workspace {action: \"publishEvent\", payload: "
+
+// In reports whether a task's body already carries the instruction.
+func In(body string) bool { return strings.Contains(body, opening) }
+
 // Build returns the instruction to append to a task body, including the leading
 // blank line.
 //
@@ -45,12 +51,6 @@ type Params struct {
 // Arguments are ordered fixed-then-free: name and taskId are copied verbatim,
 // so they come first and are done with, leaving payload and faq — the only
 // parts the agent actually composes — at the end where it can write freely
-// opening is how every instruction Build writes begins.
-const opening = "[On completion, before marking this task completed: call workspace {action: \"publishEvent\", payload: "
-
-// In reports whether a task's body already carries the instruction.
-func In(body string) bool { return strings.Contains(body, opening) }
-
 // without having to step back over values it must not alter.
 func Build(p Params) string {
 	if p.EventName == "" {

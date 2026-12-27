@@ -612,7 +612,10 @@ func New(cfg Config) (*App, error) {
 	base.SetHooks(addOnHooks(addon.Registered()))
 	sharedMemory, sharedMemoryBy := addOnWorkspaceMemory(addOns)
 	workspaceSkills := addOnWorkspaceSkills(addOns)
+	var mcpManager *mcp.Manager // made below; no request is served before it
 	crudCtrl := crud.New(crud.Params{
+		TaskHandedBack: func(workspaceID, taskID int64) { mcpManager.TaskHandedBack(workspaceID, taskID) },
+
 		IDGen:            ids,
 		Repository:       repo,
 		Storage:          storageSvc,
@@ -702,7 +705,7 @@ func New(cfg Config) (*App, error) {
 	// ── MCP manager ───────────────────────────────────────────────────────────
 	addOnTools, addOnGets := addOnWorkspaceParts(addOns)
 	addOnMessages := addOnCrud(addOns).Messages
-	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
+	mcpManager = mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := agentworkspace.Resolve(context.Background(), repo, workspaceID, userID)
 		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, Events: eventConsumer, Changed: crudCtrl.GitSyncChanged, Texts: addOnWorkspaceTexts(addOns), SharedMemory: sharedMemory}, workspaceID, contentID, workspaceOwner, workspace)
 		memory := agentWorkspace.Memory()

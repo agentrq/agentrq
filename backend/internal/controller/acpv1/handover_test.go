@@ -23,6 +23,9 @@ func TestATaskClosedWhileItWaitedIsNotStarted(t *testing.T) {
 		l.DeliverTask(context.Background(), 42, "go")
 		first := a.expect("session/prompt")
 		handed(l, 43)
+		if !l.Pending(43) {
+			t.Error("a task waiting its turn is not pending")
+		}
 		rec.read(func() { rec.goneTasks = map[int64]bool{43: true} })
 		a.answer(first, `{"stopReason":"end_turn"}`)
 		a.quiet()
@@ -49,4 +52,27 @@ func TestATaskClosedWhileItWaitedIsNotStarted(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestPendingIsNotATurnThatWasStopped(t *testing.T) {
+	q := newTurnQueue(func(delivery) {}, func() {})
+	if q.pending(1) {
+		t.Error("nothing delivered")
+	}
+	q.restartAfter(2)
+	if q.pending(2) {
+		t.Error("a restart alone hands nothing over")
+	}
+	q.deliver(1, "go", "", nil)
+	if !q.pending(1) {
+		t.Error("delivered")
+	}
+	q.cancel(1)
+	if q.pending(1) || !q.owns(1) {
+		t.Error("stopped, and still in the queue")
+	}
+	q.deliver(1, "again", "", nil)
+	if !q.pending(1) {
+		t.Error("delivered after the stop")
+	}
 }

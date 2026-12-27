@@ -7,7 +7,10 @@ package mcp
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/mustafaturan/monoflake"
@@ -27,18 +30,6 @@ func (ps *WorkspaceServer) startHandOver(ctx context.Context, taskID int64, stat
 	if _, busy := ps.handing[taskID]; busy {
 		return nil, false
 	}
-	if ps.getTask != nil {
-		t, err := ps.taskRow(ctx, taskID)
-		// One that cannot be read is handed over as it came.
-		if errors.Is(err, entity.ErrNotFound) || err == nil && !stands(t, status) {
-			return nil, false
-		}
-	}
-	if status == "notstarted" {
-		if _, held := ps.linkHolding(taskID); held {
-			return nil, false
-		}
-	}
 	if ps.handing == nil {
 		ps.handing = map[int64]struct{}{}
 	}
@@ -48,6 +39,19 @@ func (ps *WorkspaceServer) startHandOver(ctx context.Context, taskID int64, stat
 		defer ps.handedMu.Unlock()
 		delete(ps.handing, taskID)
 	}, true
+}
+
+// toHandOver reports whether a task claimed by startHandOver still needs it.
+// Outside the lock: it reads the task.
+func (ps *WorkspaceServer) toHandOver(ctx context.Context, taskID int64, status string) bool {
+	if ps.getTask != nil {
+		t, err := ps.taskRow(ctx, taskID)
+		// One that cannot be read is handed over as it came.
+		if errors.Is(err, entity.ErrNotFound) || err == nil && !stands(t, status) {
+			return false
+		}
+	}
+	return status != "notstarted" || !slices.ContainsFunc(ps.agentLinks(), func(l agentlink.Link) bool { return l.Pending(taskID) })
 }
 
 // stands reports whether a task handed over at status is still the agent's to
@@ -99,11 +103,35 @@ func (ps *WorkspaceServer) forgetHanded(taskID int64, sessID string) {
 	delete(ps.handed[taskID], sessID)
 }
 
-// forgetAllHanded is for a context just cleared: what was in it is gone.
-func (ps *WorkspaceServer) forgetAllHanded() {
+// forgetHandedOn is forgetHanded of the hand-over made on one stream, leaving a
+// later one.
+func (ps *WorkspaceServer) forgetHandedOn(taskID int64, sessID string, stream uint64) {
 	ps.handedMu.Lock()
 	defer ps.handedMu.Unlock()
-	ps.handed = nil
+	if ps.handed[taskID][sessID] == stream {
+		delete(ps.handed[taskID], sessID)
+	}
+}
+
+// forgetCleared is for Claude Code's context just cleared: what was in it is
+// gone. /clear reaches no other agent; a session not named may be Claude Code.
+func (ps *WorkspaceServer) forgetCleared() {
+	ps.handedMu.Lock()
+	var sessions []string
+	for _, to := range ps.handed {
+		sessions = slices.AppendSeq(sessions, maps.Keys(to))
+	}
+	ps.handedMu.Unlock()
+	for _, sessID := range sessions {
+		if name := launchName(ps.sessionClient(sessID)); name != "" && name != claudeCodeAgent {
+			continue
+		}
+		ps.handedMu.Lock()
+		for _, to := range ps.handed {
+			delete(to, sessID)
+		}
+		ps.handedMu.Unlock()
+	}
 }
 
 // GetEventFunc reads an event of the account's.

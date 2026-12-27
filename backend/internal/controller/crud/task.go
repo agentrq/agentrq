@@ -813,6 +813,7 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 		}
 	}
 
+	from := m.Status
 	m.Status = req.Status
 	m.UpdatedAt = time.Now()
 
@@ -820,6 +821,7 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	if err != nil {
 		return nil, err
 	}
+	c.tellStartsAgain(from, updated)
 
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskUpdate,
@@ -873,6 +875,13 @@ func (c *controller) UpdateTaskOrder(ctx context.Context, req entity.UpdateTaskO
 	return &entity.UpdateTaskOrderResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
+// tellStartsAgain tells of a task that was at from and is now not started.
+func (c *controller) tellStartsAgain(from string, m model.Task) {
+	if c.handedBack != nil && m.Status == "notstarted" && from != "notstarted" {
+		c.handedBack(m.WorkspaceID, m.ID)
+	}
+}
+
 // assign assigns a task, noting when the human gave it back to the agent, and
 // returns the columns to write.
 func assign(m *model.Task, to string) []string {
@@ -906,6 +915,9 @@ func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTa
 	updated, err := c.repository.UpdateTask(ctx, m, columns...)
 	if err != nil {
 		return nil, err
+	}
+	if c.handedBack != nil && slices.Contains(columns, "GivenBackAt") { // from the person
+		c.handedBack(updated.WorkspaceID, updated.ID)
 	}
 
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -1405,6 +1417,7 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		}
 	}
 
+	from := m.Status
 	var columns []string
 	switch {
 	case req.Keep.CronSchedule:
@@ -1466,6 +1479,7 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	if err != nil {
 		return nil, err
 	}
+	c.tellStartsAgain(from, updated)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskUpdate,
 		WorkspaceID:  updated.WorkspaceID,

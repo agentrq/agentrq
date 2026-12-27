@@ -180,6 +180,10 @@ func TestATaskGivenBackOrClearedAwayIsHandedOverAgain(t *testing.T) {
 		},
 		"context cleared": func(ps *WorkspaceServer) {
 			ps.prepareTerminal = func(context.Context, TerminalPrep) error { return nil }
+			ps.agentIdentities = map[string]agentlink.ClientInfo{}
+			for sessID := range ps.handed[waitedTask] {
+				ps.agentIdentities[sessID] = agentlink.ClientInfo{Name: claudeCodeAgent}
+			}
 			ps.prepareTerminalFor(context.Background(), entity.Task{ID: 99, ClearContext: true}) // waits ClearSettleDelay
 		},
 	} {
@@ -233,5 +237,65 @@ func TestAnOfferedTaskNamesTheEventToPublish(t *testing.T) {
 				t.Errorf("named %d times, want %d: %v", got, tc.want, link.got())
 			}
 		})
+	}
+}
+
+// The turn of an agent the task was taken from may still be ending.
+func TestATaskStoppedOnOneNativeAgentIsHandedToTheNext(t *testing.T) {
+	ps := pushServer(t)
+	old := attachLink(ps, "old")
+	old.holds, old.stopped = map[int64]bool{7: true}, map[int64]bool{7: true}
+	task := newTask(7)
+
+	handOverTo(ps, task, "yours now")
+
+	if got := old.got(); len(got) != 1 {
+		t.Fatalf("handed over %d times: %v", len(got), got)
+	}
+}
+
+func TestAFailedPingForgetsOnlyItsOwnHandOver(t *testing.T) {
+	ps := pushServer(t)
+	ps.noteHanded(7, "s", 2)
+
+	ps.forgetHandedOn(7, "s", 1)
+	if !ps.wasHanded(7, "s", 2) {
+		t.Fatal("forgot the later one")
+	}
+	ps.forgetHandedOn(7, "s", 2)
+	if ps.wasHanded(7, "s", 2) {
+		t.Fatal("still remembered")
+	}
+}
+
+func TestAClearLeavesWhatAnotherAgentHas(t *testing.T) {
+	ps := pushServer(t)
+	ps.agentIdentities = map[string]agentlink.ClientInfo{"claude": {Name: claudeCodeAgent}, "other": {Name: "another"}}
+	for _, sess := range []string{"claude", "other", "unnamed"} {
+		ps.noteHanded(7, sess, 1)
+	}
+
+	ps.forgetCleared()
+
+	for sess, kept := range map[string]bool{"claude": false, "other": true, "unnamed": false} {
+		if got := ps.wasHanded(7, sess, 1); got != kept {
+			t.Errorf("%s: remembered %v, want %v", sess, got, kept)
+		}
+	}
+}
+
+func TestATaskHandedBackIsForgottenByARunningServer(t *testing.T) {
+	ps := pushServer(t)
+	ps.noteHanded(7, "s", 1)
+	m := NewManager(func(int64, string) *WorkspaceServer { return ps })
+
+	m.TaskHandedBack(1, 7) // no server yet: none is started
+	if !ps.wasHanded(7, "s", 1) || len(m.servers) != 0 {
+		t.Fatal("a server was started")
+	}
+	m.Get(1, "u")
+	m.TaskHandedBack(1, 7)
+	if ps.wasHanded(7, "s", 1) {
+		t.Fatal("still remembered")
 	}
 }

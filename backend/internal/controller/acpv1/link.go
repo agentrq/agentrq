@@ -73,6 +73,9 @@ func (l *link) SetMode(_ context.Context, acpSessionID, modeID string) bool {
 // one of its cards is then kept for that one.
 func (l *link) Holds(taskID int64) bool { return l.e.q.owns(taskID) && !l.e.leaves(taskID) }
 
+// Pending is Holds of a turn that was not stopped since it was delivered.
+func (l *link) Pending(taskID int64) bool { return l.e.q.pending(taskID) && !l.e.leaves(taskID) }
+
 // Replays says whether the task's turn was taken over and is still being
 // replayed: a request of it may be yet to arrive, so an answer nobody waits
 // for is kept on its card.
