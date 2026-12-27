@@ -109,10 +109,10 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 		return nil, fmt.Errorf("%w: %s", entity.ErrInvalidTaskStatus, status)
 	}
 
-	if status == "cron" {
-		if req.Task.CronSchedule == "" {
-			return nil, fmt.Errorf("cron_schedule is required for chronic tasks")
-		}
+	if status == "cron" && req.Task.CronSchedule == "" {
+		return nil, schedule.ErrMissing
+	}
+	if req.Task.CronSchedule != "" {
 		if err := validateCronForContext(ctx, req.Task.CronSchedule); err != nil {
 			return nil, err
 		}

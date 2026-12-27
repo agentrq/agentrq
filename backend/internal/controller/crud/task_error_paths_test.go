@@ -78,7 +78,7 @@ func TestCreateTask_Refusals(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Status: "cron"}})
-		wantErrText(t, "CreateTask", err, "cron_schedule is required")
+		wantErrText(t, "CreateTask", err, "cronSchedule is required")
 	})
 }
 

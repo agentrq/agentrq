@@ -109,6 +109,8 @@ describe('reading a stored cron line back', () => {
     ['0 9 * * 1-5', 'saved'],
     ['0 */3 * * *', 'saved'],
     ['CRON_TZ=Europe/Paris 0 9 * * *', 'saved'],
+    ['TZ=', 'saved'],
+    ['TZ=Europe/Berlin', 'saved'],
   ])('reads %s as %s', (cron, preset) => {
     const opts = useTaskOptions()
     opts.parseCronToUI(cron)
