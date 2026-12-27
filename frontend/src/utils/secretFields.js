@@ -18,6 +18,9 @@ export const SECRET_SETTING = /secret|password|token|privatekey|apikey|licenseke
 /** A setting that holds a secret; a link never does, such as tokenUrl. */
 export const isSecretSetting = (key) => SECRET_SETTING.test(key) && !key.endsWith('Url')
 
+/** The secrets the server refuses a save without, its ownSecrets: replaced, never removed. */
+export const REQUIRED_SECRETS = new Set(['auth.apiJwtSecret', 'auth.mcpJwtSecret'])
+
 /**
  * What the server sends for a secret that is set, never the secret itself;
  * sent back, it keeps the secret.
