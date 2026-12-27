@@ -13,11 +13,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 func TestSetAgentMode(t *testing.T) {
@@ -66,7 +68,7 @@ func TestSetAgentMode(t *testing.T) {
 			h := &handler{crud: crudCtrl, mcpManager: mgr}
 			app := fiber.New()
 			app.Post("/api/v1/workspaces/:id/agent/mode", func(c fiber.Ctx) error {
-				c.Locals("user_id", monoflake.ID(100).String())
+				signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 				return h.setAgentMode()(c)
 			})
 

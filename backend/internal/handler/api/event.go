@@ -9,11 +9,13 @@ import (
 	"net/http"
 
 	_crud "github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 func (h *handler) registerEventRoutes() {
@@ -37,7 +39,7 @@ func (h *handler) createEvent() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.CreateEvent(ctx, *rq)
@@ -70,7 +72,7 @@ func (h *handler) listEvents() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ListEvents(ctx, entity.ListEventsRequest{
-			UserID: c.Locals("user_id").(string),
+			UserID: signedin.AccountID(c),
 		})
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -89,7 +91,7 @@ func (h *handler) getEvent() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.GetEvent(ctx, *rq)
@@ -110,7 +112,7 @@ func (h *handler) updateEvent() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateEvent(ctx, *rq)
@@ -131,7 +133,7 @@ func (h *handler) deleteEvent() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if err := h.crud.DeleteEvent(ctx, *rq); err != nil {
@@ -152,7 +154,7 @@ func (h *handler) createEventTrigger() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.CreateEventTrigger(ctx, *rq)
@@ -174,7 +176,7 @@ func (h *handler) listEventTriggers() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 
@@ -206,7 +208,7 @@ func (h *handler) updateEventTrigger() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateEventTrigger(ctx, *rq)
@@ -227,7 +229,7 @@ func (h *handler) deleteEventTrigger() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if err := h.crud.DeleteEventTrigger(ctx, *rq); err != nil {
@@ -248,7 +250,7 @@ func (h *handler) listTasksFromEvent() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 

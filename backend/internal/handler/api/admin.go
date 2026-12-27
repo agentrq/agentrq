@@ -13,15 +13,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
+
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
-	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/mustafaturan/monoflake"
-	zlog "github.com/rs/zerolog/log"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 const (
@@ -161,7 +163,8 @@ func adminRole(id int64) string {
 // setAdmin makes id who the request's audit lines are from.
 func setAdmin(c fiber.Ctx, id int64) {
 	c.Locals(_localAuditActor, adminRole(id))
-	c.Locals("user_id", monoflake.ID(id).String())
+	// An admin is a person who works on no account.
+	signedin.Set(c, monoflake.ID(id).String(), "")
 }
 
 // superAdminOnly refuses action to every admin but the superadmin.

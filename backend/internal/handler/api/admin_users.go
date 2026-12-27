@@ -9,13 +9,15 @@ import (
 	"errors"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
+
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
-	zlog "github.com/rs/zerolog/log"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // AdminOIDCCallbackPath is where the admins' provider sends a sign-in back
@@ -143,7 +145,7 @@ func (h *handler) refuseAdminSignIn(c fiber.Ctx, code string) error {
 
 func (h *handler) getAdminSession() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		id, _ := c.Locals("user_id").(string)
+		id := signedin.PersonID(c)
 		role, _ := c.Locals(_localAuditActor).(string)
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromAdminSessionToHTTPResponse(id, role, h.addOns))

@@ -12,11 +12,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // ── mock event crud controller ────────────────────────────────────────────────
@@ -70,43 +72,43 @@ func newEventApp(ctrl *mockEventCrud) *fiber.App {
 	app := fiber.New()
 	h := &handler{crud: ctrl}
 	app.Post("/events", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.createEvent()(c)
 	})
 	app.Get("/events", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.listEvents()(c)
 	})
 	app.Get("/events/:id", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.getEvent()(c)
 	})
 	app.Delete("/events/:id", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.deleteEvent()(c)
 	})
 	app.Patch("/events/:id", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.updateEvent()(c)
 	})
 	app.Post("/events/:id/triggers", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.createEventTrigger()(c)
 	})
 	app.Get("/events/:id/triggers", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.listEventTriggers()(c)
 	})
 	app.Patch("/events/:id/triggers/:triggerID", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.updateEventTrigger()(c)
 	})
 	app.Delete("/events/:id/triggers/:triggerID", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.deleteEventTrigger()(c)
 	})
 	app.Get("/events/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.listTasksFromEvent()(c)
 	})
 	return app
