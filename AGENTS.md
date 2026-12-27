@@ -167,6 +167,9 @@ area they belong to — while adding a route, or a single API call.
 - **SQL text is constant; values go through `?`.** Never paste request input
   into a query, an ORDER BY, a column or a table name. A test in the
   repository fails on SQL built at run time outside a short reviewed list.
+- **Paths are read the same way everywhere**: `service/server` refuses one
+  with "." or ".." segments or a "#" before any check or route. A new public
+  listener needs the same, or its checks and its router can disagree.
 - **Host names are built and matched only in `service/hosts`**: the app's, the
   MCP servers', and the certificate's. A copy elsewhere is missed when the
   names change, and its requests are refused or sent to the wrong server.

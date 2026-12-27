@@ -1,0 +1,59 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package server
+
+import (
+	"bufio"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestAPathIsReadTheSameWayOrRefused(t *testing.T) {
+	routed := false
+	s, err := New(Params{
+		Config: Config{Port: 3000},
+		Router: http.HandlerFunc(func(http.ResponseWriter, *http.Request) { routed = true }),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for target, want := range map[string]bool{
+		"/api/v1/workspaces":                  true,
+		"/api/v1/workspaces/":                 true,
+		"//api/v1//workspaces":                true,
+		"/.well-known/oauth":                  true,
+		"/a/b..c/...":                         true,
+		"/storage/skills/1/a%2Fb.md":          true,
+		"/api/v1/x;y.":                        true,
+		"/api/v1/x%23y":                       true,
+		"/api/v1/x?to=/../#a":                 true,
+		"/api/v1/a/../workspaces":          false,
+		"/api/v1/a/%2e%2e/workspaces":      false,
+		"/api/v1/a/.%2E/workspaces":        false,
+		"/api/v1/x/%2e%2e%2f%2e%2e/y":         false,
+		"/%2e/api/v1/workspaces":              false,
+		"/api/v1/workspaces/.":                false,
+		"/api/v1/a%2F..%2Fworkspaces":      false,
+		"/api/v1/a/a%2fb/%2e%2e/workspace": false,
+		"/mcp#x":                              false,
+	} {
+		routed = false
+		// As a server reads it from the wire, dot segments and "#" and all.
+		r, err := http.ReadRequest(bufio.NewReader(strings.NewReader("GET " + target + " HTTP/1.1\r\nHost: localhost\r\n\r\n")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		s.(http.Handler).ServeHTTP(w, r)
+		if routed != want {
+			t.Errorf("%s: routed %v, want %v", target, routed, want)
+		}
+		if !want && (w.Code != http.StatusBadRequest || w.Body.String() != errPathTwoWays) {
+			t.Errorf("%s: %d %s", target, w.Code, w.Body)
+		}
+	}
+}
