@@ -178,6 +178,14 @@ func TestARequestAskedAsItsTaskIsPostedGetsItsButtons(t *testing.T) {
 	})
 }
 
+// An allow that a Stop took back is nobody's denial.
+func TestSettledLabelOfAStoppedAllow(t *testing.T) {
+	card := map[string]any{"status": "deny", "taskClosed": "stopped", "decided_in_slack": true, "slack_user_id": "U1"}
+	if got := settledLabel(card); got != "❌ Denied: the task was stopped." {
+		t.Errorf("says %q", got)
+	}
+}
+
 // postedText is a permission request as Slack gets it: one line per block, code
 // between ⟦⟧, a link button with its address.
 func postedText(t *testing.T, tool, description, preview string) string {

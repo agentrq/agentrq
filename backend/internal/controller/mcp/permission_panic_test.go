@@ -143,7 +143,7 @@ func TestAPanicAsAStreamOpensLeavesTheCallFree(t *testing.T) {
 	c.ps.updateMessageMetadata = mark
 	c.ps.streamOpened(context.Background(), "one")
 	c.want(t, 42, "deny")
-	wantSent(t, one, "r=deny", "r=deny")
+	wantSent(t, one, "r=deny")
 }
 
 type panickingLink struct{ *fakeLink }

@@ -274,3 +274,65 @@ func TestAnArchivedAnswerMovesTheRowTheCallHas(t *testing.T) {
 		})
 	}
 }
+
+// An allow that its agent has not got when the workspace is archived is a no,
+// whoever gave it, and its card and tool call say so.
+func TestAKeptAllowInAnArchivedWorkspaceIsANo(t *testing.T) {
+	ctx := context.Background()
+	t.Run("on its way to a native agent", func(t *testing.T) {
+		m := newMoving(t)
+		m.allowed(t)
+		archive(m.ps)
+		if b, ok := m.ps.AnswerNow(ctx, lineID, "acp1:line:s1:c1"); !ok || b != "deny" {
+			t.Errorf("the agent hears %q, %v, want deny", b, ok)
+		}
+		m.ps.AgentHasAnswer(ctx, lineID, "acp1:line:s1:c1")
+		m.wants(t, "deny", false)
+		if md := m.card(t, 5); md[messageMetadataClosed] != taskArchived {
+			t.Errorf("the card is %v", md)
+		}
+		m.row(t, "denied")
+	})
+	t.Run("kept until the agent asks again", func(t *testing.T) {
+		c := newCards(t)
+		attachLink(c.ps, "one")
+		c.ask("one", bash("r", "ls"))
+		c.ps.DetachAgentLink(ctx, "one")
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); !errors.Is(err, ErrVerdictHeld) {
+			t.Fatalf("answered %v, want it held", err)
+		}
+		archive(c.ps)
+		two := attachLink(c.ps, "two")
+		c.ask("two", bash("r", "ls"))
+		wantSent(t, two, "r=deny")
+		c.want(t, 42, "deny")
+	})
+	t.Run("given by a rule", func(t *testing.T) {
+		m := newMoving(t)
+		link := &fakeLink{id: lineID}
+		m.ps.AttachAgentLink(lineLink{link})
+		archive(m.ps)
+		call := &permissionCall{p: lsCall, taskID: 42, row: 7, session: lineID, answer: entity.PermissionVerdict{Behavior: "allow"}}
+		if !m.ps.tellVerdict(ctx, lineID, call, "allow") || call.lost != taskArchived || !slices.Equal(link.verdicts, []string{call.p.RequestID + "=deny"}) {
+			t.Errorf("told %q, its task was %q", link.verdicts, call.lost)
+		}
+	})
+	t.Run("the answer to a question", func(t *testing.T) {
+		m := newMoving(t)
+		m.ps.keepAnswer("q", askedQuestion{link: lineID, taskID: 42}, "accept")
+		archive(m.ps)
+		if b, ok := m.ps.AnswerNow(ctx, lineID, "q"); !ok || b != "cancel" {
+			t.Errorf("the agent hears %q, %v, want cancel", b, ok)
+		}
+	})
+	t.Run("but reading goes on", func(t *testing.T) {
+		m := newMoving(t)
+		m.line()
+		archive(m.ps)
+		read := agentlink.PermissionRequest{RequestID: "r", ToolName: "mcp__agentrq__memory", InputPreview: `{"action":"load"}`}
+		m.ps.keepUnheard(&unheardVerdict{sessID: lineID, requestID: "r", taskID: 42, call: &permissionCall{p: read}, given: "allow"})
+		if b, ok := m.ps.AnswerNow(ctx, lineID, "r"); !ok || b != "allow" {
+			t.Errorf("the agent hears %q, %v, want allow", b, ok)
+		}
+	})
+}

@@ -127,14 +127,18 @@ func (ps *WorkspaceServer) AskHuman(ctx context.Context, taskID int64, q agentli
 	default:
 		return agentlink.Answer{}, ErrBadQuestion
 	}
-	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.Reaches, nil)
+	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.LinkID, q.Reaches, nil)
 	if errors.Is(err, entity.ErrWorkspaceArchived) {
 		err = ErrWorkspaceArchived
 	}
 	if err != nil {
 		return agentlink.Answer{}, err
 	}
-	return agentlink.Answer{Action: resp.Action, Content: resp.Content}, nil
+	id, _ := metadata["requestId"].(string)
+	if ps.unheardBy(q.LinkID, id) == nil {
+		id = ""
+	}
+	return agentlink.Answer{Action: resp.Action, Content: resp.Content, ID: id}, nil
 }
 
 // questionTimeout is how long a question waits: the elicit tool's default for
