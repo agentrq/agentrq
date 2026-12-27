@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -12,9 +13,16 @@ import (
 	"testing"
 
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
 // onAccount signs a person in who works on another account than their own.
@@ -63,5 +71,35 @@ func TestConsentGivesAccessToTheAccountAPersonWorksOn(t *testing.T) {
 	}
 	if len(crud.consents) != 1 || crud.consents[0] != (entity.RecordOAuthConsentRequest{UserID: 9, WorkspaceID: pickA, Allowed: true}) {
 		t.Errorf("recorded %+v", crud.consents)
+	}
+}
+
+// A workspace refused is audited as the person's, not the account's.
+func TestARefusedWorkspaceOnAnotherAccountIsThePersons(t *testing.T) {
+	audit.ResetRefusalLimits()
+	old := zlog.Logger
+	var logged bytes.Buffer
+	zlog.Logger = zerolog.New(&logged)
+	t.Cleanup(func() { zlog.Logger = old })
+	account := monoflake.ID(9).String()
+	authn := onAccount{auth.NewAuthenticator(staticTokens), account}
+	who, err := authn.Authenticate(t.Context(), "valid-auth-cookie")
+	if err != nil || who.PersonID == account {
+		t.Fatalf("signed in as %+v (%v)", who, err)
+	}
+	mux := http.NewServeMux()
+	New(Params{TokenSvc: staticTokens, Crud: newPickCrud(), CIMD: &fakeCIMD{}, BaseURL: "https://app.agentrq.com",
+		CoreMCPHosts: []string{staticHost}, Mux: mux, Authn: authn,
+		Authz: authz.New(&addon.Authz{Check: func(context.Context, addon.AuthzRequest) (bool, error) { return false, nil }}, 0)})
+
+	w := oauthconsenttest.AllowWorkspace(mux, staticAuthorize(true), b62(pickA))
+	refused := ""
+	for _, line := range strings.Split(logged.String(), "\n") {
+		if strings.Contains(line, scopeWorkspaceToken) {
+			refused = line
+		}
+	}
+	if w.Code != http.StatusNotFound || !strings.Contains(refused, `"user_id":"`+who.PersonID+`"`) {
+		t.Errorf("answered %d and logged %q, want the person", w.Code, refused)
 	}
 }

@@ -5,16 +5,24 @@
 package coremcp
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
 // onAccount signs a person in who works on another account than their own.
@@ -62,5 +70,28 @@ func TestAuthorizeGivesTheAccountAPersonWorksOn(t *testing.T) {
 	}
 	if len(recorder.consents) != 1 || recorder.consents[0].UserID != 9 {
 		t.Errorf("recorded %+v, want the account's", recorder.consents)
+	}
+}
+
+// A refusal is audited as the person's, not the account's.
+func TestARefusedConsentOnAnotherAccountIsThePersons(t *testing.T) {
+	audit.ResetRefusalLimits()
+	old := zlog.Logger
+	var logged bytes.Buffer
+	zlog.Logger = zerolog.New(&logged)
+	t.Cleanup(func() { zlog.Logger = old })
+	account := monoflake.ID(9).String()
+	h, _ := consentHandler()
+	h.authn = onAccount{auth.NewAuthenticator(h.tokenSvc), account}
+	h.authz = authz.New(&addon.Authz{Check: func(context.Context, addon.AuthzRequest) (bool, error) { return false, nil }}, 0)
+	who, err := h.authn.Authenticate(t.Context(), "valid-auth-cookie")
+	if err != nil || who.PersonID == account {
+		t.Fatalf("signed in as %+v (%v)", who, err)
+	}
+
+	w := httptest.NewRecorder()
+	h.oauthAuthorizeHandler().ServeHTTP(w, supervisorAuthorizeRequest())
+	if w.Code != http.StatusForbidden || !strings.Contains(logged.String(), `"user_id":"`+who.PersonID+`"`) || strings.Contains(logged.String(), account) {
+		t.Errorf("answered %d and logged %s, want the person", w.Code, logged.String())
 	}
 }
