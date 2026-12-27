@@ -149,6 +149,8 @@ func TestOpenAPIContract(t *testing.T) {
 	c.Expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/order", map[string]any{"order": map[string]any{"value": 1.5}})
 	c.Expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/allow_all", map[string]any{"allowAll": map[string]any{"value": true}})
 	c.Expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/assignee", map[string]any{"assignee": map[string]any{"value": "human"}})
+	c.Expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/assignee", map[string]any{"assignee": map[string]any{"value": "agent"}}) // handed back
+	c.Expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/assignee", map[string]any{"assignee": map[string]any{"value": "human"}})
 	var thread struct {
 		Task struct {
 			Messages []struct {
