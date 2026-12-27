@@ -135,6 +135,18 @@ func (r *Registry) HasCapability(machineID int64, capability string) bool {
 	return slices.Contains(r.caps[machineID], capability)
 }
 
+// Holding is the machine's connection and whether it said it can do
+// capability, read at once: a reconnect may be another daemon version.
+func (r *Registry) Holding(machineID int64, capability string) (Conn, bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	c, ok := r.conns[machineID]
+	if !ok {
+		return nil, false, ErrNotConnected
+	}
+	return c, slices.Contains(r.caps[machineID], capability), nil
+}
+
 // Send delivers a frame to a machine held by this instance.
 func (r *Registry) Send(machineID int64, f wire.Frame) error {
 	c, err := r.Get(machineID)

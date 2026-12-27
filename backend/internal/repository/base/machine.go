@@ -305,18 +305,49 @@ func (r *repository) ForkFolderMachines(ctx context.Context, workspaceID, userID
 // terminal, scoped to the machine that sent it.
 func (r *repository) RecordSessionActivity(ctx context.Context, machineID int64, sessions []model.SessionActivity) error {
 	for _, a := range sessions {
+		var quietSince any
+		if a.Quiet {
+			// The first of an unbroken run is the one kept.
+			quietSince = gorm.Expr("COALESCE(quiet_since, ?)", a.At)
+			if a.Anew {
+				quietSince = a.At
+			}
+		}
 		err := r.conn(ctx).Model(&model.Session{}).
 			Where("id = ? AND machine_id = ?", a.SessionID, machineID).
 			Updates(map[string]any{
 				"last_output_at":  a.LastOutputAt,
 				"usage_limited":   a.UsageLimited,
 				"usage_resets_at": a.UsageResetsAt,
+				"quiet_since":     quietSince,
+				"heard_at":        a.At,
 			}).Error
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ListOngoingAgentTasks is the ongoing tasks of the agent's in the given
+// workspaces, each with the agent it names, the one updated last first.
+func (r *repository) ListOngoingAgentTasks(ctx context.Context, userID int64, workspaceIDs []int64) ([]model.Task, error) {
+	var out []model.Task
+	err := r.conn(ctx).Model(&model.Task{}).Select("id, workspace_id, agent_id").
+		Where("user_id = ? AND workspace_id IN ? AND status = ? AND assignee = ?", userID, workspaceIDs, "ongoing", "agent").
+		Order("updated_at DESC, id DESC").Find(&out).Error
+	return out, err
+}
+
+// TasksAwaitingAPerson is those of the given tasks with a request still to be
+// answered: their agent waits for us then.
+func (r *repository) TasksAwaitingAPerson(ctx context.Context, userID int64, taskIDs []int64) ([]int64, error) {
+	db := r.conn(ctx)
+	mine := db.Model(&model.Task{}).Select("id").Where("user_id = ? AND id IN ?", userID, taskIDs)
+	var out []int64
+	err := r.conn(ctx).Model(&model.Message{}).Where("task_id IN (?)", mine).Where(pendingRequestClause(db)).
+		Distinct().Pluck("task_id", &out).Error
+	return out, err
 }
 
 // RecordSessionOptions keeps the model or effort last asked of a running

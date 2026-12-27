@@ -85,7 +85,9 @@ func (s *WorkspaceServer) agentState(workspaceID int64, a entity.AgentActivity, 
 	connected, model := false, ""
 	if s.agents != nil {
 		connected = s.agents.IsAgentConnected(workspaceID)
-		if m := s.agents.AgentModels(workspaceID); m != nil {
+		// A quiet agent is told by its own session; the connection's model may
+		// be another agent's.
+		if m := s.agents.AgentModels(workspaceID); m != nil && a.NoAnswerSince == nil {
 			model = m.CurrentModel
 		}
 	}
@@ -97,6 +99,10 @@ func (s *WorkspaceServer) fillAgent(w *entity.Workspace, activity map[int64]enti
 	st, connected := s.agentState(w.ID, activity[w.ID], now)
 	w.AgentConnected = connected
 	w.Agent = &st
+	// The workspace's own field says no more than its agent's.
+	if st.NoAnswerSince == nil {
+		w.NoAnswerSince, w.NoAnswerSessionID, w.NoAnswerTaskIDs = nil, 0, nil
+	}
 }
 
 // fillMachineAgents lists on each machine the agents it runs.
@@ -132,6 +138,11 @@ func agentStateOf(workspaceID int64, a entity.AgentActivity, connected bool, mod
 		WorkspaceName:  a.WorkspaceName,
 		Model:          cmp.Or(model, a.Model),
 		LastActivityAt: a.LastOutputAt,
+		NoAnswerSince:  a.NoAnswerSince,
+	}
+	// Nothing is said of an agent that is not there.
+	if !connected {
+		st.NoAnswerSince = nil
 	}
 	if a.MachineID != 0 {
 		st.MachineID = monoflake.ID(a.MachineID).String()

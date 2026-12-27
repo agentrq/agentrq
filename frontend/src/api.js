@@ -732,6 +732,15 @@ export async function killSession(sessionId) {
   return true;
 }
 
+/** Types Esc into a session's terminal, as a person at it would. */
+export async function interruptSession(sessionId) {
+  const res = await apiFetch(`${API_BASE_URL}/sessions/${sessionId}/interrupt`, { method: 'POST' });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message || body?.error || 'Failed to interrupt the agent');
+  }
+}
+
 /**
  * Where the server actually is.
  *

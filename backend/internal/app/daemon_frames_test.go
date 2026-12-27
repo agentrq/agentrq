@@ -34,8 +34,10 @@ type recordedState struct {
 	activity   []entity.RecordSessionActivityRequest
 	asking     []entity.RecordSessionAskingRequest
 	askingWS   string
+	noAnswer   []entity.NoAnswer
 	// endedWaitingWS is the workspace of an ending session with a question.
 	endedWaitingWS string
+	endedQuietWS   string
 	decided        entity.ReconcileSessionsResponse
 	err            error
 	// limits answers MachineSessionLimit; nil is a machine that cannot be
@@ -52,9 +54,12 @@ func (r *recordedState) MachineSessionLimit(_ context.Context, req entity.Machin
 	return r.limits, nil
 }
 
-func (r *recordedState) RecordSessionActivity(_ context.Context, req entity.RecordSessionActivityRequest) error {
+func (r *recordedState) RecordSessionActivity(_ context.Context, req entity.RecordSessionActivityRequest) (*entity.RecordSessionActivityResponse, error) {
 	r.activity = append(r.activity, req)
-	return r.err
+	if r.err != nil {
+		return nil, r.err
+	}
+	return &entity.RecordSessionActivityResponse{NoAnswer: r.noAnswer}, nil
 }
 
 func (r *recordedState) RecordSessionAsking(_ context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error) {
@@ -74,6 +79,9 @@ func (r *recordedState) UpdateSessionState(_ context.Context, req entity.UpdateS
 	r.reqs = append(r.reqs, req)
 	if r.endedWaitingWS != "" && req.QuestionEnded != nil {
 		req.QuestionEnded(r.endedWaitingWS)
+	}
+	if r.endedQuietWS != "" && req.NoAnswerEnded != nil {
+		req.NoAnswerEnded(r.endedQuietWS)
 	}
 	return r.err
 }
@@ -1083,4 +1091,62 @@ func TestASignInsChangesSayTheyAreASignIn(t *testing.T) {
 	if p := sent[0].evt.Payload.(map[string]any); p["kind"] != model.SessionKindACPLogin || p["status"] != machine.SessionExited {
 		t.Errorf("payload = %+v", p)
 	}
+}
+
+func TestTheEndOfAQuietSessionIsToldToItsWorkspace(t *testing.T) {
+	var sent []announced
+	rec := &recordedState{endedQuietWS: monoflake.ID(7).String()}
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
+	f, err := wire.ControlFrame(wire.Control{Op: wire.OpSessionState, Body: mustMarshal(t, wire.SessionState{SessionID: 9, State: "killed"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handle(context.Background(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}, f); err != nil {
+		t.Fatal(err)
+	}
+	var told []map[string]any
+	for _, a := range sent {
+		if a.evt.Type == "agent.noAnswer" {
+			told = append(told, a.evt.Payload.(map[string]any))
+		}
+	}
+	if len(told) != 1 || told[0]["workspaceId"] != monoflake.ID(7).String() || told[0]["noAnswerSince"] != (*time.Time)(nil) {
+		t.Errorf("announced %+v", told)
+	}
+}
+
+// What a heartbeat finds of an agent that does not answer, or does again, is
+// told to its workspace's pages; the server's clock dates what it said.
+func TestAHeartbeatTellsWhetherAnAgentAnswers(t *testing.T) {
+	since := time.Now().Add(-time.Hour)
+	var sent []announced
+	rec := &recordedState{noAnswer: []entity.NoAnswer{{WorkspaceID: "w7", SessionID: "s9", Since: &since, TaskIDs: []string{"t1"}}, {WorkspaceID: "w8"}}}
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
+	f, err := wire.ControlFrame(wire.Control{Op: wire.OpHeartbeat, Body: mustMarshal(t, wire.Heartbeat{
+		Activity: []wire.SessionActivity{{SessionID: 9, Quiet: true}},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	if err := handle(context.Background(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}, f); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.activity) != 1 || !rec.activity[0].Sessions[0].Quiet || rec.activity[0].Sessions[0].At.Before(before) {
+		t.Errorf("recorded %+v", rec.activity)
+	}
+	var told []map[string]any
+	for _, a := range sent {
+		if a.evt.Type == "agent.noAnswer" && a.userID == monoflake.ID(3).String() {
+			told = append(told, a.evt.Payload.(map[string]any))
+		}
+	}
+	if len(told) != 2 || told[0]["workspaceId"] != "w7" || told[0]["noAnswerSessionId"] != "s9" || told[0]["noAnswerSince"] != &since || !slices.Equal(told[0]["noAnswerTaskIds"].([]string), []string{"t1"}) || told[1]["noAnswerSince"] != (*time.Time)(nil) {
+		t.Errorf("told %+v", told)
+	}
+}
+
+// A server with nobody to tell says nothing.
+func TestAnnounceNoAnswerWithoutANotifier(t *testing.T) {
+	announceNoAnswer(nil, machine.Identity{UserID: 3}, entity.NoAnswer{WorkspaceID: "w7"})
 }

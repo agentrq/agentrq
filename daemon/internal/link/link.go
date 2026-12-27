@@ -98,6 +98,8 @@ type Link struct {
 	// Run's goroutine only, which is also the one that reads the socket.
 	answered bool
 	switches typedSwitches
+	// interrupting are the sessions with an Esc not yet read.
+	interrupting sync.Map
 	// beat asks for a heartbeat now, so the panel hears a new cap at once.
 	beat chan struct{}
 
@@ -398,6 +400,10 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		go l.acpGateway(conn, c)
 	case wire.OpSessionLimit:
 		l.sessionLimit(c)
+	case wire.OpInterruptSession:
+		// Its own goroutine: a program that reads nothing lets the terminal
+		// fill, and the write waits.
+		go l.interrupt(c)
 	case wire.OpKillSession:
 		// Its own goroutine: a program slow to leave takes seconds.
 		go l.stopSession(ctx, conn, c)
@@ -414,6 +420,45 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 func (l *Link) handle(ctx context.Context, conn *Conn, c wire.Control) {
 	if err := l.Supervisor.Handle(ctx, l.Profile, c, conn); err != nil {
 		l.Log.Warn("control message failed", "op", string(c.Op), "error", err)
+	}
+}
+
+// interrupt types Esc into one of this profile's sessions, as a person at its
+// terminal would. Never over an open question, where Esc is an answer, nor
+// once no turn runs: the person's page may be a heartbeat behind.
+func (l *Link) interrupt(c wire.Control) {
+	var req wire.InterruptSession
+	if err := json.Unmarshal(c.Body, &req); err != nil {
+		l.Log.Warn("unreadable interrupt", "error", err)
+		return
+	}
+	pump, ok := l.streams.get(req.SessionID)
+	if !ok || !l.Supervisor.Owns(l.Profile, req.SessionID) {
+		l.Log.Info("no session to interrupt", "session", req.SessionID)
+		return
+	}
+	if pump.Screen.Asking() {
+		l.Log.Info("not interrupting a session with an open question", "session", req.SessionID)
+		return
+	}
+	if !pump.Screen.Interruptible() {
+		l.Log.Info("not interrupting a session with no turn running", "session", req.SessionID)
+		return
+	}
+	// One Esc at a time: more asked while the program reads nothing would all
+	// reach it after the turn they were meant for.
+	if _, waiting := l.interrupting.LoadOrStore(req.SessionID, struct{}{}); waiting {
+		l.Log.Info("an interrupt already waits to be read", "session", req.SessionID)
+		return
+	}
+	defer l.interrupting.Delete(req.SessionID)
+	// Owned, so it is held; one that ends meanwhile refuses the write.
+	sess, err := l.Supervisor.Get(req.SessionID)
+	if err == nil && sess.PTY() != nil {
+		_, err = sess.PTY().Write([]byte{0x1b})
+	}
+	if err != nil {
+		l.Log.Warn("could not interrupt a session", "session", req.SessionID, "error", err)
 	}
 }
 
@@ -586,7 +631,7 @@ func (l *Link) caps() *wire.SessionCaps {
 
 // capabilities is what the hello says this daemon can do.
 func (l *Link) capabilities() []string {
-	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn, wire.CapabilityStopResult}
+	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn, wire.CapabilityStopResult, wire.CapabilityInterrupt}
 	if l.Restarter != nil {
 		caps = append(caps, wire.CapabilityRestart)
 	}

@@ -149,7 +149,9 @@ var routeScopes = map[string]string{
 	"GET /sessions/:id":                           "session:read",
 	"DELETE /sessions/:id":                        "session:delete",
 	"POST /sessions/:id/terminal/ticket":          "session_terminal:create",
-	"GET /acp-registry/agents":                    "acp_registry_agent:list",
+	// Typing Esc there is opening the terminal.
+	"POST /sessions/:id/interrupt": "session_terminal:create",
+	"GET /acp-registry/agents":     "acp_registry_agent:list",
 
 	// Pano docs.
 	"GET /pano":                   "pano:list",
@@ -290,6 +292,7 @@ var namedInRequest = map[string]string{
 	"PUT /machines/:id/agent-sign-in/key":         "",
 	"DELETE /sessions/:id":                        "",
 	"POST /sessions/:id/terminal/ticket":          "",
+	"POST /sessions/:id/interrupt":                "",
 
 	"POST /pano":                 "the tasks it links to",
 	"PUT /pano/:id":              "the tasks it links to",

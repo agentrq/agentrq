@@ -28,6 +28,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const workspaces = ref([]);
   const loading = ref(false);
 
+  // A quiet agent is said again at each heartbeat, every 15 seconds. One not
+  // said for this long is dropped: its machine sleeps, its session is gone, or
+  // the word that it answers again was lost.
+  const NO_ANSWER_KEPT_MS = 75_000;
+  const noAnswerTimers = new Map();
+  function keepNoAnswer(workspaceId, since) {
+    const key = String(workspaceId);
+    clearTimeout(noAnswerTimers.get(key));
+    noAnswerTimers.delete(key);
+    if (since) noAnswerTimers.set(key, setTimeout(() => updateNoAnswer(key, null), NO_ANSWER_KEPT_MS));
+  }
+
   // Reads overlap — a form re-reads the list after its own change, and the
   // stream's `workspaces.changed` asks for the same — so only the latest one
   // may write: an older reply landing last would undo the change.
@@ -53,6 +65,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
       const list = res.workspaces || [];
       workspaces.value = list.sort(byName);
+      for (const w of list) keepNoAnswer(w.id, w.noAnswerSince);
     } catch (err) {
       if (rethrow && fetchId !== latestFetch) return newerAnswer();
       if (rethrow) throw err;
@@ -67,6 +80,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (idx !== -1) {
       workspaces.value[idx] = { ...workspaces.value[idx], ...updatedWs };
       workspaces.value.sort(byName);
+      if (updatedWs.noAnswerSince) keepNoAnswer(updatedWs.id, updatedWs.noAnswerSince);
     }
   }
 
@@ -81,7 +95,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function updateAgentStatus(workspaceId, connected) {
     const idx = findIndex(workspaceId);
     if (idx !== -1) {
-      workspaces.value[idx] = { ...workspaces.value[idx], agentConnected: connected };
+      // An agent that is gone says nothing of the one that comes next; a
+      // quiet one that only dropped is said again at its next heartbeat.
+      workspaces.value[idx] = { ...workspaces.value[idx], agentConnected: connected, ...(connected ? {} : { noAnswerSince: undefined, noAnswerSessionId: undefined, noAnswerTaskIds: undefined }) };
     }
   }
 
@@ -191,7 +207,17 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function updateAgentAsking(workspaceId, asking) {
     const idx = findIndex(workspaceId);
     if (idx === -1) return;
-    workspaces.value[idx] = { ...workspaces.value[idx], agentAsking: asking === true };
+    // One that asks waits for a person, and is not said to give no answer.
+    const answered = asking === true ? { noAnswerSince: undefined, noAnswerSessionId: undefined, noAnswerTaskIds: undefined } : {};
+    workspaces.value[idx] = { ...workspaces.value[idx], ...answered, agentAsking: asking === true };
+  }
+
+  /** Since when the workspace's agent has not answered; null while it does. */
+  function updateNoAnswer(workspaceId, since, sessionId, taskIds) {
+    const idx = findIndex(workspaceId);
+    if (idx === -1) return;
+    workspaces.value[idx] = { ...workspaces.value[idx], noAnswerSince: since || undefined, noAnswerSessionId: (since && sessionId) || undefined, noAnswerTaskIds: (since && taskIds) || undefined };
+    keepNoAnswer(workspaceId, since);
   }
 
   function updateAgentEffort(workspaceId, effort) {
@@ -258,6 +284,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     loading.value = false;
     resumingTasks.value = new Set();
     clientReads.clear();
+    noAnswerTimers.forEach(clearTimeout);
+    noAnswerTimers.clear();
   });
 
   return {
@@ -275,6 +303,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     clearAgentSessions,
     isResuming,
     updateAgentAsking,
+    updateNoAnswer,
     getWorkspace,
     forksOf,
     isAgentConnected

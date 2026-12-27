@@ -214,6 +214,9 @@
       </div>
     </div>
 
+    <!-- Above the chat and the trajectory alike, and never unmounted with them. -->
+    <NoAnswer :workspace-id="workspaceId" :since="noAnswerSince" :session-id="workspace?.noAnswerSessionId" />
+
     <!-- The conversation, with the task's links pinned over its corner -->
     <div v-if="activeView === 'chat'" class="flex-1 min-h-0 flex relative">
     <!-- Scrollable chat area. Never `scroll-smooth`: in macOS WebKit (the desktop app) a smooth
@@ -1114,6 +1117,7 @@ import { useEventBus } from '../useEventBus';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
 import { useTerminalText } from '../composables/useTerminalText';
+import NoAnswer from '../components/NoAnswer.vue';
 import * as api from '../api';
 import { useInlineSkillMenu } from '../composables/useSlashCommands';
 import SlashCommandMenu from '../components/SlashCommandMenu.vue';
@@ -1710,9 +1714,22 @@ const { to: askingTerminalPath } = useWorkspaceTerminal({
 });
 const { question: terminalQuestion, questionPath: terminalQuestionPath } = useTerminalText({ workspaceId, asking: agentAsking });
 // The workspace says it itself while this task does not.
-const emit = defineEmits(['shows-question']);
+const emit = defineEmits(['shows-question', 'shows-no-answer']);
 watch(agentAsking, (shows) => emit('shows-question', shows), { immediate: true });
 onUnmounted(() => emit('shows-question', false));
+
+// An agent of the workspace does not answer, and this is a task of that agent's:
+// its buttons stop it.
+// From the store alone, which drops a warning no heartbeat repeats: a copy read
+// for this page would keep it for good.
+const noAnswerSince = computed(() => {
+  const listed = workspaceStore.getWorkspace(workspaceId.value);
+  return task.value?.status === 'ongoing' && task.value?.assignee === 'agent'
+    && !readOnly.value && workspace.value?.agentConnected && listed?.noAnswerTaskIds?.includes(task.value.id)
+    ? listed.noAnswerSince : null;
+});
+watch(noAnswerSince, (since) => emit('shows-no-answer', Boolean(since)), { immediate: true });
+onUnmounted(() => emit('shows-no-answer', false));
 const busyClock = ref(Date.now());
 const busyFallbackStart = ref(Date.now());
 // On appearing only, and scrolled into view: it sits below the last message,
