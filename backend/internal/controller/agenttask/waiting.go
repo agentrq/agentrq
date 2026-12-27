@@ -6,11 +6,11 @@ package agenttask
 
 import (
 	"context"
+	"slices"
 
 	"github.com/mustafaturan/monoflake"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -27,25 +27,15 @@ func (c Controller) Waiting() Waiting { return Waiting{c: c} }
 func WaitedOn(repo base.Repository) func(context.Context) ([]entity.Task, error) {
 	return func(ctx context.Context) ([]entity.Task, error) {
 		rows, err := repo.ListTasksWaitedOn(ctx)
-		return toEntities(rows, 0), err
+		return modelMapper.FromTaskModelsToTaskEntities(rows), err
 	}
-}
-
-// toEntities is the rows of workspaceID, 0 for any.
-func toEntities(rows []model.Task, workspaceID int64) []entity.Task {
-	var tasks []entity.Task
-	for _, m := range rows {
-		if workspaceID == 0 || m.WorkspaceID == workspaceID {
-			tasks = append(tasks, modelMapper.FromTaskModelToTaskEntity(m))
-		}
-	}
-	return tasks
 }
 
 // Tasks lists the workspace's tasks with a message waiting.
 func (w Waiting) Tasks(ctx context.Context) ([]entity.Task, error) {
 	rows, err := w.c.Repo.ListTasksWaitedOn(ctx)
-	return toEntities(rows, w.c.workspaceID), err
+	tasks := modelMapper.FromTaskModelsToTaskEntities(rows)
+	return slices.DeleteFunc(tasks, func(t entity.Task) bool { return t.WorkspaceID != w.c.workspaceID }), err
 }
 
 // Messages lists a task's waiting messages, oldest first.

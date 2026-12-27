@@ -94,6 +94,14 @@ A stream that drops takes nothing more, even while `streamOpened` still runs
 A second GET on a session gets the stream only once the first's client left a
 ping unanswered for 3 s: always refused, Claude Code, back after a network cut,
 gives up and stays deaf; always given, two clients on one id take it in turns.
+**A push that was written is not one that was read**: a write into a dead
+connection succeeds. So a person's message is stored with `waits_for_agent`,
+which only a sign of the agent clears: a ping answered after the push on the same
+stream, a native turn started with it, or a read of it. What still waits is
+handed over when an agent is back. A new path that pushes a person's message
+names it with `agentlink.WithMessages`, or it is given twice; one that pushes
+nothing, as the supervisor's own reply, must not store the mark. A client that
+never answered a ping has what was written, or it is given it for ever.
 Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).

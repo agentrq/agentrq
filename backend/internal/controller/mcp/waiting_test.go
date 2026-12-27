@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
 // waitingRows keeps waiting messages as the database does.
@@ -307,6 +308,41 @@ func TestABurstIsCoveredByOnePing(t *testing.T) {
 	defer c.mu.Unlock()
 	if asked := c.pings - before; asked < 1 || asked > 2 {
 		t.Fatalf("%d pings for %d messages, want one, or two", asked, n)
+	}
+}
+
+// Only a push whose ping is still out, on its session's own stream, is on its
+// way.
+func TestOnItsWay(t *testing.T) {
+	r := newWaitingRig(t)
+	r.connect(t, true)
+	var sess *mcp.ServerSession
+	for s := range r.ps.mcpServer.Sessions() {
+		sess = s
+	}
+	stream := sess.PushStream()
+	for name, c := range map[string]struct {
+		session string
+		sent    sent
+		want    bool
+	}{
+		"pushed on its stream":    {sess.ID(), sent{stream, waitedTask, []int64{1, 2}}, true},
+		"another message":         {sess.ID(), sent{stream, waitedTask, []int64{2}}, false},
+		"on the stream before":    {sess.ID(), sent{stream + 1, waitedTask, []int64{1}}, false},
+		"by a session gone since": {"gone", sent{stream, waitedTask, []int64{1}}, false},
+	} {
+		for _, asked := range []bool{true, false} {
+			held := &confirming{pending: []sent{c.sent}}
+			if asked {
+				held = &confirming{asked: []sent{c.sent}}
+			}
+			r.ps.confirmingMu.Lock()
+			r.ps.confirming = map[string]*confirming{c.session: held}
+			r.ps.confirmingMu.Unlock()
+			if got := r.ps.onItsWay(1); got != c.want {
+				t.Errorf("%s, its ping sent %v: %v, want %v", name, asked, got, c.want)
+			}
+		}
 	}
 }
 
