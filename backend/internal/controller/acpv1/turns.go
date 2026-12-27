@@ -103,10 +103,8 @@ func (q *turnQueue) queue(d delivery) uint64 {
 		q.mu.Unlock()
 		return 0
 	}
-	// The agent has a task it is still to start: a task made as it connects is
-	// offered to it and pushed, and the second would run as a turn of its own.
-	// After a Stop, once the turns are over, or saying something else (an edit, a
-	// follow-up), it is taken.
+	// A second copy of an offer still held would run as a turn of its own. One
+	// after a Stop, or asking something else, is taken.
 	if d.offer && ch != nil && ch.offered > 0 && ch.offered >= ch.cancelled && d.brief == ch.brief {
 		q.mu.Unlock()
 		return 0

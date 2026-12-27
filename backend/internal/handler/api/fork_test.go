@@ -183,12 +183,18 @@ func TestPushTaskToAgent_EventInstruction(t *testing.T) {
 	if !strings.Contains(srv.notifiedContent, "deployed") || !strings.Contains(srv.notifiedContent, "log.txt") {
 		t.Errorf("the agent was pushed %q, want the attachment and the event instruction", srv.notifiedContent)
 	}
+	if !srv.notifiedOffer {
+		t.Error("a whole push was not marked as an offer")
+	}
 
 	srv = &fakeWorkspaceServer{}
 	h = &handler{crud: &mockCrudPushEvent{err: errors.New("event store unavailable")}, mcpManager: &fakeMCPManager{server: srv}}
 	h.pushTaskToAgent(context.Background(), monoflake.ID(100).String(), task)
 	if srv.notifiedTaskID != 7 || strings.Contains(srv.notifiedContent, "deployed") {
 		t.Errorf("the agent was pushed task %d with %q, want task 7 without the event instruction", srv.notifiedTaskID, srv.notifiedContent)
+	}
+	if srv.notifiedOffer {
+		t.Error("a push without its event must not stand for the task")
 	}
 }
 

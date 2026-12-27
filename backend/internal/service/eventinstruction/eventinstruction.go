@@ -34,11 +34,11 @@ type Params struct {
 	PayloadGuidelines string
 }
 
-// opening is how every instruction Build writes begins.
-const opening = "[On completion, before marking this task completed: call workspace {action: \"publishEvent\", payload: "
-
-// In reports whether a task's body already carries the instruction.
-func In(body string) bool { return strings.Contains(body, opening) }
+// In reports whether a task's body already carries its own instruction, not
+// only one quoted from another task.
+func In(body, taskID string) bool {
+	return strings.Contains(body, fmt.Sprintf("taskId: %q, payload: ", taskID))
+}
 
 // Build returns the instruction to append to a task body, including the leading
 // blank line.
@@ -66,7 +66,7 @@ func Build(p Params) string {
 	// The call above lists every argument to pass, so arguments it omits need no
 	// mention: spelling out what not to send would only name the thing the agent
 	// should never have been thinking about.
-	s := fmt.Sprintf("\n\n"+opening+"{%s}}]", args)
+	s := fmt.Sprintf("\n\n[On completion, before marking this task completed: call workspace {action: \"publishEvent\", payload: {%s}}]", args)
 	s += "\nCopy name and taskId exactly as written above — taskId is what tells the server which run this continues."
 	s += "\nWrite the payload yourself. faq is optional: question/answer pairs covering what subscribers are likely to ask —" +
 		" tasks triggered by this event can render both."

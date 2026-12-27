@@ -212,6 +212,7 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 	// A task bound to a workflow already carries it on the task row, so
 	// the instruction only has to name the task: publishing with that
 	// ID starts the run explicitly rather than by inference.
+	whole := true // a copy without its event must not stand for the task
 	if t.EventID != 0 {
 		if ev, evErr := h.crud.GetEvent(ctx, entity.GetEventRequest{ID: t.EventID, UserID: userID}); evErr == nil {
 			content += eventinstruction.Build(eventinstruction.Params{
@@ -220,6 +221,7 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 				PayloadGuidelines: ev.Event.PayloadGuidelines,
 			})
 		} else {
+			whole = false
 			zlog.Warn().Err(evErr).Int64("eventID", t.EventID).Int64("taskID", t.ID).
 				Msg("failed to resolve linked event, on-completion publishEvent instruction omitted")
 		}
@@ -235,7 +237,10 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 	// made while nothing was attached recoverable. The clear is the
 	// half that must not repeat, and prepareTerminalFor remembers it.
 	srv.PrepareTerminalForTask(ctx, t.ID, t.ClearContext)
-	srv.SendChannelNotification(agentlink.WithTaskOffer(ctx, t.Body), t.ID, content, t.Attachments...)
+	if whole {
+		ctx = agentlink.WithTaskOffer(ctx, t.Body)
+	}
+	srv.SendChannelNotification(ctx, t.ID, content, t.Attachments...)
 }
 
 func (h *handler) listTasks() fiber.Handler {

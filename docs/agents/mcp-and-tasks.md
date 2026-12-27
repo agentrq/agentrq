@@ -309,7 +309,7 @@ for `StartPoller`'s next tick. Both must call `PrepareTerminalForTask` before
 `SendChannelNotification`, exactly like the poller does — clear after, and the
 clear wipes the task text the agent was just handed.
 
-**Mark a push of a task not yet started with `WithTaskOffer`**: a native link
+**Mark a connect offer and a creation push with `WithTaskOffer`**: a native link
 holding one drops the next that asks the same, which would run as a second turn
 after a Stop. One that asks something else is taken.
 

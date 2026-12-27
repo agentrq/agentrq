@@ -86,11 +86,12 @@ func TestBuildWithoutEventReturnsNothing(t *testing.T) {
 	}
 }
 
-func TestInFindsWhatBuildWrites(t *testing.T) {
-	if !In("do it" + Build(Params{EventName: "built"})) {
-		t.Error("not found in its own instruction")
+func TestInFindsOnlyTheTasksOwnInstruction(t *testing.T) {
+	body := "do it" + Build(Params{EventName: "built", TaskID: "abc"})
+	if !In(body, "abc") {
+		t.Error("its own instruction was not found")
 	}
-	if In("call publishEvent when done") {
-		t.Error("found in a body that only mentions it")
+	if In(body, "xyz") {
+		t.Error("another task's instruction was taken for its own")
 	}
 }

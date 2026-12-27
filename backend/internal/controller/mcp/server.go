@@ -1569,8 +1569,12 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		if atts := formatAttachments(nextTask.Attachments); atts != "" {
 			msg += "\n" + atts
 		}
-		msg += ps.eventStep(context.Background(), nextTask)
-		ps.SendChannelNotification(agentlink.WithTaskOffer(context.Background(), followUps+nextTask.Body), nextTask.ID, msg, nextTask.Attachments...)
+		step, whole := ps.eventStep(context.Background(), nextTask)
+		ctx := context.Background()
+		if whole {
+			ctx = agentlink.WithTaskOffer(ctx, followUps+nextTask.Body)
+		}
+		ps.SendChannelNotification(ctx, nextTask.ID, msg+step, nextTask.Attachments...)
 		return nextTask.ID
 	}
 	return 0

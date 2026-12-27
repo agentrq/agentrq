@@ -14,6 +14,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
+	"github.com/mustafaturan/monoflake"
 )
 
 type offerLink struct {
@@ -27,15 +28,21 @@ func (l *offerLink) DeliverTask(ctx context.Context, taskID int64, content strin
 	l.fakeLink.DeliverTask(ctx, taskID, content, attachments...)
 }
 
+func instruction(taskID int64) string {
+	return eventinstruction.Build(eventinstruction.Params{EventName: "built", TaskID: monoflake.ID(taskID).String()})
+}
+
 // The offer may be the one the agent keeps, so it names the event too.
 func TestAnOfferedTaskSaysSoAndNamesTheEventToPublish(t *testing.T) {
 	for name, tc := range map[string]struct {
-		body string
-		err  error
-		want int
+		body  string
+		err   error
+		want  int // instructions naming this task
+		offer bool
 	}{
-		"added":      {body: "do it", want: 1},
-		"once":       {body: "do it" + eventinstruction.Build(eventinstruction.Params{EventName: "built"}), want: 1},
+		"added":      {body: "do it", want: 1, offer: true},
+		"once":       {body: "do it" + instruction(7), want: 1, offer: true},
+		"quoted":     {body: "do it" + instruction(8), want: 1, offer: true},
 		"unreadable": {body: "do it", err: errors.New("down")},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -48,10 +55,11 @@ func TestAnOfferedTaskSaysSoAndNamesTheEventToPublish(t *testing.T) {
 
 			ps.pollOnce(pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", Body: tc.body, EventID: 9, CreatedAt: time.Now()}))
 
-			if got := strings.Count(strings.Join(link.got(), ""), "publishEvent"); got != tc.want {
+			own := `taskId: \"` + monoflake.ID(7).String() + `\"` // link.got is JSON
+			if got := strings.Count(strings.Join(link.got(), ""), own); got != tc.want {
 				t.Errorf("named %d times, want %d: %v", got, tc.want, link.got())
 			}
-			if len(link.offers) != 1 || !link.offers[0] {
+			if len(link.offers) != 1 || link.offers[0] != tc.offer {
 				t.Errorf("marked as an offer: %v", link.offers)
 			}
 		})
