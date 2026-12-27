@@ -828,3 +828,27 @@ func TestInstancesAnswersTheLiveBeats(t *testing.T) {
 		t.Error("a failed read answered")
 	}
 }
+
+// With nobody to take over, no list is published without a draining
+// instance, so there is nothing to wait for.
+func TestDrainDoesNotWaitWithNoOtherToTakeOver(t *testing.T) {
+	dsn := freshPostgres(t)
+	a := startMember(t, dsn, "a", fastMembers)
+	waitFor(t, "a unfenced", func() bool { return !a.fenced.Load() })
+
+	// Another that drains too takes nothing over.
+	b := newMember(t, dsn, "b", fastMembers)
+	b.draining.Store(true)
+	if err := b.beat(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Now()
+	a.Drain(context.Background())
+	if took := time.Since(started); took >= fastMembers.Lead {
+		t.Errorf("drained in %s", took)
+	}
+	if !a.draining.Load() || a.fenced.Load() {
+		t.Errorf("draining %v, fenced %v", a.draining.Load(), a.fenced.Load())
+	}
+}
