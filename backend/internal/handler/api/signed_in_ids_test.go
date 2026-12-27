@@ -575,19 +575,20 @@ var idCases = map[string]idCase{
 	"GET /workspaces":                             {uses: usesAccount},
 	"GET /workspaces/:id":                         {uses: usesAccount},
 	"GET /workspaces/:id/acp-models":              {uses: usesAccount, query: `?agent=codex&machineId={M}`},
-	"GET /workspaces/:id/events":                  {uses: usesAccount},
-	"GET /workspaces/:id/git-sync":                {uses: usesAccount},
-	"GET /workspaces/:id/memories":                {uses: usesAccount},
-	"GET /workspaces/:id/memories/:name":          {uses: usesAccount},
-	"GET /workspaces/:id/presets":                 {uses: usesAccount},
-	"GET /workspaces/:id/session":                 {uses: usesAccount},
-	"GET /workspaces/:id/skills":                  {uses: usesAccount},
-	"GET /workspaces/:id/skills/:name":            {uses: usesAccount},
-	"GET /workspaces/:id/skills/:name/files/*":    {uses: usesAccount},
-	"GET /workspaces/:id/stats":                   {uses: usesAccount},
-	"GET /workspaces/:id/stats/latency":           {uses: usesAccount},
-	"GET /workspaces/:id/tasks":                   {uses: usesAccount},
-	"GET /workspaces/:id/tasks/:taskID":           {uses: usesAccount},
+	// Never served: app.go's own handler takes this path, and is not walked here.
+	"GET /workspaces/:id/events":                                  {uses: usesAccount},
+	"GET /workspaces/:id/git-sync":                                {uses: usesAccount},
+	"GET /workspaces/:id/memories":                                {uses: usesAccount},
+	"GET /workspaces/:id/memories/:name":                          {uses: usesAccount},
+	"GET /workspaces/:id/presets":                                 {uses: usesAccount},
+	"GET /workspaces/:id/session":                                 {uses: usesAccount},
+	"GET /workspaces/:id/skills":                                  {uses: usesAccount},
+	"GET /workspaces/:id/skills/:name":                            {uses: usesAccount},
+	"GET /workspaces/:id/skills/:name/files/*":                    {uses: usesAccount},
+	"GET /workspaces/:id/stats":                                   {uses: usesAccount},
+	"GET /workspaces/:id/stats/latency":                           {uses: usesAccount},
+	"GET /workspaces/:id/tasks":                                   {uses: usesAccount},
+	"GET /workspaces/:id/tasks/:taskID":                           {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/attachments/:attachmentID": {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/plan":                      {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/tool-calls":                {uses: usesAccount},
@@ -686,6 +687,7 @@ func TestEveryRouteWorksByThePersonOrTheAccount(t *testing.T) {
 
 func walkIDRoutes(t *testing.T, db *gorm.DB, asked bool) {
 	app, seen := idServer(t, db, asked)
+	trail, audited := captureAudit(t), 0
 
 	ids := strings.NewReplacer(
 		"{W}", monoflake.ID(seededWorkspace).String(),
@@ -732,6 +734,17 @@ func walkIDRoutes(t *testing.T, db *gorm.DB, asked bool) {
 		if got := seen.take(); got != tc.uses {
 			t.Errorf("%s works by %s, want %s (%d %s)", route, got, tc.uses, status, body)
 		}
+		// The audit log names who did it: the person, never the account.
+		for _, line := range trail.lines() {
+			audited++
+			if line["user_id"] != personText || strings.Contains(fmt.Sprint(line), accountText) {
+				t.Errorf("%s is audited as %v, want the person", route, line)
+			}
+		}
+		trail.buf.Reset()
+	}
+	if audited == 0 {
+		t.Error("no route wrote an audit line")
 	}
 	for route := range idCases {
 		if !slices.Contains(routes, route) {

@@ -196,7 +196,8 @@ type HTTPOptions struct {
 // Count is one occurrence of an add-on's telemetry action.
 type Count struct {
 	// Action is one of the add-on's Telemetry names.
-	Action      string
+	Action string
+	// UserID is the account it is counted for.
 	UserID      int64
 	WorkspaceID int64
 	// Actor is who did it, as in Event; system when empty.
