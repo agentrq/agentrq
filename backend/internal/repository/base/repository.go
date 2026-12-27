@@ -495,6 +495,12 @@ type Repository interface {
 	DeleteSlackWorkspaceLinkTo(ctx context.Context, workspaceID int64, channelID string) error
 	UpsertSlackTaskThread(ctx context.Context, thread model.SlackTaskThread) error
 	UpdateSlackTaskThreadWorkspaceID(ctx context.Context, taskID int64, workspaceID int64) error
+	// ClaimSlackFilesNotice reports whether the caller is the one to say in
+	// the task's thread that files cannot be read: true once a thread.
+	ClaimSlackFilesNotice(ctx context.Context, taskID int64) (bool, error)
+	// ReleaseSlackFilesNotice gives the claim back, for a notice Slack did not
+	// take.
+	ReleaseSlackFilesNotice(ctx context.Context, taskID int64) error
 	GetSlackTaskThreadByTask(ctx context.Context, taskID int64) (model.SlackTaskThread, error)
 	GetSlackTaskThreadByChannel(ctx context.Context, channelID, threadTS string) (model.SlackTaskThread, error)
 
@@ -3116,6 +3122,15 @@ func (r *repository) UpsertSlackTaskThread(ctx context.Context, thread model.Sla
 // then 404 trying to find the task in a workspace it no longer belongs to.
 func (r *repository) UpdateSlackTaskThreadWorkspaceID(ctx context.Context, taskID int64, workspaceID int64) error {
 	return r.conn(ctx).Model(&model.SlackTaskThread{}).Where("task_id = ?", taskID).Update("workspace_id", workspaceID).Error
+}
+
+func (r *repository) ClaimSlackFilesNotice(ctx context.Context, taskID int64) (bool, error) {
+	res := r.conn(ctx).Model(&model.SlackTaskThread{}).Where("task_id = ? AND files_notice_sent = ?", taskID, false).Update("files_notice_sent", true)
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) ReleaseSlackFilesNotice(ctx context.Context, taskID int64) error {
+	return r.conn(ctx).Model(&model.SlackTaskThread{}).Where("task_id = ?", taskID).Update("files_notice_sent", false).Error
 }
 
 func (r *repository) GetSlackTaskThreadByTask(ctx context.Context, taskID int64) (model.SlackTaskThread, error) {

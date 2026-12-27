@@ -536,11 +536,18 @@ func (c *controller) GetWorkspaceSlackConfig(ctx context.Context, workspaceID in
 	}
 
 	authURL := fmt.Sprintf(
-		"https://slack.com/oauth/v2/authorize?client_id=%s&scope=groups:write,groups:read,chat:write,app_mentions:read,commands&redirect_uri=%s&state=%s",
+		"https://slack.com/oauth/v2/authorize?client_id=%s&scope=%s&redirect_uri=%s&state=%s",
 		c.slack.ClientID(),
+		botScopes,
 		url.QueryEscape(c.redirectURI()),
 		url.QueryEscape(state),
 	)
+
+	// Connected, Slack is told which team or organisation it is, so that adding
+	// it again keeps the channel. Slack takes it as a hint.
+	if installed && link.TeamID != "" {
+		authURL += "&team=" + url.QueryEscape(link.TeamID)
+	}
 
 	cfg := &entity.SlackConfig{
 		Enabled:   true,
@@ -556,6 +563,10 @@ func (c *controller) GetWorkspaceSlackConfig(ctx context.Context, workspaceID in
 	}
 	return cfg, nil
 }
+
+// botScopes are what connecting Slack asks for; docs/SLACK.md lists them for
+// the Slack app.
+const botScopes = "groups:write,groups:read,chat:write,app_mentions:read,commands,files:read"
 
 // redirectURI is where Slack sends a person back to: the address the Slack app
 // was registered with.
@@ -617,8 +628,12 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 
 	// Resolve existing link to preserve manual channel configurations if any
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID)
-	if err != nil {
+	switch {
+	case errors.Is(err, base.ErrNotFound):
 		link = model.SlackWorkspaceLink{WorkspaceID: workspaceID}
+	case err != nil:
+		// Read as no link, it would give a connected workspace a new channel.
+		return fmt.Errorf("slack: failed to read the workspace link: %w", err)
 	}
 
 	old := link
@@ -628,6 +643,31 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 	link.TeamID = in.TeamID
 	link.EnterpriseID = &in.EnterpriseID
 	link.BotUserID = in.BotUserID
+
+	// A connected workspace moves only to a team that sees its channel: nothing
+	// could be posted from another, and its tasks' threads would be lost. A
+	// link of an older release has no team, and is checked the same way. The
+	// refused token is not ended: the same team's may be connecting elsewhere
+	// right now, and Slack has one bot for both.
+	if moved && old.AccessToken != "" && old.SlackChannelID != "" {
+		asked, cancel := context.WithTimeout(ctx, sideDeadline)
+		defer cancel()
+		if err := c.slack.CheckChannel(asked, in.Token, old.SlackChannelID); err != nil {
+			// missing_scope is a public channel AgentRQ may not read: nothing
+			// shows the new bot could post in it.
+			if slacksvc.IsMissingScope(err) || strings.Contains(err.Error(), "channel_not_found") {
+				return fmt.Errorf("%w: %w", entity.ErrSlackConnectOtherTeam, err)
+			}
+			return fmt.Errorf("%w: slack: could not check the channel: %w", entity.ErrSlackConnectFailed, err)
+		}
+		// Slack took its time: a link disconnected or changed since it was
+		// read is not written back.
+		now, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID)
+		if err != nil || now.AccessToken != old.AccessToken || now.SlackChannelID != old.SlackChannelID {
+			// %v: a link gone is no "not found" of the request's.
+			return fmt.Errorf("%w: slack: the link changed while it was checked (%v)", entity.ErrSlackConnectFailed, err)
+		}
+	}
 
 	// The channel it has already is kept, unless the link moves to another
 	// team and another account has the channel there.
@@ -752,7 +792,7 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		return nil
 	}
 
-	attachments, left := c.slackFiles(ctx, decryptedToken, ev.Files)
+	attachments, left, noAccess := c.slackFiles(ctx, decryptedToken, ev.Files)
 	if len(left) > 0 {
 		text = strings.TrimSpace(text + "\n" + strings.Join(left, "\n"))
 	}
@@ -784,6 +824,11 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 			content += "\n" + entity.TaskReopenedNotice
 		}
 		c.mcp.SendChannelNotification(agentlink.WithMessages(ctx, resp.MessageID), thread.WorkspaceID, ownerID, thread.TaskID, content, attachments...)
+	}
+	// Said after the reply reached the task: a Slack that does not answer
+	// holds none of it back.
+	if noAccess {
+		c.askToReconnect(ctx, thread, link.WorkspaceID, decryptedToken)
 	}
 	return nil
 }
@@ -1206,10 +1251,12 @@ var filesTimeout = time.Minute
 
 // slackFiles is a mention's files as attachments, and a line for the message
 // naming each that did not arrive.
-func (c *controller) slackFiles(ctx context.Context, token string, files []SlackFile) (attachments []entity.Attachment, left []string) {
+// noAccess says the token may not read files at all.
+func (c *controller) slackFiles(ctx context.Context, token string, files []SlackFile) (attachments []entity.Attachment, left []string, noAccess bool) {
 	// The link stands outside the bracket, or the bracket is read as its end.
 	leave := func(f SlackFile, why, link string) {
-		line := fmt.Sprintf("[File not downloaded: %q %s]", f.Name, why)
+		// One named by its id alone has no name to show.
+		line := fmt.Sprintf("[File not downloaded: %q %s]", cmp.Or(f.Name, "unnamed file"), why)
 		if link = webAddress(link); link != "" {
 			line += " " + link
 		}
@@ -1218,7 +1265,27 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 	const failed = "could not be downloaded"
 	ctx, cancel := context.WithTimeout(ctx, filesTimeout)
 	defer cancel()
+	// ask is Slack on a file, noting a token that may not read any.
+	ask := func(f SlackFile) (slacksvc.File, error) {
+		info, err := c.slack.FileInfo(ctx, token, f.ID)
+		switch {
+		case errors.Is(err, slacksvc.ErrNoFileAccess):
+			noAccess = true
+		case err != nil:
+			zlog.Warn().Err(err).Str("fileID", f.ID).Msg("[slack] could not ask Slack about a file")
+		}
+		return info, err
+	}
 	for _, f := range files {
+		// A file uploaded in a channel shared with another organisation
+		// comes with its id alone: the rest is asked for.
+		if f.URLPrivateDownload == "" && !f.IsExternal && f.Mode != "external" && token != "" && f.ID != "" && !noAccess {
+			if info, err := ask(f); err == nil {
+				f.Name, f.MimeType = info.Name, info.MimeType
+				f.URLPrivateDownload, f.URLPrivate, f.Permalink = info.URLPrivateDownload, info.URLPrivate, info.Permalink
+				f.Mode, f.IsExternal = info.Mode, info.IsExternal
+			}
+		}
 		if f.IsExternal || f.Mode == "external" {
 			leave(f, "is kept outside Slack", cmp.Or(webAddress(f.URLPrivate), f.Permalink))
 			continue
@@ -1237,6 +1304,9 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 				leave(f, "has an address that is not Slack's", cmp.Or(f.Permalink, f.URLPrivate))
 			default:
 				leave(f, failed, f.Permalink)
+				if !noAccess {
+					_, _ = ask(f) // whether it is the permission
+				}
 			}
 			continue
 		}
@@ -1246,7 +1316,28 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 			Data:     base64.StdEncoding.EncodeToString(data),
 		})
 	}
-	return attachments, left
+	return attachments, left, noAccess
+}
+
+// askToReconnect says in the thread, once, that files need Slack added again
+// to the workspace whose token could not read them.
+func (c *controller) askToReconnect(ctx context.Context, thread model.SlackTaskThread, workspaceID int64, token string) {
+	first, err := c.repo.ClaimSlackFilesNotice(ctx, thread.TaskID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] could not note that files were asked for")
+	}
+	if !first {
+		return
+	}
+	text := fmt.Sprintf("📎 AgentRQ does not have permission to read files here yet, so the file did not reach the agent. To allow it, open <%s/workspaces/%s/settings?tab=slack|the workspace's Slack settings> and choose *Add to Slack again*.",
+		c.baseURL, monoflake.ID(workspaceID).String())
+	if _, err := c.slack.PostThreadReply(ctx, token, thread.SlackChannelID, thread.ThreadTS, slacksvc.BuildSystemMessageBlocks(text)); err != nil {
+		zlog.Warn().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] could not ask for Slack to be added again")
+		// Not said: the next file may say it.
+		if err := c.repo.ReleaseSlackFilesNotice(ctx, thread.TaskID); err != nil {
+			zlog.Warn().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] could not note that files were not asked for")
+		}
+	}
 }
 
 // webAddress is address as a link to write into a message: an http or https
