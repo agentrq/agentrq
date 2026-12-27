@@ -7,6 +7,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ import (
 
 // archive has ps find its workspace archived when it asks.
 func archive(ps *WorkspaceServer) {
-	ps.SetWritableCheck(func(context.Context) error { return entity.ErrWorkspaceArchived })
+	ps.SetWritableCheck(func(context.Context, bool) error { return entity.ErrWorkspaceArchived })
 }
 
 // Neither a saved rule nor allow-all allows a command in an archived
@@ -162,7 +163,7 @@ func TestAServerToldItIsArchivedTakesNoQuestion(t *testing.T) {
 	// Where the workspace can be read, what it says now decides: another
 	// server may have unarchived it.
 	ps.UpdateArchivedAt(&at)
-	ps.SetWritableCheck(func(context.Context) error { return nil })
+	ps.SetWritableCheck(func(context.Context, bool) error { return nil })
 	if err := ps.writable(context.Background()); err != nil {
 		t.Errorf("unarchived elsewhere: %v", err)
 	}
@@ -183,5 +184,68 @@ func TestAServerNeverToldItIsArchivedStillRefuses(t *testing.T) {
 	// A nil lister: no task is even looked for.
 	if offered := ps.pollOnce(nil); offered != 0 {
 		t.Errorf("offered %d", offered)
+	}
+}
+
+// The card of a request that waited through a restart is closed as it is
+// refused: left pending, no one could answer it.
+func TestAnArchivedWorkspaceClosesTheCardItRefuses(t *testing.T) {
+	c := newCards(t)
+	attachLink(c.ps, "one")
+	c.ask("one", bash("r", "ls"))
+	c.want(t, 42, "pending")
+	c.ps.calls = nil // the restart
+	archive(c.ps)
+	three := attachLink(c.ps, "three")
+	c.ps.sessionTasks["three"] = 42
+	c.ask("three", bash("r", "ls"))
+	wantSent(t, three, "r=deny")
+	c.want(t, 42, "deny")
+}
+
+// Reading stays: this server's actions that change nothing need no person,
+// who could not approve them here.
+func TestAnArchivedWorkspaceLetsItsOwnReadingToolsThrough(t *testing.T) {
+	for name, tc := range map[string]struct{ tool, preview, want string }{
+		"reading":             {"mcp__agentrq__memory", `{"action":"load"}`, "allow"},
+		"the other name":      {"mcp__agentrq-workspace__task", `{"action":"get","payload":{}}`, "allow"},
+		"help":                {"mcp__agentrq__help", `{}`, "allow"},
+		"a tool's help":       {"mcp__agentrq__task", `{"action":"help"}`, "allow"},
+		"writing":             {"mcp__agentrq__skills", `{"action":"save"}`, "deny"},
+		"cut short":           {"mcp__agentrq__memory", `{"payload":{"name":"a`, "deny"},
+		"an unknown tool":     {"mcp__agentrq__shell", `{"action":"load"}`, "deny"},
+		"another server":      {"mcp__github__memory", `{"action":"load"}`, "deny"},
+		"not an MCP tool":     {"Bash", `{"action":"load"}`, "deny"},
+		"no tool in the name": {"mcp__agentrq", `{"action":"load"}`, "deny"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t)
+			one := attachLink(c.ps, "one")
+			archive(c.ps)
+			c.ask("one", agentlink.PermissionRequest{RequestID: "r", ToolName: tc.tool, InputPreview: tc.preview})
+			wantSent(t, one, "r="+tc.want)
+			c.want(t, 42, "")
+			if got := c.rowStatuses(); got != "" {
+				t.Errorf("rows say %q, want none", got)
+			}
+		})
+	}
+}
+
+// The check is told what this server was told, for when the workspace cannot
+// be read.
+func TestTheWritableCheckHearsWhatTheServerWasTold(t *testing.T) {
+	ps := &WorkspaceServer{}
+	var told []bool
+	ps.SetWritableCheck(func(_ context.Context, archived bool) error {
+		told = append(told, archived)
+		return nil
+	})
+	_ = ps.writable(context.Background())
+	now := time.Now()
+	ps.UpdateArchivedAt(&now)
+	_ = ps.writable(context.Background())
+	if !slices.Equal(told, []bool{false, true}) {
+		t.Errorf("told %v", told)
 	}
 }

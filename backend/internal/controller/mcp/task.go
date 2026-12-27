@@ -46,7 +46,7 @@ func (ps *WorkspaceServer) taskActions() []ToolAction {
 		NewToolAction("create", "Create a task for the human or the agent, optionally scheduled. Returns its ID.", ps.handleCreateTask).
 			WithExample(`{"title": "Review the release notes", "body": "Check the v0.9.20 notes before Friday.", "assignee": "human"}`),
 		NewToolAction("get", "Get a task, or with no taskId the next not started task assigned to the agent (dequeues the work queue).", ps.handleGetTask).
-			WithExample(`{"taskId": "0kGogHmaqvZ", "includeConversation": true, "limit": 10}`),
+			WithExample(`{"taskId": "0kGogHmaqvZ", "includeConversation": true, "limit": 10}`).ReadOnly(),
 		NewToolAction("updateStatus", "Set a task's status: ongoing when you start, completed when you finish, blocked when you need the human.", ps.handleUpdateTaskStatus).
 			WithExample(`{"taskId": "0kGogHmaqvZ", "status": "ongoing"}`),
 		NewToolAction("updateBody", "Replace a not started task's body, its description; refused once the task has started.", ps.handleUpdateTaskBody).
@@ -59,7 +59,7 @@ func (ps *WorkspaceServer) taskActions() []ToolAction {
 			WithExample(`{"taskId": "0kGogHmaqvZ", "message": "Which branch should I release from?", "mode": "form", "requestedSchema": {"type": "object", "properties": {"branch": {"type": "string", "enum": ["main", "release"]}}, "required": ["branch"]}}`),
 		NewToolAction("getAttachment", "Get an attachment of a task: its name, type and public link, or its content as base64 or plain text.", ps.handleGetAttachment).
 			WithDetails("Download it from the shell instead wherever npx is available: `npx -y @agentrq/agentrq-ws@latest attachment get <attachmentId> --task <taskId> --out DIR` saves the file and prints its path, so its content never fills your context.").
-			WithExample(`{"taskId": "0kGogHmaqvZ", "attachmentId": "att_1"}`),
+			WithExample(`{"taskId": "0kGogHmaqvZ", "attachmentId": "att_1"}`).ReadOnly(),
 	}
 }
 

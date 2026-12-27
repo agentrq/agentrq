@@ -414,13 +414,18 @@ func TestAnArchivedWorkspacesMemoryIsReadOnly(t *testing.T) {
 func TestWritableByTheStartedRowWhenItCannotBeRead(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
-	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(model.Workspace{}, errRepo).Times(2)
+	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(model.Workspace{}, errRepo).Times(3)
 	at := time.Now()
 	owner := monoflake.ID(memUser).String()
 	for started, want := range map[*time.Time]error{nil: nil, &at: entity.ErrWorkspaceArchived} {
 		c := New(Deps{Repo: repo}, memParent, memParent, owner, model.Workspace{ArchivedAt: started})
-		if err := c.Writable(context.Background()); err != want {
+		if err := c.Writable(context.Background(), false); err != want {
 			t.Errorf("%v: %v", started, err)
 		}
+	}
+	// The stricter of the two: its server may have been told since.
+	c := New(Deps{Repo: repo}, memParent, memParent, owner, model.Workspace{})
+	if err := c.Writable(context.Background(), true); err != entity.ErrWorkspaceArchived {
+		t.Errorf("told since: %v", err)
 	}
 }

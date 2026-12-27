@@ -219,7 +219,7 @@ type WorkspaceServer struct {
 	description       string
 	archivedAt        *time.Time
 	// checkWritable is the controller's word on whether changes are taken.
-	checkWritable     func(context.Context) error
+	checkWritable     func(context.Context, bool) error
 	lastUpdateCheckAt time.Time
 	agentConnections  atomic.Int32
 	openStreams       *atomic.Int64 // shared by the manager's workspace servers
@@ -1589,7 +1589,7 @@ func (ps *WorkspaceServer) UpdateArchivedAt(at *time.Time) {
 
 // SetWritableCheck gives the server what says whether the workspace takes a
 // change, as it is now. Called before the server is handed out, never after.
-func (ps *WorkspaceServer) SetWritableCheck(fn func(context.Context) error) {
+func (ps *WorkspaceServer) SetWritableCheck(fn func(ctx context.Context, toldArchived bool) error) {
 	ps.checkWritable = fn
 }
 
@@ -1598,7 +1598,7 @@ func (ps *WorkspaceServer) SetWritableCheck(fn func(context.Context) error) {
 // another one unarchives the workspace.
 func (ps *WorkspaceServer) writable(ctx context.Context) error {
 	if ps.checkWritable != nil {
-		return ps.checkWritable(ctx)
+		return ps.checkWritable(ctx, ps.isArchived())
 	}
 	if ps.isArchived() {
 		return entity.ErrWorkspaceArchived

@@ -6,9 +6,11 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
@@ -339,8 +341,56 @@ func archivedRefusalText(toolName string) string {
 	return fmt.Sprintf("This workspace is archived and read-only, so the server refused the request to use %s; no person denied it.", toolName)
 }
 
+// answerArchived answers a call made in an archived workspace, where no one is
+// asked: this server's own reading goes on, and the rest is refused. A card
+// left waiting through a restart is closed with it. The caller has the call's
+// lock.
+func (ps *WorkspaceServer) answerArchived(ctx context.Context, call *permissionCall) {
+	taskID, _ := ps.cardPlace(call)
+	if taskID == 0 {
+		session, _ := ps.waitsOn(call)
+		taskID, _ = ps.guessTask(ctx, session)
+	}
+	if task, err := ps.getTask(ctx, taskID); err == nil {
+		if cardID := openCard(task, call.p); cardID != 0 {
+			ps.placeCall(call, taskID, cardID)
+		}
+	}
+	if !ps.ownReading(call.p) {
+		ps.refuseArchived(ctx, call)
+		return
+	}
+	call.answer = entity.PermissionVerdict{Behavior: "allow"}
+	_ = ps.giveAnswer(ctx, call)
+}
+
+// ownReading is whether p asks for an action of this server that changes
+// nothing. The action is read from the preview, so one cut short is not.
+func (ps *WorkspaceServer) ownReading(p agentlink.PermissionRequest) bool {
+	rest, mcpTool := strings.CutPrefix(p.ToolName, "mcp__")
+	server, name, named := strings.Cut(rest, "__")
+	own := []string{"agentrq", "agentrq-workspace", "agentrq-" + monoflake.ID(ps.workspaceID).String()}
+	if !mcpTool || !named || !slices.Contains(own, server) {
+		return false
+	}
+	if name == "help" {
+		return true
+	}
+	var in struct {
+		Action string `json:"action"`
+	}
+	if json.Unmarshal([]byte(p.InputPreview), &in) != nil {
+		return false
+	}
+	return slices.ContainsFunc(ps.tools(), func(t ActionTool) bool {
+		return t.Name == name && slices.ContainsFunc(t.Actions, func(a ToolAction) bool {
+			return in.Action == "help" || a.Name == in.Action && a.Reads
+		})
+	})
+}
+
 // refuseArchived has the server refuse a call made in an archived workspace.
-// Nothing is written: it is read-only. The caller has the call's lock.
+// The caller has the call's lock.
 func (ps *WorkspaceServer) refuseArchived(ctx context.Context, call *permissionCall) {
 	call.answer, call.refused = entity.PermissionVerdict{Behavior: "deny"}, true
 	taskID, _ := ps.cardPlace(call)
@@ -367,9 +417,9 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	if cardID != 0 {
 		return false // asked already
 	}
-	// Before any rule or allow-all: an archived workspace allows nothing.
+	// Before any rule or allow-all: an archived workspace allows only reading.
 	if ps.writable(ctx) != nil {
-		ps.refuseArchived(ctx, call)
+		ps.answerArchived(ctx, call)
 		return false
 	}
 	sessionID, _ := ps.waitsOn(call)
