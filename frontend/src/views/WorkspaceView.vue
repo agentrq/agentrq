@@ -195,7 +195,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { PRIMARY_BUTTON } from '../utils/formStyles';
 import PageActionButton from '../components/PageActionButton.vue';
 import { useRouter } from 'vue-router';
@@ -207,6 +207,7 @@ import SegmentedControl from '../components/SegmentedControl.vue';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { useEventBus } from '../useEventBus';
 import { useStreamReconnect } from '../composables/useStreamReconnect';
+import { expiries } from '../composables/useWaiting';
 import { useNarrowLayout } from '../composables/useNarrowLayout';
 import { coalesce, filterWorkspaceGroups, groupWorkspaces, indexOverview, splitIntoColumns, workspaceMatches } from '../composables/useWorkspaceOverview';
 import WorkspaceOverviewCard from '../components/WorkspaceOverviewCard.vue';
@@ -344,6 +345,7 @@ function openTask(task) {
 // again on any task change; a burst of changes costs two fetches (coalesce).
 const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false });
 useStreamReconnect(isConnected, loadOverview);
+watch(expiries, () => loadOverview());
 onEvent((event) => {
   if (event.type === 'task.created' || event.type === 'task.updated' || event.type === 'task.deleted') {
     loadOverview();
