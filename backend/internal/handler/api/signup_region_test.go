@@ -12,10 +12,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type fixedRegions struct {
@@ -173,7 +175,7 @@ func TestAuthenticatedUserNamesItsRegionAndOrigins(t *testing.T) {
 		h := &handler{regions: tc.regions, deployment: tc.d}
 		app := fiber.New()
 		app.Get("/auth/user", func(c fiber.Ctx) error {
-			c.Locals("user_id", "u1")
+			signedin.Set(c, "u1", "u1")
 			return h.getAuthenticatedUser()(c)
 		})
 		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/auth/user", nil))

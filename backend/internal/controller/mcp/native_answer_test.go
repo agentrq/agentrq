@@ -729,6 +729,41 @@ func TestAQuestionStoppedOnceItIsAnswered(t *testing.T) {
 	}
 }
 
+// A question takes one answer, also while the first is being saved.
+func TestASecondAnswerWhileTheFirstIsSavedIsRefused(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	var id string
+	var second error
+	next := m.ps.updateMessageMetadata
+	m.ps.updateMessageMetadata = func(ctx context.Context, task, msg int64, md any) error {
+		if update, _ := md.(map[string]any); update["status"] == "accept" {
+			second = m.ps.RespondToElicitation(id, "accept", nil)
+		}
+		return next(ctx, task, msg, md)
+	}
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		_, _ = m.ps.askHuman(ctx, 42, "q", map[string]any{"type": "elicitation_request"}, time.Minute)
+	}()
+	eventually(t, "no question waits", func() bool {
+		m.ps.elicitationsMu.Lock()
+		defer m.ps.elicitationsMu.Unlock()
+		for k := range m.ps.questions {
+			id = k
+		}
+		return id != ""
+	})
+	if err := m.ps.RespondToElicitation(id, "accept", nil); err != nil {
+		t.Fatal(err)
+	}
+	<-answered
+	if !errors.Is(second, ErrAnsweredBefore) {
+		t.Errorf("the second answer: %v", second)
+	}
+}
+
 // An agent that is back is told no as soon as nobody waits to read its task.
 func TestAnAnswerNobodyCanReadInTime(t *testing.T) {
 	m := newMoving(t)

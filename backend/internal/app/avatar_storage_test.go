@@ -24,7 +24,7 @@ func TestNewAvatars(t *testing.T) {
 			if err != nil || store != nil {
 				t.Errorf("%s: newAvatarStorage returned %v, %v, want none", doc, store, err)
 			}
-			if got := newAvatars(store, image.New()); got != nil {
+			if got := newAvatars(store, image.New(), nil); got != nil {
 				t.Errorf("%s: newAvatars returned %v, want none", doc, got)
 			}
 		}
@@ -42,7 +42,7 @@ func TestNewAvatars(t *testing.T) {
 			if got := storage.PublicURL(store, "u-00000000001/0123456789abcdef.png"); got != "https://app.example/storage/avatars/u-00000000001/0123456789abcdef.png" {
 				t.Errorf("%s: a picture is linked at %q", doc, got)
 			}
-			if got := newAvatars(store, image.New()); got == nil {
+			if got := newAvatars(store, image.New(), nil); got == nil {
 				t.Errorf("%s: newAvatars returned none, want an avatar service", doc)
 			}
 		}
@@ -145,5 +145,16 @@ func TestNewRefusesAnS3ClientForAvatarsThatCannotBeBuilt(t *testing.T) {
 	cfg.ConfigSvc = svc
 	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "avatars: s3: no S3 credentials configured") {
 		t.Fatalf("New = %v, want the avatars' S3 client refused", err)
+	}
+}
+
+// A running server's push and pictures keep their own guarded clients; only a
+// test's stand-ins are reached over the default transport.
+func TestOnlyATestReplacesTheOutsideClient(t *testing.T) {
+	if got := outsideClient(false); got != nil {
+		t.Errorf("a running server is given %v", got)
+	}
+	if got := outsideClient(true); got == nil || got.Transport != nil || got.Timeout == 0 {
+		t.Errorf("a test is given %+v", got)
 	}
 }

@@ -134,8 +134,12 @@ jobs:
           # The skipped ones read the source, and the other job runs them.
           go test ./internal/repository/base/ -skip TestSQLTextIsConstant
           go test ./internal/repository/accounts/ ./addon/addontest/
+          # Drops the packets of its own connections, which the runner's sudo allows.
+          AGENTRQ_TEST_DROP_PACKETS=1 go test -v -run 'TestPGADroppedConnection|TestPGAShortUserTimeout' ./internal/repository/postgres/
           # The server started in a test, as an add-on's tests start it.
           go test ./addon/servertest/
+          # Every signed-in route, by the person's id or the account's.
+          go test ./internal/handler/api/ -run TestEveryRouteWorksByThePersonOrTheAccount
         working-directory: backend
         env:
           AGENTRQ_TEST_POSTGRES_DSN: host=localhost port=5432 user=postgres password=postgres dbname=agentrq sslmode=disable

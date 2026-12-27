@@ -114,7 +114,7 @@ func TestAgentSessionStoreTurns(t *testing.T) {
 	if want := []agentlink.CutTurn{{TaskID: 101, StartedAt: at}, {TaskID: 102, StartedAt: at, CarryOns: 2, CarriedOnAt: at}}; err != nil || !slices.Equal(cut, want) {
 		t.Fatalf("CutTurns = %v, %v; want %v", cut, err, want)
 	}
-	repo.EXPECT().StartTaskAgentCarryOn(ctx, int64(102), memParent, memUser, 2, at).Return(true, nil)
+	repo.EXPECT().StartTaskAgentCarryOn(ctx, int64(102), memParent, memUser, at, 2, at).Return(true, nil)
 	if ok, err := s.StartCarryOn(ctx, cut[1], at); err != nil || !ok {
 		t.Fatalf("StartCarryOn = %v, %v; want it counted", ok, err)
 	}

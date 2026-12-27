@@ -427,12 +427,12 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 			}
 		}
 		for user, opens := range map[int64]bool{formerRoot: true, adaUser: false} {
-			ticket := must(tokens.CreateTerminalTicket(b62(user), strconv.FormatInt(rootSess, 10)))
+			ticket := must(tokens.CreateTerminalTicket(b62(user), b62(user), strconv.FormatInt(rootSess, 10)))
 			if got := dial("/api/v1/sessions/"+b62(rootSess)+"/terminal?ticket="+ticket, nil); (got == http.StatusSwitchingProtocols) != opens {
 				t.Errorf("a terminal ticket of %d is answered %d", user, got)
 			}
 		}
-		if got := dial("/api/v1/browser/connect?browser=b1&ticket="+must(tokens.CreateBrowserTicket(b62(formerRoot))), nil); got != http.StatusSwitchingProtocols {
+		if got := dial("/api/v1/browser/connect?browser=b1&ticket="+must(tokens.CreateBrowserTicket(b62(formerRoot), b62(formerRoot))), nil); got != http.StatusSwitchingProtocols {
 			t.Errorf("the browser's ticket is answered %d", got)
 		}
 	})

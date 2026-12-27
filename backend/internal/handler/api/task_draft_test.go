@@ -12,11 +12,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type mockCrudGetTask struct {
@@ -36,7 +38,7 @@ func getTaskBody(t *testing.T, draft *agentlink.DraftSnapshot) map[string]any {
 	app := fiber.New()
 	h := &handler{crud: &mockCrudGetTask{}, mcpManager: &fakeMCPManager{draft: draft}}
 	app.Get("/api/v1"+_routePathTask, func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.getTask()(c)
 	})
 	resp, err := app.Test(httptest.NewRequest(http.MethodGet,

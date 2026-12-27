@@ -44,6 +44,7 @@ type WorkspaceServer struct {
 	forks        ForkMerger
 	launcher     AgentLauncher
 	agents       AgentPresence
+	terminals    TerminalTexts
 	notifier     TaskNotifier
 	servers      WorkspaceServers
 	baseURL      string
@@ -203,11 +204,16 @@ const errSinceRequired err = "since is required: an RFC3339 time, like 2026-10-2
 // error goes to the log only.
 func errorResponse(err error) *mcp.CallToolResult {
 	err = dberr.Public(err, "[coremcp] a tool call failed in the database")
+	text := err.Error()
+	var ongoing *entity.OngoingTaskError
+	if errors.As(err, &ongoing) {
+		text = apiMapper.FromOngoingTaskErrorToToolText(ongoing)
+	}
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{
 			&mcp.TextContent{
-				Text: err.Error(),
+				Text: text,
 			},
 		},
 	}
@@ -613,6 +619,7 @@ func (s *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 	s.fillAgent(&res.Workspace, activity, time.Now())
+	res.Workspace.Agent.Terminal = s.agentTerminal(ctx, userID, res.Workspace.ID, 0, true)
 
 	b := apiMapper.FromGetWorkspaceResponseEntityToMCPResponse(res, s.workspaceMCPURL)
 	return textResponse(string(b)), nil, nil

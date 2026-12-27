@@ -186,6 +186,14 @@ func (c *controller) ListWorkspaces(ctx context.Context, req entity.ListWorkspac
 	return &entity.ListWorkspacesResponse{Workspaces: workspaces}, nil
 }
 
+// endSlackToken ends the token of the workspace's Slack link, which is about
+// to be deleted with it.
+func (c *controller) endSlackToken(ctx context.Context, workspaceID int64) {
+	if c.slackLinks != nil {
+		c.slackLinks.End(ctx, func(l entity.SlackLink) bool { return l.WorkspaceID == workspaceID })
+	}
+}
+
 func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorkspaceRequest) error {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	m, err := c.repository.GetWorkspace(ctx, req.ID, uid)
@@ -196,6 +204,7 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 		return err
 	}
 
+	c.endSlackToken(ctx, req.ID)
 	files, err := c.repository.DeleteWorkspace(ctx, req.ID, uid)
 	if err != nil {
 		return err
@@ -446,13 +455,14 @@ func (c *controller) UnarchiveWorkspace(ctx context.Context, req entity.Unarchiv
 	if err != nil {
 		return err
 	}
-	columns := []string{"ArchivedAt"}
+	updated := m
+	// Only an archive read here is cleared: one made since would be undone with
+	// no time recorded, and approvals from before it would still count.
 	if m.ArchivedAt != nil {
 		now := time.Now()
 		m.ArchivedAt, m.UnarchivedAt = nil, &now
-		columns = append(columns, "UnarchivedAt")
+		updated, err = c.repository.UpdateWorkspace(ctx, m, "ArchivedAt", "UnarchivedAt")
 	}
-	updated, err := c.repository.UpdateWorkspace(ctx, m, columns...)
 	if err == nil {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionWorkspaceUpdate,

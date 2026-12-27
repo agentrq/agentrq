@@ -132,6 +132,16 @@ kept 99 in 100 requests under half a second.
 server puts no time limit on that wait, so set one where you need it, at your
 proxy or load balancer. `/readyz` gives up after 2 seconds and answers `503`.
 
+**When the database moves**, as in a failover, open connections can be left with
+nothing at the other end. On Linux the server drops one after 30 seconds without
+an acknowledgement, and a request that was using it fails or takes another. A
+long query is not cut: its database still acknowledges. Set `tcp_user_timeout`
+(milliseconds, or with a unit) in the DSN to change the 30 seconds, or `0` for
+the system's own. The database is sent the value too, so a pooler such as
+PgBouncer has to be told to ignore it (`ignore_startup_parameters`).
+The same limit bounds connecting, however long `connect_timeout` is. Off Linux
+only `0` and a value under 30 seconds change what is waited.
+
 **When Postgres refuses a connection** (`sorry, too many clients already`), a
 request that needed a new one fails with `500`, and the server log names the
 reason. `/readyz` answers `503` only if it needed a new one too: with an idle
@@ -559,7 +569,7 @@ cp .env .env.backup
 - DDoS protection is on by default: more than 200 requests in a second blocks an address for a minute
 - Behind a proxy, set `AGENTRQ_TRUSTED_PROXIES` (see [Client addresses](#client-addresses))
 - Use firewall rules to restrict non-HTTP(S) traffic
-- Where outbound traffic must go through an HTTP proxy, set `HTTPS_PROXY` (and `HTTP_PROXY`, or `ALL_PROXY` for both) to its URL, `http://user:password@proxy:3128` with credentials, and `NO_PROXY` to the hosts reached directly. Every outbound call the server makes (sign-in providers, S3, Slack, push, certificates, Sentry, skill imports) takes that proxy. These are environment variables only, never stored in the database or shown on `/admin/config`; a proxy URL that cannot be used stops the server at start, and its password is never logged. Mail (SMTP) is not HTTP and is not proxied. On a cloud host that takes its credentials from the instance metadata service, add `169.254.169.254` (and `169.254.170.2` on ECS) to `NO_PROXY`, since a proxy cannot reach it.
+- Where outbound traffic must go through an HTTP proxy, set `HTTPS_PROXY` (and `HTTP_PROXY`, or `ALL_PROXY` for both) to its URL, `http://user:password@proxy:3128` with credentials, and `NO_PROXY` to the hosts reached directly. Every outbound call the server makes (sign-in providers, S3, Slack, push, certificates, Sentry, skill imports) takes that proxy. These are environment variables only, never stored in the database or shown on `/admin/config`; a proxy URL that cannot be used stops the server at start, and its password is never logged. Mail (SMTP) is not HTTP and is not proxied. Web push and sign-in pictures go to public addresses only, and no setting allows a push service on a private one. A name of theirs that the server cannot resolve is left to the proxy, so the proxy must refuse internal addresses. On a cloud host that takes its credentials from the instance metadata service, add `169.254.169.254` (and `169.254.170.2` on ECS) to `NO_PROXY`, since a proxy cannot reach it.
 
 ### 6. Regular Updates
 
@@ -796,14 +806,19 @@ gzip -c agentrq-hook-github_1.0.0.wasm | curl -s "$AGENTRQ_BASE_URL/admin/v1/hoo
 The admin chooses the license the server runs under, on the first admin page after
 signing in at `/admin`: until then every admin page opens that setup step, and the
 server runs under the GNU AGPLv3. It can be changed later on the Config page's License
-tab. A save takes effect at once on the instance that took it; the others take it when
-they restart.
+tab. A save takes effect at once on the instance that took it, and within a few seconds
+on the others; add-ons keep the key they started with until a restart.
 
 A licensed edition needs a key that holds. Once its key expires, every user sees a
 banner for 7 days, and then the server locks: users see a locked page, the API and
 agents' MCP calls are refused, and only the admin pages work. A key that is missing, not
 genuine, or for another host locks at once. Your data is kept, and saving a key that
 holds on the admin's License tab unlocks the server straight away.
+
+A server with more people than its key allows, after a key for fewer is saved or when two
+take the last place at once, warns everybody and removes nobody. The admin pages say how
+many there are and how many the key allows; only new accounts are refused until a key for
+more people is saved or accounts are removed.
 
 | Variable | Default | Description |
 |---|---|---|

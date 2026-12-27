@@ -116,7 +116,12 @@ func fromEntityAgentStateToView(p *entity.AgentState) *view.AgentState {
 	if p == nil {
 		return nil
 	}
+	var terminal *view.AgentTerminal
+	if t := p.Terminal; t != nil {
+		terminal = &view.AgentTerminal{Note: t.Note, Question: t.Question, LastScreen: t.LastScreen, LastScreenAt: t.LastScreenAt}
+	}
 	return &view.AgentState{
+		Terminal:       terminal,
 		State:          p.State,
 		PausedUntil:    p.PausedUntil,
 		MachineID:      p.MachineID,

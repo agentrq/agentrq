@@ -77,15 +77,18 @@ export function isEventStream(pathname) {
   return EVENT_STREAM.test(String(pathname ?? ''));
 }
 
+const TERMINAL_TEXT = /\/api\/v1\/workspaces\/[^/]+\/terminal-text$/;
+
 /**
  * Whether the service worker should keep this API response.
  *
  * Everything under `/api/` except the task reads the database owns, the
- * attachments that have a cache of their own, and the event streams.
+ * attachments that have a cache of their own, the event streams, and what a
+ * terminal showed, which can hold a secret and stays in the server's memory.
  */
 export function isCacheableApiRead(pathname) {
   const path = String(pathname ?? '');
-  return path.includes('/api/') && !isTaskRead(path) && !isAttachmentRequest(path) && !isEventStream(path);
+  return path.includes('/api/') && !isTaskRead(path) && !isAttachmentRequest(path) && !isEventStream(path) && !TERMINAL_TEXT.test(path);
 }
 
 /**

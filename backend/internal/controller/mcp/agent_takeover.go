@@ -162,7 +162,7 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 			if now := ps.cardNow(ctx, t.TaskID, m.ID); now.closedByTask() || now.Status != "" && now.Status != "pending" {
 				c = now
 			}
-			if !call.tried.IsZero() && c.AnsweredAt.Equal(call.tried) {
+			if !c.closedByTask() && call.unsavedAnswer(c.AnsweredAt) {
 				c.Status, c.Held = "pending", false // an answer from here that nobody has
 			}
 			return ps.takeCall(ctx, linkID, call, c, p, wait)

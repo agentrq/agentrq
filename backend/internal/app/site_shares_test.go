@@ -19,15 +19,19 @@ func TestBrowserTicketAuth(t *testing.T) {
 	authFn := browserTicketAuth(tokens)
 	user := monoflake.ID(7).String()
 
-	ticket, _ := tokens.CreateBrowserTicket(user)
-	if id, err := authFn(httptest.NewRequest("GET", "/api/v1/browser/connect?ticket="+ticket, nil)); id != 7 || err != nil {
-		t.Fatalf("auth = %d, %v", id, err)
+	ticket, _ := tokens.CreateBrowserTicket(user, user)
+	if person, account, err := authFn(httptest.NewRequest("GET", "/api/v1/browser/connect?ticket="+ticket, nil)); person != 7 || account != 7 || err != nil {
+		t.Fatalf("auth = %d on %d, %v", person, account, err)
+	}
+	other, _ := tokens.CreateBrowserTicket(user, monoflake.ID(9).String())
+	if person, account, err := authFn(httptest.NewRequest("GET", "/api/v1/browser/connect?ticket="+other, nil)); person != 7 || account != 9 || err != nil {
+		t.Fatalf("auth on another account = %d on %d, %v", person, account, err)
 	}
 
-	terminal, _ := tokens.CreateTerminalTicket(user, "500")
-	unreadable, _ := tokens.CreateBrowserTicket("")
+	terminal, _ := tokens.CreateTerminalTicket(user, user, "500")
+	unreadable, _ := tokens.CreateBrowserTicket("", "")
 	for name, q := range map[string]string{"none": "", "terminal ticket": terminal, "no subject": unreadable} {
-		if _, err := authFn(httptest.NewRequest("GET", "/api/v1/browser/connect?ticket="+q, nil)); err == nil {
+		if _, _, err := authFn(httptest.NewRequest("GET", "/api/v1/browser/connect?ticket="+q, nil)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

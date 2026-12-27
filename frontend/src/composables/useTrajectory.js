@@ -31,6 +31,7 @@ import {
   telemetryText,
   thoughtPreview,
 } from './useAgentTelemetry';
+import { visible } from './useToolInput';
 
 /**
  * The trajectory's categories, in the order they are shown.
@@ -436,6 +437,19 @@ export function useTrajectoryFollow(items, selectedId, { delay = FOLLOW_STEP_MS,
   return { following, setFollowing };
 }
 
+// An emoji with its joiners and selectors: a label keeps it whole.
+const EMOJI = /(\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?(?:\u200D\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?)*)/u;
+
+/** A value as its first line and how many follow, so no line reads as part of the one before. */
+export function firstLine(value, len = Infinity) {
+  const marked = String(value).replace(/\r\n/g, '\n').split(EMOJI).map((part, i) => (i % 2 ? part : visible(part))).join('');
+  // trimEnd, not /\s+$/, which takes time squared on a long run of spaces.
+  const lines = marked.replace(/^\s*\n/, '').trimEnd().split('\n');
+  const more = lines.length - 1;
+  const first = truncate(lines[0], len);
+  return more ? `${first} (and ${more.toLocaleString('en-US')} more line${more > 1 ? 's' : ''})` : first;
+}
+
 /** The input fields worth showing, most telling first. */
 const TOOL_INPUT_KEYS = ['command', 'file_path', 'filePath', 'path', 'url', 'query', 'pattern', 'description', 'prompt'];
 
@@ -450,12 +464,12 @@ function toolInputGist(inputPreview) {
   }
   if (parsed && typeof parsed === 'object') {
     for (const key of TOOL_INPUT_KEYS) {
-      if (typeof parsed[key] === 'string' && parsed[key]) return truncate(parsed[key], 80);
+      if (typeof parsed[key] === 'string' && parsed[key]) return firstLine(parsed[key], 80);
     }
     const first = Object.values(parsed).find((v) => typeof v === 'string' && v);
-    return first ? truncate(first, 80) : '';
+    return first ? firstLine(first, 80) : '';
   }
-  return truncate(inputPreview, 80);
+  return firstLine(inputPreview, 80);
 }
 
 /** "GetTask" and "get_task" both read "Get task". */
@@ -528,9 +542,9 @@ export function describeToolCall(call) {
   // A call the agent gave neither a name nor a kind is recorded as "Unknown
   // Tool", its title kept as the description: say the title, such as Kiro's
   // "Tool Load", rather than "Unknown tool: Tool Load".
-  if (raw === 'Unknown Tool' && call.description && call.description !== raw) return use(truncate(call.description, 80));
+  if (raw === 'Unknown Tool' && call.description && call.description !== raw) return use(firstLine(call.description, 80));
   // A description that only repeats the name says nothing more.
-  const gist = toolInputGist(call.inputPreview) || (call.description === raw ? '' : truncate(call.description, 80));
+  const gist = toolInputGist(call.inputPreview) || (call.description === raw ? '' : firstLine(call.description ?? '', 80));
 
   const mcp = /^mcp__(.+?)__(.+)$/.exec(raw);
   if (mcp) {

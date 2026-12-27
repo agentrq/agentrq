@@ -12,10 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // importProgressEvery is the most often an import's progress is written.
@@ -35,7 +37,7 @@ func (h *handler) importSkills() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		return answerImport(c, func(ctx context.Context, progress entity.ImportProgress) ([]byte, int) {
 			rq.Progress = progress
 			rs, err := h.crud.ImportSkills(ctx, *rq)

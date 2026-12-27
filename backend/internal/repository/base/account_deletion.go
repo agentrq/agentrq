@@ -81,6 +81,14 @@ func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Ti
 	})
 }
 
+func (r *repository) AccountDeleted(ctx context.Context, userID int64) (bool, error) {
+	_, err := r.deletion(ctx, userID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // ClearDeletedAccount deletes everything a deleted account owns but its row,
 // in one transaction, and answers what is left to undo outside the database;
 // its files are kept as DeletedFile rows. Again, it deletes what a request

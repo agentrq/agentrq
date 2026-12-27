@@ -12,12 +12,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery/recoverytest"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type panickingImport struct{ crud.Controller }
@@ -50,7 +52,7 @@ func TestAPanicInAnEventStreamEndsThatStream(t *testing.T) {
 	h := &handler{bus: eventbus.New(), crud: &errPathCrud{access: true}, authn: panickingWatch{}}
 	app := fiber.New()
 	app.Get("/workspaces/:id/events", func(c fiber.Ctx) error {
-		c.Locals("user_id", errPathUser)
+		signedin.Set(c, errPathUser, errPathUser)
 		return h.sseEvents()(c)
 	})
 	recoverytest.Want(t, "api: streaming a workspace's events", func() {

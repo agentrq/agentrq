@@ -62,6 +62,27 @@ test('every Allow stands beside what will run, and one too long has a way to the
   await page.screenshot({ path: test.info().outputPath('page.png') })
   await page.getByRole('button', { name: 'Allow Once' }).click()
   expect(await answered(), 'what the agent hears from the task page').toContain('"behavior":"allow"')
+  // A command of several lines keeps them, folded when it is long.
+  const script = [
+    '# remove the build, then test',
+    'rm -rf build',
+    '',
+    '\tnpm test',
+    ...Array.from({ length: 40 }, (_, i) => `echo ${i}`),
+    'echo "done" \'now\' `here`',
+  ].join('\n')
+  await asks('lines', 'Bash', 'Builds again', { command: script })
+  await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
+  const shown = page.getByTestId('approval-main').last()
+  await expect(shown).toContainText('… 31 more lines …')
+  const allow = page.getByRole('button', { name: 'Allow Once' }).last()
+  await expect(allow, 'no Allow for what has not been shown').toBeDisabled()
+  await page.getByTestId('approval-fold').last().click()
+  await expect.poll(() => shown.evaluate((el) => el.textContent)).toBe(script)
+  await expect(allow).toBeEnabled()
+  await page.screenshot({ path: test.info().outputPath('lines.png') })
+  await page.getByRole('button', { name: 'Deny' }).last().click()
+  expect(await answered(), 'what the agent hears of the command of several lines').toContain('"behavior":"deny"')
   stream.close()
   traffic.expectClean()
 })

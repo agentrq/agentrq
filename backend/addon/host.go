@@ -188,15 +188,16 @@ type HTTPOptions struct {
 	// zero is 30 seconds.
 	Timeout time.Duration
 	// AllowPrivateNetworks lets a request reach a private or special-use
-	// address. Loopback, the server's own addresses and link-local, where a
-	// cloud's metadata service answers, stay out of reach either way.
+	// address. Loopback, the server's own addresses, link-local and the other
+	// addresses of clouds' metadata services stay out of reach either way.
 	AllowPrivateNetworks bool
 }
 
 // Count is one occurrence of an add-on's telemetry action.
 type Count struct {
 	// Action is one of the add-on's Telemetry names.
-	Action      string
+	Action string
+	// UserID is the account it is counted for.
 	UserID      int64
 	WorkspaceID int64
 	// Actor is who did it, as in Event; system when empty.

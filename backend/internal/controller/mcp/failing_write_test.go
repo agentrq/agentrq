@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,6 +92,109 @@ func TestATurnTakenOverHearsNoAllowThatWasNotSaved(t *testing.T) {
 	}
 }
 
+// A second allow that fails does not have the first one, stored although its
+// write failed, taken for another's: the card waits again.
+func TestTwoUnsavedAllowsLeaveTheCardWaiting(t *testing.T) {
+	retrySoon(t)
+	ctx := context.Background()
+	m := newMoving(t)
+	m.ps.AttachAgentLink(lineLink{&fakeLink{id: lineID}})
+	m.asked(t)
+	var away atomic.Bool
+	away.Store(true)
+	m.writes("pending", func(write func() error) error {
+		if away.Load() {
+			return errNoDatabase
+		}
+		return write()
+	})
+	first := true
+	m.writes("allow", func(write func() error) error {
+		if first {
+			first = false
+			if err := write(); err != nil {
+				return err
+			}
+		}
+		return errNoDatabase
+	})
+	for range 2 {
+		if err := m.ps.SendPermissionVerdict(ctx, byID(42, lineRequest, "allow")); !errors.Is(err, entity.ErrAnswerNotSaved) {
+			t.Fatalf("answered %v", err)
+		}
+	}
+	away.Store(false)
+	eventually(t, "the card does not wait again", func() bool { return m.card(t, 5)["status"] == "pending" })
+}
+
+// A card its task closed stays closed, whatever answer it still carries.
+func TestAClosedCardOfAnUnsavedAllowStaysClosed(t *testing.T) {
+	retrySoon(t)
+	ctx := context.Background()
+	m := newMoving(t)
+	m.ps.AttachAgentLink(lineLink{&fakeLink{id: lineID}})
+	m.asked(t)
+	m.writes("pending", func(func() error) error { return errNoDatabase })
+	m.writes("allow", func(write func() error) error {
+		if err := write(); err != nil {
+			return err
+		}
+		return errNoDatabase
+	})
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, lineRequest, "allow")); !errors.Is(err, entity.ErrAnswerNotSaved) {
+		t.Fatalf("answered %v", err)
+	}
+	if err := m.ps.updateMessageMetadata(ctx, 42, 5, map[string]any{"status": "deny", messageMetadataClosed: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, b := m.ps.TakenRequest(ctx, lineID, m.turn, "s1:c1", lsCall, noWait); b != "deny" {
+		t.Errorf("the agent hears %q, want deny", b)
+	}
+}
+
+// A no that cannot be saved over an allow the card may still say is not taken
+// for given: the card would go on saying Allowed, for another server to act on.
+func TestANoThatCannotBeSavedOverAnUnsavedAllow(t *testing.T) {
+	retrySoon(t)
+	ctx := context.Background()
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(lineLink{link})
+	m.asked(t)
+	var away atomic.Bool
+	away.Store(true)
+	for _, status := range []string{"pending", "deny"} {
+		m.writes(status, func(write func() error) error {
+			if away.Load() {
+				return errNoDatabase
+			}
+			return write()
+		})
+	}
+	m.writes("allow", func(write func() error) error {
+		if err := write(); err != nil {
+			return err
+		}
+		return errNoDatabase
+	})
+	for _, answer := range []string{"allow", "deny"} {
+		if err := m.ps.SendPermissionVerdict(ctx, byID(42, lineRequest, answer)); !errors.Is(err, entity.ErrAnswerNotSaved) {
+			t.Fatalf("%s answered %v", answer, err)
+		}
+	}
+	if told := link.told(); len(told) != 0 {
+		t.Fatalf("the agent heard %q", told)
+	}
+	away.Store(false)
+	eventually(t, "the card does not wait again", func() bool { return m.card(t, 5)["status"] == "pending" })
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, lineRequest, "deny")); err != nil {
+		t.Fatal(err)
+	}
+	if told := link.told(); !slices.Equal(told, []string{lineRequest + "=deny"}) {
+		t.Errorf("the agent heard %q", told)
+	}
+}
+
 // A card that cannot be put back to waiting is put back later, and until then
 // its answer is not taken for another server's.
 func TestACardThatCannotWaitAgainYet(t *testing.T) {
@@ -131,7 +235,7 @@ func TestTakingBackOnlyWhatWasGivenHere(t *testing.T) {
 	m.line()
 	m.asked(t)
 	call := m.ps.callsWhere(func(*permissionCall) bool { return true })[0]
-	call.tried = time.Now()
+	call.tried = []time.Time{time.Now()}
 	_ = m.ps.updateMessageMetadata(context.Background(), 42, 5, map[string]any{"status": "allow", messageMetadataAnswered: time.Now().Add(time.Second)})
 	m.mu.Lock()
 	m.readErr = errNoDatabase
@@ -144,7 +248,7 @@ func TestTakingBackOnlyWhatWasGivenHere(t *testing.T) {
 	eventually(t, "still trying", func() bool {
 		call.lock(nil)
 		defer call.unlock()
-		return call.tried.IsZero()
+		return len(call.tried) == 0
 	})
 	if md := m.card(t, 5); md["status"] != "allow" {
 		t.Errorf("the card is %v", md)

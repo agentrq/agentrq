@@ -78,8 +78,9 @@
       <div data-test="admin-surface" :class="['h-full min-w-0 min-h-0 md:rounded-sm page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar', fill ? 'overflow-hidden' : 'overflow-y-auto']">
         <!-- Phones keep clear of the floating Menu button at the bottom. -->
         <div :class="['px-2 pt-4 md:p-4 h-full min-h-0 flex flex-col', fill ? 'pb-14' : 'pb-6']">
-          <!-- A licensed edition whose key does not hold, on every admin page. -->
-          <div v-if="licenseProblem" data-test="admin-license-banner" class="px-4 mb-4 shrink-0">
+          <!-- A licensed edition whose key does not hold, or with more accounts
+               than it allows, on every admin page. -->
+          <div v-if="!licenseShown && (licenseProblem || overLicense(license))" data-test="admin-license-banner" class="px-4 mb-4 shrink-0">
             <router-link to="/admin/config"><LicenseStatusNote :status="license" /></router-link>
           </div>
           <slot />
@@ -93,6 +94,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import LicenseStatusNote from './LicenseStatusNote.vue'
+import { overLicense } from '../utils/license'
 import { adminPagesOn, bundledAdminPages, readAdminSession } from '../addOnRegistry'
 import { adminLogout, fetchAdminLicense } from '../api'
 
@@ -106,6 +108,8 @@ const ADMIN_PAGES = [
 defineProps({
   /** The page fills the surface and scrolls its own parts. */
   fill: { type: Boolean, default: false },
+  /** The page says how the license stands itself: never said twice. */
+  licenseShown: { type: Boolean, default: false },
 })
 
 // The add-ons' come last, so none of the others moves once they are read.

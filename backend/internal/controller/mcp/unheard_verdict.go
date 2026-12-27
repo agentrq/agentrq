@@ -194,8 +194,8 @@ func (ps *WorkspaceServer) keepUnheard(v *unheardVerdict) {
 
 // keepAnswer is keepUnheard for a native agent's question, nil for one that was
 // answered before: a second answer must not take the first one's place.
-func (ps *WorkspaceServer) keepAnswer(requestID string, q askedQuestion, action string) *unheardVerdict {
-	v := &unheardVerdict{sessID: q.link, requestID: requestID, taskID: q.taskID, cardID: q.cardID, given: action, at: time.Now(), card: action, held: true, behavior: action, wrote: action}
+func (ps *WorkspaceServer) keepAnswer(requestID string, q askedQuestion, action string, at time.Time) *unheardVerdict {
+	v := &unheardVerdict{sessID: q.link, requestID: requestID, taskID: q.taskID, cardID: q.cardID, given: action, at: at, card: action, held: true, behavior: action, wrote: action}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	if slices.ContainsFunc(ps.unheard, func(o *unheardVerdict) bool { return o.sessID == v.sessID && o.requestID == requestID }) {
@@ -527,7 +527,7 @@ func (v *unheardVerdict) refused() bool { return permits(v.given) && !permits(v.
 // task since: one write, as a close may come at the same moment.
 func (ps *WorkspaceServer) sayTold(ctx context.Context, v *unheardVerdict, refused bool) {
 	update := map[string]any{messageMetadataHeld: nil, messageMetadataAnswered: nil}
-	if !v.at.IsZero() {
+	if !v.at.IsZero() && nativeRequest(v.requestID) { // only a native turn gives it again
 		update[messageMetadataHad] = v.at
 	}
 	switch {

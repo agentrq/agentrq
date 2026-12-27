@@ -152,20 +152,24 @@ type Host struct {
 	// edition checks its key too. Like LicenseKey, it is read when the
 	// add-on is built: a change reaches the add-on at the next start.
 	LicenseEdition string
-	// UserID is the signed-in user's id, in a request to one of the add-on's
-	// routes.
-	UserID func(c fiber.Ctx) string
+	// PersonID is who is signed in, and AccountID the account whose things
+	// they work on, base62, in a request to one of the add-on's routes. Today
+	// both are the same id; an add-on can let several people work in one
+	// account. What is the person's own, and who did something, goes by
+	// PersonID; every other read and write by AccountID.
+	PersonID  func(c fiber.Ctx) string
+	AccountID func(c fiber.Ctx) string
 	// Identity is who is signed in, in a request to one of the add-on's
 	// Parts.Routes, with the organization Authn.Authenticate answered.
 	Identity func(c fiber.Ctx) Identity
 	// SignIn is for the add-on whose Parts.Authn signs people in: the
 	// sessions, state and redirect checks the server keeps.
 	SignIn SignIn
-	// CanOpenWorkspace is nil when the user may open the workspace, by the
+	// CanOpenWorkspace is nil when the account may open the workspace, by the
 	// check the server's own routes make, and an error when not, which a
 	// route answers as not found. A route that takes a workspace id makes it
 	// before it reads or writes anything of that workspace's.
-	CanOpenWorkspace func(ctx context.Context, userID string, workspaceID int64) error
+	CanOpenWorkspace func(ctx context.Context, accountID string, workspaceID int64) error
 	// Authorize asks what Authz answers, for a request that names more
 	// objects than its path does; true without an add-on that has Authz.
 	Authorize func(ctx context.Context, r AuthzRequest) (bool, error)
@@ -272,9 +276,10 @@ type Host struct {
 	Seal func(plain string) (string, error)
 	Open func(sealed string) (string, error)
 	// HTTPClient is a client for URLs an account chose. It dials only an
-	// address it checked: never loopback, the server's own addresses or
-	// link-local and, unless allowed, no private or special-use one. It goes
-	// through the proxy the environment names, and follows no redirect.
+	// address it checked: never loopback, the server's own addresses, link-local
+	// or a cloud's metadata service and, unless allowed, no private or
+	// special-use one. It goes through the proxy the environment names, and
+	// follows no redirect.
 	// Make one and reuse it: each has its own pool of connections.
 	HTTPClient func(o HTTPOptions) *http.Client
 	// DataDir is a folder of the add-on's own on the server's disk, there
@@ -391,8 +396,9 @@ type Parts struct {
 	Routes func(r fiber.Router)
 	// AdminRoutes registers routes for the add-on's pages of the admin pages,
 	// on a router at /admin/v1/addons/<Name> that only a signed-in admin
-	// reaches. An admin is no account: Host.UserID is the admin's id there,
-	// never one to read an account's rows by, and Host.Audit names the admin.
+	// reaches. An admin is no account: Host.PersonID is the admin's id there,
+	// never one to read an account's rows by, Host.AccountID is empty, and
+	// Host.Audit names the admin.
 	AdminRoutes func(r fiber.Router)
 	// Accounts keeps the server's accounts but root's; without it only root
 	// has one. One add-on's alone: the server refuses to start with two.

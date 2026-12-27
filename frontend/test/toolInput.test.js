@@ -11,7 +11,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { cutInput, readToolInput, visible } from '../src/composables/useToolInput'
+import { copyOfInput, cutInput, readToolInput, visible } from '../src/composables/useToolInput'
 
 const { cases, cuts } = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../backend/internal/service/toolinput/testdata/cases.json'), 'utf-8'))
 const join = (parts) => parts.map(([s, n]) => s.repeat(n)).join('')
@@ -31,6 +31,10 @@ describe('what a permission card asks to run', () => {
     expect(readToolInput({ toolName: 'x'.repeat(200), inputPreview: '{"a":1}' })).toMatchObject({ whole: false, sent: true })
     expect(readToolInput({ toolName: 'Bash', inputPreview: '{"command":"l' })).toMatchObject({ whole: false, sent: false })
   })
+
+  it('copies the command of an input that starts with a space', () => {
+    expect(copyOfInput(' \n{"command":"pwd"}')).toBe('pwd');
+  });
 
   it('shows what cannot be seen', () => {
     expect(visible('a\u200bb\n')).toBe('a⟨U+200B⟩b\n')

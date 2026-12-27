@@ -215,7 +215,7 @@ func viewerWithDaemon(t *testing.T, daemon Conn) (*httptest.Server, *Relay, chan
 	attached, detached := make(chan struct{}, 1), make(chan struct{}, 1)
 	h := &ViewerHandler{
 		Relay:     relay,
-		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3, ViewerName: "Ada"}},
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3, ViewerName: "Ada"}},
 		SessionID: func(*http.Request) uint64 { return 7 },
 		OnAttach:  func(*http.Request, uint64, Attachment) { attached <- struct{}{} },
 		OnDetach:  func(*http.Request, uint64, Attachment) { detached <- struct{}{} },

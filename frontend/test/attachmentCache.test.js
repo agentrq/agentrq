@@ -79,6 +79,11 @@ describe('isCacheableApiRead', () => {
     expect(isCacheableApiRead(attachment)).toBe(false)
   })
 
+  it('never keeps what a terminal showed', () => {
+    // It can hold a secret, and is kept in the server's memory alone.
+    expect(isCacheableApiRead('/api/v1/workspaces/ws1/terminal-text')).toBe(false)
+  })
+
   it('leaves the event streams to the network', () => {
     // An open stream held by the worker stops a new version activating.
     expect(isCacheableApiRead('/api/v1/events/stream')).toBe(false)

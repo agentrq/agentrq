@@ -225,6 +225,7 @@ type WorkspaceServer struct {
 	elicitationsMu    sync.Mutex
 	elicitations      map[string]chan elicitationResponse // requestID -> channel the waiting elicit tool call blocks on
 	questions         map[string]askedQuestion            // where each one's card is, once it has one
+	answered          map[string]bool                     // those that took an answer, which may be read already
 	metadataMu        sync.RWMutex
 	icon              string
 	name              string
@@ -270,6 +271,7 @@ type WorkspaceServer struct {
 	// agent later is prepared afresh.
 	preparedTaskIDsMu sync.Mutex
 	preparedTaskIDs   map[int64]struct{}
+	getEvent          GetEventFunc
 
 	// lastOfferedTaskID is the pending task the previous tick handed over, so
 	// the next one can move on to a different one. Without it every tick
@@ -405,7 +407,8 @@ type elicitationResponse struct {
 	Content map[string]any `json:"content,omitempty"`
 	// Reason is why a question was cancelled with its task: read as a person
 	// who did not answer, the agent would reopen the task to ask again.
-	Reason string `json:"reason,omitempty"`
+	Reason string    `json:"reason,omitempty"`
+	at     time.Time // when it was given
 }
 
 // cancelledWith is the answer to a question whose task was closed: how is
@@ -771,7 +774,7 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 			}
 		}
 
-		zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("session_id", svclog.Mark(sessID)).Bool("sse", isSSE).Msg("MCP request")
+		zlog.Debug().Str("method", r.Method).Str("path", svclog.Path(r.URL.Path)).Str("session_id", svclog.Mark(sessID)).Bool("sse", isSSE).Msg("MCP request")
 		ps.streamServer.ServeHTTP(w, r)
 	})
 }
@@ -1233,17 +1236,15 @@ func (ps *WorkspaceServer) pingSessions(ttl, timeout time.Duration) {
 			defer recovery.Log("mcp: pinging a session")
 			stream := sess.PushStream()
 			if err := sess.Reach(context.Background(), timeout); err != nil {
-				if sess.PushStream() != stream {
-					return // the client is back on another
-				}
 				errStr := err.Error()
 				// Treat timeout, stream closed, or already closed as reasons to evict
 				if errors.Is(err, context.DeadlineExceeded) ||
 					strings.Contains(errStr, "stream not connected") ||
 					strings.Contains(errStr, "already closed") {
-					zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP session unhealthy; evicting from registry")
-					_ = sess.Close()
-				} else {
+					if sess.CloseUnlessBack(stream) {
+						zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP session unhealthy; evicted from registry")
+					}
+				} else if sess.PushStream() == stream {
 					zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP ping error")
 				}
 			}
@@ -1564,13 +1565,19 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		// The ID is part of the push because a task body can instruct the
 		// agent to quote it back when publishing an event, and this path
 		// is how workflow-step tasks are delivered.
+		followUps := ps.followUpBlock(context.Background(), nextTask)
 		msg := "Next assigned task:\n" + taskIDLine(nextTask) + taskinstruction.Start(monoflake.ID(nextTask.ID).String()) +
-			ps.followUpBlock(context.Background(), nextTask) +
+			followUps +
 			"\nDetails: " + ps.AgentTaskBody(context.Background(), nextTask.ID, nextTask.AgentNoteID, nextTask.Body)
 		if atts := formatAttachments(nextTask.Attachments); atts != "" {
 			msg += "\n" + atts
 		}
-		ps.SendChannelNotification(context.Background(), nextTask.ID, msg, nextTask.Attachments...)
+		step, whole := ps.eventStep(context.Background(), nextTask)
+		ctx := context.Background()
+		if whole {
+			ctx = agentlink.WithTaskOffer(ctx, followUps+nextTask.Body)
+		}
+		ps.SendChannelNotification(ctx, nextTask.ID, msg+step, nextTask.Attachments...)
 		return nextTask.ID
 	}
 	return 0
@@ -2210,6 +2217,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 		ps.elicitationsMu.Lock()
 		delete(ps.elicitations, requestID)
 		delete(ps.questions, requestID)
+		delete(ps.answered, requestID)
 		ps.elicitationsMu.Unlock()
 	}()
 
@@ -2251,7 +2259,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	select {
 	case resp := <-ch:
 		if msgID != 0 {
-			given := time.Now()
+			given := resp.at
 			// Persist the human's answer alongside the resolved status so the
 			// chat and history views can still show what was actually submitted,
 			// not just that the request was resolved.
@@ -2261,7 +2269,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 			}
 			kept := link != "" && resp.Action != "cancel"
 			if kept && ps.unheardBy(link, requestID) == nil { // given before the question was placed
-				ps.keepAnswer(requestID, question, resp.Action)
+				ps.keepAnswer(requestID, question, resp.Action, resp.at)
 			}
 			if v := ps.unheardBy(link, requestID); kept && v != nil {
 				given = v.at
@@ -2367,21 +2375,44 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 	// Listed before the agent's side takes it, so that a Stop right after it
 	// finds it.
 	var v *unheardVerdict
+	at := time.Now()
 	if q.link != "" && action != "cancel" {
-		v = ps.keepAnswer(requestID, q, action)
+		v = ps.keepAnswer(requestID, q, action, at)
 	}
 	if q.link != "" && action != "cancel" && v == nil {
 		return ErrAnsweredBefore
 	}
-	select {
-	case ch <- elicitationResponse{Action: action, Content: content}:
-	default:
+	if !ps.deliverAnswer(requestID, ch, elicitationResponse{Action: action, Content: content, at: at}) {
 		ps.forgetVerdicts(func(o *unheardVerdict) bool { return o == v })
 		if action != "cancel" {
 			return ErrAnsweredBefore
 		}
 	}
 	return nil
+}
+
+// deliverAnswer hands resp to whoever waits on ch for a question, false for
+// one that took an answer already: read off ch, that one leaves room. A
+// dismissal only needs the room.
+func (ps *WorkspaceServer) deliverAnswer(requestID string, ch chan elicitationResponse, resp elicitationResponse) bool {
+	ps.elicitationsMu.Lock()
+	defer ps.elicitationsMu.Unlock()
+	if resp.Action != "cancel" && ps.answered[requestID] {
+		return false
+	}
+	select {
+	case ch <- resp:
+	default:
+		return false
+	}
+	// One nobody waits on any more has nothing left to take it from.
+	if _, waiting := ps.elicitations[requestID]; waiting && resp.Action != "cancel" {
+		if ps.answered == nil {
+			ps.answered = make(map[string]bool)
+		}
+		ps.answered[requestID] = true
+	}
+	return true
 }
 
 // currentWorkflowRun reports the workflow run the publishing task belongs to,

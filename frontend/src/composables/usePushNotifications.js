@@ -65,7 +65,7 @@ async function getBrowserSubscription() {
 async function saveSubscription(subscription, workspaceId) {
   const key = subscription.getKey('p256dh')
   const auth = subscription.getKey('auth')
-  await fetch(`${API_BASE_URL}/push/subscribe`, {
+  const res = await fetch(`${API_BASE_URL}/push/subscribe`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -77,6 +77,8 @@ async function saveSubscription(subscription, workspaceId) {
       workspaceId: workspaceId || '',
     }),
   })
+  // A refused subscription gets no notification, so it is not shown as on.
+  if (!res.ok) throw new Error(`push subscription refused: ${res.status}`)
 }
 
 async function deleteSubscription(endpoint) {

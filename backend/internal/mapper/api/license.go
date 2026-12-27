@@ -7,15 +7,22 @@ package api
 import (
 	"encoding/json"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 )
 
-// FromLicenseStateToHTTPResponse renders the license's state for the admin.
-func FromLicenseStateToHTTPResponse(s license.State) []byte {
+// FromLicenseStateToHTTPResponse renders the license's state for the admin,
+// with the number of accounts where the key in force limits them.
+func FromLicenseStateToHTTPResponse(s license.State, seats entity.LicenseSeats) []byte {
 	out := view.LicenseStatus{
 		Edition: string(s.Edition), SetupRequired: s.Edition == license.Unset,
 		Status: string(s.Status), Reason: s.Reason, Locked: s.Locked,
+	}
+	// The seats and the state are read apart, so a key saved between the two
+	// may limit only one of them.
+	if seats.Max > 0 && s.Key != nil && s.Key.Limits.MaxUsers > 0 {
+		out.Accounts = &seats.Accounts
 	}
 	if !s.Locked && !s.GraceEnds.IsZero() {
 		t := s.GraceEnds.UTC()

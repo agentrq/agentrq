@@ -34,7 +34,7 @@ func TestCountTerminalViewCarriesTheAttachThrough(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &stubTerminalCounter{}
-			at := machine.Attachment{MachineID: 11, UserID: 3, WorkspaceID: 70, ViewerName: "Ada"}
+			at := machine.Attachment{MachineID: 11, PersonID: 4, AccountID: 3, WorkspaceID: 70, ViewerName: "Ada"}
 
 			countTerminalView(rec, tc.open)(httptest.NewRequest(http.MethodGet, "/x", nil), 500, at)
 
