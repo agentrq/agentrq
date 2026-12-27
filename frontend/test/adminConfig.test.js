@@ -524,9 +524,46 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-panel').scrollTop, 'from its heading').toBe(0)
     expect(q(el, 'config-smtp.host')).not.toBeNull()
 
+    // Esc on a find: the menu, and on with the search.
+    await type(search, 'smtp')
+    await press('ArrowDown', search)
+    await press('Escape')
+    expect(menu.style.display).toBe('')
+    expect(document.activeElement).toBe(search)
+
     // A tab with no settings of its own is found by its name.
     await type(search, 'history')
     expect(results()[0][2]).toBe('history')
+  })
+
+  it('finds what has exactly that name first, though SSL and its S3 stand before it', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), { key: 's3', value: { bucket: 'b' } }] }, 200]] })
+    const el = await mount()
+    const first = async (words) => {
+      await type(q(el, 'list-search'), words)
+      return q(el, 'config-result').children[2].textContent
+    }
+    expect(await first('S3')).toBe('s3')
+    expect(await first('s3.bucket')).toBe('s3.bucket')
+  })
+
+  it('goes to the panel for a switch the environment holds on, which takes no focus', async () => {
+    const held = { key: 'held', value: { enabled: false }, addon: { name: 'held', enabledEnv: 'AGENTRQ_HELD_ENABLED' } }
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), held] }, 200]] })
+    const el = await mount()
+    await type(q(el, 'list-search'), 'held.enabled')
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    try {
+      q(el, 'config-result').click()
+      await settle()
+      await nextTick()
+    } finally {
+      delete Element.prototype.scrollIntoView
+    }
+    expect(q(el, 'config-held.enabled').disabled).toBe(true)
+    expect(scrolled.mock.contexts).toContain(q(el, 'config-held.enabled'))
+    expect(document.activeElement).toBe(q(el, 'config-panel'))
   })
 
   it('reads lists and numbers back, and resets an edit', async () => {
