@@ -9,6 +9,7 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/bootclock"
 )
 
 // stamp is a moment on two clocks: Go's, which stands still while the machine
@@ -22,7 +23,7 @@ type stamp struct {
 func (ms *membership) now() stamp {
 	boot := ms.boot
 	if boot == nil {
-		boot = sinceBoot
+		boot = bootclock.Since
 	}
 	return stamp{time.Now(), boot()}
 }

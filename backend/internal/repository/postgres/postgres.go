@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
@@ -57,10 +59,22 @@ const ErrDisabled err = "postgres repository is not enabled"
 
 var (
 	openDB = func(dsn string) (*gorm.DB, error) {
-		return gorm.Open(postgres.New(postgres.Config{DSN: dsn}), dbconn.GormConfig())
+		return gorm.Open(postgres.New(postgres.Config{DSN: dsn, OptionOpenDB: []stdlib.OptionOpenDB{stdlib.OptionBeforeConnect(boundConnect)}}), dbconn.GormConfig())
 	}
 	sleep = time.Sleep
+
+	// connectTimeout is how long one connection may take, unless the DSN sets
+	// its own connect_timeout. A pool dials with no deadline and one at a
+	// time, so one dial never answered would block every later one.
+	connectTimeout = 10 * time.Second
 )
+
+func boundConnect(_ context.Context, c *pgx.ConnConfig) error {
+	if c.ConnectTimeout == 0 {
+		c.ConnectTimeout = connectTimeout
+	}
+	return nil
+}
 
 func New(p Params) (dbconn.DBConn, error) {
 	var cfg postgresConfig

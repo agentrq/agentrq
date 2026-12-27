@@ -64,7 +64,8 @@ postgres:
   # AGENTRQ_POSTGRES_SSL_MODE: disable (the default), require (TLS, any
   # certificate), verify-ca or verify-full (TLS, and the certificate checked
   # against the CA file AGENTRQ_POSTGRES_SSL_ROOT_CERT, or the system's CAs
-  # when it is empty).
+  # when it is empty). A connection not made in 10 s is given up, unless the
+  # DSN sets connect_timeout.
   dsn: "host=${AGENTRQ_POSTGRES_HOST:localhost} user=${AGENTRQ_POSTGRES_USER:postgres} password=${AGENTRQ_POSTGRES_PASSWORD:postgres} dbname=${AGENTRQ_POSTGRES_DBNAME:agentrq} port=${AGENTRQ_POSTGRES_PORT:5432} sslmode=${AGENTRQ_POSTGRES_SSL_MODE:disable} sslrootcert='${AGENTRQ_POSTGRES_SSL_ROOT_CERT:}' TimeZone=UTC"
   # The connection pool of one server: docs/SETUP_PRODUCTION.md says how to
   # size it against the database's limit. maxOpenConns is 100 unless set;
@@ -300,9 +301,10 @@ cluster:
 # Postgres instead, so every host runs the same config. The lease is renewed
 # every 3 s and lapses after 30 s; a restart of the same host (by
 # cluster.instanceId, else the host name) gets its number back, and another
-# host reuses one only 10 minutes after it lapsed. An instance that loses its
-# lease, or cannot renew it for 25 s, stops minting ids and exits, as another
-# may then hold the number. With all 1023 held, a new instance does not
+# host reuses one only 10 minutes after it lapsed. An instance that cannot
+# renew its lease for 25 s takes nothing until it can, and exits after 10
+# minutes; one whose number another holds exits at once. With all 1023 held,
+# a new instance does not
 # start. A set number is registered too, and refused while another live
 # instance holds it; leasing never takes it.
 idgen:

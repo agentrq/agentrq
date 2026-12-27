@@ -160,6 +160,7 @@ type WorkspaceServer struct {
 	waiting              WaitingMessages
 	confirmingMu         sync.Mutex
 	confirming           map[string]*confirming // by session id
+	pushing              map[int64]int          // the messages being written now, under confirmingMu
 	unheard              []*unheardVerdict      // answers the client may not have; guarded by confirmingMu
 	handOverMu           sync.Mutex             // one hand-over at a time, or two would give a message twice
 	away                 map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
@@ -717,6 +718,21 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 
 		sessID := r.Header.Get("Mcp-Session-Id")
 
+		// A removed server's push streams end with it: nothing is sent on one
+		// again, and its agent reconnects to the server built in its place.
+		if r.Method == http.MethodGet && ps.done != nil {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			recovery.Go("ending a removed server's push stream", func() {
+				select {
+				case <-ps.done:
+					cancel()
+				case <-ctx.Done():
+				}
+			})
+			r = r.WithContext(ctx)
+		}
+
 		// Track agent connection status
 		isSSE := r.Header.Get("Accept") == "text/event-stream"
 		if isSSE {
@@ -726,15 +742,17 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 			// snapshot is still worth serving.
 			ps.addStreamingSession(sessID)
 			ps.setStreamToken(sessID, bearerToken(r))
-			ps.refreshConnected()
-			if count == 1 {
-				ps.emitTelemetry(r.Context(), ActionMCPConnect, "connect", clientIdentityFromHTTPRequest(r))
-			}
+			// Before anything that can panic, as a refused id does: the
+			// count would otherwise never come back down.
 			defer func() {
 				ps.removeStreamingSession(sessID)
 				ps.agentConnections.Add(-1)
 				ps.refreshConnected()
 			}()
+			ps.refreshConnected()
+			if count == 1 {
+				ps.emitTelemetry(r.Context(), ActionMCPConnect, "connect", clientIdentityFromHTTPRequest(r))
+			}
 		}
 
 		zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("session_id", svclog.Mark(sessID)).Bool("sse", isSSE).Msg("MCP request")
@@ -775,6 +793,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	if ps.handOverWith(ctx, taskID) {
 		return
 	}
+	defer ps.pushes(agentlink.MessagesOf(ctx))()
 	zlog.Debug().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Msg("send MCP channel notification")
 
 	// A task that names its agent goes to that agent alone, never to another

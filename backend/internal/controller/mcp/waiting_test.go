@@ -240,11 +240,27 @@ func (c *client) quiet(t *testing.T, n int) {
 func TestAMessageWaitsUntilThePingAfterItIsAnswered(t *testing.T) {
 	r := newWaitingRig(t)
 	c, _ := r.connect(t, true)
+	time.Sleep(60 * time.Millisecond) // the stream's own hand-over is over
 	r.rows.add(waitedTask, 1)
 	r.push(1)
 	r.rows.waitsFor(t)
 	r.ps.HandOver(context.Background(), r.rows.tasks)
 	c.quiet(t, 1)
+}
+
+// One that is still being written, however long that takes, is on its way.
+func TestAMessageBeingWrittenIsNotHandedOver(t *testing.T) {
+	r := newWaitingRig(t)
+	c, _ := r.connect(t, true)
+	time.Sleep(60 * time.Millisecond)
+	r.rows.add(waitedTask, 1)
+	first, second := r.ps.pushes([]int64{1}), r.ps.pushes([]int64{1})
+	first()
+	r.ps.HandOver(context.Background(), r.rows.tasks)
+	c.quiet(t, 0)
+	second() // and it was not written
+	r.ps.HandOver(context.Background(), r.rows.tasks)
+	c.waitPushes(t, 1)
 }
 
 // What was sent while no stream was open is given as one is, once, in order.
@@ -472,10 +488,11 @@ func TestHandOver(t *testing.T) {
 		r := newWaitingRig(t)
 		r.rows.add(waitedTask, 1)
 		l := link(t, r)
-		if l.mu.Lock(); len(l.tasks) != 1 {
-			t.Errorf("pushed %q", l.tasks)
+		for deadline := time.Now().Add(5 * time.Second); len(l.got()) != 1; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("pushed %q", l.got())
+			}
 		}
-		l.mu.Unlock()
 	})
 }
 

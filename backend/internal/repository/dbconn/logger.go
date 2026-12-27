@@ -74,7 +74,9 @@ func (l gormLogger) Trace(ctx context.Context, begin time.Time, fc func() (strin
 	var msg string
 	failed := false
 	switch {
-	case err != nil && l.level >= logger.Error && !errors.Is(err, gorm.ErrRecordNotFound):
+	// A refused statement was never sent: the lapse is logged once, by the
+	// node lease.
+	case err != nil && l.level >= logger.Error && !errors.Is(err, gorm.ErrRecordNotFound) && !errors.Is(err, ErrRefused):
 		ev, msg, failed = zlog.Error().Err(err), "query failed", true
 	case elapsed > slowQuery && l.level >= logger.Warn:
 		ev, msg = zlog.Warn(), "slow query"
