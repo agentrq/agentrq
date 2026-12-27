@@ -3243,10 +3243,11 @@ func (r *repository) ListTaskPreviews(ctx context.Context, userID int64, perWork
 // ── Push Subscriptions ──────────────────────────────────────────────────────────
 
 func (r *repository) SavePushSubscription(ctx context.Context, sub model.PushSubscription) error {
-	return r.conn(ctx).
-		Where(model.PushSubscription{Endpoint: sub.Endpoint, WorkspaceID: sub.WorkspaceID}).
-		Assign(sub).
-		FirstOrCreate(&sub).Error
+	// A browser that subscribes again has its row replaced, id included.
+	return r.conn(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "workspace_id"}, {Name: "endpoint"}},
+		DoUpdates: clause.AssignmentColumns([]string{"id", "user_id", "p256dh", "auth", "user_agent", "types"}),
+	}).Create(&sub).Error
 }
 
 func (r *repository) DeletePushSubscription(ctx context.Context, userID int64, endpoint string) error {

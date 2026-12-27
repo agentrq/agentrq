@@ -288,6 +288,11 @@ func TestAProxyResolvesWhatThisMachineCannot(t *testing.T) {
 		"a name with no dot":            {"intranet", proxied, true, ""},
 		"under localhost":               {"api.localhost", proxied, true, ""},
 		"a short form of an address":    {"127.1", proxied, true, ""},
+		"one in hex":                    {"0xa.0x0.0x0.0x1", proxied, true, ""},
+		"one ending in hex":             {"10.0.0.0x1", proxied, true, ""},
+		"a network's own name":          {"wiki.corp.internal", proxied, true, ""},
+		"one of a home":                 {"nas.home.arpa.", proxied, true, ""},
+		"a name of digits and letters":  {"push.123.xn--p1ai", proxied, true, "proxy.example:3128"},
 	} {
 		dialed := ""
 		d := &guardedDialer{

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -126,14 +127,17 @@ func (d *guardedDialer) dialWithin(ctx context.Context, limit time.Duration, net
 }
 
 // PublicName is a host name that can be one outside this machine's network: it
-// has a dot, is not under localhost, and does not end in a number, as a short
-// form of an address does.
+// has a dot, is not under a name kept for a network's own, and ends in no
+// number, decimal or hex, as a short form of an address does.
 func PublicName(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	last := host[strings.LastIndex(host, ".")+1:]
-	return strings.Contains(host, ".") && last != "localhost" &&
-		strings.ContainsFunc(last, func(r rune) bool { return r >= 'a' && r <= 'z' })
+	return strings.Contains(host, ".") && last != "" && last[0] >= 'a' && last[0] <= 'z' &&
+		!slices.Contains(privateSuffixes, last) && !strings.HasSuffix(host, ".home.arpa")
 }
+
+// privateSuffixes are the last labels no name outside a network has.
+var privateSuffixes = []string{"localhost", "local", "internal", "lan"}
 
 // IsLoopback is an address on the server's own machine, which a URL an
 // account chose may never reach, private networks allowed or not: it would
