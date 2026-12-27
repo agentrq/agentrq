@@ -545,7 +545,7 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 	turnCtx, stopTurn := context.WithCancel(e.ctx)
 	defer stopTurn()
 	e.mu.Lock()
-	s.stopTurn = stopTurn
+	s.stopTurn, s.seq = stopTurn, d.seq
 	e.mu.Unlock()
 	err := answer(turnCtx, &resp)
 	e.mu.Lock()

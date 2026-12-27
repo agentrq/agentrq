@@ -100,7 +100,8 @@ type fakeWorkspaceServer struct {
 	// cancelled records each task SendCancelNotification was asked to stop.
 	cancelled []int64
 	// stopped is those of them that were the person's own Stop.
-	stopped []int64
+	stopped    []int64
+	turnsEnded []int64
 
 	// elicitErr is RespondToElicitation's answer: nobody waiting, when set.
 	elicitErr error
@@ -190,6 +191,11 @@ func (f *fakeWorkspaceServer) SendCancelNotification(ctx context.Context, taskID
 func (f *fakeWorkspaceServer) StopTask(ctx context.Context, taskID int64) mcpctrl.StopOutcome {
 	f.stopped = append(f.stopped, taskID)
 	return f.SendCancelNotification(ctx, taskID)
+}
+
+func (f *fakeWorkspaceServer) EndTurn(ctx context.Context, taskID int64) mcpctrl.StopOutcome {
+	f.turnsEnded = append(f.turnsEnded, taskID)
+	return f.stopOutcome
 }
 
 // The rest of the interface, which these tests do not exercise. Present because

@@ -14,8 +14,9 @@ import { createPinia } from 'pinia'
 
 const push = vi.fn()
 let path
-vi.mock('vue-router', () => ({
-  useRoute: () => ({ path, params: { id: 'ws1', taskId: 't1' }, query: { view: 'x' } }),
+let params
+vi.mock('vue-router', async () => ({
+  useRoute: () => ({ path, params, query: { view: 'x' } }),
   useRouter: () => ({ push, back: vi.fn() }),
 }))
 
@@ -41,6 +42,9 @@ vi.mock('../src/composables/useCachedTasks', () => ({
   sharedCache: () => null,
 }))
 
+const notDelivered = { id: 'm3', sender: 'human', text: 'held back', createdAt: '2026-10-03T04:55:00Z', notDelivered: true }
+const sendHeldMessage = vi.fn()
+
 const task = () => ({
   id: 't1',
   title: 'Ship it',
@@ -50,6 +54,7 @@ const task = () => ({
   messages: [
     { id: 'm1', sender: 'human', text: 'do the thing', createdAt: '2026-10-03T04:00:00Z' },
     { id: 'm2', sender: 'human', text: 'and this', createdAt: '2026-10-03T04:50:00Z', waitsForAgent: true },
+    notDelivered,
   ],
   toolCalls: [],
 })
@@ -71,6 +76,7 @@ vi.mock('../src/api', () => ({
   sendPermissionVerdict: vi.fn(),
   respondToElicitation: vi.fn(),
   stopTask: vi.fn(),
+  sendHeldMessage: (...args) => sendHeldMessage(...args),
   updateTaskAllowAllCommands: vi.fn(),
   TELEMETRY_UI_COPY_MARKDOWN: 'ui.copy_markdown',
   TELEMETRY_UI_SHORTCUT_USE: 'ui.shortcut_use',
@@ -80,6 +86,7 @@ vi.mock('../src/api', () => ({
 
 const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
 const { addPageModes } = await import('../src/pageModes')
+const { useToasts } = await import('../src/composables/useToasts')
 
 // Somebody else's work under a prefix, as an add-on brings it.
 addPageModes([{
@@ -102,7 +109,8 @@ addPageModes([{
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 let app
 
-beforeEach(() => {
+beforeEach(async () => {
+  params = (await import('vue')).reactive({ id: 'ws1', taskId: 't1' })
   app?.unmount()
   app = null
   document.body.innerHTML = ''
@@ -142,5 +150,62 @@ describe('a message the agent does not have yet', () => {
     const el = await mount()
     expect(el.textContent).toContain('and this')
     expect(el.querySelector('[data-test=not-with-agent]')).toBeNull()
+  })
+})
+
+describe('a message a stop kept from the agent', () => {
+  const label = (el) => el.querySelector('[data-test=not-delivered]')
+  const sendButton = (el) => label(el).querySelector('button')
+
+  it('says it was not delivered, and sends it once when asked', async () => {
+    path = '/workspaces/ws1/tasks/t1'
+    let answer
+    sendHeldMessage.mockReset().mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const el = await mount()
+    expect(el.querySelectorAll('[data-test=not-delivered]')).toHaveLength(1)
+    expect(label(el).textContent).toContain('Not delivered')
+
+    const button = sendButton(el)
+    button.click()
+    await settle()
+    expect(button.disabled).toBe(true)
+    button.dispatchEvent(new Event('click'))
+    expect(sendHeldMessage.mock.calls).toEqual([['ws1', 't1', 'm3']])
+
+    const sent = task()
+    sent.messages[2] = { ...notDelivered, notDelivered: undefined }
+    answer({ task: sent })
+    await settle()
+    expect(label(el)).toBeNull()
+  })
+
+  it('paints no other task with an answer that comes after leaving', async () => {
+    path = '/workspaces/ws1/tasks/t1'
+    let answer
+    sendHeldMessage.mockReset().mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const el = await mount()
+    sendButton(el).click()
+    params.taskId = 't2'
+    await settle()
+    answer({ task: { ...task(), title: 'Another', messages: [] } })
+    await settle()
+    expect(el.textContent).not.toContain('Another')
+  })
+
+  it('stays, and says why, when it cannot be sent', async () => {
+    path = '/workspaces/ws1/tasks/t1'
+    sendHeldMessage.mockReset().mockRejectedValue(new Error('the workspace is archived'))
+    const el = await mount()
+    sendButton(el).click()
+    await settle()
+    expect(sendButton(el).disabled).toBe(false)
+    expect(useToasts().toasts.value.map((t) => t.message)).toContain('Failed to send the message: the workspace is archived')
+  })
+
+  it('offers no sending on a task read through a page mode', async () => {
+    path = '/crew/c1/workspaces/ws1/tasks/t1'
+    const el = await mount()
+    expect(label(el).textContent).toContain('Not delivered')
+    expect(label(el).querySelector('button')).toBeNull()
   })
 })

@@ -422,6 +422,8 @@ type (
 		// WaitsForAgent says the task's agent is not known to have the
 		// person's message yet.
 		WaitsForAgent bool
+		// NotDelivered says a Stop kept the message from the agent.
+		NotDelivered bool
 	}
 
 	// ToolCall entity
@@ -728,6 +730,24 @@ type (
 		// BySupervisor says the supervisor's task tool is making the change:
 		// it is put down to the account's supervisor workspace.
 		BySupervisor bool
+	}
+
+	// SendHeldMessageRequest sends the agent a message a Stop left
+	// undelivered.
+	SendHeldMessageRequest struct {
+		WorkspaceID int64
+		TaskID      int64
+		MessageID   int64
+		UserID      string
+	}
+
+	SendHeldMessageResponse struct {
+		Task Task
+		// Message is the one to hand to the agent; nil when it was sent
+		// already.
+		Message *Message
+		// Reopened says sending it put a completed task back to ongoing.
+		Reopened bool
 	}
 
 	RespondToTaskResponse struct {
@@ -2385,6 +2405,9 @@ const (
 	// A native ACP v1 turn taken over from another server or connection while
 	// it ran, the agent asked nothing again. Emitted by the backend.
 	ActionACPV1TurnTakeOver Action = 178
+	// A message a Stop left undelivered, sent by the person. Emitted by the
+	// backend.
+	ActionMessageSendHeld Action = 179
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2780,6 +2803,8 @@ func (a Action) String() string {
 		return "machine_acp_gateway_set"
 	case ActionAddOn:
 		return "addon"
+	case ActionMessageSendHeld:
+		return "message_send_held"
 	case ActionACPV1TurnTakeOver:
 		return "acp_v1_turn_takeover"
 	}

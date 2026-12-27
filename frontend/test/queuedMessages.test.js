@@ -153,6 +153,37 @@ describe('moving a queued message to the front', () => {
   })
 })
 
+describe('holding the queue', () => {
+  it('passes over what is held, until it is moved to the front', () => {
+    queue.enqueue({ text: 'first' })
+    queue.enqueue({ text: 'second' })
+    queue.hold()
+    expect(queue.next()).toBeNull()
+    queue.enqueue({ text: 'third' })
+    expect(queue.next().item.text).toBe('third')
+    queue.promote(queue.queued.value[1].id)
+    expect(queue.next().item.text).toBe('second')
+    expect(stored().map((m) => !!m.held)).toEqual([false, true, false])
+  })
+
+  it('stays held when it is rewritten', () => {
+    queue.enqueue({ text: 'first' })
+    queue.hold()
+    queue.edit(queue.queued.value[0].id, 'first, again')
+    expect(queue.queued.value[0]).toMatchObject({ text: 'first, again', held: true })
+    expect(queue.next()).toBeNull()
+  })
+
+  it('lets go of only what it held itself', () => {
+    queue.enqueue({ text: 'first' })
+    queue.hold()
+    queue.enqueue({ text: 'second' })
+    const release = queue.hold()
+    release()
+    expect(queue.queued.value.map((m) => !!m.held)).toEqual([true, false])
+  })
+})
+
 describe('the next message', () => {
   it('is the first one alone, addressed to the task it was written in, and still queued', () => {
     const atts = [{ filename: 'a.png' }]

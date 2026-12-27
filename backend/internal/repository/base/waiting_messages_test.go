@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -19,7 +20,7 @@ import (
 
 func forEachWaitingDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}); err != nil {
+		if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}); err != nil {
 			t.Fatal(err)
 		}
 		fn(t, db, r)
@@ -103,12 +104,53 @@ func TestWaitingMessages(t *testing.T) {
 			t.Fatalf("still waiting: %v", messageIDs(msgs))
 		}
 		for _, want := range []int64{1, 0} {
-			if n, err := r.DropWaitingMessages(ctx, 1); err != nil || n != want {
-				t.Fatalf("dropped %d, %v; want %d", n, err, want)
+			if n, err := r.HoldWaitingMessages(ctx, 1); err != nil || n != want {
+				t.Fatalf("held %d, %v; want %d", n, err, want)
 			}
 		}
 		if tasks, _ := r.ListTasksWaitedOn(ctx, []int64{5, 6}); len(tasks) != 1 || tasks[0].ID != 2 {
 			t.Fatalf("still waited on %+v", tasks)
+		}
+		marked := func(id int64, waits, held bool) {
+			t.Helper()
+			var m model.Message
+			if err := db.Where("id = ?", id).Take(&m).Error; err != nil || m.WaitsForAgent != waits || m.NotDelivered != held {
+				t.Fatalf("message %d waits=%v notDelivered=%v, %v; want %v and %v", id, m.WaitsForAgent, m.NotDelivered, err, waits, held)
+			}
+		}
+		marked(13, false, true)
+		marked(12, false, false) // the agent had it
+
+		row := model.Task{ID: 1, Status: "blocked", UpdatedAt: dbT0.Add(time.Hour)}
+		// Nothing is written, the task's columns included, for a message
+		// without the mark, or another task's.
+		for _, id := range []int64{12, 21} {
+			if _, _, err := r.SendHeldMessage(ctx, row, id, true, "Status"); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("sending %d: %v", id, err)
+			}
+		}
+		if got, err := r.SystemGetTask(ctx, 1); err != nil || got.Status != "ongoing" {
+			t.Fatalf("the task was written: %q, %v", got.Status, err)
+		}
+		got, m, err := r.SendHeldMessage(ctx, row, 13, true, "Status")
+		if err != nil || got.Status != "blocked" || m.ID != 13 || m.Text != "second" || !m.WaitsForAgent || m.NotDelivered {
+			t.Fatalf("sent %+v of %+v, %v", m, got, err)
+		}
+		marked(13, true, false)
+
+		// The agent has one it was not sent, as when it reads the task.
+		if n, err := r.HoldWaitingMessages(ctx, 1); err != nil || n != 1 {
+			t.Fatalf("held %d, %v", n, err)
+		}
+		has(1, 1, 13)
+		marked(13, false, false)
+
+		// A database that refuses the write says so, and the task stays.
+		if err := db.Migrator().DropTable(&model.Message{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := r.SendHeldMessage(ctx, row, 13, true, "Status"); err == nil || errors.Is(err, ErrNotFound) {
+			t.Fatalf("sending without the table: %v", err)
 		}
 	})
 }

@@ -525,6 +525,9 @@ type (
 		// to have it. Positive, so that the rows of an older server, which
 		// does not know the column, wait for nobody.
 		WaitsForAgent bool `gorm:"not null;default:false"`
+		// NotDelivered is set on a message that waited for the agent when the
+		// person pressed Stop, until they send it or the agent reads it.
+		NotDelivered bool `gorm:"not null;default:false"`
 	}
 
 	// Telemetry record for user and workspace actions
@@ -1177,6 +1180,9 @@ const (
 	// A native ACP v1 turn taken over from another server or connection while
 	// it ran; emitted by the backend.
 	ActionIDACPV1TurnTakeOver
+	// A message a Stop left undelivered, sent by the person; emitted by the
+	// backend.
+	ActionIDMessageSendHeld
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

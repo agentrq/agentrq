@@ -298,6 +298,9 @@ type (
 		ClientKey string `json:"clientKey,omitempty"`
 		// WaitsForAgent says the agent is not known to have the message yet.
 		WaitsForAgent bool `json:"waitsForAgent,omitempty"`
+		// NotDelivered says a Stop kept the message from the agent; the
+		// person can send it.
+		NotDelivered bool `json:"notDelivered,omitempty"`
 	}
 
 	// Status: "auto_allowed" | "pending" | "allowed" | "denied" | "running" |
@@ -645,6 +648,12 @@ type (
 	EventTasksResponse struct {
 		Tasks []Task         `json:"tasks"`
 		Made  map[string]any `json:"made,omitempty"`
+	}
+
+	StopTaskRequest struct {
+		// KeepWaiting is Send now: only the running turn is stopped, and what
+		// waits for the agent goes next.
+		KeepWaiting bool `json:"keepWaiting"`
 	}
 
 	RespondToTaskRequest struct {

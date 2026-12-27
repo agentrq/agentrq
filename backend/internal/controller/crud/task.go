@@ -753,6 +753,47 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	return rs, nil
 }
 
+func (c *controller) SendHeldMessage(ctx context.Context, req entity.SendHeldMessageRequest) (*entity.SendHeldMessageResponse, error) {
+	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
+		return nil, err
+	}
+	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	m, err := c.repository.GetTaskRow(ctx, req.WorkspaceID, req.TaskID, uid)
+	if err != nil {
+		return nil, err
+	}
+	waits, reopened := waitsForAgent(m), reopenedByMessage(m)
+	changed := resumedByMessage(&m)
+	m.UpdatedAt = time.Now()
+	updated, msg, err := c.repository.SendHeldMessage(ctx, m, req.MessageID, waits, changed...)
+	rs := &entity.SendHeldMessageResponse{}
+	switch {
+	case errors.Is(err, base.ErrNotFound): // sent already, by another press
+	case err != nil:
+		return nil, err
+	default:
+		sent := modelMapper.FromMessageModelToMessageEntity(msg)
+		rs.Message, rs.Reopened = &sent, reopened
+		for _, action := range []entity.Action{entity.ActionTaskUpdate, entity.ActionMessageSendHeld} {
+			c.emitEvent(ctx, entity.CRUDEvent{
+				Action:        action,
+				WorkspaceID:   req.WorkspaceID,
+				UserID:        uid,
+				ResourceType:  entity.ResourceTask,
+				ResourceID:    req.TaskID,
+				Actor:         entity.ActorHuman,
+				StatusChanged: action == entity.ActionTaskUpdate && updated.StatusChanged,
+			})
+		}
+	}
+	latest, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
+	if err != nil {
+		return nil, err
+	}
+	rs.Task = modelMapper.FromTaskModelToTaskEntity(latest)
+	return rs, nil
+}
+
 // stillOpenTask refuses an approval or a rejection of a task that is completed
 // or rejected: an old button must not move it. A person reopens one by setting
 // its status, or by replying in an agent's one.

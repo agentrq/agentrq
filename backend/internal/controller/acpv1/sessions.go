@@ -40,6 +40,7 @@ type session struct {
 	modesShown  bool // the workspace was last told the session offers modes
 	proj        *projector
 	stopTurn    context.CancelFunc // gives up on the running turn's prompt; nil between turns
+	seq         uint64             // the running turn's place in the queue
 	replaying   bool               // a load is replaying the conversation, which the task already has
 	restarting  bool               // busy being restarted between turns: no turn of the person's runs on it
 	pickModel   string             // the model the human last picked for it, which a restart puts it on

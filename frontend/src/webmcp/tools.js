@@ -992,6 +992,14 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       run: ({ workspaceId, taskId }) => api.stopTask(workspaceId, taskId),
     }),
     tool({
+      name: 'sendHeldMessage',
+      description: 'Send the agent a message marked notDelivered, one a stop kept from it.',
+      properties: { workspaceId: WORKSPACE_ID, taskId: TASK_ID, messageId: { type: 'string', description: 'The message\'s id, from the task.' } },
+      required: ['workspaceId', 'taskId', 'messageId'],
+      screen: before(taskPage),
+      run: ({ workspaceId, taskId, messageId }) => api.sendHeldMessage(workspaceId, taskId, messageId),
+    }),
+    tool({
       name: 'setAgentModel',
       description:
         'Ask the workspace\'s connected agent to switch to a different model. Only offered where ' +

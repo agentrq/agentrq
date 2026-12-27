@@ -38,8 +38,9 @@ type WaitingMessages interface {
 	Read(taskID int64, ids []int64)
 	// Given has these messages wait no more, and tells the page.
 	Given(ctx context.Context, taskID int64, ids []int64) error
-	// Drop has none of the task's messages wait any more.
-	Drop(ctx context.Context, taskID int64) error
+	// Hold has none of the task's messages wait any more, and marks each as
+	// not delivered.
+	Hold(ctx context.Context, taskID int64) error
 }
 
 // SetWaitingMessages gives the server where messages wait. Called before the
@@ -194,12 +195,12 @@ func (ps *WorkspaceServer) given(ctx context.Context, taskID int64, ids []int64)
 	}
 }
 
-func (ps *WorkspaceServer) dropWaiting(ctx context.Context, taskID int64) {
+func (ps *WorkspaceServer) holdWaiting(ctx context.Context, taskID int64) {
 	if ps.waiting == nil {
 		return
 	}
-	if err := ps.waiting.Drop(context.WithoutCancel(ctx), taskID); err != nil {
-		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not drop the messages waiting for the agent")
+	if err := ps.waiting.Hold(context.WithoutCancel(ctx), taskID); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not mark the messages waiting for the agent as not delivered")
 	}
 }
 

@@ -880,15 +880,29 @@ export async function setAgentEffort(workspaceId, effort, agent) {
   return res.json();
 }
 
-export async function stopTask(workspaceId, taskId) {
+export async function stopTask(workspaceId, taskId, { keepWaiting } = {}) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/stop`, {
-    method: 'POST'
+    method: 'POST',
+    // Send Now: only the running turn is stopped, and what waits goes next.
+    ...(keepWaiting && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keepWaiting }) })
   });
   if (!res.ok) {
     // The server says why when it refuses — most usefully that whatever is
     // connected has no stop — and that reason is worth more than "failed".
     const body = await res.json().catch(() => null);
     throw new Error(body?.error || 'Failed to stop the task');
+  }
+  return res.json();
+}
+
+// Sends the agent a message a Stop left undelivered.
+export async function sendHeldMessage(workspaceId, taskId, messageId) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/messages/${messageId}/send`, {
+    method: 'POST'
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message || body?.error || 'Failed to send the message');
   }
   return res.json();
 }

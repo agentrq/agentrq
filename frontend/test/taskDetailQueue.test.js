@@ -941,7 +941,8 @@ describe('sending a queued message now', () => {
     await send('second thought')
     await click('Send Now', 1)
 
-    expect(stopTask).toHaveBeenCalledWith('ws1', 't1')
+    // Only the running turn: what waits on the server goes next.
+    expect(stopTask).toHaveBeenCalledWith('ws1', 't1', { keepWaiting: true })
     expect(respondToTask).not.toHaveBeenCalled()
   })
 
@@ -1022,5 +1023,68 @@ describe('reading a queued message', () => {
     const { el, send } = await mount()
     await send('make it **bold**')
     expect(bubbleOf(el, 'make it').querySelector('button[title^="Fork"]')).toBeNull()
+  })
+})
+
+// The turn a Stop ends would send the first of the queue at once: each stays,
+// says it was not delivered, and goes only when somebody sends it.
+describe('stopping with messages queued', () => {
+  const stopButton = (el) => el.querySelector('button[title="Stop the agent working on this task"]')
+  const stop = async (el) => {
+    stopButton(el).click()
+    await settle()
+  }
+  const held = (el) => [...el.querySelectorAll('span')]
+    .filter((s) => s.textContent.trim() === 'Not delivered · Send Now sends it')
+
+  it('keeps every one of them, unsent, when the turn ends', async () => {
+    const { el, send, stopTheTurnEarly } = await mount()
+    await send('first thought')
+    await send('second thought')
+    await stop(el)
+
+    expect(stopTask).toHaveBeenCalledWith('ws1', 't1')
+    await stopTheTurnEarly()
+
+    expect(respondToTask).not.toHaveBeenCalled()
+    expect(held(el)).toHaveLength(2)
+  })
+
+  it('holds them before the server has answered the stop', async () => {
+    let answer
+    stopTask.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    const { el, send, endTheTurn } = await mount()
+    await send('first thought')
+    await stop(el)
+    await endTheTurn()
+    answer({ stopped: true })
+    await settle()
+
+    expect(respondToTask).not.toHaveBeenCalled()
+    expect(held(el)).toHaveLength(1)
+  })
+
+  it('sends the one chosen with Send Now, and leaves the others held', async () => {
+    const { el, send, click, stopTheTurnEarly } = await mount()
+    await send('first thought')
+    await send('second thought')
+    await stop(el)
+    await stopTheTurnEarly()
+
+    await click('Send Now', 1)
+
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['second thought'])
+    expect(held(el)).toHaveLength(1)
+  })
+
+  it('lets them go again when the stop is refused', async () => {
+    stopTask.mockRejectedValueOnce(new Error('the connected agent does not support being stopped'))
+    const { el, send, endTheTurn } = await mount()
+    await send('first thought')
+    await stop(el)
+    expect(held(el)).toHaveLength(0)
+
+    await endTheTurn()
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['first thought'])
   })
 })

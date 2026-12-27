@@ -31,7 +31,7 @@ type waitingRows struct {
 	tasks    []entity.Task
 	messages []entity.Message
 	fail     error
-	dropped  []int64
+	held     []int64
 	read     []int64
 	reads    int // of a task's messages
 }
@@ -72,10 +72,10 @@ func (w *waitingRows) Given(_ context.Context, taskID int64, ids []int64) error 
 	return w.fail
 }
 
-func (w *waitingRows) Drop(_ context.Context, taskID int64) error {
+func (w *waitingRows) Hold(_ context.Context, taskID int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.dropped = append(w.dropped, taskID)
+	w.held = append(w.held, taskID)
 	w.clear(func(m entity.Message) bool { return m.TaskID == taskID })
 	return w.fail
 }
@@ -483,8 +483,8 @@ func TestHandOver(t *testing.T) {
 		r.rows.set(func() { r.rows.tasks[0].Status = "blocked" })
 		r.rows.add(waitedTask, 1)
 		hand(r)
-		if len(l.tasks) != 1 || len(r.rows.dropped) != 0 {
-			t.Errorf("pushed %q, dropped %v", l.tasks, r.rows.dropped)
+		if len(l.tasks) != 1 || len(r.rows.held) != 0 {
+			t.Errorf("pushed %q, held %v", l.tasks, r.rows.held)
 		}
 	})
 	t.Run("a link that has just come", func(t *testing.T) {
@@ -501,13 +501,13 @@ func TestHandOver(t *testing.T) {
 
 // A Stop that stopped something starts nothing after it; reading the task's
 // conversation is having its messages.
-func TestWaitingMessagesDroppedAndRead(t *testing.T) {
+func TestWaitingMessagesHeldAndRead(t *testing.T) {
 	ctx := context.Background()
 	r := newWaitingRig(t)
 	l := attachLink(r.ps, "acp1:a")
 	r.rows.add(waitedTask, 1, 2)
 	if r.ps.StopTask(ctx, waitedTask); len(r.rows.waiting()) != 2 {
-		t.Fatal("a Stop with nothing to stop dropped what waits")
+		t.Fatal("a Stop with nothing to stop held what waits")
 	}
 	l.hasTask = map[int64]bool{waitedTask: true}
 	if r.ps.StopTask(ctx, waitedTask); len(r.rows.waiting()) != 0 {
@@ -589,12 +589,12 @@ func TestWaitingMessagesOutlastAFailingDatabase(t *testing.T) {
 	if !slices.Equal(r.rows.read, []int64{1}) {
 		t.Errorf("the page was told of %v", r.rows.read)
 	}
-	r.ps.dropWaiting(context.Background(), waitedTask)
+	r.ps.holdWaiting(context.Background(), waitedTask)
 	// A server without the store pushes as it always did.
 	bare, _, _, _ := pingTestSession(t)
 	bare.HandOver(context.Background(), r.rows.tasks)
 	bare.handOverSoon()
-	bare.dropWaiting(context.Background(), waitedTask)
+	bare.holdWaiting(context.Background(), waitedTask)
 	bare.AgentHasMessages(context.Background(), waitedTask, []int64{1})
 	bare.AgentReadsMessages(waitedTask, []int64{1})
 }
@@ -774,8 +774,24 @@ func TestOnlyTheTasksAgentHasWhatItReads(t *testing.T) {
 	r.rows.waitsFor(t)
 }
 
+// Send now stops the running turn alone: what waits still waits.
+func TestSendNowKeepsWhatWaits(t *testing.T) {
+	r := newWaitingRig(t)
+	l := attachLink(r.ps, "acp1:a")
+	l.hasTask = map[int64]bool{waitedTask: true}
+	r.rows.add(waitedTask, 1)
+	if out := r.ps.EndTurn(context.Background(), waitedTask); !out.Stopped {
+		t.Fatalf("got %+v", out)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.stops) != 0 || !slices.Equal(l.turnStops, []int64{waitedTask}) || len(r.rows.held) != 0 {
+		t.Fatalf("stopped %v, turns %v, held %v", l.stops, l.turnStops, r.rows.held)
+	}
+}
+
 // Ending a turn to hand the task to another agent keeps what waits: only the
-// person's own Stop drops it.
+// person's own Stop holds it.
 func TestAHandOffKeepsWhatWaits(t *testing.T) {
 	r := newWaitingRig(t)
 	l := attachLink(r.ps, "acp1:a")
@@ -787,13 +803,13 @@ func TestAHandOffKeepsWhatWaits(t *testing.T) {
 	r.rows.waitsFor(t, 1)
 }
 
-// A Stop that could only refuse an approval drops what waits too: the person
+// A Stop that could only refuse an approval holds what waits too: the person
 // was told that it did something.
-func TestAStopThatOnlyRefusesDropsWhatWaits(t *testing.T) {
+func TestAStopThatOnlyRefusesHoldsWhatWaits(t *testing.T) {
 	r := newWaitingRig(t)
 	r.rows.add(waitedTask, 1)
-	if r.ps.StopTask(context.Background(), waitedTask); len(r.rows.dropped) != 0 {
-		t.Fatal("dropped by a Stop that did nothing")
+	if r.ps.StopTask(context.Background(), waitedTask); len(r.rows.held) != 0 {
+		t.Fatal("held by a Stop that did nothing")
 	}
 	cs := newCards(t)
 	cs.ps.waiting = r.rows

@@ -8,6 +8,8 @@ import (
 	"context"
 	"slices"
 
+	"gorm.io/gorm"
+
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -43,11 +45,29 @@ func (r *repository) AgentHasMessages(ctx context.Context, taskID int64, ids []i
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	res := r.conn(ctx).Model(&model.Message{}).Where("task_id = ? AND id IN ?", taskID, ids).Where(waiting).UpdateColumn("waits_for_agent", false)
+	res := r.conn(ctx).Model(&model.Message{}).Where("task_id = ? AND id IN ?", taskID, ids).Where("waits_for_agent OR not_delivered").
+		UpdateColumns(map[string]any{"waits_for_agent": false, "not_delivered": false})
 	return res.RowsAffected, res.Error
 }
 
-func (r *repository) DropWaitingMessages(ctx context.Context, taskID int64) (int64, error) {
-	res := r.conn(ctx).Model(&model.Message{}).Where("task_id = ?", taskID).Where(waiting).UpdateColumn("waits_for_agent", false)
+func (r *repository) HoldWaitingMessages(ctx context.Context, taskID int64) (int64, error) {
+	res := r.conn(ctx).Model(&model.Message{}).Where("task_id = ?", taskID).Where(waiting).
+		UpdateColumns(map[string]any{"waits_for_agent": false, "not_delivered": true})
 	return res.RowsAffected, res.Error
+}
+
+func (r *repository) SendHeldMessage(ctx context.Context, t model.Task, messageID int64, waits bool, columns ...string) (model.Task, model.Message, error) {
+	var m model.Message
+	res, err := r.updateTask(ctx, t, columns, nil, func(tx *gorm.DB) error {
+		held := tx.Model(&model.Message{}).Where("id = ? AND task_id = ?", messageID, t.ID).Where("not_delivered").
+			UpdateColumns(map[string]any{"waits_for_agent": waits, "not_delivered": false})
+		if held.Error != nil {
+			return held.Error
+		}
+		if held.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return tx.Where("id = ?", messageID).Take(&m).Error
+	})
+	return res, m, err
 }

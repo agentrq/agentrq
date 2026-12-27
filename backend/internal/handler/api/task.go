@@ -47,6 +47,7 @@ const (
 	_routePathElicitation = "/workspaces/:id/tasks/:taskID/elicitation"
 	_routePathA2uiAction  = "/workspaces/:id/tasks/:taskID/a2ui/actions"
 	_routePathStop        = "/workspaces/:id/tasks/:taskID/stop"
+	_routePathSendHeld    = "/workspaces/:id/tasks/:taskID/messages/:messageID/send"
 	_routePathHandOff     = "/workspaces/:id/tasks/:taskID/handoff"
 	_routePathEvents      = "/workspaces/:id/events"
 	_routePathAttachment  = "/workspaces/:id/tasks/:taskID/attachments/:attachmentID"
@@ -79,6 +80,7 @@ func (h *handler) registerTaskRoutes() error {
 	h.router.Post(_routePathElicitation, h.respondToElicitation()).Name("task_elicitation:create")
 	h.router.Post(_routePathA2uiAction, h.sendA2uiAction()).Name("task_a2ui_action:create")
 	h.router.Post(_routePathStop, h.stopTask()).Name("task:stop")
+	h.router.Post(_routePathSendHeld, h.sendHeldMessage()).Name("task_message:create")
 	h.router.Post(_routePathHandOff, h.handOffTask()).Name("task:hand_off")
 	h.router.Delete(_routePathTask, h.deleteTask()).Name("task:delete")
 	h.router.Get(_routePathEvents, h.sseEvents()).Name("workspace_stream:read")
@@ -518,6 +520,37 @@ func (h *handler) replyToTask() fiber.Handler {
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromReplyToTaskResponseEntityToHTTPResponse(rs))
+	}
+}
+
+// sendHeldMessage hands the agent a message a Stop left undelivered, the way
+// a typed reply is.
+func (h *handler) sendHeldMessage() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		rq := mapper.FromHTTPRequestToSendHeldMessageRequestEntity(c)
+		if rq == nil {
+			c.Status(http.StatusUnprocessableEntity)
+			return c.Send(_invalidPayload)
+		}
+		rq.UserID = c.Locals("user_id").(string)
+		ctx, cancel := newContext(c)
+		defer cancel()
+		rs, err := h.crud.SendHeldMessage(ctx, *rq)
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+
+		if m := rs.Message; m != nil {
+			srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
+			content := replyChannelContent(rq.TaskID, m.Text, m.Attachments, h.mcpManager.AgentCommands(rq.WorkspaceID)) + reopenedNotice(rs.Reopened)
+			srv.SendChannelNotification(agentlink.WithMessages(ctx, m.ID), rq.TaskID, content, m.Attachments...)
+		}
+
+		c.Status(http.StatusOK)
+		return c.Send(mapper.FromSendHeldMessageResponseEntityToHTTPResponse(rs))
 	}
 }
 
@@ -1113,11 +1146,22 @@ func (h *handler) stopTask() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
+		var rq view.StopTaskRequest
+		if len(c.Body()) > 0 {
+			if err := c.Bind().Body(&rq); err != nil {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid request payload"})
+			}
+		}
+
 		// How much of a stop was possible depends on what is connected, and
 		// the human is told which it was: reporting a plain success for an
 		// agent that never stopped would leave them believing a task had
 		// ended while it is still running.
-		outcome := srv.StopTask(c.Context(), taskID)
+		stop := srv.StopTask
+		if rq.KeepWaiting {
+			stop = srv.EndTurn
+		}
+		outcome := stop(c.Context(), taskID)
 		if !outcome.Acted() {
 			// An agent that can stop but had nothing to: the dashboard was
 			// wrong to think it was working, and says so (#1347).

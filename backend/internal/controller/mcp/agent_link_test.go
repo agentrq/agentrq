@@ -31,14 +31,16 @@ type fakeLink struct {
 	holds   map[int64]bool
 	queues  bool // holds a task it is given, as a real one does
 
-	mu       sync.Mutex
-	tasks    []string // fmtTask(taskID, content)
-	stops    []int64
-	released []int64
-	verdicts []string // requestID=behavior
-	models   []string // session/config/model
-	efforts  []string // session/config/effort
-	modes    []string // session/mode
+	mu    sync.Mutex
+	tasks []string // fmtTask(taskID, content)
+	stops []int64
+	// turnStops is the running turns stopped, what waits kept.
+	turnStops []int64
+	released  []int64
+	verdicts  []string // requestID=behavior
+	models    []string // session/config/model
+	efforts   []string // session/config/effort
+	modes     []string // session/mode
 	// unreachable makes SetEffort fail, as a link gone mid-call does.
 	unreachable bool
 	attachments []agentlink.Attachment
@@ -71,6 +73,13 @@ func (l *fakeLink) CancelTask(_ context.Context, taskID int64) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.stops = append(l.stops, taskID)
+	return l.hasTask[taskID]
+}
+
+func (l *fakeLink) CancelTurn(_ context.Context, taskID int64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.turnStops = append(l.turnStops, taskID)
 	return l.hasTask[taskID]
 }
 

@@ -103,6 +103,24 @@ func TestFromHTTPRequestToRespondToTaskRequestEntity(t *testing.T) {
 	})
 }
 
+func TestFromHTTPRequestToSendHeldMessageRequestEntity(t *testing.T) {
+	route := taskRoute + "/messages/:messageID/send"
+	message := func(task string) string { return task + "/messages/" + b62(77) + "/send" }
+	checkRequest(t, route, FromHTTPRequestToSendHeldMessageRequestEntity, []requestCase[entity.SendHeldMessageRequest]{
+		{"a message", message(taskPath), ``, &entity.SendHeldMessageRequest{WorkspaceID: 20, TaskID: 101, MessageID: 77}},
+		{"message 0", taskPath + "/messages/0/send", ``, nil},
+		{"workspace 0", message(noWsPath), ``, nil},
+		{"task 0", message(noTaskPath), ``, nil},
+	})
+}
+
+func TestFromSendHeldMessageResponseEntityToHTTPResponse(t *testing.T) {
+	got := FromSendHeldMessageResponseEntityToHTTPResponse(&entity.SendHeldMessageResponse{Task: entity.Task{ID: 101, Title: "Ship"}})
+	if !strings.Contains(string(got), `"id":"`+b62(101)+`"`) || !strings.Contains(string(got), `"title":"Ship"`) {
+		t.Errorf("got %s", got)
+	}
+}
+
 func TestFromHTTPRequestToReplyToTaskRequestEntity(t *testing.T) {
 	checkRequest(t, taskRoute, FromHTTPRequestToReplyToTaskRequestEntity, []requestCase[entity.ReplyToTaskRequest]{
 		{"text with a file", taskPath, `{"reply":{"text":"Done","attachments":[{"id":"a1","filename":"a.png","mimeType":"image/png","data":"AA=="}]}}`,

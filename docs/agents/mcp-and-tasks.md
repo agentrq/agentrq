@@ -125,6 +125,11 @@ Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
 
+**Nothing that waits is dropped.** A Stop marks it `not_delivered`: it stays in
+the thread, is handed over by nothing, and goes when somebody sends it. Send Now
+stops the running turn alone (`EndTurn`), so what waits goes next; cancelling
+the task's queued deliveries there lost messages the task then ended without.
+
 **A completed or rejected task is not approved or rejected again.** The
 repository refuses that under the row lock (`DecideTask`, so approve through
 `RespondToTask`, never a status write) and closes the waiting permission cards
