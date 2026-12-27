@@ -57,7 +57,6 @@ type sent struct {
 	stream uint64 // the push stream it went out on
 	taskID int64
 	ids    []int64
-	task   bool // the task itself, not started
 	// verdict is the answer to a permission request it was, instead.
 	verdict *unheardVerdict
 }
@@ -71,7 +70,7 @@ type confirming struct {
 // confirm has the client asked whether it has what was just pushed on its
 // stream. One ping covers everything pushed before it.
 func (ps *WorkspaceServer) confirm(sess *mcp.ServerSession, push sent) {
-	if ps.waiting == nil || len(push.ids) == 0 && push.verdict == nil && !push.task {
+	if ps.waiting == nil || len(push.ids) == 0 && push.verdict == nil {
 		return
 	}
 	ps.confirmingMu.Lock()
@@ -113,14 +112,9 @@ func (ps *WorkspaceServer) confirmAll(sess *mcp.ServerSession, c *confirming) {
 
 		// A client that never answers has what was written to it, or it would
 		// be given every message for ever.
-		answered := sess.Reach(context.Background(), ps.confirmTimeout) == nil
-		has := answered || !sess.Answered()
+		has := sess.Reach(context.Background(), ps.confirmTimeout) == nil || !sess.Answered()
 		stream := sess.PushStream()
 		for _, s := range asked {
-			// A task is had only by one that answered, or it is given again.
-			if s.task && (!answered || s.stream != stream) {
-				ps.forgetHandedOn(s.taskID, sess.ID(), s.stream)
-			}
 			if !has || s.stream != stream {
 				continue // it may have been lost with the stream before
 			}

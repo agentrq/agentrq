@@ -21,13 +21,13 @@ type delivery struct {
 	content     string
 	attachments []agentlink.Attachment
 	messages    []int64 // the person's messages it holds
-	handOver    string  // the status its task was handed over with; "" for no hand-over
 	seq         uint64
 	at          time.Time // when it was handed over
 	restart     bool
 	command     string             // content as typed, for when it opens with a command of the agent's; "" for no such message
 	taken       *takenTurn         // the running turn this one is, taken over; nil for any other
 	cut         *agentlink.CutTurn // the cut turn this one carries on; nil for a message
+	offer       bool               // a task not yet started (agentlink.WithTaskOffer)
 }
 
 // chain is a task's turns: one running or waiting for the slot, the rest
@@ -40,8 +40,7 @@ type chain struct {
 	parked     []delivery
 	last       string // the content of the task's last delivery
 	cancelled  uint64 // seq of the task's last cancel, 0 for none
-	handed     uint64 // seq of the task's last hand-over
-	ran        bool   // a turn of the task came before the one waiting or running
+	offered    uint64 // seq of the task's offer in this chain, 0 for none
 	restarting bool   // a restart is queued and has not started
 }
 
@@ -102,20 +101,27 @@ func (q *turnQueue) queue(d delivery) uint64 {
 		q.mu.Unlock()
 		return 0
 	}
+	// The agent has a task it is still to start: a task made as it connects is
+	// offered to it and pushed, and the second would run as a turn of its own.
+	// After a Stop, and once the turns are over, it is taken again.
+	if d.offer && ch != nil && ch.offered > 0 && ch.offered >= ch.cancelled {
+		q.mu.Unlock()
+		return 0
+	}
 	q.seq++
 	d.seq = q.seq
 	if ch != nil {
-		ch.last = content
-		if d.handOver != "" {
-			ch.handed = d.seq
+		if d.offer {
+			ch.offered = d.seq
 		}
+		ch.last = content
 		ch.parked = append(ch.parked, d)
 		q.mu.Unlock()
 		return d.seq
 	}
 	q.chains[taskID] = &chain{last: content}
-	if d.handOver != "" {
-		q.chains[taskID].handed = d.seq
+	if d.offer {
+		q.chains[taskID].offered = d.seq
 	}
 	q.waiting.PushBack(d)
 	toStart := q.fillLocked()
@@ -157,7 +163,7 @@ func (q *turnQueue) finish(taskID int64) {
 	if ch := q.chains[taskID]; ch != nil {
 		if len(ch.parked) > 0 {
 			q.waiting.PushBack(ch.parked[0])
-			ch.parked, ch.ran = ch.parked[1:], true
+			ch.parked = ch.parked[1:]
 		} else {
 			delete(q.chains, taskID)
 		}
@@ -185,24 +191,6 @@ func (q *turnQueue) cancel(taskID int64) bool {
 	q.seq++
 	ch.cancelled = q.seq
 	return true
-}
-
-// pending reports whether the task was handed over, no cancel reached that, and
-// its turns are not over. A message alone gives the agent no task.
-func (q *turnQueue) pending(taskID int64) bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	ch := q.chains[taskID]
-	return ch != nil && ch.handed > 0 && ch.handed >= ch.cancelled
-}
-
-// followsATurn reports whether the task's delivery now up waited for another of
-// its own.
-func (q *turnQueue) followsATurn(taskID int64) bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	ch := q.chains[taskID]
-	return ch != nil && ch.ran
 }
 
 // cancelTurn records a cancel for the delivery seq and none queued after it.

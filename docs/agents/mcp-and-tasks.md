@@ -307,9 +307,8 @@ for `StartPoller`'s next tick. Both must call `PrepareTerminalForTask` before
 `SendChannelNotification`, exactly like the poller does — clear after, and the
 clear wipes the task text the agent was just handed.
 
-**A task not started is handed to a connection once** (`mcp/task_handover.go`,
-`WithHandOver`): when not sure it has it, hand it again or it is lost, and a
-write that changes what it is to be given tells the controller's `HandTaskAgain`.
+**Mark a push of a task not yet started with `WithTaskOffer`**: a native link
+holding one drops the next, which would run as a second turn after a Stop.
 
 **A pending task must never be able to hide the ones behind it.** The handler
 holds a push back only when the agent is already running a task — an agent
@@ -381,9 +380,8 @@ hundred whole tasks — bodies, responses, a JSON unmarshal of every attachment 
 and, worse, takes the hundred *most recent*, so an older ongoing or pending
 task falls outside the window and is simply not seen.
 
-**The offer repeats and the clear does not.** A pending task is offered on every
-tick until the agent moves it to `ongoing` (sent only where it may not have
-arrived, as above), because a push is the only
+**The push repeats and the clear does not.** A pending task is offered again on
+every tick until the agent moves it to `ongoing`, because a push is the only
 thing that starts an idle agent (a gateway asks for work itself only when a
 task finishes) and a push made while nothing was
 attached reaches nobody, silently. Recording the push instead — which is what

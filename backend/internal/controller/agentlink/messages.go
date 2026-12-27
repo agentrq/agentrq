@@ -20,22 +20,6 @@ func MessagesOf(ctx context.Context) []int64 {
 	return ids
 }
 
-type handOverKey struct{}
-
-type handOver struct{ status, brief string }
-
-// WithHandOver marks what is delivered under ctx as a task being handed over,
-// with the status and the brief (its body) it has as it is.
-func WithHandOver(ctx context.Context, status, brief string) context.Context {
-	return context.WithValue(ctx, handOverKey{}, handOver{status, brief})
-}
-
-// HandOverOf is what WithHandOver gave ctx, "" for anything else.
-func HandOverOf(ctx context.Context) (status, brief string) {
-	h, _ := ctx.Value(handOverKey{}).(handOver)
-	return h.status, h.brief
-}
-
 type typedKey struct{}
 
 // WithTyped gives what is delivered under ctx as the person typed it, for an
@@ -48,4 +32,18 @@ func WithTyped(ctx context.Context, text string) context.Context {
 func TypedOf(ctx context.Context) string {
 	text, _ := ctx.Value(typedKey{}).(string)
 	return text
+}
+
+type taskOfferKey struct{}
+
+// WithTaskOffer marks what is delivered under ctx as a task not yet started,
+// given to the agent to start.
+func WithTaskOffer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, taskOfferKey{}, true)
+}
+
+// IsTaskOffer reports whether WithTaskOffer marked ctx.
+func IsTaskOffer(ctx context.Context) bool {
+	offer, _ := ctx.Value(taskOfferKey{}).(bool)
+	return offer
 }

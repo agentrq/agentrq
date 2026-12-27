@@ -49,9 +49,6 @@ type Workspace interface {
 	AskHuman(ctx context.Context, taskID int64, q agentlink.Question) (agentlink.Answer, error)
 	CreateHumanTask(ctx context.Context, title, body string) (int64, error)
 	MarkTaskOngoing(ctx context.Context, linkID string, taskID int64) error
-	// TaskStillStands reports whether a task handed over at status is still the
-	// agent's to start.
-	TaskStillStands(ctx context.Context, taskID int64, status string) bool
 	// MarkTaskBlocked moves an ongoing task to blocked: its turn failed, and
 	// nothing more happens on it until the person answers.
 	MarkTaskBlocked(ctx context.Context, linkID string, taskID int64) error

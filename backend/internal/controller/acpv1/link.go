@@ -21,9 +21,8 @@ func (l *link) ID() string { return l.e.linkID }
 func (l *link) Token() string { return l.e.c.Token() }
 
 func (l *link) DeliverTask(ctx context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
-	status, _ := agentlink.HandOverOf(ctx)
-	l.e.q.queue(delivery{taskID: taskID, content: content, command: agentlink.TypedOf(ctx), messages: agentlink.MessagesOf(ctx),
-		handOver: status, attachments: attachments})
+	l.e.q.queue(delivery{taskID: taskID, content: content, command: agentlink.TypedOf(ctx),
+		messages: agentlink.MessagesOf(ctx), attachments: attachments, offer: agentlink.IsTaskOffer(ctx)})
 }
 
 // CancelTask is Stop: anything queued for the task is skipped, and a running
@@ -73,10 +72,6 @@ func (l *link) SetMode(_ context.Context, acpSessionID, modeID string) bool {
 // Holds is false for a turn that goes on on another connection: an answer to
 // one of its cards is then kept for that one.
 func (l *link) Holds(taskID int64) bool { return l.e.q.owns(taskID) && !l.e.leaves(taskID) }
-
-// Pending says whether the task was handed to this connection and not stopped
-// since: it needs no handing over again.
-func (l *link) Pending(taskID int64) bool { return l.e.q.pending(taskID) && !l.e.leaves(taskID) }
 
 // Replays says whether the task's turn was taken over and is still being
 // replayed: a request of it may be yet to arrive, so an answer nobody waits

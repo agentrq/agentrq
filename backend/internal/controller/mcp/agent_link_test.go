@@ -29,8 +29,7 @@ type fakeLink struct {
 	free    int
 	hasTask map[int64]bool
 	holds   map[int64]bool
-	stopped map[int64]bool // held, its turn cancelled
-	queues  bool           // holds a task it is given, as a real one does
+	queues  bool // holds a task it is given, as a real one does
 
 	mu       sync.Mutex
 	tasks    []string // fmtTask(taskID, content)
@@ -110,8 +109,6 @@ func (l *fakeLink) SetMode(_ context.Context, sessionID, modeID string) bool {
 }
 
 func (l *fakeLink) Dispatch(taskID int64) (bool, int) { return l.owns[taskID], l.free }
-
-func (l *fakeLink) Pending(taskID int64) bool { return !l.stopped[taskID] && l.Holds(taskID) }
 
 func (l *fakeLink) Holds(taskID int64) bool {
 	l.mu.Lock()

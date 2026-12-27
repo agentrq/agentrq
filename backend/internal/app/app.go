@@ -619,9 +619,7 @@ func New(cfg Config) (*App, error) {
 		TokenKey:      cfg.Auth.SecretsEncryptionKey,
 		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
 	})
-	var mcpManager *mcp.Manager // made below; no request is served before it
 	crudCtrl := crud.New(crud.Params{
-		HandTaskAgain:    func(workspaceID, taskID int64) { mcpManager.HandTaskAgain(workspaceID, taskID) },
 		SlackLinks:       slackLinks,
 		IDGen:            ids,
 		Repository:       repo,
@@ -712,7 +710,7 @@ func New(cfg Config) (*App, error) {
 	// ── MCP manager ───────────────────────────────────────────────────────────
 	addOnTools, addOnGets := addOnWorkspaceParts(addOns)
 	addOnMessages := addOnCrud(addOns).Messages
-	mcpManager = mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
+	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := agentworkspace.Resolve(context.Background(), repo, workspaceID, userID)
 		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, Events: eventConsumer, Changed: crudCtrl.GitSyncChanged, Texts: addOnWorkspaceTexts(addOns), SharedMemory: sharedMemory}, workspaceID, contentID, workspaceOwner, workspace)
 		memory := agentWorkspace.Memory()

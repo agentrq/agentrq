@@ -271,12 +271,6 @@ type WorkspaceServer struct {
 	preparedTaskIDs   map[int64]struct{}
 	getEvent          GetEventFunc
 
-	// handing is the tasks being handed over now; handed, for each not started
-	// one, what every MCP session that has it was given.
-	handedMu sync.Mutex
-	handing  map[int64]struct{}
-	handed   map[int64]map[string]handedOn
-
 	// lastOfferedTaskID is the pending task the previous tick handed over, so
 	// the next one can move on to a different one. Without it every tick
 	// offered the oldest pending task and nothing else, and a task the agent
@@ -809,32 +803,12 @@ func (ps *WorkspaceServer) IsAgentConnected() bool {
 //
 // Nothing is reported back about whether anything received it, and nothing
 // should be: a push is the only thing that starts an idle agent, so the caller
-// that matters — the poller — keeps offering a task not started to a connection
-// that is not known to have it, rather than deciding from here whether it landed.
+// that matters — the poller — keeps offering the task until the agent takes it
+// and moves it to ongoing, rather than deciding from here whether it landed.
 func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID int64, content string, attachments ...entity.Attachment) {
 	if ps.handOverWith(ctx, taskID) {
 		return
 	}
-	handOver, brief := agentlink.HandOverOf(ctx)
-	if handOver == "notstarted" {
-		done, ok := ps.startHandOver(taskID)
-		if !ok {
-			return
-		}
-		defer done()
-	}
-	var row entity.Task
-	if handOver != "" {
-		var needed bool
-		if row, needed = ps.toHandOver(ctx, taskID, handOver); !needed {
-			return
-		}
-		// The push at creation names the event; any other may be the one the
-		// agent gets.
-		content += ps.eventStep(ctx, row, content)
-	}
-	// Only one not started is remembered as had: it alone is offered again.
-	once := handOver == "notstarted" && ps.waiting != nil
 	defer ps.pushes(agentlink.MessagesOf(ctx))()
 	zlog.Debug().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Msg("send MCP channel notification")
 
@@ -902,18 +876,12 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 
 		zlog.Debug().Str("session_id", svclog.Mark(sessID)).Str("auth", authStatus).Msg("found active session")
 		stream := sess.PushStream()
-		if once && ps.wasHanded(taskID, sessID, stream, brief) {
-			continue
-		}
 		if err := sess.Notify(ctx, "notifications/claude/channel", params); err != nil {
 			zlog.Error().Err(err).Msg("MCP notify error for session")
 			continue
 		}
 		if ps.linkOf(sessID) == nil { // else a native agent's own, whose link has the message
-			if once {
-				ps.noteHanded(taskID, sessID, stream, brief)
-			}
-			ps.confirm(sess, sent{stream: stream, taskID: taskID, ids: agentlink.MessagesOf(ctx), task: once})
+			ps.confirm(sess, sent{stream: stream, taskID: taskID, ids: agentlink.MessagesOf(ctx)})
 		}
 	}
 	zlog.Debug().Int("sessions", sessionCount).Msg("MCP notification sent")
@@ -1091,7 +1059,6 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 	}
 	ps.MarkAgentTurn(ctx, taskID, time.Time{})
 	ps.refuseUnheard(ctx, taskID)
-	ps.forgetHanded(taskID)
 	sent := 0
 	for _, link := range ps.agentLinks() {
 		if link.CancelTask(ctx, taskID) {
@@ -1122,7 +1089,6 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 // ReleaseTask has every native link forget its session for a task handed to
 // another agent, so the agent that left it starts afresh if it comes back.
 func (ps *WorkspaceServer) ReleaseTask(ctx context.Context, taskID int64) {
-	ps.forgetHanded(taskID)
 	for _, link := range ps.agentLinks() {
 		link.ReleaseTask(ctx, taskID)
 	}
@@ -1311,9 +1277,10 @@ const ClearSettleDelay = 2 * time.Second
 // ordinary state of a workspace, and none of them is a reason to withhold a
 // task from an agent that is sitting there waiting for one.
 //
-// Once per handover, however many times the task is offered: an offer may repeat
-// until the agent takes the task, and a clear repeating with it would wipe the
-// context the push had just landed in. Recorded only once it has actually gone out:
+// Once per handover, however many times the task is offered. The push repeats
+// every tick until the agent takes the task, and a clear repeating with it
+// would wipe the context each push had just landed in — so the preparation is
+// remembered and the push is not. Recorded only once it has actually gone out:
 // a workspace whose machine is offline has typed nothing, and remembering
 // that as done would skip it for good the moment the machine came back.
 func (ps *WorkspaceServer) prepareTerminalFor(ctx context.Context, task entity.Task) {
@@ -1340,8 +1307,6 @@ func (ps *WorkspaceServer) prepareTerminalFor(ctx context.Context, task entity.T
 	}
 	ps.markPrepared(task.ID)
 	if prep.Clear {
-		// After the wait: a push made during it may be wiped too.
-		defer ps.forgetCleared()
 		ps.emitTelemetry(ctx, ActionMCPClearContext, "clear", clientIdentity{})
 	}
 	select {
@@ -1407,12 +1372,6 @@ func (ps *WorkspaceServer) wasPrepared(taskID int64) bool {
 // grows past what is pending — and so a task handed back to an agent later
 // starts on a clean context again rather than on whatever the last one left.
 func (ps *WorkspaceServer) reconcilePreparedTaskIDs(stillNotStarted map[int64]struct{}) {
-	ps.handedMu.Lock()
-	maps.DeleteFunc(ps.handed, func(id int64, _ map[string]handedOn) bool {
-		_, ok := stillNotStarted[id]
-		return !ok
-	})
-	ps.handedMu.Unlock()
 	ps.preparedTaskIDsMu.Lock()
 	defer ps.preparedTaskIDsMu.Unlock()
 	for id := range ps.preparedTaskIDs {
@@ -1611,7 +1570,8 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		if atts := formatAttachments(nextTask.Attachments); atts != "" {
 			msg += "\n" + atts
 		}
-		ps.SendChannelNotification(agentlink.WithHandOver(context.Background(), nextTask.Status, nextTask.Body), nextTask.ID, msg, nextTask.Attachments...)
+		msg += ps.eventStep(context.Background(), nextTask)
+		ps.SendChannelNotification(agentlink.WithTaskOffer(context.Background()), nextTask.ID, msg, nextTask.Attachments...)
 		return nextTask.ID
 	}
 	return 0
@@ -1822,9 +1782,6 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 		}
 	}
 
-	if params.Status == "notstarted" {
-		ps.forgetHanded(taskID) // handed back: it is offered again
-	}
 	updated, err := ps.updateStatus(ps.withTaskAgent(ctx, req, taskID), taskID, params.Status)
 	if err != nil {
 		return toolError("failed to update task status: %v", err), nil, nil

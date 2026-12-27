@@ -90,7 +90,6 @@ func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRe
 		Actor:        entity.ActorHuman,
 	})
 
-	from := m.Status
 	if m.Status != "ongoing" {
 		m.Status = "notstarted"
 	}
@@ -99,7 +98,6 @@ func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRe
 	if err != nil {
 		return nil, err
 	}
-	c.tellStartsAgain(from, updated)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskUpdate,
 		WorkspaceID:  updated.WorkspaceID,

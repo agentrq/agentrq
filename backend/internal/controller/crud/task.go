@@ -813,7 +813,6 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 		}
 	}
 
-	from := m.Status
 	m.Status = req.Status
 	m.UpdatedAt = time.Now()
 
@@ -821,7 +820,6 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	if err != nil {
 		return nil, err
 	}
-	c.tellStartsAgain(from, updated)
 
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskUpdate,
@@ -875,19 +873,6 @@ func (c *controller) UpdateTaskOrder(ctx context.Context, req entity.UpdateTaskO
 	return &entity.UpdateTaskOrderResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
-// tellStartsAgain tells of a task that was at from and is now not started.
-func (c *controller) tellStartsAgain(from string, m model.Task) {
-	if m.Status == "notstarted" && from != "notstarted" {
-		c.tellHandAgain(m.WorkspaceID, m.ID)
-	}
-}
-
-func (c *controller) tellHandAgain(workspaceID, taskID int64) {
-	if c.handAgain != nil {
-		c.handAgain(workspaceID, taskID)
-	}
-}
-
 // assign assigns a task, noting when the human gave it back to the agent, and
 // returns the columns to write.
 func assign(m *model.Task, to string) []string {
@@ -921,9 +906,6 @@ func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTa
 	updated, err := c.repository.UpdateTask(ctx, m, columns...)
 	if err != nil {
 		return nil, err
-	}
-	if slices.Contains(columns, "GivenBackAt") { // from the person
-		c.tellHandAgain(updated.WorkspaceID, updated.ID)
 	}
 
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -1004,7 +986,6 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	if err != nil {
 		return nil, err
 	}
-	c.tellHandAgain(req.WorkspaceID, updated.ID) // should it come back
 	// The requests the move cancelled: their agent is told, and open pages,
 	// even if a write below fails.
 	defer c.tellClosedCards(ctx, updated)
@@ -1424,7 +1405,6 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		}
 	}
 
-	before := m
 	var columns []string
 	switch {
 	case req.Keep.CronSchedule:
@@ -1485,11 +1465,6 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	updated, err := c.repository.UpdateTask(ctx, m, columns...)
 	if err != nil {
 		return nil, err
-	}
-	// The form may send everything, so what was changed is compared. A new
-	// body is told by the hand-over itself.
-	if before.Status != "notstarted" || slices.Contains(columns, "GivenBackAt") || updated.AgentID != before.AgentID {
-		c.tellHandAgain(updated.WorkspaceID, updated.ID)
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskUpdate,

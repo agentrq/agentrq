@@ -85,11 +85,8 @@ func TestSameCall(t *testing.T) {
 	}
 }
 
-func TestHandOverOf(t *testing.T) {
-	if status, brief := HandOverOf(context.Background()); status != "" || brief != "" {
-		t.Errorf("unmarked: %q %q", status, brief)
-	}
-	if status, brief := HandOverOf(WithHandOver(context.Background(), "notstarted", "do it")); status != "notstarted" || brief != "do it" {
-		t.Errorf("marked: %q %q", status, brief)
+func TestIsTaskOffer(t *testing.T) {
+	if IsTaskOffer(context.Background()) || !IsTaskOffer(WithTaskOffer(context.Background())) {
+		t.Error("only a marked context is an offer")
 	}
 }
