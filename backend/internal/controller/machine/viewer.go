@@ -113,7 +113,7 @@ type ViewerHandler struct {
 	OnDetach func(r *http.Request, sessionID uint64, at Attachment)
 	// KeptOut closes its channel once a person with a terminal open may no
 	// longer be here, which closes the terminal. Optional too.
-	KeptOut func(ctx context.Context, userID int64) <-chan struct{}
+	KeptOut func(ctx context.Context, personID int64) <-chan struct{}
 }
 
 // ServeHTTP attaches a browser to a session.

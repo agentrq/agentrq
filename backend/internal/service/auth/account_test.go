@@ -4,7 +4,10 @@
 
 package auth
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // A ticket names the account only when it is not the person's own, and either
 // way says which one is worked on.
@@ -34,5 +37,31 @@ func TestATicketNamesTheAccountWorkedOn(t *testing.T) {
 	}
 	if got := (Identity{PersonID: "p"}).AccountID(); got != "p" {
 		t.Errorf("a person's own account is %q", got)
+	}
+}
+
+// The account a ticket names is read as its subject is: its id now, and
+// refused once that account is deleted.
+func TestATicketOfAnotherAccountFollowsThatAccount(t *testing.T) {
+	gone := ""
+	s := NewTokenService(TokenConfig{APISecret: "account-test", MCPSecret: "account-test",
+		AccountDeleted: func(id string) bool { return id == gone },
+		CurrentAccount: func(id string) string {
+			if id == "former" {
+				return "now"
+			}
+			return id
+		}})
+	ticket, err := s.CreateBrowserTicket("person", "former")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := s.ValidateBrowserTicket(ticket)
+	if err != nil || claims.AccountID() != "now" {
+		t.Fatalf("read %+v %v, want the account's id now", claims, err)
+	}
+	gone = "now"
+	if _, err := s.ValidateBrowserTicket(ticket); !errors.Is(err, ErrAccountDeleted) {
+		t.Errorf("a deleted account's ticket: %v", err)
 	}
 }

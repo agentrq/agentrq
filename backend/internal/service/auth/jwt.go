@@ -305,8 +305,9 @@ func NewTokenService(cfg TokenConfig) TokenService {
 	}
 }
 
-// readSubject is the one place a verified token's account is read: its id
-// now. Call it only once the signature holds.
+// readSubject is where a verified token's subject is read: its account's id
+// now (validate does the same for a ticket's other account). Call it only once
+// the signature holds.
 func (s *tokenService) readSubject(claims *jwt.RegisteredClaims) {
 	if s.current != nil {
 		claims.Subject = s.current(claims.Subject)
@@ -741,7 +742,10 @@ func (s *tokenService) validate(secret []byte, tokenStr string) (*Claims, error)
 			return nil, err
 		}
 		s.readSubject(&claims.RegisteredClaims)
-		if s.deleted != nil && s.deleted(claims.Subject) {
+		if claims.Account != "" && s.current != nil {
+			claims.Account = s.current(claims.Account)
+		}
+		if s.deleted != nil && (s.deleted(claims.Subject) || claims.Account != "" && s.deleted(claims.Account)) {
 			return nil, ErrAccountDeleted
 		}
 		return claims, nil

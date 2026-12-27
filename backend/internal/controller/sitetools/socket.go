@@ -77,21 +77,20 @@ type Browser = entity.SiteBrowser
 type Handler struct {
 	Hub   *Hub
 	Store Store
-	// Auth validates the ?ticket= and says whose browser this is.
-	// Auth says who opened the connection, and whose workspaces they work
-	// on: the shares are the account's, everything about who may is the
-	// person's.
+	// Auth validates the ?ticket= and says who opened the connection, and
+	// whose workspaces they work on: the shares are the account's, everything
+	// about who may is the person's.
 	Auth      func(r *http.Request) (personID, accountID int64, err error)
-	OnShare   func(userID, workspaceID int64, origin string)
-	OnUnshare func(userID, workspaceID int64, origin string)
+	OnShare   func(accountID, workspaceID int64, origin string)
+	OnUnshare func(accountID, workspaceID int64, origin string)
 	// KeptOut closes its channel once a person with a browser connected may no
 	// longer be here, which closes the socket. Optional.
-	KeptOut func(ctx context.Context, userID int64) <-chan struct{}
+	KeptOut func(ctx context.Context, personID int64) <-chan struct{}
 	// MayShare asks whether the person may share a site into a workspace, r
 	// being their socket's request; authz.ErrForbidden is no. It is asked at
 	// each share and about what is shared while the socket is open, and a share
 	// it refuses is removed. nil without an add-on that decides.
-	MayShare func(ctx context.Context, r *http.Request, userID, workspaceID int64) error
+	MayShare func(ctx context.Context, r *http.Request, personID, workspaceID int64) error
 	// PingPeriod defaults to 30 s.
 	PingPeriod time.Duration
 	// RecheckPeriod is how often MayShare is asked about what is shared; it
