@@ -56,7 +56,8 @@ func FromCreateWorkspaceResponseEntityToMCPResponse(rs *entity.CreateWorkspaceRe
 
 func FromGetWorkspaceResponseEntityToHTTPResponse(rs *entity.GetWorkspaceResponse, mcpURL string) []byte {
 	payload, _ := json.Marshal(view.GetWorkspaceResponse{
-		Workspace: fromEntityWorkspaceToView(rs.Workspace, mcpURL),
+		Workspace:          fromEntityWorkspaceToView(rs.Workspace, mcpURL),
+		UpdatesKeepOmitted: true,
 	})
 	return payload
 }
@@ -173,13 +174,13 @@ func FromHTTPRequestToUpdateWorkspaceRequestEntity(c fiber.Ctx) *entity.UpdateWo
 	in := payload.Workspace
 	rq := &entity.UpdateWorkspaceRequest{
 		Workspace: entity.Workspace{
-			ID:                   id,
-			Icon:                 in.Icon,
-			NotificationSettings: fromViewNotificationSettingsToEntity(in.NotificationSettings),
-			AutoAllowedTools:     in.AutoAllowedTools,
+			ID:               id,
+			Icon:             in.Icon,
+			AutoAllowedTools: in.AutoAllowedTools,
 		},
 	}
 	w, keep := &rq.Workspace, &rq.Keep
+	w.NotificationSettings, keep.Notifications = FromNotificationChangesViewToEntity(in.NotificationSettings)
 	keep.Name = leftOut(&w.Name, in.Name)
 	keep.Description = leftOut(&w.Description, in.Description)
 	keep.AllowAllCommands = leftOut(&w.AllowAllCommands, in.AllowAllCommands)
@@ -188,6 +189,24 @@ func FromHTTPRequestToUpdateWorkspaceRequestEntity(c fiber.Ctx) *entity.UpdateWo
 	keep.InputSendDelaySeconds = leftOut(&w.InputSendDelaySeconds, in.InputSendDelaySeconds)
 	keep.WorkingDirectory = leftOut(&w.WorkingDirectory, in.WorkingDirectory)
 	return rq
+}
+
+// FromNotificationChangesViewToEntity is the settings a change carries, and
+// which of them it left out; nil when it carries none.
+func FromNotificationChangesViewToEntity(v *view.NotificationChanges) (*entity.NotificationSettings, entity.KeptNotifications) {
+	var keep entity.KeptNotifications
+	if v == nil {
+		return nil, keep
+	}
+	s := &entity.NotificationSettings{Channels: v.Channels}
+	keep.TaskCreated = leftOut(&s.TaskCreated, v.TaskCreated)
+	keep.TaskStatusUpdated = leftOut(&s.TaskStatusUpdated, v.TaskStatusUpdated)
+	keep.TaskReceivedMessage = leftOut(&s.TaskReceivedMessage, v.TaskReceivedMessage)
+	keep.WorkspaceArchived = leftOut(&s.WorkspaceArchived, v.WorkspaceArchived)
+	keep.WorkspaceUnarchived = leftOut(&s.WorkspaceUnarchived, v.WorkspaceUnarchived)
+	keep.AgentNeedsInput = leftOut(&s.AgentNeedsInput, v.AgentNeedsInput)
+	keep.Channels = v.Channels == nil
+	return s, keep
 }
 
 // leftOut copies into dst what a request sent, and reports that it sent none.

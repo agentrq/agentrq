@@ -142,6 +142,7 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-reveal-smtp.host')).toBeNull()
 
     // A secret is hidden until its eye is pressed, and hidden again after.
+    await type(q(el, 'config-smtp.password'), 'typed')
     const eye = q(el, 'config-reveal-smtp.password')
     expect(eye.getAttribute('aria-label')).toBe('Show password')
     eye.click()
@@ -152,6 +153,7 @@ describe('AdminConfigView', () => {
     eye.click()
     await nextTick()
     expect(q(el, 'config-smtp.password').type).toBe('password')
+    await type(q(el, 'config-smtp.password'), '')
     expect(el.textContent).toContain('Host')
     expect(q(el, 'config-save').disabled).toBe(true)
 
@@ -313,9 +315,7 @@ describe('AdminConfigView', () => {
     const input = q(el, 'config-smtp.password')
     expect(input.value).toBe('')
     expect(input.placeholder).toBe('Set. Type a new value to replace it')
-    q(el, 'config-reveal-smtp.password').click()
-    await nextTick()
-    expect(input.value).toBe('')
+    expect(q(el, 'config-reveal-smtp.password')).toBeNull()
 
     // Typed and emptied again, it is still the stored secret: nothing to save.
     await type(input, 'x')
@@ -1012,11 +1012,13 @@ describe('AdminConfigView secrets and autofill', () => {
       expect(input.getAttribute('data-1p-ignore')).toBe('')
       expect(input.getAttribute('data-lpignore')).toBe('true')
       expect(input.getAttribute('data-form-type')).toBe('other')
-      const eye = q(el, `config-reveal-future.${k}`)
-      expect(eye).not.toBeNull()
-      eye.click()
+      // Nothing to show until something is typed.
+      expect(q(el, `config-reveal-future.${k}`)).toBeNull()
+      await type(input, 'typed')
+      q(el, `config-reveal-future.${k}`).click()
       await nextTick()
       expect([k, input.type, input.getAttribute('autocomplete')]).toEqual([k, 'text', 'off'])
+      await type(input, '')
     }
     // A set one says so, and shows nothing of it.
     expect(q(el, 'config-future.licenseKey').value).toBe('')
@@ -1026,6 +1028,99 @@ describe('AdminConfigView secrets and autofill', () => {
       expect([k, input.type, input.getAttribute('autocomplete'), input.getAttribute('data-lpignore')]).toEqual([k, 'text', 'off', 'true'])
       expect(q(el, `config-reveal-future.${k}`)).toBeNull()
     }
+  })
+})
+
+describe('a saved secret', () => {
+  const smtp = (password = MASK, more = {}) => ({ key: 'smtp', value: { host: 'mail', password }, revision: 'r1', ...more })
+  const eye = (el) => q(el, 'config-reveal-smtp.password')
+  const field = (el) => q(el, 'config-smtp.password')
+  const remove = (el) => q(el, 'config-remove-smtp.password')
+  // The dialog is at the end of the page, not in it.
+  const dialog = () => document.querySelector('[role="dialog"]')
+  const press = async (label) => {
+    [...dialog().querySelectorAll('button')].find((b) => b.textContent.trim() === label).click()
+    await nextTick()
+  }
+  const click = async (b) => {
+    b.click()
+    await nextTick()
+  }
+  const save = async (el) => {
+    q(el, 'config-save').click()
+    await settle()
+    await nextTick()
+  }
+  async function open(replies, block = smtp()) {
+    const seen = serve({ [`GET ${CONFIGS}`]: [[{ configurations: [block] }, 200]], [`PUT ${CONFIGS}/${block.key}`]: replies })
+    return { el: await mount(), sent: (i) => JSON.parse(seen[i].init.body).value }
+  }
+  // Whatever the page holds of a secret: its text, its fields and their attributes.
+  const holds = (secret) => document.documentElement.outerHTML.includes(secret) || [...document.querySelectorAll('input, textarea')].some((f) => f.value.includes(secret))
+
+  it('is shown only while it is typed, and hidden again for the next one', async () => {
+    const { el } = await open([[smtp(), 200]])
+    for (const end of [() => save(el), () => click(q(el, 'config-reset')), () => type(field(el), '')]) {
+      expect(eye(el)).toBeNull()
+      await type(field(el), 'typed-secret')
+      await click(eye(el))
+      expect(field(el).type).toBe('text')
+      expect(holds('typed-secret')).toBe(true)
+      await end()
+      expect([eye(el), field(el).type, field(el).value]).toEqual([null, 'password', ''])
+      expect(holds('typed-secret')).toBe(false)
+      expect(field(el).placeholder).toBe('Set. Type a new value to replace it')
+    }
+  })
+
+  it('is no longer on the page after a refused save is reloaded', async () => {
+    const { el } = await open([[{ error: { message: 'the config was changed meanwhile, by another save or a restart: reload the page and try again', code: 422 } }, 422]])
+    await type(field(el), 'typed-secret')
+    await save(el)
+    expect(q(el, 'config-error').textContent).toContain('changed meanwhile')
+    // What was typed is still there to send again, hidden; what is saved is not.
+    expect([field(el).value, field(el).type]).toEqual(['typed-secret', 'password'])
+    apps.splice(0).forEach((app) => app.unmount())
+    document.body.innerHTML = ''
+    const again = await open([])
+    expect([field(again.el).value, holds('typed-secret')]).toEqual(['', false])
+  })
+
+  it('is removed with the next save, once confirmed', async () => {
+    const { el, sent } = await open([[smtp(''), 200]])
+    expect([remove(el).textContent.trim(), remove(el).getAttribute('aria-label')]).toEqual(['Remove', 'Remove password'])
+    await click(remove(el))
+    expect(dialog().textContent).toContain('It is removed when you save.')
+    // Over the page, not confined to the form.
+    expect(el.contains(dialog())).toBe(false)
+    await press('Cancel')
+    expect(q(el, 'config-save').disabled).toBe(true)
+    await click(remove(el))
+    await press('Remove')
+    expect(field(el).placeholder).toBe('Removed when you save')
+    expect(q(el, 'config-save').disabled).toBe(false)
+    await save(el)
+    expect(sent(1)).toEqual({ host: 'mail', password: '' })
+    // Nothing is left to remove.
+    expect([remove(el), field(el).placeholder]).toEqual([null, ''])
+  })
+
+  it('can be kept after all, until the save', async () => {
+    const { el } = await open([])
+    for (const back of [() => click(remove(el)), () => click(q(el, 'config-reset')), async () => { await type(field(el), 'x'); await type(field(el), '') }]) {
+      await click(remove(el))
+      await press('Remove')
+      expect([remove(el).textContent.trim(), remove(el).getAttribute('aria-label')]).toEqual(['Keep', 'Keep password'])
+      await back()
+      expect(remove(el).textContent.trim()).toBe('Remove')
+      expect(field(el).placeholder).toBe('Set. Type a new value to replace it')
+      expect(q(el, 'config-save').disabled).toBe(true)
+    }
+  })
+
+  it('has no Remove where the server needs one, or where none is set', async () => {
+    const { el } = await open([], { key: 'auth', value: { apiJwtSecret: MASK, mcpJwtSecret: MASK, clientSecret: '', token: MASK } })
+    expect(['apiJwtSecret', 'mcpJwtSecret', 'clientSecret', 'token'].map((k) => !!q(el, `config-remove-auth.${k}`))).toEqual([false, false, false, true])
   })
 })
 
