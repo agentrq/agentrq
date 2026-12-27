@@ -1205,7 +1205,7 @@ func (h *handler) createWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.PersonID(c), signedin.AccountID(c))
 
 		c.Status(http.StatusCreated)
 		return c.Send(mapper.FromCreateWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
@@ -1239,7 +1239,7 @@ func (h *handler) getWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.PersonID(c), signedin.AccountID(c))
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromGetWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
@@ -1296,7 +1296,7 @@ func (h *handler) listWorkspaces() fiber.Handler {
 			rs.Workspaces[i].AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspaces[i].ID))
 			rs.Workspaces[i].AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspaces[i].ID))
 			rs.Workspaces[i].Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspaces[i].ID))
-			h.enrichWorkspaceSlack(ctx, &rs.Workspaces[i], signedin.AccountID(c))
+			h.enrichWorkspaceSlack(ctx, &rs.Workspaces[i], signedin.PersonID(c), signedin.AccountID(c))
 		}
 
 		c.Status(http.StatusOK)
@@ -1407,7 +1407,7 @@ func (h *handler) forkWorkspace() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.PersonID(c), signedin.AccountID(c))
 		c.Status(http.StatusCreated)
 		return c.Send(mapper.FromForkWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
 	}
@@ -1505,7 +1505,7 @@ func (h *handler) updateWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rq.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rq.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rq.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.PersonID(c), signedin.AccountID(c))
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromUpdateWorkspaceResponseEntityToHTTPResponse(&rs.Workspace, h.mcpURL()))
@@ -1824,6 +1824,11 @@ func (h *handler) connectWorkspaceSlack() fiber.Handler {
 			return c.Status(http.StatusUnprocessableEntity).Send(_invalidPayload)
 		}
 		rq.UserID = signedin.AccountID(c)
+		// Whoever holds the Slack keeps a say in the workspace after their
+		// membership.
+		if signedin.AccountID(c) != signedin.PersonID(c) {
+			return refuseOtherAccount(c)
+		}
 		if h.slackCtrl == nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "Slack integration is not enabled"})
 		}
@@ -1871,12 +1876,16 @@ func (h *handler) removeWorkspaceSlackChannel() fiber.Handler {
 
 // enrichWorkspaceSlack adds what the workspace's Slack tab shows, with the link
 // userID connects it with.
-func (h *handler) enrichWorkspaceSlack(ctx context.Context, ws *entity.Workspace, userID string) {
+func (h *handler) enrichWorkspaceSlack(ctx context.Context, ws *entity.Workspace, personID, userID string) {
 	if h.slackCtrl == nil || ws == nil {
 		return
 	}
 	cfg, err := h.slackCtrl.GetWorkspaceSlackConfig(ctx, ws.ID, userID)
 	if err == nil && cfg != nil {
+		// No link to connect with while working on another account.
+		if personID != userID {
+			cfg.AuthURL = ""
+		}
 		ws.Slack = cfg
 	}
 }

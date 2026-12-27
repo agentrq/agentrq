@@ -230,5 +230,6 @@ are in agentrq-pro.
   bar `/auth/user` and files (`_file:read`, `_attachment:read` routes). A new
   door outside REST checks `Identity.ShowsAccount`.
 - **No credential that names an account alone is made on another account**
-  (consent, workspace token, enrolment code, browser ticket): it would outlive
-  the membership. A new one refuses too, until it names the person.
+  (consent, workspace token, enrolment code, browser ticket, hook URL, Slack
+  connect): it would outlive the membership. A new one refuses too, until it
+  names the person.

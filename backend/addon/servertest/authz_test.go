@@ -183,8 +183,8 @@ func TestAnAddOnRefusesOneWorkspace(t *testing.T) {
 	s.Call(alice, http.MethodGet, file, "")
 	s.Call(alice, http.MethodGet, "/sessions/"+b62(sessionID), "")
 	want := []addon.AuthzRequest{
-		{UserID: alice, Scope: "task_attachment:read", ObjectType: addon.ObjectWorkspace, ObjectID: api},
-		{UserID: alice, Scope: "session:read", ObjectType: addon.ObjectWorkspace, ObjectID: api},
+		{UserID: alice, AccountID: alice, Scope: "task_attachment:read", ObjectType: addon.ObjectWorkspace, ObjectID: api},
+		{UserID: alice, AccountID: alice, Scope: "session:read", ObjectType: addon.ObjectWorkspace, ObjectID: api},
 	}
 	if got := g.questions(); !slices.Equal(got, want) {
 		t.Errorf("asked %+v, want %+v", got, want)

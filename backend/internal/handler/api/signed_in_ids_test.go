@@ -295,7 +295,7 @@ func (f idForks) Merge(_ context.Context, rq entity.MergeForkRequest) (*entity.M
 
 type idTerminals struct{ seen *seenIDs }
 
-func (r idTerminals) OfWorkspace(_ context.Context, userID, _, _ int64) entity.TerminalText {
+func (r idTerminals) OfWorkspace(_ context.Context, personID, userID, _, _ int64) entity.TerminalText {
 	r.seen.note(userID)
 	return entity.TerminalText{}
 }
@@ -528,7 +528,9 @@ type idCase struct {
 	body  string
 	query string
 	// says is in the answer; {P} is the person's id and {A} the account's.
-	says string
+	// refused makes a credential of the account alone.
+	refused bool
+	says    string
 }
 
 // idCases is every route behind the sign-in, and sign-out. In a body or a
@@ -621,7 +623,7 @@ var idCases = map[string]idCase{
 	"GET /workspaces/:id/tasks/:taskID/plan":                      {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/tool-calls":                {uses: usesAccount},
 	"GET /workspaces/:id/tasks/counts":                            {uses: usesAccount},
-	"GET /workspaces/:id/token":                                   {uses: usesAccount, says: auth.ErrOwnAccountOnly.Error()},
+	"GET /workspaces/:id/token":                                   {refused: true},
 	"PATCH /events/:id":                                           {uses: usesAccount, body: `{"payloadGuidelines":"g"}`},
 	"PATCH /events/:id/triggers/:triggerID":                       {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
 	"PATCH /hooks/registrations/:id":                              {uses: usesAccount, body: `{"name":"n"}`},
@@ -639,18 +641,18 @@ var idCases = map[string]idCase{
 	"PATCH /workspaces/:id/tasks/:taskID/workspace":               {uses: usesAccount, body: `{"workspace":{"value":"{E}"}}`},
 	"POST /account/presets":                                       {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"POST /auth/logout":                                           {uses: usesPerson},
-	"POST /browser/ticket":                                        {uses: usesNeither, says: auth.ErrOwnAccountOnly.Error()},
+	"POST /browser/ticket":                                        {refused: true},
 	"POST /events":                                                {uses: usesAccount, body: `{"name":"e_name"}`},
 	"POST /events/:id/triggers":                                   {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
 	"POST /github/installations":                                  {uses: usesAccount, body: `{"code":"c","state":"s"}`},
 	"POST /gitlab/connection":                                     {uses: usesAccount, body: `{"code":"c","state":"s"}`},
 	"POST /hooks":                                                 {uses: usesAccount, body: `module`},
-	"POST /hooks/registrations":                                   {uses: usesAccount, body: `{"hookId":"{H}","name":"n"}`},
+	"POST /hooks/registrations":                                   {refused: true},
 	"POST /hooks/registrations/:id/deliveries/:deliveryId/replay": {uses: usesAccount},
-	"POST /hooks/registrations/:id/rotateToken":                   {uses: usesAccount},
+	"POST /hooks/registrations/:id/rotateToken":                   {refused: true},
 	"POST /machines/:id/restart":                                  {uses: usesAccount},
 	"POST /machines/:id/update":                                   {uses: usesAccount, body: `{"version":"1.0.0"}`},
-	"POST /machines/codes":                                        {uses: usesNeither, says: auth.ErrOwnAccountOnly.Error()},
+	"POST /machines/codes":                                        {refused: true},
 	"POST /pano":                                                  {uses: usesAccount, body: `{"title":"t","markdown":"m"}`},
 	"POST /pano/:id/attachments":                                  {uses: usesAccount, body: `{"files":[{"filename":"a.txt","mimeType":"text/plain","data":"aGk="}]}`},
 	"POST /pano/:id/comments":                                     {uses: usesAccount, body: `{"body":"c"}`},
@@ -672,7 +674,7 @@ var idCases = map[string]idCase{
 	"POST /workspaces/:id/merge":                                  {uses: usesAccount},
 	"POST /workspaces/:id/presets":                                {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"POST /workspaces/:id/reset-id":                               {uses: usesAccount},
-	"POST /workspaces/:id/slack":                                  {uses: usesAccount, body: `{"code":"c","state":"s"}`},
+	"POST /workspaces/:id/slack":                                  {refused: true, body: `{"code":"c","state":"s"}`},
 	"POST /workspaces/:id/tasks":                                  {uses: usesAccount, body: `{"task":{"title":"t","body":"b","createdBy":"human","assignee":"human"}}`},
 	"POST /workspaces/:id/tasks/:taskID/a2ui/actions":             {uses: usesAccount, body: `{"messageId":"{E}","surfaceId":"s","name":"n","sourceComponentId":"c"}`},
 	"POST /workspaces/:id/tasks/:taskID/elicitation":              {uses: usesAccount, body: `{"requestId":"r","action":"accept"}`},
@@ -760,6 +762,14 @@ func walkIDRoutes(t *testing.T, db *gorm.DB, asked bool) {
 			status, body = res.StatusCode, string(b)
 		}
 		seen.note(body)
+		if tc.refused {
+			// Whether its object was looked up first depends on the route.
+			if got := seen.take(); status != http.StatusForbidden || !strings.Contains(body, auth.ErrOwnAccountOnly.Error()) || got != usesNeither && got != usesAccount {
+				t.Errorf("%s answers %d %s and works by %s, want it refused", route, status, body, got)
+			}
+			trail.buf.Reset()
+			continue
+		}
 		says := strings.NewReplacer("{P}", personText, "{A}", accountText).Replace(tc.says)
 		if !strings.Contains(body, says) {
 			t.Errorf("%s answers %s, want %q in it", route, body, says)

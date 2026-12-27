@@ -184,6 +184,10 @@ func (h *handler) listHookRegistrations() fiber.Handler {
 
 func (h *handler) createHookRegistration() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		// The answer's URL holds a token, which names the account alone.
+		if signedin.AccountID(c) != signedin.PersonID(c) {
+			return refuseOtherAccount(c)
+		}
 		rq := mapper.FromHTTPRequestToHookRegistrationRequestEntity(c)
 		if rq == nil || rq.HookID == 0 {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
@@ -221,7 +225,7 @@ func (h *handler) updateHookRegistration() fiber.Handler {
 }
 
 func (h *handler) rotateHookToken() fiber.Handler {
-	return h.registrationByID(func(c fiber.Ctx, id int64) (entity.HookRegistration, error) {
+	rotate := h.registrationByID(func(c fiber.Ctx, id int64) (entity.HookRegistration, error) {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		reg, err := h.hooks.RotateToken(ctx, sessionAccount(c), id)
@@ -230,6 +234,12 @@ func (h *handler) rotateHookToken() fiber.Handler {
 		}
 		return reg, err
 	})
+	return func(c fiber.Ctx) error {
+		if signedin.AccountID(c) != signedin.PersonID(c) {
+			return refuseOtherAccount(c)
+		}
+		return rotate(c)
+	}
 }
 
 func (h *handler) deleteHookRegistration() fiber.Handler {

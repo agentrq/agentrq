@@ -158,7 +158,7 @@ func TestTerminalStillAllowed(t *testing.T) {
 	authn := &identifier{org: 7}
 	allowed := TerminalStillAllowed(checker, authn, accounts)
 
-	if err := allowed(t.Context(), 3, 70, 11); err != nil {
+	if err := allowed(t.Context(), 3, 3, 70, 11); err != nil {
 		t.Fatalf("a yes: %v", err)
 	}
 	want := addon.AuthzRequest{UserID: 3, AccountID: 3, OrganizationID: 7, Scope: scopeTerminal, ObjectType: addon.ObjectWorkspace, ObjectID: 70}
@@ -166,23 +166,23 @@ func TestTerminalStillAllowed(t *testing.T) {
 		t.Errorf("asked %+v", asked)
 	}
 	answer, authn.org = false, 8
-	if err := allowed(t.Context(), 3, 70, 11); !errors.Is(err, authz.ErrForbidden) {
+	if err := allowed(t.Context(), 3, 3, 70, 11); !errors.Is(err, authz.ErrForbidden) {
 		t.Errorf("a no: %v", err)
 	}
 	authn.err = auth.ErrUnavailable
-	if err := allowed(t.Context(), 3, 70, 11); !errors.Is(err, authz.ErrUnavailable) {
+	if err := allowed(t.Context(), 3, 3, 70, 11); !errors.Is(err, authz.ErrUnavailable) {
 		t.Errorf("who the person is, unanswered: %v", err)
 	}
 	authn.err = addon.ErrNotSignedIn
-	if err := allowed(t.Context(), 3, 70, 11); !errors.Is(err, addon.ErrNotSignedIn) || errors.Is(err, authz.ErrUnavailable) {
+	if err := allowed(t.Context(), 3, 3, 70, 11); !errors.Is(err, addon.ErrNotSignedIn) || errors.Is(err, authz.ErrUnavailable) {
 		t.Errorf("kept out: %v", err)
 	}
 	accounts.err = errors.New("no database")
-	if err := allowed(t.Context(), 3, 70, 11); !errors.Is(err, authz.ErrUnavailable) {
+	if err := allowed(t.Context(), 3, 3, 70, 11); !errors.Is(err, authz.ErrUnavailable) {
 		t.Errorf("account unread: %v", err)
 	}
 	accounts.err = entity.ErrNotFound
-	if err := allowed(t.Context(), 3, 70, 11); !errors.Is(err, entity.ErrNotFound) || errors.Is(err, authz.ErrUnavailable) {
+	if err := allowed(t.Context(), 3, 3, 70, 11); !errors.Is(err, entity.ErrNotFound) || errors.Is(err, authz.ErrUnavailable) {
 		t.Errorf("no account: %v", err)
 	}
 }
