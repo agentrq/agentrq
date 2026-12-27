@@ -141,7 +141,8 @@ func TestAWriteBringsNothingBack(t *testing.T) {
 		}},
 		{"a deleted workspace is not written back", func(t *testing.T, db *gorm.DB, r Repository) {
 			read := cwMust[model.Workspace](t)(r.GetWorkspace(ctx, cwFork, cwUser))
-			cwOK(t, r.DeleteWorkspace(ctx, cwFork, cwUser))
+			_, err := r.DeleteWorkspace(ctx, cwFork, cwUser)
+			cwOK(t, err)
 
 			if _, err := r.UpdateWorkspace(ctx, read, "Name", "ArchivedAt", "AutoAllowedTools"); !errors.Is(err, ErrNotFound) {
 				t.Errorf("update = %v, want ErrNotFound", err)

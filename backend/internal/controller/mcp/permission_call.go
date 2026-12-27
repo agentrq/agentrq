@@ -662,12 +662,12 @@ func (ps *WorkspaceServer) settleKept(ctx context.Context, call *permissionCall)
 
 // ErrAnswerOnCard refuses an answer that names only a request id its task has
 // more than one card for. It is shown to the person as it is.
-const ErrAnswerOnCard err = "This task has more than one request with this id, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
+const ErrAnswerOnCard entity.AnswerRefusal = "This task has more than one request with this id, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
 
 // ErrAnswerElsewhere refuses an answer that names only a request id and a task
 // that is not in the workspace and has no such request: another task's request
 // with the id is not the one the person saw. It is shown to the person as it is.
-const ErrAnswerElsewhere err = "This task is no longer in this workspace, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
+const ErrAnswerElsewhere entity.AnswerRefusal = "This task is no longer in this workspace, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
 
 // errNobodyWaits refuses an answer to a request no agent waits on here.
 const errNobodyWaits err = "unknown request ID (expired)"

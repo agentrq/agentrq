@@ -49,8 +49,16 @@ func TestSystemCreateCronRun(t *testing.T) {
 		return model.Task{ID: id, CreatedAt: cronRunAt, UserID: 1, WorkspaceID: 10, ParentID: 5, Status: "notstarted"}
 	}
 
-	t.Run("OneRunPerMinute", func(t *testing.T) {
+	// scheduled is a database holding the schedule the runs are of.
+	scheduled := func(t *testing.T) (*gorm.DB, Repository) {
+		t.Helper()
 		db, repo := cronRunRepo(t, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{})
+		mustCreate(t, db, &model.Task{ID: 5, UserID: 1, WorkspaceID: 10, Status: "cron"})
+		return db, repo
+	}
+
+	t.Run("OneRunPerMinute", func(t *testing.T) {
+		db, repo := scheduled(t)
 		created, err := repo.SystemCreateCronRun(ctx, run(1))
 		if err != nil || !created {
 			t.Fatalf("expected the first run created, got %v, %v", created, err)
@@ -73,15 +81,45 @@ func TestSystemCreateCronRun(t *testing.T) {
 		}
 	})
 
+	t.Run("NoScheduleNoRun", func(t *testing.T) {
+		db, repo := scheduled(t)
+		// A schedule turned into a task since, and one that is gone.
+		if err := db.Model(&model.Task{}).Where("id = 5").Update("status", "notstarted").Error; err != nil {
+			t.Fatal(err)
+		}
+		for i, parent := range []int64{5, 6} {
+			late := run(int64(i + 1))
+			late.ParentID = parent
+			late.CreatedAt = cronRunAt.Add(time.Duration(i) * time.Minute)
+			if created, err := repo.SystemCreateCronRun(ctx, late); err != nil || created {
+				t.Errorf("parent %d: got %v, %v, want no run and no error", parent, created, err)
+			}
+		}
+		var tasks, history int64
+		db.Model(&model.Task{}).Count(&tasks)
+		db.Model(&model.TaskStateTransition{}).Count(&history)
+		if tasks != 1 || history != 0 {
+			t.Errorf("%d tasks and %d rows of history, want the schedule alone", tasks, history)
+		}
+	})
+
+	t.Run("ScheduleUnread", func(t *testing.T) {
+		db, repo := scheduled(t)
+		failOn(t, db, "query", "tasks")
+		if created, err := repo.SystemCreateCronRun(ctx, run(1)); !errors.Is(err, errInjected) || created {
+			t.Errorf("got %v, %v, want the read's failure", created, err)
+		}
+	})
+
 	t.Run("HistoryWriteFails", func(t *testing.T) {
-		db, repo := cronRunRepo(t, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{})
+		db, repo := scheduled(t)
 		failHistoryWrites(t, db)
 		if created, err := repo.SystemCreateCronRun(ctx, run(1)); err == nil || created {
 			t.Fatalf("expected the history failure returned, got %v, %v", created, err)
 		}
 		var tasks int64
 		db.Model(&model.Task{}).Count(&tasks)
-		if tasks != 0 {
+		if tasks != 1 {
 			t.Errorf("expected the run rolled back with its history, got %d tasks", tasks)
 		}
 	})

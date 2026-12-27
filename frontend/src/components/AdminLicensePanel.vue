@@ -41,7 +41,7 @@
       </div>
       <p :class="HELP">
         The key Contextual, Inc. issued for this server's host. The add-ons use it too, unless they have a key of their own.
-        For a key, email <a href="mailto:hi@agentrq.com?subject=AgentRQ%20license" class="underline underline-offset-2">hi@agentrq.com</a>.
+        For a key, email <a href="mailto:license@agentrq.com?subject=AgentRQ%20license" class="underline underline-offset-2">license@agentrq.com</a>.
       </p>
     </div>
 

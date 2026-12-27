@@ -52,6 +52,12 @@ func migrateSchema(conn *gorm.DB) error {
 	// browser per workspace.
 	_ = conn.Exec("DROP INDEX IF EXISTS uni_push_subscriptions_endpoint").Error
 
+	// The guard on messages names the tasks table, so no migration can rebuild
+	// that table while it stands. It goes back on after the last one.
+	if err := base.AllowOrphanMessages(conn); err != nil {
+		return fmt.Errorf("unguard the messages table: %w", err)
+	}
+
 	if err := base.MakeNameIndexes(conn); err != nil {
 		return err
 	}
@@ -112,6 +118,9 @@ func migrateSchema(conn *gorm.DB) error {
 	}
 	if err := accounts.RecordRoot(conn); err != nil {
 		return fmt.Errorf("record the root account: %w", err)
+	}
+	if err := base.RefuseOrphanMessages(conn); err != nil {
+		return fmt.Errorf("guard the messages table: %w", err)
 	}
 	return nil
 }

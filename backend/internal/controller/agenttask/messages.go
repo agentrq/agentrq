@@ -7,6 +7,7 @@ package agenttask
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"time"
@@ -74,7 +75,12 @@ func (c Controller) Reply(ctx context.Context, chatID string, text string, attac
 	}
 
 	if err := c.Repo.CreateMessage(ctx, msg); err != nil {
-		return 0, err
+		// Only a task that is gone has no message for sure: a failure that
+		// came as the database committed may have stored it.
+		if gone := c.Repo.CheckTaskOwner(context.WithoutCancel(ctx), taskID, uid); errors.Is(gone, entity.ErrNotFound) {
+			return 0, err
+		}
+		return 0, entity.MayBeStoredError{Err: err}
 	}
 	c.heard(ctx, m, msg)
 

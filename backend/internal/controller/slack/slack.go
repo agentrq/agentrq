@@ -8,6 +8,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -149,6 +150,9 @@ type SlackBlockAction struct {
 	// Teams are the ids the press names its Slack team by: the team, and its
 	// organisation, whose id an organisation-wide install is linked by.
 	Teams []string
+	// ThreadTS is the thread the pressed message is a reply in, empty for one
+	// that is not a reply.
+	ThreadTS string
 }
 
 type controller struct {
@@ -803,7 +807,11 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 		},
 	})
 	if err != nil {
-		return fmt.Sprintf("⚠️ Failed to create task: %s", err.Error()), true, err
+		note := taskNotCreated
+		if reason, ok := refusalText(err); ok {
+			note = "⚠️ Failed to create task: " + reason
+		}
+		return note, true, err
 	}
 
 	if c.mcp != nil && resp != nil {
@@ -877,9 +885,15 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 		Action:      taskAction,
 		UserID:      ownerID,
 	}); err != nil {
-		// Update the Slack message to show the error
-		updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
-			slacksvc.BuildResultBlocks(fmt.Sprintf("⚠️ Action failed: %s", err.Error())))
+		var updateErr error
+		if reason, ok := refusalText(err); ok {
+			updateErr = c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
+				slacksvc.BuildResultBlocks("⚠️ Action failed: "+reason))
+		} else {
+			// Under the card, which keeps its buttons for the next try.
+			_, updateErr = c.slack.PostThreadReply(ctx, decryptedToken, action.ChannelID, action.MessageTS,
+				slacksvc.BuildResultBlocks(answerNotSaved))
+		}
 		c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 		return err
 	}
@@ -945,7 +959,14 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	} else {
 		blocks = c.refusedBlocks(ctx, v, action.MessageTS, workspaceID62, taskID62, verdictErr)
 	}
-	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS, blocks)
+	var updateErr error
+	if blocks == nil {
+		// The message is left as it is, with its buttons for the next try.
+		_, updateErr = c.slack.PostThreadReply(ctx, decryptedToken, action.ChannelID,
+			cmp.Or(action.ThreadTS, action.MessageTS), slacksvc.BuildResultBlocks(answerNotSaved))
+	} else {
+		updateErr = c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS, blocks)
+	}
 	c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 	if verdictErr != nil {
 		return verdictErr
@@ -972,12 +993,17 @@ func settledLabel(card map[string]any) string {
 
 // refusedBlocks is what the message of a refused click says. A card that still
 // waits keeps its buttons: its agent may ask again, after a restart or on
-// another server, and no new ones are posted for that.
+// another server, and no new ones are posted for that. It is nil when the
+// server failed and the card cannot be read, as it may still wait.
 func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdict, ts, workspaceID62, taskID62 string, verdictErr error) []slackapi.Block {
 	// Refused as expired: answered or closed before this click, or nobody waits
 	// for the card here and now.
-	expired := strings.Contains(verdictErr.Error(), "expired")
-	note := fmt.Sprintf("⚠️ Failed: %s", verdictErr)
+	expired := strings.Contains(verdictErr.Error(), "(expired)")
+	note := answerNotSaved
+	var refusal entity.AnswerRefusal
+	if errors.As(verdictErr, &refusal) {
+		note = "⚠️ Failed: " + refusal.Error()
+	}
 	cardID, card := c.buttonCard(ctx, v, ts)
 	if card["status"] == "pending" {
 		if expired {
@@ -986,6 +1012,9 @@ func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdi
 		_, toolDesc := extractPermissionRequestFields(entity.Message{Metadata: card})
 		return append(slacksvc.BuildPermissionRequestBlocks(workspaceID62, taskID62, monoflake.ID(cardID).String(), toolDesc),
 			slacksvc.BuildResultBlocks(note)...)
+	}
+	if card == nil && note == answerNotSaved && !expired {
+		return nil
 	}
 	if expired {
 		// What became of it stays.

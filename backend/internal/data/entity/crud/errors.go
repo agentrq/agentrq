@@ -7,3 +7,17 @@ package crud
 type err string
 
 func (e err) Error() string { return string(e) }
+
+// AnswerRefusal is why an answer to an agent's request was not used, written
+// for whoever gave it: it is shown to them as it is.
+type AnswerRefusal string
+
+func (e AnswerRefusal) Error() string { return string(e) }
+
+// MayBeStoredError is the failure of a write that may have been stored all
+// the same: it came as the database committed.
+type MayBeStoredError struct{ Err error }
+
+func (e MayBeStoredError) Error() string { return e.Err.Error() }
+
+func (e MayBeStoredError) Unwrap() error { return e.Err }

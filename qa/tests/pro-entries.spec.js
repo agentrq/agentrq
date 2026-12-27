@@ -60,7 +60,7 @@ test('on a server without Teams or Projects, the Me | Team switch and a Projects
   await expect(tip).toBeHidden()
   const teamAsk = teamNote.getByRole('link', { name: 'Ask about AgentRQ Pro' })
   await expect(teamAsk).toBeFocused()
-  expect(await mailOf(teamAsk)).toEqual({ protocol: 'mailto:', to: 'hi@agentrq.com', subject: 'AgentRQ Pro: teams and projects' })
+  expect(await mailOf(teamAsk)).toEqual({ protocol: 'mailto:', to: 'license@agentrq.com', subject: 'AgentRQ Pro: teams and projects' })
   await expect(page).toHaveURL(/\/kanban$/)
   await page.screenshot({ path: test.info().outputPath('pro-team-note.png'), animations: 'disabled' })
   // Escape closes it, focus back on Team.
@@ -77,7 +77,7 @@ test('on a server without Teams or Projects, the Me | Team switch and a Projects
   await expect(projectsNote).toContainText('Projects is part of AgentRQ Pro')
   const projectsAsk = projectsNote.getByRole('link', { name: 'Ask about AgentRQ Pro' })
   await expect(projectsAsk).toBeFocused()
-  expect(await mailOf(projectsAsk)).toEqual({ protocol: 'mailto:', to: 'hi@agentrq.com', subject: 'AgentRQ Pro: projects' })
+  expect(await mailOf(projectsAsk)).toEqual({ protocol: 'mailto:', to: 'license@agentrq.com', subject: 'AgentRQ Pro: projects' })
   await expect(page).toHaveURL(/\/kanban$/)
   await page.screenshot({ path: test.info().outputPath('pro-projects-note.png'), animations: 'disabled' })
   // A second click on the row closes it.
