@@ -451,7 +451,9 @@ type Repository interface {
 	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
 	CountUsers(ctx context.Context) (int64, error)
 	UpdateUser(ctx context.Context, u model.User) (model.User, error)
-	GetNextTask(ctx context.Context, workspaceID int64, userID int64) (model.Task, error)
+	// GetNextTask is the agent task waiting longest to be started among those
+	// naming one of agentIDs, 0 standing for no agent.
+	GetNextTask(ctx context.Context, workspaceID int64, userID int64, agentIDs []int64) (model.Task, error)
 	GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error)
 
 	// Slack integration
@@ -1686,7 +1688,7 @@ func (r *repository) CountTasks(ctx context.Context, req TaskFilter, userID int6
 	return count, nil
 }
 
-func (r *repository) GetNextTask(ctx context.Context, workspaceID int64, userID int64) (model.Task, error) {
+func (r *repository) GetNextTask(ctx context.Context, workspaceID int64, userID int64, agentIDs []int64) (model.Task, error) {
 	var t model.Task
 	dialect := r.conn(ctx).Dialector.Name()
 	var sortExpr string
@@ -1699,6 +1701,8 @@ func (r *repository) GetNextTask(ctx context.Context, workspaceID int64, userID 
 
 	err := r.conn(ctx).
 		Where("workspace_id = ? AND user_id = ? AND status = ? AND assignee = ?", workspaceID, userID, "notstarted", "agent").
+		// A row older than the column holds NULL: it names no agent.
+		Where("COALESCE(agent_id, 0) IN ?", agentIDs).
 		Order(fmt.Sprintf("%s ASC, id ASC", sortExpr)).
 		First(&t).Error
 

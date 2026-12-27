@@ -34,7 +34,7 @@ func TestStatusCheckMessage(t *testing.T) {
 func TestHandleGetTask_LeavesOutTheTitle(t *testing.T) {
 	for _, title := range []string{"Fix the flake", entity.UntitledTaskTitle} {
 		ps := pushServer(t)
-		ps.getNextTask = func(context.Context) (entity.Task, error) {
+		ps.getNextTask = func(context.Context, []string) (entity.Task, error) {
 			return entity.Task{ID: 42, Title: title, Body: "Do the thing"}, nil
 		}
 		ps.getTask = func(context.Context, int64) (entity.Task, error) {
