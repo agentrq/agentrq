@@ -293,9 +293,9 @@ func TestAQuestionStoppedAsItIsAnswered(t *testing.T) {
 	m := newMoving(t)
 	m.ps.elicitations = map[string]chan elicitationResponse{"q1": make(chan elicitationResponse, 1)}
 	m.ps.placeQuestion("q1", askedQuestion{taskID: 42, cardID: 6, link: lineID})
-	for range 2 {
-		if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
-			t.Fatal(err)
+	for i := range 2 {
+		if err := m.ps.RespondToElicitation("q1", "accept", nil); errors.Is(err, ErrAnsweredBefore) != (i == 1) {
+			t.Fatalf("answer %d: %v", i+1, err)
 		}
 	}
 	if n := m.ps.unheardLen(); n != 1 {
@@ -565,8 +565,14 @@ func TestASecondAnswerToAQuestion(t *testing.T) {
 	m.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
 		if first { // the first answer is taken, and on its way to the card
 			first = false
-			if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
-				t.Error(err)
+			if err := m.ps.RespondToElicitation("q1", "accept", nil); !errors.Is(err, ErrAnsweredBefore) {
+				t.Errorf("the second answer: %v", err)
+			}
+			if held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil); held || !errors.Is(err, ErrAnsweredBefore) {
+				t.Errorf("the second answer, held: %v, %v", held, err)
+			}
+			if err := m.ps.RespondToElicitation("q1", "cancel", nil); err != nil {
+				t.Errorf("a cancel: %v", err)
 			}
 		}
 		return write(ctx, task, id, md)
@@ -718,8 +724,43 @@ func TestAQuestionStoppedOnceItIsAnswered(t *testing.T) {
 	m.ps.placeQuestion("q2", askedQuestion{taskID: 42, cardID: 6, link: lineID})
 	full <- elicitationResponse{Action: "cancel"}
 	_ = write(ctx, 42, 6, map[string]any{"status": "pending", "taskClosed": nil})
-	if err := m.ps.RespondToElicitation("q2", "accept", nil); err != nil || m.ps.unheardLen() != 0 {
+	if err := m.ps.RespondToElicitation("q2", "accept", nil); !errors.Is(err, ErrAnsweredBefore) || m.ps.unheardLen() != 0 {
 		t.Fatalf("%v, %d answers kept", err, m.ps.unheardLen())
+	}
+}
+
+// A question takes one answer, also while the first is being saved.
+func TestASecondAnswerWhileTheFirstIsSavedIsRefused(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	var id string
+	var second error
+	next := m.ps.updateMessageMetadata
+	m.ps.updateMessageMetadata = func(ctx context.Context, task, msg int64, md any) error {
+		if update, _ := md.(map[string]any); update["status"] == "accept" {
+			second = m.ps.RespondToElicitation(id, "accept", nil)
+		}
+		return next(ctx, task, msg, md)
+	}
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		_, _ = m.ps.askHuman(ctx, 42, "q", map[string]any{"type": "elicitation_request"}, time.Minute)
+	}()
+	eventually(t, "no question waits", func() bool {
+		m.ps.elicitationsMu.Lock()
+		defer m.ps.elicitationsMu.Unlock()
+		for k := range m.ps.questions {
+			id = k
+		}
+		return id != ""
+	})
+	if err := m.ps.RespondToElicitation(id, "accept", nil); err != nil {
+		t.Fatal(err)
+	}
+	<-answered
+	if !errors.Is(second, ErrAnsweredBefore) {
+		t.Errorf("the second answer: %v", second)
 	}
 }
 
@@ -901,6 +942,37 @@ func TestAnAnswerForAMovingTurnThatCannotBeSaved(t *testing.T) {
 	m.fails(errNoDatabase)
 	if err := m.ps.answerCall(context.Background(), call, entity.PermissionVerdict{Behavior: "allow"}, verdictFromHuman); !errors.Is(err, errAnswerNotSaved) || call.end != callOpen {
 		t.Fatalf("answered %v, the call ended %v", err, call.end)
+	}
+}
+
+// refusingLink takes no answer.
+type refusingLink struct{ lineLink }
+
+func (refusingLink) DeliverVerdict(context.Context, agentlink.PermissionRequest, string) bool {
+	return false
+}
+
+// A card that waits again names nobody who answered it.
+func TestATakenBackAnswerIsNobodys(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(refusingLink{lineLink{link}})
+	m.ps.routed = false // no other server is to have it
+	m.asked(t)
+	v := byID(42, "acp1:line:s1:c1", "allow")
+	v.SlackUserID, v.SlackUserName = "U1", "one"
+	if err := m.ps.SendPermissionVerdict(ctx, v); !errors.Is(err, ErrVerdictHeld) {
+		t.Fatalf("answered %v", err)
+	}
+	md := m.card(t, 5)
+	if md["status"] != "pending" {
+		t.Fatalf("the card is %v", md)
+	}
+	for key := range byNobody {
+		if md[key] != nil {
+			t.Errorf("the card still says %s: %v", key, md[key])
+		}
 	}
 }
 

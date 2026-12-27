@@ -785,6 +785,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
 		srv.SetWritableCheck(agentWorkspace.Writable)
+		srv.SetArchivedCheck(agentWorkspace.Archived)
 		srv.SetTaskCounter(tasks.CountTasks)
 		if sharedMemory != nil {
 			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
@@ -1461,7 +1462,7 @@ type terminalViewCounter interface {
 func countTerminalView(rec terminalViewCounter, open bool) func(*http.Request, uint64, machine.Attachment) {
 	return func(_ *http.Request, sessionID uint64, at machine.Attachment) {
 		rec.RecordTerminalView(context.Background(), entity.RecordTerminalViewRequest{
-			UserID:      at.UserID,
+			UserID:      at.AccountID,
 			WorkspaceID: at.WorkspaceID,
 			SessionID:   int64(sessionID),
 			Open:        open,
@@ -1495,7 +1496,8 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		userID := who.UserID
+		// Who may is the person's; what is watched is the account's.
+		personID, accountID := who.PersonID, who.AccountID()
 
 		workspaceIDParam := r.PathValue("id")
 		var workspaceID int64
@@ -1511,11 +1513,11 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		// is not there, and an add-on failing too.
 		scope, objects := access.StreamQuestion(workspaceID)
 		if refused, err := checker.Allow(r.Context(), who, scope, objects...); err != nil {
-			authzanswer.Answer(w, r, audit.RequestSourceAPI, userID, scope, refused, err)
+			authzanswer.Answer(w, r, audit.RequestSourceAPI, personID, scope, refused, err)
 			return
 		}
 		if workspaceID != 0 {
-			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
+			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, accountID); err != nil || !ok {
 				if checker != nil {
 					authzanswer.NotFound(w)
 					return
@@ -1530,8 +1532,8 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		w.Header().Set("Connection", "keep-alive")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 
-		ch := bus.Subscribe(workspaceID, userID)
-		defer bus.Unsubscribe(workspaceID, userID, ch)
+		ch := bus.Subscribe(workspaceID, accountID)
+		defer bus.Unsubscribe(workspaceID, accountID, ch)
 
 		flusher, ok := w.(http.Flusher)
 		if !ok {

@@ -97,3 +97,59 @@ func TestAFailedOngoingLookupRefusesTheChange(t *testing.T) {
 		})
 	}
 }
+
+// A refusal names the ongoing task that changed last and counts the others,
+// whichever server is asked, and says nothing of another account's tasks.
+func TestARefusalNamesTheTaskInTheWay(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "agentrq.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskStateTransition{}, &model.TaskLatency{}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	task := func(id, uid int64, status, title string, ago time.Duration) model.Task {
+		return model.Task{ID: id, WorkspaceID: 1, UserID: uid, Assignee: "agent", Status: status, Title: title, CreatedAt: now.Add(-ago), UpdatedAt: now.Add(-ago)}
+	}
+	w := activeWorkspace()
+	rows := []model.Task{
+		task(10, testUserID, "notstarted", "Waiting", 0),
+		task(11, testUserID, "ongoing", "The older one", time.Hour),
+		task(12, testUserID+1, "ongoing", "Somebody else's", 0),
+	}
+	if err := errors.Join(db.Create(&w).Error, db.Create(&rows).Error); err != nil {
+		t.Fatal(err)
+	}
+	ps := mock_pubsub.NewMockService(gomock.NewController(t))
+	ps.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).AnyTimes()
+	server := func() Controller { return New(Params{Repository: base.New(gormConn{db: db}), PubSub: ps}) }
+	one, two := server(), server()
+	ctx := context.Background()
+
+	refused := func(c Controller, id int64) entity.OngoingTaskError {
+		t.Helper()
+		_, err := c.UpdateTaskStatus(ctx, entity.UpdateTaskStatusRequest{WorkspaceID: 1, TaskID: id, Status: "ongoing", UserID: testUserIDStr})
+		var got *entity.OngoingTaskError
+		if !errors.As(err, &got) || !errors.Is(err, entity.ErrAnotherTaskOngoing) || err.Error() != entity.ErrAnotherTaskOngoing.Error() {
+			t.Fatalf("err = %v", err)
+		}
+		return *got
+	}
+
+	if got, want := refused(one, 10), (entity.OngoingTaskError{WorkspaceID: 1, TaskID: 11, Title: "The older one"}); got != want {
+		t.Errorf("one in the way: %+v, want %+v", got, want)
+	}
+
+	newer := []model.Task{task(13, testUserID, "ongoing", "The newest one", time.Minute), task(14, testUserID, "ongoing", "In between", 2*time.Minute)}
+	if err := db.Create(&newer).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, want := refused(two, 10), (entity.OngoingTaskError{WorkspaceID: 1, TaskID: 13, Title: "The newest one", More: 2}); got != want {
+		t.Errorf("several in the way, on the other server: %+v, want %+v", got, want)
+	}
+	// A task already ongoing is not counted against itself.
+	if got, want := refused(one, 13), (entity.OngoingTaskError{WorkspaceID: 1, TaskID: 14, Title: "In between", More: 1}); got != want {
+		t.Errorf("starting an ongoing task again: %+v, want %+v", got, want)
+	}
+}

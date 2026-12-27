@@ -730,6 +730,48 @@ func TestOnMessageUpdatedNeedsAUsableLink(t *testing.T) {
 	})
 }
 
+// A moved task leaves its Slack messages behind: the account's link on their
+// channel changes them.
+func TestOnMessageUpdatedOfAMovedTask(t *testing.T) {
+	msg := entity.Message{ID: 1, Metadata: map[string]any{
+		"type": "permission_request", "status": "cancelled", "slack_channel_id": "C-OLD", "slack_message_ts": "2.2",
+	}}
+	on := func(ws, user int64) model.SlackChannelLink {
+		l := authorizedLink(t, ws)
+		l.SlackChannelID = "C-OLD"
+		return model.SlackChannelLink{SlackWorkspaceLink: l, UserID: user}
+	}
+	for name, tt := range map[string]struct {
+		own     model.SlackWorkspaceLink
+		ownErr  error
+		links   []model.SlackChannelLink
+		listErr error
+		dropped int64 // the workspace whose link goes as Slack has no such channel
+		updates int
+	}{
+		"to a workspace with no channel":      {ownErr: base.ErrNotFound, links: []model.SlackChannelLink{on(7, 8), on(41, 100)}, dropped: 41, updates: 1},
+		"to a workspace with another channel": {own: authorizedLink(t, 42), links: []model.SlackChannelLink{on(41, 100)}, dropped: 41, updates: 1},
+		"and the old channel is disconnected": {own: authorizedLink(t, 42), dropped: 42, updates: 1},
+		"and only another account has a link": {ownErr: base.ErrNotFound, links: []model.SlackChannelLink{on(7, 8)}},
+		"and the links cannot be read":        {ownErr: base.ErrNotFound, listErr: errors.New("no database")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.slack.updateErr = errors.New("channel_not_found")
+			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(tt.own, tt.ownErr)
+			f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C-OLD").Return(tt.links, tt.listErr)
+			if tt.dropped != 0 {
+				f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil) // for the token to end
+				f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), tt.dropped, "C-OLD").Return(nil)
+			}
+			_ = f.controller().OnMessageUpdated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42, UserID: 100})
+			if len(f.slack.updates) != tt.updates {
+				t.Errorf("updates = %v", f.slack.updates)
+			}
+		})
+	}
+}
+
 // ─── channel assignment ────────────────────────────────────────────────────────
 
 func TestSetWorkspaceChannel(t *testing.T) {
@@ -2129,4 +2171,52 @@ func TestOnAgentAskingUnlinksWhenTheChannelIsGone(t *testing.T) {
 	f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C1").Return(nil)
 	f.slack.postErr = errChannelNotFound
 	f.controller().onAgentAsking(context.Background(), 42)
+}
+
+// A refused approval names the task in the way, linked, and says what a title
+// holds as text.
+func TestHandleTaskApprovalNamesTheTaskInTheWay(t *testing.T) {
+	for _, tc := range []struct {
+		title, want string
+	}{
+		{"Fix <!channel> & co|now", "⚠️ Action failed: <https://app.agentrq.com/workspaces/%s/tasks/%s|«Fix &lt;!channel&gt; &amp; co|now»> and 2 more are still ongoing in this workspace. Finish them first."},
+		{"", "⚠️ Action failed: <https://app.agentrq.com/workspaces/%s/tasks/%s|An untitled task> and 2 more are still ongoing in this workspace. Finish them first."},
+	} {
+		f := newFlowFixture(t)
+		f.crud.respondToTaskFunc = func(context.Context, entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
+			return nil, &entity.OngoingTaskError{WorkspaceID: 42, TaskID: 11, Title: tc.title, More: 2}
+		}
+		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil).Times(2)
+
+		c := f.controller()
+		if err := c.HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow")); !errors.Is(err, entity.ErrAnotherTaskOngoing) {
+			t.Fatalf("err = %v", err)
+		}
+		want := fmt.Sprintf(tc.want, monoflake.ID(42), monoflake.ID(11))
+		if !slices.Equal(f.slack.replies, []string{"C1/5.5 " + want}) {
+			t.Errorf("replies = %q, want %q", f.slack.replies, want)
+		}
+	}
+}
+
+// A card stays in the channel it was posted in after the workspace is linked
+// to another: a press there is told no other task's name.
+func TestHandleTaskApprovalNamesNoTaskInAChannelNoLongerLinked(t *testing.T) {
+	f := newFlowFixture(t)
+	f.crud.respondToTaskFunc = func(context.Context, entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
+		return nil, &entity.OngoingTaskError{WorkspaceID: 42, TaskID: 11, Title: "Kept in the new channel", More: 2}
+	}
+	link := authorizedLink(t, 42)
+	link.SlackChannelID = "C2"
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(link, nil).AnyTimes()
+
+	c := f.controller()
+	if err := c.HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow")); !errors.Is(err, entity.ErrAnotherTaskOngoing) {
+		t.Fatalf("err = %v", err)
+	}
+	if want := []string{"C1/5.5 ⚠️ Action failed: " + entity.ErrAnotherTaskOngoing.Error()}; !slices.Equal(f.slack.replies, want) {
+		t.Errorf("replies = %q, want %q", f.slack.replies, want)
+	}
 }

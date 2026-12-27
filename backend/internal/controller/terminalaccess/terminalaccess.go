@@ -36,8 +36,8 @@ type Lookup struct {
 	Allowed func(r *http.Request, who auth.Identity, workspaceID, machineID int64) (machine.Watch, error)
 }
 
-// viewer is the base62 id of who is asking, by whichever of the two credentials the
-// socket accepts.
+// viewer is the base62 ids of who is asking and of the account they work on,
+// by whichever of the two credentials the socket accepts.
 //
 // A ticket is preferred because it is the one that always works. The cookie
 // only reaches this endpoint from a page on the server's own origin: the
@@ -51,43 +51,44 @@ type Lookup struct {
 // authorisation either way, it costs nothing to keep, and dropping it would
 // mean a page loaded before a deploy loses its terminal on the next reconnect
 // for no reason anybody could see.
-func (l Lookup) viewer(r *http.Request, sessionID uint64) (string, error) {
+func (l Lookup) viewer(r *http.Request, sessionID uint64) (personID, accountID string, err error) {
 	if ticket := r.URL.Query().Get("ticket"); ticket != "" {
 		// Bound to this session, not merely to this person. A ticket is a
 		// bearer credential in a URL, so the narrowest scope that still works
 		// is the right one.
 		claims, err := l.Tokens.ValidateTerminalTicket(ticket, strconv.FormatUint(sessionID, 10))
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		return claims.Subject, nil
+		return claims.Subject, claims.AccountID(), nil
 	}
 
 	token := auth.SessionCookie(l.Tokens, auth.CookieValues(r, "at"))
 	if token == "" {
-		return "", http.ErrNoCookie
+		return "", "", http.ErrNoCookie
 	}
 	who, err := l.Authn.Authenticate(r.Context(), token)
-	return who.UserID, err
+	return who.PersonID, who.AccountID(), err
 }
 
 func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attachment, error) {
-	viewer, err := l.viewer(r, sessionID)
+	person, account, err := l.viewer(r, sessionID)
 	if err != nil {
 		return machine.Attachment{}, err
 	}
-	userID := monoflake.IDFromBase62(viewer).Int64()
-	if userID == 0 {
+	personID := monoflake.IDFromBase62(person).Int64()
+	accountID := monoflake.IDFromBase62(account).Int64()
+	if personID == 0 || accountID == 0 {
 		return machine.Attachment{}, fmt.Errorf("app: unreadable subject")
 	}
 
-	// Scoped to the user by the query itself rather than by a check after it.
+	// Scoped to the account by the query itself rather than by a check after it.
 	// A session belonging to somebody else is not found, which is also the
 	// right thing to tell the caller.
 	var m model.Machine
-	sess, err := l.Repo.GetSession(r.Context(), int64(sessionID), userID)
+	sess, err := l.Repo.GetSession(r.Context(), int64(sessionID), accountID)
 	if err == nil {
-		m, err = l.Repo.GetMachine(r.Context(), sess.MachineID, userID)
+		m, err = l.Repo.GetMachine(r.Context(), sess.MachineID, accountID)
 	}
 	if err != nil {
 		if l.Allowed == nil {
@@ -98,14 +99,14 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 		sess, m = model.Session{}, model.Machine{}
 	}
 
-	u, userErr := l.Repo.SystemGetUser(r.Context(), userID)
+	u, userErr := l.Repo.SystemGetUser(r.Context(), personID)
 	var watch machine.Watch
 	if l.Allowed != nil {
 		// A ticket names the person by id alone, so who they are is read.
 		if userErr != nil {
 			return machine.Attachment{}, userErr
 		}
-		who := mapper.FromUserModelToIdentity(userID, u)
+		who := mapper.FromUserModelToIdentity(personID, u)
 		var refusal error
 		if watch, refusal = l.Allowed(r, who, sess.WorkspaceID, m.ID); refusal != nil {
 			return machine.Attachment{}, refusal
@@ -127,7 +128,8 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 	return machine.Attachment{
 		MachineID:   m.ID,
 		InstanceID:  m.InstanceID,
-		UserID:      userID,
+		PersonID:    personID,
+		AccountID:   accountID,
 		WorkspaceID: sess.WorkspaceID,
 		ViewerName:  name,
 		Watch:       watch,

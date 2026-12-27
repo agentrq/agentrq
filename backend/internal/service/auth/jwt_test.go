@@ -229,8 +229,8 @@ func TestSeparateSecrets(t *testing.T) {
 
 	session := must(s.CreateToken("u", "", "", ""))
 	refresh := must(s.CreateRefreshToken("u"))
-	terminal := must(s.CreateTerminalTicket("u", "7"))
-	browser := must(s.CreateBrowserTicket("u"))
+	terminal := must(s.CreateTerminalTicket("u", "u", "7"))
+	browser := must(s.CreateBrowserTicket("u", "u"))
 	state := must(s.CreateOAuthStateToken("/back", "google"))
 	mcp := must(s.CreateMCPToken("u", "ws", "access"))
 	supervisor := must(s.CreateSupervisorToken("u", "coremcp", "access"))
@@ -410,8 +410,8 @@ func TestSessionToken(t *testing.T) {
 		"supervisor MCP access token": func() (string, error) { return s.CreateMCPToken("user123", "coremcp", "access") },
 		"OAuth authorization code":    func() (string, error) { return s.CreateOAuthCodeToken("user123", "workspace1", "") },
 		"human refresh token":         func() (string, error) { return s.CreateRefreshToken("user123") },
-		"terminal ticket":             func() (string, error) { return s.CreateTerminalTicket("user123", "42") },
-		"browser ticket":              func() (string, error) { return s.CreateBrowserTicket("user123") },
+		"terminal ticket":             func() (string, error) { return s.CreateTerminalTicket("user123", "user123", "42") },
+		"browser ticket":              func() (string, error) { return s.CreateBrowserTicket("user123", "user123") },
 		"OAuth consent token": func() (string, error) {
 			return s.CreateOAuthConsentToken("user123", OAuthConsent{Resource: "workspace1", ClientID: "c"})
 		},
@@ -453,7 +453,7 @@ func TestTerminalTicket(t *testing.T) {
 	svc := NewTokenService(TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"})
 	other := NewTokenService(TokenConfig{APISecret: "another-secret", MCPSecret: "another-secret"})
 
-	ticket, err := svc.CreateTerminalTicket("user-1", "500")
+	ticket, err := svc.CreateTerminalTicket("user-1", "user-1", "500")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +511,7 @@ func TestTerminalTicket(t *testing.T) {
 	})
 
 	t.Run("another server's ticket", func(t *testing.T) {
-		theirs, err := other.CreateTerminalTicket("user-1", "500")
+		theirs, err := other.CreateTerminalTicket("user-1", "user-1", "500")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -531,7 +531,7 @@ func TestBrowserTicket(t *testing.T) {
 	svc := NewTokenService(TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"})
 	other := NewTokenService(TokenConfig{APISecret: "another-secret", MCPSecret: "another-secret"})
 
-	ticket, err := svc.CreateBrowserTicket("user-1")
+	ticket, err := svc.CreateBrowserTicket("user-1", "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,9 +547,9 @@ func TestBrowserTicket(t *testing.T) {
 	}
 
 	refused := map[string]func() (string, error){
-		"terminal ticket": func() (string, error) { return svc.CreateTerminalTicket("user-1", "500") },
+		"terminal ticket": func() (string, error) { return svc.CreateTerminalTicket("user-1", "user-1", "500") },
 		"access token":    func() (string, error) { return svc.CreateToken("user-1", "a@b.c", "A", "") },
-		"other secret":    func() (string, error) { return other.CreateBrowserTicket("user-1") },
+		"other secret":    func() (string, error) { return other.CreateBrowserTicket("user-1", "user-1") },
 	}
 	for name, mint := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -628,7 +628,7 @@ func TestOAuthConsentToken(t *testing.T) {
 		"a token signed with another secret": func() (string, error) { return other.CreateOAuthConsentToken("user-1", consent) },
 		"an access token":                    func() (string, error) { return svc.CreateToken("user-1", "a@b.c", "A", "") },
 		"an authorization code":              func() (string, error) { return svc.CreateOAuthCodeToken("user-1", "ws1", "") },
-		"a browser ticket":                   func() (string, error) { return svc.CreateBrowserTicket("user-1") },
+		"a browser ticket":                   func() (string, error) { return svc.CreateBrowserTicket("user-1", "user-1") },
 		"an empty string":                    func() (string, error) { return "", nil },
 	}
 	for name, mint := range refused {
