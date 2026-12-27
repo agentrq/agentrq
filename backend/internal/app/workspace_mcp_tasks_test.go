@@ -158,6 +158,13 @@ func TestWorkspaceMCP_CreateTask(t *testing.T) {
 	})
 }
 
+// statusEvent is what an agent's change of a task's status publishes.
+func statusEvent(action entity.Action, id int64) entity.CRUDEvent {
+	e := agentEvent(action, entity.ResourceTask, id)
+	e.StatusChanged = true
+	return e
+}
+
 func TestWorkspaceMCP_UpdateTaskStatus(t *testing.T) {
 	env := newPinEnv(t, "claude-code")
 	agentID := env.app.taskAgents.AgentID("claude-code")
@@ -175,7 +182,10 @@ func TestWorkspaceMCP_UpdateTaskStatus(t *testing.T) {
 
 	t.Run("ongoing: the agent takes the task, and the change is put down to it", func(t *testing.T) {
 		id := env.create(t, map[string]any{"title": "Take it", "body": "Start"})
-		update(t, id, "ongoing")
+		// Capitals name the same status, and do all it does.
+		if text, refused := env.agent.tool("task", "updateStatus", map[string]any{"taskId": monoflake.ID(id).String(), "status": "Ongoing"}); text != "task "+monoflake.ID(id).String()+" updated to status=ongoing" || refused {
+			t.Fatalf("updateStatus answered %q (refused: %v)", text, refused)
+		}
 		want := agentTask("Take it", "Start")
 		want.Status, want.AgentID = "ongoing", agentID
 		if got := env.row(t, id); got != want {
@@ -184,7 +194,7 @@ func TestWorkspaceMCP_UpdateTaskStatus(t *testing.T) {
 		if got, want := env.history(t, id), []step{created, byAgent(model.TaskStateNotStarted, model.TaskStateOngoing)}; !slices.Equal(got, want) {
 			t.Errorf("history %+v, want %+v", got, want)
 		}
-		env.events.expect(t, id, agentEvent(entity.ActionTaskCreate, entity.ResourceTask, id), agentEvent(entity.ActionTaskUpdate, entity.ResourceTask, id))
+		env.events.expect(t, id, agentEvent(entity.ActionTaskCreate, entity.ResourceTask, id), statusEvent(entity.ActionTaskUpdate, id))
 	})
 
 	t.Run("the same status again writes and announces nothing", func(t *testing.T) {
@@ -194,17 +204,21 @@ func TestWorkspaceMCP_UpdateTaskStatus(t *testing.T) {
 		if got, want := env.history(t, id), []step{created, byAgent(model.TaskStateNotStarted, model.TaskStateBlocked)}; !slices.Equal(got, want) {
 			t.Errorf("history %+v, want %+v", got, want)
 		}
-		env.events.expect(t, id, agentEvent(entity.ActionTaskCreate, entity.ResourceTask, id), agentEvent(entity.ActionTaskUpdate, entity.ResourceTask, id))
+		env.events.expect(t, id, agentEvent(entity.ActionTaskCreate, entity.ResourceTask, id), statusEvent(entity.ActionTaskUpdate, id))
 	})
 
-	t.Run("a status it does not know is stored as sent", func(t *testing.T) {
+	t.Run("a status no task holds is refused in words, and writes nothing", func(t *testing.T) {
 		id := env.create(t, map[string]any{"title": "Odd", "body": "Unheard of"})
-		update(t, id, "weird")
-		if got := env.row(t, id).Status; got != "weird" {
-			t.Errorf("status %q, want weird", got)
+		for _, status := range []string{"weird", "done", "in_progress"} {
+			want := "failed to update task status: invalid task status: " + status + ". Use ongoing, blocked, completed, rejected or notstarted"
+			if text, refused := env.agent.tool("task", "updateStatus", map[string]any{"taskId": monoflake.ID(id).String(), "status": status}); text != want || !refused {
+				t.Errorf("%s answered %q (refused: %v), want %q", status, text, refused, want)
+			}
 		}
-		// The history has no name for it.
-		if got, want := env.history(t, id), []step{created, byAgent(model.TaskStateNotStarted, model.TaskStateNone)}; !slices.Equal(got, want) {
+		if got := env.row(t, id).Status; got != "notstarted" {
+			t.Errorf("status %q, want notstarted", got)
+		}
+		if got, want := env.history(t, id), []step{created}; !slices.Equal(got, want) {
 			t.Errorf("history %+v, want %+v", got, want)
 		}
 	})
@@ -214,8 +228,8 @@ func TestWorkspaceMCP_UpdateTaskStatus(t *testing.T) {
 		update(t, id, "completed")
 		env.events.expect(t, id,
 			agentEvent(entity.ActionTaskCreate, entity.ResourceTask, id),
-			agentEvent(entity.ActionTaskComplete, entity.ResourceTask, id),
-			agentEvent(entity.ActionTaskUpdate, entity.ResourceTask, id))
+			statusEvent(entity.ActionTaskComplete, id),
+			statusEvent(entity.ActionTaskUpdate, id))
 	})
 
 	t.Run("any number of tasks ongoing at once", func(t *testing.T) {

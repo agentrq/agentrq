@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -136,7 +137,7 @@ func TestAuthenticatedUserCarriesTheLicenseNotice(t *testing.T) {
 			h := &handler{license: tc.lic, crud: &seatsCrud{seats: tc.seats, err: tc.err}}
 			app := fiber.New()
 			app.Get("/auth/user", func(c fiber.Ctx) error {
-				c.Locals("user_id", "u1")
+				signedin.Set(c, "u1", "u1")
 				return h.getAuthenticatedUser()(c)
 			})
 			status, body := hookRequest(t, app, http.MethodGet, "/auth/user", nil, nil)

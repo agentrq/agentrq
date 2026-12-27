@@ -12,10 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // noServerManager is a manager with no server running for the workspace.
@@ -40,7 +42,7 @@ func createWhileBusy(t *testing.T, mgr mcpManager) {
 	h := &handler{crud: crudCtrl, mcpManager: mgr, bus: eventbus.New()}
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.createTask()(c)
 	})
 	body := `{"task":{"title":"Created mid-work","createdBy":"human","assignee":"agent"}}`

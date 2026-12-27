@@ -100,3 +100,8 @@
   the environment's, not config: no `AGENTRQ_` name, no row. The SDKs read
   those names themselves, and net/http only once per process, so
   `egress.Start` must stay the first thing `main` does.
+- **Every email goes through `controller/maildelivery`** (`app.go`), never the
+  smtp service: it keeps the last failure the SMTP tab shows, and takes
+  addresses out of an error before it is logged.
+- **A send is retried only after a 4xx reply or a failed dial**, and counts as
+  sent once the server took the message, or an email goes out twice.

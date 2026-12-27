@@ -53,7 +53,7 @@ func TestTerminalAllowed(t *testing.T) {
 	}}, 0)
 	authn := &identifier{org: 7}
 	allowed := TerminalAllowed(checker, authn)
-	who := auth.Identity{UserID: monoflake.ID(3).String(), Email: "a@example.com"}
+	who := auth.Identity{PersonID: monoflake.ID(3).String(), Email: "a@example.com"}
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
 
 	watch, err := allowed(r, who, 70, 11)

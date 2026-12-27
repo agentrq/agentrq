@@ -13,13 +13,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 type mockCrudForkTask struct {
@@ -48,7 +50,7 @@ func postFork(t *testing.T, ctrl *mockCrudForkTask, srv *fakeWorkspaceServer, bo
 	app := fiber.New()
 	h := &handler{crud: ctrl, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
 	app.Post(_routePathFork, func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.forkTask()(c)
 	})
 	url := "/workspaces/" + monoflake.ID(1).String() + "/tasks/" + monoflake.ID(9).String() + "/fork"
@@ -117,7 +119,7 @@ func TestForkTask_WaitsAsNotStartedWithNoServer(t *testing.T) {
 	app := fiber.New()
 	h := &handler{crud: ctrl, mcpManager: noServerManager{&fakeMCPManager{}}, bus: eventbus.New()}
 	app.Post(_routePathFork, func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.forkTask()(c)
 	})
 	url := "/workspaces/" + monoflake.ID(1).String() + "/tasks/" + monoflake.ID(9).String() + "/fork"
@@ -183,12 +185,18 @@ func TestPushTaskToAgent_EventInstruction(t *testing.T) {
 	if !strings.Contains(srv.notifiedContent, "deployed") || !strings.Contains(srv.notifiedContent, "log.txt") {
 		t.Errorf("the agent was pushed %q, want the attachment and the event instruction", srv.notifiedContent)
 	}
+	if !srv.notifiedOffer {
+		t.Error("a whole push was not marked as an offer")
+	}
 
 	srv = &fakeWorkspaceServer{}
 	h = &handler{crud: &mockCrudPushEvent{err: errors.New("event store unavailable")}, mcpManager: &fakeMCPManager{server: srv}}
 	h.pushTaskToAgent(context.Background(), monoflake.ID(100).String(), task)
 	if srv.notifiedTaskID != 7 || strings.Contains(srv.notifiedContent, "deployed") {
 		t.Errorf("the agent was pushed task %d with %q, want task 7 without the event instruction", srv.notifiedTaskID, srv.notifiedContent)
+	}
+	if srv.notifiedOffer {
+		t.Error("a push without its event must not stand for the task")
 	}
 }
 

@@ -35,7 +35,11 @@ func TestIsSpecialUseIP(t *testing.T) {
 		"198.18.0.1":           true,
 		"240.0.0.1":            true,
 		"64:ff9b::7f00:1":      true, // NAT64 of 127.0.0.1
+		"64:ff9b:1::a00:1":     true, // NAT64 of a network's own
 		"2002:7f00:1::":        true, // 6to4
+		"2001:0:a00:1::":       true, // Teredo
+		"::a00:1":              true, // IPv4-compatible
+		"fec0::1":              true, // site-local
 		"100::1":               true, // discard-only
 		"::ffff:127.0.0.1":     true, // v4-mapped loopback
 		"::ffff:10.0.0.1":      true,
@@ -43,6 +47,7 @@ func TestIsSpecialUseIP(t *testing.T) {
 		"1.1.1.1":              false,
 		"100.128.0.1":          false, // just past CGNAT
 		"2606:4700:4700::1111": false,
+		"2001:4860:4860::8888": false, // just past Teredo
 		"::ffff:8.8.8.8":       false,
 	} {
 		ip := net.ParseIP(addr)

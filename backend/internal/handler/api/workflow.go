@@ -8,10 +8,12 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/gofiber/fiber/v3"
+
 	_crud "github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // registerWorkflowRoutes mounts the experimental workflow graph API.
@@ -28,6 +30,7 @@ func (h *handler) registerWorkflowRoutes() {
 	h.router.Post("/workflows/:id/steps", h.createWorkflowStep()).Name("workflow_step:create")
 	h.router.Get("/workflows/:id/steps", h.listWorkflowSteps()).Name("workflow_step:list")
 	h.router.Delete("/workflows/:id/steps/:stepID", h.deleteWorkflowStep()).Name("workflow_step:delete")
+	h.router.Patch("/workflows/:id/steps/:stepID", h.updateWorkflowStep()).Name("workflow_step:update")
 	h.router.Get("/workflows/:id/tasks", h.listTasksFromWorkflow()).Name("workflow_task:list")
 	h.router.Get("/workflows/:id/text", h.getWorkflowText()).Name("workflow_text:read")
 	h.router.Put("/workflows/:id/text", h.replaceWorkflowFromText()).Name("workflow_text:update")
@@ -41,7 +44,7 @@ func (h *handler) createWorkflow() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.CreateWorkflow(ctx, *rq)
@@ -71,7 +74,7 @@ func (h *handler) listWorkflows() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ListWorkflows(ctx, entity.ListWorkflowsRequest{
-			UserID: c.Locals("user_id").(string),
+			UserID: signedin.AccountID(c),
 		})
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -90,7 +93,7 @@ func (h *handler) getWorkflow() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.GetWorkflow(ctx, *rq)
@@ -111,7 +114,7 @@ func (h *handler) updateWorkflow() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateWorkflow(ctx, *rq)
@@ -140,7 +143,7 @@ func (h *handler) deleteWorkflow() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if err := h.crud.DeleteWorkflow(ctx, *rq); err != nil {
@@ -161,7 +164,7 @@ func (h *handler) createWorkflowStep() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.CreateWorkflowStep(ctx, *rq)
@@ -182,6 +185,32 @@ func (h *handler) createWorkflowStep() fiber.Handler {
 	}
 }
 
+func (h *handler) updateWorkflowStep() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		rq := mapper.FromHTTPRequestToUpdateWorkflowStepRequestEntity(c)
+		if rq == nil {
+			c.Status(http.StatusUnprocessableEntity)
+			return c.Send(_invalidPayload)
+		}
+		rq.UserID = signedin.AccountID(c)
+		ctx, cancel := newContext(c)
+		defer cancel()
+		rs, err := h.crud.UpdateWorkflowStep(ctx, *rq)
+		if err != nil {
+			// The reason, as a refused new step gives it.
+			if errors.Is(err, _crud.ErrWorkflowCycle) {
+				c.Status(http.StatusConflict)
+				return c.Send(mapper.FromMessageToHTTPResponse(err.Error(), http.StatusConflict))
+			}
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		return c.Send(mapper.FromUpdateWorkflowStepResponseEntityToHTTPResponse(rs))
+	}
+}
+
 func (h *handler) listWorkflowSteps() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
@@ -190,7 +219,7 @@ func (h *handler) listWorkflowSteps() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ListWorkflowSteps(ctx, *rq)
@@ -211,7 +240,7 @@ func (h *handler) deleteWorkflowStep() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if err := h.crud.DeleteWorkflowStep(ctx, *rq); err != nil {
@@ -232,7 +261,7 @@ func (h *handler) getWorkflowText() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.GetWorkflowText(ctx, *rq)
@@ -253,11 +282,16 @@ func (h *handler) replaceWorkflowFromText() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ReplaceWorkflowFromText(ctx, *rq)
 		if err != nil {
+			var changed *_crud.WorkflowChangedError
+			if errors.As(err, &changed) {
+				c.Status(http.StatusConflict)
+				return c.Send(mapper.FromWorkflowChangedToHTTPResponse(changed.Error(), changed.Text, changed.Version))
+			}
 			// A malformed document is the user mistyping, not a server fault.
 			// 422 with the line number lets the editor mark the exact row.
 			var textErr *_crud.WorkflowTextError
@@ -281,7 +315,7 @@ func (h *handler) listTasksFromWorkflow() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ListTasksFromWorkflow(ctx, *rq)

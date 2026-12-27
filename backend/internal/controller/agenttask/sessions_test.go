@@ -217,3 +217,15 @@ func TestAgentSessionStoreRunningTurn(t *testing.T) {
 		t.Fatalf("TurnCalls = %+v, %v", calls, err)
 	}
 }
+
+// The next task for an agent is one that names no agent, or names it by any of
+// the names it goes by.
+func TestNextTaskKeepsToTheCallersAgent(t *testing.T) {
+	s, repo, names := newAgentSessionStore(t)
+	ctx := context.Background()
+	repo.EXPECT().GetNextTask(ctx, memParent, memUser, []int64{0, names.AgentID("claude-acp"), names.AgentID("Claude")}).
+		Return(model.Task{ID: 101}, nil)
+	if got, err := s.c.NextTask(ctx, []string{"claude-acp", "Claude", "claude-acp", ""}); err != nil || got.ID != 101 {
+		t.Errorf("next %+v, %v", got, err)
+	}
+}

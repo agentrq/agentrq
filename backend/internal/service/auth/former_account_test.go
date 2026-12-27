@@ -56,10 +56,10 @@ func TestATokenOfAFormerIDIsItsAccountsNow(t *testing.T) {
 		}, any, session},
 		"supervisor launch":  {func(s TokenService, u string) (string, error) { return s.CreateSupervisorLaunchToken(u, ws) }, any, session},
 		"authorization code": {func(s TokenService, u string) (string, error) { return s.CreateOAuthCodeToken(u, ws, "c") }, any, session},
-		"terminal ticket": {func(s TokenService, u string) (string, error) { return s.CreateTerminalTicket(u, "7") },
+		"terminal ticket": {func(s TokenService, u string) (string, error) { return s.CreateTerminalTicket(u, u, "7") },
 			func(token string) (string, error) { return subject(s.ValidateTerminalTicket(token, "7")) },
 			func(token string) (string, error) { return subject(s.ValidateTerminalTicket(token, "8")) }},
-		"browser ticket": {func(s TokenService, u string) (string, error) { return s.CreateBrowserTicket(u) },
+		"browser ticket": {func(s TokenService, u string) (string, error) { return s.CreateBrowserTicket(u, u) },
 			func(token string) (string, error) { return subject(s.ValidateBrowserTicket(token)) }, session},
 	} {
 		t.Run(name, func(t *testing.T) {

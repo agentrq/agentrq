@@ -9,14 +9,16 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/audit"
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 const (
@@ -59,7 +61,7 @@ func (h *handler) terminalTicket() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		// Scoped to the caller, and read before anything is minted: this is
 		// what decides whether they may watch this session at all. A ticket
@@ -82,7 +84,7 @@ func (h *handler) terminalTicket() fiber.Handler {
 		// called.
 		sessionID := strconv.FormatInt(monoflake.IDFromBase62(rs.Session.ID).Int64(), 10)
 
-		ticket, err := h.tokenSvc.CreateTerminalTicket(userID, sessionID)
+		ticket, err := h.tokenSvc.CreateTerminalTicket(signedin.PersonID(c), userID, sessionID)
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
@@ -111,7 +113,7 @@ func (h *handler) getSession() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.GetSession(ctx, entity.GetSessionRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			SessionID: c.Params("id"),
 		})
 		if err != nil {
@@ -131,7 +133,7 @@ func (h *handler) listSessions() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.ListSessions(ctx, entity.ListSessionsRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: c.Params("id"),
 		})
 		if err != nil {
@@ -145,6 +147,9 @@ func (h *handler) listSessions() fiber.Handler {
 
 // killSession asks the daemon to end a session.
 //
+// It answers once the daemon says the agent ended, or why it did not, and for
+// a daemon too old to say once it is asked.
+//
 // The row is not marked killed here. The daemon reports what actually
 // happened, and a row that says "killed" for a process still running would be
 // worse than one that takes a moment to catch up — the kill switch people
@@ -155,7 +160,7 @@ func (h *handler) killSession() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		// Read first, scoped to the caller: this is what decides whether they
 		// may touch this session at all, and it also names the machine to send
@@ -179,9 +184,16 @@ func (h *handler) killSession() fiber.Handler {
 
 		machineID := monoflake.IDFromBase62(rs.Session.MachineID).Int64()
 		h.crud.KeepStopped(ctx, userID, rs.Session)
-		if err := machinectrl.KillSession(h.machineRegistry, machineID, rs.Session.ID); err != nil {
+		err = machinectrl.Stop(ctx, h.machineRegistry, machineID, rs.Session.ID)
+		// Unanswered, the kill was sent all the same and may well have
+		// worked: counted and audited as sent, and answered as unconfirmed.
+		unanswered := errors.Is(err, machinectrl.ErrStopUnanswered)
+		if err != nil && !unanswered {
 			status, msg := http.StatusBadGateway, err.Error()
+			var still *machinectrl.StillRunningError
 			switch {
+			case errors.As(err, &still):
+				status = http.StatusConflict
 			case errors.Is(err, machinectrl.ErrNoConnections):
 				status = http.StatusServiceUnavailable
 			case errors.Is(err, machinectrl.ErrNotConnected):
@@ -191,8 +203,8 @@ func (h *handler) killSession() fiber.Handler {
 			return c.Send(mapper.FromMessageToHTTPResponse(msg, status))
 		}
 
-		// Counted only once the request is on its way to the machine. A kill
-		// that was refused above never happened, and counting the attempt
+		// Counted only when the stop did not fail. A kill that was refused above
+		// never happened, and counting the attempt
 		// would make the number mean something else.
 		h.crud.RecordSessionKill(ctx, entity.RecordSessionKillRequest{
 			UserID:      userID,
@@ -202,8 +214,16 @@ func (h *handler) killSession() fiber.Handler {
 		})
 		// The same line as a stop asked through CoreMCP, which goes through
 		// agentlaunch and writes its own: one line for each stop.
-		auditOK(c, audit.MachineTerminalStop).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
-			Str("machine_id", rs.Session.MachineID).Msg("terminal stopped")
+		line := auditOK(c, audit.MachineTerminalStop).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
+			Str("machine_id", rs.Session.MachineID)
+		if unanswered {
+			line = line.Bool("confirmed", false)
+		}
+		line.Msg("terminal stopped")
+		if unanswered {
+			c.Status(http.StatusBadGateway)
+			return c.Send(mapper.FromMessageToHTTPResponse(err.Error(), http.StatusBadGateway))
+		}
 		c.Status(http.StatusAccepted)
 		return nil
 	}

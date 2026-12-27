@@ -21,7 +21,9 @@ func (l *link) ID() string { return l.e.linkID }
 func (l *link) Token() string { return l.e.c.Token() }
 
 func (l *link) DeliverTask(ctx context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
-	l.e.q.deliver(taskID, content, agentlink.TypedOf(ctx), agentlink.MessagesOf(ctx), attachments...)
+	brief, offer := agentlink.TaskOfferOf(ctx)
+	l.e.q.queue(delivery{taskID: taskID, content: content, command: agentlink.TypedOf(ctx),
+		messages: agentlink.MessagesOf(ctx), attachments: attachments, offer: offer, brief: brief})
 }
 
 // CancelTask is Stop: anything queued for the task is skipped, and a running
@@ -51,6 +53,10 @@ func (l *link) ReleaseTask(_ context.Context, taskID int64) {
 func (l *link) DeliverVerdict(_ context.Context, p agentlink.PermissionRequest, behavior string) bool {
 	return l.e.verdict(p, behavior)
 }
+
+// Reaches says whether an answer given now goes out on a socket. A link that
+// has it says of every answer once the agent's side has it.
+func (l *link) Reaches() bool { return l.e.c.reaches() }
 
 func (l *link) SetModel(_ context.Context, acpSessionID, _ /* configID: the session knows its own */, modelID string) bool {
 	return l.e.setModel(acpSessionID, modelID)

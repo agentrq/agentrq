@@ -151,6 +151,7 @@
                 The MCP servers are at <code class="font-mono font-semibold text-gray-900 dark:text-white">{{ current.env.host || 'mcp.<domain>' }}</code>.
                 That is set by <code class="font-mono">AGENTRQ_MCP_HOST</code> in the server's environment, read at every start, not here.
               </p>
+              <AdminMailStatus v-if="current.key === 'smtp'" @signed-out="router.replace('/admin/login')" />
               <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
             </template>
             <template v-if="editable" #actions>
@@ -194,6 +195,7 @@ import { goToField } from '../utils/forms'
 import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
+import AdminMailStatus from '../components/AdminMailStatus.vue'
 import AdminConfigHistory from '../components/AdminConfigHistory.vue'
 import ConfigReasonField from '../components/ConfigReasonField.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'

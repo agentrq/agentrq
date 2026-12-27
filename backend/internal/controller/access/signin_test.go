@@ -114,7 +114,7 @@ func TestKeptOutAndNewAuthenticator(t *testing.T) {
 		return addon.Identity{UserID: 3, OrganizationID: 7}, nil
 	}
 	authn := NewAuthenticator(tokens, a, time.Millisecond)
-	who, err := authn.Identify(t.Context(), auth.Identity{UserID: "00000000003", Email: "a@example.com"})
+	who, err := authn.Identify(t.Context(), auth.Identity{PersonID: "00000000003", Email: "a@example.com"})
 	if err != nil || who.OrganizationID != 7 {
 		t.Errorf("identified as %+v, %v", who, err)
 	}

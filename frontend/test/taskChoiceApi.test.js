@@ -31,4 +31,14 @@ describe('the API', () => {
     expect(seen[2].task).toMatchObject({ chosenAgent: 'codex-acp', chosenModel: '', chosenEffort: '', chosenMode: '' })
     expect(seen[3].task).not.toHaveProperty('chosenAgent')
   })
+
+  it('sends only the fields named as changed, and says so, a dropped pick as empty', async () => {
+    const seen = serve({ task: { id: 't1' } })
+    await updateScheduledTask('w1', 't1', 'T', 'b', 'agent', '0 9 * * *', false, false, null, ['title', 'choice'])
+    await updateScheduledTask('w1', 't1', 'T', 'b', 'agent', '', false, false, { agent: 'codex-acp' }, ['cronSchedule', 'choice'])
+    expect(seen).toEqual([
+      { keepOmitted: true, task: { title: 'T', chosenAgent: '', chosenModel: '', chosenEffort: '', chosenMode: '' } },
+      { keepOmitted: true, task: { cronSchedule: '', chosenAgent: 'codex-acp', chosenModel: '', chosenEffort: '', chosenMode: '' } },
+    ])
+  })
 })

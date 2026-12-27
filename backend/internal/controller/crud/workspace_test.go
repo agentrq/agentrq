@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -293,24 +295,30 @@ func TestArchiveWorkspace_Success(t *testing.T) {
 	}
 }
 
+// An approval from before the archive is told by when the workspace was taken
+// out of it: one that was not archived keeps the time it has.
 func TestUnarchiveWorkspace_Success(t *testing.T) {
-	e := newTestController(t)
-
 	now := time.Now()
-	ws := activeWorkspace()
-	ws.ArchivedAt = &now
-
-	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil)
-	e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, w model.Workspace, _ ...string) (model.Workspace, error) {
-		if w.ArchivedAt != nil {
-			return model.Workspace{}, fmt.Errorf("expected ArchivedAt to be nil")
-		}
-		return w, nil
-	})
-
-	err := e.controller.UnarchiveWorkspace(context.Background(), entity.UnarchiveWorkspaceRequest{ID: 1, UserID: testUserIDStr})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	for name, archived := range map[string]*time.Time{"archived": &now, "not archived": nil} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestController(t)
+			ws := activeWorkspace()
+			ws.ArchivedAt = archived
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil)
+			// One that was not archived is written nothing: an archive made
+			// since it was read stays.
+			if archived != nil {
+				e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, w model.Workspace, columns ...string) (model.Workspace, error) {
+					if w.ArchivedAt != nil || w.UnarchivedAt == nil || w.UnarchivedAt.Before(now) || !slices.Equal(columns, []string{"ArchivedAt", "UnarchivedAt"}) {
+						t.Errorf("still archived at %v, taken out at %v, writes %v", w.ArchivedAt, w.UnarchivedAt, columns)
+					}
+					return w, nil
+				})
+			}
+			if err := e.controller.UnarchiveWorkspace(context.Background(), entity.UnarchiveWorkspaceRequest{ID: 1, UserID: testUserIDStr}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
 	}
 }
 
@@ -319,7 +327,11 @@ func TestUpdateWorkspace_Full(t *testing.T) {
 
 	ws := activeWorkspace()
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil)
-	e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, w model.Workspace, _ ...string) (model.Workspace, error) {
+	e.repo.EXPECT().UpdateWorkspaceNotifications(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, w model.Workspace, merge func(datatypes.JSON) datatypes.JSON, _ ...string) (model.Workspace, error) {
+		// A switch turned since the read stays turned.
+		if got := string(merge(datatypes.JSON(`{"AgentNeedsInput":true}`))); !strings.Contains(got, `"AgentNeedsInput":true`) || !strings.Contains(got, `"TaskCreated":true`) {
+			t.Errorf("merged as %s", got)
+		}
 		w.Description = "desc"
 		w.Icon = "icon"
 		w.SelfLearningLoopNote = "Be mindful."
@@ -330,6 +342,8 @@ func TestUpdateWorkspace_Full(t *testing.T) {
 	resp, err := e.controller.UpdateWorkspace(context.Background(), entity.UpdateWorkspaceRequest{
 		UserID:    testUserIDStr,
 		Workspace: entity.Workspace{ID: 1, Name: "updated", Description: "desc", AutoAllowedTools: []string{"*"}, NotificationSettings: &entity.NotificationSettings{TaskCreated: true}, AllowAllCommands: true, SelfLearningLoopNote: "Be mindful.", InputSendDelaySeconds: 10},
+		// The switch it does not name is left to what is stored at the write.
+		Keep: entity.KeptSettings{Notifications: entity.KeptNotifications{AgentNeedsInput: true}},
 	})
 
 	if err != nil {

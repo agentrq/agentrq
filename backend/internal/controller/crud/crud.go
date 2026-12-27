@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/controller/slacklinks"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -117,6 +118,9 @@ type (
 		// AccountIDs reads an account id kept outside the database, root's
 		// former one included. Nil knows of no former id.
 		AccountIDs AccountIDs
+		// SlackLinks ends the tokens of the Slack links a deletion takes;
+		// nil ends none.
+		SlackLinks slacklinks.Controller
 	}
 
 	// AccountIDs is the part of the accountids controller this one reads.
@@ -192,6 +196,7 @@ type (
 		skillImport   skillimport.Service
 		githubApp     githubapp.Service
 		gitlabApp     gitlabapp.Service
+		slackLinks    slacklinks.Controller
 		tokenKey      string
 		otherKey      string
 		taskAgents    TaskAgentNames
@@ -263,6 +268,7 @@ func New(p Params) Controller {
 		skillImport:      p.SkillImport,
 		githubApp:        p.GitHubApp,
 		gitlabApp:        p.GitLabApp,
+		slackLinks:       p.SlackLinks,
 		tokenKey:         p.TokenKey,
 		otherKey:         p.TokenOtherKey,
 		taskAgents:       p.TaskAgents,

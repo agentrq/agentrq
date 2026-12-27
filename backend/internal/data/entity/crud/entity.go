@@ -7,6 +7,8 @@ package crud
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -982,6 +984,12 @@ type (
 		Title        bool
 		Body         bool
 		CronSchedule bool
+		// Of the run settings, not read with KeepRunSettings.
+		Assignee         bool
+		AllowAllCommands bool
+		ClearContext     bool
+		// Choice is the agent, model, reasoning level and mode.
+		Choice bool
 	}
 
 	UpdateScheduledTaskResponse struct {
@@ -1181,6 +1189,9 @@ type (
 		// NotStored counts the event on Prometheus only, never in the
 		// database: an add-on's count of a failure.
 		NotStored bool `json:"notStored,omitempty"`
+		// StatusChanged is set on an ActionTaskUpdate whose write changed the
+		// task's status, the only one a status update is sent for.
+		StatusChanged bool `json:"statusChanged,omitempty"`
 	}
 
 	// Push subscription entities
@@ -1563,6 +1574,21 @@ type (
 		EmitEventID      int64
 		TargetKind       string
 		TargetID         int64
+		// Keep names what the request did not carry, and so what stays as
+		// stored.
+		Keep KeptTriggerFields
+	}
+
+	// KeptTriggerFields are the parts of a trigger an update leaves alone. The
+	// place is the workspace, or the add-on's target.
+	KeptTriggerFields struct {
+		Place            bool
+		Title            bool
+		Body             bool
+		Assignee         bool
+		CronSchedule     bool
+		AllowAllCommands bool
+		EmitEventID      bool
 	}
 
 	UpdateEventTriggerResponse struct {
@@ -1706,6 +1732,24 @@ type (
 		WorkflowSteps []WorkflowStep
 	}
 
+	// UpdateWorkflowStepRequest is what changes of a step: a nil field stays
+	// as it is.
+	UpdateWorkflowStepRequest struct {
+		ID               int64
+		WorkflowID       int64
+		UserID           string
+		WorkspaceID      *int64
+		EmitEventID      *int64
+		Title            *string
+		Body             *string
+		Assignee         *string
+		AllowAllCommands *bool
+	}
+
+	UpdateWorkflowStepResponse struct {
+		WorkflowStep WorkflowStep
+	}
+
 	DeleteWorkflowStepRequest struct {
 		ID         int64
 		WorkflowID int64
@@ -1729,13 +1773,16 @@ type (
 	}
 
 	GetWorkflowTextResponse struct {
-		Text string
+		Text    string
+		Version string
 	}
 
 	ReplaceWorkflowFromTextRequest struct {
 		ID     int64
 		UserID string
 		Text   string
+		// Version, when set, is the workflow the text was edited from.
+		Version string
 	}
 
 	ReplaceWorkflowFromTextResponse struct {
@@ -3425,6 +3472,8 @@ const (
 	ErrLaunchUnavailable err = "machine connections are not available"
 	// ErrLaunchUnreachable: the start request could not be sent.
 	ErrLaunchUnreachable err = "machine could not be reached"
+	// ErrLaunchStillRunning: a stop did not end the agent.
+	ErrLaunchStillRunning err = "agent could not be stopped"
 	// ErrStartLater: an agent is not started again now, and its session is
 	// kept for a later connection of its machine to ask.
 	ErrStartLater err = "the agent is started again later"
@@ -3530,6 +3579,9 @@ var ErrVersionConflict = dataerr.ErrVersionConflict
 // caller but the REST API fills in a default, so an empty one is refused too.
 const ErrInvalidAssignee err = "assignee must be human or agent"
 
+// ErrTitleRequired refuses an update that empties a title.
+const ErrTitleRequired err = "title is required"
+
 // ErrStatsWindow refuses a stats window outside the dates tasks can close in:
 // the latency chart has a bucket for each of its hours, days or months, so a
 // window from year -292 billion would never finish answering. Its text is
@@ -3548,12 +3600,59 @@ const ErrTaskStarted err = "only a not started task's body can be changed"
 // Its text is shown to the person as it is.
 const ErrAnotherTaskOngoing err = "another task is already ongoing in this workspace"
 
+// OngoingTaskError is ErrAnotherTaskOngoing naming the task in the way, one
+// the person refused owns.
+type OngoingTaskError struct {
+	WorkspaceID int64
+	TaskID      int64
+	Title       string
+	// More is how many other tasks are ongoing besides that one.
+	More int64
+}
+
+func (e *OngoingTaskError) Error() string { return ErrAnotherTaskOngoing.Error() }
+
+func (e *OngoingTaskError) Unwrap() error { return ErrAnotherTaskOngoing }
+
+// ongoingTitleRunes is as much of a title as the refusal's sentence quotes.
+const ongoingTitleRunes = 80
+
+// Name is the task as a sentence writes it: its title quoted, on one line and
+// cut short, or words for a task with none.
+func (e *OngoingTaskError) Name() string {
+	title := strings.Join(strings.Fields(e.Title), " ")
+	if r := []rune(title); len(r) > ongoingTitleRunes {
+		title = strings.TrimSpace(string(r[:ongoingTitleRunes-1])) + "…"
+	}
+	if title == "" {
+		return "An untitled task"
+	}
+	return "«" + title + "»"
+}
+
+// Sentence is what a person is told, with the task written as name, such as
+// Name, or a link around it.
+func (e *OngoingTaskError) Sentence(name string) string {
+	if e.More > 0 {
+		return fmt.Sprintf("%s and %d more are still ongoing in this workspace. Finish them first.", name, e.More)
+	}
+	return name + " is still ongoing in this workspace. Finish it first."
+}
+
 // Over is whether there are more accounts than the license allows.
 func (s LicenseSeats) Over() bool { return s.Max > 0 && s.Accounts > s.Max }
 
 // ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
 // shown to the person as it is.
 const ErrWorkspaceArchived err = "workspace is archived and read-only"
+
+// ErrTaskScheduled refuses a status change to a scheduled task, which stays
+// one.
+const ErrTaskScheduled err = "cannot update status of a chronic task template; it must remain in 'cron' state"
+
+// ErrInvalidTaskStatus refuses a state no task can hold; the state sent
+// follows its text.
+const ErrInvalidTaskStatus err = "invalid task status"
 
 // ErrRateLimited refuses an account that has made too many of them. Its text is
 // shown to the person as it is.
@@ -3792,3 +3891,6 @@ type PermissionVerdict struct {
 	// Who pressed the button, for an answer given in Slack.
 	SlackUserID, SlackUserName string
 }
+
+// ErrPushEndpoint refuses a subscription whose address no push service has.
+const ErrPushEndpoint err = "a push subscription needs the https address of a public push service"

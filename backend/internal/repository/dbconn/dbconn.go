@@ -30,15 +30,33 @@ func GormConfig() *gorm.Config {
 	return &gorm.Config{TranslateError: true, Logger: Logger, QueryFields: true}
 }
 
-// closePoll is how often CloseAndWait looks for connections still open.
+// closePoll is how often CloseAndWait looks for connections still in use.
 const closePoll = 10 * time.Millisecond
 
-// CloseAndWait closes db, then waits until ctx ends for the connections still
-// in use to close too. sql.DB.Close closes only idle ones, so without the wait
-// shutdown returns while a background job still holds one.
+// closeLimit ends CloseAndWait's wait for a caller that gives no deadline, or
+// a longer one: more than a server's stop has left by the time it closes its
+// database. A variable for tests.
+var closeLimit = time.Minute
+
+// CloseAndWait waits for the connections in use to be returned, closes db,
+// then waits for them to close: sql.DB.Close closes only idle ones, so without
+// the wait shutdown returns while a background job still holds one. ctx, or
+// closeLimit, ends the wait.
+//
+// The first wait is before Close because Close stops the goroutine that dials
+// for requests waiting on a full pool: a dial still queued then is counted as
+// an open connection for good, and nothing ever closes it.
 func CloseAndWait(ctx context.Context, db *sql.DB) {
+	ctx, cancel := context.WithTimeout(ctx, closeLimit)
+	defer cancel()
+	await(ctx, func() bool { return db.Stats().InUse == 0 })
 	db.Close()
-	for db.Stats().OpenConnections > 0 {
+	await(ctx, func() bool { return db.Stats().OpenConnections == 0 })
+}
+
+// await returns when done is true or ctx ends.
+func await(ctx context.Context, done func() bool) {
+	for !done() {
 		select {
 		case <-ctx.Done():
 			return

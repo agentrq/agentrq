@@ -10,15 +10,17 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/audit"
 
 	_crud "github.com/agentrq/agentrq/backend/internal/controller/crud"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -108,7 +110,7 @@ func (h *handler) restartDaemon() fiber.Handler {
 		defer cancel()
 
 		m, err := h.crud.RestartDaemon(ctx, entity.RestartDaemonRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: c.Params("id"),
 		})
 		if err != nil {
@@ -125,7 +127,7 @@ func (h *handler) restartDaemon() fiber.Handler {
 			Str("machine_id", monoflake.ID(m.MachineID).String()).
 			Msg("agentrqd restart requested")
 		h.crud.RecordMachineCommand(ctx, entity.RecordMachineCommandRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: m.MachineID,
 			Action:    entity.ActionMachineRestart,
 		})
@@ -141,7 +143,7 @@ func (h *handler) updateDaemon(c fiber.Ctx, version string) error {
 	defer cancel()
 
 	approved, err := h.crud.ApproveMachineUpdate(ctx, entity.ApproveMachineUpdateRequest{
-		UserID:    c.Locals("user_id").(string),
+		UserID:    signedin.AccountID(c),
 		MachineID: c.Params("id"),
 		Version:   version,
 	})
@@ -167,7 +169,7 @@ func (h *handler) updateDaemon(c fiber.Ctx, version string) error {
 		Str("version", approved.Version).
 		Msg("agentrqd update approved")
 	h.crud.RecordMachineCommand(ctx, entity.RecordMachineCommandRequest{
-		UserID:    c.Locals("user_id").(string),
+		UserID:    signedin.AccountID(c),
 		MachineID: approved.MachineID,
 		Action:    entity.ActionMachineUpdate,
 	})
@@ -221,7 +223,7 @@ func (h *handler) listMachines() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.ListMachines(ctx, entity.ListMachinesRequest{
-			UserID: c.Locals("user_id").(string),
+			UserID: signedin.AccountID(c),
 		})
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -239,7 +241,7 @@ func (h *handler) getMachine() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.GetMachine(ctx, entity.GetMachineRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: c.Params("id"),
 		})
 		if err != nil {
@@ -282,7 +284,7 @@ func (h *handler) updateMachine() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.UpdateMachine(ctx, entity.UpdateMachineRequest{
-			UserID:         c.Locals("user_id").(string),
+			UserID:         signedin.AccountID(c),
 			MachineID:      c.Params("id"),
 			Name:           payload.Name,
 			Enabled:        payload.Enabled,
@@ -302,7 +304,7 @@ func (h *handler) updateMachine() fiber.Handler {
 		if payload.Enabled != nil && !*payload.Enabled {
 			h.dropMachineSocket(rs.Machine.ID)
 		} else if len(payload.MaxSessions) > 0 {
-			h.sendSessionLimit(ctx, c.Locals("user_id").(string), rs.Machine.ID)
+			h.sendSessionLimit(ctx, signedin.AccountID(c), rs.Machine.ID)
 		}
 		return c.JSON(rs)
 	}
@@ -316,7 +318,7 @@ func (h *handler) deleteMachine() fiber.Handler {
 
 		id := c.Params("id")
 		if err := h.crud.DeleteMachine(ctx, entity.DeleteMachineRequest{
-			UserID:    c.Locals("user_id").(string),
+			UserID:    signedin.AccountID(c),
 			MachineID: id,
 		}); err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -376,7 +378,7 @@ func (h *handler) createEnrolmentCode() fiber.Handler {
 		defer cancel()
 
 		rs, err := h.crud.CreateEnrolmentCode(ctx, entity.CreateEnrolmentCodeRequest{
-			UserID: c.Locals("user_id").(string),
+			UserID: signedin.AccountID(c),
 		})
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)

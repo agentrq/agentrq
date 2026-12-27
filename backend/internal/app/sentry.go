@@ -11,11 +11,13 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	fibersentry "github.com/gofiber/contrib/v3/sentry"
+	"github.com/gofiber/fiber/v3"
 	fiberrecover "github.com/gofiber/fiber/v3/middleware/recover"
 
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // SentryConfig turns error reporting to Sentry on. Off by default.
@@ -94,6 +96,11 @@ func startSentry(c SentryConfig, cfgSvc config.Service) error {
 // Sentry's own filter hides the names it knows; this one shows the names a log
 // lists.
 func redactSentryRequest(e *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+	// A panic's value or an error's text may name an address.
+	e.Message = svclog.Scrub(e.Message)
+	for i := range e.Exception {
+		e.Exception[i].Value = svclog.Scrub(e.Exception[i].Value)
+	}
 	r := e.Request
 	if r == nil {
 		return e
@@ -113,7 +120,13 @@ func redactSentryRequest(e *sentry.Event, _ *sentry.EventHint) *sentry.Event {
 // Fiber's recover, so the panic never reaches the stdlib reporter as well.
 func sentryFiber() []any {
 	return []any{
-		fiberrecover.New(fiberrecover.Config{EnableStackTrace: true}),
+		// Its own stack trace handler prints the panic's value as it is.
+		fiberrecover.New(fiberrecover.Config{
+			EnableStackTrace:  true,
+			StackTraceHandler: func(_ fiber.Ctx, v any) { recovery.Write("a request", v) },
+			// Its own answers the panic's value to whoever asked.
+			PanicHandler: func(fiber.Ctx, any) error { return fiber.ErrInternalServerError },
+		}),
 		fibersentry.New(fibersentry.Config{Repanic: true}),
 	}
 }

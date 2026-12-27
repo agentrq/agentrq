@@ -125,9 +125,10 @@
 
               <!-- Quick actions for Pending -->
               <div v-if="!readOnly && isPendingOnHuman(t) && requiresAllowDeny(t)" class="mt-3" @click.stop>
-                <div class="flex flex-wrap gap-2" v-if="isAgentConnected(t)">
+                <PermissionAnswer v-if="isAgentConnected(t) && asksToRun(t)" :task="t" name="card" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
+                <div class="flex flex-wrap gap-2" v-else-if="isAgentConnected(t)">
                   <button @click="handleAction(t, 'allow')" data-test="card-allow" :class="CHAT_PRIMARY_BUTTON">
-                    {{ isHumanNotStarted(t) ? 'Assign to agent' : 'Allow' }}
+                    Assign to agent
                   </button>
                   <button @click="handleAction(t, 'deny')" :class="CHAT_DANGER_BUTTON">
                     Deny
@@ -181,9 +182,11 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
+import { ongoingTaskLink } from '../utils/ongoingTask';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, respondToTask } from '../api';
-import { answerPendingPermission } from '../composables/usePendingPermission';
+import PermissionAnswer from '../components/PermissionAnswer.vue';
+import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { useEventBus } from '../useEventBus';
 import { freshReads, useStreamReconnect } from '../composables/useStreamReconnect';
 import { useToasts } from '../composables/useToasts';
@@ -241,6 +244,9 @@ const workspaceName = (t) => (inMode.value
 
 // A task waiting on the human to hand it over: its Allow assigns it to the agent.
 const isHumanNotStarted = (t) => t?.status === 'notstarted' && t?.assignee === 'human';
+
+// Asked by the agent to run something: what, is shown with its Allow.
+const asksToRun = (t) => !isHumanNotStarted(t) && !!pendingCard(t);
 
 function requiresAllowDeny(t) {
   if (!t || typeof t !== 'object') return false;
@@ -537,7 +543,7 @@ async function onDrop(e, colId) {
       if (res?.task) upsert(res.task);
     } catch (err) {
       upsert({ id: task.id, ...snapshot }); // revert
-      notifyError('Move failed: ' + ((err && err.message) || 'failed to move task'));
+      notifyError('Move failed: ' + ((err && err.message) || 'failed to move task'), null, ongoingTaskLink(err));
     }
     return;
   }
@@ -565,7 +571,7 @@ async function onDrop(e, colId) {
   } catch (err) {
     upsert({ id: task.id, status: snapshot.status, sortOrder: snapshot.sortOrder, timing: snapshot.timing }); // revert
     const msg = (err && err.message) || 'failed to move task';
-    notifyError('Move failed: ' + msg);
+    notifyError('Move failed: ' + msg, null, ongoingTaskLink(err));
   }
 }
 

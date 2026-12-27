@@ -125,11 +125,16 @@ func TestAFailedKillOfTheProfilesOwnIsReturned(t *testing.T) {
 	s, st := twoProfiles(t)
 	home := st.nth(1)
 	home.mu.Lock()
-	home.closeErr = errors.New("the terminal would not close")
+	home.refused = errors.New("kill: permission denied")
 	home.mu.Unlock()
+	s.killGrace = 10 * time.Millisecond
 
-	err := s.Handle(t.Context(), "home", control(t, wire.OpKillSession, wire.KillSession{SessionID: 2}), &recordingReporter{})
-	if err == nil {
-		t.Error("a kill that failed was reported as done")
+	rep := &recordingReporter{}
+	err := s.Handle(t.Context(), "home", control(t, wire.OpKillSession, wire.KillSession{SessionID: 2}), rep)
+	if !errors.Is(err, ErrStillRunning) {
+		t.Errorf("Handle = %v, want ErrStillRunning", err)
+	}
+	if states := rep.all(); len(states) != 0 {
+		t.Errorf("states = %+v, want none: the agent is still running", states)
 	}
 }

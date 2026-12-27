@@ -306,6 +306,18 @@ describe('KanbanBoardView', () => {
     expect(order('Task o1', el)).toBeLessThan(order('Task d3', el))
   })
 
+  it('links the task in the way when a move into Ongoing is refused for it', async () => {
+    const { useToasts } = await import('../src/composables/useToasts')
+    updateTaskStatus.mockRejectedValue(Object.assign(new Error('«Task o1» is still ongoing'), { ongoingTask: { id: 'o1', workspaceId: 'ws1' } }))
+    const { drag } = await mount()
+    await drag('Task d1', { into: 'Ongoing' })
+
+    expect(useToasts().toasts.value.at(-1)).toMatchObject({
+      message: 'Move failed: «Task o1» is still ongoing',
+      link: { taskId: 'o1', workspaceId: 'ws1' },
+    })
+  })
+
   it('puts a card back where it was when the move into Done fails', async () => {
     updateTaskStatus.mockRejectedValue(new Error('network unreachable'))
     const { inColumn, drag } = await mount()
@@ -562,14 +574,26 @@ describe('KanbanBoardView across every workspace', () => {
     sendPermissionVerdict.mockClear()
     byStatus.ongoing = [task('p9', 'ongoing', {
       workspaceId: 'ws1', sortOrder: 1,
-      messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', requestId: 'r1' } }, { id: 'm2', metadata: { type: 'permission_request', status: 'cancelled', requestId: 'r1' } }],
+      messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', requestId: 'r1', toolName: 'Bash', inputPreview: '{"command":"npm test"}' } }, { id: 'm2', metadata: { type: 'permission_request', status: 'cancelled', requestId: 'r1' } }],
     })]
     const { card } = await mount({ workspaces })
     const allow = card('Task p9').querySelector('[data-test="card-allow"]')
     expect(allow.textContent.trim()).toBe('Allow')
+    expect(card('Task p9').querySelector('[data-test="card-input"]').textContent).toBe('npm test')
     allow.click()
     await settle()
     expect(sendPermissionVerdict).toHaveBeenCalledWith('ws1', 'p9', 'r1', 'allow', 'm1')
+  })
+
+  it('has the way to the task in place of Allow for a command it cannot show', async () => {
+    byStatus.ongoing = [task('p9', 'ongoing', {
+      workspaceId: 'ws1', sortOrder: 1,
+      messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', requestId: 'r1', toolName: 'Bash', inputPreview: '{"command":"npm …' } }],
+    })]
+    const { card } = await mount({ workspaces })
+    expect(card('Task p9').querySelector('[data-test="card-allow"]')).toBe(null)
+    card('Task p9').querySelector('[data-test="card-open"]').click()
+    expect(push).toHaveBeenCalledWith({ path: '/workspaces/ws1/tasks/p9', query: {} })
   })
 
   it('opens a card in its own workspace', async () => {

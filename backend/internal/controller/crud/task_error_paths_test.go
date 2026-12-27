@@ -180,8 +180,20 @@ func TestRespondToTask_Failures(t *testing.T) {
 		e := newTestController(t)
 		reads(e)
 		e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{task, {ID: 11, Status: "ongoing"}}, nil)
+		e.repo.EXPECT().CountTasks(gomock.Any(), gomock.Any(), testUserID).Return(int64(1), nil)
 		_, err := e.controller.RespondToTask(context.Background(), req("allow", ""))
 		wantErrIs(t, "RespondToTask", err, entity.ErrAnotherTaskOngoing)
+	})
+	t.Run("the ongoing tasks cannot be counted", func(t *testing.T) {
+		e := newTestController(t)
+		reads(e)
+		e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{{ID: 11, Status: "ongoing"}}, nil)
+		e.repo.EXPECT().CountTasks(gomock.Any(), gomock.Any(), testUserID).Return(int64(0), errDBDown)
+		_, err := e.controller.RespondToTask(context.Background(), req("allow", ""))
+		var refused *entity.OngoingTaskError
+		if !errors.As(err, &refused) || refused.TaskID != 11 || refused.More != 0 {
+			t.Fatalf("err = %v", err)
+		}
 	})
 	t.Run("unknown action", func(t *testing.T) {
 		e := newTestController(t)
@@ -241,7 +253,7 @@ func TestTaskUpdates_PassOnFailures(t *testing.T) {
 			return err
 		}},
 		{"schedule", func(c Controller) error {
-			_, err := c.UpdateScheduledTask(ctx, entity.UpdateScheduledTaskRequest{WorkspaceID: 1, TaskID: 10, UserID: testUserIDStr})
+			_, err := c.UpdateScheduledTask(ctx, entity.UpdateScheduledTaskRequest{WorkspaceID: 1, TaskID: 10, Title: "t", UserID: testUserIDStr})
 			return err
 		}},
 	} {

@@ -222,6 +222,7 @@ func (c *controller) finishAccountDeletion(ctx context.Context, userID int64) bo
 // its files to RemoveDeletedFiles. One that is not deleted, or whose row is
 // purged, has nothing.
 func (c *controller) ClearDeletedAccount(ctx context.Context, userID int64) error {
+	c.endAccountSlackTokens(ctx, userID)
 	gone, err := c.repository.ClearDeletedAccount(ctx, userID, time.Now().UTC())
 	if errors.Is(err, entity.ErrNotFound) {
 		return nil
@@ -236,6 +237,19 @@ func (c *controller) ClearDeletedAccount(ctx context.Context, userID int64) erro
 		c.revokeGitLab(ctx, *gone.GitLab)
 	}
 	return nil
+}
+
+// endAccountSlackTokens ends the tokens of a deleted account's Slack links,
+// before they are cleared with it.
+func (c *controller) endAccountSlackTokens(ctx context.Context, userID int64) {
+	if c.slackLinks == nil {
+		return
+	}
+	// Never for an account that is there; a read that fails ends none, and
+	// the clearing reports it.
+	if deleted, err := c.repository.AccountDeleted(ctx, userID); err == nil && deleted {
+		c.slackLinks.End(ctx, func(l entity.SlackLink) bool { return l.UserID == userID })
+	}
 }
 
 // RemoveDeletedFiles removes the files deleted accounts left, each with its

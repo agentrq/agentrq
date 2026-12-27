@@ -1,0 +1,1132 @@
+{
+ "cases": [
+  {
+   "name": "a command",
+   "tool": "Bash",
+   "description": "List files",
+   "preview": "{\"command\":\"ls -la\",\"description\":\"List files\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "ls -la",
+    "args": "",
+    "agent": "List files",
+    "whole": true
+   }
+  },
+  {
+   "name": "a command with more to it",
+   "tool": "Bash",
+   "description": "Runs the tests",
+   "preview": "{\"command\":\"npm test\",\"timeout\":5000,\"run_in_background\":true,\"description\":\"Something else\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "npm test",
+    "args": "timeout: 5000\nrun_in_background: true\ndescription: \"Something else\"",
+    "agent": "Runs the tests",
+    "whole": true
+   }
+  },
+  {
+   "name": "a command of several lines",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\":\"cat <<E\\nhi\\nE\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "cat <<E\nhi\nE",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "a command as a list",
+   "tool": "shell",
+   "description": "",
+   "preview": "{\"command\":[\"bash\",\"-lc\",\"ls\"]}",
+   "want": {
+    "tool": "shell",
+    "label": "",
+    "main": "",
+    "args": "command: [\"bash\",\"-lc\",\"ls\"]",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "a file edit",
+   "tool": "Edit",
+   "description": "Fix the typo",
+   "preview": "{\"file_path\":\"/a/b.js\",\"old_string\":\"one\\ntwo\",\"new_string\":\"<b>\"}",
+   "want": {
+    "tool": "Edit",
+    "label": "File",
+    "main": "/a/b.js",
+    "args": "old_string: \"one\\ntwo\"\nnew_string: \"<b>\"",
+    "agent": "Fix the typo",
+    "whole": true
+   }
+  },
+  {
+   "name": "a file write",
+   "tool": "Write",
+   "description": "",
+   "preview": "{\"file_path\":\"/a/b.js\",\"content\":\"hi\"}",
+   "want": {
+    "tool": "Write",
+    "label": "File",
+    "main": "/a/b.js",
+    "args": "content: \"hi\"",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "a web address",
+   "tool": "WebFetch",
+   "description": "",
+   "preview": "{\"url\":\"https://example.com/?a=1&b=2\",\"prompt\":\"Read it\"}",
+   "want": {
+    "tool": "WebFetch",
+    "label": "Address",
+    "main": "https://example.com/?a=1&b=2",
+    "args": "prompt: \"Read it\"",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "an MCP tool",
+   "tool": "mcp__github__create_issue",
+   "description": "File a bug",
+   "preview": "{\"title\":\"x\",\"labels\":[\"a\",\"b\"],\"opts\":{\"z\":1,\"a\":null}}",
+   "want": {
+    "tool": "mcp__github__create_issue",
+    "label": "",
+    "main": "",
+    "args": "title: \"x\"\nlabels: [\"a\",\"b\"]\nopts: {\"z\":1,\"a\":null}",
+    "agent": "File a bug",
+    "whole": true
+   }
+  },
+  {
+   "name": "a tool nobody knows",
+   "tool": "frobnicate",
+   "description": "",
+   "preview": "{\"n\":1.5,\"s\":\"a\\\"b\"}",
+   "want": {
+    "tool": "frobnicate",
+    "label": "",
+    "main": "",
+    "args": "n: 1.5\ns: \"a\\\"b\"",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "an odd key",
+   "tool": "t",
+   "description": "",
+   "preview": "{\"a\\nb: 1\":2}",
+   "want": {
+    "tool": "t",
+    "label": "",
+    "main": "",
+    "args": "\"a\\nb: 1\": 2",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "hidden characters",
+   "tool": "Bash",
+   "description": "safe\u202ex",
+   "preview": "{\"command\":\"ls\u200b\\r\u202e\u00a0\u3164 `x` <!here>\",\"k\u200b\":\"v\u200b\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "ls\u27e8U+200B\u27e9\u27e8U+000D\u27e9\u27e8U+202E\u27e9\u27e8U+00A0\u27e9\u27e8U+3164\u27e9 `x` <!here>",
+    "args": "\"k\u27e8U+200B\u27e9\": \"v\u27e8U+200B\u27e9\"",
+    "agent": "safe\u27e8U+202E\u27e9x",
+    "whole": true
+   }
+  },
+  {
+   "name": "a name and words of several lines",
+   "tool": "Ba\nsh",
+   "description": "one\n\n two\tthree",
+   "preview": "{\"command\":\"ls\"}",
+   "want": {
+    "tool": "Ba sh",
+    "label": "Command",
+    "main": "ls",
+    "args": "",
+    "agent": "one two three",
+    "whole": true
+   }
+  },
+  {
+   "name": "words that only repeat",
+   "tool": "Bash",
+   "description": "ls",
+   "preview": "{\"command\":\"ls\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "ls",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "words that are the name",
+   "tool": "Bash",
+   "description": "Bash",
+   "preview": "{\"command\":\"ls\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "ls",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text",
+   "tool": "npm test",
+   "description": "",
+   "preview": "npm test",
+   "want": {
+    "tool": "npm test",
+    "label": "Input",
+    "main": "npm test",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text cut short",
+   "tool": "x",
+   "description": "",
+   "preview": "npm test --\u2026",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "npm test --\u2026",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "JSON that is not an object",
+   "tool": "x",
+   "description": "",
+   "preview": "[1,2]",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[1,2]",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "JSON cut short",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\":\"rm -rf /tmp/\u2026",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "{\"command\":\"rm -rf /tmp/\u2026",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "a value cut in the middle",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\":\"a \u22ef 12 code points elided \u22ef b\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "a \u22ef 12 code points elided \u22ef b",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "a value nobody could write",
+   "tool": "x",
+   "description": "",
+   "preview": "{\"v\":\"(value unserializable)\"}",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "v: \"(value unserializable)\"",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "no arguments given",
+   "tool": "x",
+   "description": "why",
+   "preview": "{}",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "",
+    "agent": "why",
+    "whole": false
+   }
+  },
+  {
+   "name": "nothing given",
+   "tool": "x",
+   "description": "",
+   "preview": "",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "null given",
+   "tool": "x",
+   "description": "",
+   "preview": "null",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "a secret its agent hid",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\":\"curl -H \\\"A: [REDACTED]\\\"\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "curl -H \"A: [REDACTED]\"",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "a very long name",
+   "tool": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+   "description": "",
+   "preview": "{\"command\":\"ls\"}",
+   "want": {
+    "tool": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\u2026",
+    "label": "Command",
+    "main": "ls",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "very long words",
+   "tool": "Bash",
+   "description": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+   "preview": "{\"command\":\"ls\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "ls",
+    "args": "",
+    "agent": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\u2026",
+    "whole": true
+   }
+  },
+  {
+   "name": "the same argument twice",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\":\"make\",\"\\u0063ommand\":\"ls\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "{\"command\":\"make\",\"\\u0063ommand\":\"ls\"}",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "numbers kept as they were written",
+   "tool": "pay",
+   "description": "",
+   "preview": "{\"amount\":1e400,\"id\":12345678901234567890,\"rate\":1.50,\"2\":[ 1.0, {\"a\": \"\\u0041\"} ]}",
+   "want": {
+    "tool": "pay",
+    "label": "",
+    "main": "",
+    "args": "amount: 1e400\nid: 12345678901234567890\nrate: 1.50\n2: [1.0,{\"a\":\"\\u0041\"}]",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "an argument with a name of the language",
+   "tool": "x",
+   "description": "",
+   "preview": "{\"__proto__\":{\"a\":1}}",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "__proto__: {\"a\":1}",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text ending in three dots",
+   "tool": "Bash",
+   "description": "",
+   "preview": "go test ./...",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "go test ./...",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with a bracket",
+   "tool": "Bash",
+   "description": "",
+   "preview": "[ -f x ] && rm x",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "[ -f x ] && rm x",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with a brace",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{ ls; }",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "{ ls; }",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with a quote",
+   "tool": "Bash",
+   "description": "",
+   "preview": "\"my tool\" --go",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "\"my tool\" --go",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "JSON cut after its first character",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "{",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "a JSON text cut",
+   "tool": "Bash",
+   "description": "",
+   "preview": "\"ls -la \\\" x",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "\"ls -la \\\" x",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "a JSON list cut",
+   "tool": "Bash",
+   "description": "",
+   "preview": "[{\"a\":1},",
+   "want": {
+    "tool": "Bash",
+    "label": "Input",
+    "main": "[{\"a\":1},",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "a list with fields left out",
+   "tool": "x",
+   "description": "",
+   "preview": "{\"todos\":\"\u22ef 40 fields elided (count exceeds the bound) \u22ef\"}",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "todos: \"\u22ef 40 fields elided (count exceeds the bound) \u22ef\"",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "one character left out",
+   "tool": "x",
+   "description": "",
+   "preview": "{\"text\":\"a \u22ef 1 code point elided \u22ef b\"}",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "text: \"a \u22ef 1 code point elided \u22ef b\"",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "marks piled on one letter",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\": \"a\u0301\u0301\u0301\u0301\u0301\u0301b\u0301\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "a\u0301\u0301\u0301\u0301\u27e8U+0301\u27e9\u27e8U+0301\u27e9b\u0301",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "marks of written languages",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\": \"echo \u0e17\u0e35\u0e48\u0e19\u0e35\u0e48 \u0939\u093f\u0928\u094d\u0926\u0940 Ti\u1ebfng Vi\u1ec7t n\u00e9\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "echo \u0e17\u0e35\u0e48\u0e19\u0e35\u0e48 \u0939\u093f\u0928\u094d\u0926\u0940 Ti\u1ebfng Vi\u1ec7t n\u00e9",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "a description that is all there is",
+   "tool": "x",
+   "description": "Delete the prod db",
+   "preview": "{\"description\":\"Delete the prod db\"}",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "description: \"Delete the prod db\"",
+    "agent": "Delete the prod db",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with two brackets",
+   "tool": "x",
+   "description": "",
+   "preview": "[[ -f x ]] && rm x",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[[ -f x ]] && rm x",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with a bracket and a quote",
+   "tool": "x",
+   "description": "",
+   "preview": "[ \"$A\" = b ] && rm x",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[ \"$A\" = b ] && rm x",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with a bracket and a number",
+   "tool": "x",
+   "description": "",
+   "preview": "[ 1 -eq 2 ] || ls",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[ 1 -eq 2 ] || ls",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "cut JSON: a list of numbers",
+   "tool": "x",
+   "description": "",
+   "preview": "[1,2",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[1,2",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "cut JSON: a list in a list",
+   "tool": "x",
+   "description": "",
+   "preview": "[[\"a\",",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[[\"a\",",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "cut JSON: a spaced object",
+   "tool": "x",
+   "description": "",
+   "preview": "{ \"a\": 1,",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "{ \"a\": 1,",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "cut JSON: a list over lines",
+   "tool": "x",
+   "description": "",
+   "preview": "[\n  \"a\",",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[\n  \"a\",",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "cut JSON: nothing but brackets",
+   "tool": "x",
+   "description": "",
+   "preview": "[[",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[[",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "several lines, a tab, an empty line and what cannot be seen",
+   "tool": "Bash",
+   "description": "Run shell command",
+   "preview": "{\"command\": \"# first line\\n\\ttouch a && echo \\\"b\\\" 'c' `d`\\n\\ntouch \\u202ee\\u200b\\r\\n\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "# first line\n\ttouch a && echo \"b\" 'c' `d`\n\ntouch \u27e8U+202E\u27e9e\u27e8U+200B\u27e9\u27e8U+000D\u27e9\n",
+    "args": "",
+    "agent": "Run shell command",
+    "whole": true
+   }
+  },
+  {
+   "name": "the agent\u2019s words are the command of several lines",
+   "tool": "Terminal",
+   "description": "# list\nls",
+   "preview": "{\"command\": \"# list\\nls\"}",
+   "want": {
+    "tool": "Terminal",
+    "label": "Command",
+    "main": "# list\nls",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "the agent\u2019s words are the whole input",
+   "tool": "Run",
+   "description": "# list\n  ls\n",
+   "preview": "# list\n  ls\n",
+   "want": {
+    "tool": "Run",
+    "label": "Input",
+    "main": "# list\n  ls",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "the agent’s words hold the command of several lines",
+   "tool": "shell",
+   "description": "shell · # tidy\nrm -rf build",
+   "preview": "{\"command\": \"# tidy\\nrm -rf build\"}",
+   "want": {
+    "tool": "shell",
+    "label": "Command",
+    "main": "# tidy\nrm -rf build",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "a command that is a part of a word in the description",
+   "tool": "Bash",
+   "description": "Validate customer records",
+   "preview": "{\"command\": \"id\\n\", \"description\": \"Validate customer records\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "id\n",
+    "args": "",
+    "agent": "Validate customer records",
+    "whole": true
+   }
+  },
+  {
+   "name": "a no-break space at the end is part of what runs",
+   "tool": "Run",
+   "description": "",
+   "preview": "\n cat report\u00a0\n",
+   "want": {
+    "tool": "Run",
+    "label": "Input",
+    "main": "cat report⟨U+00A0⟩",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "words that hold the command of several lines stay an argument",
+   "tool": "shell",
+   "description": "shell · ls\nrm -rf x",
+   "preview": "{\"command\": \"ls\\nrm -rf x\", \"description\": \"shell · ls\\nrm -rf x\"}",
+   "want": {
+    "tool": "shell",
+    "label": "Command",
+    "main": "ls\nrm -rf x",
+    "args": "description: \"shell · ls\\nrm -rf x\"",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "a carriage return at the end is part of what runs",
+   "tool": "Run",
+   "description": "",
+   "preview": "cat report\r\n",
+   "want": {
+    "tool": "Run",
+    "label": "Input",
+    "main": "cat report⟨U+000D⟩",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "a description that is the command in one line stays an argument",
+   "tool": "Bash",
+   "description": "echo one echo two",
+   "preview": "{\"command\": \"echo one\\necho two\", \"description\": \"echo one echo two\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "echo one\necho two",
+    "args": "description: \"echo one echo two\"",
+    "agent": "",
+    "whole": true
+   }
+  }
+ ],
+ "cuts": [
+  {
+   "name": "fits",
+   "rows": 2,
+   "text": [
+    [
+     "a",
+     160
+    ]
+   ],
+   "want": [
+    [
+     "a",
+     160
+    ]
+   ],
+   "whole": true
+  },
+  {
+   "name": "one too many",
+   "rows": 2,
+   "text": [
+    [
+     "a",
+     160
+    ],
+    [
+     "b",
+     1
+    ]
+   ],
+   "want": [
+    [
+     "a",
+     80
+    ],
+    [
+     "\n\u2026 1 more character \u2026\n",
+     1
+    ],
+    [
+     "a",
+     79
+    ],
+    [
+     "b",
+     1
+    ]
+   ],
+   "whole": false
+  },
+  {
+   "name": "thousands",
+   "rows": 2,
+   "text": [
+    [
+     "a",
+     80
+    ],
+    [
+     "x",
+     1240
+    ],
+    [
+     "z",
+     80
+    ]
+   ],
+   "want": [
+    [
+     "a",
+     80
+    ],
+    [
+     "\n\u2026 1,240 more characters \u2026\n",
+     1
+    ],
+    [
+     "z",
+     80
+    ]
+   ],
+   "whole": false
+  },
+  {
+   "name": "many short lines",
+   "rows": 4,
+   "text": [
+    [
+     "a\n",
+     9
+    ],
+    [
+     "z",
+     1
+    ]
+   ],
+   "want": [
+    [
+     "a\n",
+     1
+    ],
+    [
+     "a",
+     1
+    ],
+    [
+     "\n\u2026 6 more lines \u2026\n",
+     1
+    ],
+    [
+     "a\nz",
+     1
+    ]
+   ],
+   "whole": false
+  },
+  {
+   "name": "whole characters",
+   "rows": 2,
+   "text": [
+    [
+     "\ud83d\ude00",
+     161
+    ]
+   ],
+   "want": [
+    [
+     "\ud83d\ude00",
+     80
+    ],
+    [
+     "\n\u2026 1 more character \u2026\n",
+     1
+    ],
+    [
+     "\ud83d\ude00",
+     80
+    ]
+   ],
+   "whole": false
+  },
+  {
+   "name": "a tail far to the right",
+   "rows": 2,
+   "text": [
+    [
+     "ls",
+     1
+    ],
+    [
+     " ",
+     2000
+    ],
+    [
+     "; rm x",
+     1
+    ]
+   ],
+   "want": [
+    [
+     "ls",
+     1
+    ],
+    [
+     " ",
+     78
+    ],
+    [
+     "\n\u2026 1,848 more characters \u2026\n",
+     1
+    ],
+    [
+     " ",
+     74
+    ],
+    [
+     "; rm x",
+     1
+    ]
+   ],
+   "whole": false
+  },
+  {
+   "name": "one line left out",
+   "rows": 2,
+   "text": [
+    [
+     "a\n",
+     1
+    ],
+    [
+     "b\n",
+     1
+    ],
+    [
+     "c",
+     1
+    ]
+   ],
+   "want": [
+    [
+     "a",
+     1
+    ],
+    [
+     "\n\u2026 1 more line \u2026\n",
+     1
+    ],
+    [
+     "c",
+     1
+    ]
+   ],
+   "whole": false
+  },
+  {
+   "name": "two hundred lines",
+   "rows": 4,
+   "text": [
+    [
+     "a\n",
+     199
+    ],
+    [
+     "z",
+     1
+    ]
+   ],
+   "want": [
+    [
+     "a\n",
+     1
+    ],
+    [
+     "a",
+     1
+    ],
+    [
+     "\n\u2026 196 more lines \u2026\n",
+     1
+    ],
+    [
+     "a\nz",
+     1
+    ]
+   ],
+   "whole": false
+  },
+  {
+   "name": "a cut through a long line",
+   "rows": 2,
+   "text": [
+    [
+     "a",
+     200
+    ],
+    [
+     "\nb\n",
+     1
+    ],
+    [
+     "z",
+     1
+    ]
+   ],
+   "want": [
+    [
+     "a",
+     80
+    ],
+    [
+     "\n\u2026 2 more lines, 122 characters \u2026\n",
+     1
+    ],
+    [
+     "z",
+     1
+    ]
+   ],
+   "whole": false
+  },
+  {
+   "name": "a cut through two long lines",
+   "rows": 2,
+   "text": [
+    [
+     "a",
+     100
+    ],
+    [
+     "\n",
+     1
+    ],
+    [
+     "b",
+     100
+    ]
+   ],
+   "want": [
+    [
+     "a",
+     80
+    ],
+    [
+     "\n\u2026 2 more lines, 41 characters \u2026\n",
+     1
+    ],
+    [
+     "b",
+     80
+    ]
+   ],
+   "whole": false
+  }
+ ]
+}
