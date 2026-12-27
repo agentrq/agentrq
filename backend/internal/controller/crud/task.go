@@ -665,9 +665,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		next.UpdatedAt = time.Now()
 		switch {
 		case decision:
-			if err := stillOpenTask(next.Status); err != nil {
-				return nil, err
-			}
+			// A task closed since is refused by the decision's own write.
 			if next.Status, next.IfNoneOngoing = "rejected", false; decided == entity.ActionTaskApproveManual {
 				next.Status, next.IfNoneOngoing = "ongoing", true
 			}

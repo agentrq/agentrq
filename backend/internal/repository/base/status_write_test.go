@@ -121,3 +121,25 @@ func TestOnlyOneOfTwoStartsAtOnceIsTaken(t *testing.T) {
 		}
 	})
 }
+
+// Where the other ongoing tasks cannot be looked for, nothing is written.
+func TestAStatusWriteThatCannotLookForOthers(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		task := statusTasks(t, db, 1, "notstarted")[0]
+		down := errors.New("database unavailable")
+		if err := db.Callback().Query().Before("gorm:query").Register("test:others", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*[]int64); ok {
+				_ = tx.AddError(down)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		task.IfStatus, task.Status, task.IfNoneOngoing = "notstarted", "ongoing", true
+		if _, err := r.UpdateTask(context.Background(), task, "Status"); !errors.Is(err, down) {
+			t.Fatalf("got %v", err)
+		}
+		if got := storedStatus(t, db, task.ID); got != "notstarted" {
+			t.Errorf("stored %q", got)
+		}
+	})
+}
