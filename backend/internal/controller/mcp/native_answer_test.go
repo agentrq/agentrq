@@ -234,6 +234,27 @@ func TestAnAllowWithNoCard(t *testing.T) {
 	}
 }
 
+// A command that a rule allowed while its agent was away is refused once its
+// task was moved: no close is counted for a move.
+func TestARuleWhoseTaskWasMoved(t *testing.T) {
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(lineLink{link})
+	m.ps.SetClosings(func(context.Context, int64, time.Time) (int, error) { return 0, nil })
+	m.ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, entity.ErrNotFound }
+	call := &permissionCall{p: lsCall, taskID: 42, row: 7, session: lineID, answer: entity.PermissionVerdict{Behavior: "allow"}}
+	call.p.RequestID = "acp1:line:s1:c2"
+	if !m.ps.tellVerdict(context.Background(), lineID, call, "allow") {
+		t.Fatal("not told")
+	}
+	if want := []string{call.p.RequestID + "=deny"}; !slices.Equal(link.verdicts, want) {
+		t.Errorf("told %q, want %q", link.verdicts, want)
+	}
+	if call.lost != taskMovedAway || call.refusedRow() != "cancelled" {
+		t.Errorf("its task was %q, its tool call says %q", call.lost, call.refusedRow())
+	}
+}
+
 // A person's answer to a native agent's question is kept from the moment it is
 // given, so that a Stop right after it finds it.
 func TestAQuestionStoppedAsItIsAnswered(t *testing.T) {

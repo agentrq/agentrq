@@ -539,13 +539,20 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 		// Asked by nobody: how often its task was closed says whether it was
 		// since a rule allowed it.
 		n, err := ps.closingsOf(ctx, taskID, time.Time{})
-		if err == nil && n == call.closings {
+		if err == nil {
+			_, err = ps.taskRow(ctx, taskID) // a move is no close: its task is not found here
+		}
+		switch {
+		case errors.Is(err, entity.ErrNotFound):
+			lost, call.stopped = taskMovedAway, true
+		case err != nil:
+			lost = taskUnread
+		case n != call.closings:
+			lost = taskClosedSince
+		default:
 			return "", true
 		}
-		call.answer, lost = entity.PermissionVerdict{Behavior: "deny"}, taskClosedSince
-		if err != nil {
-			lost = taskUnread
-		}
+		call.answer = entity.PermissionVerdict{Behavior: "deny"}
 		return lost, true
 	}
 	if ps.updateMessageMetadata == nil || call.stopped {
