@@ -80,9 +80,17 @@ type fakeSlack struct {
 	// files and fileErrs answer DownloadFile by address.
 	files    map[string]string
 	fileErrs map[string]error
+	// stuck are the addresses whose download lasts until its time runs out.
+	stuck map[string]bool
 }
 
-func (f *fakeSlack) DownloadFile(_ context.Context, token, fileURL string, maxBytes int64) ([]byte, error) {
+func (f *fakeSlack) DownloadFile(ctx context.Context, token, fileURL string, maxBytes int64) ([]byte, error) {
+	if f.stuck[fileURL] {
+		<-ctx.Done()
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.downloads = append(f.downloads, fmt.Sprintf("%s %s %d", token, fileURL, maxBytes))
@@ -1004,7 +1012,8 @@ func TestHandleSlackEventRepliesWithoutAttachmentsItCannotFetch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleSlackEvent: %v", err)
 	}
-	const said = "see files\n[File not downloaded: \"gone.txt\" could not be downloaded]"
+	const said = "see files\n[File not downloaded: \"inline.txt\" could not be downloaded]" +
+		"\n[File not downloaded: \"gone.txt\" could not be downloaded]"
 	if got.Text != said || len(got.Attachments) != 0 || got.SlackUser != "U_USER" || got.UserID != monoflake.ID(100).String() {
 		t.Errorf("reply = %+v", got)
 	}
@@ -1082,7 +1091,7 @@ func TestHandleSlackEventSkipsDownloadsWithAnUndecryptableToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleSlackEvent: %v", err)
 	}
-	if got.Text != "hello" || len(got.Attachments) != 0 {
+	if got.Text != "hello\n[File not downloaded: \"a.txt\" could not be downloaded]" || len(got.Attachments) != 0 {
 		t.Errorf("reply = %+v", got)
 	}
 }

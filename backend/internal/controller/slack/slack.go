@@ -1101,22 +1101,31 @@ func stripBotMention(text, botUserID string) string {
 // to the API may weigh. Slack puts at most ten files on a message.
 const maxFileBytes = 4 << 20
 
+// filesTimeout bounds the downloads of one message together: its text waits
+// for them.
+var filesTimeout = time.Minute
+
 // slackFiles is a mention's files as attachments, and a line for the message
-// about each one left behind that the reader can still open.
+// naming each that did not arrive.
 func (c *controller) slackFiles(ctx context.Context, token string, files []SlackFile) (attachments []entity.Attachment, left []string) {
+	// The link stands outside the bracket, or the bracket is read as its end.
 	leave := func(f SlackFile, why, link string) {
-		line := fmt.Sprintf("[File not downloaded: %q %s", f.Name, why)
-		if link != "" {
-			line += ": " + link
+		line := fmt.Sprintf("[File not downloaded: %q %s]", f.Name, why)
+		if link = webAddress(link); link != "" {
+			line += " " + link
 		}
-		left = append(left, line+"]")
+		left = append(left, line)
 	}
+	const failed = "could not be downloaded"
+	ctx, cancel := context.WithTimeout(ctx, filesTimeout)
+	defer cancel()
 	for _, f := range files {
 		if f.IsExternal || f.Mode == "external" {
-			leave(f, "is kept outside Slack", cmp.Or(f.URLPrivate, f.Permalink))
+			leave(f, "is kept outside Slack", cmp.Or(webAddress(f.URLPrivate), f.Permalink))
 			continue
 		}
 		if token == "" || f.URLPrivateDownload == "" {
+			leave(f, failed, f.Permalink)
 			continue
 		}
 		data, err := c.slack.DownloadFile(ctx, token, f.URLPrivateDownload, maxFileBytes)
@@ -1128,7 +1137,7 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 			case errors.Is(err, slacksvc.ErrNotFileHost):
 				leave(f, "has an address that is not Slack's", cmp.Or(f.Permalink, f.URLPrivate))
 			default:
-				leave(f, "could not be downloaded", f.Permalink)
+				leave(f, failed, f.Permalink)
 			}
 			continue
 		}
@@ -1139,6 +1148,18 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 		})
 	}
 	return attachments, left
+}
+
+// webAddress is address as a link to write into a message: an http or https
+// one, as parsed, or nothing, so that it cannot pass for more of the message.
+func webAddress(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+		return ""
+	}
+	// The one part a parsed address keeps as written.
+	u.RawQuery = strings.ReplaceAll(u.RawQuery, " ", "%20")
+	return u.String()
 }
 
 // isEmptyTurnEnd is a usage footer with nothing in it: how the native ACP
