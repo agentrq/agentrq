@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/controller/terminaltext"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -50,7 +51,7 @@ type notifier func(userID string, evt eventbus.Event)
 // newer daemon is ignored: dropping the socket over one would turn every
 // addition to the protocol into a breaking change for daemons already in the
 // field, and would take the machine's other sessions down with it.
-func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, again *agentlaunch.Restarter) func(context.Context, *machine.Session, wire.Frame) error {
+func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, again *agentlaunch.Restarter, texts *terminaltext.Store) func(context.Context, *machine.Session, wire.Frame) error {
 	return func(ctx context.Context, s *machine.Session, f wire.Frame) error {
 		if f.Type != wire.TypeControl {
 			// Terminal traffic. Copied to whoever is watching and not read:
@@ -124,16 +125,29 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not record a session's question")
 				return nil
 			}
-			announceAsking(notify, s.Identity, rs.WorkspaceID, a.Asking)
+			question := ""
+			if a.Asking {
+				question = a.Question
+			}
+			texts.Asking(ctx, s.Identity.UserID, s.Identity.MachineID, int64(a.SessionID), question)
+			announceAsking(notify, s.Identity, rs.WorkspaceID, a.Asking || rs.StillAsking)
 			return nil
-		case wire.OpAcpAgents, wire.OpAcpModels, wire.OpCustomAgents, wire.OpAcpGateway, wire.OpAgentSignIn:
-			// A reply to an on-demand acp-gateway lookup, correlated by id
+		case wire.OpSessionScreen:
+			var sc wire.SessionScreen
+			if err := json.Unmarshal(c.Body, &sc); err != nil {
+				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] unreadable session screen")
+				return nil
+			}
+			texts.Screen(ctx, s.Identity.UserID, s.Identity.MachineID, int64(sc.SessionID), sc.Text)
+			return nil
+		case wire.OpAcpAgents, wire.OpAcpModels, wire.OpCustomAgents, wire.OpAcpGateway, wire.OpAgentSignIn, wire.OpStopResult:
+			// A reply to an on-demand lookup or a stop, correlated by id
 			// with whatever REST request sent it — never something this
 			// dispatcher itself acts on. A reply nothing is waiting for is a
 			// stray, not a bug: the request could have already timed out.
 			if !relay.Deliver(c) {
 				zlog.Debug().Str("op", string(c.Op)).Int64("machine_id", s.Identity.MachineID).
-					Msg("[machine] an acp-gateway reply arrived with nothing waiting for it")
+					Msg("[machine] a reply arrived with nothing waiting for it")
 			}
 			return nil
 		default:
@@ -169,6 +183,8 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 		if machine.SessionTerminal(st.State) {
 			now := time.Now()
 			req.EndedAt = &now
+			texts.Answered(s.Identity.MachineID, int64(st.SessionID))
+			req.QuestionEnded = func(workspaceID string) { announceAsking(notify, s.Identity, workspaceID, false) }
 		}
 		ended := again.RecordState(ctx, s.Identity, int64(st.SessionID), req, rec.UpdateSessionState)
 		// The folder a daemon made for a fork is the fork's from now on.

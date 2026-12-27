@@ -82,6 +82,8 @@ The minute ping closes a session it cannot reach, except one whose client
 never opened a push stream: a ping cannot reach that client at all, and a
 client that only POSTs (Antigravity) took the 404 as final. Such a session
 goes after 24 h with no request, the longest idle first past 100 a workspace.
+It closes with `CloseUnlessBack`, never a look and then `Close`: a client that
+is back waits for the same ping, and gets its new stream just as that fails.
 
 **A permission answer belongs to a card, never to a request id**: agents use an
 id again. Each request is a `permissionCall` with a lock of its own; asking,
@@ -136,7 +138,10 @@ task is refused, one deleted by another server included (`settleFromCard`).
 **An archived workspace is read-only for its agent too**: ask `ps.writable`
 before writing a question, a permission card, a memory or an approval, and
 before any auto-allow. Refusing a permission request writes nothing and says no
-person denied it; a person may still deny or dismiss what was waiting.
+person denied it; a person may still deny or dismiss what was waiting. An
+answer goes by `UnarchivedAt`, so it is stamped as it arrives and the card keeps
+the time, or a valid allow is refused; an unsaved one stays in `tried`, or the
+card goes on saying an allow nobody has.
 
 **Waiting questions close the same way**, as `cancel` with `taskClosed`, and the
 waiting `elicit` is answered then, with a `reason`: without one an agent takes it
@@ -307,6 +312,10 @@ for `StartPoller`'s next tick. Both must call `PrepareTerminalForTask` before
 `SendChannelNotification`, exactly like the poller does — clear after, and the
 clear wipes the task text the agent was just handed.
 
+**Mark a connect offer and a creation push with `WithTaskOffer`**: a native link
+holding one drops the next that asks the same, which would run as a second turn
+after a Stop. One that asks something else is taken.
+
 **A pending task must never be able to hide the ones behind it.** The handler
 holds a push back only when the agent is already running a task — an agent
 works on one task at a time — never because another task is merely queued,
@@ -408,6 +417,10 @@ through those, never with a column `Update`, or the change leaves no history.
 `needsinput` (code 7) is a state of the history only, synced from pending
 questions in `CreateMessage`/`UpdateMessageMetadata`; never make it a task
 status, since the poller and every count read the status.
+
+**A status email or push goes out only for a task update whose event carries
+`StatusChanged`**, copied from the row the write returned: a new status write
+that leaves it off tells nobody.
 
 **A question nobody waits for must not stay pending**, or its buttons can only
 fail and the task needs input for good. `askHuman` closes it however the wait

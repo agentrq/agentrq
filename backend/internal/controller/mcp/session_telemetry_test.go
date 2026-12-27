@@ -25,6 +25,7 @@ import (
 // sessionProcess is a workspace server as one backend process holds it,
 // with the MCP events it published.
 type sessionProcess struct {
+	ps     *WorkspaceServer
 	server *httptest.Server
 	mu     sync.Mutex
 	events []MCPEvent
@@ -48,6 +49,7 @@ func startSessionProcess(t *testing.T, tokens auth.TokenService) *sessionProcess
 		eventbus.New(), nil, nil, "icon", "name", "desc", nil, nil, tokens, bus,
 	)
 	t.Cleanup(ps.Close)
+	p.ps = ps
 	p.server = httptest.NewServer(ps.Handler())
 	t.Cleanup(p.server.Close)
 	return p

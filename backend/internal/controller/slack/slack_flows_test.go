@@ -66,6 +66,15 @@ type fakeSlack struct {
 
 	team    string // of any token
 	teamErr error
+	ended   []string // the tokens asked to be ended
+
+	// What tells a person's side: whether a channel is shared with another
+	// organisation, and the organisation's workspaces.
+	orgTeams     []string
+	orgTeamsErr  error
+	sideAsked    []string
+	ephemerals   []string
+	ephemeralErr error
 
 	posts   []string
 	replies []string
@@ -155,6 +164,27 @@ func (f *fakeSlack) ExchangeCode(ctx context.Context, code, redirectURI string) 
 	return slacksvc.Installation{Token: "xoxb-installed", TeamID: "T1", EnterpriseID: "E1", BotUserID: "B1", InstallerID: "U_INSTALLER"}, f.exchangeErr
 }
 
+func (f *fakeSlack) RevokeToken(_ context.Context, token string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ended = append(f.ended, token)
+	return nil
+}
+
+func (f *fakeSlack) OrganisationTeams(context.Context, string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sideAsked = append(f.sideAsked, "teams")
+	return f.orgTeams, f.orgTeamsErr
+}
+
+func (f *fakeSlack) PostEphemeral(_ context.Context, _, channelID, userID, threadTS, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ephemerals = append(f.ephemerals, strings.Join([]string{channelID, userID, threadTS, text}, " "))
+	return f.ephemeralErr
+}
+
 func (f *fakeSlack) TeamOf(ctx context.Context, token string) (string, string, error) {
 	return f.team, f.team, f.teamErr
 }
@@ -199,11 +229,15 @@ func (a *accessCRUD) CheckWorkspaceAccess(ctx context.Context, id int64, userID 
 // verdictMCP is an MCPManager whose verdicts fail with verdictErr.
 type verdictMCP struct {
 	mockMCP
-	verdictErr error
-	notified   []entity.Attachment
+	verdictErr  error
+	verdictFunc func() // told of each verdict
+	notified    []entity.Attachment
 }
 
 func (m *verdictMCP) SendPermissionVerdict(ctx context.Context, workspaceID int64, userID string, v entity.PermissionVerdict) error {
+	if m.verdictFunc != nil {
+		m.verdictFunc()
+	}
 	return m.verdictErr
 }
 
@@ -273,6 +307,7 @@ func authorizedLink(t *testing.T, workspaceID int64) model.SlackWorkspaceLink {
 		TokenNonce:       nonce,
 		SlackChannelID:   "C1",
 		SlackChannelName: "agentrq-demo",
+		TeamID:           "T1",
 	}
 }
 
@@ -375,6 +410,7 @@ func TestOnTaskCreatedUnlinksAWorkspaceWhoseChannelIsGone(t *testing.T) {
 	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
 	f.repo.EXPECT().UpsertSlackTaskThread(gomock.Any(), gomock.Any()).Return(nil)
 	// The unlink failing too is only logged.
+	f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
 	f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C1").Return(errors.New("database unavailable"))
 
 	if err := f.controller().OnTaskCreated(context.Background(), entity.Task{ID: 7, WorkspaceID: 42}); err != nil {
@@ -463,6 +499,7 @@ func TestOnMessageCreatedUnlinksWhenTheReplyFindsNoChannel(t *testing.T) {
 	f := newFlowFixture(t)
 	f.expectThreadAndLink(t)
 	f.slack.replyErr = []error{errChannelNotFound}
+	f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
 	f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C1").Return(nil)
 
 	msg := entity.Message{ID: 1, Sender: "human", UserID: 5, Text: "hi"}
@@ -584,6 +621,7 @@ func TestOnMessageCreatedPermissionRequestEdgeCases(t *testing.T) {
 		f := newFlowFixture(t)
 		f.expectThreadAndLink(t)
 		f.slack.replyErr = []error{errChannelNotFound}
+		f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
 		f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C1").Return(nil)
 		msg := entity.Message{ID: 1, Sender: "agent", Metadata: pending(map[string]any{"requestId": "R1"})}
 		if err := f.controller().OnMessageCreated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
@@ -692,6 +730,48 @@ func TestOnMessageUpdatedNeedsAUsableLink(t *testing.T) {
 	})
 }
 
+// A moved task leaves its Slack messages behind: the account's link on their
+// channel changes them.
+func TestOnMessageUpdatedOfAMovedTask(t *testing.T) {
+	msg := entity.Message{ID: 1, Metadata: map[string]any{
+		"type": "permission_request", "status": "cancelled", "slack_channel_id": "C-OLD", "slack_message_ts": "2.2",
+	}}
+	on := func(ws, user int64) model.SlackChannelLink {
+		l := authorizedLink(t, ws)
+		l.SlackChannelID = "C-OLD"
+		return model.SlackChannelLink{SlackWorkspaceLink: l, UserID: user}
+	}
+	for name, tt := range map[string]struct {
+		own     model.SlackWorkspaceLink
+		ownErr  error
+		links   []model.SlackChannelLink
+		listErr error
+		dropped int64 // the workspace whose link goes as Slack has no such channel
+		updates int
+	}{
+		"to a workspace with no channel":      {ownErr: base.ErrNotFound, links: []model.SlackChannelLink{on(7, 8), on(41, 100)}, dropped: 41, updates: 1},
+		"to a workspace with another channel": {own: authorizedLink(t, 42), links: []model.SlackChannelLink{on(41, 100)}, dropped: 41, updates: 1},
+		"and the old channel is disconnected": {own: authorizedLink(t, 42), dropped: 42, updates: 1},
+		"and only another account has a link": {ownErr: base.ErrNotFound, links: []model.SlackChannelLink{on(7, 8)}},
+		"and the links cannot be read":        {ownErr: base.ErrNotFound, listErr: errors.New("no database")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.slack.updateErr = errors.New("channel_not_found")
+			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(tt.own, tt.ownErr)
+			f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C-OLD").Return(tt.links, tt.listErr)
+			if tt.dropped != 0 {
+				f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil) // for the token to end
+				f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), tt.dropped, "C-OLD").Return(nil)
+			}
+			_ = f.controller().OnMessageUpdated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42, UserID: 100})
+			if len(f.slack.updates) != tt.updates {
+				t.Errorf("updates = %v", f.slack.updates)
+			}
+		})
+	}
+}
+
 // ─── channel assignment ────────────────────────────────────────────────────────
 
 func TestSetWorkspaceChannel(t *testing.T) {
@@ -753,6 +833,7 @@ func TestRemoveWorkspaceChannel(t *testing.T) {
 	t.Run("says goodbye in the channel, then unlinks", func(t *testing.T) {
 		f := newFlowFixture(t)
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+		f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
 		f.repo.EXPECT().DeleteSlackWorkspaceLink(gomock.Any(), int64(42)).Return(nil)
 		if err := f.controller().RemoveWorkspaceChannel(context.Background(), req); err != nil {
 			t.Fatalf("RemoveWorkspaceChannel: %v", err)
@@ -765,6 +846,7 @@ func TestRemoveWorkspaceChannel(t *testing.T) {
 		f := newFlowFixture(t)
 		f.slack.postErr = errChannelNotFound
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+		f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
 		f.repo.EXPECT().DeleteSlackWorkspaceLink(gomock.Any(), int64(42)).Return(nil)
 		if err := f.controller().RemoveWorkspaceChannel(context.Background(), req); err != nil {
 			t.Fatalf("RemoveWorkspaceChannel: %v", err)
@@ -773,6 +855,7 @@ func TestRemoveWorkspaceChannel(t *testing.T) {
 	t.Run("unlinks without a goodbye when the token is unreadable", func(t *testing.T) {
 		f := newFlowFixture(t)
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(undecryptableLink(42), nil)
+		f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
 		f.repo.EXPECT().DeleteSlackWorkspaceLink(gomock.Any(), int64(42)).Return(errors.New("database unavailable"))
 		if err := f.controller().RemoveWorkspaceChannel(context.Background(), req); err == nil {
 			t.Fatal("expected the delete error")
@@ -972,6 +1055,8 @@ func TestConnectWorkspaceKeepsAnAssignedChannel(t *testing.T) {
 
 func mention(text, threadTS string, files ...SlackFile) SlackEventPayload {
 	var p SlackEventPayload
+	p.IsExtSharedChannel = new(false) // an ordinary channel, which Slack says of every event
+	p.TeamID = "T1"
 	p.Event.Type = "app_mention"
 	p.Event.Channel = "C1"
 	p.Event.ThreadTS = threadTS
@@ -1300,6 +1385,8 @@ func approvalAction(ws, task int64, verb string) SlackBlockAction {
 		ChannelID: "C1",
 		MessageTS: "5.5",
 		UserID:    "U_REVIEWER",
+		UserTeam:  "T1",
+		Teams:     []string{"T1"},
 	}
 }
 
@@ -1384,6 +1471,7 @@ func TestHandleTaskApprovalRemovesTheButtonsOfATaskThatIsClosedOrGone(t *testing
 			f.slack.updateErr = errChannelNotFound
 			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
 			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+			f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
 			f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C1").Return(nil)
 
 			err := f.controller().HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow"))
@@ -1475,6 +1563,8 @@ func permissionAction(ws int64, behavior string) SlackBlockAction {
 		MessageTS: "5.5",
 		UserID:    "U_REVIEWER",
 		UserName:  "ada",
+		UserTeam:  "T1",
+		Teams:     []string{"T1"},
 		BlockID:   slacksvc.InputShown,
 	}
 }
@@ -2077,7 +2167,56 @@ func TestOnAgentAskingUnlinksWhenTheChannelIsGone(t *testing.T) {
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(needsYouWorkspace(true), nil)
 	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
 	f.repo.EXPECT().LatestOngoingAgentTasks(gomock.Any(), int64(7)).Return(nil, nil)
+	f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
 	f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C1").Return(nil)
 	f.slack.postErr = errChannelNotFound
 	f.controller().onAgentAsking(context.Background(), 42)
+}
+
+// A refused approval names the task in the way, linked, and says what a title
+// holds as text.
+func TestHandleTaskApprovalNamesTheTaskInTheWay(t *testing.T) {
+	for _, tc := range []struct {
+		title, want string
+	}{
+		{"Fix <!channel> & co|now", "⚠️ Action failed: <https://app.agentrq.com/workspaces/%s/tasks/%s|«Fix &lt;!channel&gt; &amp; co|now»> and 2 more are still ongoing in this workspace. Finish them first."},
+		{"", "⚠️ Action failed: <https://app.agentrq.com/workspaces/%s/tasks/%s|An untitled task> and 2 more are still ongoing in this workspace. Finish them first."},
+	} {
+		f := newFlowFixture(t)
+		f.crud.respondToTaskFunc = func(context.Context, entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
+			return nil, &entity.OngoingTaskError{WorkspaceID: 42, TaskID: 11, Title: tc.title, More: 2}
+		}
+		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil).Times(2)
+
+		c := f.controller()
+		if err := c.HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow")); !errors.Is(err, entity.ErrAnotherTaskOngoing) {
+			t.Fatalf("err = %v", err)
+		}
+		want := fmt.Sprintf(tc.want, monoflake.ID(42), monoflake.ID(11))
+		if !slices.Equal(f.slack.replies, []string{"C1/5.5 " + want}) {
+			t.Errorf("replies = %q, want %q", f.slack.replies, want)
+		}
+	}
+}
+
+// A card stays in the channel it was posted in after the workspace is linked
+// to another: a press there is told no other task's name.
+func TestHandleTaskApprovalNamesNoTaskInAChannelNoLongerLinked(t *testing.T) {
+	f := newFlowFixture(t)
+	f.crud.respondToTaskFunc = func(context.Context, entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
+		return nil, &entity.OngoingTaskError{WorkspaceID: 42, TaskID: 11, Title: "Kept in the new channel", More: 2}
+	}
+	link := authorizedLink(t, 42)
+	link.SlackChannelID = "C2"
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(link, nil).AnyTimes()
+
+	c := f.controller()
+	if err := c.HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow")); !errors.Is(err, entity.ErrAnotherTaskOngoing) {
+		t.Fatalf("err = %v", err)
+	}
+	if want := []string{"C1/5.5 ⚠️ Action failed: " + entity.ErrAnotherTaskOngoing.Error()}; !slices.Equal(f.slack.replies, want) {
+		t.Errorf("replies = %q, want %q", f.slack.replies, want)
+	}
 }

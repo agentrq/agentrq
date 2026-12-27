@@ -614,7 +614,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		}
 		// Enforce single ongoing task per workspace
 		uid := monoflake.IDFromBase62(req.UserID).Int64()
-		if err := c.anotherOngoing(ctx, req.WorkspaceID, req.TaskID, uid); err != nil {
+		if err := c.anotherOngoing(ctx, m, uid); err != nil {
 			return nil, err
 		}
 		createMsg = true
@@ -737,12 +737,13 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		})
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 	c.tellClosedCards(ctx, updated)
 
@@ -818,7 +819,7 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 		}
 		if status == "ongoing" {
 			// Enforce single ongoing task per workspace
-			if err := c.anotherOngoing(ctx, req.WorkspaceID, req.TaskID, uid); err != nil {
+			if err := c.anotherOngoing(ctx, *next, uid); err != nil {
 				return nil, err
 			}
 			next.IfNoneOngoing = true
@@ -833,12 +834,13 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	}
 
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 	c.tellClosedCards(ctx, updated)
 
@@ -1196,12 +1198,13 @@ func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, 
 		return entity.Task{}, false, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 
 	// Fetch latest state with messages
@@ -1492,12 +1495,13 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		return nil, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 	task := modelMapper.FromTaskModelToTaskEntity(updated)
 	if keptChoice {
@@ -1546,6 +1550,10 @@ func (c *controller) asItStands(ctx context.Context, m model.Task, decide func(*
 		}
 		updated, err := write(next, columns)
 		if errors.Is(err, base.ErrOtherOngoing) {
+			// Named, unless it has moved on since.
+			if err := c.anotherOngoing(ctx, next, next.UserID); err != nil {
+				return model.Task{}, err
+			}
 			return model.Task{}, entity.ErrAnotherTaskOngoing
 		}
 		if !errors.Is(err, base.ErrVersionConflict) || tries == 3 {
@@ -1559,14 +1567,30 @@ func (c *controller) asItStands(ctx context.Context, m model.Task, decide func(*
 	}
 }
 
-// anotherOngoing refuses taskID while another task of the workspace is ongoing.
-// It lists ongoing tasks alone: a list of every task holds only the newest 100.
-func (c *controller) anotherOngoing(ctx context.Context, workspaceID, taskID, uid int64) error {
-	tasks, err := c.repository.ListTasks(ctx, base.TaskFilter{WorkspaceID: workspaceID, Status: []string{"ongoing"}, Limit: 2}, uid)
-	if err == nil && slices.ContainsFunc(tasks, func(t model.Task) bool { return t.ID != taskID }) {
-		return entity.ErrAnotherTaskOngoing
+// anotherOngoing refuses task while another of its workspace is ongoing,
+// naming the one that changed last. It lists ongoing tasks alone: a list of
+// every task holds only the newest 100.
+func (c *controller) anotherOngoing(ctx context.Context, task model.Task, uid int64) error {
+	filter := base.TaskFilter{WorkspaceID: task.WorkspaceID, Status: []string{"ongoing"}, Limit: 2}
+	tasks, err := c.repository.ListTasks(ctx, filter, uid)
+	if err != nil {
+		return err
 	}
-	return err
+	i := slices.IndexFunc(tasks, func(t model.Task) bool { return t.ID != task.ID })
+	if i < 0 {
+		return nil
+	}
+	// The refusal stands without its count.
+	ongoing, err := c.repository.CountTasks(ctx, filter, uid)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("could not count the ongoing tasks: the refusal names one alone")
+	}
+	// The count holds the named task, and task's own if it is ongoing already.
+	more := ongoing - 1
+	if task.Status == "ongoing" {
+		more--
+	}
+	return &entity.OngoingTaskError{WorkspaceID: task.WorkspaceID, TaskID: tasks[i].ID, Title: tasks[i].Title, More: max(more, 0)}
 }
 
 func isValidTaskStatus(status string) bool {

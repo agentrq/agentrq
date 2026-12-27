@@ -19,7 +19,7 @@ func TestAPanicAfterAnAttachStillDetachesTheViewer(t *testing.T) {
 	attached := make(chan int, 1)
 	h := &ViewerHandler{
 		Relay:     relay,
-		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3}},
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3}},
 		SessionID: func(*http.Request) uint64 { return 7 },
 		OnAttach: func(*http.Request, uint64, Attachment) {
 			attached <- relay.Viewers(7)

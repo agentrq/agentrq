@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/agentrq/agentrq/daemon/internal/stream"
+	"github.com/agentrq/agentrq/daemon/internal/supervisor"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -51,6 +52,16 @@ type Conn struct {
 
 	closeOnce sync.Once
 	closeErr  error
+
+	// lastScreen is what a session's terminal showed last; nil for none.
+	lastScreen func(id uint64) string
+	// keepScreen holds a last screen this connection did not take; nil for none.
+	keepScreen func(id uint64, text string)
+	// live is the link's connection now, nil between connections.
+	live func() *Conn
+	// ending holds a lock for each session that ended, which keeps its last
+	// screen ahead of every report of its end.
+	ending sync.Map
 
 	pingEvery time.Duration
 }
@@ -96,7 +107,43 @@ func (c *Conn) Send(f wire.Frame) error {
 
 // ReportSessionState sends a state change, satisfying supervisor.Reporter.
 func (c *Conn) ReportSessionState(st wire.SessionState) error {
+	// A launch reports its session's end on the connection it began on, which
+	// a reconnect has since replaced.
+	if c.live != nil && c.closed() {
+		if now := c.live(); now != nil {
+			c = now
+		}
+	}
+	if supervisor.State(st.State).Terminal() {
+		// A kill and the exit both report one end. The second waits, or its
+		// report could pass the screen the first is sending.
+		held, _ := c.ending.LoadOrStore(st.SessionID, new(sync.Mutex))
+		held.(*sync.Mutex).Lock()
+		defer held.(*sync.Mutex).Unlock()
+		// The screen goes first: the backend forgets a session on hearing it ended.
+		if c.lastScreen != nil {
+			if text := c.lastScreen(st.SessionID); text != "" {
+				if err := c.sendScreen(st.SessionID, text); err != nil && c.keepScreen != nil {
+					c.keepScreen(st.SessionID, text)
+				}
+			}
+		}
+	}
 	return c.Control(wire.Control{Op: wire.OpSessionState, Body: mustJSON(st)})
+}
+
+// sendScreen sends the last screen of a session that ended.
+func (c *Conn) sendScreen(id uint64, text string) error {
+	return c.Control(wire.Control{Op: wire.OpSessionScreen, Body: mustJSON(wire.SessionScreen{SessionID: id, Text: text})})
+}
+
+func (c *Conn) closed() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // Control sends a control message.

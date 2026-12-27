@@ -12,11 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // mockCrudGetTaskPlan answers exactly GetTaskPlan.
@@ -37,7 +39,7 @@ func getTaskPlan(t *testing.T, path string, get func(ctx context.Context, req en
 	h := &handler{crud: &mockCrudGetTaskPlan{get: get}}
 	app := fiber.New()
 	app.Get("/api/v1"+_routePathTaskPlan, func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.getTaskPlan()(c)
 	})
 	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1"+path, nil))

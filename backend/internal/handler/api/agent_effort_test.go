@@ -13,12 +13,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 func TestSetAgentEffort(t *testing.T) {
@@ -67,7 +69,7 @@ func TestSetAgentEffort(t *testing.T) {
 			h := &handler{crud: crudCtrl, mcpManager: mgr}
 			app := fiber.New()
 			app.Post("/api/v1/workspaces/:id/agent/effort", func(c fiber.Ctx) error {
-				c.Locals("user_id", monoflake.ID(100).String())
+				signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 				return h.setAgentEffort()(c)
 			})
 
@@ -131,7 +133,10 @@ func TestWorkspacePayloadCarriesTheAgentEffort(t *testing.T) {
 		ConfigID: "effort", CurrentEffort: "high", CanSet: true, Efforts: []agentlink.Effort{{ID: "high", Name: "High"}},
 	}}}
 	app := fiber.New()
-	app.Use(func(c fiber.Ctx) error { c.Locals("user_id", monoflake.ID(100).String()); return c.Next() })
+	app.Use(func(c fiber.Ctx) error {
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
+		return c.Next()
+	})
 	app.Get("/workspaces/:id", h.getWorkspace())
 	app.Post("/workspaces", h.createWorkspace())
 
@@ -166,7 +171,10 @@ func TestWorkspacePayloadCarriesItsAgents(t *testing.T) {
 		agents: []agentlink.AgentState{{ClientInfo: agentlink.ClientInfo{Agent: "claude-code", Name: "claude-code"}}, {ClientInfo: agentlink.ClientInfo{Agent: "codex-acp", Name: "codex", Title: "Codex"}}},
 	}}
 	app := fiber.New()
-	app.Use(func(c fiber.Ctx) error { c.Locals("user_id", monoflake.ID(100).String()); return c.Next() })
+	app.Use(func(c fiber.Ctx) error {
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
+		return c.Next()
+	})
 	app.Get("/workspaces/:id", h.getWorkspace())
 	app.Get("/workspaces", h.listWorkspaces())
 	app.Post("/workspaces", h.createWorkspace())
@@ -198,7 +206,10 @@ func TestWorkspacePayloadCarriesItsAgents(t *testing.T) {
 func TestWorkspacePayloadLeavesOutAnEmptyAgentList(t *testing.T) {
 	h := &handler{crud: effortWorkspaceCrud{}, mcpManager: &fakeMCPManager{}}
 	app := fiber.New()
-	app.Use(func(c fiber.Ctx) error { c.Locals("user_id", monoflake.ID(100).String()); return c.Next() })
+	app.Use(func(c fiber.Ctx) error {
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
+		return c.Next()
+	})
 	app.Get("/workspaces/:id", h.getWorkspace())
 	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/workspaces/"+monoflake.ID(1).String(), nil))
 	if err != nil {

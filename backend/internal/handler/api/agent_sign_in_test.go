@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -50,7 +51,7 @@ func signInApp(f *fakeSignIn, cache *machinectrl.LookupCache) *fiber.App {
 	h := &handler{launcher: f, acpLookups: cache}
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "user-1", "user-1")
 		return ctx.Next()
 	})
 	h.router = app

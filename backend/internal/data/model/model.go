@@ -21,6 +21,7 @@ type (
 		Name                 string `gorm:"type:varchar(128)"`
 		Description          string `gorm:"type:text"`
 		ArchivedAt           *time.Time
+		UnarchivedAt         *time.Time     // last taken out of the archive: an approval from before that its agent has not got is a no
 		Icon                 string         `gorm:"type:text"`
 		NotificationSettings datatypes.JSON `gorm:"type:text"`
 		AutoAllowedTools     datatypes.JSON `gorm:"type:text"`
@@ -73,6 +74,9 @@ type (
 		// have, and that no other task of its workspace is ongoing.
 		IfStatus      string `gorm:"-"`
 		IfNoneOngoing bool   `gorm:"-"`
+		// StatusChanged says the write returning this task changed its
+		// status, compared under the row's lock. Not stored.
+		StatusChanged bool `gorm:"-"`
 
 		CronSchedule string `gorm:"type:varchar(64)"`
 		// CronDueAt is, for a schedule, the minute it is next due, in Unix

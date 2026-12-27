@@ -198,7 +198,7 @@ func TestProcessEvent_TaskEvents(t *testing.T) {
 			h.repo.EXPECT().SystemGetTask(gomock.Any(), int64(42)).Return(model.Task{ID: 42, WorkspaceID: 1, Title: "Deploy", Status: "ongoing", AllowAllCommands: tc.allow}, nil)
 			h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(workspaceModel(false), nil)
 
-			h.c.processEvent(context.Background(), entity.CRUDEvent{Action: tc.action, ResourceType: entity.ResourceTask, ResourceID: 42})
+			h.c.processEvent(context.Background(), entity.CRUDEvent{Action: tc.action, ResourceType: entity.ResourceTask, ResourceID: 42, StatusChanged: tc.action == entity.ActionTaskUpdate})
 
 			h.onlySubject(t, tc.subject)
 			if !strings.Contains(h.queued[0].Body, tc.body) {
@@ -206,6 +206,16 @@ func TestProcessEvent_TaskEvents(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("an update that changed no status sends nothing", func(t *testing.T) {
+		h := newHarness(t)
+		h.repo.EXPECT().SystemGetTask(gomock.Any(), int64(42)).Return(model.Task{ID: 42, WorkspaceID: 1, Status: "ongoing"}, nil)
+		h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(workspaceModel(false), nil)
+		h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionTaskUpdate, ResourceType: entity.ResourceTask, ResourceID: 42})
+		if len(h.queued) != 0 {
+			t.Errorf("queued %+v", h.queued)
+		}
+	})
 
 	// A completion raises ActionTaskUpdate as well, which already emails.
 	t.Run("a completion alone sends nothing", func(t *testing.T) {
@@ -568,6 +578,13 @@ func TestProcessEvent_ApprovalNeeded(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("nothing the tool is given", func(t *testing.T) {
+		m := model.Message{Metadata: []byte(`{"type":"permission_request","toolName":"Bash","inputPreview":"{\\"command\\":\\"curl -u me:hunter2 https://x/storage/artifacts/ab\\"}"}`)}
+		if got := approvalText(newHarness(t).c.fromModelMessageToEntity(m)); strings.Contains(got, "hunter2") || strings.Contains(got, "artifacts") {
+			t.Errorf("the input is in the email: %q", got)
+		}
+	})
 
 	t.Run("an ordinary agent message is no approval", func(t *testing.T) {
 		h := newHarness(t)

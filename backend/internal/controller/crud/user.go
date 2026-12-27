@@ -157,6 +157,7 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 		c.forgetPicture(id, picture, "")
 		return nil, err
 	}
+	c.headcount.forget()
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionUserCreate,
 		WorkspaceID:  0,

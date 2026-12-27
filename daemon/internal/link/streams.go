@@ -6,6 +6,7 @@ package link
 
 import (
 	"io"
+	"maps"
 	"sync"
 	"time"
 
@@ -30,10 +31,38 @@ type streams struct {
 	mu    sync.Mutex
 	pumps map[uint64]*stream.Pump
 	stop  map[uint64]chan struct{}
+	// ended holds the screens of the streams that closed last, until their end
+	// is reported, oldest first in order.
+	ended map[uint64]*stream.Screen
+	order []uint64
+	// unsent holds the last screens of ends that no connection took.
+	unsent map[uint64]string
+	// reading closes once a stream's terminal has been read to its end.
+	reading map[uint64]<-chan struct{}
+	// signIns are the sessions that are a sign-in: what their terminal shows
+	// is its dialog's alone, and nothing of it is taken.
+	signIns map[uint64]bool
 }
 
+// signIn marks a session as a sign-in, before it has a stream.
+func (s *streams) signIn(id uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.signIns[id] = true
+}
+
+func (s *streams) isSignIn(id uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.signIns[id]
+}
+
+// endedScreens is how many closed streams' screens are kept.
+const endedScreens = 16
+
 func newStreams() *streams {
-	return &streams{pumps: map[uint64]*stream.Pump{}, stop: map[uint64]chan struct{}{}}
+	return &streams{pumps: map[uint64]*stream.Pump{}, stop: map[uint64]chan struct{}{}, ended: map[uint64]*stream.Screen{}, unsent: map[uint64]string{},
+		reading: map[uint64]<-chan struct{}{}, signIns: map[uint64]bool{}}
 }
 
 // add starts pumping a session's terminal to the backend.
@@ -70,6 +99,8 @@ func (s *streams) place(id uint64, cols, rows uint16, sender stream.Sender, repl
 	}
 	s.pumps[id] = p
 	s.stop[id] = done
+	delete(s.ended, id)
+	delete(s.unsent, id)
 	s.mu.Unlock()
 
 	go s.flush(p, done)
@@ -80,6 +111,9 @@ func (s *streams) place(id uint64, cols, rows uint16, sender stream.Sender, repl
 // channel closes once the terminal has been read to its end.
 func (s *streams) run(id uint64, p *stream.Pump, r io.Reader) <-chan struct{} {
 	read := make(chan struct{})
+	s.mu.Lock()
+	s.reading[id] = read
+	s.mu.Unlock()
 	go func() {
 		_ = p.Run(r)
 		close(read)
@@ -109,11 +143,77 @@ func (s *streams) get(id uint64) (*stream.Pump, bool) {
 	return p, ok
 }
 
+// lastScreen is what a session's terminal shows, or showed when its stream
+// closed, as plain text. A program's end is known before what it printed last
+// is read, so that is waited for, as long as an exit's reason is. A sign-in has
+// none.
+func (s *streams) lastScreen(id uint64) string {
+	s.mu.Lock()
+	screen := s.ended[id]
+	delete(s.ended, id)
+	var read <-chan struct{}
+	if p, ok := s.pumps[id]; ok {
+		screen, read = p.Screen, s.reading[id]
+	}
+	if s.signIns[id] {
+		screen = nil
+	}
+	s.mu.Unlock()
+	if screen == nil {
+		return ""
+	}
+	if read != nil {
+		select {
+		case <-read:
+		case <-time.After(lastWordsWait):
+		}
+	}
+	return screen.Text()
+}
+
+// keepScreen holds a screen no connection took, for the next one.
+func (s *streams) keepScreen(id uint64, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for old := range s.unsent {
+		if len(s.unsent) < endedScreens {
+			break
+		}
+		delete(s.unsent, old)
+	}
+	s.unsent[id] = text
+}
+
+// sendKept sends the screens no connection took, and keeps those this one does
+// not take either.
+func (s *streams) sendKept(send func(id uint64, text string) error) {
+	s.mu.Lock()
+	kept := maps.Clone(s.unsent)
+	s.mu.Unlock()
+	for id, text := range kept {
+		if send(id, text) != nil {
+			continue
+		}
+		s.mu.Lock()
+		delete(s.unsent, id)
+		s.mu.Unlock()
+	}
+}
+
 func (s *streams) remove(id uint64) {
 	s.mu.Lock()
+	if p, ok := s.pumps[id]; ok {
+		s.ended[id] = p.Screen
+		s.order = append(s.order, id)
+		if len(s.order) > endedScreens {
+			delete(s.ended, s.order[0])
+			s.order = s.order[1:]
+		}
+	}
 	done, ok := s.stop[id]
 	delete(s.pumps, id)
 	delete(s.stop, id)
+	delete(s.reading, id)
 	s.mu.Unlock()
 	if ok {
 		close(done)

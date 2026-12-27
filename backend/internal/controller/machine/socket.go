@@ -95,6 +95,7 @@ type Session struct {
 
 	registry *Registry
 	auth     Authenticator
+	gone     func(machineID int64)
 
 	closeOnce sync.Once
 }
@@ -160,6 +161,9 @@ func (s *Session) Close(ctx context.Context) error {
 		closeErr := s.conn.Close()
 
 		var releaseErr error
+		if removed && s.gone != nil {
+			s.gone(s.Identity.MachineID)
+		}
 		if removed {
 			releaseErr = s.auth.Release(ctx, s.Identity.MachineID, s.registry.InstanceID())
 		}

@@ -45,7 +45,8 @@
   through `Params.Saved`, or the page asks for a restart nobody needs. The
   license says so only on a server without add-ons, which keep the one they
   were built with. Another
-  instance is not told of the save, so it goes on saying that it waits.
+  instance is not told of a save: it reads the license again every few seconds
+  (`Follow`), and for any other block goes on saying that it waits.
 - **A new block or setting needs no admin page work**: it is seeded and shows
   on `/admin/config`, whose forms are built from the stored JSON. A new
   startup check goes in `checkConfig` too, or an admin save can stop the next
@@ -99,3 +100,8 @@
   the environment's, not config: no `AGENTRQ_` name, no row. The SDKs read
   those names themselves, and net/http only once per process, so
   `egress.Start` must stay the first thing `main` does.
+- **Every email goes through `controller/maildelivery`** (`app.go`), never the
+  smtp service: it keeps the last failure the SMTP tab shows, and takes
+  addresses out of an error before it is logged.
+- **A send is retried only after a 4xx reply or a failed dial**, and counts as
+  sent once the server took the message, or an email goes out twice.

@@ -108,7 +108,8 @@ type Controller interface {
 	// instance takes it over at its next try.
 	Stop()
 	// Drain marks this instance draining, so the next list leaves it out,
-	// and waits until it is fenced, or ctx ends.
+	// and waits until it is fenced, no other instance can take over, or ctx
+	// ends.
 	Drain(ctx context.Context)
 }
 
