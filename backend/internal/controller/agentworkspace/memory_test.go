@@ -417,9 +417,9 @@ func TestWritableByTheStartedRowWhenItCannotBeRead(t *testing.T) {
 	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(model.Workspace{}, errRepo).Times(3)
 	at := time.Now()
 	owner := monoflake.ID(memUser).String()
-	for started, want := range map[*time.Time]error{nil: nil, &at: entity.ErrWorkspaceArchived} {
+	for started, want := range map[*time.Time]error{nil: entity.ErrWorkspaceUnread, &at: entity.ErrWorkspaceArchived} {
 		c := New(Deps{Repo: repo}, memParent, memParent, owner, model.Workspace{ArchivedAt: started})
-		if err := c.Writable(context.Background(), false); err != want {
+		if err := c.Writable(context.Background(), false); !errors.Is(err, want) {
 			t.Errorf("%v: %v", started, err)
 		}
 	}

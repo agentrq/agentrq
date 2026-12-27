@@ -336,3 +336,53 @@ func TestAKeptAllowInAnArchivedWorkspaceIsANo(t *testing.T) {
 		}
 	})
 }
+
+// An approval in a workspace that cannot be read is tried again, and is a no
+// if that does not help. Everything else goes on.
+func TestAnApprovalInAWorkspaceThatCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	reads := 0 // that fail from now on
+	unread := func(ps *WorkspaceServer, n int) {
+		reads = n
+		ps.SetWritableCheck(func(context.Context, bool) error {
+			if reads--; reads >= 0 {
+				return entity.ErrWorkspaceUnread
+			}
+			return nil
+		})
+	}
+	const id = "acp1:line:s1:c1"
+	for n, want := range map[int]string{answerTries - 1: "allow", answerTries: "deny"} {
+		m := newMoving(t)
+		m.allowed(t)
+		if unread(m.ps, n); m.ps.writable(ctx) != nil {
+			t.Error("a change waits for the read too")
+		}
+		reads = n
+		if b, ok := m.ps.AnswerNow(ctx, lineID, id); !ok || b != want {
+			t.Errorf("%d reads fail: the agent hears %q, %v, want %q", n, b, ok, want)
+		}
+	}
+
+	// Pressed now: the person may press again.
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(lineLink{link})
+	m.asked(t)
+	unread(m.ps, 1000)
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, id, "allow")); !errors.Is(err, entity.ErrAnswerNotSaved) || len(link.told()) != 0 {
+		t.Fatalf("answered %v, the agent heard %v", err, link.told())
+	}
+	m.wants(t, "pending", false)
+	reads = 0
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, id, "allow")); err != nil || len(link.told()) != 1 {
+		t.Fatalf("answered again: %v, the agent heard %v", err, link.told())
+	}
+
+	// A rule's has no card to wait on.
+	reads = 1000
+	call := &permissionCall{p: lsCall, taskID: 42, row: 7, session: lineID, answer: entity.PermissionVerdict{Behavior: "allow"}}
+	if !m.ps.tellVerdict(ctx, lineID, call, "allow") || call.lost != taskUnread || !strings.HasSuffix(link.told()[1], "=deny") {
+		t.Errorf("told %q, its task was %q", link.told(), call.lost)
+	}
+}

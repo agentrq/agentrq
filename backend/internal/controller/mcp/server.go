@@ -1639,10 +1639,14 @@ func (ps *WorkspaceServer) SetWritableCheck(fn func(ctx context.Context, toldArc
 
 // writable is entity.ErrWorkspaceArchived for an archived workspace. The
 // controller's word comes first: what this server was told goes stale when
-// another one unarchives the workspace.
+// another one unarchives the workspace. One that cannot be read goes on, but
+// for an approval (archivedSince).
 func (ps *WorkspaceServer) writable(ctx context.Context) error {
 	if ps.checkWritable != nil {
-		return ps.checkWritable(ctx, ps.isArchived())
+		if err := ps.checkWritable(ctx, ps.isArchived()); !errors.Is(err, entity.ErrWorkspaceUnread) {
+			return err
+		}
+		return nil
 	}
 	if ps.isArchived() {
 		return entity.ErrWorkspaceArchived

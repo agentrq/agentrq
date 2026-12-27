@@ -666,11 +666,23 @@ func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall)
 // given.
 func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, held bool) (lost string, saved bool) {
 	call.unsaved = false
-	if permits(call.answer.Behavior) && ps.archivedSince(ctx, call) {
-		call.answer, lost = entity.PermissionVerdict{Behavior: "deny"}, taskArchived
+	taskID, cardID := ps.cardPlace(call)
+	if permits(call.answer.Behavior) {
+		archived, err := ps.archivedSince(ctx, call)
+		if err != nil && cardID != 0 {
+			call.unsaved = true
+			return "", false
+		}
+		if err != nil {
+			lost = taskUnread
+		} else if archived {
+			lost = taskArchived
+		}
+		if lost != "" {
+			call.answer = entity.PermissionVerdict{Behavior: "deny"}
+		}
 	}
 	allows := permits(call.answer.Behavior)
-	taskID, cardID := ps.cardPlace(call)
 	if cardID == 0 {
 		if !allows || taskID == 0 {
 			return lost, true
