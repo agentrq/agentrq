@@ -31,7 +31,8 @@ const (
 
 // addresses is anything that reads as an email address: a mail server's reply
 // often repeats the recipient's.
-var addresses = regexp.MustCompile(`[^\s<>()\[\]{},;:"']+@[^\s<>()\[\]{},;:"']+`)
+// The part before the @ may hold ' { and }.
+var addresses = regexp.MustCompile(`[^\s<>()\[\],;:"]+@[^\s<>()\[\]{},;:"']+`)
 
 // Controller is the server's mail sender. Everything that sends goes through
 // its Send, which keeps the outcome and returns an error without addresses.
@@ -127,7 +128,7 @@ func (c *controller) Status(ctx context.Context, adminID int64) (entity.MailStat
 
 func (c *controller) SendTest(ctx context.Context, rq entity.SendTestEmailRequest) (string, error) {
 	if !c.setUp {
-		return "", &entity.TestEmailError{Message: "Email is not set up. Set an SMTP host, then restart the server."}
+		return "", &entity.TestEmailError{Message: "Email is not set up. Turn it on and set an SMTP host, then restart the server."}
 	}
 	to, err := c.ownAddress(ctx, rq.AdminID)
 	if err != nil {

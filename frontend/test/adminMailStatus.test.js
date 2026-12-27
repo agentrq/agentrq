@@ -102,7 +102,7 @@ describe('the admin email status', () => {
   it('offers no test where email is not set up', async () => {
     serve({ [`GET ${STATUS}`]: [[{ setUp: false }, 200]] })
     const { find, text } = await mount()
-    expect(text('mail-not-set-up')).toContain('No mail server is set')
+    expect(text('mail-not-set-up')).toContain('Email is not set up')
     expect(find('mail-test')).toBeNull()
   })
 
@@ -113,6 +113,21 @@ describe('the admin email status', () => {
     find('mail-retry').click()
     await settle()
     expect(find('mail-ok')).not.toBeNull()
+  })
+
+  it('waits for a server that is restarting', async () => {
+    vi.useFakeTimers()
+    serve({ [`GET ${STATUS}`]: [[null, 503], [fine, 200]] })
+    const el = document.body.appendChild(document.createElement('div'))
+    const app = createApp(AdminMailStatus)
+    apps.push(app)
+    app.mount(el)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(el.querySelector('[data-test="mail-waiting"]')).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(el.querySelector('[data-test="mail-ok"]')).not.toBeNull()
+    expect(el.querySelector('[data-test="mail-waiting"]')).toBeNull()
+    vi.useRealTimers()
   })
 
   it('says the admin session ended, on reading and on sending', async () => {

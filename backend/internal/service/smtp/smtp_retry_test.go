@@ -94,6 +94,17 @@ func TestSend_ErrorsSayWhatFailed(t *testing.T) {
 	}
 }
 
+func TestSend_ARefusedGreetingKeepsItsCode(t *testing.T) {
+	srv := newFakeServer(t, listenPlain(t))
+	srv.failOn, srv.failCode = "EHLO", "421"
+	srv.start()
+	var reply *textproto.Error
+	if err := sendTo(context.Background(), srv.port()); !errors.As(err, &reply) || reply.Code != 421 {
+		t.Errorf("got %v, want a 421 reply", err)
+	}
+	srv.wait()
+}
+
 // A server that stops answering holds the sender only until the deadline.
 func TestSend_GivesUpOnASilentServer(t *testing.T) {
 	silent := listenPlain(t)

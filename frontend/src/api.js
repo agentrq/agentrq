@@ -2019,7 +2019,8 @@ export async function fetchAdminConfigurations() {
 export async function fetchAdminMailStatus() {
   const res = await fetch(`${ADMIN_BASE_URL}/email`);
   if (res.status === 401) return null;
-  if (!res.ok) throw await responseError(res, 'Failed to read how email stands');
+  // With its status, which tells a server that is restarting from an answer.
+  if (!res.ok) throw Object.assign(await responseError(res, 'Failed to read how email stands'), { status: res.status });
   return res.json();
 }
 

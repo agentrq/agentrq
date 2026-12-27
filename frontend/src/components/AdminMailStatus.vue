@@ -7,12 +7,13 @@
 <template>
   <!-- Whether email goes out: a refused one is otherwise only a line in the server's log. -->
   <div data-test="mail-status" class="flex flex-col gap-3 py-5 border-b border-gray-100 dark:border-zinc-800">
-    <div v-if="loadError" role="alert" class="flex flex-col items-start gap-3">
+    <p v-if="waiting" data-test="mail-waiting" role="status" class="text-xs/5 text-quiet">{{ SERVER_AWAY }}</p>
+    <div v-else-if="loadError" role="alert" class="flex flex-col items-start gap-3">
       <p data-test="mail-error" class="text-xs/5 text-gray-700 dark:text-zinc-300">{{ loadError }}</p>
       <button type="button" data-test="mail-retry" :class="SECONDARY_BUTTON" @click="load">Try again</button>
     </div>
     <p v-else-if="status && !status.setUp" data-test="mail-not-set-up" role="note" class="text-xs/5 text-quiet">
-      No mail server is set, so no email is sent. Set a host below, save, and restart the server.
+      Email is not set up, so none is sent. Turn Enabled on and set a host below, save, and restart the server.
     </p>
     <template v-else-if="status">
       <div v-if="status.failingSince" data-test="mail-failing" role="alert"
@@ -45,6 +46,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { fetchAdminMailStatus, sendAdminTestEmail } from '../api'
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait'
 import { withClock } from '../composables/useTimeFormat'
 import { ERROR, FIELD, SECONDARY_BUTTON } from '../utils/formStyles'
 
@@ -56,15 +58,17 @@ const to = ref('')
 const sending = ref(false)
 const sentTo = ref('')
 const sendError = ref('')
+// The page tells the admin to restart the server, so the first read waits for it.
+const { read, waiting } = useServerWait()
 
 const when = (at) => new Date(at).toLocaleString([], withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
 
 async function load() {
   loadError.value = ''
   try {
-    const read = await fetchAdminMailStatus()
-    if (read === null) return emit('signed-out')
-    status.value = read
+    const answer = await read(fetchAdminMailStatus)
+    if (answer === null) return emit('signed-out')
+    status.value = answer
   } catch (err) {
     loadError.value = err.message
   }

@@ -90,7 +90,7 @@ func (s *fakeServer) serve(conn net.Conn) {
 		s.mu.Lock()
 		s.verbs = append(s.verbs, verb)
 		s.mu.Unlock()
-		if verb == s.failOn {
+		if verb == s.failOn || s.failOn == "EHLO" && verb == "HELO" {
 			reply(s.failCode + " refused")
 			continue
 		}

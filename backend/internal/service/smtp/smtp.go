@@ -109,6 +109,11 @@ func (s *service) deliver(ctx context.Context, addr string, implicit bool, auth 
 		return err
 	}
 	defer client.Close()
+	// Or Extension below swallows a refused greeting, and a refusal for a
+	// while reads as a server without AUTH, which is not tried again.
+	if err := client.Hello("localhost"); err != nil {
+		return err
+	}
 
 	if !implicit {
 		if ok, _ := client.Extension("STARTTLS"); ok {

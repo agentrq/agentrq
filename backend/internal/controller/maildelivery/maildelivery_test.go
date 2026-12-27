@@ -129,6 +129,13 @@ func TestRedact_CutsALongReply(t *testing.T) {
 	}
 }
 
+func TestRedact_TheWholeAddress(t *testing.T) {
+	got := redact(errors.New("550 mary.o'brien@example.com and a{b}@example.org unavailable")).Error()
+	if want := "550 <address> and <address> unavailable"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // With no mail server there is nothing to keep, and no test to send.
 func TestNotSetUp(t *testing.T) {
 	c, srv, _ := setUp(t, false)
