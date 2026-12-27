@@ -726,7 +726,8 @@ root are never closed.
   extension, schedules, events, workflows, hooks and Slack. All of it starts
   again once the account is open. A one-time schedule that fell due meanwhile
   runs if that was less than a day before. A repeating one makes one run in all
-  for those it missed, unless its next run is an hour away or less. What a
+  for those it missed, unless its next run is an hour away or less. A push of
+  Git Sync waits, and is made then. What a
   Slack channel would have been told meanwhile is posted then, a message a
   second and at most the first 500, unless the server restarted in between.
   That an agent has a question in its terminal is not kept: it is of its
