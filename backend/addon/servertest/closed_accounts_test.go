@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -26,9 +28,11 @@ const closedMessage = "This account is closed."
 
 // closer is an add-on that closes accounts.
 type closer struct {
-	mu   sync.Mutex
-	ids  []int64
-	err  error
+	mu  sync.Mutex
+	ids []int64
+	err error
+	// none leaves ClosedAccounts out.
+	none bool
 	host addon.Host
 }
 
@@ -38,7 +42,7 @@ func (c *closer) addOn() addon.AddOn {
 		Name: "closer", Block: "closer", Defaults: []byte("enabled: false\n"),
 		Build: func(h addon.Host) (addon.Parts, error) {
 			c.host = h
-			return addon.Parts{
+			parts := addon.Parts{
 				ClosedAccounts: &addon.ClosedAccounts{
 					List: func(context.Context) ([]int64, error) {
 						c.mu.Lock()
@@ -53,7 +57,11 @@ func (c *closer) addOn() addon.AddOn {
 					r.Get("/closer/billing", ok).Name("billing:read")
 					r.Get("/closer/other", ok).Name("closer:read")
 				},
-			}, nil
+			}
+			if c.none {
+				parts.ClosedAccounts = nil
+			}
+			return parts, nil
 		},
 	}
 }
@@ -293,6 +301,40 @@ func TestAClosedAccountsAppsAreRefused(t *testing.T) {
 	for _, path := range pages {
 		if status, body := authorize(path); status != http.StatusForbidden || strings.TrimSpace(body) != closedMessage {
 			t.Errorf("%s: %d %.200s", path, status, body)
+		}
+	}
+}
+
+var stamps = regexp.MustCompile(`\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z`)
+
+// With no add-on that closes accounts, or with one that closes nobody, every
+// answer is byte for byte the same.
+func TestAnAddOnThatClosesNobodyChangesNoAnswer(t *testing.T) {
+	answers := func(c *closer) []string {
+		s := start(t, Options{AddOns: []addon.AddOn{c.addOn()}})
+		var out []string
+		for _, userID := range []int64{alice, bob, 0} {
+			for _, r := range []struct{ method, path, body string }{
+				{"GET", "/auth/user", ""}, {"GET", "/auth/config", ""},
+				{"GET", "/workspaces", ""}, {"GET", "/workspaces/" + b62(api), ""},
+				{"GET", "/workspaces/" + b62(api) + "/tasks", ""}, {"GET", "/workspaces/" + b62(web) + "/tasks", ""},
+				{"GET", "/pano", ""}, {"GET", "/machines", ""}, {"GET", "/events", ""}, {"GET", "/workflows", ""},
+				{"GET", "/hooks", ""}, {"GET", "/skills", ""}, {"GET", "/account/settings", ""}, {"GET", "/account/presets", ""},
+				{"GET", "/nothing-here", ""}, {"POST", "/workspaces", `{}`}, {"DELETE", "/workspaces/" + b62(1), ""},
+				{"GET", "/closer/billing", ""}, {"GET", "/closer/other", ""},
+			} {
+				status, body := s.Call(userID, r.method, r.path, r.body)
+				// When each server seeded its rows is all that may differ.
+				body = stamps.ReplaceAllString(body, "TIME")
+				out = append(out, r.method+" "+r.path+" "+b62(userID)+": "+strconv.Itoa(status)+" "+body)
+			}
+		}
+		return out
+	}
+	without, with := answers(&closer{none: true}), answers(&closer{})
+	for i, want := range without {
+		if with[i] != want {
+			t.Errorf("without the add-on's ClosedAccounts:\n%.300s\nwith it, closing nobody:\n%.300s", want, with[i])
 		}
 	}
 }
