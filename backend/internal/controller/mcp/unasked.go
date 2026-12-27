@@ -83,11 +83,8 @@ func (ps *WorkspaceServer) RefuseUnchecked(ctx context.Context, sessionID string
 		call.lock(nil)
 	}
 	defer call.unlock()
-	switch _, card := ps.cardPlace(call); {
-	case call.end != callOpen:
-	case call.answer.Behavior != "":
-		_ = ps.giveKept(ctx, call) // sent again: it did not hear
-	case card == 0: // one on its card goes on waiting
+	// One on its card goes on waiting.
+	if _, card := ps.cardPlace(call); call.end == callOpen && card == 0 {
 		ps.refuseUnasked(ctx, call, errUnchecked)
 	}
 	return true
