@@ -30,7 +30,7 @@
           {{ sending ? 'Sending…' : 'Send test email' }}
         </button>
         <p class="text-xs/5 text-quiet min-w-0 break-words">
-          {{ status.testAddress ? `It goes to ${status.testAddress}.` : 'The root token names no address, so type yours.' }}
+          {{ status.testAddress ? `It goes to ${status.testAddress}.` : 'Root has no email address, so type one.' }}
           It is sent with the settings the server started with.
         </p>
       </div>
