@@ -70,14 +70,11 @@ type fakeSlack struct {
 
 	// What tells a person's side: whether a channel is shared with another
 	// organisation, and the organisation's workspaces.
-	sharedOutside    bool
-	orgShared        bool
-	sharedOutsideErr error
-	orgTeams         []string
-	orgTeamsErr      error
-	sideAsked        []string
-	ephemerals       []string
-	ephemeralErr     error
+	orgTeams     []string
+	orgTeamsErr  error
+	sideAsked    []string
+	ephemerals   []string
+	ephemeralErr error
 
 	posts   []string
 	replies []string
@@ -172,16 +169,6 @@ func (f *fakeSlack) RevokeToken(_ context.Context, token string) error {
 	defer f.mu.Unlock()
 	f.ended = append(f.ended, token)
 	return nil
-}
-
-func (f *fakeSlack) SharedOutside(ctx context.Context, _, channelID string) (bool, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, ok := ctx.Deadline(); !ok {
-		return false, false, errors.New("a call to Slack with no deadline")
-	}
-	f.sideAsked = append(f.sideAsked, "info "+channelID)
-	return f.sharedOutside, f.orgShared, f.sharedOutsideErr
 }
 
 func (f *fakeSlack) OrganisationTeams(context.Context, string) ([]string, error) {
@@ -320,6 +307,7 @@ func authorizedLink(t *testing.T, workspaceID int64) model.SlackWorkspaceLink {
 		TokenNonce:       nonce,
 		SlackChannelID:   "C1",
 		SlackChannelName: "agentrq-demo",
+		TeamID:           "T1",
 	}
 }
 
@@ -1025,6 +1013,8 @@ func TestConnectWorkspaceKeepsAnAssignedChannel(t *testing.T) {
 
 func mention(text, threadTS string, files ...SlackFile) SlackEventPayload {
 	var p SlackEventPayload
+	p.IsExtSharedChannel = new(false) // an ordinary channel, which Slack says of every event
+	p.TeamID = "T1"
 	p.Event.Type = "app_mention"
 	p.Event.Channel = "C1"
 	p.Event.ThreadTS = threadTS
@@ -1353,6 +1343,8 @@ func approvalAction(ws, task int64, verb string) SlackBlockAction {
 		ChannelID: "C1",
 		MessageTS: "5.5",
 		UserID:    "U_REVIEWER",
+		UserTeam:  "T1",
+		Teams:     []string{"T1"},
 	}
 }
 
@@ -1529,6 +1521,8 @@ func permissionAction(ws int64, behavior string) SlackBlockAction {
 		MessageTS: "5.5",
 		UserID:    "U_REVIEWER",
 		UserName:  "ada",
+		UserTeam:  "T1",
+		Teams:     []string{"T1"},
 		BlockID:   slacksvc.InputShown,
 	}
 }

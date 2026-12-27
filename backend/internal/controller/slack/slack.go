@@ -738,7 +738,7 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		return nil
 	}
 
-	if why := c.sideRefusal(ctx, link, decryptedToken, ev.Channel, ev.UserTeam, payload.IsExtSharedChannel); why != "" {
+	if why := c.sideRefusal(ctx, link, decryptedToken, ev.UserTeam, payload.IsExtSharedChannel, c.taskURL(thread.WorkspaceID, thread.TaskID)); why != "" {
 		if err := c.slack.PostEphemeral(ctx, decryptedToken, ev.Channel, ev.User, ev.ThreadTS, why); err != nil {
 			zlog.Warn().Err(err).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] could not tell a person their answer was refused")
 		}
@@ -916,7 +916,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 		c.unanswered(ctx, action, err)
 		return err
 	}
-	if !c.ownSidePressed(ctx, link, decryptedToken, action) {
+	if !c.ownSidePressed(ctx, link, decryptedToken, action, c.taskURL(workspaceID, taskID)) {
 		return nil
 	}
 
@@ -989,7 +989,7 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 		c.unanswered(ctx, action, err)
 		return err
 	}
-	if !c.ownSidePressed(ctx, link, decryptedToken, action) {
+	if !c.ownSidePressed(ctx, link, decryptedToken, action, c.taskURL(workspaceID, taskID)) {
 		return nil
 	}
 

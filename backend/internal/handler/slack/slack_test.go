@@ -529,3 +529,21 @@ func TestNewRegistersEverySlackRoute(t *testing.T) {
 		t.Errorf("registered = %v, want all four Slack routes", paths)
 	}
 }
+
+// The button press as Slack documents it: the presser's workspace is
+// user.team_id, and it names no enterprise of theirs.
+// https://docs.slack.dev/reference/interaction-payloads/block_actions-payload/
+func TestADocumentedPressNamesThePressersWorkspace(t *testing.T) {
+	f := newFixture()
+	payload := `{"type":"block_actions","team":{"id":"T9TK3CUKW","domain":"example"},
+		"user":{"id":"UA8RXUSPL","username":"jtorrance","team_id":"T9TK3CUKW"},"api_app_id":"AABA1ABCD",
+		"container":{"type":"message_attachment","message_ts":"1548261231.000200","channel_id":"CBR2V3XEX"},
+		"channel":{"id":"CBR2V3XEX","name":"review-updates"},
+		"message":{"bot_id":"BAH5CA16Z","type":"message","user":"UAJ2RU415","ts":"1548261231.000200"},
+		"response_url":"https://hooks.slack.com/actions/AABA1ABCD/1232321423432/D09sSasdasdAS9091209",
+		"actions":[{"action_id":"task_respond:W:T:allow","block_id":"=qXel","value":"click_me_123","type":"button","action_ts":"1548426417.840180"}]}`
+	f.serve(formRequest("/slack/interactions", url.Values{"payload": {payload}}))
+	if got := receive(t, f.ctrl.approvals); got.UserTeam != "T9TK3CUKW" || got.UserID != "UA8RXUSPL" || got.ChannelID != "CBR2V3XEX" {
+		t.Errorf("press = %+v", got)
+	}
+}

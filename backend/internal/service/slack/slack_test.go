@@ -722,26 +722,6 @@ func TestBuildChannelNameFromWorkspace(t *testing.T) {
 	}
 }
 
-func TestSharedOutside(t *testing.T) {
-	for _, tc := range []struct {
-		name, answer string
-		want, org    bool
-		fails        bool
-	}{
-		{"shared with another organisation", `{"ok":true,"channel":{"id":"C1","is_shared":true,"is_ext_shared":true}}`, true, false, false},
-		{"shared inside the organisation", `{"ok":true,"channel":{"id":"C1","is_shared":true,"is_org_shared":true}}`, false, true, false},
-		{"refused", `{"ok":false,"error":"channel_not_found"}`, false, false, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			api := newFakeSlackAPI(t, map[string]func(url.Values) string{"conversations.info": reply(tc.answer)})
-			got, org, err := New(enabledCfg).SharedOutside(context.Background(), "xoxb", "C1")
-			if got != tc.want || org != tc.org || (err != nil) != tc.fails || api.forms[0].Get("channel") != "C1" {
-				t.Errorf("%v, %v, %v", got, err, api.forms)
-			}
-		})
-	}
-}
-
 func TestOrganisationTeamsReadsEveryPage(t *testing.T) {
 	api := newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.teams.list": func(form url.Values) string {
 		if form.Get("cursor") == "" {
@@ -782,23 +762,10 @@ func TestPostEphemeralSlackRefuses(t *testing.T) {
 
 func TestADisabledServiceAsksNothingOfAPersonsSide(t *testing.T) {
 	svc, ctx := New(Config{}), context.Background()
-	_, _, shared := svc.SharedOutside(ctx, "xoxb", "C1")
 	_, teams := svc.OrganisationTeams(ctx, "xoxb")
-	for _, err := range []error{shared, teams, svc.PostEphemeral(ctx, "xoxb", "C1", "U9", "1.1", "no")} {
+	for _, err := range []error{teams, svc.PostEphemeral(ctx, "xoxb", "C1", "U9", "1.1", "no")} {
 		if err == nil {
 			t.Error("a disabled service called Slack")
-		}
-	}
-}
-
-func TestIsMissingScope(t *testing.T) {
-	for err, want := range map[error]bool{
-		nil:                                    false,
-		errors.New("slack: channel_not_found"): false,
-		errors.New("slack: missing_scope"):     true,
-	} {
-		if got := IsMissingScope(err); got != want {
-			t.Errorf("%v: %v", err, got)
 		}
 	}
 }

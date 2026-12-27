@@ -54,10 +54,6 @@ func (s *stubSlackService) DownloadFile(context.Context, string, string, int64) 
 }
 func (s *stubSlackService) RevokeToken(context.Context, string) error { return nil }
 
-func (s *stubSlackService) SharedOutside(context.Context, string, string) (bool, bool, error) {
-	return false, false, nil
-}
-
 func (s *stubSlackService) OrganisationTeams(context.Context, string) ([]string, error) {
 	return nil, nil
 }
@@ -559,6 +555,7 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 
 	// Send an event payload
 	var payload SlackEventPayload
+	payload.IsExtSharedChannel = new(false)
 	payload.Event.Type = "app_mention"
 	payload.Event.ThreadTS = "thread_123"
 	payload.Event.Channel = "C_SLACK"
@@ -662,6 +659,7 @@ func TestOnTaskCreated_ChannelNotFound(t *testing.T) {
 			AccessToken:    encToken,
 			TokenNonce:     nonce,
 			SlackChannelID: "C123",
+			TeamID:         "T1",
 		}, nil)
 
 	mockRepo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
@@ -737,6 +735,7 @@ func TestOnMessageCreated_HumanUserName(t *testing.T) {
 			AccessToken:    encToken,
 			TokenNonce:     nonceStr,
 			SlackChannelID: "C123",
+			TeamID:         "T1",
 		}, nil)
 
 	// Expect User lookup to resolve "human" name
@@ -831,6 +830,7 @@ func TestOnMessageUpdated_Success(t *testing.T) {
 			AccessToken:    encToken,
 			TokenNonce:     nonceStr,
 			SlackChannelID: "C123",
+			TeamID:         "T1",
 		}, nil)
 
 	err = c.OnMessageUpdated(context.Background(), msg, task)
@@ -1030,6 +1030,7 @@ func TestHandleTaskApproval_Success_Allow(t *testing.T) {
 			AccessToken:    encToken,
 			TokenNonce:     nonce,
 			SlackChannelID: "C123",
+			TeamID:         "T1",
 		}, nil)
 
 	action := SlackBlockAction{
@@ -1037,6 +1038,8 @@ func TestHandleTaskApproval_Success_Allow(t *testing.T) {
 		ChannelID: "C123",
 		MessageTS: "12345678.90",
 		UserID:    "U_REVIEWER",
+		UserTeam:  "T1",
+		Teams:     []string{"T1"},
 	}
 
 	err = c.HandleTaskApproval(context.Background(), action)
@@ -1109,7 +1112,7 @@ func TestHandleTaskApproval_WorkspaceNotFound(t *testing.T) {
 		SystemGetWorkspace(gomock.Any(), workspaceID).
 		Return(model.Workspace{}, fmt.Errorf("not found"))
 
-	action := SlackBlockAction{ActionID: actionID, ChannelID: "C123", MessageTS: "ts"}
+	action := SlackBlockAction{ActionID: actionID, ChannelID: "C123", MessageTS: "ts", UserTeam: "T1", Teams: []string{"T1"}}
 	err := c.HandleTaskApproval(context.Background(), action)
 	if err == nil {
 		t.Fatal("expected error when workspace is not found")
@@ -1160,6 +1163,7 @@ func TestHandleMCPPermission_Success_Allow(t *testing.T) {
 			AccessToken:    encToken,
 			TokenNonce:     nonce,
 			SlackChannelID: "C123",
+			TeamID:         "T1",
 		}, nil)
 
 	mockRepo.EXPECT().ListMessages(gomock.Any(), taskID).Return(nil, nil)
@@ -1170,6 +1174,8 @@ func TestHandleMCPPermission_Success_Allow(t *testing.T) {
 		ChannelID: "C123",
 		MessageTS: "12345678.90",
 		UserID:    "U_REVIEWER",
+		UserTeam:  "T1",
+		Teams:     []string{"T1"},
 		UserName:  "John Doe",
 	}
 
@@ -1245,9 +1251,10 @@ func TestHandleMCPPermission_NoMCPManager(t *testing.T) {
 			AccessToken:    encToken,
 			TokenNonce:     nonce,
 			SlackChannelID: "C123",
+			TeamID:         "T1",
 		}, nil)
 
-	action := SlackBlockAction{ActionID: actionID, ChannelID: "C123", MessageTS: "ts"}
+	action := SlackBlockAction{ActionID: actionID, ChannelID: "C123", MessageTS: "ts", UserTeam: "T1", Teams: []string{"T1"}}
 	err = c.HandleMCPPermission(context.Background(), action)
 	if err == nil {
 		t.Fatal("expected error when MCP manager is nil")

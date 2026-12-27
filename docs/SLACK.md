@@ -105,6 +105,8 @@ Restart your backend server (`make dev`) to load the new settings.
 
 Commands, replies and buttons count only for the Slack workspace you authorized. In a channel shared with another Slack workspace (Slack Connect), each side links its own AgentRQ workspace, and `/t` goes to the one of the side it was typed in. Everybody in the channel can read a task's thread, but only people of the Slack workspace (or organisation) that connected AgentRQ can answer it or press its buttons. Anybody else is told so, only to them.
 
+In an Enterprise Grid, an app installed for one workspace cannot tell who else belongs to the organisation: colleagues of its other workspaces can read a task's thread, but cannot press its buttons, or answer where Slack names their workspace. An organisation-wide install lets them.
+
 ---
 
 ## 🚀 Usage Guide

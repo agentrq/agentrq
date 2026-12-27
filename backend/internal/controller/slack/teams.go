@@ -17,7 +17,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
-	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -166,93 +165,72 @@ func (c *controller) claimChannel(ctx context.Context, link model.SlackWorkspace
 	return claim()
 }
 
-// In a channel shared with another organisation, only people of the side that
-// connected Slack approve and answer.
+// Only people of the side that connected Slack approve and answer, and that
+// takes proof of the person's own workspace: how a channel looks when asked
+// about it proves nothing of who acted in it.
 
-// otherSide is what somebody of the other side is told.
-const otherSide = "Only people of the company that connected AgentRQ can answer or approve here, so nothing was done."
+// otherSide is what somebody not proven to be of that side is told.
+const otherSide = "AgentRQ cannot tell that you belong to the Slack workspace or organisation that connected it, so nothing was done."
 
-// unchecked is what somebody is told when Slack could not be asked which side
-// they are of.
-const unchecked = "AgentRQ could not check which company you belong to, so nothing was done. Please try again."
-
-// unreadable is what somebody is told when the channel is one AgentRQ may not
-// read, such as a public one linked by hand: trying again would not help.
-const unreadable = "AgentRQ may not read this channel, so it cannot tell who is from outside your company, and nothing was done. Answer in AgentRQ, or link a private channel."
+// unchecked is what somebody is told when Slack did not answer which
+// workspaces are of that side.
+const unchecked = "Slack did not answer when AgentRQ asked which workspace you belong to, so nothing was done. Please try again."
 
 // sideDeadline bounds asking Slack which side a person is of.
 const sideDeadline = 5 * time.Second
 
 // ownSide reports whether a person of the Slack workspace team may act for
-// link in the channel. shared is what the request says of the channel being
-// shared with another organisation, nil when it says nothing. An error means
-// Slack could not be asked, and the answer is then false.
-func (c *controller) ownSide(ctx context.Context, link model.SlackWorkspaceLink, token, channelID, team string, shared *bool) (bool, error) {
-	if team != "" && team == link.TeamID {
+// link: its own workspace, or one an organisation-wide install lists. shared
+// is what the signed message from the person says of its channel being shared
+// with another company, nil when it says nothing, as a press does. It counts
+// only for a message that names no team, which Slack sends of an ordinary
+// channel. An error means Slack could not be asked, and the answer is then
+// false.
+func (c *controller) ownSide(ctx context.Context, link model.SlackWorkspaceLink, token, team string, shared *bool) (bool, error) {
+	if team == "" {
+		return shared != nil && !*shared, nil
+	}
+	if team == link.TeamID {
 		return true, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, sideDeadline)
 	defer cancel()
-	// A link saved without its team or organisation: its own token says. Before
-	// the channel is read, which may be refused.
+	// A link saved without its team or organisation: its own token says.
 	var learnErr error
-	if team != "" && (link.TeamID == "" || link.EnterpriseID == nil) {
+	if link.TeamID == "" || link.EnterpriseID == nil {
 		learnErr = c.learnTeam(ctx, &link)
 		if team == link.TeamID {
 			return true, nil
 		}
 	}
 	// An organisation-wide install is linked by the organisation's id, and its
-	// people are of its workspaces: they may act whatever the channel is.
-	var listErr error
-	ofOrganisation := func() bool {
-		if team == "" || link.EnterpriseID == nil || *link.EnterpriseID != link.TeamID {
-			return false
-		}
-		var teams []string
-		teams, listErr = c.slack.OrganisationTeams(ctx, token)
-		return slices.Contains(teams, team)
+	// people are of its workspaces.
+	if link.EnterpriseID == nil || *link.EnterpriseID != link.TeamID {
+		return false, learnErr
 	}
-	if ofOrganisation() {
-		return true, nil
-	}
-	if shared == nil {
-		outside, organisation, err := c.slack.SharedOutside(ctx, token, channelID)
-		if err != nil {
-			return false, errors.Join(learnErr, err)
-		}
-		// Asked after a press: a channel disconnected in between reads as shared
-		// with nobody. Somebody of another workspace is a colleague only where
-		// the organisation's workspaces share the channel.
-		is := outside || team != "" && !organisation
-		shared = &is
-	}
-	if !*shared {
-		return true, nil
-	}
-	return false, errors.Join(learnErr, listErr)
+	teams, err := c.slack.OrganisationTeams(ctx, token)
+	return slices.Contains(teams, team), errors.Join(learnErr, err)
 }
 
-// sideRefusal is what a person who may not act is told, "" for one who may.
-func (c *controller) sideRefusal(ctx context.Context, link model.SlackWorkspaceLink, token, channelID, team string, shared *bool) string {
-	may, err := c.ownSide(ctx, link, token, channelID, team, shared)
+// sideRefusal is what a person who may not act is told, with where the task
+// is, and "" for one who may.
+func (c *controller) sideRefusal(ctx context.Context, link model.SlackWorkspaceLink, token, team string, shared *bool, taskURL string) string {
+	may, err := c.ownSide(ctx, link, token, team, shared)
+	why := otherSide
 	switch {
 	case may:
 		return ""
 	case err != nil:
 		zlog.Warn().Err(err).Int64("workspaceID", link.WorkspaceID).Msg("[slack] could not tell which side a person is of")
-		if slacksvc.IsMissingScope(err) {
-			return unreadable
-		}
-		return unchecked
+		why = unchecked
 	}
-	return otherSide
+	return why + " <" + taskURL + "|Open the task in AgentRQ>"
 }
 
 // ownSidePressed reports whether whoever pressed a button may, and tells them
 // alone when not: the message stays as it is.
-func (c *controller) ownSidePressed(ctx context.Context, link model.SlackWorkspaceLink, token string, action SlackBlockAction) bool {
-	why := c.sideRefusal(ctx, link, token, action.ChannelID, action.UserTeam, nil)
+func (c *controller) ownSidePressed(ctx context.Context, link model.SlackWorkspaceLink, token string, action SlackBlockAction, taskURL string) bool {
+	why := c.sideRefusal(ctx, link, token, action.UserTeam, nil, taskURL)
 	if why == "" {
 		return true
 	}

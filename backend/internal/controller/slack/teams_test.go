@@ -175,6 +175,7 @@ func TestHandleSlackEventCountsForItsOwnTeam(t *testing.T) {
 				return &entity.ReplyToTaskResponse{}, nil
 			}
 			p := mention("hi", "1.1")
+			p.TeamID = "" // the envelope alone names the teams
 			if err := json.Unmarshal([]byte(tc.envelope), &p); err != nil {
 				t.Fatal(err)
 			}

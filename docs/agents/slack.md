@@ -4,11 +4,11 @@
   channel (Slack Connect), so a command, a mention and a button all count only
   for a link whose `TeamID` the signed request names (`controller/slack/teams.go`).
   A new way in from Slack must pass its teams too.
-- **In a channel shared with another organisation only the connected side
-  answers and approves** (`ownSide`; the person's `user.team_id` or
-  `user_team`, never `team`): a new way to act from Slack goes through it.
-  A press is checked after the fact, so a channel read as not shared proves
-  nothing: another workspace counts only where the organisation shares it.
+- **Only the connected side answers and approves** (`ownSide`), on proof of the
+  person's own workspace (`user.team_id` or `user_team`, never `team`): a new
+  way to act from Slack goes through it. Never judge by how the channel looks
+  when asked: it may have been disconnected since. Slack names no `user_team`
+  in an ordinary channel, so there the signed event's own shared flag counts.
 - **An organisation-wide install has no team**: its link stores the
   organisation's id as `TeamID`, and requests carry both ids. Matching the
   team alone locks these installs out.

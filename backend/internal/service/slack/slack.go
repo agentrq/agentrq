@@ -91,9 +91,6 @@ type Service interface {
 	// TeamOf is the team a bot token is of, as Installation has it, and that
 	// team's organisation.
 	TeamOf(ctx context.Context, token string) (teamID, enterpriseID string, err error)
-	// SharedOutside reports whether the channel is shared with another
-	// organisation, and organisation whether its own workspaces share it.
-	SharedOutside(ctx context.Context, token, channelID string) (outside, organisation bool, err error)
 	// OrganisationTeams are the workspaces of its organisation that an
 	// organisation-wide install's token is approved for.
 	OrganisationTeams(ctx context.Context, token string) ([]string, error)
@@ -254,17 +251,6 @@ func (s *service) PostEphemeral(ctx context.Context, token, channelID, userID, t
 	return nil
 }
 
-func (s *service) SharedOutside(ctx context.Context, token, channelID string) (outside, organisation bool, err error) {
-	if !s.IsEnabled() {
-		return false, false, errDisabled
-	}
-	channel, err := slackapi.New(token).GetConversationInfoContext(ctx, &slackapi.GetConversationInfoInput{ChannelID: channelID})
-	if err != nil {
-		return false, false, fmt.Errorf("slack: conversation info of %s: %w", channelID, err)
-	}
-	return channel.IsExtShared, channel.IsOrgShared, nil
-}
-
 func (s *service) OrganisationTeams(ctx context.Context, token string) ([]string, error) {
 	if !s.IsEnabled() {
 		return nil, errDisabled
@@ -377,12 +363,6 @@ func (s *service) RevokeToken(ctx context.Context, token string) error {
 // works no more, and never will.
 func IsTokenDead(err error) bool {
 	return err != nil && (strings.Contains(err.Error(), "token_revoked") || strings.Contains(err.Error(), "account_inactive"))
-}
-
-// IsMissingScope reports whether err is Slack refusing what the app was not
-// given the permission for.
-func IsMissingScope(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "missing_scope")
 }
 
 // RetryAfter is how long Slack asks to wait, when err is its rate limit.
