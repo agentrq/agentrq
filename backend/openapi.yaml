@@ -4572,7 +4572,7 @@ components:
         cronSchedule:
           type: string
           description: |
-            Cron expression. Granularity below hourly is rejected: the minute
+            Cron expression, read in UTC. Granularity below hourly is rejected: the minute
             field must be a single fixed integer, not a wildcard, step, range
             or comma-list.
         missedAt:

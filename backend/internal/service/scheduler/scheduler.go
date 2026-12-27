@@ -47,6 +47,9 @@ func (s *scheduler) Start(ctx context.Context) {
 	ticker := time.NewTicker(1 * time.Minute)
 	go func() {
 		zlog.Info().Msg("scheduler: background poller started (interval: 1m)")
+		// At once: an edit before the first read would pass for one made
+		// since a missed minute, and the missed run would be dropped.
+		s.tick(ctx)
 		for {
 			select {
 			case <-ctx.Done():

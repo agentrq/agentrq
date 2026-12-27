@@ -49,11 +49,22 @@ func TestScheduler(t *testing.T) {
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
 		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		read := make(chan struct{})
+		mockRepo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").
+			DoAndReturn(func(context.Context, string) ([]model.Task, error) {
+				close(read)
+				return nil, nil
+			})
 
 		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 		s.Start(ctx)
-		cancel()
-		time.Sleep(10 * time.Millisecond)
+		// Well before the first minute is up.
+		select {
+		case <-read:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the schedules were not read at the start")
+		}
 	})
 
 	t.Run("TickNoCrons", func(t *testing.T) {

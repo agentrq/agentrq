@@ -137,7 +137,9 @@ export function useCron() {
     return 'Soon'; 
   }
 
-  function getNextRunDate(cron) {
+  /** What a schedule sorts by: its next run, or the run it missed. */
+  function getNextRunDate(cron, missedAt) {
+    if (missedAt) return new Date(missedAt);
     if (!cron) return new Date(8640000000000000); // Far future
     try {
       let interval;

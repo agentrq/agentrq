@@ -110,6 +110,14 @@ describe('the next run of a schedule', () => {
     }
   })
 
+  it('sorts a missed task by when it was due, ahead of those still to run', () => {
+    const { getNextRunDate } = useCron()
+    const missed = getNextRunDate('0 9 1 3 *', '2025-03-01T09:00:00Z')
+
+    expect(missed.toISOString()).toBe('2025-03-01T09:00:00.000Z')
+    expect(missed.getTime()).toBeLessThan(getNextRunDate('0 * * * *').getTime())
+  })
+
   it('says nothing for a schedule that cannot be read', () => {
     for (const label of [getNextRunLabel, getNextRunDateTime]) {
       expect(label('not a schedule')).toBe('')

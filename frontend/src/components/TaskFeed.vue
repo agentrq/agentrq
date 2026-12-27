@@ -626,8 +626,8 @@ const displayGroups = computed(() => {
 
   if (f === 'active') {
     const sortedCron = [...scheduledTasks.value].sort((a, b) => {
-      const aTime = getNextRunDate(a.cronSchedule).getTime();
-      const bTime = getNextRunDate(b.cronSchedule).getTime();
+      const aTime = getNextRunDate(a.cronSchedule, a.missedAt).getTime();
+      const bTime = getNextRunDate(b.cronSchedule, b.missedAt).getTime();
       return aTime - bTime;
     });
     groups.push({ 

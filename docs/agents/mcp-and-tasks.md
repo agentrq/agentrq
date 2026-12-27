@@ -231,10 +231,9 @@ meanwhile stays. Undo either and every instance spawns the run.
 **One-time means one minute of one date** (`schedule.OneTime`, mirrored in
 `useCron.js`): a looser test takes `0 9 1 */3 *` for one-time and runs it once.
 
-**`cron_due_at` is how a missed minute is known.** A schedule change clears or
-resets it, and only the scheduler writes it otherwise, leaving `updated_at`: a
-repeating schedule written since it was due is not made up, as only a running
-server writes one, or it was switched off.
+**`cron_due_at` is how a missed minute is known**, so only the scheduler and a
+schedule change write it, without moving `updated_at`: a repeating schedule
+written since it was due is not made up.
 
 ## CRUD task controller (`backend/internal/controller/crud/task.go`)
 

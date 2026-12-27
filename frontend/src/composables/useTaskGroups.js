@@ -47,7 +47,7 @@ export function pendingOnHuman(tasks) {
 /**
  * @param {Array<object>} tasks
  * @param {string} filter  'active' | 'ongoing' | 'notstarted' | 'pending' | 'completed' | 'scheduled'
- * @param {{ nextRunAt?: (cronSchedule: string) => Date }} [options]
+ * @param {{ nextRunAt?: (cronSchedule: string, missedAt?: string) => Date }} [options]
  *        nextRunAt orders the scheduled section by when each task next fires.
  *        Injected rather than imported so this stays free of the cron composable.
  * @returns {Array<{ title: string, tasks: Array<object> }>}
@@ -99,6 +99,6 @@ export function buildTaskGroups(tasks, filter, { nextRunAt } = {}) {
 function sortByNextRun(tasks, nextRunAt) {
   if (typeof nextRunAt !== 'function') return [...tasks];
   return [...tasks].sort(
-    (a, b) => nextRunAt(a.cronSchedule).getTime() - nextRunAt(b.cronSchedule).getTime()
+    (a, b) => nextRunAt(a.cronSchedule, a.missedAt).getTime() - nextRunAt(b.cronSchedule, b.missedAt).getTime()
   );
 }
