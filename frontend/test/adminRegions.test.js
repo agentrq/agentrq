@@ -152,7 +152,7 @@ describe('the regions tab of the config page', () => {
   it('edits the list, under General, and refuses one without the own region', async () => {
     serve({ list: [US, EU], saves: [[{ key: 'regions', value: { list: [EU, US] }, env: { current: 'us', home: false } }]] })
     const el = await open()
-    expect(q(el, 'config-block-help').textContent).toContain('Separate deployments')
+    expect(q(el, 'panel-help').textContent).toContain('Separate deployments')
     expect(q(el, 'config-save').disabled).toBe(true)
     await click(q(el, 'config-list-remove'))
     expect(q(el, 'config-save').disabled).toBe(true)

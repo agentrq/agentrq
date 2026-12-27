@@ -213,10 +213,10 @@ describe('AdminConfigView', () => {
   it('describes each block, group and setting in a line linked to its field', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
     const el = await mount()
-    expect(q(el, 'config-block-help').textContent).toBe('How people sign in to the web app.')
+    expect(q(el, 'panel-help').textContent).toBe('How people sign in to the web app.')
     // A group's line sits under its name.
     await openTab(el, 'ssl')
-    expect(q(el, 'config-group').querySelector('[data-test="config-help"]').textContent).toContain('A private bucket')
+    expect(q(el, 'config-group').querySelector('[data-test="setting-help"]').textContent).toContain('A private bucket')
     expect(q(el, 'config-ssl.s3.bucket').value).toBe('b')
     await openTab(el, 'auth')
 
@@ -233,8 +233,8 @@ describe('AdminConfigView', () => {
 
     // A block or setting with no help shows none.
     await openTab(el, 'future')
-    expect(q(el, 'config-block-help')).toBeNull()
-    expect(q(el, 'config-help')).toBeNull()
+    expect(q(el, 'panel-help')).toBeNull()
+    expect(q(el, 'setting-help')).toBeNull()
     expect(q(el, 'config-future.on').hasAttribute('aria-describedby')).toBe(false)
     expect(q(el, 'config-future.name').hasAttribute('aria-describedby')).toBe(false)
   })
@@ -473,18 +473,32 @@ describe('AdminConfigView', () => {
     }
   })
 
-  it('lists Telemetry under Monitoring, its two switches side by side, and saves one turned off', async () => {
+  it('asks for the reason on Enter in a field, and only once something changed', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    const enter = async () => {
+      q(el, 'config-panel').querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await nextTick()
+    }
+    await enter()
+    expect(document.querySelector('[data-test="config-reason"]')).toBeNull()
+    q(el, 'config-smtp.enabled').click()
+    await nextTick()
+    await enter()
+    expect(document.querySelector('[data-test="config-reason"]')).not.toBeNull()
+  })
+
+  it('lists Telemetry under Monitoring, its two switches one under the other, and saves one turned off', async () => {
     const seen = serve({
       [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), { key: 'telemetry', value: { database: true, prometheus: true } }] }, 200]],
       [`PUT ${CONFIGS}/telemetry`]: [[{ key: 'telemetry', value: { database: false, prometheus: true } }, 200]],
     })
     const el = await mount()
     expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim()).slice(-3)).toEqual(['Monitoring', 'Other', 'Versions'])
-    expect(q(el, 'config-side-by-side')).toBeNull()
     await openTab(el, 'telemetry')
-    const cards = q(el, 'config-side-by-side')
-    expect([...cards.querySelectorAll('[role="switch"]')].map((s) => s.dataset.test)).toEqual(['config-telemetry.database', 'config-telemetry.prometheus'])
-    expect(qa(el, 'config-help').map((p) => p.textContent).join(' ')).toContain('never an account or workspace')
+    expect([...q(el, 'config-panel').querySelectorAll('[data-test="setting-row"] [role="switch"]')].map((s) => s.dataset.test)).toEqual(['config-telemetry.database', 'config-telemetry.prometheus'])
+    expect(qa(el, 'setting-help').map((p) => p.textContent).join(' ')).toContain('never an account or workspace')
     q(el, 'config-telemetry.database').click()
     await nextTick()
     q(el, 'config-save').click()
@@ -524,20 +538,21 @@ describe('AdminConfigView', () => {
 
     await save()
     expect(q(el, 'config-error').textContent.trim()).toBe('SMTP, Host: it must be a host name.')
-    expect(qa(el, 'config-field-error').map((e) => e.textContent)).toEqual(['It must be a host name.'])
+    expect(qa(el, 'field-error').map((e) => e.textContent)).toEqual(['It must be a host name.'])
+    expect(el.querySelectorAll('[role=alert]'), 'said aloud once').toHaveLength(1)
     expect(host.getAttribute('aria-invalid')).toBe('true')
-    expect(host.getAttribute('aria-describedby').split(' ')).toContain(q(el, 'config-field-error').id)
+    expect(host.getAttribute('aria-describedby').split(' ')).toContain(q(el, 'field-error').id)
     expect(document.activeElement).toBe(host)
     expect(host.scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
 
     // Another setting's change leaves it, its own takes it away.
     await type(q(el, 'config-smtp.port'), '26')
-    expect(q(el, 'config-field-error')).not.toBeNull()
+    expect(q(el, 'field-error')).not.toBeNull()
     await type(host, 'mail.example')
-    expect(q(el, 'config-field-error')).toBeNull()
+    expect(q(el, 'field-error')).toBeNull()
     expect(host.getAttribute('aria-invalid')).toBeNull()
     await save()
-    expect(q(el, 'config-field-error')).not.toBeNull()
+    expect(q(el, 'field-error')).not.toBeNull()
   })
 
   it('marks a switch a save was refused for, and keeps the mark through a save of another block', async () => {
@@ -562,8 +577,8 @@ describe('AdminConfigView', () => {
     const sw = q(el, 'config-ssl.enabled')
     expect(ssl.value.enabled).not.toBe(sw.getAttribute('aria-checked') === 'true')
     expect(sw.getAttribute('aria-invalid')).toBe('true')
-    expect(sw.getAttribute('aria-describedby').split(' ')).toContain(q(el, 'config-field-error').id)
-    expect(q(el, 'config-field-error').textContent).toBe('It needs a certificate.')
+    expect(sw.getAttribute('aria-describedby').split(' ')).toContain(q(el, 'field-error').id)
+    expect(q(el, 'field-error').textContent).toBe('It needs a certificate.')
     expect(document.activeElement).toBe(sw)
 
     await openTab(el, 'smtp')
@@ -575,7 +590,7 @@ describe('AdminConfigView', () => {
     // Changed, it is marked no more.
     q(el, 'config-ssl.enabled').click()
     await nextTick()
-    expect(q(el, 'config-field-error')).toBeNull()
+    expect(q(el, 'field-error')).toBeNull()
     expect(q(el, 'config-ssl.enabled').getAttribute('aria-invalid')).toBeNull()
   })
 
@@ -600,10 +615,10 @@ describe('AdminConfigView', () => {
     await type(q(el, 'config-smtp.host'), 'other')
     q(el, 'config-reset').click()
     await openTab(el, 'sentry')
-    expect(q(el, 'config-field-error')).not.toBeNull()
+    expect(q(el, 'field-error')).not.toBeNull()
     q(el, 'config-reset').click()
     await nextTick()
-    expect(q(el, 'config-field-error')).toBeNull()
+    expect(q(el, 'field-error')).toBeNull()
     expect(q(el, 'config-sentry.dsn').getAttribute('aria-invalid')).toBeNull()
     expect(q(el, 'config-error')).toBeNull()
   })
@@ -622,7 +637,7 @@ describe('AdminConfigView', () => {
     // Its field still says it.
     await openTab(el, 'smtp')
     expect(q(el, 'config-error')).toBeNull()
-    expect(q(el, 'config-field-error').textContent).toBe('It must be set.')
+    expect(q(el, 'field-error').textContent).toBe('It must be set.')
   })
 
   it('says which block an error is about when another tab was opened before it came', async () => {
@@ -661,7 +676,7 @@ describe('AdminConfigView', () => {
     await settle()
     await nextTick()
     expect(q(el, 'config-error').textContent.trim()).toBe('auth.gone[0].id: it must be set')
-    expect(q(el, 'config-field-error')).toBeNull()
+    expect(q(el, 'field-error')).toBeNull()
   })
 
   it('goes to the sign-in once the admin session has ended', async () => {
@@ -697,7 +712,7 @@ describe('what waits for a restart', () => {
     // A server that does not say.
     { key: 'skills', value: { maxFiles: 1 } },
   ]
-  const marked = (el) => qa(el, 'config-waits').map((m) => m.parentElement.textContent.trim())
+  const marked = (el) => qa(el, 'setting-note').map((m) => m.parentElement.textContent.trim())
 
   it('is said beside the title and at each setting', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: waiting() }, 200]] })

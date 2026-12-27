@@ -81,20 +81,10 @@
             <SettingsTabs v-model="active" :tabs="navTabs" label="Config sections" id-prefix="config-tab" />
           </div>
 
-          <section v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel" @focusin="moved"
-            class="relative flex-1 min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm">
-            <!-- The panel scrolls; its Cancel and Save stay at its bottom. It is
-                 relative, or a field's hidden file input makes the whole page
-                 scroll, the title with it. -->
-            <div class="p-4 sm:p-8 flex flex-col gap-6 min-h-full">
-            <header class="pb-6 border-b border-gray-100 dark:border-zinc-800">
-              <div class="flex items-start justify-between gap-4">
-                <div class="min-w-0">
-                  <h2 class="text-base/7 font-semibold text-gray-900 dark:text-white">{{ title(current.key) }}</h2>
-                  <p class="text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ current.key }}</p>
-                </div>
-              </div>
-              <p v-if="CONFIG_HELP[current.key]" data-test="config-block-help" class="mt-2 text-sm/6 text-gray-500 dark:text-zinc-400">{{ CONFIG_HELP[current.key] }}</p>
+          <!-- The license, the cluster and the versions bring what they need: only a block of settings has the panel's own Cancel and Save. -->
+          <SettingsPanel v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
+            :title="title(current.key)" :name="[HISTORY, CLUSTER].includes(current.key) ? '' : current.key" :help="CONFIG_HELP[current.key]" @focusin="moved" @submit="submit">
+            <template #intro>
               <!-- An add-on under a license of its own says so before an admin turns it on. -->
               <div v-if="current.addon?.license" data-test="config-addon-license" role="note"
                 class="mt-4 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
@@ -120,40 +110,38 @@
               </div>
               <!-- An env var holds the add-on on: its switch below says so too. -->
               <p v-if="current.addon?.enabledEnv" data-test="config-addon-env" role="note"
-                class="mt-4 rounded-md border border-gray-200 dark:border-white/10 bg-gray-50/50 dark:bg-white/[0.02] px-3 py-2.5 text-xs/5 text-gray-600 dark:text-zinc-300">
+                class="mt-2 text-xs/5 text-quiet">
                 Turned on by <code class="font-mono font-semibold break-all text-gray-900 dark:text-white">{{ current.addon.enabledEnv }}</code> in the server's environment, read at every start, so it can't be turned off here.
                 Without the variable it is {{ current.value.enabled ? 'on' : 'off' }}, as saved here, from the next restart.
               </p>
-            </header>
+            </template>
             <!-- The license is chosen from its editions, and takes effect at once. -->
-            <AdminLicensePanel v-if="current.key === 'license'" :block="current.value" @saved="licenseSaved" />
+            <AdminLicensePanel v-if="current.key === 'license'" class="pt-6" :block="current.value" @saved="licenseSaved" />
             <!-- Cluster mode is set in env vars on each instance: shown, never edited. -->
-            <AdminClusterPanel v-else-if="current.key === CLUSTER" :status="cluster" :error="clusterError" @retry="loadCluster" />
-            <AdminConfigHistory v-else-if="current.key === HISTORY" :unsaved="unsaved" @rolled-back="rolledBack" @signed-out="router.replace('/admin/login')" />
+            <AdminClusterPanel v-else-if="current.key === CLUSTER" class="pt-6" :status="cluster" :error="clusterError" @retry="loadCluster" />
+            <AdminConfigHistory v-else-if="current.key === HISTORY" class="pt-2" :unsaved="unsaved" @rolled-back="rolledBack" @signed-out="router.replace('/admin/login')" />
             <template v-else>
               <AdminRegionFields v-if="current.key === REGIONS" :fields="drafts.regions" :original="current.value" :env="current.env" />
               <!-- The MCP servers' host is set in env vars, as the proxy in front is: shown, never edited. -->
               <p v-if="current.key === MCP && current.env" data-test="mcp-host-env" role="note"
-                class="mb-6 rounded-md border border-gray-200 dark:border-white/10 bg-gray-50/50 dark:bg-white/[0.02] px-3 py-2.5 text-xs/5 text-gray-600 dark:text-zinc-300">
+                class="py-4 text-xs/5 text-quiet">
                 The MCP servers are at <code class="font-mono font-semibold text-gray-900 dark:text-white">{{ current.env.host || 'mcp.<domain>' }}</code>.
                 That is set by <code class="font-mono">AGENTRQ_MCP_HOST</code> in the server's environment, read at every start, not here.
               </p>
               <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
-              <StickyActions v-if="current.key !== REGIONS || current.env?.current">
-                <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, 'w-full min-w-0 break-words']">{{ missingRegion }}</p>
-                <ConfigReasonField v-if="dirty(current.key)" v-model="reasons[current.key]" />
-                <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
-                  :class="CANCEL_BUTTON">
-                  Cancel
-                </button>
-                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="save(current.key)"
-                  :class="PRIMARY_BUTTON">
-                  Save
-                </button>
-              </StickyActions>
             </template>
-            </div>
-          </section>
+            <template v-if="editable" #actions>
+              <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]" class="sm:basis-full">{{ missingRegion }}</p>
+              <ConfigReasonField v-if="dirty(current.key)" v-model="reasons[current.key]" />
+              <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
+                :class="CANCEL_BUTTON">
+                Cancel
+              </button>
+              <button type="submit" data-test="config-save" :disabled="!savable" :class="PRIMARY_BUTTON">
+                Save
+              </button>
+            </template>
+          </SettingsPanel>
         </div>
       </div>
     </div>
@@ -170,7 +158,7 @@ import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import LoadingState from '../components/LoadingState.vue'
 import AdminConfigFields from '../components/AdminConfigFields.vue'
-import StickyActions from '../components/StickyActions.vue'
+import SettingsPanel from '../components/SettingsPanel.vue'
 import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
@@ -179,7 +167,7 @@ import ConfigReasonField from '../components/ConfigReasonField.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
-import { missingOwnRegion } from '../utils/adminRegions'
+import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { onNextField } from '../utils/focus'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
@@ -328,6 +316,15 @@ const current = computed(() => {
 
 // A list without the server's own region would be refused.
 const missingRegion = computed(() => (current.value.key === REGIONS ? missingOwnRegion(drafts.regions.list, current.value.env?.current) : ''))
+
+// Whether the tab is a block edited here; a server with no region of its own can't edit the list of them.
+const editable = computed(() => ![HISTORY, CLUSTER, 'license'].includes(current.value.key) && (current.value.key !== REGIONS || Boolean(current.value.env?.current)))
+const savable = computed(() => !busy.value && dirty(current.value.key) && !missingRegion.value)
+
+/** Save, or Enter in a field. */
+function submit() {
+  if (savable.value) save(active.value)
+}
 
 // The web app's address with the config as stored, for the callback URLs
 // providers need; the page's own origin until the config has loaded.

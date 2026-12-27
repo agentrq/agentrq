@@ -300,7 +300,8 @@ describe('the History tab', () => {
     // An admin the list no longer names is shown by id.
     expect(rows[2]).toContain('by 0gonefirst')
     expect(q(el, 'config-save')).toBeNull()
-    expect(q(el, 'config-block-help').textContent).toContain('the last 25 versions')
+    expect(q(el, 'setting-name'), 'no setting').toBeNull()
+    expect(q(el, 'panel-help').textContent).toContain('the last 25 versions')
   })
 
   it('says plainly where no reason was given', async () => {
