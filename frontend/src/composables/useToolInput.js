@@ -43,6 +43,22 @@ function shorten(text, most) {
   return all.length > most ? { text: `${all.slice(0, most).join('')}…`, whole: false } : { text, whole: true };
 }
 
+// Only what a shell takes as blank is cut off: String.trim would also take a
+// no-break space, which at the end of a file name is a part of it.
+const BLANKS = ' \t\r\n';
+function trimmed(text, blanks = BLANKS) {
+  let from = 0;
+  let to = text.length;
+  while (from < to && blanks.includes(text[from])) from += 1;
+  while (to > from && blanks.includes(text[to - 1])) to -= 1;
+  return text.slice(from, to);
+}
+
+// Whether the agent's words only say what runs again: they are it, or they hold
+// a command of several lines joined into one.
+const says = (words, main, ran) => words === main || words === oneLine(ran)
+  || (trimmed(ran).includes('\n') && words.includes(oneLine(ran)));
+
 function isJSON(text) {
   try {
     JSON.parse(text);
@@ -86,6 +102,20 @@ function members(text) {
 // a shell takes starts with a bracket or a quote too, but a space follows its bracket.
 const CUT_JSON = /^\{\s*("|$)|^(\[(\n\s*)?)+(["{\d]|$)|^"(\\.|[^"\\])*\\?$/;
 
+// The text of an argument that is a string, else ''.
+const textOf = (args, key) => (args.get(key)?.startsWith('"') ? JSON.parse(args.get(key)) : '');
+const mainField = (args) => MAIN_FIELDS.find(([key]) => textOf(args, key));
+
+/**
+ * What a copy of an input gives: the command, path or address as the agent sent
+ * it, so that it can be pasted, else all that it sent.
+ */
+export function copyOfInput(preview) {
+  const args = isJSON(preview) ? members(trimmed(preview)) : null;
+  const [key] = (args && mainField(args)) ?? [];
+  return key ? textOf(args, key) : preview;
+}
+
 /**
  * A permission card's metadata as a person is shown it: `main`, the command, the
  * path or the address, called `label`; `args`, every other argument, one a line;
@@ -97,26 +127,35 @@ export function readToolInput(metadata) {
   const md = metadata ?? {};
   const name = oneLine(md.toolName || md.tool_name || md.tool || '');
   const description = md.description || '';
-  const preview = (md.inputPreview || md.input_preview || md.args || '').trim();
+  const sent = md.inputPreview || md.input_preview || md.args || '';
+  const preview = trimmed(sent);
   const tool = shorten(name, MAX_TOOL);
   const valid = isJSON(preview);
   const args = valid ? members(preview) : null;
   let agent = oneLine(description);
   if (agent === name) agent = '';
   const input = { tool: tool.text, label: '', main: '', args: '', agent, sent: !ELIDED.test(preview) };
+  let ran = '';
 
   if (preview === '' || preview === 'null') {
     input.sent = false;
   } else if (!args) {
     input.label = 'Input';
-    input.main = visible(preview);
+    // A carriage return is no blank to a shell, so it stays and is shown.
+    ran = trimmed(sent, ' \t\n');
+    input.main = visible(ran);
     if (!valid && (preview.endsWith('…') || CUT_JSON.test(preview))) input.sent = false;
   } else {
-    const text = (key) => (args.get(key)?.startsWith('"') ? JSON.parse(args.get(key)) : '');
-    const [key, label] = MAIN_FIELDS.find(([k]) => text(k)) ?? ['', ''];
-    if (label) Object.assign(input, { label, main: visible(text(key)) });
+    const text = (key) => textOf(args, key);
+    const [key, label] = mainField(args) ?? ['', ''];
+    if (label) {
+      ran = text(key);
+      Object.assign(input, { label, main: visible(ran) });
+    }
     // Shown in full as the agent's words.
-    const repeated = (k) => k === 'description' && text(k) === description && agent !== '' && shorten(agent, MAX_AGENT).whole;
+    // Words that only say what runs are not shown as words, so here they stay.
+    const repeated = (k) => k === 'description' && text(k) === description && agent !== '' && shorten(agent, MAX_AGENT).whole
+      && !says(agent, input.main, ran);
     const others = [...args.keys()].filter((k) => !(label && k === key));
     // The only argument is shown as one too.
     input.args = others.filter((k) => !repeated(k) || (!label && others.length === 1))
@@ -125,7 +164,9 @@ export function readToolInput(metadata) {
     if (args.size === 0) input.sent = false;
   }
   input.whole = input.sent && tool.whole;
-  input.agent = agent === input.main ? '' : shorten(agent, MAX_AGENT).text;
+  // An agent may give what runs as its words, or in them ("shell · …"): joined
+  // into one line, a comment in it would seem to cover what follows.
+  input.agent = agent !== '' && says(agent, input.main, ran) ? '' : shorten(agent, MAX_AGENT).text;
   return input;
 }
 
@@ -149,6 +190,19 @@ function fitting(chars, rows) {
   return chars.length;
 }
 
+const counted = (n, unit) => `${n.toLocaleString('en-US')} ${unit}${n === 1 ? '' : 's'}`;
+
+// How much is between head and tail: lines where the cut falls between lines,
+// characters within one, and both where it goes through one.
+function leftOut(chars, head, tail) {
+  const breaks = chars.slice(head, tail).filter((c) => c === '\n').length;
+  if (breaks === 0) return counted(tail - head, 'more character');
+  // A break at either end closes a line that is shown.
+  const ends = [head, tail - 1].filter((i) => chars[i] === '\n').length;
+  const lines = counted(breaks + 1 - ends, 'more line');
+  return ends === 2 ? lines : `${lines}, ${counted(tail - head - ends, 'character')}`;
+}
+
 /**
  * The text in at most `rows` lines: its beginning and its end, with how much is
  * left out between them. `whole` is false when it is not all of it.
@@ -158,7 +212,11 @@ export function cutInput(text, rows) {
   if (fitting(chars, rows) === chars.length) return { text, whole: true };
   const head = fitting(chars, rows / 2);
   const tail = chars.length - fitting([...chars].reverse(), rows / 2);
-  const left = tail - head;
-  const more = `${left.toLocaleString('en-US')} more ${left === 1 ? 'character' : 'characters'}`;
-  return { text: `${chars.slice(0, head).join('')}\n… ${more} …\n${chars.slice(tail).join('')}`, whole: false };
+  return { text: `${chars.slice(0, head).join('')}\n… ${leftOut(chars, head, tail)} …\n${chars.slice(tail).join('')}`, whole: false };
 }
+
+/** Lines of each part an approval card on a task shows before it folds. */
+export const CARD_ROWS = 14;
+
+/** Whether that card folds some of the input away. */
+export const foldedOnCard = (input) => [input.main, input.args].some((text) => !cutInput(text, CARD_ROWS).whole);
