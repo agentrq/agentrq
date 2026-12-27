@@ -1155,16 +1155,20 @@ type (
 		EventTrigger EventTrigger `json:"eventTrigger"`
 	}
 
+	// UpdateEventTriggerRequest is the whole trigger: a field left out is
+	// emptied. With KeepOmitted it is only what changes, a field left out
+	// staying as it is, and the place being workspaceId or the target.
 	UpdateEventTriggerRequest struct {
-		WorkspaceID      string `json:"workspaceId,omitempty"`
-		TargetKind       string `json:"targetKind,omitempty"`
-		TargetID         string `json:"targetId,omitempty"`
-		Title            string `json:"title"`
-		Body             string `json:"body"`
-		Assignee         string `json:"assignee"`
-		CronSchedule     string `json:"cronSchedule,omitempty"`
-		AllowAllCommands bool   `json:"allowAllCommands"`
-		EmitEventID      string `json:"emitEventId,omitempty"`
+		KeepOmitted      bool    `json:"keepOmitted,omitempty"`
+		WorkspaceID      *string `json:"workspaceId,omitempty"`
+		TargetKind       *string `json:"targetKind,omitempty"`
+		TargetID         *string `json:"targetId,omitempty"`
+		Title            *string `json:"title"`
+		Body             *string `json:"body"`
+		Assignee         *string `json:"assignee"`
+		CronSchedule     *string `json:"cronSchedule,omitempty"`
+		AllowAllCommands *bool   `json:"allowAllCommands"`
+		EmitEventID      *string `json:"emitEventId,omitempty"`
 	}
 
 	UpdateEventTriggerResponse struct {
@@ -1177,6 +1181,9 @@ type (
 
 	ListEventTriggersResponse struct {
 		EventTriggers []EventTrigger `json:"eventTriggers"`
+		// UpdatesKeepOmitted says an update of a trigger may name only what
+		// it changes, with keepOmitted.
+		UpdatesKeepOmitted bool `json:"updatesKeepOmitted,omitempty"`
 	}
 
 	// Workflow views (experimental)
@@ -1262,18 +1269,51 @@ type (
 		WorkflowStep WorkflowStep `json:"workflowStep"`
 	}
 
+	// UpdateWorkflowStepRequest is what changes of a step: a field left out
+	// stays as it is.
+	UpdateWorkflowStepRequest struct {
+		WorkspaceID      *string `json:"workspaceId"`
+		EmitEventID      *string `json:"emitEventId"`
+		Title            *string `json:"title"`
+		Body             *string `json:"body"`
+		Assignee         *string `json:"assignee"`
+		AllowAllCommands *bool   `json:"allowAllCommands"`
+	}
+
+	UpdateWorkflowStepResponse struct {
+		WorkflowStep WorkflowStep `json:"workflowStep"`
+	}
+
 	ListWorkflowStepsResponse struct {
 		WorkflowSteps []WorkflowStep `json:"workflowSteps"`
+		// UpdatesKeepOmitted says a step is changed in place, by naming what
+		// changes. A client that does not see it, on an older server, deletes
+		// the step and creates it again.
+		UpdatesKeepOmitted bool `json:"updatesKeepOmitted,omitempty"`
 	}
 
 	// Workflow text mode
 
 	GetWorkflowTextResponse struct {
 		Text string `json:"text"`
+		// Version names the workflow this text was written from.
+		Version string `json:"version,omitempty"`
 	}
 
 	ReplaceWorkflowFromTextRequest struct {
 		Text string `json:"text"`
+		// Version is the one read with the text being replaced: the save is
+		// refused when the workflow has changed since. Without it, the
+		// workflow is replaced as it is.
+		Version string `json:"version,omitempty"`
+	}
+
+	// WorkflowTextConflictResponse refuses a save over a workflow that has
+	// changed, with what it now reads.
+	WorkflowTextConflictResponse struct {
+		Error   WorkflowTextError `json:"error"`
+		Text    string            `json:"text"`
+		Version string            `json:"version"`
 	}
 
 	ReplaceWorkflowFromTextResponse struct {

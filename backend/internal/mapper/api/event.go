@@ -130,27 +130,36 @@ func FromHTTPRequestToUpdateEventTriggerRequestEntity(c fiber.Ctx) *entity.Updat
 	if err := json.Unmarshal(c.BodyRaw(), &payload); err != nil {
 		return nil
 	}
-	workspaceID := monoflake.IDFromBase62(payload.WorkspaceID).Int64()
-	targetID := monoflake.IDFromBase62(payload.TargetID).Int64()
-	if payload.Title == "" || workspaceID == 0 && targetID == 0 {
+	rq := &entity.UpdateEventTriggerRequest{ID: id}
+	var keep entity.KeptTriggerFields
+	var workspaceID, targetID, emitEventID string
+	workspace := leftOut(&workspaceID, payload.WorkspaceID)
+	kind := leftOut(&rq.TargetKind, payload.TargetKind)
+	target := leftOut(&targetID, payload.TargetID)
+	keep.Place = workspace && kind && target
+	keep.Title = leftOut(&rq.Title, payload.Title)
+	keep.Body = leftOut(&rq.Body, payload.Body)
+	keep.Assignee = leftOut(&rq.Assignee, payload.Assignee)
+	keep.CronSchedule = leftOut(&rq.CronSchedule, payload.CronSchedule)
+	keep.AllowAllCommands = leftOut(&rq.AllowAllCommands, payload.AllowAllCommands)
+	keep.EmitEventID = leftOut(&emitEventID, payload.EmitEventID)
+	rq.WorkspaceID = monoflake.IDFromBase62(workspaceID).Int64()
+	rq.TargetID = monoflake.IDFromBase62(targetID).Int64()
+	rq.EmitEventID = monoflake.IDFromBase62(emitEventID).Int64()
+	if payload.KeepOmitted {
+		// An id that does not read as one is refused, not taken for none.
+		// Nor is an empty title one.
+		if !keep.Title && rq.Title == "" || workspaceID != "" && rq.WorkspaceID == 0 || targetID != "" && rq.TargetID == 0 || emitEventID != "" && rq.EmitEventID == 0 {
+			return nil
+		}
+		rq.Keep = keep
+	} else if rq.Title == "" || rq.WorkspaceID == 0 && rq.TargetID == 0 {
 		return nil
 	}
-	assignee := payload.Assignee
-	if assignee == "" {
-		assignee = "agent"
+	if rq.Assignee == "" && !rq.Keep.Assignee {
+		rq.Assignee = "agent"
 	}
-	return &entity.UpdateEventTriggerRequest{
-		ID:               id,
-		WorkspaceID:      workspaceID,
-		Title:            payload.Title,
-		Body:             payload.Body,
-		Assignee:         assignee,
-		CronSchedule:     payload.CronSchedule,
-		AllowAllCommands: payload.AllowAllCommands,
-		EmitEventID:      monoflake.IDFromBase62(payload.EmitEventID).Int64(),
-		TargetKind:       payload.TargetKind,
-		TargetID:         targetID,
-	}
+	return rq
 }
 
 func FromUpdateEventTriggerResponseEntityToHTTPResponse(rs *entity.UpdateEventTriggerResponse) []byte {
@@ -167,12 +176,23 @@ func FromGetEventTriggerResponseEntityToHTTPResponse(rs *entity.GetEventTriggerR
 }
 
 func FromListEventTriggersResponseEntityToHTTPResponse(rs *entity.ListEventTriggersResponse) []byte {
-	triggers := make([]view.EventTrigger, len(rs.EventTriggers))
-	for i, t := range rs.EventTriggers {
+	payload, _ := json.Marshal(view.ListEventTriggersResponse{EventTriggers: eventTriggerViews(rs.EventTriggers), UpdatesKeepOmitted: true})
+	return payload
+}
+
+// FromListEventTriggersResponseEntityToMCPResponse says nothing of what an
+// update keeps: the account server's updateTrigger takes the whole trigger.
+func FromListEventTriggersResponseEntityToMCPResponse(rs *entity.ListEventTriggersResponse) []byte {
+	payload, _ := json.Marshal(view.ListEventTriggersResponse{EventTriggers: eventTriggerViews(rs.EventTriggers)})
+	return payload
+}
+
+func eventTriggerViews(es []entity.EventTrigger) []view.EventTrigger {
+	triggers := make([]view.EventTrigger, len(es))
+	for i, t := range es {
 		triggers[i] = fromEntityEventTriggerToView(t)
 	}
-	payload, _ := json.Marshal(view.ListEventTriggersResponse{EventTriggers: triggers})
-	return payload
+	return triggers
 }
 
 func FromHTTPRequestToDeleteEventTriggerRequestEntity(c fiber.Ctx) *entity.DeleteEventTriggerRequest {

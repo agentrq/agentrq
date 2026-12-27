@@ -226,7 +226,7 @@ func (s *WorkspaceServer) handleListEventTriggers(ctx context.Context, req *mcp.
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromListEventTriggersResponseEntityToHTTPResponse(res))), nil, nil
+	return textResponse(string(apiMapper.FromListEventTriggersResponseEntityToMCPResponse(res))), nil, nil
 }
 
 func (s *WorkspaceServer) handleGetEventTrigger(ctx context.Context, req *mcp.CallToolRequest, args GetEventTriggerParams) (*mcp.CallToolResult, any, error) {

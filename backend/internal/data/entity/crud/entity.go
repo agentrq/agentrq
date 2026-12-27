@@ -1551,6 +1551,21 @@ type (
 		EmitEventID      int64
 		TargetKind       string
 		TargetID         int64
+		// Keep names what the request did not carry, and so what stays as
+		// stored.
+		Keep KeptTriggerFields
+	}
+
+	// KeptTriggerFields are the parts of a trigger an update leaves alone. The
+	// place is the workspace, or the add-on's target.
+	KeptTriggerFields struct {
+		Place            bool
+		Title            bool
+		Body             bool
+		Assignee         bool
+		CronSchedule     bool
+		AllowAllCommands bool
+		EmitEventID      bool
 	}
 
 	UpdateEventTriggerResponse struct {
@@ -1694,6 +1709,24 @@ type (
 		WorkflowSteps []WorkflowStep
 	}
 
+	// UpdateWorkflowStepRequest is what changes of a step: a nil field stays
+	// as it is.
+	UpdateWorkflowStepRequest struct {
+		ID               int64
+		WorkflowID       int64
+		UserID           string
+		WorkspaceID      *int64
+		EmitEventID      *int64
+		Title            *string
+		Body             *string
+		Assignee         *string
+		AllowAllCommands *bool
+	}
+
+	UpdateWorkflowStepResponse struct {
+		WorkflowStep WorkflowStep
+	}
+
 	DeleteWorkflowStepRequest struct {
 		ID         int64
 		WorkflowID int64
@@ -1717,13 +1750,16 @@ type (
 	}
 
 	GetWorkflowTextResponse struct {
-		Text string
+		Text    string
+		Version string
 	}
 
 	ReplaceWorkflowFromTextRequest struct {
 		ID     int64
 		UserID string
 		Text   string
+		// Version, when set, is the workflow the text was edited from.
+		Version string
 	}
 
 	ReplaceWorkflowFromTextResponse struct {

@@ -1693,6 +1693,25 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       run: ({ workflowId, ...step }) => api.createWorkflowStep(workflowId, step),
     }),
     tool({
+      name: 'updateWorkflowStep',
+      description:
+        'Change one step of a workflow. A field left out is kept, but a new workspaceId or assignee turns ' +
+        'allowAllCommands off unless it is given. Refused when it would introduce a cycle.',
+      properties: {
+        workflowId: str('The workflow ID.'),
+        stepId: str('The step being changed.'),
+        workspaceId: str('Where the task is created.'),
+        title: str('Task title.'),
+        body: str('Task body.'),
+        assignee: str('"agent" or "human".'),
+        allowAllCommands: bool('Let the created task run commands unprompted.'),
+        emitEventId: str('Event published when the created task completes; empty for none.'),
+      },
+      required: ['workflowId', 'stepId'],
+      screen: before(workflowPage),
+      run: ({ workflowId, stepId, ...changes }) => api.updateWorkflowStep(workflowId, stepId, changes),
+    }),
+    tool({
       name: 'deleteWorkflowStep',
       description: 'Remove one step from a workflow.',
       properties: { workflowId: str('The workflow ID.'), stepId: str('The step ID.') },

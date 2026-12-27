@@ -11,6 +11,7 @@ export const API_BASE_URL = `${cleanBase}/api/v1`;
 export const ADMIN_BASE_URL = `${cleanBase}/admin/v1`;
 
 import { createAuthedFetch } from './composables/useAuthedFetch';
+import { whileSaving } from './utils/whileSaving';
 import { apiBreaker } from './utils/circuitBreaker';
 import { watchForLock } from './utils/licenseLock';
 import { onForgetPerson, sessionEnded } from './utils/personState';
@@ -27,11 +28,16 @@ import { tooManyAttempts } from './utils/tooManyAttempts';
  * the app, so every call here — the session renewal included — waits it out
  * rather than hammering it.
  */
-export const apiFetch = createAuthedFetch({
+const authedFetch = createAuthedFetch({
   fetchImpl: watchForLock(apiBreaker.wrap((input, init) => fetch(input, init))),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
   onSessionEnded: sessionEnded,
 });
+
+// A PUT or a PATCH is a save, so the tab asks before it leaves one unanswered.
+export const apiFetch = (input, init) => (
+  init?.method === 'PUT' || init?.method === 'PATCH' ? whileSaving(authedFetch(input, init)) : authedFetch(input, init)
+);
 
 // A failed read, with the status a page tells "gone" from "not now" by.
 function readError(res, message) {
@@ -1586,8 +1592,10 @@ export async function createEventTrigger(eventId, trigger) {
   return res.json();
 }
 
+// With `keepOmitted`, only what `trigger` names is written; else it is the whole
+// trigger, as a server without `updatesKeepOmitted` takes it.
 export async function updateEventTrigger(eventId, triggerId, trigger) {
-  const payload = triggerPayload(trigger);
+  const payload = trigger.keepOmitted ? trigger : triggerPayload(trigger);
   const res = await apiFetch(`${API_BASE_URL}/events/${eventId}/triggers/${triggerId}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -1768,6 +1776,17 @@ export async function createWorkflowStep(workflowId, { eventId, workspaceId, emi
   return res.json();
 }
 
+// Writes only what `changes` names of a step.
+export async function updateWorkflowStep(workflowId, stepId, changes) {
+  const res = await apiFetch(`${API_BASE_URL}/workflows/${workflowId}/steps/${stepId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(changes)
+  });
+  if (!res.ok) throw await callError(res, 'Failed to update workflow step');
+  return res.json();
+}
+
 export async function deleteWorkflowStep(workflowId, stepId) {
   const res = await apiFetch(`${API_BASE_URL}/workflows/${workflowId}/steps/${stepId}`, { method: 'DELETE' });
   if (!res.ok) throw new Error('Failed to delete workflow step');
@@ -1787,17 +1806,20 @@ export async function fetchWorkflowText(workflowId) {
 }
 
 // Rejects with a `.line` property when the backend reports a parse error, so
-// the editor can mark the offending row.
-export async function replaceWorkflowFromText(workflowId, text) {
+// the editor can mark the offending row. With `version`, the one `text` was
+// edited from, a workflow changed since is refused, with a `.current` of its
+// `{ text, version }`.
+export async function replaceWorkflowFromText(workflowId, text, version) {
   const res = await apiFetch(`${API_BASE_URL}/workflows/${workflowId}/text`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text })
+    body: JSON.stringify({ text, version })
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const err = new Error(body.error?.message || body.error || `Failed to save workflow (${res.status})`);
     if (body.error?.line) err.line = body.error.line;
+    if (res.status === 409 && body.version) err.current = { text: body.text, version: body.version };
     throw err;
   }
   return res.json();

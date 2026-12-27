@@ -5,12 +5,12 @@
 -->
 
 <script setup>
-import { ref, computed, watch, nextTick, onMounted } from 'vue';
+import { ref, shallowRef, computed, watch, nextTick, onMounted } from 'vue';
 import { CANCEL_BUTTON, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
   getWorkflow, updateWorkflow, deleteWorkflow, fetchWorkflowSteps, createWorkflowStep,
-  deleteWorkflowStep, fetchWorkflowTasks, fetchWorkflowText, replaceWorkflowFromText,
+  updateWorkflowStep, deleteWorkflowStep, fetchWorkflowTasks, fetchWorkflowText, replaceWorkflowFromText,
   fetchEvents, fetchEventTriggers,
 } from '../api';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -28,6 +28,9 @@ import ModalShell from '../components/ModalShell.vue';
 import DeleteModal from '../components/DeleteModal.vue';
 import DetailActions from '../components/DetailActions.vue';
 import WorkflowModal from '../components/WorkflowModal.vue';
+import FieldClash from '../components/FieldClash.vue';
+import { useChangedElsewhere } from '../composables/useChangedElsewhere';
+import { whileSaving } from '../utils/whileSaving';
 import LoadingState from '../components/LoadingState.vue';
 import { onAddOns, triggerTargets } from '../addons';
 import { loadTriggerSources, triggerTarget } from '../utils/triggerTargets';
@@ -39,7 +42,7 @@ const route = useRoute();
 const router = useRouter();
 const workspaceStore = useWorkspaceStore();
 const tooltipStore = useTooltipStore();
-const { notifyError, notifySuccess } = useToasts();
+const { notifyError, notifySuccess, notifyInfo } = useToasts();
 
 const workflowId = route.params.id;
 
@@ -556,6 +559,7 @@ function openStepFormForNew(eventId) {
     emitEventId: '',
     stepId: null,
   };
+  stepElsewhere.value = null;
 }
 
 /** A press anywhere on a step's card edits it, unless it was a drag. */
@@ -565,19 +569,25 @@ function pressCard(node) {
   if (node.kind === 'step' && !wasDrag) openStepFormForEdit(node.step);
 }
 
+const stepFields = (step) => ({
+  workspaceId: step.workspaceId,
+  title: step.title,
+  body: step.body ?? '',
+  assignee: step.assignee || 'agent',
+  allowAllCommands: !!step.allowAllCommands,
+  emitEventId: step.emitEventId || '',
+});
+
+// The step being edited: what it was opened with, and what of it changed
+// elsewhere too.
+const stepElsewhere = shallowRef(null);
+let stepOpened = null;
+
 /** Open the editor for an existing step, so instructions stay changeable. */
 function openStepFormForEdit(step) {
-  stepForm.value = {
-    mode: 'edit',
-    eventId: step.eventId,
-    workspaceId: step.workspaceId,
-    title: step.title,
-    body: step.body,
-    assignee: step.assignee || 'agent',
-    allowAllCommands: !!step.allowAllCommands,
-    emitEventId: step.emitEventId || '',
-    stepId: step.id,
-  };
+  stepOpened = stepFields(step);
+  stepForm.value = { mode: 'edit', eventId: step.eventId, stepId: step.id, ...stepOpened };
+  stepElsewhere.value = useChangedElsewhere(stepForm.value);
 }
 
 function closeStepForm() {
@@ -625,23 +635,13 @@ async function saveStepForm() {
   }
   savingStep.value = true;
   try {
-    const payload = {
-      eventId: form.eventId,
-      workspaceId: form.workspaceId,
-      emitEventId: form.emitEventId,
-      title: form.title.trim(),
-      body: form.body,
-      assignee: form.assignee,
-      allowAllCommands: form.assignee === 'agent' && form.allowAllCommands,
-    };
-
     if (form.mode === 'edit') {
-      await replaceStep(form.stepId, payload);
+      await whileSaving(saveStepChanges(form));
     } else {
-      const data = await createWorkflowStep(workflowId, payload);
+      const data = await whileSaving(createWorkflowStep(workflowId, stepPayload(form)));
       steps.value = [...steps.value, data.workflowStep];
+      closeStepForm();
     }
-    closeStepForm();
   } catch (e) {
     notifyError(e.message);
     if (form.mode === 'edit') await loadSteps(); // the delete may have landed
@@ -650,7 +650,61 @@ async function saveStepForm() {
   }
 }
 
-// No PATCH for a step, so a change is delete-then-create. Delete first:
+const stepPayload = (form) => ({
+  eventId: form.eventId,
+  workspaceId: form.workspaceId,
+  emitEventId: form.emitEventId,
+  title: form.title.trim(),
+  body: form.body,
+  assignee: form.assignee,
+  allowAllCommands: form.assignee === 'agent' && form.allowAllCommands,
+});
+
+const STEP_GONE = 'This step was deleted somewhere else';
+
+// A step left open may have changed since: it is read again, and only what was
+// changed here is written.
+async function saveStepChanges(form) {
+  const { workflowSteps = [], updatesKeepOmitted } = await fetchWorkflowSteps(workflowId);
+  const saved = workflowSteps.find(s => s.id === form.stepId);
+  if (!saved) {
+    steps.value = workflowSteps;
+    closeStepForm();
+    notifyError(STEP_GONE);
+    return;
+  }
+  // Allow-all and the workspace it applies to are asked about together.
+  const held = [];
+  if (form.allowAllCommands && !stepOpened.allowAllCommands) held.push('workspaceId');
+  if (form.workspaceId !== stepOpened.workspaceId) held.push('allowAllCommands');
+  const changed = stepElsewhere.value.changes(stepFields(saved), held);
+  if (!changed) {
+    await nextTick();
+    document.querySelector('[data-test="step-form"] [role="status"][tabindex="-1"]').focus();
+    return;
+  }
+  steps.value = workflowSteps;
+  if (!changed.length) notifyInfo('No changes to save');
+  else if (updatesKeepOmitted) await patchStep(saved.id, stepPart(form, changed));
+  else await replaceStep(saved.id, stepPayload(form));
+  closeStepForm();
+}
+
+// Only the fields changed here. How it runs goes with a move.
+function stepPart(form, changed) {
+  const keys = new Set(changed);
+  if (keys.has('workspaceId')) keys.add('assignee');
+  if (keys.has('assignee')) keys.add('allowAllCommands');
+  const all = stepPayload(form);
+  return Object.fromEntries([...keys].map(key => [key, all[key]]));
+}
+
+async function patchStep(stepId, changes) {
+  const { workflowStep } = await updateWorkflowStep(workflowId, stepId, changes);
+  steps.value = steps.value.map(s => (s.id === stepId ? workflowStep : s));
+}
+
+// A server with no update for a step: delete, then create. Delete first:
 // creating first would briefly double the fan-out for its event.
 async function replaceStep(stepId, payload) {
   await deleteWorkflowStep(workflowId, stepId);
@@ -665,10 +719,19 @@ async function replaceStep(stepId, payload) {
   steps.value = [...steps.value.filter(s => s.id !== stepId), workflowStep];
 }
 
+async function stopEmit(stepId) {
+  const { workflowSteps = [], updatesKeepOmitted } = await fetchWorkflowSteps(workflowId);
+  steps.value = workflowSteps;
+  const saved = workflowSteps.find(s => s.id === stepId);
+  if (!saved) notifyError(STEP_GONE);
+  else if (updatesKeepOmitted) await patchStep(stepId, { emitEventId: '' });
+  else await replaceStep(stepId, { eventId: saved.eventId, ...stepFields(saved), emitEventId: '' });
+}
+
 /** Stop a step firing its event, which ends the chain there. */
-async function clearStepEmit({ id, eventId, workspaceId, title, body, assignee, allowAllCommands }) {
+async function clearStepEmit(step) {
   try {
-    await replaceStep(id, { eventId, workspaceId, emitEventId: '', title, body, assignee, allowAllCommands });
+    await whileSaving(stopEmit(step.id));
   } catch (e) {
     notifyError(e.message);
     await loadSteps(); // the delete may have landed
@@ -727,13 +790,23 @@ const text = ref('');
 const textDirty = ref(false);
 const textError = ref(null);
 const savingText = ref(false);
+// What the editor was opened from, and the saved workflow when it changed
+// under an edit.
+let openedText = '';
+let openedVersion = '';
+const textClash = ref(null);
 
-async function loadText() {
+// `written` is the text just saved: what was typed since stays in the editor.
+async function loadText(written) {
   try {
     const data = await fetchWorkflowText(workflowId);
-    text.value = data.text ?? '';
-    textDirty.value = false;
+    openedText = data.text ?? '';
+    openedVersion = data.version;
+    textClash.value = null;
     textError.value = null;
+    if (written !== undefined && text.value !== written) return;
+    text.value = openedText;
+    textDirty.value = false;
   } catch (e) {
     notifyError(e.message);
   }
@@ -750,19 +823,61 @@ async function switchMode(next) {
   mode.value = next;
 }
 
+// The text can read the same while a step's instructions changed under it.
+function showTextClash({ text: saved, version }) {
+  textClash.value = { text: saved, version, same: saved === openedText };
+}
+
+// A text cannot be saved in parts, so a workflow changed since the editor was
+// opened is not written over: both are shown.
+async function sendText() {
+  if (!textDirty.value || text.value === openedText) {
+    await loadText();
+    notifyInfo('No changes to save');
+    return;
+  }
+  // An older server checks nothing, so the page does.
+  if (!openedVersion) {
+    const now = await fetchWorkflowText(workflowId);
+    if ((now.text ?? '') !== openedText) {
+      showTextClash({ text: now.text ?? '', version: now.version });
+      return;
+    }
+  }
+  const written = text.value;
+  try {
+    await replaceWorkflowFromText(workflowId, written, openedVersion);
+  } catch (e) {
+    if (!e.current) throw e;
+    showTextClash(e.current);
+    return;
+  }
+  notifySuccess('Workflow saved');
+  await Promise.all([loadText(written), loadWorkflow(), loadSteps()]);
+}
+
 async function saveText() {
   savingText.value = true;
   textError.value = null;
   try {
-    await replaceWorkflowFromText(workflowId, text.value);
-    notifySuccess('Workflow saved');
-    textDirty.value = false;
-    await Promise.all([loadWorkflow(), loadSteps()]);
+    await whileSaving(sendText());
   } catch (e) {
     textError.value = { message: e.message, line: e.line ?? null };
   } finally {
     savingText.value = false;
   }
+}
+
+function keepMyText() {
+  openedText = textClash.value.text;
+  openedVersion = textClash.value.version;
+  textClash.value = null;
+}
+
+function useSavedText() {
+  text.value = textClash.value.text;
+  textDirty.value = false;
+  keepMyText();
 }
 
 async function discardText() {
@@ -1076,6 +1191,7 @@ onWebMCPChange(async () => {
                 Discard
               </button>
               <button
+                data-test="workflow-text-save"
                 @click="saveText"
                 :disabled="savingText"
                 :class="PRIMARY_BUTTON">
@@ -1084,7 +1200,13 @@ onWebMCPChange(async () => {
             </div>
           </div>
 
+          <div v-if="textClash" data-test="conflict-text">
+            <FieldClash code :saved="textClash.text" :mine="text" @keep-mine="keepMyText" @use-saved="useSavedText" />
+            <p v-if="textClash.same" :class="HELP" class="mt-1.5">The text reads the same: a step's title or instructions changed, and saving text writes over them.</p>
+          </div>
+
           <textarea
+            data-test="workflow-text"
             v-model="text"
             @input="textDirty = true; textError = null"
             spellcheck="false"
@@ -1122,6 +1244,10 @@ onWebMCPChange(async () => {
           <option value="" disabled>Choose a workspace…</option>
           <option v-for="ws in stepWorkspaces" :key="ws.id" :value="ws.id">{{ ws.name }}</option>
         </select>
+        <div v-if="stepElsewhere && 'workspaceId' in stepElsewhere.clashes" data-test="conflict-workspaceId">
+          <FieldClash :saved="workspaceName(stepElsewhere.clashes.workspaceId)" :mine="workspaceName(stepForm.workspaceId)"
+            @keep-mine="stepElsewhere.keepMine('workspaceId')" @use-saved="stepElsewhere.useSaved('workspaceId')" />
+        </div>
       </FormField>
 
       <FormField v-slot="f" label="Task title" required>
@@ -1139,6 +1265,10 @@ onWebMCPChange(async () => {
             :class="TOKEN_CHIP">
             {{ TOKEN_SUBJECT }}
           </button>
+        </div>
+        <div v-if="stepElsewhere && 'title' in stepElsewhere.clashes" data-test="conflict-title">
+          <FieldClash :saved="stepElsewhere.clashes.title" :mine="stepForm.title"
+            @keep-mine="stepElsewhere.keepMine('title')" @use-saved="stepElsewhere.useSaved('title')" />
         </div>
       </FormField>
 
@@ -1165,6 +1295,10 @@ onWebMCPChange(async () => {
             {{ TOKEN_FAQ }}
           </button>
         </div>
+        <div v-if="stepElsewhere && 'body' in stepElsewhere.clashes" data-test="conflict-body">
+          <FieldClash :saved="stepElsewhere.clashes.body" :mine="stepForm.body"
+            @keep-mine="stepElsewhere.keepMine('body')" @use-saved="stepElsewhere.useSaved('body')" />
+        </div>
       </FormField>
 
       <FormField v-slot="f" label="When the task is completed, fire">
@@ -1172,6 +1306,11 @@ onWebMCPChange(async () => {
           <option value="">No event</option>
           <option v-for="ev in legalEmitEvents" :key="ev.id" :value="ev.id">{{ ev.name }}</option>
         </select>
+        <div v-if="stepElsewhere && 'emitEventId' in stepElsewhere.clashes" data-test="conflict-emitEventId">
+          <FieldClash :saved="stepElsewhere.clashes.emitEventId ? eventName(stepElsewhere.clashes.emitEventId) : 'No event'"
+            :mine="stepForm.emitEventId ? eventName(stepForm.emitEventId) : 'No event'"
+            @keep-mine="stepElsewhere.keepMine('emitEventId')" @use-saved="stepElsewhere.useSaved('emitEventId')" />
+        </div>
       </FormField>
 
       <!-- As the event trigger form has it: YOLO is the agent's alone. One
@@ -1188,6 +1327,10 @@ onWebMCPChange(async () => {
           </fieldset>
         </div>
         <p v-if="stepForm.assignee === 'agent'" id="step-yolo-description" :class="HELP" class="mt-1.5">With YOLO mode on, the agent runs every command without asking you first.</p>
+        <div v-if="stepElsewhere && 'allowAllCommands' in stepElsewhere.clashes" data-test="conflict-allowAllCommands">
+          <FieldClash :saved="stepElsewhere.clashes.allowAllCommands ? 'On' : 'Off'" :mine="stepForm.allowAllCommands ? 'On' : 'Off'"
+            @keep-mine="stepElsewhere.keepMine('allowAllCommands')" @use-saved="stepElsewhere.useSaved('allowAllCommands')" />
+        </div>
       </div>
 
       <template #footer>

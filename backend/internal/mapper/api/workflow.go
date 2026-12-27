@@ -145,11 +145,67 @@ func FromHTTPRequestToListWorkflowStepsRequestEntity(c fiber.Ctx) *entity.ListWo
 }
 
 func FromListWorkflowStepsResponseEntityToHTTPResponse(rs *entity.ListWorkflowStepsResponse) []byte {
-	steps := make([]view.WorkflowStep, len(rs.WorkflowSteps))
-	for i, s := range rs.WorkflowSteps {
+	payload, _ := json.Marshal(view.ListWorkflowStepsResponse{WorkflowSteps: workflowStepViews(rs.WorkflowSteps), UpdatesKeepOmitted: true})
+	return payload
+}
+
+// FromListWorkflowStepsResponseEntityToMCPResponse says nothing of changing a
+// step in place: the account server has no action that does.
+func FromListWorkflowStepsResponseEntityToMCPResponse(rs *entity.ListWorkflowStepsResponse) []byte {
+	payload, _ := json.Marshal(view.ListWorkflowStepsResponse{WorkflowSteps: workflowStepViews(rs.WorkflowSteps)})
+	return payload
+}
+
+func workflowStepViews(es []entity.WorkflowStep) []view.WorkflowStep {
+	steps := make([]view.WorkflowStep, len(es))
+	for i, s := range es {
 		steps[i] = fromEntityWorkflowStepToView(s)
 	}
-	payload, _ := json.Marshal(view.ListWorkflowStepsResponse{WorkflowSteps: steps})
+	return steps
+}
+
+func FromHTTPRequestToUpdateWorkflowStepRequestEntity(c fiber.Ctx) *entity.UpdateWorkflowStepRequest {
+	workflowID := monoflake.IDFromBase62(c.Params("id")).Int64()
+	id := monoflake.IDFromBase62(c.Params("stepID")).Int64()
+	if workflowID == 0 || id == 0 {
+		return nil
+	}
+	var payload view.UpdateWorkflowStepRequest
+	if err := json.Unmarshal(c.BodyRaw(), &payload); err != nil {
+		return nil
+	}
+	rq := &entity.UpdateWorkflowStepRequest{
+		ID:               id,
+		WorkflowID:       workflowID,
+		Title:            payload.Title,
+		Body:             payload.Body,
+		Assignee:         payload.Assignee,
+		AllowAllCommands: payload.AllowAllCommands,
+	}
+	if payload.Title != nil && *payload.Title == "" || payload.Assignee != nil && *payload.Assignee == "" {
+		return nil
+	}
+	// An id that does not read as one is refused, not taken for none: only an
+	// empty emit event means none.
+	if v := payload.WorkspaceID; v != nil {
+		workspaceID := monoflake.IDFromBase62(*v).Int64()
+		if workspaceID == 0 {
+			return nil
+		}
+		rq.WorkspaceID = &workspaceID
+	}
+	if v := payload.EmitEventID; v != nil {
+		emitEventID := monoflake.IDFromBase62(*v).Int64()
+		if *v != "" && emitEventID == 0 {
+			return nil
+		}
+		rq.EmitEventID = &emitEventID
+	}
+	return rq
+}
+
+func FromUpdateWorkflowStepResponseEntityToHTTPResponse(rs *entity.UpdateWorkflowStepResponse) []byte {
+	payload, _ := json.Marshal(view.UpdateWorkflowStepResponse{WorkflowStep: fromEntityWorkflowStepToView(rs.WorkflowStep)})
 	return payload
 }
 
@@ -190,7 +246,7 @@ func FromHTTPRequestToGetWorkflowTextRequestEntity(c fiber.Ctx) *entity.GetWorkf
 }
 
 func FromGetWorkflowTextResponseEntityToHTTPResponse(rs *entity.GetWorkflowTextResponse) []byte {
-	payload, _ := json.Marshal(view.GetWorkflowTextResponse{Text: rs.Text})
+	payload, _ := json.Marshal(view.GetWorkflowTextResponse{Text: rs.Text, Version: rs.Version})
 	return payload
 }
 
@@ -203,13 +259,22 @@ func FromHTTPRequestToReplaceWorkflowFromTextRequestEntity(c fiber.Ctx) *entity.
 	if err := json.Unmarshal(c.BodyRaw(), &payload); err != nil {
 		return nil
 	}
-	return &entity.ReplaceWorkflowFromTextRequest{ID: id, Text: payload.Text}
+	return &entity.ReplaceWorkflowFromTextRequest{ID: id, Text: payload.Text, Version: payload.Version}
 }
 
 func FromReplaceWorkflowFromTextResponseEntityToHTTPResponse(rs *entity.ReplaceWorkflowFromTextResponse) []byte {
 	payload, _ := json.Marshal(view.ReplaceWorkflowFromTextResponse{
 		Workflow:  fromEntityWorkflowToView(rs.Workflow),
 		StepCount: rs.StepCount,
+	})
+	return payload
+}
+
+// FromWorkflowChangedToHTTPResponse refuses a text save over a changed
+// workflow, with what it now reads.
+func FromWorkflowChangedToHTTPResponse(message, text, version string) []byte {
+	payload, _ := json.Marshal(view.WorkflowTextConflictResponse{
+		Error: view.WorkflowTextError{Message: message}, Text: text, Version: version,
 	})
 	return payload
 }

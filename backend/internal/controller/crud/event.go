@@ -283,15 +283,17 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 		return nil, fmt.Errorf("invalid userID")
 	}
 
-	if req.Title == "" {
+	if req.Title == "" && !req.Keep.Title {
 		return nil, fmt.Errorf("title is required")
 	}
 
-	// The stored trigger, for the event it belongs to.
+	// The stored trigger, for the event it belongs to and what the request
+	// leaves alone.
 	prev, err := c.repository.GetEventTrigger(ctx, req.ID, uid)
 	if err != nil {
 		return nil, err
 	}
+	req = keptTrigger(req, prev)
 	t := targetTrigger(model.EventTrigger{
 		ID:               req.ID,
 		UserID:           uid,
@@ -344,6 +346,26 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 	}
 	e.Msg("event trigger changed")
 	return &entity.UpdateEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(updated)}, nil
+}
+
+// keptTrigger is an update with what it leaves alone filled in as stored.
+// Allow-all was given for a workspace and an agent's task: one not named is not
+// carried to another of either.
+func keptTrigger(req entity.UpdateEventTriggerRequest, prev model.EventTrigger) entity.UpdateEventTriggerRequest {
+	keep := req.Keep
+	moved := !keep.Place && (req.WorkspaceID != prev.WorkspaceID || req.TargetKind != prev.TargetKind || req.TargetID != prev.TargetID)
+	reassigned := !keep.Assignee && req.Assignee != prev.Assignee
+	if keep.Place {
+		req.WorkspaceID, req.TargetKind, req.TargetID = prev.WorkspaceID, prev.TargetKind, prev.TargetID
+	}
+	setUnless(!keep.Title, &req.Title, prev.Title)
+	setUnless(!keep.Body, &req.Body, prev.Body)
+	setUnless(!keep.Assignee, &req.Assignee, prev.Assignee)
+	setUnless(!keep.CronSchedule, &req.CronSchedule, prev.CronSchedule)
+	// A target takes none, so a move into one does not carry it over.
+	setUnless(!keep.EmitEventID || req.TargetKind != "", &req.EmitEventID, prev.EmitEventID)
+	setUnless(!keep.AllowAllCommands, &req.AllowAllCommands, prev.AllowAllCommands && !moved && !reassigned)
+	return req
 }
 
 // changedTrigger names what differs between a trigger as stored and as asked

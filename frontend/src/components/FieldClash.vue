@@ -14,10 +14,12 @@ import { COMPACT_SECONDARY_BUTTON, HELP } from '../utils/formStyles'
 defineProps({
   saved: { type: String, required: true },
   mine: { type: String, required: true },
+  // A whole document rather than a line: monospaced, and more of it shown.
+  code: Boolean,
 })
 defineEmits(['keep-mine', 'use-saved'])
 
-const VALUE = 'mt-0.5 max-h-24 overflow-y-auto custom-scrollbar whitespace-pre-wrap break-words text-xs font-medium text-gray-900 dark:text-zinc-100'
+const VALUE = 'mt-0.5 overflow-y-auto custom-scrollbar whitespace-pre-wrap break-words text-xs font-medium text-gray-900 dark:text-zinc-100'
 </script>
 
 <template>
@@ -27,11 +29,11 @@ const VALUE = 'mt-0.5 max-h-24 overflow-y-auto custom-scrollbar whitespace-pre-w
     <dl class="grid grid-cols-1 sm:grid-cols-2 gap-2">
       <div class="min-w-0">
         <dt :class="HELP">Saved now</dt>
-        <dd :class="VALUE">{{ saved || 'Empty' }}</dd>
+        <dd :class="[VALUE, code ? 'max-h-64 font-mono' : 'max-h-24']">{{ saved || 'Empty' }}</dd>
       </div>
       <div class="min-w-0">
         <dt :class="HELP">Yours, not saved</dt>
-        <dd :class="VALUE">{{ mine || 'Empty' }}</dd>
+        <dd :class="[VALUE, code ? 'max-h-64 font-mono' : 'max-h-24']">{{ mine || 'Empty' }}</dd>
       </div>
     </dl>
     <div class="flex flex-wrap gap-2">

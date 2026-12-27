@@ -13,6 +13,9 @@
  * subject, through {{EVENT_SUBJECT}}, which a hook sets, such as
  * "Jira issue ABC-1234". A target's work has no assignee, YOLO mode or event
  * to fire, so a target hides them.
+ *
+ * A trigger left open may have changed since: with `read`, a save reads it
+ * again and sends only what was changed here.
  */
 import { computed, nextTick, onMounted, reactive, ref, useId } from 'vue'
 import { insertAtCursor } from '../utils/insertAtCursor'
@@ -23,6 +26,10 @@ import FormField from './FormField.vue'
 import ModalShell from './ModalShell.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import TriggerTargetPicker from './TriggerTargetPicker.vue'
+import FieldClash from './FieldClash.vue'
+import { useChangedElsewhere } from '../composables/useChangedElsewhere'
+import { useToasts } from '../composables/useToasts'
+import { whileSaving } from '../utils/whileSaving'
 import { article, capital, parseTarget, targetValue } from '../utils/triggerTargets'
 
 const props = defineProps({
@@ -32,9 +39,12 @@ const props = defineProps({
   // The events the task may fire once completed: every other event.
   events: { type: Array, default: () => [] },
   trigger: { type: Object, default: null },
+  // The trigger as saved now: resolves `{ trigger, keeps }`, the trigger null
+  // once deleted, keeps true of a server that keeps what an update leaves out.
+  read: { type: Function, default: null },
   busy: Boolean,
 })
-const emit = defineEmits(['submit', 'cancel'])
+const emit = defineEmits(['submit', 'cancel', 'unchanged', 'gone'])
 
 const PAYLOAD = '{{EVENT_PAYLOAD}}'
 const FAQ = '{{EVENT_FAQ}}'
@@ -53,15 +63,21 @@ const YOLO = [
 ]
 
 const editing = computed(() => !!props.trigger)
-const form = reactive({
-  target: targetValue(props.trigger),
-  title: props.trigger?.title ?? '',
-  body: props.trigger?.body ?? '',
+const fieldsOf = (trigger) => ({
+  target: targetValue(trigger),
+  title: trigger?.title ?? '',
+  body: trigger?.body ?? '',
   // A target's trigger stores no assignee: switched to a workspace, it is an agent's.
-  assignee: props.trigger?.assignee || 'agent',
-  allowAllCommands: !!props.trigger?.allowAllCommands,
-  emitEventId: props.trigger?.emitEventId ?? '',
+  assignee: trigger?.assignee || 'agent',
+  allowAllCommands: !!trigger?.allowAllCommands,
+  emitEventId: trigger?.emitEventId ?? '',
 })
+const opened = fieldsOf(props.trigger)
+const form = reactive({ ...opened })
+const { clashes, changes, keepMine, useSaved } = useChangedElsewhere(form)
+const { notifyError } = useToasts()
+const reading = ref(false)
+const sending = computed(() => props.busy || reading.value)
 const errors = reactive({ target: '', title: '' })
 const formEl = ref(null)
 const bodyEl = ref(null)
@@ -110,19 +126,12 @@ function validate() {
   return !errors.target && !errors.title
 }
 
-async function submit() {
-  if (props.busy) return
-  if (!validate()) {
-    await nextTick()
-    focusFirstInvalid(formEl.value)
-    return
-  }
+// Everything the form says, as a new trigger, or a server that keeps nothing,
+// takes it.
+function whole(cronSchedule) {
   const { kind, id } = parseTarget(form.target)
-  if (kind) {
-    emit('submit', { targetKind: kind, targetId: id, title: form.title.trim(), body: form.body })
-    return
-  }
-  emit('submit', {
+  if (kind) return { targetKind: kind, targetId: id, title: form.title.trim(), body: form.body }
+  return {
     workspaceId: id,
     title: form.title.trim(),
     body: form.body,
@@ -130,10 +139,73 @@ async function submit() {
     // Only an agent runs commands.
     allowAllCommands: form.assignee === 'agent' && form.allowAllCommands,
     // Kept as it was: this form does not schedule.
-    cronSchedule: props.trigger?.cronSchedule ?? '',
+    cronSchedule,
     emitEventId: form.emitEventId,
-  })
+  }
 }
+
+// Only the fields changed here. How it runs goes with a move.
+function part(changed) {
+  const all = whole()
+  const has = (key) => changed.includes(key)
+  const payload = { keepOmitted: true }
+  if (has('title')) payload.title = all.title
+  if (has('body')) payload.body = all.body
+  if (all.targetKind) {
+    if (has('target')) Object.assign(payload, { targetKind: all.targetKind, targetId: all.targetId })
+    return payload
+  }
+  if (has('target')) payload.workspaceId = all.workspaceId
+  if (has('target') || has('assignee')) payload.assignee = all.assignee
+  if (has('target') || has('assignee') || has('allowAllCommands')) payload.allowAllCommands = all.allowAllCommands
+  if (has('emitEventId')) payload.emitEventId = all.emitEventId
+  return payload
+}
+
+async function sendChanges() {
+  reading.value = true
+  try {
+    const { trigger, keeps } = await whileSaving(props.read())
+    if (!trigger) return emit('gone')
+    // Allow-all and the place it applies to are asked about together: one
+    // changed here never takes the other's change along unseen.
+    const held = []
+    if (form.allowAllCommands && !opened.allowAllCommands) held.push('target')
+    if (form.target !== opened.target) held.push('allowAllCommands')
+    const changed = changes(fieldsOf(trigger), held)
+    if (!changed) {
+      await nextTick()
+      formEl.value.querySelector('[role="status"][tabindex="-1"]').focus()
+    } else if (!changed.length) emit('unchanged')
+    else emit('submit', keeps ? part(changed) : whole(trigger.cronSchedule ?? ''))
+  } catch (e) {
+    notifyError(e.message)
+  } finally {
+    reading.value = false
+  }
+}
+
+async function submit() {
+  if (sending.value) return
+  if (!validate()) {
+    await nextTick()
+    focusFirstInvalid(formEl.value)
+    return
+  }
+  if (props.trigger && props.read) return sendChanges()
+  emit('submit', whole(props.trigger?.cronSchedule ?? ''))
+}
+
+// A place or an event by its name, for the two sides of a clash.
+function placeName(value) {
+  const { kind, id } = parseTarget(value)
+  if (!kind) return props.workspaces.find((ws) => ws.id === id)?.name ?? 'Another workspace'
+  const found = props.sources.find((s) => s.kind === kind)
+  const target = found?.groups?.flatMap((g) => g.targets).find((t) => t.id === id)
+  return target?.name ?? found?.label ?? kind
+}
+const eventName = (id) => (id ? props.events.find((ev) => ev.id === id)?.name ?? 'Another event' : 'No event')
+const onOff = (on) => (on ? 'On' : 'Off')
 
 // Esc is the dialog's own, and closes it.
 function onKeydown(event) {
@@ -156,6 +228,9 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
           :description="targetHelp">
           <TriggerTargetPicker v-model="form.target" :id="f.id" :described-by="f.describedBy" :invalid="f.invalid"
             :workspaces="workspaces" :sources="sources" @update:model-value="errors.target = ''" />
+          <div v-if="'target' in clashes" data-test="conflict-target">
+            <FieldClash :saved="placeName(clashes.target)" :mine="placeName(form.target)" @keep-mine="keepMine('target')" @use-saved="useSaved('target')" />
+          </div>
         </FormField>
 
         <FormField :label="`${capital(noun)} title`" required :error="errors.title">
@@ -176,6 +251,9 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
               autocomplete="off" placeholder="Review the latest deploy"
               :aria-describedby="f.describedBy" :aria-invalid="f.invalid" :class="fieldClass(f.invalid)"
               @input="errors.title = ''" />
+            <div v-if="'title' in clashes" data-test="conflict-title">
+              <FieldClash :saved="clashes.title" :mine="form.title" @keep-mine="keepMine('title')" @use-saved="useSaved('title')" />
+            </div>
           </template>
         </FormField>
       </div>
@@ -196,6 +274,9 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
             :aria-describedby="`${f.id}-variables`"
             placeholder="Look into the failed deploy below and open a fix.&#10;&#10;{{EVENT_PAYLOAD}}"
             class="block w-full px-3 py-2.5 bg-transparent text-sm leading-relaxed text-gray-900 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-zinc-600 outline-none resize-y min-h-[8rem] rounded-b-lg custom-scrollbar"></textarea>
+        </div>
+        <div v-if="'body' in clashes" data-test="conflict-body">
+          <FieldClash :saved="clashes.body" :mine="form.body" @keep-mine="keepMine('body')" @use-saved="useSaved('body')" />
         </div>
         <p :id="`${f.id}-variables`" :class="HELP" class="mt-1.5">
           <code class="font-mono text-gray-700 dark:text-zinc-300">{{ PAYLOAD }}</code> becomes what the publisher sent with the event,
@@ -222,6 +303,9 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
             <legend :class="LABEL" class="mb-1.5">YOLO mode</legend>
             <SegmentedControl v-model="form.allowAllCommands" uppercase :options="YOLO" />
             <p :id="`${yoloId}-description`" :class="HELP" class="mt-1.5 max-w-xs">The agent runs every command without asking you first.</p>
+            <div v-if="'allowAllCommands' in clashes" data-test="conflict-allowAllCommands" class="max-w-xs">
+              <FieldClash :saved="onOff(clashes.allowAllCommands)" :mine="onOff(form.allowAllCommands)" @keep-mine="keepMine('allowAllCommands')" @use-saved="useSaved('allowAllCommands')" />
+            </div>
           </fieldset>
           <FormField v-if="events.length" v-slot="f" class="flex-1 min-w-[16rem]" label="When the task is completed, fire"
             description="Its agent publishes this event before completing the task, so another workspace can pick up from there.">
@@ -229,6 +313,9 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
               <option value="">No event</option>
               <option v-for="ev in events" :key="ev.id" :value="ev.id">{{ ev.name }}</option>
             </select>
+            <div v-if="'emitEventId' in clashes" data-test="conflict-emitEventId">
+              <FieldClash :saved="eventName(clashes.emitEventId)" :mine="eventName(form.emitEventId)" @keep-mine="keepMine('emitEventId')" @use-saved="useSaved('emitEventId')" />
+            </div>
           </FormField>
         </div>
         <p v-if="form.assignee === 'agent' && form.allowAllCommands" data-test="trigger-yolo-warning"
@@ -243,9 +330,9 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
     <template #footer>
       <span class="hidden sm:inline text-[10px] font-medium text-gray-400 dark:text-zinc-500 mr-auto">{{ keys }} to save · Esc to cancel</span>
       <button type="button" data-test="trigger-cancel" :class="CANCEL_BUTTON" @click="emit('cancel')">Cancel</button>
-      <button type="submit" data-test="trigger-submit" :disabled="busy" :class="PRIMARY_BUTTON">
-        <svg v-if="busy" class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 12a8 8 0 018-8v8H4z" /></svg>
-        {{ editing ? (busy ? 'Saving…' : 'Save trigger') : (busy ? 'Creating…' : 'Create trigger') }}
+      <button type="submit" data-test="trigger-submit" :disabled="sending" :class="PRIMARY_BUTTON">
+        <svg v-if="sending" class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 12a8 8 0 018-8v8H4z" /></svg>
+        {{ editing ? (sending ? 'Saving…' : 'Save trigger') : (sending ? 'Creating…' : 'Create trigger') }}
       </button>
     </template>
   </ModalShell>

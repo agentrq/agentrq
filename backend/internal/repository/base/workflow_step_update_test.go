@@ -1,0 +1,115 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package base
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"gorm.io/datatypes"
+	"gorm.io/gorm"
+)
+
+var errStale = errors.New("stale")
+
+func stepSeed(t *testing.T) (*gorm.DB, Repository) {
+	db, repo := crudDB(t)
+	mustCreate(t, db,
+		&model.Workspace{ID: crudWS, UserID: crudUser, Name: "ws", NotificationSettings: datatypes.JSON(`{"a":true}`)},
+		&model.Workflow{ID: 3, UserID: crudUser, Name: "wf", StartEventID: 1},
+		&model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 3, EventID: 1, WorkspaceID: crudWS, Title: "one", AllowAllCommands: true},
+	)
+	return db, repo
+}
+
+func TestRepository_WorkflowWritesOnlyWhatIsThere(t *testing.T) {
+	ctx := context.Background()
+	_, repo := stepSeed(t)
+
+	if _, err := repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 5, UserID: crudOther, WorkflowID: 3}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a step into another account's workflow: %v", err)
+	}
+	if _, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 99, UserID: crudUser, WorkflowID: 3}, "Title"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an update of a step that is gone: %v", err)
+	}
+	if _, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 99}, "Title"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an update in a workflow that is gone: %v", err)
+	}
+	got, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 3, Title: "two"}, "Title")
+	if err != nil || got.Title != "two" || got.WorkspaceID != crudWS || !got.AllowAllCommands {
+		t.Errorf("a new title: %+v, %v", got, err)
+	}
+	// A move from where it is now takes no allow-all along.
+	got, err = repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 3, WorkspaceID: crudWS + 1}, "WorkspaceID")
+	if err != nil || got.WorkspaceID != crudWS+1 || got.AllowAllCommands {
+		t.Errorf("a move: %+v, %v", got, err)
+	}
+
+	if _, err := repo.ReplaceWorkflow(ctx, model.Workflow{ID: 99, UserID: crudUser}, nil, nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a replace of a workflow that is gone: %v", err)
+	}
+	_, err = repo.ReplaceWorkflow(ctx, model.Workflow{ID: 3, UserID: crudUser, Name: "new"}, nil, func(now model.Workflow, was []model.WorkflowStep) error {
+		if now.Name != "wf" || len(was) != 1 || was[0].ID != 4 {
+			t.Errorf("the check saw %+v and %+v", now, was)
+		}
+		return errStale
+	})
+	if !errors.Is(err, errStale) {
+		t.Errorf("a refused replace: %v", err)
+	}
+	if steps, _ := repo.ListWorkflowStepsByWorkflow(ctx, 3, crudUser); len(steps) != 1 {
+		t.Errorf("a refused replace left %d steps", len(steps))
+	}
+
+	ws, err := repo.UpdateWorkspaceNotifications(ctx, model.Workspace{ID: crudWS, UserID: crudUser, Name: "renamed"}, func(stored datatypes.JSON) datatypes.JSON {
+		if string(stored) != `{"a":true}` {
+			t.Errorf("merged from %s", stored)
+		}
+		return datatypes.JSON(`{"b":true}`)
+	}, "Name", "NotificationSettings")
+	if err != nil || ws.Name != "renamed" || string(ws.NotificationSettings) != `{"b":true}` {
+		t.Errorf("notifications: %+v, %v", ws, err)
+	}
+}
+
+func TestRepository_WorkflowWrites_StatementFailures(t *testing.T) {
+	ctx := context.Background()
+	step := model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 3, Title: "two"}
+	replace := func(r Repository) error {
+		_, err := r.ReplaceWorkflow(ctx, model.Workflow{ID: 3, UserID: crudUser}, []model.WorkflowStep{{ID: 9, UserID: crudUser, WorkflowID: 3}},
+			func(model.Workflow, []model.WorkflowStep) error { return nil })
+		return err
+	}
+	update := func(r Repository) error {
+		_, err := r.UpdateWorkflowStep(ctx, step, "Title")
+		return err
+	}
+	notify := func(r Repository) error {
+		_, err := r.UpdateWorkspaceNotifications(ctx, model.Workspace{ID: crudWS, UserID: crudUser}, func(s datatypes.JSON) datatypes.JSON { return s }, "NotificationSettings")
+		return err
+	}
+	for _, tc := range []struct {
+		name, kind, table string
+		call              func(Repository) error
+	}{
+		{"update step: workflow", "query", "workflows", update},
+		{"update step: read", "query", "workflow_steps", update},
+		{"update step: write", "update", "workflow_steps", update},
+		{"replace: workflow", "query", "workflows", replace},
+		{"replace: steps read", "query", "workflow_steps", replace},
+		{"replace: delete", "delete", "workflow_steps", replace},
+		{"replace: workflow write", "update", "workflows", replace},
+		{"notifications: lock", "query", "workspaces", notify},
+		{"notifications: write", "update", "workspaces", notify},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, repo := stepSeed(t)
+			failOn(t, db, tc.kind, tc.table)
+			wantInjected(t, tc.name, tc.call(repo))
+		})
+	}
+}
