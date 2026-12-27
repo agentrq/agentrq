@@ -21,6 +21,7 @@ type delivery struct {
 	content     string
 	attachments []agentlink.Attachment
 	messages    []int64 // the person's messages it holds
+	handOver    string  // the status its task was handed over with; "" for no hand-over
 	seq         uint64
 	at          time.Time // when it was handed over
 	restart     bool

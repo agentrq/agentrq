@@ -4,7 +4,10 @@
 
 package agentlink
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestSelectable(t *testing.T) {
 	if (ModelsSnapshot{CanSet: true}).Selectable() || (EffortSnapshot{CanSet: true}).Selectable() {
@@ -79,5 +82,14 @@ func TestSameCall(t *testing.T) {
 		if change(&q); p.SameCall(q) {
 			t.Errorf("another %s is taken for the same call", name)
 		}
+	}
+}
+
+func TestHandOverOf(t *testing.T) {
+	if got := HandOverOf(context.Background()); got != "" {
+		t.Errorf("unmarked: %q", got)
+	}
+	if got := HandOverOf(WithHandOver(context.Background(), "notstarted")); got != "notstarted" {
+		t.Errorf("marked: %q", got)
 	}
 }

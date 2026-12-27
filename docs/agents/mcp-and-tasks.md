@@ -307,6 +307,12 @@ for `StartPoller`'s next tick. Both must call `PrepareTerminalForTask` before
 `SendChannelNotification`, exactly like the poller does — clear after, and the
 clear wipes the task text the agent was just handed.
 
+**A task not yet started is handed to a connection once**
+(`mcp/task_handover.go`): a second copy waits in the agent's queue and runs as a
+turn of its own. Mark every such push with `agentlink.WithHandOver`. Only a link
+holding it, or an MCP stream that answered a ping after it, has it; anything less
+certain is given it again, or the task is lost.
+
 **A pending task must never be able to hide the ones behind it.** The handler
 holds a push back only when the agent is already running a task — an agent
 works on one task at a time — never because another task is merely queued,

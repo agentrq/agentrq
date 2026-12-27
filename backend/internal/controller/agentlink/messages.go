@@ -20,6 +20,20 @@ func MessagesOf(ctx context.Context) []int64 {
 	return ids
 }
 
+type handOverKey struct{}
+
+// WithHandOver marks what is delivered under ctx as a task being handed over,
+// with the status it has as it is.
+func WithHandOver(ctx context.Context, status string) context.Context {
+	return context.WithValue(ctx, handOverKey{}, status)
+}
+
+// HandOverOf is the status WithHandOver gave ctx, "" for anything else.
+func HandOverOf(ctx context.Context) string {
+	status, _ := ctx.Value(handOverKey{}).(string)
+	return status
+}
+
 type typedKey struct{}
 
 // WithTyped gives what is delivered under ctx as the person typed it, for an

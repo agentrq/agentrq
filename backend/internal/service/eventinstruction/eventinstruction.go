@@ -11,7 +11,10 @@
 // sees the same contract however its task was created.
 package eventinstruction
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Params describes the publish a task should perform when it finishes.
 type Params struct {
@@ -42,6 +45,12 @@ type Params struct {
 // Arguments are ordered fixed-then-free: name and taskId are copied verbatim,
 // so they come first and are done with, leaving payload and faq — the only
 // parts the agent actually composes — at the end where it can write freely
+// opening is how every instruction Build writes begins.
+const opening = "[On completion, before marking this task completed: call workspace {action: \"publishEvent\", payload: "
+
+// In reports whether a task's body already carries the instruction.
+func In(body string) bool { return strings.Contains(body, opening) }
+
 // without having to step back over values it must not alter.
 func Build(p Params) string {
 	if p.EventName == "" {
@@ -57,7 +66,7 @@ func Build(p Params) string {
 	// The call above lists every argument to pass, so arguments it omits need no
 	// mention: spelling out what not to send would only name the thing the agent
 	// should never have been thinking about.
-	s := fmt.Sprintf("\n\n[On completion, before marking this task completed: call workspace {action: \"publishEvent\", payload: {%s}}]", args)
+	s := fmt.Sprintf("\n\n"+opening+"{%s}}]", args)
 	s += "\nCopy name and taskId exactly as written above — taskId is what tells the server which run this continues."
 	s += "\nWrite the payload yourself. faq is optional: question/answer pairs covering what subscribers are likely to ask —" +
 		" tasks triggered by this event can render both."

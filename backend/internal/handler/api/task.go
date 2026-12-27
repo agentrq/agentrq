@@ -230,12 +230,11 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 	// to read the task on a clean context, and clearing after it has
 	// already been handed the task would throw the task away.
 	//
-	// Nothing records the push. The poller goes on offering the task
-	// until the agent moves it to ongoing, which is what makes a push
-	// made while nothing was attached recoverable. The clear is the
-	// half that must not repeat, and prepareTerminalFor remembers it.
+	// Marked as a hand-over, so a connection that has it is not given it
+	// again. One made while nothing was attached reaches nobody, and the
+	// poller offers the task later.
 	srv.PrepareTerminalForTask(ctx, t.ID, t.ClearContext)
-	srv.SendChannelNotification(ctx, t.ID, content, t.Attachments...)
+	srv.SendChannelNotification(agentlink.WithHandOver(ctx, t.Status), t.ID, content, t.Attachments...)
 }
 
 func (h *handler) listTasks() fiber.Handler {
@@ -689,11 +688,10 @@ func (h *handler) updateTaskAssignee() fiber.Handler {
 			// With the workspace's notes: a task reassigned while ongoing is
 			// read back without them, so this push is the agent's only copy.
 			content := srv.AgentTaskBody(ctx, rs.Task.ID, rs.Task.AgentNoteID, reassignedTaskContent(rs.Task))
-			// Same reasoning as the immediate push in createTask: clear before
-			// pushing, and leave the push itself unrecorded so StartPoller goes
-			// on offering the task until the agent takes it.
+			// As the immediate push in createTask: clear before pushing, and
+			// mark it as a hand-over.
 			srv.PrepareTerminalForTask(ctx, rs.Task.ID, rs.Task.ClearContext)
-			srv.SendChannelNotification(ctx, rs.Task.ID, content)
+			srv.SendChannelNotification(agentlink.WithHandOver(ctx, rs.Task.Status), rs.Task.ID, content)
 		}
 
 		c.Status(http.StatusOK)

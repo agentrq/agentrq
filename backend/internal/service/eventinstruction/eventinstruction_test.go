@@ -85,3 +85,12 @@ func TestBuildWithoutEventReturnsNothing(t *testing.T) {
 		t.Errorf("expected empty string, got: %s", got)
 	}
 }
+
+func TestInFindsWhatBuildWrites(t *testing.T) {
+	if !In("do it" + Build(Params{EventName: "built"})) {
+		t.Error("not found in its own instruction")
+	}
+	if In("call publishEvent when done") {
+		t.Error("found in a body that only mentions it")
+	}
+}
