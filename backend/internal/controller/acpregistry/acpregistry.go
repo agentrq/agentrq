@@ -160,7 +160,8 @@ func (c *Catalogue) refresh(ctx context.Context, done chan struct{}) {
 	}
 	c.inflight = nil
 	c.mu.Unlock()
-	close(done)
+	// Once the line below is written: whoever waited may read the log.
+	defer close(done)
 
 	if err != nil {
 		// Its path may hold a secret, and the request's error quotes it.
