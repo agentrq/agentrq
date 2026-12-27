@@ -802,3 +802,16 @@ func TestIsMissingScope(t *testing.T) {
 		}
 	}
 }
+
+// A Slack that takes a refusal and never answers holds nobody for good.
+func TestAPrivateRefusalSlackNeverAnswersGivesUp(t *testing.T) {
+	held := make(chan struct{})
+	newFakeSlackAPI(t, map[string]func(url.Values) string{"chat.postEphemeral": func(url.Values) string { <-held; return `{"ok":true}` }})
+	t.Cleanup(func() { close(held) }) // before the server closes, which waits for it
+	orig := postTimeout
+	postTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { postTimeout = orig })
+	if err := New(enabledCfg).PostEphemeral(context.Background(), "xoxb", "C1", "U9", "1.1", "no"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+}

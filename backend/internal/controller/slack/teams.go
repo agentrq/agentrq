@@ -142,7 +142,7 @@ func (c *controller) learnTeam(ctx context.Context, link *model.SlackWorkspaceLi
 		link.TeamID = team
 	}
 	link.EnterpriseID = &organisation
-	return c.repo.SetSlackWorkspaceTeam(ctx, link.WorkspaceID, link.TeamID, organisation)
+	return c.repo.SetSlackWorkspaceTeam(ctx, link.WorkspaceID, link.AccessToken, link.TeamID, organisation)
 }
 
 // claimChannel saves the channel for link's workspace, false when another

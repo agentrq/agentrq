@@ -31,6 +31,10 @@ const responseHost = "hooks.slack.com"
 // respondTimeout is how long that answer may take; Slack's URL needs no token.
 const respondTimeout = 10 * time.Second
 
+// postTimeout bounds a post: Slack's client has no limit of its own, and one
+// that never answers would hold its caller for good.
+var postTimeout = 10 * time.Second
+
 const (
 	errResponseURL err = "slack: not a response URL of Slack's"
 	errDisabled    err = "slack: service disabled"
@@ -240,6 +244,8 @@ func (s *service) PostEphemeral(ctx context.Context, token, channelID, userID, t
 	if !s.IsEnabled() {
 		return errDisabled
 	}
+	ctx, cancel := context.WithTimeout(ctx, postTimeout)
+	defer cancel()
 	_, err := slackapi.New(token).PostEphemeralContext(ctx, channelID, userID,
 		slackapi.MsgOptionText(text, false), slackapi.MsgOptionTS(threadTS))
 	if err != nil {

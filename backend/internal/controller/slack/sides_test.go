@@ -213,7 +213,7 @@ func TestOwnSideLearnsTheLinksTeam(t *testing.T) {
 		f := newFlowFixture(t)
 		f.slack.team, f.slack.teamErr, f.slack.orgTeams = tc.slackSay, tc.err, []string{"T7"}
 		if tc.err == nil {
-			f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), tc.slackSay, tc.slackSay).Return(nil)
+			f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), gomock.Any(), tc.slackSay, tc.slackSay).Return(nil)
 		}
 		if got := f.controller().sideRefusal(context.Background(), unknown(t, tc.link), "xoxb", "C1", "T7", new(true)); got != tc.want {
 			t.Errorf("%s: %q", tc.name, got)
@@ -226,7 +226,7 @@ func TestOwnSideLearnsTheLinksTeam(t *testing.T) {
 func TestOwnSideLearnsTheTeamBeforeReadingTheChannel(t *testing.T) {
 	f := newFlowFixture(t)
 	f.slack.team, f.slack.sharedOutsideErr = "T7", errMissingScope
-	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), "T7", "T7").Return(nil)
+	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), gomock.Any(), "T7", "T7").Return(nil)
 	l := teamLink(t, 42, "")
 	l.EnterpriseID = nil
 	if got := f.controller().sideRefusal(context.Background(), l, "xoxb", "C1", "T7", nil); got != "" {

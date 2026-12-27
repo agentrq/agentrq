@@ -116,7 +116,7 @@ func TestHandleSlashCommandLearnsTheTeam(t *testing.T) {
 				link.AccessToken = ""
 			}
 			f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return([]model.SlackChannelLink{{UserID: 100, SlackWorkspaceLink: link}}, nil)
-			f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), tc.team, tc.team).Return(tc.setErr).MaxTimes(1)
+			f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), gomock.Any(), tc.team, tc.team).Return(tc.setErr).MaxTimes(1)
 			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil).MaxTimes(1)
 			msg, _, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", Text: "ship", TeamID: "T1", EnterpriseID: "E1"})
 			if err != nil || made != tc.wantTask || !strings.Contains(msg, tc.says) {
@@ -307,8 +307,8 @@ func TestSetWorkspaceChannelLearnsTheOrganisation(t *testing.T) {
 		f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C9").Return([]model.SlackChannelLink{{UserID: 8, SlackWorkspaceLink: teamLink(t, 7, "T2")}}, nil),
 		f.repo.EXPECT().ClaimSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(true, nil),
 	)
-	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), "T1", "E1").Return(nil)
-	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(7), "T2", "E1").Return(nil)
+	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), gomock.Any(), "T1", "E1").Return(nil)
+	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(7), gomock.Any(), "T2", "E1").Return(nil)
 	if err := f.controller().SetWorkspaceChannel(context.Background(), req); err != nil {
 		t.Errorf("err = %v", err)
 	}
