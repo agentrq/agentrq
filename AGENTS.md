@@ -195,7 +195,8 @@ area they belong to — while adding a route, or a single API call.
   `loadShell`, its end in `stopShell` (`App.vue`): one started on mount also
   runs on the login page. `test/shellRequests.test.js` counts the requests.
 - **A form left open sends only what was changed in it**, never the whole of
-  what it loaded, or Save puts back what changed elsewhere. A workspace setting
+  what it loaded, or Save puts back what changed elsewhere
+  (`useChangedElsewhere` does this for a form). A workspace setting
   goes in `settingsForm` and, as a pointer, in `view.WorkspaceChanges`; a
   server that sends no `updatesKeepOmitted` empties what it is not sent.
 - **Never introduce an absolute API URL in the frontend.** It addresses the API
