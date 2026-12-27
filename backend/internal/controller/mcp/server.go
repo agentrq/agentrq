@@ -160,6 +160,8 @@ type WorkspaceServer struct {
 	confirmingMu         sync.Mutex
 	confirming           map[string]*confirming // by session id
 	handOverMu           sync.Mutex             // one hand-over at a time, or two would give a message twice
+	handOverAge          time.Duration          // handOverAge; set with waiting, as is the next
+	confirmTimeout       time.Duration          // sessionPingTimeout
 	bus                  *eventbus.Bus
 	idgen                idgen.Service
 	storage              storage.Service

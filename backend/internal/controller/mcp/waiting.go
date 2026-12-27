@@ -40,11 +40,13 @@ type WaitingMessages interface {
 
 // SetWaitingMessages gives the server where messages wait. Called before the
 // server is handed out, never after.
-func (ps *WorkspaceServer) SetWaitingMessages(w WaitingMessages) { ps.waiting = w }
+func (ps *WorkspaceServer) SetWaitingMessages(w WaitingMessages) {
+	ps.waiting, ps.handOverAge, ps.confirmTimeout = w, handOverAge, sessionPingTimeout
+}
 
 // handOverAge is how old a message is before it is handed over: the request
-// that stored a newer one is about to push it. A test may shorten it.
-var handOverAge = 2 * time.Second
+// that stored a newer one is about to push it.
+const handOverAge = 2 * time.Second
 
 // sent is a push that a client has not been seen to have yet.
 type sent struct {
@@ -97,7 +99,7 @@ func (ps *WorkspaceServer) confirmAll(sess *mcp.ServerSession, c *confirming) {
 		asked := c.asked
 		ps.confirmingMu.Unlock()
 
-		ctx, cancel := context.WithTimeout(context.Background(), sessionPingTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), ps.confirmTimeout)
 		// A client that never answers has what was written to it, or it would
 		// be given every message for ever.
 		has := sess.Reached(ctx) || !sess.Answered()
@@ -178,7 +180,7 @@ func (ps *WorkspaceServer) handOverOnStream(sessID string) {
 	for sess := range ps.mcpServer.Sessions() {
 		if sess.ID() == sessID && !sess.Answered() {
 			recovery.Go("mcp: asking a new client", func() {
-				ctx, cancel := context.WithTimeout(context.Background(), sessionPingTimeout)
+				ctx, cancel := context.WithTimeout(context.Background(), ps.confirmTimeout)
 				defer cancel()
 				sess.Reached(ctx)
 			})
@@ -193,7 +195,7 @@ func (ps *WorkspaceServer) handOverSoon() {
 	if ps.waiting == nil {
 		return
 	}
-	time.AfterFunc(handOverAge, func() {
+	time.AfterFunc(ps.handOverAge, func() {
 		defer recovery.Log("mcp: handing over waiting messages")
 		ctx := context.Background()
 		tasks, err := ps.waiting.Tasks(ctx)
@@ -240,7 +242,7 @@ func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task) {
 		return
 	}
 	messages = slices.DeleteFunc(messages, func(m entity.Message) bool {
-		return time.Since(m.CreatedAt) < handOverAge || ps.onItsWay(m.ID)
+		return time.Since(m.CreatedAt) < ps.handOverAge || ps.onItsWay(m.ID)
 	})
 	if len(messages) == 0 {
 		return

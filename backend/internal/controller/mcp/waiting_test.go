@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ type waitingRows struct {
 	messages []entity.Message
 	fail     error
 	dropped  []int64
+	reads    int // of a task's messages
 }
 
 func (w *waitingRows) Tasks(context.Context) ([]entity.Task, error) {
@@ -44,6 +46,7 @@ func (w *waitingRows) Tasks(context.Context) ([]entity.Task, error) {
 func (w *waitingRows) Messages(_ context.Context, taskID int64) ([]entity.Message, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.reads++
 	return slices.DeleteFunc(slices.Clone(w.messages), func(m entity.Message) bool { return m.TaskID != taskID || !m.WaitsForAgent }), w.fail
 }
 
@@ -119,12 +122,11 @@ const waitedTask = int64(41)
 
 func newWaitingRig(t *testing.T) *waitingRig {
 	t.Helper()
-	shorter(t, &handOverAge, 20*time.Millisecond)
-	shorter(t, &sessionPingTimeout, 300*time.Millisecond)
 	ps, url, session, _ := pingTestSession(t)
 	ps.tokenSvc = auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"})
 	r := &waitingRig{ps: ps, url: url, session: session, rows: &waitingRows{tasks: []entity.Task{{ID: waitedTask, WorkspaceID: 1, Assignee: "agent", Status: "ongoing"}}}}
 	ps.SetWaitingMessages(r.rows)
+	ps.handOverAge, ps.confirmTimeout = 20*time.Millisecond, 300*time.Millisecond
 	return r
 }
 
@@ -146,11 +148,11 @@ func (r *waitingRig) connect(t *testing.T, answers bool) (*client, func()) {
 	t.Helper()
 	stream, stop := openPushStream(t, r.url, r.session)
 	c := &client{answers: answers}
-	go c.read(t, r, stream)
+	go c.read(r, stream)
 	return c, stop
 }
 
-func (c *client) read(t *testing.T, r *waitingRig, stream *bufio.Reader) {
+func (c *client) read(r *waitingRig, stream *bufio.Reader) {
 	for {
 		line, err := stream.ReadString('\n')
 		if err != nil {
@@ -181,7 +183,14 @@ func (c *client) read(t *testing.T, r *waitingRig, stream *bufio.Reader) {
 		}
 		c.mu.Unlock()
 		if answer {
-			mcpPost(t, r.url, map[string]string{"MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": r.session}, `{"jsonrpc":"2.0","id":`+string(m.ID)+`,"result":{}}`)
+			// Not mcpPost: the test may have ended, and its server with it.
+			req, _ := http.NewRequest(http.MethodPost, r.url, strings.NewReader(`{"jsonrpc":"2.0","id":`+string(m.ID)+`,"result":{}}`))
+			for k, v := range map[string]string{"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": r.session} {
+				req.Header.Set(k, v)
+			}
+			if rs, err := http.DefaultClient.Do(req); err == nil {
+				rs.Body.Close()
+			}
 		}
 	}
 }
@@ -346,6 +355,22 @@ func TestOnItsWay(t *testing.T) {
 	}
 }
 
+// A ping answered on another stream than the one a push went out on says
+// nothing of the push.
+func TestAPingOnAnotherStreamConfirmsNothing(t *testing.T) {
+	r := newWaitingRig(t)
+	c, _ := r.connect(t, true)
+	r.rows.add(waitedTask, 1, 2)
+	c.waitPushes(t, 1) // what waits as the stream opens
+	r.rows.waitsFor(t)
+	r.rows.add(waitedTask, 3, 4)
+	for sess := range r.ps.mcpServer.Sessions() {
+		r.ps.confirm(sess, sess.PushStream()+1, waitedTask, []int64{3})
+		r.ps.confirm(sess, sess.PushStream(), waitedTask, []int64{4})
+	}
+	r.rows.waitsFor(t, 3)
+}
+
 // Who is given what waits, and who is not.
 func TestHandOver(t *testing.T) {
 	hand := func(r *waitingRig) { r.ps.HandOver(context.Background(), r.rows.tasks) }
@@ -392,7 +417,13 @@ func TestHandOver(t *testing.T) {
 	t.Run("not yet", func(t *testing.T) {
 		for name, set := range map[string]func(*waitingRig, *fakeLink){
 			"a task not started": func(r *waitingRig, _ *fakeLink) { r.rows.set(func() { r.rows.tasks[0].Status = "notstarted" }) },
-			"behind a turn":      func(_ *waitingRig, l *fakeLink) { l.holds = map[int64]bool{waitedTask: true} },
+			"a cut turn is to be carried on": func(r *waitingRig, _ *fakeLink) {
+				r.ps.SetAgentSessions(&fakeSessions{cut: cutTasks(waitedTask)})
+				r.ps.agentIdentitiesMu.Lock()
+				r.ps.agentIdentities = map[string]agentlink.ClientInfo{"acp1:a": {Name: "claude-acp"}}
+				r.ps.agentIdentitiesMu.Unlock()
+			},
+			"behind a turn": func(_ *waitingRig, l *fakeLink) { l.holds = map[int64]bool{waitedTask: true} },
 			"just stored": func(r *waitingRig, _ *fakeLink) {
 				r.rows.set(func() { r.rows.messages[0].CreatedAt = time.Now().Add(time.Hour) })
 			},
@@ -404,10 +435,24 @@ func TestHandOver(t *testing.T) {
 			l := link(t, r)
 			r.rows.add(waitedTask, 1)
 			set(r, l)
+			r.rows.set(func() { r.rows.reads = 0 })
 			hand(r)
+			if name == "no agent" && r.rows.reads != 0 {
+				t.Error("read the messages though no agent is there to take them")
+			}
 			if len(l.tasks) != 0 || len(r.rows.waiting()) != 1 {
 				t.Errorf("%s: pushed %q, waiting %v", name, l.tasks, r.rows.waiting())
 			}
+		}
+	})
+	t.Run("a blocked task's", func(t *testing.T) {
+		r := newWaitingRig(t)
+		l := link(t, r)
+		r.rows.set(func() { r.rows.tasks[0].Status = "blocked" })
+		r.rows.add(waitedTask, 1)
+		hand(r)
+		if len(l.tasks) != 1 || len(r.rows.dropped) != 0 {
+			t.Errorf("pushed %q, dropped %v", l.tasks, r.rows.dropped)
 		}
 	})
 	t.Run("a link that has just come", func(t *testing.T) {
