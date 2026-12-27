@@ -7,6 +7,7 @@ package slack
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	slackapi "github.com/slack-go/slack"
 )
 
 // filesFrom is a service whose every request answer answers, whatever host it
@@ -221,5 +224,26 @@ func TestDownloadFileErrorsNameNoAddress(t *testing.T) {
 	s.files = roundTripper(func(*http.Request) (*http.Response, error) { return nil, refused })
 	if _, err := s.DownloadFile(context.Background(), "tok", fileAt, 5); !errors.Is(err, refused) || strings.Contains(err.Error(), "a.txt") {
 		t.Errorf("no connection: %v", err)
+	}
+}
+
+func TestIsRefusal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"Slack says no":   {slackapi.SlackErrorResponse{Err: "not_in_channel"}, true},
+		"too many":        {&slackapi.RateLimitedError{}, true},
+		"broken part way": {slackapi.SlackErrorResponse{Err: "fatal_error"}, false},
+		"no answer":       {context.DeadlineExceeded, false},
+		"a server error":  {slackapi.StatusCodeError{Code: 502}, false},
+		"none":            {nil, false},
+	} {
+		if err := tc.err; err != nil {
+			tc.err = fmt.Errorf("slack: post: %w", err)
+		}
+		if got := IsRefusal(tc.err); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

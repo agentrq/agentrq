@@ -115,10 +115,20 @@ describe('A connected workspace', () => {
     const el = await slackTab()
     const again = el.querySelector('[data-test="slack-connect-again"]')
     expect(again.textContent.trim()).toBe('Add to Slack again')
-    getWorkspace.mockResolvedValue({ workspace: { ...connected, slack: { ...connected.slack, authUrl: '#read-at-the-click' } } })
+    getWorkspace.mockResolvedValue({ workspace: { ...connected, slack: { ...connected.slack, authUrl: '#read-at-the-click?scope=files%3Aread' } } })
     again.click()
     await settle()
-    expect(window.location.hash).toBe('#read-at-the-click')
+    expect(window.location.hash).toBe('#read-at-the-click?scope=files%3Aread')
+  })
+
+  it('goes nowhere when the link read at the click does not ask to read files', async () => {
+    getWorkspace.mockResolvedValue({ workspace: connected })
+    const el = await slackTab()
+    getWorkspace.mockResolvedValue({ workspace: { ...connected, slack: { ...connected.slack, authUrl: '#scope=chat%3Awrite' } } })
+    el.querySelector('[data-test="slack-connect-again"]').click()
+    await settle()
+    expect(window.location.hash).toBe('')
+    expect(toasts.value.at(-1).message).toContain('cannot ask Slack to read files')
   })
 
   it('is not offered it by a server that does not ask to read files', async () => {
