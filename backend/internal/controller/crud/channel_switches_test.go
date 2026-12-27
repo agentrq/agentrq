@@ -5,8 +5,14 @@
 package crud
 
 import (
+	"context"
+	"errors"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // A switch turns its own channel and no other, and whoever turned one leaves a
@@ -37,5 +43,36 @@ func TestSwitchedChannels(t *testing.T) {
 				t.Errorf("the list sent was changed to %#v", tc.sent)
 			}
 		})
+	}
+}
+
+// A save names few channels, each a short word: every switch is looked up in
+// the stored list with the workspace's row locked. More is refused before
+// anything is read.
+func TestUpdateWorkspaceRefusesTooManyChannelSwitches(t *testing.T) {
+	many := func(n int) map[string]bool {
+		switches := map[string]bool{}
+		for i := range n {
+			switches[strconv.Itoa(i)] = true
+		}
+		return switches
+	}
+	for name, switches := range map[string]map[string]bool{
+		"too many":        many(maxChannelSwitches + 1),
+		"a name too long": {strings.Repeat("a", maxChannelName+1): true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// No call of the repository is expected.
+			e := newTestController(t)
+			_, err := e.controller.UpdateWorkspace(context.Background(), entity.UpdateWorkspaceRequest{ChannelSwitches: switches})
+			if !errors.Is(err, entity.ErrChannelSwitches) {
+				t.Errorf("got %v", err)
+			}
+		})
+	}
+	longest := many(maxChannelSwitches - 1)
+	longest[strings.Repeat("a", maxChannelName)] = false
+	if err := checkChannelSwitches(longest); err != nil {
+		t.Errorf("as many and as long as are allowed: %v", err)
 	}
 }

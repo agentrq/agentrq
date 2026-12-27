@@ -4193,8 +4193,11 @@ components:
           type: object
           writeOnly: true
           description: >
-            Only in an update: channels to turn on or off, applied to the
-            stored list. `channels` then counts only where no list is stored.
+            Only in an update, and ignored by a create: channels to turn on or
+            off, applied to the stored list. `channels` then counts only where
+            no list is stored. More than 32, or a name longer than 64 bytes,
+            is refused (422).
+          maxProperties: 32
           additionalProperties: { type: boolean }
           example: { "email": false }
 

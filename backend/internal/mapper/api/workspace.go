@@ -213,7 +213,9 @@ func FromNotificationChangesViewToEntity(v *view.NotificationChanges) (*entity.N
 }
 
 // FromChannelSwitchesViewToEntity is the channels a change turns on or off,
-// nil when it names none. One sent as null is left out, as any setting is.
+// nil when it sends none. One sent as null is left out, as any setting is, and
+// sent with none named the result is empty, not nil: the stored list stays.
+// Only an update reads it; a create ignores it, as any field it does not take.
 func FromChannelSwitchesViewToEntity(v map[string]*bool) map[string]bool {
 	if v == nil {
 		return nil

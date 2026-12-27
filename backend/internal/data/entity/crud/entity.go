@@ -287,8 +287,8 @@ type (
 		// stored whatever Workspace says of them.
 		Keep KeptSettings
 		// ChannelSwitches are the notification channels turned on or off,
-		// nil when the request names none. With it, the channels in
-		// Workspace only stand where none are stored.
+		// nil when the request sends none. Sent, even naming none, the
+		// channels in Workspace only stand where none are stored.
 		ChannelSwitches map[string]bool
 	}
 
@@ -3584,6 +3584,10 @@ const ErrTaskStarted err = "only a not started task's body can be changed"
 // ErrAnotherTaskOngoing refuses a task a second ongoing place in its workspace.
 // Its text is shown to the person as it is.
 const ErrAnotherTaskOngoing err = "another task is already ongoing in this workspace"
+
+// ErrChannelSwitches refuses more channel switches, or a longer channel name,
+// than a save takes.
+const ErrChannelSwitches err = "channelSwitches takes at most 32 channels, each named in 64 bytes or fewer"
 
 // ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
 // shown to the person as it is.

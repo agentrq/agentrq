@@ -537,6 +537,9 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 	if !validInputSendDelaySeconds[req.Workspace.InputSendDelaySeconds] {
 		return nil, fmt.Errorf("invalid inputSendDelaySeconds: %d", req.Workspace.InputSendDelaySeconds)
 	}
+	if err := checkChannelSwitches(req.ChannelSwitches); err != nil {
+		return nil, err
+	}
 	workingDirectory, err := normalizeWorkingDirectory(req.Workspace.WorkingDirectory)
 	if err != nil {
 		return nil, err
@@ -645,6 +648,25 @@ func changedNotifications(stored datatypes.JSON, sent entity.NotificationSetting
 	}
 	b, _ := json.Marshal(s)
 	return datatypes.JSON(b)
+}
+
+// The most one save switches. Each switch is looked up in the stored list with
+// the workspace's row locked.
+const (
+	maxChannelSwitches = 32
+	maxChannelName     = 64
+)
+
+func checkChannelSwitches(switches map[string]bool) error {
+	if len(switches) > maxChannelSwitches {
+		return entity.ErrChannelSwitches
+	}
+	for name := range switches {
+		if len(name) > maxChannelName {
+			return entity.ErrChannelSwitches
+		}
+	}
+	return nil
 }
 
 // switchedChannels is the channels after some were turned on or off: those
