@@ -211,8 +211,9 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		return nil, err
 	}
 
-	// One restarted, or started again, has its place already.
-	if max := license.LimitsOf(ctx, l.License).MaxRunningAgentsPerUser; max > 0 && old == nil && wanted == nil {
+	// One restarted has its place already. One started again does not: it
+	// ended, and another may run in its stead.
+	if max := license.LimitsOf(ctx, l.License).MaxRunningAgentsPerUser; max > 0 && old == nil {
 		n, err := l.Crud.CountRunningAgents(ctx, rq.UserID)
 		if err != nil {
 			return nil, err

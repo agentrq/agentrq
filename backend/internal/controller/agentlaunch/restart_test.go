@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,6 +195,15 @@ func TestRestart_NotStartedUnlessTheOldOneEnds(t *testing.T) {
 				return s, err
 			}
 		}, entity.ErrLaunchBusy, "the agent was asked to stop, so it was not started again", 1},
+		"the new one is gone, stopped before its machine was told to start it": {func(_ *Launcher, f *fakeCrud, _ *conn) {
+			read := f.read
+			f.read = func(id string) (entity.SessionView, error) {
+				if id == session9 {
+					return entity.SessionView{}, entity.ErrNotFound
+				}
+				return read(id)
+			}
+		}, entity.ErrLaunchBusy, "the agent was asked to stop, so it was not started again", 1},
 		"the start cannot be sent": {func(l *Launcher, _ *fakeCrud, c *conn) {
 			s := &socket{conn: c, failAt: 2}
 			l.Machines.Add(5, s)
@@ -305,10 +315,44 @@ func TestRestartAgents(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 
-	l, crud, _, old := restartable(wire.CapabilityClaudeOptions)
+	// One being stopped is left to stop.
+	l, crud, c, old := restartable(wire.CapabilityClaudeOptions)
 	old.StopAsked = true
-	if _, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1}); !errors.Is(err, entity.ErrLaunchBusy) {
+	if got, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1}); got != nil || err != nil || len(c.sent) != 0 {
+		t.Errorf("being stopped: %+v, %v, sent %v", got, err, ops(c))
+	}
+
+	// Refused alone, the refusal is said as it is.
+	l, _, _, _ = restartable(wire.CapabilityClaudeOptions)
+	l.Machines.Drop(5)
+	if _, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1}); err == nil || strings.Contains(err.Error(), "restarted") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// Every agent is tried, and those restarted are named beside those that were
+// not, so they are not asked again.
+func TestRestartAgents_SaysWhichWereRestarted(t *testing.T) {
+	l, crud, _, old := restartable(wire.CapabilityClaudeOptions)
+	gone := func(id int64) entity.SessionView {
+		s := *old
+		s.ID, s.Kind, s.Agent = monoflake.ID(id).String(), "acp-gateway", "codex-acp"
+		return s
+	}
+	read := crud.read
+	crud.read = func(id string) (entity.SessionView, error) {
+		if id == gone(901).ID || id == gone(902).ID {
+			return entity.SessionView{}, entity.ErrNotFound
+		}
+		return read(id)
+	}
+	first := gone(901)
+	crud.active, crud.others = &first, []entity.SessionView{*old, gone(902)}
+
+	got, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
+	want := "restarted claude-code, but not codex-acp, codex-acp: "
+	if got != nil || !errors.Is(err, entity.ErrNotFound) || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("got %+v, %v", got, err)
 	}
 }
 

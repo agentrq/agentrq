@@ -236,7 +236,7 @@ func (s *WorkspaceServer) machinesActions() []mcpevent.ToolAction {
 			WithDetails("stopped is false when none was running on a machine.").
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl"}`),
 		mcpevent.NewToolAction("restartAgent", "Stop the agent a workspace is running and start it again on the same machine, as it was started.", s.handleRestartAgent).
-			WithDetails("It ends whatever the agent is in the middle of. A limit on how many agents run does not refuse it, as it takes no new place; whatever else would refuse the start does so before the agent is stopped. restarted is false when none was running on a machine.").
+			WithDetails("It ends whatever the agent is in the middle of. A limit on how many agents run does not refuse it, as it takes no new place; whatever else would refuse the start does so before the agent is stopped. restarted is false when none was running on a machine. With several agents each is restarted, and an error names those that were: do not ask for them again.").
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl"}`),
 	}
 }

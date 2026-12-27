@@ -7,6 +7,8 @@ package agentlaunch
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -59,8 +61,9 @@ func (l *Launcher) Restart(ctx context.Context, rq RestartRequest) (*entity.Crea
 }
 
 // RestartAgents restarts a workspace's running agents: the one rq.Agent names,
-// else every one, one after another. It answers the newest new session, or nil
-// when none was running. The first one refused ends it.
+// else every one, one after another. One being stopped is left to stop. It
+// answers the newest new session, or nil when none was running. Every one is
+// tried, and an error names those restarted, so they are not asked again.
 func (l *Launcher) RestartAgents(ctx context.Context, rq StopRequest) (*entity.SessionView, error) {
 	if monoflake.IDFromBase62(rq.WorkspaceID).Int64() == 0 {
 		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace to restart its agent")
@@ -76,16 +79,32 @@ func (l *Launcher) RestartAgents(ctx context.Context, rq StopRequest) (*entity.S
 	// The one asking may be among them, and its request end with it.
 	ctx = context.WithoutCancel(ctx)
 	var newest *entity.SessionView
-	for i := range active.Sessions {
-		res, err := l.Restart(ctx, RestartRequest{UserID: rq.UserID, SessionID: active.Sessions[i].ID})
-		if err != nil {
-			return nil, err
+	var restarted, failed []string
+	var refused error
+	for _, s := range active.Sessions {
+		if s.StopAsked {
+			continue
 		}
+		res, err := l.Restart(ctx, RestartRequest{UserID: rq.UserID, SessionID: s.ID})
+		if err != nil {
+			failed = append(failed, entity.SessionAgent(s.Kind, s.Agent))
+			if refused == nil {
+				refused = err
+			}
+			continue
+		}
+		restarted = append(restarted, entity.SessionAgent(s.Kind, s.Agent))
 		if newest == nil {
 			newest = &res.Session
 		}
 	}
-	return newest, nil
+	switch {
+	case refused == nil:
+		return newest, nil
+	case newest == nil:
+		return nil, refused
+	}
+	return nil, fmt.Errorf("restarted %s, but not %s: %w", strings.Join(restarted, ", "), strings.Join(failed, ", "), refused)
 }
 
 // end stops old, which next has replaced, and returns once its machine says it
@@ -133,12 +152,14 @@ func (l *Launcher) end(ctx context.Context, userID string, old *entity.SessionVi
 		case <-time.After(poll):
 		}
 	}
-	// Somebody may have asked to stop the new one while it waited.
+	// Somebody may have asked to stop the new one while it waited. Its
+	// machine, asked to stop one it has not started, says it was killed, and
+	// the row goes.
 	got, err := l.Crud.GetSession(ctx, entity.GetSessionRequest{UserID: userID, SessionID: next})
-	if err != nil {
+	if err != nil && !errors.Is(err, entity.ErrNotFound) {
 		return err
 	}
-	if got.Session.StopAsked {
+	if err != nil || got.Session.StopAsked || machinectrl.SessionTerminal(got.Session.Status) {
 		return busy("the agent was asked to stop, so it was not started again")
 	}
 	return nil
