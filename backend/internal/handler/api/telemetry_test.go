@@ -12,10 +12,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type mockTelemetryCrud struct {
@@ -36,7 +38,7 @@ func newTelemetryApp(ctrl *mockTelemetryCrud) *fiber.App {
 	app := fiber.New()
 	h := &handler{crud: ctrl}
 	app.Post("/telemetry", func(c fiber.Ctx) error {
-		c.Locals("user_id", "user1")
+		signedin.Set(c, "user1", "user1")
 		return h.recordTelemetry()(c)
 	})
 	return app

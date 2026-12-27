@@ -152,9 +152,13 @@ type Host struct {
 	// edition checks its key too. Like LicenseKey, it is read when the
 	// add-on is built: a change reaches the add-on at the next start.
 	LicenseEdition string
-	// UserID is the signed-in user's id, in a request to one of the add-on's
-	// routes.
-	UserID func(c fiber.Ctx) string
+	// PersonID is who is signed in, and AccountID the account whose things
+	// they work on, base62, in a request to one of the add-on's routes. Today
+	// both are the same id; an add-on can let several people work in one
+	// account. What is the person's own, and who did something, goes by
+	// PersonID; every other read and write by AccountID.
+	PersonID  func(c fiber.Ctx) string
+	AccountID func(c fiber.Ctx) string
 	// Identity is who is signed in, in a request to one of the add-on's
 	// Parts.Routes, with the organization Authn.Authenticate answered.
 	Identity func(c fiber.Ctx) Identity
@@ -391,8 +395,9 @@ type Parts struct {
 	Routes func(r fiber.Router)
 	// AdminRoutes registers routes for the add-on's pages of the admin pages,
 	// on a router at /admin/v1/addons/<Name> that only a signed-in admin
-	// reaches. An admin is no account: Host.UserID is the admin's id there,
-	// never one to read an account's rows by, and Host.Audit names the admin.
+	// reaches. An admin is no account: Host.PersonID is the admin's id there,
+	// never one to read an account's rows by, Host.AccountID is empty, and
+	// Host.Audit names the admin.
 	AdminRoutes func(r fiber.Router)
 	// Accounts keeps the server's accounts but root's; without it only root
 	// has one. One add-on's alone: the server refuses to start with two.

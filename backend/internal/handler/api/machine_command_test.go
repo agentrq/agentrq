@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -88,7 +89,7 @@ func commandApp(ctrl crud.Controller, reg *machinectrl.Registry) *fiber.App {
 	h := &handler{crud: ctrl, machineRegistry: reg}
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "user-1", "user-1")
 		return ctx.Next()
 	})
 	app.Post(_routePathMachineRestart, h.restartDaemon())

@@ -14,10 +14,12 @@ import (
 	"strings"
 	"testing"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type mockCrudElicitation struct {
@@ -46,7 +48,7 @@ func postElicitationAnswer(t *testing.T, closeFunc func(ctx context.Context, req
 	}
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/elicitation", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.respondToElicitation()(c)
 	})
 
@@ -133,7 +135,7 @@ func TestRespondToElicitation_ACardsAnswerReachesTheAgent(t *testing.T) {
 	trail := captureAudit(t)
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/elicitation", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.respondToElicitation()(c)
 	})
 	req := httptest.NewRequest(http.MethodPost,

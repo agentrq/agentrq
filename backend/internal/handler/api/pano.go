@@ -7,9 +7,11 @@ package api
 import (
 	"net/http"
 
+	"github.com/gofiber/fiber/v3"
+
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // registerPanoRoutes serves the account's Pano under /pano. The person
@@ -37,7 +39,7 @@ func (h *handler) listPanoDocs() fiber.Handler {
 		c.Set(_headerContentType, _mimeJSON)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.ListPanoDocs(ctx, entity.ListPanoDocsRequest{UserID: c.Locals("user_id").(string)})
+		rs, err := h.crud.ListPanoDocs(ctx, entity.ListPanoDocsRequest{UserID: signedin.AccountID(c)})
 		if err != nil {
 			return sendPanoError(c, err)
 		}
@@ -53,7 +55,7 @@ func (h *handler) getPanoDoc() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -75,7 +77,7 @@ func (h *handler) getPanoFile() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -97,7 +99,7 @@ func (h *handler) savePanoDoc() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -120,7 +122,7 @@ func (h *handler) deletePanoDoc() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -140,7 +142,7 @@ func (h *handler) addPanoComment() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -161,7 +163,7 @@ func (h *handler) attachPanoFiles() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()

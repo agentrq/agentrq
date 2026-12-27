@@ -23,6 +23,9 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/access"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpregistry"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
@@ -45,9 +48,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/storedlink"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 type (
@@ -280,14 +282,27 @@ func New(p Params) (Handler, error) {
 		h.router.Use(h.authzMiddleware())
 	}
 
+	if err := h.registerSignedInRoutes(); err != nil {
+		return nil, err
+	}
+	app, _ := p.Root.(*fiber.App)
+	if err := h.addAddOnRoutes(app, p.AddOnRoutes); err != nil {
+		return nil, err
+	}
+
+	return h, nil
+}
+
+// registerSignedInRoutes adds the server's own routes behind the sign-in.
+func (h *handler) registerSignedInRoutes() error {
 	h.registerProtectedAuthRoutes()
 	h.registerSentryRoutes()
 
 	if err := h.registerWorkspaceRoutes(); err != nil {
-		return nil, err
+		return err
 	}
 	if err := h.registerTaskRoutes(); err != nil {
-		return nil, err
+		return err
 	}
 	h.registerEventRoutes()
 	h.registerMachineRoutes()
@@ -300,17 +315,12 @@ func New(p Params) (Handler, error) {
 	h.registerBrowserRoutes()
 	h.registerWorkflowRoutes()
 	if err := h.registerTelemetryRoutes(); err != nil {
-		return nil, err
+		return err
 	}
-	if p.PushCtrl != nil {
-		h.registerPushRoutes(p.PushCtrl)
+	if h.pushCtrl != nil {
+		h.registerPushRoutes(h.pushCtrl)
 	}
-	app, _ := p.Root.(*fiber.App)
-	if err := h.addAddOnRoutes(app, p.AddOnRoutes); err != nil {
-		return nil, err
-	}
-
-	return h, nil
+	return nil
 }
 
 func newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
@@ -631,7 +641,7 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			return ""
 		}
 
-		userID := getLocalString("user_id")
+		userID := signedin.PersonID(c)
 		if userID == "" {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "not authenticated"})
 		}
@@ -701,7 +711,8 @@ func (h *handler) authMiddleware() fiber.Handler {
 
 		// A picture saved at a bucket that is private now reads at the server.
 		who.Picture = storedlink.Read(who.Picture)
-		c.Locals("user_id", who.UserID)
+		// The person works on their own account.
+		signedin.Set(c, who.UserID, who.UserID)
 		c.Locals("user_email", who.Email)
 		c.Locals("user_name", who.Name)
 		c.Locals("user_picture", who.Picture)
@@ -916,7 +927,7 @@ func (h *handler) setAgentModel() fiber.Handler {
 		}
 
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1001,7 +1012,7 @@ func (h *handler) setAgentMode() fiber.Handler {
 		}
 
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1050,7 +1061,7 @@ func (h *handler) setAgentEffort() fiber.Handler {
 		}
 
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1101,7 +1112,7 @@ func (h *handler) createWorkspace() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.CreateWorkspace(ctx, *rq)
@@ -1120,7 +1131,7 @@ func (h *handler) createWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, c.Locals("user_id").(string))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
 
 		c.Status(http.StatusCreated)
 		return c.Send(mapper.FromCreateWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
@@ -1135,7 +1146,7 @@ func (h *handler) getWorkspace() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.GetWorkspace(ctx, *rq)
@@ -1154,7 +1165,7 @@ func (h *handler) getWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, c.Locals("user_id").(string))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromGetWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
@@ -1170,7 +1181,7 @@ func (h *handler) ensureSupervisorWorkspace() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.EnsureSupervisorWorkspace(ctx, entity.EnsureSupervisorWorkspaceRequest{
-			UserID: c.Locals("user_id").(string),
+			UserID: signedin.AccountID(c),
 		})
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to ensure the supervisor workspace")
@@ -1192,7 +1203,7 @@ func (h *handler) listWorkspaces() fiber.Handler {
 		defer cancel()
 		archived := c.Query("archived") == "true"
 		rs, err := h.crud.ListWorkspaces(ctx, entity.ListWorkspacesRequest{
-			UserID:          c.Locals("user_id").(string),
+			UserID:          signedin.AccountID(c),
 			IncludeArchived: archived,
 		})
 		if err != nil {
@@ -1211,7 +1222,7 @@ func (h *handler) listWorkspaces() fiber.Handler {
 			rs.Workspaces[i].AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspaces[i].ID))
 			rs.Workspaces[i].AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspaces[i].ID))
 			rs.Workspaces[i].Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspaces[i].ID))
-			h.enrichWorkspaceSlack(ctx, &rs.Workspaces[i], c.Locals("user_id").(string))
+			h.enrichWorkspaceSlack(ctx, &rs.Workspaces[i], signedin.AccountID(c))
 		}
 
 		c.Status(http.StatusOK)
@@ -1227,7 +1238,7 @@ func (h *handler) deleteWorkspace() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if err := h.crud.DeleteWorkspace(ctx, *rq); err != nil {
@@ -1255,7 +1266,7 @@ func (h *handler) resetWorkspaceID() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ResetWorkspaceID(ctx, *rq)
@@ -1282,7 +1293,7 @@ func (h *handler) archiveWorkspace() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		rq := entity.ArchiveWorkspaceRequest{ID: workspaceID, UserID: userID}
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1312,7 +1323,7 @@ func (h *handler) forkWorkspace() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ForkWorkspace(ctx, *rq)
@@ -1322,7 +1333,7 @@ func (h *handler) forkWorkspace() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, c.Locals("user_id").(string))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
 		c.Status(http.StatusCreated)
 		return c.Send(mapper.FromForkWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
 	}
@@ -1338,7 +1349,7 @@ func (h *handler) mergeFork() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 
@@ -1361,7 +1372,7 @@ func (h *handler) unarchiveWorkspace() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		rq := entity.UnarchiveWorkspaceRequest{ID: workspaceID, UserID: userID}
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1390,7 +1401,7 @@ func (h *handler) updateWorkspace() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateWorkspace(ctx, *rq)
@@ -1420,7 +1431,7 @@ func (h *handler) updateWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rq.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rq.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rq.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace, c.Locals("user_id").(string))
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, signedin.AccountID(c))
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromUpdateWorkspaceResponseEntityToHTTPResponse(&rs.Workspace, h.mcpURL()))
@@ -1430,7 +1441,7 @@ func (h *handler) updateWorkspace() fiber.Handler {
 func (h *handler) getWorkspaceToken() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		workspaceID := c.Params("id")
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		// Authorization: verify that the user has access to this workspace
 		workspace64 := monoflake.IDFromBase62(workspaceID).Int64()
@@ -1475,7 +1486,7 @@ func (h *handler) getWorkspaceStats() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		rng := c.Query("range", "7d")
 		from, _ := strconv.ParseInt(c.Query("from"), 10, 64)
@@ -1511,8 +1522,8 @@ func (h *handler) getWorkspaceStats() fiber.Handler {
 func (h *handler) getUserStats() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-		userID, ok := c.Locals("user_id").(string)
-		if !ok || userID == "" {
+		userID := signedin.AccountID(c)
+		if userID == "" {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
@@ -1552,7 +1563,7 @@ func (h *handler) listWorkspaceMemories() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1574,7 +1585,7 @@ func (h *handler) getWorkspaceMemory() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1597,7 +1608,7 @@ func (h *handler) listWorkspacePresets() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1619,7 +1630,7 @@ func (h *handler) createWorkspacePreset() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1642,7 +1653,7 @@ func (h *handler) updateWorkspacePreset() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1664,7 +1675,7 @@ func (h *handler) deleteWorkspacePreset() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1685,7 +1696,7 @@ func (h *handler) setWorkspaceSlackChannel() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		var body struct {
 			ChannelID   string `json:"channelId"`
@@ -1733,7 +1744,7 @@ func (h *handler) connectWorkspaceSlack() fiber.Handler {
 		if rq == nil {
 			return c.Status(http.StatusUnprocessableEntity).Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		if h.slackCtrl == nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "Slack integration is not enabled"})
 		}
@@ -1755,7 +1766,7 @@ func (h *handler) removeWorkspaceSlackChannel() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()

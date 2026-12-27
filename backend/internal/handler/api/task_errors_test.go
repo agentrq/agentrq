@@ -17,14 +17,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // The error paths of the task routes: a request the mapper refuses, a
@@ -193,7 +195,7 @@ func (m *errPathCrud) CloseExpiredElicitation(context.Context, entity.CloseExpir
 func errPathTaskApp(h *handler) *fiber.App {
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", errPathUser)
+		signedin.Set(c, errPathUser, errPathUser)
 		return c.Next()
 	})
 	h.router = app
@@ -697,7 +699,7 @@ func TestSSEEvents(t *testing.T) {
 		// The stream never ends on its own, so the route reads the first two
 		// frames itself and answers with them, which also closes the stream.
 		app.Get("/workspaces/:id/events", func(c fiber.Ctx) error {
-			c.Locals("user_id", errPathUser)
+			signedin.Set(c, errPathUser, errPathUser)
 			if err := h.sseEvents()(c); err != nil {
 				return err
 			}

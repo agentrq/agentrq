@@ -8,10 +8,12 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/gofiber/fiber/v3"
+
 	crudctl "github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // registerGitSyncRoutes serve where a workspace's skills and memory are
@@ -32,7 +34,7 @@ func (h *handler) gitSync(run func(c crudctl.Controller, ctx context.Context, rq
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := run(h.crud, ctx, *rq)
@@ -51,7 +53,7 @@ func (h *handler) saveGitSync() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.SaveGitSync(ctx, *rq)
@@ -70,7 +72,7 @@ func (h *handler) deleteGitSync() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if err := h.crud.DeleteGitSync(ctx, *rq); err != nil {
