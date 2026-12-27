@@ -89,3 +89,24 @@ func TestOfCard(t *testing.T) {
 		}
 	}
 }
+
+func TestGlance(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in   Input
+		want string
+	}{
+		"nothing":                 {Input{}, ""},
+		"only blank lines":        {Input{Main: "\n \n"}, ""},
+		"one line":                {Input{Main: "ls -la"}, "ls -la"},
+		"two lines":               {Input{Main: "# list\nls"}, "# list (and 1 more line)"},
+		"blank lines at the ends": {Input{Main: "\n\n  # list\n\nls\n\n"}, "# list (and 2 more lines)"},
+		"two hundred":             {Input{Main: strings.Repeat("x\n", 200)}, "x (and 199 more lines)"},
+		"one long line":           {Input{Main: strings.Repeat("é", 11)}, "éééééééééé…"},
+		"a tail far to the right": {Input{Main: "ls" + strings.Repeat(" ", 20) + "; rm x"}, "ls        …"},
+		"arguments alone":         {Input{Args: "a: 1\nb: 2"}, "a: 1 (and 1 more line)"},
+	} {
+		if got := Glance(tc.in, 10); got != tc.want {
+			t.Errorf("%s: got %q, want %q", name, got, tc.want)
+		}
+	}
+}

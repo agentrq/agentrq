@@ -31,6 +31,7 @@ import {
   telemetryText,
   thoughtPreview,
 } from './useAgentTelemetry';
+import { visible } from './useToolInput';
 
 /**
  * The trajectory's categories, in the order they are shown.
@@ -436,6 +437,14 @@ export function useTrajectoryFollow(items, selectedId, { delay = FOLLOW_STEP_MS,
   return { following, setFollowing };
 }
 
+/** A value as its first line and how many follow, so no line reads as part of the one before. */
+export function firstLine(value, len = Infinity) {
+  const lines = visible(String(value)).replace(/^\s*\n|\s+$/g, '').split('\n');
+  const more = lines.length - 1;
+  const first = truncate(lines[0], len);
+  return more ? `${first} (and ${more.toLocaleString('en-US')} more line${more > 1 ? 's' : ''})` : first;
+}
+
 /** The input fields worth showing, most telling first. */
 const TOOL_INPUT_KEYS = ['command', 'file_path', 'filePath', 'path', 'url', 'query', 'pattern', 'description', 'prompt'];
 
@@ -450,12 +459,12 @@ function toolInputGist(inputPreview) {
   }
   if (parsed && typeof parsed === 'object') {
     for (const key of TOOL_INPUT_KEYS) {
-      if (typeof parsed[key] === 'string' && parsed[key]) return truncate(parsed[key], 80);
+      if (typeof parsed[key] === 'string' && parsed[key]) return firstLine(parsed[key], 80);
     }
     const first = Object.values(parsed).find((v) => typeof v === 'string' && v);
-    return first ? truncate(first, 80) : '';
+    return first ? firstLine(first, 80) : '';
   }
-  return truncate(inputPreview, 80);
+  return firstLine(inputPreview, 80);
 }
 
 /** "GetTask" and "get_task" both read "Get task". */
@@ -528,9 +537,9 @@ export function describeToolCall(call) {
   // A call the agent gave neither a name nor a kind is recorded as "Unknown
   // Tool", its title kept as the description: say the title, such as Kiro's
   // "Tool Load", rather than "Unknown tool: Tool Load".
-  if (raw === 'Unknown Tool' && call.description && call.description !== raw) return use(truncate(call.description, 80));
+  if (raw === 'Unknown Tool' && call.description && call.description !== raw) return use(firstLine(call.description, 80));
   // A description that only repeats the name says nothing more.
-  const gist = toolInputGist(call.inputPreview) || (call.description === raw ? '' : truncate(call.description, 80));
+  const gist = toolInputGist(call.inputPreview) || (call.description === raw ? '' : firstLine(call.description ?? '', 80));
 
   const mcp = /^mcp__(.+?)__(.+)$/.exec(raw);
   if (mcp) {

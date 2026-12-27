@@ -5,6 +5,7 @@
 package notification
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -155,14 +156,21 @@ func (c *controller) emailsAgentNeedsInput(ns *entity.NotificationSettings) bool
 }
 
 // approvalText is a permission request in an email, which can only be answered in
-// the app: its description is the agent's words, not what will run.
+// the app: the first line of what will run, the agent's words apart from it.
 func approvalText(msg entity.Message) string {
 	in := toolinput.OfCard(msg.Metadata)
 	text := "Tool: " + in.Tool
+	glance := toolinput.Glance(in, 200)
+	if glance != "" {
+		text += "\n" + cmp.Or(in.Label, "Arguments") + ": " + glance
+	}
 	if in.Agent != "" {
 		text += "\nThe agent's own words: " + in.Agent
 	}
-	return text + "\nWhat will run is shown in the task, not here."
+	if glance == "" {
+		return text + "\nWhat will run is shown in the task, not here."
+	}
+	return text + "\nRead all of it in the task before you allow it."
 }
 
 // isPermissionRequest reports whether msg is the agent asking to use a tool.

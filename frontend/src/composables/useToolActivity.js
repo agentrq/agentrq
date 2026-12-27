@@ -13,7 +13,7 @@
  * name as the trajectory does.
  */
 import { ref, watch } from 'vue';
-import { toolCallKind, describeToolCall, isCancelled, isRefused, isUndone, sayCall } from './useTrajectory';
+import { toolCallKind, describeToolCall, isCancelled, isRefused, isUndone, sayCall, firstLine } from './useTrajectory';
 import { formatElapsed, isAPlainReply } from './useAgentTurn';
 import { isMobileDevice } from './useNativeDictation';
 
@@ -142,7 +142,7 @@ export function liveLabel(call, live) {
   const file = filesOf(call, live)[0];
   // pi, through pi-acp, sends a command only as the call's title, which the
   // row keeps as its description.
-  if (kind === 'run') return `Running ${commandOf(call) || call.description || call.toolName}`;
+  if (kind === 'run') return `Running ${firstLine(commandOf(call) || call.description || call.toolName)}`;
   if (kind === 'read' && file) return `Reading ${shortPath(file)}`;
   if (kind === 'edit' && file) return `${CHANGING[changeOf(call, live)]} ${shortPath(file)}`;
   return describeToolCall(call);
@@ -166,7 +166,8 @@ export function changeOf(call, live) {
 export function rowLabel(call, live) {
   const kind = activityKind(call, live);
   const file = filesOf(call, live)[0];
-  if (kind === 'run' && commandOf(call)) return sayCall(call, commandOf(call), `run ${commandOf(call)}`);
+  const command = kind === 'run' ? firstLine(commandOf(call)) : '';
+  if (command) return sayCall(call, command, `run ${command}`);
   if (kind === 'read' && file) return sayCall(call, `Read ${shortPath(file)}`, `read ${shortPath(file)}`);
   if (kind === 'edit' && file) {
     const change = `${changeOf(call, live)} ${shortPath(file)}`;

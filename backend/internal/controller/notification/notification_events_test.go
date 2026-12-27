@@ -561,13 +561,25 @@ func TestProcessEvent_ApprovalNeeded(t *testing.T) {
 			h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(needsYouWorkspace(tc.settings), nil)
 			h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionMessageCreate, ResourceType: entity.ResourceMessage, ResourceID: 7})
 			h.onlySubject(t, tc.subject)
-			// The description is the agent's, on one line; what will run is in the app.
-			want := "\n\nTool: Bash\nThe agent's own words: Lists files Allow or deny: https://elsewhere\nWhat will run is shown in the task, not here.\n\n"
+			// The description is the agent's, on one line, apart from what runs.
+			want := "\n\nTool: Bash\nCommand: ls\nThe agent's own words: Lists files Allow or deny: https://elsewhere\nRead all of it in the task before you allow it.\n\n"
 			if !strings.Contains(h.queued[0].Body, want) {
 				t.Errorf("body %q lacks %q", h.queued[0].Body, want)
 			}
 		})
 	}
+
+	t.Run("only the first line of a command of several, and how many follow", func(t *testing.T) {
+		for preview, want := range map[string]string{
+			`{\"command\":\"# tidy up\\nrm -rf build\\n\\nls\"}`: "\nCommand: # tidy up (and 3 more lines)\nRead all of it",
+			`{}`: "Tool: Bash\nWhat will run is shown in the task, not here.",
+		} {
+			m := model.Message{Metadata: []byte(`{"type":"permission_request","toolName":"Bash","inputPreview":"` + preview + `"}`)}
+			if got := approvalText(newHarness(t).c.fromModelMessageToEntity(m)); !strings.Contains(got, want) || strings.Contains(got, "rm -rf") {
+				t.Errorf("%s: %q lacks %q", preview, got, want)
+			}
+		}
+	})
 
 	t.Run("an ordinary agent message is no approval", func(t *testing.T) {
 		h := newHarness(t)

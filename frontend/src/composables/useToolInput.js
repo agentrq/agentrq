@@ -104,17 +104,22 @@ export function readToolInput(metadata) {
   let agent = oneLine(description);
   if (agent === name) agent = '';
   const input = { tool: tool.text, label: '', main: '', args: '', agent, sent: !ELIDED.test(preview) };
+  let ran = '';
 
   if (preview === '' || preview === 'null') {
     input.sent = false;
   } else if (!args) {
     input.label = 'Input';
+    ran = preview;
     input.main = visible(preview);
     if (!valid && (preview.endsWith('…') || CUT_JSON.test(preview))) input.sent = false;
   } else {
     const text = (key) => (args.get(key)?.startsWith('"') ? JSON.parse(args.get(key)) : '');
     const [key, label] = MAIN_FIELDS.find(([k]) => text(k)) ?? ['', ''];
-    if (label) Object.assign(input, { label, main: visible(text(key)) });
+    if (label) {
+      ran = text(key);
+      Object.assign(input, { label, main: visible(ran) });
+    }
     // Shown in full as the agent's words.
     const repeated = (k) => k === 'description' && text(k) === description && agent !== '' && shorten(agent, MAX_AGENT).whole;
     const others = [...args.keys()].filter((k) => !(label && k === key));
@@ -125,7 +130,9 @@ export function readToolInput(metadata) {
     if (args.size === 0) input.sent = false;
   }
   input.whole = input.sent && tool.whole;
-  input.agent = agent === input.main ? '' : shorten(agent, MAX_AGENT).text;
+  // An agent may give what runs as its words: joined into one line, a comment
+  // in it would seem to cover what follows.
+  input.agent = agent === input.main || (agent !== '' && agent === oneLine(ran)) ? '' : shorten(agent, MAX_AGENT).text;
   return input;
 }
 
@@ -149,6 +156,19 @@ function fitting(chars, rows) {
   return chars.length;
 }
 
+const counted = (n, unit) => `${n.toLocaleString('en-US')} ${unit}${n === 1 ? '' : 's'}`;
+
+// How much is between head and tail: lines where the cut falls between lines,
+// characters within one, and both where it goes through one.
+function leftOut(chars, head, tail) {
+  const breaks = chars.slice(head, tail).filter((c) => c === '\n').length;
+  if (breaks === 0) return counted(tail - head, 'more character');
+  // A break at either end closes a line that is shown.
+  const ends = [head, tail - 1].filter((i) => chars[i] === '\n').length;
+  const lines = counted(breaks + 1 - ends, 'more line');
+  return ends === 2 ? lines : `${lines}, ${counted(tail - head - ends, 'character')}`;
+}
+
 /**
  * The text in at most `rows` lines: its beginning and its end, with how much is
  * left out between them. `whole` is false when it is not all of it.
@@ -158,7 +178,5 @@ export function cutInput(text, rows) {
   if (fitting(chars, rows) === chars.length) return { text, whole: true };
   const head = fitting(chars, rows / 2);
   const tail = chars.length - fitting([...chars].reverse(), rows / 2);
-  const left = tail - head;
-  const more = `${left.toLocaleString('en-US')} more ${left === 1 ? 'character' : 'characters'}`;
-  return { text: `${chars.slice(0, head).join('')}\n… ${more} …\n${chars.slice(tail).join('')}`, whole: false };
+  return { text: `${chars.slice(0, head).join('')}\n… ${leftOut(chars, head, tail)} …\n${chars.slice(tail).join('')}`, whole: false };
 }

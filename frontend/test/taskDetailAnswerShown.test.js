@@ -271,7 +271,46 @@ describe('what the permission card shows', () => {
   it('shows the characters nobody can see', async () => {
     card = asks({ inputPreview: '{"command":"ls\u202e"}'.replace('\\u202e', '\u202e') })
     const el = await mount()
-    expect(el.textContent).toContain('{"command":"ls⟨U+202E⟩"}')
+    expect(el.querySelector('[data-test="approval-main"]').textContent).toBe('ls⟨U+202E⟩')
+    expect(el.querySelector('[data-test="agent-words"]')).toBe(null)
+  })
+
+  const lines = (n) => Array.from({ length: n }, (_, i) => `echo ${i + 1}`).join('\n')
+  const running = (command, more) => asks({ inputPreview: JSON.stringify({ command }), ...more })
+  const shown = (el) => el.querySelector('[data-test="approval-main"]').textContent
+
+  it('shows a command with its line breaks, as text and nothing else', async () => {
+    const command = '# <b>tidy</b> **up**\n\trm -rf `build`\n\necho "done" \'now\''
+    card = running(command)
+    const el = await mount()
+    expect(shown(el)).toBe(command)
+    expect(el.querySelector('[data-test="approval-main"]').className).toContain('whitespace-pre-wrap')
+    expect(el.querySelector('[data-test="approval-main"] b')).toBe(null)
+    expect(el.querySelector('[data-test="approval-fold"]')).toBe(null)
+    expect(el.textContent).toContain('Command')
+  })
+
+  it('folds a long one, says how many lines are hidden, and opens on request', async () => {
+    card = running(lines(200))
+    const el = await mount()
+    expect(shown(el)).toContain('… 186 more lines …')
+    expect(shown(el).startsWith('echo 1\n')).toBe(true)
+    expect(shown(el).endsWith('\necho 200')).toBe(true)
+    const fold = el.querySelector('[data-test="approval-fold"]')
+    fold.click()
+    await settle()
+    expect(shown(el)).toBe(lines(200))
+    expect(fold.textContent.trim()).toBe('Fold')
+    fold.click()
+    await settle()
+    expect(shown(el)).toContain('… 186 more lines …')
+    expect(button(el, 'Allow Once')).toBeTruthy()
+  })
+
+  it('does not say the command again, joined, as the agent’s words', async () => {
+    card = running('# list\nls', { description: '# list\nls' })
+    const el = await mount()
+    expect(shown(el)).toBe('# list\nls')
     expect(el.querySelector('[data-test="agent-words"]')).toBe(null)
   })
 
@@ -297,7 +336,7 @@ describe('what the permission card shows', () => {
   it('says nothing of the kind about an input it shows in full', async () => {
     card = asks({ toolName: 'x'.repeat(200), inputPreview: '{"id":12345678901234567890}' })
     const el = await mount()
-    expect(el.textContent).toContain('{"id":12345678901234567890}')
+    expect(el.querySelector('[data-test="approval-args"]').textContent).toBe('id: 12345678901234567890')
     expect(el.querySelector('[data-test="input-missing"]')).toBe(null)
   })
 

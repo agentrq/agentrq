@@ -72,32 +72,37 @@ func Read(tool, description, preview string) Input {
 	if in.Agent == oneLine(tool) {
 		in.Agent = ""
 	}
+	// ran is Main as the agent sent it.
+	var ran string
 	args, isObject := arguments(preview)
 	switch preview = strings.TrimSpace(preview); {
 	case isObject && len(args) == 0, preview == "", preview == "null":
 		in.Whole = false
 	case !isObject:
-		in.Label, in.Main = "Input", Visible(preview)
+		in.Label, in.Main, ran = "Input", Visible(preview), preview
 		if !json.Valid([]byte(preview)) && (strings.HasSuffix(preview, "…") || cutJSON.MatchString(preview)) {
 			in.Whole = false
 		}
 	default:
-		in.fill(args, description)
+		ran = in.fill(args, description)
 	}
-	if in.Agent == in.Main {
+	// An agent may give what runs as its words: joined into one line, a comment
+	// in it would seem to cover what follows.
+	if in.Agent == in.Main || in.Agent != "" && in.Agent == oneLine(ran) {
 		in.Agent = ""
 	}
 	in.Agent, _ = shorten(in.Agent, maxAgent)
 	return in
 }
 
-func (in *Input) fill(args []argument, description string) {
+// fill answers what Main shows as it was sent.
+func (in *Input) fill(args []argument, description string) (ran string) {
 	shown := -1
 	for _, f := range mainFields {
 		for i, a := range args {
 			var s string
 			if shown < 0 && a.name == f.name && json.Unmarshal(a.raw, &s) == nil && s != "" {
-				shown, in.Label, in.Main = i, f.label, Visible(s)
+				shown, in.Label, in.Main, ran = i, f.label, Visible(s), s
 			}
 		}
 	}
@@ -123,6 +128,7 @@ func (in *Input) fill(args []argument, description string) {
 	if in.Main == "" && len(lines) == 0 {
 		in.Args = Visible("description: " + quote(description)) // the only argument
 	}
+	return ran
 }
 
 // arguments are a JSON object's members in their order; false when s is not one,
@@ -213,11 +219,60 @@ func Cut(s string, rows int) (string, bool) {
 	}
 	head := fitting(len(r), rows/2, func(i int) rune { return r[i] })
 	tail := len(r) - fitting(len(r), rows/2, func(i int) rune { return r[len(r)-1-i] })
-	unit := "characters"
-	if tail-head == 1 {
-		unit = "character"
+	return fmt.Sprintf("%s\n… %s …\n%s", string(r[:head]), leftOut(r, head, tail), string(r[tail:])), false
+}
+
+// leftOut says how much of r is between head and tail: lines where the cut falls
+// between lines, characters within one, and both where it goes through one.
+func leftOut(r []rune, head, tail int) string {
+	breaks := 0
+	for _, c := range r[head:tail] {
+		if c == '\n' {
+			breaks++
+		}
 	}
-	return fmt.Sprintf("%s\n… %s more %s …\n%s", string(r[:head]), thousands(tail-head), unit, string(r[tail:])), false
+	chars := tail - head
+	if breaks == 0 {
+		return counted(chars, "more character")
+	}
+	// A break at either end closes a line that is shown.
+	lines, ends := breaks+1, 0
+	for _, i := range []int{head, tail - 1} {
+		if r[i] == '\n' {
+			lines, ends = lines-1, ends+1
+		}
+	}
+	if ends == 2 {
+		return counted(lines, "more line")
+	}
+	return counted(lines, "more line") + ", " + counted(chars-ends, "character")
+}
+
+func counted(n int, unit string) string {
+	if n != 1 {
+		unit += "s"
+	}
+	return thousands(n) + " " + unit
+}
+
+// Glance is what runs, for where there is little room: its first line, at most
+// most characters of it, and how many lines follow. "" when nothing was sent.
+func Glance(in Input, most int) string {
+	lines := strings.Split(cmp.Or(in.Main, in.Args), "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	first, _ := shorten(strings.TrimSpace(lines[0]), most)
+	if more := len(lines) - 1; more > 0 {
+		first += " (and " + counted(more, "more line") + ")"
+	}
+	return first
 }
 
 // fitting is how many of n characters fit in rows lines.

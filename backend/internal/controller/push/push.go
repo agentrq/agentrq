@@ -355,7 +355,11 @@ func replyPayload(basePath, workspaceIDStr string, t model.Task, m model.Message
 	title, body := "Reply on: ", truncate(m.Text, 100)
 	if messageType(m) == "permission_request" {
 		title = "Approval needed: "
-		body = fmt.Sprintf("The agent asks to use %s. Open the task to see what will run.", truncate(toolinput.OfCard(m.Metadata).Tool, 40))
+		in := toolinput.OfCard(m.Metadata)
+		body = fmt.Sprintf("The agent asks to use %s. Open the task to see what will run.", truncate(in.Tool, 40))
+		if glance := toolinput.Glance(in, 100); glance != "" {
+			body = truncate(in.Tool, 40) + ": " + glance
+		}
 	}
 	return pushPayload{
 		Title: title + truncate(t.Title, 55),
