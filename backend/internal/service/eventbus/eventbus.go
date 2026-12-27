@@ -168,11 +168,21 @@ func (b *Bus) CloseUser(userID string) {
 		close(ch)
 		return true
 	}
+	// An emptied list is dropped: its array may still hold a stream that left,
+	// and what that one never read.
 	for account, subs := range b.userSubs {
-		b.userSubs[account] = slices.DeleteFunc(subs, func(ch chan []byte) bool { return ends(ch, account) })
+		if subs = slices.DeleteFunc(subs, func(ch chan []byte) bool { return ends(ch, account) }); len(subs) == 0 {
+			delete(b.userSubs, account)
+		} else {
+			b.userSubs[account] = subs
+		}
 	}
 	for id, subs := range b.workspaceSubs {
-		b.workspaceSubs[id] = slices.DeleteFunc(subs, func(s workspaceSub) bool { return ends(s.ch, s.userID) })
+		if subs = slices.DeleteFunc(subs, func(s workspaceSub) bool { return ends(s.ch, s.userID) }); len(subs) == 0 {
+			delete(b.workspaceSubs, id)
+		} else {
+			b.workspaceSubs[id] = subs
+		}
 	}
 }
 

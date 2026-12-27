@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
@@ -67,8 +68,10 @@ type viewerConn struct {
 	// personID is who is watching, and accountID whose terminal it is.
 	personID, accountID int64
 
+	// mu orders the writes. Closing does not take it: a write to a browser
+	// that stopped reading holds it until its deadline.
 	mu     sync.Mutex
-	closed bool
+	closed atomic.Bool
 }
 
 // Name is what the other viewers of this session are shown.
@@ -83,7 +86,7 @@ func (c *viewerConn) Send(f wire.Frame) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed.Load() {
 		return websocket.ErrCloseSent
 	}
 	_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
@@ -91,12 +94,9 @@ func (c *viewerConn) Send(f wire.Frame) error {
 }
 
 func (c *viewerConn) Close() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed.Swap(true) {
 		return nil
 	}
-	c.closed = true
 	return c.ws.Close()
 }
 
@@ -252,7 +252,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (c *viewerConn) writePing(ws *websocket.Conn) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed.Load() {
 		return false
 	}
 	_ = ws.SetWriteDeadline(time.Now().Add(writeWait))
