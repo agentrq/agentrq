@@ -504,6 +504,21 @@ func TestCloseCutTurn(t *testing.T) {
 		}
 	})
 
+	// The mark is what stops the turn as it arrives.
+	t.Run("Send now as the turn moves does the same, and takes the mark", func(t *testing.T) {
+		m := newMoving(t)
+		fill(m)
+		if o := m.ps.EndTurn(ctx, 42); !o.Stopped || m.store.running != nil {
+			t.Fatalf("outcome %+v, still marked %v", o, m.store.running)
+		}
+		if got := m.ps.HolderOfTurn(ctx, m.turn); got != agentlink.TurnOver {
+			t.Fatalf("the turn is held by %v, want over", got)
+		}
+		if m.card(t, 5)["status"] != "cancelled" || m.card(t, 2)["turnStartedAt"] != nil {
+			t.Fatalf("card %v, footer %v", m.card(t, 5), m.card(t, 2))
+		}
+	})
+
 	t.Run("a carried on turn keeps its footer, and a question waited on its card", func(t *testing.T) {
 		m := newMoving(t)
 		fill(m)

@@ -47,15 +47,16 @@ func (l *link) CancelTurn(_ context.Context, taskID int64) bool {
 	return l.e.q.owns(taskID)
 }
 
-// cancelRunning cancels the turn s has prompted, and no later one, and reports
-// whether it had one.
+// cancelRunning cancels the turn s is in, and no later one, and reports whether
+// it had one: one prompted here, or one taken over, which the agent is in
+// before it is awaited here.
 func (e *engineV1) cancelRunning(s *session, taskID int64) bool {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	e.mu.Lock()
-	prompted, seq := s.stopTurn != nil, s.seq
+	running, seq := s.stopTurn != nil || s.taken, s.seq
 	e.mu.Unlock()
-	if !prompted {
+	if !running {
 		return false
 	}
 	e.q.cancelTurn(taskID, seq) // answered with an error, it is still the person's stop

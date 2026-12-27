@@ -1065,9 +1065,10 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 	return ps.cancel(ctx, taskID, true)
 }
 
-// cancel is SendCancelNotification, and, without stop, EndTurn. Only a Stop
-// takes the turn's mark: a turn cut short ends itself, and one still queued to
-// be carried on would be dropped, with no footer, for want of it.
+// cancel is SendCancelNotification, and, without stop, EndTurn. A Stop takes
+// the turn's mark. Send now leaves it to a turn held here, which ends itself
+// (one still queued to be carried on would be dropped, with no footer, for want
+// of it), and takes it from one on its way: that is what stops it on arrival.
 func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool) StopOutcome {
 	var cut agentlink.CutTurn
 	moving := ps.turnMoves(ctx, taskID)
@@ -1087,6 +1088,9 @@ func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool) 
 		}
 	}
 	if sent == 0 && moving {
+		if !stop {
+			ps.MarkAgentTurn(ctx, taskID, time.Time{})
+		}
 		// Its agent is on its way, and is told to stop as it arrives. An MCP
 		// agent may have the task since, and is refused what it waits on.
 		denied := ps.denyOutstandingRequests(ctx, taskID, func(id string) bool { return !nativeRequest(id) })

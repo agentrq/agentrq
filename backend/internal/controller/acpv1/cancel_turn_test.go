@@ -174,3 +174,19 @@ func TestCancelTurnLeavesTheNextPromptAlone(t *testing.T) {
 	a.answer(second, `{"stopReason":"end_turn"}`)
 	rec.wait(t, func() bool { return rec.ends(42) == 2 })
 }
+
+// A turn taken over is running at the agent before it is awaited here, and Send
+// now stops it then too.
+func TestCancelTurnAsATurnIsTakenOver(t *testing.T) {
+	rec := running()
+	stopped := false
+	rec.onWritten = func() { stopped = rec.link(t).CancelTurn(context.Background(), 42) }
+	a, _ := takenOver(t, rec)
+	if !stopped {
+		t.Fatal("no turn to stop")
+	}
+	a.expect("session/cancel")
+	a.caughtUp()
+	a.ends(`{"stopReason":"cancelled"}`)
+	rec.wait(t, func() bool { return rec.ends(42) == 1 })
+}

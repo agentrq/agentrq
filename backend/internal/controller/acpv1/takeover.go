@@ -222,6 +222,9 @@ func (e *engineV1) claim(offer control) (*takenTurn, error) {
 	}
 	t := &takenTurn{turn: taken.Turn, s: s, await: e.peer.adopt(), ready: make(chan struct{})}
 	t.seq = e.q.takeOver(t)
+	e.mu.Lock()
+	s.seq = t.seq // Send now may come before the turn is awaited
+	e.mu.Unlock()
 	return t, nil
 }
 
