@@ -666,6 +666,7 @@ func New(cfg Config) (*App, error) {
 		Targets:    addOnTriggers(addOns),
 	})
 	hookCtrl := hook.New(hook.Params{
+		Closed:     closed.Closed,
 		Repository: repo,
 		Storage:    hookStorageSvc,
 		Runner:     hookrunner.New(appCtx, hookrunner.Config{MaxPayloadSize: hookSettings.MaxPayloadSize}),
@@ -771,6 +772,10 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
+		if closing != nil {
+			owner := monoflake.IDFromBase62(workspaceOwner).Int64()
+			srv.SetClosed(func() bool { return closed.Closed(owner) }, closing.Message)
+		}
 		if sharedMemory != nil {
 			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
 		}
@@ -799,6 +804,8 @@ func New(cfg Config) (*App, error) {
 		TokenKey:      cfg.Auth.SecretsEncryptionKey,
 		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		BaseURL:       cfg.App.BaseURL,
+		Closed:        closed.Closed,
+		ClosedMessage: closedMessage(closing),
 	})
 	if err := slackCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
@@ -925,6 +932,7 @@ func New(cfg Config) (*App, error) {
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
 		AddOns:              addOnSupervisorParts(addOns, taskAgentCtrl.Register),
+		Closed:              mcpClosed(closing, closed),
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)
 	}
@@ -940,6 +948,7 @@ func New(cfg Config) (*App, error) {
 		CoreMCPHosts: deployment.CoreMCPHosts(),
 		Deployment:   deployment,
 		Mux:          mux,
+		Closed:       mcpClosed(closing, closed),
 	}); err != nil {
 		return nil, fmt.Errorf("mcp handler: %w", err)
 	}
@@ -1237,7 +1246,7 @@ func New(cfg Config) (*App, error) {
 	hookCtrl.Start(appCtx)
 	// The scheduler for the same reason: it reads the schedules at once, and
 	// announces the runs that came due while no server ran.
-	scheduler.New(repo, ids, bus, pubsubSvc).Start(context.Background())
+	scheduler.New(repo, ids, bus, pubsubSvc, closed.Closed).Start(context.Background())
 
 	if cluster != nil {
 		cluster.serve()

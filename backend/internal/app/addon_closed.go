@@ -12,6 +12,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/closedaccounts"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
+	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
 	"github.com/agentrq/agentrq/backend/internal/repository/closedmarks"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
@@ -69,4 +70,20 @@ func apiClosed(c *addon.ClosedAccounts, held *closedaccounts.Accounts) *handlera
 		return nil
 	}
 	return &handlerapi.Closed{Is: held.Closed, Watch: held.Watch, Pages: c.Pages, Message: c.Message, Open: c.Open}
+}
+
+// mcpClosed is what the MCP servers' handlers are told of c; nil without it.
+func mcpClosed(c *addon.ClosedAccounts, held *closedaccounts.Accounts) *oauthconsent.Closed {
+	if c == nil {
+		return nil
+	}
+	return &oauthconsent.Closed{Is: held.Closed, Message: c.Message}
+}
+
+// closedMessage is what a closed account is told; empty without c.
+func closedMessage(c *addon.ClosedAccounts) string {
+	if c == nil {
+		return ""
+	}
+	return c.Message
 }

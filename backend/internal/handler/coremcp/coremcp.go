@@ -72,11 +72,14 @@ type Params struct {
 	TaskListeners *TaskListeners
 	// AddOns are what the add-ons that are on add to the server.
 	AddOns AddOns
+	// Closed are the closed accounts, whose apps are refused; nil, none.
+	Closed *oauthconsent.Closed
 }
 
 type Handler interface{}
 
 type handler struct {
+	closed        *oauthconsent.Closed
 	coremcpServer *WorkspaceServer
 	crud          crud.Controller
 	tokenSvc      auth.TokenService
@@ -133,6 +136,7 @@ func New(p Params) (Handler, error) {
 	}
 
 	srv := newServer(p.Crud, p.Deployment.AppURL(), p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()), p.AddOns)
+	srv.setClosed(p.Closed)
 	srv.forks = p.ForkMerger
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
@@ -148,6 +152,7 @@ func New(p Params) (Handler, error) {
 		authn:         p.Authn,
 		authz:         p.Authz,
 		cimd:          cimd,
+		closed:        p.Closed,
 		baseURL:       p.Deployment.AppURL(),
 		deployment:    p.Deployment,
 		addOns:        p.AddOns,
@@ -674,6 +679,10 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 				returnURL += "?" + r.URL.RawQuery
 			}
 			http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
+			return
+		}
+
+		if h.closed.Refused(w, userID) {
 			return
 		}
 

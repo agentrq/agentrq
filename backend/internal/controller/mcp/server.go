@@ -128,8 +128,10 @@ type WorkspaceServer struct {
 	workspaceNotes     WorkspaceNotesFunc
 	workspaceMission   WorkspaceNotesFunc
 	supervisor         func(context.Context) bool
-	memoryHelp         MemoryHelp
-	skillGroups        addon.WorkspaceSkills
+	// accountClosed, when set, is SetClosed's.
+	accountClosed func() bool
+	memoryHelp    MemoryHelp
+	skillGroups   addon.WorkspaceSkills
 	// a2ui validates cards; nil uses sharedA2UI.
 	a2ui                  a2ui.Service
 	recordAgentNote       AgentNoteRecorder
@@ -788,6 +790,11 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	// that happens to be free; one naming none, with several attached, to one.
 	// An ongoing task whose agent has gone goes to one still here: the human
 	// switched agents, and a message for the one that left reaches nobody.
+	// Nothing reaches a closed account's agent: the poller offers what waits
+	// once it is open.
+	if ps.closedAccount() {
+		return
+	}
 	t := ps.routedTask(ctx, taskID)
 	// A task assigned to the human is theirs: a message on it would start
 	// an agent on it, and a not started one would even be claimed.
@@ -1396,7 +1403,8 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	ps.metadataMu.RLock()
 	isArchived := ps.archivedAt != nil
 	ps.metadataMu.RUnlock()
-	if isArchived {
+	// A closed account's tasks are left as they are.
+	if isArchived || ps.closedAccount() {
 		return 0
 	}
 

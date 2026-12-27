@@ -349,7 +349,8 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		ps.refuseCall(ctx, call)
 		return false
 	}
-	if ps.autoAllows(p.AutoAllowName(), p.InputPreview) {
+	// A closed account's calls wait on its person: nothing allows them by itself.
+	if !ps.closedAccount() && ps.autoAllows(p.AutoAllowName(), p.InputPreview) {
 		ps.allowUnasked(ctx, call, taskID, client)
 		return false
 	}

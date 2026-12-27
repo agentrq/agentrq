@@ -48,7 +48,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 		read := make(chan struct{})
 		mockRepo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").
 			DoAndReturn(func(context.Context, string) ([]model.Task, error) {
@@ -73,7 +73,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 
 		mockRepo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").Return([]model.Task{}, nil)
 		s.(*scheduler).tick(context.Background())
@@ -85,7 +85,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 
 		task := model.Task{
 			ID:           1,
@@ -118,7 +118,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 
 		task := model.Task{ID: 1, CronSchedule: "invalid"}
 		mockRepo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").Return([]model.Task{task}, nil)
@@ -136,7 +136,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, CronSchedule: "0 9 * 6 *"}
 		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "notstarted").Return(false, nil)
@@ -158,7 +158,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 		ch := bus.Subscribe(10, "")
 		defer bus.Unsubscribe(10, "", ch)
 
@@ -202,7 +202,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 		ch := bus.Subscribe(10, "")
 		defer bus.Unsubscribe(10, "", ch)
 		logs := captureLogs(t)
@@ -226,7 +226,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 		logs := captureLogs(t)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *"}
@@ -247,7 +247,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *", Body: "once", EventID: 77}
 		mockRepo.EXPECT().GetEvent(gomock.Any(), int64(77), int64(1)).Return(model.Event{ID: 77, UserID: 1, Name: "run_done"}, nil)
@@ -272,7 +272,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 		ch := bus.Subscribe(10, "")
 		defer bus.Unsubscribe(10, "", ch)
 		logs := captureLogs(t)
@@ -303,7 +303,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 		logs := captureLogs(t)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, CronSchedule: "0 9 * * *"}
@@ -332,7 +332,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, CronSchedule: "0 9 * * *", Body: "do the thing", EventID: 77}
 		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "notstarted").Return(false, nil)
@@ -373,7 +373,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 
 		task := model.Task{
 			ID: 1, WorkspaceID: 10, UserID: 1, CronSchedule: "0 9 * * *", Body: "nightly build",
@@ -411,7 +411,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, CronSchedule: "0 9 * * *", Body: "do the thing", EventID: 77}
 		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "notstarted").Return(false, nil)
@@ -438,7 +438,7 @@ func TestScheduler(t *testing.T) {
 		defer ctrl.Finish()
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, nil)
+		s := New(mockRepo, mockIdgen, bus, nil, nil)
 		ch := bus.Subscribe(10, "")
 		defer bus.Unsubscribe(10, "", ch)
 
@@ -460,7 +460,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 
 		task := model.Task{ID: 1, WorkspaceID: 10}
 		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "notstarted").Return(true, nil)
@@ -473,7 +473,7 @@ func TestScheduler(t *testing.T) {
 		mockRepo := mock_repo.NewMockRepository(ctrl)
 		mockIdgen := mock_idgen.NewMockService(ctrl)
 		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		s := New(mockRepo, mockIdgen, bus, mockPubSub, nil)
 
 		mockRepo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").Return(nil, context.DeadlineExceeded)
 		s.(*scheduler).tick(context.Background())

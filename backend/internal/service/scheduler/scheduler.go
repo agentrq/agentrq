@@ -37,10 +37,13 @@ type scheduler struct {
 	idgen  idgen.Service
 	bus    *eventbus.Bus
 	pubsub pubsub.Service
+	// closed is whether an account is closed, whose schedules make no run;
+	// nil, none is.
+	closed func(userID int64) bool
 }
 
-func New(repo base.Repository, idgen idgen.Service, bus *eventbus.Bus, ps pubsub.Service) Service {
-	return &scheduler{repo: repo, idgen: idgen, bus: bus, pubsub: ps}
+func New(repo base.Repository, idgen idgen.Service, bus *eventbus.Bus, ps pubsub.Service, closed func(userID int64) bool) Service {
+	return &scheduler{repo: repo, idgen: idgen, bus: bus, pubsub: ps, closed: closed}
 }
 
 func (s *scheduler) Start(ctx context.Context) {
@@ -76,7 +79,7 @@ func (s *scheduler) tickAt(ctx context.Context, now time.Time) {
 	}
 
 	for _, c := range crons {
-		if c.CronSchedule == "" {
+		if c.CronSchedule == "" || s.closed != nil && s.closed(c.UserID) {
 			continue
 		}
 

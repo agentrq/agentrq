@@ -65,6 +65,10 @@ type Params struct {
 	// TokenOtherKey only opens what TokenKey does not.
 	TokenOtherKey string
 	BaseURL       string
+	// Closed is whether an account is closed: nothing is sent to its channel
+	// and nothing from there is taken, saying ClosedMessage. Nil, none is.
+	Closed        func(userID int64) bool
+	ClosedMessage string
 }
 
 // ConnectProvider names Slack in the state of a connect.
@@ -157,15 +161,17 @@ type SlackBlockAction struct {
 }
 
 type controller struct {
-	repo     base.Repository
-	slack    slacksvc.Service
-	crud     CRUDRespondToTask
-	mcp      MCPManager
-	pubsub   pubsub.Service
-	tokenSvc auth.TokenService
-	tokenKey string
-	otherKey string
-	baseURL  string
+	closed        func(userID int64) bool
+	closedMessage string
+	repo          base.Repository
+	slack         slacksvc.Service
+	crud          CRUDRespondToTask
+	mcp           MCPManager
+	pubsub        pubsub.Service
+	tokenSvc      auth.TokenService
+	tokenKey      string
+	otherKey      string
+	baseURL       string
 	// threads holds, by task id, a channel that closes once the task's thread
 	// is posted, or could not be.
 	threads sync.Map
@@ -178,15 +184,17 @@ func (c *controller) keys() security.Keys {
 // New creates a new Slack controller.
 func New(p Params) Controller {
 	return &controller{
-		repo:     p.Repository,
-		slack:    p.SlackSvc,
-		crud:     p.Crud,
-		mcp:      p.MCPManager,
-		pubsub:   p.PubSub,
-		tokenSvc: p.TokenSvc,
-		tokenKey: p.TokenKey,
-		otherKey: p.TokenOtherKey,
-		baseURL:  p.BaseURL,
+		closed:        p.Closed,
+		closedMessage: p.ClosedMessage,
+		repo:          p.Repository,
+		slack:         p.SlackSvc,
+		crud:          p.Crud,
+		mcp:           p.MCPManager,
+		pubsub:        p.PubSub,
+		tokenSvc:      p.TokenSvc,
+		tokenKey:      p.TokenKey,
+		otherKey:      p.TokenOtherKey,
+		baseURL:       p.BaseURL,
 	}
 }
 
@@ -201,7 +209,7 @@ func (c *controller) OnWorkspaceCreated(ctx context.Context, workspace entity.Wo
 // OnTaskCreated posts the task as a new Slack thread message using the workspace bot token.
 // If the task is pending approval (assignee=agent, status=notstarted), approval buttons are included.
 func (c *controller) OnTaskCreated(ctx context.Context, task entity.Task) error {
-	if !c.slack.IsEnabled() {
+	if !c.slack.IsEnabled() || c.accountClosed(task.UserID) {
 		return nil
 	}
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, task.WorkspaceID)
@@ -252,7 +260,7 @@ func (c *controller) OnTaskCreated(ctx context.Context, task entity.Task) error 
 // OnMessageCreated posts all messages to the Slack thread for the task using the workspace bot token.
 // For pending MCP permission_request messages, it also posts interactive Allow/Deny buttons.
 func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, task entity.Task) error {
-	if !c.slack.IsEnabled() || isEmptyTurnEnd(msg) {
+	if !c.slack.IsEnabled() || isEmptyTurnEnd(msg) || c.accountClosed(task.UserID) {
 		return nil
 	}
 	thread, err := c.repo.GetSlackTaskThreadByTask(ctx, task.ID)
@@ -356,7 +364,7 @@ func (c *controller) postCard(ctx context.Context, token string, thread model.Sl
 
 // OnMessageUpdated processes updates to permission request messages (verdicts) and replaces Slack buttons with static text.
 func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, task entity.Task) error {
-	if !c.slack.IsEnabled() {
+	if !c.slack.IsEnabled() || c.accountClosed(task.UserID) {
 		return nil
 	}
 
@@ -672,6 +680,9 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 			Msg("[slack] ignoring a mention from a slack team the workspace is not linked to")
 		return nil
 	}
+	if c.accountClosed(ws.UserID) {
+		return nil
+	}
 	decryptedToken := ""
 	if link.AccessToken != "" {
 		dec, decErr := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
@@ -766,6 +777,9 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 	ws, err := c.repo.SystemGetWorkspace(ctx, link.WorkspaceID)
 	if err != nil {
 		return "⚠️ Failed to resolve linked workspace.", true, err
+	}
+	if c.accountClosed(ws.UserID) {
+		return "⚠️ " + c.closedMessage, true, nil
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
@@ -872,6 +886,11 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 		c.unanswered(ctx, action, err)
 		return fmt.Errorf("slack: workspace not found: %w", err)
 	}
+	// The card keeps its buttons: what waits is not answered.
+	if c.accountClosed(ws.UserID) {
+		c.answerClosed(ctx, action)
+		return nil
+	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
 	// Credentials first: an approval that cannot be shown in Slack is not applied.
@@ -942,6 +961,11 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	if err != nil {
 		c.unanswered(ctx, action, err)
 		return fmt.Errorf("slack: workspace not found: %w", err)
+	}
+	// The card keeps its buttons: what waits is not answered.
+	if c.accountClosed(ws.UserID) {
+		c.answerClosed(ctx, action)
+		return nil
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
@@ -1074,6 +1098,20 @@ func (c *controller) unanswered(ctx context.Context, action SlackBlockAction, ca
 		return
 	}
 	if err := c.slack.Respond(ctx, action.ResponseURL, action.ThreadTS, answerNotSaved); err != nil {
+		zlog.Warn().Err(err).Msg("[slack] could not answer a press")
+	}
+}
+
+func (c *controller) accountClosed(userID int64) bool {
+	return c.closed != nil && c.closed(userID)
+}
+
+// answerClosed tells who pressed a button that the account is closed.
+func (c *controller) answerClosed(ctx context.Context, action SlackBlockAction) {
+	if action.ResponseURL == "" {
+		return
+	}
+	if err := c.slack.Respond(ctx, action.ResponseURL, action.ThreadTS, "⚠️ "+c.closedMessage); err != nil {
 		zlog.Warn().Err(err).Msg("[slack] could not answer a press")
 	}
 }
@@ -1345,6 +1383,9 @@ func (c *controller) onAgentAsking(ctx context.Context, workspaceID int64) {
 	w, err := c.repo.SystemGetWorkspace(ctx, workspaceID)
 	if err != nil {
 		unread(err, "workspace", workspaceID)
+		return
+	}
+	if c.accountClosed(w.UserID) {
 		return
 	}
 	var ns struct{ AgentNeedsInput bool }

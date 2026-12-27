@@ -1,0 +1,235 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package servertest
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+const closedMessage = "This account is closed."
+
+// closer is an add-on that closes accounts.
+type closer struct {
+	mu   sync.Mutex
+	ids  []int64
+	err  error
+	host addon.Host
+}
+
+func (c *closer) addOn() addon.AddOn {
+	ok := func(c fiber.Ctx) error { return c.SendString("in") }
+	return addon.AddOn{
+		Name: "closer", Block: "closer", Defaults: []byte("enabled: false\n"),
+		Build: func(h addon.Host) (addon.Parts, error) {
+			c.host = h
+			return addon.Parts{
+				ClosedAccounts: &addon.ClosedAccounts{
+					List: func(context.Context) ([]int64, error) {
+						c.mu.Lock()
+						defer c.mu.Unlock()
+						return c.ids, c.err
+					},
+					Pages:   []string{"/billing"},
+					Message: closedMessage,
+					Open:    []string{"billing:read"},
+				},
+				Routes: func(r fiber.Router) {
+					r.Get("/closer/billing", ok).Name("billing:read")
+					r.Get("/closer/other", ok).Name("closer:read")
+				},
+			}, nil
+		},
+	}
+}
+
+// close makes ids the closed accounts and has the server read them.
+func (c *closer) close(t *testing.T, ids ...int64) {
+	t.Helper()
+	c.mu.Lock()
+	c.ids = ids
+	c.mu.Unlock()
+	if err := c.host.ClosedAccountsChanged(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// refusedAsClosed is whether an answer is the one a closed account gets.
+func refusedAsClosed(status int, body string) bool {
+	return status == http.StatusForbidden && body == `{"error":{"code":403,"message":"`+closedMessage+`","page":"/billing","reason":"account_closed"}}`
+}
+
+func TestAClosedAccountKeepsOnlyWhatIsItsPersons(t *testing.T) {
+	c := &closer{}
+	s := start(t, Options{AddOns: []addon.AddOn{c.addOn()}})
+	call := func(userID int64, method, path, body string) (int, string) { return s.Call(userID, method, path, body) }
+	workspaces := func(userID int64) int { status, _ := call(userID, "GET", "/workspaces", ""); return status }
+
+	if workspaces(alice) != http.StatusOK {
+		t.Fatal("open, and refused")
+	}
+	if status, body := call(alice, "GET", "/auth/user", ""); status != http.StatusOK || strings.Contains(body, `"closed"`) {
+		t.Errorf("an open account is told %d %s", status, body)
+	}
+
+	c.close(t, alice, addon.RootAccountID)
+
+	for _, r := range []struct{ method, path, body string }{
+		{"GET", "/workspaces", ""},
+		{"POST", "/workspaces", `{"name":"new"}`},
+		{"GET", "/workspaces/" + b62(api) + "/tasks", ""},
+		{"POST", "/workspaces/" + b62(api) + "/tasks", `{"title":"t","assignee":"agent"}`},
+		{"GET", "/pano", ""},
+		{"GET", "/machines", ""},
+		{"PUT", "/account/settings", `{}`},
+		{"GET", "/closer/other", ""},
+	} {
+		if status, body := call(alice, r.method, r.path, r.body); !refusedAsClosed(status, body) {
+			t.Errorf("%s %s: %d %s", r.method, r.path, status, body)
+		}
+	}
+	for _, path := range []string{"/account/settings", "/account/export", "/closer/billing"} {
+		if status, body := call(alice, "GET", path, ""); status != http.StatusOK {
+			t.Errorf("GET %s: %d %s", path, status, body)
+		}
+	}
+	if status, body := call(alice, "GET", "/auth/user", ""); status != http.StatusOK || !strings.Contains(body, `"closed":{"message":"`+closedMessage+`","pages":["/billing"]}`) {
+		t.Errorf("GET /auth/user: %d %s", status, body)
+	}
+	// Another account, root and the admins go on.
+	if workspaces(bob) != http.StatusOK || workspaces(addon.RootAccountID) != http.StatusOK {
+		t.Error("another account, or root, was closed with her")
+	}
+	if status, body := s.CallAdmin("GET", "/session", ""); status != http.StatusOK {
+		t.Errorf("the admin pages: %d %s", status, body)
+	}
+	if status, _ := call(0, "GET", "/workspaces", ""); status != http.StatusUnauthorized {
+		t.Errorf("nobody signed in: %d", status)
+	}
+	// Signing out works.
+	if status, body := call(alice, "POST", "/auth/logout", ""); status >= http.StatusBadRequest {
+		t.Errorf("sign out: %d %s", status, body)
+	}
+
+	c.close(t)
+	if workspaces(alice) != http.StatusOK {
+		t.Error("open again, and still refused")
+	}
+
+	// A closed account can still be deleted.
+	c.close(t, alice)
+	if status, body := call(alice, "DELETE", "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status >= http.StatusBadRequest {
+		t.Errorf("deleting a closed account: %d %s", status, body)
+	}
+}
+
+// With the add-on off nobody is closed, whatever it would say.
+func TestAnOffAddOnClosesNobody(t *testing.T) {
+	c := &closer{ids: []int64{alice}}
+	s := start(t, Options{AddOns: []addon.AddOn{c.addOn()}, Config: map[string]string{"closer": "enabled: false"}})
+	if status, body := s.Call(alice, "GET", "/workspaces", ""); status != http.StatusOK {
+		t.Errorf("%d %s", status, body)
+	}
+}
+
+// A list that cannot be read at the start closes nobody.
+func TestAListThatNeverAnsweredClosesNobody(t *testing.T) {
+	c := &closer{ids: []int64{alice}, err: errors.New("down")}
+	s := start(t, Options{AddOns: []addon.AddOn{c.addOn()}})
+	if status, body := s.Call(alice, "GET", "/workspaces", ""); status != http.StatusOK {
+		t.Errorf("%d %s", status, body)
+	}
+}
+
+func TestAClosedAccountHasNoLiveEvents(t *testing.T) {
+	c := &closer{}
+	s := start(t, Options{AddOns: []addon.AddOn{c.addOn()}})
+	web := httptest.NewServer(s)
+	t.Cleanup(web.Close)
+	open := func(userID int64, path string) *http.Response {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		t.Cleanup(cancel)
+		r, err := http.NewRequestWithContext(ctx, "GET", web.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.SignIn(r, userID)
+		res, err := web.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { res.Body.Close() })
+		return res
+	}
+	paths := []string{"/api/v1/events/stream", "/api/v1/workspaces/" + b62(api) + "/events"}
+	var streams []*http.Response
+	for _, path := range paths {
+		res := open(alice, path)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", path, res.StatusCode)
+		}
+		streams = append(streams, res)
+	}
+
+	c.close(t, alice)
+	// The streams open are ended.
+	for i, res := range streams {
+		if _, err := io.Copy(io.Discard, bufio.NewReader(res.Body)); err != nil {
+			t.Errorf("%s was not ended: %v", paths[i], err)
+		}
+	}
+	for _, path := range paths {
+		res := open(alice, path)
+		body, _ := io.ReadAll(res.Body)
+		if !refusedAsClosed(res.StatusCode, strings.TrimSpace(string(body))) || res.Header.Get("X-AgentRQ-Account-State") != "closed" {
+			t.Errorf("%s: %d %s", path, res.StatusCode, body)
+		}
+	}
+	if res := open(bob, "/api/v1/events/stream"); res.StatusCode != http.StatusOK {
+		t.Errorf("another account's: %d", res.StatusCode)
+	}
+}
+
+func TestAClosedAccountsAgentIsRefused(t *testing.T) {
+	c := &closer{}
+	s := start(t, Options{AddOns: []addon.AddOn{c.addOn()}})
+	agent, other := s.Agent(alice, api), s.Agent(bob, web)
+	create := func(a *Agent) (string, bool) {
+		return a.Tool("task", "create", map[string]any{"title": "a task", "body": "do it"})
+	}
+	if text, refused := create(agent); refused {
+		t.Fatal(text)
+	}
+
+	c.close(t, alice)
+	if text, refused := create(agent); !refused || text != closedMessage {
+		t.Errorf("an agent connected before: %v %q", refused, text)
+	}
+	// Connecting still works, and says the same.
+	if text, refused := create(s.Agent(alice, api)); !refused || text != closedMessage {
+		t.Errorf("an agent connected after: %v %q", refused, text)
+	}
+	if text, refused := create(other); refused {
+		t.Errorf("another account's: %s", text)
+	}
+
+	c.close(t)
+	if text, refused := create(agent); refused {
+		t.Errorf("open again: %s", text)
+	}
+}
