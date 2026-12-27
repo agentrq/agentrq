@@ -32,15 +32,17 @@ func stillOpen(t model.Task) error {
 	return nil
 }
 
-// A permission card waits while it is pending, and while it holds an allow that
-// its agent is yet to take.
+// A card waits while it is pending, and while it holds an allow, or an answer,
+// that its agent is yet to take.
 const (
 	pgWaitingCard = "((metadata->>'type' = 'permission_request' AND (metadata->>'status' = 'pending'" +
 		" OR (metadata->>'heldForAgent' = 'true' AND metadata->>'status' IN ('allow', 'allow_always'))))" +
-		" OR (metadata->>'type' = 'elicitation_request' AND metadata->>'status' = 'pending'))"
+		" OR (metadata->>'type' = 'elicitation_request' AND (metadata->>'status' = 'pending'" +
+		" OR (metadata->>'heldForAgent' = 'true' AND metadata->>'status' = 'accept'))))"
 	sqliteWaitingCard = "json_valid(metadata) AND ((json_extract(metadata, '$.type') = 'permission_request' AND (json_extract(metadata, '$.status') = 'pending'" +
 		" OR (json_extract(metadata, '$.heldForAgent') = 1 AND json_extract(metadata, '$.status') IN ('allow', 'allow_always'))))" +
-		" OR (json_extract(metadata, '$.type') = 'elicitation_request' AND json_extract(metadata, '$.status') = 'pending'))"
+		" OR (json_extract(metadata, '$.type') = 'elicitation_request' AND (json_extract(metadata, '$.status') = 'pending'" +
+		" OR (json_extract(metadata, '$.heldForAgent') = 1 AND json_extract(metadata, '$.status') = 'accept'))))"
 )
 
 func waitingCardClause(tx *gorm.DB) string {

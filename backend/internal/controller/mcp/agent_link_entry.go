@@ -126,11 +126,19 @@ func (ps *WorkspaceServer) AskHuman(ctx context.Context, taskID int64, q agentli
 	default:
 		return agentlink.Answer{}, ErrBadQuestion
 	}
-	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.Reaches, nil)
+	id := ""
+	var answered func(string, int64, elicitationResponse)
+	if q.LinkID != "" {
+		answered = func(requestID string, cardID int64, resp elicitationResponse) {
+			id = requestID
+			ps.keepUnheard(&unheardVerdict{sessID: q.LinkID, requestID: requestID, taskID: taskID, cardID: cardID, given: resp.Action, card: resp.Action, held: true})
+		}
+	}
+	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.Reaches, answered, nil)
 	if err != nil {
 		return agentlink.Answer{}, err
 	}
-	return agentlink.Answer{Action: resp.Action, Content: resp.Content}, nil
+	return agentlink.Answer{Action: resp.Action, Content: resp.Content, ID: id}, nil
 }
 
 // questionTimeout is how long a question waits: the elicit tool's default for

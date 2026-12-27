@@ -60,10 +60,13 @@ type rpcHandler interface {
 // connection, grace window included, so calls in flight are answered after a
 // resume.
 type peer struct {
-	send   func([]byte) error
-	h      rpcHandler
-	ctx    context.Context
-	cancel context.CancelCauseFunc
+	send func([]byte) error
+	// sendAnswer is send for an answer that stands only for now; nil sends it
+	// as any other.
+	sendAnswer func(frame []byte, now func() []byte, had func()) error
+	h          rpcHandler
+	ctx        context.Context
+	cancel     context.CancelCauseFunc
 
 	mu     sync.Mutex
 	nextID int64
@@ -250,7 +253,27 @@ func (p *peer) serve(msg rpcMessage) {
 	}()
 }
 
+// standing is a result that stands only for now: a connection back from a drop
+// sends what now says instead, and had is called once the agent's side has it.
+type standing struct {
+	result any
+	now    func() any
+	had    func()
+}
+
 func (p *peer) reply(id json.RawMessage, result any, rerr *rpcError) {
+	s, ok := result.(standing)
+	if !ok || rerr != nil || p.sendAnswer == nil {
+		if ok {
+			result = s.result
+		}
+		_ = p.send(encodeReply(id, result, rerr))
+		return
+	}
+	_ = p.sendAnswer(encodeReply(id, s.result, nil), func() []byte { return encodeReply(id, s.now(), nil) }, s.had)
+}
+
+func encodeReply(id json.RawMessage, result any, rerr *rpcError) []byte {
 	msg := rpcMessage{JSONRPC: "2.0", ID: id, Error: rerr}
 	if rerr == nil {
 		raw, err := json.Marshal(result)
@@ -261,7 +284,7 @@ func (p *peer) reply(id json.RawMessage, result any, rerr *rpcError) {
 		}
 	}
 	frame, _ := json.Marshal(msg)
-	_ = p.send(frame)
+	return frame
 }
 
 func (p *peer) forget(id int64) {

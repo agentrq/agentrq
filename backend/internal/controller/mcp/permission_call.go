@@ -203,7 +203,7 @@ func (ps *WorkspaceServer) endIfAnswered(c *permissionCall, asks int) bool {
 // waits, not that it wants to ask twice.
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
 	// Another request may have the id now, and must not get the last one's answer.
-	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.sessID == sessionID && v.call.p.RequestID == p.RequestID })
+	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.sessID == sessionID && v.requestID == p.RequestID })
 	taskID := ps.knownTask(ctx, sessionID, p.TaskID)
 	for ps.fileAndAsk(ctx, sessionID, taskID, p, client) {
 		zlog.Info().Str("request_id", p.RequestID).Msg("a permission request was closed as it was asked again; asking anew")
@@ -471,7 +471,7 @@ func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall)
 			Msg("permission verdict could not be delivered; holding it for the agent's next connection")
 		return ErrVerdictHeld
 	}
-	unheard := ps.awaitHeard(call)
+	unheard := ps.awaitHeard(ctx, call)
 	ps.markAnswered(ctx, call, held || unheard != nil)
 	if unheard != nil {
 		ps.keptOnCard(ctx, unheard)
@@ -495,6 +495,8 @@ func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCal
 	update := map[string]any{"status": call.answer.Behavior}
 	if held {
 		update[messageMetadataHeld] = true
+	} else if permits(call.answer.Behavior) && ps.cardNow(ctx, taskID, cardID).TaskClosed != "" {
+		update[messageMetadataClosed] = nil // closed as the agent got it
 	}
 	if call.answer.DecidedBy != "" { // absent says that the user decided
 		update["decidedBy"] = call.answer.DecidedBy

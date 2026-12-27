@@ -775,6 +775,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetWaitingMessages(tasks.Waiting())
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.SetTaskRow(tasks.GetTaskRow)
+		srv.SetClosings(tasks.Closings)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()

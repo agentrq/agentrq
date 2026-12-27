@@ -24,16 +24,22 @@ const maxUnheardVerdicts = 100
 // one that is there does well within it: later, the card is written twice.
 const heardAtOnce = 250 * time.Millisecond
 
-// unheardVerdict is an answer written to an MCP client that is not known to
-// have it: a write to a dead connection succeeds too. It is written again as
-// the session's next stream opens. Its card says that it is kept for the agent
-// meanwhile, so that closing the task refuses it as it does one that waits.
+// unheardVerdict is an answer written to an agent that is not known to have
+// it: a write to a dead connection succeeds too. It is written again as the
+// session's next stream opens, or a native agent's connection is back, and
+// answerNow says what it is by then. Its card says that it is kept for the
+// agent meanwhile, so that closing the task refuses it as it does one that
+// waits.
 type unheardVerdict struct {
-	sessID         string
+	sessID         string // the MCP session, or the link
+	requestID      string
 	taskID, cardID int64
-	call           *permissionCall
-	heard          chan struct{} // closed once the client has it
-	given          string        // the person's, or a rule's
+	row            int64           // its tool call's, 0 for none
+	call           *permissionCall // nil for the answer to a question
+	heard          chan struct{}   // closed once the agent has it
+	given          string          // the person's, or a rule's
+	card           string          // what its card says for given
+	closings       int             // of its task as it was given, for one without a card
 
 	// Under confirmingMu.
 	behavior string             // to be written next: a no, once an allow was refused
@@ -43,27 +49,55 @@ type unheardVerdict struct {
 	stream   uint64
 }
 
+// refusal is what the agent is told instead of an answer that counts no more.
+func (v *unheardVerdict) refusal() string {
+	if v.call == nil {
+		return "cancel"
+	}
+	return "deny"
+}
+
+// permits reports whether an answer lets the agent go on with what it asked.
+func permits(behavior string) bool { return verdictFor(behavior) == "allow" || behavior == "accept" }
+
+// confirmingLink is a link that says once its agent has an answer, as
+// AgentHasAnswer. Reaches is whether one given now goes out at once.
+type confirmingLink interface{ Reaches() bool }
+
 // tellVerdict gives the connection waiting for a call its answer, and has an
 // MCP client asked whether it has it.
 func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call *permissionCall, behavior string) bool {
-	sess := ps.mcpSession(sessID)
-	if _, native := ps.agentLink(sessID); native || sess == nil || ps.waiting == nil {
+	v := &unheardVerdict{sessID: sessID, requestID: call.p.RequestID, call: call, row: call.row, given: behavior, card: call.answer.Behavior, sess: ps.mcpSession(sessID)}
+	v.taskID, v.cardID = ps.cardPlace(call)
+	link, native := ps.agentLink(sessID)
+	if _, confirms := link.(confirmingLink); native && !confirms || !native && (v.sess == nil || ps.waiting == nil) {
 		return ps.deliverVerdict(ctx, sessID, call.p, behavior)
 	}
-	taskID, cardID := ps.cardPlace(call)
-	stream := sess.PushStream() // the one it is written on: v's moves on with the client
-	v := &unheardVerdict{sessID: sessID, taskID: taskID, cardID: cardID, call: call, heard: make(chan struct{}), given: behavior, behavior: behavior, wrote: behavior, sess: sess, stream: stream}
+	var stream uint64
+	if !native {
+		stream = v.sess.PushStream() // the one it is written on: v's moves on with the client
+	}
+	v.stream = stream
 	// Listed before it is written, or a stream opening meanwhile misses it.
-	ps.confirmingMu.Lock()
-	ps.unheard = append(ps.unheard, v)
-	ps.unheard = ps.unheard[max(0, len(ps.unheard)-maxUnheardVerdicts):]
-	ps.confirmingMu.Unlock()
+	ps.keepUnheard(v)
 	if !ps.deliverVerdict(ctx, sessID, call.p, behavior) {
 		ps.forgetVerdicts(func(o *unheardVerdict) bool { return o == v }) // its call keeps it
 		return false
 	}
-	ps.confirm(sess, sent{stream: stream, verdict: v})
+	if !native {
+		ps.confirm(v.sess, sent{stream: stream, verdict: v})
+	}
 	return true
+}
+
+// keepUnheard lists an answer until the agent has it.
+func (ps *WorkspaceServer) keepUnheard(v *unheardVerdict) {
+	v.heard = make(chan struct{})
+	v.behavior, v.wrote = v.given, v.given
+	ps.confirmingMu.Lock()
+	defer ps.confirmingMu.Unlock()
+	ps.unheard = append(ps.unheard, v)
+	ps.unheard = ps.unheard[max(0, len(ps.unheard)-maxUnheardVerdicts):]
 }
 
 // tellUnheard writes the answers a session's streams before this one may have
@@ -84,52 +118,123 @@ func (ps *WorkspaceServer) tellUnheard(ctx context.Context, sessID string) {
 	}
 	ps.confirmingMu.Unlock()
 	for _, v := range lost {
-		behavior, ok := ps.answerNow(ctx, v)
+		behavior, ok, err := ps.answerNow(ctx, v)
+		if err != nil {
+			zlog.Warn().Err(err).Int64("task_id", v.taskID).Msg("could not read whether an answer still stands; the agent is told on its next stream")
+			ps.confirmingMu.Lock()
+			v.sess = nil
+			ps.confirmingMu.Unlock()
+		}
 		if ok && ps.deliverVerdict(ctx, sessID, v.call.p, behavior) {
 			ps.confirm(sess, sent{stream: stream, verdict: v})
 		}
 	}
 }
 
-// answerNow is an unheard answer as it stands: an allow is a no once its task
-// was closed, reopened since or not, deleted or moved away. False when it is to
-// be told no more, or its task cannot be read, which leaves it for the next
-// stream.
-func (ps *WorkspaceServer) answerNow(ctx context.Context, v *unheardVerdict) (string, bool) {
+// answerNow is an unheard answer as it stands, for an agent of any kind: one
+// counts only while its task is open, so it is a no once the task was closed,
+// reopened since or not, stopped, deleted or moved away. False when it is to be
+// told no more. With an error its task cannot be read, and nothing is to be
+// told yet.
+func (ps *WorkspaceServer) answerNow(ctx context.Context, v *unheardVerdict) (string, bool, error) {
 	ps.confirmingMu.Lock()
-	allowed := v.behavior == "allow"
+	allowed := permits(v.behavior)
 	ps.confirmingMu.Unlock()
 	refused := false
 	if allowed && v.taskID != 0 {
 		t, err := ps.getTask(ctx, v.taskID)
+		if err == nil && v.cardID == 0 {
+			var closings int
+			closings, err = ps.closingsOf(ctx, v.taskID)
+			refused = closings != v.closings
+		}
 		if err != nil && !errors.Is(err, entity.ErrNotFound) {
-			zlog.Warn().Err(err).Int64("task_id", v.taskID).Msg("could not read whether an answer still stands; the agent is told on its next stream")
-			ps.confirmingMu.Lock()
-			v.sess = nil
-			ps.confirmingMu.Unlock()
-			return "", false
+			return "", false, err
 		}
-		if err != nil || v.closedIn(t) {
-			refused = true
-		}
+		refused = refused || err != nil || v.closedIn(t)
 	}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	if refused {
-		v.behavior = "deny"
+		v.behavior = v.refusal()
 	}
 	v.wrote = v.behavior
-	return v.behavior, slices.Contains(ps.unheard, v)
+	return v.behavior, slices.Contains(ps.unheard, v), nil
+}
+
+// How often, and how long apart, a task is read before a native agent is told
+// no for want of an answer: its connection waits meanwhile.
+const (
+	answerTries = 4
+	answerAgain = 250 * time.Millisecond
+)
+
+// AnswerNow is answerNow for a native agent whose connection is back. Its next
+// one may never come, so a task that cannot be read refuses.
+func (ps *WorkspaceServer) AnswerNow(ctx context.Context, linkID, requestID string) (string, bool) {
+	v := ps.unheardBy(linkID, requestID)
+	if v == nil {
+		return "", false
+	}
+	for try := 1; ; try++ {
+		behavior, ok, err := ps.answerNow(ctx, v)
+		if err == nil {
+			return behavior, ok
+		}
+		if try == answerTries {
+			zlog.Warn().Err(err).Int64("task_id", v.taskID).Msg("could not read whether an answer still stands; the agent is told no")
+			ps.confirmingMu.Lock()
+			defer ps.confirmingMu.Unlock()
+			v.behavior, v.wrote = v.refusal(), v.refusal()
+			return v.behavior, true
+		}
+		time.Sleep(answerAgain)
+	}
+}
+
+// AgentHasAnswer records that a link's agent has the answer to its request.
+func (ps *WorkspaceServer) AgentHasAnswer(ctx context.Context, linkID, requestID string) {
+	if v := ps.unheardBy(linkID, requestID); v != nil {
+		ps.hears(ctx, v)
+	}
+}
+
+func (ps *WorkspaceServer) unheardBy(sessID, requestID string) *unheardVerdict {
+	ps.confirmingMu.Lock()
+	defer ps.confirmingMu.Unlock()
+	for _, v := range slices.Backward(ps.unheard) {
+		if v.sessID == sessID && v.requestID == requestID {
+			return v
+		}
+	}
+	return nil
 }
 
 // refuseUnheard is a Stop: an allow that comes after it would run its command,
-// and an agent told nothing would wait at its prompt.
-func (ps *WorkspaceServer) refuseUnheard(taskID int64) {
+// and an agent told nothing would wait at its prompt. The cards say so at once,
+// those of a turn on its way from another server too.
+func (ps *WorkspaceServer) refuseUnheard(ctx context.Context, taskID int64) {
 	ps.confirmingMu.Lock()
-	defer ps.confirmingMu.Unlock()
 	for _, v := range ps.unheard {
-		if v.taskID == taskID {
-			v.behavior = "deny"
+		if v.taskID == taskID && permits(v.behavior) {
+			v.behavior = v.refusal()
+		}
+	}
+	ps.confirmingMu.Unlock()
+	if ps.getTask == nil || ps.updateMessageMetadata == nil {
+		return
+	}
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		return // gone, or refused as it is told
+	}
+	for _, m := range t.Messages {
+		if c := cardOf(m); c.Held && permits(c.Status) {
+			refusal := "deny"
+			if c.Type == messageTypeElicitation {
+				refusal = "cancel"
+			}
+			_ = ps.patchMessage(ctx, taskID, m.ID, map[string]any{"status": refusal})
 		}
 	}
 }
@@ -141,24 +246,49 @@ func (v *unheardVerdict) closedIn(t entity.Task) bool {
 	if v.cardID == 0 {
 		return isClosed(t)
 	}
-	return slices.ContainsFunc(t.Messages, func(m entity.Message) bool { return m.ID == v.cardID && cardOf(m).closedByTask() })
+	return slices.ContainsFunc(t.Messages, func(m entity.Message) bool {
+		c := cardOf(m)
+		return m.ID == v.cardID && (c.closedByTask() || c.Held && !permits(c.Status))
+	})
 }
 
-// awaitHeard is the answer to a call that has a card, unless its client has it
-// or does so in a moment, to be said on its card.
-func (ps *WorkspaceServer) awaitHeard(call *permissionCall) *unheardVerdict {
+// closingsOf is how often a task was completed or rejected so far.
+func (ps *WorkspaceServer) closingsOf(ctx context.Context, taskID int64) (int, error) {
+	if ps.closings == nil {
+		return 0, nil
+	}
+	return ps.closings(ctx, taskID)
+}
+
+// SetClosings gives the server how often a task was completed or rejected.
+// Called before the server is handed out, never after.
+func (ps *WorkspaceServer) SetClosings(read func(ctx context.Context, taskID int64) (int, error)) {
+	ps.closings = read
+}
+
+// awaitHeard is the answer to a call that has a card, unless its agent has it
+// or does so in a moment, to be said on its card. One without a card is told
+// apart from an older answer by its task's closings.
+func (ps *WorkspaceServer) awaitHeard(ctx context.Context, call *permissionCall) *unheardVerdict {
 	ps.confirmingMu.Lock()
-	i := slices.IndexFunc(ps.unheard, func(v *unheardVerdict) bool { return v.call == call && v.cardID != 0 })
+	i := slices.IndexFunc(ps.unheard, func(v *unheardVerdict) bool { return v.call == call })
 	if i < 0 {
 		ps.confirmingMu.Unlock()
 		return nil
 	}
 	v := ps.unheard[i]
 	ps.confirmingMu.Unlock()
-	select {
-	case <-v.heard:
+	link, _ := ps.agentLink(v.sessID)
+	if l, ok := link.(confirmingLink); !ok || l.Reaches() {
+		select {
+		case <-v.heard:
+			return nil
+		case <-time.After(heardAtOnce):
+		}
+	}
+	if v.cardID == 0 {
+		ps.countClosings(ctx, v)
 		return nil
-	case <-time.After(heardAtOnce):
 	}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
@@ -167,6 +297,20 @@ func (ps *WorkspaceServer) awaitHeard(call *permissionCall) *unheardVerdict {
 	}
 	v.held = true
 	return v
+}
+
+// countClosings has v know its task's closings as it was given. A task closed
+// by then refuses it, and so does one that cannot be read.
+func (ps *WorkspaceServer) countClosings(ctx context.Context, v *unheardVerdict) {
+	if v.taskID == 0 {
+		return
+	}
+	closings, err := ps.closingsOf(ctx, v.taskID)
+	ps.confirmingMu.Lock()
+	defer ps.confirmingMu.Unlock()
+	if v.closings = closings; err != nil {
+		v.behavior = v.refusal()
+	}
 }
 
 // keptOnCard is called once the card of v says that v is kept: the client may
@@ -187,7 +331,7 @@ func (ps *WorkspaceServer) hears(ctx context.Context, v *unheardVerdict) {
 	told := slices.Contains(ps.unheard, v)
 	if told {
 		ps.unheard = slices.DeleteFunc(ps.unheard, func(o *unheardVerdict) bool {
-			if o.call != v.call {
+			if o != v && (o.call == nil || o.call != v.call) {
 				return false
 			}
 			close(o.heard)
@@ -195,15 +339,30 @@ func (ps *WorkspaceServer) hears(ctx context.Context, v *unheardVerdict) {
 			return true
 		})
 	}
-	refused := v.given == "allow" && v.wrote == "deny"
+	refused := permits(v.given) && !permits(v.wrote)
 	ps.confirmingMu.Unlock()
-	switch {
-	case !told || v.cardID == 0:
-	case refused:
-		_ = ps.patchMessage(ctx, v.taskID, v.cardID, map[string]any{"status": "deny", messageMetadataHeld: nil})
-	case held:
-		ps.unhold(ctx, v.taskID, v.cardID)
+	if !told {
+		return
 	}
+	if refused && v.row != 0 {
+		ps.markRow(ctx, v.row, "denied")
+	}
+	if v.cardID == 0 {
+		return
+	}
+	if refused {
+		_ = ps.patchMessage(ctx, v.taskID, v.cardID, map[string]any{"status": v.refusal(), messageMetadataHeld: nil})
+		return
+	}
+	if !held {
+		return
+	}
+	if c := ps.cardNow(ctx, v.taskID, v.cardID); c.Status != "" && c.Status != v.card {
+		// Closed, or stopped, once it was on its way: the agent has it all the same.
+		_ = ps.patchMessage(ctx, v.taskID, v.cardID, map[string]any{"status": v.card, messageMetadataHeld: nil, messageMetadataClosed: nil})
+		return
+	}
+	ps.unhold(ctx, v.taskID, v.cardID)
 }
 
 // forgetVerdicts has the answers that which picks written no more: their

@@ -18,10 +18,14 @@ func (e *TaskClosedError) Error() string {
 
 // CheckClosedQuestion refuses, with a TaskClosedError, an update that would
 // answer a question's card that its task closed. Called under the card's lock:
-// an answer and a close at the same moment leave one of the two.
+// an answer and a close at the same moment leave one of the two. An update that
+// takes the close off the card is of an answer the agent had before it.
 func CheckClosedQuestion(card, update map[string]any) error {
 	closed, _ := card["taskClosed"].(string)
 	status, answers := update["status"]
+	if had, taken := update["taskClosed"]; taken && had == nil {
+		return nil
+	}
 	if closed == "" || !answers || card["type"] != "elicitation_request" || status == card["status"] {
 		return nil
 	}

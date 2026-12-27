@@ -48,7 +48,7 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 		}()
 	}
 	cancel := createElicitationResponse{Action: "cancel"}
-	question := agentlink.Question{Mode: req.Mode, Message: req.Message, RequestedSchema: req.RequestedSchema, URL: req.URL, Reaches: e.c.reaches}
+	question := agentlink.Question{Mode: req.Mode, Message: req.Message, RequestedSchema: req.RequestedSchema, URL: req.URL, Reaches: e.c.reaches, LinkID: e.linkID}
 	var taskID int64
 	s := e.sessionByID(req.SessionID)
 	if s == nil && req.SessionID == "" {
@@ -64,7 +64,7 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 		}
 	}
 	if c := question.Card; c != nil && c.Answer != nil {
-		return elicited(*c.Answer), nil
+		return e.elicited(*c.Answer), nil
 	}
 	if taskID == 0 {
 		id, err := e.ws.CreateHumanTask(ctx, req.Message, req.Message)
@@ -81,7 +81,25 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 	if err != nil {
 		return cancel, nil
 	}
-	return elicited(ans), nil
+	return e.elicited(ans), nil
+}
+
+// elicited is a person's answer to a question, which the workspace may take
+// back until the agent's side has it.
+func (e *engineV1) elicited(ans agentlink.Answer) any {
+	if ans.ID == "" {
+		return elicited(ans)
+	}
+	return standing{
+		result: elicited(ans),
+		now: func() any {
+			if action, ok := e.ws.AnswerNow(e.ctx, e.linkID, ans.ID); ok && action != ans.Action {
+				return createElicitationResponse{Action: action}
+			}
+			return elicited(ans)
+		},
+		had: func() { e.ws.AgentHasAnswer(context.WithoutCancel(e.ctx), e.linkID, ans.ID) },
+	}
 }
 
 // elicited is a person's answer as the agent is told it.

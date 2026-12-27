@@ -125,6 +125,7 @@ type WorkspaceServer struct {
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
 	getTaskRow         GetTaskFunc
+	closings           func(ctx context.Context, taskID int64) (int, error) // see SetClosings
 	workspaceNotes     WorkspaceNotesFunc
 	workspaceMission   WorkspaceNotesFunc
 	supervisor         func(context.Context) bool
@@ -1022,7 +1023,7 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
 	}
 	ps.MarkAgentTurn(ctx, taskID, time.Time{})
-	ps.refuseUnheard(taskID)
+	ps.refuseUnheard(ctx, taskID)
 	sent := 0
 	for _, link := range ps.agentLinks() {
 		if link.CancelTask(ctx, taskID) {
@@ -2107,7 +2108,7 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 
 	start := ps.beforeReply(ctx, req, taskID)
 	// The question starts the task as a reply does, whatever the answer.
-	resp, err := ps.askOnCard(ctx, taskID, params.Message, metadata, timeout, nil, nil, func() { ps.startedByReply(req, start) })
+	resp, err := ps.askOnCard(ctx, taskID, params.Message, metadata, timeout, nil, nil, nil, func() { ps.startedByReply(req, start) })
 	if errors.Is(err, errAskCancelled) || errors.Is(err, errAskStopping) {
 		return toolError("%v", err), nil, nil
 	}
@@ -2128,13 +2129,14 @@ const errAskStopping err = "the server is restarting, so the question was closed
 // human's answer. A timeout is the answer "cancel", not an error; the error
 // is a failed post, errAskCancelled or errAskStopping.
 func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration) (elicitationResponse, error) {
-	return ps.askOnCard(ctx, taskID, message, metadata, timeout, nil, nil, nil)
+	return ps.askOnCard(ctx, taskID, message, metadata, timeout, nil, nil, nil, nil)
 }
 
 // askOnCard is askHuman, or with a card that already asks the question, of a
 // turn taken over, waits for the answer to that one. It calls posted, if given,
-// once its own card is up.
-func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration, card *agentlink.TakenQuestion, reaches func() bool, posted func()) (elicitationResponse, error) {
+// once its own card is up, and answered, if given, once the card says the
+// answer: it is then kept there until the agent has it.
+func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration, card *agentlink.TakenQuestion, reaches func() bool, answered func(requestID string, cardID int64, resp elicitationResponse), posted func()) (elicitationResponse, error) {
 	select {
 	case <-ps.stopping:
 		return elicitationResponse{}, errAskStopping
@@ -2196,13 +2198,16 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 			if resp.Content != nil {
 				metaUpdate["content"] = resp.Content
 			}
-			if reaches != nil && !reaches() {
+			if reaches != nil && !reaches() || answered != nil && resp.Action != "cancel" {
 				metaUpdate[messageMetadataHeld] = true
 			}
 			if closed := ps.closedAtWrite(context.Background(), taskID, msgID, metaUpdate); closed != "" {
 				// Announced again: the page may show the answer as taken.
 				ps.closeQuestion(taskID, msgID, "cancel")
 				return cancelledWith(closed), nil
+			}
+			if answered != nil && resp.Action != "cancel" {
+				answered(requestID, msgID, resp)
 			}
 			if resp.Action == "cancel" {
 				if closed, _ := ps.closedWith(context.Background(), taskID, msgID); closed != "" {

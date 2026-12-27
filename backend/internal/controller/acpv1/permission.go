@@ -108,7 +108,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 				s.proj.allow(req.ToolCall.ToolCallID)
 			}
 			e.ws.SetToolCallStatus(ctx, row, status, "")
-			return requestPermissionResponse{Outcome: o}, nil
+			return e.answered(s, id, req, o), nil
 		}
 		if id != "" {
 			ask.RequestID, open = id, true
@@ -143,7 +143,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		if allows(req.Options, o) {
 			s.proj.allow(req.ToolCall.ToolCallID)
 		}
-		return requestPermissionResponse{Outcome: o}, nil
+		return e.answered(s, requestID, req, o), nil
 	case <-timeout:
 		// The turn is cancelled as well as the call: "cancelled" is the answer
 		// a client gives because it cancelled, and answering alone would leave
@@ -171,6 +171,22 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		// The agent withdrew the request, or the connection ended for good.
 		e.ws.ClosePermissionRequest(context.WithoutCancel(ctx), requestID)
 		return cancelled, nil
+	}
+}
+
+// answered is the answer to a request, which the workspace may take back until
+// the agent's side has it.
+func (e *engineV1) answered(s *session, requestID string, req requestPermissionRequest, o permissionOutcome) standing {
+	return standing{
+		result: requestPermissionResponse{Outcome: o},
+		now: func() any {
+			if behavior, ok := e.ws.AnswerNow(e.ctx, e.linkID, requestID); ok && behavior != "allow" && allows(req.Options, o) {
+				s.proj.refuse(req.ToolCall.ToolCallID)
+				return requestPermissionResponse{Outcome: outcomeFor(req.Options, behavior)}
+			}
+			return requestPermissionResponse{Outcome: o}
+		},
+		had: func() { e.ws.AgentHasAnswer(context.WithoutCancel(e.ctx), e.linkID, requestID) },
 	}
 }
 

@@ -183,18 +183,31 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 		return call.p.RequestID, ""
 	case c.Status == "pending":
 		given = call.answer.Behavior
-		ps.markAnswered(ctx, call, false)
+		ps.markAnswered(ctx, call, true)
 	case !c.Held && !p.Answered, c.Status == "cancelled":
 		ps.endCall(call, callClosed)
 		return "", "" // the agent had that answer, or there was none
-	default:
-		ps.unhold(ctx, taskID, cardID)
 	}
 	ps.endCall(call, callAnswered)
+	behavior = "deny" // as a verdict of any other name is taken live
 	if verdictFor(given) == "allow" {
-		return call.p.RequestID, "allow"
+		behavior = "allow"
 	}
-	return call.p.RequestID, "deny" // as a verdict of any other name is taken live
+	ps.keptFor(ctx, &unheardVerdict{sessID: linkID, requestID: call.p.RequestID, taskID: taskID, cardID: cardID, row: p.ToolCallRowID, call: call, given: behavior, card: given, held: true})
+	return call.p.RequestID, behavior
+}
+
+// keptFor has an answer read off its card stay kept there until the link's
+// agent has it, and reports whether the link will say so: the card of one that
+// does not is let go of now.
+func (ps *WorkspaceServer) keptFor(ctx context.Context, v *unheardVerdict) bool {
+	link, _ := ps.agentLink(v.sessID)
+	if _, confirms := link.(confirmingLink); !confirms {
+		ps.unhold(ctx, v.taskID, v.cardID)
+		return false
+	}
+	ps.keepUnheard(v)
+	return true
 }
 
 // cardNow is what a card says as it is stored, nothing when it cannot be read.
@@ -303,8 +316,10 @@ func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTur
 		ps.awaitAnswer(c.RequestID) // an answer from here on waits for AskHuman
 		return taken
 	case c.Held:
-		ps.unhold(ctx, t.TaskID, m.ID)
 		taken.Answer = &agentlink.Answer{Action: c.Status, Content: c.Content}
+		if ps.keptFor(ctx, &unheardVerdict{sessID: q.LinkID, requestID: c.RequestID, taskID: t.TaskID, cardID: m.ID, given: c.Status, card: c.Status, held: true}) {
+			taken.Answer.ID = c.RequestID
+		}
 		return taken
 	}
 	return nil
@@ -353,6 +368,9 @@ func (ps *WorkspaceServer) lastCard(ctx context.Context, t agentlink.CutTurn, me
 // another connection, or written to a client not known to have it, until the
 // agent has it.
 const messageMetadataHeld = "heldForAgent"
+
+// messageMetadataClosed is the status that closed a card with its task.
+const messageMetadataClosed = "taskClosed"
 
 // messageMetadataExpired marks a permission card closed because nobody waited on
 // it any more, a restart having forgotten its request.

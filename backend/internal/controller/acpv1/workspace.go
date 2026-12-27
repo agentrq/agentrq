@@ -88,6 +88,12 @@ type Workspace interface {
 	// question, whose card AskHuman then waits on.
 	TakenRequest(ctx context.Context, linkID string, t agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(id string)) (id, behavior string)
 	TakenQuestion(ctx context.Context, t agentlink.CutTurn, q agentlink.Question) *agentlink.TakenQuestion
+	// AnswerNow is what a person's answer to the link's request or question
+	// comes to now, asked before one the agent may not have is sent again;
+	// false for one that stands as it was given. AgentHasAnswer records that
+	// the agent has it.
+	AnswerNow(ctx context.Context, linkID, requestID string) (behavior string, ok bool)
+	AgentHasAnswer(ctx context.Context, linkID, requestID string)
 	// LeaveTurn lets go of a turn that goes on elsewhere, before the detach.
 	LeaveTurn(linkID string, taskID int64)
 	// CloseCutTurn closes the cards of a cut turn nobody takes over, and with
