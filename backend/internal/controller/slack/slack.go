@@ -141,8 +141,7 @@ type SlackEventPayload struct {
 type SlackBlockAction struct {
 	ActionID string
 	// Value tells buttons with the same action id format apart.
-	Value string
-	// ResponseURL is used to update the Slack message in-place.
+	Value            string
 	ChannelID        string
 	MessageTS        string
 	UserName         string
@@ -154,6 +153,8 @@ type SlackBlockAction struct {
 	// ThreadTS is the thread the pressed message is a reply in, empty for one
 	// that is not a reply.
 	ThreadTS string
+	// ResponseURL answers the presser without the workspace's token.
+	ResponseURL string
 }
 
 type controller struct {
@@ -869,6 +870,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 
 	ws, err := c.repo.SystemGetWorkspace(ctx, workspaceID)
 	if err != nil {
+		c.unanswered(ctx, action, err)
 		return fmt.Errorf("slack: workspace not found: %w", err)
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
@@ -876,6 +878,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 	// Credentials first: an approval that cannot be shown in Slack is not applied.
 	decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
 	if err != nil {
+		c.unanswered(ctx, action, err)
 		return err
 	}
 
@@ -887,13 +890,17 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 		UserID:      ownerID,
 	}); err != nil {
 		var updateErr error
-		if reason, ok := refusalText(err); ok {
+		if final, ok := finalRefusal(err); ok {
 			updateErr = c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
-				slacksvc.BuildResultBlocks("⚠️ Action failed: "+reason))
+				slacksvc.BuildResultBlocks(final))
 		} else {
+			note := answerNotSaved
+			if reason, ok := refusalText(err); ok {
+				note = "⚠️ Action failed: " + reason
+			}
 			// Under the card, which keeps its buttons for the next try.
 			_, updateErr = c.slack.PostThreadReply(ctx, decryptedToken, action.ChannelID, action.MessageTS,
-				slacksvc.BuildResultBlocks(answerNotSaved))
+				slacksvc.BuildResultBlocks(note))
 		}
 		c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
 		return err
@@ -934,12 +941,14 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 
 	ws, err := c.repo.SystemGetWorkspace(ctx, workspaceID)
 	if err != nil {
+		c.unanswered(ctx, action, err)
 		return fmt.Errorf("slack: workspace not found: %w", err)
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
 	decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
 	if err != nil {
+		c.unanswered(ctx, action, err)
 		return err
 	}
 
@@ -985,6 +994,9 @@ func settledLabel(card map[string]any) string {
 	case "allow", "allow_always":
 		return "✅ Allowed by " + by
 	case "deny":
+		if closed, _ := card["taskClosed"].(string); closed != "" {
+			return "❌ Denied: the task was " + closed + "."
+		}
 		return "❌ Denied by " + by
 	case "cancelled":
 		return "🚫 Closed: the agent no longer waits for an answer."
@@ -1021,6 +1033,11 @@ func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdi
 		// What became of it stays.
 		if note = settledLabel(card); note == "" {
 			note = "⚠️ This permission request has expired (agent was restarted)."
+			if card == nil {
+				if _, err := c.repo.SystemGetTask(ctx, v.TaskID); errors.Is(err, base.ErrNotFound) {
+					note = taskGone
+				}
+			}
 		}
 	}
 	return slacksvc.BuildResultBlocks(note)
@@ -1045,6 +1062,19 @@ func (c *controller) buttonCard(ctx context.Context, v entity.PermissionVerdict,
 }
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
+
+// unanswered tells whoever pressed a button that nothing was done with it,
+// when the workspace or its token could not be read: the message itself cannot
+// be changed then. A press from a team the workspace is not linked to is not
+// answered.
+func (c *controller) unanswered(ctx context.Context, action SlackBlockAction, cause error) {
+	if action.ResponseURL == "" || errors.Is(cause, errOtherTeam) {
+		return
+	}
+	if err := c.slack.Respond(ctx, action.ResponseURL, action.ThreadTS, answerNotSaved); err != nil {
+		zlog.Warn().Err(err).Msg("[slack] could not answer a press")
+	}
+}
 
 // botToken is the workspace's decrypted Slack bot token, for a button pressed
 // in teams; errOtherTeam when the workspace is linked to none of them.

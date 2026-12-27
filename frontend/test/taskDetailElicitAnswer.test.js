@@ -40,6 +40,9 @@ vi.mock('../src/composables/useCachedTasks', () => ({
   sharedCache: () => null,
 }))
 
+// What the question's card says when a test is not about an answered one.
+let card = {}
+
 const task = () => ({
   id: 't1',
   title: 'Ship it',
@@ -54,6 +57,7 @@ const task = () => ({
         type: 'elicitation_request', mode: 'form', status: 'accept', requestId: 'r1',
         requestedSchema: { type: 'object', properties: { transport: { type: 'string', title: 'Transport' } } },
         content: { transport: 'streamable HTTP' },
+        ...card,
       },
     },
   ],
@@ -109,5 +113,23 @@ describe('an answered elicitation', () => {
     const question = [...el.querySelectorAll('li p')].find((p) => p.textContent.trim() === 'Transport')
     expect(question.nextElementSibling.textContent.trim()).toBe('streamable HTTP')
     expect(el.textContent).not.toContain('Input Requested')
+  })
+})
+
+describe('an elicitation its task closed', () => {
+  it('says the task was closed, not that it was missed', async () => {
+    card = { status: 'cancel', content: undefined, taskClosed: 'rejected' }
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    app = createApp({ render: () => h(TaskDetailView) })
+    app.use(createPinia())
+    app.component('RouterLink', { props: ['to'], setup: (p, { slots }) => () => h('a', {}, slots.default?.()) })
+    app.directive('click-outside', {})
+    app.mount(el)
+    await settle()
+
+    expect(el.textContent).toContain('Cancelled: the task was rejected')
+    expect(el.textContent).not.toContain('Not answered in time')
+    card = {}
   })
 })

@@ -19,14 +19,16 @@ func TestWaiting(t *testing.T) {
 	ctx := context.Background()
 	down := errors.New("down")
 	rows := []model.Task{{ID: 1, WorkspaceID: memParent, Status: "ongoing"}, {ID: 2, WorkspaceID: memParent + 1}}
+	both := []int64{memParent, memParent + 1}
 
 	e := newEnv(t, model.Workspace{})
 	w := e.c.Waiting()
-	e.repo.EXPECT().ListTasksWaitedOn(ctx).Return(rows, nil).Times(2)
+	e.repo.EXPECT().ListTasksWaitedOn(ctx, both[:1]).Return(rows[:1], nil)
+	e.repo.EXPECT().ListTasksWaitedOn(ctx, both).Return(rows, nil)
 	if got, err := w.Tasks(ctx); err != nil || len(got) != 1 || got[0].ID != 1 || got[0].Status != "ongoing" {
 		t.Fatalf("the workspace's tasks: %+v, %v", got, err)
 	}
-	if got, err := WaitedOn(e.repo)(ctx); err != nil || len(got) != 2 {
+	if got, err := WaitedOn(e.repo)(ctx, both); err != nil || len(got) != 2 {
 		t.Fatalf("every workspace's tasks: %+v, %v", got, err)
 	}
 	e.repo.EXPECT().ListWaitingMessages(ctx, int64(1)).Return([]model.Message{{ID: 7, Text: "hi", WaitsForAgent: true}}, nil)
@@ -53,6 +55,8 @@ func TestWaiting(t *testing.T) {
 	if err := w.Given(ctx, 1, []int64{7}); err != nil {
 		t.Fatal(err)
 	}
+	told(`["` + monoflake.ID(7).String() + `"]`)
+	w.Read(1, []int64{7}) // nothing is written
 	told(`["` + monoflake.ID(7).String() + `"]`)
 	e.repo.EXPECT().AgentHasMessages(ctx, int64(1), []int64{7}).Return(int64(0), down)
 	if err := w.Given(ctx, 1, []int64{7}); !errors.Is(err, down) {

@@ -96,6 +96,7 @@ type recorder struct {
 	writtenAfter time.Time
 	writtenErr   error
 	has          []int64 // the person's messages the agent is known to have
+	shown        []int64 // those the page says it has
 }
 
 // chosenFor is a task's choice, and the agent it was made for.
@@ -448,6 +449,12 @@ func (r *recorder) CloseLeftTurns(context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.leftClosed++
+}
+
+func (r *recorder) AgentReadsMessages(_ int64, ids []int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.shown = append(r.shown, ids...)
 }
 
 func (r *recorder) AgentHasMessages(_ context.Context, taskID int64, ids []int64) {

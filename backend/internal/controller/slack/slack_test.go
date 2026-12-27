@@ -50,6 +50,7 @@ func (s *stubSlackService) PostThreadReply(ctx context.Context, token, channelID
 func (s *stubSlackService) UpdateMessage(ctx context.Context, token, channelID, ts string, blocks []slackapi.Block) error {
 	return nil
 }
+func (s *stubSlackService) Respond(context.Context, string, string, string) error { return nil }
 func (s *stubSlackService) TeamOf(ctx context.Context, token string) (string, string, error) {
 	return "", "", nil
 }

@@ -43,10 +43,12 @@ type fakeMCPManager struct {
 	endsTurns   bool
 
 	removed []int64
+	deleted []int64
 }
 
 func (f *fakeMCPManager) Get(workspaceID int64, userID string) workspaceServer { return f.server }
 func (f *fakeMCPManager) Remove(workspaceID int64)                             { f.removed = append(f.removed, workspaceID) }
+func (f *fakeMCPManager) Delete(workspaceID int64)                             { f.deleted = append(f.deleted, workspaceID) }
 func (f *fakeMCPManager) IsAgentConnected(workspaceID int64) bool              { return f.connected }
 func (f *fakeMCPManager) SupportsStop(workspaceID int64) bool                  { return f.supportStop }
 func (f *fakeMCPManager) EndsTurns(workspaceID int64) bool                     { return f.endsTurns }

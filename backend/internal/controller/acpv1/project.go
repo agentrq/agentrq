@@ -446,13 +446,16 @@ func (e *engineV1) runTurn(d delivery) {
 	if e.isEnding() {
 		return
 	}
-	// However it ends, but by the connection going, the person sees how.
+	// However it ends, but by the connection going, the person sees how. Not
+	// when it never starts: a Stop drops what waits, and a hand-off keeps it for
+	// the next agent.
+	skipped := false
 	defer func() {
-		if len(d.messages) > 0 && !e.isEnding() {
+		if len(d.messages) > 0 && !skipped && !e.isEnding() {
 			e.ws.AgentHasMessages(e.ctx, d.taskID, d.messages)
 		}
 	}()
-	if e.q.cancelledSince(d.taskID, d.seq) {
+	if skipped = e.q.cancelledSince(d.taskID, d.seq); skipped {
 		return // stopped before it started
 	}
 	if d.command != "" && e.isCommand(d.taskID, d.command) {
@@ -479,7 +482,7 @@ func (e *engineV1) runTurn(d delivery) {
 		e.note(d.taskID, noteAnsweredWithError(errorText(err)))
 		return
 	}
-	if e.q.cancelledSince(d.taskID, d.seq) {
+	if skipped = e.q.cancelledSince(d.taskID, d.seq); skipped {
 		e.setIdle(s)
 		return
 	}
@@ -493,9 +496,13 @@ func (e *engineV1) runTurn(d delivery) {
 	if d.cut == nil {
 		e.markTurn(s, agentlink.CutTurn{TaskID: d.taskID, StartedAt: d.at})
 		// A marked turn is carried on, its messages with it, should it be cut.
-		if len(d.messages) > 0 && e.turnOf(s) != nil {
+		switch {
+		case len(d.messages) == 0:
+		case e.turnOf(s) != nil:
 			e.ws.AgentHasMessages(e.ctx, d.taskID, d.messages)
 			d.messages = nil
+		default:
+			e.ws.AgentReadsMessages(d.taskID, d.messages)
 		}
 	} else {
 		d.content = e.carryOnContent(d.taskID, fresh)

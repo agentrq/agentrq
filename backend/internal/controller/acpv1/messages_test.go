@@ -53,8 +53,8 @@ func TestTheAgentHasAMessageAsAnUnmarkedTurnEnds(t *testing.T) {
 			l.DeliverTask(agentlink.WithMessages(context.Background(), 1), 42, "go")
 			p := a.expect("session/prompt")
 			rec.read(func() {
-				if len(rec.has) != 0 {
-					t.Errorf("has %v before the turn ended", rec.has)
+				if len(rec.has) != 0 || !slices.Equal(rec.shown, []int64{1}) {
+					t.Errorf("has %v before the turn ended, and the page says %v", rec.has, rec.shown)
 				}
 			})
 			if cut {
@@ -72,6 +72,25 @@ func TestTheAgentHasAMessageAsAnUnmarkedTurnEnds(t *testing.T) {
 			rec.wait(t, hasMessages(rec, 1))
 		})
 	}
+}
+
+// A message whose turn was cancelled before it started never reached the agent:
+// the task may have been handed to another.
+func TestTheAgentHasNoMessageOfACancelledTurn(t *testing.T) {
+	rec := &recorder{}
+	a := startAgentWith(t, rec, agentOpts{newer: true})
+	a.control(`{"agentrqBridge":"turn"}`)
+	l := a.ready(rec, `{"sessionId":"idle-1"}`)
+	l.DeliverTask(agentlink.WithMessages(context.Background(), 1), 42, "go")
+	p := a.expect("session/prompt")
+	l.DeliverTask(agentlink.WithMessages(context.Background(), 2), 42, "queued")
+	if !l.CancelTask(context.Background(), 42) {
+		t.Fatal("nothing to cancel")
+	}
+	a.answer(p, `{"stopReason":"cancelled"}`)
+	l.DeliverTask(agentlink.WithMessages(context.Background(), 3), 42, "next")
+	a.answer(a.expectPrompt("idle-1", "next"), `{"stopReason":"end_turn"}`)
+	rec.wait(t, hasMessages(rec, 1, 3))
 }
 
 // What was written while a turn changed hands is the agent's as its own turn

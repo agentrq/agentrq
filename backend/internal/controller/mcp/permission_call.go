@@ -203,7 +203,7 @@ func (ps *WorkspaceServer) endIfAnswered(c *permissionCall, asks int) bool {
 // waits, not that it wants to ask twice.
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
 	// Another request may have the id now, and must not get the last one's answer.
-	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.sessID == sessionID && v.p.RequestID == p.RequestID })
+	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.sessID == sessionID && v.call.p.RequestID == p.RequestID })
 	taskID := ps.knownTask(ctx, sessionID, p.TaskID)
 	for ps.fileAndAsk(ctx, sessionID, taskID, p, client) {
 		zlog.Info().Str("request_id", p.RequestID).Msg("a permission request was closed as it was asked again; asking anew")
@@ -245,7 +245,7 @@ func (ps *WorkspaceServer) askFiled(ctx context.Context, call *permissionCall, a
 		zlog.Info().Str("request_id", call.p.RequestID).Msg("permission request asked again; its answer goes to the new session")
 		call.lock(nil)
 		locked = true
-		ps.endIfSettled(ctx, call)
+		ps.settleFromCard(ctx, call)
 		if call.refused {
 			call.refused, call.answer = false, entity.PermissionVerdict{}
 		}
@@ -342,6 +342,12 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		taskID, _ = ps.guessTask(ctx, sessionID)
 		ps.placeCall(call, taskID, 0)
 	}
+	// One that closing its task refused, asked again after a restart.
+	if cardID = ps.refusedCard(ctx, taskID, p); cardID != 0 {
+		ps.placeCall(call, taskID, cardID)
+		ps.refuseCall(ctx, call)
+		return false
+	}
 	if ps.autoAllows(p.AutoAllowName(), p.InputPreview) {
 		ps.allowUnasked(ctx, call, taskID, client)
 		return false
@@ -363,7 +369,8 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	if call.row == 0 {
 		call.row = ps.persistToolCall(ctx, taskID, p, "pending")
 	}
-	if cardID == 0 {
+	posted := cardID == 0
+	if posted {
 		cardID, _ = ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, map[string]any{
 			"type":         messageTypePermission,
 			"requestId":    p.RequestID,
@@ -373,10 +380,44 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 			"status":       "pending",
 		})
 		ps.placeCall(call, taskID, cardID)
+	}
+	// Its task may have closed as the card was posted, or found: that close
+	// found no request waiting on the card.
+	if row, err := ps.taskRow(ctx, taskID); err == nil && isClosed(row) {
+		if _, settled := ps.settleFromCard(ctx, call); settled {
+			return false
+		}
+	}
+	if posted {
 		// The agent went on to something new. A native one's cards close with its turn.
 		ps.closeLeftCards(ctx, taskID, func(_ entity.Message, c cardMetadata) bool { return !nativeRequest(c.RequestID) })
 	}
 	return true
+}
+
+// refusedCard is the card of p that closing its task refused, 0 for none, and
+// for a task that is open again.
+func (ps *WorkspaceServer) refusedCard(ctx context.Context, taskID int64, p agentlink.PermissionRequest) int64 {
+	if taskID == 0 {
+		return 0
+	}
+	// The row first: an open task's thread is not read for this.
+	if row, err := ps.taskRow(ctx, taskID); err != nil || !isClosed(row) {
+		return 0
+	}
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		return 0
+	}
+	for _, m := range slices.Backward(oldestFirst(t)) {
+		if c := cardOf(m); c.Type == messageTypePermission && c.RequestID == p.RequestID && c.asksFor(p) {
+			if c.closedByTask() {
+				return m.ID
+			}
+			break
+		}
+	}
+	return 0
 }
 
 // openCard is the newest card of a task that still waits for an answer to p.
@@ -430,7 +471,11 @@ func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall)
 			Msg("permission verdict could not be delivered; holding it for the agent's next connection")
 		return ErrVerdictHeld
 	}
-	ps.markAnswered(ctx, call, held)
+	unheard := ps.awaitHeard(call)
+	ps.markAnswered(ctx, call, held || unheard != nil)
+	if unheard != nil {
+		ps.keptOnCard(ctx, unheard)
+	}
 	for !ps.endIfAnswered(call, asks) {
 		// Asked again as the connection it left took the answer.
 		if had, asks, ok = ps.hand(ctx, call, behavior, had); !ok {
@@ -459,7 +504,7 @@ func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCal
 		update["slack_user_id"] = call.answer.SlackUserID
 		update["slack_user_name"] = call.answer.SlackUserName
 	}
-	ps.patchMessage(ctx, taskID, cardID, update)
+	_ = ps.patchMessage(ctx, taskID, cardID, update)
 	call.marked = true
 }
 
@@ -491,7 +536,13 @@ func (ps *WorkspaceServer) hand(ctx context.Context, call *permissionCall, behav
 func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall, v entity.PermissionVerdict, origin verdictOrigin) error {
 	call.lock(nil)
 	defer call.unlock()
-	if call.end != callOpen || ps.replaced(call) || ps.endIfSettled(ctx, call) {
+	if call.end != callOpen || ps.replaced(call) {
+		return errAnswered(call)
+	}
+	if closed, settled := ps.settleFromCard(ctx, call); settled {
+		if closed != "" {
+			return errTaskClosed(closed)
+		}
 		return errAnswered(call)
 	}
 	// An answer the agent has not got yet stands: neither allow-all nor an
@@ -521,7 +572,8 @@ func (ps *WorkspaceServer) markRow(ctx context.Context, row int64, status string
 	if ps.updateToolCallStatus == nil {
 		return
 	}
-	if err := ps.updateToolCallStatus(ctx, row, status, ""); err != nil {
+	// Not found: the task was deleted, and its tool calls with it.
+	if err := ps.updateToolCallStatus(ctx, row, status, ""); err != nil && !errors.Is(err, entity.ErrNotFound) {
 		zlog.Error().Err(err).Int64("tool_call_id", row).Str("status", status).Msg("failed to update tool call status")
 	}
 }
@@ -561,27 +613,61 @@ func (ps *WorkspaceServer) allowAlways(ctx context.Context, call *permissionCall
 		Msg("tool allowed always")
 }
 
-// endIfSettled ends a call whose card another server answered or closed, and
-// reports whether it did: what this one still holds, an answer included, is out
-// of date. The caller has its lock.
-func (ps *WorkspaceServer) endIfSettled(ctx context.Context, call *permissionCall) bool {
+// settleFromCard reads a call's card for what became of it elsewhere, and
+// reports whether no answer may be given any more: what this server still holds,
+// an answer included, is then out of date. A card that another server answered
+// or closed ends the call. One that closing its task refused, or whose task was
+// deleted, has its agent told no, and closed says what became of the task. The
+// caller has the call's lock.
+func (ps *WorkspaceServer) settleFromCard(ctx context.Context, call *permissionCall) (closed string, settled bool) {
 	taskID, cardID := ps.cardPlace(call)
 	if call.end != callOpen || cardID == 0 || call.marked {
-		return false
+		return "", false
 	}
 	t, err := ps.getTask(ctx, taskID)
+	// Not found here is a moved task, whose card can still be written, or one
+	// deleted, perhaps on another server, unheard here.
+	if errors.Is(err, entity.ErrNotFound) && errors.Is(ps.patchMessage(ctx, taskID, cardID, map[string]any{}), entity.ErrNotFound) {
+		ps.refuseCall(ctx, call)
+		return "deleted", true
+	}
 	if err != nil {
-		return false // gone, or not readable: what is held here is all there is
+		return "", false // moved, or not readable: what is held here is all there is
 	}
 	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
 	if i < 0 {
-		return false
+		return "", false
 	}
-	if status := cardOf(t.Messages[i]).Status; status == "" || status == "pending" {
-		return false
+	c := cardOf(t.Messages[i])
+	if c.closedByTask() {
+		ps.refuseCall(ctx, call)
+		return c.TaskClosed, true
+	}
+	if c.Status == "" || c.Status == "pending" {
+		return "", false
 	}
 	ps.endCall(call, callClosed)
-	return true
+	return "", true
+}
+
+// refuseCall answers a call with no, as its task was closed or deleted: never
+// an allow, not even one given before and yet to be delivered. An agent that is
+// not reachable is told when it asks again. The caller has the call's lock.
+func (ps *WorkspaceServer) refuseCall(ctx context.Context, call *permissionCall) {
+	call.answer, call.refused = entity.PermissionVerdict{Behavior: "deny"}, false
+	if call.row != 0 {
+		ps.markRow(ctx, call.row, "denied")
+	}
+	_ = ps.giveAnswer(ctx, call)
+}
+
+// refuseIfOpen is refuseCall for a call the caller does not hold.
+func (ps *WorkspaceServer) refuseIfOpen(ctx context.Context, call *permissionCall) {
+	call.lock(nil)
+	defer call.unlock()
+	if call.end == callOpen {
+		ps.refuseCall(ctx, call)
+	}
 }
 
 // closeCall ends a call nobody answers any more: its card and its row say
@@ -594,7 +680,7 @@ func (ps *WorkspaceServer) closeCall(ctx context.Context, call *permissionCall) 
 		return
 	}
 	if taskID, cardID := ps.cardPlace(call); cardID != 0 && ps.updateMessageMetadata != nil {
-		ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled"})
+		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled"})
 	}
 	if call.row != 0 {
 		ps.markRow(ctx, call.row, "cancelled")
@@ -654,14 +740,17 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 // whether it still waits for one. The caller has its lock.
 func (ps *WorkspaceServer) settleKept(ctx context.Context, call *permissionCall) (waits bool) {
 	defer call.unlock()
-	switch {
-	case call.end != callOpen || ps.endIfSettled(ctx, call):
-	case call.answer.Behavior != "":
-		_ = ps.giveAnswer(ctx, call)
-	default:
-		return true
+	if call.end != callOpen {
+		return false
 	}
-	return false
+	if _, settled := ps.settleFromCard(ctx, call); settled {
+		return false
+	}
+	if call.answer.Behavior != "" {
+		_ = ps.giveAnswer(ctx, call)
+		return false
+	}
+	return true
 }
 
 // ErrAnswerOnCard refuses an answer that names only a request id its task has
@@ -672,6 +761,33 @@ const ErrAnswerOnCard entity.AnswerRefusal = "This task has more than one reques
 // that is not in the workspace and has no such request: another task's request
 // with the id is not the one the person saw. It is shown to the person as it is.
 const ErrAnswerElsewhere entity.AnswerRefusal = "This task is no longer in this workspace, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
+
+// errTaskClosed refuses an answer to a request that closing its task, to
+// status, already refused. It is shown to the person as it is.
+func errTaskClosed(status string) error {
+	return entity.AnswerRefusal("This request was refused because its task was " + status + ", so your answer was not used.")
+}
+
+// closedBy is the status that closing the task of v's card refused it with, ""
+// for a card that was not.
+func (ps *WorkspaceServer) closedBy(ctx context.Context, v entity.PermissionVerdict) string {
+	if v.TaskID == 0 {
+		return ""
+	}
+	t, err := ps.getTask(ctx, v.TaskID)
+	if err != nil {
+		return ""
+	}
+	for _, m := range slices.Backward(oldestFirst(t)) {
+		if c := cardOf(m); c.Type == messageTypePermission && (m.ID == v.CardID || v.CardID == 0 && c.RequestID == v.RequestID) {
+			if c.closedByTask() {
+				return c.TaskClosed
+			}
+			break
+		}
+	}
+	return ""
+}
 
 // errNobodyWaits refuses an answer to a request no agent waits on here.
 const errNobodyWaits err = "unknown request ID (expired)"
@@ -732,7 +848,7 @@ func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int
 		return o != call && (o.cardID == cardID || o.cardID == 0 && len(o.busy) > 0 && o.p.RequestID == c.RequestID && c.asksFor(o.p))
 	})
 	if c.Status == "pending" && len(again) == 0 {
-		ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
+		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
 		ps.closeLeftRow(ctx, taskID, cardID)
 	}
 }

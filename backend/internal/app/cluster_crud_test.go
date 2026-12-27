@@ -49,7 +49,18 @@ func (l *fakeListens) all() [][3]int64 {
 }
 
 // fakeAllower is the MCP manager's allow-all.
-type fakeAllower struct{ allowed atomic.Int32 }
+type fakeAllower struct {
+	allowed atomic.Int32
+	noCardsHeld
+}
+
+// noCardsHeld is servers with no request waiting on a card.
+type noCardsHeld struct{}
+
+func (noCardsHeld) HoldsCard(int64) bool                             { return false }
+func (noCardsHeld) RefuseCardRequest(context.Context, int64, []byte) {}
+func (noCardsHeld) RefuseTaskRequests(context.Context, int64)        {}
+func (noCardsHeld) Delete(int64)                                     {}
 
 func (a *fakeAllower) AllowOutstandingRequests(_ context.Context, workspaceID, taskID int64) int {
 	if workspaceID == testCRUDWorkspace && taskID == testCRUDTask {

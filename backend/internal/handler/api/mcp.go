@@ -42,6 +42,9 @@ type (
 		// interface rather than a nil pointer inside one. See liveMCPManager.Get.
 		Get(workspaceID int64, userID string) workspaceServer
 		Remove(workspaceID int64)
+		// Delete is Remove for a workspace that was deleted: what waits on it
+		// is refused.
+		Delete(workspaceID int64)
 		IsAgentConnected(workspaceID int64) bool
 		IsAgentConnectedAs(workspaceID int64, agent string) bool
 		SupportsStop(workspaceID int64) bool

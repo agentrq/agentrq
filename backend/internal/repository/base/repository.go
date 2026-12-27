@@ -135,10 +135,14 @@ type Repository interface {
 	// Message
 	CreateMessage(ctx context.Context, m model.Message) error
 	PostMessage(ctx context.Context, m model.Message, t model.Task, columns ...string) (model.Task, error)
+	// DecideTask is PostMessage for an approval or rejection of t: a
+	// *TaskClosedError, and nothing written, for a task that is completed or
+	// rejected by then.
+	DecideTask(ctx context.Context, m model.Message, t model.Task, columns ...string) (model.Task, error)
 	HasMessage(ctx context.Context, taskID int64, clientKey string) (bool, error)
-	// ListTasksWaitedOn lists the tasks, of every account, that have a message
+	// ListTasksWaitedOn lists the tasks of these workspaces that have a message
 	// waiting for their agent, with only what says where they are.
-	ListTasksWaitedOn(ctx context.Context) ([]model.Task, error)
+	ListTasksWaitedOn(ctx context.Context, workspaceIDs []int64) ([]model.Task, error)
 	// ListWaitingMessages lists a task's messages waiting for its agent,
 	// oldest first.
 	ListWaitingMessages(ctx context.Context, taskID int64) ([]model.Message, error)
@@ -1687,12 +1691,13 @@ var taskColumns = map[string]bool{
 // transaction. Every status change in the backend goes through here, which is
 // why the history is written here and not by the callers.
 func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error) {
-	return r.updateTask(ctx, t, columns, nil)
+	return r.updateTask(ctx, t, columns, nil, nil)
 }
 
 // updateTask is UpdateTask, with what first writes, if any, in the same
-// transaction.
-func (r *repository) updateTask(ctx context.Context, t model.Task, columns []string, first func(tx *gorm.DB) error) (model.Task, error) {
+// transaction. allow, if any, refuses the write by the row as it is stored,
+// which no other change moves until this one ends.
+func (r *repository) updateTask(ctx context.Context, t model.Task, columns []string, allow func(stored model.Task) error, first func(tx *gorm.DB) error) (model.Task, error) {
 	selected := []string{"UpdatedAt"}
 	for _, c := range columns {
 		if !taskColumns[c] {
@@ -1709,6 +1714,11 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		}
 		if err != nil {
 			return err
+		}
+		if allow != nil {
+			if err := allow(prev); err != nil {
+				return err
+			}
 		}
 		if err := tx.Model(&model.Task{ID: t.ID}).Select(selected).Updates(&t).Error; err != nil {
 			return err
@@ -1739,6 +1749,11 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		}
 		if prev.Status == res.Status {
 			return nil
+		}
+		if isFinished(res.Status) {
+			if res.ClosedCards, err = closeWaitingCards(tx, res.ID, res.Status); err != nil {
+				return err
+			}
 		}
 		from, err := currentTaskState(tx, t.ID, prev.Status)
 		if err != nil {
@@ -1859,7 +1874,12 @@ func attributeMessage(ctx context.Context, m *model.Message) {
 // task already has is gorm.ErrDuplicatedKey.
 func (r *repository) PostMessage(ctx context.Context, m model.Message, t model.Task, columns ...string) (model.Task, error) {
 	attributeMessage(ctx, &m)
-	return r.updateTask(ctx, t, columns, func(tx *gorm.DB) error { return tx.Create(&m).Error })
+	return r.updateTask(ctx, t, columns, nil, func(tx *gorm.DB) error { return tx.Create(&m).Error })
+}
+
+func (r *repository) DecideTask(ctx context.Context, m model.Message, t model.Task, columns ...string) (model.Task, error) {
+	attributeMessage(ctx, &m)
+	return r.updateTask(ctx, t, columns, stillOpen, func(tx *gorm.DB) error { return tx.Create(&m).Error })
 }
 
 // HasMessage says whether the task has a message its sender gave this key.

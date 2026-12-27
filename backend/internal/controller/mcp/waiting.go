@@ -6,7 +6,9 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -32,6 +34,8 @@ type WaitingMessages interface {
 	Tasks(ctx context.Context) ([]entity.Task, error)
 	// Messages lists a task's waiting messages, oldest first.
 	Messages(ctx context.Context, taskID int64) ([]entity.Message, error)
+	// Read tells the page that the agent has these messages, which wait on.
+	Read(taskID int64, ids []int64)
 	// Given has these messages wait no more, and tells the page.
 	Given(ctx context.Context, taskID int64, ids []int64) error
 	// Drop has none of the task's messages wait any more.
@@ -116,19 +120,19 @@ func (ps *WorkspaceServer) confirmAll(sess *mcp.ServerSession, c *confirming) {
 			}
 			ps.given(context.Background(), s.taskID, s.ids)
 			if s.verdict != nil {
-				ps.forgetVerdicts(func(v *unheardVerdict) bool { return v == s.verdict })
+				ps.hears(context.Background(), s.verdict)
 			}
 		}
 	}
 }
 
-// onItsWay reports whether a message is pushed and its confirmation awaited, on
-// a stream that is still its session's.
-func (ps *WorkspaceServer) onItsWay(id int64) bool {
+// onTheirWay is the messages pushed whose confirmation is awaited, on a stream
+// that is still its session's.
+func (ps *WorkspaceServer) onTheirWay() (ids []int64) {
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	if len(ps.confirming) == 0 {
-		return false
+		return nil
 	}
 	for sess := range ps.mcpServer.Sessions() {
 		c := ps.confirming[sess.ID()]
@@ -137,17 +141,25 @@ func (ps *WorkspaceServer) onItsWay(id int64) bool {
 		}
 		stream := sess.PushStream()
 		for _, s := range slices.Concat(c.asked, c.pending) {
-			if s.stream == stream && slices.Contains(s.ids, id) {
-				return true
+			if s.stream == stream {
+				ids = append(ids, s.ids...)
 			}
 		}
 	}
-	return false
+	return ids
 }
 
 // AgentHasMessages records that the agent has these messages.
 func (ps *WorkspaceServer) AgentHasMessages(ctx context.Context, taskID int64, ids []int64) {
 	ps.given(context.WithoutCancel(ctx), taskID, ids)
+}
+
+// AgentReadsMessages has the page say no more that these messages are not with
+// the agent. They are handed over again if its connection ends before its turn.
+func (ps *WorkspaceServer) AgentReadsMessages(taskID int64, ids []int64) {
+	if ps.waiting != nil {
+		ps.waiting.Read(taskID, ids)
+	}
 }
 
 func (ps *WorkspaceServer) given(ctx context.Context, taskID int64, ids []int64) {
@@ -211,6 +223,8 @@ func (ps *WorkspaceServer) handOverSoon() {
 		}
 		ps.handOverMu.Lock()
 		defer ps.handOverMu.Unlock()
+		// One that is back starts anew the next time it is gone.
+		maps.DeleteFunc(ps.away, func(_ int64, a away) bool { return ps.agentAttached(a.agentID) })
 		ps.handOverAll(ctx, tasks)
 	})
 }
@@ -230,45 +244,80 @@ func (ps *WorkspaceServer) handOverAll(ctx context.Context, tasks []entity.Task)
 	if ps.waiting == nil || len(tasks) == 0 {
 		return
 	}
-	ps.metadataMu.RLock()
-	archived := ps.archivedAt != nil
-	ps.metadataMu.RUnlock()
-	if archived || !ps.IsAgentConnected() {
+	if !ps.takesMessages() {
 		return
 	}
 	for _, t := range tasks {
-		ps.handOver(ctx, t)
+		ps.handOver(ctx, t, 0)
 	}
 }
 
-func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task) {
+// takesMessages reports whether there is an agent to hand messages to, and this
+// server is still the one to.
+func (ps *WorkspaceServer) takesMessages() bool {
+	select {
+	case <-ps.done:
+		return false // another server may have the workspace now
+	default:
+	}
+	ps.metadataMu.RLock()
+	archived := ps.archivedAt != nil
+	ps.metadataMu.RUnlock()
+	return !archived && ps.IsAgentConnected()
+}
+
+// handOverWith hands over the message ctx holds, just stored, behind the older
+// ones of its task that still wait: pushed alone, it would arrive before them.
+// False when there are none, or none can be handed over now.
+func (ps *WorkspaceServer) handOverWith(ctx context.Context, taskID int64) bool {
+	ids := agentlink.MessagesOf(ctx)
+	if ps.waiting == nil || len(ids) != 1 || !ps.handOverMu.TryLock() {
+		return false // a hand-over's own push comes here too, with the lock held
+	}
+	defer ps.handOverMu.Unlock()
+	if !ps.takesMessages() {
+		return false
+	}
+	t, err := ps.taskRow(ctx, taskID)
+	return err == nil && ps.handOver(ctx, t, ids[0])
+}
+
+// handOver gives the agent a task's waiting messages. with is a message just
+// stored that goes only behind others, 0 for none: it reports whether that one
+// went too. One that does not wait, as an approval, is still to be pushed.
+// Called with handOverMu held.
+func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task, with int64) bool {
 	if t.Status == "notstarted" || t.Status == "cron" {
-		return // offered whole, once it is its turn
+		return false // offered whole, once it is its turn
 	}
 	if _, held := ps.linkHolding(t.ID); held || ps.waitsToCarryOn(ctx, t.ID) || ps.awaitsItsAgent(t) {
-		return // they are queued behind its turn, or carried on with it
+		return false // they are queued behind its turn, or carried on with it
 	}
+	// Before the read too: one confirmed after it still waits in what was read.
+	pushed := ps.onTheirWay()
 	messages, err := ps.waiting.Messages(ctx, t.ID)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", t.ID).Msg("could not read the messages waiting for the agent")
-		return
+		return false
 	}
+	pushed = append(pushed, ps.onTheirWay()...)
 	messages = slices.DeleteFunc(messages, func(m entity.Message) bool {
-		return time.Since(m.CreatedAt) < ps.handOverAge || ps.onItsWay(m.ID)
+		return m.ID != with && time.Since(m.CreatedAt) < ps.handOverAge || slices.Contains(pushed, m.ID)
 	})
-	if len(messages) == 0 {
-		return
+	went := slices.ContainsFunc(messages, func(m entity.Message) bool { return m.ID == with })
+	if len(messages) == 0 || went && len(messages) == 1 {
+		return false
 	}
 	// Read after its messages: one that reopens a task is stored first.
 	if ps.getTask != nil {
 		if t, err = ps.getTask(ctx, t.ID); err != nil {
 			zlog.Warn().Err(err).Int64("task_id", t.ID).Msg("could not read a task with messages waiting for the agent")
-			return
+			return false
 		}
 	}
-	if t.Assignee != "agent" || t.Status != "ongoing" && t.Status != "blocked" {
+	if t.Assignee != "agent" || !isOpen(t) {
 		ps.given(ctx, t.ID, waitingIn(messages)) // nobody is to have them
-		return
+		return false
 	}
 	left := max(0, len(messages)-carryOnMessages)
 	older, messages := messages[:left], messages[left:]
@@ -287,7 +336,12 @@ func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task) {
 		}
 		messages = messages[n:]
 	}
+	return went
 }
+
+// staleAfter is how old a message is before the agent is told so, and a slash
+// command no longer runs by itself.
+const staleAfter = 24 * time.Hour
 
 // away is since when a task's agent has been seen to be missing.
 type away struct {
@@ -313,10 +367,18 @@ func (ps *WorkspaceServer) awaitsItsAgent(t entity.Task) bool {
 	return true
 }
 
-// typedCommand is a message as it was typed, if it may be a slash command.
+// typedCommand is a message as it was typed, if it may be a slash command: not
+// one from Slack, a click on a card or a follow-up, which never are when pushed.
 func typedCommand(m entity.Message) string {
 	typed := strings.TrimLeft(m.Text, " \t\r\n")
-	if !strings.HasPrefix(typed, "/") {
+	if !strings.HasPrefix(typed, "/") || time.Since(m.CreatedAt) >= staleAfter || m.Sender != "human" {
+		return ""
+	}
+	var from struct {
+		Click    json.RawMessage `json:"a2uiAction"`
+		FollowUp bool            `json:"followUp"`
+	}
+	if _ = json.Unmarshal(m.MetadataJSON, &from); from.Click != nil || from.FollowUp {
 		return ""
 	}
 	if atts := formatAttachments(m.Attachments); atts != "" {
@@ -345,6 +407,9 @@ func (ps *WorkspaceServer) handOverMessages(ctx context.Context, t entity.Task, 
 	if len(older) > 0 {
 		note = fmt.Sprintf(" %d older ones are left out: read the task's conversation for them.", len(older))
 	}
+	if age := time.Since(messages[0].CreatedAt); age >= staleAfter {
+		note += fmt.Sprintf(" The oldest here is from %d day(s) ago: check what has changed since before you act on it.", int(age/(24*time.Hour)))
+	}
 	if t.Status == "ongoing" { // which one of them may have made it
 		note += " The task is ongoing: mark it completed when done."
 	}
@@ -357,9 +422,12 @@ func (ps *WorkspaceServer) handOverMessages(ctx context.Context, t entity.Task, 
 const missedMessages = "[Reply to task %s] These messages were sent while your connection may have been down. " +
 	"You may have one already: do not act on it twice.%s\n%s"
 
+// listWaitedOn lists these workspaces' tasks with a message waiting.
+type listWaitedOn = func(ctx context.Context, workspaceIDs []int64) ([]entity.Task, error)
+
 // StartWaitingCheck looks every minute for messages waiting for an agent that
-// has a server here, with one read, list, for all of them.
-func (m *Manager) StartWaitingCheck(ctx context.Context, list func(context.Context) ([]entity.Task, error)) {
+// is connected here, with one read, list, for all of them.
+func (m *Manager) StartWaitingCheck(ctx context.Context, list listWaitedOn) {
 	interval := pollInterval
 	recovery.Go("mcp: checking for waiting messages", func() {
 		ticker := time.NewTicker(interval)
@@ -375,9 +443,17 @@ func (m *Manager) StartWaitingCheck(ctx context.Context, list func(context.Conte
 	})
 }
 
-func (m *Manager) handOverWaiting(ctx context.Context, list func(context.Context) ([]entity.Task, error)) {
+func (m *Manager) handOverWaiting(ctx context.Context, list listWaitedOn) {
 	defer recovery.Log("mcp: handing over waiting messages")
-	tasks, err := list(ctx)
+	m.mu.RLock()
+	var ids []int64
+	for id, srv := range m.servers {
+		if srv != nil && srv.IsAgentConnected() {
+			ids = append(ids, id)
+		}
+	}
+	m.mu.RUnlock()
+	tasks, err := list(ctx, ids)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("could not list the tasks with messages waiting for an agent")
 		return

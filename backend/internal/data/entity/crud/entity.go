@@ -915,7 +915,9 @@ type (
 		// Closed is false when no pending question has that requestId, or
 		// its deadline has not passed yet.
 		Closed bool
-		Task   Task
+		// TaskClosed is the status that closed the question with its task.
+		TaskClosed string
+		Task       Task
 	}
 
 	// GetPublicFileRequest names a file by its public link: Kind is

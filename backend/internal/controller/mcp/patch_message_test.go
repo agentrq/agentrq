@@ -26,7 +26,7 @@ func TestPatchMessageLogsAFailure(t *testing.T) {
 	failed := errors.New("database unavailable")
 	ps := &WorkspaceServer{updateMessageMetadata: func(context.Context, int64, int64, any) error { return failed }}
 
-	ps.patchMessage(context.Background(), 42, 555, map[string]any{"status": "allow"})
+	_ = ps.patchMessage(context.Background(), 42, 555, map[string]any{"status": "allow"})
 
 	for _, want := range []string{"failed to update the message's card", failed.Error(), `"taskID":42`, `"messageID":555`} {
 		if !strings.Contains(out.String(), want) {
@@ -38,7 +38,7 @@ func TestPatchMessageLogsAFailure(t *testing.T) {
 	out.Reset()
 	failed = fmt.Errorf("message: %w", entity.ErrNotFound)
 	ps.updateMessageMetadata = func(context.Context, int64, int64, any) error { return failed }
-	ps.patchMessage(context.Background(), 42, 555, map[string]any{"status": "expired"})
+	_ = ps.patchMessage(context.Background(), 42, 555, map[string]any{"status": "expired"})
 	if out.Len() != 0 {
 		t.Errorf("logged a card that is gone: %q", out.String())
 	}

@@ -42,6 +42,11 @@ describe('elicitOutcome', () => {
     expect(elicitOutcome({})).toBe('cancelled');
   });
 
+  it('calls a question its task closed that, not missed', () => {
+    expect(elicitOutcome(closed({ status: 'cancel', mode: 'form', taskClosed: 'rejected' }))).toBe('closed');
+    expect(elicitOutcome(closed({ status: 'cancel', mode: 'a2ui', taskClosed: 'completed' }))).toBe('closed');
+  });
+
   it('calls a question asked as a card done: its answer is shown on the card', () => {
     expect(elicitOutcome(closed({ status: 'accept', mode: 'a2ui', content: { name: 'approve' } }))).toBe('done');
     expect(elicitOutcome(closed({ status: 'cancel', mode: 'a2ui' }))).toBe('cancelled');

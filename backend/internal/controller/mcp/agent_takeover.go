@@ -49,6 +49,14 @@ type cardMetadata struct {
 	Expired       bool           `json:"expired"`
 	Native        bool           `json:"nativeAgent"`
 	Schema        map[string]any `json:"requestedSchema"`
+	TaskClosed    string         `json:"taskClosed"`
+}
+
+// closedByTask reports whether a permission card was refused because its task
+// was completed or rejected while it waited. An allow kept for the agent counts
+// too: it read the card before the task closed, and was written after.
+func (c cardMetadata) closedByTask() bool {
+	return c.TaskClosed != "" && (c.Status == "deny" || c.Held)
 }
 
 // asksFor reports whether a permission card asks about the very call p is.
@@ -140,6 +148,10 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 		}
 		if call.end == callOpen {
 			defer call.unlock()
+			// Its task may have closed with this server yet to hear of it.
+			if now := ps.cardNow(ctx, t.TaskID, m.ID); now.closedByTask() {
+				c = now
+			}
 			return ps.takeCall(ctx, linkID, call, c, p, wait)
 		}
 		call.unlock() // answered or closed meanwhile, as its card says by now
@@ -152,6 +164,15 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 	taskID, cardID := ps.cardPlace(call)
 	given := c.Status
 	switch {
+	case c.closedByTask():
+		if call.row != 0 {
+			ps.markRow(ctx, call.row, "denied")
+		}
+		if ps.updateMessageMetadata != nil {
+			_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "deny", messageMetadataHeld: nil})
+		}
+		ps.endCall(call, callAnswered)
+		return call.p.RequestID, "deny"
 	case c.Status == "pending" && call.answer.Behavior == "":
 		if p.ToolCallRowID != 0 {
 			call.row = p.ToolCallRowID
@@ -174,6 +195,16 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 		return call.p.RequestID, "allow"
 	}
 	return call.p.RequestID, "deny" // as a verdict of any other name is taken live
+}
+
+// cardNow is what a card says as it is stored, nothing when it cannot be read.
+func (ps *WorkspaceServer) cardNow(ctx context.Context, taskID, cardID int64) cardMetadata {
+	t, err := ps.getTask(ctx, taskID)
+	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
+	if err != nil || i < 0 {
+		return cardMetadata{}
+	}
+	return cardOf(t.Messages[i])
 }
 
 func (ps *WorkspaceServer) moveCall(c *permissionCall, session string) {
@@ -262,6 +293,12 @@ func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTur
 	}
 	taken := &agentlink.TakenQuestion{MessageID: m.ID, ID: c.RequestID, ExpiresAt: c.ExpiresAt}
 	switch {
+	case c.TaskClosed != "": // whatever was written on the card since
+		if (c.Status != "cancel" || c.Held) && ps.updateMessageMetadata != nil {
+			_ = ps.patchMessage(ctx, t.TaskID, m.ID, map[string]any{"status": "cancel", messageMetadataHeld: nil})
+		}
+		taken.Answer = &agentlink.Answer{Action: "cancel"}
+		return taken
 	case c.Status == "pending" && time.Now().Before(c.ExpiresAt):
 		ps.awaitAnswer(c.RequestID) // an answer from here on waits for AskHuman
 		return taken
@@ -313,7 +350,8 @@ func (ps *WorkspaceServer) lastCard(ctx context.Context, t agentlink.CutTurn, me
 }
 
 // messageMetadataHeld marks an answer given while its turn was on its way to
-// another connection, until the agent has it.
+// another connection, or written to a client not known to have it, until the
+// agent has it.
 const messageMetadataHeld = "heldForAgent"
 
 // messageMetadataExpired marks a permission card closed because nobody waited on

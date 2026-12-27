@@ -27,11 +27,12 @@ func (c *controller) Offer(workspaceID int64, userID string, data []byte) {
 }
 
 // offerCRUD queues a CRUD event for its account's owner, without waiting.
-// Only task and message events reach the in-memory consumers, and an owned
-// account's ran them here.
+// Only a task's, a message's and a deleted workspace's events reach the
+// in-memory consumers, and an owned account's ran them here.
 func (c *controller) offerCRUD(ev entity.CRUDEvent) {
 	defer recovery.Log("[cluster] sending a change on")
-	if ev.UserID <= 0 || (ev.ResourceType != entity.ResourceTask && ev.ResourceType != entity.ResourceMessage) || c.owned.Owns(ev.UserID) {
+	read := ev.ResourceType == entity.ResourceTask || ev.ResourceType == entity.ResourceMessage || ev.Action == entity.ActionWorkspaceDelete
+	if ev.UserID <= 0 || !read || c.owned.Owns(ev.UserID) {
 		return
 	}
 	c.enqueue(entity.ClusterNotice{Account: ev.UserID, Kind: entity.ClusterNoticeCRUD, CRUD: ev})

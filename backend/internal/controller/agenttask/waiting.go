@@ -6,7 +6,6 @@ package agenttask
 
 import (
 	"context"
-	"slices"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -22,20 +21,18 @@ type Waiting struct{ c Controller }
 // Waiting is the workspace's messages that wait for its agent.
 func (c Controller) Waiting() Waiting { return Waiting{c: c} }
 
-// WaitedOn lists the tasks of every workspace with a message waiting, with
+// WaitedOn lists the tasks of these workspaces with a message waiting, with
 // only what says where they are.
-func WaitedOn(repo base.Repository) func(context.Context) ([]entity.Task, error) {
-	return func(ctx context.Context) ([]entity.Task, error) {
-		rows, err := repo.ListTasksWaitedOn(ctx)
+func WaitedOn(repo base.Repository) func(context.Context, []int64) ([]entity.Task, error) {
+	return func(ctx context.Context, workspaceIDs []int64) ([]entity.Task, error) {
+		rows, err := repo.ListTasksWaitedOn(ctx, workspaceIDs)
 		return modelMapper.FromTaskModelsToTaskEntities(rows), err
 	}
 }
 
 // Tasks lists the workspace's tasks with a message waiting.
 func (w Waiting) Tasks(ctx context.Context) ([]entity.Task, error) {
-	rows, err := w.c.Repo.ListTasksWaitedOn(ctx)
-	tasks := modelMapper.FromTaskModelsToTaskEntities(rows)
-	return slices.DeleteFunc(tasks, func(t entity.Task) bool { return t.WorkspaceID != w.c.workspaceID }), err
+	return WaitedOn(w.c.Repo)(ctx, []int64{w.c.workspaceID})
 }
 
 // Messages lists a task's waiting messages, oldest first.
@@ -47,6 +44,9 @@ func (w Waiting) Messages(ctx context.Context, taskID int64) ([]entity.Message, 
 	}
 	return messages, err
 }
+
+// Read tells the page that the agent has these messages, which wait on.
+func (w Waiting) Read(taskID int64, ids []int64) { w.publish(taskID, ids) }
 
 // Given has these messages wait no more, and tells the page.
 func (w Waiting) Given(ctx context.Context, taskID int64, ids []int64) error {

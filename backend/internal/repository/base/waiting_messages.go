@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -14,12 +15,22 @@ import (
 // a partial index for no other.
 const waiting = "waits_for_agent"
 
-func (r *repository) ListTasksWaitedOn(ctx context.Context) ([]model.Task, error) {
+// waitedOnChunk is how many workspaces one statement names: a database takes
+// only so many values.
+const waitedOnChunk = 1000
+
+func (r *repository) ListTasksWaitedOn(ctx context.Context, workspaceIDs []int64) ([]model.Task, error) {
 	var tasks []model.Task
-	err := r.conn(ctx).Select("id", "workspace_id", "user_id", "assignee", "status", "agent_id").
-		Where("id IN (?)", r.conn(ctx).Model(&model.Message{}).Select("task_id").Where(waiting)).
-		Order("id").Find(&tasks).Error
-	return tasks, err
+	for ids := range slices.Chunk(workspaceIDs, waitedOnChunk) {
+		var some []model.Task
+		if err := r.conn(ctx).Select("id", "workspace_id", "user_id", "assignee", "status", "agent_id").
+			Where("workspace_id IN ? AND id IN (?)", ids, r.conn(ctx).Model(&model.Message{}).Select("task_id").Where(waiting)).
+			Order("id").Find(&some).Error; err != nil {
+			return tasks, err
+		}
+		tasks = append(tasks, some...)
+	}
+	return tasks, nil
 }
 
 func (r *repository) ListWaitingMessages(ctx context.Context, taskID int64) ([]model.Message, error) {

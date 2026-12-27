@@ -65,6 +65,9 @@ type (
 		ToolCalls   []ToolCall `gorm:"foreignKey:TaskID"`
 		// ToolCallCount counts every tool call when ToolCalls holds only the latest.
 		ToolCallCount int64 `gorm:"-"`
+		// ClosedCards are the waiting cards that the write returning this
+		// task closed, as it completed or rejected the task. Not stored.
+		ClosedCards []int64 `gorm:"-"`
 
 		CronSchedule string `gorm:"type:varchar(64)"`
 		ParentID     int64  `gorm:"index:idx_tasks_parent_id;uniqueIndex:idx_tasks_cron_run,priority:1,where:parent_id <> 0"`

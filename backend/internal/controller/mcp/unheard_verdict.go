@@ -6,9 +6,13 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	zlog "github.com/rs/zerolog/log"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
@@ -16,18 +20,27 @@ import (
 // come back.
 const maxUnheardVerdicts = 100
 
+// heardAtOnce is how long an answer's card waits for the client to have it, as
+// one that is there does well within it: later, the card is written twice.
+const heardAtOnce = 250 * time.Millisecond
+
 // unheardVerdict is an answer written to an MCP client that is not known to
 // have it: a write to a dead connection succeeds too. It is written again as
-// the session's next stream opens.
+// the session's next stream opens. Its card says that it is kept for the agent
+// meanwhile, so that closing the task refuses it as it does one that waits.
 type unheardVerdict struct {
-	sessID   string
-	taskID   int64
-	p        agentlink.PermissionRequest
-	behavior string
+	sessID         string
+	taskID, cardID int64
+	call           *permissionCall
+	heard          chan struct{} // closed once the client has it
+	given          string        // the person's, or a rule's
 
-	// Under confirmingMu: where it was written last.
-	sess   *mcp.ServerSession
-	stream uint64
+	// Under confirmingMu.
+	behavior string             // to be written next: a no, once an allow was refused
+	wrote    string             // what was written last
+	held     bool               // its card says that it is kept
+	sess     *mcp.ServerSession // where it was written last
+	stream   uint64
 }
 
 // tellVerdict gives the connection waiting for a call its answer, and has an
@@ -37,8 +50,9 @@ func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call 
 	if _, native := ps.agentLink(sessID); native || sess == nil || ps.waiting == nil {
 		return ps.deliverVerdict(ctx, sessID, call.p, behavior)
 	}
-	taskID, _ := ps.cardPlace(call)
-	v := &unheardVerdict{sessID: sessID, taskID: taskID, p: call.p, behavior: behavior, sess: sess, stream: sess.PushStream()}
+	taskID, cardID := ps.cardPlace(call)
+	stream := sess.PushStream() // the one it is written on: v's moves on with the client
+	v := &unheardVerdict{sessID: sessID, taskID: taskID, cardID: cardID, call: call, heard: make(chan struct{}), given: behavior, behavior: behavior, wrote: behavior, sess: sess, stream: stream}
 	// Listed before it is written, or a stream opening meanwhile misses it.
 	ps.confirmingMu.Lock()
 	ps.unheard = append(ps.unheard, v)
@@ -48,7 +62,7 @@ func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call 
 		ps.forgetVerdicts(func(o *unheardVerdict) bool { return o == v }) // its call keeps it
 		return false
 	}
-	ps.confirm(sess, sent{stream: v.stream, verdict: v})
+	ps.confirm(sess, sent{stream: stream, verdict: v})
 	return true
 }
 
@@ -70,20 +84,130 @@ func (ps *WorkspaceServer) tellUnheard(ctx context.Context, sessID string) {
 	}
 	ps.confirmingMu.Unlock()
 	for _, v := range lost {
-		if ps.isUnheard(v) && ps.deliverVerdict(ctx, sessID, v.p, v.behavior) {
+		behavior, ok := ps.answerNow(ctx, v)
+		if ok && ps.deliverVerdict(ctx, sessID, v.call.p, behavior) {
 			ps.confirm(sess, sent{stream: stream, verdict: v})
 		}
 	}
 }
 
-func (ps *WorkspaceServer) isUnheard(v *unheardVerdict) bool {
+// answerNow is an unheard answer as it stands: an allow is a no once its task
+// was closed, reopened since or not, deleted or moved away. False when it is to
+// be told no more, or its task cannot be read, which leaves it for the next
+// stream.
+func (ps *WorkspaceServer) answerNow(ctx context.Context, v *unheardVerdict) (string, bool) {
+	ps.confirmingMu.Lock()
+	allowed := v.behavior == "allow"
+	ps.confirmingMu.Unlock()
+	refused := false
+	if allowed && v.taskID != 0 {
+		t, err := ps.getTask(ctx, v.taskID)
+		if err != nil && !errors.Is(err, entity.ErrNotFound) {
+			zlog.Warn().Err(err).Int64("task_id", v.taskID).Msg("could not read whether an answer still stands; the agent is told on its next stream")
+			ps.confirmingMu.Lock()
+			v.sess = nil
+			ps.confirmingMu.Unlock()
+			return "", false
+		}
+		if err != nil || v.closedIn(t) {
+			refused = true
+		}
+	}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
-	return slices.Contains(ps.unheard, v)
+	if refused {
+		v.behavior = "deny"
+	}
+	v.wrote = v.behavior
+	return v.behavior, slices.Contains(ps.unheard, v)
 }
 
-// forgetVerdicts has the answers that which picks written no more: the client
-// has them, or their request is closed.
+// refuseUnheard is a Stop: an allow that comes after it would run its command,
+// and an agent told nothing would wait at its prompt.
+func (ps *WorkspaceServer) refuseUnheard(taskID int64) {
+	ps.confirmingMu.Lock()
+	defer ps.confirmingMu.Unlock()
+	for _, v := range ps.unheard {
+		if v.taskID == taskID {
+			v.behavior = "deny"
+		}
+	}
+}
+
+// closedIn reports whether closing its task t refused v: its card says so, and
+// where a rule allowed it without one, the task does. A request may be asked,
+// and allowed, on a task that was closed before it.
+func (v *unheardVerdict) closedIn(t entity.Task) bool {
+	if v.cardID == 0 {
+		return isClosed(t)
+	}
+	return slices.ContainsFunc(t.Messages, func(m entity.Message) bool { return m.ID == v.cardID && cardOf(m).closedByTask() })
+}
+
+// awaitHeard is the answer to a call that has a card, unless its client has it
+// or does so in a moment, to be said on its card.
+func (ps *WorkspaceServer) awaitHeard(call *permissionCall) *unheardVerdict {
+	ps.confirmingMu.Lock()
+	i := slices.IndexFunc(ps.unheard, func(v *unheardVerdict) bool { return v.call == call && v.cardID != 0 })
+	if i < 0 {
+		ps.confirmingMu.Unlock()
+		return nil
+	}
+	v := ps.unheard[i]
+	ps.confirmingMu.Unlock()
+	select {
+	case <-v.heard:
+		return nil
+	case <-time.After(heardAtOnce):
+	}
+	ps.confirmingMu.Lock()
+	defer ps.confirmingMu.Unlock()
+	if !slices.Contains(ps.unheard, v) {
+		return nil
+	}
+	v.held = true
+	return v
+}
+
+// keptOnCard is called once the card of v says that v is kept: the client may
+// have had it by then.
+func (ps *WorkspaceServer) keptOnCard(ctx context.Context, v *unheardVerdict) {
+	select {
+	case <-v.heard:
+		ps.unhold(ctx, v.taskID, v.cardID)
+	default:
+	}
+}
+
+// hears records that the client has an answer, given on another session too if
+// it asked again there.
+func (ps *WorkspaceServer) hears(ctx context.Context, v *unheardVerdict) {
+	held := false
+	ps.confirmingMu.Lock()
+	told := slices.Contains(ps.unheard, v)
+	if told {
+		ps.unheard = slices.DeleteFunc(ps.unheard, func(o *unheardVerdict) bool {
+			if o.call != v.call {
+				return false
+			}
+			close(o.heard)
+			held = held || o.held
+			return true
+		})
+	}
+	refused := v.given == "allow" && v.wrote == "deny"
+	ps.confirmingMu.Unlock()
+	switch {
+	case !told || v.cardID == 0:
+	case refused:
+		_ = ps.patchMessage(ctx, v.taskID, v.cardID, map[string]any{"status": "deny", messageMetadataHeld: nil})
+	case held:
+		ps.unhold(ctx, v.taskID, v.cardID)
+	}
+}
+
+// forgetVerdicts has the answers that which picks written no more: their
+// request is closed.
 func (ps *WorkspaceServer) forgetVerdicts(which func(*unheardVerdict) bool) {
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()

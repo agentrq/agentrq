@@ -61,12 +61,28 @@ func TestWaitingMessages(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		tasks, err := r.ListTasksWaitedOn(ctx)
+		tasks, err := r.ListTasksWaitedOn(ctx, []int64{5, 6})
 		if err != nil || len(tasks) != 2 {
 			t.Fatalf("waited on %+v, %v", tasks, err)
 		}
 		if got := tasks[0]; got.ID != 1 || got.WorkspaceID != 5 || got.UserID != 7 || got.Assignee != "agent" || got.Status != "ongoing" || tasks[1].ID != 2 {
 			t.Fatalf("waited on %+v", tasks)
+		}
+		// In as many statements as it takes, and of no other workspace.
+		many := make([]int64, waitedOnChunk, waitedOnChunk+1)
+		for i := range many {
+			many[i] = int64(1000 + i)
+		}
+		if tasks, err := r.ListTasksWaitedOn(ctx, append(many, 6)); err != nil || len(tasks) != 1 || tasks[0].ID != 2 {
+			t.Fatalf("one workspace's among many: %+v, %v", tasks, err)
+		}
+		if tasks, err := r.ListTasksWaitedOn(ctx, nil); err != nil || len(tasks) != 0 {
+			t.Fatalf("of no workspace: %+v, %v", tasks, err)
+		}
+		over, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := r.ListTasksWaitedOn(over, []int64{5}); err == nil {
+			t.Fatal("a failed read is not told")
 		}
 		msgs, err := r.ListWaitingMessages(ctx, 1)
 		if err != nil || !slices.Equal(messageIDs(msgs), []int64{12, 13}) {
@@ -91,7 +107,7 @@ func TestWaitingMessages(t *testing.T) {
 				t.Fatalf("dropped %d, %v; want %d", n, err, want)
 			}
 		}
-		if tasks, _ := r.ListTasksWaitedOn(ctx); len(tasks) != 1 || tasks[0].ID != 2 {
+		if tasks, _ := r.ListTasksWaitedOn(ctx, []int64{5, 6}); len(tasks) != 1 || tasks[0].ID != 2 {
 			t.Fatalf("still waited on %+v", tasks)
 		}
 	})
@@ -105,7 +121,9 @@ func TestTasksWaitedOnIsOneIndexedRead(t *testing.T) {
 		const agents, each = 1000, 20
 		var tasks []model.Task
 		var msgs []model.Message
+		var workspaces []int64
 		for i := int64(1); i <= agents; i++ {
+			workspaces = append(workspaces, i)
 			tasks = append(tasks, model.Task{ID: i, WorkspaceID: i, UserID: i, Assignee: "agent", Status: "ongoing"})
 			for j := int64(0); j < each; j++ {
 				msgs = append(msgs, model.Message{ID: i*each + j, TaskID: i, UserID: i, CreatedAt: dbT0, Sender: "human", Text: "hello", WaitsForAgent: i%20 == 0 && j == each-1})
@@ -121,14 +139,15 @@ func TestTasksWaitedOnIsOneIndexedRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		var sent []string
+		var values []any
 		if err := db.Callback().Query().After("gorm:query").Register("test:plan", func(tx *gorm.DB) {
 			if !tx.DryRun { // the inner query, as it is built into the outer one
-				sent = append(sent, tx.Statement.SQL.String())
+				sent, values = append(sent, tx.Statement.SQL.String()), tx.Statement.Vars
 			}
 		}); err != nil {
 			t.Fatal(err)
 		}
-		got, err := r.ListTasksWaitedOn(context.Background())
+		got, err := r.ListTasksWaitedOn(context.Background(), workspaces)
 		if err != nil || len(got) != agents/20 {
 			t.Fatalf("%d tasks waited on, %v; want %d", len(got), err, agents/20)
 		}
@@ -138,7 +157,7 @@ func TestTasksWaitedOnIsOneIndexedRead(t *testing.T) {
 		const runs = 50
 		start := time.Now()
 		for range runs {
-			if _, err := r.ListTasksWaitedOn(context.Background()); err != nil {
+			if _, err := r.ListTasksWaitedOn(context.Background(), workspaces); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -148,7 +167,7 @@ func TestTasksWaitedOnIsOneIndexedRead(t *testing.T) {
 		if db.Name() == "sqlite" {
 			explain = "EXPLAIN QUERY PLAN "
 		}
-		rows, err := db.Raw(explain + sent[0]).Rows()
+		rows, err := db.Raw(explain+sent[0], values...).Rows()
 		if err != nil {
 			t.Fatal(err)
 		}

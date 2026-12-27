@@ -107,8 +107,8 @@ func TestACRUDNotificationRunsTheConsumersOnTheOwner(t *testing.T) {
 	}
 }
 
-// Only a task's or a message's event for an account owned elsewhere is
-// queued to be sent: an owned account's ran its consumers here.
+// Only a task's, a message's or a deleted workspace's event for an account owned
+// elsewhere is queued to be sent: an owned account's ran its consumers here.
 func TestOnlyACRUDEventForAnAccountOwnedElsewhereIsSent(t *testing.T) {
 	n := newNode(t, "agentrq-other", sqliteRepo(t), testUnreachableDSN)
 	account := testEventAccount
@@ -128,8 +128,9 @@ func TestOnlyACRUDEventForAnAccountOwnedElsewhereIsSent(t *testing.T) {
 	}
 	n.offerCRUD(entity.CRUDEvent{Action: entity.ActionMessageCreate, UserID: account, ResourceType: entity.ResourceMessage, ResourceID: 1})
 	n.offerCRUD(entity.CRUDEvent{Action: entity.ActionTaskUpdate, UserID: account, ResourceType: entity.ResourceTask, ResourceID: 1})
+	n.offerCRUD(entity.CRUDEvent{Action: entity.ActionWorkspaceDelete, UserID: account, ResourceType: entity.ResourceWorkspace, ResourceID: 1})
 	q := n.queues[queueOf(account)]
-	if len(q) != 2 {
+	if len(q) != 3 {
 		t.Fatalf("queued %d", len(q))
 	}
 	first, second := <-q, <-q

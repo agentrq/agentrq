@@ -89,7 +89,7 @@ answering and closing all hold it, so an agent that comes back meanwhile waits
 and gets the answer. Do not look a call up by its id alone, nor wait for its
 lock while holding `callsMu` or `takingMu`. Its card is written before the call
 is forgotten: what the server does not know, it reads from the card. A card another
-server answered or closed wins over what a call still holds (`endIfSettled`).
+server answered or closed wins over what a call still holds (`settleFromCard`).
 A card a restart left with no call on any server here (a moved task leaves its
 call with the old workspace's) is closed, `cancelled` and `expired`, once an
 answer to it comes or the agent asks something new (`closeLeftCards`): pending,
@@ -111,11 +111,37 @@ nothing, as the supervisor's own reply, must not store the mark. A client that
 never answered a ping has what was written, or it is given it for ever.
 It waits for the agent its task names (`awaitsItsAgent`): after a restart
 another may be back first, and a push would give it the task. A permission
-answer is written again likewise (`unheardVerdict`), but never after a Stop, nor
-once its request id is asked again: an old allow would run a new command.
+answer is written again likewise (`unheardVerdict`), never once its request id is
+asked again: an old allow would run a new command. Its card is `heldForAgent`
+until the agent has it, so closing the task refuses it as any other; after that,
+or a Stop, the agent is told no (`answerNow`), or it waits at its prompt.
 Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
+
+**A completed or rejected task is not approved or rejected again.** The
+repository refuses that under the row lock (`DecideTask`, so approve through
+`RespondToTask`, never a status write) and closes the waiting permission cards
+in the same write (`taskClosed` on the card); their requests are refused. An
+allow kept for the agent can still be written after that: read `closedByTask`,
+not the status, before handing one out. A
+request asked after that is still put to the person: a session's task is partly
+a guess, and agents go on working after completing one. An answer for a deleted
+task is refused, one deleted by another server included (`settleFromCard`).
+
+**Waiting questions close the same way**, as `cancel` with `taskClosed`, and the
+waiting `elicit` is answered then, with a `reason`: without one an agent takes it
+for a person who did not answer, and reopens the task. The card's write refuses
+an answer after that (`CheckClosedQuestion`); never decide it by a read, which
+can fail. A site tool's approval is such a question, so a late "allow" would run
+the tool.
+A task not found in the workspace may only have moved: its answer still counts
+while the card can be written. A deleted workspace goes through
+`Manager.Delete`, not `Remove`, which would leave its agent waiting.
+
+**A bare rejection over REST tells the agent nothing** (`respondToTask`): a
+stale board's Deny would otherwise start a native agent on the rejected task.
+Not so for a person's task: the agent that gave it waits for the answer.
 
 A POST whose call is still unanswered sends an SSE comment every 25 s. Keep
 it: `elicit` waits up to an hour, and a silent connection is dropped by Bun's

@@ -17,7 +17,7 @@ vi.mock('vue-router', async () => {
   const { reactive } = await import('vue')
   nav.route = reactive({ params: {}, path: '/', fullPath: '/', query: {}, meta: {}, matched: [{ path: '/' }] })
   nav.push = vi.fn()
-  const router = { push: (...a) => nav.push(...a), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: nav.route }, options: { history: { get location() { return nav.location } } } }
+  const router = { push: (...a) => nav.push(...a), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, resolve: () => ({ meta: {} }), currentRoute: { value: nav.route }, options: { history: { get location() { return nav.location } } } }
   return {
     useRoute: () => nav.route,
     useRouter: () => router,
@@ -109,7 +109,8 @@ async function mount() {
 }
 
 describe('the shell\'s streams and the session', () => {
-  it('reopens every stream on sign-out, before going to the login page', async () => {
+  // Not before: a page's stream would be opened again for nobody.
+  it('reopens every stream on sign-out, once the pages have left', async () => {
     await mount()
     el.querySelector('button[aria-expanded]').click()
     await nextTick()
@@ -120,6 +121,7 @@ describe('the shell\'s streams and the session', () => {
 
     expect(reopenStreams).toHaveBeenCalledOnce()
     expect(nav.push).toHaveBeenCalledWith('/login')
+    expect(nav.push.mock.invocationCallOrder[0]).toBeLessThan(reopenStreams.mock.invocationCallOrder[0])
   })
 
   // The page is not reloaded: what it holds for the person goes by hand.

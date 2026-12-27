@@ -8,6 +8,26 @@ type err string
 
 func (e err) Error() string { return string(e) }
 
+// TaskClosedError refuses to approve or reject a task that is completed or
+// rejected already. It is shown to the person as it is.
+type TaskClosedError struct{ Status string }
+
+func (e *TaskClosedError) Error() string {
+	return "This task is already " + e.Status + ", so nothing was changed. Reopen it first."
+}
+
+// CheckClosedQuestion refuses, with a TaskClosedError, an update that would
+// answer a question's card that its task closed. Called under the card's lock:
+// an answer and a close at the same moment leave one of the two.
+func CheckClosedQuestion(card, update map[string]any) error {
+	closed, _ := card["taskClosed"].(string)
+	status, answers := update["status"]
+	if closed == "" || !answers || card["type"] != "elicitation_request" || status == card["status"] {
+		return nil
+	}
+	return &TaskClosedError{Status: closed}
+}
+
 // AnswerRefusal is why an answer to an agent's request was not used, written
 // for whoever gave it: it is shown to them as it is.
 type AnswerRefusal string

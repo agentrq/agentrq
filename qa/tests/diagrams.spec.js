@@ -27,6 +27,9 @@ const MESSAGE = [
   '```',
 ].join('\n')
 
+// The drawing itself: the frame's zoom buttons are drawn with svg too.
+const DIAGRAM = 'svg[id^="agentrq-diagram"]'
+
 test('mermaid and math blocks in a message are drawn, and a broken one says why', async ({ page, workspace }) => {
   const traffic = watchTraffic(page)
   const task = await createTask(page, workspace.id, unique('a task with diagrams'))
@@ -43,7 +46,7 @@ test('mermaid and math blocks in a message are drawn, and a broken one says why'
     await expect.poll(async () => (await frame.boundingBox())?.height ?? 0, { message: `${name}, drawn`, timeout: 30000 }).toBeGreaterThan(20)
   }
   await expect(figures.nth(0).locator('iframe')).toHaveAttribute('src', '/drawers/mermaid.html')
-  await expect(figures.nth(0).frameLocator('iframe').locator('svg')).toBeVisible()
+  await expect(figures.nth(0).frameLocator('iframe').locator(DIAGRAM)).toBeVisible()
   await expect(figures.nth(1).frameLocator('iframe').locator('.katex-display')).toBeVisible()
 
   // KaTeX's own reason, with the TeX beneath it to fix.
@@ -64,7 +67,7 @@ test('mermaid and math blocks in a message are drawn, and a broken one says why'
   // Expand opens the drawing wide in a dialog, drawn again there; Escape closes it.
   await figures.nth(0).getByRole('button', { name: 'Expand' }).click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.frameLocator('iframe').locator('svg')).toBeVisible({ timeout: 30000 })
+  await expect(dialog.frameLocator('iframe').locator(DIAGRAM)).toBeVisible({ timeout: 30000 })
   await dialog.screenshot({ path: test.info().outputPath('mermaid-expanded.png') })
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)

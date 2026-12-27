@@ -96,10 +96,12 @@ type Workspace interface {
 	// CloseLeftTurns closes the turns marked in the workspace that no agent
 	// here runs or is to carry on.
 	CloseLeftTurns(ctx context.Context)
-	// WrittenSince is what the person wrote in the task between two times.
 	// AgentHasMessages records that the task's agent has these messages of the
 	// person's.
 	AgentHasMessages(ctx context.Context, taskID int64, ids []int64)
+	// AgentReadsMessages tells the page so, and has them wait on.
+	AgentReadsMessages(taskID int64, ids []int64)
+	// WrittenSince is what the person wrote in the task between two times.
 	WrittenSince(ctx context.Context, taskID int64, after, until time.Time) ([]agentlink.Message, error)
 	CutAgentTurns(ctx context.Context, linkID, agent string) ([]agentlink.CutTurn, error)
 	// StartCarryOn counts a carry-on of a cut turn, false when it is not to
