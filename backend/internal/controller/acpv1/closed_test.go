@@ -6,6 +6,9 @@ package acpv1
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,4 +41,71 @@ func TestAClosedAccountsAgentIsGivenNothing(t *testing.T) {
 			t.Errorf("the agent is said to have %v", rec.has)
 		}
 	})
+}
+
+// An allow given before a turn was taken over waits for a closed account, and
+// the agent is told what stands once it is open.
+func TestAnAllowTakenOverWaitsForTheAccount(t *testing.T) {
+	ask := `{"jsonrpc":"2.0","id":"1:5","method":"session/request_permission",` + askLs
+	const card = "acp1:gone:old-1:c9"
+	for name, c := range map[string]struct {
+		then       func(a *agent, rec *recorder)
+		says, left string
+	}{
+		"opened":          {func(a *agent, rec *recorder) { rec.shut.Store(false) }, `"optionId":"yes"`, ""},
+		"opened, to a no": {func(a *agent, rec *recorder) { rec.stands = "deny"; rec.shut.Store(false) }, `"optionId":"no"`, ""},
+		"withdrawn while it waits": {func(a *agent, _ *recorder) {
+			a.write(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"1:5"}}`)
+		}, "-32800", card},
+		"the turn moves": {func(a *agent, _ *recorder) { a.hub.CloseAll("bye") }, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shrink(t, &closedLook, 10*time.Millisecond)
+			rec := running()
+			rec.openRequest, rec.heldVerdict = card, "allow"
+			rec.past.Calls = map[string][]agentlink.TakenCall{"c9": {{Row: 7, Status: "pending"}}}
+			rec.shut.Store(true)
+			a, _ := takenOver(t, rec)
+			a.write(ask)
+			rec.wait(t, func() bool { return len(rec.takenAsks) == 1 })
+			a.quiet()
+
+			c.then(a, rec)
+			if c.says == "" {
+				rec.gone(t)
+			} else {
+				m := a.next()
+				got := string(m.Result)
+				if m.Error != nil {
+					got = fmt.Sprint(m.Error.Code)
+				}
+				if !strings.Contains(got, c.says) {
+					t.Fatalf("answered %s, want %s", got, c.says)
+				}
+			}
+			rec.read(func() {
+				if want := strings.Fields(c.left); !slices.Equal(rec.leftRequests, want) {
+					t.Errorf("left %v, want %v", rec.leftRequests, want)
+				}
+			})
+		})
+	}
+}
+
+// What is sent again to a closed account's agent allows nothing, even where the
+// workspace no longer says whether the answer stands.
+func TestNothingSentAgainAllowsAClosedAccount(t *testing.T) {
+	rec := &recorder{}
+	rec.shut.Store(true)
+	e := &engineV1{ws: rec, ctx: context.Background()}
+	s := &session{proj: newProjector(100, 100, 10)}
+	req := requestPermissionRequest{Options: []permissionOption{{OptionID: "yes", Kind: "allow_once"}, {OptionID: "no", Kind: "reject_once"}}}
+	held := e.answered(s, "v1", req, "", outcomeFor(req.Options, "allow"))
+	if got := held.now(context.Background()).(requestPermissionResponse); got.Outcome.OptionID != "no" {
+		t.Errorf("the request is answered %+v", got)
+	}
+	question := e.elicited(agentlink.Answer{ID: "v2", Action: "accept"}).(standing)
+	if got := question.now(context.Background()).(createElicitationResponse); got.Action != "cancel" {
+		t.Errorf("the question is answered %+v", got)
+	}
 }
