@@ -579,6 +579,13 @@ func TestProcessEvent_ApprovalNeeded(t *testing.T) {
 		})
 	}
 
+	t.Run("nothing the tool is given", func(t *testing.T) {
+		m := model.Message{Metadata: []byte(`{"type":"permission_request","toolName":"Bash","inputPreview":"{\\"command\\":\\"curl -u me:hunter2 https://x/storage/artifacts/ab\\"}"}`)}
+		if got := approvalText(newHarness(t).c.fromModelMessageToEntity(m)); strings.Contains(got, "hunter2") || strings.Contains(got, "artifacts") {
+			t.Errorf("the input is in the email: %q", got)
+		}
+	})
+
 	t.Run("an ordinary agent message is no approval", func(t *testing.T) {
 		h := newHarness(t)
 		h.repo.EXPECT().SystemGetMessage(gomock.Any(), int64(7)).Return(model.Message{ID: 7, TaskID: 42, Sender: "agent", Text: "hi"}, nil)
