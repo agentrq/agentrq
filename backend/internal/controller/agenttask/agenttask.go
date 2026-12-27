@@ -196,27 +196,42 @@ func (c Controller) SetStatus(ctx context.Context, taskID int64, status string) 
 	return modelMapper.FromTaskModelToTaskEntity(m), err
 }
 
+// statusTries bounds the reads of a task that keeps changing under a write.
+const statusTries = 3
+
 func (c Controller) setStatus(ctx context.Context, taskID int64, status string) (model.Task, error) {
 	// The change is put down to the agent's workspace.
 	ctx = entity.WithAgentWorkspace(ctx, c.workspaceID)
 	uid := c.uid()
-	m, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, uid)
-	if err != nil {
-		return model.Task{}, err
-	}
-	// The web's rule, before "unchanged": neither is a change to take.
-	status, err = CheckStatusChange(m.Status, status)
-	if err != nil {
-		return model.Task{}, err
-	}
-	if m.Status == status {
-		return m, nil
-	}
-	m.Status = status
+	var updated model.Task
+	for try := 1; ; try++ {
+		m, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, uid)
+		if err != nil {
+			return model.Task{}, err
+		}
+		if from := entity.GetStatusFrom(ctx); from != "" && m.Status != from {
+			return m, nil
+		}
+		// The web's rule, before "unchanged": neither is a change to take.
+		next, err := CheckStatusChange(m.Status, status)
+		if err != nil {
+			return model.Task{}, err
+		}
+		if m.Status == next {
+			return m, nil
+		}
+		// Written only over the status ruled on: a person's answer given
+		// meanwhile is read and ruled on in turn.
+		m.IfStatus, m.Status = m.Status, next
 
-	updated, err := c.Repo.UpdateTask(ctx, m, "Status")
-	if err != nil {
-		return updated, err
+		updated, err = c.Repo.UpdateTask(ctx, m, "Status")
+		if errors.Is(err, base.ErrVersionConflict) && try < statusTries {
+			continue
+		}
+		if err != nil {
+			return updated, err
+		}
+		break
 	}
 	publish := func(action entity.Action) {
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
