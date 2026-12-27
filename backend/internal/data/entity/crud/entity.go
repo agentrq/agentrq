@@ -7,6 +7,8 @@ package crud
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -3591,6 +3593,45 @@ const ErrTaskStarted err = "only a not started task's body can be changed"
 // Its text is shown to the person as it is.
 const ErrAnotherTaskOngoing err = "another task is already ongoing in this workspace"
 
+// OngoingTaskError is ErrAnotherTaskOngoing naming the task in the way, one
+// the person refused owns.
+type OngoingTaskError struct {
+	WorkspaceID int64
+	TaskID      int64
+	Title       string
+	// More is how many other tasks are ongoing besides that one.
+	More int64
+}
+
+func (e *OngoingTaskError) Error() string { return ErrAnotherTaskOngoing.Error() }
+
+func (e *OngoingTaskError) Unwrap() error { return ErrAnotherTaskOngoing }
+
+// ongoingTitleRunes is as much of a title as the refusal's sentence quotes.
+const ongoingTitleRunes = 80
+
+// Name is the task as a sentence writes it: its title quoted, on one line and
+// cut short, or words for a task with none.
+func (e *OngoingTaskError) Name() string {
+	title := strings.Join(strings.Fields(e.Title), " ")
+	if r := []rune(title); len(r) > ongoingTitleRunes {
+		title = strings.TrimSpace(string(r[:ongoingTitleRunes-1])) + "…"
+	}
+	if title == "" {
+		return "An untitled task"
+	}
+	return "«" + title + "»"
+}
+
+// Sentence is what a person is told, with the task written as name, such as
+// Name, or a link around it.
+func (e *OngoingTaskError) Sentence(name string) string {
+	if e.More > 0 {
+		return fmt.Sprintf("%s and %d more are still ongoing in this workspace. Finish them first.", name, e.More)
+	}
+	return name + " is still ongoing in this workspace. Finish it first."
+}
+
 // ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
 // shown to the person as it is.
 const ErrWorkspaceArchived err = "workspace is archived and read-only"
@@ -3840,3 +3881,6 @@ type PermissionVerdict struct {
 	// Who pressed the button, for an answer given in Slack.
 	SlackUserID, SlackUserName string
 }
+
+// ErrPushEndpoint refuses a subscription whose address no push service has.
+const ErrPushEndpoint err = "a push subscription needs the https address of a public push service"

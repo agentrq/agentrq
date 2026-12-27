@@ -1166,6 +1166,7 @@ import { foldReactions, summarizeReactions, emojiKeyboardHint, openEmojiKeyboard
 import { insertAtCursor } from '../utils/insertAtCursor';
 import { useSelectionQuote, lineEnding, quoteText, appendQuote } from '../composables/useSelectionQuote';
 import { pasteFiles } from '../utils/pasteFiles';
+import { ongoingTaskLink } from '../utils/ongoingTask';
 import TrajectoryPanel from '../components/TrajectoryPanel.vue';
 import ToolActivityGroup from '../components/ToolActivityGroup.vue';
 import ToolCallInspector from '../components/ToolCallInspector.vue';
@@ -2303,7 +2304,7 @@ async function updateStatus(newStatus) {
     task.value = cacheTaskUpdate(sharedCache(), task.value, res.task);
     notifySuccess(`Status updated to ${newStatus}`);
   } catch (err) {
-    notifyError("Failed to update status: " + err.message);
+    notifyError("Failed to update status: " + err.message, null, ongoingTaskLink(err));
   }
 }
 

@@ -53,6 +53,8 @@
   refusal may pass, and Slack posts them once.
 - **A press is answered by its `response_url` when the token cannot be read**,
   only at `hooks.slack.com`: the URL comes from the request.
+- **A press names another task only in the linked channel**: its card stays
+  in the old one after the workspace is linked elsewhere.
 - **Never post an error's own text**: others read the channel. A sentence
   written for the person is an `entity.AnswerRefusal` or listed in
   `taskRefusals`; anything else is told as `answerNotSaved`, and logged.

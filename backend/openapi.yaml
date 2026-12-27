@@ -3598,7 +3598,7 @@ paths:
               type: object
               required: [endpoint, keys, workspaceId]
               properties:
-                endpoint: { type: string }
+                endpoint: { type: string, description: The https address of a public push service. Any other is refused with 422. }
                 keys:
                   type: object
                   properties:

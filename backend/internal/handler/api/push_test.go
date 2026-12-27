@@ -8,8 +8,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -270,5 +272,37 @@ func TestPushUnsubscribeByWorkspace_InvalidPayload(t *testing.T) {
 
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("expected 422, got %d", resp.StatusCode)
+	}
+}
+
+// A refused address is answered with why; any other failure is not explained.
+func TestPushSubscribe_SaysWhyAnAddressIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		says   string
+	}{
+		{entity.ErrPushEndpoint, http.StatusUnprocessableEntity, entity.ErrPushEndpoint.Error()},
+		{errors.New("db down"), http.StatusInternalServerError, "failed to save subscription"},
+	} {
+		app := fiber.New()
+		crudCtrl := &mockCrudGetWorkspace{getWorkspaceFunc: func(context.Context, entity.GetWorkspaceRequest) (*entity.GetWorkspaceResponse, error) {
+			return &entity.GetWorkspaceResponse{}, nil
+		}}
+		pushCtrl := &mockPushController{saveSubscriptionFunc: func(context.Context, entity.SavePushSubscriptionRequest) error { return tc.err }}
+		h := &handler{crud: crudCtrl}
+		app.Post("/push/subscribe", func(c fiber.Ctx) error {
+			c.Locals("user_id", "user1")
+			return h.pushSubscribe(pushCtrl)(c)
+		})
+		req := httptest.NewRequest(http.MethodPost, "/push/subscribe", strings.NewReader(`{"endpoint":"https://10.0.0.1/a","keys":{"p256dh":"key","auth":"auth"},"workspaceId":"abcdef"}`))
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != tc.status || !strings.Contains(string(body), tc.says) || strings.Contains(string(body), "db down") {
+			t.Errorf("%v: %d %s", tc.err, resp.StatusCode, body)
+		}
 	}
 }

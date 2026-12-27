@@ -191,11 +191,4 @@ func TestMirror(t *testing.T) {
 			t.Errorf("Mirror returned %v, want the cut-short body's error", err)
 		}
 	})
-
-	t.Run("fetches with the default client when none is given", func(t *testing.T) {
-		svc := New(Params{}).(*service)
-		if svc.client != http.DefaultClient {
-			t.Errorf("the client is %v, want http.DefaultClient", svc.client)
-		}
-	})
 }

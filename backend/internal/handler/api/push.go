@@ -5,6 +5,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gofiber/fiber/v3"
@@ -61,6 +62,11 @@ func (h *handler) pushSubscribe(pushCtrl pushctrl.Controller) fiber.Handler {
 			UserAgent:   rq.UserAgent,
 			Types:       rq.Types,
 		}); err != nil {
+			if errors.Is(err, entity.ErrPushEndpoint) {
+				e, status := mapper.FromErrorToHTTPResponse(err)
+				c.Status(status)
+				return c.Send(e)
+			}
 			c.Status(http.StatusInternalServerError)
 			return c.JSON(fiber.Map{"error": "failed to save subscription"})
 		}
