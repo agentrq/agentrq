@@ -36,7 +36,7 @@
           spellcheck="false" v-bind="noAutofill()" :placeholder="keyPlaceholder" :class="[FIELD, 'font-mono text-[11px] break-all pr-10']"></textarea>
         <input v-else id="license-key" data-test="license-key" type="password" :value="shownKey" @input="type($event.target.value)"
           spellcheck="false" v-bind="noAutofill(true)" :placeholder="keyPlaceholder" :class="[FIELD, 'font-mono pr-10']" />
-        <SecretRevealButton data-test="license-key-reveal" class="top-0 h-[42px] pointer-coarse:h-11" :revealed="revealed" label="license key"
+        <SecretRevealButton v-if="shownKey" data-test="license-key-reveal" class="top-0 h-[42px] pointer-coarse:h-11" :revealed="revealed" label="license key"
           @toggle="revealed = !revealed" />
       </div>
       <p :class="HELP">
@@ -138,7 +138,7 @@ const error = ref('')
 const asking = ref(false)
 const reason = ref('')
 
-// The key shown in the clear, to read it through.
+// The key typed shown in the clear, to read it through.
 const revealed = ref(false)
 
 // A stored key comes as the mask, never itself: the field is then empty, and
@@ -158,6 +158,7 @@ const changed = computed(() => edition.value !== stored.value.edition || (needsK
 function cancel() {
   edition.value = stored.value.edition
   key.value = stored.value.key
+  revealed.value = false
   error.value = ''
 }
 
@@ -181,6 +182,9 @@ async function save() {
     if (saved === null) return router.replace('/admin/login')
     reason.value = ''
     stored.value = { edition: saved.value?.edition || 'agplv3', key: saved.value?.key || '' }
+    // The key typed is now the stored one, which only its mask stands for.
+    key.value = stored.value.key
+    revealed.value = false
     await loadStatus()
     emit('saved', saved)
   } catch (err) {
