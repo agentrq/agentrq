@@ -28,6 +28,8 @@ type emailTask struct {
 	// UserID is the account a workspace's email goes to, sent nothing while it
 	// is kept out; 0 for an email about the account itself.
 	UserID int64
+	// Account is whose address To is.
+	Account int64
 	// Retries counts the times it was sent again.
 	Retries int
 }
@@ -49,6 +51,13 @@ func (c *controller) handleEmailTask(ctx context.Context, t memq.Task) error {
 	// which then drops events.
 	if task.UserID != 0 && c.keptOut != nil && c.keptOut(ctx, task.UserID) {
 		return nil
+	}
+
+	// Sent again minutes later, the account may be gone, its address erased.
+	if task.Retries > 0 && task.Account != 0 {
+		if u, err := c.repo.SystemGetUser(ctx, task.Account); err != nil || u.Email != task.To {
+			return nil // one that cannot be read is given up
+		}
 	}
 
 	err := c.smtp.Send(ctx, smtp.SendRequest{
@@ -253,6 +262,7 @@ func (c *controller) enqueueEmail(userID int64, subject, body string) {
 				Subject: "[AgentRQ] " + subject,
 				Body:    body,
 				UserID:  userID,
+				Account: userID,
 			},
 		},
 	})

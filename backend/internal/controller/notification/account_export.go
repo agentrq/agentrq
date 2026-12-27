@@ -54,7 +54,7 @@ func (c *controller) sendAccountExportNotice(ctx context.Context, event entity.C
 
 	err = c.memq.AddTask(ctx, memq.AddTaskRequest{
 		QueueID: c.queueID,
-		Task:    memq.Task{Val: emailTask{To: u.Email, Subject: accountExportSubject, Body: body.String()}},
+		Task:    memq.Task{Val: emailTask{To: u.Email, Subject: accountExportSubject, Body: body.String(), Account: event.ResourceID}},
 	})
 	if err != nil {
 		zlog.Error().Err(err).Msg("[notification] failed to enqueue the data export email")

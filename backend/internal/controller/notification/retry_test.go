@@ -14,8 +14,11 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	mock_memq "github.com/agentrq/agentrq/backend/internal/service/mocks/memq"
+	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	mock_smtp "github.com/agentrq/agentrq/backend/internal/service/mocks/smtp"
 	"github.com/golang/mock/gomock"
 )
@@ -116,5 +119,37 @@ func TestSendLater_HoldsOnlySoMany(t *testing.T) {
 
 	if got := c.waiting.Load(); got != maxWaiting {
 		t.Errorf("waiting = %d, want %d", got, maxWaiting)
+	}
+}
+
+// An account deleted between the refusal and the retry has had its address
+// erased, and is sent nothing more.
+func TestHandleEmailTask_SendsNothingAgainToAnAccountGone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		user model.User
+		err  error
+		sent bool
+	}{
+		"there":      {user: model.User{Email: "owner@example.com"}, sent: true},
+		"deleted":    {user: model.User{Email: "0abc@deleted"}},
+		"no row":     {err: base.ErrNotFound},
+		"unreadable": {err: errors.New("down")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			repo := mock_repo.NewMockRepository(ctrl)
+			repo.EXPECT().SystemGetUser(gomock.Any(), int64(7)).Return(tc.user, tc.err)
+			sender := mock_smtp.NewMockService(ctrl)
+			if tc.sent {
+				sender.EXPECT().Send(gomock.Any(), gomock.Any()).Return(nil)
+			}
+			c := &controller{repo: repo, smtp: sender}
+
+			err := c.handleEmailTask(context.Background(), memq.Task{Val: emailTask{To: "owner@example.com", Account: 7, Retries: 1}})
+
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
