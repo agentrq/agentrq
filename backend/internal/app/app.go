@@ -575,6 +575,11 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	addOnsBuilt(cfg.AppConfig, addOnsOff)
+	// Read before the first request, so a restart opens nobody.
+	closing := addOnClosedAccounts(addOns)
+	closed := newClosedAccounts(closing, db, ids, cfg.InTest)
+	addOnSvc.closed = closed
+	closed.Start(appCtx)
 	if err := chooseAccounts(appCtx, db, kept, addOnAccounts(addOns)); err != nil {
 		return nil, err
 	}
@@ -799,7 +804,7 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
 	}
 
-	sendsNothing := access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait)
+	sendsNothing := access.SentNothing(access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait), closed)
 	notificationSvc, err := notification.New(notification.Params{
 		Repository: repo,
 		PubSub:     pubsubSvc,
@@ -947,6 +952,8 @@ func New(cfg Config) (*App, error) {
 		clusterState = newClusterStatus(cfg, lease, startedAt, func(ctx context.Context) (entity.ClusterInstances, error) { return cluster.instances(ctx) })
 	}
 
+	closedGate := apiClosed(closing, closed)
+
 	// API Handler
 	apiGroup := fiberApp.Group("/api/v1")
 	appAdmins := appadminsrepo.New(db)
@@ -959,6 +966,7 @@ func New(cfg Config) (*App, error) {
 		NoProviders:      noProviders,
 		AddOnSignInOff:   signInOff,
 		Authz:            checker,
+		Closed:           closedGate,
 		MCPManager:       mcpManager,
 		MachineRegistry:  machineRegistry,
 		EventBus:         bus,
@@ -1089,7 +1097,7 @@ func New(cfg Config) (*App, error) {
 	mux.Handle("/api/v1/sessions/{id}/terminal", &machine.ViewerHandler{
 		Relay:   machineRelay,
 		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn, Allowed: access.TerminalAllowed(checker, authn)},
-		KeptOut: access.KeptOut(authn, crudCtrl),
+		KeptOut: access.OrClosed(access.KeptOut(authn, crudCtrl), closed),
 		SessionID: func(r *http.Request) uint64 {
 			return uint64(monoflake.IDFromBase62(r.PathValue("id")).Int64())
 		},
@@ -1105,7 +1113,7 @@ func New(cfg Config) (*App, error) {
 		Hub:       siteHub,
 		Store:     siteshare.Store{Repo: repo, IDs: ids},
 		Auth:      browserTicketAuth(tokenSvc),
-		KeptOut:   access.KeptOut(authn, crudCtrl),
+		KeptOut:   access.OrClosed(access.KeptOut(authn, crudCtrl), closed),
 		OnShare:   countSiteShare(crudCtrl, true),
 		OnUnshare: countSiteShare(crudCtrl, false),
 		MayShare:  access.ShareAllowed(checker, authn, crudCtrl),
@@ -1131,8 +1139,9 @@ func New(cfg Config) (*App, error) {
 		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
 	})
 
-	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
-	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
+	streams := handlerapi.ClosedStreams(closedGate, authn, tokenSvc, eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
+	mux.Handle("/api/v1/workspaces/{id}/events", streams)
+	mux.Handle("/api/v1/events/stream", streams)
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
 

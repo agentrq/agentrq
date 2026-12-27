@@ -118,6 +118,9 @@ type (
 		AddOnRoutes []AddOnRoutes
 		// AddOnAdminRoutes are those for their admin pages.
 		AddOnAdminRoutes []AddOnRoutes
+		// Closed are the closed accounts; nil, without an add-on that closes
+		// any.
+		Closed *Closed
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -163,6 +166,7 @@ type (
 		addOnSignInOff   bool
 		noProviders      bool
 		authz            *authz.Checker
+		closed           *Closed
 		addOnRoutes      map[string]bool // "GET /api/v1/..." of the add-ons' own
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller
@@ -226,6 +230,7 @@ func New(p Params) (Handler, error) {
 		addOnSignInOff:   p.AddOnSignInOff,
 		noProviders:      p.NoProviders,
 		authz:            p.Authz,
+		closed:           p.Closed,
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterStatus:    p.ClusterStatus,
 		machineRegistry:  p.MachineRegistry,
@@ -276,6 +281,9 @@ func New(p Params) (Handler, error) {
 
 	// Protected routes
 	h.router.Use(h.authMiddleware())
+	if h.closed != nil {
+		h.router.Use(h.closedMiddleware())
+	}
 	if h.authz != nil {
 		h.router.Use(h.authzMiddleware())
 	}
@@ -663,6 +671,9 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 				name = ""
 			}
 			out["cacheKey"] = name
+		}
+		if h.closed != nil && h.closed.Is(accountWorkedOn(c)) {
+			out["closed"] = fiber.Map{"message": h.closed.Message, "pages": h.closed.Pages}
 		}
 		if r := h.accountRegion(); r != nil {
 			out["region"] = r

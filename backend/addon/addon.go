@@ -265,6 +265,11 @@ type Host struct {
 	// server's own changes run them. An add-on that makes such a change
 	// itself runs the hook in its transaction, so the others hear of it.
 	Hooks Hooks
+	// ClosedAccountsChanged reads Parts.ClosedAccounts' list at once, and has
+	// every instance on the database read it within seconds. Call it once the
+	// change is committed, as after an account is opened. An error leaves the
+	// list to be read in its time.
+	ClosedAccountsChanged func(ctx context.Context) error
 	// Seats are the accounts the server's license allows, and those taken.
 	Seats func(ctx context.Context) (Seats, error)
 	// Seal encrypts a secret the add-on stores and must read back, with the
@@ -404,6 +409,9 @@ type Parts struct {
 	// Authz decides what a signed-in person may do. One add-on's alone: the
 	// server refuses to start with two.
 	Authz *Authz
+	// ClosedAccounts says which accounts are closed; nil closes none. One
+	// add-on's alone: the server refuses to start with two.
+	ClosedAccounts *ClosedAccounts
 	// Start begins the add-on's background work, until ctx ends.
 	Start func(ctx context.Context) error
 	// Stop waits for that work to finish, within ctx.

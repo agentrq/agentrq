@@ -23,6 +23,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/access"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
+	"github.com/agentrq/agentrq/backend/internal/controller/closedaccounts"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
@@ -107,6 +108,9 @@ type addOnServices struct {
 	// authz is what a signed-in person may do, set once the add-ons are
 	// built; nil, everything.
 	authz *authz.Checker
+	// closed are the closed accounts, set once the add-ons are built; nil,
+	// none.
+	closed *closedaccounts.Accounts
 }
 
 // addOnDataDir is the storage dir's folder that holds each add-on's own.
@@ -126,16 +130,17 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	reads := s.taskReads()
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
-		Origin:         s.deployment.AppURL(),
-		Origins:        s.deployment.AppOrigins(),
-		Domain:         s.deployment.LicenseDomain(),
-		LicenseNames:   licenseNamesOf(s.cfg.LicenseSvc),
-		LicenseKey:     licenseKey(s.cfg.LicenseSvc),
-		LicenseEdition: licenseEdition(s.cfg.LicenseSvc),
-		UserID:         signedInUserID,
-		Identity:       signedInIdentity,
-		Authorize:      access.HostAuthorize(func() *authz.Checker { return s.authz }, func() access.Accounts { return s.workspaces }),
-		SignIn:         s.signIn(),
+		ClosedAccountsChanged: func(ctx context.Context) error { return s.closed.Changed(ctx) },
+		Origin:                s.deployment.AppURL(),
+		Origins:               s.deployment.AppOrigins(),
+		Domain:                s.deployment.LicenseDomain(),
+		LicenseNames:          licenseNamesOf(s.cfg.LicenseSvc),
+		LicenseKey:            licenseKey(s.cfg.LicenseSvc),
+		LicenseEdition:        licenseEdition(s.cfg.LicenseSvc),
+		UserID:                signedInUserID,
+		Identity:              signedInIdentity,
+		Authorize:             access.HostAuthorize(func() *authz.Checker { return s.authz }, func() access.Accounts { return s.workspaces }),
+		SignIn:                s.signIn(),
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
 		},
