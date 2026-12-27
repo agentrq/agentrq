@@ -773,3 +773,78 @@ func TestAnInterruptedPendingIndexIsMadeAgain(t *testing.T) {
 		}
 	}
 }
+
+// Other servers start while one builds the index. The build holds no migration
+// lock, so they migrate meanwhile; and one of an older release still waiting in
+// pg_advisory_lock for it, which the build waits for, is not waiting for the
+// builder: inside the lock the two would deadlock.
+func TestAServerStartingDuringTheIndexBuildDoesNotDeadlockIt(t *testing.T) {
+	dsn := freshPostgres(t)
+	db, other := openPostgres(t, dsn), openPostgres(t, dsn)
+	if err := migrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Task{ID: 1, Status: "ongoing"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	writer := openPostgres(t, dsn).Begin()
+	t.Cleanup(func() { writer.Rollback() })
+	if err := writer.Create(&model.Message{ID: 1, TaskID: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	waitFor := func(what, query string) {
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			var n int64
+			if err := other.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE ?", query).Scan(&n).Error; err != nil {
+				t.Fatal(err)
+			}
+			if n == 1 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s never waited", what)
+			}
+		}
+	}
+	started := make(chan error, 1)
+	go func() { started <- migrateDatabase(db) }()
+	waitFor("the build", "CREATE INDEX%")
+
+	// A server starting now is not held up.
+	if err := withMigrationLock(openPostgres(t, dsn), migrateSchema); err != nil {
+		t.Fatalf("a server starting during the build: %v", err)
+	}
+
+	// And one waits for the lock while somebody else holds it.
+	held, release, holding := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		holding <- withMigrationLock(openPostgres(t, dsn), func(*gorm.DB) error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	waited := make(chan error, 1)
+	go func() {
+		waited <- withMigrationLock(openPostgres(t, dsn), func(*gorm.DB) error { return nil })
+	}()
+	waitFor("the second server", "SELECT pg_advisory_lock%")
+	if err := writer.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	for name, done := range map[string]chan error{"the holder": holding, "the waiting server": waited, "the build": started} {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s never finished", name)
+		}
+	}
+	if _, valid := pendingIndexIsValid(t, db); !valid {
+		t.Fatal("the index is not valid")
+	}
+}
