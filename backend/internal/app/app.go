@@ -1187,7 +1187,7 @@ func New(cfg Config) (*App, error) {
 		svclog.AddRoutes(route.Path)
 	}
 
-	var finalRouter = handlerapi.PublicBody(publicFilesFirst(mux, fiberHandler))
+	var finalRouter = handlerapi.PublicBody(publicFilesFirst(mux, fiberHandler), deployment.CoreMCPHosts())
 	// Inside the throttles, so a locked server still counts what it refuses.
 	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
 	// By the server's own check, never the add-on's: this runs on every request,
@@ -1196,7 +1196,6 @@ func New(cfg Config) (*App, error) {
 	floodGuard := ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)
 	finalRouter = floodGuard(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)
-	finalRouter = handlerapi.PublicDeadline(finalRouter)
 	// Cluster mode only: off, there is no listener, set or middleware.
 	if cfg.Cluster.Enabled {
 		// checkCluster read the block already.
@@ -1251,6 +1250,10 @@ func New(cfg Config) (*App, error) {
 	if lease != nil {
 		probes.WaitWhile(lease.Lapsed)
 	}
+
+	// Outside every gate above: net/http reads what is left of a refused
+	// request's body before the refusal goes out.
+	finalRouter = handlerapi.PublicDeadline(finalRouter, deployment.CoreMCPHosts())
 
 	serverSvc, err := server.New(server.Params{
 		Config: server.Config{

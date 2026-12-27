@@ -297,10 +297,18 @@ func TestAPublicRouteReadsNoTokenOfTheServers(t *testing.T) {
 		"a bare word":           "a-bare-secret",
 		"a token nobody signed": "BEARER eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln",
 		"one in a list":         "Basic c2VuZGVy,Bearer " + at.Value,
+		// As a proxy writes two lines as one.
+		"a bare one after another": "Basic c2VuZGVy, " + at.Value,
+		"one after a parameter":    `Signature a="b", c=d, ` + at.Value,
+		"a padded one after":       "Basic c2VuZGVy, cm9vdA==",
+		"one after a stray quote":  `Basic x=", Bearer ` + at.Value,
+		"parameters and no scheme": "t=1,v1=abc",
 	} {
 		removed(name, value)
 	}
-	for _, own := range []string{"Basic c2VuZGVyOnNlY3JldA==", "Signature abc", `Signature keyId="a",signature="b"`, ""} {
+	for _, own := range []string{"Basic c2VuZGVyOnNlY3JldA==", "Signature abc", `Signature keyId="a",signature="b"`,
+		`Signature realm="the bearer, of this", created=1`, `Signature sig = "a b", headers="date"`,
+		"AWS4-HMAC-SHA256 Credential=a/b, SignedHeaders=host, Signature=0f", "Basic c2VuZGVy, Basic c2VuZGVy", ""} {
 		w := sendPublic(s, "POST", publicBase+"/events", "", "Authorization", own)
 		if got := w.Header().Get("X-Signature"); got != own {
 			t.Errorf("the sender's own %q: the route read %q", own, got)

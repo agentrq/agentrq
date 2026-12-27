@@ -400,14 +400,14 @@ type Parts struct {
 	// over c.BodyRaw(), before it does anything.
 	//
 	// Nothing of a session reaches it: the request's cookies are removed, as
-	// is an Authorization that is a bearer or a value alone, whatever it
-	// holds, and Host.PersonID and Host.AccountID are empty. A body over 1 MiB
-	// is refused with 413 and an encoded one with 415, and the server's rate
-	// limits count the request as any other. Its audit lines name an outside
-	// service. With the add-on off, the path is not found. In cluster mode any
-	// instance may answer, whichever account the request is about: make a task
-	// with Host.CreateTask here, not Host.PostTask, which offers it to the
-	// agent from the instance it runs on.
+	// is an Authorization that holds a bearer, or a credential with no scheme,
+	// whatever it says, and Host.PersonID and Host.AccountID are empty. A body
+	// over 1 MiB is refused with 413 and an encoded one with 415, and the
+	// server's rate limits count the request as any other. Its audit lines name
+	// an outside service. With the add-on off, the path is not found. In
+	// cluster mode any instance may answer, whichever account the request is
+	// about: make a task with Host.CreateTask here, not Host.PostTask, which
+	// offers it to the agent from the instance it runs on.
 	PublicRoutes func(r fiber.Router)
 	// AdminRoutes registers routes for the add-on's pages of the admin pages,
 	// on a router at /admin/v1/addons/<Name> that only a signed-in admin

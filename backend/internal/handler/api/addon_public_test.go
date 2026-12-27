@@ -6,6 +6,8 @@ package api
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/tls"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +16,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 )
 
 func TestMayBePublic(t *testing.T) {
@@ -52,7 +57,7 @@ func bounded(t *testing.T) *httptest.Server {
 		}
 		w.Header().Set("X-Length", strconv.FormatInt(r.ContentLength, 10))
 		_, _ = w.Write(body)
-	}))))
+	}), nil), nil))
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -111,5 +116,56 @@ func TestAPublicRequestsBodyIsBounded(t *testing.T) {
 	// Any other route's body is left as it comes, however large and slow.
 	if status, body := ask(t, srv, "POST /api/v1/tasks HTTP/1.1\r\nHost: h\r\nContent-Length: 1048577\r\n\r\n"+strings.Repeat("a", 1048577), false); status != 200 || len(body) != 1048577 {
 		t.Errorf("another route: %d, %d bytes", status, len(body))
+	}
+}
+
+// Over HTTP/2 a request may say it has no body and keep its stream open.
+func TestAPublicRequestOfNoLengthIsBoundedToo(t *testing.T) {
+	old := _publicBodyWait
+	_publicBodyWait = 300 * time.Millisecond
+	t.Cleanup(func() { _publicBodyWait = old })
+	srv := httptest.NewUnstartedServer(PublicDeadline(PublicBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}), nil), nil))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	config := srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	config.NextProtos = []string{"h2"}
+	conn, err := tls.Dial("tcp", srv.Listener.Addr().String(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	var headers bytes.Buffer
+	enc := hpack.NewEncoder(&headers)
+	for _, f := range [][2]string{{":method", "POST"}, {":scheme", "https"}, {":authority", "example.com"}, {":path", "/api/v1/public/addons/x"}, {"content-length", "0"}} {
+		_ = enc.WriteField(hpack.HeaderField{Name: f[0], Value: f[1]})
+	}
+	if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
+		t.Fatal(err)
+	}
+	framer := http2.NewFramer(conn, conn)
+	framer.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
+	if err := framer.WriteSettings(); err != nil {
+		t.Fatal(err)
+	}
+	// The stream is not ended.
+	if err := framer.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: headers.Bytes(), EndHeaders: true}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		frame, err := framer.ReadFrame()
+		if err != nil {
+			t.Fatalf("no answer: %v", err)
+		}
+		if answer, ok := frame.(*http2.MetaHeadersFrame); ok {
+			if status := answer.PseudoValue("status"); status != "408" {
+				t.Errorf("status = %s, want 408", status)
+			}
+			return
+		}
 	}
 }

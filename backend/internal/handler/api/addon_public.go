@@ -12,17 +12,18 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/valyala/fasthttp"
 
 	"github.com/agentrq/agentrq/backend/audit"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
@@ -102,12 +103,31 @@ func (h *handler) publicRequest(c fiber.Ctx) (err error) {
 	return c.Next()
 }
 
-// bearerOrBare is whether an Authorization value is written as this server
-// takes a token: as a bearer, or alone. It is decided by how the value is
-// written, never by what it holds, so it says nothing of any token.
+var (
+	// _quotedValue is a parameter's value in quotes, which may hold anything.
+	_quotedValue = regexp.MustCompile(`=\s*"(?:[^"\\]|\\.)*"`)
+	// _param is a parameter of the credential before it, not one of its own.
+	_param = regexp.MustCompile(`^[^=\s]+=[^=]`)
+)
+
+// bearerOrBare is whether an Authorization value holds a credential written as
+// this server takes a token: as a bearer, or with no scheme. A proxy may write
+// several lines as one list. It is decided by how the value is written, never
+// by what it holds, so it says nothing of any token.
 func bearerOrBare(value string) bool {
-	fields := strings.FieldsFunc(value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
-	return len(fields) == 1 || slices.ContainsFunc(fields, func(f string) bool { return strings.EqualFold(f, "bearer") })
+	first := true
+	for _, part := range strings.Split(_quotedValue.ReplaceAllString(value, `=""`), ",") {
+		words := strings.Fields(part)
+		if len(words) == 0 {
+			continue
+		}
+		bearer := slices.ContainsFunc(words, func(w string) bool { return strings.EqualFold(w, "bearer") })
+		if bearer || len(words) == 1 && (first || !_param.MatchString(words[0])) {
+			return true
+		}
+		first = false
+	}
+	return false
 }
 
 // publicPanic answers a route that panicked. Its panic may quote the request,
@@ -141,12 +161,20 @@ func mayBePublic(p string) bool {
 	return underPublic(path.Clean(p))
 }
 
+// hasBodyToBound is whether r may reach a public route with a body to wait
+// for. Over HTTP/2 one of length 0 may. On an MCP host every path is MCP's,
+// which takes larger bodies.
+func hasBodyToBound(r *http.Request, mcpHosts []string) bool {
+	return r.Body != nil && r.Body != http.NoBody && !hosts.Muxed(r.Host, mcpHosts) && mayBePublic(r.URL.Path)
+}
+
 // PublicDeadline limits how long the body of a public route's request is read
-// for, whoever reads it: the route, or net/http after a throttle's refusal.
-// net/http lifts the limit once the body has been read.
-func PublicDeadline(next http.Handler) http.Handler {
+// for, whoever reads it: the route, or net/http after a refusal. So it wraps
+// everything that may refuse one. net/http lifts the limit once the body has
+// been read. mcpHosts are hosts.Deployment.CoreMCPHosts.
+func PublicDeadline(next http.Handler, mcpHosts []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.ContentLength != 0 && mayBePublic(r.URL.Path) {
+		if hasBodyToBound(r, mcpHosts) {
 			// Fails only on a writer with no connection behind it.
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(_publicBodyWait))
 		}
@@ -156,9 +184,9 @@ func PublicDeadline(next http.Handler) http.Handler {
 
 // PublicBody reads the body of a public route's request, and refuses one that
 // is too large as soon as that shows.
-func PublicBody(next http.Handler) http.Handler {
+func PublicBody(next http.Handler, mcpHosts []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.ContentLength == 0 || !mayBePublic(r.URL.Path) {
+		if !hasBodyToBound(r, mcpHosts) {
 			next.ServeHTTP(w, r)
 			return
 		}
