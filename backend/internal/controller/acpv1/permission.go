@@ -93,6 +93,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	if stopped {
 		return cancelled, nil
 	}
+	defer s.proj.answered(req.ToolCall.ToolCallID, asks)
 	ask.ToolCallRowID = row
 	answer := make(chan settled, 1)
 	var once sync.Once

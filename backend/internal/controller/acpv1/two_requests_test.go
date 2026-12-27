@@ -282,3 +282,34 @@ func TestWhichRequestACallIsOf(t *testing.T) {
 		t.Errorf("streams %+v", tc)
 	}
 }
+
+// The end of the one call leaves the other, still asked, its row: what it
+// reports once allowed is recorded there, and in no new one.
+func TestOneCallEndsWhileTheOtherIsAsked(t *testing.T) {
+	ctx := context.Background()
+	for _, first := range []string{"deny", "allow"} {
+		t.Run(first, func(t *testing.T) {
+			rec, a, l := midTurn(t, agentOpts{})
+			a.request(5, methodRequestPermission, asksToRun("sess-1", "cat a"))
+			one := rec.asked(t, 1, "cat a")
+			a.request(6, methodRequestPermission, asksToRun("sess-1", "cat b"))
+			two := rec.asked(t, 2, "cat b")
+			l.DeliverVerdict(ctx, one, first)
+			a.answerTo(5)
+			a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"failed"}`)
+			a.sync(l)
+			l.DeliverVerdict(ctx, two, "allow")
+			a.answerTo(6)
+			a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"failed"}`)
+			want := fmt.Sprintf("%d|failed", two.ToolCallRowID)
+			rec.wait(t, func() bool {
+				return slices.ContainsFunc(rec.callStatus, func(s string) bool { return strings.HasPrefix(s, want) })
+			})
+			rec.read(func() {
+				if len(rec.toolCalls) != 2 {
+					t.Errorf("recorded %+v", rec.toolCalls)
+				}
+			})
+		})
+	}
+}

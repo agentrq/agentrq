@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +49,7 @@ type toolCall struct {
 	// this one too: under "" while no request has claimed it.
 	asked map[string]*toolCall
 	taken *agentlink.TakenCall // the row it had when its turn was taken over, until a request claims it
+	open  int                  // how many of its permission requests still wait for their answer
 }
 
 // activityStream is what was streamed of a call's activity, and what waits.
@@ -271,8 +273,15 @@ func (p *projector) rememberCall(u toolCallUpdate) toolCall {
 	finished := isFinished(u.Status)
 	switch {
 	case finished && el != nil:
-		p.callOrder.Remove(el)
-		delete(p.calls, tc.id)
+		// Another request still asked keeps the id, and its row: what it
+		// reports once allowed is recorded there.
+		if next := tc.otherOpen(); next != nil {
+			maps.DeleteFunc(tc.asked, func(_ string, r *toolCall) bool { return r == tc })
+			el.Value = next
+		} else {
+			p.callOrder.Remove(el)
+			delete(p.calls, tc.id)
+		}
 	case !finished && el == nil:
 		p.keep(tc)
 	}
@@ -349,11 +358,32 @@ func (p *projector) request(u toolCallUpdate, asks string, own func(agentlink.Ta
 	}
 	call.asked[asks] = r
 	r.gated, r.taken = true, nil
+	r.open++
 	r.merge(u)
 	for _, o := range call.asked {
 		beside = beside || o != r && o.row != 0
 	}
 	return *r, beside
+}
+
+// answered marks that a request waits no more.
+func (p *projector) answered(id, asks string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if r := p.requestOf(id, asks); r != nil {
+		r.open--
+	}
+}
+
+// otherOpen is the newest of the other requests under a call's id that still
+// waits, nil for none.
+func (tc *toolCall) otherOpen() (last *toolCall) {
+	for _, r := range tc.asked {
+		if r != tc && r.open > 0 && (last == nil || r.row > last.row) {
+			last = r
+		}
+	}
+	return last
 }
 
 // setRequestRow remembers the row recorded for a request.
