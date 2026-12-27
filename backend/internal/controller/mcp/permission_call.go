@@ -5,10 +5,13 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
@@ -205,6 +208,8 @@ func (ps *WorkspaceServer) endIfAnswered(c *permissionCall, asks int) bool {
 // The same request arriving again means that the agent reconnected while it
 // waits, not that it wants to ask twice.
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
+	// Another request may have the id now, and must not get the last one's answer.
+	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.sessID == sessionID && v.call.p.RequestID == p.RequestID })
 	taskID := ps.knownTask(ctx, sessionID, p.TaskID)
 	for ps.fileAndAsk(ctx, sessionID, taskID, p, client) {
 		zlog.Info().Str("request_id", p.RequestID).Msg("a permission request was closed as it was asked again; asking anew")
@@ -330,6 +335,95 @@ func (ps *WorkspaceServer) tellRefused(ctx context.Context, call *permissionCall
 	})
 }
 
+// ErrArchivedAnswer refuses an approval in an archived workspace. It is shown
+// to the person as it is.
+const ErrArchivedAnswer entity.AnswerRefusal = "This workspace is archived and read-only, so your answer was not used."
+
+// archivedRefusalText says to an agent whose no its request got.
+func archivedRefusalText(toolName string) string {
+	return fmt.Sprintf("This workspace is archived and read-only, so the server refused the request to use %s; no person denied it.", toolName)
+}
+
+// answerArchived answers a call made in an archived workspace, where no one is
+// asked: this server's own reading goes on, and the rest is refused. A card
+// left waiting through a restart is closed with it. The caller has the call's
+// lock.
+func (ps *WorkspaceServer) answerArchived(ctx context.Context, call *permissionCall) {
+	taskID, _ := ps.cardPlace(call)
+	if taskID == 0 {
+		session, _ := ps.waitsOn(call)
+		taskID, _ = ps.guessTask(ctx, session)
+	}
+	if task, err := ps.getTask(ctx, taskID); err == nil {
+		if cardID := openCard(task, call.p); cardID != 0 {
+			ps.placeCall(call, taskID, cardID)
+			ps.closeLeftRow(ctx, taskID, cardID)
+		}
+	}
+	if !ps.ownReading(call.p) {
+		ps.markArchivedRow(ctx, call, "cancelled")
+		ps.refuseArchived(ctx, call)
+		return
+	}
+	ps.markArchivedRow(ctx, call, "auto_allowed")
+	call.answer = entity.PermissionVerdict{Behavior: "allow"}
+	_ = ps.giveAnswer(ctx, call)
+}
+
+// markArchivedRow moves on the row a call came with, which otherwise says that
+// it waits for a person.
+func (ps *WorkspaceServer) markArchivedRow(ctx context.Context, call *permissionCall, status string) {
+	if row := cmp.Or(call.row, call.p.ToolCallRowID); row != 0 {
+		ps.markRow(ctx, row, status)
+		call.row = 0
+	}
+}
+
+// ownReading is whether p asks for an action of this server that changes
+// nothing. The action is read from the preview, so one cut short is not.
+func (ps *WorkspaceServer) ownReading(p agentlink.PermissionRequest) bool {
+	rest, mcpTool := strings.CutPrefix(p.ToolName, "mcp__")
+	server, name, named := strings.Cut(rest, "__")
+	own := []string{"agentrq", "agentrq-workspace", "agentrq-" + monoflake.ID(ps.workspaceID).String()}
+	if !mcpTool || !named || !slices.Contains(own, server) {
+		return false
+	}
+	if name == "help" {
+		return true
+	}
+	var in struct {
+		Action string `json:"action"`
+	}
+	if json.Unmarshal([]byte(p.InputPreview), &in) != nil {
+		return false
+	}
+	return slices.ContainsFunc(ps.tools(), func(t ActionTool) bool {
+		return t.Name == name && slices.ContainsFunc(t.Actions, func(a ToolAction) bool {
+			return in.Action == "help" || a.Name == in.Action && a.Reads
+		})
+	})
+}
+
+// refuseArchived has the server refuse a call made in an archived workspace.
+// The caller has the call's lock.
+func (ps *WorkspaceServer) refuseArchived(ctx context.Context, call *permissionCall) {
+	call.answer, call.refused = entity.PermissionVerdict{Behavior: "deny"}, true
+	taskID, _ := ps.cardPlace(call)
+	chat := ""
+	if taskID != 0 {
+		chat = monoflake.ID(taskID).String()
+	}
+	// A native link gets the no alone: words would start it another turn.
+	session, _ := ps.waitsOn(call)
+	if _, link := ps.agentLink(session); !link {
+		ps.notifySession(ctx, session, "notifications/claude/channel", map[string]any{
+			"content": archivedRefusalText(call.p.ToolName),
+			"meta":    map[string]string{"chat_id": chat, "message_id": chat, "user": "agentrq", "ts": time.Now().Format(time.RFC3339)},
+		})
+	}
+	_ = ps.giveAnswer(ctx, call)
+}
+
 // askCall puts a call that has no card yet to the rules, the task's allow-all or
 // the person, and reports whether a person was asked. The caller has its lock.
 func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, client clientIdentity) bool {
@@ -337,6 +431,11 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	taskID, cardID := ps.cardPlace(call)
 	if cardID != 0 {
 		return false // asked already
+	}
+	// Before any rule or allow-all: an archived workspace allows only reading.
+	if ps.writable(ctx) != nil {
+		ps.answerArchived(ctx, call)
+		return false
 	}
 	sessionID, _ := ps.waitsOn(call)
 	if taskID == 0 {
@@ -484,7 +583,11 @@ func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall)
 			Msg("permission verdict could not be delivered; holding it for the agent's next connection")
 		return ErrVerdictHeld
 	}
-	ps.markAnswered(ctx, call, held)
+	unheard := ps.awaitHeard(call)
+	ps.markAnswered(ctx, call, held || unheard != nil)
+	if unheard != nil {
+		ps.keptOnCard(ctx, unheard)
+	}
 	for !ps.endIfAnswered(call, asks) {
 		// Asked again as the connection it left took the answer.
 		if had, asks, ok = ps.hand(ctx, call, behavior, had); !ok {
@@ -502,6 +605,10 @@ func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCal
 		return
 	}
 	update := map[string]any{"status": call.answer.Behavior}
+	// The server's own no is not stored as a person's.
+	if call.refused {
+		update["status"] = "cancelled"
+	}
 	if held {
 		update[messageMetadataHeld] = true
 	}
@@ -532,7 +639,7 @@ func (ps *WorkspaceServer) hand(ctx context.Context, call *permissionCall, behav
 		if session == had && had != "" && !native {
 			return session, asks, true
 		}
-		if ps.deliverVerdict(ctx, session, call.p, behavior) || session == had && had != "" {
+		if ps.tellVerdict(ctx, session, call, behavior) || session == had && had != "" {
 			return session, asks, true
 		}
 		if _, now := ps.waitsOn(call); now == asks {
@@ -547,6 +654,10 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 	defer call.unlock()
 	if call.end != callOpen || ps.replaced(call) {
 		return errAnswered(call)
+	}
+	// Neither a person nor allow-all approves in an archived workspace.
+	if v.Behavior != "deny" && ps.writable(ctx) != nil {
+		return ErrArchivedAnswer
 	}
 	if closed, settled := ps.settleFromCard(ctx, call); settled {
 		if closed != "" {
@@ -745,6 +856,7 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 	// telling the agent and closing the card, the card would stay open for good.
 	ctx := context.WithoutCancel(stream)
 	ps.streamedSince(sessID)
+	ps.tellUnheard(ctx, sessID)
 	var waiting []*permissionCall
 	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.session == sessID }) {
 		// An answer under way may have missed the stream. Not waited for once the

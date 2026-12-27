@@ -20,6 +20,8 @@ func (e err) Error() string { return string(e) }
 const (
 	taskGone       = "⚠️ This task was deleted or moved, so nothing was changed."
 	answerNotSaved = "⚠️ Your answer could not be saved. Please try again, or answer in AgentRQ."
+	askAgain       = "⚠️ Your answer was not used: this message did not show what will run. Please read it and answer again."
+	askInTask      = "⚠️ Your answer was not used: this message does not show what will run. Open the task to answer: "
 	taskNotCreated = "⚠️ Your task could not be created. Please try again, or create it in AgentRQ."
 )
 

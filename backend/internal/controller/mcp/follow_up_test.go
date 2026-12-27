@@ -68,7 +68,7 @@ func TestHandleGetTaskPutsTheFollowUpsFirst(t *testing.T) {
 	full := followedUpTask()
 	dequeued := full
 	dequeued.Messages = nil
-	ps.getNextTask = func(context.Context) (entity.Task, error) { return dequeued, nil }
+	ps.getNextTask = func(context.Context, []string) (entity.Task, error) { return dequeued, nil }
 	ps.getTask = func(context.Context, int64) (entity.Task, error) { return full, nil }
 
 	for _, params := range []GetTaskParams{{}, {TaskID: monoflake.ID(7).String()}} {

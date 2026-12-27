@@ -201,7 +201,6 @@ func (ps *WorkspaceServer) CarryOnTask(ctx context.Context, taskID int64) (strin
 		if !person && !inConversation(*m) {
 			continue
 		}
-		m.Text = firstRunes(m.Text, carryOnMessageRunes)
 		// The person's go further back, or an agent that reports often
 		// pushes one it never got out of the list.
 		if all < carryOnMessages || (person && persons < carryOnMessages) {
@@ -213,19 +212,27 @@ func (ps *WorkspaceServer) CarryOnTask(ctx context.Context, taskID int64) (strin
 		}
 	}
 	slices.Reverse(newest)
-	items := conversationItems(newest)
-	for _, item := range items {
-		if metadata, ok := item["metadata"].(string); ok {
-			item["metadata"] = firstRunes(metadata, carryOnMessageRunes)
-		}
-	}
-	b, _ := json.Marshal(items)
 	t.Body = firstRunes(t.Body, carryOnBodyRunes)
 	left := ""
 	if all > len(newest) {
 		left = fmt.Sprintf(" (%d older ones are left out: read them if you do not remember them)", all-len(newest))
 	}
-	return taskIDLine(t) + ps.taskDetails(ctx, t) + "\n\nNewest messages" + left + ":\n" + string(b), nil
+	ps.given(ctx, taskID, waitingIn(t.Messages)) // those left out too: it is told of them
+	return taskIDLine(t) + ps.taskDetails(ctx, t) + "\n\nNewest messages" + left + ":\n" + promptMessages(newest), nil
+}
+
+// promptMessages is messages as JSON for a prompt, the long ones cut.
+func promptMessages(messages []entity.Message) string {
+	items := conversationItems(messages)
+	for _, item := range items {
+		for _, key := range []string{"text", "metadata"} {
+			if s, ok := item[key].(string); ok {
+				item[key] = firstRunes(s, carryOnMessageRunes)
+			}
+		}
+	}
+	b, _ := json.Marshal(items)
+	return string(b)
 }
 
 // firstRunes is s, or its first n runes and how many are left out.

@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,14 +89,14 @@ func (m *errPathCrud) RespondToTask(context.Context, entity.RespondToTaskRequest
 	if m.err != nil {
 		return nil, m.err
 	}
-	return &entity.RespondToTaskResponse{Task: m.task, Reopened: m.reopened}, nil
+	return &entity.RespondToTaskResponse{Task: m.task, MessageID: 101, Reopened: m.reopened}, nil
 }
 
 func (m *errPathCrud) ReplyToTask(context.Context, entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
-	return &entity.ReplyToTaskResponse{Task: m.task, Reopened: m.reopened}, nil
+	return &entity.ReplyToTaskResponse{Task: m.task, MessageID: 101, Reopened: m.reopened}, nil
 }
 
 func (m *errPathCrud) UpdateTaskStatus(context.Context, entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error) {
@@ -456,6 +457,10 @@ func TestRespond_ABareRejectionTellsTheAgentNothing(t *testing.T) {
 		if resp.StatusCode != http.StatusOK || srv.notifiedContent != want {
 			t.Errorf("%s: %d %s, agent was told %q, want %q", body, resp.StatusCode, answer, srv.notifiedContent, want)
 		}
+		// Not named, one that waits is given to the agent a second time.
+		if want != "" && !slices.Equal(srv.notifiedMessages, []int64{101}) {
+			t.Errorf("%s: told of messages %v, want 101", body, srv.notifiedMessages)
+		}
 	}
 }
 
@@ -498,8 +503,8 @@ func TestReply_TellsTheAgentItReopenedTheTask(t *testing.T) {
 				if reopened {
 					want += "\nThis reply reopened the task (now ongoing); mark it completed again when done."
 				}
-				if srv.notifiedContent != want {
-					t.Errorf("agent was told %q, want %q", srv.notifiedContent, want)
+				if srv.notifiedContent != want || !slices.Equal(srv.notifiedMessages, []int64{101}) {
+					t.Errorf("agent was told %q of messages %v, want %q of 101", srv.notifiedContent, srv.notifiedMessages, want)
 				}
 			})
 		}

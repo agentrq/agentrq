@@ -40,6 +40,17 @@ func NewManager(newFn func(workspaceID int64, userID string) *WorkspaceServer) *
 	}
 }
 
+// UpdateMetadata tells a workspace's running server what the workspace is
+// called now. One built later reads it.
+func (m *Manager) UpdateMetadata(workspaceID int64, name, description, icon string) {
+	m.mu.RLock()
+	srv := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if srv != nil {
+		srv.UpdateMetadata(name, description, icon)
+	}
+}
+
 // SetRouted says that every answer reaches the server holding its request, as
 // cluster mode does. Called before the first workspace server is made.
 func (m *Manager) SetRouted() {

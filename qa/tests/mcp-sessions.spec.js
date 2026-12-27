@@ -4,7 +4,7 @@
 
 import { test, expect } from '../lib/fixtures.js'
 import { createTask, createWorkspace, unique } from '../lib/app.js'
-import { canRestartBackend, mcpPost, openSession, openStream, restartBackend, workspaceToken } from '../lib/mcp.js'
+import { canRestartBackend, mcpPost, nextPush, openSession, openStream, restartBackend, workspaceToken } from '../lib/mcp.js'
 import { apiPort } from '../lib/settings.js'
 
 // A workspace's MCP session is a signed record of its handshake, so it
@@ -68,7 +68,7 @@ test('a session outlives a restart of the server', async ({ page }) => {
   // A task for the agent reaches it.
   const title = unique('pushed after the restart')
   await createTask(page, workspace.id, title)
-  const push = await stream.next(10_000)
+  const push = await nextPush(origin, token, session, stream, 10_000)
   expect(push, 'the task pushed to the session').toContain('"method":"notifications/claude/channel"')
   expect(push, 'the task pushed to the session').toContain(`Created by the QA suite: ${title}`)
   stream.close()
