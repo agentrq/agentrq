@@ -716,6 +716,10 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 			}
 			update(m.ID, map[string]any{"status": "cancelled", messageMetadataHeld: nil})
 			ps.closeLeftRow(ctx, t.TaskID, m.ID, "allowed", "cancelled")
+		// Refused by the close, and perhaps by a server that runs its turn and
+		// is yet to say so: no cancel of this one's is to take that over.
+		case c.Type == messageTypePermission && c.Status == "deny" && c.TaskClosed != "":
+			ps.closeLeftRow(ctx, t.TaskID, m.ID, "pending", "denied")
 		case c.Status != "pending":
 		case c.Type == messageTypePermission && nativeRequest(c.RequestID): // an MCP agent waits on its own
 			asked = true

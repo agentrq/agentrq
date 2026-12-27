@@ -1205,7 +1205,7 @@ func (ps *WorkspaceServer) closedBy(ctx context.Context, v entity.PermissionVerd
 const taskClosedSince = "closed"
 
 // errTakenUnread is takenBy's failure, for an answer that waits on it.
-var errTakenUnread = errors.New("could not read whether the task was taken from its agent")
+const errTakenUnread err = "could not read whether the task was taken from its agent"
 
 // errAnswerNotSaved refuses an answer that could not be written on its card.
 const errAnswerNotSaved = entity.ErrAnswerNotSaved

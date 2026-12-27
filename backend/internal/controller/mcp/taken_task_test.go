@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -498,4 +499,36 @@ func TestATaskClosedSinceItWasListedIsNotOffered(t *testing.T) {
 	if tasks, _, _ := link.recorded(); len(tasks) != 0 {
 		t.Errorf("delivered %v", tasks)
 	}
+}
+
+// The server a person rejects on may not be the one the turn runs on: what the
+// close refused is recorded as refused there too, not as cancelled.
+func TestClosingACutTurnKeepsWhatTheCloseRefused(t *testing.T) {
+	c := newCards(t)
+	c.ask("one", bash("r", "ls"))
+	for i, m := range c.msgs[42] {
+		md := map[string]any{}
+		_ = json.Unmarshal(m.MetadataJSON, &md)
+		md["status"], md["taskClosed"] = "deny", "rejected"
+		c.msgs[42][i].MetadataJSON, _ = json.Marshal(md)
+	}
+	// As a server that holds nothing of the turn.
+	c.ps.calls = nil
+	c.ps.agentSessions = &liveRows{c: c}
+	c.ps.CloseCutTurn(context.Background(), agentlink.CutTurn{TaskID: 42}, true)
+	if got := c.rowStatuses(); got != "denied" {
+		t.Errorf("rows say %q", got)
+	}
+}
+
+// liveRows answers a turn's tool calls as they are stored when asked.
+type liveRows struct {
+	fakeSessions
+	c *cards
+}
+
+func (l *liveRows) TurnCalls(context.Context, agentlink.CutTurn) (map[string][]agentlink.TakenCall, error) {
+	l.c.mu.Lock()
+	defer l.c.mu.Unlock()
+	return map[string][]agentlink.TakenCall{"c": {{Row: l.c.rows[0].ID, Status: l.c.rows[0].Status}}}, nil
 }

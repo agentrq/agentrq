@@ -8,11 +8,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/golang/mock/gomock"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // A finished task was taken from its agent when its newest close was not made
@@ -56,31 +58,12 @@ func TestTaken(t *testing.T) {
 	}
 }
 
-// A task a person closed is moved by its agent no more: it would read as no
-// longer taken from it.
+// Whose close it was is the repository's to say, under the row's lock.
 func TestAnAgentCannotReopenWhatAPersonClosed(t *testing.T) {
-	for name, c := range map[string]struct {
-		by   int64
-		read error
-		to   string
-	}{
-		"opened again":        {to: "ongoing"},
-		"closed as its own":   {to: "completed"},
-		"history away":        {to: "ongoing", read: errRepo},
-		"its own close opens": {by: memParent, to: "ongoing"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, model.Workspace{ID: memParent, UserID: memUser})
-			e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(7), memUser).Return(model.Task{ID: 7, Status: "rejected"}, nil).Times(2)
-			e.repo.EXPECT().ListTaskStateTransitions(gomock.Any(), int64(7)).Return([]model.TaskStateTransition{{ID: 1, ToState: model.TaskStateRejected, ByWorkspaceID: c.by}}, c.read)
-			allowed := c.by == memParent
-			if allowed {
-				e.repo.EXPECT().UpdateTaskByAgent(gomock.Any(), gomock.Any(), "Status").Return(model.Task{ID: 7, Status: c.to}, nil)
-			}
-			_, err := e.c.SetStatus(context.Background(), 7, c.to)
-			if allowed != (err == nil) || c.read != nil && !errors.Is(err, c.read) {
-				t.Errorf("SetStatus = %v", err)
-			}
-		})
+	e := newEnv(t, model.Workspace{ID: memParent, UserID: memUser})
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(7), memUser).Return(model.Task{ID: 7, Status: "rejected"}, nil)
+	e.repo.EXPECT().UpdateTaskByAgent(gomock.Any(), gomock.Any(), "Status").Return(model.Task{}, &base.TaskClosedError{Status: "rejected"})
+	if _, err := e.c.SetStatus(context.Background(), 7, "ongoing"); err == nil || !strings.Contains(err.Error(), "the user rejected this task") {
+		t.Errorf("SetStatus = %v", err)
 	}
 }
