@@ -34,7 +34,7 @@ const terminalOutput = "Output stayed in the agent's terminal."
 type toolCall struct {
 	id, title, name string
 	rawInput        json.RawMessage
-	row             int64  // the tool_calls row recorded for it, 0 for none yet
+	row             int64  // the tool_calls row recorded for it, 0 for none yet: of several, the one last allowed
 	gated           bool   // a permission request asked about it, and owns its row
 	allowed         bool   // that request was answered with an allow option
 	shown           string // the status its row had when its turn was taken over
@@ -43,7 +43,16 @@ type toolCall struct {
 	locations       []toolLocation
 	content         []toolContent
 	rawOutput       json.RawMessage
-	activity        *activityStream // shared by every copy of the call
+	activity        *activityStream      // shared by every copy of the call
+	taken           *agentlink.TakenCall // the row it had when its turn was taken over
+	asked           map[string]askedRow  // of its permission requests, by whatAsks; shared likewise
+}
+
+// askedRow is a permission request's row, and the status it had when its turn
+// was taken over.
+type askedRow struct {
+	row   int64
+	shown string
 }
 
 // activityStream is what was streamed of a call's activity, and what waits.
@@ -322,34 +331,57 @@ func (p *projector) keep(tc *toolCall) {
 }
 
 // gate marks a call a permission request asks about, remembering it if no
-// update named it yet, and returns the row already recorded for it.
-func (p *projector) gate(id string) int64 {
+// update named it yet, and returns the row already recorded for the request:
+// the call's own for the first, and none yet for another that asks something
+// else under its id.
+func (p *projector) gate(id, asks string) askedRow {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	el := p.calls[id]
-	if el == nil {
-		p.keep(&toolCall{id: id, gated: true, activity: &activityStream{}})
-		return 0
+	if p.calls[id] == nil {
+		p.keep(&toolCall{id: id, activity: &activityStream{}})
 	}
-	tc := el.Value.(*toolCall)
+	tc := p.calls[id].Value.(*toolCall)
 	tc.gated = true
-	return tc.row
+	if _, ok := tc.asked[asks]; !ok && len(tc.asked) == 0 {
+		tc.asked, tc.taken = map[string]askedRow{asks: {tc.row, tc.shown}}, nil
+	}
+	return tc.asked[asks]
 }
 
-// allow marks a call its permission request let run.
-func (p *projector) allow(id string) {
+// setAsked remembers the row of a request, which is the call's if it has none.
+func (p *projector) setAsked(id, asks string, r askedRow) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if el := p.calls[id]; el != nil {
-		el.Value.(*toolCall).allowed = true
+		tc := el.Value.(*toolCall)
+		if tc.asked == nil {
+			tc.asked = map[string]askedRow{}
+		}
+		tc.asked[asks] = r
+		if tc.taken != nil && tc.taken.Row == r.row {
+			tc.taken = nil // no other request's
+		}
+		if tc.row == 0 {
+			tc.row = r.row
+		}
+	}
+}
+
+// allow marks a call that the permission request with a row let run.
+func (p *projector) allow(id string, row int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if el := p.calls[id]; el != nil {
+		tc := el.Value.(*toolCall)
+		tc.allowed, tc.row = true, row
 	}
 }
 
 // refuse takes back what allow marked.
-func (p *projector) refuse(id string) {
+func (p *projector) refuse(id string, row int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if el := p.calls[id]; el != nil {
+	if el := p.calls[id]; el != nil && el.Value.(*toolCall).row == row {
 		el.Value.(*toolCall).allowed = false
 	}
 }
@@ -375,7 +407,7 @@ func (p *projector) adopt(id string, c agentlink.TakenCall, asked bool) {
 		p.keep(&toolCall{id: id, activity: &activityStream{}})
 	}
 	tc := p.calls[id].Value.(*toolCall)
-	tc.row, tc.shown = c.Row, c.Status
+	tc.row, tc.shown, tc.taken = c.Row, c.Status, &c
 	switch {
 	case c.Status == "running", c.Status == "completed", c.Status == "failed", c.Status == "cancelled" && !asked:
 	default:

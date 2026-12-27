@@ -102,8 +102,9 @@ func CallKey(id string) string {
 
 // TakenCall is a tool call's row.
 type TakenCall struct {
-	Row    int64
-	Status string
+	Row         int64
+	Status      string
+	Description string
 }
 
 // TakenQuestion is the card of a question asked before its turn was taken over:

@@ -459,7 +459,7 @@ func TestTakenRequests(t *testing.T) {
 		a, l := takenOver(t, rec)
 		a.caughtUp()
 		a.write(ask)
-		if p := rec.permissionRequests(t, 1)[0]; p.RequestID != l.ID()+":old-1:c9" {
+		if p := rec.permissionRequests(t, 1)[0]; !strings.HasPrefix(p.RequestID, l.ID()+".") || !strings.HasSuffix(p.RequestID, ":old-1:c9") {
 			t.Fatalf("asked as %q, want an id of its own", p.RequestID)
 		}
 	})

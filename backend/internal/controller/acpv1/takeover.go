@@ -378,6 +378,26 @@ func (pr *projector) adoptFrom(p *past, callID string) {
 	pr.adopt(callID, c, p.asked[callID])
 }
 
+// adoptAsked gives a replayed request the row that says what it asks: under its
+// tool call id there may be another's, which adoptFrom took for the call.
+func (pr *projector) adoptAsked(p *past, callID, asks, title string) {
+	tc, key := pr.toolCall(callID), agentlink.CallKey(callID)
+	if _, ok := tc.asked[asks]; ok || p == nil {
+		return
+	}
+	if tc.taken != nil && tc.taken.Description == title {
+		pr.setAsked(callID, asks, askedRow{tc.taken.Row, tc.taken.Status})
+		return
+	}
+	i := slices.IndexFunc(p.calls[key], func(c agentlink.TakenCall) bool { return c.Description == title })
+	if i < 0 {
+		return // gate has the call's for it, or none
+	}
+	c := p.calls[key][i]
+	p.calls[key] = slices.Delete(p.calls[key], i, i+1)
+	pr.setAsked(callID, asks, askedRow{c.Row, c.Status})
+}
+
 // leavingTurn decides whether the turn the connection's end cuts off
 // goes on elsewhere, and is nobody's here to end: no note, no footer, and its
 // cards stay open.
