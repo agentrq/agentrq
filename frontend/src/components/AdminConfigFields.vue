@@ -95,7 +95,7 @@
     </SettingsCategory>
 
     <!-- Out of the form: its container, and a section that is off, would confine and fade it. -->
-    <DeleteModal teleport :show="asking" :title="`Remove ${settingWords(removing)}`" confirm-label="Remove"
+    <DeleteModal ref="question" teleport :show="asking" :title="`Remove ${settingWords(removing)}`" confirm-label="Remove"
       message="It is removed when you save. Until then you can keep it."
       @close="closeRemove" @confirm="removeSecret" />
   </div>
@@ -228,12 +228,15 @@ const isRemoved = (key) => props.fields[key] === ''
 // The one asked about, and whether it is: the dialog keeps its name as it closes.
 const removing = ref('')
 const asking = ref(false)
+const question = ref(null)
 let asker = null
 
-function askToRemove(key, { currentTarget }) {
+async function askToRemove(key, { currentTarget }) {
   removing.value = key
   asker = currentTarget
   asking.value = true
+  await nextTick()
+  question.value.focus()
 }
 
 /** Closes the question, and goes back to the button that asked it. */

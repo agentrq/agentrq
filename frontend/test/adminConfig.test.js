@@ -1107,6 +1107,30 @@ describe('what waits for a restart', () => {
     expect(marked(el)).toEqual(['regions.list · Saved, waits for a restart'])
   })
 
+  it('is read again with a reload, also for a tab whose changes are kept', async () => {
+    const block = (key, waits) => ({ key, value: { host: 'saved' }, waitsForRestart: waits })
+    serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [block('smtp', ['host']), block('skills', [])] }, 200], [{ configurations: [block('smtp', []), block('skills', ['host'])] }, 200]],
+      [`PUT ${CONFIGS}/skills`]: [[{ error: { message: 'the config was changed meanwhile', code: 422 } }, 422]],
+    })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    await type(q(el, 'config-smtp.host'), 'mine')
+    expect(marked(el)).toEqual(['smtp.host · Saved, waits for a restart'])
+    await openTab(el, 'skills')
+    await type(q(el, 'config-skills.host'), 'mine')
+    q(el, 'config-save').click()
+    await settle()
+    await nextTick()
+    q(el, 'config-reload').click()
+    await settle()
+    await nextTick()
+    expect(q(el, 'config-waiting').textContent).toBe('Waiting for a restart: Skills')
+    await openTab(el, 'smtp')
+    expect(marked(el)).toEqual([])
+    expect(q(el, 'config-smtp.host').value).toBe('mine')
+  })
+
   it('follows a save, and says when the server uses it already', async () => {
     const smtp = (host, waits) => [{ key: 'smtp', value: { host }, waitsForRestart: waits }, 200]
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: [smtp('mail', [])[0]] }, 200]], [`PUT ${CONFIGS}/smtp`]: [smtp('mail2', ['host']), smtp('mail', [])] })
@@ -1389,6 +1413,8 @@ describe('a saved secret', () => {
     expect(dialog().textContent).toContain('It is removed when you save.')
     // Over the page, not confined to the form.
     expect(el.contains(dialog())).toBe(false)
+    expect(document.activeElement.textContent.trim(), 'the question has the focus').toBe('Cancel')
+    expect(dialog().contains(document.activeElement)).toBe(true)
     await press('Cancel')
     expect(document.activeElement, 'back where it was asked').toBe(remove(el))
     expect(q(el, 'config-save').disabled).toBe(true)

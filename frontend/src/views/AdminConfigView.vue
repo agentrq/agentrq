@@ -447,9 +447,10 @@ async function reload(key) {
   const list = await act(fetchAdminConfigurations)
   if (!list) return
   readAddresses(list)
-  const kept = blocks.value.filter((b) => b.key !== key && dirty(b.key))
-  blocks.value = list.map((b) => kept.find((k) => k.key === b.key) ?? b)
-  for (const b of blocks.value) if (!kept.includes(b)) drafts[b.key] = copy(b.value)
+  const kept = new Map(blocks.value.filter((b) => b.key !== key && dirty(b.key)).map((b) => [b.key, b]))
+  // What waits for a restart is the server's to say, also of a tab that is kept.
+  blocks.value = list.map((b) => kept.has(b.key) ? { ...kept.get(b.key), waitsForRestart: b.waitsForRestart } : b)
+  for (const b of list) if (!kept.has(b.key)) drafts[b.key] = copy(b.value)
   refusal.forget(key)
   conflict.value = ''
   dropReasons()

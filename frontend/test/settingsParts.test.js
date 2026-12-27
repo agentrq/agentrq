@@ -93,6 +93,33 @@ describe('StickyActions', () => {
     expect([...classList]).toEqual(expect.arrayContaining(['bg-white', 'dark:bg-zinc-900']))
     expect(classList.toString()).not.toMatch(/bg-\S+\/|backdrop/)
   })
+
+  it('does not cover the field that has the focus when it grows', () => {
+    let grow
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class { constructor(fn) { grow = fn } observe() {} disconnect() { disconnect() } })
+    const el = mount(() => [h('button', 'Tab'), h('form', [h('input', { 'data-test': 'field' }), h(StickyActions, () => h('input', { 'data-test': 'reason' }))])])
+    const [tab, field, reason] = [el.querySelector('button'), q(el, 'field'), q(el, 'reason')]
+    for (const input of [tab, field, reason]) {
+      input.scrollIntoView = vi.fn()
+      input.getBoundingClientRect = () => ({ bottom: 500 })
+    }
+    let top = 500
+    q(el, 'sticky-actions').getBoundingClientRect = () => ({ top })
+    const scrolled = (input) => {
+      input.focus()
+      grow()
+      return input.scrollIntoView.mock.calls
+    }
+    expect(scrolled(field), 'just above it').toEqual([])
+    top = 499
+    expect(scrolled(field)).toEqual([[{ block: 'center' }]])
+    expect(scrolled(reason), 'in the bar').toEqual([])
+    expect(scrolled(tab), 'not of this form').toEqual([])
+    apps.splice(0).forEach((app) => app.unmount())
+    expect(disconnect).toHaveBeenCalledOnce()
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('SettingsCategory', () => {

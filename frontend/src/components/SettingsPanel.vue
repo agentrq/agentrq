@@ -45,9 +45,10 @@ function delayFocus(event) {
 </script>
 
 <template>
-  <!-- Relative, or what is there for screen readers alone makes the whole page scroll. -->
+  <!-- Relative, or what is there for screen readers alone makes the whole page scroll. A field
+       gone to stops above the bar, which is tallest on a phone. -->
   <section :aria-labelledby="titleId" data-test="settings-panel"
-    class="relative flex-1 min-w-0 min-h-0 overflow-y-auto scroll-pb-32 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm outline-none">
+    class="relative flex-1 min-w-0 min-h-0 overflow-y-auto scroll-pb-64 sm:scroll-pb-32 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm outline-none">
     <component :is="$slots.actions ? 'form' : 'div'" :novalidate="$slots.actions && ''" class="p-4 sm:p-8 flex flex-col min-h-full" @submit.self.prevent="$emit('submit')">
       <header class="pb-4 border-b border-line">
         <h2 :id="titleId" class="text-base/7 font-semibold text-ink">{{ title }}</h2>
