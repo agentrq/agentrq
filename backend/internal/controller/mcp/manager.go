@@ -115,7 +115,7 @@ func (m *Manager) RefuseCardRequest(ctx context.Context, cardID int64, metadata 
 	}
 	if card.TaskClosed != "" {
 		for _, srv := range m.all() {
-			srv.refuseUnheardOn(ctx, cardID)
+			srv.refuseUnheardOn(ctx, cardID, card.Status)
 		}
 	}
 	switch {

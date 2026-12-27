@@ -636,6 +636,8 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 // ended the footer, which would hold the composer once an agent is back.
 func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn, ended bool) {
 	ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == t.TaskID })
+	// Read before the cards: an answer that arrives meanwhile is still listed.
+	kept := ps.unheardWhere(func(v *unheardVerdict) bool { return v.taskID == t.TaskID })
 	task, err := ps.getTask(ctx, t.TaskID)
 	if err != nil || ps.updateMessageMetadata == nil {
 		return
@@ -653,7 +655,7 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 		case c.Type == MessageTypeAgentUsage:
 			footer, marked = m.ID, c.TurnStartedAt != ""
 		case m.CreatedAt.Before(t.Since()):
-		case c.Held && permits(c.Status) && len(ps.unheardWhere(func(v *unheardVerdict) bool { return v.cardID == m.ID })) == 0: // nobody comes for it
+		case c.Held && permits(c.Status) && !slices.ContainsFunc(kept, func(v *unheardVerdict) bool { return v.cardID == m.ID }): // nobody comes for it
 			if c.Type == messageTypeElicitation {
 				update(m.ID, map[string]any{"status": "cancel", messageMetadataHeld: nil})
 				break

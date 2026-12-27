@@ -384,6 +384,8 @@ func TestANativeAgentsApprovalCountsWhileItsTaskIsOpen(t *testing.T) {
 						}
 						if c.gone {
 							a.shows("", "")
+						} else if name == "moved" && kind != "question" {
+							a.shows("cancelled", "cancelled")
 						} else {
 							a.shows(k.back, k.denied)
 						}

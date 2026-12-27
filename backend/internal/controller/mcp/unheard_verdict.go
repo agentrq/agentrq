@@ -43,12 +43,13 @@ type unheardVerdict struct {
 	closings       int             // of its task as it was given, for one without a card
 
 	saying    sync.Mutex // held while its card and its tool call are written
-	rowDenied bool       // its tool call says denied, under saying
+	rowDenied bool       // its tool call says refused, under saying
 
 	// Under confirmingMu.
 	behavior string             // to be written next: a no, once an allow was refused
 	wrote    string             // what was written last
 	held     bool               // its card says that it is kept
+	told     bool               // the agent has it; listed until its card says so
 	sess     *mcp.ServerSession // where it was written last
 	stream   uint64
 }
@@ -122,7 +123,7 @@ func (ps *WorkspaceServer) tellUnheard(ctx context.Context, sessID string) {
 	ps.confirmingMu.Lock()
 	var lost []*unheardVerdict
 	for _, v := range ps.unheard {
-		if v.sessID == sessID && (v.sess != sess || v.stream != stream) {
+		if v.sessID == sessID && !v.told && (v.sess != sess || v.stream != stream) {
 			v.sess, v.stream = sess, stream
 			lost = append(lost, v)
 		}
@@ -170,7 +171,7 @@ func (ps *WorkspaceServer) answerNow(ctx context.Context, v *unheardVerdict) (st
 		v.behavior = v.refusal()
 	}
 	v.wrote = v.behavior
-	return v.behavior, slices.Contains(ps.unheard, v), nil
+	return v.behavior, ps.waitsUnheard(v), nil
 }
 
 // How often, and how long apart, a task is read before a native agent is told
@@ -214,7 +215,7 @@ func (ps *WorkspaceServer) unheardBy(sessID, requestID string) *unheardVerdict {
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	for _, v := range slices.Backward(ps.unheard) {
-		if v.sessID == sessID && v.requestID == requestID {
+		if v.sessID == sessID && v.requestID == requestID && !v.told {
 			return v
 		}
 	}
@@ -252,23 +253,23 @@ func (ps *WorkspaceServer) refuseUnheard(ctx context.Context, taskID int64) {
 
 // refuseUnheardOn has the answer kept on a card that was closed with its task
 // be a no, and its tool call say so, though its agent may never come for it.
-func (ps *WorkspaceServer) refuseUnheardOn(ctx context.Context, cardID int64) {
+func (ps *WorkspaceServer) refuseUnheardOn(ctx context.Context, cardID int64, card string) {
 	for _, v := range ps.unheardWhere(func(v *unheardVerdict) bool { return v.cardID == cardID && permits(v.behavior) }) {
-		ps.refuseKept(ctx, v)
+		ps.refuseKept(ctx, v, card)
 	}
 }
 
-func (ps *WorkspaceServer) refuseKept(ctx context.Context, v *unheardVerdict) {
+func (ps *WorkspaceServer) refuseKept(ctx context.Context, v *unheardVerdict, card string) {
 	v.saying.Lock()
 	defer v.saying.Unlock()
 	ps.confirmingMu.Lock()
-	kept := slices.Contains(ps.unheard, v)
+	kept := ps.waitsUnheard(v)
 	if kept {
 		v.behavior = v.refusal()
 	}
 	ps.confirmingMu.Unlock()
 	if kept && v.row != 0 {
-		ps.markRow(ctx, v.row, "denied")
+		ps.markRow(ctx, v.row, rowOf(card))
 		v.rowDenied = true
 	}
 }
@@ -280,12 +281,18 @@ func (ps *WorkspaceServer) leaveUnheard(ctx context.Context, linkID string) {
 	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.sessID == linkID })
 	for _, v := range left {
 		if c := ps.cardNow(ctx, v.taskID, v.cardID); v.row != 0 && permits(v.given) && c.Status != "" && !permits(c.Status) {
-			ps.markRow(ctx, v.row, "denied")
+			ps.markRow(ctx, v.row, rowOf(c.Status))
 		}
 	}
 }
 
-// unheardWhere is the unheard answers that which, called under confirmingMu,
+// waitsUnheard reports whether v is listed and its agent does not have it.
+// Under confirmingMu.
+func (ps *WorkspaceServer) waitsUnheard(v *unheardVerdict) bool {
+	return !v.told && slices.Contains(ps.unheard, v)
+}
+
+// unheardWhere is the listed answers that which, called under confirmingMu,
 // picks.
 func (ps *WorkspaceServer) unheardWhere(which func(*unheardVerdict) bool) (picked []*unheardVerdict) {
 	ps.confirmingMu.Lock()
@@ -351,7 +358,7 @@ func (ps *WorkspaceServer) awaitHeard(ctx context.Context, call *permissionCall)
 	}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
-	if !slices.Contains(ps.unheard, v) {
+	if !ps.waitsUnheard(v) {
 		return nil
 	}
 	v.held = true
@@ -390,27 +397,27 @@ func (ps *WorkspaceServer) keptOnCard(ctx context.Context, v *unheardVerdict) {
 func (ps *WorkspaceServer) hears(ctx context.Context, v *unheardVerdict) {
 	held := false
 	ps.confirmingMu.Lock()
-	told := slices.Contains(ps.unheard, v)
+	told := ps.waitsUnheard(v)
 	if told {
-		ps.unheard = slices.DeleteFunc(ps.unheard, func(o *unheardVerdict) bool {
-			if o != v && (o.call == nil || o.call != v.call) {
-				return false
+		for _, o := range ps.unheard {
+			if !o.told && (o == v || o.call != nil && o.call == v.call) {
+				o.told = true
+				close(o.heard)
+				held = held || o.held
 			}
-			close(o.heard)
-			held = held || o.held
-			return true
-		})
+		}
 	}
 	refused := v.refused()
 	ps.confirmingMu.Unlock()
 	if !told {
 		return
 	}
+	defer ps.forgetVerdicts(func(o *unheardVerdict) bool { return o == v || o.call != nil && o.call == v.call })
 	v.saying.Lock()
 	defer v.saying.Unlock()
 	switch {
 	case refused && v.row != 0:
-		ps.markRow(ctx, v.row, "denied")
+		ps.markRow(ctx, v.row, rowOf(ps.refusedAs(ctx, v)))
 	case !refused && v.rowDenied:
 		ps.markRow(ctx, v.row, "allowed")
 	}
@@ -429,10 +436,29 @@ func (ps *WorkspaceServer) sayTold(ctx context.Context, v *unheardVerdict, refus
 	update := map[string]any{messageMetadataHeld: nil}
 	if !refused {
 		update["status"], update[messageMetadataClosed] = v.card, nil
-	} else if c := ps.cardNow(ctx, v.taskID, v.cardID); c.Status == "" || permits(c.Status) {
-		update["status"] = v.refusal()
+	} else {
+		update["status"] = ps.refusedAs(ctx, v)
 	}
 	_ = ps.patchMessage(ctx, v.taskID, v.cardID, update)
+}
+
+// refusedAs is what the card of a refused answer says: a moved task's requests
+// are cancelled, not denied.
+func (ps *WorkspaceServer) refusedAs(ctx context.Context, v *unheardVerdict) string {
+	if v.call != nil && v.taskID != 0 {
+		if _, err := ps.getTask(ctx, v.taskID); errors.Is(err, entity.ErrNotFound) {
+			return "cancelled"
+		}
+	}
+	return v.refusal()
+}
+
+// rowOf is what the tool call says beside a refused card.
+func rowOf(card string) string {
+	if card == "deny" {
+		return "denied"
+	}
+	return "cancelled"
 }
 
 // forgetVerdicts has the answers that which picks written no more: their
