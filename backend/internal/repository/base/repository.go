@@ -516,7 +516,7 @@ type Repository interface {
 	// workflows with only its workflow, events and workspace read.
 	ListWorkflowStepLinksByUser(ctx context.Context, userID int64) ([]model.WorkflowStep, error)
 	DeleteWorkflowStep(ctx context.Context, id int64, userID int64) error
-	UpdateWorkflowStep(ctx context.Context, s model.WorkflowStep, columnsOver func(now model.WorkflowStep) []string) (model.WorkflowStep, error)
+	UpdateWorkflowStep(ctx context.Context, s model.WorkflowStep, columnsOver func(now model.WorkflowStep, others []model.WorkflowStep) ([]string, error)) (model.WorkflowStep, error)
 	// SystemListWorkflowStepsByEvent resolves the fan-out for one hop of a
 	// workflow run. Deliberately userID-free: the consumer runs outside any
 	// request and keys off the workflow the originating task already carried.
@@ -3607,23 +3607,31 @@ func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowSte
 }
 
 // UpdateWorkflowStep writes fields of s over the step that is still there, and
-// returns it as it now stands. columnsOver is given the step as stored, held
-// meanwhile, and names the fields to write.
-func (r *repository) UpdateWorkflowStep(ctx context.Context, s model.WorkflowStep, columnsOver func(now model.WorkflowStep) []string) (model.WorkflowStep, error) {
+// returns it as it now stands. columnsOver is given the step and the
+// workflow's others as stored, held meanwhile, and names the fields to write,
+// or refuses.
+func (r *repository) UpdateWorkflowStep(ctx context.Context, s model.WorkflowStep, columnsOver func(now model.WorkflowStep, others []model.WorkflowStep) ([]string, error)) (model.WorkflowStep, error) {
 	var out model.WorkflowStep
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := holdWorkflow(tx, s.WorkflowID, s.UserID); err != nil {
 			return err
 		}
-		var now model.WorkflowStep
-		err := owned(s.ID, s.UserID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&now).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		var others []model.WorkflowStep
+		// Held too: a step is deleted without holding the workflow.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("workflow_id = ? AND user_id = ?", s.WorkflowID, s.UserID).Find(&others).Error; err != nil {
+			return err
+		}
+		at := slices.IndexFunc(others, func(o model.WorkflowStep) bool { return o.ID == s.ID })
+		if at < 0 {
 			return ErrNotFound
 		}
+		now := others[at]
+		columns, err := columnsOver(now, slices.Delete(others, at, at+1))
 		if err != nil {
 			return err
 		}
-		out, err = updateRowIn(tx, s, owned(s.ID, s.UserID), workflowStepColumns, columnsOver(now))
+		out, err = updateRowIn(tx, s, owned(s.ID, s.UserID), workflowStepColumns, columns)
 		return err
 	})
 	if err != nil {

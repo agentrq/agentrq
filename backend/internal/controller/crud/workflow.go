@@ -305,7 +305,6 @@ func (c *controller) UpdateWorkflowStep(ctx context.Context, req entity.UpdateWo
 		return nil, entity.ErrNotFound
 	}
 	prev := steps[at]
-	others := slices.Delete(steps, at, at+1)
 
 	s := prev
 	setUnless(req.WorkspaceID == nil, &s.WorkspaceID, valueOf(req.WorkspaceID))
@@ -334,23 +333,30 @@ func (c *controller) UpdateWorkflowStep(ctx context.Context, req entity.UpdateWo
 			return nil, err
 		}
 	}
-	if s.EmitEventID != prev.EmitEventID && s.EmitEventID != 0 {
+	fires := s.EmitEventID != prev.EmitEventID && s.EmitEventID != 0
+	if fires {
 		if _, err := c.repository.GetEvent(ctx, s.EmitEventID, uid); err != nil {
 			return nil, notFoundAs("emit event", err)
 		}
-		if wouldCreateCycle(others, s.EventID, s.EmitEventID) {
-			return nil, ErrWorkflowCycle
-		}
 	}
 
-	updated, err := c.repository.UpdateWorkflowStep(ctx, s, func(now model.WorkflowStep) []string {
+	updated, err := c.repository.UpdateWorkflowStep(ctx, s, func(now model.WorkflowStep, others []model.WorkflowStep) ([]string, error) {
+		// Against the others as they are now: two changes at once would
+		// each pass against the ones read before.
+		if fires && wouldCreateCycle(others, s.EventID, s.EmitEventID) {
+			return nil, ErrWorkflowCycle
+		}
 		columns := changedStep(prev, s)
 		// Moved from where it is now, not only from where it was read, it
 		// takes no allow-all along.
 		if slices.Contains(columns, "WorkspaceID") && now.WorkspaceID != s.WorkspaceID && !slices.Contains(columns, "AllowAllCommands") {
 			columns = append(columns, "AllowAllCommands")
 		}
-		return columns
+		// Turned on, it is for the workspace it was turned on for.
+		if s.AllowAllCommands && !prev.AllowAllCommands && !slices.Contains(columns, "WorkspaceID") {
+			columns = append(columns, "WorkspaceID")
+		}
+		return columns, nil
 	})
 	if err != nil {
 		return nil, err

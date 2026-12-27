@@ -43,12 +43,18 @@ func TestRepository_WorkflowWritesOnlyWhatIsThere(t *testing.T) {
 	if err != nil || got.Title != "two" || got.WorkspaceID != crudWS || !got.AllowAllCommands {
 		t.Errorf("a new title: %+v, %v", got, err)
 	}
-	// What is written is chosen over the step as it stands.
-	got, err = repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 3, WorkspaceID: crudWS + 1}, func(now model.WorkflowStep) []string {
-		if now.Title != "two" || now.WorkspaceID != crudWS {
-			t.Errorf("chosen over %+v", now)
+	// What is written is chosen over the step and the others as they stand,
+	// and may be refused.
+	moved := model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 3, WorkspaceID: crudWS + 1}
+	refused := errors.New("refused")
+	if _, err := repo.UpdateWorkflowStep(ctx, moved, func(model.WorkflowStep, []model.WorkflowStep) ([]string, error) { return nil, refused }); !errors.Is(err, refused) {
+		t.Errorf("a refused update: %v", err)
+	}
+	got, err = repo.UpdateWorkflowStep(ctx, moved, func(now model.WorkflowStep, others []model.WorkflowStep) ([]string, error) {
+		if now.Title != "two" || now.WorkspaceID != crudWS || len(others) != 0 {
+			t.Errorf("chosen over %+v and %+v", now, others)
 		}
-		return []string{"WorkspaceID", "AllowAllCommands"}
+		return []string{"WorkspaceID", "AllowAllCommands"}, nil
 	})
 	if err != nil || got.WorkspaceID != crudWS+1 || got.AllowAllCommands {
 		t.Errorf("a move: %+v, %v", got, err)
@@ -120,6 +126,6 @@ func TestRepository_WorkflowWrites_StatementFailures(t *testing.T) {
 }
 
 // write names the fields to write, whatever the row holds.
-func write(columns ...string) func(model.WorkflowStep) []string {
-	return func(model.WorkflowStep) []string { return columns }
+func write(columns ...string) func(model.WorkflowStep, []model.WorkflowStep) ([]string, error) {
+	return func(model.WorkflowStep, []model.WorkflowStep) ([]string, error) { return columns, nil }
 }

@@ -372,3 +372,55 @@ func TestAScheduledTaskChangeKeepsWhatItLeavesOut(t *testing.T) {
 		c.Expect(http.StatusUnprocessableEntity, http.MethodPut, scheduled, map[string]any{"task": map[string]any{"body": "no title"}})
 	})
 }
+
+// Two steps changed at the same moment, each to fire what the other reacts to,
+// must not both be stored: the event would go round for ever.
+func TestTwoStepChangesAtOnceCloseNoLoop(t *testing.T) {
+	appOnSQLiteAndPostgres(t, func(t *testing.T, a *App, signIn func(*http.Request)) {
+		c := apitest.New(t, a.server.(http.Handler), signIn, "../../openapi.yaml")
+		f := madeFormThings(t, a, c)
+		steps := "/workflows/" + f.flow + "/steps"
+		made := func(event string) string {
+			return steps + "/" + field(t, c.Expect(http.StatusCreated, http.MethodPost, steps, map[string]any{
+				"eventId": event, "workspaceId": f.workspace, "title": "step",
+			}), "workflowStep.id")
+		}
+		first, second := made(f.start), made(f.next)
+		read := func() (loop bool) {
+			t.Helper()
+			var got view.ListWorkflowStepsResponse
+			if err := json.Unmarshal(c.Expect(http.StatusOK, http.MethodGet, steps, nil), &got); err != nil {
+				t.Fatal(err)
+			}
+			return got.WorkflowSteps[0].EmitEventID != "" && got.WorkflowSteps[1].EmitEventID != ""
+		}
+		// Sent without the checker, which two goroutines cannot share.
+		emit := func(path, event string) {
+			r := httptest.NewRequest(http.MethodPatch, "http://localhost/api/v1"+path, strings.NewReader(`{"emitEventId":"`+event+`"}`))
+			r.Header.Set("Content-Type", "application/json")
+			signIn(r)
+			a.server.(http.Handler).ServeHTTP(httptest.NewRecorder(), r)
+		}
+		const rounds = 40
+		loops := 0
+		for range rounds {
+			var wg sync.WaitGroup
+			for path, event := range map[string]string{first: f.next, second: f.start} {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					emit(path, event)
+				}()
+			}
+			wg.Wait()
+			if read() {
+				loops++
+			}
+			c.Expect(http.StatusOK, http.MethodPatch, first, map[string]any{"emitEventId": ""})
+			c.Expect(http.StatusOK, http.MethodPatch, second, map[string]any{"emitEventId": ""})
+		}
+		if loops > 0 {
+			t.Fatalf("a loop was stored in %d of %d rounds", loops, rounds)
+		}
+	})
+}

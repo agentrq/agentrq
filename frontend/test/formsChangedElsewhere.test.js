@@ -127,6 +127,7 @@ beforeEach(() => {
     const body = init.body ? JSON.parse(init.body) : undefined
     const path = String(url).replace(API, '')
     if (method !== 'GET') sent.push([method, path, body])
+    else if (server.hold?.path === path) await server.hold.until
     const [reply, status = 200] = answer(method, path, body)
     return new Response(reply === undefined ? null : JSON.stringify(reply), { status })
   }))
@@ -141,6 +142,16 @@ afterEach(() => {
 })
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
+// Holds the next reads of `path` until the returned function is called.
+function hold(path) {
+  let release
+  server.hold = { path, until: new Promise((r) => { release = r }) }
+  return async () => {
+    server.hold = null
+    release()
+    await flush()
+  }
+}
 async function flush() {
   for (let i = 0; i < 12; i++) await settle()
   await nextTick()
@@ -257,7 +268,7 @@ describe('a trigger left open', () => {
     expect(q('conflict-target').textContent).toContain('backend')
     await click(button(q('conflict-target'), 'Use the saved one'))
     await saveTrigger()
-    expect(sent).toEqual([['PATCH', '/events/ev1/triggers/t1', { keepOmitted: true, allowAllCommands: true }]])
+    expect(sent).toEqual([['PATCH', '/events/ev1/triggers/t1', { keepOmitted: true, workspaceId: 'w2', allowAllCommands: true }]])
     expect(server.trigger.workspaceId).toBe('w2')
   })
 
@@ -279,6 +290,18 @@ describe('a trigger left open', () => {
     expect(sent).toEqual([['PATCH', '/events/ev1/triggers/t1', {
       workspaceId: 'w1', title: 'Mine', body: 'Written elsewhere', assignee: 'agent', cronSchedule: '0 10 * * *', allowAllCommands: false,
     }]])
+  })
+
+  it('does nothing with a save cancelled while the trigger was being read', async () => {
+    await editTrigger()
+    server.trigger.title = 'Theirs'
+    await set(triggerTitle(), 'Mine')
+    const release = hold('/events/ev1/triggers')
+    await saveTrigger()
+    await click(q('trigger-cancel'))
+    await release()
+    expect(sent).toEqual([])
+    expect(toasts()).toEqual([])
   })
 
   it('says a trigger deleted elsewhere is gone, and writes nothing', async () => {
@@ -358,6 +381,65 @@ describe('a workflow step left open', () => {
     await saveStep()
     expect(writes()).toEqual(['DELETE /workflows/wf1/steps/s1', 'POST /workflows/wf1/steps'])
     expect(sent[1][2]).toMatchObject({ title: 'Mine', body: 'Written elsewhere', emitEventId: 'ev2' })
+  })
+
+  const editStep = async () => {
+    await mount(WorkflowDetailView, { id: 'wf1' })
+    await click(q('step-edit'))
+  }
+  const stepTitle = () => q('step-form').querySelector('input[placeholder="Update the changelog"]')
+  const saveStep = () => click(q('step-save'))
+
+  it('sends the workspace with YOLO turned on for it', async () => {
+    await editStep()
+    await click(q('step-yolo-on').querySelector('input'))
+    await saveStep()
+    expect(sent).toEqual([['PATCH', '/workflows/wf1/steps/s1', { allowAllCommands: true, workspaceId: 'w1' }]])
+  })
+
+  it('asks before YOLO is turned on for a step handed to a person elsewhere', async () => {
+    await editStep()
+    await click(q('step-yolo-on').querySelector('input'))
+    server.steps[0].assignee = 'human'
+    await saveStep()
+    expect(sent).toEqual([])
+    expect(q('conflict-assignee').textContent).toContain('Human')
+    await click(button(q('conflict-assignee'), 'Keep mine'))
+    await saveStep()
+    expect(sent).toEqual([['PATCH', '/workflows/wf1/steps/s1', { assignee: 'agent', allowAllCommands: true, workspaceId: 'w1' }]])
+  })
+
+  it('takes the saved assignee when asked to', async () => {
+    await editStep()
+    await click(q('step-yolo-on').querySelector('input'))
+    server.steps[0].assignee = 'human'
+    await saveStep()
+    await click(button(q('conflict-assignee'), 'Use the saved one'))
+    expect(q('conflict-assignee')).toBeNull()
+  })
+
+  it('asks before an agent is given a step that was given YOLO elsewhere', async () => {
+    server.steps[0].assignee = 'human'
+    await editStep()
+    await click(q('step-assignee-agent').querySelector('input'))
+    server.steps[0].allowAllCommands = true
+    await saveStep()
+    expect(sent).toEqual([])
+    expect(q('conflict-allowAllCommands')).not.toBeNull()
+  })
+
+  it('leaves a dialog opened since alone when a cancelled save is answered', async () => {
+    await editStep()
+    await set(stepTitle(), 'Cancelled')
+    const release = hold('/workflows/wf1/steps')
+    await saveStep()
+    await click(button(q('step-form'), 'Cancel'))
+    await click(q('step-edit'))
+    await set(stepTitle(), 'Being typed')
+    await release()
+    expect(sent).toEqual([])
+    expect(stepTitle().value).toBe('Being typed')
+    expect(toasts()).toEqual([])
   })
 
   it('stops firing its event by that alone', async () => {
@@ -548,6 +630,65 @@ describe('the trigger form on its own, read again at each save', () => {
     await pressIn('allowAllCommands', 'Use the saved one')
     await saveTrigger()
     expect(sends()).toEqual({ keepOmitted: true, workspaceId: 'w2', assignee: 'agent', allowAllCommands: true })
+  })
+
+  it('asks again about YOLO for a place picked back after one taken from elsewhere', async () => {
+    const { saved, sends } = await form(trigger())
+    await set(triggerTitle(), 'Mine')
+    Object.assign(saved.trigger, { title: 'Theirs', workspaceId: 'w2' })
+    await saveTrigger()
+    await pressIn('title', 'Keep mine')
+    await pickTarget('w:w1')
+    saved.trigger.allowAllCommands = true
+    await saveTrigger()
+    expect(sends()).toBeUndefined()
+    expect(clash('allowAllCommands')).not.toBeNull()
+  })
+
+  it.each([
+    ['a person', async () => { await pickTarget('w:w2'); await choose('trigger-assignee-human') }],
+    ['a board', () => pickTarget('t:board:b1')],
+  ])('shows a YOLO clash for a trigger moved to %s, which has no switch for it', async (_, move) => {
+    const { saved } = await form(trigger())
+    await move()
+    saved.trigger.allowAllCommands = true
+    await saveTrigger()
+    expect(clash('allowAllCommands')).not.toBeNull()
+    expect(document.activeElement.textContent).toContain('also changed somewhere else')
+    expect(toasts()).toEqual([])
+  })
+
+  it('asks before YOLO is turned on for a trigger handed to a person elsewhere', async () => {
+    const { saved, sends } = await form(trigger())
+    await choose('trigger-yolo-on')
+    saved.trigger.assignee = 'human'
+    await saveTrigger()
+    expect(sends()).toBeUndefined()
+    expect(clash('assignee').textContent).toMatch(/Saved now\s*Human.*Yours, not saved\s*Agent/)
+    await pressIn('assignee', 'Keep mine')
+    await saveTrigger()
+    expect(sends()).toEqual({ keepOmitted: true, workspaceId: 'w1', assignee: 'agent', allowAllCommands: true })
+  })
+
+  it('asks before an agent is given a trigger that was given YOLO elsewhere, and takes the saved one', async () => {
+    const { saved, sends } = await form({ ...trigger(), assignee: 'human' })
+    await choose('trigger-assignee-agent')
+    saved.trigger.allowAllCommands = true
+    await saveTrigger()
+    expect(sends()).toBeUndefined()
+    await pressIn('allowAllCommands', 'Use the saved one')
+    await saveTrigger()
+    expect(sends()).toEqual({ keepOmitted: true, assignee: 'agent', allowAllCommands: true, workspaceId: 'w1' })
+  })
+
+  it('turns no YOLO on for a person, once their assignee is taken', async () => {
+    const { saved, sends } = await form(trigger())
+    await choose('trigger-yolo-on')
+    saved.trigger.assignee = 'human'
+    await saveTrigger()
+    await pressIn('assignee', 'Use the saved one')
+    await saveTrigger()
+    expect(sends()).toEqual({ keepOmitted: true, allowAllCommands: false })
   })
 
   it('names both events of an event to fire chosen in both places', async () => {
@@ -745,6 +886,17 @@ describe('a scheduled task left open', () => {
       title: 'Weekly report', body: 'Written elsewhere', assignee: 'agent', cronSchedule: '0 9 * * *',
       allowAllCommands: false, clearContext: true,
     }, false)])
+  })
+
+  it('does not save once the page was left while the task was being read', async () => {
+    await editTask()
+    await set(taskTitle(), 'Left behind')
+    const release = hold('/workspaces/w1/tasks/k1')
+    await saveTask()
+    apps.pop().unmount()
+    await release()
+    expect(sent).toEqual([])
+    expect(toasts()).toEqual([])
   })
 
   it('says so when the task was deleted meanwhile', async () => {

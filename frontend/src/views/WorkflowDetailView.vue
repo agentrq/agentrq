@@ -578,15 +578,12 @@ const stepFields = (step) => ({
   emitEventId: step.emitEventId || '',
 });
 
-// The step being edited: what it was opened with, and what of it changed
-// elsewhere too.
+// The step being edited: what of it changed elsewhere too.
 const stepElsewhere = shallowRef(null);
-let stepOpened = null;
 
 /** Open the editor for an existing step, so instructions stay changeable. */
 function openStepFormForEdit(step) {
-  stepOpened = stepFields(step);
-  stepForm.value = { mode: 'edit', eventId: step.eventId, stepId: step.id, ...stepOpened };
+  stepForm.value = { mode: 'edit', eventId: step.eventId, stepId: step.id, ...stepFields(step) };
   stepElsewhere.value = useChangedElsewhere(stepForm.value);
 }
 
@@ -666,6 +663,8 @@ const STEP_GONE = 'This step was deleted somewhere else';
 // changed here is written.
 async function saveStepChanges(form) {
   const { workflowSteps = [], updatesKeepOmitted } = await fetchWorkflowSteps(workflowId);
+  // Cancelled meanwhile: what is open now is another dialog's.
+  if (stepForm.value !== form) return;
   const saved = workflowSteps.find(s => s.id === form.stepId);
   if (!saved) {
     steps.value = workflowSteps;
@@ -673,10 +672,11 @@ async function saveStepChanges(form) {
     notifyError(STEP_GONE);
     return;
   }
-  // Allow-all and the workspace it applies to are asked about together.
+  // Allow-all is asked about together with where it applies and who works there.
+  const { opened } = stepElsewhere.value;
   const held = [];
-  if (form.allowAllCommands && !stepOpened.allowAllCommands) held.push('workspaceId');
-  if (form.workspaceId !== stepOpened.workspaceId) held.push('allowAllCommands');
+  if (form.allowAllCommands && !opened.allowAllCommands) held.push('workspaceId', 'assignee');
+  if (form.workspaceId !== opened.workspaceId || form.assignee !== opened.assignee) held.push('allowAllCommands');
   const changed = stepElsewhere.value.changes(stepFields(saved), held);
   if (!changed) {
     await nextTick();
@@ -696,6 +696,8 @@ function stepPart(form, changed) {
   if (keys.has('workspaceId')) keys.add('assignee');
   if (keys.has('assignee')) keys.add('allowAllCommands');
   const all = stepPayload(form);
+  // Turned on, it is for the workspace shown here.
+  if (keys.has('allowAllCommands') && all.allowAllCommands) keys.add('workspaceId');
   return Object.fromEntries([...keys].map(key => [key, all[key]]));
 }
 
@@ -917,6 +919,7 @@ const ASSIGNEES = [
   { value: 'agent', label: 'Agent', test: 'step-assignee-agent' },
   { value: 'human', label: 'Human', test: 'step-assignee-human' },
 ];
+const assigneeName = (value) => ASSIGNEES.find(a => a.value === value).label;
 const YOLO = [
   { value: true, label: 'On', test: 'step-yolo-on' },
   { value: false, label: 'Off', test: 'step-yolo-off' },
@@ -1327,8 +1330,12 @@ onWebMCPChange(async () => {
           </fieldset>
         </div>
         <p v-if="stepForm.assignee === 'agent'" id="step-yolo-description" :class="HELP" class="mt-1.5">With YOLO mode on, the agent runs every command without asking you first.</p>
+        <div v-if="stepElsewhere && 'assignee' in stepElsewhere.clashes" data-test="conflict-assignee">
+          <FieldClash name="Assignee" :saved="assigneeName(stepElsewhere.clashes.assignee)" :mine="assigneeName(stepForm.assignee)"
+            @keep-mine="stepElsewhere.keepMine('assignee')" @use-saved="stepElsewhere.useSaved('assignee')" />
+        </div>
         <div v-if="stepElsewhere && 'allowAllCommands' in stepElsewhere.clashes" data-test="conflict-allowAllCommands">
-          <FieldClash :saved="stepElsewhere.clashes.allowAllCommands ? 'On' : 'Off'" :mine="stepForm.allowAllCommands ? 'On' : 'Off'"
+          <FieldClash name="YOLO mode" :saved="stepElsewhere.clashes.allowAllCommands ? 'On' : 'Off'" :mine="stepForm.allowAllCommands ? 'On' : 'Off'"
             @keep-mine="stepElsewhere.keepMine('allowAllCommands')" @use-saved="stepElsewhere.useSaved('allowAllCommands')" />
         </div>
       </div>

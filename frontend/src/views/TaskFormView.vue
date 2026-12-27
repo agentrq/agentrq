@@ -164,7 +164,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, nextTick, reactive, shallowRef } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted, nextTick, reactive, shallowRef } from 'vue';
 import { BUTTON_ROW, CANCEL_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, createTask, updateScheduledTask, getTask, fetchEvents, fetchWorkflows } from '../api';
@@ -350,9 +350,10 @@ const fieldsOf = (t) => ({
   cronSchedule: t.cronSchedule ?? '',
   choice: choiceKey({ agent: t.chosenAgent, model: t.chosenModel, effort: t.chosenEffort, mode: t.chosenMode }),
 });
-// Both set once the task is read.
-let opened;
+// Set once the task is read.
 const elsewhere = shallowRef(null);
+let left = false;
+onUnmounted(() => { left = true; });
 const clashes = computed(() => elsewhere.value?.clashes ?? {});
 
 const { formatCron, getNextRunDateTime } = useCron();
@@ -407,7 +408,6 @@ onMounted(async () => {
       if (t.cronSchedule) {
         opts.parseCronToUI(t.cronSchedule, missedAt);
       }
-      opened = fieldsOf(t);
       elsewhere.value = useChangedElsewhere(fields);
       formReady.value = true;
       await nextTick();
@@ -456,9 +456,12 @@ async function submitEditProtocol() {
   sending.value = true;
   try {
     const { task, updatesKeepOmitted } = await whileSaving(getTask(workspaceId, taskId));
+    // Left meanwhile, and so not saved.
+    if (left) return;
     missedAt = task.missedAt;
     // Allow-all is asked about together with whose task it is and how often it
     // runs: one changed here never takes the other's change along unseen.
+    const { opened } = elsewhere.value;
     const held = [];
     if (fields.allowAllCommands && !opened.allowAllCommands) held.push('assignee', 'cronSchedule');
     if (fields.assignee !== opened.assignee || fields.cronSchedule !== opened.cronSchedule) held.push('allowAllCommands');

@@ -72,9 +72,8 @@ const fieldsOf = (trigger) => ({
   allowAllCommands: !!trigger?.allowAllCommands,
   emitEventId: trigger?.emitEventId ?? '',
 })
-const opened = fieldsOf(props.trigger)
-const form = reactive({ ...opened })
-const { clashes, changes, keepMine, useSaved } = useChangedElsewhere(form)
+const form = reactive(fieldsOf(props.trigger))
+const { clashes, opened, changes, keepMine, useSaved } = useChangedElsewhere(form)
 const { notifyError } = useToasts()
 const reading = ref(false)
 const sending = computed(() => props.busy || reading.value)
@@ -159,6 +158,8 @@ function part(changed) {
   if (has('target') || has('assignee')) payload.assignee = all.assignee
   if (has('target') || has('assignee') || has('allowAllCommands')) payload.allowAllCommands = all.allowAllCommands
   if (has('emitEventId')) payload.emitEventId = all.emitEventId
+  // Turned on, it is for the workspace shown here.
+  if (payload.allowAllCommands) payload.workspaceId = all.workspaceId
   return payload
 }
 
@@ -167,11 +168,11 @@ async function sendChanges() {
   try {
     const { trigger, keeps } = await whileSaving(props.read())
     if (!trigger) return emit('gone')
-    // Allow-all and the place it applies to are asked about together: one
-    // changed here never takes the other's change along unseen.
+    // Allow-all is asked about together with where it applies and who works
+    // there: one changed here never takes the other's change along unseen.
     const held = []
-    if (form.allowAllCommands && !opened.allowAllCommands) held.push('target')
-    if (form.target !== opened.target) held.push('allowAllCommands')
+    if (form.allowAllCommands && !opened.allowAllCommands) held.push('target', 'assignee')
+    if (form.target !== opened.target || form.assignee !== opened.assignee) held.push('allowAllCommands')
     const changed = changes(fieldsOf(trigger), held)
     if (!changed) {
       await nextTick()
@@ -206,6 +207,7 @@ function placeName(value) {
 }
 const eventName = (id) => (id ? props.events.find((ev) => ev.id === id)?.name ?? 'Another event' : 'No event')
 const onOff = (on) => (on ? 'On' : 'Off')
+const assigneeName = (value) => ASSIGNEES.find((a) => a.value === value).label
 
 // Esc is the dialog's own, and closes it.
 function onKeydown(event) {
@@ -303,9 +305,6 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
             <legend :class="LABEL" class="mb-1.5">YOLO mode</legend>
             <SegmentedControl v-model="form.allowAllCommands" uppercase :options="YOLO" />
             <p :id="`${yoloId}-description`" :class="HELP" class="mt-1.5 max-w-xs">The agent runs every command without asking you first.</p>
-            <div v-if="'allowAllCommands' in clashes" data-test="conflict-allowAllCommands" class="max-w-xs">
-              <FieldClash :saved="onOff(clashes.allowAllCommands)" :mine="onOff(form.allowAllCommands)" @keep-mine="keepMine('allowAllCommands')" @use-saved="useSaved('allowAllCommands')" />
-            </div>
           </fieldset>
           <FormField v-if="events.length" v-slot="f" class="flex-1 min-w-[16rem]" label="When the task is completed, fire"
             description="Its agent publishes this event before completing the task, so another workspace can pick up from there.">
@@ -313,9 +312,6 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
               <option value="">No event</option>
               <option v-for="ev in events" :key="ev.id" :value="ev.id">{{ ev.name }}</option>
             </select>
-            <div v-if="'emitEventId' in clashes" data-test="conflict-emitEventId">
-              <FieldClash :saved="eventName(clashes.emitEventId)" :mine="eventName(form.emitEventId)" @keep-mine="keepMine('emitEventId')" @use-saved="useSaved('emitEventId')" />
-            </div>
           </FormField>
         </div>
         <p v-if="form.assignee === 'agent' && form.allowAllCommands" data-test="trigger-yolo-warning"
@@ -323,6 +319,17 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
           <svg class="w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
           <span>These tasks can carry text from whoever fired the event, an outside service through a hook included. Turn this on only if you trust them all.</span>
         </p>
+      </div>
+
+      <!-- Below what a person or a target hides, so a clash is always shown. -->
+      <div v-if="'assignee' in clashes" data-test="conflict-assignee">
+        <FieldClash name="Who works on it" :saved="assigneeName(clashes.assignee)" :mine="assigneeName(form.assignee)" @keep-mine="keepMine('assignee')" @use-saved="useSaved('assignee')" />
+      </div>
+      <div v-if="'allowAllCommands' in clashes" data-test="conflict-allowAllCommands">
+        <FieldClash name="YOLO mode" :saved="onOff(clashes.allowAllCommands)" :mine="onOff(form.allowAllCommands)" @keep-mine="keepMine('allowAllCommands')" @use-saved="useSaved('allowAllCommands')" />
+      </div>
+      <div v-if="'emitEventId' in clashes" data-test="conflict-emitEventId">
+        <FieldClash name="Event on completion" :saved="eventName(clashes.emitEventId)" :mine="eventName(form.emitEventId)" @keep-mine="keepMine('emitEventId')" @use-saved="useSaved('emitEventId')" />
       </div>
 
     </div>

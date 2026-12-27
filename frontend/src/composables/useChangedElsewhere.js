@@ -38,5 +38,7 @@ export function useChangedElsewhere(form) {
     delete clashes[key]
   }
 
-  return { clashes, changes, keepMine, useSaved }
+  // `opened` is what a field is compared with now, which is not what the form
+  // opened with once a save has taken in what changed elsewhere.
+  return { clashes, opened, changes, keepMine, useSaved }
 }

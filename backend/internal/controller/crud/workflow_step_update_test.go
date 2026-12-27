@@ -85,6 +85,11 @@ func TestUpdateWorkflowStep(t *testing.T) {
 		{name: "an event that closes a loop", req: entity.UpdateWorkflowStepRequest{ID: 9, EmitEventID: &two},
 			setup: func(e *testEnv) {
 				e.repo.EXPECT().GetEvent(gomock.Any(), int64(2), testUserID).Return(model.Event{ID: 2}, nil)
+				// As the steps stand under the lock.
+				e.repo.EXPECT().UpdateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s model.WorkflowStep, columnsOver stepColumns) (model.WorkflowStep, error) {
+					_, err := columnsOver(s, []model.WorkflowStep{{ID: 8, WorkflowID: 5, EventID: 2, EmitEventID: s.EventID}})
+					return model.WorkflowStep{}, err
+				})
 			},
 			want: ErrWorkflowCycle},
 		{name: "a write that fails", req: entity.UpdateWorkflowStepRequest{Title: &title, EmitEventID: &three},
@@ -111,13 +116,13 @@ func TestUpdateWorkflowStep(t *testing.T) {
 				tc.setup(e)
 			}
 			if tc.written != nil {
-				e.repo.EXPECT().UpdateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s model.WorkflowStep, columnsOver func(model.WorkflowStep) []string) (model.WorkflowStep, error) {
+				e.repo.EXPECT().UpdateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s model.WorkflowStep, columnsOver stepColumns) (model.WorkflowStep, error) {
 					if want := tc.written(stored); !reflect.DeepEqual(s, want) {
 						t.Errorf("written %+v, want %+v", s, want)
 					}
 					// Over the step as it was read.
-					if columns := columnsOver(stored); !slices.Equal(columns, tc.columns) {
-						t.Errorf("columns %v, want %v", columns, tc.columns)
+					if columns, err := columnsOver(stored, []model.WorkflowStep{other}); err != nil || !slices.Equal(columns, tc.columns) {
+						t.Errorf("columns %v, %v, want %v", columns, err, tc.columns)
 					}
 					return s, tc.writeAs
 				})
@@ -153,11 +158,12 @@ func TestUpdateWorkflowStepMovedSinceItWasRead(t *testing.T) {
 	two := int64(2)
 	e.repo.EXPECT().ListWorkflowStepsByWorkflow(gomock.Any(), int64(5), testUserID).Return([]model.WorkflowStep{stored}, nil)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), two, testUserID).Return(model.Workspace{ID: two}, nil)
-	e.repo.EXPECT().UpdateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s model.WorkflowStep, columnsOver func(model.WorkflowStep) []string) (model.WorkflowStep, error) {
+	e.repo.EXPECT().UpdateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s model.WorkflowStep, columnsOver stepColumns) (model.WorkflowStep, error) {
 		elsewhere := stored
 		elsewhere.AllowAllCommands = true
-		if columns, want := columnsOver(elsewhere), []string{"WorkspaceID", "AllowAllCommands"}; !slices.Equal(columns, want) || s.AllowAllCommands {
-			t.Errorf("writes %v of %+v, want %v with allow-all off", columns, s, want)
+		want := []string{"WorkspaceID", "AllowAllCommands"}
+		if columns, err := columnsOver(elsewhere, nil); err != nil || !slices.Equal(columns, want) || s.AllowAllCommands {
+			t.Errorf("writes %v of %+v, %v, want %v with allow-all off", columns, s, err, want)
 		}
 		return s, nil
 	})
@@ -201,5 +207,28 @@ func TestUpdateScheduledTaskSetting(t *testing.T) {
 				t.Errorf("err = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+type stepColumns = func(model.WorkflowStep, []model.WorkflowStep) ([]string, error)
+
+// Turned on, allow-all is written with the workspace it was turned on for, so
+// a move made meanwhile does not take it along.
+func TestUpdateWorkflowStepAllowAllNamesItsWorkspace(t *testing.T) {
+	e := newTestController(t)
+	stored := model.WorkflowStep{ID: 7, WorkflowID: 5, UserID: testUserID, EventID: 1, WorkspaceID: 1, Title: "old", Assignee: "agent"}
+	on := true
+	e.repo.EXPECT().ListWorkflowStepsByWorkflow(gomock.Any(), int64(5), testUserID).Return([]model.WorkflowStep{stored}, nil)
+	e.repo.EXPECT().UpdateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s model.WorkflowStep, columnsOver stepColumns) (model.WorkflowStep, error) {
+		moved := stored
+		moved.WorkspaceID = 2
+		want := []string{"AllowAllCommands", "WorkspaceID"}
+		if columns, err := columnsOver(moved, nil); err != nil || !slices.Equal(columns, want) || s.WorkspaceID != 1 {
+			t.Errorf("writes %v of %+v, %v, want %v for workspace 1", columns, s, err, want)
+		}
+		return s, nil
+	})
+	if _, err := e.controller.UpdateWorkflowStep(context.Background(), entity.UpdateWorkflowStepRequest{ID: 7, WorkflowID: 5, UserID: testUserIDStr, AllowAllCommands: &on}); err != nil {
+		t.Fatal(err)
 	}
 }
