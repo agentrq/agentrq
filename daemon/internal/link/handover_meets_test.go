@@ -4,7 +4,8 @@
 
 package link
 
-// What a restart may meet while it waits for the agents to go.
+// What a restart may meet: it begins only with every agent standing still, and
+// then takes in no start and, once its note is closed, no stop.
 
 import (
 	"context"
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -37,7 +39,7 @@ func (d *deafTTY) Terminate(force bool) error {
 	return d.fakeTTY.Terminate(true)
 }
 
-// slowRig is a restart rig whose session 2 takes a while to go.
+// slowRig is a restart rig whose second agent takes a while to go.
 type slowRig struct {
 	restartRig
 	asked chan struct{}
@@ -62,6 +64,25 @@ func (r *slowRig) option(l *Link) {
 	l.Restarter.Supervisor = l.Supervisor
 }
 
+func readNote(t *testing.T, dir string) (note restore.File) {
+	t.Helper()
+	raw, err := os.ReadFile(restore.Path(dir))
+	if err == nil {
+		err = json.Unmarshal(raw, &note)
+	}
+	if err != nil {
+		t.Errorf("no note at the handover: %v", err)
+	}
+	return note
+}
+
+func noted(note restore.File) (ids []uint64) {
+	for _, s := range note.Sessions {
+		ids = append(ids, s.ID)
+	}
+	return ids
+}
+
 func killed(t *testing.T, b *fakeBackend, id uint64) func() bool {
 	return func() bool {
 		return slices.ContainsFunc(states(t, b, id), func(st wire.SessionState) bool { return st.State == string(supervisor.StateKilled) })
@@ -78,8 +99,8 @@ func TestAStopDuringARestartIsNotUndone(t *testing.T) {
 			if fails {
 				rig.err = errors.New("no exec")
 			}
-			var note restore.File
 			var mu sync.Mutex
+			var note restore.File
 			rig.atRestart = func() {
 				mu.Lock()
 				defer mu.Unlock()
@@ -96,15 +117,15 @@ func TestAStopDuringARestartIsNotUndone(t *testing.T) {
 			waitFor(t, func() bool { return rig.count() == 1 }, "the daemon never tried to restart")
 
 			mu.Lock()
-			for _, s := range note.Sessions {
-				if s.ID == 1 {
-					t.Error("the note starts the stopped agent again")
-				}
+			if got := noted(note); !slices.Equal(got, []uint64{2}) {
+				t.Errorf("the note names %v, want only the agent nobody stopped", got)
 			}
 			mu.Unlock()
 			if fails {
 				waitFor(t, func() bool { return len(h.link.Supervisor.Live()) == 1 }, "the other agent never came back")
-				time.Sleep(50 * time.Millisecond)
+				if _, err := os.Stat(restore.Path(rig.state)); err == nil {
+					t.Error("the note of a called-off restart is still there")
+				}
 			}
 			if slices.Contains(h.link.Supervisor.Running("work"), uint64(1)) {
 				t.Error("the stopped agent is back")
@@ -113,7 +134,137 @@ func TestAStopDuringARestartIsNotUndone(t *testing.T) {
 	}
 }
 
-// A stop that arrives before a restored session is started keeps it stopped.
+// Once the note is closed, a stop can no longer be kept, and is refused rather
+// than confirmed.
+func TestAStopAfterTheNoteIsClosedIsRefused(t *testing.T) {
+	b := newBackend(t)
+	rig := &restartRig{state: t.TempDir()}
+	replacing, replace := make(chan struct{}), make(chan struct{})
+	rig.atRestart = func() {
+		close(replacing)
+		<-replace
+	}
+	h := start(t, b, rig.option)
+	launch(t, b, h, 1)
+
+	done := make(chan error, 1)
+	go func() { done <- h.link.Restarter.Now(context.Background()) }()
+	<-replacing
+	frame, err := wire.ControlFrame(wire.Control{ID: "stop-1", Op: wire.OpKillSession, Body: mustJSON(wire.KillSession{SessionID: 1})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.send(t, frame)
+	waitFor(t, func() bool { return len(b.controls(t, wire.OpStopResult)) == 1 }, "the stop was never answered")
+	if got := string(b.controls(t, wire.OpStopResult)[0].Body); !strings.Contains(got, "is restarting") {
+		t.Errorf("answered %s", got)
+	}
+	if killed(t, b, 1)() {
+		t.Error("told it was killed")
+	}
+	close(replace)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A restart begins only with every agent standing still: one that is starting,
+// or being started again, has it refused.
+func TestARestartIsRefusedWhileAnAgentStarts(t *testing.T) {
+	b := newBackend(t)
+	rig := &restartRig{state: t.TempDir()}
+	spawning, spawn := make(chan struct{}), make(chan struct{})
+	h := start(t, b, rig.option, func(l *Link) {
+		l.Supervisor = supervisor.New(func(context.Context, pty.Spec) (pty.Session, error) {
+			close(spawning)
+			<-spawn
+			return newTTY(), nil
+		}, 0, 0)
+		l.Restarter.Supervisor = l.Supervisor
+	})
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a",
+		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
+	}))
+	<-spawning
+
+	if err := h.link.Restarter.Now(context.Background()); !errors.Is(err, supervisor.ErrStarting) {
+		t.Errorf("Now = %v", err)
+	}
+	if rig.count() != 0 {
+		t.Error("restarted")
+	}
+	// An update waits for it instead, for as long as its connection lasts.
+	h.link.Restarter.Retry = time.Millisecond
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := h.link.Restarter.claim(gone, "update"); !errors.Is(err, supervisor.ErrStarting) {
+		t.Errorf("claim = %v", err)
+	}
+	claimed := make(chan error, 1)
+	go func() {
+		done, err := h.link.Restarter.claim(context.Background(), "update")
+		if err == nil {
+			done()
+		}
+		claimed <- err
+	}()
+	time.Sleep(10 * time.Millisecond)
+	close(spawn)
+	if err := <-claimed; err != nil {
+		t.Errorf("the update's claim = %v", err)
+	}
+
+	// Being started again is in motion too, between two agents as well.
+	restored := h.link.Supervisor.Restoring()
+	if err := h.link.Restarter.Now(context.Background()); !errors.Is(err, supervisor.ErrStarting) {
+		t.Errorf("Now while restoring = %v", err)
+	}
+	restored()
+}
+
+// While one is under way there is no second restart and no new agent.
+func TestNothingElseBeginsDuringARestart(t *testing.T) {
+	b := newBackend(t)
+	rig := newSlowRig(t)
+	var mu sync.Mutex
+	var note restore.File
+	rig.atRestart = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		note = readNote(t, rig.state)
+	}
+	h := start(t, b, rig.option)
+	launch(t, b, h, 1)
+	launch(t, b, h, 2)
+
+	first := make(chan error, 1)
+	go func() { first <- h.link.Restarter.Now(context.Background()) }()
+	<-rig.asked
+	// Another profile's link has a restarter of its own.
+	other := *h.link.Restarter
+	if err := other.Now(context.Background()); !errors.Is(err, supervisor.ErrRestarting) {
+		t.Errorf("the second Now = %v", err)
+	}
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 3, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a",
+		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
+	}))
+	waitFor(t, func() bool { return len(states(t, b, 3)) == 1 }, "the start was never answered")
+	if st := states(t, b, 3)[0]; st.State != string(supervisor.StateFailed) || !strings.Contains(st.Error, "is restarting") {
+		t.Errorf("the start was answered %+v", st)
+	}
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got := noted(note); !slices.Equal(got, []uint64{1, 2}) || rig.count() != 1 {
+		t.Errorf("the note names %v after %d restarts", got, rig.count())
+	}
+}
+
+// A stop that arrives before a restored agent is started keeps it stopped.
 func TestAStopBeforeARestoreKeepsItStopped(t *testing.T) {
 	b := newBackend(t)
 	rig := &restartRig{state: t.TempDir()}
@@ -135,40 +286,6 @@ func TestAStopBeforeARestoreKeepsItStopped(t *testing.T) {
 	}
 }
 
-// A second restart while one is under way is refused: it would write its own
-// note over the first one's, without the agents that one is stopping.
-func TestASecondRestartIsRefusedWhileOneIsUnderWay(t *testing.T) {
-	b := newBackend(t)
-	rig := newSlowRig(t)
-	var note restore.File
-	var mu sync.Mutex
-	rig.atRestart = func() {
-		mu.Lock()
-		defer mu.Unlock()
-		note = readNote(t, rig.state)
-	}
-	h := start(t, b, rig.option)
-	launch(t, b, h, 1)
-	launch(t, b, h, 2)
-
-	first := make(chan error, 1)
-	go func() { first <- h.link.Restarter.Now(context.Background()) }()
-	<-rig.asked
-	// Another profile's link has a restarter of its own.
-	other := *h.link.Restarter
-	if err := other.Now(context.Background()); !errors.Is(err, ErrRestarting) {
-		t.Errorf("the second Now = %v", err)
-	}
-	if err := <-first; err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(note.Sessions) != 2 || rig.count() != 1 {
-		t.Errorf("note = %+v after %d restarts, want both agents and one", note.Sessions, rig.count())
-	}
-}
-
 // A note that cannot be rewritten still names an agent that must not come back,
 // so the daemon does not restart on it.
 func TestARestartIsCalledOffWhenTheNoteCannotBeRewritten(t *testing.T) {
@@ -181,13 +298,7 @@ func TestARestartIsCalledOffWhenTheNoteCannotBeRewritten(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- h.link.Restarter.Now(context.Background()) }()
 	<-rig.asked
-	// A folder in the note's place cannot be written over.
-	if err := os.Remove(restore.Path(rig.state)); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(restore.Path(rig.state)+"/in-the-way", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	blockNote(t, rig.state)
 	b.send(t, controlFrame(t, wire.OpKillSession, wire.KillSession{SessionID: 1}))
 	waitFor(t, killed(t, b, 1), "the stop was never answered")
 
@@ -199,83 +310,14 @@ func TestARestartIsCalledOffWhenTheNoteCannotBeRewritten(t *testing.T) {
 	}
 }
 
-// A restart while an agent is being started keeps its row: it either comes back
-// or was never running.
-func TestARestartWhileAnAgentStartsKeepsItsRow(t *testing.T) {
-	b := newBackend(t)
-	rig := &restartRig{state: t.TempDir()}
-	var note restore.File
-	var mu sync.Mutex
-	rig.atRestart = func() {
-		mu.Lock()
-		defer mu.Unlock()
-		note = readNote(t, rig.state)
-	}
-	spawning, spawn := make(chan struct{}), make(chan struct{})
-	h := start(t, b, rig.option, func(l *Link) {
-		l.Supervisor = supervisor.New(func(context.Context, pty.Spec) (pty.Session, error) {
-			close(spawning)
-			<-spawn
-			return newTTY(), nil
-		}, 0, 0)
-		l.Restarter.Supervisor = l.Supervisor
-	})
-	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
-		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a",
-		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
-	}))
-	<-spawning
-
-	// Asked by another profile's link: this one is busy with the start.
-	done := make(chan error, 1)
-	go func() { done <- h.link.Restarter.Now(context.Background()) }()
-	waitFor(t, func() bool {
-		sess, err := h.link.Supervisor.Get(7)
-		if err != nil {
-			return false
-		}
-		state, _, _ := sess.State()
-		return state == supervisor.StateKilled
-	}, "the restart never reached the agent")
-	close(spawn)
-	if err := <-done; err != nil {
+// blockNote puts a folder in the note's place, which cannot be written over.
+func blockNote(t *testing.T, state string) {
+	t.Helper()
+	if err := os.Remove(restore.Path(state)); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond)
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(note.Sessions) != 1 || note.Sessions[0].ID != 7 {
-		t.Errorf("note = %+v, want the agent", note.Sessions)
-	}
-	for _, st := range states(t, b, 7) {
-		if st.State != string(supervisor.StateRunning) {
-			t.Errorf("reported %q for an agent that is coming back", st.State)
-		}
-	}
-}
-
-func readNote(t *testing.T, dir string) (note restore.File) {
-	t.Helper()
-	raw, err := os.ReadFile(restore.Path(dir))
-	if err == nil {
-		err = json.Unmarshal(raw, &note)
-	}
-	if err != nil {
-		t.Errorf("no note at the handover: %v", err)
-	}
-	return note
-}
-
-// A restart that did not happen gives up its claim, so the next one is made.
-func TestACalledOffRestartMayBeAskedAgain(t *testing.T) {
-	b := newBackend(t)
-	rig := &restartRig{state: t.TempDir(), err: errors.New("no exec")}
-	h := start(t, b, rig.option)
-	for range 2 {
-		if err := h.link.Restarter.Now(context.Background()); errors.Is(err, ErrRestarting) || !errors.Is(err, ErrNotRestarted) {
-			t.Fatalf("Now = %v", err)
-		}
+	if err := os.MkdirAll(restore.Path(state)+"/in-the-way", 0o700); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -289,11 +331,11 @@ func TestAnUpdateIsUndoneWhenALateStopCannotBeSaved(t *testing.T) {
 
 	undone := false
 	err := h.link.Restarter.handOver(context.Background(), "update", "next", func() error {
-		h.link.Supervisor.Drop("work", 1)
-		if err := os.Remove(restore.Path(rig.state)); err != nil {
+		if err := h.link.Supervisor.Drop("work", 1); err != nil {
 			return err
 		}
-		return os.MkdirAll(restore.Path(rig.state)+"/in-the-way", 0o700)
+		blockNote(t, rig.state)
+		return nil
 	}, func() error {
 		undone = true
 		return nil
@@ -304,68 +346,56 @@ func TestAnUpdateIsUndoneWhenALateStopCannotBeSaved(t *testing.T) {
 	}
 }
 
-// A second restart, made before the agents of a called-off one are back, keeps
-// them in its note.
-func TestARestartKeepsThoseStillWaiting(t *testing.T) {
+// An agent still waiting for its connection is not carried over a restart.
+func TestARestartLeavesOutThoseStillWaiting(t *testing.T) {
 	b := newBackend(t)
 	rig := &restartRig{state: t.TempDir()}
 	var note restore.File
 	rig.atRestart = func() { note = readNote(t, rig.state) }
 	h := start(t, b, rig.option)
 	launch(t, b, h, 1)
-	h.link.Supervisor.Await(restore.Session{ID: 9, Profile: "home", Kind: "acp-gateway", Dir: t.TempDir()})
+	h.link.Supervisor.Expect("home", 9)
 
+	if got := h.link.Supervisor.Unstarted(); !slices.Equal(got, []uint64{9}) {
+		t.Errorf("Unstarted = %v", got)
+	}
 	if err := h.link.Restarter.Now(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	var ids []uint64
-	for _, s := range note.Sessions {
-		ids = append(ids, s.ID)
-	}
-	if !slices.Equal(ids, []uint64{1, 9}) {
-		t.Errorf("the note names %v, want both", ids)
+	if got := noted(note); !slices.Equal(got, []uint64{1}) {
+		t.Errorf("the note names %v", got)
 	}
 }
 
-// What a called-off restart gives back to be started is what it stopped, not
-// what was waiting already, which whoever owes it starts.
-func TestACalledOffRestartGivesBackOnlyWhatItStopped(t *testing.T) {
-	b := newBackend(t)
-	rig := &restartRig{state: t.TempDir(), err: errors.New("no exec")}
-	h := start(t, b, rig.option)
-	launch(t, b, h, 1)
-	h.link.Supervisor.Await(restore.Session{ID: 9, Profile: "home"})
-
-	err := h.link.Restarter.Now(context.Background())
-	var off *calledOff
-	if !errors.As(err, &off) || len(off.sessions) != 1 || off.sessions[0].ID != 1 {
-		t.Fatalf("Now = %v", err)
-	}
-	waiting := h.link.Supervisor.Waiting()
-	if len(waiting) != 2 || waiting[0].ID != 1 || waiting[1].ID != 9 {
-		t.Errorf("waiting %+v, want both named until they are started", waiting)
-	}
-}
-
-// The note of a restart under way is not removed by the one called off before it.
-func TestRecoveryLeavesTheNoteOfARestartUnderWay(t *testing.T) {
+// A start refused by a restart under way is made once that one is given up,
+// unless somebody stopped the agent meanwhile.
+func TestARestoreRefusedByARestartComesBackAfterIt(t *testing.T) {
 	b := newBackend(t)
 	rig := &restartRig{state: t.TempDir()}
 	h := start(t, b, rig.option)
-	if err := restore.Write(rig.state, restore.File{Reason: "restart"}); err != nil {
+	// The first launch answered, so the connection is up.
+	launch(t, b, h, 1)
+	h.link.Supervisor.Expect("work", 9, 10)
+	done, err := h.link.Supervisor.BeginRestart()
+	if err != nil {
 		t.Fatal(err)
 	}
-	done, ok := h.link.Supervisor.BeginRestart()
-	if !ok {
-		t.Fatal("no restart to claim")
+	for _, id := range []uint64{9, 10} {
+		h.link.bringBack([]restore.Session{{ID: id, Profile: "work", Kind: "acp-gateway", Dir: h.link.Supervisor.Live()[0].Dir, Agent: "a", Model: "m", ServerName: "agentrq-workspace"}})
 	}
-	h.link.recoverFrom(&calledOff{})
-	if _, err := os.Stat(restore.Path(rig.state)); err != nil {
-		t.Errorf("the note is gone: %v", err)
+	if got := h.link.Supervisor.Running("work"); !slices.Equal(got, []uint64{1, 9, 10}) {
+		t.Errorf("Running = %v, want those on their way named", got)
+	}
+	if len(states(t, b, 9)) != 0 {
+		t.Errorf("reported %+v of one still on its way", states(t, b, 9))
+	}
+	if err := h.link.Supervisor.Drop("work", 10); err != nil {
+		t.Fatal(err)
 	}
 	done()
-	h.link.recoverFrom(&calledOff{})
-	if _, err := os.Stat(restore.Path(rig.state)); err == nil {
-		t.Error("the note is still there")
+	waitFor(t, func() bool { return len(h.link.Supervisor.Live()) == 2 }, "the agent never came back")
+	time.Sleep(50 * time.Millisecond)
+	if got := h.link.Supervisor.Running("work"); !slices.Equal(got, []uint64{1, 9}) {
+		t.Errorf("Running = %v", got)
 	}
 }

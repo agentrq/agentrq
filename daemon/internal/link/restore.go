@@ -6,6 +6,7 @@ package link
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -41,7 +42,9 @@ func Restored(ctx context.Context, dir string, sup *supervisor.Supervisor, log *
 
 	log.Warn("restoring sessions after a restart; their scrollback and in-flight work are gone",
 		"reason", note.Reason, "count", len(note.Sessions), "from", note.FromVersion)
-	sup.Await(note.Sessions...)
+	for _, s := range note.Sessions {
+		sup.Expect(s.Profile, s.ID)
+	}
 	return note.Sessions
 }
 
@@ -109,8 +112,13 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 		Rows:           s.Rows,
 	})
 	if err != nil {
-		if l.Supervisor.Dropped(s.ID) {
+		if l.Supervisor.Dropped(l.Profile, s.ID) {
 			return // stopped meanwhile, and its server has been told
+		}
+		if errors.Is(err, supervisor.ErrRestarting) {
+			// Still named as on its way: started should the restart not happen.
+			l.Supervisor.AfterRestart(func() { l.bringBack([]restore.Session{s}) })
+			return
 		}
 		l.Log.Warn("a session did not come back", "session", s.ID, "error", err)
 		l.Supervisor.Abandon(s.ID)

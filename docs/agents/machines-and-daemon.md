@@ -210,9 +210,13 @@ Two details in `cmdServe` are load-bearing and easy to undo:
   `Expect`) keeps naming them until restored — or the backend deletes the rows
   and the restored agents run unlisted. Both commands are sent only to a daemon
   ≥ `wire.MinRemoteControlVersion` with the `restart`/`update` capability.
-- **A restart is one at a time, and its note is filtered until the last
-  moment** (`BeginRestart`, `Drop`): a stop wins over a restart, and a note that
-  cannot be rewritten calls the restart off.
+- **A restart begins only with nothing in motion** (`BeginRestart`): one at a
+  time, and none while an agent on any profile is starting or being restored; an
+  update tries again, a person is told to. Waiting for starters instead loses
+  agents in one new way for each thing that happens meanwhile.
+- **From then to the exec no start and, once the note is closed (`Seal`), no
+  stop is taken**: a stop is left out of the note or refused, never confirmed and
+  undone. Agents still waiting for their connection are not carried over.
 - **`agentrqd update` never swaps the binary under a running daemon**; it asks
   that daemon, through a request file, for the panel's handover. A swap under it
   would leave the old version running, and its agents would not be restored.

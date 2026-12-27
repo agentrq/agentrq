@@ -5,6 +5,7 @@
 package link
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,8 +25,8 @@ const HandOverGrace = 5 * time.Second
 // restart, so this process has to start them again itself.
 var ErrNotRestarted = errors.New("the daemon stopped its agents and could not restart")
 
-// ErrRestarting means another profile's restart of this daemon is under way.
-var ErrRestarting = supervisor.ErrRestarting
+// RetryEvery is how often an update tries again while an agent is starting.
+const RetryEvery = 15 * time.Second
 
 // calledOff is a restart that did not happen after the agents were stopped:
 // what to start again, and which agents would not stop.
@@ -91,6 +92,25 @@ type Restarter struct {
 	Restart func(update.Mode, string, []string) error
 	// Grace bounds the wait for the agents to go; zero is HandOverGrace.
 	Grace time.Duration
+	// Retry is the pause before an update tries again; zero is RetryEvery.
+	Retry time.Duration
+}
+
+// claim takes the daemon's one restart. An update waits until no agent is
+// starting; a person who asked for a restart is told to ask again.
+func (r *Restarter) claim(ctx context.Context, reason string) (func(), error) {
+	for {
+		done, err := r.Supervisor.BeginRestart()
+		if reason != "update" || !errors.Is(err, supervisor.ErrStarting) {
+			return done, err
+		}
+		r.Log.Info("an agent is just starting; the update is tried again")
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(cmp.Or(r.Retry, RetryEvery)):
+		}
+	}
 }
 
 // Now restarts the daemon as it is. It returns only on failure.
@@ -102,24 +122,30 @@ func (r *Restarter) Now(ctx context.Context) error {
 // agents have gone and undo if the restart then fails; both are nil for a
 // restart.
 func (r *Restarter) handOver(ctx context.Context, reason, to string, install, undo func() error) (failed error) {
-	// One at a time: a second would write its note over the first one's.
-	done, ok := r.Supervisor.BeginRestart()
-	if !ok {
-		return ErrRestarting
+	// Held until the process is replaced, so given up only on failure.
+	done, err := r.claim(ctx, reason)
+	if err != nil {
+		return err
 	}
-	// Kept once the daemon is on its way out.
 	defer func() {
-		if failed != nil {
-			done()
+		if failed == nil {
+			return
 		}
+		// Removed before the claim is given up: a later start must not act on
+		// it, and a later restart writes its own.
+		if _, err := restore.Take(r.StateDir, time.Now()); err != nil {
+			r.Log.Warn("could not remove the note of the sessions to start again", "error", err)
+		}
+		done()
 	}()
+	if waiting := r.Supervisor.Unstarted(); len(waiting) > 0 {
+		r.Log.Warn("agents still waiting for their connection are not started again after this restart", "sessions", waiting)
+	}
 	live := r.Supervisor.Live()
-	// Those an earlier restart left still to be started again.
-	waiting := r.Supervisor.Waiting()
 	note := restore.File{
 		Reason:      reason,
 		FromVersion: r.Version,
-		Sessions:    make([]restore.Session, 0, len(live)+len(waiting)),
+		Sessions:    make([]restore.Session, 0, len(live)),
 	}
 	for _, sess := range live {
 		// A login waits on a person's code, which a new process cannot take
@@ -144,11 +170,6 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 			Cols:            sess.Cols,
 			Rows:            sess.Rows,
 		})
-	}
-	isWaiting := map[uint64]bool{}
-	for _, s := range waiting {
-		isWaiting[s.ID] = true
-		note.Sessions = append(note.Sessions, s)
 	}
 	if err := restore.Write(r.StateDir, note); err != nil {
 		// Refused rather than pressed on with: stopping sessions that have
@@ -181,21 +202,14 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 			stayed = append(stayed, stuckAgent{profile: r.Supervisor.Profile(sess.ID), why: err})
 		}
 	}
-	// off calls the restart off. What was stopped here is this process's to
-	// start again, and is named before another restart can be claimed; what
-	// was waiting already is started by whoever owes it.
 	off := func(cause error) error {
-		stopped := slices.DeleteFunc(slices.Clone(note.Sessions), func(s restore.Session) bool { return isWaiting[s.ID] })
-		r.Supervisor.Await(stopped...)
-		return &calledOff{sessions: stopped, stuck: stayed, cause: cause}
+		return &calledOff{sessions: note.Sessions, stuck: stayed, cause: cause}
 	}
 	// prune takes out of the note what must not come back, as it stands now. A
 	// note that cannot be rewritten still names them: nothing restarts on it.
 	prune := func() error {
 		written := len(note.Sessions)
-		note.Sessions = slices.DeleteFunc(note.Sessions, func(s restore.Session) bool {
-			return !back[s.ID] && !isWaiting[s.ID] || r.Supervisor.Dropped(s.ID)
-		})
+		note.Sessions = slices.DeleteFunc(note.Sessions, func(s restore.Session) bool { return !back[s.ID] || r.Supervisor.Dropped(s.Profile, s.ID) })
 		if len(note.Sessions) == written {
 			return nil
 		}
@@ -223,7 +237,8 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 			return off(err)
 		}
 	}
-	// A stop may have arrived while the new release was put in place.
+	// The last word on the note: no stop is taken after it.
+	r.Supervisor.Seal()
 	if err := prune(); err != nil {
 		return undone(err)
 	}
