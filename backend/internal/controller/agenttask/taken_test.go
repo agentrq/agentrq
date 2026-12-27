@@ -75,7 +75,7 @@ func TestAnAgentCannotReopenWhatAPersonClosed(t *testing.T) {
 			e.repo.EXPECT().ListTaskStateTransitions(gomock.Any(), int64(7)).Return([]model.TaskStateTransition{{ID: 1, ToState: model.TaskStateRejected, ByWorkspaceID: c.by}}, c.read)
 			allowed := c.by == memParent
 			if allowed {
-				e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").Return(model.Task{ID: 7, Status: c.to}, nil)
+				e.repo.EXPECT().UpdateTaskByAgent(gomock.Any(), gomock.Any(), "Status").Return(model.Task{ID: 7, Status: c.to}, nil)
 			}
 			_, err := e.c.SetStatus(context.Background(), 7, c.to)
 			if allowed != (err == nil) || c.read != nil && !errors.Is(err, c.read) {

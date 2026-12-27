@@ -64,7 +64,9 @@ func (ps *WorkspaceServer) EndTakenTurn(ctx context.Context, taskID int64) {
 	for _, call := range ps.outstandingCalls(taskID) {
 		ps.settleClosed(ctx, call)
 	}
-	ps.StopTask(ctx, taskID)
+	// Not StopTask: the close dropped what waited for this turn, as it was
+	// written, and what waits now was written since.
+	ps.SendCancelNotification(ctx, taskID)
 }
 
 // awaitEnding returns once no turn is being ended. A message passes it before
@@ -118,6 +120,12 @@ func (ps *WorkspaceServer) refuseTaken(ctx context.Context, call *permissionCall
 // EndWorkspaceTurns ends every turn of the workspace's agents, as it is
 // archived: of each task an agent holds, or is working on.
 func (ps *WorkspaceServer) EndWorkspaceTurns(ctx context.Context) {
+	// Out of the archive already: what runs now was started since.
+	if ps.checkArchived != nil {
+		if now, _, err := ps.checkArchived(ctx); err == nil && !now {
+			return
+		}
+	}
 	var tasks []int64
 	for _, link := range ps.agentLinks() {
 		tasks = append(tasks, link.Tasks()...)
@@ -156,14 +164,22 @@ func (ps *WorkspaceServer) withdrawArchived(ctx context.Context, call *permissio
 		return
 	}
 	if taskID, cardID := ps.cardPlace(call); cardID != 0 && ps.updateMessageMetadata != nil {
-		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled"})
+		// Marked as the close's, or the card reads as answered and the call,
+		// its refusal not yet delivered, is forgotten.
+		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataClosed: taskArchived})
 	}
 	ps.markUnaskedRow(ctx, call, "cancelled")
 	ps.refuseArchived(ctx, call)
 }
 
-// ownTool reports whether p asks to use a tool of this server.
-func (ps *WorkspaceServer) ownTool(p agentlink.PermissionRequest) bool {
-	_, ok := ps.ownToolName(p.ToolName)
-	return ok
+// ownTool reports whether session asks to use a tool of this server, by which
+// a taken task's agent can still say something. A native agent's own are
+// allowed before they are ever asked about, so one of that name from it is
+// somebody else's, as is one this server does not offer.
+func (ps *WorkspaceServer) ownTool(session string, p agentlink.PermissionRequest) bool {
+	if _, link := ps.agentLink(session); link {
+		return false
+	}
+	name, ok := ps.ownToolName(p.ToolName)
+	return ok && (name == "help" || slices.ContainsFunc(ps.tools(), func(t ActionTool) bool { return t.Name == name }))
 }

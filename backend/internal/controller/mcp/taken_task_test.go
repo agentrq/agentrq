@@ -71,10 +71,10 @@ func TestARequestOfATakenTaskIsRefused(t *testing.T) {
 	t.Run("this server's own tools are as before", func(t *testing.T) {
 		c := newCards(t)
 		takes(c.ps, "rejected", nil)
-		attachLink(c.ps, "one")
+		c.ps.sessionTasks["mine"] = 42
 		p := bash("r", `{"action":"updateStatus"}`)
 		p.ToolName = "mcp__agentrq-workspace__task"
-		c.ask("one", p)
+		c.ask("mine", p)
 		c.want(t, 42, "pending")
 	})
 	t.Run("a task that cannot be read is asked for, past a rule", func(t *testing.T) {
@@ -308,4 +308,194 @@ func TestACloseThatComesAsARequestIsAskedWins(t *testing.T) {
 func sentTo(l *fakeLink) []string {
 	_, _, verdicts := l.recorded()
 	return verdicts
+}
+
+// A server's name alone says nothing: the tool must be one offered here, and
+// a native agent's own never get as far as being asked.
+func TestOnlyThisServersToolsAreAskedAboutOnATakenTask(t *testing.T) {
+	for name, tc := range map[string]struct {
+		session, tool string
+		asked         bool
+	}{
+		"an MCP agent's reply":                    {"mine", "mcp__agentrq-workspace__task", true},
+		"by the name the plugins use":             {"mine", "mcp__agentrq__task", true},
+		"a tool not offered here, by that name":   {"mine", "mcp__agentrq__external", false},
+		"another server's, from a native agent":   {"one", "mcp__agentrq__task", false},
+		"the workspace's name, from a native one": {"one", "mcp__agentrq-workspace__shell", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t, tc.tool)
+			takes(c.ps, "rejected", nil)
+			attachLink(c.ps, "one")
+			c.ps.sessionTasks["mine"] = 42
+			p := bash("r", "x")
+			p.ToolName = tc.tool
+			c.ask(tc.session, p)
+			if got := c.rowStatuses(); (got == "auto_allowed") != tc.asked {
+				t.Errorf("rows say %q, asked want %v", got, tc.asked)
+			}
+		})
+	}
+}
+
+// failsOnceThen has the reads answer: open, one failure, then rejected.
+func failsOnceThen(ps *WorkspaceServer) {
+	var reads atomic.Int32
+	ps.SetTaken(func(context.Context, int64) (int64, string, error) {
+		switch reads.Add(1) {
+		case 1:
+			return 0, "", nil
+		case 2:
+			return 0, "", errors.New("away")
+		}
+		return 9, "rejected", nil
+	})
+}
+
+// A close on another server marked no card, and the read after posting it
+// failed: the answer is checked again as it is given.
+func TestAnAllowIsNotGivenForATaskTakenUnseen(t *testing.T) {
+	ctx := context.Background()
+	t.Run("an approval", func(t *testing.T) {
+		c := newCards(t)
+		failsOnceThen(c.ps)
+		one := attachLink(c.ps, "one")
+		c.ask("one", bash("r", "ls"))
+		c.want(t, 42, "pending")
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); err == nil {
+			t.Error("the approval was taken")
+		}
+		wantSent(t, one, "r=deny")
+	})
+	t.Run("an approval while the task cannot be read", func(t *testing.T) {
+		c := newCards(t)
+		var down atomic.Bool
+		c.ps.SetTaken(func(context.Context, int64) (int64, string, error) {
+			if down.Load() {
+				return 0, "", errors.New("away")
+			}
+			return 0, "", nil
+		})
+		one := attachLink(c.ps, "one")
+		c.ask("one", bash("r", "ls"))
+		down.Store(true)
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); err == nil {
+			t.Error("the approval was taken")
+		}
+		wantSent(t, one)
+		down.Store(false)
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); err != nil {
+			t.Error(err)
+		}
+		wantSent(t, one, "r=allow")
+	})
+	for name, down := range map[string]bool{"a question": false, "a question while the task cannot be read": true} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t)
+			var unread atomic.Bool
+			if down {
+				c.ps.SetTaken(func(context.Context, int64) (int64, string, error) {
+					if unread.Load() {
+						return 0, "", errors.New("away")
+					}
+					return 0, "", nil
+				})
+			} else {
+				failsOnceThen(c.ps)
+			}
+			got := make(chan elicitationResponse, 1)
+			go func() {
+				resp, _ := c.ps.askHuman(ctx, 42, "run it?", map[string]any{}, 5*time.Second)
+				got <- resp
+			}()
+			var id string
+			for end := time.Now().Add(5 * time.Second); id == "" && time.Now().Before(end); time.Sleep(time.Millisecond) {
+				c.ps.elicitationsMu.Lock()
+				for requestID := range c.ps.questions {
+					id = requestID
+				}
+				c.ps.elicitationsMu.Unlock()
+			}
+			unread.Store(down)
+			if err := c.ps.RespondToElicitation(id, "accept", nil); err == nil {
+				t.Error("the answer was taken")
+			}
+			if down {
+				unread.Store(false)
+				if err := c.ps.RespondToElicitation(id, "decline", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if resp := <-got; resp.Action == "accept" {
+				t.Errorf("answered %+v", resp)
+			}
+		})
+	}
+}
+
+// A message written as the turn is being ended is not the ended turn's.
+func TestEndingATakenTurnDropsNoMessage(t *testing.T) {
+	c := newCards(t)
+	takes(c.ps, "rejected", nil)
+	waits := &droppedWaiting{}
+	c.ps.SetWaitingMessages(waits)
+	one := attachLink(c.ps, "one")
+	one.hasTask = map[int64]bool{42: true}
+	c.ps.EndTakenTurn(context.Background(), 42)
+	wantStops(t, one, 42)
+	if waits.drops != 0 {
+		t.Errorf("dropped %d times", waits.drops)
+	}
+}
+
+type droppedWaiting struct {
+	WaitingMessages
+	drops int
+}
+
+func (d *droppedWaiting) Drop(context.Context, int64) error { d.drops++; return nil }
+
+// A refusal an archive made waits for a client that lost its stream.
+func TestAnArchivesRefusalOutlastsADroppedStream(t *testing.T) {
+	ctx := context.Background()
+	c := newCards(t)
+	c.ps.sessionTasks["gone"] = 42
+	c.ask("gone", bash("r", "ls"))
+	c.want(t, 42, "pending")
+	c.ps.EndWorkspaceTurns(ctx)
+	if n := len(c.ps.outstandingCalls(42)); n != 1 {
+		t.Fatalf("%d calls held for the agent, want 1", n)
+	}
+	one := attachLink(c.ps, "one")
+	c.ask("one", bash("r", "ls"))
+	wantSent(t, one, "r=deny")
+}
+
+// Archived, then out of the archive before the cleanup ran: what runs now was
+// started since.
+func TestAnArchiveUndoneStopsNothing(t *testing.T) {
+	c := newCards(t)
+	c.ps.SetArchivedCheck(func(context.Context) (bool, time.Time, error) { return false, time.Now(), nil })
+	one := attachLink(c.ps, "one")
+	one.queued = []int64{42}
+	c.ps.EndWorkspaceTurns(context.Background())
+	wantStops(t, one)
+}
+
+// A task closed between being listed and being offered is not offered.
+func TestATaskClosedSinceItWasListedIsNotOffered(t *testing.T) {
+	ps := pushServer(t)
+	ps.lastUpdateCheckAt = time.Now()
+	link := attachLink(ps, "acp1:a")
+	link.free = 1
+	listed := entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"}
+	ps.getTaskRow = func(context.Context, int64) (entity.Task, error) {
+		return entity.Task{ID: 7, Status: "rejected"}, nil
+	}
+	if got := ps.pollOnce(pendingTaskRepo(listed)); got != 0 {
+		t.Errorf("offered %d", got)
+	}
+	if tasks, _, _ := link.recorded(); len(tasks) != 0 {
+		t.Errorf("delivered %v", tasks)
+	}
 }

@@ -1590,6 +1590,14 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		if whole {
 			ctx = agentlink.WithTaskOffer(ctx, followUps+nextTask.Body)
 		}
+		// Closed or taken up since it was listed: offered now, it would start a
+		// turn that nothing ends.
+		ps.awaitEnding()
+		if ps.getTaskRow != nil {
+			if now, err := ps.getTaskRow(ctx, nextTask.ID); err == nil && now.Status != "notstarted" {
+				return 0
+			}
+		}
 		ps.SendChannelNotification(ctx, nextTask.ID, msg+step, nextTask.Attachments...)
 		return nextTask.ID
 	}
@@ -2388,6 +2396,15 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 		if errors.Is(err, entity.ErrNotFound) {
 			// Deleted, or moved: only a moved one still has its card.
 			closed = cmp.Or(ps.closedAtWrite(context.Background(), q.taskID, q.cardID, map[string]any{}), taskMovedAway)
+		}
+		// As for an approval: a close on another server may have marked nothing.
+		if closed == "" {
+			switch closing, status := ps.takenBy(context.Background(), q.taskID); {
+			case closing < 0:
+				return errAnswerNotSaved
+			case closing > 0:
+				closed = status
+			}
 		}
 		if closed != "" {
 			ps.endQuestion(requestID, closed)

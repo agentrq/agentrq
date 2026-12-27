@@ -237,20 +237,15 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 	if m.Status == status {
 		return m, nil
 	}
-	// A task a person closed is theirs to reopen: moved by its agent, it would
-	// no longer read as taken from it.
-	if m.Status == "completed" || m.Status == "rejected" {
-		closing, was, err := c.Taken(ctx, taskID)
-		if err != nil {
-			return model.Task{}, err
-		}
-		if closing != 0 {
-			return model.Task{}, fmt.Errorf("the user %s this task, so only they can reopen it, as they do by writing in it", was)
-		}
-	}
 	m.Status = status
 
-	updated, err := c.Repo.UpdateTask(ctx, m, "Status")
+	updated, err := c.Repo.UpdateTaskByAgent(ctx, m, "Status")
+	// A task a person closed is theirs to reopen: moved by its agent, it would
+	// no longer read as taken from it.
+	var closed *base.TaskClosedError
+	if errors.As(err, &closed) {
+		return model.Task{}, fmt.Errorf("the user %s this task, so only they can reopen it, as they do by writing in it", closed.Status)
+	}
 	if err != nil {
 		return updated, err
 	}

@@ -481,8 +481,9 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	}
 	// Before any rule or allow-all. This server's own tools stay as they are:
 	// refused, an agent could not take up its next task.
+	session, _ := ps.waitsOn(call)
 	closing, status := ps.takenBy(ctx, taskID)
-	if closing > 0 && !ps.ownTool(p) {
+	if closing > 0 && !ps.ownTool(session, p) {
 		ps.placeCall(call, taskID, 0)
 		ps.refuseTaken(ctx, call, taskID, status)
 		return false
@@ -521,7 +522,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		ps.placeCall(call, taskID, cardID)
 	}
 	// Closed on another server since it was read: that close found no card.
-	if closing, status := ps.takenBy(ctx, taskID); closing > 0 && !ps.ownTool(p) {
+	if closing, status := ps.takenBy(ctx, taskID); closing > 0 && !ps.ownTool(session, p) {
 		if cardID != 0 {
 			_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", "taskClosed": status})
 		}
@@ -603,8 +604,9 @@ func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCal
 		}
 		// Read after the count: a close since then changes it, and the allow is
 		// not given.
+		session, _ := ps.waitsOn(call)
 		switch closing, status := ps.takenBy(ctx, taskID); {
-		case closing > 0 && !ps.ownTool(call.p):
+		case closing > 0 && !ps.ownTool(session, call.p):
 			ps.refuseTaken(ctx, call, taskID, status)
 			return
 		case closing < 0:
@@ -703,6 +705,15 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 	taskID, cardID := ps.cardPlace(call)
 	if permits(call.answer.Behavior) {
 		archived, err := ps.archivedSince(ctx, call, call.answeredAt)
+		// A close on another server, while its card was on the way up and the
+		// read after it failed, marked nothing: asked once more as it is given.
+		var closing int64
+		var closedAs string
+		if session, _ := ps.waitsOn(call); err == nil && !archived && !ps.ownTool(session, call.p) {
+			if closing, closedAs = ps.takenBy(ctx, taskID); closing < 0 {
+				err = errTakenUnread
+			}
+		}
 		if err != nil && cardID != 0 {
 			call.unsaved = true
 			return "", false
@@ -711,6 +722,8 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 			lost = taskUnread
 		} else if archived {
 			lost = taskArchived
+		} else if closing > 0 {
+			lost = closedAs
 		}
 		if lost != "" {
 			call.answer = entity.PermissionVerdict{Behavior: "deny"}
@@ -1190,6 +1203,9 @@ func (ps *WorkspaceServer) closedBy(ctx context.Context, v entity.PermissionVerd
 // taskClosedSince is what became of a task that was closed since a rule allowed
 // a command, open again or not.
 const taskClosedSince = "closed"
+
+// errTakenUnread is takenBy's failure, for an answer that waits on it.
+var errTakenUnread = errors.New("could not read whether the task was taken from its agent")
 
 // errAnswerNotSaved refuses an answer that could not be written on its card.
 const errAnswerNotSaved = entity.ErrAnswerNotSaved
