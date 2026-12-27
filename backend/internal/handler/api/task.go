@@ -869,7 +869,7 @@ func (h *handler) sseEvents() fiber.Handler {
 		authCtx, cancelAuth := newContext(c)
 		defer cancelAuth()
 		if ok, err := h.crud.CheckWorkspaceAccess(authCtx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		ch := h.bus.Subscribe(workspaceID, userID)
@@ -1051,7 +1051,7 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)
@@ -1107,7 +1107,7 @@ func (h *handler) stopTask() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
@@ -1157,7 +1157,7 @@ func (h *handler) respondToElicitation() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return notChecked(c, err, "forbidden")
 		}
 
 		srv := h.mcpManager.Get(workspaceID, userID)

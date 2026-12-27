@@ -26,6 +26,7 @@ import (
 
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
@@ -340,7 +341,9 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 	userID := claims.Subject
 	ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID)
 	if err != nil {
-		sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
+		// Nobody was refused: a client that is stops trying.
+		status, msg := mapper.FromErrorToStatus(err)
+		sendJSONRPCError(w, msg, jsonrpc.CodeInternalError, status)
 		return
 	}
 	if !ok {

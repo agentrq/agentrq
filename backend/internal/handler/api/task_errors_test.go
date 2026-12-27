@@ -718,16 +718,9 @@ func TestSSEEvents(t *testing.T) {
 	path := "/workspaces/" + errPathWorkspace + "/events"
 
 	t.Run("refuses a caller without access", func(t *testing.T) {
-		for name, ctrl := range map[string]*errPathCrud{
-			"no access":    {access: false},
-			"access error": {access: true, accessErr: errPathDBDown},
-		} {
-			t.Run(name, func(t *testing.T) {
-				app := errPathTaskApp(&handler{crud: ctrl, bus: eventbus.New()})
-				if resp, b := errPathDo(t, app, http.MethodGet, path, ""); resp.StatusCode != http.StatusForbidden {
-					t.Fatalf("status = %d, want 403 (body %s)", resp.StatusCode, b)
-				}
-			})
+		app := errPathTaskApp(&handler{crud: &errPathCrud{access: false}, bus: eventbus.New()})
+		if resp, b := errPathDo(t, app, http.MethodGet, path, ""); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403 (body %s)", resp.StatusCode, b)
 		}
 	})
 

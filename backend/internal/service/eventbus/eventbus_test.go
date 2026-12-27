@@ -185,3 +185,22 @@ func TestCloseUserEndsTheirStreamsAlone(t *testing.T) {
 		t.Errorf("another user's streams got %d and %d events, want one each", len(other), len(beside))
 	}
 }
+
+// Every stream hears a broadcast, whoever's, and it takes no room a stored
+// event needs.
+func TestBroadcast(t *testing.T) {
+	bus := New()
+	streams := []chan []byte{bus.Subscribe(7, "u1"), bus.Subscribe(0, "u1"), bus.Subscribe(0, "u2")}
+	bus.Broadcast(Event{Type: "x", Payload: func() {}}) // cannot be written
+	for range 100 {
+		bus.Broadcast(Event{Type: "server.databaseAway"})
+	}
+	for i, ch := range streams {
+		if len(ch) != cap(ch)/2 {
+			t.Fatalf("stream %d holds %d of %d", i, len(ch), cap(ch))
+		}
+		if got, want := string(<-ch), "data: {\"type\":\"server.databaseAway\",\"payload\":null}\n\n"; got != want {
+			t.Errorf("stream %d heard %q", i, got)
+		}
+	}
+}

@@ -24,6 +24,9 @@ const (
 	pingTimeout = 2 * time.Second
 )
 
+// watchInterval is how often WatchDatabase asks. A test may shorten it.
+var watchInterval = 10 * time.Second
+
 // Handler serves LivePath and ReadyPath.
 //
 // Liveness checks nothing but the process: restarting an instance because its
@@ -45,6 +48,35 @@ func New(ping func(ctx context.Context) error) *Handler {
 // while waiting reports true. Call it before the handler serves.
 func (h *Handler) WaitWhile(waiting func() bool) {
 	h.waiting = waiting
+}
+
+// WatchDatabase asks for the database until ctx ends, and calls away each time
+// it is not there, from the second time in a row on: one slow answer is none.
+func (h *Handler) WatchDatabase(ctx context.Context, away func()) {
+	ticker := time.NewTicker(watchInterval)
+	defer ticker.Stop()
+	for missed := 0; ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if h.reachable(ctx) {
+			missed = 0
+		} else if missed++; missed > 1 && ctx.Err() == nil {
+			away()
+		}
+	}
+}
+
+// reachable reports whether the database answers, and may be used.
+func (h *Handler) reachable(ctx context.Context) bool {
+	if h.waiting != nil && h.waiting() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, pingTimeout)
+	defer cancel()
+	return h.ping(ctx) == nil
 }
 
 // Drain makes every readiness probe from now on fail.

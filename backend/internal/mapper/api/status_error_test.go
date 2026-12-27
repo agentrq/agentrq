@@ -5,6 +5,8 @@
 package api
 
 import (
+	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"net/http"
 	"testing"
@@ -24,6 +26,23 @@ func TestARefusedStatusChangeSaysWhy(t *testing.T) {
 	} {
 		if code, msg := FromErrorToStatus(tc.err); code != tc.code || msg != tc.msg {
 			t.Errorf("%v: %d %q", tc.err, code, msg)
+		}
+	}
+}
+
+// A database that cannot be reached is an outage, named so that a page can
+// tell; any other error of its own stays a plain failure.
+func TestADatabaseThatIsAwayIsAnOutage(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("read: %w", driver.ErrBadConn), `{"error":{"message":"The server could not reach its database. Try again in a moment.","code":503,"reason":"databaseAway"}}`},
+		{fmt.Errorf("read: %w", sql.ErrTxDone), `{"error":{"message":"internal server error","code":500}}`},
+		{&entity.LaunchError{Kind: entity.ErrLaunchUnavailable, Message: "no machines"}, `{"error":{"message":"no machines","code":503}}`},
+	} {
+		if got, _ := FromErrorToHTTPResponse(tc.err); string(got) != tc.want {
+			t.Errorf("%v: %s", tc.err, got)
 		}
 	}
 }
