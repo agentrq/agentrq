@@ -20,7 +20,7 @@
  */
 
 /** Where to ask about Pro. */
-export const PRO_EMAIL = 'hi@agentrq.com';
+export const PRO_EMAIL = 'license@agentrq.com';
 
 /** The words of the link that asks about Pro. */
 export const PRO_ASK_LABEL = 'Ask about AgentRQ Pro';
