@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -98,6 +100,7 @@ type capturedVerdict struct {
 type mockMCP struct {
 	capturedVerdict *capturedVerdict
 	pushed          string
+	messages        []int64
 	// notes are what AgentTaskBody appends, as the workspace's server does;
 	// handedOver is the task it was last asked for, with its note id.
 	notes      string
@@ -118,7 +121,7 @@ func (m *mockMCP) SendPermissionVerdict(ctx context.Context, workspaceID int64, 
 }
 
 func (m *mockMCP) SendChannelNotification(ctx context.Context, workspaceID int64, userID string, taskID int64, content string, attachments ...entity.Attachment) {
-	m.pushed = content
+	m.pushed, m.messages = content, agentlink.MessagesOf(ctx)
 }
 
 type mockTokenSvc struct {
@@ -501,7 +504,7 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 	crud := &mockCRUD{
 		replyToTaskFunc: func(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
 			capturedReq = req
-			return &entity.ReplyToTaskResponse{}, nil
+			return &entity.ReplyToTaskResponse{MessageID: 101}, nil
 		},
 	}
 
@@ -587,6 +590,9 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 	}
 	if string(decodedBytes) != fileContent {
 		t.Errorf("expected file content %q, got %q", fileContent, string(decodedBytes))
+	}
+	if !slices.Equal(mcp.messages, []int64{101}) {
+		t.Errorf("the push names messages %v, want 101", mcp.messages)
 	}
 }
 

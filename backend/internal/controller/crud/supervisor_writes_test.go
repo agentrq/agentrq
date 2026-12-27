@@ -200,3 +200,35 @@ func TestListTaskChanges_ExcludeSelfErrors(t *testing.T) {
 		}
 	})
 }
+
+// What the supervisor replies or responds is not pushed, so it does not wait
+// for the agent; its followUp is, and does.
+func TestOnlyTheSupervisorsFollowUpWaitsForTheAgent(t *testing.T) {
+	for name, want := range map[string]bool{"reply": false, "respond": false, "followUp": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestController(t)
+			task := model.Task{ID: 10, WorkspaceID: 1, Status: "ongoing", Assignee: "agent"}
+			var posted model.Message
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), gomock.Any(), testUserID).Return(activeWorkspace(), nil).AnyTimes()
+			e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return(supervisorWorkspaces, nil)
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil).AnyTimes()
+			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any()).Return(task, nil).AnyTimes()
+			e.idgen.EXPECT().NextID().Return(int64(101))
+			e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Message) error {
+				posted = m
+				return nil
+			}).AnyTimes()
+			e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Message, _ model.Task, _ ...string) (model.Task, error) {
+				posted = m
+				return task, nil
+			}).AnyTimes()
+			if err := supervisorWrites()[name].call(e, true); err != nil {
+				t.Fatal(err)
+			}
+			if posted.ID != 101 || posted.WaitsForAgent != want {
+				t.Errorf("posted %+v, waits for the agent: want %v", posted, want)
+			}
+		})
+	}
+}
