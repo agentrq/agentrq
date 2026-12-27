@@ -15,8 +15,8 @@ import (
 // The whole server: such a path reaches no route.
 func TestAPathTheRouterWouldReadAnotherWayIsRefused(t *testing.T) {
 	s := start(t, Options{})
-	get := func(path string) int {
-		r, err := http.ReadRequest(bufio.NewReader(strings.NewReader("GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n")))
+	send := func(line string) int {
+		r, err := http.ReadRequest(bufio.NewReader(strings.NewReader(line + " HTTP/1.1\r\nHost: localhost\r\n\r\n")))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -25,12 +25,12 @@ func TestAPathTheRouterWouldReadAnotherWayIsRefused(t *testing.T) {
 		s.ServeHTTP(w, r)
 		return w.Code
 	}
-	if got := get("/api/v1/workspaces"); got != http.StatusOK {
+	if got := send("GET /api/v1/workspaces"); got != http.StatusOK {
 		t.Fatalf("a plain path: %d", got)
 	}
-	for _, path := range []string{"/x/%2e%2e/api/v1/workspaces", "/%2e/api/v1/workspaces", "/api/v1/workspaces/.", "/api/v1/workspaces#"} {
-		if got := get(path); got != http.StatusBadRequest {
-			t.Errorf("%s: %d", path, got)
+	for _, line := range []string{"GET /x/%2e%2e/api/v1/workspaces", "GET /%2e/api/v1/workspaces", "GET /api/v1/workspaces/.", "GET /api/v1/workspaces#", "CONNECT //x/api/v1/workspaces", "CONNECT /api//v1/workspaces"} {
+		if got := send(line); got != http.StatusBadRequest {
+			t.Errorf("%s: %d", line, got)
 		}
 	}
 }

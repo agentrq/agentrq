@@ -9,13 +9,17 @@ import (
 	"strings"
 )
 
-const errPathTwoWays = `Bad path: send it without "." or ".." segments, and without "#"`
+const errPathTwoWays = `Bad request: send a path without "." or ".." segments and without "#", and not with CONNECT`
 
 // readsOneWay is whether every reader of r's path reads the same one. Fiber
 // resolves "." and ".." segments, percent-encoded ones too, and ends a path at
 // a "#"; net/http and what reads the path ahead of Fiber do neither. No client
 // sends such a path, so it is refused rather than rewritten.
 func readsOneWay(r *http.Request) bool {
+	// Nothing here takes a CONNECT, whose path is not read as another's is.
+	if r.Method == http.MethodConnect {
+		return false
+	}
 	if target, _, _ := strings.Cut(r.RequestURI, "?"); strings.Contains(target, "#") {
 		return false
 	}
