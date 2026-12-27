@@ -94,7 +94,7 @@ type (
 		// no agent will take up again.
 		CloseCutTurn(ctx context.Context, t agentlink.CutTurn, ended bool)
 		RespondToElicitation(requestID, action string, content map[string]any) error
-		HoldElicitationAnswer(ctx context.Context, taskID int64, requestID, action string, content map[string]any) bool
+		HoldElicitationAnswer(ctx context.Context, taskID int64, requestID, action string, content map[string]any) (bool, error)
 		UpdateArchivedAt(at *time.Time)
 		UpdateMetadata(name, description, icon string)
 		UpdateAutoAllowedTools(tools []string)

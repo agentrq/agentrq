@@ -849,6 +849,12 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 		if err := forkTasksMoved(tx, moved, forkID); err != nil {
 			return err
 		}
+		// Nothing of a moved task waits: the fork's agent is stopped.
+		for _, id := range moved {
+			if _, err := stopWaiting(tx, id); err != nil {
+				return err
+			}
+		}
 
 		// The columns a task move keeps in step (MoveTask, UpdateTask).
 		for _, m := range []any{&model.ToolCall{}, &model.SlackTaskThread{}, &model.TaskStateTransition{}, &model.TaskLatency{}} {
@@ -1749,14 +1755,24 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 			if err := taskMoved(tx, res, prev.WorkspaceID); err != nil {
 				return err
 			}
+			if res.ClosedCards, err = stopWaiting(tx, res.ID); err != nil {
+				return err
+			}
+			if len(res.ClosedCards) > 0 {
+				if err := syncNeedsInput(tx, res.ID); err != nil {
+					return err
+				}
+			}
 		}
 		if prev.Status == res.Status {
 			return nil
 		}
 		if isFinished(res.Status) {
-			if res.ClosedCards, err = closeWaitingCards(tx, res.ID, res.Status); err != nil {
+			finished, err := closeWaitingCards(tx, res.ID, res.Status)
+			if err != nil {
 				return err
 			}
+			res.ClosedCards = append(res.ClosedCards, finished...)
 		}
 		from, err := currentTaskState(tx, t.ID, prev.Status)
 		if err != nil {

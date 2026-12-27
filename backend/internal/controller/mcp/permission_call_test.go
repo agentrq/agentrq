@@ -38,6 +38,7 @@ type cards struct {
 func newCards(t *testing.T, allowed ...string) *cards {
 	c := &cards{msgs: map[int64][]entity.Message{42: nil, 43: nil}}
 	c.ps, c.rec = approvalServer(t, allowed)
+	c.ps.routed = true // as in cluster mode; a server alone is tested apart
 	c.ps.sessionTasks = map[string]int64{"one": 42, "two": 42}
 	c.ps.idgen = &fakeIDs{}
 	c.ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
@@ -305,8 +306,8 @@ func TestAnAnswerByRequestIDToATaskThatCannotBeRead(t *testing.T) {
 	}
 	wantSent(t, one)
 	c.readErr = entity.ErrNotFound
-	if err := c.ps.SendPermissionVerdict(ctx, byID(42, "r", "deny")); err != nil {
-		t.Errorf("got %v, want the agent of a deleted task answered", err)
+	if err := c.ps.SendPermissionVerdict(ctx, byID(42, "r", "allow")); !errors.Is(err, ErrTaskGone) {
+		t.Errorf("got %v, want the agent of a deleted task refused", err)
 	}
 	wantSent(t, one, "r=deny")
 }
@@ -602,6 +603,7 @@ func TestACardWaitedOnInAnotherWorkspaceStays(t *testing.T) {
 	to.msgs = from.msgs
 	servers := map[int64]*WorkspaceServer{1: from.ps, 2: to.ps}
 	m := NewManager(func(id int64, _ string) *WorkspaceServer { return servers[id] })
+	m.SetRouted()
 	m.Get(1, "u")
 	m.Get(2, "u")
 	m.Get(3, "u") // one that could not be made

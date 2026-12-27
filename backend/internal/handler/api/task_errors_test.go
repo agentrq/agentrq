@@ -605,7 +605,7 @@ func TestSendPermissionVerdict_ErrorPaths(t *testing.T) {
 		{"an id more than one card has", `{"requestId":"r1","behavior":"allow"}`,
 			verdictServer{&fakeWorkspaceServer{}, mcpctrl.ErrAnswerOnCard}, http.StatusConflict},
 		{"a task that is no longer here", `{"requestId":"r1","behavior":"allow"}`,
-			verdictServer{&fakeWorkspaceServer{}, mcpctrl.ErrAnswerElsewhere}, http.StatusConflict},
+			verdictServer{&fakeWorkspaceServer{}, mcpctrl.ErrTaskGone}, http.StatusConflict},
 		{"a request refused as its task closed", `{"requestId":"r1","behavior":"allow"}`,
 			verdictServer{&fakeWorkspaceServer{}, entity.AnswerRefusal("This request was refused.")}, http.StatusConflict},
 		{"a card named by no id", `{"messageId":"?","requestId":"r1","behavior":"allow"}`, &fakeWorkspaceServer{}, http.StatusBadRequest},

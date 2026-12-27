@@ -15,7 +15,9 @@ import (
 )
 
 // A completed or rejected task stays so until a person reopens it: it is not
-// approved or rejected again, and nothing of it waits for an answer.
+// approved or rejected again, and nothing of it waits for an answer. Nor does
+// anything of a task moved to another workspace: what waited was asked by the
+// agent of the one it left.
 
 // TaskClosedError refuses a decision on a task that is completed or rejected
 // already.
@@ -52,11 +54,26 @@ func waitingCardClause(tx *gorm.DB) string {
 	return sqliteWaitingCard
 }
 
-// closeWaitingCards turns the cards of a task that still wait into refused
-// permissions and cancelled questions, marked with the status that closed
-// them, and returns their ids. It runs in the transaction that closes the task, so that nothing
-// reads the task as closed and a card of it as waiting.
-func closeWaitingCards(tx *gorm.DB, taskID int64, status string) ([]int64, error) {
+// cardMovedAway is what a card says closed it when its task was moved.
+const cardMovedAway = "moved"
+
+// stopWaiting ends what of a task waits as the task is moved away, in the
+// move's transaction: its cards, whose ids it returns, and the tool calls that
+// say they wait for the person, whichever server asked.
+func stopWaiting(tx *gorm.DB, taskID int64) ([]int64, error) {
+	closed, err := closeWaitingCards(tx, taskID, cardMovedAway)
+	if err != nil {
+		return nil, err
+	}
+	return closed, tx.Model(&model.ToolCall{}).Where("task_id = ? AND status = ?", taskID, "pending").
+		Update("status", "cancelled").Error
+}
+
+// closeWaitingCards turns the cards of a task that still wait into refused or
+// cancelled ones, marked with why, and returns their ids: why is the status
+// that finished the task, or cardMovedAway. It runs in the transaction that
+// makes that change, so that nothing reads the change and a card as waiting.
+func closeWaitingCards(tx *gorm.DB, taskID int64, why string) ([]int64, error) {
 	var cards []model.Message
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "metadata").
 		Where("task_id = ?", taskID).Where(waitingCardClause(tx)).Order("id").Find(&cards).Error; err != nil {
@@ -68,9 +85,12 @@ func closeWaitingCards(tx *gorm.DB, taskID int64, status string) ([]int64, error
 		if err := json.Unmarshal(card.Metadata, &metadata); err != nil {
 			return nil, err
 		}
-		metadata["status"], metadata["taskClosed"] = "deny", status
-		if metadata["type"] == "elicitation_request" {
+		metadata["status"], metadata["taskClosed"] = "deny", why
+		switch {
+		case metadata["type"] == "elicitation_request":
 			metadata["status"] = "cancel"
+		case why == cardMovedAway:
+			metadata["status"] = "cancelled"
 		}
 		b, err := json.Marshal(metadata)
 		if err != nil {

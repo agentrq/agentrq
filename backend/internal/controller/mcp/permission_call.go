@@ -36,6 +36,9 @@ type permissionCall struct {
 	// refused says that answer is the server's no to a request nobody was
 	// shown: asked again, it is put to the person instead.
 	refused bool
+	// stopped says that the call's task was moved or deleted: nothing more is
+	// written on its card.
+	stopped bool
 
 	// Under the server's callsMu.
 	taskID  int64
@@ -381,10 +384,20 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		})
 		ps.placeCall(call, taskID, cardID)
 	}
-	// Its task may have closed as the card was posted, or found: that close
+	// Its task may have closed or moved as the card was posted, or found: that
 	// found no request waiting on the card.
-	if row, err := ps.taskRow(ctx, taskID); err == nil && isClosed(row) {
-		if _, settled := ps.settleFromCard(ctx, call); settled {
+	row, err := ps.taskRow(ctx, taskID)
+	if cardID == 0 && errors.Is(err, entity.ErrNotFound) {
+		// The task left before the card: nobody was asked, and nobody will be.
+		call.stopped = true
+		ps.refuseCall(ctx, call)
+		return false
+	}
+	if err == nil && isClosed(row) || errors.Is(err, entity.ErrNotFound) {
+		if closed, settled := ps.settleFromCard(ctx, call); settled {
+			if closed == taskMovedAway { // the move's write did not see this card
+				ps.closedAtWrite(ctx, taskID, cardID, map[string]any{"status": "cancelled", "taskClosed": closed})
+			}
 			return false
 		}
 	}
@@ -464,8 +477,9 @@ func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall)
 	}
 	taskID, _ := ps.cardPlace(call)
 	// A turn on its way to another connection, maybe on another server, reads
-	// the answer off the card.
-	held := !ok && nativeRequest(call.p.RequestID) && ps.turnMoves(ctx, taskID)
+	// the answer off the card. Without cluster mode it may be running on a
+	// server that never does, so the card stays as it is.
+	held := !ok && ps.routed && nativeRequest(call.p.RequestID) && ps.turnMoves(ctx, taskID)
 	if !ok && !held {
 		zlog.Warn().Str("request_id", call.p.RequestID).Str("behavior", behavior).
 			Msg("permission verdict could not be delivered; holding it for the agent's next connection")
@@ -489,7 +503,7 @@ func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall)
 // whose agent is yet to take it.
 func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCall, held bool) {
 	taskID, cardID := ps.cardPlace(call)
-	if cardID == 0 || ps.updateMessageMetadata == nil {
+	if cardID == 0 || ps.updateMessageMetadata == nil || call.stopped {
 		return
 	}
 	update := map[string]any{"status": call.answer.Behavior}
@@ -636,14 +650,19 @@ func (ps *WorkspaceServer) settleFromCard(ctx context.Context, call *permissionC
 		return "", false
 	}
 	t, err := ps.getTask(ctx, taskID)
-	// Not found here is a moved task, whose card can still be written, or one
-	// deleted, perhaps on another server, unheard here.
-	if errors.Is(err, entity.ErrNotFound) && errors.Is(ps.patchMessage(ctx, taskID, cardID, map[string]any{}), entity.ErrNotFound) {
+	if errors.Is(err, entity.ErrNotFound) {
+		// Not found here is a moved task, whose card can still be written, or
+		// one deleted, perhaps on another server, unheard here.
+		if errors.Is(ps.patchMessage(ctx, taskID, cardID, map[string]any{}), entity.ErrNotFound) {
+			ps.refuseCall(ctx, call)
+			return "deleted", true
+		}
+		call.stopped = true
 		ps.refuseCall(ctx, call)
-		return "deleted", true
+		return taskMovedAway, true
 	}
 	if err != nil {
-		return "", false // moved, or not readable: what is held here is all there is
+		return "", false // not readable: what is held here is all there is
 	}
 	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
 	if i < 0 {
@@ -651,6 +670,7 @@ func (ps *WorkspaceServer) settleFromCard(ctx context.Context, call *permissionC
 	}
 	c := cardOf(t.Messages[i])
 	if c.closedByTask() {
+		call.stopped = c.stopped()
 		ps.refuseCall(ctx, call)
 		return c.TaskClosed, true
 	}
@@ -661,22 +681,33 @@ func (ps *WorkspaceServer) settleFromCard(ctx context.Context, call *permissionC
 	return "", true
 }
 
-// refuseCall answers a call with no, as its task was closed or deleted: never
-// an allow, not even one given before and yet to be delivered. An agent that is
-// not reachable is told when it asks again. The caller has the call's lock.
+// refuseCall answers a call with no, as its task was closed, moved or deleted:
+// never an allow, not even one given before and yet to be delivered. An agent
+// that is not reachable is told when it asks again. The caller has the call's
+// lock.
 func (ps *WorkspaceServer) refuseCall(ctx context.Context, call *permissionCall) {
 	call.answer, call.refused = entity.PermissionVerdict{Behavior: "deny"}, false
 	if call.row != 0 {
-		ps.markRow(ctx, call.row, "denied")
+		ps.markRow(ctx, call.row, call.refusedRow())
 	}
 	_ = ps.giveAnswer(ctx, call)
 }
 
+// refusedRow is what the tool call row of a refused call says, as its card.
+func (c *permissionCall) refusedRow() string {
+	if c.stopped {
+		return "cancelled"
+	}
+	return "denied"
+}
+
 // refuseIfOpen is refuseCall for a call the caller does not hold.
-func (ps *WorkspaceServer) refuseIfOpen(ctx context.Context, call *permissionCall) {
+func (ps *WorkspaceServer) refuseIfOpen(ctx context.Context, call *permissionCall, stopped bool) {
 	call.lock(nil)
 	defer call.unlock()
 	if call.end == callOpen {
+		// One a move stopped stays so, whatever refuses it again.
+		call.stopped = call.stopped || stopped
 		ps.refuseCall(ctx, call)
 	}
 }
@@ -768,14 +799,24 @@ func (ps *WorkspaceServer) settleKept(ctx context.Context, call *permissionCall)
 // more than one card for. It is shown to the person as it is.
 const ErrAnswerOnCard entity.AnswerRefusal = "This task has more than one request with this id, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
 
-// ErrAnswerElsewhere refuses an answer that names only a request id and a task
-// that is not in the workspace and has no such request: another task's request
-// with the id is not the one the person saw. It is shown to the person as it is.
-const ErrAnswerElsewhere entity.AnswerRefusal = "This task is no longer in this workspace, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
+// ErrTaskGone refuses an answer to a request of a task that was moved or
+// deleted, which stopped it. It is shown to the person as it is.
+const ErrTaskGone entity.AnswerRefusal = "This request was stopped because its task was moved or deleted, so your answer was not used."
+
+// ErrNotHeld refuses an answer to a waiting request that this server does not
+// hold, outside cluster mode: another server may, so its card is left as it
+// is. It is shown to the person as it is.
+const ErrNotHeld entity.AnswerRefusal = "Your answer did not reach the agent: try again where it is connected, or ask it again."
+
+// taskMovedAway is what a card says closed it when its task was moved.
+const taskMovedAway = "moved"
 
 // errTaskClosed refuses an answer to a request that closing its task, to
-// status, already refused. It is shown to the person as it is.
+// status, or moving it, already refused. It is shown to the person as it is.
 func errTaskClosed(status string) error {
+	if status == taskMovedAway {
+		return ErrTaskGone
+	}
 	return entity.AnswerRefusal("This request was refused because its task was " + status + ", so your answer was not used.")
 }
 
@@ -807,8 +848,31 @@ func errExpired(v entity.PermissionVerdict) error {
 	return fmt.Errorf("%w: %s", errNobodyWaits, v.RequestID)
 }
 
+// notHeld is the refusal of an answer this server has no request for, outside
+// cluster mode: ErrNotHeld while the card still waits, nil for one that does
+// not.
+func (ps *WorkspaceServer) notHeld(ctx context.Context, v entity.PermissionVerdict) error {
+	if v.TaskID == 0 {
+		return nil
+	}
+	t, err := ps.getTask(ctx, v.TaskID)
+	if err != nil {
+		return fmt.Errorf("could not read the card of a verdict: %w", err)
+	}
+	for _, m := range slices.Backward(oldestFirst(t)) {
+		if c := cardOf(m); c.Type == messageTypePermission && (m.ID == v.CardID || v.CardID == 0 && c.RequestID == v.RequestID) {
+			if c.Status == "pending" {
+				return ErrNotHeld
+			}
+			break
+		}
+	}
+	return nil
+}
+
 // closeAnsweredCard closes the card a refused answer was for: nobody waits on
-// it, and left pending it would ask the person for good.
+// it, and left pending it would ask the person for good. Only in cluster mode,
+// where every answer reaches the server that holds the request.
 func (ps *WorkspaceServer) closeAnsweredCard(ctx context.Context, v entity.PermissionVerdict) {
 	ps.closeLeftCards(ctx, v.TaskID, func(m entity.Message, c cardMetadata) bool {
 		if v.CardID != 0 && m.ID != v.CardID || v.CardID == 0 && c.RequestID != v.RequestID {
@@ -916,7 +980,7 @@ func (ps *WorkspaceServer) callByRequestID(ctx context.Context, v entity.Permiss
 		if taskID != 0 {
 			_, err := ps.taskRow(ctx, taskID)
 			if errors.Is(err, entity.ErrNotFound) {
-				return nil, ErrAnswerElsewhere
+				return nil, ErrTaskGone
 			}
 			if err != nil {
 				return nil, fmt.Errorf("could not read a verdict's task: %w", err)

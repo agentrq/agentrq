@@ -782,6 +782,9 @@ func New(cfg Config) (*App, error) {
 		srv.StartPing()
 		return srv
 	})
+	if cfg.Cluster.Enabled {
+		mcpManager.SetRouted()
+	}
 
 	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
 

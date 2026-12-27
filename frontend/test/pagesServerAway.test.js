@@ -645,7 +645,7 @@ describe('an answer', () => {
   it('says a task is gone, and asks no more', async () => {
     api.getTask.mockRejectedValueOnce(Object.assign(new Error('Failed'), { status: 404 }))
     await open('task', PAGES.task.at)
-    expect(el.textContent).toContain('This task does not exist, or it was deleted.')
+    expect(el.textContent).toContain('This task does not exist, or it was deleted or moved.')
     await pass(60000)
     expect(api.getTask).toHaveBeenCalledTimes(1)
     route.params = { id: 'w1', taskId: 't1b' }
