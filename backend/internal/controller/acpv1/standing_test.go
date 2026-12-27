@@ -193,7 +193,7 @@ func TestAnAnswerWhoseRequestWasWithdrawn(t *testing.T) {
 	rec := &recorder{}
 	e := &engineV1{ws: rec, linkID: "acp1:x", ctx: context.Background()}
 	e.elicited(agentlink.Answer{Action: "accept", ID: "q1"}).(standing).left()
-	e.answered(nil, "r1", requestPermissionRequest{}, permissionOutcome{}).left()
+	e.answered(nil, "r1", requestPermissionRequest{}, "", permissionOutcome{}).left()
 	if want := []string{"q1", "r1"}; !slices.Equal(rec.leftRequests, want) {
 		t.Fatalf("told of %q, want %q", rec.leftRequests, want)
 	}

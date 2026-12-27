@@ -179,7 +179,7 @@ func (s Sessions) TurnCalls(ctx context.Context, t agentlink.CutTurn) (map[strin
 	rows, err := s.c.Repo.ListTurnToolCalls(ctx, t.TaskID, s.c.workspaceID, t.Since().UTC())
 	calls := make(map[string][]agentlink.TakenCall, len(rows))
 	for _, r := range rows {
-		calls[r.CallID] = append(calls[r.CallID], agentlink.TakenCall{Row: r.ID, Status: r.Status})
+		calls[r.CallID] = append(calls[r.CallID], agentlink.TakenCall{Row: r.ID, Status: r.Status, ToolName: r.ToolName, Description: r.Description, InputPreview: r.InputPreview})
 	}
 	return calls, err
 }

@@ -25,8 +25,10 @@ type panoSweeper interface {
 // startPanoSweep deletes expired Pano docs every interval, plus up to
 // jitter, until ctx ends. Every backend instance runs it; a doc is deleted
 // once whichever gets there first.
-func startPanoSweep(ctx context.Context, p panoSweeper, every, jitter time.Duration) {
+func startPanoSweep(ctx context.Context, p panoSweeper, every, jitter time.Duration) <-chan struct{} {
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		timer := time.NewTimer(sweepWait(every, jitter))
 		defer timer.Stop()
 		for {
@@ -39,6 +41,7 @@ func startPanoSweep(ctx context.Context, p panoSweeper, every, jitter time.Durat
 			}
 		}
 	}()
+	return done
 }
 
 func sweepPano(ctx context.Context, p panoSweeper) {
