@@ -20,6 +20,7 @@ import (
 	crudctrl "github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type sendHeldCrud struct {
@@ -42,7 +43,7 @@ func askSignedIn(t *testing.T, h func() fiber.Handler, route, path, body string)
 	t.Helper()
 	app := fiber.New()
 	app.Post(route, func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(99).String(), monoflake.ID(100).String())
 		return h()(c)
 	})
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))

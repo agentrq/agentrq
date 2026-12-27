@@ -663,6 +663,7 @@ var idCases = map[string]idCase{
 	"POST /workspaces/:id/tasks/:taskID/fork":                     {uses: usesAccount, body: `{"messageId":"{E}"}`},
 	"POST /workspaces/:id/tasks/:taskID/handoff":                  {uses: usesAccount, body: `{"agent":"codex","text":"x"}`},
 	"POST /workspaces/:id/tasks/:taskID/permission":               {uses: usesAccount, body: `{"messageId":"{E}","requestId":"r","behavior":"allow"}`},
+	"POST /workspaces/:id/tasks/:taskID/messages/:messageID/send": {uses: usesAccount},
 	"POST /workspaces/:id/tasks/:taskID/reply":                    {uses: usesAccount, body: `{"reply":{"text":"x"}}`},
 	"POST /workspaces/:id/tasks/:taskID/respond":                  {uses: usesAccount, body: `{"response":{"action":"allow"}}`},
 	"POST /workspaces/:id/tasks/:taskID/stop":                     {uses: usesAccount},
