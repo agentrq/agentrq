@@ -618,6 +618,7 @@ describe('AdminConfigView', () => {
     await save()
     expect(q(el, 'config-error').textContent.trim()).toBe('SMTP, Host: it must be a host name.')
     expect(qa(el, 'field-error').map((e) => e.textContent)).toEqual(['It must be a host name.'])
+    expect(el.querySelectorAll('[role=alert]'), 'said aloud once').toHaveLength(1)
     expect(host.getAttribute('aria-invalid')).toBe('true')
     expect(host.getAttribute('aria-describedby').split(' ')).toContain(q(el, 'field-error').id)
     expect(document.activeElement).toBe(host)
