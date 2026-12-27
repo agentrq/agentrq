@@ -1113,25 +1113,20 @@ func (ps *WorkspaceServer) StartPing() {
 				return
 			case <-ticker.C:
 			}
-			ps.pingSessionsWithin(ttl, timeout)
+			ps.pingSessions(ttl, timeout)
 		}
 	}()
 }
 
-// pingSessions is one round of StartPing; ttl is streamlessSessionTTL.
+// pingSessions is one round of StartPing; ttl is streamlessSessionTTL, timeout
+// how long a client has to answer, read once there: see sessionPingTimeout.
 //
 // A session whose client never opened a push stream is not pinged: a ping
 // has no way to reach it, so it would fail at once and close a session its
 // client is still using, and that client's next call would be 404 for good.
 // Such a session goes only after ttl with no request, or when the workspace
 // holds more than maxStreamlessSessions of them.
-func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
-	ps.pingSessionsWithin(ttl, sessionPingTimeout)
-}
-
-// pingSessionsWithin is pingSessions with the time a client has to answer,
-// which StartPing reads once: its goroutine outlives a test that changes it.
-func (ps *WorkspaceServer) pingSessionsWithin(ttl, timeout time.Duration) {
+func (ps *WorkspaceServer) pingSessions(ttl, timeout time.Duration) {
 	defer recovery.Log("mcp: pinging sessions")
 	type streamlessSession struct {
 		sess *mcp.ServerSession
