@@ -71,7 +71,7 @@ func TestEventsHandlerAsksTheAddOn(t *testing.T) {
 	tokens := newTestTokenService(t)
 	var answer atomic.Bool
 	checker := authz.New(&addon.Authz{Check: func(context.Context, addon.AuthzRequest) (bool, error) { return answer.Load(), nil }}, 10*time.Millisecond)
-	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), auth.NewAuthenticator(tokens), checker))
+	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), auth.NewAuthenticator(tokens), tokens, checker))
 	defer srv.Close()
 	for _, allowed := range []bool{false, true} {
 		answer.Store(allowed)
@@ -113,7 +113,7 @@ func TestAStreamOfAWorkspaceThatIsNotThere(t *testing.T) {
 		r.SetPathValue("id", monoflake.ID(70).String())
 		r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, "user-1")})
 		w := httptest.NewRecorder()
-		eventsHandler(noAccess{}, eventbus.New(), auth.NewAuthenticator(tokens), checker).ServeHTTP(w, r)
+		eventsHandler(noAccess{}, eventbus.New(), auth.NewAuthenticator(tokens), tokens, checker).ServeHTTP(w, r)
 		if w.Code != want {
 			t.Errorf("deciding %v: %d, want %d", checker != nil, w.Code, want)
 		}

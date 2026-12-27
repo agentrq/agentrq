@@ -76,7 +76,7 @@ func TestGetTokenVal_PrefersTheCredentialTheClientNamed(t *testing.T) {
 			req := httptest.NewRequest("POST", "/mcp", nil)
 			tt.build(req)
 
-			if got := getTokenVal(req); got != tt.expect {
+			if got := getTokenVal(req, nil); got != tt.expect {
 				t.Fatalf("getTokenVal() = %q, want %q", got, tt.expect)
 			}
 		})

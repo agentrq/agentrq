@@ -294,7 +294,7 @@ const moveError = ref('')
 watch(pickedRegion, () => { regionError.value = '' })
 const noAccount = computed(() => !props.admin && !props.signUp && !!regions.value.current && route.query.error === NO_ACCOUNT_IN_REGION)
 // Another region this browser was last signed in to, offered at sign-in.
-const elsewhere = computed(() => (props.admin || props.signUp ? undefined : regions.value.others.find((r) => r.id === lastRegion())))
+const elsewhere = computed(() => (props.admin || props.signUp ? undefined : regions.value.others.find((r) => r.id === lastRegion(regions.value.others))))
 
 // The other of the two pages, keeping where the person is going after it.
 const pageLink = (path) => ({ path, query: redirect.value ? { redirect_url: redirect.value } : {} })
@@ -407,7 +407,7 @@ onMounted(async () => {
     }
     if (desktop) pinned.value = Boolean((await window.agentrq.connection.get().catch(() => null))?.locked)
     read.value = readRegions(data)
-    const hint = [route.query.region, lastRegion()].find((id) => regions.value.all.some((r) => r.id === id))
+    const hint = [route.query.region, lastRegion(regions.value.all)].find((id) => regions.value.all.some((r) => r.id === id))
     pickedRegion.value = hint ?? ''
   } catch (err) {
     console.warn('Failed to fetch auth config:', err)

@@ -427,8 +427,8 @@ func (h *handler) writeServerMetadata(w http.ResponseWriter, id oauthIdentity) {
 func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req oauthconsent.Request, codeChallenge string, who auth.Identity, ok bool) {
 	// Is the person signed in?
 	var userID, email string
-	if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-		signedIn, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value)
+	if token := auth.SessionCookie(h.tokenSvc, auth.CookieValues(r, "at")); token != "" {
+		signedIn, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), token)
 		if errors.Is(err, auth.ErrUnavailable) {
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 			return oauthconsent.Request{}, "", auth.Identity{}, false

@@ -207,7 +207,7 @@ func New(p Params) (Handler, error) {
 // the token it had just been granted.
 //
 // The cookie is still read last, for a signed-in browser that sends no header.
-func getTokenVal(r *http.Request) string {
+func getTokenVal(r *http.Request, tokens auth.TokenService) string {
 	if token := r.URL.Query().Get("token"); token != "" {
 		return token
 	}
@@ -215,10 +215,8 @@ func getTokenVal(r *http.Request) string {
 	if strings.HasPrefix(authHeader, "Bearer ") {
 		return strings.TrimPrefix(authHeader, "Bearer ")
 	}
-	if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-		return cookie.Value
-	}
-	return ""
+	// Checked as the caller checks what this answers, with the MCP secret.
+	return auth.OwnCookie(auth.CookieValues(r, "at"), func(token string) (*auth.Claims, error) { return tokens.ValidateToken(token) })
 }
 
 // oauthIdentity holds the URLs identifying the core MCP resource and its
@@ -466,7 +464,7 @@ func (h *handler) streamableHandler() http.Handler {
 			return
 		}
 
-		queryToken := getTokenVal(r)
+		queryToken := getTokenVal(r, h.tokenSvc)
 		if queryToken == "" {
 			h.challengeUnauthorized(w, r, "unauthorized")
 			return
@@ -613,8 +611,8 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var userID, email string
 		var who auth.Identity
-		if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-			signedIn, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value)
+		if token := auth.SessionCookie(h.tokenSvc, auth.CookieValues(r, "at")); token != "" {
+			signedIn, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), token)
 			if errors.Is(err, auth.ErrUnavailable) {
 				http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 				return
