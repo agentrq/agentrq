@@ -104,9 +104,9 @@ func TestAgentStateOf(t *testing.T) {
 
 func TestAgentStateOf_Fields(t *testing.T) {
 	seen := time.Now()
-	a := entity.AgentActivity{WorkspaceName: "api", MachineID: 3, Model: "opus", TaskID: 70, LastOutputAt: &seen}
+	a := entity.AgentActivity{WorkspaceName: "api", MachineID: 3, Model: "opus", TaskID: 70, LastOutputAt: &seen, NoAnswerSince: &seen}
 	got := agentStateOf(7, a, true, "", seen)
-	want := entity.AgentState{WorkspaceID: b62(7), WorkspaceName: "api", State: agentRunning, MachineID: b62(3), Model: "opus", TaskID: b62(70), LastActivityAt: &seen}
+	want := entity.AgentState{WorkspaceID: b62(7), WorkspaceName: "api", State: agentRunning, MachineID: b62(3), Model: "opus", TaskID: b62(70), LastActivityAt: &seen, NoAnswerSince: &seen}
 	if got != want {
 		t.Errorf("state = %+v, want %+v", got, want)
 	}

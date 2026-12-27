@@ -6,10 +6,12 @@ package base
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -194,5 +196,60 @@ func TestRecordSessionAsking_Fails(t *testing.T) {
 	repo := New(&mockDB{db: agentActivityDB(t)})
 	if _, _, err := repo.RecordSessionAsking(context.Background(), 1, 3, true); err == nil {
 		t.Error("a database with no sessions table answered")
+	}
+}
+
+// The first quiet heartbeat is the one the clock runs from; any that hears
+// something stops it.
+func TestRecordSessionActivity_KeepsSinceWhenItIsQuiet(t *testing.T) {
+	db := agentActivityDB(t, &model.Session{})
+	first := time.Now().UTC().Truncate(time.Second)
+	seed(t, db, &model.Session{ID: 1, MachineID: 3, UserID: memUserID, WorkspaceID: 7, Status: "running", CreatedAt: first})
+	repo := New(&mockDB{db: db})
+	beat := func(quiet bool, at time.Time) *time.Time {
+		t.Helper()
+		if err := repo.RecordSessionActivity(context.Background(), 3, []model.SessionActivity{{SessionID: 1, LastOutputAt: at, Quiet: quiet, At: at}}); err != nil {
+			t.Fatal(err)
+		}
+		var s model.Session
+		db.First(&s, 1)
+		return s.QuietSince
+	}
+	for i, at := range []time.Time{first, first.Add(time.Minute)} {
+		if got := beat(true, at); got == nil || !got.Equal(first) {
+			t.Errorf("beat %d: since %v, want %v", i, got, first)
+		}
+	}
+	if got := beat(false, first.Add(2*time.Minute)); got != nil {
+		t.Errorf("still since %v", got)
+	}
+}
+
+// A request still to answer in an ongoing task of the agent's is what it waits
+// for: not one answered, nor one of another task, account or workspace.
+func TestWorkspacesAwaitingAPerson(t *testing.T) {
+	db := agentActivityDB(t, &model.Task{}, &model.Message{})
+	pending, done := datatypes.JSON(`{"status":"pending"}`), datatypes.JSON(`{"status":"allow"}`)
+	for i, c := range []struct {
+		ws, user         int64
+		status, assignee string
+		metadata         datatypes.JSON
+	}{
+		{7, memUserID, "ongoing", "agent", pending},
+		{7, memUserID, "ongoing", "agent", pending},
+		{8, memUserID, "ongoing", "agent", done},
+		{9, memUserID, "completed", "agent", pending},
+		{10, memUserID, "ongoing", "human", pending},
+		{11, memUserID + 1, "ongoing", "agent", pending},
+		{12, memUserID, "ongoing", "agent", pending},
+	} {
+		id := int64(i + 1)
+		seed(t, db,
+			&model.Task{ID: id, UserID: c.user, WorkspaceID: c.ws, Status: c.status, Assignee: c.assignee},
+			&model.Message{ID: id, TaskID: id, UserID: c.user, Metadata: c.metadata})
+	}
+	got, err := New(&mockDB{db: db}).WorkspacesAwaitingAPerson(context.Background(), memUserID, []int64{7, 8, 9, 10, 11})
+	if err != nil || !slices.Equal(got, []int64{7}) {
+		t.Errorf("= %v, %v; want only 7", got, err)
 	}
 }

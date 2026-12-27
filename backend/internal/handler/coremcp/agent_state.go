@@ -132,6 +132,7 @@ func agentStateOf(workspaceID int64, a entity.AgentActivity, connected bool, mod
 		WorkspaceName:  a.WorkspaceName,
 		Model:          cmp.Or(model, a.Model),
 		LastActivityAt: a.LastOutputAt,
+		NoAnswerSince:  a.NoAnswerSince,
 	}
 	if a.MachineID != 0 {
 		st.MachineID = monoflake.ID(a.MachineID).String()

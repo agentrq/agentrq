@@ -23,6 +23,7 @@ type (
 		NotificationSettings *NotificationSettings `json:"notificationSettings,omitempty"`
 		AgentConnected       bool                  `json:"agentConnected"`
 		AgentAsking          bool                  `json:"agentAsking,omitempty"`
+		NoAnswerSince        *time.Time            `json:"noAnswerSince,omitempty"`
 		Agent                *AgentState           `json:"agent,omitempty"`
 		AgentSupportsStop    bool                  `json:"agentSupportsStop"`
 		AgentEndsTurns       bool                  `json:"agentEndsTurns"` // every agent connected ends each turn with the usage footer

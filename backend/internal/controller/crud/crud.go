@@ -171,6 +171,9 @@ type (
 	}
 
 	controller struct {
+		// started is when this server did: what it heard of agents begins then.
+		started time.Time
+
 		shown      *shownFiles
 		idgen      idgen.Service
 		repository base.Repository
@@ -250,6 +253,7 @@ func New(p Params) Controller {
 	}
 	return &controller{
 		shown:      newShownFiles(),
+		started:    time.Now(),
 		idgen:      p.IDGen,
 		repository: p.Repository,
 		storage:    p.Storage,

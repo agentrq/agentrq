@@ -126,7 +126,8 @@ func (c *controller) GetWorkspace(ctx context.Context, req entity.GetWorkspaceRe
 		return nil, err
 	}
 	w := modelMapper.FromWorkspaceModelToWorkspaceEntity(m)
-	w.AgentAsking = c.agentsAsking(ctx, uid)[w.ID]
+	asking, noAnswer := c.liveAgents(ctx, uid)
+	w.AgentAsking, w.NoAnswerSince = asking[w.ID], timeOf(noAnswer, w.ID)
 	if !req.TeamTexts {
 		return &entity.GetWorkspaceResponse{Workspace: w}, nil
 	}
@@ -178,9 +179,10 @@ func (c *controller) ListWorkspaces(ctx context.Context, req entity.ListWorkspac
 		return nil, err
 	}
 	if len(workspaces) > 0 {
-		asking := c.agentsAsking(ctx, uid)
+		asking, noAnswer := c.liveAgents(ctx, uid)
 		for i := range workspaces {
 			workspaces[i].AgentAsking = asking[workspaces[i].ID]
+			workspaces[i].NoAnswerSince = timeOf(noAnswer, workspaces[i].ID)
 		}
 	}
 	return &entity.ListWorkspacesResponse{Workspaces: workspaces}, nil
@@ -785,4 +787,12 @@ func (c *controller) GetDetailedUserStats(ctx context.Context, req entity.GetUse
 		})
 	}
 	return &out, nil
+}
+
+// timeOf is the time of id in times, nil where there is none.
+func timeOf(times map[int64]time.Time, id int64) *time.Time {
+	if t, ok := times[id]; ok {
+		return &t
+	}
+	return nil
 }

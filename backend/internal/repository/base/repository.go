@@ -347,6 +347,7 @@ type Repository interface {
 	RecordSessionAsking(ctx context.Context, id, machineID int64, asking bool) (model.Session, bool, error)
 	ListLiveSessionsByUser(ctx context.Context, userID int64) ([]model.Session, error)
 	LatestOngoingAgentTasks(ctx context.Context, userID int64) (map[int64]int64, error)
+	WorkspacesAwaitingAPerson(ctx context.Context, userID int64, workspaceIDs []int64) ([]int64, error)
 
 	// ToolCall
 	CreateToolCall(ctx context.Context, tc model.ToolCall, userID int64) (model.ToolCall, error)

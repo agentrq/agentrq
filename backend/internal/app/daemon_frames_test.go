@@ -34,6 +34,7 @@ type recordedState struct {
 	activity   []entity.RecordSessionActivityRequest
 	asking     []entity.RecordSessionAskingRequest
 	askingWS   string
+	noAnswer   []entity.NoAnswer
 	// endedWaitingWS is the workspace of an ending session with a question.
 	endedWaitingWS string
 	decided        entity.ReconcileSessionsResponse
@@ -52,9 +53,12 @@ func (r *recordedState) MachineSessionLimit(_ context.Context, req entity.Machin
 	return r.limits, nil
 }
 
-func (r *recordedState) RecordSessionActivity(_ context.Context, req entity.RecordSessionActivityRequest) error {
+func (r *recordedState) RecordSessionActivity(_ context.Context, req entity.RecordSessionActivityRequest) (*entity.RecordSessionActivityResponse, error) {
 	r.activity = append(r.activity, req)
-	return r.err
+	if r.err != nil {
+		return nil, r.err
+	}
+	return &entity.RecordSessionActivityResponse{NoAnswer: r.noAnswer}, nil
 }
 
 func (r *recordedState) RecordSessionAsking(_ context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error) {
@@ -1082,5 +1086,36 @@ func TestASignInsChangesSayTheyAreASignIn(t *testing.T) {
 	}
 	if p := sent[0].evt.Payload.(map[string]any); p["kind"] != model.SessionKindACPLogin || p["status"] != machine.SessionExited {
 		t.Errorf("payload = %+v", p)
+	}
+}
+
+// What a heartbeat finds of an agent that does not answer, or does again, is
+// told to its workspace's pages; the server's clock dates what it said.
+func TestAHeartbeatTellsWhetherAnAgentAnswers(t *testing.T) {
+	since := time.Now().Add(-time.Hour)
+	var sent []announced
+	rec := &recordedState{noAnswer: []entity.NoAnswer{{WorkspaceID: "w7", Since: &since}, {WorkspaceID: "w8"}}}
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
+	f, err := wire.ControlFrame(wire.Control{Op: wire.OpHeartbeat, Body: mustMarshal(t, wire.Heartbeat{
+		Activity: []wire.SessionActivity{{SessionID: 9, Quiet: true}},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	if err := handle(context.Background(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}, f); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.activity) != 1 || !rec.activity[0].Sessions[0].Quiet || rec.activity[0].Sessions[0].At.Before(before) {
+		t.Errorf("recorded %+v", rec.activity)
+	}
+	var told []map[string]any
+	for _, a := range sent {
+		if a.evt.Type == "agent.noAnswer" && a.userID == monoflake.ID(3).String() {
+			told = append(told, a.evt.Payload.(map[string]any))
+		}
+	}
+	if len(told) != 2 || told[0]["workspaceId"] != "w7" || told[0]["noAnswerSince"] != &since || told[1]["noAnswerSince"] != (*time.Time)(nil) {
+		t.Errorf("told %+v", told)
 	}
 }

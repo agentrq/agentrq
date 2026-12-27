@@ -305,18 +305,37 @@ func (r *repository) ForkFolderMachines(ctx context.Context, workspaceID, userID
 // terminal, scoped to the machine that sent it.
 func (r *repository) RecordSessionActivity(ctx context.Context, machineID int64, sessions []model.SessionActivity) error {
 	for _, a := range sessions {
+		var quietSince any
+		if a.Quiet {
+			// The first of an unbroken run is the one kept.
+			quietSince = gorm.Expr("COALESCE(quiet_since, ?)", a.At)
+		}
 		err := r.conn(ctx).Model(&model.Session{}).
 			Where("id = ? AND machine_id = ?", a.SessionID, machineID).
 			Updates(map[string]any{
 				"last_output_at":  a.LastOutputAt,
 				"usage_limited":   a.UsageLimited,
 				"usage_resets_at": a.UsageResetsAt,
+				"quiet_since":     quietSince,
 			}).Error
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// WorkspacesAwaitingAPerson is those of the given workspaces where an ongoing
+// task of the agent's has a request still to be answered: the agent waits for
+// us then.
+func (r *repository) WorkspacesAwaitingAPerson(ctx context.Context, userID int64, workspaceIDs []int64) ([]int64, error) {
+	db := r.conn(ctx)
+	tasks := db.Model(&model.Task{}).Select("id").
+		Where("user_id = ? AND workspace_id IN ? AND status = ? AND assignee = ?", userID, workspaceIDs, "ongoing", "agent")
+	asked := r.conn(ctx).Model(&model.Message{}).Select("task_id").Where("task_id IN (?)", tasks).Where(pendingRequestClause(db))
+	var out []int64
+	err := r.conn(ctx).Model(&model.Task{}).Where("id IN (?)", asked).Distinct().Pluck("workspace_id", &out).Error
+	return out, err
 }
 
 // RecordSessionOptions keeps the model or effort last asked of a running

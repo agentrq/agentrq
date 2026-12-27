@@ -62,6 +62,9 @@ type (
 		// AgentAsking is whether the workspace's agent has a question waiting
 		// in its terminal for a person, as its live session says.
 		AgentAsking bool
+		// NoAnswerSince is since when its agent has shown no sign of life,
+		// nil while it answers or waits for a person.
+		NoAnswerSince *time.Time
 		// Agent is what the workspace's agent is doing, filled only for the
 		// supervisor.
 		Agent                 *AgentState
@@ -3262,11 +3265,36 @@ type (
 		MachineID int64
 		Sessions  []SessionActivity
 	}
+	// RecordSessionActivityResponse names the workspaces whose pages are to be
+	// told whether their agent answers.
+	RecordSessionActivityResponse struct {
+		NoAnswer []NoAnswer
+	}
+	// AgentTurn is what decides whether a live session's agent answers.
+	AgentTurn struct {
+		SessionID    int64
+		UserID       int64
+		WorkspaceID  int64
+		Asking       bool
+		UsageLimited bool
+		// QuietSince is since when its turn has shown no sign of life.
+		QuietSince *time.Time
+	}
+	// NoAnswer is since when a workspace's agent has shown no sign of life,
+	// nil once it has or where nothing is to be said.
+	NoAnswer struct {
+		WorkspaceID string
+		Since       *time.Time
+	}
 	SessionActivity struct {
 		SessionID     int64
 		LastOutputAt  time.Time
 		UsageLimited  bool
 		UsageResetsAt *time.Time
+		// Quiet is a turn on screen with no sign of life since the last
+		// heartbeat, and At when that was heard.
+		Quiet bool
+		At    time.Time
 	}
 
 	// ListAgentActivityRequest asks what is known of every agent of a user's
@@ -3290,6 +3318,7 @@ type (
 		UsageLimited  bool
 		UsageResetsAt *time.Time
 		TaskID        int64
+		NoAnswerSince *time.Time
 	}
 
 	// AgentState is what a workspace's agent is doing, as the supervisor
@@ -3303,6 +3332,9 @@ type (
 		Model          string     `json:"model,omitempty"`
 		TaskID         string     `json:"taskId,omitempty"`
 		LastActivityAt *time.Time `json:"lastActivityAt,omitempty"`
+		// NoAnswerSince is set while the agent has a task and has shown no
+		// sign of life for some minutes. Nothing is done about it by itself.
+		NoAnswerSince *time.Time `json:"noAnswerSince,omitempty"`
 		// Terminal is what its terminal showed, to who may open it.
 		Terminal *AgentTerminal `json:"terminal,omitempty"`
 	}
