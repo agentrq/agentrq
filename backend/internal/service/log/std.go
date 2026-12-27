@@ -25,7 +25,7 @@ type writer struct {
 }
 
 func (w writer) Write(p []byte) (int, error) {
-	log.WithLevel(w.level).Msg(strings.TrimSpace(string(p)))
+	log.WithLevel(w.level).Msg(Scrub(strings.TrimSpace(string(p))))
 	return len(p), nil
 }
 
