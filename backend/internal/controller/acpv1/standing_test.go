@@ -6,8 +6,11 @@ package acpv1
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
@@ -98,5 +101,100 @@ func TestACallThatIsRefusedAfterAll(t *testing.T) {
 	}
 	if c.sent.bytes != len("more") {
 		t.Fatalf("%d bytes are kept, want only the frame not received", c.sent.bytes)
+	}
+}
+
+// An answer's arrival is told though too much was sent since to resume.
+func TestAnAnswerArrivesAfterTheRingOverflowed(t *testing.T) {
+	r := newRing()
+	had := make(chan struct{}, 1)
+	r.push(&kept{frame: []byte("yes"), had: func() { had <- struct{}{} }})
+	for _, f := range frames(replayMaxFrames + 1) {
+		r.push(&kept{frame: f})
+	}
+	if !r.broken {
+		t.Fatal("it did not overflow")
+	}
+	r.has(1)
+	select {
+	case <-had:
+	case <-time.After(3 * time.Second):
+		t.Fatal("nobody was told")
+	}
+}
+
+// A bridge that is back does not wait for a database that is not: its answers
+// are looked at within one deadline, and its grace is over meanwhile.
+func TestAnswersAreLookedAtWithinADeadline(t *testing.T) {
+	shrink(t, &renewWithin, 60*time.Millisecond)
+	shrink(t, &graceWindow, 30*time.Millisecond)
+	srvWS, _ := socketPair(t)
+	c := newConnection("A", 100, "user-1", bridgeMeta{})
+	c.mu.Lock()
+	c.ws, c.out = srvWS, make(chan outgoing, 1)
+	c.detachLocked(errNewSocket)
+	c.mu.Unlock()
+	for range 5 {
+		_ = c.SendAnswer([]byte("yes"), func(ctx context.Context) []byte { <-ctx.Done(); return []byte("no") }, func() {})
+	}
+	start := time.Now()
+	if err := c.renew(0); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("it took %v", took)
+	}
+	select {
+	case <-c.Done():
+		t.Fatalf("the connection ended with %v while its bridge was back", c.Err())
+	default:
+	}
+	if got, _ := c.sent.after(0); string(got[4].frame) != "no" {
+		t.Fatalf("sends %q", got[4].frame)
+	}
+	c.End(errBridgeBye)
+
+	// What is asked may panic: the connection ends, and holds up nobody.
+	c = newConnection("B", 100, "user-1", bridgeMeta{})
+	_ = c.SendAnswer([]byte("yes"), func(context.Context) []byte { panic("boom") }, func() {})
+	if err := c.attach(nil, 0, true); !errors.Is(err, errPeerClosed) {
+		t.Fatalf("attached: %v", err)
+	}
+}
+
+// withdrawing answers a request just after the agent withdrew it.
+type withdrawing struct {
+	p    *peer
+	left func()
+}
+
+func (w *withdrawing) request(context.Context, string, json.RawMessage) (any, *rpcError) {
+	w.p.receive([]byte(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":7}}`))
+	return standing{result: "yes", left: w.left}, nil
+}
+
+func (w *withdrawing) notification(string, json.RawMessage) {}
+
+// The workspace is told of an answer that its agent withdrew the request of.
+func TestARequestWithdrawnAsItIsAnswered(t *testing.T) {
+	var sent string
+	left := 0
+	w := &withdrawing{left: func() { left++ }}
+	p := newPeer(func(f []byte) error { sent = string(f); return nil }, w)
+	w.p = p
+	p.receive([]byte(`{"jsonrpc":"2.0","id":7,"method":"x"}`))
+	waitFor(t, func() bool { p.mu.Lock(); defer p.mu.Unlock(); return len(p.served) == 0 })
+	if left != 1 || sent != `{"jsonrpc":"2.0","id":7,"error":{"code":-32800,"message":"request cancelled"}}` {
+		t.Fatalf("told %d times, sent %s", left, sent)
+	}
+}
+
+func TestAnAnswerWhoseRequestWasWithdrawn(t *testing.T) {
+	rec := &recorder{}
+	e := &engineV1{ws: rec, linkID: "acp1:x", ctx: context.Background()}
+	e.elicited(agentlink.Answer{Action: "accept", ID: "q1"}).(standing).left()
+	e.answered(nil, "r1", requestPermissionRequest{}, permissionOutcome{}).left()
+	if want := []string{"q1", "r1"}; !slices.Equal(rec.leftRequests, want) {
+		t.Fatalf("told of %q, want %q", rec.leftRequests, want)
 	}
 }

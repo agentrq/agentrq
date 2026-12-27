@@ -312,3 +312,242 @@ func TestAnAllowIsLookedAtJustBeforeItGoesOut(t *testing.T) {
 		link.mu.Unlock()
 	}
 }
+
+// leavingLink ends as it is given an answer.
+type leavingLink struct {
+	lineLink
+	ps *WorkspaceServer
+}
+
+func (l leavingLink) DeliverVerdict(ctx context.Context, p agentlink.PermissionRequest, behavior string) bool {
+	l.ps.DetachAgentLink(ctx, l.id)
+	return l.lineLink.DeliverVerdict(ctx, p, behavior)
+}
+
+// asked puts a request of the line's agent on a card, which waits.
+func (m *moving) asked(t *testing.T) {
+	t.Helper()
+	m.says(5, 1, "agent", `{"type":"permission_request","requestId":"acp1:line:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"pending"}`)
+	p := lsCall
+	p.ToolCallRowID = 7
+	if id, behavior := m.ps.TakenRequest(context.Background(), lineID, m.turn, "s1:c1", p, noWait); id == "" || behavior != "" {
+		t.Fatalf("not waiting: %q %q", id, behavior)
+	}
+}
+
+// Of an allow and a close at the same moment one is first, for the agent, the
+// card, the tool call and the person alike.
+func TestAnAllowAsItsTaskCloses(t *testing.T) {
+	ctx := context.Background()
+	for _, how := range []string{"completed", "stopped", "gone"} {
+		m := newMoving(t)
+		link := &fakeLink{id: lineID}
+		m.ps.AttachAgentLink(lineLink{link})
+		m.asked(t)
+		write, first := m.ps.updateMessageMetadata, true
+		m.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
+			if update := asMap(t, md); first && update["status"] == "allow" {
+				first = false
+				switch how {
+				case "completed":
+					m.close("deny", "completed")
+				case "stopped":
+					m.ps.refuseUnheard(ctx, 42)
+				case "gone":
+					return entity.ErrNotFound
+				}
+			}
+			return write(ctx, task, id, md)
+		}
+		err := m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:line:s1:c1", "allow"))
+		var refusal entity.AnswerRefusal
+		if !errors.As(err, &refusal) || errors.Is(err, ErrVerdictHeld) {
+			t.Errorf("%s: the person was told %v", how, err)
+		}
+		if want := []string{"acp1:line:s1:c1=deny"}; !slices.Equal(link.verdicts, want) {
+			t.Errorf("%s: the agent was told %q, want %q", how, link.verdicts, want)
+		}
+		m.row(t, "denied")
+		m.ps.AgentHasAnswer(ctx, lineID, "acp1:line:s1:c1")
+		if how != "gone" {
+			m.wants(t, "deny", false)
+			if md := m.card(t, 5); md["taskClosed"] != how {
+				t.Errorf("%s: the card is %v", how, md)
+			}
+		}
+		m.row(t, "denied")
+	}
+}
+
+// An allow that cannot be written on its card does not go out: the card waits
+// on, and the person may answer again.
+func TestAnAllowThatCannotBeSaved(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(lineLink{link})
+	m.asked(t)
+	m.writeErr = errNoDatabase
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:line:s1:c1", "allow")); !errors.Is(err, errAnswerNotSaved) {
+		t.Fatalf("answered %v", err)
+	}
+	if len(link.verdicts) != 0 || m.ps.unheardLen() != 0 {
+		t.Fatalf("the agent was told %q, %d answers kept", link.verdicts, m.ps.unheardLen())
+	}
+	m.row(t, "pending")
+	m.writeErr = nil
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:line:s1:c1", "allow")); err != nil || len(link.verdicts) != 1 {
+		t.Fatalf("answered again: %v, told %q", err, link.verdicts)
+	}
+	m.row(t, "allowed")
+}
+
+// An answer whose connection ends as it goes out is still kept: nobody knows
+// that the agent has it.
+func TestAnAllowAsItsConnectionEnds(t *testing.T) {
+	m := newMoving(t)
+	m.ps.AttachAgentLink(leavingLink{lineLink{&fakeLink{id: lineID}}, m.ps})
+	m.asked(t)
+	if err := m.ps.SendPermissionVerdict(context.Background(), byID(42, "acp1:line:s1:c1", "allow")); err != nil {
+		t.Fatal(err)
+	}
+	m.wants(t, "allow", true)
+}
+
+// An allow the agent had, and is given again after its turn moved, counts only
+// while no close came since: that left the card alone, as nothing waited on it.
+func TestAnAllowGivenAgain(t *testing.T) {
+	ctx := context.Background()
+	const id = "acp1:old:s1:c1"
+	for name, c := range map[string]struct {
+		closings int
+		err      error
+		want     string
+	}{
+		"open all along": {0, nil, "allow"},
+		"closed since":   {1, nil, "deny"},
+		"nobody can say": {0, errNoDatabase, "deny"},
+	} {
+		m := newMoving(t)
+		m.line()
+		m.says(5, 1, "agent", `{"type":"permission_request","requestId":"`+id+`","toolName":"Bash","description":"ls","inputPreview":"{}","status":"allow"}`)
+		m.ps.SetClosings(func(_ context.Context, _ int64, since time.Time) (int, error) {
+			if !since.Equal(m.turn.StartedAt.Add(time.Second)) {
+				t.Errorf("%s: closed since %v, want since its card", name, since)
+			}
+			return c.closings, c.err
+		})
+		p := lsCall
+		p.ToolCallRowID, p.Answered = 7, true
+		if _, b := m.ps.TakenRequest(ctx, lineID, m.turn, "s1:c1", p, noWait); b != c.want {
+			t.Errorf("%s: given %q, want %q", name, b, c.want)
+		}
+		if m.card(t, 5)[messageMetadataHeld] != true {
+			t.Errorf("%s: the card is %v, want it kept, for a close to find", name, m.card(t, 5))
+		}
+		if c.want == "allow" {
+			m.close("deny", "completed")
+			if b, _ := m.ps.AnswerNow(ctx, lineID, id); b != "deny" {
+				t.Errorf("%s, then closed: %q", name, b)
+			}
+		}
+		m.ps.AgentHasAnswer(ctx, lineID, id)
+		m.wants(t, "deny", false)
+		if m.card(t, 5)["taskClosed"] == nil {
+			t.Errorf("%s: the card does not say why: %v", name, m.card(t, 5))
+		}
+	}
+}
+
+// A Stop with no connection left refuses what is kept on the cards, on their
+// tool calls too, and says that it was the Stop.
+func TestAStopWithNoConnectionLeft(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.store.calls = map[string][]agentlink.TakenCall{}
+	m.says(5, 1, "agent", `{"type":"permission_request","requestId":"acp1:old:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"allow","heldForAgent":true}`)
+	get := m.ps.getTask
+	m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		t, err := get(ctx, id)
+		t.ToolCalls = []entity.ToolCall{{ID: 7, ToolName: "Bash", InputPreview: "{}", Status: "allowed", CreatedAt: m.turn.StartedAt}}
+		return t, err
+	}
+	m.ps.SendCancelNotification(ctx, 42)
+	m.wants(t, "deny", false)
+	if m.card(t, 5)["taskClosed"] != taskStopped {
+		t.Errorf("the card is %v", m.card(t, 5))
+	}
+	m.row(t, "denied")
+}
+
+// The first answer to a question stands, whatever a second tab sends while the
+// agent is on its way to it.
+func TestASecondAnswerToAQuestion(t *testing.T) {
+	ctx := context.Background()
+	ask := agentlink.Question{Mode: "url", Message: "Open it", URL: "https://example.test", LinkID: lineID}
+	m := newMoving(t)
+	m.line()
+	m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","mode":"url","message":"Open it","url":"https://example.test","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`)
+	ask.Card = m.ps.TakenQuestion(ctx, m.turn, ask)
+	write, first := m.ps.updateMessageMetadata, true
+	m.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
+		if first { // the first answer is taken, and on its way to the card
+			first = false
+			if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
+				t.Error(err)
+			}
+		}
+		return write(ctx, task, id, md)
+	}
+	if err := m.ps.RespondToElicitation("q1", "decline", nil); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := m.ps.AskHuman(ctx, 42, ask); err != nil || a.Action != "decline" {
+		t.Fatalf("answered %+v, %v", a, err)
+	}
+	if b, _ := m.ps.AnswerNow(ctx, lineID, "q1"); b != "decline" {
+		t.Fatalf("it comes to %q now", b)
+	}
+	m.ps.AgentHasAnswer(ctx, lineID, "q1")
+	if md := m.card(t, 6); md["status"] != "decline" || m.ps.unheardLen() != 0 {
+		t.Fatalf("the card is %v, %d answers kept", md, m.ps.unheardLen())
+	}
+}
+
+// A request the agent withdrew as it was answered is closed on its card.
+func TestARequestWithdrawnAsItIsAnswered(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.allowed(t)
+	m.ps.AgentLeftRequest(ctx, lineID, "acp1:line:s1:c1")
+	m.wants(t, "cancelled", false)
+	m.row(t, "cancelled")
+	m.ps.AgentLeftRequest(ctx, lineID, "acp1:line:s1:c1") // once
+	if m.ps.unheardLen() != 0 {
+		t.Fatal("still kept")
+	}
+}
+
+// The word that the agent has its answer is written again when it failed, or
+// closing the task would take back what the agent has.
+func TestAnAnswerTheAgentHasIsSaidUntilItIsWritten(t *testing.T) {
+	was := sayAgain
+	sayAgain = 5 * time.Millisecond
+	t.Cleanup(func() { sayAgain = was })
+	m := newMoving(t)
+	m.allowed(t)
+	m.mu.Lock()
+	m.writeErr = errNoDatabase
+	m.mu.Unlock()
+	m.ps.AgentHasAnswer(context.Background(), lineID, "acp1:line:s1:c1")
+	m.wants(t, "allow", true)
+	m.mu.Lock()
+	m.writeErr = nil
+	m.mu.Unlock()
+	for end := time.Now().Add(3 * time.Second); m.card(t, 5)[messageMetadataHeld] == true; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the card is %v", m.card(t, 5))
+		}
+	}
+	m.wants(t, "allow", false)
+}

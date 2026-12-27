@@ -21,6 +21,7 @@ func TestCheckClosedCard(t *testing.T) {
 		"an answer after the close": {question("cancel", "rejected"), map[string]any{"status": "accept"}, true},
 		"closed again":              {question("cancel", "rejected"), map[string]any{"status": "cancel"}, false},
 		"the agent had it before":   {question("cancel", "rejected"), map[string]any{"status": "accept", "taskClosed": nil}, false},
+		"closed, answered since":    {question("accept", "rejected"), map[string]any{"status": "cancel"}, false},
 		"another key":               {question("cancel", "rejected"), map[string]any{"heldForAgent": nil}, false},
 		"an open question":          {question("pending", ""), map[string]any{"status": "accept"}, false},
 		"an allow after the close":  {request, map[string]any{"status": "allow", "heldForAgent": true}, true},

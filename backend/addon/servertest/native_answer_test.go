@@ -202,6 +202,15 @@ func newAway(t *testing.T, onPostgres bool, servers int, asks string, rules ...s
 // newAwayOf is newAway in a workspace of owner's.
 func newAwayOf(t *testing.T, owner int64, onPostgres bool, servers int, asks string, rules ...string) *away {
 	t.Helper()
+	a := newAsking(t, owner, onPostgres, servers, asks, rules...)
+	a.s.must(a.n.ws.Close())
+	time.Sleep(100 * time.Millisecond) // the server sees that the line is cut
+	return a
+}
+
+// newAsking is newAwayOf with the agent still on line.
+func newAsking(t *testing.T, owner int64, onPostgres bool, servers int, asks string, rules ...string) *away {
+	t.Helper()
 	db := map[string]string{"sqlite": "dsn: file:" + filepath.Join(t.TempDir(), "shared.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"}
 	if onPostgres {
 		db = map[string]string{"postgres": "enabled: true\ndsn: " + (&Server{t: t}).newPostgres()}
@@ -242,8 +251,6 @@ func newAwayOf(t *testing.T, owner int64, onPostgres bool, servers int, asks str
 			return i >= 0
 		})
 	}
-	s.must(a.n.ws.Close())
-	time.Sleep(100 * time.Millisecond) // the server sees that the line is cut
 	return a
 }
 
@@ -495,6 +502,56 @@ func TestANativeAgentsApprovalAndACloseAtTheSameMoment(t *testing.T) {
 					a.shows("deny", "denied")
 				}
 			})
+		}
+	}
+}
+
+// A reject and an allow at the same moment, with the agent on line: one is
+// first, for everybody, on one server and on two. A reject that was answered
+// before the allow was sent always is.
+func TestANativeAgentsApprovalAndARejectAtTheSameMoment(t *testing.T) {
+	for _, onPostgres := range []bool{false, true} {
+		for _, servers := range []int{1, 2} {
+			for _, after := range []int{-1, 0, 1, 2, 3, 5, 8, 11, 15} { // ms; -1 is once it was answered
+				t.Run(fmt.Sprintf("postgres=%v/servers=%d/%d", onPostgres, servers, after), func(t *testing.T) {
+					a := newAsking(t, addon.RootAccountID, onPostgres, servers, askToRun)
+					rejects := a.s
+					if servers == 2 {
+						rejects = a.other
+					}
+					rejected := make(chan int, 1)
+					go func() {
+						code, _ := rejects.Call(a.owner, http.MethodPost, a.path+"/respond", `{"response":{"action":"reject"}}`)
+						rejected <- code
+					}()
+					if after < 0 {
+						rejected <- <-rejected
+					}
+					time.Sleep(time.Duration(after) * time.Millisecond)
+					var card struct{ RequestID string }
+					a.s.must(json.Unmarshal(a.asked.Metadata, &card))
+					said, _ := a.s.Call(a.owner, http.MethodPost, a.path+"/permission", fmt.Sprintf(`{"requestId":%q,"behavior":"allow"}`, card.RequestID))
+					heard := a.n.hears()
+					a.n.readOn()
+					if code := <-rejected; code != http.StatusOK {
+						t.Fatalf("rejecting answered %d", code)
+					}
+					time.Sleep(200 * time.Millisecond) // whatever is still being written
+					yes := heard[len(heard)-1] == allowed
+					t.Logf("told yes: %v, the person %d", yes, said)
+					if after < 0 && yes {
+						t.Fatal("allowed after the task was rejected")
+					}
+					if yes != (said < 300) {
+						t.Errorf("the person was answered %d, the agent %v", said, heard)
+					}
+					if yes {
+						a.shows("allow", "allowed")
+					} else {
+						a.shows("deny", "denied")
+					}
+				})
+			}
 		}
 	}
 }

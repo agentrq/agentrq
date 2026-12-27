@@ -30,7 +30,11 @@ func CheckClosedCard(card, update map[string]any) error {
 	if closed == "" || !answers || status == card["status"] {
 		return nil
 	}
-	if opens := status == "allow" || status == "allow_always" || status == "pending"; card["type"] != "elicitation_request" && !opens {
+	if card["type"] == "elicitation_request" {
+		if status == "cancel" {
+			return nil
+		}
+	} else if status != "allow" && status != "allow_always" && status != "pending" {
 		return nil
 	}
 	return &TaskClosedError{Status: closed}

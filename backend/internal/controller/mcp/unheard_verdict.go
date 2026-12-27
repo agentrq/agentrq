@@ -441,7 +441,7 @@ func (ps *WorkspaceServer) hears(ctx context.Context, v *unheardVerdict) {
 			}
 		}
 	}
-	refused := v.refused()
+	refused, allowed := v.refused(), permits(v.wrote)
 	ps.confirmingMu.Unlock()
 	if !told {
 		return
@@ -452,7 +452,7 @@ func (ps *WorkspaceServer) hears(ctx context.Context, v *unheardVerdict) {
 	switch {
 	case refused && v.row != 0:
 		ps.markRow(ctx, v.row, rowOf(ps.refusedAs(ctx, v)))
-	case !refused && v.rowDenied:
+	case allowed && v.rowDenied:
 		ps.markRow(ctx, v.row, "allowed")
 	}
 	if v.cardID != 0 && (held || refused) {
