@@ -48,14 +48,25 @@ var loggedHeaders = map[string]bool{
 var fileKey = regexp.MustCompile(`w-[0-9A-Za-z]{11}/[0-9A-Za-z]{11}/[0-9A-Za-z]{11}` +
 	`|u-[0-9A-Za-z]{11}/(?:skill|pano)-[0-9A-Za-z]{11}/[0-9A-Za-z]{11}`)
 
-// storageLink is a public file link, or a stored file's path, in a text.
-var storageLink = regexp.MustCompile(`(?i)(/storage/(?:artifacts|skills)/)([^\s"'?#]*[^\s"'?#:;,.)])`)
+// addressPath is the path of an address in a text, after its scheme and host
+// if it has them: from its first slash, however written, to what ends it.
+var addressPath = regexp.MustCompile(`((?:[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s"'<>]*)?)((?:/|%(?:25)*2[Ff])[^\s"'<>?#\\]*[^\s"'<>?#\\:;,.)\]}])`)
+
+// secretRoute is what a path that carries a secret names.
+var secretRoute = regexp.MustCompile(`(?i)storage|attachments|pano|hooks`)
 
 // queryValue is a query parameter in a text: its name, then its value.
 var queryValue = regexp.MustCompile(`([?&][A-Za-z0-9_.%\[\]-]+=)[^&\s"'#<>]*[^&\s"'#<>:;,.)]`)
 
-// userInfo is the user and password of an address in a text.
-var userInfo = regexp.MustCompile(`://[^/\s"'?#]+@`)
+// userInfo is the user and password of an address in a text. A password may
+// hold anything, as one that keeps the address from being read is quoted.
+var userInfo = regexp.MustCompile(`://(?:[^/\s"'?#@]+@|[^/\s"'?#@:]*:(?:\\.|[^"\\\n])*@)`)
+
+// password is the password of a connection string written as name=value.
+var password = regexp.MustCompile(`(?i)\b(password=)(?:'[^']*'|[^\s'"&]+)`)
+
+// staticFile ends the name of one of the web app's files, however long.
+var staticFile = regexp.MustCompile(`\.(?:css|ico|jpe?g|js|json|map|md|png|svg|webp|woff2?)$`)
 
 // An error names the file it failed on, in any line that holds one.
 func init() {
@@ -69,15 +80,18 @@ func marshalError(err error) any {
 	return Scrub(err.Error())
 }
 
-// Scrub is s, a text such as an error's, with what an address in it keeps
-// secret hidden: a file link or key is marked, and query values and a user's
-// password are left out.
+// Scrub is s, a text such as an error's, with the secrets of any address in it
+// marked or left out.
 func Scrub(s string) string {
 	s = userInfo.ReplaceAllString(s, "://*@")
 	s = queryValue.ReplaceAllString(s, "${1}*")
-	s = storageLink.ReplaceAllStringFunc(s, func(link string) string {
-		m := storageLink.FindStringSubmatch(link)
-		return m[1] + Mark(m[2])
+	s = password.ReplaceAllString(s, "${1}*")
+	s = addressPath.ReplaceAllStringFunc(s, func(address string) string {
+		m := addressPath.FindStringSubmatch(address)
+		if !secretRoute.MatchString(m[2]) {
+			return address
+		}
+		return m[1] + Path(m[2])
 	})
 	return fileKey.ReplaceAllStringFunc(s, Mark)
 }
@@ -118,7 +132,7 @@ var keyStart = regexp.MustCompile(`^[wu]-[0-9A-Za-z]{11}$`)
 
 // tokenLength is how long a path segment is before it is taken for a token;
 // an id is far shorter.
-const tokenLength = 40
+const tokenLength = 32
 
 // routeWords are what a path that is not plain may still show. One missing
 // here is hidden too.
@@ -136,11 +150,9 @@ func words(list string) map[string]bool {
 	return set
 }
 
-// Path is a request path as a log may hold it, whether it is given as sent or
-// as read. In a plain one, what carries a secret is marked: a public file's
-// link, the id that ends one (an attachment's or a Pano file's), what follows
-// a hook's address and anything long enough to be a token. Any other path
-// keeps only its route words, as what is secret in it cannot be told.
+// Path is a request path, as sent or as read, as a log may hold it: what
+// carries a secret is marked, and a path not written plainly keeps only its
+// route words.
 func Path(p string) string {
 	seg := strings.Split(p, "/")
 	if !plain(seg) {
@@ -164,7 +176,7 @@ func Path(p string) string {
 			return joinPath(append(seg[:i], Mark(strings.Join(seg[i:], "/"))))
 		case before == "attachments",
 			before == "files" && pano,
-			len(seg[i]) >= tokenLength,
+			len(seg[i]) >= tokenLength && !staticFile.MatchString(seg[i]),
 			strings.HasPrefix(seg[i], "eyJ"): // how a signed token starts
 			seg[i] = Mark(seg[i])
 		}

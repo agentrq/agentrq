@@ -9,15 +9,18 @@ package acpregistry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
-	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 
 	zlog "github.com/rs/zerolog/log"
 
@@ -160,7 +163,12 @@ func (c *Catalogue) refresh(ctx context.Context, done chan struct{}) {
 	close(done)
 
 	if err != nil {
-		zlog.Warn().Err(err).Str("url", svclog.URL(c.url)).Msg("acp registry: fetch failed")
+		// Its path may hold a secret, and the request's error quotes it.
+		var failed *url.Error
+		if errors.As(err, &failed) {
+			err = failed.Err
+		}
+		zlog.Warn().Err(err).Str("url", svclog.Origin(c.url)).Msg("acp registry: fetch failed")
 	}
 }
 

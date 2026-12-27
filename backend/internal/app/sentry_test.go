@@ -7,6 +7,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -226,8 +227,12 @@ func TestAPanicNamingAnAddressIsScrubbed(t *testing.T) {
 	app := fiber.New()
 	app.Use(sentryFiber()...)
 	app.Get("/boom", func(fiber.Ctx) error { panic("asking /mcp?token=kept-out") })
-	if _, err := app.Test(httptest.NewRequest(http.MethodGet, "/boom", nil)); err != nil {
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/boom", nil))
+	if err != nil {
 		t.Fatal(err)
+	}
+	if body, err := io.ReadAll(res.Body); err != nil || res.StatusCode != http.StatusInternalServerError || strings.Contains(string(body), "kept-out") {
+		t.Errorf("answered %d %q, %v", res.StatusCode, body, err)
 	}
 	e := redactSentryRequest(&sentry.Event{Exception: []sentry.Exception{{Value: "open /x?code=kept-out"}}}, nil)
 	all := log.String() + e.Exception[0].Value

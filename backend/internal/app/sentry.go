@@ -124,6 +124,8 @@ func sentryFiber() []any {
 		fiberrecover.New(fiberrecover.Config{
 			EnableStackTrace:  true,
 			StackTraceHandler: func(_ fiber.Ctx, v any) { recovery.Write("a request", v) },
+			// Its own answers the panic's value to whoever asked.
+			PanicHandler: func(fiber.Ctx, any) error { return fiber.ErrInternalServerError },
 		}),
 		fibersentry.New(fibersentry.Config{Repanic: true}),
 	}
