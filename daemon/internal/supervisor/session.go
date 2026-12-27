@@ -801,6 +801,9 @@ func (s *Supervisor) Await(sessions ...restore.Session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, session := range sessions {
+		if s.dropped[session.ID] {
+			continue // somebody stopped it meanwhile
+		}
 		s.returning[session.ID] = session.Profile
 		s.waiting[session.ID] = session
 	}
@@ -1084,12 +1087,13 @@ func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) ([]*Sessi
 	live := s.Live()
 	// One coming back is quick to start, and is let get there: it has a folder
 	// and a config to be started from again.
-	deadline := time.After(wait)
+	soon, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
 	for _, sess := range live {
 		if sess.restored {
 			select {
 			case <-sess.settled:
-			case <-deadline:
+			case <-soon.Done():
 			}
 		}
 	}
@@ -1126,6 +1130,9 @@ func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) ([]*Sessi
 			// The hand-over's own stop is no person's: a later end is
 			// reported as what it was.
 			sess.handedOver, sess.stopAsked = false, asked[sess.ID] || s.dropped[sess.ID]
+			if sess.tty == nil && !sess.stopAsked {
+				sess.state = StateStarting // still on its way, and listed as that
+			}
 			sess.mu.Unlock()
 			delete(s.returning, sess.ID)
 			stuck[sess.ID] = err

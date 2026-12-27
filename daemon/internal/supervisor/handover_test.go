@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/internal/pty"
+	"github.com/agentrq/agentrq/daemon/internal/restore"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -208,7 +209,7 @@ func TestHandOverDoesNotCountOnAForkStillBeingMade(t *testing.T) {
 
 // handedOverAtSpawn starts a session whose program appears only once a
 // hand-over, of the given wait, has begun and the test lets it.
-func handedOverAtSpawn(t *testing.T, wait time.Duration, spawned func() (pty.Session, error)) (*Supervisor, *Session, chan []*Session, error) {
+func handedOverAtSpawn(t *testing.T, wait time.Duration, spawned func() (pty.Session, error), made ...**Supervisor) (*Supervisor, *Session, chan []*Session, error) {
 	t.Helper()
 	handed := make(chan []*Session, 1)
 	var s *Supervisor
@@ -230,6 +231,9 @@ func handedOverAtSpawn(t *testing.T, wait time.Duration, spawned func() (pty.Ses
 		}
 		return spawned()
 	}, 0, 0)
+	for _, m := range made {
+		*m = s
+	}
 	sess, err := s.Start(t.Context(), "work", gatewayRequest(t, 1))
 	return s, sess, handed, err
 }
@@ -251,11 +255,19 @@ func TestHandOverForgetsAStartThatFailed(t *testing.T) {
 
 // A restart that gave up on a slow start leaves the agent running.
 func TestAnAgentTooSlowToStartForAHandOverStays(t *testing.T) {
-	s, sess, handed, err := handedOverAtSpawn(t, 40*time.Millisecond, func() (pty.Session, error) { return newFakePTY(), nil })
+	var listed []uint64
+	var hung *Supervisor
+	s, sess, handed, err := handedOverAtSpawn(t, 40*time.Millisecond, func() (pty.Session, error) {
+		listed = hung.Running("work") // given up on, and still not there
+		return newFakePTY(), nil
+	}, &hung)
 	if err != nil {
 		t.Fatalf("Start = %v", err)
 	}
 	<-handed
+	if !slices.Equal(listed, []uint64{1}) {
+		t.Errorf("Running() = %v while it was still starting", listed)
+	}
 	if state, _, _ := sess.State(); state != StateRunning || sess.HandedOver() {
 		t.Errorf("state = %s, handed over %v", state, sess.HandedOver())
 	}
@@ -391,5 +403,50 @@ func TestADroppedAgentIsNotHandedOver(t *testing.T) {
 	}
 	if got := s.Running("work"); len(got) != 0 {
 		t.Errorf("Running() = %v", got)
+	}
+}
+
+// However many coming back hang, a hand-over waits no longer than its grace.
+func TestAHandOverGivesUpOnAgentsThatNeverComeBack(t *testing.T) {
+	spawn := make(chan struct{})
+	spawning := make(chan struct{}, 2)
+	s := New(func(context.Context, pty.Spec) (pty.Session, error) {
+		spawning <- struct{}{}
+		<-spawn
+		return newFakePTY(), nil
+	}, 0, 0)
+	started := make(chan struct{}, 2)
+	for _, id := range []uint64{1, 2} {
+		req := gatewayRequest(t, id)
+		req.Restored = true
+		go func() {
+			_, _ = s.Start(context.Background(), "work", req)
+			started <- struct{}{}
+		}()
+		<-spawning
+	}
+	done := make(chan struct{})
+	go func() {
+		s.HandOver(context.Background(), 40*time.Millisecond)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting")
+	}
+	close(spawn)
+	<-started
+	<-started
+}
+
+// A stop that lands while a restart is called off is not named to come back.
+func TestAStoppedSessionIsNotAwaited(t *testing.T) {
+	s := New((&recordingStarter{}).start, 0, 0)
+	s.Expect("work", 8)
+	s.Drop("work", 8)
+	s.Await(restore.Session{ID: 8, Profile: "work"})
+	if got := s.Running("work"); len(got) != 0 || len(s.Waiting()) != 0 {
+		t.Errorf("Running() = %v, Waiting() = %v", got, s.Waiting())
 	}
 }
