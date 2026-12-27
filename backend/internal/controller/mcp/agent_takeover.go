@@ -52,6 +52,7 @@ type cardMetadata struct {
 	Schema        map[string]any `json:"requestedSchema"`
 	TaskClosed    string         `json:"taskClosed"`
 	AnsweredAt    time.Time      `json:"answeredAt"`
+	HadAt         time.Time      `json:"hadAnswerAt"`
 }
 
 // closedByTask reports whether a permission card was refused because its task
@@ -160,6 +161,9 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 			if now := ps.cardNow(ctx, t.TaskID, m.ID); now.closedByTask() || now.Status != "" && now.Status != "pending" {
 				c = now
 			}
+			if !call.tried.IsZero() && c.AnsweredAt.Equal(call.tried) {
+				c.Status, c.Held = "pending", false // an answer from here that nobody has
+			}
 			return ps.takeCall(ctx, linkID, call, c, p, wait)
 		}
 		call.unlock() // answered or closed meanwhile, as its card says by now
@@ -207,6 +211,9 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 		behavior = "allow"
 	}
 	at := c.AnsweredAt
+	if at.IsZero() {
+		at = c.HadAt
+	}
 	if c.Status == "pending" {
 		at = call.answeredAt // it was kept here
 	}
@@ -397,6 +404,11 @@ const messageMetadataHeld = "heldForAgent"
 
 // messageMetadataAnswered is when an answer yet to reach its agent was given.
 const messageMetadataAnswered = "answeredAt"
+
+// messageMetadataHad is when the answer the agent has was given: it may be
+// given again, and is weighed by its own time. Not messageMetadataAnswered,
+// which a failed write of this answer is told apart by (tried).
+const messageMetadataHad = "hadAnswerAt"
 
 // messageMetadataClosed is the status that closed a card with its task.
 const messageMetadataClosed = "taskClosed"

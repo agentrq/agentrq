@@ -68,6 +68,29 @@ func TestAnAllowStoredThoughItsWriteFailed(t *testing.T) {
 	}
 }
 
+// An allow that is stored although its write failed is nobody's, also to the
+// connection that takes the turn over.
+func TestATurnTakenOverHearsNoAllowThatWasNotSaved(t *testing.T) {
+	retrySoon(t)
+	ctx := context.Background()
+	m := newMoving(t)
+	m.ps.AttachAgentLink(lineLink{&fakeLink{id: lineID}})
+	m.asked(t)
+	m.writes("pending", func(func() error) error { return errNoDatabase })
+	m.writes("allow", func(write func() error) error {
+		if err := write(); err != nil {
+			return err
+		}
+		return errNoDatabase
+	})
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, lineRequest, "allow")); !errors.Is(err, entity.ErrAnswerNotSaved) {
+		t.Fatalf("answered %v", err)
+	}
+	if id, b := m.ps.TakenRequest(ctx, lineID, m.turn, "s1:c1", lsCall, noWait); id == "" || b != "" {
+		t.Errorf("the agent hears %q, %q, want it to wait", id, b)
+	}
+}
+
 // A card that cannot be put back to waiting is put back later, and until then
 // its answer is not taken for another server's.
 func TestACardThatCannotWaitAgainYet(t *testing.T) {

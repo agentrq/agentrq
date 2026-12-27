@@ -527,6 +527,9 @@ func (v *unheardVerdict) refused() bool { return permits(v.given) && !permits(v.
 // task since: one write, as a close may come at the same moment.
 func (ps *WorkspaceServer) sayTold(ctx context.Context, v *unheardVerdict, refused bool) {
 	update := map[string]any{messageMetadataHeld: nil, messageMetadataAnswered: nil}
+	if !v.at.IsZero() {
+		update[messageMetadataHad] = v.at
+	}
 	switch {
 	case refused:
 		update["status"] = ps.refusedAs(ctx, v)

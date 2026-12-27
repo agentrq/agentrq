@@ -478,6 +478,23 @@ func TestAnAllowFromBeforeTheArchive(t *testing.T) {
 	}
 }
 
+// An allow its agent had and did not act on is given again: its card still says
+// when it was given, so an archive from before it does not make it a no.
+func TestAnAllowGivenAgainAfterAnOlderArchive(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	(&archiving{until: time.Now().Add(-time.Hour)}).of(m.ps)
+	m.allowed(t)
+	m.ps.AnswerNow(ctx, lineID, lineRequest)
+	m.ps.AgentHasAnswer(ctx, lineID, lineRequest)
+	m.wants(t, "allow", false)
+	again := lsCall
+	again.Answered = true
+	if _, b := m.ps.TakenRequest(ctx, lineID, m.turn, "s1:c1", again, noWait); b != "allow" {
+		t.Errorf("the agent hears %q, want allow", b)
+	}
+}
+
 // A card refused as it was answered carries no mark of an answer still kept.
 func TestARefusedCardIsNotKept(t *testing.T) {
 	m := newMoving(t)
