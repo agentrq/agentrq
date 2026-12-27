@@ -3273,6 +3273,8 @@ type (
 		AllowUnverified bool   `json:"-"`
 		// StopAsked is a session somebody asked to stop; no page reads it.
 		StopAsked bool `json:"-"`
+		// Restarting is a session a restart has marked, and not yet replaced.
+		Restarting bool `json:"-"`
 	}
 
 	CreateSessionRequest struct {

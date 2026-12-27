@@ -395,6 +395,10 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		Restart:         wanted != nil,
 	})
 	if err != nil {
+		if old != nil {
+			zlog.Warn().Err(err).Str("session", old.ID).Msg("[launch] stopped an agent to restart it, and could not start it again")
+			return nil, busy("the agent was stopped, but could not be started again: start it from its workspace")
+		}
 		return nil, err
 	}
 	start.SessionID = uint64(monoflake.IDFromBase62(session.Session.ID).Int64())
@@ -593,26 +597,40 @@ func (l *Launcher) Stop(ctx context.Context, rq StopRequest) (*entity.SessionVie
 	// waiting, since the first.
 	l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, rq.Agent)
 	defer l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, rq.Agent)
-	// Scoped to the caller, so another account's workspace reads as nothing
-	// running rather than as a refusal that says it exists.
-	active, err := l.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
-		UserID:      rq.UserID,
-		WorkspaceID: rq.WorkspaceID,
-		Agent:       rq.Agent,
-	})
-	if err != nil || len(active.Sessions) == 0 {
-		return nil, err
-	}
+	// Listed again until no other shows: a restart under way may have put a new
+	// session in the place of one listed, before that one was asked to stop.
+	var first *entity.SessionView
 	var refused error
-	for i := range active.Sessions {
-		if err := l.stopSession(ctx, rq.UserID, &active.Sessions[i]); err != nil && refused == nil {
-			refused = err
+	asked := map[string]bool{}
+	for more := true; more; {
+		more = false
+		// Scoped to the caller, so another account's workspace reads as nothing
+		// running rather than as a refusal that says it exists.
+		active, err := l.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
+			UserID:      rq.UserID,
+			WorkspaceID: rq.WorkspaceID,
+			Agent:       rq.Agent,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range active.Sessions {
+			if asked[s.ID] {
+				continue
+			}
+			asked[s.ID], more = true, true
+			if first == nil {
+				first = &s
+			}
+			if err := l.stopSession(ctx, rq.UserID, &s); err != nil && refused == nil {
+				refused = err
+			}
 		}
 	}
 	if refused != nil {
 		return nil, refused
 	}
-	return &active.Sessions[0], nil
+	return first, nil
 }
 
 // stopSession stops one session on its machine, and counts the stop unless it

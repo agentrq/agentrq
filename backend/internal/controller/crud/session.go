@@ -72,6 +72,7 @@ func toSessionView(s model.Session) entity.SessionView {
 		Mode:            s.Mode,
 		AllowUnverified: s.AllowUnverified,
 		StopAsked:       s.StopAsked,
+		Restarting:      restarting(s),
 	}
 	if s.WorkspaceID != 0 {
 		v.WorkspaceID = monoflake.ID(s.WorkspaceID).String()

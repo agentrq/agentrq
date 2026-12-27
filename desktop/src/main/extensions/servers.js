@@ -216,7 +216,6 @@ export const RETIRED_TOOLS = Object.freeze({
     createEnrolmentCode: 'machines.createEnrolmentCode',
     launchAgent: 'machines.launchAgent',
     stopAgent: 'machines.stopAgent',
-    restartAgent: 'machines.restartAgent',
   }),
 })
 

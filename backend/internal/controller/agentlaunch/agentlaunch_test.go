@@ -30,6 +30,7 @@ var (
 // fakeCrud answers what a launch or a stop reads, and keeps what it writes.
 type fakeCrud struct {
 	stopAsked    []string
+	onStopAsked  func(sessionID string)
 	forgotten    []string // workspace/agent, in order
 	claims       []string // the holders that asked for a session
 	notHeld      bool
@@ -177,6 +178,9 @@ func (f *fakeCrud) RecordTelemetry(_ context.Context, rq entity.RecordTelemetryR
 
 func (f *fakeCrud) RecordStopAsked(_ context.Context, _, sessionID string) {
 	f.stopAsked = append(f.stopAsked, sessionID)
+	if f.onStopAsked != nil {
+		f.onStopAsked(sessionID)
+	}
 }
 
 func (f *fakeCrud) ClaimRestart(_ context.Context, _, holder string, hold time.Duration) (bool, error) {
@@ -789,6 +793,28 @@ func TestStop_AnAnswerNobodyCanReadIsNotAStop(t *testing.T) {
 	// The kill was sent: it is counted as one.
 	if len(crud.killed) != 1 {
 		t.Errorf("counted %+v", crud.killed)
+	}
+}
+
+// A restart can put a new session in the place of one already listed, before
+// that one is asked to stop: the new one is stopped too.
+func TestStop_StopsWhatReplacedASessionMeanwhile(t *testing.T) {
+	l, crud, c := launcher()
+	old := entity.SessionView{ID: session9, MachineID: machine5, WorkspaceID: workspace1, Kind: "claude-code", Status: "running"}
+	next := old
+	next.ID = monoflake.ID(10).String()
+	crud.active = &old
+	crud.onStopAsked = func(id string) {
+		if id == old.ID {
+			crud.active = &next
+		}
+	}
+	got, err := l.Stop(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
+	if err != nil || got.ID != old.ID {
+		t.Fatalf("stopped %+v, %v", got, err)
+	}
+	if !slices.Equal(crud.stopAsked, []string{old.ID, next.ID}) || len(c.sent) != 2 {
+		t.Errorf("asked to stop %v, sent %v", crud.stopAsked, ops(c))
 	}
 }
 

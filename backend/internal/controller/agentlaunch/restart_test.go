@@ -115,9 +115,10 @@ func TestRestart_RefusedBeforeAnythingIsStopped(t *testing.T) {
 		kind   error
 		want   string
 	}{
-		"it has ended":         {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = machinectrl.SessionExited }, entity.ErrLaunchBusy, entity.NotRestartable},
-		"it was asked to stop": {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.StopAsked = true }, entity.ErrLaunchBusy, entity.NotRestartable},
-		"its machine is away":  {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = "away" }, entity.ErrLaunchBusy, entity.NotRestartable},
+		"it has ended":                 {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = machinectrl.SessionExited }, entity.ErrLaunchBusy, entity.NotRestartable},
+		"a restart of it is under way": {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Restarting = true }, entity.ErrLaunchBusy, entity.NotRestartable},
+		"it was asked to stop":         {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.StopAsked = true }, entity.ErrLaunchBusy, entity.NotRestartable},
+		"its machine is away":          {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = "away" }, entity.ErrLaunchBusy, entity.NotRestartable},
 		"which agent it runs was not saved": {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Kind, s.Agent = "acp-gateway", "" }, entity.ErrLaunchBusy,
 			"an older release started this agent and did not save which one it is, so it cannot be restarted: stop it and launch it again"},
 		"it is a sign-in":         {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Kind = "acp-login" }, entity.ErrLaunchInvalid, "a sign-in cannot be restarted"},
@@ -263,9 +264,8 @@ func TestRestart_NotStartedUnlessTheOldOneEnds(t *testing.T) {
 func TestRestart_TheNewOneCannotBeStarted(t *testing.T) {
 	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
 	crud.createErr = errors.New("database unavailable")
-	if _, err := l.Restart(t.Context(), restartOf(session7)); !errors.Is(err, crud.createErr) {
-		t.Errorf("err = %v", err)
-	}
+	_, err := l.Restart(t.Context(), restartOf(session7))
+	wantRefusal(t, err, entity.ErrLaunchBusy, "the agent was stopped, but could not be started again: start it from its workspace")
 	if len(c.sent) != 1 || !slices.Equal(crud.abandoned, []string{session7}) {
 		t.Errorf("sent %v, abandoned %v", ops(c), crud.abandoned)
 	}
@@ -273,7 +273,7 @@ func TestRestart_TheNewOneCannotBeStarted(t *testing.T) {
 	l, crud, c, _ = restartable(wire.CapabilityClaudeOptions)
 	l.Machines.Add(5, &socket{conn: c, failAt: 2})
 	l.Machines.SetCapabilities(5, mustGet(t, l), []string{wire.CapabilityClaudeOptions})
-	_, err := l.Restart(t.Context(), restartOf(session7))
+	_, err = l.Restart(t.Context(), restartOf(session7))
 	wantRefusal(t, err, entity.ErrLaunchUnreachable, "the agent was stopped, but could not be started again: could not reach that machine")
 	if len(crud.failed) != 1 || crud.failed[0].SessionID != session9 {
 		t.Errorf("failed %+v", crud.failed)
@@ -421,6 +421,22 @@ func TestRestartAgents_RefusedBeforeAnyIsStopped(t *testing.T) {
 	wantRefusal(t, err, entity.ErrLaunchBusy, "that machine is not connected")
 	if len(c.sent) != 0 || len(crud.marked) != 0 || len(crud.created) != 0 {
 		t.Errorf("sent %v, marked %v, created %+v", ops(c), crud.marked, crud.created)
+	}
+}
+
+// One already being restarted is seen by that check too.
+func TestRestartAgents_OneIsAlreadyBeingRestarted(t *testing.T) {
+	l, crud, c, acp := three(t)
+	read := crud.read
+	crud.read = func(id string) (entity.SessionView, error) {
+		s, err := read(id)
+		s.Restarting = id == acp(902).ID
+		return s, err
+	}
+	_, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
+	wantRefusal(t, err, entity.ErrLaunchBusy, entity.NotRestartable)
+	if len(c.sent) != 0 || len(crud.marked) != 0 {
+		t.Errorf("sent %v, marked %v", ops(c), crud.marked)
 	}
 }
 

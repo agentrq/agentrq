@@ -33,25 +33,29 @@ var userID = monoflake.ID(100).String()
 // fakeCrud is a fork whose agent may be running, and records the order the
 // merge does things in.
 type fakeCrud struct {
-	stopAsked []string
-	forgotten []string
-	mu        sync.Mutex
-	checkErr  error
-	session   *entity.SessionView
-	others    []entity.SessionView // more agents running beside session
-	activeErr error
-	status    string // what the session row says now
-	gone      bool   // the session row has been deleted
-	sessErr   error
-	mergeErr  error
-	machineOK bool
-	steps     []string
-	folders   []string // machines that ran the fork
-	foldErr   error
+	stopAsked   []string
+	onStopAsked func(sessionID string)
+	forgotten   []string
+	mu          sync.Mutex
+	checkErr    error
+	session     *entity.SessionView
+	others      []entity.SessionView // more agents running beside session
+	activeErr   error
+	status      string // what the session row says now
+	gone        bool   // the session row has been deleted
+	sessErr     error
+	mergeErr    error
+	machineOK   bool
+	steps       []string
+	folders     []string // machines that ran the fork
+	foldErr     error
 }
 
 func (c *fakeCrud) RecordStopAsked(_ context.Context, _, sessionID string) {
 	c.stopAsked = append(c.stopAsked, sessionID)
+	if c.onStopAsked != nil {
+		c.onStopAsked(sessionID)
+	}
 }
 
 func (c *fakeCrud) ForgetRestarts(_ context.Context, _, workspaceID, agent string) {
@@ -185,6 +189,28 @@ func merger(c *fakeCrud, reg *machinectrl.Registry, s *servers, wait time.Durati
 
 func request() entity.MergeForkRequest {
 	return entity.MergeForkRequest{UserID: userID, WorkspaceID: forkID}
+}
+
+// A restart can put a new session in the place of one already listed: the
+// merge stops that one too before it moves anything.
+func TestMerge_StopsWhatReplacedASessionMeanwhile(t *testing.T) {
+	c := &fakeCrud{session: forkSession(), status: machinectrl.SessionRunning, machineOK: true}
+	d := &killingDaemon{crud: c, report: machinectrl.SessionKilled}
+	reg := machinectrl.NewRegistry("pod-a")
+	reg.Add(machineID, d)
+	old, next := forkSession(), forkSession()
+	next.ID = monoflake.ID(sessionID + 1).String()
+	c.onStopAsked = func(id string) {
+		if id == old.ID {
+			c.session = next
+		}
+	}
+	if _, err := merger(c, reg, &servers{}, time.Second).Merge(t.Context(), request()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(c.stopAsked, []string{old.ID, next.ID}) || len(d.frames) != 2 {
+		t.Errorf("asked to stop %v, sent %d", c.stopAsked, len(d.frames))
+	}
 }
 
 // The fork's agent is killed on its machine, the tasks move only once the

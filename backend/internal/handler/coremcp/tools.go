@@ -236,7 +236,7 @@ func (s *WorkspaceServer) machinesActions() []mcpevent.ToolAction {
 			WithDetails("stopped is false when none was running on a machine.").
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl"}`),
 		mcpevent.NewToolAction("restartAgent", "Stop the agent a workspace is running and start it again on the same machine, as it was started.", s.handleRestartAgent).
-			WithDetails("It ends whatever the agent is in the middle of. A limit on how many agents run does not refuse it, as it takes no new place; whatever else would refuse the start does so before the agent is stopped. restarted is false when none was running on a machine. With several agents each is restarted, and an error names those that were: do not ask for them again.").
+			WithDetails("It ends whatever the agent is in the middle of. The license's and an add-on's limits on how many agents run do not refuse it, as it takes no new place; a machine's session limit set below what already runs does. Whatever else would refuse the start does so before the agent is stopped. restarted is false when none was running on a machine. With several agents each is restarted, and an error names those that were: do not ask for them again.").
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl"}`),
 	}
 }
@@ -345,7 +345,6 @@ var legacyTools = map[string]mcpevent.LegacyTool{
 	"createEnrolmentCode":     {Tool: "machines", Action: "createEnrolmentCode"},
 	"launchAgent":             {Tool: "machines", Action: "launchAgent"},
 	"stopAgent":               {Tool: "machines", Action: "stopAgent"},
-	"restartAgent":            {Tool: "machines", Action: "restartAgent"},
 }
 
 // actionToolNames are the tools a flat call to is folded into a payload.

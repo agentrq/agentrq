@@ -57,7 +57,7 @@ func (l *Launcher) restart(ctx context.Context, rq RestartRequest, check bool) (
 	}
 	// Said here for what was so when it was asked; the row is taken only if
 	// it is so still.
-	if s.StopAsked || (s.Status != machinectrl.SessionStarting && s.Status != machinectrl.SessionRunning) {
+	if s.StopAsked || s.Restarting || (s.Status != machinectrl.SessionStarting && s.Status != machinectrl.SessionRunning) {
 		return nil, busy(entity.NotRestartable)
 	}
 	// Releases before the agent was saved started the gateway too: which one

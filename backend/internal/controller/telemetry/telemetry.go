@@ -754,6 +754,7 @@ var subActionIDByToolName = map[string]uint8{
 	"machines":                model.SubActionIDMCPMachines,
 	"help":                    model.SubActionIDMCPHelp,
 	"stopAgent":               model.SubActionIDMCPStopAgent,
+	"restartAgent":            model.SubActionIDMCPRestartAgent,
 	"updateEvent":             model.SubActionIDMCPUpdateEvent,
 	"updateEventTrigger":      model.SubActionIDMCPUpdateEventTrigger,
 	"updateScheduledTask":     model.SubActionIDMCPUpdateScheduledTask,

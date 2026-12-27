@@ -123,6 +123,13 @@ func TestRestarting(t *testing.T) {
 	}
 }
 
+func TestASessionSaysItIsBeingRestarted(t *testing.T) {
+	later := time.Now().Add(time.Minute)
+	if v := toSessionView(model.Session{RestartUntil: &later}); !v.Restarting {
+		t.Error("the view dropped it")
+	}
+}
+
 func TestASessionSaysItWasAskedToStop(t *testing.T) {
 	if v := toSessionView(model.Session{StopAsked: true}); !v.StopAsked {
 		t.Error("the view dropped it")

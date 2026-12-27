@@ -1311,6 +1311,8 @@ const (
 	SubActionIDMCPUpdateTaskBody
 	// A tool of an add-on's, which only Prometheus names.
 	SubActionIDMCPAddOnTool
+	// The supervisor machines tool's restartAgent action.
+	SubActionIDMCPRestartAgent
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its
