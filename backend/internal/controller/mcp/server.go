@@ -1751,7 +1751,8 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	if err != nil {
 		return toolError("failed to update task status: %v", err), nil, nil
 	}
-	if params.Status == "ongoing" {
+	// What was stored: the status may have been sent in capitals.
+	if updated.Status == "ongoing" {
 		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
 		ps.takeUp(req, updated)
 	} else {
@@ -1778,7 +1779,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{
-			Text: fmt.Sprintf("task %s updated to status=%s", monoflake.ID(taskID).String(), params.Status),
+			Text: fmt.Sprintf("task %s updated to status=%s", monoflake.ID(taskID).String(), updated.Status),
 		}},
 	}, nil, nil
 }

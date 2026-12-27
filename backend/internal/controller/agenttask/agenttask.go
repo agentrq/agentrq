@@ -192,7 +192,8 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 		return model.Task{}, err
 	}
 	// The web's rule, before "unchanged": neither is a change to take.
-	if err := CheckStatusChange(m.Status, status); err != nil {
+	status, err = CheckStatusChange(m.Status, status)
+	if err != nil {
 		return model.Task{}, err
 	}
 	if m.Status == status {

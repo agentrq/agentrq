@@ -276,7 +276,8 @@ written since it was due is not made up.
 - Cron validation also lives here for the REST API path (same rules).
 - `agenttask.CheckStatusChange` is the one status rule, the web's and the
   agent's: only `notstarted`, `ongoing`, `completed`, `rejected`, `cron` and
-  `blocked`, as written, and a scheduled task stays `cron`.
+  `blocked`, in any case, and a scheduled task stays `cron`. It returns the
+  status to store: compare that, never what was sent.
 - **A blank title becomes `Untitled` here**, for the web form, whose browser then
   names it. Every other caller — both MCP servers, WebMCP, Slack — must refuse a
   blank title itself before calling `CreateTask`, or agents get `Untitled` tasks.

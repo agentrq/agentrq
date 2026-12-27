@@ -445,10 +445,10 @@ func TestSetStatusRefusesWhatTheWebRefuses(t *testing.T) {
 		want     error
 		says     string
 	}{
-		"capitals":       {"ongoing", "ONGOING", entity.ErrInvalidTaskStatus, "invalid task status: ONGOING"},
-		"another word":   {"ongoing", "in_progress", entity.ErrInvalidTaskStatus, "invalid task status: in_progress"},
-		"done":           {"ongoing", "done", entity.ErrInvalidTaskStatus, "invalid task status: done"},
-		"unknown as is":  {"banana", "banana", entity.ErrInvalidTaskStatus, "invalid task status: banana"},
+		// The refusal says what to send instead.
+		"another word":   {"ongoing", "in_progress", entity.ErrInvalidTaskStatus, "invalid task status: in_progress. Use ongoing, blocked, completed, rejected or notstarted"},
+		"done":           {"ongoing", "done", entity.ErrInvalidTaskStatus, "invalid task status: done. Use ongoing, blocked, completed, rejected or notstarted"},
+		"unknown as is":  {"banana", "banana", entity.ErrInvalidTaskStatus, "invalid task status: banana. Use ongoing, blocked, completed, rejected or notstarted"},
 		"scheduled":      {"cron", "completed", entity.ErrTaskScheduled, "cannot update status of a chronic task template; it must remain in 'cron' state"},
 		"scheduled cron": {"cron", "cron", entity.ErrTaskScheduled, "cannot update status of a chronic task template; it must remain in 'cron' state"},
 	} {
@@ -464,6 +464,27 @@ func TestSetStatusRefusesWhatTheWebRefuses(t *testing.T) {
 				t.Errorf("announced %v", e.actions())
 			}
 		})
+	}
+}
+
+// A status that differs only in capitals is plain: it is stored as the status
+// it names.
+func TestSetStatusTakesAStatusInAnyCase(t *testing.T) {
+	for sent, stored := range map[string]string{"Completed": "completed", "ONGOING": "ongoing", "NotStarted": "notstarted"} {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).Return(model.Task{ID: 101, Status: "blocked"}, nil)
+		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+			return m, nil
+		})
+		if got, err := e.c.SetStatus(context.Background(), 101, sent); err != nil || got.Status != stored {
+			t.Errorf("%s: %q, %v", sent, got.Status, err)
+		}
+	}
+	// The status it has, in capitals, is no change.
+	e := newEnv(t, model.Workspace{})
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).Return(model.Task{ID: 101, Status: "ongoing"}, nil)
+	if got, err := e.c.SetStatus(context.Background(), 101, "Ongoing"); err != nil || got.Status != "ongoing" {
+		t.Errorf("unchanged: %q, %v", got.Status, err)
 	}
 }
 

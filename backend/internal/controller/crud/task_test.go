@@ -651,9 +651,26 @@ func TestUpdateTaskStatus_UnknownStatusRejected(t *testing.T) {
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "ongoing"}, nil)
 
 	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
-		WorkspaceID: 1, TaskID: 10, Status: "ONGOING", UserID: testUserIDStr,
+		WorkspaceID: 1, TaskID: 10, Status: "done", UserID: testUserIDStr,
 	})
-	if !errors.Is(err, entity.ErrInvalidTaskStatus) || err.Error() != "invalid task status: ONGOING" {
+	if !errors.Is(err, entity.ErrInvalidTaskStatus) || err.Error() != "invalid task status: done. Use ongoing, blocked, completed, rejected or notstarted" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A status in capitals is the status it names, held to the same rule of one
+// ongoing task.
+func TestUpdateTaskStatus_AnyCase(t *testing.T) {
+	e := newTestController(t)
+
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "notstarted"}, nil)
+	e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{{ID: 11, WorkspaceID: 1, Status: "ongoing"}}, nil)
+
+	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
+		WorkspaceID: 1, TaskID: 10, Status: "OnGoing", UserID: testUserIDStr,
+	})
+	if !errors.Is(err, entity.ErrAnotherTaskOngoing) {
 		t.Fatalf("got %v", err)
 	}
 }

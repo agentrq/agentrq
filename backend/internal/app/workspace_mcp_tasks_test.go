@@ -175,7 +175,10 @@ func TestWorkspaceMCP_UpdateTaskStatus(t *testing.T) {
 
 	t.Run("ongoing: the agent takes the task, and the change is put down to it", func(t *testing.T) {
 		id := env.create(t, map[string]any{"title": "Take it", "body": "Start"})
-		update(t, id, "ongoing")
+		// Capitals name the same status, and do all it does.
+		if text, refused := env.agent.tool("task", "updateStatus", map[string]any{"taskId": monoflake.ID(id).String(), "status": "Ongoing"}); text != "task "+monoflake.ID(id).String()+" updated to status=ongoing" || refused {
+			t.Fatalf("updateStatus answered %q (refused: %v)", text, refused)
+		}
 		want := agentTask("Take it", "Start")
 		want.Status, want.AgentID = "ongoing", agentID
 		if got := env.row(t, id); got != want {
@@ -199,8 +202,8 @@ func TestWorkspaceMCP_UpdateTaskStatus(t *testing.T) {
 
 	t.Run("a status no task holds is refused in words, and writes nothing", func(t *testing.T) {
 		id := env.create(t, map[string]any{"title": "Odd", "body": "Unheard of"})
-		for _, status := range []string{"weird", "Completed", "done", "in_progress"} {
-			want := "failed to update task status: invalid task status: " + status
+		for _, status := range []string{"weird", "done", "in_progress"} {
+			want := "failed to update task status: invalid task status: " + status + ". Use ongoing, blocked, completed, rejected or notstarted"
 			if text, refused := env.agent.tool("task", "updateStatus", map[string]any{"taskId": monoflake.ID(id).String(), "status": status}); text != want || !refused {
 				t.Errorf("%s answered %q (refused: %v), want %q", status, text, refused, want)
 			}

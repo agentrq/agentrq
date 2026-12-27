@@ -786,9 +786,12 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	if err != nil {
 		return nil, err
 	}
-	if err := agenttask.CheckStatusChange(m.Status, req.Status); err != nil {
+	status, err := agenttask.CheckStatusChange(m.Status, req.Status)
+	if err != nil {
 		return nil, err
 	}
+	// As it is stored, from here on: the rules below compare it.
+	req.Status = status
 	if ctx, _, err = c.asSupervisor(ctx, req.BySupervisor, uid); err != nil {
 		return nil, err
 	}
