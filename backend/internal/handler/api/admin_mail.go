@@ -10,6 +10,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // registerAdminMailRoutes adds how sending email stands, and a test email.
@@ -23,8 +24,7 @@ func (h *handler) registerAdminMailRoutes(r fiber.Router) {
 
 // adminID is who the admin session is.
 func adminID(c fiber.Ctx) int64 {
-	id, _ := c.Locals("user_id").(string)
-	return monoflake.IDFromBase62(id).Int64()
+	return monoflake.IDFromBase62(signedin.PersonID(c)).Int64()
 }
 
 func (h *handler) getAdminMailStatus() fiber.Handler {
