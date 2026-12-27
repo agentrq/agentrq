@@ -7,7 +7,7 @@
 <template>
   <input ref="input" v-model="reason" type="text" data-test="config-reason" maxlength="255" autocomplete="off"
     aria-label="Reason for the change, optional" placeholder="Reason (optional), kept in the history"
-    :class="[FIELD, 'py-2! sm:w-auto sm:flex-1 min-w-0']" />
+    :class="[FIELD, 'py-2! placeholder:text-quiet! sm:w-auto sm:flex-1 min-w-0']" />
 </template>
 
 <script setup>

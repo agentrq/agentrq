@@ -54,7 +54,7 @@ const describedBy = computed(() => [
     <!-- Beside its control, the label's line is centred on the control's 42px. -->
     <div class="min-w-0 @min-[40rem]/settings:pt-[9px]" :class="beside && 'pt-[9px]'">
       <label :for="id" class="block text-sm/6 font-medium text-ink">{{ label }}</label>
-      <p v-if="name" data-test="setting-name" class="font-mono text-[10px]/4 text-quiet break-all">{{ name }}<span v-if="note" :id="noteId" data-test="setting-note" class="font-sans leading-none"> · {{ note }}</span></p>
+      <p v-if="name" data-test="setting-name" class="text-[10px]/4 text-quiet"><span class="font-mono leading-none break-all">{{ name }}</span><span v-if="note" :id="noteId" data-test="setting-note" class="leading-none"> · {{ note }}</span></p>
       <HelpText v-if="help" :key="help" :id="helpId" data-test="setting-help" class="text-xs/5" :help="help" :more="more" :label="label" />
     </div>
     <!-- Beside its label a switch has only its own width: what is said of it goes below both. -->

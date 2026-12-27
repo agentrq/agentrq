@@ -30,7 +30,7 @@ const helpId = `category-${useId()}`
     <!-- Floated, or a browser draws a legend across its fieldset's border. -->
     <legend :class="untitled ? 'sr-only' : 'float-left w-full'"><h3 class="text-sm/6 font-bold text-ink">{{ title }}</h3></legend>
     <div class="clear-both">
-      <p v-if="name" data-test="setting-name" class="font-mono text-[10px]/4 text-quiet break-all">{{ name }}<span v-if="note" :id="`${helpId}-note`" data-test="setting-note" class="font-sans leading-none"> · {{ note }}</span></p>
+      <p v-if="name" data-test="setting-name" class="text-[10px]/4 text-quiet"><span class="font-mono leading-none break-all">{{ name }}</span><span v-if="note" :id="`${helpId}-note`" data-test="setting-note" class="leading-none"> · {{ note }}</span></p>
       <HelpText v-if="help" :key="help" data-test="setting-help" :id="helpId" class="text-xs/5" :help="help" :more="more" :label="title" />
       <div class="pt-1"><slot /></div>
     </div>

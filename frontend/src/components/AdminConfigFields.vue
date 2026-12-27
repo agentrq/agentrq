@@ -66,7 +66,7 @@
             </button>
             <!-- One width for its two words, so the field stays as wide. -->
             <button v-if="canRemove(key)" type="button" :data-test="`config-remove-${path}.${key}`"
-              :aria-label="`${isRemoved(key) ? 'Keep' : 'Remove'} ${settingWords(key)}`" @click="isRemoved(key) ? keep(key) : askToRemove(key)"
+              :aria-label="`${isRemoved(key) ? 'Keep' : 'Remove'} ${settingWords(key)}`" @click="isRemoved(key) ? keep(key) : askToRemove(key, $event)"
               :class="isRemoved(key) ? SECONDARY_BUTTON : QUIET_DANGER_BUTTON" class="shrink-0 min-w-27">
               {{ isRemoved(key) ? 'Keep' : 'Remove' }}
             </button>
@@ -97,7 +97,7 @@
     <!-- Out of the form: its container, and a section that is off, would confine and fade it. -->
     <DeleteModal teleport :show="asking" :title="`Remove ${settingWords(removing)}`" confirm-label="Remove"
       message="It is removed when you save. Until then you can keep it."
-      @close="asking = false" @confirm="removeSecret" />
+      @close="closeRemove" @confirm="removeSecret" />
   </div>
 </template>
 
@@ -228,15 +228,23 @@ const isRemoved = (key) => props.fields[key] === ''
 // The one asked about, and whether it is: the dialog keeps its name as it closes.
 const removing = ref('')
 const asking = ref(false)
+let asker = null
 
-function askToRemove(key) {
+function askToRemove(key, { currentTarget }) {
   removing.value = key
+  asker = currentTarget
   asking.value = true
+}
+
+/** Closes the question, and goes back to the button that asked it. */
+function closeRemove() {
+  asking.value = false
+  asker.focus()
 }
 
 function removeSecret() {
   props.fields[removing.value] = ''
-  asking.value = false
+  closeRemove()
 }
 
 function keep(key) {

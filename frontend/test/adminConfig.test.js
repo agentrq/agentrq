@@ -1390,10 +1390,12 @@ describe('a saved secret', () => {
     // Over the page, not confined to the form.
     expect(el.contains(dialog())).toBe(false)
     await press('Cancel')
+    expect(document.activeElement, 'back where it was asked').toBe(remove(el))
     expect(q(el, 'config-save').disabled).toBe(true)
     await click(remove(el))
     await press('Remove')
     expect(field(el).placeholder).toBe('Removed when you save')
+    expect(document.activeElement).toBe(remove(el))
     expect(q(el, 'config-save').disabled).toBe(false)
     await save(el)
     expect(sent(1)).toEqual({ host: 'mail', password: '' })
