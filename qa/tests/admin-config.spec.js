@@ -4,6 +4,7 @@
 
 import { test, expect } from '../lib/fixtures.js'
 import { clientAddress } from '../lib/app.js'
+import { restartBackend } from '../lib/mcp.js'
 import { rootToken } from '../lib/settings.js'
 
 // However long a block's form, its Cancel and Save stay in view at the
@@ -70,4 +71,51 @@ test('the Regions tab says how to use regions on a server with none', async ({ p
   await expect(page.getByTestId('region-own')).toContainText('set AGENTRQ_REGION')
   await expect(page.getByTestId('config-list-add')).toHaveCount(0)
   await expect(page.getByTestId('config-save')).toHaveCount(0)
+})
+
+test('a saved setting says it waits for a restart, until the server has had one', async ({ page }) => {
+  await page.setExtraHTTPHeaders({ 'X-Real-IP': clientAddress() })
+  await page.goto('/admin/login')
+  await page.getByPlaceholder('Paste access token...').fill(rootToken)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(/\/admin\/hooks$/)
+  const CONFIGS = '/admin/v1/configurations'
+  const smtp = async () => (await (await page.request.get(CONFIGS)).json()).configurations.find((b) => b.key === 'smtp')
+  const put = async (change) => {
+    const { value } = await smtp()
+    const res = await page.request.put(`${CONFIGS}/smtp`, { data: { value: { ...value, ...change }, reason: 'QA' } })
+    expect(res.status()).toBe(200)
+  }
+  const { value: before, waitsForRestart } = await smtp()
+  expect(waitsForRestart).toEqual([])
+  const shot = (name) => page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
+
+  try {
+    await put({ host: 'relay.example.com', password: 'a-secret-of-this-test' })
+    expect((await smtp()).waitsForRestart).toEqual(['host', 'password'])
+    const answer = await (await page.request.get(CONFIGS)).text()
+    expect(answer).not.toContain('a-secret-of-this-test')
+
+    await page.goto('/admin/config')
+    await page.getByTestId('config-tab-smtp').click()
+    await expect(page.getByTestId('config-waiting')).toHaveText('Waiting for a restart: SMTP')
+    await expect(page.getByTestId('config-waits')).toHaveCount(2)
+    await shot('waits')
+    await page.evaluate(() => localStorage.setItem('theme', 'dark'))
+    await page.reload()
+    await page.getByTestId('config-tab-smtp').click()
+    await expect(page.getByTestId('config-waits')).toHaveCount(2)
+    await shot('waits-dark')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await shot('waits-phone-dark')
+
+    await restartBackend()
+    await page.reload()
+    await expect(page.getByTestId('config-tab-select')).toBeVisible()
+    await expect(page.getByTestId('config-waiting')).toHaveText('')
+    expect(await smtp()).toMatchObject({ value: { host: 'relay.example.com' }, waitsForRestart: [] })
+  } finally {
+    await put({ host: before.host, password: '' })
+    await restartBackend()
+  }
 })
