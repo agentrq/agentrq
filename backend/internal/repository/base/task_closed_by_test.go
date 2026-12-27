@@ -26,6 +26,11 @@ func TestUpdateTaskByAgent(t *testing.T) {
 		}
 		ctx := context.Background()
 		asAgent := attribution.WithWorkspace(ctx, own)
+		// Closed before the history was kept: nobody's close to hold to.
+		mustCreate(t, db, &model.Task{ID: 99, UserID: 1, WorkspaceID: own, Status: "completed"})
+		if _, err := r.UpdateTaskByAgent(asAgent, model.Task{ID: 99, UserID: 1, WorkspaceID: own, Status: "ongoing"}, "Status"); err != nil {
+			t.Errorf("a close with no history: %v", err)
+		}
 		for i, tc := range []struct {
 			name    string
 			closed  context.Context // nil for a task nobody closed
