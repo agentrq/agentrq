@@ -63,16 +63,13 @@ describe('stopTask', () => {
     await expect(stopTask('ws1', 'task1')).rejects.toThrow('Failed to stop the task')
   })
 
-  it('says to leave what waits, for Send Now', async () => {
+  // A route of its own: an older server must refuse it, not take it for a Stop.
+  it('asks for the turn alone to end, for Send Now', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ stopped: true }) })
     vi.stubGlobal('fetch', fetchMock)
 
     await stopTask('ws1', 'task1', { keepWaiting: true })
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/workspaces/ws1/tasks/task1/stop', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{"keepWaiting":true}',
-    })
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/workspaces/ws1/tasks/task1/end-turn', { method: 'POST' })
   })
 })
 

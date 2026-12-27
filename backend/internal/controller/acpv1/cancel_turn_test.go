@@ -5,6 +5,7 @@
 package acpv1
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
@@ -189,4 +190,59 @@ func TestCancelTurnAsATurnIsTakenOver(t *testing.T) {
 	a.caughtUp()
 	a.ends(`{"stopReason":"cancelled"}`)
 	rec.wait(t, func() bool { return rec.ends(42) == 1 })
+}
+
+// Send now takes the mark of the turn it cuts, before the agent answers: a
+// line cut meanwhile must not bring that turn back.
+func TestCancelTurnTakesTheTurnsMark(t *testing.T) {
+	ctx := context.Background()
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.ready(rec, `{"sessionId":"idle-1"}`)
+	l.DeliverTask(ctx, 42, "first")
+	first := a.expect("session/prompt")
+	marked := func() (n int) {
+		rec.read(func() { n = len(rec.cut) })
+		return n
+	}
+	if marked() != 1 {
+		t.Fatalf("%d turns marked, want the running one", marked())
+	}
+	if !l.CancelTurn(ctx, 42) {
+		t.Fatal("no turn to stop")
+	}
+	a.expect("session/cancel")
+	if marked() != 0 {
+		t.Fatal("the cancelled turn is still marked: it would be carried on")
+	}
+	a.answer(first, `{"stopReason":"cancelled"}`)
+	rec.wait(t, func() bool { return rec.ends(42) == 1 })
+}
+
+// A cancel never overtakes the prompt it cancels.
+func TestCancelTurnFollowsItsPrompt(t *testing.T) {
+	ctx := context.Background()
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.ready(rec, `{"sessionId":"idle-1"}`)
+	p := l.(*link).e.peer
+	send := p.send
+	reached, release := make(chan struct{}), make(chan struct{})
+	p.send = func(frame []byte) error {
+		if bytes.Contains(frame, []byte(`"session/prompt"`)) {
+			close(reached)
+			<-release
+		}
+		return send(frame)
+	}
+	l.DeliverTask(ctx, 42, "first")
+	<-reached
+	done := make(chan bool, 1)
+	go func() { done <- l.CancelTurn(ctx, 42) }()
+	time.Sleep(100 * time.Millisecond) // time enough to overtake, unheld
+	close(release)
+	if m := a.next(); m.Method != "session/prompt" {
+		t.Fatalf("%s was sent first, want the prompt", m.Method)
+	}
+	<-done
 }

@@ -29,14 +29,10 @@ type sendHeldCrud struct {
 	err      error
 	got      []entity.SendHeldMessageRequest
 	denied   bool
-	writing  func() // called while the write is made
 }
 
 func (c *sendHeldCrud) SendHeldMessage(_ context.Context, req entity.SendHeldMessageRequest) (*entity.SendHeldMessageResponse, error) {
 	c.got = append(c.got, req)
-	if c.writing != nil {
-		c.writing()
-	}
 	return c.response, c.err
 }
 
@@ -72,31 +68,16 @@ func TestSendHeldMessage(t *testing.T) {
 		return askSignedIn(t, h.sendHeldMessage, route, path, "")
 	}
 
-	t.Run("the message is given, off the hand-over since before the write", func(t *testing.T) {
+	t.Run("the message is written to wait, and the hand-over told", func(t *testing.T) {
 		srv := &fakeWorkspaceServer{}
-		var during []int64
-		crud := &sendHeldCrud{response: &entity.SendHeldMessageResponse{
-			Task:    entity.Task{ID: 2, Title: "Work"},
-			Message: &entity.Message{ID: 3, Text: "do this"}, Reopened: true,
-		}, writing: func() { during = slices.Clone(srv.sendings) }}
+		crud := &sendHeldCrud{response: &entity.SendHeldMessageResponse{Task: entity.Task{ID: 2, Title: "Work"}}}
 		code, body := ask(crud, srv, path)
 		if code != http.StatusOK || !strings.Contains(body, `"Work"`) {
 			t.Fatalf("answered %d %s", code, body)
 		}
 		want := entity.SendHeldMessageRequest{WorkspaceID: 1, TaskID: 2, MessageID: 3, UserID: id(100)}
-		if len(crud.got) != 1 || crud.got[0] != want {
-			t.Fatalf("asked %+v", crud.got)
-		}
-		told := []string{"task 2 message 3 reopened=true, off the hand-over [3]"}
-		if !slices.Equal(during, []int64{3}) || !slices.Equal(srv.held, told) || len(srv.sendings) != 0 {
-			t.Fatalf("off the hand-over %v during the write and %v after, given %q", during, srv.sendings, srv.held)
-		}
-	})
-
-	t.Run("one sent already is handed to nobody", func(t *testing.T) {
-		srv := &fakeWorkspaceServer{}
-		if code, _ := ask(&sendHeldCrud{response: &entity.SendHeldMessageResponse{}}, srv, path); code != http.StatusOK || len(srv.held) != 0 {
-			t.Fatalf("answered %d, given %q", code, srv.held)
+		if len(crud.got) != 1 || crud.got[0] != want || srv.handOvers != 1 {
+			t.Fatalf("asked %+v, %d hand-overs", crud.got, srv.handOvers)
 		}
 	})
 
@@ -115,30 +96,29 @@ func TestSendHeldMessage(t *testing.T) {
 	})
 
 	t.Run("a failure", func(t *testing.T) {
-		if code, _ := ask(&sendHeldCrud{err: errors.New("down")}, &fakeWorkspaceServer{}, path); code != http.StatusInternalServerError {
-			t.Fatalf("answered %d", code)
+		srv := &fakeWorkspaceServer{}
+		if code, _ := ask(&sendHeldCrud{err: errors.New("down")}, srv, path); code != http.StatusInternalServerError || srv.handOvers != 0 {
+			t.Fatalf("answered %d, %d hand-overs", code, srv.handOvers)
 		}
 	})
 }
 
-// Send now ends the running turn alone, Stop keeps what waits undelivered.
-func TestStopTaskKeepWaiting(t *testing.T) {
-	const route = "/w/:id/tasks/:taskID/stop"
-	path := "/w/" + monoflake.ID(1).String() + "/tasks/" + monoflake.ID(2).String() + "/stop"
-	for body, want := range map[string]struct {
-		code             int
+// Send now ends the running turn alone, by a route an older server does not
+// have, so that it cannot take it for a Stop.
+func TestStopAndEndTurnRoutes(t *testing.T) {
+	ids := "/" + monoflake.ID(1).String() + "/tasks/" + monoflake.ID(2).String()
+	for name, c := range map[string]struct {
+		endTurn          bool
 		stopped, endings []int64
 	}{
-		"":                      {code: 200, stopped: []int64{2}},
-		`{"keepWaiting":false}`: {code: 200, stopped: []int64{2}},
-		`{"keepWaiting":true}`:  {code: 200, endings: []int64{2}},
-		`{"keepWaiting":`:       {code: 400},
+		"stop":     {stopped: []int64{2}},
+		"end-turn": {endTurn: true, endings: []int64{2}},
 	} {
 		srv := &fakeWorkspaceServer{stopOutcome: mcpctrl.StopOutcome{Stopped: true}}
 		h := &handler{crud: &sendHeldCrud{}, mcpManager: &fakeMCPManager{server: srv}}
-		code, _ := askSignedIn(t, h.stopTask, route, path, body)
-		if code != want.code || !slices.Equal(srv.stopped, want.stopped) || !slices.Equal(srv.turnsEnded, want.endings) {
-			t.Errorf("%q answered %d, stopped %v, turns ended %v", body, code, srv.stopped, srv.turnsEnded)
+		code, _ := askSignedIn(t, func() fiber.Handler { return h.stopTask(c.endTurn) }, "/w/:id/tasks/:taskID/"+name, "/w"+ids+"/"+name, "")
+		if code != 200 || !slices.Equal(srv.stopped, c.stopped) || !slices.Equal(srv.turnsEnded, c.endings) {
+			t.Errorf("%s answered %d, stopped %v, turns ended %v", name, code, srv.stopped, srv.turnsEnded)
 		}
 	}
 }

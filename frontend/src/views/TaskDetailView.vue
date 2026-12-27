@@ -2329,14 +2329,21 @@ async function updateStatus(newStatus) {
 //
 // An agent whose turn cannot be ended is refused the command it was standing
 // at instead, which is a different thing to have happened and is said so.
+// What has been asked and not answered. A second Stop would hold nothing, and
+// the first's refusal would then send what the second holds.
+const stopsUnderWay = new Set();
 const stopRunningTask = async ({ keepWaiting = false } = {}) => {
   if (!task.value) return;
+  const asking = `${taskId.value} ${keepWaiting}`;
+  if (stopsUnderWay.has(asking)) return;
+  stopsUnderWay.add(asking);
   // A Stop holds what is queued here, and before it asks: the turn's end,
   // which sends the next, can be heard before the answer.
   const release = keepWaiting ? undefined : holdQueued();
   const stopping = taskId.value;
   try {
-    const result = await stopTask(workspaceId.value, taskId.value, ...(keepWaiting ? [{ keepWaiting }] : []));
+    const result = await stopTask(workspaceId.value, taskId.value, ...(keepWaiting ? [{ keepWaiting }] : []))
+      .finally(() => stopsUnderWay.delete(asking));
     if (result?.stopped) {
       notifySuccess("Asked the agent to stop this task.");
     } else {
@@ -2560,9 +2567,11 @@ async function sendHeld(m) {
   if (sendingHeld.value) return;
   sendingHeld.value = m.id;
   const to = { workspaceId: workspaceId.value, taskId: taskId.value };
+  const shown = task.value;
   try {
     const res = await sendHeldMessage(to.workspaceId, to.taskId, m.id);
-    if (to.taskId === taskId.value) task.value = applyTaskUpdate(task.value, res.task);
+    // A change heard meanwhile, a Stop's say, is newer than this answer.
+    if (to.taskId === taskId.value && task.value === shown) task.value = applyTaskUpdate(task.value, res.task);
   } catch (err) {
     notifyError('Failed to send the message: ' + err.message);
   } finally {

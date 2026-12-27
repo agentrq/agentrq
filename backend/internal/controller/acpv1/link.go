@@ -6,6 +6,7 @@ package acpv1
 
 import (
 	"context"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
@@ -60,6 +61,8 @@ func (e *engineV1) cancelRunning(s *session, taskID int64) bool {
 		return false
 	}
 	e.q.cancelTurn(taskID, seq) // answered with an error, it is still the person's stop
+	// Cut before its answer, the turn must not be carried on.
+	e.ws.MarkAgentTurn(context.WithoutCancel(e.ctx), taskID, time.Time{})
 	e.cancelTurn(s)
 	return true
 }

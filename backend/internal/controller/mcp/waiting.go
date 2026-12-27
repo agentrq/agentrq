@@ -232,7 +232,7 @@ func (ps *WorkspaceServer) handOverOnStream(sessID string) {
 	if ps.waiting == nil {
 		return
 	}
-	ps.handOverSoon()
+	ps.HandOverSoon()
 	for sess := range ps.mcpServer.Sessions() {
 		if sess.ID() == sessID && !sess.Answered() {
 			recovery.Go("mcp: asking a new client", func() {
@@ -243,9 +243,9 @@ func (ps *WorkspaceServer) handOverOnStream(sessID string) {
 	}
 }
 
-// handOverSoon hands over what waits, once the requests that stored the newest
+// HandOverSoon hands over what waits, once the requests that stored the newest
 // of it have pushed it.
-func (ps *WorkspaceServer) handOverSoon() {
+func (ps *WorkspaceServer) HandOverSoon() {
 	if ps.waiting == nil {
 		return
 	}
@@ -430,43 +430,6 @@ func (ps *WorkspaceServer) handOverCommand(ctx context.Context, t entity.Task, m
 		return
 	}
 	ps.SendChannelNotification(agentlink.WithMessages(ctx, m.ID), t.ID, typed, m.Attachments...)
-}
-
-// Sending keeps a message off the hand-over until done is called, from before
-// it is made to wait again: it is older than any hand-over lets be.
-func (ps *WorkspaceServer) Sending(messageID int64) (done func()) {
-	return ps.pushes([]int64{messageID})
-}
-
-// SendHeld gives the agent a message a Stop had held, as the kind it was: only
-// one that may be a command typed is run as one, and a click keeps its action.
-func (ps *WorkspaceServer) SendHeld(ctx context.Context, taskID int64, m entity.Message, reopened bool) {
-	content := fmt.Sprintf("[Reply to task %s] %s", monoflake.ID(taskID).String(), m.Text)
-	if atts := formatAttachments(m.Attachments); atts != "" {
-		content += "\n" + atts
-	}
-	if typed := typedCommand(m); typed != "" {
-		if ps.AgentCommands().Opens(typed) {
-			content = typed
-		} else {
-			// A native agent may still advertise it before its turn starts.
-			ctx = agentlink.WithTyped(ctx, typed)
-		}
-	}
-	var from struct {
-		Click map[string]any `json:"a2uiAction"`
-	}
-	if _ = json.Unmarshal(m.MetadataJSON, &from); from.Click != nil {
-		if c, _ := from.Click["context"].(map[string]any); len(c) == 0 {
-			delete(from.Click, "context")
-		}
-		b, _ := json.Marshal(from.Click)
-		content += "\n[A2UI action] " + string(b)
-	}
-	if reopened {
-		content += "\n" + entity.TaskReopenedNotice
-	}
-	ps.SendChannelNotification(agentlink.WithMessages(ctx, m.ID), taskID, content, m.Attachments...)
 }
 
 // handOverMessages gives the agent messages, and says that the older ones wait.

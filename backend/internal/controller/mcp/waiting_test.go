@@ -617,7 +617,7 @@ func TestWaitingMessagesOutlastAFailingDatabase(t *testing.T) {
 	attachLink(r.ps, "acp1:a")
 	r.rows.set(func() { r.rows.fail = errors.New("down") })
 	r.rows.add(waitedTask, 1)
-	r.ps.handOverSoon()
+	r.ps.HandOverSoon()
 	time.Sleep(60 * time.Millisecond)
 	r.ps.AgentHasMessages(context.Background(), waitedTask, []int64{1})
 	r.ps.AgentReadsMessages(waitedTask, []int64{1})
@@ -628,7 +628,7 @@ func TestWaitingMessagesOutlastAFailingDatabase(t *testing.T) {
 	// A server without the store pushes as it always did.
 	bare, _, _, _ := pingTestSession(t)
 	bare.HandOver(context.Background(), r.rows.tasks)
-	bare.handOverSoon()
+	bare.HandOverSoon()
 	bare.holdWaiting(context.Background(), waitedTask)
 	bare.AgentHasMessages(context.Background(), waitedTask, []int64{1})
 	bare.AgentReadsMessages(waitedTask, []int64{1})
@@ -1140,72 +1140,36 @@ func TestAnOldMessageIsNotHandedOverAsNew(t *testing.T) {
 	}
 }
 
-// A held message is older than any hand-over lets be: off it from before it
-// waits again, it reaches the agent once.
-func TestAHeldMessageBeingSentIsHandedOverByNobodyElse(t *testing.T) {
-	r := newWaitingRig(t)
-	l := attachLink(r.ps, "acp1:a")
-	time.Sleep(60 * time.Millisecond)
-	done := r.ps.Sending(1)
-	r.rows.add(waitedTask, 1) // the write
-	r.ps.HandOver(context.Background(), r.rows.tasks)
-	if got := l.tasks; len(got) != 0 {
-		t.Fatalf("handed over between the write and the send: %q", got)
-	}
-	msgs, _ := r.rows.Messages(context.Background(), waitedTask)
-	r.ps.SendHeld(context.Background(), waitedTask, msgs[0], false)
-	done()
-	if len(l.tasks) != 1 || !slices.Equal(l.messages[0], []int64{1}) {
-		t.Fatalf("the agent was given %q", l.tasks)
-	}
-}
-
-// One that goes behind older ones that wait is handed over with them.
-func TestAHeldMessageGoesBehindTheOlderWaitingOnes(t *testing.T) {
+// A message sent after a Stop goes the one way waiting ones do: behind the
+// older text, a command by itself and only it run as one.
+func TestAHeldCommandBehindOlderTextRunsOnce(t *testing.T) {
 	r := newWaitingRig(t)
 	l := attachLink(r.ps, "acp1:a")
 	time.Sleep(60 * time.Millisecond)
 	r.rows.add(waitedTask, 1, 2)
-	defer r.ps.Sending(2)()
-	msgs, _ := r.rows.Messages(context.Background(), waitedTask)
-	r.ps.SendHeld(context.Background(), waitedTask, msgs[1], false)
-	if len(l.tasks) != 1 || !slices.Equal(l.messages[0], []int64{1, 2}) {
-		t.Fatalf("the agent was given %q, holding %v", l.tasks, l.messages)
+	r.rows.set(func() { r.rows.messages[1].Text = "/compact" })
+	r.ps.HandOver(context.Background(), r.rows.tasks)
+	if len(l.tasks) != 2 || l.typed[0] != "" || !slices.Equal(l.messages[0], []int64{1}) || !slices.Equal(l.messages[1], []int64{2}) {
+		t.Fatalf("the agent was given %q, typed %q, holding %v", l.tasks, l.typed, l.messages)
 	}
 }
 
-// Sent after a Stop, a message is the kind it was.
-func TestAHeldMessageKeepsItsKind(t *testing.T) {
-	reply := "[Reply to task " + monoflake.ID(waitedTask).String() + "] "
-	for name, c := range map[string]struct {
-		sender, metadata, text string
-		reopened               bool
-		want, typed            string
-		file                   string
-	}{
-		"typed":                {sender: "human", text: "go on", want: reply + "go on"},
-		"a command":            {sender: "human", text: "/compact", want: "/compact"},
-		"a command not listed": {sender: "human", text: "/logout", want: reply + "/logout", typed: "/logout"},
-		"from Slack":           {sender: "slack", text: "/compact", want: reply + "/compact"},
-		"a click like one":     {sender: "human", text: "/compact", metadata: `{"a2uiAction":{"name":"go","context":null}}`, want: reply + "/compact\n[A2UI action] {\"name\":\"go\"}"},
-		"a click with context": {sender: "human", text: "Deploy", metadata: `{"a2uiAction":{"name":"go","context":{"env":"prod"}}}`, want: reply + "Deploy\n[A2UI action] {\"context\":{\"env\":\"prod\"},\"name\":\"go\"}"},
-		"with a file":          {sender: "human", text: "see", file: "f.txt", want: reply + "see\nAttachments:\n  - id=a name=f.txt type="},
-		"one reopening a task": {sender: "human", text: "again", reopened: true, want: reply + "again\n" + entity.TaskReopenedNotice},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := newWaitingRig(t)
-			l := attachLink(r.ps, "acp1:a")
-			time.Sleep(60 * time.Millisecond)
-			r.ps.HandleAgentCommands(context.Background(), "acp1:a", agentlink.CommandsReport{Commands: []agentlink.Command{{Name: "compact"}}})
-			m := entity.Message{ID: 1, Sender: c.sender, Text: c.text, MetadataJSON: []byte(c.metadata), CreatedAt: time.Now()}
-			if c.file != "" {
-				m.Attachments = []entity.Attachment{{ID: "a", Filename: c.file}}
-			}
-			r.ps.SendHeld(context.Background(), waitedTask, m, c.reopened)
-			if len(l.tasks) != 1 || l.tasks[0] != fmtTask(waitedTask, c.want) || l.typed[0] != c.typed {
-				t.Fatalf("the agent was given %q, typed %q", l.tasks, l.typed)
-			}
-		})
+// A follow-up a Stop held is in no prompt: not a carry-on's, not an offer's.
+func TestAHeldFollowUpIsInNoPrompt(t *testing.T) {
+	r := newWaitingRig(t)
+	held := entity.Message{ID: 1, Sender: "human", Text: "held-follow-up", MetadataJSON: []byte(`{"followUp":true}`), NotDelivered: true}
+	told := held
+	told.ID, told.Text, told.NotDelivered = 2, "told-follow-up", false
+	task := entity.Task{ID: waitedTask, Status: "ongoing", Assignee: "agent", Messages: []entity.Message{held, told}}
+	r.ps.getTask = func(context.Context, int64) (entity.Task, error) { return task, nil }
+	carry, err := r.ps.CarryOnTask(context.Background(), waitedTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"a carry-on": carry, "an offer": r.ps.followUpBlock(context.Background(), task)} {
+		if strings.Contains(got, "held-follow-up") || !strings.Contains(got, "told-follow-up") {
+			t.Errorf("%s holds:\n%s", name, got)
+		}
 	}
 }
 

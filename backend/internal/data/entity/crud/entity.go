@@ -745,11 +745,6 @@ type (
 
 	SendHeldMessageResponse struct {
 		Task Task
-		// Message is the one to hand to the agent; nil when it was sent
-		// already.
-		Message *Message
-		// Reopened says sending it put a completed task back to ongoing.
-		Reopened bool
 	}
 
 	RespondToTaskResponse struct {

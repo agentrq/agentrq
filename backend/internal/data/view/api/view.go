@@ -659,12 +659,6 @@ type (
 		Made  map[string]any `json:"made,omitempty"`
 	}
 
-	StopTaskRequest struct {
-		// KeepWaiting is Send now: only the running turn is stopped, and what
-		// waits for the agent goes next.
-		KeepWaiting bool `json:"keepWaiting"`
-	}
-
 	RespondToTaskRequest struct {
 		Response TaskResponse `json:"response"`
 	}

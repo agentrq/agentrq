@@ -2759,20 +2759,51 @@ paths:
       summary: Ask the agent to stop working on a task
       description: |
         A message to the agent, not a state change: the task's own status is
-        untouched, and the agent decides what happens next.
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                keepWaiting:
-                  type: boolean
-                  description: >-
-                    Send Now: only the running turn is stopped, and the
-                    messages waiting for the agent go next, in their order.
-                    Without it they stay in the task marked `notDelivered`.
+        untouched, and the agent decides what happens next. The messages
+        waiting for the agent stay in the task marked `notDelivered`.
+      responses:
+        '200':
+          description: The agent acted on the request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stopped: { type: boolean }
+                  approvalsDenied: { type: integer }
+        '400':
+          description: Invalid task id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '403':
+          description: Not your task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '404':
+          description: No agent connected for this workspace
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '409':
+          description: Nothing was stopped, either because the connected agent cannot be stopped or because it has nothing running for this task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+
+  # ── Attachments ─────────────────────────────────────────────────────────────
+  /workspaces/{id}/tasks/{taskID}/end-turn:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/TaskId'
+    post:
+      tags: [Tasks]
+      summary: Stop the running turn (Send Now)
+      description: |
+        A message to the agent, not a state change: the task's own status is
+        untouched, and the agent decides what happens next. The messages
+        waiting for the agent go next, in their order.
       responses:
         '200':
           description: The agent acted on the request

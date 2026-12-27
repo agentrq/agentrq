@@ -672,27 +672,30 @@ func (e *engineV1) runTurn(d delivery) {
 		req.Meta = &promptMeta{Turn: promptTurn{TaskID: b62(s.turn.TaskID), Turn: s.turn.Token()}}
 	}
 	ended = true
-	e.awaitTurn(s, d, func(ctx context.Context, result any) error {
+	e.awaitTurn(s, d, func(ctx context.Context, result any, sent func()) error {
 		return e.peer.callAs(ctx, methodSessionPrompt, req, result, func(id json.RawMessage) {
 			e.mu.Lock()
 			s.promptID = id
 			e.mu.Unlock()
-		})
+		}, sent)
 	})
 }
 
 // awaitTurn waits for the agent's answer to a turn's prompt, and posts what
 // the turn produced, its footer last.
-func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Context, result any) error) {
+func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Context, result any, sent func()) error) {
 	var resp promptResponse
 	turnCtx, stopTurn := context.WithCancel(e.ctx)
 	defer stopTurn()
-	s.turnMu.Lock() // not while the turn before is being cancelled
+	// Held until the prompt is out: not while the turn before is being
+	// cancelled, and a cancel of this one follows its prompt.
+	s.turnMu.Lock()
+	sent := sync.OnceFunc(s.turnMu.Unlock)
 	e.mu.Lock()
 	s.stopTurn, s.seq = stopTurn, d.seq
 	e.mu.Unlock()
-	s.turnMu.Unlock()
-	err := answer(turnCtx, &resp)
+	err := answer(turnCtx, &resp, sent)
+	sent() // for one that failed before
 	e.mu.Lock()
 	s.stopTurn = nil
 	e.mu.Unlock()

@@ -296,7 +296,10 @@ func (e *engineV1) runTaken(d delivery) {
 	if t.s.modes != nil {
 		e.settleMode(e.ctx, t.s, "")
 	}
-	e.awaitTurn(t.s, d, t.await)
+	e.awaitTurn(t.s, d, func(ctx context.Context, result any, sent func()) error {
+		sent() // its prompt went out on an earlier connection
+		return t.await(ctx, result)
+	})
 }
 
 // replayedCtx marks a request the bridge replayed of a turn taken over.

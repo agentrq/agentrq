@@ -279,7 +279,7 @@ func TestSendNowKeepsWhatWaits(t *testing.T) {
 	onBothDatabases(t, func(t *testing.T) {
 		r := newStopRig(t)
 		r.say("third words")
-		r.call(http.MethodPost, r.path+"/stop", map[string]any{"keepWaiting": true}, http.StatusOK, nil)
+		r.call(http.MethodPost, r.path+"/end-turn", nil, http.StatusOK, nil)
 		<-r.agent.cancels
 		r.agent.end(r.first, "cancelled")
 		second := r.agent.prompted("second words")
@@ -289,6 +289,22 @@ func TestSendNowKeepsWhatWaits(t *testing.T) {
 			r.waits(text, false, false)
 		}
 	})
+}
+
+// Sent on a task not started yet, a held message is not pushed: the task is
+// offered whole first, and the message follows its turn.
+func TestAHeldMessageOfATaskNotStartedFollowsItsOffer(t *testing.T) {
+	r := newStopRig(t)
+	r.call(http.MethodPost, r.path+"/stop", nil, http.StatusOK, nil)
+	<-r.agent.cancels
+	r.agent.end(r.first, "cancelled")
+	r.waits("second words", false, true)
+	r.call(http.MethodPatch, r.path+"/status", map[string]any{"status": map[string]any{"value": "notstarted"}}, http.StatusOK, nil)
+	r.call(http.MethodPost, r.path+"/messages/"+r.second+"/send", nil, http.StatusOK, nil)
+	work := r.agent.prompted("the work")
+	r.agent.end(work, "end_turn")
+	r.agent.end(r.agent.prompted("second words"), "end_turn")
+	r.waits("second words", false, false)
 }
 
 // The mark is the message's own: the server that takes over, after this one is

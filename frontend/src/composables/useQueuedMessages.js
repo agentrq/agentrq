@@ -415,9 +415,10 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
         // where it cannot be changed. That turn's end sends it.
         if (!idle(task)) return { task };
       }
-      // Never as whoever is signed in by now. Or another tab has sent it, or it
-      // was deleted there.
-      if (left() || !has(key, item)) return {};
+      // Never as whoever is signed in by now. Or another tab has sent it, deleted
+      // it or held it, maybe before its event reached this one.
+      const kept = read(key).find((m) => m.key === item.key);
+      if (left() || !kept || stuck(kept)) return {};
       // Kept before it goes: the tab may be closed before the answer.
       update(key, patch(item.key, { tried: true, overdueAt: overdueAt(item), alike: thread && alike(item, thread) }));
       const { task } = await post(to, item);

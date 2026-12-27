@@ -455,6 +455,20 @@ describe('sending', () => {
   })
 })
 
+describe('a tab whose copy is late', () => {
+  it('does not post what another tab has held meanwhile', async () => {
+    queue.enqueue({ text: 'mine' })
+    const { item, target: to } = queue.next()
+    // Written by the other tab, its storage event not yet here.
+    storage.setItem(KEY_A, JSON.stringify(stored().map((m) => ({ ...m, held: true, refused: true }))))
+    const post = vi.fn()
+
+    expect(await queue.send(item, to, { post, messages: [] })).toEqual({})
+    expect(post).not.toHaveBeenCalled()
+    expect(texts()).toEqual(['mine'])
+  })
+})
+
 describe('a message sent at once', () => {
   it('goes at once when nothing waits before it, in the task it names', () => {
     expect(queue.put(TASK_A, { text: 'now' }).text).toBe('now')

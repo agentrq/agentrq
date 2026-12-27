@@ -20,8 +20,9 @@ vi.mock('vue-router', async () => ({
   useRouter: () => ({ push, back: vi.fn() }),
 }))
 
+const events = ref([])
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events: ref([]), isConnected: ref(false) }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected: ref(false) }),
 }))
 
 vi.mock('../src/composables/useSpeechToText', () => ({
@@ -200,6 +201,23 @@ describe('a message a stop kept from the agent', () => {
     answer({ task: sent })
     await settle()
     expect(label(el)).toBeNull()
+  })
+
+  it('keeps what was heard meanwhile over a late answer', async () => {
+    path = '/workspaces/ws1/tasks/t1'
+    let answer
+    sendHeldMessage.mockReset().mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const el = await mount()
+    sendButton(el).click()
+    await settle()
+    // A Stop since: the message is held again.
+    events.value = [{ type: 'task.updated', payload: { ...task(), updatedAt: '2026-10-03T05:00:00Z' } }]
+    await settle()
+    const sent = task()
+    sent.messages[2] = { ...notDelivered, notDelivered: undefined }
+    answer({ task: sent })
+    await settle()
+    expect(label(el)).not.toBeNull()
   })
 
   it('paints no other task with an answer that comes after leaving', async () => {

@@ -56,8 +56,7 @@ func (r *repository) HoldWaitingMessages(ctx context.Context, taskID int64) (int
 	return res.RowsAffected, res.Error
 }
 
-func (r *repository) SendHeldMessage(ctx context.Context, t, was model.Task, messageID int64, waits bool, columns ...string) (model.Task, model.Message, error) {
-	var m model.Message
+func (r *repository) SendHeldMessage(ctx context.Context, t, was model.Task, messageID int64, columns ...string) (model.Task, error) {
 	// What goes with the message was decided from was: given to a person or
 	// moved since, the task is left, and the message keeps its mark.
 	unchanged := func(now model.Task) error {
@@ -66,16 +65,15 @@ func (r *repository) SendHeldMessage(ctx context.Context, t, was model.Task, mes
 		}
 		return nil
 	}
-	res, err := r.updateTask(ctx, t, columns, unchanged, func(tx *gorm.DB) error {
+	return r.updateTask(ctx, t, columns, unchanged, func(tx *gorm.DB) error {
 		held := tx.Model(&model.Message{}).Where("id = ? AND task_id = ?", messageID, t.ID).Where("not_delivered").
-			UpdateColumns(map[string]any{"waits_for_agent": waits, "not_delivered": false})
+			UpdateColumns(map[string]any{"waits_for_agent": true, "not_delivered": false})
 		if held.Error != nil {
 			return held.Error
 		}
 		if held.RowsAffected == 0 {
 			return ErrNotFound
 		}
-		return tx.Where("id = ?", messageID).Take(&m).Error
+		return nil
 	})
-	return res, m, err
 }

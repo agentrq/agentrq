@@ -158,7 +158,7 @@ type Repository interface {
 	// message now waits for the agent. ErrNotFound, and nothing written, for
 	// a message without the mark.
 	// It answers ErrVersionConflict when the task is no longer as was.
-	SendHeldMessage(ctx context.Context, t, was model.Task, messageID int64, waits bool, columns ...string) (model.Task, model.Message, error)
+	SendHeldMessage(ctx context.Context, t, was model.Task, messageID int64, columns ...string) (model.Task, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error
 	// MergeMessageMetadata changes what a message's metadata holds, with what

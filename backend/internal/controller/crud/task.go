@@ -766,10 +766,9 @@ func (c *controller) SendHeldMessage(ctx context.Context, req entity.SendHeldMes
 		return nil, entity.ErrTaskWithPerson
 	}
 	was := m
-	waits, reopened := waitsForAgent(m), reopenedByMessage(m)
 	changed := resumedByMessage(&m)
 	m.UpdatedAt = time.Now()
-	updated, msg, err := c.repository.SendHeldMessage(ctx, m, was, req.MessageID, waits, changed...)
+	updated, err := c.repository.SendHeldMessage(ctx, m, was, req.MessageID, changed...)
 	rs := &entity.SendHeldMessageResponse{}
 	switch {
 	case errors.Is(err, base.ErrNotFound): // sent already, by another press
@@ -778,8 +777,6 @@ func (c *controller) SendHeldMessage(ctx context.Context, req entity.SendHeldMes
 	case err != nil:
 		return nil, err
 	default:
-		sent := modelMapper.FromMessageModelToMessageEntity(msg)
-		rs.Message, rs.Reopened = &sent, reopened
 		for _, action := range []entity.Action{entity.ActionTaskUpdate, entity.ActionMessageSendHeld} {
 			c.emitEvent(ctx, entity.CRUDEvent{
 				Action:        action,

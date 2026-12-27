@@ -49,13 +49,15 @@ const (
 	_routePathElicitation = "/workspaces/:id/tasks/:taskID/elicitation"
 	_routePathA2uiAction  = "/workspaces/:id/tasks/:taskID/a2ui/actions"
 	_routePathStop        = "/workspaces/:id/tasks/:taskID/stop"
-	_routePathSendHeld    = "/workspaces/:id/tasks/:taskID/messages/:messageID/send"
-	_routePathHandOff     = "/workspaces/:id/tasks/:taskID/handoff"
-	_routePathEvents      = "/workspaces/:id/events"
-	_routePathAttachment  = "/workspaces/:id/tasks/:taskID/attachments/:attachmentID"
-	_routePathCounts      = "/workspaces/:id/tasks/counts"
-	_routePathToolCalls   = "/workspaces/:id/tasks/:taskID/tool-calls"
-	_routePathTaskPlan    = "/workspaces/:id/tasks/:taskID/plan"
+	// Send now: a route of its own, so that a server without it stops nothing.
+	_routePathEndTurn    = "/workspaces/:id/tasks/:taskID/end-turn"
+	_routePathSendHeld   = "/workspaces/:id/tasks/:taskID/messages/:messageID/send"
+	_routePathHandOff    = "/workspaces/:id/tasks/:taskID/handoff"
+	_routePathEvents     = "/workspaces/:id/events"
+	_routePathAttachment = "/workspaces/:id/tasks/:taskID/attachments/:attachmentID"
+	_routePathCounts     = "/workspaces/:id/tasks/counts"
+	_routePathToolCalls  = "/workspaces/:id/tasks/:taskID/tool-calls"
+	_routePathTaskPlan   = "/workspaces/:id/tasks/:taskID/plan"
 )
 
 func (h *handler) registerTaskRoutes() error {
@@ -81,7 +83,8 @@ func (h *handler) registerTaskRoutes() error {
 	h.router.Post(_routePathPermission, h.sendPermissionVerdict()).Name("task_permission:create")
 	h.router.Post(_routePathElicitation, h.respondToElicitation()).Name("task_elicitation:create")
 	h.router.Post(_routePathA2uiAction, h.sendA2uiAction()).Name("task_a2ui_action:create")
-	h.router.Post(_routePathStop, h.stopTask()).Name("task:stop")
+	h.router.Post(_routePathStop, h.stopTask(false)).Name("task:stop")
+	h.router.Post(_routePathEndTurn, h.stopTask(true)).Name("task:stop")
 	h.router.Post(_routePathSendHeld, h.sendHeldMessage()).Name("task_message:create")
 	h.router.Post(_routePathHandOff, h.handOffTask()).Name("task:hand_off")
 	h.router.Delete(_routePathTask, h.deleteTask()).Name("task:delete")
@@ -546,20 +549,14 @@ func (h *handler) sendHeldMessage() fiber.Handler {
 		if ok, err := h.crud.CheckWorkspaceAccess(ctx, rq.WorkspaceID, rq.UserID); err != nil || !ok {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
 		}
-		srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
-		// Before the write: what waits again is old enough to be handed over,
-		// and would then reach the agent twice.
-		defer srv.Sending(rq.MessageID)()
 		rs, err := h.crud.SendHeldMessage(ctx, *rq)
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
 			return c.Send(e)
 		}
-
-		if m := rs.Message; m != nil {
-			srv.SendHeld(ctx, rq.TaskID, *m, rs.Reopened)
-		}
+		// The one way a waiting message goes: it is read again there.
+		h.mcpManager.Get(rq.WorkspaceID, rq.UserID).HandOverSoon()
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromSendHeldMessageResponseEntityToHTTPResponse(rs))
@@ -1137,7 +1134,7 @@ const errNothingToStop = "the agent has nothing running for this task"
 // Claude Code speaking MCP directly, for one — would drop it without a word.
 // Such an agent is instead refused the approval it is standing at, which is as
 // close to a stop as it can be brought.
-func (h *handler) stopTask() fiber.Handler {
+func (h *handler) stopTask(endTurn bool) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
 		userID := signedin.AccountID(c)
@@ -1158,19 +1155,12 @@ func (h *handler) stopTask() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		var rq view.StopTaskRequest
-		if len(c.Body()) > 0 {
-			if err := c.Bind().Body(&rq); err != nil {
-				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid request payload"})
-			}
-		}
-
 		// How much of a stop was possible depends on what is connected, and
 		// the human is told which it was: reporting a plain success for an
 		// agent that never stopped would leave them believing a task had
 		// ended while it is still running.
 		stop := srv.StopTask
-		if rq.KeepWaiting {
+		if endTurn {
 			stop = srv.EndTurn
 		}
 		outcome := stop(c.Context(), taskID)

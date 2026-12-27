@@ -31,7 +31,7 @@ func (ps *WorkspaceServer) followUpBlock(ctx context.Context, t entity.Task) str
 	}
 	var followUps []entity.Message
 	for _, m := range msgs {
-		if crud.IsFollowUp(m) {
+		if crud.IsFollowUp(m) && !m.NotDelivered { // a Stop holds it
 			followUps = append(followUps, m)
 		}
 	}

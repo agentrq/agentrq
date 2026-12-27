@@ -901,11 +901,8 @@ export async function setAgentEffort(workspaceId, effort, agent) {
 }
 
 export async function stopTask(workspaceId, taskId, { keepWaiting } = {}) {
-  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/stop`, {
-    method: 'POST',
-    // Send Now: only the running turn is stopped, and what waits goes next.
-    ...(keepWaiting && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keepWaiting }) })
-  });
+  // Send Now has a route of its own: an older server must not read it as a Stop.
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/${keepWaiting ? 'end-turn' : 'stop'}`, { method: 'POST' });
   if (!res.ok) {
     // The server says why when it refuses — most usefully that whatever is
     // connected has no stop — and that reason is worth more than "failed".

@@ -1118,6 +1118,22 @@ describe('stopping with messages queued', () => {
     }
   }
 
+  // A second would hold nothing, and the first's refusal would send what waits.
+  it('asks once however often it is pressed while under way', async () => {
+    let fail
+    stopTask.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    const { el, send } = await mount()
+    await send('first thought')
+    await stop(el)
+    await stop(el)
+    expect(stopTask).toHaveBeenCalledTimes(1)
+
+    fail(refusal('the connected agent does not support being stopped'))
+    await settle()
+    await stop(el)
+    expect(stopTask).toHaveBeenCalledTimes(2)
+  })
+
   it('lets them go again when the stop is refused', async () => {
     stopTask.mockRejectedValueOnce(refusal('the connected agent does not support being stopped'))
     const { el, send, endTheTurn } = await mount()
