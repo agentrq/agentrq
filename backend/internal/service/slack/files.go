@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -36,6 +37,9 @@ const (
 	// not read files: it sends the request to a sign-in page, which is not
 	// followed.
 	errRedirectedAway err = "slack: the file was redirected off the file host"
+	// errRequest stands for any other failed request, whose own words may
+	// name an address.
+	errRequest err = "slack: the request failed"
 )
 
 func isFileURL(u *url.URL) bool { return u.Scheme == "https" && u.Host == fileHost }
@@ -83,12 +87,7 @@ func (s *service) DownloadFile(ctx context.Context, token, fileURL string, maxBy
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		// The address names the file: it stays out of the log.
-		var failed *url.Error
-		if errors.As(err, &failed) {
-			err = failed.Err
-		}
-		return nil, fmt.Errorf("slack: download a file: %w", err)
+		return nil, fmt.Errorf("slack: download a file: %w", cause(err))
 	}
 	defer resp.Body.Close()
 
@@ -107,4 +106,20 @@ func (s *service) DownloadFile(ctx context.Context, token, fileURL string, maxBy
 		return nil, ErrFileTooLarge
 	}
 	return b, nil
+}
+
+// cause is what of a failed request may be logged. The address names the file,
+// and Go quotes a redirect's Location whole when it cannot parse it: only the
+// errors known to name neither are passed on.
+func cause(failed error) error {
+	for _, known := range []error{errRedirects, errRedirectedAway, context.DeadlineExceeded, context.Canceled} {
+		if errors.Is(failed, known) {
+			return known
+		}
+	}
+	var conn *net.OpError
+	if errors.As(failed, &conn) {
+		return conn
+	}
+	return errRequest
 }

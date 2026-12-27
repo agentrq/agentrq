@@ -1157,8 +1157,17 @@ func webAddress(address string) string {
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
 		return ""
 	}
-	// The one part a parsed address keeps as written.
-	u.RawQuery = strings.ReplaceAll(u.RawQuery, " ", "%20")
+	// The one part a parsed address keeps as written, so every space and
+	// every byte outside printable ASCII is encoded here.
+	var query strings.Builder
+	for _, b := range []byte(u.RawQuery) {
+		if b <= ' ' || b > '~' {
+			fmt.Fprintf(&query, "%%%02X", b)
+		} else {
+			query.WriteByte(b)
+		}
+	}
+	u.RawQuery = query.String()
 	return u.String()
 }
 

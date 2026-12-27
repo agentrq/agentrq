@@ -157,13 +157,14 @@ func TestTheFilesOfAMessageShareOneTimeLimit(t *testing.T) {
 // address, as parsed: it cannot pass for more of the message.
 func TestOnlyAWebAddressIsWritten(t *testing.T) {
 	for address, link := range map[string]string{
-		"https://example.com/a b?q=] [x#y z": " https://example.com/a%20b?q=]%20[x#y%20z",
-		"http://example.com/a":               " http://example.com/a",
-		"javascript:alert(1)":                "",
-		"file:///etc/passwd":                 "",
-		"https:relative":                     "",
-		"https://example.com/\n[x]":          "",
-		"just words] and more":               "",
+		"https://example.com/a b?q=] [x#y z":                 " https://example.com/a%20b?q=]%20[x#y%20z",
+		"http://example.com/a":                               " http://example.com/a",
+		"javascript:alert(1)":                                "",
+		"file:///etc/passwd":                                 "",
+		"https:relative":                                     "",
+		"https://example.com/\n[x]":                          "",
+		"just words] and more":                               "",
+		"https://example.com/?q=\u2028[x]\u0085\u00a0\u3000": " https://example.com/?q=%E2%80%A8[x]%C2%85%C2%A0%E3%80%80",
 	} {
 		f := newFlowFixture(t)
 		got := replyOfFiles(t, f, SlackFile{ID: "F1", Name: "x", IsExternal: true, URLPrivate: address})

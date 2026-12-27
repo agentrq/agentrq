@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -202,5 +203,23 @@ func TestDownloadFileFailures(t *testing.T) {
 	}
 	if _, err := New(Config{}).DownloadFile(context.Background(), "tok", fileAt, 5); !errors.Is(err, errDisabled) {
 		t.Errorf("disabled: %v", err)
+	}
+}
+
+// What reaches the log names no address: not the file's, and not a redirect's
+// Location, which Go quotes whole when it cannot parse it.
+func TestDownloadFileErrorsNameNoAddress(t *testing.T) {
+	s, _ := filesFrom(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "%zz-secret")
+		w.WriteHeader(http.StatusFound)
+	})
+	_, err := s.DownloadFile(context.Background(), "tok", fileAt, 5)
+	if !errors.Is(err, errRequest) || strings.Contains(err.Error(), "secret") {
+		t.Errorf("a Location that does not parse: %v", err)
+	}
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	s.files = roundTripper(func(*http.Request) (*http.Response, error) { return nil, refused })
+	if _, err := s.DownloadFile(context.Background(), "tok", fileAt, 5); !errors.Is(err, refused) || strings.Contains(err.Error(), "a.txt") {
+		t.Errorf("no connection: %v", err)
 	}
 }
