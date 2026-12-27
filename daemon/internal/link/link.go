@@ -396,6 +396,8 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		go l.acpGateway(conn, c)
 	case wire.OpSessionLimit:
 		l.sessionLimit(c)
+	case wire.OpInterruptSession:
+		l.interrupt(c)
 	case wire.OpKillSession:
 		// Its own goroutine: a program slow to leave takes seconds.
 		go l.stopSession(ctx, conn, c)
@@ -412,6 +414,29 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 func (l *Link) handle(ctx context.Context, conn *Conn, c wire.Control) {
 	if err := l.Supervisor.Handle(ctx, l.Profile, c, conn); err != nil {
 		l.Log.Warn("control message failed", "op", string(c.Op), "error", err)
+	}
+}
+
+// interrupt types Esc into one of this profile's sessions, as a person at its
+// terminal would. Never over an open question, where Esc is an answer.
+func (l *Link) interrupt(c wire.Control) {
+	var req wire.InterruptSession
+	if err := json.Unmarshal(c.Body, &req); err != nil {
+		l.Log.Warn("unreadable interrupt", "error", err)
+		return
+	}
+	pump, ok := l.streams.get(req.SessionID)
+	if !ok || !l.Supervisor.Owns(l.Profile, req.SessionID) || pump.Screen.Asking() {
+		return
+	}
+	sess, err := l.Supervisor.Get(req.SessionID)
+	if err != nil {
+		return
+	}
+	if tty := sess.PTY(); tty != nil {
+		if _, err := tty.Write([]byte{0x1b}); err != nil {
+			l.Log.Warn("could not interrupt a session", "session", req.SessionID, "error", err)
+		}
 	}
 }
 
@@ -585,7 +610,7 @@ func (l *Link) caps() *wire.SessionCaps {
 
 // capabilities is what the hello says this daemon can do.
 func (l *Link) capabilities() []string {
-	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn, wire.CapabilityStopResult}
+	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn, wire.CapabilityStopResult, wire.CapabilityInterrupt}
 	if l.Restarter != nil {
 		caps = append(caps, wire.CapabilityRestart)
 	}

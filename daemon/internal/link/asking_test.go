@@ -5,6 +5,7 @@
 package link
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -116,4 +117,42 @@ func TestAQuestionThatCannotBeToldIsLogged(t *testing.T) {
 	waitFor(t, func() bool { return strings.Contains(logged.String(), "could not say whether a session is asking") }, "a question that could not be told was not logged")
 	cancel()
 	<-stopped
+}
+
+// Esc is typed for the person who asks, into this profile's session, and never
+// over an open question, where it is an answer.
+func TestAnInterruptTypesEsc(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b)
+	restoreClaudeCode(t, h, "agentrq-workspace")
+	interrupt := func(id uint64) {
+		b.send(t, controlFrame(t, wire.OpInterruptSession, wire.InterruptSession{SessionID: id}))
+	}
+	// Answered once the earlier ones are done with.
+	settle := func() {
+		n := len(b.controls(t, wire.OpSessionState))
+		b.send(t, controlFrame(t, wire.OpKillSession, wire.KillSession{SessionID: 404}))
+		waitFor(t, func() bool { return len(b.controls(t, wire.OpSessionState)) > n }, "no answer")
+	}
+	escapes := func() int { return bytes.Count(h.tty.written(), []byte{0x1b}) }
+
+	interrupt(404)
+	unreadable, err := wire.ControlFrame(wire.Control{Op: wire.OpInterruptSession, Body: []byte(`"seven"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.send(t, unreadable)
+	interrupt(9)
+	waitFor(t, func() bool { return escapes() == 1 }, "Esc was never typed")
+
+	if _, err := h.tty.outW.Write(switchQuestion(false)); err != nil {
+		t.Fatal(err)
+	}
+	pump, _ := h.link.streams.get(9)
+	waitFor(t, func() bool { return pump.Screen.Asking() }, "the question never showed")
+	interrupt(9)
+	settle()
+	if got := escapes(); got != 1 {
+		t.Errorf("Esc typed %d times", got)
+	}
 }
