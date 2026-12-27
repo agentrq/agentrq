@@ -40,6 +40,9 @@ func (ps *WorkspaceServer) questionsWhere(which func(askedQuestion) bool) []stri
 // deleted with it. A task that closed before the question was asked has not: the
 // question is put to the person as any other.
 func (ps *WorkspaceServer) closedWith(ctx context.Context, taskID, cardID int64) bool {
+	if ps.getTask == nil {
+		return false // nowhere to read it from
+	}
 	row, err := ps.taskRow(ctx, taskID)
 	if err != nil {
 		return errors.Is(err, entity.ErrNotFound)
