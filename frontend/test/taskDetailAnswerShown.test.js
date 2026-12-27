@@ -243,6 +243,16 @@ describe('answering a permission request', () => {
     button(el, 'Deny').click()
     await settle()
     expect(button(el, 'Deny')).toBeDefined()
-    expect(lastToast()).toBe('Failed to send verdict: session gone')
+    expect(lastToast()).toBe('session gone')
+  })
+
+  it('says the verdict was not sent when the server was not reached', async () => {
+    card = permission()
+    sendPermissionVerdict.mockRejectedValue(new TypeError('Failed to fetch'))
+    const el = await mount()
+
+    button(el, 'Deny').click()
+    await settle()
+    expect(lastToast()).toBe('Failed to send verdict: Failed to fetch')
   })
 })
