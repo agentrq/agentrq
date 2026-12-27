@@ -852,3 +852,32 @@ func TestDrainDoesNotWaitWithNoOtherToTakeOver(t *testing.T) {
 		t.Errorf("draining %v, fenced %v", a.draining.Load(), a.fenced.Load())
 	}
 }
+
+// Servers stopped together: the one that looked first saw the other still
+// staying. It must look again, or it waits for a list nobody publishes.
+func TestDrainStopsWaitingOnceTheOtherDrainsToo(t *testing.T) {
+	dsn := freshPostgres(t)
+	// Driven by hand, with no loops: no list is published, so only looking
+	// again ends the wait. A long Lead makes a full wait plain.
+	timings := handMembers()
+	timings.Tick, timings.Lead, timings.FenceAfter = time.Second, time.Minute, time.Minute
+	a, b := newMember(t, dsn, "a", timings), newMember(t, dsn, "b", timings)
+	a.fenced.Store(false)
+
+	done := make(chan struct{})
+	go func() { a.Drain(context.Background()); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("did not wait for the other to take over")
+	case <-time.After(2 * timings.Tick):
+	}
+	b.draining.Store(true)
+	if err := b.beat(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * timings.Tick):
+		t.Fatal("still waiting with the other draining too")
+	}
+}

@@ -57,7 +57,8 @@ func (ms *membership) Stop() {
 // waiting already, so that is up to two leads and the ticks to read them;
 // with the reads failing it fences within one. ctx ends it sooner. With no
 // other live instance to take over, it does not wait: no list is published
-// without the last one.
+// without the last one. It asks again every tick, as the others may stop or
+// die while it waits.
 func (ms *membership) Drain(ctx context.Context) {
 	ms.mu.Lock()
 	ms.draining.Store(true)
@@ -65,19 +66,24 @@ func (ms *membership) Drain(ctx context.Context) {
 	ms.doubtLocked(ms.now(), ms.unseen())
 	ms.mu.Unlock()
 	_ = ms.beat(ctx)
-	if ms.alone(ctx) {
-		zlog.Info().Str("instance", ms.self.ID).Msg("[cluster] no other instance to take over: stopping without waiting for a list")
-		return
-	}
+	alone := ms.alone(ctx)
 	ctx, cancel := context.WithTimeout(ctx, ms.settled())
 	defer cancel()
 	poll := time.NewTicker(10 * time.Millisecond)
 	defer poll.Stop()
+	again := time.NewTicker(ms.t.Tick)
+	defer again.Stop()
 	for !ms.fenced.Load() {
+		if alone {
+			zlog.Info().Str("instance", ms.self.ID).Msg("[cluster] no other instance to take over: stopping without waiting for a list")
+			return
+		}
 		select {
 		case <-ctx.Done():
 			zlog.Warn().Str("instance", ms.self.ID).Msg("[cluster] stopping before a list without this instance is in force")
 			return
+		case <-again.C:
+			alone = ms.alone(ctx)
 		case <-poll.C:
 		}
 	}

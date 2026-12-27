@@ -106,7 +106,8 @@ serves, and the signed calls it accepts.
     = `now()`). Shutdown sets `draining` first, and waits, before anything
     else stops, until the list without it is in force and it has fenced (up
     to two leads: a list may be waiting already). With no other live instance
-    to take over, it does not wait: a list is never published empty. A failed beat is counted,
+    to take over, it does not wait: a list is never published empty. It asks
+    every tick, or servers stopped together wait for each other. A failed beat is counted,
     never fatal. Postgres 14 or later, for `idle_session_timeout`: an older
     server stops the start.
   - One instance holds `pg_try_advisory_lock(membersLockKey)` on a session of
