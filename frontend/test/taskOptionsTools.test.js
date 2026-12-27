@@ -190,6 +190,19 @@ describe('voice input', () => {
 })
 
 describe('the schedule menu', () => {
+  it('shows a schedule the frequencies cannot say as saved, with no time to pick', async () => {
+    const opts = useTaskOptions()
+    opts.parseCronToUI('0 9 1 */3 *')
+    const { el } = await mount({}, opts)
+    await click($(el, 'task-schedule'))
+
+    const preset = $(el, 'task-repeat-preset')
+    expect(preset.value).toBe('saved')
+    expect(preset.selectedOptions[0].textContent).toBe('As saved')
+    expect($(el, 'task-repeat-time')).toBeNull()
+    expect(el.textContent).toContain('0 9 1 */3 *')
+  })
+
   it('edits the options it was given, from one-time to a custom set of days', async () => {
     const { el, opts } = await mount()
     await click($(el, 'task-schedule'))

@@ -48,7 +48,7 @@ const {
   assignee, allowAllCommands, clearContext, cronSchedule, agentChoice, events, workflows,
   selectedEventId, selectedWorkflowId, completionKind, completionTriggerLabel,
   scheduleType, oneTimeDate, repeatPreset, repeatTime, selectedDays, daysOptions, nextRunPreview,
-  toggleDay, processFiles,
+  saved, toggleDay, processFiles,
 } = props.opts
 
 const {
@@ -189,10 +189,11 @@ function handleFileUpload(event) {
                                  <option value="weekly">Weekly</option>
                                  <option value="monthly">Monthly</option>
                                  <option value="custom">Custom...</option>
+                                 <option v-if="saved" value="saved">As saved</option>
                                </select>
                              </div>
 
-                             <div v-if="!['15min', '30min', 'hourly', '2hour'].includes(repeatPreset)" class="flex flex-col gap-1.5 w-[110px]">
+                             <div v-if="!['15min', '30min', 'hourly', '2hour', 'saved'].includes(repeatPreset)" class="flex flex-col gap-1.5 w-[110px]">
                                <label class="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 uppercase tracking-widest">Time</label>
                                <ClockInput data-test="task-repeat-time" v-model="repeatTime"
                                            class="bg-white dark:bg-zinc-950 border border-gray-200 dark:border-zinc-700 rounded-sm px-2 py-1.5 text-[10px] font-semibold text-gray-900 dark:text-zinc-50 w-full" />

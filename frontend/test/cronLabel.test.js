@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
-import { useCron } from '../src/composables/useCron.js'
+import { isOneTime, useCron } from '../src/composables/useCron.js'
 import { timeFormat } from '../src/composables/useTimeFormat.js'
 
 const { formatCron } = useCron()
@@ -64,5 +64,56 @@ describe('formatCron on a 12-hour clock', () => {
     const want = `${String(d.getHours() % 12 || 12).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`
     expect(formatCron('30 9 * * *')).toBe(`Daily at ${want}`)
     timeFormat.value = '24h'
+  })
+})
+
+// The server's rule (backend service/schedule's test holds the same list): a
+// schedule runs once only when it names one minute of one date.
+describe('one-time and repeating', () => {
+  it.each([
+    '30 14 25 4 *', '5 9 1 JAN *', '5 9 1 jan *', '05 09 01 04 *', '0 9 1 1 ?', '0 9 29 2 *',
+  ])('%s runs once', (cron) => {
+    expect(isOneTime(cron)).toBe(true)
+    expect(formatCron(cron)).toBe('ONE-TIME')
+  })
+
+  it.each([
+    '0 9 * 6 *', '0 9 1 * *', '0 9 * * MON', '0 9 1 */3 *', '0 9 1 1/3 *', '0 9 1 1,4,7,10 *', '0 9 1 1-3 *',
+    '0 9 1 JAN-MAR *', '0 9 1 JAN,APR *', '0 9 */5 1 *', '0 9 1,15 1 *', '0 9 1-7 1 *', '0 9 ? 1 *',
+    '0 9 1 1 MON', '0 9 1 1 1', '0 */2 1 1 *', '0 9,17 1 1 *', '*/15 9 1 1 *', '* 9 1 1 *', '0 * 1 1 *',
+    'CRON_TZ=Europe/Paris 0 9 1 1 *', '0 9 1 1', '',
+  ])('%s is not one-time', (cron) => {
+    expect(isOneTime(cron)).toBe(false)
+    expect(formatCron(cron)).not.toBe('ONE-TIME')
+  })
+
+  it.each([
+    '0 9 1,15 * *', '0 9 */5 * *', '0 */2 1 * *', '0 9 * * */2', '0 9,17 * * 1',
+  ])('%s is not said to be monthly or weekly', (cron) => {
+    expect(formatCron(cron)).toBe(cron)
+  })
+
+  it('still says monthly and weekly of one time on one day', () => {
+    expect(formatCron('0 9 1 * *')).toContain('Monthly (Day')
+    expect(formatCron('0 9 * * 1')).toContain('Weekly (')
+    expect(formatCron('0 9 * * MON')).toContain('Weekly (')
+    expect(formatCron('0 9 * * 1-5')).toContain('Weekly at')
+  })
+})
+
+describe('the next run of a schedule', () => {
+  const { getNextRunLabel, getNextRunDateTime } = useCron()
+
+  it('is when it was due, once a one-time task missed it', () => {
+    for (const label of [getNextRunLabel, getNextRunDateTime]) {
+      expect(label('0 9 1 3 *', '2025-03-01T09:00:00Z')).toMatch(/^Missed .*Mar/)
+    }
+  })
+
+  it('says nothing for a schedule that cannot be read', () => {
+    for (const label of [getNextRunLabel, getNextRunDateTime]) {
+      expect(label('not a schedule')).toBe('')
+      expect(label('')).toBe('')
+    }
   })
 })

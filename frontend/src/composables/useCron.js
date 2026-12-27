@@ -11,15 +11,41 @@ const daysOptions = [
   { label: 'Sat', value: 6 }
 ];
 
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const isNumber = (field) => /^\+?\d+$/.test(field);
+
+/**
+ * Whether a schedule runs once: it names one minute of one date, that is a
+ * single minute, hour, day and month and any day of the week. The server's
+ * rule, `schedule.OneTime`: the page must not call a schedule one-time that
+ * the server repeats.
+ */
+export function isOneTime(cron) {
+  const parts = (cron || '').trim().split(/\s+/);
+  return parts.length === 5 && parts.slice(0, 3).every(isNumber)
+    && (isNumber(parts[3]) || MONTHS.includes(parts[3].toLowerCase()))
+    && (parts[4] === '*' || parts[4] === '?');
+}
+
+/** The schedule's next run, or null when it cannot be read. */
+export function nextRun(cron) {
+  try {
+    return CronExpressionParser.parse(cron, { tz: 'UTC' }).next().toDate();
+  } catch {
+    return null;
+  }
+}
+
+const dateAndTime = (date) => date.toLocaleString(undefined, withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
+
 export function useCron() {
   function formatCron(cron) {
     if (!cron) return '';
     
-    // Detect one-time (has specific date parts and NO wildcards in DOM/Month)
-    const parts = cron.split(' ');
-    if (parts.length === 5 && parts[2] !== '*' && parts[3] !== '*') {
+    if (isOneTime(cron)) {
       return `ONE-TIME`;
     }
+    const parts = cron.split(' ');
 
     const presets = {
       '0 * * * *': 'Hourly',
@@ -41,8 +67,10 @@ export function useCron() {
       const timeStr = next.toLocaleTimeString('en-US', withClock({ hour: '2-digit', minute: '2-digit' }));
 
       const [cMin, cHour, cDom, cMonth, cDow] = parts;
-      
-      if (cDow !== '*' && cDom === '*' && cMonth === '*') {
+      // One time of day: "Weekly at" and "Monthly at" say no more.
+      const once = isNumber(cMin) && isNumber(cHour);
+
+      if (once && cDow !== '*' && !cDow.includes('/') && cDom === '*' && cMonth === '*') {
         // Weekly - tricky because 'next' only shows the VERY next one.
         // For a simple summary, we can still use the localized day of the week if it's a single day.
         if (!cDow.includes(',') && !cDow.includes('-')) {
@@ -51,7 +79,7 @@ export function useCron() {
         }
         return `Weekly at ${timeStr}`;
       }
-      if (cDom !== '*' && cMonth === '*' && cDow === '*') {
+      if (once && isNumber(cDom) && cMonth === '*' && cDow === '*') {
         return `Monthly (Day ${next.getDate()}) at ${timeStr}`;
       }
       if (cDom === '*' && cMonth === '*' && cDow === '*') {
@@ -74,40 +102,21 @@ export function useCron() {
     return cron;
   }
 
-  function getNextRunDateTime(cron) {
+  /** The next run's date and time, or when a missed task was due. */
+  function getNextRunDateTime(cron, missedAt) {
+    if (missedAt) return `Missed ${dateAndTime(new Date(missedAt))}`;
     if (!cron) return '';
-    try {
-      let interval;
-      try {
-        interval = CronExpressionParser.parse(cron, { tz: 'UTC' });
-      } catch (e) {
-        interval = CronExpressionParser.parse(cron);
-      }
-      const next = interval.next().toDate();
-      
-      // Localized, on the account's clock.
-      return next.toLocaleString(undefined, withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
-    } catch (e) {
-      console.warn('cron-parser error (getNextRunDateTime):', e.message, 'for cron:', cron);
-      return '';
-    }
+    const next = nextRun(cron);
+    // Localized, on the account's clock.
+    return next ? dateAndTime(next) : '';
   }
 
-  function getNextRunLabel(cron) {
+  /** How long until the next run, or when a missed task was due. */
+  function getNextRunLabel(cron, missedAt) {
+    if (missedAt) return `Missed ${dateAndTime(new Date(missedAt))}`;
     if (!cron) return '';
-    try {
-      let interval;
-      try {
-        interval = CronExpressionParser.parse(cron, { tz: 'UTC' });
-      } catch (e) {
-        interval = CronExpressionParser.parse(cron);
-      }
-      const next = interval.next().toDate();
-      return formatRelativeTime(next);
-    } catch (e) {
-      console.warn('cron-parser error (getNextRunLabel):', e.message, 'for cron:', cron);
-      return '';
-    }
+    const next = nextRun(cron);
+    return next ? formatRelativeTime(next) : '';
   }
 
   function formatRelativeTime(date) {
