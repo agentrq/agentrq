@@ -130,9 +130,10 @@ type WorkspaceServer struct {
 	workspaceMission   WorkspaceNotesFunc
 	supervisor         func(context.Context) bool
 	// accountClosed, when set, is SetClosed's.
-	accountClosed func() bool
-	memoryHelp    MemoryHelp
-	skillGroups   addon.WorkspaceSkills
+	accountClosed  func() bool
+	accountClosing func(context.Context) <-chan struct{}
+	memoryHelp     MemoryHelp
+	skillGroups    addon.WorkspaceSkills
 	// a2ui validates cards; nil uses sharedA2UI.
 	a2ui                  a2ui.Service
 	recordAgentNote       AgentNoteRecorder

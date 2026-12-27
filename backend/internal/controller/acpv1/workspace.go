@@ -34,6 +34,9 @@ type Workspace interface {
 	// AccountClosed is whether the workspace's account is closed, whose agent
 	// is given nothing.
 	AccountClosed() bool
+	// AccountClosing is closed once it is, at once if it is already, until ctx
+	// ends; nil where no account is closed.
+	AccountClosing(ctx context.Context) <-chan struct{}
 	AttachAgentLink(link agentlink.Link)
 	DetachAgentLink(ctx context.Context, id string)
 	HandleAgentIdentity(ctx context.Context, sessionID string, p agentlink.IdentityReport)

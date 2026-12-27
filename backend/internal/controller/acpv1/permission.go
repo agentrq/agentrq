@@ -247,28 +247,31 @@ func (e *engineV1) openLongEnough(ctx context.Context, d time.Duration) <-chan s
 	recovery.Go("acp: timing a permission request", func() {
 		t := time.NewTimer(d)
 		defer t.Stop()
-		look := time.NewTicker(e.lim.closedLook)
-		defer look.Stop()
-		wasClosed := false
 		for {
-			due := false
+			// Told of a closure, however soon the account is open again.
+			shut := e.ws.AccountClosing(ctx)
 			select {
 			case <-ctx.Done():
 				return
+			case <-shut:
 			case <-t.C:
-				due = true
-			case <-look.C:
+				if !e.ws.AccountClosed() {
+					select {
+					case <-shut: // closed and opened as the time ran out
+					default:
+						close(over)
+						return
+					}
+				}
 			}
-			switch closed := e.ws.AccountClosed(); {
-			case closed:
-				wasClosed = true
-			case wasClosed:
-				wasClosed = false
-				t.Reset(d)
-			case due:
-				close(over)
-				return
+			for e.ws.AccountClosed() {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(e.lim.closedLook):
+				}
 			}
+			t.Reset(d)
 		}
 	})
 	return over

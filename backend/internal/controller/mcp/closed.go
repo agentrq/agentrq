@@ -17,6 +17,8 @@ import (
 type Closing interface {
 	Closed(userID int64) bool
 	RefusesMethod(userID int64, method string) *entity.AccountClosed
+	// Watch is closed once the account is.
+	Watch(ctx context.Context, userID int64) <-chan struct{}
 }
 
 // ClosedMiddleware answers what refused turns down with its message.
@@ -42,6 +44,7 @@ func ClosedMiddleware(refused func(ctx context.Context, method string) *entity.A
 // after.
 func (ps *WorkspaceServer) SetClosed(c Closing, ownerID int64) {
 	ps.accountClosed = func() bool { return c.Closed(ownerID) }
+	ps.accountClosing = func(ctx context.Context) <-chan struct{} { return c.Watch(ctx, ownerID) }
 	ps.mcpServer.AddReceivingMiddleware(ClosedMiddleware(func(_ context.Context, method string) *entity.AccountClosed {
 		return c.RefusesMethod(ownerID, method)
 	}))
@@ -50,4 +53,13 @@ func (ps *WorkspaceServer) SetClosed(c Closing, ownerID int64) {
 // AccountClosed is whether the workspace's account is closed.
 func (ps *WorkspaceServer) AccountClosed() bool {
 	return ps.accountClosed != nil && ps.accountClosed()
+}
+
+// AccountClosing is closed once the workspace's account is, until ctx ends; nil
+// where no account is closed.
+func (ps *WorkspaceServer) AccountClosing(ctx context.Context) <-chan struct{} {
+	if ps.accountClosing == nil {
+		return nil
+	}
+	return ps.accountClosing(ctx)
 }

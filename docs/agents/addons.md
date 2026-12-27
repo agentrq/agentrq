@@ -209,6 +209,10 @@ are in agentrq-pro.
   open is listed in `controller/closedaccounts`, so a new route needs nothing.
   A new way into an account outside REST and MCP, or work that runs by itself,
   must ask `closed.Closed`, or it goes on for a closed account.
+- **Ask before a connection is opened, not only watch it after**: watching
+  ends it too late, once something was attached, stored or sent. And a wait
+  timed against closure takes the notice (`Watch`), since a look every so
+  often misses a close and reopen in between.
 - **Closing fails open**: a list not read for 5 minutes closes nobody, since a
   broken add-on must not lock everyone out.
 - **A signed-in route is named by its scope**, or an add-on's `Authz` is never
