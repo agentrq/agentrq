@@ -330,13 +330,20 @@ paths:
                 type: object
                 properties:
                   workspace: { $ref: '#/components/schemas/Workspace' }
+                  updatesKeepOmitted:
+                    type: boolean
+                    description: >
+                      An update keeps every setting it leaves out. A client
+                      that does not see this, on an older server, sends them
+                      all.
         '404': { $ref: '#/components/responses/NotFound' }
     patch:
       tags: [Workspaces]
       summary: Update a workspace
       description: |
         A setting left out of `workspace` stays as it is; one sent empty is
-        emptied. An empty icon keeps the icon.
+        emptied. An empty icon keeps the icon. In `notificationSettings`, too,
+        a switch or the channels left out stay as they are.
       requestBody:
         required: true
         content:
@@ -4092,6 +4099,8 @@ components:
           description: Notify when the agent waits on a person, asking to use a tool or with a question on its terminal.
         channels:
           type: array
+          nullable: true
+          description: Null where none were ever stored.
           items: { type: string }
           example: ["email"]
 

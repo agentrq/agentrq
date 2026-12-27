@@ -140,7 +140,7 @@ describe('an add-on\'s config block', () => {
     expect([...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim())).toEqual(['Skills', 'Boards', 'History'])
     q(el, 'config-tab-boards').click()
     await nextTick()
-    expect(q(el, 'config-block-help').textContent).toContain('Boards for teams.')
+    expect(q(el, 'panel-help').textContent).toContain('Boards for teams.')
     const ids = [...q(el, 'config-panel').querySelectorAll('[data-test^="config-boards."]')].map((e) => e.dataset.test.slice('config-boards.'.length))
     expect(ids).toEqual(['enabled', 'maxFuture', 'maxPerTeam', 'maxCardsPerBoard', 'maxListsPerBoard'])
     const sections = qa(el, 'config-section')
@@ -149,11 +149,16 @@ describe('an add-on\'s config block', () => {
     expect(sections[1].textContent).toContain('What one board may hold.')
     expect(q(el, 'config-sections-off')).toBeNull()
 
+    // The search says the section too.
+    await type(q(el, 'list-search'), 'boards.maxPerTeam')
+    expect(qa(el, 'config-result').map((r) => r.children[1].textContent)).toEqual(['Boards, Per team'])
+    await type(q(el, 'list-search'), '')
+
     // Off, its settings stay editable and say when they apply.
     q(el, 'config-boards.enabled').click()
     await nextTick()
     expect(q(el, 'config-sections-off').textContent).toBe('Boards are off. These limits apply again once they are turned on.')
-    expect(sections[0].querySelector('div').className).toContain('opacity-60')
+    expect(sections[0].className).toContain('opacity-60')
     await type(q(el, 'config-boards.maxPerTeam'), '0')
     q(el, 'config-save').click()
     await settle()

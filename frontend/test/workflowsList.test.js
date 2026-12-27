@@ -326,6 +326,9 @@ describe('WorkflowModal, editing', () => {
     expect(start.options[0].textContent).toBe('None: nothing can run it')
     expect(q(dialog, 'workflow-submit').textContent.trim()).toBe('Save changes')
 
+    const description = q(dialog, 'workflow-description-input')
+    description.value = 'Ship it twice'
+    description.dispatchEvent(new Event('input'))
     q(dialog, 'workflow-submit').click()
     await flush()
     expect(q(dialog, 'workflow-submit').textContent.trim()).toBe('Saving…')
@@ -334,7 +337,8 @@ describe('WorkflowModal, editing', () => {
     expect(seen).toHaveLength(1)
     expect(seen[0].url).toBe(`${API}/workflows/wf1`)
     expect(seen[0].init.method).toBe('PATCH')
-    expect(JSON.parse(seen[0].init.body)).toEqual({ name: 'release', description: 'Ship it', startEventId: '' })
+    // Only what was changed: the name and start event may have moved on.
+    expect(JSON.parse(seen[0].init.body)).toEqual({ description: 'Ship it twice' })
     answer(new Response(JSON.stringify({ error: { message: 'name already exists: "release"' } }), { status: 409 }))
     await flush()
     expect(errorFor(name).textContent.trim()).toBe('name already exists: "release"')
@@ -352,6 +356,17 @@ describe('WorkflowModal, editing', () => {
     answer(new Response(JSON.stringify({ workflow: { id: 'wf1', name: 'release', description: 'Ship it' } }), { status: 200 }))
     await flush()
     expect(saved).toHaveBeenCalledWith({ id: 'wf1', name: 'release', description: 'Ship it' })
+  })
+
+  it('writes nothing, and closes, when nothing was changed', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const close = vi.fn()
+    await mount(WorkflowModal, { show: true, events, workflow: { id: 'wf1', name: 'release', description: 'Ship it ' }, onClose: close })
+    q(document.body, 'workflow-submit').click()
+    await flush()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(close).toHaveBeenCalled()
   })
 
   it('shows the start event it has', async () => {

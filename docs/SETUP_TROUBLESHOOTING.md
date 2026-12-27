@@ -192,8 +192,8 @@ those who use your own sign-in provider included.
 
 If others could reach the server while it had an example value, also give
 `apiJwtSecret` and `mcpJwtSecret` of the `auth` block on `/admin/config` new
-values and restart, which signs everybody out, agents too. Then check Admin
-Users, OIDC Config and the config history.
+values and restart, which signs everybody out, agents too. Then check Admins
+(People and Provider) and the config history.
 
 ## File System Issues
 
