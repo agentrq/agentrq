@@ -2024,7 +2024,6 @@ func TestConnectRefusedForAClosedAccount(t *testing.T) {
 
 	// One open as it closes is ended.
 	shut := make(chan struct{})
-	close(shut)
 	r = newRig(t, newMemStore(), as, func(h *Handler) {
 		h.Shut = func(_ context.Context, id int64, also <-chan struct{}) <-chan struct{} {
 			if id != account {
@@ -2038,11 +2037,42 @@ func TestConnectRefusedForAClosedAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.Close()
+	close(shut)
 	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
 	for err == nil {
 		_, _, err = ws.ReadMessage()
 	}
 	if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
 		t.Error("the socket stayed open")
+	}
+}
+
+// closingStore closes the account while the connection is stored.
+type closingStore struct {
+	*memStore
+	shut chan struct{}
+}
+
+func (s closingStore) Connect(ctx context.Context, userID int64, browser string) (Browser, error) {
+	close(s.shut)
+	return s.memStore.Connect(ctx, userID, browser)
+}
+
+// A browser whose account closes as it connects is neither admitted nor sent
+// what it shares.
+func TestConnectRefusedForAnAccountThatClosedMeanwhile(t *testing.T) {
+	mem := newMemStore()
+	store := closingStore{mem, make(chan struct{})}
+	r := newRig(t, mem, func(h *Handler) {
+		h.Store = store
+		h.Shut = func(context.Context, int64, <-chan struct{}) <-chan struct{} { return store.shut }
+	})
+	ws, res, err := websocket.DefaultDialer.Dial(r.url+"/?ticket=good&browser=b1", nil)
+	if err == nil {
+		ws.Close()
+		t.Fatal("the socket opened")
+	}
+	if res == nil || res.StatusCode != http.StatusForbidden || r.hub.Online(testUser, "b1") {
+		t.Errorf("answered %v, online %v", res, r.hub.Online(testUser, "b1"))
 	}
 }

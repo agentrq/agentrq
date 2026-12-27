@@ -367,3 +367,35 @@ func TestAFailingListIsNotAskedAtEveryMark(t *testing.T) {
 		}
 	})
 }
+
+// A stop waits for a list still being read, which may use what stops next.
+func TestAStopWaitsForAListUnderWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		returned := false
+		a := New(Params{Marks: &addOn{}, NextMark: func() int64 { return 1 }, List: func(ctx context.Context) ([]int64, error) {
+			<-ctx.Done()
+			// What it does after it is told to stop.
+			time.Sleep(time.Second)
+			returned = true
+			return nil, ctx.Err()
+		}})
+		ctx, cancel := context.WithCancel(context.Background())
+		var done <-chan struct{}
+		go func() { done = a.Start(ctx) }()
+		synctest.Wait()
+		cancel()
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if done == nil || closed(done) {
+			t.Fatal("stopped with the list still being read")
+		}
+		<-done
+		if !returned {
+			t.Error("done before the list returned")
+		}
+	})
+	var none *Accounts
+	if !closed(none.Start(context.Background())) {
+		t.Error("nothing to wait for")
+	}
+}

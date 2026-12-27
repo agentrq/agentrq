@@ -150,24 +150,32 @@ func (a *Accounts) Watch(ctx context.Context, userID int64) <-chan struct{} {
 }
 
 // Start reads the list, before the first request, and then keeps it current
-// until ctx ends.
-func (a *Accounts) Start(ctx context.Context) {
+// until ctx ends. The channel is closed once nothing of it runs, a List under
+// way included.
+func (a *Accounts) Start(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
 	if a == nil {
-		return
+		close(done)
+		return done
 	}
 	a.tick(ctx)
 	recovery.Go("accounts: reading the closed ones", func() {
+		defer close(done)
 		ticker := time.NewTicker(a.p.MarkEvery)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
+				// A List under way may use what stops next.
+				a.asking <- struct{}{}
+				<-a.asking
 				return
 			case <-ticker.C:
 				a.tick(ctx)
 			}
 		}
 	})
+	return done
 }
 
 // Changed reads the list at once, and has every other instance on the database

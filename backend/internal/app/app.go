@@ -607,7 +607,7 @@ func New(cfg Config) (*App, error) {
 	closing := addOnClosedAccounts(addOns)
 	closed := newClosedAccounts(closing, db, ids, cfg.InTest)
 	addOnSvc.closed = closed
-	closed.Start(appCtx)
+	jobs = append(jobs, closed.Start(jobsCtx))
 	if err := chooseAccounts(appCtx, db, kept, addOnAccounts(addOns)); err != nil {
 		return nil, err
 	}
