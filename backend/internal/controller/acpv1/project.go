@@ -520,14 +520,19 @@ func (e *engineV1) runTurn(d delivery) {
 		s.turn = e.carrying
 		e.mu.Unlock()
 	}
-	// A command of the agent's goes as it was typed, or it is none.
-	if d.cut == nil && (d.command == "" || d.content != d.command) {
-		if command := e.ws.StoppedOnDeny(e.ctx, d.taskID); command != "" {
-			d.content = fmt.Sprintf(deniedPrompt, command) + "\n\n" + d.content
+	// A command of the agent's goes bare, or it is none.
+	if d.cut == nil && !e.isCommand(d.taskID, d.content) {
+		if command, note := e.ws.StoppedOnDeny(e.ctx, d.taskID); command != "" {
+			d.content, d.told = fmt.Sprintf(deniedPrompt, command)+"\n\n"+d.content, note
 		}
 	}
+	// From now, not from when a queued message was written: the turn before
+	// had approvals of its own since. A carried on turn counts from its start.
 	e.mu.Lock()
-	s.since = d.at
+	s.since = time.Time{}
+	if d.cut == nil {
+		s.since = time.Now()
+	}
 	e.mu.Unlock()
 	// Every turn's start is marked on the footer its end revises: one the
 	// person did not start with a message is otherwise invisible to the
@@ -572,6 +577,9 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 		resp.StopReason, err = "cancelled", nil
 	}
 	streamed := e.endDraft(s)
+	if err == nil {
+		e.toldOfDeny(d)
+	}
 	if e.startWriting(s) {
 		defer e.writing.Done()
 		if !e.endTurn(s, d.taskID, resp.StopReason, err) {
@@ -767,9 +775,20 @@ func (e *engineV1) settleAfterCancel(s *session) {
 	}
 }
 
+// toldOfDeny records that the agent has answered a prompt that knows of the
+// denial. A turn carried on or taken over was prompted before.
+func (e *engineV1) toldOfDeny(d delivery) {
+	if d.cut != nil || d.taken != nil {
+		_, d.told = e.ws.StoppedOnDeny(e.ctx, d.taskID)
+	}
+	if d.told != 0 {
+		e.ws.ToldOfDeny(e.ctx, d.taskID, d.told)
+	}
+}
+
 func (e *engineV1) setIdle(s *session) {
 	e.mu.Lock()
-	s.busy, s.restarting = false, false
+	s.busy, s.restarting, s.stopSent = false, false, false
 	e.mu.Unlock()
 }
 
@@ -781,8 +800,8 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 	turn, taken, since, stopSent := s.turn, s.taken, s.since, s.stopSent
 	s.busy, s.turn, s.taken, s.posting, s.promptID, s.stopSent = false, nil, false, false, nil, false
 	e.mu.Unlock()
-	if turn != nil {
-		since = turn.StartedAt // of a turn carried on or taken over, too
+	if since.IsZero() && turn != nil {
+		since = turn.StartedAt // carried on or taken over
 	}
 	switch {
 	case turn != nil && !e.ws.EndAgentTurn(e.ctx, *turn):
@@ -827,8 +846,16 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 }
 
 func (e *engineV1) waitAfterDeny(taskID int64, command string) {
-	if err := e.ws.PostDeniedNote(e.ctx, e.linkID, taskID, noteDenied, command); err != nil {
+	// A message already waiting is the next turn: nothing waits for the person.
+	waiting, note := e.q.waits(taskID), noteDenied
+	if waiting {
+		note = noteDeniedQueued
+	}
+	if err := e.ws.PostDeniedNote(e.ctx, e.linkID, taskID, note, command); err != nil {
 		zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not post a turn note")
+	}
+	if waiting {
+		return
 	}
 	if err := e.ws.MarkTaskBlocked(e.ctx, e.linkID, taskID); err != nil {
 		zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not mark the task blocked after the agent stopped on a no")

@@ -29,6 +29,7 @@ const (
 	noteSessionEnded    = "⚠️ The agent stopped: its session ended before the task was closed, so it is marked blocked. Reply to start it again."
 	noteMoved           = "⚠️ The agent stopped: AgentRQ moved to another server."
 	noteDenied          = "⚠️ The agent stopped because you denied a command. It waits for you: write what it should do instead."
+	noteDeniedQueued    = "⚠️ The agent stopped because you denied a command. It goes on with what you wrote since."
 )
 
 // deniedPrompt goes before the person's next message to an agent that ended

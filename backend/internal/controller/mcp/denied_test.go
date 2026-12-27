@@ -123,35 +123,38 @@ func TestDeniedCommand(t *testing.T) {
 	})
 }
 
-// The note keeps the command until an agent writes in the task again: the
-// person's messages and what a turn reports of itself leave it there.
+// The note keeps the command until the agent has been told of it, whatever
+// else is written meanwhile, an error of AgentRQ's own too.
 func TestStoppedOnDeny(t *testing.T) {
 	ctx := context.Background()
 	c := newCards(t)
-	stopped := func() string { return c.ps.StoppedOnDeny(ctx, 42) }
-	if got := stopped(); got != "" {
+	stopped := func() (string, int64) { return c.ps.StoppedOnDeny(ctx, 42) }
+	if got, _ := stopped(); got != "" {
 		t.Errorf("an empty task: %q", got)
 	}
-	if err := c.ps.PostDeniedNote(ctx, "one", 42, "⚠️ The agent stopped because you denied a command.", "rm x"); err != nil {
-		t.Fatal(err)
+	for _, command := range []string{"rm old", "rm x"} {
+		if err := c.ps.PostDeniedNote(ctx, "one", 42, "⚠️ The agent stopped because you denied a command.", command); err != nil {
+			t.Fatal(err)
+		}
 	}
-	later := func(sender, metadata string) {
-		c.msgs[42] = append(c.msgs[42], entity.Message{ID: int64(800 + len(c.msgs[42])), Sender: sender, MetadataJSON: []byte(metadata)})
+	c.msgs[42] = append(c.msgs[42], entity.Message{ID: 900, Sender: "agent", Text: "⚠️ The agent hit an error: sign in", MetadataJSON: []byte(`{}`)},
+		entity.Message{ID: 901, Sender: "human"})
+	got, note := stopped()
+	if got != "rm x" || note == 0 {
+		t.Errorf("stopped on %q, note %d", got, note)
 	}
-	later("agent", `{"type":"`+MessageTypeAgentUsage+`"}`)
-	later("agent", `{"type":"`+MessageTypeAgentNotice+`"}`)
-	later("human", `{}`)
-	if got := stopped(); got != "rm x" {
-		t.Errorf("stopped on %q", got)
-	}
-	later("agent", `{}`)
-	if got := stopped(); got != "" {
-		t.Errorf("after the agent wrote: %q", got)
+	c.ps.ToldOfDeny(ctx, 42, note)
+	if got, _ := stopped(); got != "" {
+		t.Errorf("once told: %q", got)
 	}
 	c.readErr = errNoDatabase
-	if got := stopped(); got != "" {
+	if got, _ := stopped(); got != "" {
 		t.Errorf("an unread task: %q", got)
 	}
+	c.ps.updateMessageMetadata = func(context.Context, int64, int64, any) error { return errNoDatabase }
+	c.ps.ToldOfDeny(ctx, 42, note)
+	c.ps.updateMessageMetadata = nil
+	c.ps.ToldOfDeny(ctx, 42, note)
 }
 
 func TestPostDeniedNoteInAnArchivedWorkspace(t *testing.T) {

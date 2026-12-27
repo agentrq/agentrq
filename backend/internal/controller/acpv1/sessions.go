@@ -41,7 +41,7 @@ type session struct {
 	modesShown  bool // the workspace was last told the session offers modes
 	proj        *projector
 	stopTurn    context.CancelFunc // gives up on the running turn's prompt; nil between turns
-	since       time.Time          // when the running turn was asked for
+	since       time.Time          // when the running turn was prompted; zero for one carried on
 	stopSent    bool               // AgentRQ told the running turn to stop, so the agent did not end it
 	replaying   bool               // a load is replaying the conversation, which the task already has
 	restarting  bool               // busy being restarted between turns: no turn of the person's runs on it

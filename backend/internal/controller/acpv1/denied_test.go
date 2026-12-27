@@ -134,14 +134,125 @@ func TestNoDenialNoteForATimedOutRequest(t *testing.T) {
 	}
 }
 
-// The task waits for the person also when the note cannot be posted.
+// The task waits for the person also when the note cannot be posted, and a task
+// that cannot be marked still ends its turn.
 func TestADenialNoteThatCannotBePosted(t *testing.T) {
 	rec, a, _, p := firstTurn(t, agentOpts{})
 	rec.mu.Lock()
-	rec.denied, rec.failReply = "rm x", errors.New("no database")
+	rec.denied, rec.failReply, rec.failBlock = "rm x", errors.New("no database"), errors.New("no database")
 	rec.mu.Unlock()
 	a.answer(p, `{"stopReason":"cancelled"}`)
 	if _, blocked, _ := rec.posted(t, 1); !slices.Equal(blocked, []int64{42}) {
 		t.Errorf("blocked %v: the task still waits for the person", blocked)
+	}
+}
+
+// stopOnDeny ends the first turn over a no to command.
+func stopOnDeny(t *testing.T, rec *recorder, a *agent, p rpcMessage, command string) {
+	t.Helper()
+	rec.mu.Lock()
+	rec.denied = command
+	rec.mu.Unlock()
+	a.answer(p, `{"stopReason":"cancelled"}`)
+	rec.posted(t, 1)
+	rec.mu.Lock()
+	rec.denied = ""
+	rec.mu.Unlock()
+}
+
+func toldPrompt(command, message string) string {
+	return "The person denied this command:\n" + command + "\nDo not run it again unless they ask for it.\n\n" + message
+}
+
+// The agent is told once: with the next prompt it answers. One that failed
+// told it nothing.
+func TestADenialIsToldUntilTheAgentHasIt(t *testing.T) {
+	rec, a, l, p := firstTurn(t, agentOpts{})
+	stopOnDeny(t, rec, a, p, "rm x")
+	for i, c := range []struct {
+		message, want string
+		fails         bool
+	}{
+		{message: "one", want: toldPrompt("rm x", "one"), fails: true},
+		{message: "two", want: toldPrompt("rm x", "two")},
+		{message: "three", want: "three"},
+	} {
+		l.DeliverTask(context.Background(), 42, c.message)
+		m := a.expect("session/prompt")
+		if got := promptText(t, m); got != c.want {
+			t.Errorf("prompted with %q, want %q", got, c.want)
+		}
+		if c.fails {
+			a.fail(m, codeInternalError, "Authentication required")
+		} else {
+			a.answer(m, `{"stopReason":"end_turn"}`)
+		}
+		rec.posted(t, i+2)
+	}
+}
+
+// A command of the agent's sent bare, as the page sends it, stays a command,
+// and the next message still tells of the denial.
+func TestACommandAfterADenialStaysACommand(t *testing.T) {
+	rec, a, l, p := firstTurn(t, agentOpts{})
+	a.update("sess-1", `{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact","description":"x"}]}`)
+	stopOnDeny(t, rec, a, p, "rm x")
+
+	l.DeliverTask(context.Background(), 42, "/compact")
+	m := a.expect("session/prompt")
+	if got := promptText(t, m); got != "/compact" {
+		t.Errorf("prompted with %q", got)
+	}
+	a.answer(m, `{"stopReason":"end_turn"}`)
+	rec.posted(t, 2)
+	l.DeliverTask(context.Background(), 42, "now")
+	if got := promptText(t, a.expect("session/prompt")); got != toldPrompt("rm x", "now") {
+		t.Errorf("prompted with %q", got)
+	}
+}
+
+// With a message already waiting behind the turn, the task does not wait for
+// the person, and that message tells of the denial.
+func TestADenialWithAMessageWaitingDoesNotBlock(t *testing.T) {
+	rec, a, l, p := firstTurn(t, agentOpts{})
+	l.DeliverTask(context.Background(), 42, "also this")
+	rec.mu.Lock()
+	rec.denied = "rm x"
+	rec.mu.Unlock()
+	a.answer(p, `{"stopReason":"cancelled"}`)
+	if got := promptText(t, a.expect("session/prompt")); got != toldPrompt("rm x", "also this") {
+		t.Errorf("prompted with %q", got)
+	}
+	replies, blocked, _ := rec.posted(t, 1)
+	want := "42|⚠️ The agent stopped because you denied a command. It goes on with what you wrote since."
+	if !slices.Contains(replies, want) || len(blocked) != 0 {
+		t.Errorf("posted %q, blocked %v", replies, blocked)
+	}
+}
+
+// A queued message's turn asks only for denials from its own start, not from
+// when the message was written.
+func TestADenialIsAskedForFromTheTurnsOwnStart(t *testing.T) {
+	rec, a, l, p := firstTurn(t, agentOpts{})
+	l.DeliverTask(context.Background(), 42, "queued")
+	time.Sleep(5 * time.Millisecond)
+	between := time.Now()
+	a.answer(p, `{"stopReason":"end_turn"}`)
+	a.answer(a.expect("session/prompt"), `{"stopReason":"cancelled"}`)
+	rec.posted(t, 2)
+	rec.read(func() {
+		if rec.deniedSince.Before(between.Truncate(time.Microsecond)) {
+			t.Errorf("asked since %v, before the turn before ended at %v", rec.deniedSince, between)
+		}
+	})
+}
+
+// A Stop that came while no prompt ran is no part of the next turn.
+func TestAStopWithNoPromptIsNotTheNextTurns(t *testing.T) {
+	e := &engineV1{}
+	s := &session{busy: true, stopSent: true}
+	e.setIdle(s)
+	if s.stopSent {
+		t.Error("still marked stopped")
 	}
 }

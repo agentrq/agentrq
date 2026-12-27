@@ -124,9 +124,11 @@ type Workspace interface {
 	// PostDeniedNote posts the note of a turn the agent ended over that no,
 	// which keeps the command.
 	PostDeniedNote(ctx context.Context, linkID string, taskID int64, note, command string) error
-	// StoppedOnDeny is that command while no agent has written in the task
-	// since the note; "" for none.
-	StoppedOnDeny(ctx context.Context, taskID int64) string
+	// StoppedOnDeny is that command, and its note, while the agent has not
+	// been told of it; "" for none.
+	StoppedOnDeny(ctx context.Context, taskID int64) (command string, note int64)
+	// ToldOfDeny records that the agent has been told of the note's command.
+	ToldOfDeny(ctx context.Context, taskID, note int64)
 	// RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.
 	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int)
 	ToolNames() map[string]struct{}

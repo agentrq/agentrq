@@ -543,10 +543,21 @@ func (r *recorder) PostDeniedNote(ctx context.Context, linkID string, taskID int
 	return err
 }
 
-func (r *recorder) StoppedOnDeny(context.Context, int64) string {
+func (r *recorder) StoppedOnDeny(context.Context, int64) (string, int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.noted
+	if r.noted == "" {
+		return "", 0
+	}
+	return r.noted, 7
+}
+
+func (r *recorder) ToldOfDeny(_ context.Context, _, note int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if note == 7 {
+		r.noted = ""
+	}
 }
 
 func (r *recorder) CarryOnTask(_ context.Context, taskID int64) (string, error) {

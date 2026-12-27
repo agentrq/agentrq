@@ -69,29 +69,36 @@ func (ps *WorkspaceServer) PostDeniedNote(ctx context.Context, linkID string, ta
 	return err
 }
 
-// StoppedOnDeny is that command while no agent has written in the task since
-// the note; "" for none. What a turn reports of itself is not writing.
-func (ps *WorkspaceServer) StoppedOnDeny(ctx context.Context, taskID int64) string {
+// StoppedOnDeny is that command, and its note, while the agent has not been
+// told of it; "" for none. The newest note is the one that counts.
+func (ps *WorkspaceServer) StoppedOnDeny(ctx context.Context, taskID int64) (string, int64) {
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not read the task for its denied command")
-		return ""
+		return "", 0
 	}
 	slices.SortFunc(t.Messages, func(a, b entity.Message) int { return cmp.Compare(b.ID, a.ID) }) // newest first
 	for _, m := range t.Messages {
-		if m.Sender != "agent" {
-			continue
-		}
 		var meta struct {
-			Type          string `json:"type"`
-			DeniedCommand string `json:"deniedCommand"`
+			DeniedCommand *string `json:"deniedCommand"`
 		}
 		_ = json.Unmarshal(m.MetadataJSON, &meta)
-		switch meta.Type {
-		case MessageTypeAgentUsage, MessageTypeAgentThought, MessageTypeAgentNotice:
-			continue
+		if meta.DeniedCommand != nil {
+			if *meta.DeniedCommand == "" {
+				break
+			}
+			return *meta.DeniedCommand, m.ID
 		}
-		return meta.DeniedCommand
 	}
-	return ""
+	return "", 0
+}
+
+// ToldOfDeny empties the note's command: the agent has been told of it.
+func (ps *WorkspaceServer) ToldOfDeny(ctx context.Context, taskID, note int64) {
+	if ps.updateMessageMetadata == nil {
+		return
+	}
+	if err := ps.updateMessageMetadata(ctx, taskID, note, map[string]any{metadataDeniedCommand: ""}); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not mark a denied command as told: it is told again")
+	}
 }
