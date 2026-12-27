@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -36,19 +37,44 @@ func (ps *WorkspaceServer) questionsWhere(which func(askedQuestion) bool) []stri
 	return ids
 }
 
-// closedWith reports whether a question's card was closed with its task. The
-// card's mark stands once the task is reopened, as another server may have
+// closedWith is the status that closed a question's card with its task, or "".
+// The card's mark stands once the task is reopened, as another server may have
 // closed it unheard here. A task that closed before the question was asked left
 // no mark: the question is put to the person as any other. ErrNotFound is a
 // task that is not in this workspace: deleted, or only moved.
-func (ps *WorkspaceServer) closedWith(ctx context.Context, taskID, cardID int64) (bool, error) {
+func (ps *WorkspaceServer) closedWith(ctx context.Context, taskID, cardID int64) (string, error) {
 	if ps.getTask == nil {
-		return false, nil // nowhere to read it from
+		return "", nil // nowhere to read it from
 	}
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
-	return i >= 0 && cardOf(t.Messages[i]).TaskClosed != "", nil
+	if i < 0 {
+		return "", nil
+	}
+	return cardOf(t.Messages[i]).TaskClosed, nil
+}
+
+// closedAtWrite writes update to a question's card and returns how its task
+// ended, or "". The write tells, not a read: a moved task is not found in this
+// workspace, but its card can be written. One that failed is read after all,
+// and what cannot be read counts as closed: an "allow" would run a site's tool.
+func (ps *WorkspaceServer) closedAtWrite(ctx context.Context, taskID, cardID int64, update map[string]any) string {
+	err := ps.patchMessage(ctx, taskID, cardID, update)
+	var closed *entity.TaskClosedError
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &closed):
+		return closed.Status
+	case errors.Is(err, entity.ErrNotFound):
+		return "deleted"
+	}
+	how, err := ps.closedWith(ctx, taskID, cardID)
+	if err != nil {
+		return "closed"
+	}
+	return how
 }

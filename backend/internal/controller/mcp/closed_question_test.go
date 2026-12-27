@@ -7,6 +7,8 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,7 +114,8 @@ func TestADeletedTaskCancelsItsWaitingQuestion(t *testing.T) {
 }
 
 // The server may hear of the close after the person answered, or not at all
-// before the task is reopened, when another server closed it.
+// before the task is reopened, when another server closed it. The answer is
+// refused, and the agent hears why.
 func TestAnAnswerAfterItsTaskClosedIsNotUsed(t *testing.T) {
 	for name, reopened := range map[string]bool{"still closed": false, "reopened": true} {
 		t.Run(name, func(t *testing.T) {
@@ -125,11 +128,56 @@ func TestAnAnswerAfterItsTaskClosedIsNotUsed(t *testing.T) {
 				delete(c.closed, 42)
 				c.mu.Unlock()
 			}
-			if err := c.ps.RespondToElicitation(id, "accept", map[string]any{"a": "b"}); err != nil {
+			var closed *entity.TaskClosedError
+			if err := c.ps.RespondToElicitation(id, "accept", map[string]any{"a": "b"}); !errors.As(err, &closed) || closed.Status != "rejected" {
+				t.Errorf("the person is told %v", err)
+			}
+			if r := <-answer; r.Action != "cancel" || !strings.Contains(r.Reason, "was rejected") {
+				t.Errorf("answered %+v", r)
+			}
+			c.want(t, 42, "cancel")
+		})
+	}
+}
+
+// The close comes between the person's answer and its write. Whatever can or
+// cannot be read then, an answer that may be too late is not used.
+func TestAnAnswerWrittenAsItsTaskClosesIsNotUsed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		closes             bool
+		write, read        error
+		want, reason, card string
+	}{
+		"closed":                   {closes: true, want: "cancel", reason: "was rejected", card: "cancel"},
+		"closed and not readable":  {closes: true, read: errNoDatabase, want: "cancel", reason: "was rejected", card: "cancel"},
+		"not written, closed":      {closes: true, write: errNoDatabase, want: "cancel", reason: "was rejected", card: "cancel"},
+		"not written, open":        {write: errNoDatabase, want: "accept", card: "pending"},
+		"not written nor readable": {write: errNoDatabase, read: errNoDatabase, want: "cancel", reason: "was closed", card: "pending"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newClosing(t)
+			answer := c.question(t, 42)
+			id := c.waited(t, 701)
+			write := c.ps.updateMessageMetadata
+			c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, metadata any) error {
+				if tc.closes {
+					c.close(42, "rejected")
+				}
+				c.mu.Lock()
+				c.readErr = tc.read
+				c.mu.Unlock()
+				if tc.write != nil {
+					return tc.write
+				}
+				return write(ctx, task, id, metadata)
+			}
+			if err := c.ps.RespondToElicitation(id, "accept", nil); err != nil {
 				t.Fatal(err)
 			}
-			got(t, answer, "cancel")
-			c.want(t, 42, "cancel")
+			if r := <-answer; r.Action != tc.want || !strings.Contains(r.Reason, tc.reason) || (tc.reason == "") != (r.Reason == "") {
+				t.Errorf("answered %+v", r)
+			}
+			c.want(t, 42, tc.card)
 		})
 	}
 }
@@ -206,6 +254,10 @@ func TestAQuestionWhoseTaskGoesAsItIsAskedIsCancelled(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newClosing(t)
+			if name == "deleted" {
+				c.readErr = entity.ErrNotFound
+				c.ps.updateMessageMetadata = func(context.Context, int64, int64, any) error { return entity.ErrNotFound }
+			}
 			post := c.ps.reply
 			c.ps.reply = func(ctx context.Context, chatID, text string, atts []entity.Attachment, metadata any) (int64, error) {
 				id, err := post(ctx, chatID, text, atts, metadata)
@@ -215,6 +267,26 @@ func TestAQuestionWhoseTaskGoesAsItIsAskedIsCancelled(t *testing.T) {
 			got(t, c.question(t, 42), "cancel")
 		})
 	}
+}
+
+// Moved as it is asked, its card goes on asking, so the agent waits on.
+func TestAQuestionWhoseTaskMovesAsItIsAskedWaits(t *testing.T) {
+	c := newClosing(t)
+	c.readErr = entity.ErrNotFound
+	written := make(chan struct{}, 4)
+	c.ps.updateMessageMetadata = func(context.Context, int64, int64, any) error { written <- struct{}{}; return nil }
+	answer := c.question(t, 42)
+	id := c.waited(t, 701)
+	<-written
+	select {
+	case r := <-answer:
+		t.Fatalf("answered %+v while the card asks", r)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := c.ps.RespondToElicitation(id, "accept", nil); err != nil {
+		t.Fatal(err)
+	}
+	got(t, answer, "accept")
 }
 
 // As with a permission request, one asked after the task closed is the person's

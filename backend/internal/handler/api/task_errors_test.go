@@ -459,6 +459,20 @@ func TestRespond_ABareRejectionTellsTheAgentNothing(t *testing.T) {
 	}
 }
 
+// The agent that gave a person a task waits for the answer, words or none.
+func TestRespond_ABareRejectionOfAPersonsTaskIsTold(t *testing.T) {
+	srv := &fakeWorkspaceServer{}
+	app := errPathTaskApp(&handler{
+		crud:       &errPathCrud{task: entity.Task{ID: 2, WorkspaceID: 1, Assignee: "human"}},
+		mcpManager: &fakeMCPManager{server: srv},
+		bus:        eventbus.New(),
+	})
+	errPathDo(t, app, http.MethodPost, "/workspaces/"+errPathWorkspace+"/tasks/"+errPathTask+"/respond", `{"response":{"action":"reject"}}`)
+	if want := "[Response to task " + errPathTask + "] action=reject"; srv.notifiedContent != want {
+		t.Errorf("agent was told %q, want %q", srv.notifiedContent, want)
+	}
+}
+
 // A reply that reopened a completed task tells the agent so, last; one that
 // did not says nothing of it.
 func TestReply_TellsTheAgentItReopenedTheTask(t *testing.T) {

@@ -359,8 +359,9 @@ func (h *handler) respondToTask() fiber.Handler {
 		}
 
 		// A bare rejection starts no agent on the task it just ended, as one
-		// from Slack starts none. Words or files sent with it are passed on.
-		if rq.Action != "reject" || rq.Text != "" || len(rq.Attachments) > 0 {
+		// from Slack starts none. Words or files sent with it are passed on, and
+		// so is the answer to a task an agent gave a person.
+		if rq.Action != "reject" || rq.Text != "" || len(rq.Attachments) > 0 || rs.Task.Assignee == "human" {
 			// Notify LLM of the human's response via MCP channel
 			srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
 			content := fmt.Sprintf("[Response to task %s] action=%s", monoflake.ID(rq.TaskID).String(), rq.Action)

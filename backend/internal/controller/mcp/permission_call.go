@@ -497,7 +497,7 @@ func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCal
 		update["slack_user_id"] = call.answer.SlackUserID
 		update["slack_user_name"] = call.answer.SlackUserName
 	}
-	ps.patchMessage(ctx, taskID, cardID, update)
+	_ = ps.patchMessage(ctx, taskID, cardID, update)
 	call.marked = true
 }
 
@@ -666,7 +666,7 @@ func (ps *WorkspaceServer) closeCall(ctx context.Context, call *permissionCall) 
 		return
 	}
 	if taskID, cardID := ps.cardPlace(call); cardID != 0 && ps.updateMessageMetadata != nil {
-		ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled"})
+		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled"})
 	}
 	if call.row != 0 {
 		ps.markRow(ctx, call.row, "cancelled")
@@ -833,7 +833,7 @@ func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int
 		return o != call && (o.cardID == cardID || o.cardID == 0 && len(o.busy) > 0 && o.p.RequestID == c.RequestID && c.asksFor(o.p))
 	})
 	if c.Status == "pending" && len(again) == 0 {
-		ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
+		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
 		ps.closeLeftRow(ctx, taskID, cardID)
 	}
 }

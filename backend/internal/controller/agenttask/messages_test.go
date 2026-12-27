@@ -296,6 +296,20 @@ func TestUpdateMessageMetadata(t *testing.T) {
 		}
 	})
 
+	t.Run("an answer to a question its task closed: refused", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		closed := stored
+		closed.Metadata = datatypes.JSON(`{"type":"elicitation_request","status":"cancel","taskClosed":"rejected"}`)
+		e.repo.EXPECT().MergeMessageMetadata(ctx, int64(101), int64(555), gomock.Any()).DoAndReturn(merges(closed, new(string)))
+		var refused *entity.TaskClosedError
+		if err := e.c.UpdateMessageMetadata(ctx, 101, 555, map[string]any{"status": "accept"}); !errors.As(err, &refused) || refused.Status != "rejected" {
+			t.Errorf("err = %v", err)
+		}
+		if len(*e.events) != 0 {
+			t.Errorf("published %+v, want nothing", *e.events)
+		}
+	})
+
 	t.Run("not keys to merge", func(t *testing.T) {
 		e := newEnv(t, model.Workspace{})
 		for _, metadata := range []any{[]int{1}, "cancelled", func() {}} {

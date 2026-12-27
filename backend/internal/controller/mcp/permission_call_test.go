@@ -90,6 +90,9 @@ func newCards(t *testing.T, allowed ...string) *cards {
 			if m.ID == id {
 				md := map[string]any{}
 				_ = json.Unmarshal(m.MetadataJSON, &md)
+				if err := entity.CheckClosedQuestion(md, metadata.(map[string]any)); err != nil {
+					return err
+				}
 				maps.Copy(md, metadata.(map[string]any))
 				c.msgs[task][i].MetadataJSON, _ = json.Marshal(md)
 			}
