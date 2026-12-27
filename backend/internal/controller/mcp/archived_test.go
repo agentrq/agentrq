@@ -6,7 +6,9 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -320,7 +322,7 @@ func TestAKeptAllowInAnArchivedWorkspaceIsANo(t *testing.T) {
 	})
 	t.Run("the answer to a question", func(t *testing.T) {
 		m := newMoving(t)
-		m.ps.keepAnswer("q", askedQuestion{link: lineID, taskID: 42}, "accept")
+		m.ps.keepAnswer("q", askedQuestion{link: lineID, taskID: 42}, "accept", time.Now())
 		archive(m.ps)
 		if b, ok := m.ps.AnswerNow(ctx, lineID, "q"); !ok || b != "cancel" {
 			t.Errorf("the agent hears %q, %v, want cancel", b, ok)
@@ -336,4 +338,195 @@ func TestAKeptAllowInAnArchivedWorkspaceIsANo(t *testing.T) {
 			t.Errorf("the agent hears %q, %v, want allow", b, ok)
 		}
 	})
+}
+
+// archiving is what a workspace's row says of its archive.
+type archiving struct {
+	now   bool
+	until time.Time
+	fails int // reads, from now on
+	reads int
+}
+
+func (a *archiving) of(ps *WorkspaceServer) *archiving {
+	ps.SetArchivedCheck(func(context.Context) (bool, time.Time, error) {
+		a.reads++
+		if a.fails--; a.fails >= 0 {
+			return false, time.Time{}, errNoDatabase
+		}
+		return a.now, a.until, nil
+	})
+	return a
+}
+
+// An approval in a workspace that cannot be read is tried again, and is a no
+// if that does not help.
+func TestAnApprovalInAWorkspaceThatCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	const id = "acp1:line:s1:c1"
+	for n, want := range map[int]string{answerTries - 1: "allow", answerTries: "deny"} {
+		m := newMoving(t)
+		m.allowed(t)
+		(&archiving{fails: n}).of(m.ps)
+		if b, ok := m.ps.AnswerNow(ctx, lineID, id); !ok || b != want {
+			t.Errorf("%d reads fail: the agent hears %q, %v, want %q", n, b, ok, want)
+		}
+	}
+
+	// Pressed now: the person may press again.
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(lineLink{link})
+	m.asked(t)
+	row := (&archiving{fails: 1000}).of(m.ps)
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, id, "allow")); !errors.Is(err, entity.ErrAnswerNotSaved) || len(link.told()) != 0 {
+		t.Fatalf("answered %v, the agent heard %v", err, link.told())
+	}
+	m.wants(t, "pending", false)
+	row.fails = 0
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, id, "allow")); err != nil || len(link.told()) != 1 {
+		t.Fatalf("answered again: %v, the agent heard %v", err, link.told())
+	}
+
+	// A rule's has no card to wait on.
+	row.fails = 1000
+	call := &permissionCall{p: lsCall, taskID: 42, row: 7, session: lineID, answer: entity.PermissionVerdict{Behavior: "allow"}}
+	if !m.ps.tellVerdict(ctx, lineID, call, "allow") || call.lost != taskUnread || !strings.HasSuffix(link.told()[1], "=deny") {
+		t.Errorf("told %q, its task was %q", link.told(), call.lost)
+	}
+}
+
+// An allow whose workspace was archived before its agent had it stays a no once
+// the workspace is taken out again; one given after that counts.
+func TestAnAllowFromBeforeTheArchive(t *testing.T) {
+	ctx := context.Background()
+	const id = "acp1:line:s1:c1"
+	for _, since := range []bool{true, false} {
+		want, action := "allow", "accept"
+		until := time.Now().Add(-time.Minute)
+		if since {
+			want, action, until = "deny", "cancel", time.Now().Add(time.Minute)
+		}
+		name := map[bool]string{true: "archived since", false: "archived before"}[since]
+		t.Run(name+", on its way to a native agent", func(t *testing.T) {
+			m := newMoving(t)
+			m.allowed(t)
+			(&archiving{until: until}).of(m.ps)
+			if b, ok := m.ps.AnswerNow(ctx, lineID, id); !ok || b != want {
+				t.Errorf("the agent hears %q, %v, want %q", b, ok, want)
+			}
+			m.ps.AgentHasAnswer(ctx, lineID, id)
+			m.wants(t, want, false)
+			if md := m.card(t, 5); (md[messageMetadataClosed] == taskArchived) != since || md[messageMetadataAnswered] != nil {
+				t.Errorf("the card is %v", md)
+			}
+		})
+		t.Run(name+", kept until the agent asks again", func(t *testing.T) {
+			c := newCards(t)
+			attachLink(c.ps, "one")
+			c.ask("one", bash("r", "ls"))
+			c.ps.DetachAgentLink(ctx, "one")
+			if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); !errors.Is(err, ErrVerdictHeld) {
+				t.Fatalf("answered %v, want it held", err)
+			}
+			(&archiving{until: until}).of(c.ps)
+			two := attachLink(c.ps, "two")
+			c.ask("two", bash("r", "ls"))
+			wantSent(t, two, "r="+want)
+			c.want(t, 42, want)
+		})
+		t.Run(name+", kept here while the turn moves", func(t *testing.T) {
+			m := newMoving(t)
+			m.ps.routed = false // the card goes on waiting
+			m.asked(t)
+			if err := m.ps.SendPermissionVerdict(ctx, byID(42, id, "allow")); !errors.Is(err, ErrVerdictHeld) {
+				t.Fatalf("answered %v, want it held", err)
+			}
+			m.wants(t, "pending", false)
+			m.line()
+			(&archiving{until: until}).of(m.ps)
+			if _, b := m.ps.TakenRequest(ctx, lineID, m.turn, "s1:c1", lsCall, noWait); b != want {
+				t.Errorf("the agent hears %q, want %q", b, want)
+			}
+		})
+		t.Run(name+", read off its card by another server", func(t *testing.T) {
+			m := newMoving(t)
+			m.line()
+			at, _ := json.Marshal(time.Now())
+			m.says(5, 1, "agent", strings.Replace(lsCard, `"status":"pending"`, `"status":"allow","heldForAgent":true,"answeredAt":`+string(at), 1))
+			(&archiving{until: until}).of(m.ps)
+			if _, b := m.ps.TakenRequest(ctx, lineID, m.turn, "s1:c1", lsCall, noWait); b != want {
+				t.Errorf("the agent hears %q, want %q", b, want)
+			}
+		})
+		t.Run(name+", the answer to a question", func(t *testing.T) {
+			m := newMoving(t)
+			m.line()
+			m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","mode":"url","message":"m","url":"u","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`)
+			q := agentlink.Question{Mode: "url", Message: "m", URL: "u", LinkID: lineID}
+			q.Card = m.ps.TakenQuestion(ctx, m.turn, q)
+			if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
+				t.Fatal(err)
+			}
+			(&archiving{until: until}).of(m.ps)
+			if a, err := m.ps.AskHuman(ctx, 42, q); err != nil || a.Action != action {
+				t.Errorf("answered %+v, %v, want %s", a, err, action)
+			}
+			if _, err := time.Parse(time.RFC3339, fmt.Sprint(m.card(t, 6)[messageMetadataAnswered])); err != nil {
+				t.Errorf("the card does not say when: %v", m.card(t, 6))
+			}
+		})
+	}
+}
+
+// An allow its agent had and did not act on is given again: its card still says
+// when it was given, so an archive from before it does not make it a no.
+func TestAnAllowGivenAgainAfterAnOlderArchive(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	(&archiving{until: time.Now().Add(-time.Hour)}).of(m.ps)
+	m.allowed(t)
+	m.ps.AnswerNow(ctx, lineID, lineRequest)
+	m.ps.AgentHasAnswer(ctx, lineID, lineRequest)
+	m.wants(t, "allow", false)
+	again := lsCall
+	again.Answered = true
+	if _, b := m.ps.TakenRequest(ctx, lineID, m.turn, "s1:c1", again, noWait); b != "allow" {
+		t.Errorf("the agent hears %q, want allow", b)
+	}
+}
+
+// An answer to a question is weighed by when it was given, also one given
+// before the question's waiting began.
+func TestAnAnswerIsStampedAsItIsGiven(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.line()
+	m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","mode":"url","message":"m","url":"u","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`)
+	q := agentlink.Question{Mode: "url", Message: "m", URL: "u", LinkID: lineID}
+	q.Card = m.ps.TakenQuestion(ctx, m.turn, q)
+	if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Millisecond)
+	(&archiving{until: time.Now()}).of(m.ps) // archived and taken out since
+	if a, err := m.ps.AskHuman(ctx, 42, q); err != nil || a.Action != "cancel" {
+		t.Errorf("answered %+v, %v, want cancel", a, err)
+	}
+}
+
+// A card refused as it was answered carries no mark of an answer still kept.
+func TestARefusedCardIsNotKept(t *testing.T) {
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(lineLink{link})
+	m.asked(t)
+	(&archiving{now: true}).of(m.ps)
+	_ = m.ps.SendPermissionVerdict(context.Background(), byID(42, "acp1:line:s1:c1", "allow"))
+	if md := m.card(t, 5); md["status"] != "deny" || md[messageMetadataClosed] != taskArchived || md[messageMetadataHeld] != nil {
+		t.Errorf("the card is %v", md)
+	}
+	if !slices.Equal(link.told(), []string{"acp1:line:s1:c1=deny"}) {
+		t.Errorf("the agent heard %v", link.told())
+	}
 }
