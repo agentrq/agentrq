@@ -96,6 +96,11 @@ serves, and the signed calls it accepts.
   being the call's own.
 - **Membership** (`controller/clustermembers`), on Postgres only: a database
   handed to `New` that is not Postgres, in tests, runs without it.
+  - **It and the node lease have pools of their own** (`repopg.Aside`,
+    `openClusterPools`). On the server's pool, requests that hold every
+    connection fence the instance after 3 s and end the process after 25 s;
+    the beat's connection is its alone, or slow reads fence it too. A beat
+    that fails on it goes over the others: a full database refuses a redial.
   - Every second each instance upserts its row in the UNLOGGED
     `cluster_instances` (`cluster.upstreamAddr`, `internalAddr`, `last_seen`
     = `now()`). Shutdown sets `draining` first, and waits, before anything

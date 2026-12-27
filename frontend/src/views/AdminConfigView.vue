@@ -77,7 +77,7 @@
             <SettingsTabs v-model="active" :tabs="navTabs" label="Config sections" id-prefix="config-tab" />
           </div>
 
-          <section v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
+          <section v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel" @focusin="moved"
             class="relative flex-1 min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm">
             <!-- The panel scrolls; its Cancel and Save stay at its bottom. It is
                  relative, or a field's hidden file input makes the whole page
@@ -136,12 +136,13 @@
               </p>
               <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
               <StickyActions v-if="current.key !== REGIONS || current.env?.current">
-                <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missingRegion }}</p>
+                <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, 'w-full min-w-0 break-words']">{{ missingRegion }}</p>
+                <ConfigReasonField v-if="dirty(current.key)" v-model="reasons[current.key]" />
                 <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
                   :class="CANCEL_BUTTON">
                   Cancel
                 </button>
-                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="asking = true"
+                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="save(current.key)"
                   :class="PRIMARY_BUTTON">
                   Save
                 </button>
@@ -151,10 +152,6 @@
           </section>
         </div>
       </div>
-
-      <ConfigReasonModal v-model="reason" :show="asking" :title="`Save ${title(active)}`" @close="closeReason" @confirm="save(active)">
-        <p>The change takes effect when the server restarts.</p>
-      </ConfigReasonModal>
     </div>
   </AdminLayout>
 </template>
@@ -174,11 +171,12 @@ import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
 import AdminConfigHistory from '../components/AdminConfigHistory.vue'
-import ConfigReasonModal from '../components/ConfigReasonModal.vue'
+import ConfigReasonField from '../components/ConfigReasonField.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
-import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
+import { missingOwnRegion } from '../utils/adminRegions'
+import { onNextField } from '../utils/focus'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
 import { refusedSetting, settingLabel, settingPlace } from '../utils/settingName'
@@ -193,13 +191,13 @@ const drafts = reactive({})
 const active = ref('')
 const error = ref('')
 const busy = ref(false)
-// Asked for before a save, and kept through one that is refused.
-const asking = ref(false)
-const reason = ref('')
+// Why each block changes, if the admin says: kept with its unsaved edits, and
+// through a save that is refused.
+const reasons = reactive({})
 // A tab's error is about its block, and goes with it.
 watch(active, () => {
-  reason.value = ''
   error.value = ''
+  dropReasons()
 })
 
 /**
@@ -294,6 +292,13 @@ const publishedKey = computed(() => blocks.value?.find((b) => b.key === AUTH)?.p
 /** Those this instance made anew at its start. */
 const renewed = computed(() => (blocks.value?.find((b) => b.key === AUTH)?.secretsRenewed ?? []).filter((s) => s in SECRETS))
 
+// A reason goes with the edits it is for: saved, cancelled, or put back by hand
+// and left so. A password emptied to type it again is as stored for a moment.
+function dropReasons() {
+  for (const t of navTabs.value) if (!t.dirty) delete reasons[t.id]
+}
+const moved = onNextField(dropReasons)
+
 const unsaved = computed(() => navTabs.value.some((t) => t.dirty))
 
 const current = computed(() => {
@@ -353,6 +358,7 @@ async function showRefusal(key) {
 
 function reset(key) {
   drafts[key] = copy(stored(key))
+  dropReasons()
   error.value = ''
   forgetRefusal(key)
 }
@@ -406,30 +412,25 @@ async function load() {
   for (const b of list) drafts[b.key] = copy(b.value)
   refusal.value = null
   blocks.value = list
+  dropReasons()
   appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
   signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
   // A rollback reads the blocks again, and stays on its tab.
   active.value ||= groups.value[0]?.blocks[0].key ?? ''
 }
 
-function closeReason() {
-  asking.value = false
-  reason.value = ''
-}
-
 async function save(key) {
-  asking.value = false
   const { revision } = blocks.value.find((b) => b.key === key)
   forgetRefusal(key)
-  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
+  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision))
   if (!saved) return showRefusal(key)
-  reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
   if (saved.signInUrls) signInUrls.value = saved.signInUrls
   const next = copy(saved.value)
   keepEntries(drafts[key], next)
   drafts[key] = next
+  dropReasons()
   addToast(`Saved ${title(key)}. It takes effect when the server restarts.`, 'success')
 }
 
