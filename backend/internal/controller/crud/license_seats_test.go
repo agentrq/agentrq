@@ -73,3 +73,58 @@ func TestLicenseSeats(t *testing.T) {
 	counts(8, nil)
 	seats(false, 8, 10, false)
 }
+
+func TestLicenseSeatsCountsOneAtATime(t *testing.T) {
+	e := newTestController(t)
+	c := e.controller.(*controller)
+	c.license = maxUsers(3)
+	c.headcount.accounts = 2
+	running, release := make(chan struct{}), make(chan struct{})
+	first := e.repo.EXPECT().CountUsers(gomock.Any()).DoAndReturn(func(context.Context) (int64, error) {
+		close(running)
+		<-release
+		return 4, nil
+	})
+	got := make(chan int64, 2)
+	read := func(fresh bool) {
+		seats, err := c.LicenseSeats(context.Background(), fresh)
+		if err != nil {
+			t.Error(err)
+		}
+		got <- seats.Accounts
+	}
+	go read(false)
+	<-running
+	// Another page load is answered with the last count, and counts nothing.
+	read(false)
+	if n := <-got; n != 2 {
+		t.Fatalf("while another counts = %d, want the last count", n)
+	}
+	// The admin's waits, then counts afresh.
+	e.repo.EXPECT().CountUsers(gomock.Any()).Return(int64(5), nil).After(first)
+	go read(true)
+	close(release)
+	if a, b := <-got, <-got; a+b != 9 {
+		t.Fatalf("= %d and %d, want 4 and 5", a, b)
+	}
+}
+
+func TestLicenseSeatsGivesUpOnASlowCount(t *testing.T) {
+	was := headcountWait
+	headcountWait = time.Millisecond
+	t.Cleanup(func() { headcountWait = was })
+	e := newTestController(t)
+	c := e.controller.(*controller)
+	c.license = maxUsers(3)
+	e.repo.EXPECT().CountUsers(gomock.Any()).DoAndReturn(func(ctx context.Context) (int64, error) {
+		<-ctx.Done()
+		return 0, ctx.Err()
+	})
+	if _, err := c.LicenseSeats(context.Background(), false); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	// As any failed count: not tried again until the next is due.
+	if _, err := c.LicenseSeats(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+}
