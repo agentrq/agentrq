@@ -709,6 +709,10 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		}
 		return nil, err
 	}
+	if errors.Is(err, entity.ErrAnotherTaskOngoing) || errors.Is(err, base.ErrVersionConflict) {
+		unsave() // refused, so not stored
+		return nil, err
+	}
 	if err != nil {
 		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)
 		return nil, err
@@ -1163,16 +1167,16 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)
 		return nil, err
 	}
-	t, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
+	t, reopened, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
 	if err != nil {
 		return nil, err
 	}
-	return &entity.ReplyToTaskResponse{Task: t, MessageID: msg.ID, Reopened: reopenedByMessage(m)}, nil
+	return &entity.ReplyToTaskResponse{Task: t, MessageID: msg.ID, Reopened: reopened}, nil
 }
 
 // humanMessagePosted announces the person's stored message and resumes its
-// task.
-func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, m model.Task, msg model.Message) (entity.Task, error) {
+// task, saying whether that reopened it.
+func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, m model.Task, msg model.Message) (t entity.Task, reopened bool, err error) {
 	c.heardMessage(ctx, m, msg)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionMessageCreate,
@@ -1185,12 +1189,13 @@ func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, 
 
 	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
 		next.UpdatedAt = time.Now()
+		reopened = reopenedByMessage(*next)
 		return resumedByMessage(next), nil
 	}, func(next model.Task, columns []string) (model.Task, error) {
 		return c.repository.UpdateTask(ctx, next, columns...)
 	})
 	if err != nil {
-		return entity.Task{}, err
+		return entity.Task{}, false, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskUpdate,
@@ -1204,9 +1209,9 @@ func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, 
 	// Fetch latest state with messages
 	latest, err := c.repository.GetTask(ctx, workspaceID, m.ID, msg.UserID)
 	if err != nil {
-		return modelMapper.FromTaskModelToTaskEntity(updated), nil
+		return modelMapper.FromTaskModelToTaskEntity(updated), reopened, nil
 	}
-	return modelMapper.FromTaskModelToTaskEntity(latest), nil
+	return modelMapper.FromTaskModelToTaskEntity(latest), reopened, nil
 }
 
 func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskRequest) (*entity.DeleteTaskResponse, error) {
@@ -1459,6 +1464,10 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		columns = append(columns, "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID")
 	}
 	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		// The rule again: a task taken up meanwhile is not edited.
+		if next.Status != "cron" && next.Status != "notstarted" {
+			return nil, entity.ErrTaskNotEditable
+		}
 		next.UpdatedAt = time.Now()
 		switch {
 		case req.Keep.CronSchedule:

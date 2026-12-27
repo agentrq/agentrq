@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	mock_idgen "github.com/agentrq/agentrq/backend/internal/service/mocks/idgen"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
+	mock_storage "github.com/agentrq/agentrq/backend/internal/service/mocks/storage"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/glebarez/sqlite"
 	"github.com/golang/mock/gomock"
@@ -85,6 +86,20 @@ func TestAnOvertakenChangeIsDecidedAgain(t *testing.T) {
 			return err
 		}
 	}
+	edit := func(cron string, keep bool) func(Controller) error {
+		return func(c Controller) error {
+			_, err := c.UpdateScheduledTask(ctx, entity.UpdateScheduledTaskRequest{WorkspaceID: 1, TaskID: 10, Title: "so", CronSchedule: cron, Keep: entity.KeptSchedule{CronSchedule: keep}, KeepRunSettings: true, UserID: testUserIDStr})
+			return err
+		}
+	}
+	// A reply that puts a completed task back says so.
+	reopens := func(c Controller) error {
+		res, err := c.ReplyToTask(ctx, entity.ReplyToTaskRequest{WorkspaceID: 1, TaskID: 10, Text: "so", UserID: testUserIDStr})
+		if err == nil && !res.Reopened {
+			return errors.New("not said to be reopened")
+		}
+		return err
+	}
 	respond := func(action string) func(Controller) error {
 		return func(c Controller) error {
 			_, err := c.RespondToTask(ctx, entity.RespondToTaskRequest{WorkspaceID: 1, TaskID: 10, Action: action, Text: "so", UserID: testUserIDStr})
@@ -114,16 +129,20 @@ func TestAnOvertakenChangeIsDecidedAgain(t *testing.T) {
 		answers         func(error) bool
 		stored          string
 	}{
-		"a status change":                  {"blocked", "rejected", set("completed"), taken, "completed"},
-		"one of a task now scheduled":      {"blocked", "cron", set("completed"), is(entity.ErrTaskScheduled), "cron"},
-		"an approval of a rejected task":   {"notstarted", "rejected", respond("allow"), closed("rejected"), "rejected"},
-		"an approval of a blocked one":     {"notstarted", "blocked", respond("allow"), taken, "ongoing"},
-		"a rejection of a completed task":  {"notstarted", "completed", respond("reject"), closed("completed"), "completed"},
-		"words, the task blocked since":    {"ongoing", "blocked", respond("text"), taken, "ongoing"},
-		"a reply, the task blocked since":  {"ongoing", "blocked", reply, taken, "ongoing"},
-		"a follow-up, the task taken up":   {"completed", "ongoing", followUp, taken, "ongoing"},
-		"a follow-up, the task scheduled":  {"completed", "cron", followUp, is(errFollowUpCron), "cron"},
-		"a follow-up of one since blocked": {"completed", "blocked", followUp, taken, "notstarted"},
+		"a status change":                       {"blocked", "rejected", set("completed"), taken, "completed"},
+		"one of a task now scheduled":           {"blocked", "cron", set("completed"), is(entity.ErrTaskScheduled), "cron"},
+		"an approval of a rejected task":        {"notstarted", "rejected", respond("allow"), closed("rejected"), "rejected"},
+		"an approval of a blocked one":          {"notstarted", "blocked", respond("allow"), taken, "ongoing"},
+		"a rejection of a completed task":       {"notstarted", "completed", respond("reject"), closed("completed"), "completed"},
+		"words, the task blocked since":         {"ongoing", "blocked", respond("text"), taken, "ongoing"},
+		"a reply, the task blocked since":       {"ongoing", "blocked", reply, taken, "ongoing"},
+		"a follow-up, the task taken up":        {"completed", "ongoing", followUp, taken, "ongoing"},
+		"a follow-up, the task scheduled":       {"completed", "cron", followUp, is(errFollowUpCron), "cron"},
+		"a follow-up of one since blocked":      {"completed", "blocked", followUp, taken, "notstarted"},
+		"a reply, the task completed since":     {"ongoing", "completed", reopens, taken, "ongoing"},
+		"a schedule edit of a task taken up":    {"notstarted", "ongoing", edit("", false), is(entity.ErrTaskNotEditable), "ongoing"},
+		"a new schedule for a task taken up":    {"notstarted", "ongoing", edit("0 9 * * *", false), is(entity.ErrTaskNotEditable), "ongoing"},
+		"a new title for a task finished since": {"notstarted", "completed", edit("", true), is(entity.ErrTaskNotEditable), "completed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, status := statusController(t, tc.meanwhile, tc.from)
@@ -160,5 +179,44 @@ func TestOfTwoTasksStartedAtOnceOneIsTaken(t *testing.T) {
 		if ongoing != 1 {
 			t.Fatalf("round %d: %d ongoing", round, ongoing)
 		}
+	}
+}
+
+// startedElsewhere starts another task right after the ongoing ones are listed.
+type startedElsewhere struct {
+	overtaken
+}
+
+func (s startedElsewhere) ListTasks(ctx context.Context, f base.TaskFilter, userID int64) ([]model.Task, error) {
+	rows, err := s.overtaken.ListTasks(ctx, f, userID)
+	s.db.Model(&model.Task{}).Where("id = ?", 11).Update("status", "ongoing")
+	return rows, err
+}
+
+// An approval refused as it is written stored no message, so it keeps no file.
+func TestARefusedApprovalKeepsNoFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		meanwhile string
+		another   bool
+	}{
+		"the task settled meanwhile":     {meanwhile: "rejected"},
+		"another task started meanwhile": {another: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := statusController(t, tc.meanwhile, "notstarted", "notstarted")
+			files := mock_storage.NewMockService(gomock.NewController(t))
+			files.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+			files.EXPECT().Delete(gomock.Any()).Return(nil)
+			ct := c.(*controller)
+			ct.storage = files
+			if tc.another {
+				ct.repository = startedElsewhere{ct.repository.(overtaken)}
+			}
+			_, err := c.RespondToTask(context.Background(), entity.RespondToTaskRequest{WorkspaceID: 1, TaskID: 10, Action: "allow", UserID: testUserIDStr,
+				Attachments: []entity.Attachment{{Filename: "a.txt", MimeType: "text/plain", Data: "aGk="}}})
+			if err == nil {
+				t.Fatal("approved")
+			}
+		})
 	}
 }
