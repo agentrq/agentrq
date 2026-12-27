@@ -45,7 +45,7 @@ type (
 		GetMachine(ctx context.Context, req entity.GetMachineRequest) (*entity.GetMachineResponse, error)
 		CreateSession(ctx context.Context, req entity.CreateSessionRequest) (*entity.CreateSessionResponse, error)
 		GetSession(ctx context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error)
-		MarkSessionRestarting(ctx context.Context, userID, sessionID, holder string, hold time.Duration) (bool, error)
+		MarkSessionRestarting(ctx context.Context, userID, sessionID, holder string, stopAsked bool, hold time.Duration) (bool, error)
 		AbandonRestart(ctx context.Context, sessionID, holder string)
 		UpdateSessionState(ctx context.Context, req entity.UpdateSessionStateRequest) error
 		RecordTelemetry(ctx context.Context, rq entity.RecordTelemetryRequest) error
@@ -227,7 +227,9 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		}
 		defer l.freeSeat(rq.UserID)
 	}
-	machine, err := l.Crud.GetMachine(ctx, entity.GetMachineRequest{UserID: rq.UserID, MachineID: rq.MachineID})
+	// A restart stops an agent on the strength of the count, so a count that
+	// failed refuses it rather than reading as nothing running.
+	machine, err := l.Crud.GetMachine(ctx, entity.GetMachineRequest{UserID: rq.UserID, MachineID: rq.MachineID, NeedSessions: old != nil})
 	if err != nil {
 		return nil, err
 	}
@@ -262,6 +264,11 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	if fork != nil && (!l.Machines.HasCapability(machineID, wire.CapabilityFork) ||
 		!wire.VersionAtLeast(machine.Machine.Version, wire.MinForkVersion)) {
 		return nil, busy("update agentrqd on this machine to run a fork (it needs " + wire.MinForkVersion + " or newer)")
+	}
+	// Its folder may be half made, and the daemon answers a stop before it
+	// has finished with it: the new one would be given what is being removed.
+	if fork != nil && old != nil && old.Status == machinectrl.SessionStarting {
+		return nil, busy("the fork's agent is still starting, so it was not restarted: try again once it runs")
 	}
 	// An older agentrqd drops a Claude Code model and effort and starts
 	// the defaults, which would look like the choice was honoured.
@@ -353,7 +360,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		replaces, holder = old.ID, rand.Text()
 		// Past the wait for its end, so no other restart begins meanwhile.
 		wait, _ := l.endWaits()
-		marked, err := l.Crud.MarkSessionRestarting(ctx, rq.UserID, old.ID, holder, 2*wait)
+		marked, err := l.Crud.MarkSessionRestarting(ctx, rq.UserID, old.ID, holder, old.StopAsked, 2*wait)
 		if err != nil {
 			return nil, err
 		}
@@ -366,6 +373,13 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		// Once the new one is in its place there is no mark to take off, and
 		// this changes nothing.
 		defer l.Crud.AbandonRestart(ctx, old.ID, holder)
+		// A connection that came since is one the checks were not made of.
+		switch now, err := l.Machines.Get(machineID); {
+		case err != nil:
+			return nil, busy("that machine is not connected")
+		case now != conn:
+			return nil, busy("that machine reconnected meanwhile, so the agent was not restarted: try again")
+		}
 		if err := l.end(ctx, rq.UserID, &old.SessionView); err != nil {
 			return nil, err
 		}
@@ -411,6 +425,19 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		}
 	}
 
+	// A stop or a fork merge can find the row before the machine has the
+	// start, and its kill then reaches no agent. So it is looked for before the
+	// start is sent, and again after, when a kill behind it ends the agent.
+	stopped := func() (gone, asked bool) {
+		got, err := l.Crud.GetSession(context.WithoutCancel(ctx), entity.GetSessionRequest{UserID: rq.UserID, SessionID: session.Session.ID})
+		return errors.Is(err, entity.ErrNotFound), err == nil && got.Session.StopAsked
+	}
+	notStarted := busy("the agent was asked to stop, so it was not started")
+	if gone, asked := stopped(); gone || asked {
+		l.markSessionFailed(machineID, session.Session.ID, "not started: asked to stop")
+		return nil, notStarted
+	}
+
 	if err := sendStart(conn, start); err != nil {
 		// The row exists and the daemon never heard about it. Marking it
 		// failed is what stops it sitting in "starting" forever and
@@ -424,6 +451,14 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 				"the agent was stopped, but could not be started again: could not reach that machine")
 		}
 		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
+	}
+	// A row already gone may be a start that failed at once, which the answer
+	// does not call a stop.
+	if gone, asked := stopped(); gone || asked {
+		machinectrl.StopSession(machineID, int64(start.SessionID), conn.Send)
+		if asked {
+			return nil, notStarted
+		}
 	}
 	// This one stands in for any still waiting to be started again.
 	l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, key.agent)

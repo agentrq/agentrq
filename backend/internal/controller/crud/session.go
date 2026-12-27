@@ -30,7 +30,7 @@ type SessionController interface {
 	StaleSession(ctx context.Context, req entity.StaleSessionRequest) (*entity.SessionView, error)
 	RecordStopAsked(ctx context.Context, userID, sessionID string)
 	KeepStopped(ctx context.Context, userID string, s entity.SessionView)
-	MarkSessionRestarting(ctx context.Context, userID, sessionID, holder string, hold time.Duration) (bool, error)
+	MarkSessionRestarting(ctx context.Context, userID, sessionID, holder string, stopAsked bool, hold time.Duration) (bool, error)
 	AbandonRestart(ctx context.Context, sessionID, holder string)
 	StartedAgain(ctx context.Context, sessionID string) error
 	ClaimRestart(ctx context.Context, sessionID, holder string, hold time.Duration) (bool, error)
@@ -153,9 +153,9 @@ func (c *controller) saveSession(ctx context.Context, m model.Session, req entit
 
 // MarkSessionRestarting marks a session as being restarted, for hold at most,
 // and says whether it did: not where another restart of it is under way.
-func (c *controller) MarkSessionRestarting(ctx context.Context, userID, sessionID, holder string, hold time.Duration) (bool, error) {
+func (c *controller) MarkSessionRestarting(ctx context.Context, userID, sessionID, holder string, stopAsked bool, hold time.Duration) (bool, error) {
 	now := time.Now().UTC()
-	return c.repository.MarkSessionRestarting(ctx, monoflake.IDFromBase62(sessionID).Int64(), monoflake.IDFromBase62(userID).Int64(), holder, now, now.Add(hold))
+	return c.repository.MarkSessionRestarting(ctx, monoflake.IDFromBase62(sessionID).Int64(), monoflake.IDFromBase62(userID).Int64(), holder, stopAsked, now, now.Add(hold))
 }
 
 // AbandonRestart takes the mark off a session that was not restarted. Best

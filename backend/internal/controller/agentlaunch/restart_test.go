@@ -13,10 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/mustafaturan/monoflake"
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -117,7 +119,6 @@ func TestRestart_RefusedBeforeAnythingIsStopped(t *testing.T) {
 	}{
 		"it has ended":                 {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = machinectrl.SessionExited }, entity.ErrLaunchBusy, entity.NotRestartable},
 		"a restart of it is under way": {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Restarting = true }, entity.ErrLaunchBusy, entity.NotRestartable},
-		"it was asked to stop":         {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.StopAsked = true }, entity.ErrLaunchBusy, entity.NotRestartable},
 		"its machine is away":          {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = "away" }, entity.ErrLaunchBusy, entity.NotRestartable},
 		"which agent it runs was not saved": {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Kind, s.Agent = "acp-gateway", "" }, entity.ErrLaunchBusy,
 			"an older release started this agent and did not save which one it is, so it cannot be restarted: stop it and launch it again"},
@@ -309,7 +310,8 @@ func TestRestart_ReadsThatFail(t *testing.T) {
 		}
 		return read(id)
 	}
-	if _, err := l.Restart(t.Context(), restartOf(session7)); err != nil || n != 3 {
+	// The two after the wait look for a stop around the start.
+	if _, err := l.Restart(t.Context(), restartOf(session7)); err != nil || n != 5 {
 		t.Errorf("err = %v after %d reads", err, n)
 	}
 }
@@ -355,13 +357,6 @@ func TestRestartAgents(t *testing.T) {
 	crud.activeErr = errors.New("database unavailable")
 	if _, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1}); !errors.Is(err, crud.activeErr) {
 		t.Errorf("err = %v", err)
-	}
-
-	// One being stopped is left to stop.
-	l, crud, c, old := restartable(wire.CapabilityClaudeOptions)
-	old.StopAsked = true
-	if got, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1}); got != nil || err != nil || len(c.sent) != 0 {
-		t.Errorf("being stopped: %+v, %v, sent %v", got, err, ops(c))
 	}
 
 	// Refused alone, the refusal is said as it is.
@@ -461,5 +456,114 @@ func TestRestart_WaitsForTheMachinesAnswer(t *testing.T) {
 	s := entity.SessionView{ID: session7, MachineID: machine5, WorkspaceID: workspace1}
 	if err := l.end(ctx, "user-1", &s); err != nil {
 		t.Errorf("unanswered, then ended: %v", err)
+	}
+}
+
+// Once the daemon has reconnected, the new connection is sent no kill: the
+// gates were checked on the old one.
+func TestRestart_TheMachineReconnectsBeforeTheStop(t *testing.T) {
+	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+	next := &conn{}
+	crud.refuse = func(string) (bool, error) {
+		l.Machines.Add(5, next)
+		return true, nil
+	}
+	_, err := l.Restart(t.Context(), restartOf(session7))
+	wantRefusal(t, err, entity.ErrLaunchBusy, "that machine reconnected meanwhile, so the agent was not restarted: try again")
+	if len(c.sent) != 0 || len(next.sent) != 0 || len(crud.created) != 0 {
+		t.Errorf("sent %v and %v, created %+v", ops(c), ops(next), crud.created)
+	}
+}
+
+// A fork still starting may have its folder half made, and the daemon answers
+// a stop before it has finished with it.
+func TestRestart_AForkStillStartingIsRefused(t *testing.T) {
+	l, crud, c, old := restartable(wire.CapabilityClaudeOptions, wire.CapabilityFork)
+	crud.parent = crud.workspace
+	crud.workspace = entity.Workspace{ID: 1, Name: "api-fork", ForkOfID: 3}
+	old.Status = machinectrl.SessionStarting
+	_, err := l.Restart(t.Context(), restartOf(session7))
+	wantRefusal(t, err, entity.ErrLaunchBusy, "the fork's agent is still starting, so it was not restarted: try again once it runs")
+	if len(c.sent) != 0 || len(crud.marked) != 0 {
+		t.Errorf("sent %v, marked %v", ops(c), crud.marked)
+	}
+	old.Status = machinectrl.SessionRunning
+	if _, err := l.Restart(t.Context(), restartOf(session7)); err != nil {
+		t.Errorf("running: %v", err)
+	}
+}
+
+// A count of what the machine runs that failed is not "nothing runs".
+func TestRestart_NeedsTheMachinesCount(t *testing.T) {
+	l, crud, _, _ := restartable(wire.CapabilityClaudeOptions)
+	if _, err := l.Restart(t.Context(), restartOf(session7)); err != nil {
+		t.Fatal(err)
+	}
+	if len(crud.machineAsks) != 1 || !crud.machineAsks[0].NeedSessions {
+		t.Errorf("asked %+v", crud.machineAsks)
+	}
+}
+
+// The newest of the sessions started is the one answered.
+func TestRestartAgents_AnswersTheNewest(t *testing.T) {
+	l, crud, c, _ := three(t)
+	crud.numbered = true
+	read := crud.read
+	crud.read = func(id string) (entity.SessionView, error) {
+		s, err := read(id)
+		if len(c.sent) > 0 {
+			s.EndedAt = &stoppedAt
+		}
+		return s, err
+	}
+	got, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := crud.created[len(crud.created)-1]; got.ID != monoflake.ID(1000+len(crud.created)).String() {
+		t.Errorf("answered %s, last started %+v", got.ID, last)
+	}
+}
+
+// The database's error is replaced by the page's words, and what was restarted
+// is still said.
+func TestRestartAgents_ADatabaseErrorKeepsWhatWasRestarted(t *testing.T) {
+	l, crud, _, _ := three(t)
+	crud.refuse = func(id string) (bool, error) {
+		if id == session7 {
+			return true, nil
+		}
+		return false, &pgconn.PgError{Code: "57P01", Message: "terminating connection"}
+	}
+	_, err := l.RestartAgents(t.Context(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
+	got := dberr.Public(err, "test").Error()
+	if !strings.HasPrefix(got, "restarted claude-code, but not codex-acp, codex-acp: ") || strings.Contains(got, "terminating") {
+		t.Errorf("told %q", got)
+	}
+}
+
+// A stop read once the start has gone out is followed by a kill, and said.
+func TestRestart_AskedToStopAsItStarts(t *testing.T) {
+	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+	read := crud.read
+	crud.read = func(id string) (entity.SessionView, error) {
+		s, err := read(id)
+		s.StopAsked = id == session9 && slices.Contains(ops(c), wire.OpStartSession)
+		return s, err
+	}
+	_, err := l.Restart(t.Context(), restartOf(session7))
+	wantRefusal(t, err, entity.ErrLaunchBusy, "the agent was asked to stop, so it was not started")
+	if got := ops(c); !slices.Equal(got, []wire.Op{wire.OpKillSession, wire.OpStartSession, wire.OpKillSession}) {
+		t.Errorf("sent %v", got)
+	}
+}
+
+// A machine that goes between the check of its connection and the stop.
+func TestRestart_TheMachineGoesAsItIsStopped(t *testing.T) {
+	l, _, c, old := restartable()
+	l.Machines.Drop(5)
+	wantRefusal(t, l.end(t.Context(), "user-1", old), entity.ErrLaunchBusy, "that machine is not connected")
+	if len(c.sent) != 0 {
+		t.Errorf("sent %v", ops(c))
 	}
 }

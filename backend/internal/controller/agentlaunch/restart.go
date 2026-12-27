@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 )
 
 const (
@@ -56,8 +56,9 @@ func (l *Launcher) restart(ctx context.Context, rq RestartRequest, check bool) (
 		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "a sign-in cannot be restarted")
 	}
 	// Said here for what was so when it was asked; the row is taken only if
-	// it is so still.
-	if s.StopAsked || s.Restarting || (s.Status != machinectrl.SessionStarting && s.Status != machinectrl.SessionRunning) {
+	// it is so still. One asked to stop that runs on can be restarted, the
+	// restart being asked after.
+	if s.Restarting || (s.Status != machinectrl.SessionStarting && s.Status != machinectrl.SessionRunning) {
 		return nil, busy(entity.NotRestartable)
 	}
 	// Releases before the agent was saved started the gateway too: which one
@@ -79,7 +80,7 @@ type replacing struct {
 }
 
 // RestartAgents restarts a workspace's running agents: the one rq.Agent names,
-// else every one, one after another. One being stopped is left to stop. It
+// else every one, one after another. It
 // answers the newest new session, or nil when none was running. Where one
 // would be refused, none is stopped. Once they are, every one is tried, and an
 // error names those restarted, so they are not asked again.
@@ -97,7 +98,7 @@ func (l *Launcher) RestartAgents(ctx context.Context, rq StopRequest) (*entity.S
 	}
 	// The one asking may be among them, and its request end with it.
 	ctx = context.WithoutCancel(ctx)
-	sessions := slices.DeleteFunc(slices.Clone(active.Sessions), func(s entity.SessionView) bool { return s.StopAsked })
+	sessions := active.Sessions
 	// One alone is checked as it is restarted.
 	if len(sessions) > 1 {
 		for _, s := range sessions {
@@ -119,9 +120,7 @@ func (l *Launcher) RestartAgents(ctx context.Context, rq StopRequest) (*entity.S
 			continue
 		}
 		restarted = append(restarted, entity.SessionAgent(s.Kind, s.Agent))
-		if newest == nil {
-			newest = &res.Session
-		}
+		newest = &res.Session
 	}
 	switch {
 	case refused == nil:
@@ -129,7 +128,10 @@ func (l *Launcher) RestartAgents(ctx context.Context, rq StopRequest) (*entity.S
 	case newest == nil:
 		return nil, refused
 	}
-	return nil, fmt.Errorf("restarted %s, but not %s: %w", strings.Join(restarted, ", "), strings.Join(failed, ", "), refused)
+	// A database's error is put in the page's words here, or the whole answer
+	// would be replaced by them, and what was restarted with it.
+	return nil, fmt.Errorf("restarted %s, but not %s: %w", strings.Join(restarted, ", "), strings.Join(failed, ", "),
+		dberr.Public(refused, "[launch] restarting an agent failed in the database"))
 }
 
 // end stops old, marked as being restarted, and returns once its machine says

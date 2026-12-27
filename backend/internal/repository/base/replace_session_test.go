@@ -51,7 +51,7 @@ func (s sessions) get(id int64) (row model.Session) {
 func (s sessions) mark(id int64, holder string, until time.Duration) bool {
 	s.t.Helper()
 	now := time.Now().UTC()
-	ok, err := s.r.MarkSessionRestarting(s.t.Context(), id, 7, holder, now, now.Add(until))
+	ok, err := s.r.MarkSessionRestarting(s.t.Context(), id, 7, holder, false, now, now.Add(until))
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -86,7 +86,8 @@ func onSessions(t *testing.T, fn func(t *testing.T, s sessions)) {
 }
 
 // A session is marked only while it is its owner's, starting or running, not
-// ended, not asked to stop, and under no mark that has yet to run out.
+// ended, under no mark that has yet to run out, and asked to stop or not as the
+// caller read it: the mark takes an earlier wish off.
 func TestMarkSessionRestarting(t *testing.T) {
 	onSessions(t, func(t *testing.T, s sessions) {
 		ended := time.Now()
@@ -102,8 +103,14 @@ func TestMarkSessionRestarting(t *testing.T) {
 			}
 		}
 		now := time.Now().UTC()
-		if ok, err := s.r.MarkSessionRestarting(t.Context(), 1, 8, "a", now, now.Add(time.Minute)); ok || err != nil {
+		if ok, err := s.r.MarkSessionRestarting(t.Context(), 1, 8, "a", false, now, now.Add(time.Minute)); ok || err != nil {
 			t.Errorf("another account's: %v %v", ok, err)
+		}
+		// One asked to stop before it was read is marked, the wish taken off.
+		s.add(model.Session{ID: 7, StopAsked: true})
+		now = time.Now().UTC()
+		if ok, err := s.r.MarkSessionRestarting(t.Context(), 7, 7, "a", true, now, now.Add(time.Minute)); !ok || err != nil || s.get(7).StopAsked {
+			t.Errorf("asked before: %v %v %+v", ok, err, s.get(7))
 		}
 		if !s.mark(1, "a", time.Minute) || !s.mark(2, "a", -time.Second) {
 			t.Fatal("not marked")
@@ -231,6 +238,103 @@ func TestReplaceSession(t *testing.T) {
 	if asked != 0 {
 		t.Errorf("the hook was asked %d times", asked)
 	}
+}
+
+// The one marked is not taken once its mark has run out, though nobody else
+// has marked it, nor once it waits to be started again, nor once its workspace
+// has another ID.
+func TestReplaceSessionNoLongerItsToTake(t *testing.T) {
+	onSessions(t, func(t *testing.T, s sessions) {
+		for id := int64(1); id <= 3; id++ {
+			s.add(model.Session{ID: id})
+			s.mark(id, "a", time.Minute)
+			s.report(id, false)
+		}
+		expire := func(id int64) {
+			t.Helper()
+			if err := s.db.Model(&model.Session{}).Where("id = ?", id).Update("restart_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		expire(1)
+		expire(2)
+		s.report(2, true) // a replaced secret: it waits, and fills no place
+		if err := s.db.Model(&model.Session{}).Where("id = ?", 3).Update("workspace_id", 2).Error; err != nil {
+			t.Fatal(err)
+		}
+		for name, old := range map[string]int64{"run out": 1, "waiting": 2, "workspace moved": 3} {
+			row := model.Session{ID: 10 + old, UserID: 7, MachineID: 5, WorkspaceID: 1, Status: "starting"}
+			if _, ok, err := s.r.ReplaceSession(t.Context(), old, "a", row); ok || err != nil || s.get(old).ID == 0 || s.get(row.ID).ID != 0 {
+				t.Errorf("%s: replaced %v, %v", name, ok, err)
+			}
+		}
+	})
+}
+
+// A write of the old one's row beside the replacement, its end being reported
+// twice, is no other restart: the replacement is tried again.
+func TestReplaceSessionWrittenMeanwhile(t *testing.T) {
+	onSessions(t, func(t *testing.T, s sessions) {
+		s.add(model.Session{ID: 1})
+		s.mark(1, "a", time.Minute)
+		s.report(1, false)
+		next := model.Session{ID: 10, UserID: 7, MachineID: 5, WorkspaceID: 1, Status: "starting"}
+
+		var told atomic.Bool
+		if err := s.db.Callback().Delete().Before("gorm:delete").Register("meanwhile", func(tx *gorm.DB) {
+			if told.CompareAndSwap(false, true) {
+				_ = tx.AddError(&pgconn.PgError{Code: "40001"})
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := s.r.ReplaceSession(t.Context(), 1, "a", next); !ok || err != nil {
+			t.Fatalf("replaced %v, %v", ok, err)
+		}
+		if err := s.db.Callback().Delete().Remove("meanwhile"); err != nil {
+			t.Fatal(err)
+		}
+		if s.db.Dialector.Name() != "postgres" {
+			return
+		}
+
+		// The same from Postgres itself, at the level that says so.
+		var name string
+		s.db.Raw("SELECT current_database()").Scan(&name)
+		if err := s.db.Exec("ALTER DATABASE " + name + " SET default_transaction_isolation = 'repeatable read'").Error; err != nil {
+			t.Fatal(err)
+		}
+		pool, err := s.db.DB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool.SetMaxIdleConns(0) // so each new one has it
+		pool.SetMaxIdleConns(4)
+		s.add(model.Session{ID: 2})
+		s.mark(2, "a", time.Minute)
+		s.report(2, false)
+		other := s.db.Begin()
+		if err := other.Model(&model.Session{}).Where("id = ?", 2).Update("exit_code", 4).Error; err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan bool)
+		go func() {
+			row := next
+			row.ID = 20
+			_, ok, err := s.r.ReplaceSession(t.Context(), 2, "a", row)
+			if err != nil {
+				t.Error(err)
+			}
+			done <- ok
+		}()
+		time.Sleep(300 * time.Millisecond) // until it waits on the row
+		if err := other.Commit().Error; err != nil {
+			t.Fatal(err)
+		}
+		if !<-done || s.get(2).ID != 0 || s.get(20).ID == 0 {
+			t.Error("lost to a second report of the end")
+		}
+	})
 }
 
 // A restart given up takes its own mark off, and an ended session with it.
@@ -373,11 +477,11 @@ func TestRestartASessionOnce(t *testing.T) {
 				}
 				race(func() (bool, error) {
 					now := time.Now().UTC()
-					return s.r.MarkSessionRestarting(t.Context(), old, 7, "a", now, now.Add(time.Minute))
+					return s.r.MarkSessionRestarting(t.Context(), old, 7, "a", false, now, now.Add(time.Minute))
 				})
 				s.report(old, false)
 				race(func() (bool, error) {
-					_, ok, err := s.r.ReplaceSession(t.Context(), old, "a", model.Session{ID: 1000 + id.Add(1), UserID: 7, Status: "starting"})
+					_, ok, err := s.r.ReplaceSession(t.Context(), old, "a", model.Session{ID: 1000 + id.Add(1), UserID: 7, WorkspaceID: 1, Status: "starting"})
 					return ok, err
 				})
 			}

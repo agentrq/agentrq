@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -229,5 +230,69 @@ func TestKillSessionSaysTheAgentIsStillRunning(t *testing.T) {
 	}
 	if len(c.kills) != 0 {
 		t.Errorf("counted %+v, want nothing", c.kills)
+	}
+}
+
+// swapped is a session a restart replaces between the page's read of it and
+// the save of the wish to stop it.
+type swapped struct {
+	killCrud
+	next  entity.SessionView
+	none  bool // nothing took its place
+	asked []entity.ActiveSessionRequest
+}
+
+func (s *swapped) GetSession(context.Context, entity.GetSessionRequest) (*entity.GetSessionResponse, error) {
+	if len(s.kept) > 0 {
+		return nil, entity.ErrNotFound
+	}
+	return &entity.GetSessionResponse{Session: s.session}, nil
+}
+
+func (s *swapped) ActiveSessionsForWorkspace(_ context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error) {
+	s.asked = append(s.asked, req)
+	if s.none {
+		return &entity.ActiveSessionsResponse{}, nil
+	}
+	return &entity.ActiveSessionsResponse{Sessions: []entity.SessionView{s.next}}, nil
+}
+
+func TestKillSessionStopsWhatReplacedIt(t *testing.T) {
+	reg := machinectrl.NewRegistry("pod-a")
+	daemon := &recordingDaemonConn{}
+	reg.Add(11, daemon)
+	c := &swapped{killCrud: killCrud{session: runningSession()}, next: runningSession()}
+	c.next.ID = monoflake.ID(501).String()
+
+	res, err := killApp(c, reg).Test(httptest.NewRequest(http.MethodDelete, "/sessions/"+monoflake.ID(500).String(), nil))
+	if err != nil || res.StatusCode != http.StatusAccepted {
+		t.Fatalf("%v, %v", res, err)
+	}
+	if len(c.asked) != 1 || c.asked[0].UserID != "user-1" || c.asked[0].WorkspaceID != c.session.WorkspaceID || c.asked[0].Agent != "claude-code" {
+		t.Errorf("asked %+v", c.asked)
+	}
+	if len(c.kept) != 2 || !strings.Contains(c.kept[1], c.next.ID) {
+		t.Errorf("kept %v", c.kept)
+	}
+	var kill wire.KillSession
+	if sent := daemon.ops(t); len(sent) != 1 || json.Unmarshal(sent[0].Body, &kill) != nil || kill.SessionID != 501 {
+		t.Errorf("sent %+v", sent)
+	}
+	if len(c.kills) != 1 || c.kills[0].SessionID != c.next.ID {
+		t.Errorf("counted %+v", c.kills)
+	}
+}
+
+// One that is gone with nothing in its place had ended: the kill goes out for
+// it as before.
+func TestKillSessionOfOneThatEndedMeanwhile(t *testing.T) {
+	reg := machinectrl.NewRegistry("pod-a")
+	daemon := &recordingDaemonConn{}
+	reg.Add(11, daemon)
+	c := &swapped{killCrud: killCrud{session: runningSession()}, none: true}
+
+	res, err := killApp(c, reg).Test(httptest.NewRequest(http.MethodDelete, "/sessions/"+monoflake.ID(500).String(), nil))
+	if err != nil || res.StatusCode != http.StatusAccepted || len(c.kept) != 1 || len(daemon.ops(t)) != 1 {
+		t.Errorf("%v, %v; kept %v", res, err, c.kept)
 	}
 }

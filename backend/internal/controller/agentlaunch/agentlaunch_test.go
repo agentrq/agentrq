@@ -30,6 +30,7 @@ var (
 // fakeCrud answers what a launch or a stop reads, and keeps what it writes.
 type fakeCrud struct {
 	stopAsked    []string
+	numbered     bool // each session saved gets its own ID
 	onStopAsked  func(sessionID string)
 	forgotten    []string // workspace/agent, in order
 	claims       []string // the holders that asked for a session
@@ -82,7 +83,7 @@ func (f *fakeCrud) GetSession(_ context.Context, req entity.GetSessionRequest) (
 	return &entity.GetSessionResponse{Session: s}, nil
 }
 
-func (f *fakeCrud) MarkSessionRestarting(_ context.Context, _, sessionID, holder string, hold time.Duration) (bool, error) {
+func (f *fakeCrud) MarkSessionRestarting(_ context.Context, _, sessionID, holder string, _ bool, hold time.Duration) (bool, error) {
 	if f.refuse != nil {
 		if ok, err := f.refuse(sessionID); !ok || err != nil {
 			return ok, err
@@ -163,7 +164,11 @@ func (f *fakeCrud) CreateSession(_ context.Context, req entity.CreateSessionRequ
 		return nil, f.createErr
 	}
 	f.created = append(f.created, req)
-	return &entity.CreateSessionResponse{Session: entity.SessionView{ID: session9, Kind: req.Kind, MachineID: req.MachineID}}, nil
+	id := session9
+	if f.numbered {
+		id = monoflake.ID(1000 + len(f.created)).String()
+	}
+	return &entity.CreateSessionResponse{Session: entity.SessionView{ID: id, Kind: req.Kind, MachineID: req.MachineID}}, nil
 }
 
 func (f *fakeCrud) UpdateSessionState(_ context.Context, req entity.UpdateSessionStateRequest) error {
@@ -290,6 +295,9 @@ func launcher(caps ...string) (*Launcher, *fakeCrud, *conn) {
 		machine:   entity.MachineView{ID: machine5, Enabled: true, Version: wire.MinForkVersion},
 	}
 	c := &conn{}
+	crud.read = func(id string) (entity.SessionView, error) {
+		return entity.SessionView{ID: id, Status: machinectrl.SessionStarting}, nil
+	}
 	reg := machinectrl.NewRegistry("test-instance")
 	reg.Add(5, c)
 	reg.SetCapabilities(5, c, caps)

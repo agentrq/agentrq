@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -42,6 +44,9 @@ type daemon struct {
 	frozen  bool
 	started []uint64
 	stopped []uint64
+	frames  []string // "start:<id>" and "kill:<id>", as they arrived
+	// beforeStart runs as a start is on its way, before the daemon has it.
+	beforeStart func()
 }
 
 // killed reports session id as ended.
@@ -61,21 +66,35 @@ func (d *daemon) sent() (started, stopped int) {
 }
 
 func (d *daemon) Send(f wire.Frame) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	c, err := wire.ParseControl(f)
 	if err != nil {
 		return err
 	}
+	d.mu.Lock()
+	before := d.beforeStart
+	if c.Op != wire.OpStartSession {
+		before = nil
+	}
+	if before != nil {
+		d.beforeStart = nil
+	}
+	d.mu.Unlock()
+	if before != nil {
+		before()
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	switch c.Op {
 	case wire.OpStartSession:
 		var s wire.StartSession
 		_ = json.Unmarshal(c.Body, &s)
 		d.started = append(d.started, s.SessionID)
+		d.frames = append(d.frames, fmt.Sprintf("start:%d", s.SessionID))
 	case wire.OpKillSession:
 		var k wire.KillSession
 		_ = json.Unmarshal(c.Body, &k)
 		d.stopped = append(d.stopped, k.SessionID)
+		d.frames = append(d.frames, fmt.Sprintf("kill:%d", k.SessionID))
 		if !d.frozen {
 			go d.killed(k.SessionID)
 		}
@@ -375,7 +394,7 @@ func TestRestart_TheServerStopsInTheMiddle(t *testing.T) {
 	id := monoflake.IDFromBase62(old).Int64()
 	mark := func() {
 		t.Helper()
-		if ok, err := r.crud.MarkSessionRestarting(t.Context(), r.userID, old, "gone", time.Minute); !ok || err != nil {
+		if ok, err := r.crud.MarkSessionRestarting(t.Context(), r.userID, old, "gone", false, time.Minute); !ok || err != nil {
 			t.Fatalf("marked %v, %v", ok, err)
 		}
 	}
@@ -426,5 +445,128 @@ func TestRestart_TheServerStopsInTheMiddle(t *testing.T) {
 		if r.session(old).ID != 0 || r.running() != 0 {
 			t.Errorf("%s: left %+v", name, r.session(old))
 		}
+	}
+}
+
+// stoppingCrud stops the workspace's agents as soon as a session is saved,
+// before its start is sent.
+type stoppingCrud struct {
+	crud.Controller
+	stop func()
+}
+
+func (c *stoppingCrud) CreateSession(ctx context.Context, req entity.CreateSessionRequest) (*entity.CreateSessionResponse, error) {
+	res, err := c.Controller.CreateSession(ctx, req)
+	if c.stop != nil {
+		stop := c.stop
+		c.stop = nil
+		stop()
+	}
+	return res, err
+}
+
+// A stop, or a fork merge, can find a session before its machine has the
+// start: nothing is left running, whichever of the two arrives first.
+func TestStart_AStopThatOvertakesItLeavesNoAgent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		restart, sending bool
+	}{
+		"a launch, stopped before the start is sent":  {},
+		"a launch, stopped as the start is sent":      {sending: true},
+		"a restart, stopped before the start is sent": {restart: true},
+		"a restart, stopped as the start is sent":     {restart: true, sending: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			ws := monoflake.ID(1).String()
+			var old string
+			if tc.restart {
+				var err error
+				if old, err = r.launch(1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stop := func() {
+				if _, err := r.two.Stop(context.Background(), StopRequest{UserID: r.userID, WorkspaceID: ws}); err != nil {
+					t.Error(err)
+				}
+			}
+			if tc.sending {
+				r.agent.beforeStart = stop
+			} else {
+				r.one.Crud = &stoppingCrud{Controller: r.crud, stop: stop}
+			}
+			var err error
+			if tc.restart {
+				_, err = r.one.Restart(t.Context(), RestartRequest{UserID: r.userID, SessionID: old})
+			} else {
+				_, err = r.launch(1)
+			}
+			// Once the start has gone out the row may already be gone with the
+			// stop, and there is then nothing to say.
+			if !tc.sending || err != nil {
+				wantRefusal(t, err, entity.ErrLaunchBusy, "the agent was asked to stop, so it was not started")
+			}
+			for range 500 {
+				if r.running() == 0 {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			r.agent.mu.Lock()
+			defer r.agent.mu.Unlock()
+			// Each start is followed by a kill of the same session.
+			live := map[string]bool{}
+			for _, f := range r.agent.frames {
+				op, id, _ := strings.Cut(f, ":")
+				live[id] = op == "start"
+			}
+			for id, on := range live {
+				if on {
+					t.Errorf("session %s is left running: %v", id, r.agent.frames)
+				}
+			}
+			if r.running() != 0 {
+				t.Errorf("%d sessions fill a place", r.running())
+			}
+		})
+	}
+}
+
+// A stop that was refused leaves its wish on an agent that runs on, which can
+// still be restarted: the restart was asked after it.
+func TestRestart_AfterAStopThatWasRefused(t *testing.T) {
+	for name, restart := range map[string]func(r *rig, id string) error{
+		"the page's": func(r *rig, id string) error {
+			_, err := r.one.Restart(context.Background(), RestartRequest{UserID: r.userID, SessionID: id})
+			return err
+		},
+		"the workspace's": func(r *rig, _ string) error {
+			got, err := r.one.RestartAgents(context.Background(), StopRequest{UserID: r.userID, WorkspaceID: monoflake.ID(1).String()})
+			if err == nil && got == nil {
+				return errors.New("none was restarted")
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			id, err := r.launch(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			daemons := r.two.Machines
+			r.two.Machines = machinectrl.NewRegistry("other") // holds no daemon
+			if _, err := r.two.Stop(t.Context(), StopRequest{UserID: r.userID, WorkspaceID: monoflake.ID(1).String()}); err == nil {
+				t.Fatal("stopped with no daemon")
+			}
+			r.two.Machines = daemons
+			if err := restart(r, id); err != nil {
+				t.Errorf("restart of the agent that still runs: %v", err)
+			}
+			if r.restarts() != 1 || r.running() != 1 {
+				t.Errorf("%d starts sent, %d run", r.restarts(), r.running())
+			}
+		})
 	}
 }

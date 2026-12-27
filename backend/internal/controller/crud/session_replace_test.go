@@ -60,14 +60,14 @@ func TestCreateSessionInAnothersPlace(t *testing.T) {
 // The mark is written for as long as asked, and given up without fuss.
 func TestMarkAndAbandonARestart(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
-	env.repo.EXPECT().MarkSessionRestarting(gomock.Any(), int64(41), int64(7), "a", gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _, _ int64, _ string, now, until time.Time) (bool, error) {
+	env.repo.EXPECT().MarkSessionRestarting(gomock.Any(), int64(41), int64(7), "a", true, gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _, _ int64, _ string, _ bool, now, until time.Time) (bool, error) {
 			if until.Sub(now) != time.Minute || now.Location() != time.UTC {
 				t.Errorf("marked from %v to %v", now, until)
 			}
 			return true, nil
 		})
-	ok, err := env.controller.MarkSessionRestarting(t.Context(), monoflake.ID(7).String(), monoflake.ID(41).String(), "a", time.Minute)
+	ok, err := env.controller.MarkSessionRestarting(t.Context(), monoflake.ID(7).String(), monoflake.ID(41).String(), "a", true, time.Minute)
 	if !ok || err != nil {
 		t.Errorf("marked %v, %v", ok, err)
 	}

@@ -5,6 +5,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -186,6 +187,25 @@ func (h *handler) restartSession() fiber.Handler {
 	}
 }
 
+// replacement is the session to stop for s: s itself, or what a restart put in
+// its place before the wish to stop it was saved, which then was saved on no
+// row. A wish saved first keeps the restart from replacing it.
+func (h *handler) replacement(ctx context.Context, userID string, s entity.SessionView) entity.SessionView {
+	if _, err := h.crud.GetSession(ctx, entity.GetSessionRequest{UserID: userID, SessionID: s.ID}); !errors.Is(err, entity.ErrNotFound) {
+		return s
+	}
+	active, err := h.crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
+		UserID:      userID,
+		WorkspaceID: s.WorkspaceID,
+		Agent:       entity.SessionAgent(s.Kind, s.Agent),
+	})
+	if err != nil || len(active.Sessions) == 0 {
+		return s
+	}
+	h.crud.KeepStopped(ctx, userID, active.Sessions[0])
+	return active.Sessions[0]
+}
+
 // killSession asks the daemon to end a session.
 //
 // It answers once the daemon says the agent ended, or why it did not, and for
@@ -223,8 +243,9 @@ func (h *handler) killSession() fiber.Handler {
 			return nil
 		}
 
-		machineID := monoflake.IDFromBase62(rs.Session.MachineID).Int64()
 		h.crud.KeepStopped(ctx, userID, rs.Session)
+		rs.Session = h.replacement(ctx, userID, rs.Session)
+		machineID := monoflake.IDFromBase62(rs.Session.MachineID).Int64()
 		err = machinectrl.Stop(ctx, h.machineRegistry, machineID, rs.Session.ID)
 		// Unanswered, the kill was sent all the same and may well have
 		// worked: counted and audited as sent, and answered as unconfirmed.

@@ -3203,6 +3203,9 @@ type (
 	GetMachineRequest struct {
 		UserID    string
 		MachineID string
+		// NeedSessions fails the request where what the machine runs cannot be
+		// counted, rather than showing none.
+		NeedSessions bool
 	}
 	GetMachineResponse struct {
 		Machine MachineView `json:"machine"`
@@ -3540,7 +3543,7 @@ type (
 
 // NotRestartable refuses a restart of a session that is not there to restart,
 // with nothing stopped or started.
-const NotRestartable = "this agent has ended, was asked to stop, or is already being restarted"
+const NotRestartable = "this agent has ended or is already being restarted"
 
 // LaunchError is one of the ErrLaunch* kinds above with the sentence a person
 // sees.

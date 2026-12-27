@@ -188,13 +188,15 @@ func (r *repository) CreateSession(ctx context.Context, s model.Session, again b
 
 // MarkSessionRestarting marks a session as being restarted by holder until
 // until, and says whether it did. One write, so of two callers one does: it
-// must be its account's, starting or running, not ended, not asked to stop,
-// and under no mark that has yet to run out.
-func (r *repository) MarkSessionRestarting(ctx context.Context, id, userID int64, holder string, now, until time.Time) (bool, error) {
+// must be its account's, starting or running, not ended, and under no mark
+// that has yet to run out. stopAsked is what the caller read: the mark takes
+// that earlier wish off, the restart being asked after it, and a stop asked
+// since the read keeps the row from being marked.
+func (r *repository) MarkSessionRestarting(ctx context.Context, id, userID int64, holder string, stopAsked bool, now, until time.Time) (bool, error) {
 	res := r.conn(ctx).Model(&model.Session{}).
-		Where("id = ? AND user_id = ? AND status IN ? AND stop_asked = ?", id, userID, []string{"starting", "running"}, false).
+		Where("id = ? AND user_id = ? AND status IN ? AND stop_asked = ?", id, userID, []string{"starting", "running"}, stopAsked).
 		Where("ended_at IS NULL AND restart_at IS NULL AND (restart_until IS NULL OR restart_until <= ?)", now).
-		UpdateColumns(map[string]any{"restart_claim": holder, "restart_until": until})
+		UpdateColumns(map[string]any{"restart_claim": holder, "restart_until": until, "stop_asked": false})
 	// On Postgres at REPEATABLE READ, the one who came second is told so.
 	if writtenMeanwhile(res.Error) {
 		return false, nil
@@ -221,16 +223,28 @@ func (r *repository) holdEnded(ctx context.Context, id, machineID int64, exitCod
 // gone or another's. It runs no AgentStarting hook: the agent keeps its place,
 // and no reader sees two rows of it, or none.
 func (r *repository) ReplaceSession(ctx context.Context, old int64, holder string, s model.Session) (model.Session, bool, error) {
-	replaced := false
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Where("id = ? AND user_id = ? AND restart_claim = ? AND stop_asked = ? AND ended_at IS NOT NULL", old, s.UserID, holder, false).
-			Delete(&model.Session{})
-		if res.Error != nil || res.RowsAffected == 0 {
-			return res.Error
+	var replaced bool
+	var err error
+	// Tried again when another write came between: the old one's end may be
+	// reported while it is taken, and what the delete asks is then asked anew.
+	for range 3 {
+		replaced = false
+		err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+			// Still ended under this mark, not yet run out, and in the workspace
+			// the new one is made for.
+			res := tx.Where("id = ? AND user_id = ? AND workspace_id = ? AND restart_claim = ? AND stop_asked = ? AND ended_at IS NOT NULL AND restart_at IS NULL AND restart_until > ?",
+				old, s.UserID, s.WorkspaceID, holder, false, time.Now().UTC()).
+				Delete(&model.Session{})
+			if res.Error != nil || res.RowsAffected == 0 {
+				return res.Error
+			}
+			replaced = true
+			return tx.Create(&s).Error
+		})
+		if !writtenMeanwhile(err) {
+			break
 		}
-		replaced = true
-		return tx.Create(&s).Error
-	})
+	}
 	if writtenMeanwhile(err) {
 		return model.Session{}, false, nil
 	}
