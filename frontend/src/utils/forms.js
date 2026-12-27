@@ -35,7 +35,8 @@ export async function goToField(id) {
   const field = document.getElementById(id);
   if (field && !field.dispatchEvent(new Event('reveal', { bubbles: true, cancelable: true }))) await nextTick();
   field?.focus({ preventScroll: true });
-  field?.scrollIntoView?.({ block: 'center' });
+  // A list of settings by its heading: its middle can be far from it.
+  field?.scrollIntoView?.({ block: field.tagName === 'FIELDSET' ? 'start' : 'center' });
 }
 
 /** The keys that submit a form, as the keyboard in use names them. */

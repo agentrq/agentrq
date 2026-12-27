@@ -77,8 +77,24 @@
           </select>
 
           <!-- The workspace settings' sidebar, in small categories. -->
-          <div class="hidden md:block w-48 shrink-0 overflow-y-auto no-scrollbar">
-            <SettingsTabs v-model="active" :tabs="navTabs" label="Config sections" id-prefix="config-tab" />
+          <div class="hidden md:flex w-48 shrink-0 flex-col gap-4 min-h-0">
+            <ListSearch ref="search" v-model="query" label="Find a setting" class="shrink-0" @down="focusFirstRow(results)" @keydown.enter.prevent="found?.length && jump(found[0])" />
+            <!-- Relative, for what is said to a screen reader alone. -->
+            <div ref="menu" class="relative flex-1 min-h-0 overflow-y-auto no-scrollbar">
+              <p role="status" data-test="config-found" :class="found && !found.length ? 'px-2 text-xs/5 text-quiet wrap-anywhere' : 'sr-only'">{{ foundWords }}</p>
+              <ul v-if="found" ref="results" aria-label="Settings found" @keydown="onListKeydown" @keydown.esc="leaveFinds">
+                <li v-for="i in found" :key="i.path">
+                  <button type="button" data-row data-test="config-result" @click="jump(i)"
+                    class="w-full px-2 py-1.5 pointer-coarse:min-h-11 rounded-md text-left outline-none hover:bg-gray-50 dark:hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25">
+                    <span class="block text-xs/5 font-medium text-ink">{{ i.label }}</span>
+                    <span class="block text-[11px]/4 text-quiet">{{ i.where }}</span>
+                    <span class="block font-mono text-[10px]/4 text-quiet break-all">{{ i.path }}</span>
+                  </button>
+                </li>
+              </ul>
+              <!-- Hidden, not gone: the open tab names the panel. -->
+              <SettingsTabs v-show="!found" v-model="active" :tabs="navTabs" label="Config sections" id-prefix="config-tab" />
+            </div>
           </div>
 
           <!-- The license, the cluster and the versions bring what they need: only a block of settings has the panel's own Cancel and Save. -->
@@ -169,6 +185,7 @@
 import { computed, nextTick, onMounted, provide, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
+import ListSearch from '../components/ListSearch.vue'
 import LoadingState from '../components/LoadingState.vue'
 import AdminConfigFields from '../components/AdminConfigFields.vue'
 import SettingsPanel from '../components/SettingsPanel.vue'
@@ -182,6 +199,7 @@ import ConfigReasonField from '../components/ConfigReasonField.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { configWords } from '../utils/adminConfigHelp'
+import { configIndex, searchConfig } from '../utils/configIndex'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { onNextField } from '../utils/focus'
 import { adminConfig } from '../addons'
@@ -192,6 +210,8 @@ import { LISTS, useConfigRefusal } from '../composables/useConfigRefusal'
 import { useLookAgain } from '../composables/useLookAgain'
 import { useServerWait } from '../composables/useServerWait'
 import { useToasts } from '../composables/useToasts'
+import { useShortcuts } from '../composables/useKeyboardShortcuts'
+import { focusFirstRow, onListKeydown } from '../composables/useListKeys'
 import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
 const router = useRouter()
@@ -334,8 +354,9 @@ const current = computed(() => {
 // A list without the server's own region would be refused.
 const missingRegion = computed(() => (current.value.key === REGIONS ? missingOwnRegion(drafts.regions.list, current.value.env?.current) : ''))
 
-// Whether the tab is a block edited here; a server with no region of its own can't edit the list of them.
-const editable = computed(() => ![HISTORY, CLUSTER, 'license'].includes(current.value.key) && (current.value.key !== REGIONS || Boolean(current.value.env?.current)))
+// Whether a tab is a block edited here; a server with no region of its own can't edit the list of them.
+const isEdited = (tab) => ![HISTORY, CLUSTER, 'license'].includes(tab.key) && (tab.key !== REGIONS || Boolean(tab.env?.current))
+const editable = computed(() => isEdited(current.value))
 const savable = computed(() => !busy.value && dirty(current.value.key) && !missingRegion.value)
 
 /** Save, or Enter in a field. */
@@ -369,6 +390,54 @@ const wrongFields = computed(() => {
   const { key } = current.value
   const paths = [...mistakes.said.value.map((m) => m.path), refusal.path(key)].filter(Boolean)
   return [...new Set(paths)].map((path) => ({ id: `config-input-${path}`, label: settingPlace(path, drafts[key], LISTS) }))
+})
+
+// The search above the menu, whose finds take the menu's place.
+const query = ref('')
+const search = ref(null)
+const results = ref(null)
+const menu = ref(null)
+const index = computed(() => {
+  const edited = new Set(blocks.value.filter(isEdited).map((b) => b.key))
+  return configIndex(navTabs.value, (id) => (edited.has(id) ? drafts[id] : {}))
+})
+const found = computed(() => (query.value.trim() ? searchConfig(index.value, query.value) : null))
+const foundWords = computed(() => {
+  const n = found.value?.length
+  if (n === undefined) return ''
+  return n ? `${n} ${n === 1 ? 'setting' : 'settings'} found` : `No setting matches “${query.value.trim()}”.`
+})
+useShortcuts({ 'search-list': () => search.value?.focus() })
+
+/** Opens the tab a find is in, and goes to its field. */
+async function jump({ block, path }) {
+  query.value = ''
+  active.value = block
+  await nextTick()
+  if (path !== block) {
+    await goToField(`config-input-${path}`)
+    // A switch the environment holds on takes no focus.
+    if (document.getElementById(`config-input-${path}`)?.disabled) panel.value.$el.focus({ preventScroll: true })
+    return
+  }
+  panel.value.$el.scrollTop = 0
+  panel.value.$el.focus()
+}
+
+/** Esc on a find: the menu again, and the cursor in the search. */
+function leaveFinds() {
+  query.value = ''
+  search.value.focus()
+}
+// The best finds are at the top, however far down the menu or the last finds were.
+watch(query, async () => {
+  await nextTick()
+  if (found.value) menu.value.scrollTop = 0
+})
+// The menu, back, shows the open tab.
+watch(() => Boolean(found.value), async (searching) => {
+  await nextTick()
+  if (!searching) document.getElementById(`config-tab-${active.value}`)?.scrollIntoView?.({ block: 'nearest' })
 })
 
 // The block a save lost to another one, until it is read again.

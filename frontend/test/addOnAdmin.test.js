@@ -149,6 +149,11 @@ describe('an add-on\'s config block', () => {
     expect(sections[1].textContent).toContain('What one board may hold.')
     expect(q(el, 'config-sections-off')).toBeNull()
 
+    // The search says the section too.
+    await type(q(el, 'list-search'), 'boards.maxPerTeam')
+    expect(qa(el, 'config-result').map((r) => r.children[1].textContent)).toEqual(['Boards, Per team'])
+    await type(q(el, 'list-search'), '')
+
     // Off, its settings stay editable and say when they apply.
     q(el, 'config-boards.enabled').click()
     await nextTick()

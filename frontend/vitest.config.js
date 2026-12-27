@@ -194,6 +194,7 @@ export default defineConfig({
         'src/utils/focus.js',
         'src/utils/adminConfigHelp.js',
         'src/utils/configMistakes.js',
+        'src/utils/configIndex.js',
         'src/composables/useUiTelemetry.js',
         'src/composables/useWebMCP.js',
         'src/composables/useWebMCPChanges.js',

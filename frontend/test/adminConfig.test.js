@@ -469,6 +469,122 @@ describe('AdminConfigView', () => {
     expect(JSON.parse(seen.at(-1).init.body).value).toEqual({ endpoint: 'stored as it is', publicUrl: 'https://cdn.example.com/files', size: 12 })
   })
 
+  it('finds a setting by its name, its name in the config or its help, and goes to its field', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
+    const el = await mount()
+    const search = q(el, 'list-search')
+    const results = () => qa(el, 'config-result').map((r) => [...r.children].map((c) => c.textContent))
+    const press = async (key, on = document.activeElement) => {
+      on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      await settle()
+      await nextTick()
+    }
+    const menu = q(el, 'config-tab-smtp').closest('nav')
+    expect(q(el, 'config-found').textContent).toBe('')
+    await press('/', document.body)
+    expect(document.activeElement).toBe(search)
+
+    // Named so first, then what is only described so; never by a value.
+    await type(search, 'host')
+    expect(results()[0]).toEqual(['Host', 'SMTP', 'smtp.host'])
+    await type(search, 'smtp.host')
+    expect(results()).toEqual([['Host', 'SMTP', 'smtp.host']])
+    expect(q(el, 'config-found').textContent).toBe('1 setting found')
+    expect(menu.style.display).toBe('none')
+    await type(search, 'mail')
+    expect(results().length).toBeGreaterThan(1)
+    expect(q(el, 'config-found').textContent).toMatch(/^\d+ settings found$/)
+    await type(search, '587')
+    expect(results().map((r) => r[2])).toEqual(['smtp.port'])
+    await type(search, 'nothing like it')
+    expect(results()).toEqual([])
+    expect(q(el, 'config-found').textContent).toBe('No setting matches “nothing like it”.')
+    await press('Enter')
+    expect(search.value, 'nothing to go to').toBe('nothing like it')
+
+    // By the help of the group it is in.
+    await type(search, 'instances share their certificates')
+    expect(results().map((r) => r[2])).toContain('ssl.s3.bucket')
+
+    // The finds start at their top, wherever the menu was.
+    const scroller = q(el, 'config-found').parentElement
+    scroller.scrollTop = 300
+    await type(search, 'mail')
+    await nextTick()
+    expect(scroller.scrollTop).toBe(0)
+
+    // Esc brings the menu back, with the open tab in view.
+    const tab = q(el, 'config-tab-auth')
+    tab.scrollIntoView = vi.fn()
+    await press('Escape')
+    expect(menu.style.display).toBe('')
+    expect(tab.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+
+    // Enter goes to the first, in a group of another tab.
+    await type(search, 's3 BUCKET')
+    expect(results()[0]).toEqual(['Bucket', 'SSL, S3', 'ssl.s3.bucket'])
+    await press('Enter')
+    expect(search.value).toBe('')
+    expect(q(el, 'config-tab-ssl').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(q(el, 'config-ssl.s3.bucket'))
+
+    // The arrows walk the finds; a tab is one too.
+    await type(search, 'smtp')
+    await press('ArrowDown', search)
+    expect(document.activeElement).toBe(qa(el, 'config-result')[0])
+    await press('ArrowDown')
+    expect(document.activeElement).toBe(qa(el, 'config-result')[1])
+    expect(results()[0]).toEqual(['SMTP', 'Messaging', 'smtp'])
+    q(el, 'config-panel').scrollTop = 400
+    qa(el, 'config-result')[0].click()
+    await settle()
+    await nextTick()
+    expect(document.activeElement).toBe(q(el, 'config-panel'))
+    expect(q(el, 'config-panel').scrollTop, 'from its heading').toBe(0)
+    expect(q(el, 'config-smtp.host')).not.toBeNull()
+
+    // Esc on a find: the menu, and on with the search.
+    await type(search, 'smtp')
+    await press('ArrowDown', search)
+    await press('Escape')
+    expect(menu.style.display).toBe('')
+    expect(document.activeElement).toBe(search)
+
+    // A tab with no settings of its own is found by its name.
+    await type(search, 'history')
+    expect(results()[0][2]).toBe('history')
+  })
+
+  it('finds what has exactly that name first, though SSL and its S3 stand before it', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), { key: 's3', value: { bucket: 'b' } }] }, 200]] })
+    const el = await mount()
+    const first = async (words) => {
+      await type(q(el, 'list-search'), words)
+      return q(el, 'config-result').children[2].textContent
+    }
+    expect(await first('S3')).toBe('s3')
+    expect(await first('s3.bucket')).toBe('s3.bucket')
+  })
+
+  it('goes to the panel for a switch the environment holds on, which takes no focus', async () => {
+    const held = { key: 'held', value: { enabled: false }, addon: { name: 'held', enabledEnv: 'AGENTRQ_HELD_ENABLED' } }
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), held] }, 200]] })
+    const el = await mount()
+    await type(q(el, 'list-search'), 'held.enabled')
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    try {
+      q(el, 'config-result').click()
+      await settle()
+      await nextTick()
+    } finally {
+      delete Element.prototype.scrollIntoView
+    }
+    expect(q(el, 'config-held.enabled').disabled).toBe(true)
+    expect(scrolled.mock.contexts).toContain(q(el, 'config-held.enabled'))
+    expect(document.activeElement).toBe(q(el, 'config-panel'))
+  })
+
   it('reads lists and numbers back, and resets an edit', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
     const el = await mount()
