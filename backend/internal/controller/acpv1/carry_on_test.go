@@ -363,10 +363,13 @@ func TestNotesStartTheSame(t *testing.T) {
 // the turn to its own gateway, and other marked turns may run on another server.
 func TestCarryOnAfterAnotherLinkIsLost(t *testing.T) {
 	// lost is a gateway carrying task 42 on, and a second one that found it so.
-	lost := func(t *testing.T) (rec *recorder, old, a *agent, gone func()) {
+	lost := func(t *testing.T, before ...int) (rec *recorder, old, a *agent, gone func()) {
 		shrink(t, &carryOnLook, 50*time.Millisecond)
 		shrink(t, &graceWindow, 100*time.Millisecond)
 		rec = &recorder{cut: cutOff(42), kept: keptOld()}
+		for _, n := range before {
+			rec.cut[0].CarryOns = n
+		}
 		old, _ = carriedOn(t, rec)
 		held := rec.link(t).ID()
 		shrink(t, &graceWindow, time.Minute)
@@ -404,7 +407,7 @@ func TestCarryOnAfterAnotherLinkIsLost(t *testing.T) {
 			old.drop()
 		},
 		"killed, with only another server's turn marked": func(rec *recorder, old *agent) {
-			rec.read(func() { rec.cut = cutOff(43) })
+			rec.read(func() { rec.cut[0].TaskID = 43 }) // marked at the same moment, as often carried on
 			old.drop()
 		},
 	} {
@@ -425,6 +428,25 @@ func TestCarryOnAfterAnotherLinkIsLost(t *testing.T) {
 		gone()
 		a.answer(init, string(fixture(t, "initialize.response.json")))
 		a.answer(a.expect("session/new"), `{"sessionId":"idle-2"}`)
+		carried(t, a)
+	})
+
+	t.Run("its socket gone while the turn waits, it is carried on once it has one", func(t *testing.T) {
+		shrink(t, &carryOnWaits, []time.Duration{time.Second})
+		rec, old, a, gone := lost(t, quickCarryOns-1)
+		ready(t, a)
+		a.quiet()
+		old.drop()
+		gone()
+		a.quiet()
+		a.drop()
+		time.Sleep(1200 * time.Millisecond) // the wait is over
+		rec.read(func() {
+			if rec.cut[0].CarryOns != quickCarryOns {
+				t.Fatalf("carried on %d times with nobody to hear it, want %d", rec.cut[0].CarryOns, quickCarryOns)
+			}
+		})
+		a.resume()
 		carried(t, a)
 	})
 

@@ -596,7 +596,7 @@ func (e *engineV1) markTurn(s *session, t agentlink.CutTurn) {
 // second server move say, is handed back again. One cut off too often waits
 // first (carryOnWaits). It looks again until none is marked any more.
 func (e *engineV1) carryOn() {
-	e.carryOnOf(func(agentlink.CutTurn) bool { return true })
+	e.carryOnOf(func(agentlink.CutTurn) bool { return true }, e.carryOn)
 }
 
 // carryOnLost is carryOn for the turns a lost connection had, as it had them:
@@ -608,16 +608,19 @@ func (e *engineV1) carryOnLost(lost []agentlink.CutTurn) {
 	if !looked {
 		return // its own first look, after any turn it takes over, finds them
 	}
+	again := func() { e.carryOnLost(lost) }
 	if !e.c.reaches() {
 		// Asked for the task's session now, the agent could not answer in time,
 		// and the task would lose it.
-		e.lookAgain(e.lim.carryOnLook, func() { e.carryOnLost(lost) })
+		e.lookAgain(e.lim.carryOnLook, again)
 		return
 	}
-	e.carryOnOf(func(t agentlink.CutTurn) bool { return slices.ContainsFunc(lost, t.Held) })
+	e.carryOnOf(func(t agentlink.CutTurn) bool {
+		return slices.ContainsFunc(lost, func(l agentlink.CutTurn) bool { return l.TaskID == t.TaskID && l.Held(t) })
+	}, again)
 }
 
-func (e *engineV1) carryOnOf(ours func(agentlink.CutTurn) bool) {
+func (e *engineV1) carryOnOf(ours func(agentlink.CutTurn) bool, again func()) {
 	if !e.keepsSessions() {
 		return
 	}
@@ -637,7 +640,7 @@ func (e *engineV1) carryOnOf(ours func(agentlink.CutTurn) bool) {
 		}
 		e.q.carryOn(t)
 	}
-	e.lookAgain(next, func() { e.carryOnOf(ours) })
+	e.lookAgain(next, again)
 }
 
 func (e *engineV1) lookAgain(wait time.Duration, look func()) {

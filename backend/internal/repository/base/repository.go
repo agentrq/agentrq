@@ -2295,10 +2295,12 @@ func (r *repository) ListCutTaskAgentTurns(ctx context.Context, workspaceID, use
 
 // StartTaskAgentCarryOn counts one more carry-on of a task's cut turn, and
 // reports whether it is the caller's to run: not when the turn has ended, the
-// task is no longer the agent's or ongoing, or another turn started or somebody
-// counted one since startedAt and carryOns were read.
+// task is no longer the agent's or ongoing, its workspace is archived, or
+// another turn started or somebody counted one since startedAt and carryOns
+// were read.
 func (r *repository) StartTaskAgentCarryOn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int, at time.Time) (bool, error) {
-	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ? AND status = ? AND assignee = ?", taskID, workspaceID, userID, "ongoing", "agent")
+	open := r.conn(ctx).Model(&model.Workspace{}).Select("id").Where("id = ? AND archived_at IS NULL", workspaceID)
+	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id IN (?) AND user_id = ? AND status = ? AND assignee = ?", taskID, open, userID, "ongoing", "agent")
 	res := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at = ? AND carry_ons = ?", task, startedAt, carryOns).
 		Updates(map[string]any{"carry_ons": carryOns + 1, "carried_on_at": at})
 	return res.RowsAffected == 1, res.Error

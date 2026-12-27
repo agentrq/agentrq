@@ -168,6 +168,7 @@ func TestTakeOverAndEndTaskAgentTurn(t *testing.T) {
 			ctx := context.Background()
 			repo := New(&mockDB{db: d.db})
 			seedPlanTask(t, repo) // ongoing
+			seedOpenWorkspace(t, d.db)
 			assign(t, d.db, "agent")
 			s := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}
 			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
@@ -401,6 +402,7 @@ func TestTaskAgentCarryOns(t *testing.T) {
 			ctx := context.Background()
 			repo := New(&mockDB{db: d.db})
 			seedPlanTask(t, repo) // ongoing
+			seedOpenWorkspace(t, d.db)
 			assign(t, d.db, "agent")
 			s := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}
 			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
@@ -442,6 +444,15 @@ func TestTaskAgentCarryOns(t *testing.T) {
 			if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, at.Add(-time.Second), 0, at); err != nil || ok {
 				t.Fatalf("an earlier turn's carry-on ran on the new one: %v, %v", ok, err)
 			}
+			archive := func(at any) {
+				t.Helper()
+				if err := d.db.Model(&model.Workspace{}).Where("id = ?", dtWorkspaceID).Update("archived_at", at).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			archive(at)
+			start(dtUserID, 0, false, "an archived workspace")
+			archive(nil)
 			start(dtUserID, 0, true, "the first carry-on")
 			start(dtUserID, 0, false, "a second caller that read the same count")
 			count(1)
@@ -509,5 +520,19 @@ func TestListMarkedTaskAgentTurns(t *testing.T) {
 				t.Fatalf("after its end: %+v, %v", got, err)
 			}
 		})
+	}
+}
+
+// seedOpenWorkspace makes the task's workspace, not archived.
+func seedOpenWorkspace(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.AutoMigrate(&model.Workspace{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("id = ?", dtWorkspaceID).Delete(&model.Workspace{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Workspace{ID: dtWorkspaceID, UserID: dtUserID, Name: "w"}).Error; err != nil {
+		t.Fatal(err)
 	}
 }
