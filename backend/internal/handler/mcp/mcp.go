@@ -29,6 +29,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/mustafaturan/monoflake"
 )
@@ -315,18 +316,10 @@ func (h *handler) oauthRegisterHandler() http.Handler {
 	})
 }
 
-// logCall logs an MCP call with its headers, the credentials left out: a browser
-// sends its session cookie here too.
+// logCall logs an MCP call with the headers a log may hold.
 func logCall(r *http.Request) {
 	ev := zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("remote", r.RemoteAddr)
-	for k, v := range r.Header {
-		if k == "Authorization" || k == "Cookie" {
-			ev = ev.Str("h_"+strings.ToLower(k), "[REDACTED]")
-			continue
-		}
-		ev = ev.Str("h_"+strings.ToLower(k), strings.Join(v, ", "))
-	}
-	ev.Msg("MCP call")
+	svclog.Headers(ev, r.Header).Msg("MCP call")
 }
 
 // refuseOtherRegion answers a token of another region with that region's URL,
@@ -370,7 +363,7 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 		// rejects them as unsupported methods before any middleware sees them.
 		if method, ok := customNotificationMethod(body); ok {
 			sessionID := r.Header.Get("Mcp-Session-Id")
-			zlog.Debug().Str("session_id", sessionID).Str("method", method).Msg("Handling custom channel notification")
+			zlog.Debug().Str("session_id", svclog.Mark(sessionID)).Str("method", method).Msg("Handling custom channel notification")
 			srv.HandleCustomNotification(ctx, sessionID, body)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)

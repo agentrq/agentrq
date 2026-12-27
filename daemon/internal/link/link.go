@@ -589,7 +589,8 @@ func (l *Link) customAgents(conn *Conn, c wire.Control) {
 		var a wire.CustomAgent
 		if err = json.Unmarshal(c.Body, &a); err == nil {
 			if agents, err = supervisor.SaveCustomAgent(l.Profile, a); err == nil {
-				l.Log.Info("custom ACP agent saved", "profile", l.Profile, "agent", a.ID, "command", strings.Join(a.Command, " "))
+				// The program alone: an argument may be a key.
+				l.Log.Info("custom ACP agent saved", "profile", l.Profile, "agent", a.ID, "program", a.Command[0])
 			}
 		}
 	case wire.OpRemoveCustomAgent:

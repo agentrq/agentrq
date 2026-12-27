@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -152,13 +153,13 @@ func (c *controller) copyAttachments(src model.Task, workspaceID, forkID int64, 
 	for _, a := range atts {
 		data, err := storage.LoadAttachment(c.storage, src.UserID, workspaceID, storage.AttachmentRef{TaskID: src.ID, ParentID: src.ParentID, ID: a.ID, Link: a.URL})
 		if err != nil {
-			zlog.Warn().Err(err).Str("attachmentID", a.ID).Msg("fork: attachment file missing, skipped")
+			zlog.Warn().Err(err).Str("attachmentID", svclog.Mark(a.ID)).Msg("fork: attachment file missing, skipped")
 			continue
 		}
 		id := monoflake.ID(c.idgen.NextID()).String()
 		link, err := storage.SaveAttachment(c.storage, workspaceID, forkID, id, base64.StdEncoding.EncodeToString(data), a.MimeType)
 		if err != nil {
-			zlog.Warn().Err(err).Str("attachmentID", a.ID).Msg("fork: attachment copy failed, skipped")
+			zlog.Warn().Err(err).Str("attachmentID", svclog.Mark(a.ID)).Msg("fork: attachment copy failed, skipped")
 			continue
 		}
 		keys = append(keys, storage.AttachmentKey(workspaceID, forkID, id))

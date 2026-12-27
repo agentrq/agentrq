@@ -167,6 +167,9 @@ area they belong to — while adding a route, or a single API call.
 - **Host names are built and matched only in `service/hosts`**: the app's, the
   MCP servers', and the certificate's. A copy elsewhere is missed when the
   names change, and its requests are refused or sent to the wrong server.
+- **A log holds only the request headers `service/log` lists**, and a session
+  id or a file link only as its `Mark`. Ranging over `r.Header` into a line
+  writes every header a proxy or client thought to add.
 - **A goroutine or timer recovers** (`recovery.Go`, or `defer recovery.Log`),
   or a panic in it ends the server; `service/recovery`'s test lists the few
   that are left to, and why. Recovering must leave no lock held.

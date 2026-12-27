@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
@@ -159,7 +160,7 @@ func NewFromConfig(cfg Config) (Service, error) {
 // PutPrivate stores the data in s3
 func (s *service) PutPrivate(ctx context.Context, namespace, key string, data []byte, contentType string) (string, error) {
 	actualKey := namespace + "/" + key
-	zlog.Info().Str("bucket", s.bucket).Str("key", actualKey).Int("size", len(data)).Msg("S3 PutPrivate initiated")
+	zlog.Info().Str("bucket", s.bucket).Str("key", svclog.Mark(actualKey)).Int("size", len(data)).Msg("S3 PutPrivate initiated")
 	o, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:      aws.String(s.bucket),
 		Key:         aws.String(actualKey),
@@ -167,7 +168,7 @@ func (s *service) PutPrivate(ctx context.Context, namespace, key string, data []
 		ContentType: &contentType,
 	})
 	if err != nil {
-		zlog.Error().Err(err).Str("bucket", s.bucket).Str("key", actualKey).Msg("S3 PutPrivate failed")
+		zlog.Error().Err(err).Str("bucket", s.bucket).Str("key", svclog.Mark(actualKey)).Msg("S3 PutPrivate failed")
 		return "", err
 	}
 	etag := ""
@@ -218,7 +219,7 @@ func (s *service) Delete(ctx context.Context, namespace, key string) error {
 		Key:    aws.String(actualKey),
 	})
 	if err != nil {
-		zlog.Error().Err(err).Str("bucket", s.bucket).Str("key", actualKey).Msg("S3 Delete failed")
+		zlog.Error().Err(err).Str("bucket", s.bucket).Str("key", svclog.Mark(actualKey)).Msg("S3 Delete failed")
 	}
 	return err
 }
