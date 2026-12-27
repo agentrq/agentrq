@@ -27,9 +27,11 @@ type Attachment struct {
 	// backend process that machine's socket is on.
 	MachineID  int64
 	InstanceID string
-	// UserID is who is attaching. It goes in the audit record and the count,
-	// and nowhere else — the other viewers are shown ViewerName.
-	UserID int64
+	// PersonID is who is attaching, for the audit record and the sign-out
+	// watch, and AccountID the account whose session it is, for the count.
+	// Neither is shown to the other viewers: they see ViewerName.
+	PersonID  int64
+	AccountID int64
 	// WorkspaceID is what the session is working in, carried so the attach can
 	// be counted against it. Zero is tolerable and means "not attributed",
 	// never "do not serve".
@@ -111,7 +113,10 @@ type ViewerHandler struct {
 	OnDetach func(r *http.Request, sessionID uint64, at Attachment)
 	// KeptOut closes its channel once a person with a terminal open may no
 	// longer be here, which closes the terminal. Optional too.
-	KeptOut func(ctx context.Context, userID int64) <-chan struct{}
+	KeptOut func(ctx context.Context, personID int64) <-chan struct{}
+	// Shut is also, closed too once the account whose session it is closes.
+	// Optional too.
+	Shut func(ctx context.Context, accountID int64, also <-chan struct{}) <-chan struct{}
 }
 
 // ServeHTTP attaches a browser to a session.
@@ -168,7 +173,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		audit.RequestSuccess(r, audit.MachineTerminalDetach, audit.ActorUser, audit.RequestSourceAPI).
-			Str("user_id", monoflake.ID(at.UserID).String()).
+			Str("user_id", monoflake.ID(at.PersonID).String()).
 			Uint64("session_id", sessionID).
 			Str("machine_id", monoflake.ID(at.MachineID).String()).
 			Msg("terminal detached")
@@ -187,7 +192,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// in the system to answer a question nobody asked. That a person opened
 	// this session, and when they left, is the fact worth keeping.
 	audit.RequestSuccess(r, audit.MachineTerminalAttach, audit.ActorUser, audit.RequestSourceAPI).
-		Str("user_id", monoflake.ID(at.UserID).String()).
+		Str("user_id", monoflake.ID(at.PersonID).String()).
 		Uint64("session_id", sessionID).
 		Str("machine_id", monoflake.ID(at.MachineID).String()).
 		Msg("terminal attached")
@@ -209,7 +214,10 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var keptOut <-chan struct{}
 	if h.KeptOut != nil {
-		keptOut = h.KeptOut(ctx, at.UserID)
+		keptOut = h.KeptOut(ctx, at.PersonID)
+	}
+	if h.Shut != nil {
+		keptOut = h.Shut(ctx, at.AccountID, keptOut)
 	}
 	if at.Watch != nil {
 		keptOut = at.Watch(ctx, keptOut)

@@ -157,10 +157,27 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		}
 		return e.answered(s, a.answerID, req, a.outcome)
 	}
+	// late is the verdict that came just as the wait ended; none comes after.
+	late := func() (settled, bool) {
+		e.mu.Lock()
+		if e.permissions[requestID] == p {
+			delete(e.permissions, requestID)
+		}
+		e.mu.Unlock()
+		select {
+		case a := <-answer:
+			return a, a.answerID != ""
+		default:
+			return settled{}, false
+		}
+	}
 	select {
 	case a := <-answer:
 		return give(a), nil
 	case <-timeout:
+		if a, ok := late(); ok {
+			return give(a), nil
+		}
 		// The turn is cancelled as well as the call: "cancelled" is the answer
 		// a client gives because it cancelled, and answering alone would leave
 		// the agent free to carry on and ask again. Having cancelled, the spec
@@ -177,6 +194,9 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	case <-ctx.Done():
 		if errors.Is(context.Cause(ctx), agentlink.ErrTurnMoves) {
 			return cancelled, nil // whoever takes the turn over goes on with the card
+		}
+		if a, ok := late(); ok {
+			return give(a), nil // withdrawn: the workspace is told that it was left
 		}
 		e.mu.Lock()
 		now := e.permissions[requestID]

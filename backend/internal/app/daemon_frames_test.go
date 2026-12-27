@@ -34,8 +34,10 @@ type recordedState struct {
 	activity   []entity.RecordSessionActivityRequest
 	asking     []entity.RecordSessionAskingRequest
 	askingWS   string
-	decided    entity.ReconcileSessionsResponse
-	err        error
+	// endedWaitingWS is the workspace of an ending session with a question.
+	endedWaitingWS string
+	decided        entity.ReconcileSessionsResponse
+	err            error
 	// limits answers MachineSessionLimit; nil is a machine that cannot be
 	// read, so nothing is sent to a session with no socket.
 	limits      *entity.MachineSessionLimitResponse
@@ -70,6 +72,9 @@ func (r *recordedState) RecordForkDirectory(_ context.Context, req entity.Record
 
 func (r *recordedState) UpdateSessionState(_ context.Context, req entity.UpdateSessionStateRequest) error {
 	r.reqs = append(r.reqs, req)
+	if r.endedWaitingWS != "" && req.QuestionEnded != nil {
+		req.QuestionEnded(r.endedWaitingWS)
+	}
 	return r.err
 }
 
@@ -149,7 +154,7 @@ func TestSessionFramesReachTheViewers(t *testing.T) {
 	}
 	v.got = nil // the presence announcement; the terminal traffic is below
 
-	handle := daemonFrames(relay, &recordedState{}, nil, nil)
+	handle := daemonFrames(relay, &recordedState{}, nil, nil, nil)
 	f, err := wire.SessionFrame(wire.TypeOutput, 9, []byte{0x1b, 0x5b, 0x41})
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +186,7 @@ func TestAStopResultReachesTheStop(t *testing.T) {
 	conn := askedConn{ids: make(chan string, 1)}
 	reg.Add(11, conn)
 	reg.SetCapabilities(11, conn, []string{wire.CapabilityStopResult})
-	handle := daemonFrames(machine.NewRelay(reg), &recordedState{}, nil, nil)
+	handle := daemonFrames(machine.NewRelay(reg), &recordedState{}, nil, nil, nil)
 
 	stopped := make(chan error, 1)
 	go func() { stopped <- machine.Stop(context.Background(), reg, 11, monoflake.ID(9).String()) }()
@@ -194,6 +199,18 @@ func TestAStopResultReachesTheStop(t *testing.T) {
 	}
 	if err := <-stopped; err != nil {
 		t.Errorf("Stop = %v", err)
+	}
+}
+
+// A screen that cannot be read costs nothing but itself.
+func TestAnUnreadableScreenIsLeftOut(t *testing.T) {
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), &recordedState{}, nil, nil, nil)
+	f, err := wire.ControlFrame(wire.Control{Op: wire.OpSessionScreen, Body: []byte(`[]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handle(context.Background(), &machine.Session{}, f); err != nil {
+		t.Errorf("handled with %v", err)
 	}
 }
 
@@ -212,7 +229,7 @@ func controlFrame(t *testing.T, st wire.SessionState) wire.Frame {
 
 func TestSessionStateIsRecorded(t *testing.T) {
 	rec := &recordedState{}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 	code := 130
 
 	if err := handle(context.Background(), &machine.Session{}, controlFrame(t, wire.SessionState{
@@ -239,7 +256,7 @@ func TestSessionStateIsRecorded(t *testing.T) {
 // payload could name.
 func TestSessionStateCarriesTheSocketsMachine(t *testing.T) {
 	rec := &recordedState{}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 	session := &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 5}}
 	if err := handle(context.Background(), session, controlFrame(t, wire.SessionState{
 		SessionID: 9, State: machine.SessionRunning,
@@ -311,7 +328,7 @@ func TestAFailedReconcileKillsNothing(t *testing.T) {
 // every report would make each one look finished the moment it began.
 func TestARunningSessionHasNotEnded(t *testing.T) {
 	rec := &recordedState{}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 
 	if err := handle(context.Background(), &machine.Session{}, controlFrame(t, wire.SessionState{
 		SessionID: 9, State: machine.SessionRunning,
@@ -327,7 +344,7 @@ func TestARunningSessionHasNotEnded(t *testing.T) {
 // other sessions are on it.
 func TestNoFrameEndsTheConnection(t *testing.T) {
 	rec := &recordedState{err: errors.New("database is down")}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 
 	unreadable := wire.Frame{Type: wire.TypeControl, Payload: []byte("{not json")}
 	unknownOp, err := wire.ControlFrame(wire.Control{Op: "somethingNewer"})
@@ -367,7 +384,7 @@ func heartbeatFrame(t *testing.T, hb wire.Heartbeat) wire.Frame {
 
 func TestAHeartbeatIsRecorded(t *testing.T) {
 	rec := &recordedState{}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 	session := &machine.Session{Identity: machine.Identity{MachineID: 11}}
 
 	err := handle(context.Background(), session, heartbeatFrame(t, wire.Heartbeat{
@@ -401,7 +418,7 @@ func TestAHeartbeatIsRecorded(t *testing.T) {
 // honour.
 func TestAHeartbeatCanOnlyDescribeItsOwnMachine(t *testing.T) {
 	rec := &recordedState{}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 	session := &machine.Session{Identity: machine.Identity{MachineID: 11}}
 
 	if err := handle(context.Background(), session, heartbeatFrame(t, wire.Heartbeat{MemTotal: 1})); err != nil {
@@ -416,7 +433,7 @@ func TestAHeartbeatCanOnlyDescribeItsOwnMachine(t *testing.T) {
 // average must arrive with none.
 func TestAMachineWithNoLoadAverageRecordsNone(t *testing.T) {
 	rec := &recordedState{}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 
 	if err := handle(context.Background(), &machine.Session{}, heartbeatFrame(t, wire.Heartbeat{
 		MemTotal: 1, CPUPercent: 3,
@@ -432,7 +449,7 @@ func TestAMachineWithNoLoadAverageRecordsNone(t *testing.T) {
 // behind would otherwise sit as running forever.
 func TestWhatTheDaemonIsRunningReconcilesTheRows(t *testing.T) {
 	rec := &recordedState{}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 	session := &machine.Session{Identity: machine.Identity{MachineID: 11}}
 
 	hello, err := wire.ControlFrame(wire.Control{Op: wire.OpHello, Body: mustBytes(t, wire.Hello{
@@ -484,7 +501,7 @@ func mustBytes(t *testing.T, v any) []byte {
 // an older agentrqd, writes nothing.
 func TestAHeartbeatRecordsEachSessionsActivity(t *testing.T) {
 	rec := &recordedState{}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 	session := &machine.Session{Identity: machine.Identity{MachineID: 11}}
 
 	resets := time.Date(2026, 10, 29, 17, 0, 0, 0, time.UTC)
@@ -513,7 +530,7 @@ func TestAHeartbeatRecordsEachSessionsActivity(t *testing.T) {
 // Nothing a daemon sends costs it its connection, metrics included.
 func TestABadHeartbeatDoesNotEndTheConnection(t *testing.T) {
 	rec := &recordedState{err: errors.New("database is down")}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 
 	bad, err := wire.ControlFrame(wire.Control{Op: wire.OpHeartbeat, Body: []byte(`"a string"`)})
 	if err != nil {
@@ -547,7 +564,7 @@ func collectAnnouncements(got *[]announced) notifier {
 func TestASessionChangeReachesTheBrowser(t *testing.T) {
 	var sent []announced
 	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), &recordedState{},
-		collectAnnouncements(&sent), nil)
+		collectAnnouncements(&sent), nil, nil)
 	session := &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}
 
 	err := handle(context.Background(), session, controlFrame(t, wire.SessionState{
@@ -579,7 +596,7 @@ func TestASessionChangeReachesTheBrowser(t *testing.T) {
 func TestAHeartbeatReachesTheBrowser(t *testing.T) {
 	var sent []announced
 	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), &recordedState{},
-		collectAnnouncements(&sent), nil)
+		collectAnnouncements(&sent), nil, nil)
 	session := &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}
 
 	if err := handle(context.Background(), session, heartbeatFrame(t, wire.Heartbeat{
@@ -608,7 +625,7 @@ func TestAHeartbeatReachesTheBrowser(t *testing.T) {
 // A backend with nowhere to send events still records everything.
 func TestNothingRequiresSomebodyToBeWatching(t *testing.T) {
 	rec := &recordedState{}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 
 	if err := handle(context.Background(), &machine.Session{}, heartbeatFrame(t, wire.Heartbeat{MemTotal: 1})); err != nil {
 		t.Fatal(err)
@@ -622,7 +639,7 @@ func TestNothingRequiresSomebodyToBeWatching(t *testing.T) {
 func TestAnUpdateOfferIsRecordedAndAnnounced(t *testing.T) {
 	rec := &recordedState{}
 	var sent []announced
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
 	session := &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}
 
 	offer, err := wire.ControlFrame(wire.Control{Op: wire.OpUpdateAvailable, Body: mustBytes(t, wire.UpdateAvailable{
@@ -655,7 +672,7 @@ func TestAnUpdateOfferIsRecordedAndAnnounced(t *testing.T) {
 func TestARestoredSessionIsRecordedAsOne(t *testing.T) {
 	rec := &recordedState{}
 	var sent []announced
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
 
 	err := handle(context.Background(), &machine.Session{}, controlFrame(t, wire.SessionState{
 		SessionID: 9, State: machine.SessionRunning, Restored: true,
@@ -673,7 +690,7 @@ func TestARestoredSessionIsRecordedAsOne(t *testing.T) {
 
 func TestABadUpdateOfferDoesNotEndTheConnection(t *testing.T) {
 	rec := &recordedState{err: errors.New("database is down")}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 
 	bad, err := wire.ControlFrame(wire.Control{Op: wire.OpUpdateAvailable, Body: []byte(`"a string"`)})
 	if err != nil {
@@ -696,7 +713,7 @@ func TestABadUpdateOfferDoesNotEndTheConnection(t *testing.T) {
 func TestTheHelloRecordsWhatIsRunning(t *testing.T) {
 	rec := &recordedState{}
 	var sent []announced
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
 	session := &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}
 
 	hello, err := wire.ControlFrame(wire.Control{Op: wire.OpHello, Body: mustBytes(t, wire.Hello{
@@ -725,7 +742,7 @@ func TestTheHelloRecordsWhatIsRunning(t *testing.T) {
 func TestAHelloWithNoVersionAnnouncesNothing(t *testing.T) {
 	var sent []announced
 	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), &recordedState{},
-		collectAnnouncements(&sent), nil)
+		collectAnnouncements(&sent), nil, nil)
 
 	hello, err := wire.ControlFrame(wire.Control{Op: wire.OpHello, Body: mustBytes(t, wire.Hello{})})
 	if err != nil {
@@ -755,7 +772,7 @@ func TestTheHellosCapabilitiesReachTheRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handle := daemonFrames(machine.NewRelay(reg), &recordedState{}, nil, nil)
+	handle := daemonFrames(machine.NewRelay(reg), &recordedState{}, nil, nil, nil)
 	hello, err := wire.ControlFrame(wire.Control{Op: wire.OpHello, Body: mustBytes(t, wire.Hello{
 		Version: "1.0", Capabilities: []string{wire.CapabilityFork},
 	})})
@@ -774,7 +791,7 @@ func TestTheHellosCapabilitiesReachTheRegistry(t *testing.T) {
 // only then.
 func TestTheForksFolderIsRecordedWhenItsSessionRuns(t *testing.T) {
 	rec := &recordedState{}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 	session := &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 42}}
 	for _, st := range []wire.SessionState{
 		{SessionID: 9, State: machine.SessionRunning, Dir: "/home/u/.agentrq/forks/abc"},
@@ -810,7 +827,7 @@ func TestASessionsQuestionReachesItsWorkspace(t *testing.T) {
 	for _, asking := range []bool{true, false} {
 		var sent []announced
 		rec := &recordedState{askingWS: monoflake.ID(7).String()}
-		handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil)
+		handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
 		f, err := wire.ControlFrame(wire.Control{Op: wire.OpSessionAsking, Body: mustMarshal(t, wire.SessionAsking{SessionID: 9, Asking: asking})})
 		if err != nil {
 			t.Fatal(err)
@@ -828,6 +845,32 @@ func TestASessionsQuestionReachesItsWorkspace(t *testing.T) {
 		if payload["workspaceId"] != monoflake.ID(7).String() || payload["asking"] != asking {
 			t.Errorf("payload = %v", payload)
 		}
+	}
+}
+
+// An agent that ends while it waits takes its question with it, and the pages
+// are told so, as its own report of that can no longer be recorded.
+func TestTheEndOfAWaitingSessionIsToldToItsWorkspace(t *testing.T) {
+	var sent []announced
+	rec := &recordedState{endedWaitingWS: monoflake.ID(7).String()}
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
+	for _, state := range []string{"running", "killed"} {
+		f, err := wire.ControlFrame(wire.Control{Op: wire.OpSessionState, Body: mustMarshal(t, wire.SessionState{SessionID: 9, State: state})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handle(context.Background(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var asking []map[string]any
+	for _, a := range sent {
+		if a.evt.Type == "agent.asking" {
+			asking = append(asking, a.evt.Payload.(map[string]any))
+		}
+	}
+	if len(asking) != 1 || asking[0]["workspaceId"] != monoflake.ID(7).String() || asking[0]["asking"] != false {
+		t.Errorf("announced %+v", asking)
 	}
 }
 
@@ -851,7 +894,7 @@ func TestASessionsQuestionThatCannotBeToldIsNot(t *testing.T) {
 		"a session in no workspace": {&recordedState{}, asking},
 	} {
 		var sent []announced
-		handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), tc.rec, collectAnnouncements(&sent), nil)
+		handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), tc.rec, collectAnnouncements(&sent), nil, nil)
 		if err := handle(context.Background(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}, tc.f); err != nil {
 			t.Errorf("%s ended the connection: %v", name, err)
 		}
@@ -915,7 +958,7 @@ func limitSession(t *testing.T) (*machine.Session, *sendingConn) {
 func TestTheHelloIsAnsweredWithTheSessionLimit(t *testing.T) {
 	rec := &recordedState{limits: &entity.MachineSessionLimitResponse{Limit: 24, Applied: 24}}
 	session, conn := limitSession(t)
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil, nil, nil)
 	for _, h := range []wire.Hello{{Version: "0.9.0"}, {Version: "1.4.0", Capabilities: []string{wire.CapabilityFork}}} {
 		if err := handle(context.Background(), session, mustControl(t, wire.OpHello, h)); err != nil {
 			t.Fatal(err)
@@ -949,7 +992,7 @@ func TestAHeartbeatsCapsAreRecordedAndCorrected(t *testing.T) {
 	rec := &recordedState{limits: &entity.MachineSessionLimitResponse{Limit: 24, Applied: 16, From: "machineFlag"}}
 	session, conn := limitSession(t)
 	var sent []announced
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
 
 	for _, tc := range []struct {
 		name string
@@ -1028,7 +1071,7 @@ func mustControl(t *testing.T, op wire.Op, body any) wire.Frame {
 func TestASignInsChangesSayTheyAreASignIn(t *testing.T) {
 	var sent []announced
 	rec := &recordedState{}
-	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
 	session := &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}
 	code := 1
 	if err := handle(context.Background(), session, controlFrame(t, wire.SessionState{SessionID: 9, State: machine.SessionExited, ExitCode: &code, Kind: model.SessionKindACPLogin})); err != nil {

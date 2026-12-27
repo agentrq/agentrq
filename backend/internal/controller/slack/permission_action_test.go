@@ -7,6 +7,7 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -186,6 +187,32 @@ func TestSettledLabelOfAStoppedAllow(t *testing.T) {
 	}
 }
 
+// An allow that the agent is yet to have leaves the buttons alone: it may be
+// taken back. A no does not.
+func TestOnMessageUpdatedOfAHeldAnswer(t *testing.T) {
+	for status, updates := range map[string]int{"allow": 0, "allow_always": 0, "deny": 1} {
+		f := newFlowFixture(t)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil).AnyTimes()
+		msg := entity.Message{ID: 1, Metadata: map[string]any{"type": "permission_request", "status": status, "heldForAgent": true, "slack_channel_id": "C1", "slack_message_ts": "2.2"}}
+		if err := f.controller().OnMessageUpdated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.slack.updates) != updates {
+			t.Errorf("%s: updated %q", status, f.slack.updates)
+		}
+	}
+}
+
+// An answer that could not be saved leaves the message as it is when its card
+// cannot be read either.
+func TestRefusedBlocksOfAnUnsavedAnswer(t *testing.T) {
+	f := newFlowFixture(t)
+	f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(nil, errors.New("no database"))
+	if blocks := f.controller().refusedBlocks(context.Background(), entity.PermissionVerdict{TaskID: 9, CardID: 5}, "2.2", 42, entity.ErrAnswerNotSaved); blocks != nil {
+		t.Errorf("says %v", blocks)
+	}
+}
+
 // postedText is a permission request as Slack gets it: one line per block, code
 // between ⟦⟧, a link button with its address.
 func postedText(t *testing.T, tool, description, preview string) string {
@@ -267,5 +294,16 @@ func TestPermissionBlocksShowTheInput(t *testing.T) {
 				t.Errorf("got\n%s\nwant\n%s", got, tt.want)
 			}
 		})
+	}
+}
+
+// A click whose answer could not be saved keeps its buttons, also when the card
+// reads as answered until it is put back.
+func TestRefusedBlocksOfAnAnswerStoredButReportedAsFailed(t *testing.T) {
+	f := newFlowFixture(t)
+	f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return([]model.Message{{ID: 5, Metadata: []byte(`{"type":"permission_request","toolName":"Bash","status":"allow"}`)}}, nil)
+	blocks := f.controller().refusedBlocks(context.Background(), entity.PermissionVerdict{TaskID: 9, CardID: 5}, "2.2", 42, entity.ErrAnswerNotSaved)
+	if said, _ := json.Marshal(blocks); !strings.Contains(string(said), `"type":"actions"`) {
+		t.Errorf("says %s", said)
 	}
 }

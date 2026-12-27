@@ -53,7 +53,7 @@ func TestTerminalAllowed(t *testing.T) {
 	}}, 0)
 	authn := &identifier{org: 7}
 	allowed := TerminalAllowed(checker, authn)
-	who := auth.Identity{UserID: monoflake.ID(3).String(), Email: "a@example.com"}
+	who := auth.Identity{PersonID: monoflake.ID(3).String(), Email: "a@example.com"}
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
 
 	watch, err := allowed(r, who, 70, 11)
@@ -140,5 +140,49 @@ func TestStreamQuestion(t *testing.T) {
 	want := authz.Object{Type: addon.ObjectWorkspace, ID: 7}
 	if scope, objects := StreamQuestion(7); scope != scopeWorkspaceStream || len(objects) != 1 || objects[0] != want {
 		t.Errorf("a workspace's stream is asked as %s %v", scope, objects)
+	}
+}
+
+// What opening a terminal is asked, of a person with no request to read.
+func TestTerminalStillAllowed(t *testing.T) {
+	if TerminalStillAllowed(nil, nil, nil) != nil {
+		t.Error("asked without an add-on")
+	}
+	var asked []addon.AuthzRequest
+	answer := true
+	checker := authz.New(&addon.Authz{Check: func(_ context.Context, r addon.AuthzRequest) (bool, error) {
+		asked = append(asked, r)
+		return answer, nil
+	}}, 0)
+	accounts := &accountsFake{email: "a@example.com"}
+	authn := &identifier{org: 7}
+	allowed := TerminalStillAllowed(checker, authn, accounts)
+
+	if err := allowed(t.Context(), 3, 70, 11); err != nil {
+		t.Fatalf("a yes: %v", err)
+	}
+	want := addon.AuthzRequest{UserID: 3, OrganizationID: 7, Scope: scopeTerminal, ObjectType: addon.ObjectWorkspace, ObjectID: 70}
+	if len(asked) != 2 || asked[0] != want || asked[1].ObjectType != addon.ObjectMachine || asked[1].ObjectID != 11 {
+		t.Errorf("asked %+v", asked)
+	}
+	answer, authn.org = false, 8
+	if err := allowed(t.Context(), 3, 70, 11); !errors.Is(err, authz.ErrForbidden) {
+		t.Errorf("a no: %v", err)
+	}
+	authn.err = auth.ErrUnavailable
+	if err := allowed(t.Context(), 3, 70, 11); !errors.Is(err, authz.ErrUnavailable) {
+		t.Errorf("who the person is, unanswered: %v", err)
+	}
+	authn.err = addon.ErrNotSignedIn
+	if err := allowed(t.Context(), 3, 70, 11); !errors.Is(err, addon.ErrNotSignedIn) || errors.Is(err, authz.ErrUnavailable) {
+		t.Errorf("kept out: %v", err)
+	}
+	accounts.err = errors.New("no database")
+	if err := allowed(t.Context(), 3, 70, 11); !errors.Is(err, authz.ErrUnavailable) {
+		t.Errorf("account unread: %v", err)
+	}
+	accounts.err = entity.ErrNotFound
+	if err := allowed(t.Context(), 3, 70, 11); !errors.Is(err, entity.ErrNotFound) || errors.Is(err, authz.ErrUnavailable) {
+		t.Errorf("no account: %v", err)
 	}
 }

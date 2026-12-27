@@ -341,3 +341,43 @@ func TestKeepaliveTimingIsCoherent(t *testing.T) {
 		t.Errorf("pongWait %v does not outlast a heartbeat interval %v", pongWait, HeartbeatInterval)
 	}
 }
+
+// Gone is told when a machine's connection ends with none in its place, and not
+// when the daemon reconnects over it.
+func TestAMachinesLastConnectionEndingIsTold(t *testing.T) {
+	r := NewRegistry("pod-a")
+	auth := &liveAuth{token: "good", identity: Identity{MachineID: 7, UserID: 42}}
+	h := testHandler(auth, r, nil)
+	gone := make(chan int64, 2)
+	h.Gone = func(machineID int64) { gone <- machineID }
+	srv := newServer(t, h)
+	connect := func() *websocket.Conn {
+		ws, _, err := dial(t, srv, http.Header{"Authorization": []string{"Bearer good"}})
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		return ws
+	}
+
+	first := connect()
+	second := connect()
+	// The server closes the one displaced.
+	_ = first.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, _, err := first.ReadMessage(); err == nil {
+		t.Fatal("the displaced connection stayed")
+	}
+	select {
+	case <-gone:
+		t.Fatal("a reconnect was told as the machine going")
+	case <-time.After(100 * time.Millisecond):
+	}
+	_ = second.Close()
+	select {
+	case id := <-gone:
+		if id != 7 {
+			t.Errorf("gone: %d", id)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the machine going was never told")
+	}
+}

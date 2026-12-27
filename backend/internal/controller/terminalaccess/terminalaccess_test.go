@@ -56,8 +56,8 @@ func TestLookupDescribesTheAttach(t *testing.T) {
 	if at.MachineID != 11 || at.InstanceID != "pod-a" {
 		t.Errorf("machine = %d on %q", at.MachineID, at.InstanceID)
 	}
-	if at.UserID != userID {
-		t.Errorf("userID = %d, want %d", at.UserID, userID)
+	if at.PersonID != userID || at.AccountID != userID {
+		t.Errorf("ids = %d and %d, want %d", at.PersonID, at.AccountID, userID)
 	}
 	// The line this test exists for.
 	if at.WorkspaceID != 70 {
@@ -174,7 +174,7 @@ func TestLookupAcceptsATerminalTicket(t *testing.T) {
 		Return(model.User{ID: userID, Name: "Ada"}, nil)
 
 	tokens := newTestTokenService(t)
-	ticket, err := tokens.CreateTerminalTicket(userBase62, "500")
+	ticket, err := tokens.CreateTerminalTicket(userBase62, userBase62, "500")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestLookupAcceptsATerminalTicket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a ticket-authenticated attach was refused: %v", err)
 	}
-	if at.UserID != userID || at.WorkspaceID != 70 || at.ViewerName != "Ada" {
+	if at.PersonID != userID || at.AccountID != userID || at.WorkspaceID != 70 || at.ViewerName != "Ada" {
 		t.Errorf("attach = %+v — a ticket must describe the same viewer a cookie does", at)
 	}
 }
@@ -209,7 +209,7 @@ func TestLookupTicketRefusals(t *testing.T) {
 
 	t.Run("a ticket for another session", func(t *testing.T) {
 		lookup, tokens := newLookup(t)
-		ticket, err := tokens.CreateTerminalTicket(userBase62, "501")
+		ticket, err := tokens.CreateTerminalTicket(userBase62, userBase62, "501")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +223,7 @@ func TestLookupTicketRefusals(t *testing.T) {
 	// scope the session's lookup to.
 	t.Run("a ticket with no subject", func(t *testing.T) {
 		lookup, tokens := newLookup(t)
-		ticket, err := tokens.CreateTerminalTicket("", "500")
+		ticket, err := tokens.CreateTerminalTicket("", "", "500")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -249,7 +249,7 @@ func TestLookupTicketRefusals(t *testing.T) {
 	// narrow scope of a ticket would stop meaning anything.
 	t.Run("a bad ticket does not fall back to a good cookie", func(t *testing.T) {
 		lookup, tokens := newLookup(t)
-		wrong, err := tokens.CreateTerminalTicket(userBase62, "501")
+		wrong, err := tokens.CreateTerminalTicket(userBase62, userBase62, "501")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -306,7 +306,7 @@ func TestLookupAsksTheAddOn(t *testing.T) {
 		watched := false
 		l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens),
 			Allowed: func(_ *http.Request, who auth.Identity, workspace, mach int64) (machine.Watch, error) {
-				if who.UserID != monoflake.ID(userID).String() || who.Email != "ada@example.com" || workspace != 70 || mach != 11 || userErr != nil {
+				if who.PersonID != monoflake.ID(userID).String() || who.Email != "ada@example.com" || workspace != 70 || mach != 11 || userErr != nil {
 					t.Errorf("asked about %+v %d %d", who, workspace, mach)
 				}
 				return func(context.Context, <-chan struct{}) <-chan struct{} { watched = true; return nil }, refusal
@@ -355,17 +355,17 @@ func TestAMissingSessionIsAskedAbout(t *testing.T) {
 	}
 }
 
-// A closed account opens no terminal, and nothing is read for it, by a ticket
-// made while it was open either.
+// Nobody opens a terminal of a closed account, and nothing is read for it, by
+// a ticket made while it was open either.
 func TestLookupRefusesAClosedAccount(t *testing.T) {
-	const userID int64 = 3
+	const personID, accountID int64 = 9, 3
 	tokens := newTestTokenService(t)
-	ticket, err := tokens.CreateTerminalTicket(monoflake.ID(userID).String(), "500")
+	ticket, err := tokens.CreateTerminalTicket(monoflake.ID(personID).String(), monoflake.ID(accountID).String(), "500")
 	if err != nil {
 		t.Fatal(err)
 	}
 	repo := mock_repository.NewMockRepository(gomock.NewController(t))
-	l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens), Closed: func(id int64) bool { return id == userID }}
+	l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens), Closed: func(id int64) bool { return id == accountID }}
 	if _, err := l.LookupSession(httptest.NewRequest(http.MethodGet, "/x?ticket="+ticket, nil), 500); err == nil {
 		t.Error("a closed account was let in")
 	}

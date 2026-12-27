@@ -51,9 +51,12 @@ type Client struct {
 // person may grant Resource, and the redirect_uri with CheckRedirectURI;
 // Serve checks the redirect_uri again before it sends anything there.
 type Request struct {
-	UserID string
-	Email  string
-	Client Client
+	// PersonID is who is asked, and whose answer the form carries back;
+	// AccountID the account the app is given access to.
+	PersonID  string
+	AccountID string
+	Email     string
+	Client    Client
 	// RedirectURI is where the answer goes, as CheckRedirectURI returned it.
 	RedirectURI string
 	// RegisteredRedirectURIs and BaseURL are what CheckRedirectURI was given.
@@ -157,10 +160,14 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 		RedirectURI: redirectURI,
 		State:       req.State,
 	}
+	// A form shown for one account does not allow another.
+	if req.AccountID != req.PersonID {
+		consent.Account = req.AccountID
+	}
 
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		token, err := tokens.CreateOAuthConsentToken(req.UserID, consent)
+		token, err := tokens.CreateOAuthConsentToken(req.PersonID, consent)
 		if err != nil {
 			zlog.Error().Err(err).Msg("could not mint an OAuth consent token, so the consent page cannot be shown")
 			http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -172,10 +179,10 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 			http.Error(w, "invalid form", http.StatusBadRequest)
 			return
 		}
-		if err := tokens.ValidateOAuthConsentToken(r.PostForm.Get("consent"), req.UserID, consent); err != nil {
+		if err := tokens.ValidateOAuthConsentToken(r.PostForm.Get("consent"), req.PersonID, consent); err != nil {
 			zlog.Warn().Err(err).Msg("OAuth consent refused: the posted token is expired, forged or for another request")
 			audit.RequestFailure(r, audit.AuthOAuthConsentDecide, audit.ActorUser, via(req), "invalid_consent_token").
-				Str("user_id", req.UserID).Str("client_id", req.Client.ID).Msg("OAuth consent refused")
+				Str("user_id", req.PersonID).Str("client_id", req.Client.ID).Msg("OAuth consent refused")
 			http.Error(w, "This approval has expired or does not match this request. Go back to the app and connect again.", http.StatusBadRequest)
 			return
 		}
@@ -250,7 +257,7 @@ func via(req Request) string {
 // decided audits the person's choice and tells the caller of it. Denying is
 // an outcome the person chose, so it is a success with allowed false.
 func decided(r *http.Request, req Request, allowed bool, choice string) {
-	audit.RequestSuccess(r, audit.AuthOAuthConsentDecide, audit.ActorUser, via(req)).Str("user_id", req.UserID).
+	audit.RequestSuccess(r, audit.AuthOAuthConsentDecide, audit.ActorUser, via(req)).Str("user_id", req.PersonID).
 		Str("client_id", req.Client.ID).Str("resource", req.Resource).Bool("allowed", allowed).
 		Str("access", choice).Msg("OAuth consent decided")
 	if req.Decided != nil {

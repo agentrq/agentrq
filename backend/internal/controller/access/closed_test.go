@@ -32,7 +32,7 @@ func TestOrClosed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				out, shut := make(chan struct{}), make(chan struct{})
-				ended := OrClosed(func(context.Context, int64) <-chan struct{} { return out }, closing{shut})(t.Context(), 2)
+				ended := OrClosed(closing{shut})(t.Context(), 2, out)
 				synctest.Wait()
 				select {
 				case <-ended:
@@ -46,19 +46,17 @@ func TestOrClosed(t *testing.T) {
 	}
 	// One of the two watched alone is answered as it is.
 	only := make(chan struct{})
-	none := func(context.Context, int64) <-chan struct{} { return nil }
-	some := func(context.Context, int64) <-chan struct{} { return only }
-	if got := OrClosed(some, closing{})(context.Background(), 2); got != (<-chan struct{})(only) {
-		t.Error("nothing to close it: not the kept out channel")
+	if got := OrClosed(closing{})(context.Background(), 2, only); got != (<-chan struct{})(only) {
+		t.Error("nothing to close it: not the other channel")
 	}
-	if got := OrClosed(none, closing{only})(context.Background(), 2); got != (<-chan struct{})(only) {
-		t.Error("nothing keeps it out: not the closed channel")
+	if got := OrClosed(closing{only})(context.Background(), 2, nil); got != (<-chan struct{})(only) {
+		t.Error("nothing else ends it: not the closed channel")
 	}
 	// A connection over takes its watch with it.
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		out, shut := make(chan struct{}), make(chan struct{})
-		OrClosed(func(context.Context, int64) <-chan struct{} { return out }, closing{shut})(ctx, 2)
+		OrClosed(closing{shut})(ctx, 2, out)
 		cancel()
 		synctest.Wait()
 	})

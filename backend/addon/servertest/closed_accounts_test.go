@@ -355,11 +355,11 @@ func TestAClosedAccountOpensNoSocket(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	forTerminal, err := s.tokens.CreateTerminalTicket(b62(alice), strconv.FormatInt(session, 10))
+	forTerminal, err := s.tokens.CreateTerminalTicket(b62(alice), b62(alice), strconv.FormatInt(session, 10))
 	if err != nil {
 		t.Fatal(err)
 	}
-	forBrowser, err := s.tokens.CreateBrowserTicket(b62(alice))
+	forBrowser, err := s.tokens.CreateBrowserTicket(b62(alice), b62(alice))
 	if err != nil {
 		t.Fatal(err)
 	}

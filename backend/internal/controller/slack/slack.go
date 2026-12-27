@@ -420,6 +420,11 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 	if mType, _ := metaMap["type"].(string); mType != "permission_request" || label == "" {
 		return nil
 	}
+	// An allow its agent is yet to have may still be taken back: the buttons stay
+	// until the card says that it has it.
+	if held, _ := metaMap["heldForAgent"].(bool); held && strings.HasPrefix(fmt.Sprint(metaMap["status"]), "allow") {
+		return nil
+	}
 
 	// One answered in Slack is written too: an answer delivered after its click
 	// left the message saying that it had not been.
@@ -430,7 +435,7 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 		return nil
 	}
 
-	link, err := c.repo.GetSlackWorkspaceLink(ctx, task.WorkspaceID)
+	link, err := c.messageLink(ctx, task, slackChannelID)
 	if err != nil || link.AccessToken == "" {
 		unread(err, "channel link", task.WorkspaceID)
 		return nil
@@ -438,13 +443,13 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 
 	decryptedToken, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 	if err != nil {
-		zlog.Error().Err(err).Int64("workspaceID", task.WorkspaceID).Msg("[slack] failed to decrypt workspace bot token in OnMessageUpdated")
+		zlog.Error().Err(err).Int64("workspaceID", link.WorkspaceID).Msg("[slack] failed to decrypt workspace bot token in OnMessageUpdated")
 		return err
 	}
 
 	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, slackChannelID, slackMessageTS,
 		c.permissionBlocks(task.WorkspaceID, task.ID, msg.ID, metaMap, label))
-	c.handleSlackError(ctx, task.WorkspaceID, slackChannelID, updateErr)
+	c.handleSlackError(ctx, link.WorkspaceID, slackChannelID, updateErr)
 	return updateErr
 }
 
@@ -1124,14 +1129,17 @@ func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdi
 		note = "⚠️ Failed: " + refusal.Error()
 	}
 	cardID, card := c.buttonCard(ctx, v, ts)
-	if card["status"] == "pending" {
+	// So does one that reads as answered by an answer that could not be saved:
+	// it is put back to waiting.
+	unsaved := errors.Is(verdictErr, entity.ErrAnswerNotSaved) && card != nil && card["taskClosed"] == nil
+	if card["status"] == "pending" || unsaved {
 		if expired {
 			note = "⚠️ Your answer was not used: the agent is not connected right now. Try again once it is back."
 		}
 		return append(c.permissionBlocks(workspaceID, v.TaskID, cardID, card, ""),
 			slacksvc.BuildResultBlocks(note)...)
 	}
-	if card == nil && note == answerNotSaved && !expired {
+	if card == nil && !expired && (note == answerNotSaved || errors.Is(verdictErr, entity.ErrAnswerNotSaved)) {
 		return nil
 	}
 	if expired {

@@ -77,7 +77,7 @@ func ClosedStreams(closed ClosedAccounts, authn auth.Authenticator, tokens auth.
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		userID := monoflake.IDFromBase62(who.UserID).Int64()
+		userID := monoflake.IDFromBase62(who.AccountID()).Int64()
 		if no := closed.Notice(userID); no != nil {
 			w.Header().Set("Content-Type", _mimeJSON)
 			w.Header().Set(HeaderAccountState, "closed")

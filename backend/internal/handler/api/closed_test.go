@@ -118,7 +118,7 @@ func (f *flaky) Authenticate(context.Context, string) (auth.Identity, error) {
 	if f.asked++; f.asked == 1 {
 		return auth.Identity{}, auth.ErrUnavailable
 	}
-	return auth.Identity{UserID: monoflake.ID(7).String()}, nil
+	return auth.Identity{PersonID: monoflake.ID(3).String(), Account: monoflake.ID(7).String()}, nil
 }
 
 type closedSeven struct{ ClosedAccounts }

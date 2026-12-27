@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -50,6 +51,8 @@ type cardMetadata struct {
 	Native        bool           `json:"nativeAgent"`
 	Schema        map[string]any `json:"requestedSchema"`
 	TaskClosed    string         `json:"taskClosed"`
+	AnsweredAt    time.Time      `json:"answeredAt"`
+	HadAt         time.Time      `json:"hadAnswerAt"`
 }
 
 // closedByTask reports whether a permission card was refused because its task
@@ -158,6 +161,9 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 			if now := ps.cardNow(ctx, t.TaskID, m.ID); now.closedByTask() || now.Status != "" && now.Status != "pending" {
 				c = now
 			}
+			if !c.closedByTask() && call.unsavedAnswer(c.AnsweredAt) {
+				c.Status, c.Held = "pending", false // an answer from here that nobody has
+			}
 			return ps.takeCall(ctx, linkID, call, c, p, wait)
 		}
 		call.unlock() // answered or closed meanwhile, as its card says by now
@@ -204,7 +210,14 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 	if verdictFor(given) == "allow" {
 		behavior = "allow"
 	}
-	v := &unheardVerdict{sessID: linkID, requestID: call.p.RequestID, taskID: taskID, cardID: cardID, row: p.ToolCallRowID, call: call, given: behavior, card: given, held: true}
+	at := c.AnsweredAt
+	if at.IsZero() {
+		at = c.HadAt
+	}
+	if c.Status == "pending" {
+		at = call.answeredAt // it was kept here
+	}
+	v := &unheardVerdict{sessID: linkID, requestID: call.p.RequestID, taskID: taskID, cardID: cardID, row: p.ToolCallRowID, call: call, given: behavior, at: at, card: given, held: true}
 	if behavior == "allow" && c.Status != "pending" && !c.Held {
 		// Its agent had it once, so closing the task since left the card alone.
 		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{messageMetadataHeld: true})
@@ -333,7 +346,7 @@ func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTur
 		return taken
 	case c.Held:
 		taken.Answer = &agentlink.Answer{Action: c.Status, Content: c.Content}
-		action, confirms := ps.keptFor(ctx, &unheardVerdict{sessID: q.LinkID, requestID: c.RequestID, taskID: t.TaskID, cardID: m.ID, given: c.Status, card: c.Status, held: true})
+		action, confirms := ps.keptFor(ctx, &unheardVerdict{sessID: q.LinkID, requestID: c.RequestID, taskID: t.TaskID, cardID: m.ID, given: c.Status, at: c.AnsweredAt, card: c.Status, held: true})
 		if action != c.Status {
 			taken.Answer = &agentlink.Answer{Action: action}
 		}
@@ -388,6 +401,14 @@ func (ps *WorkspaceServer) lastCard(ctx context.Context, t agentlink.CutTurn, me
 // another connection, or written to a client not known to have it, until the
 // agent has it.
 const messageMetadataHeld = "heldForAgent"
+
+// messageMetadataAnswered is when an answer yet to reach its agent was given.
+const messageMetadataAnswered = "answeredAt"
+
+// messageMetadataHad is when the answer the agent has was given: it may be
+// given again, and is weighed by its own time. Not messageMetadataAnswered,
+// which a failed write of this answer is told apart by (tried).
+const messageMetadataHad = "hadAnswerAt"
 
 // messageMetadataClosed is the status that closed a card with its task.
 const messageMetadataClosed = "taskClosed"
@@ -624,8 +645,11 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 	}
 	ps.takingMu.Lock()
 	defer ps.takingMu.Unlock()
-	if ps.RespondToElicitation(requestID, action, content) == nil {
+	switch err := ps.RespondToElicitation(requestID, action, content); {
+	case err == nil:
 		return true, nil // its turn was taken over a moment ago
+	case errors.Is(err, ErrAnsweredBefore):
+		return false, err
 	}
 	msgID, c, ok := ps.pendingQuestion(ctx, taskID, requestID)
 	if !ok || time.Now().After(c.ExpiresAt) {
@@ -637,7 +661,7 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 	if !c.Native {
 		return false, nil
 	}
-	update := map[string]any{"status": action, messageMetadataHeld: true}
+	update := map[string]any{"status": action, messageMetadataHeld: true, messageMetadataAnswered: time.Now()}
 	if content != nil {
 		update["content"] = content
 	}

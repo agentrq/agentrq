@@ -17,20 +17,20 @@ type Closing interface {
 	Watch(ctx context.Context, userID int64) <-chan struct{}
 }
 
-// OrClosed is keptOut, closed too once the account is.
-func OrClosed(keptOut func(ctx context.Context, userID int64) <-chan struct{}, closed Closing) func(ctx context.Context, userID int64) <-chan struct{} {
-	return func(ctx context.Context, userID int64) <-chan struct{} {
-		out, shut := keptOut(ctx, userID), closed.Watch(ctx, userID)
+// OrClosed is also, closed too once the account is.
+func OrClosed(closed Closing) func(ctx context.Context, accountID int64, also <-chan struct{}) <-chan struct{} {
+	return func(ctx context.Context, accountID int64, also <-chan struct{}) <-chan struct{} {
+		shut := closed.Watch(ctx, accountID)
 		switch {
 		case shut == nil:
-			return out
-		case out == nil:
+			return also
+		case also == nil:
 			return shut
 		}
 		either := make(chan struct{})
 		recovery.Go("watching a connection", func() {
 			select {
-			case <-out:
+			case <-also:
 			case <-shut:
 			case <-ctx.Done():
 				return
