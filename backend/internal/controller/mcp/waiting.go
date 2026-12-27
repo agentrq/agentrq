@@ -267,10 +267,11 @@ func (ps *WorkspaceServer) handOverAll(ctx context.Context, tasks []entity.Task)
 	if ps.waiting == nil || len(tasks) == 0 {
 		return
 	}
-	if !ps.takesMessages() {
-		return
-	}
 	for _, t := range tasks {
+		// At each: a push to a bad connection can take a minute.
+		if !ps.takesMessages() {
+			return
+		}
 		ps.handOver(ctx, t, 0)
 	}
 }

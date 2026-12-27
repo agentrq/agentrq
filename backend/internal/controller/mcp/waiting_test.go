@@ -645,7 +645,11 @@ func TestAWaitingMessageStaysItsAgents(t *testing.T) {
 		t.Fatalf("given to another agent: %q, now named %v", got, sessions.named)
 	}
 	r.names("acp1:mine", "mine")
-	mine := attachLink(r.ps, "acp1:mine")
+	mine := &fakeLink{id: "acp1:mine", queues: true}
+	r.ps.AttachAgentLink(mine)
+	for deadline := time.Now().Add(5 * time.Second); len(mine.got()) == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	time.Sleep(60 * time.Millisecond)
 	if got := mine.got(); len(got) != 1 || len(other.got()) != 0 {
 		t.Fatalf("its own agent got %q, the other %q", got, other.got())
@@ -1038,6 +1042,29 @@ func TestAClosedServerHandsNothingOver(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	c.quiet(t, 0)
 	r.rows.waitsFor(t, 1)
+}
+
+// Nor does one that closes halfway go on with the other tasks.
+func TestAServerClosedDuringAHandOverStops(t *testing.T) {
+	r := newWaitingRig(t)
+	attachLink(r.ps, "acp1:a")
+	time.Sleep(60 * time.Millisecond)
+	tasks := []entity.Task{
+		{ID: waitedTask, WorkspaceID: 1, Assignee: "agent", Status: "ongoing"},
+		{ID: waitedTask + 1, WorkspaceID: 1, Assignee: "agent", Status: "ongoing"},
+	}
+	r.rows.add(waitedTask, 1)
+	r.rows.add(waitedTask+1, 2)
+	var read []int64
+	r.ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+		read = append(read, id)
+		r.ps.Close()
+		return tasks[id-waitedTask], nil
+	}
+	r.ps.HandOver(context.Background(), tasks)
+	if !slices.Equal(read, []int64{waitedTask}) {
+		t.Errorf("handed over tasks %v, want the first only", read)
+	}
 }
 
 // An agent back after days is told how old a message is, and an old slash
