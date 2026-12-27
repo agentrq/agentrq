@@ -242,8 +242,9 @@ Tasks with `status = "cron"` are templates managed by the Scheduler service:
 - Scheduler polls every 60 seconds
 - Parses each template's 5-field cron schedule
 - When the current minute matches, spawns a **child task** (copies title, body, attachments, `AllowAllCommands`; sets `ParentID`, `status = "notstarted"`)
-- **One-time tasks** (fixed day/month): parent template is deleted after spawning
-- **Recurring tasks** (wildcards in day/month): parent persists for future runs
+- **One-time tasks** (one minute of one date: single minute, hour, day and month, day of week `*`): the template itself becomes the task, keeping its ID
+- **Recurring tasks** (every other shape): parent persists for future runs
+- **After an outage**: `tasks.cron_due_at` records when each schedule is next due. A one-time task starts up to 24 hours late, and later still is shown as missed; a recurring one makes one run for all it missed, only if its next run is more than an hour away
 - **Granularity rule**: minute field must be a single integer (0–59); wildcards/ranges/steps are rejected — enforcing a minimum hourly granularity
 
 This allows supervisors to schedule recurring subtask generation without human intervention.

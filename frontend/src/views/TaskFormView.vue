@@ -337,7 +337,7 @@ onMounted(async () => {
       markOverridden(); // Assume edited tasks shouldn't auto-title
 
       if (t.cronSchedule) {
-        opts.parseCronToUI(t.cronSchedule);
+        opts.parseCronToUI(t.cronSchedule, t.missedAt);
       }
       formReady.value = true;
       await nextTick();

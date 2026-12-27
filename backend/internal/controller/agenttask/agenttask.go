@@ -26,6 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 )
 
 // Writers is the part of the crud controller that names the agent, model
@@ -107,6 +108,7 @@ func (c Controller) withDefaults(ctx context.Context, task model.Task) model.Tas
 	if err != nil {
 		workspace = c.started
 	}
+	task.CronDueAt = schedule.DueAt(task.CronSchedule, task.CreatedAt)
 	task.AllowAllCommands = workspace.AllowAllCommands
 	// Unlike allowAllCommands above, an explicit true from the tool is kept:
 	// asking for a clean context is a per-task decision, and the workspace

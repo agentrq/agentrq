@@ -448,23 +448,26 @@ type (
 	// CreatedBy: "human" | "agent"
 	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked"
 	Task struct {
-		ID               int64
-		CreatedAt        time.Time
-		UpdatedAt        time.Time
-		UserID           int64
-		WorkspaceID      int64
-		CreatedBy        string
-		Assignee         string
-		Status           string
-		Title            string
-		Body             string
-		Response         string
-		ReplyText        string
-		Attachments      []Attachment
-		Messages         []Message
-		ToolCalls        []ToolCall
-		ToolCallCount    int64
-		CronSchedule     string
+		ID            int64
+		CreatedAt     time.Time
+		UpdatedAt     time.Time
+		UserID        int64
+		WorkspaceID   int64
+		CreatedBy     string
+		Assignee      string
+		Status        string
+		Title         string
+		Body          string
+		Response      string
+		ReplyText     string
+		Attachments   []Attachment
+		Messages      []Message
+		ToolCalls     []ToolCall
+		ToolCallCount int64
+		CronSchedule  string
+		// CronDueAt is when a schedule is next due, or a one-time task's missed
+		// minute, in Unix seconds; zero when not recorded.
+		CronDueAt        int64
 		ParentID         int64
 		SortOrder        float64
 		AllowAllCommands bool
@@ -680,6 +683,7 @@ type (
 		Status       string
 		Assignee     string
 		CronSchedule string
+		CronDueAt    int64
 		CreatedAt    time.Time
 		UpdatedAt    time.Time
 	}

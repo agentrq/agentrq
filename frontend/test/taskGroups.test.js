@@ -40,6 +40,17 @@ describe('buildTaskGroups', () => {
       expect(titled(groups, 'Scheduled').tasks).toEqual([soon, later])
     })
 
+    it('asks about a missed task with when it was missed', () => {
+      const missed = task({ status: 'cron', cronSchedule: '900', missedAt: '100' })
+      const soon = task({ status: 'cron', cronSchedule: '200' })
+
+      const groups = buildTaskGroups([soon, missed], 'scheduled', {
+        nextRunAt: (cronSchedule, missedAt) => nextRunAt(missedAt || cronSchedule),
+      })
+
+      expect(titled(groups, 'Scheduled').tasks).toEqual([missed, soon])
+    })
+
     it('keeps the given order when it cannot tell when they run', () => {
       const a = task({ status: 'cron', cronSchedule: '900' })
       const b = task({ status: 'cron', cronSchedule: '200' })
