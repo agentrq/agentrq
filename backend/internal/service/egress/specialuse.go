@@ -48,6 +48,7 @@ var metadataIPs = []net.IP{
 	net.ParseIP("fd20:ce::254"),       // Google Cloud
 	net.ParseIP("fd00:c1::a9fe:a9fe"), // Oracle Cloud
 	net.ParseIP("fd00:42::42"),        // Scaleway
+	net.ParseIP("fd00:a9fe:a9fe::1"),  // Akamai (Linode)
 	net.ParseIP("100.100.100.200"),    // Alibaba Cloud
 	net.ParseIP("168.63.129.16"),      // Azure, the platform's own; a public address
 }

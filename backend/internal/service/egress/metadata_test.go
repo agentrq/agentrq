@@ -25,6 +25,7 @@ func TestMetadataAddressesAreOutOfReach(t *testing.T) {
 			"fd20:ce::254":         true, // Google Cloud
 			"fd00:c1::a9fe:a9fe":   true, // Oracle Cloud
 			"fd00:42::42":          true, // Scaleway
+			"fd00:a9fe:a9fe::1":    true, // Akamai (Linode)
 			"fe80::a9fe:a9fe":      true, // OpenStack
 			"100.100.100.200":      true, // Alibaba Cloud
 			"168.63.129.16":        true, // Azure
