@@ -112,7 +112,8 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 		Rows:           s.Rows,
 	})
 	if err != nil {
-		if l.Supervisor.Dropped(l.Profile, s.ID) {
+		if l.Supervisor.Dropped(l.Profile, s.ID) || errors.Is(err, supervisor.ErrStoppedWhileStarting) {
+			l.Supervisor.Abandon(s.ID)
 			return // stopped meanwhile, and its server has been told
 		}
 		if errors.Is(err, supervisor.ErrRestarting) {

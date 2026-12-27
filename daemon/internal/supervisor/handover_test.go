@@ -276,3 +276,18 @@ func TestAStopAgainstAClosedNoteIsRefused(t *testing.T) {
 		t.Errorf("Drop after the restart was given up = %v", err)
 	}
 }
+
+// A stop already on its way when a hand-over begins is not undone by it.
+func TestAStopOnItsWayIsLeftOutOfAHandOver(t *testing.T) {
+	s := New((&recordingStarter{}).start, 0, 0)
+	if _, err := s.Start(t.Context(), "work", gatewayRequest(t, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Drop("work", 1); err != nil {
+		t.Fatal(err)
+	}
+	handed, _ := s.HandOver(t.Context(), 5*time.Second)
+	if len(handed) != 1 || handed[0].HandedOver() {
+		t.Errorf("handed over %v", handed)
+	}
+}

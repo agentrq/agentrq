@@ -399,3 +399,105 @@ func TestARestoreRefusedByARestartComesBackAfterIt(t *testing.T) {
 		t.Errorf("Running = %v", got)
 	}
 }
+
+// Between a restart that failed and the agents it stopped being back, no other
+// begins: they would be left out of its note.
+func TestNoRestartBeginsUntilTheStoppedAreBack(t *testing.T) {
+	b := newBackend(t)
+	rig := &restartRig{state: t.TempDir(), err: errors.New("no exec")}
+	h := start(t, b, rig.option)
+	launch(t, b, h, 1)
+
+	err := h.link.Restarter.Now(context.Background())
+	if !errors.Is(err, ErrNotRestarted) {
+		t.Fatalf("Now = %v", err)
+	}
+	if again := h.link.Restarter.Now(context.Background()); !errors.Is(again, supervisor.ErrStarting) {
+		t.Errorf("a restart before they are back = %v", again)
+	}
+	h.link.recoverFrom(err)
+	rig.err = nil
+	if err := h.link.Restarter.Now(context.Background()); err != nil {
+		t.Errorf("a restart once they are back = %v", err)
+	}
+}
+
+// An update that waits for a starting agent outlives the connection that
+// approved it, and ends with the daemon.
+func TestAnUpdateWaitsAsLongAsTheDaemon(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b, (&restartRig{state: t.TempDir()}).option)
+	life, end := context.WithCancel(context.Background())
+	r := h.link.Restarter
+	r.Life, r.Retry = life, time.Millisecond
+	restored := h.link.Supervisor.Restoring()
+
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	claimed := make(chan error, 1)
+	claim := func() {
+		done, err := r.claim(gone, "update")
+		if err == nil {
+			done()
+		}
+		claimed <- err
+	}
+	go claim()
+	time.Sleep(10 * time.Millisecond)
+	restored()
+	if err := <-claimed; err != nil {
+		t.Errorf("claim = %v", err)
+	}
+
+	defer h.link.Supervisor.Restoring()()
+	go claim()
+	end()
+	if err := <-claimed; !errors.Is(err, supervisor.ErrStarting) {
+		t.Errorf("claim as the daemon ends = %v", err)
+	}
+}
+
+// A stop that lands while a restored agent is starting is answered as stopped,
+// and nothing afterwards says it failed.
+func TestAStopWhileARestoreStartsStays(t *testing.T) {
+	b := newBackend(t)
+	spawning, spawn := make(chan struct{}), make(chan struct{})
+	h := start(t, b, (&restartRig{state: t.TempDir()}).option, func(l *Link) {
+		l.Supervisor = supervisor.New(func(context.Context, pty.Spec) (pty.Session, error) {
+			close(spawning)
+			<-spawn
+			return newTTY(), nil
+		}, 0, 0)
+		l.Restarter.Supervisor = l.Supervisor
+	})
+	waitFor(t, func() bool { return len(b.controls(t, wire.OpHello)) == 1 }, "never connected")
+	dir := t.TempDir()
+	if _, _, err := supervisor.WriteMCPConfig(dir, supervisor.MCPEntry{Name: "agentrq-workspace", URL: "https://agentrq.example/mcp/ws"}); err != nil {
+		t.Fatal(err)
+	}
+	h.link.Supervisor.Expect("work", 9)
+	restored := make(chan struct{})
+	go func() {
+		defer close(restored)
+		h.link.bringBack([]restore.Session{{ID: 9, Profile: "work", Kind: "acp-gateway", Dir: dir, Agent: "a", Model: "m", ServerName: "agentrq-workspace"}})
+	}()
+	<-spawning
+	b.send(t, controlFrame(t, wire.OpKillSession, wire.KillSession{SessionID: 9}))
+	waitFor(t, func() bool {
+		sess, err := h.link.Supervisor.Get(9)
+		if err != nil {
+			return false
+		}
+		state, _, _ := sess.State()
+		return state == supervisor.StateKilled
+	}, "the stop never reached it")
+	close(spawn)
+	<-restored
+	waitFor(t, killed(t, b, 9), "the stop was never answered")
+	time.Sleep(50 * time.Millisecond)
+	for _, st := range states(t, b, 9) {
+		if st.State != string(supervisor.StateKilled) {
+			t.Errorf("reported %q: %s", st.State, st.Error)
+		}
+	}
+}

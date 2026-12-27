@@ -831,7 +831,12 @@ func (s *Supervisor) Drop(profile string, id uint64) error {
 		return ErrRestarting
 	}
 	if held {
+		// Said here, under the same lock: a hand-over that begins before the
+		// kill does must leave this one out.
 		sess.handedOver = false
+		if !sess.state.Terminal() {
+			sess.stopAsked = true
+		}
 	}
 	if back {
 		delete(s.returning, id)

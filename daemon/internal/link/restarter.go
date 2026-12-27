@@ -34,6 +34,8 @@ type calledOff struct {
 	sessions []restore.Session
 	stuck    []stuckAgent
 	cause    error
+	// broughtBack is called once the sessions are started again.
+	broughtBack func()
 }
 
 // stuckAgent is one that would not stop, and why.
@@ -94,11 +96,17 @@ type Restarter struct {
 	Grace time.Duration
 	// Retry is the pause before an update tries again; zero is RetryEvery.
 	Retry time.Duration
+	// Life is the daemon's, which an update waits as long as: the connection
+	// that approved it may not last. Nil waits as long as the caller does.
+	Life context.Context
 }
 
 // claim takes the daemon's one restart. An update waits until no agent is
 // starting; a person who asked for a restart is told to ask again.
 func (r *Restarter) claim(ctx context.Context, reason string) (func(), error) {
+	if r.Life != nil {
+		ctx = r.Life
+	}
 	for {
 		done, err := r.Supervisor.BeginRestart()
 		if reason != "update" || !errors.Is(err, supervisor.ErrStarting) {
@@ -135,6 +143,12 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 		// it, and a later restart writes its own.
 		if _, err := restore.Take(r.StateDir, time.Now()); err != nil {
 			r.Log.Warn("could not remove the note of the sessions to start again", "error", err)
+		}
+		// No other restart until those stopped for this one are back: taken
+		// before the claim is given up, and held by whoever brings them back.
+		var off *calledOff
+		if errors.As(failed, &off) {
+			off.broughtBack = r.Supervisor.Restoring()
 		}
 		done()
 	}()

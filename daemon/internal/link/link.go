@@ -523,6 +523,9 @@ func (l *Link) recoverFrom(err error) {
 	if !errors.As(err, &off) {
 		return
 	}
+	if off.broughtBack != nil {
+		defer off.broughtBack()
+	}
 	owed := map[*Link][]restore.Session{}
 	for _, s := range off.sessions {
 		peer := l.peer(s.Profile)
