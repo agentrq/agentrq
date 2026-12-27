@@ -1237,6 +1237,39 @@ describe("an add-on's license, beside the server's own", () => {
     }
   })
 
+  it('shows no key over a save that never reached the server, or that it failed at', async () => {
+    serve({ [`GET ${CONFIGS}`]: [list(smtp, notes({ serverLicensed: true }))], [`PUT ${CONFIGS}/smtp`]: [[null, 502]] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    await type(q(el, 'config-smtp.host'), 'x')
+    await press(el, 'config-save')
+    expect(q(el, 'config-error').textContent).toContain('Failed to save the config')
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+    await press(el, 'config-save')
+    expect(q(el, 'config-error').textContent).toContain('Failed to fetch')
+    await openTab(el, 'notes')
+    expect(q(el, REFUSED)).toBeNull()
+  })
+
+  it('goes by the last license asked for, whichever answer comes last', async () => {
+    serveUnder(COMMERCIAL, { [`GET ${CONFIGS}`]: [list(notes()), list(notes()), list(notes())] })
+    const el = await mount()
+    await openTab(el, 'notes')
+    const answer = fetch
+    const held = []
+    vi.stubGlobal('fetch', vi.fn((url, init) => (url === '/admin/v1/license' ? new Promise((r) => { held.push((l) => r(new Response(JSON.stringify(l), { status: 200 }))) }) : answer(url, init))))
+    await look()
+    await look()
+    held[1]({ edition: 'agplv3', status: 'notNeeded', locked: false })
+    await settle()
+    await nextTick()
+    expect(q(el, 'config-addon-license')).not.toBeNull()
+    held[0](COMMERCIAL)
+    await settle()
+    await nextTick()
+    expect(q(el, 'config-addon-license')).not.toBeNull()
+  })
+
   it('follows a license saved on the page, and keeps a key being typed', async () => {
     const put = `PUT ${CONFIGS}/license`
     const state = serveUnder({ edition: 'agplv3', status: 'notNeeded', locked: false }, {

@@ -128,11 +128,18 @@ const SETUP = '/admin/setup'
 const license = ref(null)
 const licenseProblem = computed(() => ['missing', 'invalid', 'expired', 'otherServer'].includes(license.value?.status))
 
+// The reads of the license, counted: the last asked for, and the one shown.
+let asked = 0
+let shown = 0
+
 // Until an admin has chosen the license, setup comes before every other page.
 async function loadLicense() {
+  const ask = ++asked
   try {
     const now = await fetchAdminLicense()
     if (!now) return // the session has ended, which the page says too
+    if (ask < shown) return // one asked for later has answered already
+    shown = ask
     license.value = now
   } catch {
     return // the page says what went wrong with its own calls

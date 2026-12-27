@@ -503,7 +503,7 @@ async function showRefusal(key) {
   if (error.value.startsWith(CHANGED_MEANWHILE)) {
     conflict.value = key
     if (here) error.value = ''
-  } else if (error.value) showDoubted(error.value)
+  }
   const said = refusal.mark(error.value, key)
   if (said) {
     // Said at its field, and in the bar. A group or a list has no field to say it at.
@@ -613,7 +613,10 @@ useLookAgain(() => {
 async function save(key) {
   const { revision } = blocks.value.find((b) => b.key === key)
   refusal.sending(key)
-  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision))
+  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision).catch((err) => {
+    if (err.status === 422 && !err.message.startsWith(CHANGED_MEANWHILE)) showDoubted(err.message)
+    throw err
+  }))
   if (!saved) return showRefusal(key)
   if (conflict.value === key) conflict.value = ''
   doubted.value = new Set()
