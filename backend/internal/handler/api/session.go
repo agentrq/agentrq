@@ -145,6 +145,9 @@ func (h *handler) listSessions() fiber.Handler {
 
 // killSession asks the daemon to end a session.
 //
+// It answers once the daemon says the agent ended, or why it did not, and for
+// a daemon too old to say once it is asked.
+//
 // The row is not marked killed here. The daemon reports what actually
 // happened, and a row that says "killed" for a process still running would be
 // worse than one that takes a moment to catch up — the kill switch people
@@ -179,9 +182,12 @@ func (h *handler) killSession() fiber.Handler {
 
 		machineID := monoflake.IDFromBase62(rs.Session.MachineID).Int64()
 		h.crud.KeepStopped(ctx, userID, rs.Session)
-		if err := machinectrl.KillSession(h.machineRegistry, machineID, rs.Session.ID); err != nil {
+		if err := machinectrl.Stop(ctx, h.machineRegistry, machineID, rs.Session.ID); err != nil {
 			status, msg := http.StatusBadGateway, err.Error()
+			var still *machinectrl.StillRunningError
 			switch {
+			case errors.As(err, &still):
+				status = http.StatusConflict
 			case errors.Is(err, machinectrl.ErrNoConnections):
 				status = http.StatusServiceUnavailable
 			case errors.Is(err, machinectrl.ErrNotConnected):
@@ -191,8 +197,8 @@ func (h *handler) killSession() fiber.Handler {
 			return c.Send(mapper.FromMessageToHTTPResponse(msg, status))
 		}
 
-		// Counted only once the request is on its way to the machine. A kill
-		// that was refused above never happened, and counting the attempt
+		// Counted only when the stop did not fail. A kill that was refused above
+		// never happened, and counting the attempt
 		// would make the number mean something else.
 		h.crud.RecordSessionKill(ctx, entity.RecordSessionKillRequest{
 			UserID:      userID,

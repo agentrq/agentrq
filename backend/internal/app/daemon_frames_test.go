@@ -162,6 +162,41 @@ func TestSessionFramesReachTheViewers(t *testing.T) {
 	}
 }
 
+// askedConn hands on the id of each request the server waits an answer to.
+type askedConn struct {
+	quietConn
+	ids chan string
+}
+
+func (c askedConn) Send(f wire.Frame) error {
+	if ctl, err := wire.ParseControl(f); err == nil {
+		c.ids <- ctl.ID
+	}
+	return nil
+}
+
+// A daemon's answer to a stop reaches whoever is waiting for it.
+func TestAStopResultReachesTheStop(t *testing.T) {
+	reg := machine.NewRegistry("pod-a")
+	conn := askedConn{ids: make(chan string, 1)}
+	reg.Add(11, conn)
+	reg.SetCapabilities(11, conn, []string{wire.CapabilityStopResult})
+	handle := daemonFrames(machine.NewRelay(reg), &recordedState{}, nil, nil)
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- machine.Stop(context.Background(), reg, 11, monoflake.ID(9).String()) }()
+	f, err := wire.ControlFrame(wire.Control{ID: <-conn.ids, Op: wire.OpStopResult, Body: []byte(`{"sessionId":9}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handle(context.Background(), &machine.Session{}, f); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-stopped; err != nil {
+		t.Errorf("Stop = %v", err)
+	}
+}
+
 func controlFrame(t *testing.T, st wire.SessionState) wire.Frame {
 	t.Helper()
 	b, err := json.Marshal(st)

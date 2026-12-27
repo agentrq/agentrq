@@ -7,7 +7,9 @@ package link
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/internal/restore"
@@ -101,7 +103,22 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 	if grace <= 0 {
 		grace = HandOverGrace
 	}
-	r.Supervisor.HandOver(ctx, grace)
+	if _, stuck := r.Supervisor.HandOver(ctx, grace); len(stuck) > 0 {
+		// An agent that would not stop is not started a second time: there is
+		// no restart, and this process brings the others back.
+		var why []error
+		note.Sessions = slices.DeleteFunc(note.Sessions, func(s restore.Session) bool {
+			err, still := stuck[s.ID]
+			if still {
+				why = append(why, fmt.Errorf("the agent in %s could not be stopped: %w", s.Dir, err))
+			}
+			return still
+		})
+		if err := restore.Write(r.StateDir, note); err != nil {
+			why = append(why, err)
+		}
+		return errors.Join(ErrNotRestarted, errors.Join(why...))
+	}
 
 	if install != nil {
 		if err := install(); err != nil {

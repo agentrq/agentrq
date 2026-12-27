@@ -203,7 +203,7 @@ func forkErrorStatus(kind error) int {
 // launchErrorStatus answers a refused agent launch.
 func launchErrorStatus(kind error) int {
 	switch kind {
-	case entity.ErrLaunchBusy:
+	case entity.ErrLaunchBusy, entity.ErrLaunchStillRunning:
 		return http.StatusConflict
 	case entity.ErrLaunchNoFolder:
 		return http.StatusPreconditionRequired

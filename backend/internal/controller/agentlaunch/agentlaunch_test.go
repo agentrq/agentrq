@@ -216,6 +216,24 @@ func (c *conn) Send(f wire.Frame) error {
 
 func (c *conn) Close() error { return nil }
 
+// stopAnswers is a daemon that says how each kill went: why, or nothing when
+// the agent ended.
+type stopAnswers struct {
+	*conn
+	reg *machinectrl.Registry
+	why string
+}
+
+func (c stopAnswers) Send(f wire.Frame) error {
+	ctl, err := wire.ParseControl(f)
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(wire.StopResult{Error: c.why})
+	go c.reg.Deliver(wire.Control{ID: ctl.ID, Op: wire.OpStopResult, Body: body})
+	return c.conn.Send(f)
+}
+
 func (c *conn) start(t *testing.T) wire.StartSession {
 	t.Helper()
 	if len(c.sent) != 1 || c.sent[0].Op != wire.OpStartSession {
@@ -708,6 +726,36 @@ func TestStop_KillsTheRunningSessionAndCountsIt(t *testing.T) {
 	// Before the sessions are listed, and again once each is asked to stop.
 	if !slices.Equal(crud.forgotten, []string{workspace1 + "/", workspace1 + "/"}) {
 		t.Errorf("forgot %v: one waiting to be started again would be", crud.forgotten)
+	}
+}
+
+// A stop the machine could not carry out is not a stop: the caller reads why,
+// and nothing is counted.
+func TestStop_AnAgentThatWouldNotStopIsNotStopped(t *testing.T) {
+	l, crud, c := launcher()
+	daemon := stopAnswers{conn: c, reg: l.Machines, why: "kill: permission denied"}
+	l.Machines.Add(5, daemon)
+	l.Machines.SetCapabilities(5, daemon, []string{wire.CapabilityStopResult})
+	crud.active = &entity.SessionView{ID: session9, MachineID: machine5, WorkspaceID: workspace1, Kind: "claude-code", Status: "running"}
+
+	session, err := l.Stop(context.Background(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
+	wantRefusal(t, err, entity.ErrLaunchStillRunning, "the agent could not be stopped and is still running: kill: permission denied")
+	if session != nil || len(crud.killed) != 0 {
+		t.Errorf("session = %+v, counted %+v", session, crud.killed)
+	}
+}
+
+func TestStop_AnAnswerNobodyCanReadIsNotAStop(t *testing.T) {
+	l, crud, c := launcher()
+	l.Machines.SetCapabilities(5, c, []string{wire.CapabilityStopResult})
+	crud.active = &entity.SessionView{ID: session9, MachineID: machine5, WorkspaceID: workspace1, Kind: "claude-code", Status: "running"}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	_, err := l.Stop(ctx, StopRequest{UserID: "user-1", WorkspaceID: workspace1})
+	wantRefusal(t, err, entity.ErrLaunchUnreachable, machinectrl.ErrStopUnanswered.Error())
+	if len(crud.killed) != 0 {
+		t.Errorf("counted %+v", crud.killed)
 	}
 }
 

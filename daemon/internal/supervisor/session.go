@@ -5,6 +5,7 @@
 package supervisor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -121,6 +122,9 @@ type Session struct {
 	// cancelPrepare stops a fork's folder being made, for a kill that
 	// arrives meanwhile.
 	cancelPrepare context.CancelFunc
+	// stopAsked marks a session somebody asked to stop: its end counts as a
+	// kill. It is not one until the program has ended.
+	stopAsked bool
 	// endedAt is when this session reached a terminal state, and is zero
 	// until it does. Kept so a finished session can be dropped once nobody
 	// is going to ask about it.
@@ -157,9 +161,14 @@ var (
 	// ErrStoppedWhileStarting means a kill arrived while a fork's folder was
 	// still being made, so the agent was never started.
 	ErrStoppedWhileStarting = errors.New("supervisor: the session was stopped before it started")
+	// ErrStillRunning means a stop did not end the program. The session stays.
+	ErrStillRunning = errors.New("the agent is still running")
+
+	errDidNotEnd = errors.New("it did not end when killed")
 )
 
-// KillGrace is how long a process gets to leave politely.
+// KillGrace is how long a process gets to leave politely, and then how long a
+// kill is given to end it.
 //
 // Long enough for an agent to finish writing a file it had open; short enough
 // that a person killing a runaway session sees something happen.
@@ -177,6 +186,8 @@ const FinishedRetention = 5 * time.Minute
 // Supervisor owns every session on this machine.
 type Supervisor struct {
 	start Starter
+	// killGrace is [KillGrace], or a test's shorter one; zero means KillGrace.
+	killGrace time.Duration
 
 	// Log is where this reports what it decided but was not asked about —
 	// notably a folder whose .mcp.json already named a server, which is left
@@ -586,10 +597,17 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 
 	sess.mu.Lock()
 	sess.tty = tty
+	// Stopped while it was being spawned, when there was no program to end.
+	asked := sess.state == StateKilled
 	sess.state = StateRunning
 	sess.mu.Unlock()
 
 	go s.reap(sess)
+	// One that will not go is kept as running, like any other.
+	if asked && s.Kill(req.ID) == nil {
+		release()
+		return nil, ErrStoppedWhileStarting
+	}
 	return sess, nil
 }
 
@@ -655,9 +673,10 @@ func (s *Supervisor) reap(sess *Session) {
 	code, err := sess.tty.Wait()
 
 	sess.mu.Lock()
-	if sess.state != StateKilled {
-		// A kill is already accounted for by Kill; the exit it caused is the
-		// consequence, not news.
+	if sess.stopAsked {
+		// The exit a stop caused is the consequence, not news.
+		sess.state = StateKilled
+	} else {
 		sess.exitCode = code
 		sess.err = err
 		if err != nil {
@@ -674,13 +693,19 @@ func (s *Supervisor) reap(sess *Session) {
 	close(sess.ended)
 }
 
-// Kill ends a session.
+// Kill ends a session, and returns only once its program has ended or with
+// [ErrStillRunning] and why.
 //
-// Closing the pseudo-terminal first is how a well-behaved process is asked to
-// leave: on Unix it delivers EOF. The kill that follows covers everything
-// else. The whole process group goes, because agents spawn children and
-// leaking them is how a machine fills up.
+// The program is asked first, by a hang-up to its process group, and killed
+// after [KillGrace]. The terminal is closed only once it has gone: until then
+// the session stays listed, watched and able to be typed into, because closing
+// the terminal of a program that stays leaves it running out of everyone's
+// reach.
 func (s *Supervisor) Kill(id uint64) error {
+	return s.kill(id, cmp.Or(s.killGrace, KillGrace))
+}
+
+func (s *Supervisor) kill(id uint64, grace time.Duration) error {
 	s.mu.Lock()
 	sess, ok := s.sessions[id]
 	s.mu.Unlock()
@@ -693,19 +718,74 @@ func (s *Supervisor) Kill(id uint64) error {
 		sess.mu.Unlock()
 		return nil // already gone; killing it again is not an error
 	}
-	sess.state = StateKilled
 	tty := sess.tty
+	if tty == nil {
+		// No program yet: [Supervisor.Start] sees this and keeps none.
+		sess.state = StateKilled
+	} else {
+		sess.stopAsked = true
+	}
 	cancelPrepare := sess.cancelPrepare
 	sess.mu.Unlock()
 
 	if cancelPrepare != nil {
 		cancelPrepare()
 	}
-
 	if tty == nil {
 		return nil
 	}
-	return tty.Close()
+
+	asked := tty.Terminate(false)
+	// A refused hang-up ends nothing, so there is nothing to wait for.
+	if asked != nil || !sess.endsWithin(grace) {
+		forced := tty.Terminate(true)
+		if !sess.endsWithin(grace) {
+			return fmt.Errorf("%w: %w", ErrStillRunning, cmp.Or(forced, asked, errDidNotEnd))
+		}
+	}
+	// What it started and left behind goes too, then the terminal. Neither
+	// failing makes the stop a failure: the program has ended.
+	_ = tty.Terminate(true)
+	_ = tty.Close()
+	return nil
+}
+
+func (sess *Session) endsWithin(d time.Duration) bool {
+	select {
+	case <-sess.ended:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// killAll stops sessions side by side within about wait, and answers with why
+// for each it could not stop.
+func (s *Supervisor) killAll(ctx context.Context, live []*Session, wait time.Duration) map[uint64]error {
+	type result struct {
+		id  uint64
+		err error
+	}
+	results := make(chan result, len(live))
+	failed := make(map[uint64]error, len(live))
+	for _, sess := range live {
+		failed[sess.ID] = ErrStillRunning
+		// Half the wait to leave when asked, half to be killed.
+		go func() { results <- result{sess.ID, s.kill(sess.ID, wait/2)} }()
+	}
+	for range live {
+		select {
+		case r := <-results:
+			if r.err == nil || errors.Is(r.err, ErrNoSuchSession) {
+				delete(failed, r.id)
+			} else {
+				failed[r.id] = r.err
+			}
+		case <-ctx.Done():
+			return failed
+		}
+	}
+	return failed
 }
 
 // Get returns a session, running or finished.
@@ -813,26 +893,18 @@ func (sess *Session) Ended() <-chan struct{} { return sess.ended }
 // exists to prevent, so shutdown stops them on purpose rather than hoping.
 //
 // Bounded, because a shutdown that waits for ever is a machine somebody has to
-// go and find. Whatever has not gone by then is left to the hang-up that
-// follows when this process exits.
+// go and find. It answers with those it stopped; whatever has not gone by then
+// is left to the hang-up that follows when this process exits.
 func (s *Supervisor) StopAll(ctx context.Context, wait time.Duration) []uint64 {
 	live := s.Live()
+	failed := s.killAll(ctx, live, wait)
 	stopped := make([]uint64, 0, len(live))
 	for _, sess := range live {
-		if err := s.Kill(sess.ID); err == nil {
-			stopped = append(stopped, sess.ID)
+		if err, still := failed[sess.ID]; still {
+			s.log().Warn("an agent could not be stopped and may go on running", "session", sess.ID, "dir", sess.Dir, "error", err)
+			continue
 		}
-	}
-
-	deadline := time.After(wait)
-	for _, sess := range live {
-		select {
-		case <-sess.Ended():
-		case <-deadline:
-			return stopped
-		case <-ctx.Done():
-			return stopped
-		}
+		stopped = append(stopped, sess.ID)
 	}
 	return stopped
 }
@@ -848,7 +920,10 @@ func (s *Supervisor) StopAll(ctx context.Context, wait time.Duration) []uint64 {
 //
 // A login is stopped too, but it is not coming back: its end is reported as
 // any other's, or the dialog waiting on it is never told.
-func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) []*Session {
+//
+// A session that could not be stopped is answered with why, keeps its row and
+// its terminal, and must not be started again.
+func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) ([]*Session, map[uint64]error) {
 	live := s.Live()
 	s.mu.Lock()
 	for _, sess := range live {
@@ -862,32 +937,30 @@ func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) []*Sessio
 	}
 	s.mu.Unlock()
 
-	for _, sess := range live {
-		_ = s.Kill(sess.ID)
-	}
-	deadline := time.After(wait)
-	for _, sess := range live {
-		select {
-		case <-sess.Ended():
-		case <-deadline:
-		case <-ctx.Done():
-		}
-	}
+	failed := s.killAll(ctx, live, wait)
 
+	stuck := map[uint64]error{}
 	s.mu.Lock()
 	for _, sess := range live {
-		// Ended, not a terminal state: a kill is terminal the moment it is
-		// asked for, and dropping a process that is still there would leave
-		// it unlisted.
+		// Ended, not asked: dropping a process that is still there would
+		// leave it unlisted.
 		select {
 		case <-sess.Ended():
 			delete(s.sessions, sess.ID)
 			delete(s.profiles, sess.ID)
+			continue
 		default:
+		}
+		if err, still := failed[sess.ID]; still {
+			sess.mu.Lock()
+			sess.handedOver = false
+			sess.mu.Unlock()
+			delete(s.returning, sess.ID)
+			stuck[sess.ID] = err
 		}
 	}
 	s.mu.Unlock()
-	return live
+	return live, stuck
 }
 
 // Expect names a profile's sessions a previous daemon handed over, from its

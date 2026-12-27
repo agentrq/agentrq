@@ -176,7 +176,14 @@ func (m *Merger) stopSession(ctx context.Context, rq entity.MergeForkRequest, s 
 		machine = mr.Machine.Name
 	}
 	m.Crud.RecordStopAsked(ctx, rq.UserID, s.ID)
-	if err := machinectrl.KillSession(m.Machines, monoflake.IDFromBase62(s.MachineID).Int64(), s.ID); err != nil {
+	err := machinectrl.Stop(ctx, m.Machines, monoflake.IDFromBase62(s.MachineID).Int64(), s.ID)
+	var still *machinectrl.StillRunningError
+	switch {
+	case errors.As(err, &still):
+		return entity.NewForkError(entity.ErrForkAgentRunning, "the fork's agent on "+machine+
+			" could not be stopped: "+still.Why)
+	// Unanswered, its end is still waited for below.
+	case err != nil && !errors.Is(err, machinectrl.ErrStopUnanswered):
 		return entity.NewForkError(entity.ErrForkAgentRunning, "the fork's agent is on "+machine+
 			", which is offline — stop it from the machine page or bring the machine back")
 	}

@@ -377,6 +377,9 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		go l.acpGateway(conn, c)
 	case wire.OpSessionLimit:
 		l.sessionLimit(c)
+	case wire.OpKillSession:
+		// Its own goroutine: a program slow to leave takes seconds.
+		go l.stopSession(ctx, conn, c)
 	case wire.OpRemoveForkDir:
 		// Its own goroutine too: git and deleting a whole tree can take a
 		// minute, and every session on the machine rides this socket.
@@ -391,6 +394,25 @@ func (l *Link) handle(ctx context.Context, conn *Conn, c wire.Control) {
 	if err := l.Supervisor.Handle(ctx, l.Profile, c, conn); err != nil {
 		l.Log.Warn("control message failed", "op", string(c.Op), "error", err)
 	}
+}
+
+// stopSession passes a kill to the supervisor, and tells a server that waits
+// for the answer whether the agent ended.
+func (l *Link) stopSession(ctx context.Context, conn *Conn, c wire.Control) {
+	err := l.Supervisor.Handle(ctx, l.Profile, c, conn)
+	if err != nil {
+		l.Log.Warn("could not stop a session", "error", err)
+	}
+	// A server older than the answer sends no id.
+	var req wire.KillSession
+	if c.ID == "" || json.Unmarshal(c.Body, &req) != nil {
+		return
+	}
+	res := wire.StopResult{SessionID: req.SessionID}
+	if err != nil {
+		res.Error = strings.TrimPrefix(err.Error(), supervisor.ErrStillRunning.Error()+": ")
+	}
+	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpStopResult, Body: mustJSON(res)})
 }
 
 // capturingReporter passes state reports through and remembers the last
@@ -538,7 +560,7 @@ func (l *Link) caps() *wire.SessionCaps {
 
 // capabilities is what the hello says this daemon can do.
 func (l *Link) capabilities() []string {
-	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn}
+	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn, wire.CapabilityStopResult}
 	if l.Restarter != nil {
 		caps = append(caps, wire.CapabilityRestart)
 	}
