@@ -11,9 +11,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -479,6 +481,44 @@ func TestTeamOf(t *testing.T) {
 				t.Errorf("%q, %q, %v", team, organisation, err)
 			}
 		})
+	}
+}
+
+func TestRetryAfterIsSlacksRateLimit(t *testing.T) {
+	limited := fmt.Errorf("slack: auth revoke: %w", &slackapi.RateLimitedError{RetryAfter: 30 * time.Second})
+	if wait, ok := RetryAfter(limited); !ok || wait != 30*time.Second {
+		t.Errorf("%v, %v", wait, ok)
+	}
+	for _, err := range []error{nil, errors.New("slack: auth revoke: invalid_auth")} {
+		if wait, ok := RetryAfter(err); ok || wait != 0 {
+			t.Errorf("%v: %v, %v", err, wait, ok)
+		}
+	}
+}
+
+func TestRevokeToken(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer string
+		ok, dead     bool
+	}{
+		{"ended", `{"ok":true,"revoked":true}`, true, false},
+		{"ended already", `{"ok":false,"error":"token_revoked"}`, false, true},
+		{"its account is gone", `{"ok":false,"error":"account_inactive"}`, false, true},
+		{"refused", `{"ok":false,"error":"invalid_auth"}`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.revoke": reply(tc.answer)})
+			err := New(enabledCfg).RevokeToken(context.Background(), "xoxb")
+			if (err == nil) != tc.ok || IsTokenDead(err) != tc.dead {
+				t.Errorf("err = %v, dead %v", err, IsTokenDead(err))
+			}
+			if !slices.Equal(api.methods(), []string{"auth.revoke"}) || api.forms[0].Get("token") != "xoxb" {
+				t.Errorf("called %v with %v", api.methods(), api.forms)
+			}
+		})
+	}
+	if err := New(Config{}).RevokeToken(context.Background(), "xoxb"); err == nil {
+		t.Error("a disabled service called Slack")
 	}
 }
 

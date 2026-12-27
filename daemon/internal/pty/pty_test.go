@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -91,6 +93,12 @@ func helperMain(mode string) int {
 			fmt.Fprintf(&hex, "%02x", b)
 		}
 		fmt.Printf("hex:%s\n", hex.String())
+		return 0
+	case mode == "deaf":
+		// Stands for a program that will not go when its terminal hangs up.
+		signal.Ignore(syscall.SIGHUP)
+		fmt.Print("ready\n")
+		time.Sleep(time.Minute)
 		return 0
 	case mode == "sleep":
 		time.Sleep(time.Minute)

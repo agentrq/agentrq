@@ -348,6 +348,9 @@ func TestConnectWorkspaceNeverTakesAnotherAccountsChannel(t *testing.T) {
 				claims = append(claims, l)
 				return tc.claims[len(claims)-1], nil
 			})
+		if tc.link.AccessToken != "" { // the token it moved from
+			f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
+		}
 		if err := f.controller().ConnectWorkspace(context.Background(), connect42); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
