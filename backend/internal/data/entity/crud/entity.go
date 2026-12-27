@@ -3714,6 +3714,9 @@ const (
 	// ErrSlackConnectOtherTeam is Slack added to a team that cannot see the
 	// channel a connected workspace has.
 	ErrSlackConnectOtherTeam err = "Slack was added to another Slack workspace, where AgentRQ cannot see this channel, so nothing changed. To move there, disconnect the channel first, then choose Add to Slack."
+	// ErrSlackConnectOtherBot is another Slack app's bot, added to the same
+	// team, that cannot see the channel a connected workspace has.
+	ErrSlackConnectOtherBot err = "The Slack app added now cannot see this channel, so nothing changed. Invite it to the channel, or disconnect the channel first, then choose Add to Slack."
 	// ErrSlackConnectFailed is Slack refusing, or not answering.
 	ErrSlackConnectFailed err = "Slack did not finish the connection. Choose Add to Slack to try again."
 )

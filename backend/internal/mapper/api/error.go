@@ -179,6 +179,9 @@ func FromErrorToStatus(err error) (int, string) {
 		// Without the cause, which is Slack's own.
 		code = http.StatusConflict
 		msg = entity.ErrSlackConnectOtherTeam.Error()
+	} else if errors.Is(err, entity.ErrSlackConnectOtherBot) {
+		code = http.StatusConflict
+		msg = entity.ErrSlackConnectOtherBot.Error()
 	} else if errors.Is(err, entity.ErrSlackConnectExpired) {
 		// Without the cause, which is the token's own.
 		code = http.StatusUnprocessableEntity

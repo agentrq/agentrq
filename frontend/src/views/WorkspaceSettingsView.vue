@@ -389,7 +389,7 @@
                       </div>
                       <div v-if="slackConfig && slackConfig.installed" class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
                         <!-- Connecting again keeps the channel, and allows what the app has asked for since. -->
-                        <a v-if="decodeURIComponent(slackConfig.authUrl).includes('files:read')" :href="slackConfig.authUrl" data-test="slack-connect-again" @click.exact.prevent="connectSlack"
+                        <a v-if="decodeURIComponent(slackConfig.authUrl).includes('files:read')" :href="slackConfig.authUrl" data-test="slack-connect-again" @click.exact.prevent="connectSlack({ files: true })"
                            :class="['whitespace-nowrap text-center', SECONDARY_BUTTON]">
                           Add to Slack again
                         </a>
@@ -447,7 +447,7 @@
                         </div>
                         
                         <div class="shrink-0">
-                          <a :href="slackConfig.authUrl" data-test="slack-connect" @click.exact.prevent="connectSlack"
+                          <a :href="slackConfig.authUrl" data-test="slack-connect" @click.exact.prevent="connectSlack()"
                              class="inline-flex items-center gap-3 px-6 py-3 bg-[#4A154B] hover:bg-[#3B113B] text-white rounded-sm font-bold text-xs uppercase tracking-widest transition-all transform active:scale-95">
                             <svg class="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 127 127">
                               <path d="M27.2 80c0 7.3-5.9 13.2-13.2 13.2C6.7 93.2.8 87.3.8 80c0-7.3 5.9-13.2 13.2-13.2h13.2V80zm6.6 0c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V80zM47 27.2c-7.3 0-13.2-5.9-13.2-13.2C33.8 6.7 39.7.8 47 .8c7.3 0 13.2 5.9 13.2 13.2V27.2H47zm0 6.6c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H14c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33zM99.8 47c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H99.8V47zm-6.6 0c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V14c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33zM80 99.8c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V99.8H80zm0-6.6c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H80z"/>
@@ -908,11 +908,18 @@ async function handleLinkSlack() {
 }
 
 // The link is good for a while from when it was read, and once: a fresh one is
-// read at the click, for a page that has been open longer.
-async function connectSlack() {
+// read at the click, for a page that has been open longer. Adding Slack again
+// to read files goes nowhere when the fresh one does not ask for that.
+async function connectSlack({ files = false } = {}) {
   try {
     const { slack } = (await getWorkspace(workspaceId.value)).workspace;
-    if (slack?.authUrl) return window.location.assign(slack.authUrl);
+    if (slack?.authUrl) {
+      if (files && !decodeURIComponent(slack.authUrl).includes('files:read')) {
+        notifyError('This server cannot ask Slack to read files right now. Try again in a few minutes.');
+        return;
+      }
+      return window.location.assign(slack.authUrl);
+    }
     // Switched off since the page was read.
     await slackChanged();
     notifyError('Slack is not available on this server right now.');
