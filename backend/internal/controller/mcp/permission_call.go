@@ -41,6 +41,9 @@ type permissionCall struct {
 	// a call without a card, whose close says so.
 	closings   int
 	answeredAt time.Time // when answer was given
+	// tried is the answeredAt of an answer its card may say although nobody has
+	// it: the write was reported as failed, or could not be taken back.
+	tried time.Time
 	// unsaved says that its allow could not be written on its card: it did not
 	// go out.
 	unsaved bool
@@ -592,13 +595,7 @@ func (ps *WorkspaceServer) giveKept(ctx context.Context, call *permissionCall) e
 		return err
 	}
 	answer := call.answer
-	recovery.Go("mcp: giving an answer again", func() {
-		for wait := sayAgain; wait < 32*sayAgain; wait *= 2 {
-			if time.Sleep(wait); !ps.unsavedStill(call, answer) {
-				return
-			}
-		}
-	})
+	ps.tryAgain("mcp: giving an answer again", func() bool { return !ps.unsavedStill(call, answer) })
 	return err
 }
 
@@ -711,8 +708,11 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 		return lost, true
 	}
 	update := map[string]any{"status": call.answer.Behavior}
-	if call.marked { // with an answer before this one
+	if call.marked || !call.tried.IsZero() { // with an answer before this one
 		maps.Copy(update, byNobody)
+	}
+	if !call.answeredAt.IsZero() {
+		update[messageMetadataAnswered] = call.answeredAt
 	}
 	if lost != "" {
 		update[messageMetadataClosed] = lost
@@ -723,7 +723,6 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 	}
 	if held && lost == "" { // nobody takes the mark off one refused already
 		update[messageMetadataHeld] = true
-		update[messageMetadataAnswered] = call.answeredAt
 	}
 	if call.answer.DecidedBy != "" { // absent says that the user decided
 		update["decidedBy"] = call.answer.DecidedBy
@@ -737,7 +736,7 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 	var closed *entity.TaskClosedError
 	switch {
 	case err == nil:
-		call.marked = true
+		call.marked, call.tried = true, time.Time{}
 		return lost, true
 	case !allows:
 		return lost, true // a no needs nobody's leave
@@ -746,7 +745,7 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 	case errors.Is(err, entity.ErrNotFound):
 		lost = "deleted"
 	default:
-		call.unsaved = true
+		call.unsaved, call.tried = true, call.answeredAt
 		return "", false
 	}
 	call.answer, call.stopped = entity.PermissionVerdict{Behavior: "deny"}, lost == taskMovedAway
@@ -761,11 +760,45 @@ func (ps *WorkspaceServer) takeBack(ctx context.Context, call *permissionCall) {
 	if !call.marked {
 		return
 	}
+	call.marked = false
+	if !ps.waitsAgain(ctx, call) {
+		call.tried = call.answeredAt
+		ps.takeBackLater(call)
+	}
+}
+
+// waitsAgain writes a call's card as waiting, and is false for a write to try
+// again. One that its task closed stays so.
+func (ps *WorkspaceServer) waitsAgain(ctx context.Context, call *permissionCall) bool {
 	taskID, cardID := ps.cardPlace(call)
 	update := map[string]any{"status": "pending", messageMetadataHeld: nil, messageMetadataAnswered: nil}
 	maps.Copy(update, byNobody)
-	_ = ps.patchMessage(ctx, taskID, cardID, update)
-	call.marked = false
+	return written(ps.patchMessage(ctx, taskID, cardID, update))
+}
+
+// takeBackLater has the card of a call wait again once the database can be
+// reached, if it says the answer tried: else nobody can press its buttons, and
+// its agent waits. An answer given meanwhile ends it.
+func (ps *WorkspaceServer) takeBackLater(call *permissionCall) {
+	tried := call.tried
+	ps.tryAgain("mcp: taking an answer back", func() bool {
+		call.lock(nil)
+		defer call.unlock()
+		if call.end != callOpen || !call.tried.Equal(tried) {
+			return true
+		}
+		taskID, cardID := ps.cardPlace(call)
+		t, err := ps.getTask(context.Background(), taskID)
+		if err != nil && !errors.Is(err, entity.ErrNotFound) {
+			return false
+		}
+		i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
+		if i >= 0 && cardOf(t.Messages[i]).AnsweredAt.Equal(tried) && !ps.waitsAgain(context.Background(), call) {
+			return false
+		}
+		call.tried = time.Time{}
+		return true
+	})
 }
 
 // hand gives an answer to the connection waiting for it, or to the one the call
@@ -839,6 +872,9 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 	err := ps.giveAnswer(ctx, call)
 	if errors.Is(err, errAnswerNotSaved) {
 		call.answer = entity.PermissionVerdict{} // the person may answer again
+		if !call.tried.IsZero() {
+			ps.takeBackLater(call)
+		}
 		if call.row != 0 {
 			ps.markRow(ctx, call.row, "pending")
 		}
@@ -934,8 +970,8 @@ func (ps *WorkspaceServer) settleFromCard(ctx context.Context, call *permissionC
 		ps.refuseCall(ctx, call)
 		return c.TaskClosed, true
 	}
-	if c.Status == "" || c.Status == "pending" {
-		return "", false
+	if c.Status == "" || c.Status == "pending" || !call.tried.IsZero() && c.AnsweredAt.Equal(call.tried) {
+		return "", false // waiting, or with an answer from here that nobody has
 	}
 	ps.endCall(call, callClosed)
 	return "", true

@@ -540,14 +540,31 @@ func (ps *WorkspaceServer) sayTold(ctx context.Context, v *unheardVerdict, refus
 		return
 	}
 	// Left as it is, closing the task would take back what the agent has.
-	recovery.Go("mcp: saying what an agent was told", func() {
-		for wait := sayAgain; wait < 32*sayAgain; wait *= 2 {
-			if time.Sleep(wait); ps.toldOnCard(ctx, v, update) {
+	ps.tryAgain("mcp: saying what an agent was told", func() bool { return ps.toldOnCard(ctx, v, update) })
+}
+
+// tryAgain has try run until it is true, for about an hour: a database may be
+// away for longer than a moment, and what waits for it has nobody else.
+func (ps *WorkspaceServer) tryAgain(what string, try func() bool) {
+	wait, most := sayAgain, 30*sayAgain
+	recovery.Go(what, func() {
+		for range sayTries {
+			select {
+			case <-ps.stopping:
+				return
+			case <-time.After(wait):
+			}
+			if try() {
 				return
 			}
+			wait = min(2*wait, most)
 		}
 	})
 }
+
+// sayTries is how often what failed is tried again, half a minute apart after
+// the first few.
+const sayTries = 125
 
 // sayAgain is how long after a write of a card that failed the next one is, each
 // time twice as long.
@@ -555,7 +572,12 @@ var sayAgain = time.Second
 
 // toldOnCard writes update on a card, and is false for a write to try again.
 func (ps *WorkspaceServer) toldOnCard(ctx context.Context, v *unheardVerdict, update map[string]any) bool {
-	err := ps.patchMessage(context.WithoutCancel(ctx), v.taskID, v.cardID, update)
+	return written(ps.patchMessage(context.WithoutCancel(ctx), v.taskID, v.cardID, update))
+}
+
+// written is whether the write of a card ended in err for good: done, or
+// refused as its task closed it or it is gone.
+func written(err error) bool {
 	var closed *entity.TaskClosedError
 	return err == nil || errors.Is(err, entity.ErrNotFound) || errors.As(err, &closed)
 }
