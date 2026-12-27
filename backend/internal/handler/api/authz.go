@@ -245,6 +245,11 @@ func (h *handler) addAddOnRoutes(app *fiber.App, routes []AddOnRoutes) error {
 			return fmt.Errorf("add-on %s: the route %s %s is taken, and naming it %q would rename it: use another path", r.AddOn, route.Method, route.Path, route.Name)
 		}
 		for _, route := range added {
+			// Never reached there: what is under it and needs no sign-in is all
+			// that is answered.
+			if underPublic(route.Path) {
+				return fmt.Errorf("add-on %s: the route %s %s is under %s, which is for Parts.PublicRoutes: use another path", r.AddOn, route.Method, route.Path, _publicPath)
+			}
 			if route.Name == "" {
 				return fmt.Errorf("add-on %s: the route %s %s has no name: name it by its scope, as in .Name(\"project:read\")", r.AddOn, route.Method, route.Path)
 			}

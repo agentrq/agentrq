@@ -422,7 +422,9 @@ PublicRoutes: func(r fiber.Router) { // under /api/v1/public/addons/notes
 - `h.Audit(c, action)` names an outside service, and no user.
 - With the add-on off, its paths are not found (404).
 - In cluster mode any instance may answer, whichever account the request is
-  about: keep nothing in memory that only one instance would know.
+  about: keep nothing in memory that only one instance would know, and make a
+  task with `CreateTask`, not `PostTask`, which offers it to the agent from the
+  instance it runs on. A signed-in route under `/public` stops the start.
 - Describe it in the add-on's `openapi.yaml` with `security: []`.
 
 ### The config page

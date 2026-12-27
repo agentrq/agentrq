@@ -399,7 +399,9 @@ type Parts struct {
 	// encoded one with 415, and the server's rate limits count the request
 	// as any other. Its audit lines name an outside service. With the add-on
 	// off, the path is not found. In cluster mode any instance may answer,
-	// whichever account the request is about.
+	// whichever account the request is about: make a task with
+	// Host.CreateTask here, not Host.PostTask, which offers it to the agent
+	// from the instance it runs on.
 	PublicRoutes func(r fiber.Router)
 	// AdminRoutes registers routes for the add-on's pages of the admin pages,
 	// on a router at /admin/v1/addons/<Name> that only a signed-in admin

@@ -132,6 +132,10 @@ func TestAPublicRouteLimitsItsBody(t *testing.T) {
 	if w := sendPublic(s, "POST", publicBase+"/events", "not really gzip", "Content-Encoding", "gzip"); w.Code != http.StatusUnsupportedMediaType || w.Header().Get("X-Length") != "" {
 		t.Errorf("an encoded body: %d %s", w.Code, w.Body)
 	}
+	// Every line of it counts, not the first alone.
+	if w := sendPublic(s, "POST", publicBase+"/events", "not really gzip", "Content-Encoding", "identity", "Content-Encoding", "gzip"); w.Code != http.StatusUnsupportedMediaType || w.Header().Get("X-Length") != "" {
+		t.Errorf("a second encoding: %d %s", w.Code, w.Body)
+	}
 	if w := sendPublic(s, "POST", publicBase+"/events", "plain", "Content-Encoding", "identity"); w.Code != http.StatusOK || w.Body.String() != "plain" {
 		t.Errorf("an identity body: %d %s", w.Code, w.Body)
 	}

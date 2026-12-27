@@ -37,15 +37,27 @@ func (h *handler) registerAddOnPublicRoutes(routes []AddOnRoutes) {
 	})
 }
 
+// underPublic is whether a route's path, the base path included, is the public
+// one or under it, as Fiber matches it: in any letter case.
+func underPublic(path string) bool {
+	path = strings.ToLower(path) + "/"
+	return strings.HasPrefix(path, _routeBasePath+_publicPath+"/")
+}
+
 // publicRequest hands a public route a request with nothing of a session, its
 // body as it was sent and no larger than _maxPublicBody.
 func publicRequest(c fiber.Ctx) error {
 	c.Request().Header.DelAllCookies()
 	c.Locals(_localAuditActor, audit.ActorService)
-	// Unpacked, an encoded body could pass the limit many times over.
-	if enc := c.Get(fiber.HeaderContentEncoding); enc != "" && !strings.EqualFold(enc, "identity") {
-		return publicRefusal(c, fiber.StatusUnsupportedMediaType, "send the body unencoded")
+	// Unpacked, an encoded body could pass the limit many times over. Every
+	// line of the header is read, as c.Body reads them all, and it is then
+	// removed, so that c.Body answers what was sent.
+	for _, enc := range c.Request().Header.PeekAll(fiber.HeaderContentEncoding) {
+		if len(enc) != 0 && !strings.EqualFold(string(enc), "identity") {
+			return publicRefusal(c, fiber.StatusUnsupportedMediaType, "send the body unencoded")
+		}
 	}
+	c.Request().Header.Del(fiber.HeaderContentEncoding)
 	if len(c.Request().Body()) > _maxPublicBody {
 		return publicRefusal(c, fiber.StatusRequestEntityTooLarge, "request body too large")
 	}
