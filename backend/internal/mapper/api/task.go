@@ -173,6 +173,7 @@ func FromListTasksResponseEntityToTaskListMCPResponse(rs *entity.ListTasksRespon
 			LastMessageBy: states[i].LastMessageBy,
 			AwaitingReply: states[i].AwaitingReply,
 			CronSchedule:  t.CronSchedule,
+			MissedAt:      t.MissedAt,
 		}
 		if !states[i].LastMessageAt.IsZero() {
 			tasks[i].LastMessageAt = &states[i].LastMessageAt
@@ -378,6 +379,7 @@ func FromGetTaskOverviewResponseEntityToHTTPResponse(rs *entity.GetTaskOverviewR
 				Status:       t.Status,
 				Assignee:     t.Assignee,
 				CronSchedule: t.CronSchedule,
+				MissedAt:     t.MissedAt,
 				CreatedAt:    t.CreatedAt,
 				UpdatedAt:    t.UpdatedAt,
 			}
@@ -720,6 +722,7 @@ func FromEntityTaskToView(t entity.Task) view.Task {
 		ToolCalls:        fromEntityToolCallsToView(t.ToolCalls),
 		ToolCallCount:    t.ToolCallCount,
 		CronSchedule:     t.CronSchedule,
+		MissedAt:         t.MissedAt,
 		SortOrder:        t.SortOrder,
 		AllowAllCommands: t.AllowAllCommands,
 		ClearContext:     t.ClearContext,

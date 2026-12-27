@@ -68,17 +68,57 @@ func TestValidateCronSyntax_AllowsSubHourlySchedules(t *testing.T) {
 	}
 }
 
-// Only a fixed day and month run once; each other schedule makes a task a run.
+// A schedule runs once only when it names one minute of one date; every other
+// shape comes round again, and makes a task a run.
 func TestOneTimeAndRepeats(t *testing.T) {
-	for schedule, want := range map[string]struct{ once, repeats bool }{
-		"":             {false, false},
-		"30 14 25 4 *": {true, false},
-		"0 9 * 6 *":    {false, true},
-		"0 9 1 * *":    {false, true},
-		"0 9 * * 1":    {false, true},
+	once, repeats := "once", "repeats"
+	for schedule, want := range map[string]string{
+		"30 14 25 4 *":  once,
+		"5 9 1 JAN *":   once,
+		"5 9 1 jan *":   once,
+		"05 09 01 04 *": once,
+		"0 9 1 1 ?":     once,
+		// The next 29 February, once.
+		"0 9 29 2 *": once,
+
+		"0 9 * 6 *":   repeats,
+		"0 9 1 * *":   repeats,
+		"0 9 * * 1":   repeats,
+		"0 9 * * MON": repeats,
+		// Steps, lists and ranges of a month or a day.
+		"0 9 1 */3 *":      repeats,
+		"0 9 1 1/3 *":      repeats,
+		"0 9 1 1,4,7,10 *": repeats,
+		"0 9 1 1-3 *":      repeats,
+		"0 9 1 JAN-MAR *":  repeats,
+		"0 9 1 JAN,APR *":  repeats,
+		"0 9 */5 1 *":      repeats,
+		"0 9 1,15 1 *":     repeats,
+		"0 9 1-7 1 *":      repeats,
+		"0 9 ? 1 *":        repeats,
+		// Both day fields: either day runs it.
+		"0 9 1 1 MON": repeats,
+		"0 9 1 1 1":   repeats,
+		// More than one minute of the date.
+		"0 */2 1 1 *":  repeats,
+		"0 9,17 1 1 *": repeats,
+		"*/15 9 1 1 *": repeats,
+		"* 9 1 1 *":    repeats,
+		"0 * 1 1 *":    repeats,
 	} {
-		if once, repeats := OneTime(schedule), Repeats(schedule); once != want.once || repeats != want.repeats {
-			t.Errorf("%q: once %v, repeats %v; want %+v", schedule, once, repeats, want)
+		if err := ValidateCronSyntax(schedule); err != nil {
+			t.Errorf("%q: %v", schedule, err)
 		}
+		if OneTime(schedule) != (want == once) || Repeats(schedule) != (want == repeats) {
+			t.Errorf("%q: once %v, repeats %v; want it %s", schedule, OneTime(schedule), Repeats(schedule), want)
+		}
+	}
+	for _, none := range []string{"", "0 9 1 1", "nonsense"} {
+		if OneTime(none) {
+			t.Errorf("%q is taken to run once", none)
+		}
+	}
+	if Repeats("") {
+		t.Error("no schedule repeats")
 	}
 }

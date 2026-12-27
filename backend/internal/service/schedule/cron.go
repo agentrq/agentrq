@@ -6,16 +6,17 @@ package schedule
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/robfig/cron/v3"
 )
 
 // ValidateCronSyntax validates a standard 5-field cron schedule.
 func ValidateCronSyntax(schedule string) error {
-	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-	if _, err := parser.Parse(schedule); err != nil {
+	if _, err := Parse(schedule); err != nil {
 		return fmt.Errorf("invalid cron schedule: %w", err)
 	}
 	return nil
@@ -46,15 +47,68 @@ func ValidateCronGranularity(schedule string) error {
 	return ValidateCronSyntax(schedule)
 }
 
-// OneTime reports whether a 5-field schedule runs once: only when BOTH
-// day-of-month and month are fixed (e.g. "0 9 1 1 *"), matching the frontend
-// contract (useCron.js and the task-form generators). A fixed month with a
-// wildcard day-of-month (e.g. "0 9 * 6 *", every day in June) repeats.
-func OneTime(schedule string) bool {
-	parts := strings.Fields(schedule)
-	return len(parts) == 5 && parts[2] != "*" && parts[3] != "*"
+// Parse reads a 5-field schedule as the scheduler runs it: in UTC, unless it
+// names a time zone of its own.
+func Parse(spec string) (cron.Schedule, error) {
+	return cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow).Parse(spec)
 }
+
+// OneTime reports whether a schedule runs once: it names one minute of one
+// date, that is a single minute, hour, day and month and any day of the week,
+// as "0 9 1 1 *" does. A step, list or range in any of them comes round again,
+// and so does a day of the week beside the date, which cron reads as "either".
+// useCron.js holds the pages to the same rule.
+func OneTime(schedule string) bool {
+	f := strings.Fields(schedule)
+	if len(f) != 5 || (f[4] != "*" && f[4] != "?") {
+		return false
+	}
+	for _, v := range f[:3] {
+		if _, err := strconv.Atoi(v); err != nil {
+			return false
+		}
+	}
+	_, err := strconv.Atoi(f[3])
+	return err == nil || slices.Contains(monthNames, strings.ToLower(f[3]))
+}
+
+var monthNames = []string{"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"}
 
 // Repeats reports whether schedule makes a task of each run; no schedule, and
 // one that runs once, as the task itself, do not.
 func Repeats(schedule string) bool { return schedule != "" && !OneTime(schedule) }
+
+// CatchUp is how late a one-time schedule still starts, when no server ran at
+// its minute. Later than this it is missed.
+const CatchUp = 24 * time.Hour
+
+// Due is the first minute at or after t's that s is due, zero when none is.
+func Due(s cron.Schedule, t time.Time) time.Time {
+	return s.Next(t.UTC().Truncate(time.Minute).Add(-time.Second))
+}
+
+// DueAt is Due for spec as Unix seconds, and 0 when it is never due.
+func DueAt(spec string, t time.Time) int64 {
+	s, err := Parse(spec)
+	if err != nil {
+		return 0
+	}
+	if due := Due(s, t); !due.IsZero() {
+		return due.Unix()
+	}
+	return 0
+}
+
+// Missed is when a one-time task that was never started was due, or nil: it is
+// still a schedule, and dueAt, its due minute in Unix seconds, is more than
+// CatchUp before now.
+func Missed(status, spec string, dueAt int64, now time.Time) *time.Time {
+	if status != "cron" || dueAt == 0 || !OneTime(spec) {
+		return nil
+	}
+	due := time.Unix(dueAt, 0).UTC()
+	if now.Sub(due) <= CatchUp {
+		return nil
+	}
+	return &due
+}

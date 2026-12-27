@@ -67,7 +67,12 @@ type (
 		ToolCallCount int64 `gorm:"-"`
 
 		CronSchedule string `gorm:"type:varchar(64)"`
-		ParentID     int64  `gorm:"index:idx_tasks_parent_id;uniqueIndex:idx_tasks_cron_run,priority:1,where:parent_id <> 0"`
+		// CronDueAt is, for a schedule, the minute it is next due, in Unix
+		// seconds, or the one a one-time task missed; zero until a server has
+		// recorded it. Only the scheduler writes it, apart from updated_at, and
+		// a change of the schedule clears it.
+		CronDueAt int64 `gorm:"not null;default:0"`
+		ParentID  int64 `gorm:"index:idx_tasks_parent_id;uniqueIndex:idx_tasks_cron_run,priority:1,where:parent_id <> 0"`
 		// Never `type:real`: on Postgres that is a 4-byte float, which rounds a
 		// Unix-seconds order to 128 s and puts a dragged card back where it was.
 		SortOrder        float64 `gorm:"default:0"`
