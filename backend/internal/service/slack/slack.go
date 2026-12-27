@@ -373,6 +373,12 @@ func IsTokenDead(err error) bool {
 	return err != nil && (strings.Contains(err.Error(), "token_revoked") || strings.Contains(err.Error(), "account_inactive"))
 }
 
+// IsMissingScope reports whether err is Slack refusing what the app was not
+// given the permission for.
+func IsMissingScope(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "missing_scope")
+}
+
 // RetryAfter is how long Slack asks to wait, when err is its rate limit.
 func RetryAfter(err error) (time.Duration, bool) {
 	var limited *slackapi.RateLimitedError

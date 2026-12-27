@@ -30,7 +30,10 @@ func orgInstall(t *testing.T) model.SlackWorkspaceLink {
 	return l
 }
 
-var errAsk = errors.New("slack unavailable")
+var (
+	errAsk          = errors.New("slack unavailable")
+	errMissingScope = errors.New("slack: conversation info of C1: missing_scope")
+)
 
 // sideCases are the people who may press and answer, and those who may not.
 // shared is whether the channel is shared with another organisation.
@@ -164,6 +167,7 @@ func TestOwnSideAsksWhetherTheChannelIsShared(t *testing.T) {
 		{"not shared", false, nil, ""},
 		{"shared", true, nil, otherSide},
 		{"Slack cannot say", false, errAsk, unchecked},
+		{"a channel it may not read", false, errMissingScope, unreadable},
 	} {
 		f := newFlowFixture(t)
 		f.slack.sharedOutside, f.slack.sharedOutsideErr = tc.shared, tc.err
@@ -203,6 +207,22 @@ func TestOwnSideLearnsTheLinksTeam(t *testing.T) {
 		if got := f.controller().sideRefusal(context.Background(), unknown(t, tc.link), "xoxb", "C1", "T7", new(true)); got != tc.want {
 			t.Errorf("%s: %q", tc.name, got)
 		}
+	}
+}
+
+// A public channel linked by hand cannot be read: a link that does not know
+// its team yet learns it first, or its own people would be refused for good.
+func TestOwnSideLearnsTheTeamBeforeReadingTheChannel(t *testing.T) {
+	f := newFlowFixture(t)
+	f.slack.team, f.slack.sharedOutsideErr = "T7", errMissingScope
+	f.repo.EXPECT().SetSlackWorkspaceTeam(gomock.Any(), int64(42), "T7", "T7").Return(nil)
+	l := teamLink(t, 42, "")
+	l.EnterpriseID = nil
+	if got := f.controller().sideRefusal(context.Background(), l, "xoxb", "C1", "T7", nil); got != "" {
+		t.Errorf("refused: %q", got)
+	}
+	if slices.Contains(f.slack.sideAsked, "info C1") {
+		t.Errorf("asked %v", f.slack.sideAsked)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
+	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -175,6 +176,10 @@ const otherSide = "Only people of the company that connected AgentRQ can answer 
 // they are of.
 const unchecked = "AgentRQ could not check which company you belong to, so nothing was done. Please try again."
 
+// unreadable is what somebody is told when the channel is one AgentRQ may not
+// read, such as a public one linked by hand: trying again would not help.
+const unreadable = "AgentRQ may not read this channel, so it cannot tell who is from outside your company, and nothing was done. Answer in AgentRQ, or link a private channel."
+
 // sideDeadline bounds asking Slack which side a person is of.
 const sideDeadline = 5 * time.Second
 
@@ -188,6 +193,15 @@ func (c *controller) ownSide(ctx context.Context, link model.SlackWorkspaceLink,
 	}
 	ctx, cancel := context.WithTimeout(ctx, sideDeadline)
 	defer cancel()
+	// A link saved without its team or organisation: its own token says. Before
+	// the channel is read, which may be refused.
+	var learnErr error
+	if team != "" && (link.TeamID == "" || link.EnterpriseID == nil) {
+		learnErr = c.learnTeam(ctx, &link)
+		if team == link.TeamID {
+			return true, nil
+		}
+	}
 	// An organisation-wide install is linked by the organisation's id, and its
 	// people are of its workspaces: they may act whatever the channel is.
 	var listErr error
@@ -205,22 +219,14 @@ func (c *controller) ownSide(ctx context.Context, link model.SlackWorkspaceLink,
 	if shared == nil {
 		is, err := c.slack.SharedOutside(ctx, token, channelID)
 		if err != nil {
-			return false, err
+			return false, errors.Join(learnErr, err)
 		}
 		shared = &is
 	}
 	if !*shared {
 		return true, nil
 	}
-	// A link saved without its team or organisation: its own token says.
-	if team != "" && (link.TeamID == "" || link.EnterpriseID == nil) {
-		if err := c.learnTeam(ctx, &link); err != nil {
-			return false, err
-		}
-		may := team == link.TeamID || ofOrganisation()
-		return may, listErr
-	}
-	return false, listErr
+	return false, errors.Join(learnErr, listErr)
 }
 
 // sideRefusal is what a person who may not act is told, "" for one who may.
@@ -231,6 +237,9 @@ func (c *controller) sideRefusal(ctx context.Context, link model.SlackWorkspaceL
 		return ""
 	case err != nil:
 		zlog.Warn().Err(err).Int64("workspaceID", link.WorkspaceID).Msg("[slack] could not tell which side a person is of")
+		if slacksvc.IsMissingScope(err) {
+			return unreadable
+		}
 		return unchecked
 	}
 	return otherSide

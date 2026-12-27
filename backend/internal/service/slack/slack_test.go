@@ -789,3 +789,15 @@ func TestADisabledServiceAsksNothingOfAPersonsSide(t *testing.T) {
 		}
 	}
 }
+
+func TestIsMissingScope(t *testing.T) {
+	for err, want := range map[error]bool{
+		nil:                                    false,
+		errors.New("slack: channel_not_found"): false,
+		errors.New("slack: missing_scope"):     true,
+	} {
+		if got := IsMissingScope(err); got != want {
+			t.Errorf("%v: %v", err, got)
+		}
+	}
+}

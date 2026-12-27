@@ -5,12 +5,8 @@
   for a link whose `TeamID` the signed request names (`controller/slack/teams.go`).
   A new way in from Slack must pass its teams too.
 - **In a channel shared with another organisation only the connected side
-  answers and approves** (`ownSide`): the person's workspace (`user.team_id` on
-  a press, `user_team` on a mention; not `team`, which is where the app is)
-  must be the link's, or one of its organisation for an organisation-wide
-  install. What cannot be told is refused. A press carries no shared flag, and
-  the channel is read with `groups:read`, so only a private one can be read. A
-  new way to act from Slack goes through it too.
+  answers and approves** (`ownSide`; the person's `user.team_id` or
+  `user_team`, never `team`): a new way to act from Slack goes through it.
 - **An organisation-wide install has no team**: its link stores the
   organisation's id as `TeamID`, and requests carry both ids. Matching the
   team alone locks these installs out.
