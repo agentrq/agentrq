@@ -26,7 +26,7 @@ const noAnswerAfter = 10 * time.Minute
 const quietGap = 2 * time.Minute
 
 // quietAgent is a workspace's agent that does not answer: its session, since
-// when, and the ongoing tasks it is on.
+// when, and the ongoing tasks it is on, the one updated last first.
 type quietAgent struct {
 	session int64
 	since   time.Time
@@ -49,7 +49,8 @@ func (c *controller) noAnswer(ctx context.Context, uid int64, turns []entity.Age
 	var ids []int64
 	for _, s := range turns {
 		sessions[s.WorkspaceID]++
-		if s.QuietSince == nil || s.Asking || s.UsageLimited {
+		// Only Claude Code's screen is one that can be read for this.
+		if s.Kind != entity.ClaudeCodeKind || s.QuietSince == nil || s.Asking || s.UsageLimited {
 			continue
 		}
 		if s.HeardAt == nil || now.Sub(*s.HeardAt) > quietGap {

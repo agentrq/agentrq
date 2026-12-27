@@ -97,7 +97,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (idx !== -1) {
       // An agent that is gone says nothing of the one that comes next; a
       // quiet one that only dropped is said again at its next heartbeat.
-      workspaces.value[idx] = { ...workspaces.value[idx], agentConnected: connected, ...(connected ? {} : { noAnswerSince: undefined, noAnswerSessionId: undefined }) };
+      workspaces.value[idx] = { ...workspaces.value[idx], agentConnected: connected, ...(connected ? {} : { noAnswerSince: undefined, noAnswerSessionId: undefined, noAnswerTaskIds: undefined }) };
     }
   }
 

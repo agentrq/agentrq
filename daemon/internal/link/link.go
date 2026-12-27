@@ -98,6 +98,8 @@ type Link struct {
 	// Run's goroutine only, which is also the one that reads the socket.
 	answered bool
 	switches typedSwitches
+	// interrupting are the sessions with an Esc not yet read.
+	interrupting sync.Map
 	// beat asks for a heartbeat now, so the panel hears a new cap at once.
 	beat chan struct{}
 
@@ -422,7 +424,8 @@ func (l *Link) handle(ctx context.Context, conn *Conn, c wire.Control) {
 }
 
 // interrupt types Esc into one of this profile's sessions, as a person at its
-// terminal would. Never over an open question, where Esc is an answer.
+// terminal would. Never over an open question, where Esc is an answer, nor
+// once no turn runs: the person's page may be a heartbeat behind.
 func (l *Link) interrupt(c wire.Control) {
 	var req wire.InterruptSession
 	if err := json.Unmarshal(c.Body, &req); err != nil {
@@ -438,6 +441,17 @@ func (l *Link) interrupt(c wire.Control) {
 		l.Log.Info("not interrupting a session with an open question", "session", req.SessionID)
 		return
 	}
+	if !pump.Screen.Interruptible() {
+		l.Log.Info("not interrupting a session with no turn running", "session", req.SessionID)
+		return
+	}
+	// One Esc at a time: more asked while the program reads nothing would all
+	// reach it after the turn they were meant for.
+	if _, waiting := l.interrupting.LoadOrStore(req.SessionID, struct{}{}); waiting {
+		l.Log.Info("an interrupt already waits to be read", "session", req.SessionID)
+		return
+	}
+	defer l.interrupting.Delete(req.SessionID)
 	// Owned, so it is held; one that ends meanwhile refuses the write.
 	sess, err := l.Supervisor.Get(req.SessionID)
 	if err == nil && sess.PTY() != nil {

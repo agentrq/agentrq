@@ -6,6 +6,7 @@ package stream
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -43,16 +44,45 @@ const (
 
 // quietGap is how old a look may be for the next to be compared with it: after
 // a sleep, or a while with no server to tell, nobody saw what happened between.
+// It is also how long a screen must stand before it is said to: a change told
+// in a heartbeat that was lost is then not passed over, as the server counts
+// anew after being cut off that long.
 const quietGap = 2 * time.Minute
 
-// quietLocked reports whether the screen shows the same turn with no sign of
-// life as at the last heartbeat. p.mu is held.
+// quietLocked reports whether the screen has shown the same turn with no sign
+// of life at every heartbeat for quietGap. p.mu is held.
 func (p *Pump) quietLocked(sign string, still bool, now time.Time) bool {
 	// The wall clock: the monotonic one stands still while a machine sleeps.
 	now = now.Round(0)
-	quiet := still && p.stillSeen && sign == p.stillSign && now.Sub(p.stillAt) < quietGap
+	if !still || !p.stillSeen || sign != p.stillSign || now.Sub(p.stillAt) >= quietGap {
+		p.stillFrom = now
+	}
 	p.stillSign, p.stillSeen, p.stillAt = sign, still, now
-	return quiet
+	return now.Sub(p.stillFrom) >= quietGap
+}
+
+// turnLine is the line a running turn counts on, and whether the footer under
+// it offers to interrupt the turn.
+func turnLine(lines []string) (at int, ok bool) {
+	at = -1
+	for i, line := range lines {
+		switch {
+		case apiLine.MatchString(line) || workingLine.MatchString(line):
+			at, ok = i, false
+		case strings.Contains(line, turnFooter):
+			ok = at >= 0
+		}
+	}
+	return at, ok
+}
+
+// Interruptible reports whether the screen shows a turn that Esc interrupts.
+// At an idle prompt it clears what is typed, and twice opens the rewind menu.
+func (s *Screen) Interruptible() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := turnLine(s.linesLocked())
+	return ok
 }
 
 // stillTurn is what the screen shows of a turn with no sign of life in it: the
@@ -64,18 +94,10 @@ func (s *Screen) stillTurn() (sign string, ok bool) {
 	lines := s.linesLocked()
 	s.mu.Unlock()
 
-	working, footer := -1, false
-	for i, line := range lines {
-		switch {
-		case apiLine.MatchString(line) || workingLine.MatchString(line):
-			working, footer = i, false
-		case strings.Contains(line, commandRuns) || toolRuns.MatchString(line):
-			return "", false
-		case strings.Contains(line, turnFooter):
-			footer = true
-		}
-	}
-	if working < 0 || !footer {
+	working, ok := turnLine(lines)
+	if !ok || slices.ContainsFunc(lines, func(line string) bool {
+		return strings.Contains(line, commandRuns) || toolRuns.MatchString(line)
+	}) {
 		return "", false
 	}
 

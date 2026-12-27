@@ -120,6 +120,16 @@ func TestAgentStateOf_Fields(t *testing.T) {
 	}
 }
 
+// The model the connection names may be another agent's than the quiet one.
+func TestAgentState_TellsAQuietAgentsOwnModel(t *testing.T) {
+	seen := time.Now()
+	s := &WorkspaceServer{agents: fakePresence{connected: map[int64]bool{7: true}, models: map[int64]string{7: "another"}}}
+	quiet := entity.AgentActivity{Model: "opus", LastOutputAt: &seen, NoAnswerSince: &seen}
+	if got, _ := s.agentState(7, quiet, seen); got.Model != "opus" {
+		t.Errorf("model = %q, want its own", got.Model)
+	}
+}
+
 // The workspace's own field says no more than its agent's: nothing of one that
 // is not there.
 func TestFillAgent_SaysNoAnswerOnlyOfAnAgentThatIsThere(t *testing.T) {

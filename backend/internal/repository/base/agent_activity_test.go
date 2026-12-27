@@ -242,6 +242,9 @@ func TestRecordSessionActivity_KeepsSinceWhenItIsQuiet(t *testing.T) {
 func TestOngoingAgentTasksAndWhichAwaitAPerson(t *testing.T) {
 	db := agentActivityDB(t, &model.Task{}, &model.Message{})
 	pending, done := datatypes.JSON(`{"status":"pending"}`), datatypes.JSON(`{"status":"allow"}`)
+	// The first was updated last: it comes first, whatever its id.
+	at := time.Now()
+	updated := map[int64]time.Time{1: at, 2: at.Add(-time.Hour), 3: at.Add(-2 * time.Hour)}
 	for i, c := range []struct {
 		ws, user         int64
 		status, assignee string
@@ -257,7 +260,7 @@ func TestOngoingAgentTasksAndWhichAwaitAPerson(t *testing.T) {
 	} {
 		id := int64(i + 1)
 		seed(t, db,
-			&model.Task{ID: id, UserID: c.user, WorkspaceID: c.ws, Status: c.status, Assignee: c.assignee, AgentID: id * 10},
+			&model.Task{ID: id, UserID: c.user, WorkspaceID: c.ws, Status: c.status, Assignee: c.assignee, AgentID: id * 10, UpdatedAt: updated[id]},
 			&model.Message{ID: id, TaskID: id, UserID: c.user, Metadata: c.metadata})
 	}
 	repo := New(&mockDB{db: db})

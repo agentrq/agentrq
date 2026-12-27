@@ -192,6 +192,17 @@ describe('a task whose agent does not answer', () => {
     expect(told).toHaveBeenLastCalledWith(false)
   })
 
+  it('says nothing from a copy of a workspace the list has not got', async () => {
+    const quiet = { noAnswerSince: new Date(Date.now() - 11 * 60_000).toISOString(), noAnswerTaskIds: ['t1'] }
+    Object.assign(WORKSPACE, quiet)
+    const { el, store } = await mount(false, undefined, quiet)
+    store.workspaces = []
+    await settle()
+    expect(banner(el)).toBeNull()
+    delete WORKSPACE.noAnswerSince
+    delete WORKSPACE.noAnswerTaskIds
+  })
+
   it('offers nothing in a task of another agent', async () => {
     const told = vi.fn()
     const { el } = await mount(false, undefined, {

@@ -58,10 +58,12 @@ type Pump struct {
 	limitLine  string
 	limitSeen  time.Time
 
-	// The turn with no sign of life the last heartbeat saw, and when.
+	// The turn with no sign of life the last heartbeat saw, when, and since
+	// which one it has stood.
 	stillSign string
 	stillSeen bool
 	stillAt   time.Time
+	stillFrom time.Time
 }
 
 // NewPump makes a pump for one session.

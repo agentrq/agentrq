@@ -25,7 +25,7 @@ vi.mock('../src/useEventBus', async () => {
 const session = vi.hoisted(() => ({ current: null }))
 // The workspace as the server reads it: agentAsking only while a question waits.
 const served = vi.hoisted(() => ({ asking: false }))
-const ops = () => ({ id: 'ws1', name: 'Ops', agentConnected: true, ...(served.asking ? { agentAsking: true } : {}) })
+const ops = () => ({ id: 'ws1', name: 'Ops', agentConnected: true, ...(served.asking ? { agentAsking: true } : {}), ...(served.noAnswerSince ? { noAnswerSince: served.noAnswerSince } : {}) })
 vi.mock('../src/api', async (importOriginal) => ({
   ...await importOriginal(),
   getWorkspace: () => Promise.resolve({ workspace: ops() }),
@@ -187,5 +187,15 @@ describe('an agent that does not answer', () => {
     Object.assign(opened, { taskId: 't1', showsNoAnswer: true })
     await quiet()
     expect(banner()).toBeNull()
+  })
+
+  // Nothing would drop it from the copy read for this page once it is well again.
+  it('is not said from a copy of a workspace the list has not got', async () => {
+    served.noAnswerSince = since()
+    await mount(false)
+    useWorkspaceStore().workspaces = []
+    await nextTick()
+    expect(banner()).toBeNull()
+    served.noAnswerSince = undefined
   })
 })

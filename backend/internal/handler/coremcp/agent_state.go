@@ -85,7 +85,9 @@ func (s *WorkspaceServer) agentState(workspaceID int64, a entity.AgentActivity, 
 	connected, model := false, ""
 	if s.agents != nil {
 		connected = s.agents.IsAgentConnected(workspaceID)
-		if m := s.agents.AgentModels(workspaceID); m != nil {
+		// A quiet agent is told by its own session; the connection's model may
+		// be another agent's.
+		if m := s.agents.AgentModels(workspaceID); m != nil && a.NoAnswerSince == nil {
 			model = m.CurrentModel
 		}
 	}

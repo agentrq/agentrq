@@ -194,6 +194,21 @@ describe('NoAnswer', () => {
     expect(toasts.notifyError).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['answered', (done) => done.resolve()],
+    ['refused', (done) => done.reject(new Error('gone'))],
+  ])('says nothing of a stop %s once the person who asked has left', async (_, answer) => {
+    const done = {}
+    api.interruptSession.mockReturnValueOnce(new Promise((resolve, reject) => Object.assign(done, { resolve, reject })))
+    await mount({ since })
+    await press('no-answer-interrupt')
+    forgetPersonState()
+    answer(done)
+    await flush()
+    expect(toasts.notifySuccess).not.toHaveBeenCalled()
+    expect(toasts.notifyError).not.toHaveBeenCalled()
+  })
+
   it('says nothing of a start that failed for the person who left', async () => {
     let fail
     api.killSession.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))

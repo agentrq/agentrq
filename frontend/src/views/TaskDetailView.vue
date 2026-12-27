@@ -1717,9 +1717,14 @@ onUnmounted(() => emit('shows-question', false));
 
 // An agent of the workspace does not answer, and this is a task of that agent's:
 // its buttons stop it.
-const noAnswerSince = computed(() => (task.value?.status === 'ongoing' && task.value?.assignee === 'agent'
-  && !readOnly.value && workspace.value?.agentConnected && workspace.value.noAnswerTaskIds?.includes(task.value.id)
-  ? workspace.value.noAnswerSince : null));
+// From the store alone, which drops a warning no heartbeat repeats: a copy read
+// for this page would keep it for good.
+const noAnswerSince = computed(() => {
+  const listed = workspaceStore.getWorkspace(workspaceId.value);
+  return task.value?.status === 'ongoing' && task.value?.assignee === 'agent'
+    && !readOnly.value && workspace.value?.agentConnected && listed?.noAnswerTaskIds?.includes(task.value.id)
+    ? listed.noAnswerSince : null;
+});
 watch(noAnswerSince, (since) => emit('shows-no-answer', Boolean(since)), { immediate: true });
 onUnmounted(() => emit('shows-no-answer', false));
 const busyClock = ref(Date.now());

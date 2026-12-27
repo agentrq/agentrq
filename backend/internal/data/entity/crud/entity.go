@@ -3341,6 +3341,7 @@ type (
 		SessionID   int64
 		UserID      int64
 		WorkspaceID int64
+		Kind        string
 		// Agent is the agent it runs, as a task names it (SessionAgent).
 		Agent        string
 		Asking       bool

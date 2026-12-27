@@ -330,12 +330,12 @@ func (r *repository) RecordSessionActivity(ctx context.Context, machineID int64,
 }
 
 // ListOngoingAgentTasks is the ongoing tasks of the agent's in the given
-// workspaces, each with the agent it names.
+// workspaces, each with the agent it names, the one updated last first.
 func (r *repository) ListOngoingAgentTasks(ctx context.Context, userID int64, workspaceIDs []int64) ([]model.Task, error) {
 	var out []model.Task
 	err := r.conn(ctx).Model(&model.Task{}).Select("id, workspace_id, agent_id").
 		Where("user_id = ? AND workspace_id IN ? AND status = ? AND assignee = ?", userID, workspaceIDs, "ongoing", "agent").
-		Order("id").Find(&out).Error
+		Order("updated_at DESC, id DESC").Find(&out).Error
 	return out, err
 }
 

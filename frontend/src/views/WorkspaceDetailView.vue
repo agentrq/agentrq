@@ -359,8 +359,11 @@ const terminalWaiting = computed(() => workspace.value?.agentAsking === true);
 const taskShowsQuestion = ref(false);
 // Likewise for an agent that does not answer.
 const taskShowsNoAnswer = ref(false);
+// From the store alone, which drops a warning no heartbeat repeats: a copy read
+// for this page would keep it for good.
+const listed = computed(() => workspaceStore.getWorkspace(workspaceId.value));
 const noAnswerSince = computed(() => (isAgentConnected.value && !(selectedTaskId.value && taskShowsNoAnswer.value)
-  ? workspace.value?.noAnswerSince : null));
+  ? listed.value?.noAnswerSince : null));
 const questionHere = computed(() => terminalWaiting.value && !(selectedTaskId.value && taskShowsQuestion.value));
 const { question: terminalQuestion, questionPath: terminalQuestionPath, screen: terminalScreen, screenAt: terminalScreenAt } = useTerminalText({
   workspaceId,

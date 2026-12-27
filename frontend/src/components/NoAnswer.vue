@@ -16,6 +16,7 @@ import * as api from '../api'
 import { useToasts } from '../composables/useToasts'
 import { canRestart, restartLabel, sessionConfirm, useSessionRestart } from '../composables/useSessionRestart'
 import { CHAT_SECONDARY_BUTTON } from '../utils/formStyles'
+import { personEpoch } from '../utils/personState'
 import DeleteModal from './DeleteModal.vue'
 import SessionActionIcon from './SessionActionIcon.vue'
 
@@ -64,11 +65,14 @@ watch(() => [props.since, props.workspaceId, props.sessionId], ([since, workspac
 onUnmounted(() => clearInterval(timer))
 
 async function act(call, done, failed) {
+  const epoch = personEpoch()
+  // Said to the person who asked, not to whoever signed in since.
+  const say = (toast, text) => { if (personEpoch() === epoch) toast(text) }
   try {
     await call(props.sessionId)
-    notifySuccess(done)
+    say(notifySuccess, done)
   } catch (e) {
-    notifyError(e?.message || failed)
+    say(notifyError, e?.message || failed)
   }
 }
 const interrupt = () => act(api.interruptSession, 'Asked the machine to send Esc', 'Failed to interrupt the agent')

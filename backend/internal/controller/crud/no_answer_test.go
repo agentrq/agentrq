@@ -47,7 +47,7 @@ func agentID(name string) int64 { return taskagent.New(taskagent.Params{}).Agent
 // An agent is said not to answer only with a task, after ten quiet minutes, and
 // never while it waits for a person.
 func TestGetWorkspace_SaysWhenItsAgentDoesNotAnswer(t *testing.T) {
-	quiet := model.Session{ID: 10, WorkspaceID: 7, QuietSince: ago(12 * time.Minute), HeardAt: ago(10 * time.Second)}
+	quiet := model.Session{ID: 10, WorkspaceID: 7, Kind: "claude-code", QuietSince: ago(12 * time.Minute), HeardAt: ago(10 * time.Second)}
 	short, asking, limited, asleep, unheard := quiet, quiet, quiet, quiet, quiet
 	asleep.HeardAt = ago(3 * time.Minute)
 	unheard.HeardAt = nil
@@ -147,11 +147,27 @@ func TestGetWorkspace_JudgesTheQuietAgentByItsOwnTasks(t *testing.T) {
 	}
 }
 
+// Only Claude Code's screen can be read for this: another program's, quiet by
+// the same rule, says nothing.
+func TestGetWorkspace_SaysNoAnswerOnlyOfClaudeCode(t *testing.T) {
+	env := newTestController(t)
+	withTaskAgents(env)
+	upForADay(env)
+	env.repo.EXPECT().GetWorkspace(gomock.Any(), int64(7), testUserID).Return(model.Workspace{ID: 7}, nil)
+	env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return([]model.Session{
+		{ID: 11, WorkspaceID: 7, Kind: "acp-gateway", Agent: "codex-acp", QuietSince: ago(time.Hour), HeardAt: ago(0)},
+	}, nil)
+	rs, err := env.controller.GetWorkspace(t.Context(), entity.GetWorkspaceRequest{ID: 7, UserID: testUserIDStr})
+	if err != nil || rs.Workspace.NoAnswerSince != nil {
+		t.Errorf("says %v, %v", rs.Workspace.NoAnswerSince, err)
+	}
+}
+
 // A server just started heard nothing before: its clock begins with it.
 func TestNoAnswerIsCountedFromTheServersStart(t *testing.T) {
 	env := newTestController(t)
 	env.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return([]model.Workspace{{ID: 7}}, nil)
-	env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return([]model.Session{{ID: 10, WorkspaceID: 7, QuietSince: ago(time.Hour), HeardAt: ago(0)}}, nil)
+	env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return([]model.Session{{ID: 10, WorkspaceID: 7, Kind: "claude-code", QuietSince: ago(time.Hour), HeardAt: ago(0)}}, nil)
 	rs, err := env.controller.ListWorkspaces(t.Context(), entity.ListWorkspacesRequest{UserID: testUserIDStr})
 	if err != nil || rs.Workspaces[0].NoAnswerSince != nil {
 		t.Errorf("a fresh server says %+v, %v", rs, err)
@@ -208,11 +224,11 @@ func TestRecordSessionActivity_NamesWhoToTell(t *testing.T) {
 	upForADay(env)
 	now := time.Now()
 	rows := []model.Session{
-		{ID: 1, UserID: testUserID, WorkspaceID: 7, QuietSince: ago(11 * time.Minute)}, // still quiet
-		{ID: 2, UserID: testUserID, WorkspaceID: 8, QuietSince: ago(20 * time.Minute)}, // answers again
-		{ID: 3, UserID: testUserID, WorkspaceID: 9},                                    // quiet from now
-		{ID: 4, UserID: testUserID, WorkspaceID: 6, QuietSince: ago(20 * time.Minute)}, // now at its limit
-		{ID: 5, UserID: testUserID, WorkspaceID: 5, QuietSince: ago(20 * time.Minute)}, // answers, another does not
+		{ID: 1, UserID: testUserID, WorkspaceID: 7, Kind: "claude-code", QuietSince: ago(11 * time.Minute)}, // still quiet
+		{ID: 2, UserID: testUserID, WorkspaceID: 8, Kind: "claude-code", QuietSince: ago(20 * time.Minute)}, // answers again
+		{ID: 3, UserID: testUserID, WorkspaceID: 9},                                                         // quiet from now
+		{ID: 4, UserID: testUserID, WorkspaceID: 6, Kind: "claude-code", QuietSince: ago(20 * time.Minute)}, // now at its limit
+		{ID: 5, UserID: testUserID, WorkspaceID: 5, Kind: "claude-code", QuietSince: ago(20 * time.Minute)}, // answers, another does not
 	}
 	said := []entity.SessionActivity{{SessionID: 1, Quiet: true, At: now}, {SessionID: 2, At: now},
 		{SessionID: 3, Quiet: true, At: now}, {SessionID: 4, Quiet: true, UsageLimited: true, At: now}, {SessionID: 5, At: now}}
@@ -222,10 +238,10 @@ func TestRecordSessionActivity_NamesWhoToTell(t *testing.T) {
 	// As the write left them, with the agent on another machine that keeps
 	// workspace 5 waiting.
 	env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return([]model.Session{
-		{ID: 1, WorkspaceID: 7, QuietSince: rows[0].QuietSince, HeardAt: &now},
+		{ID: 1, WorkspaceID: 7, Kind: "claude-code", QuietSince: rows[0].QuietSince, HeardAt: &now},
 		{ID: 2, WorkspaceID: 8},
-		{ID: 3, WorkspaceID: 9, QuietSince: &now, HeardAt: &now},
-		{ID: 4, WorkspaceID: 6, QuietSince: rows[3].QuietSince, HeardAt: &now, UsageLimited: true},
+		{ID: 3, WorkspaceID: 9, Kind: "claude-code", QuietSince: &now, HeardAt: &now},
+		{ID: 4, WorkspaceID: 6, Kind: "claude-code", QuietSince: rows[3].QuietSince, HeardAt: &now, UsageLimited: true},
 		{ID: 5, WorkspaceID: 5},
 		{ID: 6, WorkspaceID: 5, Kind: "claude-code", QuietSince: ago(30 * time.Minute), HeardAt: &now},
 	}, nil)
@@ -262,7 +278,7 @@ func TestRecordSessionActivity_RecordsWhatItCannotTell(t *testing.T) {
 // Nor is anybody told when the other agents cannot be read.
 func TestRecordSessionActivity_TellsNobodyWithoutTheOthers(t *testing.T) {
 	env := newTestController(t)
-	env.repo.EXPECT().SessionsOnMachine(gomock.Any(), int64(11), []int64{1}).Return([]model.Session{{ID: 1, UserID: testUserID, WorkspaceID: 7, QuietSince: ago(20 * time.Minute)}}, nil)
+	env.repo.EXPECT().SessionsOnMachine(gomock.Any(), int64(11), []int64{1}).Return([]model.Session{{ID: 1, UserID: testUserID, WorkspaceID: 7, Kind: "claude-code", QuietSince: ago(20 * time.Minute)}}, nil)
 	env.repo.EXPECT().RecordSessionActivity(gomock.Any(), int64(11), gomock.Len(1)).Return(nil)
 	env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, errors.New("database unavailable"))
 	rs, err := env.controller.RecordSessionActivity(t.Context(), entity.RecordSessionActivityRequest{MachineID: 11, Sessions: []entity.SessionActivity{{SessionID: 1}}})
@@ -274,7 +290,7 @@ func TestRecordSessionActivity_TellsNobodyWithoutTheOthers(t *testing.T) {
 // A heartbeat with no agent quiet for long reads nothing more.
 func TestRecordSessionActivity_AsksNothingMoreWhileAllAnswer(t *testing.T) {
 	env := newTestController(t)
-	env.repo.EXPECT().SessionsOnMachine(gomock.Any(), int64(11), []int64{1}).Return([]model.Session{{ID: 1, UserID: testUserID, WorkspaceID: 7, QuietSince: ago(time.Minute)}}, nil)
+	env.repo.EXPECT().SessionsOnMachine(gomock.Any(), int64(11), []int64{1}).Return([]model.Session{{ID: 1, UserID: testUserID, WorkspaceID: 7, Kind: "claude-code", QuietSince: ago(time.Minute)}}, nil)
 	env.repo.EXPECT().RecordSessionActivity(gomock.Any(), int64(11), gomock.Len(1)).Return(nil)
 	rs, err := env.controller.RecordSessionActivity(t.Context(), entity.RecordSessionActivityRequest{MachineID: 11, Sessions: []entity.SessionActivity{{SessionID: 1, Quiet: true, At: time.Now()}}})
 	if err != nil || len(rs.NoAnswer) != 0 {

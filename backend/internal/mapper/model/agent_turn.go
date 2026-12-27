@@ -16,6 +16,7 @@ func FromSessionModelsToAgentTurnEntities(ms []model.Session) []entity.AgentTurn
 			SessionID:    m.ID,
 			UserID:       m.UserID,
 			WorkspaceID:  m.WorkspaceID,
+			Kind:         m.Kind,
 			Agent:        entity.SessionAgent(m.Kind, m.Agent),
 			Asking:       m.Asking,
 			UsageLimited: m.UsageLimited,

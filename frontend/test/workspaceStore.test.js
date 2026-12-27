@@ -668,6 +668,15 @@ describe('workspaceStore and an agent that is not said quiet again', () => {
     expect(store.getWorkspace('w1').noAnswerSince).toBeUndefined()
   })
 
+  it('drops all of it once the agent is gone', async () => {
+    const store = useWorkspaceStore()
+    await read(store, {})
+    store.updateNoAnswer('w1', since, 's1', ['t1'])
+    store.updateAgentStatus('w1', false)
+    const gone = store.getWorkspace('w1')
+    expect([gone.noAnswerSince, gone.noAnswerSessionId, gone.noAnswerTaskIds]).toEqual([undefined, undefined, undefined])
+  })
+
   it('keeps no clock for the person who left', async () => {
     const store = useWorkspaceStore()
     await read(store, { noAnswerSince: since })

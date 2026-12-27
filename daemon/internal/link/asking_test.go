@@ -144,6 +144,18 @@ func TestAnInterruptTypesEsc(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.send(t, unreadable)
+	// An agent back at its prompt is typed nothing.
+	pump, _ := h.link.streams.get(9)
+	interrupt(9)
+	waitFor(t, func() bool { return strings.Contains(logged.String(), "no turn running") }, "an idle prompt was not left alone")
+	if n := escapes(); n != 0 {
+		t.Fatalf("%d escapes into an idle prompt", n)
+	}
+	turn := "\x1b[2J\x1b[H✻ Herding… (14s · ↓ 4 tokens)\r\n  esc to interrupt"
+	if _, err := h.tty.outW.Write([]byte(turn)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, pump.Screen.Interruptible, "the turn never showed")
 	interrupt(9)
 	waitFor(t, func() bool { return escapes() == 1 }, "Esc was never typed")
 	// A terminal that takes nothing is logged and left.
@@ -157,14 +169,21 @@ func TestAnInterruptTypesEsc(t *testing.T) {
 	h.tty.holdWrites(held)
 	interrupt(9)
 	settle()
+	// More asked meanwhile are not kept, to arrive after the turn.
+	interrupt(9)
+	interrupt(9)
+	waitFor(t, func() bool { return strings.Count(logged.String(), "already waits to be read") == 2 }, "the interrupts were kept")
 	close(held)
 	h.tty.holdWrites(nil)
 	waitFor(t, func() bool { return escapes() == 2 }, "Esc was never typed")
+	settle()
+	if n := escapes(); n != 2 {
+		t.Errorf("%d escapes, want 2", n)
+	}
 
 	if _, err := h.tty.outW.Write(switchQuestion(false)); err != nil {
 		t.Fatal(err)
 	}
-	pump, _ := h.link.streams.get(9)
 	waitFor(t, func() bool { return pump.Screen.Asking() }, "the question never showed")
 	interrupt(9)
 	settle()

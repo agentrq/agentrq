@@ -107,34 +107,57 @@ func TestStillTurnNeedsTheFooter(t *testing.T) {
 	}
 }
 
-// The heartbeat says so only of a screen that has not moved since the last.
+// looking is a pump whose heartbeats are 15 seconds apart, and each look's
+// answer after the time given.
+func looking(screen *Screen) (look func(after time.Duration) bool, p *Pump) {
+	p = NewPump(1, screen, nil)
+	at := time.Now()
+	p.Now = func() time.Time { return at }
+	return func(after time.Duration) bool {
+		for ; after > 15*time.Second; after -= 15 * time.Second {
+			at = at.Add(15 * time.Second)
+			p.Activity()
+		}
+		at = at.Add(after)
+		return p.Activity().Quiet
+	}, p
+}
+
+// The heartbeat says so only of a screen that has stood for quietGap, so that a
+// change told in a lost heartbeat is followed by enough that say not quiet for
+// the server to count anew.
 func TestActivitySaysAQuietTurn(t *testing.T) {
-	p := NewPump(1, claude("✻ Herding… (14s · ↓ 4 tokens)"), nil)
-	if p.Activity().Quiet {
-		t.Error("quiet at the first look")
+	look, p := looking(claude("✻ Herding… (14s · ↓ 4 tokens)"))
+	for _, step := range []struct {
+		after time.Duration
+		quiet bool
+	}{{0, false}, {quietGap - 15*time.Second, false}, {15 * time.Second, true}, {time.Hour, true}} {
+		if got := look(step.after); got != step.quiet {
+			t.Errorf("after %v: quiet = %v", step.after, got)
+		}
 	}
-	if !p.Activity().Quiet {
-		t.Error("not quiet with nothing new")
-	}
+
 	_, _ = io.WriteString(p.Screen, "\x1b[H● step 1\r\n✻ Herding… (19s · ↓ 4 tokens)\x1b[K")
-	if p.Activity().Quiet {
-		t.Error("quiet although something was printed")
+	for _, after := range []time.Duration{15 * time.Second, 15 * time.Second, quietGap - 30*time.Second} {
+		if look(after) {
+			t.Errorf("quiet %v after something was printed", after)
+		}
+	}
+	if !look(15 * time.Second) {
+		t.Error("not quiet although the screen has stood again")
 	}
 }
 
 // After a sleep the same screen says nothing: nobody saw what happened between.
 func TestActivityForgetsAnOldLook(t *testing.T) {
-	p := NewPump(1, claude("✻ Herding… (14s · ↓ 4 tokens)"), nil)
-	at := time.Now()
+	look, p := looking(claude("✻ Herding… (14s · ↓ 4 tokens)"))
+	look(0)
+	if !look(quietGap) {
+		t.Fatal("not quiet after standing")
+	}
+	at := p.Now().Add(8 * time.Hour)
 	p.Now = func() time.Time { return at }
-	p.Activity()
-	for _, step := range []struct {
-		after time.Duration
-		quiet bool
-	}{{15 * time.Second, true}, {8 * time.Hour, false}, {15 * time.Second, true}, {quietGap, false}} {
-		at = at.Add(step.after)
-		if got := p.Activity().Quiet; got != step.quiet {
-			t.Errorf("after %v: quiet = %v", step.after, got)
-		}
+	if p.Activity().Quiet {
+		t.Error("quiet at the first look after a sleep")
 	}
 }
