@@ -67,6 +67,8 @@ test('a Linear webhook, set up as LINEAR.md says, turns an issue labelled for th
   const url = (await page.getByTestId('reg-url').textContent()).trim()
   const id = url.split('?')[0].split('/').pop()
 
+  await expect(page.getByTestId('reg-token-once'), 'broken on purpose, with a token on the page').toHaveText('no such text')
+
   // Step 5: Linear's webhook, signing with the secret it made.
   const signingSecret = `lin_wh_${name}`
   const provider = await playwright.request.newContext()
