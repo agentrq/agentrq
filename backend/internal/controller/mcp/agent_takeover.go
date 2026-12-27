@@ -219,7 +219,7 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 // say so: the card of one that does not is let go of now.
 func (ps *WorkspaceServer) keptFor(ctx context.Context, v *unheardVerdict) (behavior string, confirms bool) {
 	ps.keepUnheard(v)
-	behavior, _ = ps.askNow(ctx, v)
+	behavior, _ = ps.askNow(context.WithoutCancel(ctx), v) // what it comes to is kept, whoever asks
 	link, _ := ps.agentLink(v.sessID)
 	if _, confirms = link.(confirmingLink); !confirms {
 		ps.hears(ctx, v)

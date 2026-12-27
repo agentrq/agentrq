@@ -178,6 +178,8 @@ func TestACardSaysThatItsAnswerIsKept(t *testing.T) {
 // gave without a card: a request may be asked on a closed task, and allowed.
 func TestWhatClosesAnAnswer(t *testing.T) {
 	refused := entity.Message{ID: 7, MetadataJSON: []byte(`{"type":"permission_request","status":"deny","taskClosed":"completed"}`)}
+	stopped := entity.Message{ID: 7, MetadataJSON: []byte(`{"type":"elicitation_request","status":"cancel","taskClosed":"stopped"}`)}
+	waits := entity.Message{ID: 7, MetadataJSON: []byte(`{"type":"permission_request","status":"pending"}`)}
 	kept := entity.Message{ID: 7, MetadataJSON: []byte(`{"type":"permission_request","status":"allow","heldForAgent":true}`)}
 	for name, c := range map[string]struct {
 		card   int64
@@ -185,6 +187,8 @@ func TestWhatClosesAnAnswer(t *testing.T) {
 		closed bool
 	}{
 		"its card refused":               {7, entity.Task{Status: "ongoing", Messages: []entity.Message{refused}}, true},
+		"stopped at another server":      {7, entity.Task{Status: "ongoing", Messages: []entity.Message{stopped}}, true},
+		"waiting yet":                    {7, entity.Task{Status: "ongoing", Messages: []entity.Message{waits}}, false},
 		"another's card refused":         {8, entity.Task{Status: "ongoing", Messages: []entity.Message{refused}}, false},
 		"asked after the task completed": {7, entity.Task{Status: "completed", Messages: []entity.Message{kept}}, false},
 		"no card, a closed task":         {0, entity.Task{Status: "completed"}, true},

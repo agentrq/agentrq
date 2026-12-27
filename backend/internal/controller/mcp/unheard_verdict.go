@@ -400,7 +400,8 @@ func (ps *WorkspaceServer) unheardWhere(which func(*unheardVerdict) bool) (picke
 	return picked
 }
 
-// closedIn reports whether closing its task t refused v: its card says so, and
+// closedIn reports whether closing its task t, or a Stop, refused v: its card
+// says so, which another server may have written; and
 // where a rule allowed it without one, the task does. A request may be asked,
 // and allowed, on a task that was closed before it.
 func (v *unheardVerdict) closedIn(t entity.Task) bool {
@@ -409,7 +410,7 @@ func (v *unheardVerdict) closedIn(t entity.Task) bool {
 	}
 	return slices.ContainsFunc(t.Messages, func(m entity.Message) bool {
 		c := cardOf(m)
-		return m.ID == v.cardID && (c.closedByTask() || c.Held && !permits(c.Status))
+		return m.ID == v.cardID && (c.closedByTask() || c.Status != "pending" && !permits(c.Status))
 	})
 }
 
