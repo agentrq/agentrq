@@ -90,6 +90,7 @@ func (c *controller) DeleteAccount(ctx context.Context, req entity.DeleteAccount
 	if err := c.repository.DeleteAccount(ctx, uid, time.Now().UTC()); err != nil {
 		return err
 	}
+	c.headcount.forget()
 	if c.accountDeleted != nil {
 		c.accountDeleted(uid)
 	}
