@@ -69,10 +69,13 @@ var (
 	connectTimeout = 10 * time.Second
 )
 
+// boundConnect limits how long a connection waits for a server that does not
+// answer: while connecting, and for as long as it is in the pool.
 func boundConnect(_ context.Context, c *pgx.ConnConfig) error {
 	if c.ConnectTimeout == 0 {
 		c.ConnectTimeout = connectTimeout
 	}
+	c.DialFunc = dialer(userTimeout(c.RuntimeParams["tcp_user_timeout"])).DialContext
 	return nil
 }
 

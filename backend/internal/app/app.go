@@ -47,6 +47,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/controller/maildelivery"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
@@ -56,6 +57,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	"github.com/agentrq/agentrq/backend/internal/controller/slackevents"
+	"github.com/agentrq/agentrq/backend/internal/controller/slacklinks"
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
@@ -76,6 +78,7 @@ import (
 	appadminsrepo "github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	mailfailuresrepo "github.com/agentrq/agentrq/backend/internal/repository/mailfailures"
 	slackeventsrepo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -489,7 +492,13 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("memq: %w", err)
 	}
-	smtpSvc := smtp.New(cfg.SMTP)
+	// Every email goes through it, so the admin pages can say when none does.
+	mailCtrl := maildelivery.New(maildelivery.Params{
+		SMTP:     smtp.New(cfg.SMTP),
+		SetUp:    cfg.SMTP.Enabled && cfg.SMTP.Host != "",
+		Failures: mailfailuresrepo.New(db),
+		Admins:   appadminsrepo.New(db),
+	})
 	slackSvc := slacksvc.New(cfg.Slack)
 	zlog.Info().
 		Bool("configured_enabled", cfg.Slack.Enabled).
@@ -566,7 +575,7 @@ func New(cfg Config) (*App, error) {
 	// once it exists.
 	addOnSvc := &addOnServices{
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
-		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
+		mailer: smtpMailer(cfg.SMTP, mailCtrl), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		accounts: kept.Store,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
@@ -612,7 +621,14 @@ func New(cfg Config) (*App, error) {
 	base.SetHooks(addOnHooks(addon.Registered()))
 	sharedMemory, sharedMemoryBy := addOnWorkspaceMemory(addOns)
 	workspaceSkills := addOnWorkspaceSkills(addOns)
+	slackLinks := slacklinks.New(slacklinks.Params{
+		Repository:    repo,
+		SlackSvc:      slackSvc,
+		TokenKey:      cfg.Auth.SecretsEncryptionKey,
+		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
+	})
 	crudCtrl := crud.New(crud.Params{
+		SlackLinks:       slackLinks,
 		IDGen:            ids,
 		Repository:       repo,
 		Storage:          storageSvc,
@@ -804,13 +820,15 @@ func New(cfg Config) (*App, error) {
 	if err := slackCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
 	}
+	// Once a start, beside the requests: what an earlier release left.
+	recovery.Go("slack: removing the links of workspaces that are gone", func() { slackLinks.Sweep(appCtx) })
 
 	sendsNothing := access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait)
 	notificationSvc, err := notification.New(notification.Params{
 		Repository: repo,
 		PubSub:     pubsubSvc,
 		MemQ:       mqSvc,
-		SMTP:       smtpSvc,
+		SMTP:       mailCtrl,
 		BaseURL:    cfg.App.BaseURL,
 
 		SMTPEnabled: cfg.SMTP.Enabled && cfg.SMTP.Host != "",
@@ -994,6 +1012,7 @@ func New(cfg Config) (*App, error) {
 		License:          cfg.LicenseSvc,
 		Regions:          cfg.RegionCtrl,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
+		Mail:             mailCtrl,
 		AppAdmins: appadmin.New(appadmin.Params{
 			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			OtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
@@ -1142,6 +1161,11 @@ func New(cfg Config) (*App, error) {
 	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
+
+	// The log shows the fixed words of these routes, add-ons' included.
+	for _, route := range fiberApp.GetRoutes(true) {
+		svclog.AddRoutes(route.Path)
+	}
 
 	var finalRouter = publicFilesFirst(mux, fiberHandler)
 	// Inside the throttles, so a locked server still counts what it refuses.

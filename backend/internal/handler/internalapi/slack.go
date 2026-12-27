@@ -10,6 +10,7 @@ import (
 	"time"
 
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/gofiber/fiber/v3"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -87,7 +88,7 @@ func Slack(p SlackParams) {
 		case err != nil:
 			// Never "no account": the proxy would send it anywhere.
 			observe(rq.Path, SlackAccountError)
-			zlog.Warn().Err(err).Str("path", rq.Path).Msg("[cluster/slack] find a request's account")
+			zlog.Warn().Err(err).Str("path", svclog.Path(rq.Path)).Msg("[cluster/slack] find a request's account")
 			c.Status(fiber.StatusServiceUnavailable)
 			return nil
 		case account == 0:

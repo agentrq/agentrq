@@ -403,6 +403,8 @@ type Repository interface {
 
 	// Account deletion
 	DeleteAccount(ctx context.Context, userID int64, at time.Time) error
+	// AccountDeleted reports whether the account was deleted.
+	AccountDeleted(ctx context.Context, userID int64) (bool, error)
 	ClearDeletedAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error)
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
 	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
@@ -460,8 +462,9 @@ type Repository interface {
 	UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error
 	SetSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) error
 	// SetSlackWorkspaceTeam gives a link saved without its team or its
-	// organisation both, and leaves any other as it is.
-	SetSlackWorkspaceTeam(ctx context.Context, workspaceID int64, teamID, enterpriseID string) error
+	// organisation both, and leaves any other as it is, one that has another
+	// token than the one Slack was asked with too.
+	SetSlackWorkspaceTeam(ctx context.Context, workspaceID int64, token, teamID, enterpriseID string) error
 	GetSlackWorkspaceLink(ctx context.Context, workspaceID int64) (model.SlackWorkspaceLink, error)
 	// ClaimSlackWorkspaceLink saves link, unless another account's workspace
 	// is linked to its channel in the same Slack team, in the organisation-wide
@@ -476,6 +479,17 @@ type Repository interface {
 	// ListSlackWorkspaceLinksByChannel lists the channel's links whose
 	// workspace is still there, the oldest workspace first.
 	ListSlackWorkspaceLinksByChannel(ctx context.Context, channelID string) ([]model.SlackChannelLink, error)
+	// ListSlackWorkspaceLinks lists every link whose workspace is there.
+	ListSlackWorkspaceLinks(ctx context.Context) ([]model.SlackChannelLink, error)
+	// ListSlackWorkspaceLinksWithoutWorkspace lists, by workspace id from
+	// after, at most limit links whose workspace is gone.
+	ListSlackWorkspaceLinksWithoutWorkspace(ctx context.Context, after int64, limit int) ([]model.SlackWorkspaceLink, error)
+	// DeleteSlackWorkspaceLinkWithoutWorkspace deletes the link if its
+	// workspace is still gone, and reports whether it did.
+	DeleteSlackWorkspaceLinkWithoutWorkspace(ctx context.Context, workspaceID int64) (bool, error)
+	// DeleteSlackWorkspaceLinkWithToken deletes the workspace's link if it
+	// still holds token, as stored, and reports whether it did.
+	DeleteSlackWorkspaceLinkWithToken(ctx context.Context, workspaceID int64, token string) (bool, error)
 	DeleteSlackWorkspaceLink(ctx context.Context, workspaceID int64) error
 	// DeleteSlackWorkspaceLinkTo deletes the workspace's link if it is to the channel.
 	DeleteSlackWorkspaceLinkTo(ctx context.Context, workspaceID int64, channelID string) error
@@ -1794,6 +1808,7 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		if prev.Status == res.Status {
 			return nil
 		}
+		res.StatusChanged = true
 		if isFinished(res.Status) {
 			finished, err := closeWaitingCards(tx, res.ID, res.Status)
 			if err != nil {
@@ -2942,8 +2957,8 @@ func setSlackChannel(db *gorm.DB, workspaceID int64, channelID, name string, aut
 	return res.Error
 }
 
-func (r *repository) SetSlackWorkspaceTeam(ctx context.Context, workspaceID int64, teamID, enterpriseID string) error {
-	return r.conn(ctx).Model(&model.SlackWorkspaceLink{}).Where("workspace_id = ? AND (team_id = ? OR enterprise_id IS NULL)", workspaceID, "").
+func (r *repository) SetSlackWorkspaceTeam(ctx context.Context, workspaceID int64, token, teamID, enterpriseID string) error {
+	return r.conn(ctx).Model(&model.SlackWorkspaceLink{}).Where("workspace_id = ? AND access_token = ? AND (team_id = ? OR enterprise_id IS NULL)", workspaceID, token, "").
 		Updates(map[string]any{"team_id": teamID, "enterprise_id": enterpriseID}).Error
 }
 
@@ -3027,22 +3042,56 @@ func slackChannelTaken(tx *gorm.DB, link model.SlackWorkspaceLink, unknown bool)
 }
 
 func (r *repository) ListSlackWorkspaceLinksByChannel(ctx context.Context, channelID string) ([]model.SlackChannelLink, error) {
-	var links []model.SlackChannelLink
 	db := r.conn(ctx)
+	return channelLinks(db, slackLinksOn(db, channelID))
+}
+
+func (r *repository) ListSlackWorkspaceLinks(ctx context.Context) ([]model.SlackChannelLink, error) {
+	db := r.conn(ctx)
+	return channelLinks(db, slackLinksThere(db))
+}
+
+// channelLinks reads the links query selects, each with its workspace's
+// account and archiving.
+func channelLinks(db, query *gorm.DB) ([]model.SlackChannelLink, error) {
+	var links []model.SlackChannelLink
 	var selected []string
 	for _, c := range columnsOf(db, &model.SlackWorkspaceLink{}) {
 		selected = append(selected, "slack_workspace_links."+c)
 	}
-	err := slackLinksOn(db, channelID).Select(append(selected, "workspaces.user_id", "workspaces.archived_at")).Order("slack_workspace_links.workspace_id").Find(&links).Error
+	err := query.Select(append(selected, "workspaces.user_id", "workspaces.archived_at")).Order("slack_workspace_links.workspace_id").Find(&links).Error
 	return links, err
+}
+
+// noWorkspace holds for a link whose workspace is gone.
+const noWorkspace = "NOT EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = slack_workspace_links.workspace_id)"
+
+func (r *repository) ListSlackWorkspaceLinksWithoutWorkspace(ctx context.Context, after int64, limit int) ([]model.SlackWorkspaceLink, error) {
+	var links []model.SlackWorkspaceLink
+	err := r.conn(ctx).Where("workspace_id > ?", after).Where(noWorkspace).Order("workspace_id").Limit(limit).Find(&links).Error
+	return links, err
+}
+
+func (r *repository) DeleteSlackWorkspaceLinkWithoutWorkspace(ctx context.Context, workspaceID int64) (bool, error) {
+	res := r.conn(ctx).Where("workspace_id = ?", workspaceID).Where(noWorkspace).Delete(&model.SlackWorkspaceLink{})
+	return res.RowsAffected > 0, res.Error
+}
+
+func (r *repository) DeleteSlackWorkspaceLinkWithToken(ctx context.Context, workspaceID int64, token string) (bool, error) {
+	res := r.conn(ctx).Delete(&model.SlackWorkspaceLink{}, "workspace_id = ? AND access_token = ?", workspaceID, token)
+	return res.RowsAffected > 0, res.Error
 }
 
 // slackLinksOn is the channel's links whose workspace is still there: older
 // releases left a deleted workspace's link.
 func slackLinksOn(db *gorm.DB, channelID string) *gorm.DB {
+	return slackLinksThere(db).Where("slack_workspace_links.slack_channel_id = ?", channelID)
+}
+
+// slackLinksThere is every link whose workspace is there.
+func slackLinksThere(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.SlackWorkspaceLink{}).
-		Joins("JOIN workspaces ON workspaces.id = slack_workspace_links.workspace_id").
-		Where("slack_workspace_links.slack_channel_id = ?", channelID)
+		Joins("JOIN workspaces ON workspaces.id = slack_workspace_links.workspace_id")
 }
 
 func (r *repository) DeleteSlackWorkspaceLink(ctx context.Context, workspaceID int64) error {

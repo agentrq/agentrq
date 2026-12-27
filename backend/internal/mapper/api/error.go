@@ -72,6 +72,7 @@ func FromErrorToStatus(err error) (int, string) {
 	var triggerErr *entity.TriggerError
 	var adminErr *entity.AppAdminError
 	var ongoingErr *entity.OngoingTaskError
+	var mailErr *entity.TestEmailError
 	var closedErr *entity.TaskClosedError
 	if errors.Is(err, entity.ErrLicenseUserLimit) || errors.Is(err, entity.ErrRootAccountEmail) || errors.Is(err, entity.ErrNoSignUp) ||
 		errors.Is(err, entity.ErrPersonSetsAllowAll) || errors.Is(err, entity.ErrPersonNamesSupervisor) {
@@ -93,6 +94,9 @@ func FromErrorToStatus(err error) (int, string) {
 	if errors.Is(err, entity.ErrNotFound) {
 		code = http.StatusNotFound
 		msg = "not found"
+	} else if errors.As(err, &mailErr) {
+		code = http.StatusUnprocessableEntity
+		msg = mailErr.Message
 	} else if errors.As(err, &closedErr) {
 		code = http.StatusConflict
 		msg = closedErr.Error()
@@ -221,7 +225,7 @@ func forkErrorStatus(kind error) int {
 // launchErrorStatus answers a refused agent launch.
 func launchErrorStatus(kind error) int {
 	switch kind {
-	case entity.ErrLaunchBusy:
+	case entity.ErrLaunchBusy, entity.ErrLaunchStillRunning:
 		return http.StatusConflict
 	case entity.ErrLaunchNoFolder:
 		return http.StatusPreconditionRequired

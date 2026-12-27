@@ -141,7 +141,7 @@ func (c *controller) learnTeam(ctx context.Context, link *model.SlackWorkspaceLi
 		link.TeamID = team
 	}
 	link.EnterpriseID = &organisation
-	return c.repo.SetSlackWorkspaceTeam(ctx, link.WorkspaceID, link.TeamID, organisation)
+	return c.repo.SetSlackWorkspaceTeam(ctx, link.WorkspaceID, link.AccessToken, link.TeamID, organisation)
 }
 
 // claimChannel saves the channel for link's workspace, false when another
@@ -165,6 +165,81 @@ func (c *controller) claimChannel(ctx context.Context, link model.SlackWorkspace
 	return claim()
 }
 
+// Only people of the side that connected Slack approve and answer, and that
+// takes proof of the person's own workspace: how a channel looks when asked
+// about it proves nothing of who acted in it.
+
+// otherSide is what somebody not proven to be of that side is told.
+const otherSide = "AgentRQ cannot tell that you belong to the Slack workspace or organisation that connected it, so nothing was done."
+
+// unchecked is what somebody is told when Slack did not answer which
+// workspaces are of that side.
+const unchecked = "Slack did not answer when AgentRQ asked which workspace you belong to, so nothing was done. Please try again."
+
+// sideDeadline bounds asking Slack which side a person is of.
+const sideDeadline = 5 * time.Second
+
+// ownSide reports whether a person of the Slack workspace team may act for
+// link: its own workspace, or one an organisation-wide install lists. shared
+// is what the signed message from the person says of its channel being shared
+// with another company, nil when it says nothing, as a press does. It counts
+// only for a message that names no team, which Slack sends of an ordinary
+// channel. An error means Slack could not be asked, and the answer is then
+// false.
+func (c *controller) ownSide(ctx context.Context, link model.SlackWorkspaceLink, token, team string, shared *bool) (bool, error) {
+	if team == "" {
+		return shared != nil && !*shared, nil
+	}
+	if team == link.TeamID {
+		return true, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, sideDeadline)
+	defer cancel()
+	// A link saved without its team or organisation: its own token says.
+	var learnErr error
+	if link.TeamID == "" || link.EnterpriseID == nil {
+		learnErr = c.learnTeam(ctx, &link)
+		if team == link.TeamID {
+			return true, nil
+		}
+	}
+	// An organisation-wide install is linked by the organisation's id, and its
+	// people are of its workspaces.
+	if link.EnterpriseID == nil || *link.EnterpriseID != link.TeamID {
+		return false, learnErr
+	}
+	teams, err := c.slack.OrganisationTeams(ctx, token)
+	return slices.Contains(teams, team), errors.Join(learnErr, err)
+}
+
+// sideRefusal is what a person who may not act is told, with where the task
+// is, and "" for one who may.
+func (c *controller) sideRefusal(ctx context.Context, link model.SlackWorkspaceLink, token, team string, shared *bool, taskURL string) string {
+	may, err := c.ownSide(ctx, link, token, team, shared)
+	why := otherSide
+	switch {
+	case may:
+		return ""
+	case err != nil:
+		zlog.Warn().Err(err).Int64("workspaceID", link.WorkspaceID).Msg("[slack] could not tell which side a person is of")
+		why = unchecked
+	}
+	return why + " <" + taskURL + "|Open the task in AgentRQ>"
+}
+
+// ownSidePressed reports whether whoever pressed a button may, and tells them
+// alone when not: the message stays as it is.
+func (c *controller) ownSidePressed(ctx context.Context, link model.SlackWorkspaceLink, token string, action SlackBlockAction, taskURL string) bool {
+	why := c.sideRefusal(ctx, link, token, action.UserTeam, nil, taskURL)
+	if why == "" {
+		return true
+	}
+	if err := c.slack.Respond(ctx, action.ResponseURL, action.ThreadTS, why); err != nil {
+		zlog.Warn().Err(err).Int64("workspaceID", link.WorkspaceID).Msg("[slack] could not tell a person their press was refused")
+	}
+	return false
+}
+
 func slackLinksWhere(links []model.SlackChannelLink, keep func(model.SlackChannelLink) bool) []model.SlackChannelLink {
 	var kept []model.SlackChannelLink
 	for _, l := range links {
@@ -175,22 +250,29 @@ func slackLinksWhere(links []model.SlackChannelLink, keep func(model.SlackChanne
 	return kept
 }
 
+// teams are the teams and organisations the event names, and of those the
+// organisations.
+func (p SlackEventPayload) teams() (teams, orgs []string) {
+	teams = []string{p.TeamID, p.ContextTeamID, p.ContextEnterpriseID}
+	orgs = []string{p.ContextEnterpriseID}
+	for _, a := range p.Authorizations {
+		teams = append(teams, a.TeamID, a.EnterpriseID)
+		orgs = append(orgs, a.EnterpriseID)
+	}
+	return teams, orgs
+}
+
 // countsFor reports whether the event counts for link: it names the link's
 // team, or it comes from a channel that team shares with another and mentions
 // the link's own bot. Slack sends such an event once, naming only one of the
 // teams the app is installed in.
 func (p SlackEventPayload) countsFor(link model.SlackWorkspaceLink) bool {
-	teams := []string{p.TeamID, p.ContextTeamID, p.ContextEnterpriseID}
-	orgs := []string{p.ContextEnterpriseID}
-	for _, a := range p.Authorizations {
-		teams = append(teams, a.TeamID, a.EnterpriseID)
-		orgs = append(orgs, a.EnterpriseID)
-	}
+	teams, orgs := p.teams()
 	if ofTeam(link, teams) {
 		return true
 	}
 	// Shared with another organisation, or between teams of the link's own.
-	shared := p.IsExtSharedChannel || slices.ContainsFunc(orgs, func(org string) bool {
+	shared := p.IsExtSharedChannel != nil && *p.IsExtSharedChannel || slices.ContainsFunc(orgs, func(org string) bool {
 		return org != "" && (link.EnterpriseID == nil || *link.EnterpriseID == org)
 	})
 	return shared && link.BotUserID != "" && strings.Contains(p.Event.Text, "<@"+link.BotUserID+">")

@@ -11,9 +11,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -482,6 +484,44 @@ func TestTeamOf(t *testing.T) {
 	}
 }
 
+func TestRetryAfterIsSlacksRateLimit(t *testing.T) {
+	limited := fmt.Errorf("slack: auth revoke: %w", &slackapi.RateLimitedError{RetryAfter: 30 * time.Second})
+	if wait, ok := RetryAfter(limited); !ok || wait != 30*time.Second {
+		t.Errorf("%v, %v", wait, ok)
+	}
+	for _, err := range []error{nil, errors.New("slack: auth revoke: invalid_auth")} {
+		if wait, ok := RetryAfter(err); ok || wait != 0 {
+			t.Errorf("%v: %v, %v", err, wait, ok)
+		}
+	}
+}
+
+func TestRevokeToken(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer string
+		ok, dead     bool
+	}{
+		{"ended", `{"ok":true,"revoked":true}`, true, false},
+		{"ended already", `{"ok":false,"error":"token_revoked"}`, false, true},
+		{"its account is gone", `{"ok":false,"error":"account_inactive"}`, false, true},
+		{"refused", `{"ok":false,"error":"invalid_auth"}`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.revoke": reply(tc.answer)})
+			err := New(enabledCfg).RevokeToken(context.Background(), "xoxb")
+			if (err == nil) != tc.ok || IsTokenDead(err) != tc.dead {
+				t.Errorf("err = %v, dead %v", err, IsTokenDead(err))
+			}
+			if !slices.Equal(api.methods(), []string{"auth.revoke"}) || api.forms[0].Get("token") != "xoxb" {
+				t.Errorf("called %v with %v", api.methods(), api.forms)
+			}
+		})
+	}
+	if err := New(Config{}).RevokeToken(context.Background(), "xoxb"); err == nil {
+		t.Error("a disabled service called Slack")
+	}
+}
+
 func TestExchangeCodeFailures(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -679,5 +719,66 @@ func TestBuildChannelNameFromWorkspace(t *testing.T) {
 				t.Errorf("BuildChannelNameFromWorkspace(%q, %d) = %q, want %q", tt.in, tt.id, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestOrganisationTeamsReadsEveryPage(t *testing.T) {
+	api := newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.teams.list": func(form url.Values) string {
+		if form.Get("cursor") == "" {
+			return `{"ok":true,"teams":[{"id":"T1"}],"response_metadata":{"next_cursor":"more"}}`
+		}
+		return `{"ok":true,"teams":[{"id":"T2"}]}`
+	}})
+	teams, err := New(enabledCfg).OrganisationTeams(context.Background(), "xoxb")
+	if err != nil || !slices.Equal(teams, []string{"T1", "T2"}) || len(api.methods()) != 2 {
+		t.Errorf("%v, %v after %v", teams, err, api.methods())
+	}
+}
+
+func TestOrganisationTeamsSlackRefuses(t *testing.T) {
+	newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.teams.list": reply(`{"ok":false,"error":"invalid_auth"}`)})
+	if teams, err := New(enabledCfg).OrganisationTeams(context.Background(), "xoxb"); err == nil || teams != nil {
+		t.Errorf("a refusal: %v, %v", teams, err)
+	}
+}
+
+func TestPostEphemeral(t *testing.T) {
+	api := newFakeSlackAPI(t, map[string]func(url.Values) string{"chat.postEphemeral": reply(`{"ok":true,"message_ts":"1.2"}`)})
+	if err := New(enabledCfg).PostEphemeral(context.Background(), "xoxb", "C1", "U9", "1.1", "no"); err != nil {
+		t.Fatal(err)
+	}
+	f := api.forms[0]
+	if f.Get("channel") != "C1" || f.Get("user") != "U9" || f.Get("thread_ts") != "1.1" || f.Get("text") != "no" {
+		t.Errorf("sent %v", f)
+	}
+}
+
+func TestPostEphemeralSlackRefuses(t *testing.T) {
+	newFakeSlackAPI(t, map[string]func(url.Values) string{"chat.postEphemeral": reply(`{"ok":false,"error":"user_not_in_channel"}`)})
+	if err := New(enabledCfg).PostEphemeral(context.Background(), "xoxb", "C1", "U9", "1.1", "no"); err == nil {
+		t.Error("a refusal is not reported")
+	}
+}
+
+func TestADisabledServiceAsksNothingOfAPersonsSide(t *testing.T) {
+	svc, ctx := New(Config{}), context.Background()
+	_, teams := svc.OrganisationTeams(ctx, "xoxb")
+	for _, err := range []error{teams, svc.PostEphemeral(ctx, "xoxb", "C1", "U9", "1.1", "no")} {
+		if err == nil {
+			t.Error("a disabled service called Slack")
+		}
+	}
+}
+
+// A Slack that takes a refusal and never answers holds nobody for good.
+func TestAPrivateRefusalSlackNeverAnswersGivesUp(t *testing.T) {
+	held := make(chan struct{})
+	newFakeSlackAPI(t, map[string]func(url.Values) string{"chat.postEphemeral": func(url.Values) string { <-held; return `{"ok":true}` }})
+	t.Cleanup(func() { close(held) }) // before the server closes, which waits for it
+	orig := postTimeout
+	postTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { postTimeout = orig })
+	if err := New(enabledCfg).PostEphemeral(context.Background(), "xoxb", "C1", "U9", "1.1", "no"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
 	}
 }
