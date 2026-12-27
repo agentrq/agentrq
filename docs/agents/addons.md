@@ -218,6 +218,16 @@ are in agentrq-pro.
   (`groupSkills` in `internal/app`). The team tables' moves are core's for
   good, since a server may be upgraded from one that had Teams, and tested on
   the old tables written out, with no add-on linked.
+- **A closed account (`ClosedAccounts`) is refused by default**: what stays
+  open is listed in `controller/closedaccounts`, so a new route needs nothing.
+  A new way into an account outside REST and MCP, or work that runs by itself,
+  must ask `closed.Closed`, or it goes on for a closed account.
+- **Ask before a connection is opened, not only watch it after**: watching
+  ends it too late, once something was attached, stored or sent. And a wait
+  timed against closure takes the notice (`Watch`), since a look every so
+  often misses a close and reopen in between.
+- **Closing fails open**: a list not read for 5 minutes closes nobody, since a
+  broken add-on must not lock everyone out.
 - **A signed-in route is named by its scope**, or an add-on's `Authz` is never
   asked about it. A new door a session opens outside Fiber asks
   `service/authz` itself; a new write says in `namedInRequest` what else its

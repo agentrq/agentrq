@@ -592,6 +592,7 @@ func (e *engineV1) runTurn(d delivery) {
 		}
 		e.c.fail()
 	})
+	e.awaitOpenAccount()
 	if e.isEnding() {
 		return
 	}
@@ -676,6 +677,18 @@ func (e *engineV1) runTurn(d delivery) {
 			e.mu.Unlock()
 		})
 	})
+}
+
+// awaitOpenAccount holds a turn, in its slot, while the account is closed: a
+// message queued before, or a cut turn's carry-on, starts once it is open.
+func (e *engineV1) awaitOpenAccount() {
+	for e.ws.AccountClosed() {
+		select {
+		case <-e.ctx.Done():
+			return
+		case <-time.After(e.lim.closedLook):
+		}
+	}
 }
 
 // awaitTurn waits for the agent's answer to a turn's prompt, and posts what
