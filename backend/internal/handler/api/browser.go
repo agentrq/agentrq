@@ -28,7 +28,7 @@ func (h *handler) registerBrowserRoutes() {
 func (h *handler) browserTicket() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		// The extension does not yet tell two accounts apart.
-		if signedin.AccountID(c) != signedin.PersonID(c) {
+		if onAnotherAccount(c) {
 			return refuseOtherAccount(c)
 		}
 		ticket, err := h.tokenSvc.CreateBrowserTicket(signedin.PersonID(c), signedin.AccountID(c))

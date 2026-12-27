@@ -185,7 +185,7 @@ func (h *handler) listHookRegistrations() fiber.Handler {
 func (h *handler) createHookRegistration() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		// The answer's URL holds a token, which names the account alone.
-		if signedin.AccountID(c) != signedin.PersonID(c) {
+		if onAnotherAccount(c) {
 			return refuseOtherAccount(c)
 		}
 		rq := mapper.FromHTTPRequestToHookRegistrationRequestEntity(c)
@@ -235,7 +235,7 @@ func (h *handler) rotateHookToken() fiber.Handler {
 		return reg, err
 	})
 	return func(c fiber.Ctx) error {
-		if signedin.AccountID(c) != signedin.PersonID(c) {
+		if onAnotherAccount(c) {
 			return refuseOtherAccount(c)
 		}
 		return rotate(c)

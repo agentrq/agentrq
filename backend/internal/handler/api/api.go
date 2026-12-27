@@ -5,6 +5,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
@@ -220,6 +221,8 @@ const (
 	// every API call the app makes.
 	_accessCookie  = "at"
 	_refreshCookie = "rt"
+	// _deviceCookie keeps the account a browser works on, for renewals.
+	_deviceCookie = "dev"
 
 	_accessTokenTTL = 24 * time.Hour
 
@@ -537,11 +540,34 @@ func (h *handler) refreshToken(c fiber.Ctx) string {
 	return auth.OwnCookie(cookieValues(c, _refreshCookie), func(token string) (*auth.Claims, error) { return h.tokenSvc.ValidateRefreshToken(token) })
 }
 
+// chosenAccount is the account this browser keeps personID working on, their
+// own with none.
+func (h *handler) chosenAccount(c fiber.Ctx, personID string) string {
+	for _, token := range cookieValues(c, _deviceCookie) {
+		// The first this server signed: a parent domain's comes first.
+		kept, err := h.tokenSvc.ValidateDeviceToken(token)
+		if err != nil {
+			continue
+		}
+		for _, d := range kept {
+			if d.Person == personID {
+				return cmp.Or(d.Account, personID)
+			}
+		}
+		break
+	}
+	return personID
+}
+
 // refreshSession answers the web app's refresh of its session.
 func (h *handler) refreshSession() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-		switch err := h.renewSession(c); {
+		person, account, err := h.renew(c)
+		switch {
+		case errors.Is(err, auth.ErrAccountNotAllowed):
+			// Kept as they are: a renewal never turns to another account.
+			return refuseAccount(c, http.StatusForbidden, err)
 		case errors.Is(err, addon.ErrNotSignedIn):
 			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
 		case errors.Is(err, auth.ErrUnavailable):
@@ -551,7 +577,11 @@ func (h *handler) refreshSession() fiber.Handler {
 			zlog.Error().Err(err).Msg("Failed to refresh session")
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "could not refresh session"})
 		}
-		return c.JSON(fiber.Map{"status": "ok"})
+		out := fiber.Map{"status": "ok"}
+		if account != person {
+			out["accountId"] = account
+		}
+		return c.JSON(out)
 	}
 }
 
@@ -561,6 +591,12 @@ func (h *handler) refreshSession() fiber.Handler {
 // Both cookies are reissued, so a session in regular use never reaches the idle
 // limit while one that is genuinely abandoned still expires.
 func (h *handler) renewSession(c fiber.Ctx) error {
+	_, _, err := h.renew(c)
+	return err
+}
+
+// renew is renewSession, answering who was renewed and on which account.
+func (h *handler) renew(c fiber.Ctx) (string, string, error) {
 	claims, err := h.tokenSvc.ValidateRefreshToken(h.refreshToken(c))
 	if err != nil || claims == nil {
 		// Missing or expired is the ordinary end of a session, not a fault.
@@ -569,7 +605,7 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 		if !h.anotherSitesForm(c) {
 			h.clearSession(c)
 		}
-		return addon.ErrNotSignedIn
+		return "", "", addon.ErrNotSignedIn
 	}
 
 	ctx, cancel := newContext(c)
@@ -580,41 +616,53 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 		// With the add-on that signs people in not running, nobody but root can
 		// be read, so the session is not over: it holds again once that runs.
 		if h.addOnSignInOff {
-			return auth.ErrUnavailable
+			return "", "", auth.ErrUnavailable
 		}
 		// A token that outlived the account it names.
 		h.clearSession(c)
-		return addon.ErrNotSignedIn
+		return "", "", addon.ErrNotSignedIn
 	}
 	// A database that could not answer has not ended the session.
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	// Closed root sign-in is closed to a session from before it, too.
 	if h.rootToken == "" && rootaccount.IsEmail(user.Email) {
 		h.clearSession(c)
-		return addon.ErrNotSignedIn
+		return "", "", addon.ErrNotSignedIn
 	}
 
-	// Renewal names the person alone.
 	personID := monoflake.ID(user.ID).String()
+	who := auth.Identity{PersonID: personID, Email: user.Email, Name: user.Name, Picture: user.Picture}
+	// The account the browser works on is kept, and asked about again.
+	account := h.chosenAccount(c, personID)
+	if account != personID {
+		_, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(account).Int64())
+		if errors.Is(err, entity.ErrNotFound) {
+			return "", "", auth.ErrAccountNotAllowed
+		}
+		if err != nil {
+			return "", "", err
+		}
+		who.Account = account
+	}
 	// A session is not renewed for a person kept out. Only a clear refusal ends
 	// it: an add-on that fails to answer leaves the cookies for another try.
-	err = auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, auth.Identity{PersonID: personID, Email: user.Email, Name: user.Name, Picture: user.Picture})
+	err = auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, who)
 	if errors.Is(err, addon.ErrNotSignedIn) {
 		h.clearSession(c)
-		return addon.ErrNotSignedIn
+		return "", "", addon.ErrNotSignedIn
 	}
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	accessToken, err := h.tokenSvc.CreateToken(personID, personID, user.Email, user.Name, user.Picture)
+	accessToken, err := h.tokenSvc.CreateToken(personID, account, user.Email, user.Name, user.Picture)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 
 	h.issueSession(c, accessToken, personID)
-	return nil
+	return personID, account, nil
 }
 
 func (h *handler) logout() fiber.Handler {
@@ -791,10 +839,10 @@ func pageMayAsk(c fiber.Ctx, who auth.Identity) bool {
 	}
 	named := c.Get(auth.PageAccountHeader)
 	if named == "" && c.Method() == fiber.MethodGet {
-		if strings.HasSuffix(route, "_file:read") || strings.HasSuffix(route, "_attachment:read") {
+		named = c.Query(auth.PageAccountParam)
+		if named == "" && (strings.HasSuffix(route, "_file:read") || strings.HasSuffix(route, "_attachment:read")) {
 			return true
 		}
-		named = c.Query(auth.PageAccountParam)
 	}
 	return who.ShowsAccount(named)
 }
@@ -1773,6 +1821,9 @@ func (h *handler) deleteWorkspacePreset() fiber.Handler {
 
 func (h *handler) setWorkspaceSlackChannel() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		if onAnotherAccount(c) {
+			return refuseOtherAccount(c)
+		}
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
 		if workspaceID == 0 {
 			c.Status(http.StatusUnprocessableEntity)
@@ -1829,7 +1880,7 @@ func (h *handler) connectWorkspaceSlack() fiber.Handler {
 		rq.UserID = signedin.AccountID(c)
 		// Whoever holds the Slack keeps a say in the workspace after their
 		// membership.
-		if signedin.AccountID(c) != signedin.PersonID(c) {
+		if onAnotherAccount(c) {
 			return refuseOtherAccount(c)
 		}
 		if h.slackCtrl == nil {
@@ -1994,4 +2045,19 @@ func agentClientEntities(cs []agentlink.AgentState) []entity.AgentClient {
 		out[i].Commands = agentCommandsEntity(cs[i].Commands)
 	}
 	return out
+}
+
+// onAnotherAccount reports a session working on an account that is not the
+// person's own. Nothing that keeps working after they leave is made there: a
+// credential of the account alone, or a way out of it that they choose.
+func onAnotherAccount(c fiber.Ctx) bool {
+	return signedin.AccountID(c) != signedin.PersonID(c)
+}
+
+// ownLink is url, a link to connect something with, on one's own account only.
+func (h *handler) ownLink(c fiber.Ctx, url string) string {
+	if onAnotherAccount(c) {
+		return ""
+	}
+	return url
 }

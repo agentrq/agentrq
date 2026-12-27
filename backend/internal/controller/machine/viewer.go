@@ -135,6 +135,10 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		log.Error().Err(err).Msg("[viewer] the add-on that decides what a person may do did not answer")
 		http.Error(w, authz.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 		return
+	case errors.Is(err, auth.ErrUnavailable):
+		log.Error().Err(err).Msg("[viewer] the add-on that signs people in did not answer")
+		http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
+		return
 	case errors.Is(err, auth.ErrAccountNotAllowed), errors.Is(err, auth.ErrPageAccount):
 		status := http.StatusForbidden
 		if errors.Is(err, auth.ErrPageAccount) {

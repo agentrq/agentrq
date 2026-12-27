@@ -172,6 +172,52 @@ type Claims struct {
 	// Account is the account the person of a session or a ticket works on,
 	// when it is not their own. AccountID reads it.
 	Account string `json:"acc,omitempty"`
+	// Devices is a device token's: who works on which account in one browser.
+	Devices []DeviceAccount `json:"devs,omitempty"`
+}
+
+// DeviceAccount is the account a person last chose to work on in a browser.
+type DeviceAccount struct {
+	Person  string `json:"p"`
+	Account string `json:"a"`
+}
+
+// A device token keeps that choice for as long as a browser keeps a cookie.
+const (
+	DeviceAudience = "device"
+	DeviceTokenTTL = 400 * 24 * time.Hour
+)
+
+func (s *tokenService) CreateDeviceToken(accounts []DeviceAccount) (string, error) {
+	claims := Claims{
+		Devices: accounts,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(DeviceTokenTTL)),
+			Audience:  jwt.ClaimStrings{DeviceAudience},
+		},
+		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.apiSecret)
+}
+
+// ValidateDeviceToken accepts only a token minted by CreateDeviceToken. It is
+// no credential: it says which account to renew a session for, once the person
+// is signed in by their own.
+func (s *tokenService) ValidateDeviceToken(tokenStr string) ([]DeviceAccount, error) {
+	claims, err := s.validate(s.apiSecret, tokenStr)
+	if err != nil {
+		return nil, err
+	}
+	if !HasAudience(claims, DeviceAudience) {
+		return nil, errInvalidToken
+	}
+	// Ids from before a server's root moved name it still.
+	if s.current != nil {
+		for i, d := range claims.Devices {
+			claims.Devices[i] = DeviceAccount{s.current(d.Person), s.current(d.Account)}
+		}
+	}
+	return claims.Devices, nil
 }
 
 // audienceFor is the audience of a token of kind aud: its own when it names
@@ -264,6 +310,8 @@ type MCPSession struct {
 }
 
 type TokenService interface {
+	CreateDeviceToken(accounts []DeviceAccount) (string, error)
+	ValidateDeviceToken(token string) ([]DeviceAccount, error)
 	CreateToken(personID, accountID, email, name, picture string) (string, error)
 	CreateRefreshToken(userID string) (string, error)
 	ValidateRefreshToken(tokenStr string) (*Claims, error)

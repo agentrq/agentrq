@@ -86,6 +86,20 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 		return machine.Attachment{}, fmt.Errorf("app: unreadable subject")
 	}
 
+	// A ticket lives a minute: whether its person may still work on the account
+	// is asked before anything is attached. A cookie's session has been asked.
+	if accountID != personID && r.URL.Query().Get("ticket") != "" {
+		u, err := l.Repo.SystemGetUser(r.Context(), personID)
+		if err != nil {
+			return machine.Attachment{}, err
+		}
+		who := mapper.FromUserModelToIdentity(personID, u)
+		who.Account = account
+		if err := l.Authn.Recheck(r.Context(), who); err != nil {
+			return machine.Attachment{}, err
+		}
+	}
+
 	// Scoped to the account by the query itself rather than by a check after it.
 	// A session belonging to somebody else is not found, which is also the
 	// right thing to tell the caller.

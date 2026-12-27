@@ -242,7 +242,17 @@ are in agentrq-pro.
   `pageAccount`), and another account's session answers no request without it,
   bar `/auth/user` and files (`_file:read`, `_attachment:read` routes). A new
   door outside REST checks `Identity.ShowsAccount`.
-- **No credential that names an account alone is made on another account**
-  (consent, workspace token, enrolment code, browser ticket, hook URL, Slack
-  connect): it would outlive the membership. A new one refuses too, until it
-  names the person.
+- **Nothing that keeps working after the person has left is made on another
+  account** (`onAnotherAccount`): no credential of the account alone (consent,
+  workspace token, enrolment code, browser ticket, hook URL), and no way out of
+  it that they choose (Slack, GitHub, GitLab, Git sync). A new one refuses too,
+  until it names the person. **An add-on's route that keeps either** (a webhook,
+  a share link) refuses where `Host.PersonID` differs from `Host.AccountID`.
+- **What the refusals do not cover**: whoever can open a terminal on the
+  account's machine, or save an agent program there, can keep something, and a
+  launched agent's token is on that machine for up to a year.
+- **A renewal keeps the account** the device cookie names, and asks again; it
+  never turns to the person's own by itself.
+- **Upgrade every instance before anything issues such a session**: an older one
+  beside a newer renews it as the person's own account, under a page that still
+  shows the other.

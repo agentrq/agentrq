@@ -25,6 +25,12 @@ import (
 // a valid session cookie and (unused here) DCR client registrations.
 type authorizeTokenSvc struct{}
 
+func (authorizeTokenSvc) CreateDeviceToken([]auth.DeviceAccount) (string, error) {
+	return "device", nil
+}
+
+func (authorizeTokenSvc) ValidateDeviceToken(string) ([]auth.DeviceAccount, error) { return nil, nil }
+
 func (authorizeTokenSvc) CreateRefreshToken(userID string) (string, error) { return "refresh", nil }
 
 func (authorizeTokenSvc) ValidateRefreshToken(tokenStr string) (*auth.Claims, error) {

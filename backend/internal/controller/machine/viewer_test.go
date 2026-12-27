@@ -481,6 +481,13 @@ func TestATerminalTheAddOnRefuses(t *testing.T) {
 
 // A refusal about the account is told apart from a terminal that is not there.
 func TestATerminalRefusedForItsAccount(t *testing.T) {
+	// And an add-on that does not answer is a 503, as at every other door.
+	down := httptest.NewRecorder()
+	(&ViewerHandler{Lookup: fakeLookup{err: auth.ErrUnavailable}, SessionID: func(*http.Request) uint64 { return 7 }}).
+		ServeHTTP(down, httptest.NewRequest(http.MethodGet, "/", nil))
+	if down.Code != http.StatusServiceUnavailable {
+		t.Errorf("no answer: %d", down.Code)
+	}
 	for want, err := range map[int]error{http.StatusForbidden: auth.ErrAccountNotAllowed, http.StatusConflict: auth.ErrPageAccount} {
 		h := &ViewerHandler{Lookup: fakeLookup{err: err}, SessionID: func(*http.Request) uint64 { return 7 }}
 		w := httptest.NewRecorder()

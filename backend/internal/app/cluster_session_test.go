@@ -29,6 +29,9 @@ func TestSessionHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	session := monoflake.ID(500).String()
+	ticket, _ := tokens.CreateTerminalTicket(person, account, "500")
+	mine, _ := tokens.CreateTerminalTicket(person, person, "500")
 	served := clusteraccount.New(noRecord{}, func(net.IP) bool { return true }, func() bool { return false })(
 		sessionHome(tokens, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })))
 	for name, tc := range map[string]struct {
@@ -36,14 +39,18 @@ func TestSessionHome(t *testing.T) {
 		stamped     int64
 		want        int
 	}{
-		"the own account, stamped or not":    {"/api/v1/workspaces", own, 0, http.StatusNoContent},
-		"sent to the account's instance":     {"/api/v1/workspaces", other, 9, http.StatusNoContent},
-		"sent by the person":                 {"/api/v1/workspaces", other, 5, http.StatusServiceUnavailable},
-		"not stamped":                        {"/api/v1/workspaces", other, 0, http.StatusServiceUnavailable},
-		"in another letter case":             {"/API/v1/Workspaces", other, 5, http.StatusServiceUnavailable},
-		"renewing and signing out":           {"/api/v1/auth/refresh", other, 5, http.StatusNoContent},
-		"the web app's pages":                {"/workspaces", other, 5, http.StatusNoContent},
-		"nobody signed in, stamped for none": {"/api/v1/workspaces", "", 0, http.StatusNoContent},
+		"the own account, stamped or not":         {"/api/v1/workspaces", own, 0, http.StatusNoContent},
+		"sent to the account's instance":          {"/api/v1/workspaces", other, 9, http.StatusNoContent},
+		"sent by the person":                      {"/api/v1/workspaces", other, 5, http.StatusServiceUnavailable},
+		"not stamped":                             {"/api/v1/workspaces", other, 0, http.StatusServiceUnavailable},
+		"in another letter case":                  {"/API/v1/Workspaces", other, 5, http.StatusServiceUnavailable},
+		"a terminal ticket, sent by its account":  {"/api/v1/sessions/" + session + "/terminal?ticket=" + ticket, "", 9, http.StatusNoContent},
+		"a terminal ticket, sent by its person":   {"/api/v1/sessions/" + session + "/terminal?ticket=" + ticket, "", 5, http.StatusServiceUnavailable},
+		"a terminal ticket, not stamped":          {"/API/v1/sessions/" + session + "/Terminal?ticket=" + ticket, "", 0, http.StatusServiceUnavailable},
+		"a ticket of one's own, stamped anywhere": {"/api/v1/sessions/" + session + "/terminal?ticket=" + mine, "", 3, http.StatusNoContent},
+		"renewing and signing out":                {"/api/v1/auth/refresh", other, 5, http.StatusNoContent},
+		"the web app's pages":                     {"/workspaces", other, 5, http.StatusNoContent},
+		"nobody signed in, stamped for none":      {"/api/v1/workspaces", "", 0, http.StatusNoContent},
 	} {
 		r := httptest.NewRequest(http.MethodGet, tc.path, nil)
 		if tc.token != "" {
