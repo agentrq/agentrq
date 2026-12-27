@@ -226,11 +226,18 @@ func (ps *WorkspaceServer) tellUnheard(ctx context.Context, sessID string) {
 		behavior, ok, err := ps.answerNow(ctx, v)
 		if err != nil {
 			zlog.Warn().Err(err).Int64("task_id", v.taskID).Msg("could not read whether an answer still stands; the agent is told on its next stream")
+		}
+		// Not yet told, so this stream tells it once the account is open.
+		kept := ok && permits(behavior) && ps.AccountClosed()
+		if kept {
+			ps.heldWhileClosed.Store(true)
+		}
+		if err != nil || kept {
 			ps.confirmingMu.Lock()
 			v.sess = nil
 			ps.confirmingMu.Unlock()
 		}
-		if ok && ps.deliverVerdict(ctx, sessID, v.call.p, behavior) {
+		if ok && !kept && ps.deliverVerdict(ctx, sessID, v.call.p, behavior) {
 			ps.confirm(sess, sent{stream: stream, verdict: v})
 		}
 	}

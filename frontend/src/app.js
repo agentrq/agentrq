@@ -190,6 +190,9 @@ export const clickOutside = {
   },
 }
 
+/** How long after a refusal read as open the user is read again. */
+export const CLOSED_RECHECK_MS = 10_000
+
 /**
  * Navigation guard: every route except those marked `meta.public` requires a
  * signed-in user.
@@ -212,10 +215,12 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
     try {
       // A closed account may be open by now: asked again, not remembered.
       const closed = closedAccount.value
+      const since = personEpoch()
       if (closed) forgetUser()
       // A read that fails, as over a network drop, is no sign-out: a 401 is none.
       const user = await fetchUserFn().catch((err) => {
-        if (!closed) throw err
+        // Nor is the closing of a person who left while it was read.
+        if (!closed || since !== personEpoch()) throw err
         return { closed }
       })
       if (!user) return signIn
@@ -325,14 +330,31 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     if (router.currentRoute.value.path !== LOCKED_PATH && !onAdminPage(router)) router.replace(LOCKED_PATH)
   })
 
+  let recheck = null
+  /** The signed-in user read anew, with `note` to record what they say; null if unread. */
+  const readAgain = async () => {
+    forgetUser()
+    const note = accountNoter()
+    const user = await fetchUser().catch(() => null)
+    return user && { closed: user.closed, note }
+  }
+
   // The account closed while a page was on screen.
   window.addEventListener(CLOSED_EVENT, async () => {
     if (opening) return
     // A refusal names one page; the signed-in user names them all.
-    forgetUser()
-    const note = accountNoter()
-    const user = await fetchUser().catch(() => null)
-    if (user) note(user.closed)
+    const user = await readAgain()
+    if (user?.closed) user.note(user.closed)
+    // Refused, and yet read as open: another server of the deployment may not
+    // have heard. Asked again later, or the shell would load at once to be
+    // refused again, for as long as they disagree.
+    else if (user) {
+      recheck ??= setTimeout(async () => {
+        recheck = null
+        const later = await readAgain()
+        if (later) later.note(later.closed)
+      }, CLOSED_RECHECK_MS)
+    }
     leaveClosed()
   })
 

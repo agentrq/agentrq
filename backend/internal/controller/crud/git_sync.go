@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -404,35 +405,44 @@ func (c *controller) holdGitSync(ctx context.Context, owner, change int64) {
 }
 
 // releaseGitSync queues what waited for an account that is open again, and
-// puts the rest back.
+// puts the rest back. One at a time, so a server killed at any moment has at
+// most one off the disk; a marker pushed first ends the round.
 func (c *controller) releaseGitSync(ctx context.Context) {
-	all := map[heldGitSync]struct{}{}
-	for {
+	// What is taken off the disk goes back on it, a stop or not.
+	keep := context.WithoutCancel(ctx)
+	marker := binary.BigEndian.AppendUint64(nil, uint64(time.Now().UnixNano()))
+	if err := c.queue.Push(keep, gitSyncHeldQueueID, marker); err != nil {
+		zlog.Warn().Err(err).Msg("[git sync] read the held pushes")
+		return
+	}
+	seen := map[heldGitSync]bool{}
+	for ctx.Err() == nil {
 		data, err := c.queue.Pop(ctx, gitSyncHeldQueueID)
 		if err != nil {
 			if !errors.Is(err, fq.ErrEmpty) && !errors.Is(err, fq.ErrClosed) && ctx.Err() == nil {
 				zlog.Warn().Err(err).Msg("[git sync] read the held pushes")
 			}
-			break
+			return
 		}
-		if len(data) != 16 {
+		if bytes.Equal(data, marker) {
+			return
+		}
+		if len(data) != 16 { // an earlier round's marker
 			continue
 		}
 		held := heldGitSync{int64(binary.BigEndian.Uint64(data)), int64(binary.BigEndian.Uint64(data[8:]))}
+		c.gitSyncHeld.Delete(held)
 		if c.accountIDs != nil {
 			held = heldGitSync{c.accountIDs.Current(held.owner), c.accountIDs.Current(held.change)}
 		}
-		all[held] = struct{}{}
-	}
-	// What was taken off the disk goes back on it, a stop or not.
-	ctx = context.WithoutCancel(ctx)
-	for held := range all {
-		c.gitSyncHeld.Delete(held)
-		if c.accountClosed(held.owner) {
-			c.holdGitSync(ctx, held.owner, held.change)
-		} else {
-			c.GitSyncChanged(ctx, held.change)
+		switch {
+		case seen[held]:
+		case c.accountClosed(held.owner):
+			c.holdGitSync(keep, held.owner, held.change)
+		default:
+			c.GitSyncChanged(keep, held.change)
 		}
+		seen[held] = true
 	}
 }
 

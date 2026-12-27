@@ -1385,8 +1385,14 @@ func TestGitSync_AnothersPushOfAClosedAccountWaits(t *testing.T) {
 	q.pushErr, q.added = nil, nil
 	q.pops = []fakePop{{data: []byte("bad")}, {err: errors.New("disk")}}
 	e.c.releaseGitSync(e.ctx)
-	if got := q.queued(); len(got) != 0 {
+	if got := q.queued(); len(got) != 1 { // the round's marker alone
 		t.Errorf("released %v", got)
+	}
+	// Nor is anything taken off a queue that cannot mark the round.
+	q.pushErr, q.pops = errors.New("disk full"), []fakePop{{data: account(skUser)}}
+	e.c.releaseGitSync(e.ctx)
+	if len(q.pops) != 1 {
+		t.Error("read with no marker")
 	}
 }
 
@@ -1508,5 +1514,54 @@ func TestGitSync_AStopEndsAnAddOnsPushes(t *testing.T) {
 	}
 	if e.pusher.count() != 1 || len(g.pushes()) != 0 || !slices.Equal(q.added, []int64{skUser}) {
 		t.Errorf("%d pushes, counted %v, queued again %v", e.pusher.count(), g.pushes(), q.added)
+	}
+}
+
+// dyingQueue dies as the second held push is taken off it, as a killed server.
+type dyingQueue struct {
+	fq.FileQueue
+	popped int
+}
+
+func (q *dyingQueue) Pop(ctx context.Context, id uint8) ([]byte, error) {
+	if id == gitSyncHeldQueueID {
+		if q.popped++; q.popped == 2 {
+			panic("killed")
+		}
+	}
+	return q.FileQueue.Pop(ctx, id)
+}
+
+// A server killed as it looks at what waits loses none of it.
+func TestGitSync_AKilledReleaseLosesNoHeldPush(t *testing.T) {
+	e := newGitSyncEnv(t)
+	q, err := fq.New(fq.Params{Path: t.TempDir(), Queues: Queues})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close(e.ctx)
+	e.c.queue = q
+	e.c.closed = func(int64) bool { return true }
+	for _, owner := range []int64{skUser, skOther, 77} {
+		e.c.holdGitSync(e.ctx, owner, owner)
+	}
+	e.c.queue = &dyingQueue{FileQueue: q}
+	func() {
+		defer func() { _ = recover() }()
+		e.c.releaseGitSync(e.ctx)
+	}()
+
+	held := map[uint64]bool{}
+	for {
+		data, err := q.Pop(e.ctx, gitSyncHeldQueueID)
+		if err != nil {
+			break
+		}
+		if len(data) == 16 {
+			held[binary.BigEndian.Uint64(data)] = true
+		}
+	}
+	if len(held) != 3 {
+		t.Errorf("%d of 3 held pushes are left", len(held))
 	}
 }

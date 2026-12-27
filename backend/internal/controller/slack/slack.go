@@ -800,13 +800,6 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		}
 	}
 
-	if no := c.closedNotice(ws.UserID); no != nil {
-		if _, err := c.slack.PostThreadReply(ctx, decryptedToken, ev.Channel, ev.ThreadTS, slacksvc.BuildSystemMessageBlocks("⚠️ "+no.Message)); err != nil {
-			zlog.Warn().Err(err).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] could not answer a mention")
-		}
-		return nil
-	}
-
 	// Strip the bot mention (<@BOTID>) from the text
 	text := stripBotMention(ev.Text, link.BotUserID)
 	if strings.TrimSpace(text) == "" && len(ev.Files) == 0 {
@@ -816,6 +809,14 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 	if why := c.sideRefusal(ctx, link, decryptedToken, ev.UserTeam, payload.IsExtSharedChannel, c.taskURL(thread.WorkspaceID, thread.TaskID)); why != "" {
 		if err := c.slack.PostEphemeral(ctx, decryptedToken, ev.Channel, ev.User, ev.ThreadTS, why); err != nil {
 			zlog.Warn().Err(err).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] could not tell a person their answer was refused")
+		}
+		return nil
+	}
+
+	// After the sides: a person of the other one is told nothing of the account.
+	if no := c.closedNotice(ws.UserID); no != nil {
+		if _, err := c.slack.PostThreadReply(ctx, decryptedToken, ev.Channel, ev.ThreadTS, slacksvc.BuildSystemMessageBlocks("⚠️ "+no.Message)); err != nil {
+			zlog.Warn().Err(err).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] could not answer a mention")
 		}
 		return nil
 	}

@@ -1410,9 +1410,12 @@ watch(closedAccount, (closed, was) => {
     webmcp?.unregister()
     webmcp = null
   } else if (was && user.value) {
+    // Loaded at once: it was just read as open, and the next read may fail.
+    user.value = { ...user.value, closed: undefined }
+    loadShell()
     // Whoever noted it, the user remembered here may still say closed.
     forgetUser()
-    loadUser()
+    loadUser({ beside: true })
   }
 })
 
@@ -1507,14 +1510,14 @@ async function offerWebMCPTools() {
   const epoch = personEpoch()
   // Registered, or being registered for this person: a second would replace the
   // first one's handle and leave its tools behind.
-  if (webmcp || offeringFor === epoch) return
+  if (webmcp || offeringFor === epoch || closedAccount.value) return
   offeringFor = epoch
   try {
     // The add-ons' calls and tools too, of those that are on.
     const addOns = addOnsOn(user.value)
     const offered = await connectWebMCP({ api: { ...api, ...addOnApi(addOns) }, router, addOns })
-    // Signed out while they were registered.
-    if (epoch !== personEpoch()) return offered.unregister()
+    // Signed out, or closed, while they were registered.
+    if (epoch !== personEpoch() || closedAccount.value) return offered.unregister()
     webmcp = offered
   } catch (err) {
     // An agent-facing extra must never cost the person their interface.

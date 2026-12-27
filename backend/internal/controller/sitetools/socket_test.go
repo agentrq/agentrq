@@ -747,6 +747,23 @@ func TestKeepaliveStopsOnClosedSocket(t *testing.T) {
 	}
 }
 
+// Deleting the person ends their socket to another account.
+func TestTheSocketClosesForADeletedPersonOnAnotherAccount(t *testing.T) {
+	r := newRig(t, newMemStore(), func(h *Handler) {
+		h.Auth = func(*http.Request) (int64, int64, error) { return testUser + 1, testUser, nil }
+	})
+	ws, _ := r.dial(t)
+	r.hub.CloseAccount(testUser + 1)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var err error
+	for err == nil {
+		_, _, err = ws.ReadMessage()
+	}
+	if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+		t.Error("the socket stayed open")
+	}
+}
+
 // The socket closes once its person is kept out: no call reaches their
 // browser any more.
 func TestTheSocketClosesForAPersonKeptOut(t *testing.T) {

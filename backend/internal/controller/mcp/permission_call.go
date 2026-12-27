@@ -1081,6 +1081,24 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 	}
 }
 
+// giveHeld gives what was kept back while the account was closed, to the
+// sessions whose push stream stayed open through it.
+func (ps *WorkspaceServer) giveHeld(ctx context.Context) {
+	ps.confirmingMu.Lock()
+	var sessions []string
+	for _, v := range ps.unheard {
+		sessions = append(sessions, v.sessID)
+	}
+	ps.confirmingMu.Unlock()
+	for _, sessID := range sessions {
+		ps.tellUnheard(ctx, sessID)
+	}
+	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.session != "" }) {
+		call.lock(nil)
+		ps.settleKept(ctx, call)
+	}
+}
+
 // settleKept gives a call the answer kept for it, unlocks it, and reports
 // whether it still waits for one. The caller has its lock.
 func (ps *WorkspaceServer) settleKept(ctx context.Context, call *permissionCall) (waits bool) {

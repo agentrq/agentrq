@@ -24,7 +24,7 @@ func TestPublishAgentConnected_NamesTheWorkspaceInBase62(t *testing.T) {
 	const userID = "0iAx25vra8v"
 
 	bus := eventbus.New()
-	sub := bus.Subscribe(workspaceID, "")
+	sub := bus.Subscribe(workspaceID, "", "")
 	defer bus.Unsubscribe(workspaceID, "", sub)
 
 	ps := &WorkspaceServer{bus: bus, workspaceID: workspaceID, userID: userID}
@@ -52,7 +52,7 @@ func TestPublishAgentConnected_ReachesTheUserWideStream(t *testing.T) {
 	const userID = "0ZzhYQG2qtl"
 
 	bus := eventbus.New()
-	sub := bus.Subscribe(0, userID)
+	sub := bus.Subscribe(0, userID, userID)
 	defer bus.Unsubscribe(0, userID, sub)
 
 	ps := &WorkspaceServer{bus: bus, workspaceID: workspaceID, userID: userID}

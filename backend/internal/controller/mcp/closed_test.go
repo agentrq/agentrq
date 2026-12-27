@@ -6,7 +6,10 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
@@ -77,4 +80,48 @@ func TestClosedMiddleware(t *testing.T) {
 	if r, _ := res.(*mcp.CallToolResult); err != nil || r == nil || !r.IsError || r.Content[0].(*mcp.TextContent).Text != "closed here" || reached != "" {
 		t.Errorf("tools/call: %+v %v", res, err)
 	}
+}
+
+// An approval held for an agent's next connection is not given while its
+// account is closed, however the agent comes back, and is once it is open.
+func TestAClosedAccountsHeldApprovalWaits(t *testing.T) {
+	ctx := context.Background()
+	c := newCards(t)
+	attachLink(c.ps, "one")
+	c.ask("one", bash("r", "ls"))
+	c.ps.DetachAgentLink(ctx, "one")
+	if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); !errors.Is(err, ErrVerdictHeld) {
+		t.Fatalf("answered %v, want it held", err)
+	}
+	closed := true
+	c.ps.accountClosed = func() bool { return closed }
+	two := attachLink(c.ps, "two")
+	c.ask("two", bash("r", "ls"))
+	c.ps.streamOpened(ctx, "two")
+	wantSent(t, two)
+
+	// Its stream stayed open: the next look for work gives it.
+	closed = false
+	c.ps.pollOnce(pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"}))
+	wantSent(t, two, "r=allow")
+}
+
+// Neither is one that may have been lost with a connection told again.
+func TestAClosedAccountsLostApprovalIsNotReplayed(t *testing.T) {
+	r := newWaitingRig(t)
+	var closed atomic.Bool
+	r.ps.accountClosed = closed.Load
+	_, drop := answeredInto(t, r, true)
+	time.Sleep(400 * time.Millisecond) // the ping is over
+	drop()
+	settle()
+	r.ps.confirmTimeout = 5 * time.Second
+	closed.Store(true)
+	again, _ := r.connect(t, true)
+	time.Sleep(500 * time.Millisecond)
+	again.wantHeard(t)
+
+	closed.Store(false)
+	r.ps.pollOnce(pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"}))
+	again.wantHeard(t, "req-1=allow")
 }

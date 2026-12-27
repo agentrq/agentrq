@@ -134,8 +134,8 @@ func noticeTable(t *testing.T, db *gorm.DB) bool {
 func TestPGAnEventReachesItsOwnerExactlyOnce(t *testing.T) {
 	pc := newPGCluster(t)
 	user := monoflake.ID(testEventAccount).String()
-	ch := pc.owner.bus.Subscribe(0, user)
-	ws := pc.owner.bus.Subscribe(7, "")
+	ch := pc.owner.bus.Subscribe(0, user, user)
+	ws := pc.owner.bus.Subscribe(7, "", "")
 	pc.other.bus.Publish(7, user, eventbus.Event{Type: "team.task.updated", Payload: map[string]string{"id": "x"}, Scope: "t"})
 	want := "data: {\"type\":\"team.task.updated\",\"payload\":{\"id\":\"x\"},\"teamId\":\"t\"}\n\n"
 	if got := receive(t, ch); got != want {
@@ -183,7 +183,7 @@ func TestPGAnOwnedAccountsEventIsNeverNotified(t *testing.T) {
 func TestPGADuplicateIsAppliedOnce(t *testing.T) {
 	pc := newPGCluster(t)
 	user := monoflake.ID(testEventAccount).String()
-	ch := pc.owner.bus.Subscribe(0, user)
+	ch := pc.owner.bus.Subscribe(0, user, user)
 	payload := notice(rand.Text(), "agentrq-other", testEventAccount, `{"type":"x"}`)
 	send(t, pc.db, payload, payload)
 	receive(t, ch)
@@ -199,7 +199,7 @@ func TestPGADuplicateIsAppliedOnce(t *testing.T) {
 func TestPGIdenticalEventsInOneTransactionBothArrive(t *testing.T) {
 	pc := newPGCluster(t)
 	user := monoflake.ID(testEventAccount).String()
-	ch := pc.owner.bus.Subscribe(0, user)
+	ch := pc.owner.bus.Subscribe(0, user, user)
 	same := notice("same", "agentrq-other", testEventAccount, `{"type":"x"}`)
 	if err := pc.db.Transaction(func(tx *gorm.DB) error {
 		for _, p := range []string{
@@ -233,7 +233,7 @@ func TestPGIdenticalEventsInOneTransactionBothArrive(t *testing.T) {
 func TestPGAnOversizeEventGoesThroughTheTableAndTheSweepRuns(t *testing.T) {
 	pc := newPGCluster(t)
 	user := monoflake.ID(testEventAccount).String()
-	ch := pc.owner.bus.Subscribe(0, user)
+	ch := pc.owner.bus.Subscribe(0, user, user)
 	big := strings.Repeat("y", 2*inlineMax)
 	pc.other.bus.Publish(0, user, eventbus.Event{Type: "big", Payload: big})
 	if got := receive(t, ch); got != "data: {\"type\":\"big\",\"payload\":\""+big+"\"}\n\n" {
@@ -293,7 +293,7 @@ func TestPGTheListenerReconnects(t *testing.T) {
 		return pc.owner.m.connected(true) == 2 && pc.owner.m.isListening()
 	})
 	user := monoflake.ID(testEventAccount).String()
-	ch := pc.owner.bus.Subscribe(0, user)
+	ch := pc.owner.bus.Subscribe(0, user, user)
 	pc.other.bus.Publish(0, user, eventbus.Event{Type: "after"})
 	if got := receive(t, ch); got != "data: {\"type\":\"after\",\"payload\":null}\n\n" {
 		t.Errorf("after the reconnect: %q", got)
@@ -357,8 +357,8 @@ func TestPGAHandoffNeverAppliesANoticeTwice(t *testing.T) {
 		}
 	})
 	user := monoflake.ID(testEventAccount).String()
-	ownerCh := pc.owner.bus.Subscribe(0, user)
-	thirdCh := pc.third.bus.Subscribe(0, user)
+	ownerCh := pc.owner.bus.Subscribe(0, user, user)
+	thirdCh := pc.third.bus.Subscribe(0, user, user)
 	late := notice("late", "agentrq-other", testEventAccount, `{"type":"late"}`)
 	send(t, pc.db, late)
 	if got := receive(t, ownerCh); got != "data: {\"type\":\"late\"}\n\n" {

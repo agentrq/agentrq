@@ -19,6 +19,9 @@ vi.mock('../addons/index.js', async () => {
   return { default: [{ name: 'rooms', pages: [{ path: '/billing', component: page }, { path: '/invoices', component: invoices }] }] }
 })
 
+const connectWebMCP = vi.hoisted(() => vi.fn())
+vi.mock('../src/composables/useWebMCP', async (importOriginal) => ({ ...(await importOriginal()), connectWebMCP }))
+
 const USER = { id: 'u1', name: 'Dev', email: 'user@example.com', addons: ['rooms'] }
 const CLOSED = { message: 'This account is closed.', pages: ['/billing'] }
 const ANSWERS = {
@@ -151,6 +154,7 @@ beforeEach(() => {
     listen(...args)
   })
   server = { session: true, refreshable: true, user: USER, log: [], override: {} }
+  connectWebMCP.mockReset().mockImplementation(async () => ({ unregister() {} }))
   streams = []
   localStorage.clear()
   vi.stubGlobal('fetch', vi.fn(fakeFetch))
@@ -365,6 +369,91 @@ describe('a closed account', () => {
 
     expect(closedAccount.value).toBeNull()
     expect(find('account-closed')).toBeNull()
+  })
+
+  it('does not reload over and over while a server has not heard of the closing', async () => {
+    await open('/machines')
+    const users = count('auth/user')
+    const lists = count('workspaces')
+    // Refused, while who is signed in is still read as open.
+    for (const name of REFUSED) server.override[name] = refusal
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { fetchWorkspaces } = await import('../src/api')
+    await fetchWorkspaces().catch(() => {})
+    await settle()
+    expect(path()).toBe('/billing')
+    expect(count('auth/user') - users).toBeLessThan(4)
+    expect(count('workspaces') - lists).toBeLessThan(5)
+
+    // Asked again later, and open by then: everything is back.
+    server.override = {}
+    await vi.advanceTimersByTimeAsync(30_000)
+    vi.useRealTimers()
+    await settle()
+    const { closedAccount } = await import('../src/utils/closedAccount')
+    expect(closedAccount.value).toBeNull()
+    await vi.waitFor(() => expect(openStreams()).toHaveLength(1))
+  })
+
+  it('has everything back though the read after the one that found it open fails', async () => {
+    close()
+    await open('/billing')
+    reopen()
+    server.override['auth/user'] = () => {
+      server.override['auth/user'] = () => Promise.reject(new TypeError('offline'))
+      return Promise.resolve(json(200, USER))
+    }
+    await goTo('/machines')
+
+    expect(path()).toBe('/machines')
+    await vi.waitFor(() => expect(openStreams()).toHaveLength(1))
+    expect(count('workspaces')).toBeGreaterThan(0)
+  })
+
+  it('forgets the closing of a person who left while their read failed', async () => {
+    close()
+    await open('/billing')
+    let fail
+    server.override['auth/user'] = () => new Promise((_, reject) => { fail = reject })
+    const moving = router.push('/settings')
+    await vi.waitFor(() => expect(fail).toBeTypeOf('function'))
+
+    const { forgetPersonState } = await import('../src/utils/personState')
+    const { closedAccount } = await import('../src/utils/closedAccount')
+    forgetPersonState()
+    fail(new TypeError('offline'))
+    await moving
+    await settle()
+
+    expect(closedAccount.value).toBeNull()
+  })
+
+  it('offers an agent in the browser nothing when it closes as the tools are registered', async () => {
+    let registered
+    const unregister = vi.fn()
+    connectWebMCP.mockImplementationOnce(() => new Promise((resolve) => { registered = resolve }))
+    await open('/machines')
+    await vi.waitFor(() => expect(registered).toBeTypeOf('function'))
+
+    close()
+    openStreams()[0].onerror(new Event('error'))
+    await vi.waitFor(() => expect(path()).toBe('/billing'), { timeout: 20_000 })
+    registered({ unregister })
+    await settle()
+
+    expect(unregister).toHaveBeenCalled()
+  })
+
+  it('offers an agent in the browser nothing after a sign-out that failed', async () => {
+    close()
+    await open('/billing')
+    server.override['POST auth/logout'] = () => Promise.resolve(json(500, {}))
+    el.querySelector('button[aria-expanded] span.leading-4').closest('button').click()
+    await settle()
+    ;[...el.querySelectorAll('button[role="menuitem"]')].find((b) => b.textContent.includes('Log out')).click()
+    await settle()
+
+    expect(connectWebMCP).not.toHaveBeenCalled()
   })
 
   it('leaves the operator\'s pages alone', async () => {

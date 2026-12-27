@@ -1228,7 +1228,7 @@ func New(cfg Config) (*App, error) {
 	crudCtrl.StartAccountDeletions(jobsCtx)
 	jobs = append(jobs, deletedAccounts.Start(jobsCtx, deletedaccounts.Work{
 		Clear: crudCtrl.ClearDeletedAccount, RemoveFiles: crudCtrl.RemoveDeletedFiles, EraseAdmins: appAdmins.EraseDeleted,
-		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
+		Close: closeAccount(acpV1Hub, mcpManager, siteHub, machineRelay, bus),
 	}))
 
 	streams := handlerapi.ClosedStreams(closedGate, authn, tokenSvc, eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
@@ -1613,7 +1613,7 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		w.Header().Set("Connection", "keep-alive")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 
-		ch := bus.Subscribe(workspaceID, accountID)
+		ch := bus.Subscribe(workspaceID, personID, accountID)
 		defer bus.Unsubscribe(workspaceID, accountID, ch)
 
 		flusher, ok := w.(http.Flusher)

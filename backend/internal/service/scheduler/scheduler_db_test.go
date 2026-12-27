@@ -168,7 +168,7 @@ func TestTwoInstancesRecurringRun(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			db := freshDB(t, d)
 			bus := eventbus.New()
-			sse := bus.Subscribe(10, "")
+			sse := bus.Subscribe(10, "", "")
 			logs := captureLogs(t)
 			tmpl := seedTemplate(t, db, 1, "0 9 * * *")
 
@@ -333,7 +333,7 @@ func TestTwoInstancesOneTimeRun(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			db := freshDB(t, d)
 			bus := eventbus.New()
-			sse := bus.Subscribe(10, "")
+			sse := bus.Subscribe(10, "", "")
 			tmpl := seedTemplate(t, db, 1, "0 9 1 1 *")
 
 			a := newInstance(t, ctrl, base.New(testConn{db}), 1, bus)

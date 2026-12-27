@@ -103,6 +103,21 @@ func TestAClosedAccountSaysNothingToAnotherTeam(t *testing.T) {
 	}
 }
 
+// Nor is a mention from the other side of a shared channel told of it.
+func TestAClosedAccountTellsAGuestNothing(t *testing.T) {
+	f := closedFixture(t)
+	f.expectMentionThread(authorizedLink(t, 42), nil)
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
+	p := mention("carry on", "1.1")
+	p.IsExtSharedChannel, p.Event.UserTeam = new(true), "T2"
+	if err := f.controller().HandleSlackEvent(context.Background(), p); err != nil {
+		t.Error(err)
+	}
+	if len(f.slack.replies) != 0 {
+		t.Errorf("the thread was told %v", f.slack.replies)
+	}
+}
+
 func TestAClosedAccountsChannelIsSentNothing(t *testing.T) {
 	ctx := context.Background()
 	// No read is expected of it either.

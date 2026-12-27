@@ -162,24 +162,26 @@ type WorkspaceServer struct {
 	plans                TaskPlanStore
 	agentSessions        AgentSessionStore
 	waiting              WaitingMessages
-	confirmingMu         sync.Mutex
-	confirming           map[string]*confirming // by session id
-	pushing              map[int64]int          // the messages being written now, under confirmingMu
-	unheard              []*unheardVerdict      // answers the client may not have; guarded by confirmingMu
-	answers              atomic.Int64           // gives each answer to a native agent its id
-	handOverMu           sync.Mutex             // one hand-over at a time, or two would give a message twice
-	away                 map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
-	handOverAge          time.Duration          // handOverAge; set with waiting, as is the next
-	confirmTimeout       time.Duration          // sessionPingTimeout
-	bus                  *eventbus.Bus
-	idgen                idgen.Service
-	storage              storage.Service
-	pubsub               pubsub.Service
-	tokenSvc             auth.TokenService
-	stopping             <-chan struct{} // the Manager's: closed as the server shuts down
-	autoAllowedToolsMu   sync.RWMutex
-	autoAllowedTools     []string
-	startedAt            time.Time // when this server was made
+	// heldWhileClosed is set as an answer is kept back from a closed account.
+	heldWhileClosed    atomic.Bool
+	confirmingMu       sync.Mutex
+	confirming         map[string]*confirming // by session id
+	pushing            map[int64]int          // the messages being written now, under confirmingMu
+	unheard            []*unheardVerdict      // answers the client may not have; guarded by confirmingMu
+	answers            atomic.Int64           // gives each answer to a native agent its id
+	handOverMu         sync.Mutex             // one hand-over at a time, or two would give a message twice
+	away               map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
+	handOverAge        time.Duration          // handOverAge; set with waiting, as is the next
+	confirmTimeout     time.Duration          // sessionPingTimeout
+	bus                *eventbus.Bus
+	idgen              idgen.Service
+	storage            storage.Service
+	pubsub             pubsub.Service
+	tokenSvc           auth.TokenService
+	stopping           <-chan struct{} // the Manager's: closed as the server shuts down
+	autoAllowedToolsMu sync.RWMutex
+	autoAllowedTools   []string
+	startedAt          time.Time // when this server was made
 
 	// callsMu is only ever held for a look: never while a call's own lock is
 	// waited for.
@@ -1461,6 +1463,9 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		if ps.looks.stopped.Load() {
 			return 0
 		}
+	}
+	if !ps.AccountClosed() && ps.heldWhileClosed.CompareAndSwap(true, false) {
+		ps.giveHeld(context.Background())
 	}
 	ps.pollMu.Lock()
 	defer ps.pollMu.Unlock()
@@ -2983,6 +2988,11 @@ func (ps *WorkspaceServer) SendPermissionVerdict(ctx context.Context, v entity.P
 // that asked: a native link by its own call, an MCP session by the permission
 // channel notification.
 func (ps *WorkspaceServer) deliverVerdict(ctx context.Context, sessID string, p agentlink.PermissionRequest, behavior string) bool {
+	// Nothing lets a closed account's agent run a command: the answer is kept.
+	if permits(behavior) && ps.AccountClosed() {
+		ps.heldWhileClosed.Store(true)
+		return false
+	}
 	if link, ok := ps.agentLink(sessID); ok {
 		return link.DeliverVerdict(ctx, p, behavior)
 	}

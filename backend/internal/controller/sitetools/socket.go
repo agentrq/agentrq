@@ -207,7 +207,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return // Upgrade has written its own response.
 	}
 	conn := &wsConn{ws: ws}
-	if old := h.Hub.Add(accountID, browserID, conn); old != nil {
+	if old := h.Hub.Add(personID, accountID, browserID, conn); old != nil {
 		_ = old.Close()
 	}
 	s := newSocket(h, r, conn, personID, accountID, browserID)
