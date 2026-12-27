@@ -445,3 +445,14 @@ func (e *engineV1) turnOf(s *session) *agentlink.CutTurn {
 	defer e.mu.Unlock()
 	return s.turn
 }
+
+// turnsOf is the running turns of the sessions, as marked.
+func (e *engineV1) turnsOf(cut map[int64]*session) []agentlink.CutTurn {
+	var turns []agentlink.CutTurn
+	for _, s := range cut {
+		if t := e.turnOf(s); t != nil {
+			turns = append(turns, *t)
+		}
+	}
+	return turns
+}
