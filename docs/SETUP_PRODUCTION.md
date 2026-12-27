@@ -642,7 +642,9 @@ shortly.", and `/healthz` stays `200`, so do not restart it. It goes on by itsel
 once it can renew. After 10 minutes without, it exits, and your orchestrator
 must start it again; it exits at once if another instance holds its number.
 `agentrq_cluster_node_lease_lapsed` is 1 meanwhile. A schedule whose minute
-passes in that time does not run.
+passes in that time is made up afterwards, as after a restart: a one-time one
+runs if at most 24 hours late, a repeating one once, if its next run is more
+than an hour away.
 
 ### Closed instances in cluster mode
 
