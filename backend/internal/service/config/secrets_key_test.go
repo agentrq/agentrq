@@ -51,6 +51,9 @@ func TestSecretsKey(t *testing.T) {
 		"65 bytes, the comma too late":        {key: a + "a," + b[1:], want: ErrSecretsKey},
 		"a space after the comma":             {key: a + ", " + b, want: ErrSecretsKey},
 		"each key in quotes":                  {key: `"` + a + `","` + b + `"`, want: ErrSecretsKey},
+		"two keys, the first in quotes":       {key: `"` + a[2:] + `",` + b, want: ErrSecretsKeyQuoted},
+		"two keys, the second in quotes":      {key: a + `,'` + b[2:] + `'`, want: ErrSecretsKeyQuoted},
+		"two keys with other quotes":          {key: `"` + a[1:] + "," + `"` + b[2:] + `'`, current: `"` + a[1:], other: `"` + b[2:] + `'`},
 		"three keys":                          {key: a + "," + b + "," + a, want: ErrSecretsKey},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -75,6 +78,21 @@ func TestSecretsKey(t *testing.T) {
 			}
 			if err := svc.Populate("auth", &auth); err != nil || auth.Key != tc.current || SecretsOtherKey() != tc.other {
 				t.Errorf("keys %q and %q, want %q and %q (%v)", auth.Key, SecretsOtherKey(), tc.current, tc.other, err)
+			}
+			// Either of two is the same key once it is left alone.
+			for _, key := range []string{tc.current, tc.other} {
+				if tc.other == "" {
+					break
+				}
+				t.Setenv("AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", "")
+				t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", key)
+				svc, err := NewFS(os.DirFS("../../../cmd/server"))
+				if err != nil {
+					t.Fatalf("one of them alone: %v", err)
+				}
+				if err := svc.Populate("auth", &auth); err != nil || auth.Key != key || SecretsOtherKey() != "" {
+					t.Errorf("alone it reads %q, want %q (%v)", auth.Key, key, err)
+				}
 			}
 		})
 	}

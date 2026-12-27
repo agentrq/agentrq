@@ -257,17 +257,33 @@ func TestTheOtherKeyIsNoSetting(t *testing.T) {
 		}
 		return cfg
 	}
-	t.Setenv(newKeyEnv, testTokenKey+","+other)
-	cfg := load(other)
-	for _, b := range mustList(t, cfg.AppConfig) {
-		if b.Key == "auth" && (strings.Contains(string(b.Value), other) || strings.Contains(string(b.Value), `"secretsEncryptionKey"`)) {
-			t.Error("the auth block holds a key")
+	absent := func(cfg Config) {
+		t.Helper()
+		for _, b := range mustList(t, cfg.AppConfig) {
+			if b.Key == "auth" && strings.Contains(string(b.Value), "secretsEncryption") {
+				t.Error("the auth block lists a key")
+			}
+		}
+		var row model.AppConfiguration
+		if err := cfg.DB.Conn(ctx).First(&row, "config_key = ?", "auth").Error; err != nil {
+			t.Fatal(err)
+		}
+		if stored, err := security.Decrypt(row.Val, testTokenKey, row.Nonce); err != nil || strings.Contains(stored, "secretsEncryption") {
+			t.Errorf("the auth block stores a key, or does not open: %v", err)
 		}
 	}
-	_, _ = cfg.AppConfig.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "auth", Value: setting, Reason: "test", AdminID: 1})
+	t.Setenv(newKeyEnv, testTokenKey+","+other)
+	cfg := load(other)
+	absent(cfg)
+	if _, err := cfg.AppConfig.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "auth", Value: setting, Reason: "test", AdminID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	absent(cfg)
 	cfg.DB.Close(ctx)
 	t.Setenv(newKeyEnv, testTokenKey)
-	load("").DB.Close(ctx)
+	cfg = load("")
+	absent(cfg)
+	cfg.DB.Close(ctx)
 }
 
 func TestRekeyRefusesToRun(t *testing.T) {

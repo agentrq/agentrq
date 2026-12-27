@@ -48,8 +48,9 @@ var (
 	// with, the root token the admin pages are signed in with, which of the
 	// regions this server is in, which differs where the list is the same,
 	// and the MCP servers' host, which the proxy in front is set up with too
-	// and hands every instance in env vars.
-	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "secretsEncryptionKey"}, "mcp": {"host"}, "regions": {"current", "home"}}
+	// and hands every instance in env vars. secretsEncryptionOtherKey is no
+	// setting any more, and is kept out all the same.
+	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "secretsEncryptionKey", "secretsEncryptionOtherKey"}, "mcp": {"host"}, "regions": {"current", "home"}}
 )
 
 // SecretMask stands in for a secret that is set: a secret is never sent out,

@@ -15,6 +15,9 @@ const (
 
 	// ErrSecretsKey is a value that is neither one key nor two.
 	ErrSecretsKey err = SecretsKeyEnv + " must be one key of exactly 32 bytes, or, while the key changes, two such keys with only a comma between them: first the one to write with, then the other"
+	// ErrSecretsKeyQuoted is one of two keys that alone would lose its quotes,
+	// and so not open what it wrote.
+	ErrSecretsKeyQuoted err = SecretsKeyEnv + " holds two keys, and one of them begins and ends with the same quote, which would be dropped once that key is set alone: use another key"
 )
 
 // SecretsOtherKey is the second key in SecretsKeyEnv, only read with while the
@@ -34,7 +37,11 @@ func splitSecretsKey(val string) (key, other string, err error) {
 	case val == "" || len(val) == secretsKeyLen:
 		return val, "", nil
 	case len(val) == 2*secretsKeyLen+1 && val[secretsKeyLen] == ',':
-		return val[:secretsKeyLen], val[secretsKeyLen+1:], nil
+		key, other = val[:secretsKeyLen], val[secretsKeyLen+1:]
+		if unquote(key) != key || unquote(other) != other {
+			return val, "", ErrSecretsKeyQuoted
+		}
+		return key, other, nil
 	}
 	return val, "", fmt.Errorf("%w. It has %d bytes", ErrSecretsKey, len(val))
 }

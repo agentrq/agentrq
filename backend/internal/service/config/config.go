@@ -360,10 +360,15 @@ func EnvSwitch(name string) (bool, error) {
 // through verbatim.
 func envValue(name string) (string, bool) {
 	val, ok := os.LookupEnv(name)
+	return unquote(val), ok
+}
+
+// unquote drops one pair of quotes around val.
+func unquote(val string) string {
 	if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
-		val = val[1 : len(val)-1]
+		return val[1 : len(val)-1]
 	}
-	return val, ok
+	return val
 }
 
 func mergeMaps(a, b map[string]any) map[string]any {
