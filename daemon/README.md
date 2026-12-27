@@ -50,7 +50,9 @@ per-account cap in force, at least 16. `0` means no limit. They count what is
 are in [docs/DAEMON.md](../docs/DAEMON.md#how-many-agents-run-here).
 
 It connects each profile and stays connected, retrying with a jittered backoff
-that starts at half a second and caps at a minute. Two things it deliberately
+that starts at half a second and caps at a minute. Once the server has answered a
+keepalive, thirty seconds in, the backoff starts over after a drop, the first
+wait anywhere between half a second and five and a half. Two things it deliberately
 does not do:
 
 - **It does not exit when the backend goes away.** A daemon that stopped when

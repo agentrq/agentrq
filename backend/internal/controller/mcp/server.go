@@ -2693,7 +2693,7 @@ const ErrExtensionCannotRemember err = "an extension may answer a request, not w
 // ErrVerdictHeld means the agent could not be told the answer now: its
 // connection is gone, or has stopped taking what it is sent. It is shown to
 // the person as it is.
-const ErrVerdictHeld err = "The agent is not reachable right now, so your answer has not reached it yet. It is sent again if the agent reconnects. If the agent was restarted, it may have to ask again."
+const ErrVerdictHeld entity.AnswerRefusal = "The agent is not reachable right now, so your answer has not reached it yet. It is sent again if the agent reconnects. If the agent was restarted, it may have to ask again."
 
 // SendPermissionVerdict hands a decision to the agent that asked for it: a
 // person's, from the HTTP route or a Slack button, or, with DecidedBy, one that

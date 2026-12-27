@@ -35,6 +35,9 @@
 - **A card that still waits keeps its buttons** when a click is refused: an
   agent that asks again, after a restart or on another server, reuses its card
   and no new buttons are posted.
+- **Never post an error's own text**: others read the channel. A sentence
+  written for the person is an `entity.AnswerRefusal` or listed in
+  `taskRefusals`; anything else is told as `answerNotSaved`, and logged.
 - **`OnMessageUpdated` writes Slack answers too**: a held answer is delivered
   after its click left the message saying that it had not been.
 - **A message waits for its task's thread** (`threads`): an agent may ask while
