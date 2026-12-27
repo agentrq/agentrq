@@ -7,7 +7,10 @@ package log
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -68,6 +71,7 @@ func TestPath(t *testing.T) {
 		"/storage/artifacts/w-a/b/c":                  "/storage/artifacts/" + Mark("w-a/b/c"),
 		"/storage/skills/u-a/b/c":                     "/storage/skills/" + Mark("u-a/b/c"),
 		"/storage/c":                                  "/storage/c",
+		"//Storage//artifacts/w-a/b//c/":              "/storage/artifacts/" + Mark("w-a/b/c"),
 		"/api/v1/workspaces/w/tasks/t/attachments/a":  "/api/v1/workspaces/w/tasks/t/attachments/" + Mark("a"),
 		"/api/v1/workspaces/w/tasks/t/Attachments/a/": "/api/v1/workspaces/w/tasks/t/Attachments/" + Mark("a") + "/",
 		"/api/v1/pano/d/attachments":                  "/api/v1/pano/d/attachments",
@@ -77,6 +81,35 @@ func TestPath(t *testing.T) {
 		if got := Path(in); got != want {
 			t.Errorf("Path(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// An error naming a stored file, on disk or in a bucket, is written with the
+// file's mark, the same one its link gets.
+func TestAnErrorIsWrittenWithoutFileKeys(t *testing.T) {
+	const att = "w-00000000001/00000000002/00000000003"
+	const skill = "u-00000000001/skill-00000000002/00000000003"
+	var out bytes.Buffer
+	l := zerolog.New(&out)
+	l.Error().Err(fmt.Errorf("openat %s: no such file; Get https://host/skills/%s?x=1: timeout", att, skill)).Send()
+	var line map[string]string
+	if err := json.Unmarshal(out.Bytes(), &line); err != nil {
+		t.Fatal(err)
+	}
+	want := "openat " + Mark(att) + ": no such file; Get https://host/skills/" + Mark(skill) + "?x=1: timeout"
+	if line["error"] != want {
+		t.Errorf("error = %q, want %q", line["error"], want)
+	}
+	if got := Path("/storage/artifacts/" + att); got != "/storage/artifacts/"+Scrub(att) {
+		t.Errorf("Path = %q", got)
+	}
+
+	// No error writes no field, a nil pointer's included.
+	out.Reset()
+	var none *os.PathError
+	l.Error().Err(nil).Err(none).Send()
+	if strings.Contains(out.String(), `"error":`) {
+		t.Errorf("line = %s", out.String())
 	}
 }
 

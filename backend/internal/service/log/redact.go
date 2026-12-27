@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/url"
+	"reflect"
+	"regexp"
 	"strings"
 
 	"github.com/rs/zerolog"
@@ -42,6 +44,27 @@ var loggedHeaders = map[string]bool{
 	"x-forwarded-proto":    true,
 }
 
+// fileKey is the shape of a stored file's key, which ends its public link.
+var fileKey = regexp.MustCompile(`w-[0-9A-Za-z]{11}/[0-9A-Za-z]{11}/[0-9A-Za-z]{11}` +
+	`|u-[0-9A-Za-z]{11}/(?:skill|pano)-[0-9A-Za-z]{11}/[0-9A-Za-z]{11}`)
+
+// An error names the file it failed on, in any line that holds one.
+func init() {
+	zerolog.ErrorMarshalFunc = marshalError
+}
+
+func marshalError(err error) any {
+	if v := reflect.ValueOf(err); err == nil || v.Kind() == reflect.Pointer && v.IsNil() {
+		return nil
+	}
+	return Scrub(err.Error())
+}
+
+// Scrub is s with each file key in it marked.
+func Scrub(s string) string {
+	return fileKey.ReplaceAllStringFunc(s, Mark)
+}
+
 // Mark is how a log names a value it does not hold: the start of its SHA-256.
 func Mark(v string) string {
 	if v == "" {
@@ -73,12 +96,11 @@ func Headers(ev *zerolog.Event, h http.Header) *zerolog.Event {
 // Path is a request path as a log may hold it: a public file's link and an
 // attachment's id, the last part of its link, are marked.
 func Path(p string) string {
-	if rest, ok := strings.CutPrefix(p, "/storage/"); ok {
-		kind, key, found := strings.Cut(rest, "/")
-		if !found {
-			return p
-		}
-		return "/storage/" + kind + "/" + Mark(key)
+	// However the slashes and the case are written, a link stays one edit
+	// from working.
+	seg := strings.FieldsFunc(p, func(r rune) bool { return r == '/' })
+	if len(seg) > 2 && strings.EqualFold(seg[0], "storage") {
+		return "/storage/" + seg[1] + "/" + Mark(strings.Join(seg[2:], "/"))
 	}
 	parts := strings.Split(p, "/")
 	for i := 1; i < len(parts); i++ {
