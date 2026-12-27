@@ -224,6 +224,7 @@ const (
 	_headerContentType = fiber.HeaderContentType
 	_mimeJSON          = fiber.MIMEApplicationJSON
 	_mimeEventStream   = "text/event-stream"
+	_routeNameAuthUser = "auth_user:read"
 )
 
 var _invalidPayload = []byte(`{"error":{"message":"invalid request payload","code":400}}`)
@@ -383,7 +384,7 @@ func (h *handler) registerPublicAuthRoutes() {
 
 func (h *handler) registerProtectedAuthRoutes() {
 	r := h.router.Group("/auth")
-	r.Get("/user", h.getAuthenticatedUser()).Name("auth_user:read")
+	r.Get("/user", h.getAuthenticatedUser()).Name(_routeNameAuthUser)
 }
 
 // refreshCookiePath scopes the refresh cookie to the route that reads it.
@@ -604,7 +605,7 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	accessToken, err := h.tokenSvc.CreateToken(personID, user.Email, user.Name, user.Picture)
+	accessToken, err := h.tokenSvc.CreateToken(personID, personID, user.Email, user.Name, user.Picture)
 	if err != nil {
 		return err
 	}
@@ -692,6 +693,10 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			// A link at any of them is to this server, the app's own page.
 			"appOrigins": h.appOrigins(),
 		}
+		// The account worked on, only when it is not the person's own.
+		if accountID := signedin.AccountID(c); accountID != userID {
+			out["accountId"] = accountID
+		}
 		// Root has one id on every server, and one browser may be used with
 		// several: only the id it had before names its cache.
 		if id := monoflake.IDFromBase62(userID).Int64(); id == rootaccount.ID {
@@ -732,8 +737,15 @@ func (h *handler) authMiddleware() fiber.Handler {
 			zlog.Error().Err(err).Msg("the add-on that signs people in did not answer")
 			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": auth.ErrUnavailable.Error()})
 		}
+		if errors.Is(err, auth.ErrAccountNotAllowed) {
+			return refuseAccount(c, fiber.StatusForbidden, err)
+		}
 		if err != nil {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
+		if !pageMayAsk(c, who) {
+			c.Set(auth.PageAccountHeader, who.AccountID())
+			return refuseAccount(c, fiber.StatusConflict, auth.ErrPageAccount)
 		}
 
 		// A picture saved at a bucket that is private now reads at the server.
@@ -747,6 +759,41 @@ func (h *handler) authMiddleware() fiber.Handler {
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
 		return c.Next()
 	}
+}
+
+// refuseAccount answers a refusal about the account, which its header marks
+// apart from every other answer of the status.
+func refuseAccount(c fiber.Ctx, status int, err error) error {
+	c.Set(auth.RefusalHeader, err.Error())
+	return c.Status(status).JSON(fiber.Map{"error": err.Error()})
+}
+
+// refuseOtherAccount answers a request for a credential made while working on
+// another account.
+func refuseOtherAccount(c fiber.Ctx) error {
+	return refuseAccount(c, fiber.StatusForbidden, auth.ErrOwnAccountOnly)
+}
+
+// pageMayAsk keeps a page loaded for one account out of another's: a session on
+// another account answers only a request that names it, and no session answers
+// one that names another. /auth/user says which account the session is on, and
+// a file opened by its address names none.
+func pageMayAsk(c fiber.Ctx, who auth.Identity) bool {
+	var route string
+	if e := c.Endpoint(); e != nil {
+		route = e.Name
+	}
+	if route == _routeNameAuthUser {
+		return true
+	}
+	named := c.Get(auth.PageAccountHeader)
+	if named == "" && c.Method() == fiber.MethodGet {
+		if strings.HasSuffix(route, "_file:read") || strings.HasSuffix(route, "_attachment:read") {
+			return true
+		}
+		named = c.Query(auth.PageAccountParam)
+	}
+	return who.ShowsAccount(named)
 }
 
 func (h *handler) authConfig() fiber.Handler {
@@ -835,7 +882,7 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		userID := monoflake.ID(dbUser.User.ID).String()
 
-		tokenString, err := h.tokenSvc.CreateToken(userID, rootaccount.Email, "Root Administrator", "")
+		tokenString, err := h.tokenSvc.CreateToken(userID, userID, rootaccount.Email, "Root Administrator", "")
 		if err != nil {
 			signInFailed(c, _methodRoot, "", "token_sign_failed")
 			zlog.Error().Err(err).Msg("Failed to sign root token")
@@ -1490,6 +1537,11 @@ func (h *handler) getWorkspaceToken() fiber.Handler {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
 			return c.Send(e)
+		}
+
+		// A token names the account alone.
+		if userID != signedin.PersonID(c) {
+			return refuseOtherAccount(c)
 		}
 
 		token, err := h.tokenSvc.CreateMCPToken(userID, workspaceID, "access")

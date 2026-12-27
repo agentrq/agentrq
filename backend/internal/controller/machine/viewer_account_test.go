@@ -29,7 +29,7 @@ func TestATerminalOfAnotherAccountIsThePersons(t *testing.T) {
 		Relay:     NewRelay(reg),
 		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: person, AccountID: account}},
 		SessionID: func(*http.Request) uint64 { return 7 },
-		KeptOut: func(_ context.Context, userID int64) <-chan struct{} {
+		KeptOut: func(_ context.Context, userID, _ int64) <-chan struct{} {
 			watched <- userID
 			return nil
 		},

@@ -60,7 +60,7 @@ func TestTerminalAllowed(t *testing.T) {
 	if err != nil || watch == nil {
 		t.Fatalf("a yes: %v", err)
 	}
-	want := addon.AuthzRequest{UserID: 3, OrganizationID: 7, Scope: scopeTerminal, ObjectType: addon.ObjectWorkspace, ObjectID: 70}
+	want := addon.AuthzRequest{UserID: 3, AccountID: 3, OrganizationID: 7, Scope: scopeTerminal, ObjectType: addon.ObjectWorkspace, ObjectID: 70}
 	if len(asked) != 2 || asked[0] != want || asked[1].ObjectType != addon.ObjectMachine || asked[1].ObjectID != 11 {
 		t.Errorf("asked %+v", asked)
 	}
@@ -100,7 +100,7 @@ func TestShareAllowed(t *testing.T) {
 	accounts := &accountsFake{email: "a@example.com"}
 	allowed := ShareAllowed(checker, &identifier{org: 7}, accounts)
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
-	want := addon.AuthzRequest{UserID: 3, OrganizationID: 7, Scope: "workspace_site:share", ObjectType: addon.ObjectWorkspace, ObjectID: 70}
+	want := addon.AuthzRequest{UserID: 3, AccountID: 3, OrganizationID: 7, Scope: "workspace_site:share", ObjectType: addon.ObjectWorkspace, ObjectID: 70}
 	if err := allowed(t.Context(), r, 3, 70); !errors.Is(err, authz.ErrForbidden) || len(asked) != 1 || asked[0] != want {
 		t.Errorf("a no: %v, asked %+v", err, asked)
 	}
@@ -161,7 +161,7 @@ func TestTerminalStillAllowed(t *testing.T) {
 	if err := allowed(t.Context(), 3, 70, 11); err != nil {
 		t.Fatalf("a yes: %v", err)
 	}
-	want := addon.AuthzRequest{UserID: 3, OrganizationID: 7, Scope: scopeTerminal, ObjectType: addon.ObjectWorkspace, ObjectID: 70}
+	want := addon.AuthzRequest{UserID: 3, AccountID: 3, OrganizationID: 7, Scope: scopeTerminal, ObjectType: addon.ObjectWorkspace, ObjectID: 70}
 	if len(asked) != 2 || asked[0] != want || asked[1].ObjectType != addon.ObjectMachine || asked[1].ObjectID != 11 {
 		t.Errorf("asked %+v", asked)
 	}

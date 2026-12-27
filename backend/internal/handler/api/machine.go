@@ -373,6 +373,10 @@ func (h *handler) dropMachineSocket(machineID string) {
 func (h *handler) createEnrolmentCode() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
+		// A code connects a machine under the account alone.
+		if signedin.AccountID(c) != signedin.PersonID(c) {
+			return refuseOtherAccount(c)
+		}
 
 		ctx, cancel := newContext(c)
 		defer cancel()

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -90,7 +92,7 @@ func TestKeptOutAndNewAuthenticator(t *testing.T) {
 	tokens := newTestTokenService(t)
 	// Without an add-on only root's session is one.
 	plain := NewAuthenticator(tokens, nil, 0)
-	session, err := tokens.CreateToken("00000000003", "a@example.com", "A", "")
+	session, err := tokens.CreateToken("00000000003", "00000000003", "a@example.com", "A", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,11 +100,11 @@ func TestKeptOutAndNewAuthenticator(t *testing.T) {
 		t.Errorf("without an add-on, let in %+v, %v", who, err)
 	}
 	select {
-	case <-KeptOut(plain, anyUser{})(t.Context(), 3):
+	case <-KeptOut(plain, anyUser{})(t.Context(), 3, 3):
 	default:
 		t.Error("without an add-on, the connection of one who is not root stays open")
 	}
-	if KeptOut(plain, anyUser{err: errors.New("no database")})(t.Context(), rootaccount.ID) != nil {
+	if KeptOut(plain, anyUser{err: errors.New("no database")})(t.Context(), rootaccount.ID, rootaccount.ID) != nil {
 		t.Error("root's connection is watched, and closes when its account cannot be read")
 	}
 	var out atomic.Bool
@@ -120,8 +122,41 @@ func TestKeptOutAndNewAuthenticator(t *testing.T) {
 	}
 	out.Store(true)
 	select {
-	case <-KeptOut(authn, anyUser{})(t.Context(), 3):
+	case <-KeptOut(authn, anyUser{})(t.Context(), 3, 3):
 	case <-time.After(5 * time.Second):
 		t.Error("the connection of one kept out stays open")
+	}
+}
+
+// The add-on's WorksOn is asked by id, and an open connection to another
+// account closes on its no.
+func TestKeptOutOfAnotherAccount(t *testing.T) {
+	tokens := newTestTokenService(t)
+	person, account := monoflake.ID(3).String(), monoflake.ID(9).String()
+	var may atomic.Bool
+	may.Store(true)
+	a := wholeAuthn()
+	a.Authenticate = func(context.Context, string) (addon.Identity, error) { return addon.Identity{UserID: 3}, nil }
+	a.WorksOn = func(_ context.Context, personID, accountID int64) (bool, error) {
+		if personID != 3 || accountID != 9 {
+			t.Errorf("asked about %d on %d", personID, accountID)
+		}
+		return may.Load(), nil
+	}
+	authn := NewAuthenticator(tokens, a, time.Millisecond)
+	if who, err := authn.Identify(t.Context(), auth.Identity{PersonID: person, Account: account, Email: "a@example.com"}); err != nil || who.AccountID() != account {
+		t.Errorf("identified as %+v, %v", who, err)
+	}
+	out := KeptOut(authn, anyUser{})(t.Context(), 3, 9)
+	select {
+	case <-out:
+		t.Fatal("closed while they may")
+	case <-time.After(30 * time.Millisecond):
+	}
+	may.Store(false)
+	select {
+	case <-out:
+	case <-time.After(5 * time.Second):
+		t.Error("still open")
 	}
 }

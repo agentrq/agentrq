@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/handler/authzanswer"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 
 	"github.com/gorilla/websocket"
@@ -399,7 +400,7 @@ func TestAnOpenTerminalClosesForAPersonKeptOut(t *testing.T) {
 		Relay:     NewRelay(reg),
 		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3}},
 		SessionID: func(*http.Request) uint64 { return 7 },
-		KeptOut: func(ctx context.Context, userID int64) <-chan struct{} {
+		KeptOut: func(ctx context.Context, userID, _ int64) <-chan struct{} {
 			if userID != 3 {
 				t.Errorf("watching over account %d", userID)
 			}
@@ -475,5 +476,17 @@ func TestATerminalTheAddOnRefuses(t *testing.T) {
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() {
 		t.Error("the terminal stayed open")
+	}
+}
+
+// A refusal about the account is told apart from a terminal that is not there.
+func TestATerminalRefusedForItsAccount(t *testing.T) {
+	for want, err := range map[int]error{http.StatusForbidden: auth.ErrAccountNotAllowed, http.StatusConflict: auth.ErrPageAccount} {
+		h := &ViewerHandler{Lookup: fakeLookup{err: err}, SessionID: func(*http.Request) uint64 { return 7 }}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+		if w.Code != want || w.Header().Get(auth.RefusalHeader) != err.Error() {
+			t.Errorf("%v: %d %v", err, w.Code, w.Header())
+		}
 	}
 }

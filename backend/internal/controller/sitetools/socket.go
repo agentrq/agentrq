@@ -85,7 +85,7 @@ type Handler struct {
 	OnUnshare func(accountID, workspaceID int64, origin string)
 	// KeptOut closes its channel once a person with a browser connected may no
 	// longer be here, which closes the socket. Optional.
-	KeptOut func(ctx context.Context, personID int64) <-chan struct{}
+	KeptOut func(ctx context.Context, personID, accountID int64) <-chan struct{}
 	// MayShare asks whether the person may share a site into a workspace, r
 	// being their socket's request; authz.ErrForbidden is no. It is asked at
 	// each share and about what is shared while the socket is open, and a share
@@ -230,7 +230,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	var keptOut <-chan struct{}
 	if h.KeptOut != nil {
-		keptOut = h.KeptOut(ctx, personID)
+		keptOut = h.KeptOut(ctx, personID, accountID)
 	}
 	go keepalive(ctx, keptOut, conn, pingPeriod)
 

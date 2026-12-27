@@ -191,7 +191,7 @@ func TestAnAddOnRefusesOneWorkspace(t *testing.T) {
 	}
 
 	at := s.at()
-	token, err := s.tokens.CreateToken(b62(alice), "", "", "")
+	token, err := s.tokens.CreateToken(b62(alice), b62(alice), "", "", "")
 	s.must(err)
 	for _, path := range append(streams(api), "/api/v1/sessions/"+b62(sessionID)+"/terminal") {
 		if got := at(path, token); got.StatusCode != http.StatusNotFound {
@@ -565,7 +565,7 @@ func TestRootPaysNothingForTheCheck(t *testing.T) {
 		s.AddWorkspace(api, addon.RootAccountID, "api")
 		s.addTerminal(addon.RootAccountID)
 		s.must(s.db.Create(&model.Skill{ID: 77, UserID: addon.RootAccountID, Name: "tdd"}).Error)
-		token, err := s.tokens.CreateToken(b62(addon.RootAccountID), rootaccount.Email, "", "")
+		token, err := s.tokens.CreateToken(b62(addon.RootAccountID), b62(addon.RootAccountID), rootaccount.Email, "", "")
 		s.must(err)
 		// The least of many tries: the server's own work reads as well.
 		count := func(path string) int64 {

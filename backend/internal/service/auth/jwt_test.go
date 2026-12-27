@@ -26,7 +26,7 @@ func TestTokenService(t *testing.T) {
 		name := "Test User"
 		picture := "http://example.com/pic.jpg"
 
-		token, err := s.CreateToken(userID, email, name, picture)
+		token, err := s.CreateToken(userID, userID, email, name, picture)
 		if err != nil {
 			t.Fatalf("failed to create token: %v", err)
 		}
@@ -227,7 +227,7 @@ func TestSeparateSecrets(t *testing.T) {
 	}
 	consent := OAuthConsent{Resource: "ws", ClientID: "c", RedirectURI: "https://x", State: "s"}
 
-	session := must(s.CreateToken("u", "", "", ""))
+	session := must(s.CreateToken("u", "u", "", "", ""))
 	refresh := must(s.CreateRefreshToken("u"))
 	terminal := must(s.CreateTerminalTicket("u", "u", "7"))
 	browser := must(s.CreateBrowserTicket("u", "u"))
@@ -317,7 +317,7 @@ func TestRefreshTokens(t *testing.T) {
 
 	t.Run("outlives an access token", func(t *testing.T) {
 		refresh, _ := s.CreateRefreshToken("user123")
-		access, _ := s.CreateToken("user123", "a@b.com", "A", "")
+		access, _ := s.CreateToken("user123", "user123", "a@b.com", "A", "")
 
 		refreshClaims, _ := s.ValidateRefreshToken(refresh)
 		accessClaims, _ := s.ValidateToken(access)
@@ -331,7 +331,7 @@ func TestRefreshTokens(t *testing.T) {
 	t.Run("rejects an access token", func(t *testing.T) {
 		// The security-critical case. Without the audience check a stolen
 		// access token could be walked forward into fresh sessions forever.
-		access, _ := s.CreateToken("user123", "a@b.com", "A", "")
+		access, _ := s.CreateToken("user123", "user123", "a@b.com", "A", "")
 
 		if _, err := s.ValidateRefreshToken(access); err == nil {
 			t.Error("an access token was accepted as a refresh token")
@@ -393,7 +393,7 @@ func TestSessionToken(t *testing.T) {
 	s := NewTokenService(TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"})
 
 	t.Run("accepts a signed-in person's access token", func(t *testing.T) {
-		token, _ := s.CreateToken("user123", "a@b.com", "A", "")
+		token, _ := s.CreateToken("user123", "user123", "a@b.com", "A", "")
 
 		claims, err := s.ValidateSessionToken(token)
 		if err != nil {
@@ -488,7 +488,7 @@ func TestTerminalTicket(t *testing.T) {
 		// 24 hours and for everything; if it satisfied this check, a
 		// credential that belongs in a cookie would also work in a URL — and
 		// URLs are logged by proxies and kept in shell history.
-		at, err := svc.CreateToken("user-1", "a@b.c", "A", "")
+		at, err := svc.CreateToken("user-1", "user-1", "a@b.c", "A", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -548,7 +548,7 @@ func TestBrowserTicket(t *testing.T) {
 
 	refused := map[string]func() (string, error){
 		"terminal ticket": func() (string, error) { return svc.CreateTerminalTicket("user-1", "user-1", "500") },
-		"access token":    func() (string, error) { return svc.CreateToken("user-1", "a@b.c", "A", "") },
+		"access token":    func() (string, error) { return svc.CreateToken("user-1", "user-1", "a@b.c", "A", "") },
 		"other secret":    func() (string, error) { return other.CreateBrowserTicket("user-1", "user-1") },
 	}
 	for name, mint := range refused {
@@ -626,7 +626,7 @@ func TestOAuthConsentToken(t *testing.T) {
 
 	refused := map[string]func() (string, error){
 		"a token signed with another secret": func() (string, error) { return other.CreateOAuthConsentToken("user-1", consent) },
-		"an access token":                    func() (string, error) { return svc.CreateToken("user-1", "a@b.c", "A", "") },
+		"an access token":                    func() (string, error) { return svc.CreateToken("user-1", "user-1", "a@b.c", "A", "") },
 		"an authorization code":              func() (string, error) { return svc.CreateOAuthCodeToken("user-1", "ws1", "") },
 		"a browser ticket":                   func() (string, error) { return svc.CreateBrowserTicket("user-1", "user-1") },
 		"an empty string":                    func() (string, error) { return "", nil },

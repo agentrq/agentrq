@@ -400,7 +400,7 @@ func TestOnlyASessionIsRead(t *testing.T) {
 	}
 	check := func(t *testing.T, s *Server) {
 		at := s.at()
-		good, err := s.tokens.CreateToken(b62(alice), "", "", "")
+		good, err := s.tokens.CreateToken(b62(alice), b62(alice), "", "", "")
 		s.must(err)
 		for _, r := range readers {
 			if got := at(r.path, good); got.StatusCode != r.in {
@@ -434,7 +434,7 @@ func TestOnlyASessionIsRead(t *testing.T) {
 				t.Errorf("the add-on was asked about %s token", name)
 			}
 		}
-		good, err := s.tokens.CreateToken(b62(alice), "", "", "")
+		good, err := s.tokens.CreateToken(b62(alice), b62(alice), "", "", "")
 		s.must(err)
 		// The rate limiter runs on every request, so it asks the server alone.
 		g.askedAbout(good)
@@ -639,7 +639,7 @@ func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
 			if carol == rootaccount.ID {
 				email = rootaccount.Email
 			}
-			at, err := s.tokens.CreateToken(b62(carol), email, "", "")
+			at, err := s.tokens.CreateToken(b62(carol), b62(carol), email, "", "")
 			s.must(err)
 			rt, err := s.tokens.CreateRefreshToken(b62(carol))
 			s.must(err)
@@ -719,7 +719,7 @@ func TestAPersonKeptOutLosesWhatTheyHaveOpen(t *testing.T) {
 	s.must(s.db.Model(&model.Machine{}).Where("id = ?", machineID).Update("token_hash", machine.HashSecret(daemon)).Error)
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close) // after the streams are closed, which it waits for
-	cookie, err := s.tokens.CreateToken(b62(alice), "alice@example.com", "Alice", "")
+	cookie, err := s.tokens.CreateToken(b62(alice), b62(alice), "alice@example.com", "Alice", "")
 	s.must(err)
 	ticket := func(path string) string {
 		t.Helper()

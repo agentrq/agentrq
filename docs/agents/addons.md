@@ -217,3 +217,18 @@ are in agentrq-pro.
   `TestARefusedObjectIsAnsweredAsOneThatIsNotThere`.
 - **A yes of `Authz` only narrows**: the queries still hold each person to their
   own, which is why one that does not run asks nothing.
+
+## Working on another account
+
+- **A session on another account than its person's is asked of `Authn.WorksOn`
+  at every request and on every open connection.** No answer is a 503, never a
+  turn to the person's own account. Root never switches.
+- **Its tokens have an audience of their own** (`audienceFor`), so a server that
+  does not know `acc` refuses them instead of serving the person's own.
+- **A page names the account it was loaded for** (`X-AgentRQ-Page-Account`, or
+  `pageAccount`), and another account's session answers no request without it,
+  bar `/auth/user` and files (`_file:read`, `_attachment:read` routes). A new
+  door outside REST checks `Identity.ShowsAccount`.
+- **No credential that names an account alone is made on another account**
+  (consent, workspace token, enrolment code, browser ticket): it would outlive
+  the membership. A new one refuses too, until it names the person.

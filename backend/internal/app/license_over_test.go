@@ -58,7 +58,7 @@ func TestAServerWithMoreAccountsThanItsLicenseWarnsEverybody(t *testing.T) {
 				if err := testAccounts().Create(a.db.Conn(t.Context()), addon.Account{ID: ids[i], Email: email, Name: id}); err != nil {
 					t.Fatal(err)
 				}
-				token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).CreateToken(id, email, id, "")
+				token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).CreateToken(id, id, email, id, "")
 				if err != nil {
 					t.Fatal(err)
 				}

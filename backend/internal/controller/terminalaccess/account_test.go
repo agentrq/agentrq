@@ -6,6 +6,7 @@ package terminalaccess
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -40,7 +41,8 @@ func TestLookupOnAnotherAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	byTicket := httptest.NewRequest(http.MethodGet, "/x?ticket="+ticket, nil)
-	byCookie := httptest.NewRequest(http.MethodGet, "/x", nil)
+	// A cookie's page says which account it shows.
+	byCookie := httptest.NewRequest(http.MethodGet, "/x?"+auth.PageAccountParam+"="+account, nil)
 	byCookie.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, person)})
 
 	for name, r := range map[string]*http.Request{"ticket": byTicket, "cookie": byCookie} {
@@ -62,6 +64,20 @@ func TestLookupOnAnotherAccount(t *testing.T) {
 		}
 		if at.PersonID != personID || at.AccountID != accountID || at.ViewerName != "Ada" || askedAbout != person {
 			t.Errorf("%s: attach %+v, asked about %q", name, at, askedAbout)
+		}
+	}
+}
+
+// A page that names no account, or another than the session's, opens nothing.
+func TestLookupRefusesAPageOfAnotherAccount(t *testing.T) {
+	tokens := newTestTokenService(t)
+	person, account := monoflake.ID(5).String(), monoflake.ID(9).String()
+	for _, query := range []string{"", "?pageAccount=" + person} {
+		r := httptest.NewRequest(http.MethodGet, "/x"+query, nil)
+		r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, person)})
+		l := Lookup{Tokens: tokens, Authn: onAccount{auth.NewAuthenticator(tokens), person, account}}
+		if _, err := l.LookupSession(r, 500); !errors.Is(err, auth.ErrPageAccount) {
+			t.Errorf("%q: %v", query, err)
 		}
 	}
 }

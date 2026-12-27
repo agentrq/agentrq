@@ -31,7 +31,7 @@ func (authorizeTokenSvc) ValidateRefreshToken(tokenStr string) (*auth.Claims, er
 	return nil, errors.New("not implemented")
 }
 
-func (authorizeTokenSvc) CreateToken(userID, email, name, picture string) (string, error) {
+func (authorizeTokenSvc) CreateToken(userID, accountID, email, name, picture string) (string, error) {
 	return "", nil
 }
 func (authorizeTokenSvc) CreateMCPToken(userID, workspaceID, tokenType string) (string, error) {

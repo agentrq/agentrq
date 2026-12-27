@@ -40,7 +40,7 @@ func newTestTokenService(t *testing.T) auth.TokenService {
 
 func newTestToken(t *testing.T, svc auth.TokenService, userID string) string {
 	t.Helper()
-	token, err := svc.CreateToken(userID, userID+"@example.com", "Test User", "")
+	token, err := svc.CreateToken(userID, userID, userID+"@example.com", "Test User", "")
 	if err != nil {
 		t.Fatalf("CreateToken: %v", err)
 	}

@@ -5,6 +5,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -357,7 +358,7 @@ func (idWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, s
 
 // idServer is the server's own signed-in routes over db, with a person signed
 // in who works on another account.
-func idServer(t *testing.T, db *gorm.DB, asked bool) (*fiber.App, *seenIDs) {
+func idServer(t *testing.T, db *gorm.DB, asked bool, signIn ...fiber.Handler) (*fiber.App, *seenIDs) {
 	t.Helper()
 	seen := &seenIDs{}
 	note := func(tx *gorm.DB) { seen.note(tx.Statement.Vars...) }
@@ -406,11 +407,15 @@ func idServer(t *testing.T, db *gorm.DB, asked bool) (*fiber.App, *seenIDs) {
 	h.acpRegistry = fakeAcpRegistry{body: []byte(`{"agents":[]}`)}
 
 	app := fiber.New()
-	h.router = app.Group("/api/v1", func(c fiber.Ctx) error {
+	given := func(c fiber.Ctx) error {
 		signedin.Set(c, personText, accountText)
 		c.Locals(_localIdentity, auth.Identity{PersonID: personText})
 		return c.Next()
-	})
+	}
+	if len(signIn) > 0 {
+		given = signIn[0]
+	}
+	h.router = app.Group("/api/v1", given)
 	// An add-on that allows everything, so what a route's path names is
 	// looked up as it is when one decides.
 	if asked {
@@ -556,7 +561,7 @@ var idCases = map[string]idCase{
 	"GET /account/presets":                        {uses: usesAccount},
 	"GET /account/settings":                       {uses: usesPerson},
 	"GET /acp-registry/agents":                    {uses: usesNeither},
-	"GET /auth/user":                              {uses: usesPerson},
+	"GET /auth/user":                              {uses: usesBoth},
 	"GET /events":                                 {uses: usesAccount},
 	"GET /events/:id":                             {uses: usesAccount},
 	"GET /events/:id/tasks":                       {uses: usesAccount},
@@ -616,7 +621,7 @@ var idCases = map[string]idCase{
 	"GET /workspaces/:id/tasks/:taskID/plan":                      {uses: usesAccount},
 	"GET /workspaces/:id/tasks/:taskID/tool-calls":                {uses: usesAccount},
 	"GET /workspaces/:id/tasks/counts":                            {uses: usesAccount},
-	"GET /workspaces/:id/token":                                   {uses: usesAccount},
+	"GET /workspaces/:id/token":                                   {uses: usesAccount, says: auth.ErrOwnAccountOnly.Error()},
 	"PATCH /events/:id":                                           {uses: usesAccount, body: `{"payloadGuidelines":"g"}`},
 	"PATCH /events/:id/triggers/:triggerID":                       {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
 	"PATCH /hooks/registrations/:id":                              {uses: usesAccount, body: `{"name":"n"}`},
@@ -634,7 +639,7 @@ var idCases = map[string]idCase{
 	"PATCH /workspaces/:id/tasks/:taskID/workspace":               {uses: usesAccount, body: `{"workspace":{"value":"{E}"}}`},
 	"POST /account/presets":                                       {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"POST /auth/logout":                                           {uses: usesPerson},
-	"POST /browser/ticket":                                        {uses: usesBoth, says: "ticket:{P}:{A}"},
+	"POST /browser/ticket":                                        {uses: usesNeither, says: auth.ErrOwnAccountOnly.Error()},
 	"POST /events":                                                {uses: usesAccount, body: `{"name":"e_name"}`},
 	"POST /events/:id/triggers":                                   {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
 	"POST /github/installations":                                  {uses: usesAccount, body: `{"code":"c","state":"s"}`},
@@ -645,7 +650,7 @@ var idCases = map[string]idCase{
 	"POST /hooks/registrations/:id/rotateToken":                   {uses: usesAccount},
 	"POST /machines/:id/restart":                                  {uses: usesAccount},
 	"POST /machines/:id/update":                                   {uses: usesAccount, body: `{"version":"1.0.0"}`},
-	"POST /machines/codes":                                        {uses: usesAccount},
+	"POST /machines/codes":                                        {uses: usesNeither, says: auth.ErrOwnAccountOnly.Error()},
 	"POST /pano":                                                  {uses: usesAccount, body: `{"title":"t","markdown":"m"}`},
 	"POST /pano/:id/attachments":                                  {uses: usesAccount, body: `{"files":[{"filename":"a.txt","mimeType":"text/plain","data":"aGk="}]}`},
 	"POST /pano/:id/comments":                                     {uses: usesAccount, body: `{"body":"c"}`},
@@ -778,6 +783,69 @@ func walkIDRoutes(t *testing.T, db *gorm.DB, asked bool) {
 		if !slices.Contains(routes, route) {
 			t.Errorf("%s is in idCases and is not served", route)
 		}
+	}
+}
+
+// TestEveryRouteRefusesAPageOfAnotherAccount sends each signed-in route as a
+// person who works on another account, from a page that names none or the
+// person's own: only /auth/user and a file opened by its address answer.
+func TestEveryRouteRefusesAPageOfAnotherAccount(t *testing.T) {
+	databases := idDatabases(t)
+	db := openIDDatabase(t, databases["sqlite"])
+	signer := &handler{
+		authn:    onAccount{},
+		tokenSvc: auth.NewTokenService(auth.TokenConfig{APISecret: "api", MCPSecret: "mcp"}),
+	}
+	token, err := signer.tokenSvc.CreateToken(personText, personText, "p@example.com", "P", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The server's own sign-in, which holds the guard.
+	app, seen := idServer(t, db, false, signer.authMiddleware())
+	seedIDs(t, db)
+	refused, answered := 0, []string{}
+	for _, r := range app.GetRoutes(true) {
+		path, under := cutAPIPrefix(r.Path)
+		route := r.Method + " " + path
+		if !under || r.Method == fiber.MethodHead || publicRoutes[route] {
+			continue
+		}
+		for _, named := range []string{"", personText} {
+			req := httptest.NewRequest(r.Method, "/api/v1"+fillPath(path), nil)
+			req.AddCookie(&http.Cookie{Name: "at", Value: token})
+			if named != "" {
+				req.Header.Set(auth.PageAccountHeader, named)
+			}
+			seen.take()
+			res, err := app.Test(req, fiber.TestConfig{Timeout: 2 * time.Second, FailOnTimeout: false})
+			if err != nil || res == nil {
+				t.Fatalf("%s: %v", route, err)
+			}
+			if res.StatusCode != http.StatusConflict || res.Header.Get(auth.RefusalHeader) != auth.ErrPageAccount.Error() || res.Header.Get(auth.PageAccountHeader) != "account" {
+				answered = append(answered, route+" naming "+cmp.Or(named, "none"))
+				continue
+			}
+			refused++
+			if got := seen.take(); got != usesNeither {
+				t.Errorf("%s is refused and still works by %s", route, got)
+			}
+		}
+	}
+	slices.Sort(answered)
+	want := []string{
+		"GET /auth/user naming " + personText,
+		"GET /auth/user naming none",
+		"GET /pano/:id/files/:fileId naming none",
+		"GET /skills/:name/files/* naming none",
+		"GET /workspaces/:id/skills/:name/files/* naming none",
+		"GET /workspaces/:id/tasks/:taskID/attachments/:attachmentID naming none",
+	}
+	slices.Sort(want)
+	if !slices.Equal(answered, want) {
+		t.Errorf("answered %q, want %q", answered, want)
+	}
+	if refused == 0 {
+		t.Error("no route was walked")
 	}
 }
 

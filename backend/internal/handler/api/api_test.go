@@ -39,7 +39,7 @@ type mockTokenSvc struct {
 	createMCPTokenFunc func(userID, workspaceID, tokenType string) (string, error)
 }
 
-func (m *mockTokenSvc) CreateToken(userID, email, name, picture string) (string, error) {
+func (m *mockTokenSvc) CreateToken(userID, accountID, email, name, picture string) (string, error) {
 	return m.createTokenFunc(userID, email, name, picture)
 }
 
@@ -653,7 +653,7 @@ func (m *refreshTokenSvc) ValidateRefreshToken(tokenStr string) (*auth.Claims, e
 	return m.validateRefreshFunc(tokenStr)
 }
 
-func (m *refreshTokenSvc) CreateToken(userID, email, name, picture string) (string, error) {
+func (m *refreshTokenSvc) CreateToken(userID, accountID, email, name, picture string) (string, error) {
 	return m.createTokenFunc(userID, email, name, picture)
 }
 

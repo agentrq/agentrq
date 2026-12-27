@@ -623,6 +623,11 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 				http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 				return
 			}
+			// A grant names an account alone, so one is made on one's own only.
+			if errors.Is(err, auth.ErrAccountNotAllowed) || err == nil && signedIn.Account != "" {
+				http.Error(w, auth.ErrOwnAccountOnly.Error(), http.StatusForbidden)
+				return
+			}
 			if err == nil {
 				who = signedIn
 				personID, accountID = who.PersonID, who.AccountID()

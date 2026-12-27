@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/gorilla/websocket"
@@ -117,7 +118,7 @@ type ViewerHandler struct {
 	OnDetach func(r *http.Request, sessionID uint64, at Attachment)
 	// KeptOut closes its channel once a person with a terminal open may no
 	// longer be here, which closes the terminal. Optional too.
-	KeptOut func(ctx context.Context, personID int64) <-chan struct{}
+	KeptOut func(ctx context.Context, personID, accountID int64) <-chan struct{}
 }
 
 // ServeHTTP attaches a browser to a session.
@@ -133,6 +134,14 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, authz.ErrUnavailable):
 		log.Error().Err(err).Msg("[viewer] the add-on that decides what a person may do did not answer")
 		http.Error(w, authz.ErrUnavailable.Error(), http.StatusServiceUnavailable)
+		return
+	case errors.Is(err, auth.ErrAccountNotAllowed), errors.Is(err, auth.ErrPageAccount):
+		status := http.StatusForbidden
+		if errors.Is(err, auth.ErrPageAccount) {
+			status = http.StatusConflict
+		}
+		w.Header().Set(auth.RefusalHeader, err.Error())
+		http.Error(w, err.Error(), status)
 		return
 	case err != nil: // or authz.ErrForbidden, which must not stand out
 		// One that is not there and one the add-on refuses are answered here.
@@ -215,7 +224,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var keptOut <-chan struct{}
 	if h.KeptOut != nil {
-		keptOut = h.KeptOut(ctx, at.PersonID)
+		keptOut = h.KeptOut(ctx, at.PersonID, at.AccountID)
 	}
 	if at.Watch != nil {
 		keptOut = at.Watch(ctx, keptOut)

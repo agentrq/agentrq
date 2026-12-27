@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
@@ -37,25 +39,38 @@ func NewAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery tim
 	if a == nil {
 		return auth.NewRootAuthenticator(tokens)
 	}
+	var worksOn auth.WorksOn
+	if a.WorksOn != nil {
+		worksOn = func(ctx context.Context, personID, accountID string) (bool, error) {
+			return a.WorksOn(ctx, monoflake.IDFromBase62(personID).Int64(), monoflake.IDFromBase62(accountID).Int64())
+		}
+	}
 	return auth.NewAddOnAuthenticator(tokens, recheckEvery, func(ctx context.Context, token string) (auth.Identity, error) {
 		id, err := a.Authenticate(ctx, token)
 		if err != nil {
 			return auth.Identity{}, err
 		}
 		return mapper.FromAddOnIdentityToIdentity(id), nil
-	})
+	}, worksOn)
 }
 
-// KeptOut watches over a person's open connection, and closes the channel
-// once the person is kept out. It is read each time, as a ticket names it by
-// id alone. Root's is never kept out, so not read: a database that fails for a
+// KeptOut watches over a person's open connection to accountID, and closes the
+// channel once the person is kept out, or may no longer work on that account.
+// The person is read each time, as a ticket names them by id alone. Root on its
+// own account is never kept out, so not read: a database that fails for a
 // moment would close its connections.
-func KeptOut(authn auth.Authenticator, accounts Accounts) func(ctx context.Context, personID int64) <-chan struct{} {
-	return func(ctx context.Context, personID int64) <-chan struct{} {
-		if personID == rootaccount.ID {
+func KeptOut(authn auth.Authenticator, accounts Accounts) func(ctx context.Context, personID, accountID int64) <-chan struct{} {
+	return func(ctx context.Context, personID, accountID int64) <-chan struct{} {
+		if personID == rootaccount.ID && accountID == personID {
 			return nil
 		}
-		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) { return identityOf(ctx, accounts, personID) })
+		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) {
+			who, err := identityOf(ctx, accounts, personID)
+			if accountID != personID {
+				who.Account = monoflake.ID(accountID).String()
+			}
+			return who, err
+		})
 	}
 }
 

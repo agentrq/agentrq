@@ -68,6 +68,10 @@ func (l Lookup) viewer(r *http.Request, sessionID uint64) (personID, accountID s
 		return "", "", http.ErrNoCookie
 	}
 	who, err := l.Authn.Authenticate(r.Context(), token)
+	// A ticket names the account it was made for; a cookie's page says it here.
+	if err == nil && !who.ShowsAccount(auth.PageAccount(r)) {
+		err = auth.ErrPageAccount
+	}
 	return who.PersonID, who.AccountID(), err
 }
 
@@ -107,6 +111,9 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 			return machine.Attachment{}, userErr
 		}
 		who := mapper.FromUserModelToIdentity(personID, u)
+		if account != person {
+			who.Account = account
+		}
 		var refusal error
 		if watch, refusal = l.Allowed(r, who, sess.WorkspaceID, m.ID); refusal != nil {
 			return machine.Attachment{}, refusal

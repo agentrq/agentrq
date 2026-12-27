@@ -54,6 +54,11 @@ type Authn struct {
 	// ctx ends. It is asked about open connections too, with a token made for
 	// the question.
 	Authenticate func(ctx context.Context, token string) (Identity, error)
+	// WorksOn says whether personID may work on the account accountID, which
+	// is not their own. It is asked at every request of a session on another
+	// account, and about its open connections, so it should be quick: an
+	// error is no yes, and is answered with a 503. Nil lets nobody.
+	WorksOn func(ctx context.Context, personID, accountID int64) (bool, error)
 	// LoginPage is what the login page offers besides the root access token,
 	// read each time the page opens. ctx ends after 5 s: answer what there is
 	// then, since root signs in on the same page.
