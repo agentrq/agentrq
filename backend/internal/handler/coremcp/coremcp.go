@@ -49,6 +49,8 @@ type Params struct {
 	Terminals TerminalTexts
 	// Notifier sends a follow-up to an agent working on its task.
 	Notifier TaskNotifier
+	// Servers are the workspaces' running MCP servers, told of a rename.
+	Servers  WorkspaceServers
 	TokenSvc auth.TokenService
 	// Authz asks the add-on that decides what a signed-in person may do;
 	// nil without one.
@@ -140,6 +142,7 @@ func New(p Params) (Handler, error) {
 	srv.agents = p.Agents
 	srv.terminals = p.Terminals
 	srv.notifier = p.Notifier
+	srv.servers = p.Servers
 	srv.workspaceMCPURL = p.Deployment.WorkspaceMCPURL()
 	if p.Pano != nil {
 		srv.pano = p.Pano

@@ -602,7 +602,19 @@ func TestProcessEvent_TaskUpdate_AgentActor(t *testing.T) {
 		ResourceID:   5,
 		Action:       entity.ActionTaskUpdate,
 		Actor:        entity.ActorAgent,
+
+		StatusChanged: true,
 	})
+}
+
+// An agent's edit of a task is an update that changed no status: gomock fails
+// the test if the subscriptions are listed.
+func TestProcessEvent_TaskUpdate_SameStatus_NoNotification(t *testing.T) {
+	c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
+	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).
+		Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: allTriggers}, nil)
+	mockRepo.EXPECT().SystemGetTask(gomock.Any(), int64(5)).Return(model.Task{ID: 5, Title: "Fix bug"}, nil)
+	c.processEvent(context.Background(), entity.CRUDEvent{WorkspaceID: 10, ResourceType: entity.ResourceTask, ResourceID: 5, Action: entity.ActionTaskUpdate, Actor: entity.ActorAgent})
 }
 
 // A completion raises ActionTaskUpdate as well, which already notifies: the
@@ -863,7 +875,7 @@ func TestProcessEvent_Task_TriggerOff_NoNotification(t *testing.T) {
 			mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).
 				Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: []byte(tc.settings)}, nil)
 			mockRepo.EXPECT().SystemGetTask(gomock.Any(), int64(5)).Return(model.Task{ID: 5, Title: "Fix bug"}, nil)
-			c.processEvent(context.Background(), entity.CRUDEvent{WorkspaceID: 10, ResourceType: entity.ResourceTask, ResourceID: 5, Action: tc.action, Actor: entity.ActorAgent})
+			c.processEvent(context.Background(), entity.CRUDEvent{WorkspaceID: 10, ResourceType: entity.ResourceTask, ResourceID: 5, Action: tc.action, Actor: entity.ActorAgent, StatusChanged: true})
 		})
 	}
 }
@@ -901,6 +913,17 @@ func TestProcessEvent_PermissionRequest_AgentNeedsInput_Notifies(t *testing.T) {
 	mockRepo.EXPECT().SystemGetTask(gomock.Any(), int64(5)).Return(model.Task{ID: 5, Title: "Fix bug"}, nil)
 	mockRepo.EXPECT().ListPushSubscriptionsByUserAndWorkspace(gomock.Any(), int64(1), int64(10)).Return([]model.PushSubscription{}, nil)
 	c.processEvent(context.Background(), messageEvent())
+}
+
+// The push of an approval names the tool and says where its input is: the
+// agent's description could be taken for what will run.
+func TestReplyPayload_PermissionRequest(t *testing.T) {
+	m := model.Message{ID: 20, Text: "Lists files", Metadata: []byte(`{"type":"permission_request","toolName":"Bash","description":"Lists files"}`)}
+	got := replyPayload("", "w", model.Task{ID: 5, Title: "Fix bug"}, m)
+	want := pushPayload{Title: "Approval needed: Fix bug", Body: "The agent asks to use Bash. Open the task to see what will run.", URL: got.URL, Tag: "reply-20"}
+	if got != want || !strings.HasSuffix(got.URL, "/tasks/"+monoflake.ID(5).String()) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
 }
 
 // The triggers are read from the settings as the workspace stores them.

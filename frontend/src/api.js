@@ -11,6 +11,7 @@ export const API_BASE_URL = `${cleanBase}/api/v1`;
 export const ADMIN_BASE_URL = `${cleanBase}/admin/v1`;
 
 import { createAuthedFetch } from './composables/useAuthedFetch';
+import { whileSaving } from './utils/whileSaving';
 import { apiBreaker } from './utils/circuitBreaker';
 import { watchForLock } from './utils/licenseLock';
 import { onForgetPerson, sessionEnded } from './utils/personState';
@@ -27,11 +28,16 @@ import { tooManyAttempts } from './utils/tooManyAttempts';
  * the app, so every call here — the session renewal included — waits it out
  * rather than hammering it.
  */
-export const apiFetch = createAuthedFetch({
+const authedFetch = createAuthedFetch({
   fetchImpl: watchForLock(apiBreaker.wrap((input, init) => fetch(input, init))),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
   onSessionEnded: sessionEnded,
 });
+
+// A PUT or a PATCH is a save, so the tab asks before it leaves one unanswered.
+export const apiFetch = (input, init) => (
+  init?.method === 'PUT' || init?.method === 'PATCH' ? whileSaving(authedFetch(input, init)) : authedFetch(input, init)
+);
 
 // A failed read, with the status a page tells "gone" from "not now" by.
 function readError(res, message) {
@@ -941,21 +947,19 @@ function chosenFields(choice) {
 }
 
 // choice replaces the { agent, model, effort } the task's runs are on; none clears it.
-export async function updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands, clearContext = false, choice = null) {
+// With `changed`, only the fields it names are sent ('choice' being the chosen
+// agent), for a server that keeps the rest.
+export async function updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands, clearContext = false, choice = null, changed) {
+  const fields = { title, body, assignee, cronSchedule, allowAllCommands, clearContext };
+  const task = changed ? {} : { ...fields, ...chosenFields(choice) };
+  for (const key of changed ?? []) {
+    if (key === 'choice') Object.assign(task, { chosenAgent: '', chosenModel: '', chosenEffort: '', chosenMode: '' }, chosenFields(choice));
+    else task[key] = fields[key];
+  }
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/scheduled`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      task: {
-        title,
-        body,
-        assignee,
-        cronSchedule,
-        allowAllCommands,
-        clearContext,
-        ...chosenFields(choice)
-      }
-    })
+    body: JSON.stringify(changed ? { keepOmitted: true, task } : { task })
   });
   if (!res.ok) throw new Error('Failed to update scheduled task');
   return res.json();
@@ -1597,8 +1601,10 @@ export async function createEventTrigger(eventId, trigger) {
   return res.json();
 }
 
+// With `keepOmitted`, only what `trigger` names is written; else it is the whole
+// trigger, as a server without `updatesKeepOmitted` takes it.
 export async function updateEventTrigger(eventId, triggerId, trigger) {
-  const payload = triggerPayload(trigger);
+  const payload = trigger.keepOmitted ? trigger : triggerPayload(trigger);
   const res = await apiFetch(`${API_BASE_URL}/events/${eventId}/triggers/${triggerId}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -1779,6 +1785,17 @@ export async function createWorkflowStep(workflowId, { eventId, workspaceId, emi
   return res.json();
 }
 
+// Writes only what `changes` names of a step.
+export async function updateWorkflowStep(workflowId, stepId, changes) {
+  const res = await apiFetch(`${API_BASE_URL}/workflows/${workflowId}/steps/${stepId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(changes)
+  });
+  if (!res.ok) throw await callError(res, 'Failed to update workflow step');
+  return res.json();
+}
+
 export async function deleteWorkflowStep(workflowId, stepId) {
   const res = await apiFetch(`${API_BASE_URL}/workflows/${workflowId}/steps/${stepId}`, { method: 'DELETE' });
   if (!res.ok) throw new Error('Failed to delete workflow step');
@@ -1798,17 +1815,20 @@ export async function fetchWorkflowText(workflowId) {
 }
 
 // Rejects with a `.line` property when the backend reports a parse error, so
-// the editor can mark the offending row.
-export async function replaceWorkflowFromText(workflowId, text) {
+// the editor can mark the offending row. With `version`, the one `text` was
+// edited from, a workflow changed since is refused, with a `.current` of its
+// `{ text, version }`.
+export async function replaceWorkflowFromText(workflowId, text, version) {
   const res = await apiFetch(`${API_BASE_URL}/workflows/${workflowId}/text`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text })
+    body: JSON.stringify({ text, version })
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const err = new Error(body.error?.message || body.error || `Failed to save workflow (${res.status})`);
     if (body.error?.line) err.line = body.error.line;
+    if (res.status === 409 && body.version) err.current = { text: body.text, version: body.version };
     throw err;
   }
   return res.json();
@@ -2023,6 +2043,29 @@ export async function fetchAdminConfigurations() {
   // With its status, which tells a server that is restarting from an answer.
   if (!res.ok) throw Object.assign(await responseError(res, 'Failed to fetch the config'), { status: res.status });
   return (await res.json()).configurations;
+}
+
+// How sending the server's email stands: { setUp, failingSince, lastFailedAt,
+// reason, testAddress }; null once the admin session has ended.
+export async function fetchAdminMailStatus() {
+  const res = await fetch(`${ADMIN_BASE_URL}/email`);
+  if (res.status === 401) return null;
+  // With its status, which tells a server that is restarting from an answer.
+  if (!res.ok) throw Object.assign(await responseError(res, 'Failed to read how email stands'), { status: res.status });
+  return res.json();
+}
+
+// Sends a test email to the admin's own address, or for one with none to `to`:
+// { sentTo }; null once the admin session has ended.
+export async function sendAdminTestEmail(to) {
+  const res = await fetch(`${ADMIN_BASE_URL}/email/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ to: to || undefined })
+  });
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to send the test email');
+  return res.json();
 }
 
 // Cluster mode as it is in effect on the instance that answers; false when

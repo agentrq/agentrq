@@ -2568,6 +2568,11 @@ paths:
         Only tasks in `cron` or `notstarted` can be edited. An empty
         `cronSchedule` clears the schedule and returns the task to
         `notstarted`.
+
+        The body is the whole task: a field left out is emptied. With
+        `keepOmitted` it is only what changes. The four `chosen…` fields are
+        one choice, replaced when any of them is sent, and a task handed to
+        another assignee loses `allowAllCommands` unless it is given.
       requestBody:
         required: true
         content:
@@ -2576,6 +2581,7 @@ paths:
               type: object
               properties:
                 task: { $ref: '#/components/schemas/Task' }
+                keepOmitted: { type: boolean }
       responses:
         '200':
           description: OK
@@ -2914,6 +2920,12 @@ paths:
                   eventTriggers:
                     type: array
                     items: { $ref: '#/components/schemas/EventTrigger' }
+                  updatesKeepOmitted:
+                    type: boolean
+                    description: >
+                      An update may name only what it changes, with
+                      `keepOmitted`. A client that does not see this, on an
+                      older server, sends the whole trigger.
     post:
       tags: [Events]
       summary: Subscribe a workspace, or an add-on's target, to an event
@@ -2948,11 +2960,22 @@ paths:
     patch:
       tags: [Events]
       summary: Update a trigger
+      description: |
+        The body is the whole trigger: a field left out is emptied. With
+        `keepOmitted` it is only what changes. A field left out then stays as
+        it is, the place being `workspaceId` or the target; a trigger moved
+        or handed to another assignee loses `allowAllCommands` unless it is
+        given.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/EventTriggerInput' }
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/EventTriggerInput' }
+                - type: object
+                  properties:
+                    keepOmitted: { type: boolean }
       responses:
         '200':
           description: OK
@@ -2963,6 +2986,7 @@ paths:
                 properties:
                   eventTrigger: { $ref: '#/components/schemas/EventTrigger' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
     delete:
       tags: [Events]
       summary: Delete a trigger
@@ -3350,6 +3374,12 @@ paths:
                   workflowSteps:
                     type: array
                     items: { $ref: '#/components/schemas/WorkflowStep' }
+                  updatesKeepOmitted:
+                    type: boolean
+                    description: >
+                      A step is changed in place, by naming what changes. A
+                      client that does not see this, on an older server,
+                      deletes the step and creates it again.
     post:
       tags: [Workflows]
       summary: Add a step
@@ -3386,6 +3416,38 @@ paths:
         in: path
         required: true
         schema: { type: string }
+    patch:
+      tags: [Workflows]
+      summary: Change a step
+      description: |
+        A field left out stays as it is. An empty `emitEventId` means no
+        event. A step moved or handed to another assignee loses
+        `allowAllCommands` unless it is given.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                workspaceId: { type: string }
+                emitEventId: { type: string }
+                title: { type: string }
+                body: { type: string }
+                assignee: { type: string, enum: [human, agent] }
+                allowAllCommands: { type: boolean }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  workflowStep: { $ref: '#/components/schemas/WorkflowStep' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The event it would fire closes a loop. }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
     delete:
       tags: [Workflows]
       summary: Delete a step
@@ -3421,6 +3483,9 @@ paths:
                 type: object
                 properties:
                   text: { type: string }
+                  version:
+                    type: string
+                    description: Names the workflow the text was written from.
     put:
       tags: [Workflows]
       summary: Replace the workflow from text
@@ -3432,6 +3497,12 @@ paths:
               type: object
               properties:
                 text: { type: string }
+                version:
+                  type: string
+                  description: >
+                    The version read with the text being replaced. The save
+                    is refused when the workflow has changed since. Without
+                    it, the workflow is replaced as it is.
       responses:
         '200':
           description: OK
@@ -3442,7 +3513,20 @@ paths:
                 properties:
                   workflow: { $ref: '#/components/schemas/Workflow' }
                   stepCount: { type: integer }
-        '400':
+        '409':
+          description: The workflow changed since `version`. Carries what it now reads.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      message: { type: string }
+                  text: { type: string }
+                  version: { type: string }
+        '422':
           description: |
             Parse or validation failure. Carries the offending source line so
             the editor can mark the row rather than showing a bare message.
@@ -4715,6 +4799,12 @@ components:
             turn: { type: integer, format: int64, description: Which turn the draft is of. }
             text: { type: string, description: The answer so far. }
             thought: { type: string, description: The first sentence of the agent's latest reasoning. }
+        updatesKeepOmitted:
+          type: boolean
+          description: >
+            An edit of the task's schedule may name only what it changes, with
+            `keepOmitted`. A client that does not see this, on an older server,
+            sends the whole task.
 
     TaskStateTransition:
       type: object

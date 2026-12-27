@@ -269,6 +269,19 @@ func TestUpdateMessageMetadata(t *testing.T) {
 		}
 	})
 
+	t.Run("a null takes its key out", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		var written string
+		e.repo.EXPECT().MergeMessageMetadata(ctx, int64(101), int64(555), gomock.Any()).DoAndReturn(merges(stored, &written))
+		e.repo.EXPECT().GetTask(ctx, memParent, int64(101), memUser).Return(row, nil)
+		if err := e.c.UpdateMessageMetadata(ctx, 101, 555, map[string]any{"toolName": nil, "heldForAgent": nil}); err != nil {
+			t.Fatal(err)
+		}
+		if want := `{"status":"pending","type":"permission_request"}`; written != want {
+			t.Errorf("wrote %s, want %s", written, want)
+		}
+	})
+
 	// The change is saved and announced; a task that cannot be read again is
 	// not sent to the page empty.
 	t.Run("the task not read again", func(t *testing.T) {

@@ -49,8 +49,8 @@ func TestFollowUpTask_ReopensAFinishedTask(t *testing.T) {
 			if res.Task.Status != "notstarted" || res.MessageID != 101 {
 				t.Errorf("task status %q, message %d; want notstarted and 101", res.Task.Status, res.MessageID)
 			}
-			if posted.ID != 101 || posted.TaskID != 10 || posted.Sender != "human" || posted.Text != "Also cover the error path." || !IsFollowUp(modelMapper.FromMessageModelToMessageEntity(posted)) {
-				t.Errorf("posted %+v, want the human's follow-up", posted)
+			if posted.ID != 101 || posted.TaskID != 10 || posted.Sender != "human" || posted.Text != "Also cover the error path." || !IsFollowUp(modelMapper.FromMessageModelToMessageEntity(posted)) || posted.WaitsForAgent {
+				t.Errorf("posted %+v, want the human's follow-up, which goes with the task", posted)
 			}
 		})
 	}
@@ -63,7 +63,12 @@ func TestFollowUpTask_KeepsAnOngoingTaskOngoing(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	e.idgen.EXPECT().NextID().Return(int64(101))
-	e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
+	e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Message) error {
+		if !m.WaitsForAgent {
+			t.Error("the follow-up does not wait for the agent on the task")
+		}
+		return nil
+	})
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 		return m, nil
 	})
