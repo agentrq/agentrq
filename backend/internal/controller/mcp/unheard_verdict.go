@@ -303,7 +303,16 @@ func (ps *WorkspaceServer) AnswerNow(ctx context.Context, linkID, requestID stri
 	if v == nil {
 		return "", false
 	}
-	return ps.askNow(ctx, v)
+	behavior, ok := ps.askNow(ctx, v)
+	// A closed account's agent is allowed nothing, and what a native connection
+	// sends again has to say something: an allow becomes a no.
+	if permits(behavior) && ps.AccountClosed() {
+		ps.confirmingMu.Lock()
+		defer ps.confirmingMu.Unlock()
+		v.behavior, v.wrote = v.refusal(), v.refusal()
+		return v.behavior, ps.waitsUnheard(v)
+	}
+	return behavior, ok
 }
 
 func (ps *WorkspaceServer) askNow(ctx context.Context, v *unheardVerdict) (string, bool) {

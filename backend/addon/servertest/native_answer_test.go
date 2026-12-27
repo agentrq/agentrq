@@ -213,13 +213,19 @@ func newAwayOf(t *testing.T, owner int64, onPostgres bool, servers int, asks str
 // newAsking is newAwayOf with the agent still on line.
 func newAsking(t *testing.T, owner int64, onPostgres bool, servers int, asks string, rules ...string) *away {
 	t.Helper()
+	return newAskingWith(t, nil, owner, onPostgres, servers, asks, rules...)
+}
+
+// newAskingWith is newAsking on a server with addOns too.
+func newAskingWith(t *testing.T, addOns []addon.AddOn, owner int64, onPostgres bool, servers int, asks string, rules ...string) *away {
+	t.Helper()
 	db := map[string]string{"sqlite": "dsn: file:" + filepath.Join(t.TempDir(), "shared.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"}
 	if onPostgres {
 		db = map[string]string{"postgres": "enabled: true\ndsn: " + (&Server{t: t}).newPostgres()}
 	}
-	o := Options{Config: db}
+	o := Options{Config: db, AddOns: addOns}
 	if owner != addon.RootAccountID {
-		o.AddOns = []addon.AddOn{addontest.AccountsAddOn(), addontest.SignInAddOn()}
+		o.AddOns = append([]addon.AddOn{addontest.AccountsAddOn(), addontest.SignInAddOn()}, addOns...)
 	}
 	s := Start(t, o)
 	s.AddUser(addon.RootAccountID, "root")

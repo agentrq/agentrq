@@ -125,6 +125,23 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 				status = "allowed"
 				s.proj.allow(req.ToolCall.ToolCallID, asks)
 			}
+			// Nothing lets a closed account's agent run a command: it waits for
+			// the account, and is told what stands then.
+			if status == "allowed" && e.ws.AccountClosed() {
+				ctx, done := e.waiting(ctx, e.taskOf(s))
+				defer done()
+				e.awaitOpenAccount(ctx)
+				if errors.Is(context.Cause(ctx), agentlink.ErrTurnMoves) {
+					return cancelled, nil // whoever takes the turn over goes on with the card
+				}
+				if ctx.Err() != nil {
+					e.ws.AgentLeftRequest(context.WithoutCancel(ctx), e.linkID, id)
+					return cancelled, nil
+				}
+				if now, ok := e.ws.AnswerNow(ctx, e.linkID, id); ok && now != "allow" {
+					o, status = outcomeFor(req.Options, now), "denied"
+				}
+			}
 			e.ws.SetToolCallStatus(ctx, row, status, "")
 			return e.answered(s, id, req, asks, o), nil
 		}
@@ -232,7 +249,11 @@ func (e *engineV1) answered(s *session, id string, req requestPermissionRequest,
 	return standing{
 		result: requestPermissionResponse{Outcome: o},
 		now: func(ctx context.Context) any {
-			if behavior, ok := e.ws.AnswerNow(ctx, e.linkID, id); ok && behavior != "allow" && allows(req.Options, o) {
+			behavior, ok := e.ws.AnswerNow(ctx, e.linkID, id)
+			if !ok && e.ws.AccountClosed() {
+				behavior, ok = "deny", true
+			}
+			if ok && behavior != "allow" && allows(req.Options, o) {
 				s.proj.refuse(req.ToolCall.ToolCallID, asks)
 				return requestPermissionResponse{Outcome: outcomeFor(req.Options, behavior)}
 			}
