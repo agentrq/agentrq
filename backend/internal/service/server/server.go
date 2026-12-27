@@ -33,6 +33,15 @@ const (
 	errCertificateStale    err = "certificate in the bucket is expiring or does not cover every domain"
 )
 
+// How long a connection may take to send a request's headers, and sit idle
+// between requests, so that a sender who says nothing holds none for good. The
+// idle one is longer than the load balancers' usual 60 s, which must be the
+// first to close. A test shortens them.
+var (
+	readHeaderTimeout = time.Minute
+	idleTimeout       = 5 * time.Minute
+)
+
 type (
 	Config struct {
 		// The hosts the server answers for.
@@ -221,8 +230,10 @@ func (s *service) Run() error {
 	if !s.cfg.SSLEnabled {
 		zlog.Info().Str("addr", addr).Msg("starting unified HTTP server")
 		s.server = &http.Server{
-			Addr:    addr,
-			Handler: s,
+			Addr:              addr,
+			Handler:           s,
+			ReadHeaderTimeout: readHeaderTimeout,
+			IdleTimeout:       idleTimeout,
 		}
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
@@ -258,7 +269,7 @@ func (s *service) Run() error {
 	if s.httpPortGuard != nil {
 		httpPort = s.httpPortGuard(httpPort)
 	}
-	s.acmesrv = &http.Server{Addr: addr, Handler: httpPort}
+	s.acmesrv = &http.Server{Addr: addr, Handler: httpPort, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
 	httpLn, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("HTTP listener setup failed: %w", err)
@@ -307,7 +318,7 @@ func (s *service) Run() error {
 	}
 
 	zlog.Info().Str("addr", sslAddr).Str("domain", domain).Msg("starting secure unified server")
-	s.server = &http.Server{Handler: s, ConnContext: withStallConn}
+	s.server = &http.Server{Handler: s, ConnContext: withStallConn, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
 	return s.serve(tls.NewListener(stallListener{ln}, tlsConfig))
 }
 
@@ -617,6 +628,11 @@ func (w *statusResponseWriter) SetWriteDeadline(t time.Time) error {
 		w.conn.limitStalls(time.Until(t))
 	}
 	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(t)
+}
+
+// SetReadDeadline limits how long the request's body is read for.
+func (w *statusResponseWriter) SetReadDeadline(t time.Time) error {
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(t)
 }
 
 // Hijack hands the raw connection to a caller that needs it.

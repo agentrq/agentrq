@@ -237,6 +237,11 @@ func (h *handler) addAddOnRoutes(app *fiber.App, routes []AddOnRoutes) error {
 			if len(route.Handlers) == 0 {
 				return fmt.Errorf("add-on %s: an app is mounted at %s: add its routes one by one, each named by its scope", r.AddOn, route.Path)
 			}
+			// Never reached there: what is under it and needs no sign-in is all
+			// that is answered. Here, as these hold what Use added too.
+			if underPublic(route.Path) {
+				return fmt.Errorf("add-on %s: the route %s %s is under %s, which is for Parts.PublicRoutes: use another path", r.AddOn, route.Method, route.Path, _publicPath)
+			}
 		}
 		was := map[string]bool{}
 		for _, route := range served {
