@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // auditTrail captures zlog for the test and reads back its audit lines.
@@ -131,7 +132,7 @@ func TestLogoutIsAudited(t *testing.T) {
 	app := fiber.New()
 	h := &handler{crud: &authPathCrud{}}
 	app.Post("/auth/logout", func(c fiber.Ctx) error {
-		c.Locals("user_id", "00000000007")
+		signedin.Set(c, "00000000007", "00000000007")
 		return c.Next()
 	}, h.logout())
 	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)

@@ -3865,3 +3865,6 @@ type PermissionVerdict struct {
 	// Who pressed the button, for an answer given in Slack.
 	SlackUserID, SlackUserName string
 }
+
+// ErrPushEndpoint refuses a subscription whose address no push service has.
+const ErrPushEndpoint err = "a push subscription needs the https address of a public push service"

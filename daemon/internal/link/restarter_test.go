@@ -78,6 +78,8 @@ func launch(t *testing.T, b *fakeBackend, h *harness, id uint64) {
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
 	waitFor(t, running(h.link.Supervisor, id), "the session never started")
+	// Reported only once the start is over, which a restart waits for.
+	waitFor(t, func() bool { return len(states(t, b, id)) > 0 }, "the start was never reported")
 }
 
 // running reports whether a session is past starting. It is listed before its

@@ -4,7 +4,10 @@
 
 package agentlink
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestSelectable(t *testing.T) {
 	if (ModelsSnapshot{CanSet: true}).Selectable() || (EffortSnapshot{CanSet: true}).Selectable() {
@@ -79,5 +82,14 @@ func TestSameCall(t *testing.T) {
 		if change(&q); p.SameCall(q) {
 			t.Errorf("another %s is taken for the same call", name)
 		}
+	}
+}
+
+func TestTaskOfferOf(t *testing.T) {
+	if _, ok := TaskOfferOf(context.Background()); ok {
+		t.Error("only a marked context is an offer")
+	}
+	if brief, ok := TaskOfferOf(WithTaskOffer(context.Background(), "do it")); !ok || brief != "do it" {
+		t.Errorf("got %q, %v", brief, ok)
 	}
 }

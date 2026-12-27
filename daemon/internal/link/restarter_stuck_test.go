@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/agentrq/agentrq/daemon/internal/pty"
 	"github.com/agentrq/agentrq/daemon/internal/restore"
@@ -55,9 +54,12 @@ func TestARestartIsCalledOffWhenAnAgentWillNotStop(t *testing.T) {
 	if rig.count() != 0 {
 		t.Error("restarted past an agent that is still there")
 	}
-	note, err := restore.Take(rig.state, time.Now())
-	if err != nil || len(note.Sessions) != 1 || note.Sessions[0].ID != 1 {
-		t.Errorf("note = %+v, %v; want only the one that stopped", note.Sessions, err)
+	var off *calledOff
+	if !errors.As(err, &off) || len(off.sessions) != 1 || off.sessions[0].ID != 1 {
+		t.Errorf("to bring back = %+v; want only the one that stopped", off)
+	}
+	if _, err := os.Stat(restore.Path(rig.state)); !os.IsNotExist(err) {
+		t.Errorf("the note of a called-off restart is still there: %v", err)
 	}
 	// The one that stopped is named until it is brought back, the other is
 	// running.

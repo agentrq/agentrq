@@ -137,7 +137,7 @@ func TestSaveSubscription_RepoError(t *testing.T) {
 	mockIDGen.EXPECT().NextID().Return(int64(1))
 	mockRepo.EXPECT().SavePushSubscription(gomock.Any(), gomock.Any()).Return(errors.New("database unavailable"))
 
-	err := c.SaveSubscription(context.Background(), entity.SavePushSubscriptionRequest{Endpoint: "x"})
+	err := c.SaveSubscription(context.Background(), entity.SavePushSubscriptionRequest{Endpoint: "https://push.example.com/sub"})
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}

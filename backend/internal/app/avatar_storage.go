@@ -6,8 +6,10 @@ package app
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/avatar"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -90,11 +92,24 @@ func newAvatarStorage(c config.Service, urlBase string) (storage.Service, error)
 	return storage.NewS3Public(client, avatarS3Namespace, urlBase), nil
 }
 
-// newAvatars copies sign-in pictures into store. Without one it is nil, and a
-// user's picture stays the provider's link.
-func newAvatars(store storage.Service, img image.Service) avatar.Service {
+// outsideClient is what push and sign-in pictures are fetched with in place of
+// their own guarded clients: nil, which keeps those, except in a test, whose
+// stand-ins answer on the default transport.
+func outsideClient(inTest bool) *http.Client {
+	if !inTest {
+		return nil
+	}
+	return &http.Client{Timeout: outsideTimeout}
+}
+
+// outsideTimeout bounds a request to a test's stand-in.
+const outsideTimeout = 10 * time.Second
+
+// newAvatars copies sign-in pictures into store, fetched with client. Without
+// a store it is nil, and a user's picture stays the provider's link.
+func newAvatars(store storage.Service, img image.Service, client *http.Client) avatar.Service {
 	if store == nil {
 		return nil
 	}
-	return avatar.New(avatar.Params{Storage: store, Image: img})
+	return avatar.New(avatar.Params{Storage: store, Image: img, HTTPClient: client})
 }

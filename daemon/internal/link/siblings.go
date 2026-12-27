@@ -55,6 +55,7 @@ func (l *Link) bringBack(sessions []restore.Session) {
 	if live == nil {
 		return
 	}
+	defer l.Supervisor.Restoring()()
 	for _, s := range sessions {
 		l.Restore(live.ctx, live.conn, s)
 	}

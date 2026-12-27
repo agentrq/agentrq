@@ -11,11 +11,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // mockCrudRecordsOrigin records the origin each reply reaches the
@@ -38,7 +40,7 @@ func TestAnAPIReplyNeverReachesTheControllerAsFromSlack(t *testing.T) {
 	h := &handler{crud: m, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{}}, bus: eventbus.New()}
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/reply", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.replyToTask()(c)
 	})
 	path := "/api/v1/workspaces/" + monoflake.ID(1).String() + "/tasks/" + monoflake.ID(7).String() + "/reply"

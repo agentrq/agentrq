@@ -23,6 +23,7 @@ import (
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 const errNoEmail err = "a person who signs in needs an email address"
@@ -167,16 +168,16 @@ func (h *handler) startAddOnSession(c fiber.Ctx, s addon.NewSession) error {
 // endSession signs out whoever is signed in. A public route has nobody in its
 // locals, so the session says who.
 func (h *handler) endSession(c fiber.Ctx) {
-	if id, _ := c.Locals("user_id").(string); id == "" {
+	if signedin.PersonID(c) == "" {
 		who, err := auth.NewAuthenticator(h.tokenSvc).Authenticate(c.Context(), h.accessToken(c))
 		if err != nil {
 			h.clearSession(c)
 			return
 		}
-		c.Locals("user_id", who.UserID)
+		signedin.Set(c, who.UserID, who.UserID)
 	}
 	h.clearSession(c)
-	h.crud.RecordSignIn(c.Context(), entity.RecordSignInRequest{UserID: sessionUser(c), SignOut: true})
+	h.crud.RecordSignIn(c.Context(), entity.RecordSignInRequest{UserID: monoflake.IDFromBase62(signedin.PersonID(c)).Int64(), SignOut: true})
 	auditOK(c, audit.AuthLogout).Msg("signed out")
 }
 

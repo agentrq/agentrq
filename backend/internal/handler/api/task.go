@@ -16,6 +16,9 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -25,9 +28,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 const (
@@ -96,7 +98,7 @@ func (h *handler) createTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.CreateTask(ctx, *rq)
@@ -214,6 +216,7 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 	// A task bound to a workflow already carries it on the task row, so
 	// the instruction only has to name the task: publishing with that
 	// ID starts the run explicitly rather than by inference.
+	whole := true // a copy without its event must not stand for the task
 	if t.EventID != 0 {
 		if ev, evErr := h.crud.GetEvent(ctx, entity.GetEventRequest{ID: t.EventID, UserID: userID}); evErr == nil {
 			content += eventinstruction.Build(eventinstruction.Params{
@@ -222,6 +225,7 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 				PayloadGuidelines: ev.Event.PayloadGuidelines,
 			})
 		} else {
+			whole = false
 			zlog.Warn().Err(evErr).Int64("eventID", t.EventID).Int64("taskID", t.ID).
 				Msg("failed to resolve linked event, on-completion publishEvent instruction omitted")
 		}
@@ -237,6 +241,9 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 	// made while nothing was attached recoverable. The clear is the
 	// half that must not repeat, and prepareTerminalFor remembers it.
 	srv.PrepareTerminalForTask(ctx, t.ID, t.ClearContext)
+	if whole {
+		ctx = agentlink.WithTaskOffer(ctx, t.Body)
+	}
 	srv.SendChannelNotification(ctx, t.ID, content, t.Attachments...)
 }
 
@@ -248,7 +255,7 @@ func (h *handler) listTasks() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ListTasks(ctx, *rq)
@@ -270,7 +277,7 @@ func (h *handler) getTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.GetTask(ctx, *rq)
@@ -297,7 +304,7 @@ func (h *handler) listTaskToolCalls() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ListTaskToolCalls(ctx, *rq)
@@ -320,7 +327,7 @@ func (h *handler) getTaskPlan() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.GetTaskPlan(ctx, *rq)
@@ -342,7 +349,7 @@ func (h *handler) respondToTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.RespondToTask(ctx, *rq)
@@ -402,7 +409,7 @@ func (h *handler) forkTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 
@@ -495,7 +502,7 @@ func (h *handler) replyToTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ReplyToTask(ctx, *rq)
@@ -564,7 +571,7 @@ func (h *handler) sendA2uiAction() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.SendA2uiAction(ctx, *rq)
@@ -607,7 +614,7 @@ func (h *handler) updateTaskStatus() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateTaskStatus(ctx, *rq)
@@ -638,7 +645,7 @@ func (h *handler) updateTaskOrder() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateTaskOrder(ctx, *rq)
@@ -669,7 +676,7 @@ func (h *handler) updateTaskTitle() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateTaskTitle(ctx, *rq)
@@ -698,7 +705,7 @@ func (h *handler) updateTaskAssignee() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateTaskAssignee(ctx, *rq)
@@ -745,7 +752,7 @@ func (h *handler) handOffTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.HandOffTask(ctx, *rq)
@@ -784,7 +791,7 @@ func (h *handler) moveTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.MoveTask(ctx, *rq)
@@ -823,7 +830,7 @@ func (h *handler) updateTaskAllowAllCommands() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateTaskAllowAllCommands(ctx, *rq)
@@ -854,7 +861,7 @@ func (h *handler) deleteTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if _, err := h.crud.DeleteTask(ctx, *rq); err != nil {
@@ -888,7 +895,7 @@ func (h *handler) sseEvents() fiber.Handler {
 		c.Set("Connection", "keep-alive")
 		c.Set("X-Accel-Buffering", "no")
 
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		// Verify workspace access
 		// Use request context for the immediate authorization check
@@ -964,7 +971,7 @@ func (h *handler) getAttachment() fiber.Handler {
 			return c.Status(http.StatusUnprocessableEntity).Send(_invalidPayload)
 		}
 
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 
@@ -1072,7 +1079,7 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 		}
 
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1128,7 +1135,7 @@ const errNothingToStop = "the agent has nothing running for this task"
 func (h *handler) stopTask() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1189,7 +1196,7 @@ func (h *handler) respondToElicitation() fiber.Handler {
 		}
 
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -1252,7 +1259,7 @@ func (h *handler) updateScheduledTask() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateScheduledTask(ctx, *rq)
@@ -1300,7 +1307,7 @@ func formatAttachments(atts []entity.Attachment) string {
 func (h *handler) getGlobalTaskStats() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 
@@ -1317,7 +1324,7 @@ func (h *handler) getGlobalTaskStats() fiber.Handler {
 func (h *handler) getTaskOverview() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 
@@ -1338,7 +1345,7 @@ func (h *handler) getWorkspaceTaskCounts() fiber.Handler {
 		if workspaceID == 0 {
 			return c.Status(http.StatusUnprocessableEntity).Send(_invalidPayload)
 		}
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 

@@ -31,6 +31,10 @@ const responseHost = "hooks.slack.com"
 // respondTimeout is how long that answer may take; Slack's URL needs no token.
 const respondTimeout = 10 * time.Second
 
+// postTimeout bounds a post: Slack's client has no limit of its own, and one
+// that never answers would hold its caller for good.
+var postTimeout = 10 * time.Second
+
 const (
 	errResponseURL err = "slack: not a response URL of Slack's"
 	errDisabled    err = "slack: service disabled"
@@ -87,6 +91,11 @@ type Service interface {
 	// TeamOf is the team a bot token is of, as Installation has it, and that
 	// team's organisation.
 	TeamOf(ctx context.Context, token string) (teamID, enterpriseID string, err error)
+	// OrganisationTeams are the workspaces of its organisation that an
+	// organisation-wide install's token is approved for.
+	OrganisationTeams(ctx context.Context, token string) ([]string, error)
+	// PostEphemeral posts text in the thread for userID alone.
+	PostEphemeral(ctx context.Context, token, channelID, userID, threadTS, text string) error
 	// RevokeToken ends a bot token at Slack; its bot leaves its channels.
 	RevokeToken(ctx context.Context, token string) error
 
@@ -228,6 +237,41 @@ func (s *service) PostThreadReply(ctx context.Context, token, channelID, threadT
 	return ts, nil
 }
 
+func (s *service) PostEphemeral(ctx context.Context, token, channelID, userID, threadTS, text string) error {
+	if !s.IsEnabled() {
+		return errDisabled
+	}
+	ctx, cancel := context.WithTimeout(ctx, postTimeout)
+	defer cancel()
+	_, err := slackapi.New(token).PostEphemeralContext(ctx, channelID, userID,
+		slackapi.MsgOptionText(text, false), slackapi.MsgOptionTS(threadTS))
+	if err != nil {
+		return fmt.Errorf("slack: post for one person in %s: %w", channelID, err)
+	}
+	return nil
+}
+
+func (s *service) OrganisationTeams(ctx context.Context, token string) ([]string, error) {
+	if !s.IsEnabled() {
+		return nil, errDisabled
+	}
+	client := slackapi.New(token)
+	var ids []string
+	for cursor := ""; ; {
+		teams, next, err := client.ListTeamsContext(ctx, slackapi.ListTeamsParameters{Cursor: cursor})
+		if err != nil {
+			return nil, fmt.Errorf("slack: list the organisation's teams: %w", err)
+		}
+		for _, t := range teams {
+			ids = append(ids, t.ID)
+		}
+		if next == "" {
+			return ids, nil
+		}
+		cursor = next
+	}
+}
+
 // UpdateMessage replaces the blocks of an existing message.
 func (s *service) UpdateMessage(ctx context.Context, token, channelID, ts string, blocks []slackapi.Block) error {
 	if !s.IsEnabled() {
@@ -267,12 +311,15 @@ func (s *service) Respond(ctx context.Context, responseURL, threadTS, text strin
 	return nil
 }
 
+// exchangeTimeout bounds the exchange, which somebody signing in waits for.
+const exchangeTimeout = 30 * time.Second
+
 // ExchangeCode exchanges a temporary OAuth code for the installation it stands for.
 func (s *service) ExchangeCode(ctx context.Context, code, redirectURI string) (Installation, error) {
 	if !s.IsEnabled() {
 		return Installation{}, fmt.Errorf("slack: service disabled")
 	}
-	resp, err := slackapi.GetOAuthV2ResponseContext(ctx, &http.Client{}, s.cfg.ClientID, s.cfg.ClientSecret, code, redirectURI)
+	resp, err := slackapi.GetOAuthV2ResponseContext(ctx, &http.Client{Timeout: exchangeTimeout}, s.cfg.ClientID, s.cfg.ClientSecret, code, redirectURI)
 	if err != nil {
 		return Installation{}, fmt.Errorf("slack: oauth exchange failed: %w", err)
 	}

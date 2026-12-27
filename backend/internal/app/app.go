@@ -257,7 +257,9 @@ type (
 		// calls come all at once: nothing limits how fast an account writes,
 		// a Git Sync push waits for no more changes, and the add-on that signs
 		// people in is soon asked again about an open connection. It logs to the
-		// process's logger as it is, which the test has set up.
+		// process's logger as it is, which the test has set up, and pushes and
+		// copies sign-in pictures over the process's default transport, which
+		// the test answers for.
 		InTest bool `yaml:"-"`
 	}
 
@@ -473,7 +475,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("avatars: %w", err)
 	}
-	avatarSvc := newAvatars(avatarStorageSvc, image.New())
+	avatarSvc := newAvatars(avatarStorageSvc, image.New(), outsideClient(cfg.InTest))
 
 	loginIconStorageSvc, err := newLoginIconStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, handlerapi.PublicFilesLoginIcon), filesURL+"/"+handlerapi.PublicFilesLoginIcon)
 	if err != nil {
@@ -795,6 +797,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.SetTaskRow(tasks.GetTaskRow)
 		srv.SetClosings(tasks.Closings)
+		srv.SetEvents(crudCtrl.GetEvent)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()
@@ -848,6 +851,7 @@ func New(cfg Config) (*App, error) {
 		IDGen:      ids,
 		BasePath:   cfg.App.BasePath,
 		KeptOut:    sendsNothing,
+		Client:     outsideClient(cfg.InTest),
 	})
 	if err := pushCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start push controller")
