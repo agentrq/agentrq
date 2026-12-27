@@ -330,12 +330,8 @@ func TestAnAddOnSignsAPersonIn(t *testing.T) {
 	// One it cannot answer about is not taken for signed out.
 	g.keepOut(io.ErrUnexpectedEOF)
 	for _, r := range readers {
-		want := http.StatusServiceUnavailable
-		if r.out == http.StatusNotFound {
-			want = r.out // the terminal says no more
-		}
-		if got := at(r.path, token); got.StatusCode != want {
-			t.Errorf("%s: %d while the add-on fails, want %d", r.name, got.StatusCode, want)
+		if got := at(r.path, token); got.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("%s: %d while the add-on fails, want 503", r.name, got.StatusCode)
 		}
 	}
 
