@@ -386,11 +386,14 @@ type (
 		Messages    []Message    `json:"messages,omitempty"`
 		ToolCalls   []ToolCall   `json:"toolCalls,omitempty"`
 		// ToolCallCount counts them all; a task carries only its latest.
-		ToolCallCount    int64   `json:"toolCallCount,omitempty"`
-		CronSchedule     string  `json:"cronSchedule,omitempty"`
-		ParentID         string  `json:"parentId,omitempty"`
-		SortOrder        float64 `json:"sortOrder"`
-		AllowAllCommands bool    `json:"allowAllCommands"`
+		ToolCallCount int64  `json:"toolCallCount,omitempty"`
+		CronSchedule  string `json:"cronSchedule,omitempty"`
+		// MissedAt is when a one-time task that was never started was due: no
+		// server ran then, or for a day after.
+		MissedAt         *time.Time `json:"missedAt,omitempty"`
+		ParentID         string     `json:"parentId,omitempty"`
+		SortOrder        float64    `json:"sortOrder"`
+		AllowAllCommands bool       `json:"allowAllCommands"`
 		// ClearContext asks the backend to send /clear down the agent's
 		// terminal before it pushes this task, so the task starts on a clean
 		// context rather than on whatever the last one left behind.
@@ -492,14 +495,15 @@ type (
 	}
 
 	TaskPreview struct {
-		ID           string    `json:"id"`
-		WorkspaceID  string    `json:"workspaceId"`
-		Title        string    `json:"title"`
-		Status       string    `json:"status"`
-		Assignee     string    `json:"assignee"`
-		CronSchedule string    `json:"cronSchedule,omitempty"`
-		CreatedAt    time.Time `json:"createdAt"`
-		UpdatedAt    time.Time `json:"updatedAt"`
+		ID           string     `json:"id"`
+		WorkspaceID  string     `json:"workspaceId"`
+		Title        string     `json:"title"`
+		Status       string     `json:"status"`
+		Assignee     string     `json:"assignee"`
+		CronSchedule string     `json:"cronSchedule,omitempty"`
+		MissedAt     *time.Time `json:"missedAt,omitempty"`
+		CreatedAt    time.Time  `json:"createdAt"`
+		UpdatedAt    time.Time  `json:"updatedAt"`
 	}
 
 	SupervisorListTasksResponse struct {
@@ -526,6 +530,7 @@ type (
 		LastMessageBy string     `json:"lastMessageBy,omitempty"`
 		AwaitingReply bool       `json:"awaitingReply"`
 		CronSchedule  string     `json:"cronSchedule,omitempty"`
+		MissedAt      *time.Time `json:"missedAt,omitempty"`
 	}
 
 	SupervisorGetTaskResponse struct {

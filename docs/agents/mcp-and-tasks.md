@@ -265,7 +265,15 @@ the log (`dberr.Public`). Hand it the error, wrapped with `%w`, never `%v` or
 Every backend instance runs the scheduler. A recurring run is created at its
 scheduled minute, not the clock's, so `idx_tasks_cron_run` (parent_id,
 created_at) admits one. A one-time run is the template itself, started only
-while it is still `cron`. Undo either and every instance spawns the run.
+while it is still `cron` on the schedule it was read with, so a new time given
+meanwhile stays. Undo either and every instance spawns the run.
+
+**One-time means one minute of one date** (`schedule.OneTime`, mirrored in
+`useCron.js`): a looser test takes `0 9 1 */3 *` for one-time and runs it once.
+
+**`cron_due_at` is how a missed minute is known**, so only the scheduler and a
+schedule change write it, without moving `updated_at`: a repeating schedule
+written since it was due is not made up.
 
 ## CRUD task controller (`backend/internal/controller/crud/task.go`)
 

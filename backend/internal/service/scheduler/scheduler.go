@@ -6,6 +6,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -46,6 +47,9 @@ func (s *scheduler) Start(ctx context.Context) {
 	ticker := time.NewTicker(1 * time.Minute)
 	go func() {
 		zlog.Info().Msg("scheduler: background poller started (interval: 1m)")
+		// At once: an edit before the first read would pass for one made
+		// since a missed minute, and the missed run would be dropped.
+		s.tick(ctx)
 		for {
 			select {
 			case <-ctx.Done():
@@ -60,40 +64,148 @@ func (s *scheduler) Start(ctx context.Context) {
 
 func (s *scheduler) tick(ctx context.Context) {
 	defer recovery.Log("scheduler: reading the schedules")
+	s.tickAt(ctx, time.Now().UTC().Truncate(time.Minute))
+}
+
+// tickAt runs the schedules at the minute now.
+func (s *scheduler) tickAt(ctx context.Context, now time.Time) {
 	crons, err := s.repo.SystemListTasksByStatus(ctx, "cron")
 	if err != nil {
 		zlog.Error().Err(err).Msg("scheduler: failed to list crons")
 		return
 	}
 
-	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-	now := time.Now().UTC().Truncate(time.Minute)
-
 	for _, c := range crons {
 		if c.CronSchedule == "" {
 			continue
 		}
 
-		sched, err := parser.Parse(c.CronSchedule)
+		sched, err := schedule.Parse(c.CronSchedule)
 		if err != nil {
 			zlog.Warn().Err(err).Int64("task_id", c.ID).Str("schedule", c.CronSchedule).Msg("scheduler: invalid cron schedule")
 			continue
 		}
 
-		// Calculate the next run time from the last minute
-		// If the next calculated run time is EXACTLY this minute, we spawn.
-		next := sched.Next(now.Add(-1 * time.Second))
-
-		if next.Equal(now) {
-			s.spawn(ctx, c, now)
+		if schedule.OneTime(c.CronSchedule) {
+			s.considerOneTime(ctx, c, sched, now)
+		} else {
+			s.considerRepeating(ctx, c, sched, now)
 		}
 	}
+}
+
+// lateness is how late a tick may come to a minute and it still count as on
+// time: the ticker drifts, and then passes over one.
+const lateness = time.Minute
+
+// considerOneTime starts a one-time schedule at its minute, or later when no
+// server ran then, up to schedule.CatchUp late. Later still, it is missed: it
+// stays a schedule with the minute it was due, which the pages show.
+func (s *scheduler) considerOneTime(ctx context.Context, t model.Task, sched cron.Schedule, now time.Time) {
+	defer recovery.Log("scheduler: reading a one-time schedule")
+	due := recorded(t, sched)
+	if due.IsZero() {
+		// It is still a schedule, so it never started: it is due at its first
+		// minute since it was last written.
+		due = schedule.Due(sched, t.UpdatedAt)
+		if due.IsZero() {
+			return
+		}
+		s.record(ctx, t, due)
+	}
+	switch late := now.Sub(due); {
+	case late < 0:
+	case late <= lateness:
+		s.spawn(ctx, t, due)
+	case late <= schedule.CatchUp:
+		if ok, _ := s.inUse(ctx, t.WorkspaceID); ok {
+			s.spawn(ctx, t, due)
+		}
+	}
+}
+
+// considerRepeating makes the run due this minute. For those that passed with
+// no server running it makes one in all, and only while the next regular run
+// is more than an hour away.
+func (s *scheduler) considerRepeating(ctx context.Context, t model.Task, sched cron.Schedule, now time.Time) {
+	defer recovery.Log("scheduler: reading a repeating schedule")
+	next := sched.Next(now)
+	switch due := recorded(t, sched); {
+	case schedule.Due(sched, now).Equal(now):
+		if !s.spawn(ctx, t, now) {
+			// What is recorded is left, for the next tick to try again.
+			return
+		}
+	case due.IsZero() || !due.Before(now) || !t.UpdatedAt.Before(due):
+		// Nothing was missed. A schedule written since it was due was written
+		// by a running server, or was switched off then.
+	case next.Sub(now) > time.Hour:
+		ok, err := s.inUse(ctx, t.WorkspaceID)
+		if err != nil {
+			return
+		}
+		if ok {
+			latest := due
+			for at := sched.Next(due); !at.IsZero() && at.Before(now); at = sched.Next(at) {
+				latest = at
+			}
+			if !s.spawn(ctx, t, latest) {
+				return
+			}
+		}
+	default:
+		// The next run is near: only a tick that drifted past a minute is
+		// made up.
+		if at := schedule.Due(sched, now.Add(-lateness)); at.Before(now) && !at.Before(due) && !s.spawn(ctx, t, at) {
+			return
+		}
+	}
+	s.record(ctx, t, next)
+}
+
+// recorded is the minute t's schedule was recorded as due, zero when none was
+// or it is not a minute of this schedule, as after an older server changed it.
+func recorded(t model.Task, sched cron.Schedule) time.Time {
+	if t.CronDueAt == 0 {
+		return time.Time{}
+	}
+	due := time.Unix(t.CronDueAt, 0).UTC()
+	if !schedule.Due(sched, due).Equal(due) {
+		return time.Time{}
+	}
+	return due
+}
+
+// record writes down when t's schedule is next due, when that changed.
+func (s *scheduler) record(ctx context.Context, t model.Task, due time.Time) {
+	if due.IsZero() || due.Unix() == t.CronDueAt {
+		return
+	}
+	if err := s.repo.SystemSetCronDue(ctx, t.ID, t.CronSchedule, due.Unix()); err != nil {
+		zlog.Error().Err(err).Int64("cron_id", t.ID).Msg("scheduler: failed to record when a schedule is due")
+	}
+}
+
+// inUse reports whether a missed run may be made in workspace id: one that is
+// there and not archived.
+func (s *scheduler) inUse(ctx context.Context, id int64) (bool, error) {
+	w, err := s.repo.SystemGetWorkspace(ctx, id)
+	if errors.Is(err, base.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		zlog.Error().Err(err).Int64("workspace_id", id).Msg("scheduler: failed to read the workspace of a missed run")
+		return false, err
+	}
+	return w.ArchivedAt == nil, nil
 }
 
 // spawn starts the run of parent scheduled for the minute at. Every backend
 // instance ticks that minute, so both ways of starting it let exactly one
 // instance through and leave the others with nothing to do or announce.
-func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) {
+//
+// It answers false when the database failed, and the run is still owed.
+func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) (settled bool) {
 	defer recovery.Log("scheduler: starting a scheduled task")
 	// A run is the server's work for the schedule's owner, and so is every
 	// write it causes.
@@ -103,7 +215,7 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 	// is no run to wait for: held back, it would miss its only minute.
 	if schedule.OneTime(parent.CronSchedule) {
 		s.startOneTime(ctx, parent, at)
-		return
+		return true
 	}
 
 	// Check if ANY active task with ParentID exists (notstarted OR ongoing)
@@ -115,10 +227,10 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 
 	if err != nil {
 		zlog.Error().Err(err).Int64("task_id", parent.ID).Msg("scheduler: error checking existence")
-		return
+		return false
 	}
 	if exists {
-		return
+		return true
 	}
 
 	// The ID is claimed before the body is built so the instruction can tell the
@@ -164,11 +276,11 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 	created, err := s.repo.SystemCreateCronRun(ctx, child)
 	if err != nil {
 		zlog.Error().Err(err).Int64("cron_id", parent.ID).Msg("scheduler: failed to spawn task")
-		return
+		return false
 	}
 	if !created {
 		// Another instance created this run first.
-		return
+		return true
 	}
 
 	s.publishRun(ctx, child)
@@ -177,14 +289,16 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 		Type:    "task.created",
 		Payload: mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(child)),
 	})
+	return true
 }
 
 // startOneTime runs a one-time schedule as the template itself, rather than
 // as a child of a template that is then deleted: the task keeps its ID, and
-// only the instance whose update finds it still in cron announces it.
-func (s *scheduler) startOneTime(ctx context.Context, t model.Task, at time.Time) {
+// only the instance whose update finds it still as it was read announces it.
+func (s *scheduler) startOneTime(ctx context.Context, read model.Task, at time.Time) {
+	t := read
 	t.Status = "notstarted"
-	t.CronSchedule = ""
+	t.CronSchedule, t.CronDueAt = "", 0
 	t.Body = s.runBody(ctx, t, t.ID)
 	t.CreatedAt = at
 	t.UpdatedAt = time.Now()
@@ -194,13 +308,14 @@ func (s *scheduler) startOneTime(ctx context.Context, t model.Task, at time.Time
 		t.CreatedAt = t.UpdatedAt
 	}
 
-	started, err := s.repo.SystemStartOneTimeTask(ctx, t)
+	started, err := s.repo.SystemStartOneTimeTask(ctx, t, read)
 	if err != nil {
 		zlog.Error().Err(err).Int64("cron_id", t.ID).Msg("scheduler: failed to start one-time task")
 		return
 	}
 	if !started {
-		// Another instance started it first.
+		// Another instance started it first, or it was changed since it was
+		// read: a new time is kept.
 		return
 	}
 

@@ -14,6 +14,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 )
@@ -173,6 +174,7 @@ func FromListTasksResponseEntityToTaskListMCPResponse(rs *entity.ListTasksRespon
 			LastMessageBy: states[i].LastMessageBy,
 			AwaitingReply: states[i].AwaitingReply,
 			CronSchedule:  t.CronSchedule,
+			MissedAt:      schedule.Missed(t.Status, t.CronSchedule, t.CronDueAt, time.Now()),
 		}
 		if !states[i].LastMessageAt.IsZero() {
 			tasks[i].LastMessageAt = &states[i].LastMessageAt
@@ -378,6 +380,7 @@ func FromGetTaskOverviewResponseEntityToHTTPResponse(rs *entity.GetTaskOverviewR
 				Status:       t.Status,
 				Assignee:     t.Assignee,
 				CronSchedule: t.CronSchedule,
+				MissedAt:     schedule.Missed(t.Status, t.CronSchedule, t.CronDueAt, time.Now()),
 				CreatedAt:    t.CreatedAt,
 				UpdatedAt:    t.UpdatedAt,
 			}
@@ -720,6 +723,7 @@ func FromEntityTaskToView(t entity.Task) view.Task {
 		ToolCalls:        fromEntityToolCallsToView(t.ToolCalls),
 		ToolCallCount:    t.ToolCallCount,
 		CronSchedule:     t.CronSchedule,
+		MissedAt:         schedule.Missed(t.Status, t.CronSchedule, t.CronDueAt, time.Now()),
 		SortOrder:        t.SortOrder,
 		AllowAllCommands: t.AllowAllCommands,
 		ClearContext:     t.ClearContext,
