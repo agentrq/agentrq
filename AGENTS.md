@@ -196,6 +196,10 @@ area they belong to — while adding a route, or a single API call.
 - **A new dependency starts at its latest release**, and its range floor is
   that release (`^x.y.z`, not an older one). An older pin arrives with its
   advisories already open, and the floor lets a lockfile fall back to them.
+- **Never read a cookie by its name alone.** A server on a parent domain sets
+  cookies of the same names for every host below it, and the older one comes
+  first: read them all and pick with `auth.OwnCookie`, or this server's users
+  are refused.
 - **Count a client by its peer address, never by a header.** Only
   `middleware/clientip` reads `X-Real-IP`/`X-Forwarded-For`, and only from
   `AGENTRQ_TRUSTED_PROXIES`; it puts the client in `RemoteAddr`. A header read

@@ -168,7 +168,7 @@ func (h *handler) startAddOnSession(c fiber.Ctx, s addon.NewSession) error {
 // locals, so the session says who.
 func (h *handler) endSession(c fiber.Ctx) {
 	if id, _ := c.Locals("user_id").(string); id == "" {
-		who, err := auth.NewAuthenticator(h.tokenSvc).Authenticate(c.Context(), c.Cookies(_accessCookie))
+		who, err := auth.NewAuthenticator(h.tokenSvc).Authenticate(c.Context(), h.accessToken(c))
 		if err != nil {
 			h.clearSession(c)
 			return

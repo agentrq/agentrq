@@ -12,6 +12,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -99,9 +100,12 @@ func (h *handler) adminOIDCLogin() fiber.Handler {
 // sign-in started in this browser and the email is an active admin's.
 func (h *handler) adminOIDCCallback() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		nonce := c.Cookies(_adminSignInCookie)
+		startedWith := func(nonce string) (string, error) {
+			return h.tokenSvc.ValidateOAuthStateToken(c.Query("state"), boundTo(_adminOIDCState, nonce))
+		}
+		nonce := auth.OwnCookie(cookieValues(c, _adminSignInCookie), startedWith)
 		c.Cookie(h.sessionCookie(c, _adminSignInCookie, "", time.Now().Add(-time.Hour), h.adminSignInCookiePath()))
-		if _, err := h.tokenSvc.ValidateOAuthStateToken(c.Query("state"), boundTo(_adminOIDCState, nonce)); err != nil {
+		if _, err := startedWith(nonce); err != nil {
 			return h.failAdminSignIn(c, "state_expired", "adminStateExpired")
 		}
 		if h.rootToken == "" {

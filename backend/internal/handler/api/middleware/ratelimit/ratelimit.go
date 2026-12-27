@@ -63,8 +63,8 @@ func New(enabled bool, maxPerIP int, maxPerUser int, window time.Duration, token
 			userKey := ""
 
 			// 1. Try resolving authenticated User ID from JWT cookie
-			if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-				if who, err := authn.Authenticate(r.Context(), cookie.Value); err == nil && who.UserID != "" {
+			if token := auth.SessionCookie(tokenSvc, auth.CookieValues(r, "at")); token != "" {
+				if who, err := authn.Authenticate(r.Context(), token); err == nil && who.UserID != "" {
 					userKey = "user:" + who.UserID
 				}
 			}

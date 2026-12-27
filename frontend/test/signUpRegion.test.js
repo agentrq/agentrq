@@ -37,13 +37,19 @@ describe('readRegions', () => {
 })
 
 describe('lastRegion', () => {
+  const offered = [{ id: 'us' }, { id: 'eu-1' }]
+
   it('reads the hint among other cookies', () => {
-    expect(lastRegion('a=b; agentrq_region=eu-1; c=d')).toBe('eu-1')
-    expect(lastRegion('agentrq_region=us')).toBe('us')
+    expect(lastRegion(offered, 'a=b; agentrq_region=eu-1; c=d')).toBe('eu-1')
+    expect(lastRegion(offered, 'agentrq_region=us')).toBe('us')
   })
 
-  it.each(['', 'not_agentrq_region=eu', 'agentrq_region=<b>'])('is empty for %j', (cookies) => {
-    expect(lastRegion(cookies)).toBe('')
+  it('takes the first that names a region offered here, past a parent domain\'s', () => {
+    expect(lastRegion(offered, 'agentrq_region=ap; agentrq_region=us; agentrq_region=eu-1')).toBe('us')
+  })
+
+  it.each(['', 'not_agentrq_region=eu-1', 'agentrq_region=<b>', 'agentrq_region=ap'])('is empty for %j', (cookies) => {
+    expect(lastRegion(offered, cookies)).toBe('')
   })
 })
 
@@ -206,6 +212,13 @@ describe('the sign-in page with regions', () => {
     app.unmount()
     document.cookie = 'agentrq_region=us'
     expect((await open('/login')).querySelector('[data-test="last-region"]')).toBeNull()
+  })
+
+  // A parent domain's hint beside this server's, which names this region.
+  it('offers no other region when this one is the first named', async () => {
+    const cookie = vi.spyOn(document, 'cookie', 'get').mockReturnValue('agentrq_region=us; agentrq_region=eu')
+    expect((await open('/login')).querySelector('[data-test="last-region"]')).toBeNull()
+    cookie.mockRestore()
   })
 
   it("leaves the operator's page alone", async () => {
