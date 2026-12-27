@@ -15,7 +15,7 @@
 import { computed, ref } from 'vue'
 import ToolCallInspector from './ToolCallInspector.vue'
 import { groupTitle, isRunning, isUnsettled, liveLabel, rowLabel, activityKind, filesOf } from '../composables/useToolActivity'
-import { isRefused } from '../composables/useTrajectory'
+import { isUndone } from '../composables/useTrajectory'
 
 const props = defineProps({
   // { key, calls, startedAt, endedAt, running }
@@ -49,6 +49,7 @@ const STATUS = {
   denied: ['Denied', 'text-red-600 dark:text-red-500'],
   deny: ['Denied', 'text-red-600 dark:text-red-500'],
   cancelled: ['Stopped', 'text-gray-500 dark:text-zinc-400'],
+  cancel: ['Stopped', 'text-gray-500 dark:text-zinc-400'],
   pending: ['Waiting for you', 'text-amber-600 dark:text-amber-500'],
 }
 const RUNNING = ['Running', 'text-gray-500 dark:text-zinc-400']
@@ -80,7 +81,7 @@ const counts = (call) => props.live[call.id]?.diff ? props.live[call.id] : null
             <path v-else-if="activityKind(call, live[call.id]) === 'edit'" d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
             <path v-else d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" />
           </svg>
-          <span class="truncate flex-1 min-w-0" :title="filesOf(call, live[call.id])[0]" :class="activityKind(call, live[call.id]) === 'run' && call.status !== 'pending' && !isRefused(call) ? 'font-mono text-[10px]' : ''">{{ rowLabel(call, live[call.id]) }}</span>
+          <span class="truncate flex-1 min-w-0" :title="filesOf(call, live[call.id])[0]" :class="activityKind(call, live[call.id]) === 'run' && !isUndone(call) ? 'font-mono text-[10px]' : ''">{{ rowLabel(call, live[call.id]) }}</span>
           <span v-if="counts(call)" class="shrink-0 text-[10px] font-semibold" data-test="tool-activity-counts">
             <span class="text-emerald-700 dark:text-emerald-400">+{{ counts(call).added ?? 0 }}</span>
             <span class="ml-1 text-red-700 dark:text-red-400">−{{ counts(call).removed ?? 0 }}</span>

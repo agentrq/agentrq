@@ -13,7 +13,7 @@
  * name as the trajectory does.
  */
 import { ref, watch } from 'vue';
-import { toolCallKind, describeToolCall, isRefused, sayCall } from './useTrajectory';
+import { toolCallKind, describeToolCall, isCancelled, isRefused, isUndone, sayCall } from './useTrajectory';
 import { formatElapsed, isAPlainReply } from './useAgentTurn';
 import { isMobileDevice } from './useNativeDictation';
 
@@ -108,16 +108,15 @@ export function unwrapCommand(command) {
 }
 
 /**
- * The command a call ran, unwrapped, or '' when its input names none. One that
- * waits for a person, or was refused, is whole: a `sudo` or a `cd` is part of
- * what is asked for.
+ * The command a call ran, unwrapped, or '' when its input names none. One not
+ * known to have run is whole: a `sudo` or a `cd` is part of what was asked for.
  */
 export function commandOf(call) {
   const input = inputOf(call);
   const given = COMMAND_KEYS.map((k) => input?.[k]).find((c) => c != null);
   const command = Array.isArray(given) ? given.join(' ') : given;
   if (typeof command !== 'string') return '';
-  return call.status === 'pending' || isRefused(call) ? command.trim() : unwrapCommand(command);
+  return isUndone(call) ? command.trim() : unwrapCommand(command);
 }
 
 const PATH_KEYS = ['file_path', 'filePath', 'path', 'notebook_path', 'TargetFile', 'AbsolutePath'];
@@ -145,13 +144,19 @@ export function liveLabel(call, live) {
   // row keeps as its description.
   if (kind === 'run') return `Running ${commandOf(call) || call.description || call.toolName}`;
   if (kind === 'read' && file) return `Reading ${shortPath(file)}`;
-  if (kind === 'edit' && file) return `Editing ${shortPath(file)}`;
+  if (kind === 'edit' && file) return `${CHANGING[changeOf(call, live)]} ${shortPath(file)}`;
   return describeToolCall(call);
 }
 
+// Only the start of a name, past an MCP server's prefix: a path or a title
+// after it may say "delete" about a file that is only edited.
+const CHANGE_NAME = /^(?:mcp__.+?__)?(delete|move)(?:_?files?)?(?![a-z])/i;
+const CHANGING = { edit: 'Editing', delete: 'Deleting', move: 'Moving' };
+
 /** What a call does to its file: delete and move share edit's icon, not its word. */
-function changeOf(call, live) {
-  return ['delete', 'move'].find((k) => live?.kind === k || new RegExp(`\\b${k}(?:_?files?)?\\b`, 'i').test(call.toolName ?? '')) ?? 'edit';
+export function changeOf(call, live) {
+  const kind = live?.kind ?? CHANGE_NAME.exec(call.toolName ?? '')?.[1].toLowerCase();
+  return kind === 'delete' || kind === 'move' ? kind : 'edit';
 }
 
 /**
@@ -171,7 +176,7 @@ export function rowLabel(call, live) {
 }
 
 // A call that ended badly, or waits on a person: its group never folds.
-const UNSETTLED = new Set(['failed', 'denied', 'cancelled', 'pending']);
+const UNSETTLED = new Set(['failed', 'denied', 'cancelled', 'cancel', 'pending']);
 
 export const isUnsettled = (call) => UNSETTLED.has(call?.status);
 
@@ -240,7 +245,8 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 /**
  * What a turn did, in one sentence: "Read 4 files, changed 2 files, ran 3
  * commands". Files are counted once, however many calls touched them. A call
- * that waits for a person, or was refused, did nothing: it is counted as that.
+ * that waits for a person, was refused or was cancelled is counted as that,
+ * not as work done.
  *
  * @param {object[]} calls
  * @param {Record<string, object>} live the streamed activity, by call id
@@ -250,8 +256,9 @@ export function summarize(calls, live = {}) {
   const counts = { read: 0, edit: 0, run: 0, search: 0, tool: 0 };
   const waiting = calls.filter((c) => c.status === 'pending');
   const refused = calls.filter(isRefused);
+  const cancelled = calls.filter(isCancelled);
   for (const call of calls) {
-    if (waiting.includes(call) || refused.includes(call)) continue;
+    if (isUndone(call)) continue;
     const kind = activityKind(call, live[call.id]);
     counts[kind] += 1;
     if (kind === 'read' || kind === 'edit') {
@@ -266,6 +273,7 @@ export function summarize(calls, live = {}) {
   if (counts.tool) parts.push(`used ${plural(counts.tool, 'tool', 'tools')}`);
   if (waiting.length) parts.push(`${waiting.length} waiting for you`);
   if (refused.length) parts.push(`${refused.length} not allowed`);
+  if (cancelled.length) parts.push(`${cancelled.length} cancelled`);
   const sentence = parts.join(', ');
   return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }

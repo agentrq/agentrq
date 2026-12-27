@@ -483,8 +483,18 @@ const TOOL_VERBS = [
 export const isRefused = (call) => call?.status === 'denied' || call?.status === 'deny';
 
 /**
+ * Whether a call was stopped before it ended: by a Stop, a timeout or a moved
+ * task. A native agent's may have been running, so it is not "never ran".
+ */
+export const isCancelled = (call) => call?.status === 'cancelled' || call?.status === 'cancel';
+
+/** Whether a call cannot be said to have run: waiting, refused or cancelled. */
+export const isUndone = (call) => call?.status === 'pending' || isRefused(call) || isCancelled(call);
+
+/**
  * A call in words that say whether it ran: `did` once it was allowed, "Wants
- * to ..." while it waits for a person, "Not allowed to ..." when refused.
+ * to ..." while it waits for a person, "Not allowed to ..." when refused,
+ * "Cancelled: ..." when stopped.
  *
  * @param {{status?: string}} call
  * @param {string} did
@@ -492,6 +502,7 @@ export const isRefused = (call) => call?.status === 'denied' || call?.status ===
  */
 export function sayCall(call, did, todo) {
   if (call?.status === 'pending') return `Wants to ${todo}`;
+  if (isCancelled(call)) return `Cancelled: ${todo}`;
   return isRefused(call) ? `Not allowed to ${todo}` : did;
 }
 
@@ -504,7 +515,7 @@ export function toolCallKind(call) {
 /**
  * A tool call as a person would say it: "Ran npm test", "Read src/app.js",
  * "Get task (agentrq-workspace)". The agent's tool names are for machines. One
- * that waits for a person, or was refused, says so: see sayCall.
+ * that waits for a person, was refused or was cancelled says so: see sayCall.
  *
  * @param {{toolName?: string, inputPreview?: string, description?: string, status?: string}} call
  * @returns {string}

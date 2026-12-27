@@ -8,6 +8,8 @@ import {
   TRAJECTORY_LANES,
   belongsInThread,
   describeToolCall,
+  isCancelled,
+  isUndone,
   recentToolCalls,
   toolCallKind,
   buildTrajectory,
@@ -530,8 +532,17 @@ describe('describeToolCall', () => {
     expect(said('pending')).toBe(`Wants to ${todo}`)
     expect(said('denied')).toBe(`Not allowed to ${todo}`)
     expect(said('deny')).toBe(`Not allowed to ${todo}`)
+    expect(said('cancelled')).toBe(`Cancelled: ${todo}`)
+    expect(said('cancel')).toBe(`Cancelled: ${todo}`)
     // Allowed, however it ended: as a call that nobody was asked about.
     for (const status of ['allowed', 'auto_allowed', 'completed', 'failed']) expect(said(status)).toBe(said(undefined))
+  })
+
+  it('knows which calls cannot be said to have run', () => {
+    const of = (test) => ['pending', 'denied', 'deny', 'cancelled', 'cancel', 'allowed', 'failed'].filter((status) => test({ status }))
+    expect(of(isCancelled)).toEqual(['cancelled', 'cancel'])
+    expect(of(isUndone)).toEqual(['pending', 'denied', 'deny', 'cancelled', 'cancel'])
+    expect([isCancelled(undefined), isUndone(undefined)]).toEqual([false, false])
   })
 
   it('says of a call with a title alone that it wants to', () => {
