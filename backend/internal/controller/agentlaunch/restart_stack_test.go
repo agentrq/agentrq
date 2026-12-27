@@ -171,7 +171,8 @@ func TestRestart_OverTheLimit(t *testing.T) {
 		switch {
 		case err == nil:
 			won++
-		case !errors.Is(err, entity.ErrLaunchBusy):
+		// Not found when it asks after the first one has ended the session.
+		case !errors.Is(err, entity.ErrLaunchBusy) && !errors.Is(err, entity.ErrNotFound):
 			t.Errorf("the other was told %v", err)
 		}
 	}

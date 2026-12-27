@@ -114,9 +114,11 @@ func TestRestart_RefusedBeforeAnythingIsStopped(t *testing.T) {
 		kind   error
 		want   string
 	}{
-		"it has ended":            {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = machinectrl.SessionExited }, entity.ErrLaunchBusy, entity.NotRestartable},
-		"it was asked to stop":    {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.StopAsked = true }, entity.ErrLaunchBusy, entity.NotRestartable},
-		"its machine is away":     {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = "away" }, entity.ErrLaunchBusy, entity.NotRestartable},
+		"it has ended":         {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = machinectrl.SessionExited }, entity.ErrLaunchBusy, entity.NotRestartable},
+		"it was asked to stop": {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.StopAsked = true }, entity.ErrLaunchBusy, entity.NotRestartable},
+		"its machine is away":  {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Status = "away" }, entity.ErrLaunchBusy, entity.NotRestartable},
+		"which agent it runs was not saved": {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Kind, s.Agent = "acp-gateway", "" }, entity.ErrLaunchBusy,
+			"an older release started this agent and did not save which one it is, so it cannot be restarted: stop it and launch it again"},
 		"it is a sign-in":         {func(_ *Launcher, _ *fakeCrud, s *entity.SessionView) { s.Kind = "acp-login" }, entity.ErrLaunchInvalid, "a sign-in cannot be restarted"},
 		"the machine is silent":   {func(l *Launcher, _ *fakeCrud, _ *entity.SessionView) { l.Machines = machinectrl.NewRegistry("x") }, entity.ErrLaunchBusy, "that machine is not connected"},
 		"the machine is disabled": {func(_ *Launcher, f *fakeCrud, _ *entity.SessionView) { f.machine.Enabled = false }, entity.ErrLaunchBusy, "that machine is disabled"},
@@ -151,6 +153,33 @@ func TestRestart_RefusedBeforeAnythingIsStopped(t *testing.T) {
 	}
 	if len(c.sent) != 0 {
 		t.Errorf("sent %v", ops(c))
+	}
+}
+
+// reconnecting is a daemon that another replaces as it takes the kill.
+type reconnecting struct {
+	*conn
+	reg  *machinectrl.Registry
+	next *conn
+}
+
+func (r reconnecting) Send(f wire.Frame) error {
+	r.reg.Add(5, r.next)
+	return r.conn.Send(f)
+}
+
+// The start goes to the daemon the checks were made of, or to none: the one
+// that connected meanwhile may be too old for it.
+func TestRestart_TheMachineReconnects(t *testing.T) {
+	l, crud, c, _ := restartable(wire.CapabilityClaudeOptions)
+	next := &conn{}
+	first := reconnecting{conn: c, reg: l.Machines, next: next}
+	l.Machines.Add(5, first)
+	l.Machines.SetCapabilities(5, first, []string{wire.CapabilityClaudeOptions})
+	_, err := l.Restart(t.Context(), restartOf(session7))
+	wantRefusal(t, err, entity.ErrLaunchBusy, "the agent was stopped, but its machine reconnected meanwhile, so it was not started again: start it from its workspace")
+	if !slices.Equal(ops(c), []wire.Op{wire.OpKillSession}) || len(next.sent) != 0 || len(crud.failed) != 1 {
+		t.Errorf("sent %v, then %v, failed %+v", ops(c), ops(next), crud.failed)
 	}
 }
 

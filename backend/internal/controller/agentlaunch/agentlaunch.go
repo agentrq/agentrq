@@ -249,7 +249,9 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		return nil, entity.NewLaunchError(entity.ErrLaunchUnavailable,
 			"machine connections are not available on this server")
 	}
-	if _, err := l.Machines.Get(machineID); err != nil {
+	// The checks below are of this connection, and the start goes out on it.
+	conn, err := l.Machines.Get(machineID)
+	if err != nil {
 		return nil, busy("that machine is not connected")
 	}
 	// An agentrqd that predates forks ignores the fork field: the agent
@@ -384,7 +386,17 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		}
 	}
 
-	if err := l.sendStart(machineID, start); err != nil {
+	// A restart waits for the old agent to end, and the daemon may have
+	// reconnected meanwhile, as another version.
+	if old != nil {
+		if now, _ := l.Machines.Get(machineID); now != conn {
+			reason := "the agent was stopped, but its machine reconnected meanwhile, so it was not started again: start it from its workspace"
+			l.markSessionFailed(machineID, session.Session.ID, reason)
+			return nil, busy(reason)
+		}
+	}
+
+	if err := sendStart(conn, start); err != nil {
 		// The row exists and the daemon never heard about it. Marking it
 		// failed is what stops it sitting in "starting" forever and
 		// blocking the workspace's next launch.
@@ -724,12 +736,12 @@ func (l *Launcher) SetClaudeOption(ctx context.Context, rq ClaudeOptionRequest) 
 	return session, nil
 }
 
-// sendStart delivers the start request to the daemon.
-func (l *Launcher) sendStart(machineID int64, start wire.StartSession) error {
+// sendStart delivers the start request to the daemon on conn.
+func sendStart(conn machinectrl.Conn, start wire.StartSession) error {
 	// Neither can fail: a plain struct, and a control message with its op.
 	body, _ := json.Marshal(start)
 	frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpStartSession, Body: body})
-	return l.Machines.Send(machineID, frame)
+	return conn.Send(frame)
 }
 
 // markSessionFailed records that a session never got started.

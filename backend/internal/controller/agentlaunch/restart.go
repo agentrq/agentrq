@@ -53,6 +53,11 @@ func (l *Launcher) Restart(ctx context.Context, rq RestartRequest) (*entity.Crea
 	if s.StopAsked || (s.Status != machinectrl.SessionStarting && s.Status != machinectrl.SessionRunning) {
 		return nil, busy(entity.NotRestartable)
 	}
+	// Releases before the agent was saved started the gateway too: which one
+	// it was is not known, so it could be stopped and not started again.
+	if s.Kind == "acp-gateway" && s.Agent == "" {
+		return nil, busy("an older release started this agent and did not save which one it is, so it cannot be restarted: stop it and launch it again")
+	}
 	again := requestOf(rq.UserID, s)
 	if rq.Cols > 0 && rq.Rows > 0 {
 		again.Cols, again.Rows = rq.Cols, rq.Rows
