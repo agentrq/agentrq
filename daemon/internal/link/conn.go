@@ -59,8 +59,9 @@ type Conn struct {
 	keepScreen func(id uint64, text string)
 	// live is the link's connection now, nil between connections.
 	live func() *Conn
-	// ending keeps a session's last screen ahead of every report of its end.
-	ending sync.Mutex
+	// ending holds a lock for each session that ended, which keeps its last
+	// screen ahead of every report of its end.
+	ending sync.Map
 
 	pingEvery time.Duration
 }
@@ -116,8 +117,9 @@ func (c *Conn) ReportSessionState(st wire.SessionState) error {
 	if supervisor.State(st.State).Terminal() {
 		// A kill and the exit both report one end. The second waits, or its
 		// report could pass the screen the first is sending.
-		c.ending.Lock()
-		defer c.ending.Unlock()
+		held, _ := c.ending.LoadOrStore(st.SessionID, new(sync.Mutex))
+		held.(*sync.Mutex).Lock()
+		defer held.(*sync.Mutex).Unlock()
 		// The screen goes first: the backend forgets a session on hearing it ended.
 		if c.lastScreen != nil {
 			if text := c.lastScreen(st.SessionID); text != "" {

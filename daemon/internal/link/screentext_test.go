@@ -329,3 +329,34 @@ func TestASignInsScreenIsNeverTaken(t *testing.T) {
 		t.Errorf("sent %s", got[0].Body)
 	}
 }
+
+// One session's end waiting for its terminal holds back no other's.
+func TestOneEndDoesNotWaitForAnothers(t *testing.T) {
+	slow := make(chan struct{})
+	waiting := make(chan struct{})
+	c := &Conn{out: make(chan []byte, 8), done: make(chan struct{})}
+	c.lastScreen = func(id uint64) string {
+		if id == 1 {
+			close(waiting)
+			<-slow
+		}
+		return ""
+	}
+	first := make(chan error, 1)
+	go func() { first <- c.ReportSessionState(wire.SessionState{SessionID: 1, State: "exited"}) }()
+	<-waiting
+	second := make(chan error, 1)
+	go func() { second <- c.ReportSessionState(wire.SessionState{SessionID: 2, State: "exited"}) }()
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the other session's end waited")
+	}
+	close(slow)
+	if err := <-first; err != nil {
+		t.Error(err)
+	}
+}
