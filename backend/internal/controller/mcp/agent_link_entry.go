@@ -191,10 +191,14 @@ func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, t
 	if t.Status != "notstarted" {
 		return nil
 	}
-	if _, err = ps.updateStatus(ps.linkTaskAgentContext(ctx, linkID), taskID, "ongoing"); err != nil {
+	updated, err := ps.updateStatus(entity.WithStatusFrom(ps.linkTaskAgentContext(ctx, linkID), "notstarted"), taskID, "ongoing")
+	if err != nil {
 		return err
 	}
-	ps.nameTaskAgent(ctx, taskID, 0, ps.reportedAgent(linkID))
+	// Still ongoing: a person may have rejected it since it was read.
+	if updated.Status == "ongoing" {
+		ps.nameTaskAgent(ctx, taskID, 0, ps.reportedAgent(linkID))
+	}
 	return nil
 }
 
@@ -276,10 +280,11 @@ func (ps *WorkspaceServer) blockOngoing(ctx context.Context, linkID string, task
 	if t.Status != "ongoing" {
 		return false, nil
 	}
-	if _, err = ps.updateStatus(ps.linkTaskAgentContext(ctx, linkID), taskID, "blocked"); err != nil {
+	updated, err := ps.updateStatus(entity.WithStatusFrom(ps.linkTaskAgentContext(ctx, linkID), "ongoing"), taskID, "blocked")
+	if err != nil {
 		return false, err
 	}
-	return true, nil
+	return updated.Status == "blocked", nil
 }
 
 // OfferNextTask runs one poller tick now, for a link that has just freed a

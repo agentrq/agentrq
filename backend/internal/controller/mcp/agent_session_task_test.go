@@ -27,7 +27,7 @@ func TestBlockEndedTask(t *testing.T) {
 		updates := &[]string{}
 		rec.ps.updateStatus = func(ctx context.Context, taskID int64, s string) (entity.Task, error) {
 			*updates = append(*updates, monoflake.ID(taskID).String()+"="+s)
-			return entity.Task{}, nil
+			return entity.Task{ID: taskID, Status: s}, nil
 		}
 		return rec, updates
 	}
