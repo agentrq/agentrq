@@ -440,6 +440,39 @@ func TestRespondToTask_ListsTheAttachmentsForTheAgent(t *testing.T) {
 	}
 }
 
+// A bare rejection starts no agent on the task it ended; one with words does.
+func TestRespond_ABareRejectionTellsTheAgentNothing(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"response":{"action":"reject"}}`:                    "",
+		`{"response":{"action":"reject","text":"not today"}}`: "[Response to task " + errPathTask + "] action=reject: not today",
+	} {
+		srv := &fakeWorkspaceServer{}
+		app := errPathTaskApp(&handler{
+			crud:       &errPathCrud{task: entity.Task{ID: 2, WorkspaceID: 1}},
+			mcpManager: &fakeMCPManager{server: srv},
+			bus:        eventbus.New(),
+		})
+		resp, answer := errPathDo(t, app, http.MethodPost, "/workspaces/"+errPathWorkspace+"/tasks/"+errPathTask+"/respond", body)
+		if resp.StatusCode != http.StatusOK || srv.notifiedContent != want {
+			t.Errorf("%s: %d %s, agent was told %q, want %q", body, resp.StatusCode, answer, srv.notifiedContent, want)
+		}
+	}
+}
+
+// The agent that gave a person a task waits for the answer, words or none.
+func TestRespond_ABareRejectionOfAPersonsTaskIsTold(t *testing.T) {
+	srv := &fakeWorkspaceServer{}
+	app := errPathTaskApp(&handler{
+		crud:       &errPathCrud{task: entity.Task{ID: 2, WorkspaceID: 1, Assignee: "human"}},
+		mcpManager: &fakeMCPManager{server: srv},
+		bus:        eventbus.New(),
+	})
+	errPathDo(t, app, http.MethodPost, "/workspaces/"+errPathWorkspace+"/tasks/"+errPathTask+"/respond", `{"response":{"action":"reject"}}`)
+	if want := "[Response to task " + errPathTask + "] action=reject"; srv.notifiedContent != want {
+		t.Errorf("agent was told %q, want %q", srv.notifiedContent, want)
+	}
+}
+
 // A reply that reopened a completed task tells the agent so, last; one that
 // did not says nothing of it.
 func TestReply_TellsTheAgentItReopenedTheTask(t *testing.T) {

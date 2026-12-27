@@ -63,6 +63,21 @@ func TestCloseExpiredElicitation_ClosesAQuestionPastItsDeadline(t *testing.T) {
 	}
 }
 
+// A question closed with its task says so, however long ago it was asked.
+func TestCloseExpiredElicitation_SaysItsTaskClosed(t *testing.T) {
+	e := newTestController(t)
+	task := model.Task{ID: 10, WorkspaceID: 1, Messages: []model.Message{
+		elicitationMessage(499, time.Now(), map[string]any{"requestId": "req-0", "status": "cancel", "taskClosed": "completed"}),
+		elicitationMessage(500, time.Now(), map[string]any{"requestId": "req-1", "status": "cancel", "taskClosed": "rejected"}),
+	}}
+	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+
+	rs, err := e.controller.CloseExpiredElicitation(context.Background(), closeRequest())
+	if err != nil || !rs.Closed || rs.TaskClosed != "rejected" || rs.Task.ID != 10 {
+		t.Errorf("got %+v, %v", rs, err)
+	}
+}
+
 // mergesOver is MergeMessageMetadata over a stored message, keeping what
 // would be written.
 func mergesOver(stored model.Message, written *map[string]any) func(context.Context, int64, int64, func(map[string]any) error) (model.Message, error) {

@@ -96,6 +96,19 @@ func TestRespondToElicitation_ClosesAnExpiredQuestion(t *testing.T) {
 	}
 }
 
+// An answer to a question its task's close cancelled says so.
+func TestRespondToElicitation_SaysTheTaskClosed(t *testing.T) {
+	status, body, published := postElicitationAnswer(t, func(context.Context, entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error) {
+		return &entity.CloseExpiredElicitationResponse{Closed: true, TaskClosed: "rejected", Task: entity.Task{ID: 2, WorkspaceID: 1}}, nil
+	})
+	if status != http.StatusGone || !body.Closed || !strings.Contains(body.Error, "task was rejected") {
+		t.Errorf("got %d %+v", status, body)
+	}
+	if !strings.Contains(string(published), "task.updated") {
+		t.Errorf("expected a task.updated event, got %q", published)
+	}
+}
+
 // Before the deadline the agent may be waiting on another instance, so the
 // question stays as it is.
 func TestRespondToElicitation_LeavesAQuestionBeforeItsDeadline(t *testing.T) {

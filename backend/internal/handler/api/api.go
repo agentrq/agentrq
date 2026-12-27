@@ -1237,7 +1237,7 @@ func (h *handler) deleteWorkspace() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
-		h.mcpManager.Remove(rq.ID)
+		h.mcpManager.Delete(rq.ID)
 		auditOK(c, audit.WorkspaceDelete).Str("workspace_id", c.Params("id")).Msg("workspace deleted")
 		c.Status(http.StatusNoContent)
 		return c.Send([]byte(""))

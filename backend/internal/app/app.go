@@ -684,10 +684,6 @@ func New(cfg Config) (*App, error) {
 	startMachineSweep(appCtx, crudCtrl, machineSweepInterval, sweepJitter)
 	recovery.Go("pano: backfilling doc-task links", func() { backfillPanoDocTasks(appCtx, repo, crudCtrl) })
 
-	// ── Scheduler ─────────────────────────────────────────────────────────────
-	schedSvc := scheduler.New(repo, ids, bus, pubsubSvc)
-	schedSvc.Start(context.Background())
-
 	// ── Telemetry aggregator ─────────────────────────────────────────────────
 	telemetryAggSvc := telemetryaggregator.New(repo)
 	telemetryAggSvc.Start(context.Background())
@@ -1227,6 +1223,9 @@ func New(cfg Config) (*App, error) {
 	// Only now: a delivery waiting from before this start tells the listeners
 	// above of its tasks, and has the add-ons make their work.
 	hookCtrl.Start(appCtx)
+	// The scheduler for the same reason: it reads the schedules at once, and
+	// announces the runs that came due while no server ran.
+	scheduler.New(repo, ids, bus, pubsubSvc).Start(context.Background())
 
 	if cluster != nil {
 		cluster.serve()

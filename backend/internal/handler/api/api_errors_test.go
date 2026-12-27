@@ -713,8 +713,8 @@ func TestWorkspaceRoutes_AnswerAControllerFailureWithItsStatus(t *testing.T) {
 				if ct := resp.Header.Get("Content-Type"); ct != _mimeJSON {
 					t.Errorf("Content-Type = %q, want %q", ct, _mimeJSON)
 				}
-				if len(mgr.removed) != 0 {
-					t.Errorf("servers %v were dropped for a change that failed", mgr.removed)
+				if dropped := append(mgr.removed, mgr.deleted...); len(dropped) != 0 {
+					t.Errorf("servers %v were dropped for a change that failed", dropped)
 				}
 			})
 		}
@@ -729,8 +729,8 @@ func TestDeleteWorkspace_DropsItsServer(t *testing.T) {
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204 (body %s)", resp.StatusCode, body)
 	}
-	if len(mgr.removed) != 1 || mgr.removed[0] != 1 {
-		t.Errorf("removed %v, want the deleted workspace's server", mgr.removed)
+	if len(mgr.deleted) != 1 || mgr.deleted[0] != 1 {
+		t.Errorf("deleted %v, want the deleted workspace's server", mgr.deleted)
 	}
 }
 

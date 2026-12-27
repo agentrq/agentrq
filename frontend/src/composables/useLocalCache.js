@@ -59,6 +59,7 @@ const TASK_FIELDS = [
   'updatedAt',
   'sortOrder',
   'cronSchedule',
+  'missedAt',
   'eventId',
   'workflowId',
   'toolCallCount',

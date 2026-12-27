@@ -1519,6 +1519,9 @@ func TestHandleMCPPermissionFailedVerdicts(t *testing.T) {
 			f.mcp.verdictErr = tt.verdictErr
 			f.expectPermissionLookups(t)
 			f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(nil, nil)
+			if tt.name == "expired" {
+				f.repo.EXPECT().SystemGetTask(gomock.Any(), int64(9)).Return(model.Task{ID: 9}, nil)
+			}
 
 			err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "allow"))
 			if !errors.Is(err, tt.verdictErr) {
@@ -1585,12 +1588,21 @@ func TestHandleMCPPermissionTooLate(t *testing.T) {
 		"closed":               {map[string]any{"status": "cancelled", "slack_message_ts": "5.5"}, nil, "🚫 Closed: the agent no longer waits for an answer."},
 		"card without buttons": {map[string]any{"status": "deny"}, nil, expired},
 		"unreadable":           {nil, errors.New("database unavailable"), expired},
+		"its task deleted":     {nil, nil, taskGone},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFlowFixture(t)
 			f.mcp.verdictErr = errors.New("unknown request ID (expired): R1")
 			f.expectPermissionLookups(t)
-			f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return([]model.Message{{ID: 3}, other, card(5, tt.card)}, tt.err)
+			thread := []model.Message{{ID: 3}, other, card(5, tt.card)}
+			switch tt.want {
+			case expired: // no card for the button: is the task still there?
+				f.repo.EXPECT().SystemGetTask(gomock.Any(), int64(9)).Return(model.Task{ID: 9}, nil)
+			case taskGone:
+				thread = nil
+				f.repo.EXPECT().SystemGetTask(gomock.Any(), int64(9)).Return(model.Task{}, base.ErrNotFound)
+			}
+			f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(thread, tt.err)
 			if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "deny")); !errors.Is(err, f.mcp.verdictErr) {
 				t.Fatalf("err = %v", err)
 			}

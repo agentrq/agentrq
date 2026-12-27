@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { test, expect } from '../lib/fixtures.js'
-import { clientAddress, nextResponse, unique, watchTraffic } from '../lib/app.js'
+import { clientAddress, nextResponse, notStartedTasks, unique, watchTraffic } from '../lib/app.js'
 import { rootToken } from '../lib/settings.js'
 
 const repo = fileURLToPath(new URL('../..', import.meta.url))
@@ -82,8 +82,8 @@ test('a request to a hook URL becomes a task, and a wrong token or secret does n
   const sent = await provider.post(url, { headers: { ...auth, 'Idempotency-Key': name }, data: { run: name } })
   expect(sent.status()).toBe(202)
   await expect.poll(async () => {
-    const { tasks } = await (await page.request.get(`/api/v1/workspaces/${workspace.id}/tasks?status=notstarted`)).json()
-    return (tasks || []).filter((t) => t.title === title).map((t) => t.body)
+    const tasks = await notStartedTasks(page, workspace.id)
+    return tasks.filter((t) => t.title === title).map((t) => t.body)
   }, { message: 'the task the hook fired', timeout: 30_000 }).toEqual([expect.stringContaining(name)])
 
   // The same delivery again is a duplicate, and makes no second task.
@@ -100,7 +100,7 @@ test('a request to a hook URL becomes a task, and a wrong token or secret does n
   await page.getByTestId('reg-tab-runs').click()
   for (const status of ['duplicate', 'published', 'rejected']) await expect(page.getByTestId(`runs-group-${status}`)).toBeVisible()
   await page.getByTestId('reg-tab-configure').click()
-  const { tasks } = await (await page.request.get(`/api/v1/workspaces/${workspace.id}/tasks?status=notstarted`)).json()
+  const tasks = await notStartedTasks(page, workspace.id)
   expect(tasks.filter((t) => t.title === title), 'one task only').toHaveLength(1)
 
   // Deleted, the URL is not found. It also frees the hook for
