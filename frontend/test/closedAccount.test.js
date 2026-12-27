@@ -224,6 +224,18 @@ describe('a closed account', () => {
     expect(openStreams()).toHaveLength(0)
   })
 
+  it('stays where it is when the check after a cut cannot be read', async () => {
+    await open('/machines')
+
+    server.override['auth/user'] = () => Promise.resolve(new Response('<html>', { status: 200 }))
+    openStreams()[0].onerror(new Event('error'))
+    await settle()
+
+    expect(path()).toBe('/machines')
+    const { closedAccount } = await import('../src/utils/closedAccount')
+    expect(closedAccount.value).toBeNull()
+  })
+
   it('has everything back once it is open again', async () => {
     close()
     await open('/')
