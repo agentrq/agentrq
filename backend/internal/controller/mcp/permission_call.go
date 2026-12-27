@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -594,6 +595,9 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 		return "", true
 	}
 	update := map[string]any{"status": call.answer.Behavior}
+	if call.marked { // with an answer before this one
+		maps.Copy(update, byNobody)
+	}
 	if held {
 		update[messageMetadataHeld] = true
 	}
@@ -625,13 +629,18 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 	return lost, true
 }
 
+// byNobody takes who answered off a card.
+var byNobody = map[string]any{"decidedBy": nil, "decided_in_slack": nil, "slack_user_id": nil, "slack_user_name": nil}
+
 // takeBack has a card wait again for an answer that no connection took.
 func (ps *WorkspaceServer) takeBack(ctx context.Context, call *permissionCall) {
 	if !call.marked {
 		return
 	}
 	taskID, cardID := ps.cardPlace(call)
-	_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "pending", messageMetadataHeld: nil})
+	update := map[string]any{"status": "pending", messageMetadataHeld: nil}
+	maps.Copy(update, byNobody)
+	_ = ps.patchMessage(ctx, taskID, cardID, update)
 	call.marked = false
 }
 

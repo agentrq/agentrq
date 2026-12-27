@@ -374,6 +374,11 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 	if mType, _ := metaMap["type"].(string); mType != "permission_request" || label == "" {
 		return nil
 	}
+	// An allow its agent is yet to have may still be taken back: the buttons stay
+	// until the card says that it has it.
+	if held, _ := metaMap["heldForAgent"].(bool); held && strings.HasPrefix(fmt.Sprint(metaMap["status"]), "allow") {
+		return nil
+	}
 
 	// One answered in Slack is written too: an answer delivered after its click
 	// left the message saying that it had not been.
@@ -1029,7 +1034,7 @@ func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdi
 		return append(slacksvc.BuildPermissionRequestBlocks(workspaceID62, taskID62, monoflake.ID(cardID).String(), toolDesc),
 			slacksvc.BuildResultBlocks(note)...)
 	}
-	if card == nil && note == answerNotSaved && !expired {
+	if card == nil && !expired && (note == answerNotSaved || errors.Is(verdictErr, entity.ErrAnswerNotSaved)) {
 		return nil
 	}
 	if expired {

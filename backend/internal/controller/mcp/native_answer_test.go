@@ -852,3 +852,34 @@ func TestAnAnswerForAMovingTurnThatCannotBeSaved(t *testing.T) {
 		t.Fatalf("answered %v, the call ended %v", err, call.end)
 	}
 }
+
+// refusingLink takes no answer.
+type refusingLink struct{ lineLink }
+
+func (refusingLink) DeliverVerdict(context.Context, agentlink.PermissionRequest, string) bool {
+	return false
+}
+
+// A card that waits again names nobody who answered it.
+func TestATakenBackAnswerIsNobodys(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(refusingLink{lineLink{link}})
+	m.ps.routed = false // no other server is to have it
+	m.asked(t)
+	v := byID(42, "acp1:line:s1:c1", "allow")
+	v.SlackUserID, v.SlackUserName = "U1", "one"
+	if err := m.ps.SendPermissionVerdict(ctx, v); !errors.Is(err, ErrVerdictHeld) {
+		t.Fatalf("answered %v", err)
+	}
+	md := m.card(t, 5)
+	if md["status"] != "pending" {
+		t.Fatalf("the card is %v", md)
+	}
+	for key := range byNobody {
+		if md[key] != nil {
+			t.Errorf("the card still says %s: %v", key, md[key])
+		}
+	}
+}

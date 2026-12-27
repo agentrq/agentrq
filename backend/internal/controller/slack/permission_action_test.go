@@ -7,6 +7,7 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -171,5 +172,31 @@ func TestSettledLabelOfAStoppedAllow(t *testing.T) {
 	card := map[string]any{"status": "deny", "taskClosed": "stopped", "decided_in_slack": true, "slack_user_id": "U1"}
 	if got := settledLabel(card); got != "❌ Denied: the task was stopped." {
 		t.Errorf("says %q", got)
+	}
+}
+
+// An allow that the agent is yet to have leaves the buttons alone: it may be
+// taken back. A no does not.
+func TestOnMessageUpdatedOfAHeldAnswer(t *testing.T) {
+	for status, updates := range map[string]int{"allow": 0, "allow_always": 0, "deny": 1} {
+		f := newFlowFixture(t)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil).AnyTimes()
+		msg := entity.Message{ID: 1, Metadata: map[string]any{"type": "permission_request", "status": status, "heldForAgent": true, "slack_channel_id": "C1", "slack_message_ts": "2.2"}}
+		if err := f.controller().OnMessageUpdated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.slack.updates) != updates {
+			t.Errorf("%s: updated %q", status, f.slack.updates)
+		}
+	}
+}
+
+// An answer that could not be saved leaves the message as it is when its card
+// cannot be read either.
+func TestRefusedBlocksOfAnUnsavedAnswer(t *testing.T) {
+	f := newFlowFixture(t)
+	f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(nil, errors.New("no database"))
+	if blocks := f.controller().refusedBlocks(context.Background(), entity.PermissionVerdict{TaskID: 9, CardID: 5}, "2.2", "w", "t", entity.ErrAnswerNotSaved); blocks != nil {
+		t.Errorf("says %v", blocks)
 	}
 }
