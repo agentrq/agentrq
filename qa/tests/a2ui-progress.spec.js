@@ -67,7 +67,8 @@ test('an agent\'s checks card draws a progress bar that moves in place as checks
   })
   expect(update.refused, update.text).toBe(false)
   await expect(card.locator('[data-test="a2ui-progress-value"]'), 'the percent, updated live').toHaveText('80%')
-  await expect(card.getByText('4 of 5 checks'), 'the label, updated live').toBeVisible()
+  // Exactly: the reply's own text stands above the card, and says it too.
+  await expect(card.getByText('4 of 5 checks', { exact: true }), 'the label, updated live').toBeVisible()
   expect(await drawn.evaluate((el) => el.isConnected), 'the same bar, moved in place').toBe(true)
   await expect(passed, 'the check marks, updated live').toHaveCount(4)
   await page.waitForTimeout(700) // the bar's width transition

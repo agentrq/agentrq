@@ -55,7 +55,9 @@ test('a workspace\'s analytics count a completed task and follow the range and a
 
 test('the account\'s performance tab loads its stats', async ({ page }) => {
   const traffic = watchTraffic(page)
-  await page.goto('/')
+  // Not opened at '/': an account with no machine arrives on Machines instead.
+  await page.goto('/machines')
+  await page.locator('nav a[href="/"]').first().click()
   const stats = nextResponse(page, 'GET', '/stats')
   const latency = nextResponse(page, 'GET', '/stats/latency')
   await page.getByTestId('overview-tab-performance').click()

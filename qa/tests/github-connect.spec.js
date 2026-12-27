@@ -26,7 +26,7 @@ test('the skills tab offers to connect GitHub, and a return not made for the acc
   expect(href.searchParams.get('state'), 'a state for the return').toMatch(/^\d+\.\d+\.[\w-]+$/)
 
   // GitHub returning with a state forged for another account.
-  const forged = href.searchParams.get('state').replace(/^\d+/, '1')
+  const forged = href.searchParams.get('state').replace(/^\d+/, (id) => String(BigInt(id) + 1n))
   const refused = nextResponse(page, 'POST', '/github/installations')
   await page.goto(`/github/callback?code=abc&installation_id=9&setup_action=install&state=${encodeURIComponent(forged)}`)
   const res = await refused
