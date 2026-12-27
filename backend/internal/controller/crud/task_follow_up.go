@@ -90,11 +90,18 @@ func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRe
 		Actor:        entity.ActorHuman,
 	})
 
-	if m.Status != "ongoing" {
-		m.Status = "notstarted"
-	}
-	m.UpdatedAt = time.Now()
-	updated, err := c.repository.UpdateTask(ctx, m, "Status")
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		if next.Status == "cron" {
+			return nil, errFollowUpCron
+		}
+		if next.Status != "ongoing" {
+			next.Status = "notstarted"
+		}
+		next.UpdatedAt = time.Now()
+		return []string{"Status"}, nil
+	}, func(next model.Task, columns []string) (model.Task, error) {
+		return c.repository.UpdateTask(ctx, next, columns...)
+	})
 	if err != nil {
 		return nil, err
 	}

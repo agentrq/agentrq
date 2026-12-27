@@ -68,6 +68,11 @@ type (
 		// ClosedCards are the waiting cards that the write returning this
 		// task closed, as it completed or rejected the task. Not stored.
 		ClosedCards []int64 `gorm:"-"`
+		// IfStatus and IfNoneOngoing are what a write of this row asks of the
+		// database as it is made, never stored: the status the task must still
+		// have, and that no other task of its workspace is ongoing.
+		IfStatus      string `gorm:"-"`
+		IfNoneOngoing bool   `gorm:"-"`
 
 		CronSchedule string `gorm:"type:varchar(64)"`
 		// CronDueAt is, for a schedule, the minute it is next due, in Unix

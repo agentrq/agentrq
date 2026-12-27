@@ -41,6 +41,8 @@ const (
 	ErrVersionConflict = dataerr.ErrVersionConflict
 	// ErrMemoryTooLarge is a memory over model.MaxMemoryContentBytes.
 	ErrMemoryTooLarge err = "memory too large"
+	// ErrOtherOngoing is a task that was to be its workspace's only ongoing one.
+	ErrOtherOngoing err = "another task is ongoing"
 	// ErrDocsChanged is a deletion refused because a Pano doc was saved or
 	// commented on since the caller looked which files the docs show.
 	ErrDocsChanged err = "a Pano doc changed meanwhile"
@@ -1730,6 +1732,40 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 	return r.updateTask(ctx, t, columns, nil, nil)
 }
 
+// holdWorkspace makes every other start in the workspace wait until tx ends.
+// NO KEY UPDATE lets what only refers to the workspace go on.
+func holdWorkspace(tx *gorm.DB, id, userID int64) error {
+	var w model.Workspace
+	err := owned(id, userID)(tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"})).Select("id").Take(&w).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	return err
+}
+
+// asRead refuses a write of t when stored, held by tx, is no longer what the
+// write was decided by.
+func asRead(tx *gorm.DB, t, stored model.Task) error {
+	if t.IfStatus != "" && stored.Status != t.IfStatus {
+		return ErrVersionConflict
+	}
+	if !t.IfNoneOngoing {
+		return nil
+	}
+	// Moved meanwhile: the workspace held is not the task's.
+	if stored.WorkspaceID != t.WorkspaceID {
+		return ErrVersionConflict
+	}
+	var others []int64
+	if err := tx.Model(&model.Task{}).Where("workspace_id = ? AND status = ? AND id <> ?", t.WorkspaceID, "ongoing", t.ID).Limit(1).Pluck("id", &others).Error; err != nil {
+		return err
+	}
+	if len(others) > 0 {
+		return ErrOtherOngoing
+	}
+	return nil
+}
+
 // updateTask is UpdateTask, with what first writes, if any, in the same
 // transaction. allow, if any, refuses the write by the row as it is stored,
 // which no other change moves until this one ends.
@@ -1743,6 +1779,13 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 	}
 	var res model.Task
 	err := r.change(ctx, func(tx *gorm.DB) error {
+		// The workspace first, and held: of two tasks started at once, the
+		// second then sees the first.
+		if t.IfNoneOngoing {
+			if err := holdWorkspace(tx, t.WorkspaceID, t.UserID); err != nil {
+				return err
+			}
+		}
 		var prev model.Task
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", t.ID).Take(&prev).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1755,6 +1798,10 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 			if err := allow(prev); err != nil {
 				return err
 			}
+		}
+		// After allow, which says why a closed task takes no answer.
+		if err := asRead(tx, t, prev); err != nil {
+			return err
 		}
 		if err := tx.Model(&model.Task{ID: t.ID}).Select(selected).Updates(&t).Error; err != nil {
 			return err
