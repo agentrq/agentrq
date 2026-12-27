@@ -111,11 +111,13 @@ export function useTaskOptions() {
       savedDate = oneTimeDate.value
     } else {
       scheduleType.value = 'repeated'
-      // A line that cannot be read may lack fields: it is shown as saved.
-      const [min, hour = '', dom, month, dow] = parts
+      const [min, hour, dom, month, dow] = parts
       const presets = { '*/15 * * * *': '15min', '*/30 * * * *': '30min', '0 * * * *': 'hourly', '0 */2 * * *': '2hour' }
       if (presets[cron]) {
         repeatPreset.value = presets[cron]
+      } else if (parts.length !== 5) {
+        // One with a time zone, or that cannot be read.
+        repeatPreset.value = 'saved'
       } else {
         const firstHour = Number(hour.split(',')[0])
         repeatTime.value = localTime(firstHour, Number(min)) || repeatTime.value

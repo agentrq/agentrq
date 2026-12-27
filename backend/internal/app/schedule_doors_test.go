@@ -109,9 +109,11 @@ func TestAScheduleWithoutFieldsIsRefusedEverywhere(t *testing.T) {
 		if stored != 2 || changed != 0 {
 			t.Errorf("%d tasks and %d changed schedules, want the 2 seeded and none", stored, changed)
 		}
-		db.Model(&model.EventTrigger{}).Where("workspace_id = ? AND cron_schedule = ?", workspace, "0 9 * * *").Count(&stored)
-		if stored != 1 {
-			t.Errorf("%d triggers on the seeded schedule, want 1", stored)
+		// All of them, so that one stored and then refused is counted too.
+		db.Model(&model.EventTrigger{}).Count(&stored)
+		db.Model(&model.EventTrigger{}).Where("id = ? AND cron_schedule <> ?", triggerID, "0 9 * * *").Count(&changed)
+		if stored != 1 || changed != 0 {
+			t.Errorf("%d triggers and %d changed schedules, want the one seeded and none", stored, changed)
 		}
 
 		// One stored before can be read, renamed and given a schedule.
