@@ -389,6 +389,11 @@ func BuildSystemMessageBlocks(text string) []slackapi.Block {
 // their value.
 const PermissionButtonOfCard = "card"
 
+// InputShown is the block_id of the buttons under a request's whole input. Not
+// their value: a server of before it takes any but PermissionButtonOfCard for a
+// request id.
+const InputShown = "input_shown"
+
 // PermissionRequest is a permission card as its message shows it.
 type PermissionRequest struct {
 	WorkspaceID, TaskID string
@@ -459,7 +464,7 @@ func BuildPermissionRequestBlocks(r PermissionRequest) []slackapi.Block {
 			PermissionButtonOfCard, slackapi.NewTextBlockObject(slackapi.PlainTextType, label, true, false))
 	}
 	if r.Whole {
-		return append(blocks, slackapi.NewActionBlock("", answer("✅ Allow", "allow"), answer("❌ Deny", "deny")))
+		return append(blocks, slackapi.NewActionBlock(InputShown, answer("✅ Allow", "allow"), answer("❌ Deny", "deny")))
 	}
 	return append(blocks, slackapi.NewActionBlock("", answer("❌ Deny", "deny"), openButton(r.TaskURL)))
 }

@@ -531,6 +531,160 @@
     "agent": "",
     "whole": false
    }
+  },
+  {
+   "name": "marks piled on one letter",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\": \"a\u0301\u0301\u0301\u0301\u0301\u0301b\u0301\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "a\u0301\u0301\u0301\u0301\u27e8U+0301\u27e9\u27e8U+0301\u27e9b\u0301",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "marks of written languages",
+   "tool": "Bash",
+   "description": "",
+   "preview": "{\"command\": \"echo \u0e17\u0e35\u0e48\u0e19\u0e35\u0e48 \u0939\u093f\u0928\u094d\u0926\u0940 Ti\u1ebfng Vi\u1ec7t n\u00e9\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "echo \u0e17\u0e35\u0e48\u0e19\u0e35\u0e48 \u0939\u093f\u0928\u094d\u0926\u0940 Ti\u1ebfng Vi\u1ec7t n\u00e9",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "a description that is all there is",
+   "tool": "x",
+   "description": "Delete the prod db",
+   "preview": "{\"description\":\"Delete the prod db\"}",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "description: \"Delete the prod db\"",
+    "agent": "Delete the prod db",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with two brackets",
+   "tool": "x",
+   "description": "",
+   "preview": "[[ -f x ]] && rm x",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[[ -f x ]] && rm x",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with a bracket and a quote",
+   "tool": "x",
+   "description": "",
+   "preview": "[ \"$A\" = b ] && rm x",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[ \"$A\" = b ] && rm x",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "plain text starting with a bracket and a number",
+   "tool": "x",
+   "description": "",
+   "preview": "[ 1 -eq 2 ] || ls",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[ 1 -eq 2 ] || ls",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "cut JSON: a list of numbers",
+   "tool": "x",
+   "description": "",
+   "preview": "[1,2",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[1,2",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "cut JSON: a list in a list",
+   "tool": "x",
+   "description": "",
+   "preview": "[[\"a\",",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[[\"a\",",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "cut JSON: a spaced object",
+   "tool": "x",
+   "description": "",
+   "preview": "{ \"a\": 1,",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "{ \"a\": 1,",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "cut JSON: a list over lines",
+   "tool": "x",
+   "description": "",
+   "preview": "[\n  \"a\",",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[\n  \"a\",",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "cut JSON: nothing but brackets",
+   "tool": "x",
+   "description": "",
+   "preview": "[[",
+   "want": {
+    "tool": "x",
+    "label": "Input",
+    "main": "[[",
+    "args": "",
+    "agent": "",
+    "whole": false
+   }
   }
  ],
  "cuts": [

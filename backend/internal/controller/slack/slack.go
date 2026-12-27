@@ -141,7 +141,10 @@ type SlackEventPayload struct {
 type SlackBlockAction struct {
 	ActionID string
 	// Value tells buttons with the same action id format apart.
-	Value            string
+	Value string
+	// BlockID is the row the button stands in: slacksvc.InputShown under the
+	// whole of what a permission request will run.
+	BlockID          string
 	ChannelID        string
 	MessageTS        string
 	UserName         string
@@ -979,6 +982,10 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 		return fmt.Errorf("slack: MCP manager not available")
 	}
 
+	if behavior != "deny" && action.BlockID != slacksvc.InputShown {
+		return c.showInput(ctx, decryptedToken, workspaceID, taskID, monoflake.IDFromBase62(asked).Int64(), action)
+	}
+
 	v := entity.PermissionVerdict{TaskID: taskID, Behavior: behavior, SlackUserID: action.UserID, SlackUserName: action.UserName}
 	if action.Value == slacksvc.PermissionButtonOfCard {
 		v.CardID = monoflake.IDFromBase62(asked).Int64()
@@ -1010,6 +1017,30 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 		return verdictErr
 	}
 	return updateErr
+}
+
+// showInput shows what will run in a message whose Allow was pressed and that did
+// not say so, as those of before v0.33 did not: the answer is not taken.
+func (c *controller) showInput(ctx context.Context, token string, workspaceID, taskID, cardID int64, action SlackBlockAction) error {
+	v := entity.PermissionVerdict{TaskID: taskID}
+	if action.Value == slacksvc.PermissionButtonOfCard {
+		v.CardID = cardID
+	}
+	cardID, card := c.buttonCard(ctx, v, action.MessageTS)
+	var err error
+	if card == nil {
+		_, err = c.slack.PostThreadReply(ctx, token, action.ChannelID, cmp.Or(action.ThreadTS, action.MessageTS),
+			slacksvc.BuildResultBlocks(askInTask+c.taskURL(workspaceID, taskID)))
+	} else {
+		label := settledLabel(card)
+		blocks := c.permissionBlocks(workspaceID, taskID, cardID, card, label)
+		if label == "" {
+			blocks = append(blocks, slacksvc.BuildResultBlocks(askAgain)...)
+		}
+		err = c.slack.UpdateMessage(ctx, token, action.ChannelID, action.MessageTS, blocks)
+	}
+	c.handleSlackError(ctx, workspaceID, action.ChannelID, err)
+	return err
 }
 
 // settledLabel says what became of a permission card, "" while it waits.
@@ -1067,6 +1098,9 @@ func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdi
 				note = taskGone
 			}
 		}
+	}
+	if card != nil {
+		return c.permissionBlocks(workspaceID, v.TaskID, cardID, card, note)
 	}
 	return slacksvc.BuildResultBlocks(note)
 }

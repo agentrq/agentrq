@@ -36,6 +36,9 @@
   `useToolInput.js` for the app's lists, with one set of cases). Too long, cut by
   its agent, or not sent: a link to the task instead. The description is the
   agent's words and is never shown unmarked, in push and email too.
+  An Allow counts only from a row of buttons called `input_shown`: older messages
+  live on and never showed the input. The row says it and not the button's value,
+  which an older server beside this one would take for a request id.
 - **What an agent sent goes to Slack as plain or preformatted text**, never
   mrkdwn: there it could draw links, mentions and code of its own.
 - **A card that still waits keeps its buttons** when a click is refused: an

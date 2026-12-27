@@ -1457,7 +1457,81 @@ func permissionAction(ws int64, behavior string) SlackBlockAction {
 		MessageTS: "5.5",
 		UserID:    "U_REVIEWER",
 		UserName:  "ada",
+		BlockID:   slacksvc.InputShown,
 	}
+}
+
+// A message of before v0.33 showed the agent's words alone. Its Allow is not
+// taken: what will run is shown first. Its Deny is.
+func TestAnAllowIsTakenOnlyFromAMessageThatShowedTheInput(t *testing.T) {
+	button := "task_permission:" + monoflake.ID(42).String() + ":" + monoflake.ID(9).String() + ":" + monoflake.ID(5).String()
+	card := func(more map[string]any) *map[string]any {
+		m := map[string]any{"type": "permission_request", "status": "pending", "toolName": "Bash", "inputPreview": `{"command":"ls"}`, "slack_message_ts": "5.5"}
+		maps.Copy(m, more)
+		return &m
+	}
+	for name, tt := range map[string]struct {
+		card    *map[string]any
+		want    []string // of the message, in order
+		without string
+	}{
+		"short":             {card(nil), []string{"| ls |", button + ":allow", button + ":deny", askAgain}, "open_in"},
+		"too long":          {card(map[string]any{"inputPreview": `{"command":"` + strings.Repeat("x", 3000) + `"}`}), []string{"more characters", button + ":deny", "open_in", askAgain}, ":allow"},
+		"nothing sent":      {card(map[string]any{"inputPreview": "{}"}), []string{"did not send", button + ":deny", "open_in", askAgain}, ":allow"},
+		"answered meantime": {card(map[string]any{"status": "deny"}), []string{"| ls |", "❌ Denied by operator"}, "task_permission"},
+		"not found":         {nil, nil, ""},
+	} {
+		for _, value := range []string{slacksvc.PermissionButtonOfCard, "allow"} { // of v0.32, and of before
+			t.Run(name+" "+value, func(t *testing.T) {
+				f := newFlowFixture(t)
+				f.expectPermissionLookups(t)
+				var thread []model.Message
+				if tt.card != nil {
+					thread = []model.Message{{ID: 5, Metadata: metaJSON(*tt.card)}}
+				}
+				f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(thread, nil)
+				c, sent := f.controller(), &mockMCP{}
+				c.mcp = sent
+				action := permissionAction(42, "allow")
+				action.Value, action.BlockID = value, "x1Y"
+				if err := c.HandleMCPPermission(context.Background(), action); err != nil {
+					t.Fatal(err)
+				}
+				if sent.capturedVerdict != nil {
+					t.Fatalf("sent %+v", sent.capturedVerdict)
+				}
+				if tt.card == nil {
+					if len(f.slack.updates) != 0 || len(f.slack.replies) != 1 || !strings.Contains(f.slack.replies[0], "/tasks/"+monoflake.ID(9).String()) {
+						t.Errorf("updates = %q, replies = %q, want a link to the task under the message", f.slack.updates, f.slack.replies)
+					}
+					return
+				}
+				if len(f.slack.updates) != 1 || strings.Contains(f.slack.updates[0], tt.without) {
+					t.Fatalf("updates = %q, want one without %q", f.slack.updates, tt.without)
+				}
+				rest := f.slack.updates[0]
+				for _, part := range tt.want {
+					_, after, found := strings.Cut(rest, part)
+					if !found {
+						t.Fatalf("%q is not there, or not in its place: %q", part, f.slack.updates[0])
+					}
+					rest = after
+				}
+			})
+		}
+	}
+	t.Run("deny", func(t *testing.T) {
+		f := newFlowFixture(t)
+		f.expectPermissionLookups(t)
+		f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(nil, nil)
+		c, sent := f.controller(), &mockMCP{}
+		c.mcp = sent
+		action := permissionAction(42, "deny")
+		action.BlockID = ""
+		if err := c.HandleMCPPermission(context.Background(), action); err != nil || sent.capturedVerdict == nil {
+			t.Fatalf("err = %v, sent %v", err, sent.capturedVerdict)
+		}
+	})
 }
 
 func TestHandleMCPPermissionEarlyFailures(t *testing.T) {
@@ -1586,6 +1660,19 @@ func TestHandleMCPPermissionKeepsTheButtonsOfAnUnreadCard(t *testing.T) {
 
 // A click that comes too late leaves the message saying what became of the
 // request, whoever clicked: the buttons' own message names the card.
+// Closing its task refuses a request in words of its own.
+func TestALatePressKeepsWhatWasAsked(t *testing.T) {
+	f := newFlowFixture(t)
+	f.mcp.verdictErr = entity.AnswerRefusal("The task was completed.")
+	f.expectPermissionLookups(t)
+	f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return([]model.Message{{ID: 5, Metadata: metaJSON(map[string]any{
+		"type": "permission_request", "status": "deny", "taskClosed": "completed", "toolName": "Bash", "inputPreview": `{"command":"ls"}`, "slack_message_ts": "5.5"})}}, nil)
+	_ = f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "allow"))
+	if want := "C1/5.5 " + askedLs + "⚠️ Failed: The task was completed."; len(f.slack.updates) != 1 || f.slack.updates[0] != want {
+		t.Errorf("updates = %q, want %q", f.slack.updates, want)
+	}
+}
+
 const askedLs = "🔧 Tool call request: Bash | ls | "
 
 func TestHandleMCPPermissionTooLate(t *testing.T) {

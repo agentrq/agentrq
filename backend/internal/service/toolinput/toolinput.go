@@ -21,6 +21,9 @@ import (
 const (
 	maxTool  = 128
 	maxAgent = 300
+	// maxMarks is how many combining marks one letter keeps: written languages
+	// need no more, and many are drawn over the lines around them.
+	maxMarks = 4
 	// columns is where a line is taken to wrap.
 	columns = 80
 )
@@ -50,8 +53,9 @@ var mainFields = []struct{ name, label string }{
 var elided = regexp.MustCompile(`⋯[^⋯]*elided|\(value unserializable\)`)
 
 // cutJSON is how text that is JSON starts, or a string of it that never ends.
-// Much of what a shell takes starts with a bracket or a quote too.
-var cutJSON = regexp.MustCompile(`^[{\[]\s*(["{\[\d]|$)|^"(\\.|[^"\\])*\\?$`)
+// Much of what a shell takes starts with a bracket or a quote too, but a space
+// follows its bracket.
+var cutJSON = regexp.MustCompile(`^\{\s*("|$)|^(\[(\n\s*)?)+(["{\d]|$)|^"(\\.|[^"\\])*\\?$`)
 
 var plainKey = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
@@ -116,6 +120,9 @@ func (in *Input) fill(args []argument, description string) {
 		lines = append(lines, Visible(name+": "+value))
 	}
 	in.Args = strings.Join(lines, "\n")
+	if in.Main == "" && len(lines) == 0 {
+		in.Args = Visible("description: " + quote(description)) // the only argument
+	}
 }
 
 // arguments are a JSON object's members in their order; false when s is not one,
@@ -158,8 +165,16 @@ func quote(s string) string {
 // changes how the others are shown. Line breaks and tabs stay.
 func Visible(s string) string {
 	var b strings.Builder
+	marks := 0
 	for _, r := range s {
-		if r == ' ' || r == '\n' || r == '\t' || unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S) && !blank(r) {
+		if unicode.Is(unicode.M, r) {
+			marks++
+		} else {
+			marks = 0
+		}
+		if marks > maxMarks {
+			fmt.Fprintf(&b, "⟨U+%04X⟩", r)
+		} else if r == ' ' || r == '\n' || r == '\t' || unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S) && !blank(r) {
 			b.WriteRune(r)
 		} else {
 			fmt.Fprintf(&b, "⟨U+%04X⟩", r)

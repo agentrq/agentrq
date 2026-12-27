@@ -18,6 +18,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 )
 
 // Every button posted before buttons named their card answers its request,
@@ -93,6 +94,7 @@ func postedButton(t *testing.T, card int64, behavior string) (id, value string) 
 		t.Fatal(err)
 	}
 	var blocks []struct {
+		BlockID  string `json:"block_id"`
 		Elements []struct {
 			ActionID string `json:"action_id"`
 			Value    string `json:"value"`
@@ -104,6 +106,9 @@ func postedButton(t *testing.T, card int64, behavior string) (id, value string) 
 	for _, block := range blocks {
 		for _, e := range block.Elements {
 			if strings.HasSuffix(e.ActionID, ":"+behavior) {
+				if block.BlockID != slacksvc.InputShown {
+					t.Errorf("block_id = %q", block.BlockID)
+				}
 				return e.ActionID, e.Value
 			}
 		}

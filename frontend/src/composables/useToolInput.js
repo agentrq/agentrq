@@ -27,8 +27,14 @@ const ELIDED = /⋯[^⋯]*elided|\(value unserializable\)/;
 // Characters that show nothing, or change how the others are shown.
 const UNSEEN = /[^\p{L}\p{M}\p{N}\p{P}\p{S} \n\t]|[\u034F\u115F\u1160\u17B4\u17B5\u2800\u3164\uFFA0\u180B-\u180F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
 
-/** The text with every character a person could not see written out, as ⟨U+200B⟩. */
-export const visible = (text) => text.replace(UNSEEN, (c) => `⟨U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`);
+// The combining marks one letter keeps: written languages need no more, and many
+// are drawn over the lines around them.
+const PILED = /(?<=\p{M}{4})\p{M}/gu;
+
+const written = (c) => `⟨U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`;
+
+/** The text with every character a person could not see, or that hides others, written out, as ⟨U+200B⟩. */
+export const visible = (text) => text.replace(PILED, written).replace(UNSEEN, written);
 
 const oneLine = (text) => visible(text.split(/[ \n\t]+/).filter(Boolean).join(' '));
 
@@ -77,8 +83,8 @@ function members(text) {
 }
 
 // How text that is JSON starts, or a string of it that never ends. Much of what
-// a shell takes starts with a bracket or a quote too.
-const CUT_JSON = /^[{[]\s*(["{[\d]|$)|^"(\\.|[^"\\])*\\?$/;
+// a shell takes starts with a bracket or a quote too, but a space follows its bracket.
+const CUT_JSON = /^\{\s*("|$)|^(\[(\n\s*)?)+(["{\d]|$)|^"(\\.|[^"\\])*\\?$/;
 
 /**
  * A permission card's metadata as a person is shown it: `main`, the command, the
@@ -111,8 +117,9 @@ export function readToolInput(metadata) {
     if (label) Object.assign(input, { label, main: visible(text(key)) });
     // Shown in full as the agent's words.
     const repeated = (k) => k === 'description' && text(k) === description && agent !== '' && shorten(agent, MAX_AGENT).whole;
-    input.args = [...args.keys()]
-      .filter((k) => !(label && k === key) && !repeated(k))
+    const others = [...args.keys()].filter((k) => !(label && k === key));
+    // The only argument is shown as one too.
+    input.args = others.filter((k) => !repeated(k) || (!label && others.length === 1))
       .map((k) => visible(`${/^[A-Za-z0-9_.-]+$/.test(k) ? k : JSON.stringify(k)}: ${args.get(k).startsWith('"') ? JSON.stringify(text(k)) : args.get(k)}`))
       .join('\n');
     if (args.size === 0) input.sent = false;
