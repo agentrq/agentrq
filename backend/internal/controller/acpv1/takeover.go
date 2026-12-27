@@ -253,7 +253,7 @@ func (e *engineV1) redeliver(t agentlink.CutTurn, until time.Time) {
 		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("acp v1: could not read what was written while a turn changed hands")
 	}
 	for _, m := range written {
-		e.q.deliverWritten(t.TaskID, "[Reply to task "+b62(t.TaskID)+"] "+m.Text, strings.TrimLeft(m.Text, " \t\r\n"), m.At, m.Attachments)
+		e.q.deliverWritten(t.TaskID, "[Reply to task "+b62(t.TaskID)+"] "+m.Text, strings.TrimLeft(m.Text, " \t\r\n"), m)
 	}
 }
 

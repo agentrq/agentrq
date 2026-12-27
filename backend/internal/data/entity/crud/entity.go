@@ -423,6 +423,9 @@ type (
 		// ClientKey is the key the page gave the message, see
 		// RespondToTaskRequest.
 		ClientKey string
+		// WaitsForAgent says the task's agent is not known to have the
+		// person's message yet.
+		WaitsForAgent bool
 	}
 
 	// ToolCall entity
@@ -733,6 +736,8 @@ type (
 
 	RespondToTaskResponse struct {
 		Task Task
+		// MessageID is the message stored, 0 for none.
+		MessageID int64
 		// Duplicate says the task already had the message: nobody is told
 		// of it a second time.
 		Duplicate bool

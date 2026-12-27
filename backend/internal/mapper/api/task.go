@@ -790,6 +790,8 @@ func fromEntityMessagesToView(msgs []entity.Message) []view.Message {
 			AgentModel:  m.AgentModel,
 			AgentEffort: m.AgentEffort,
 			ClientKey:   m.ClientKey,
+
+			WaitsForAgent: m.WaitsForAgent,
 		}
 	}
 	return res
