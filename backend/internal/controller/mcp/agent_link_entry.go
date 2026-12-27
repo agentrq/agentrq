@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -96,7 +97,7 @@ func (ps *WorkspaceServer) countAgentToolFailure(ctx context.Context, status str
 // PostAgentReply writes the agent's answer for a task, attributed to the agent
 // behind the link.
 func (ps *WorkspaceServer) PostAgentReply(ctx context.Context, linkID string, taskID int64, text string) (int64, error) {
-	if ps.isArchived() {
+	if ps.writable(ctx) != nil {
 		return 0, ErrWorkspaceArchived
 	}
 	return ps.reply(ps.linkTaskAgentContext(ctx, linkID), monoflake.ID(taskID).String(), text, nil, nil)
@@ -127,6 +128,9 @@ func (ps *WorkspaceServer) AskHuman(ctx context.Context, taskID int64, q agentli
 		return agentlink.Answer{}, ErrBadQuestion
 	}
 	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.LinkID, q.Reaches, nil)
+	if errors.Is(err, entity.ErrWorkspaceArchived) {
+		err = ErrWorkspaceArchived
+	}
 	if err != nil {
 		return agentlink.Answer{}, err
 	}
@@ -152,7 +156,7 @@ const maxHumanTaskTitle = 80
 // CreateHumanTask opens a task for the human to answer a question that came
 // with no task — a login asked for before any session existed.
 func (ps *WorkspaceServer) CreateHumanTask(ctx context.Context, title, body string) (int64, error) {
-	if ps.isArchived() {
+	if ps.writable(ctx) != nil {
 		return 0, ErrWorkspaceArchived
 	}
 	if utf8.RuneCountInString(title) > maxHumanTaskTitle {

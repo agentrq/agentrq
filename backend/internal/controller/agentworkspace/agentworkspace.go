@@ -68,6 +68,21 @@ func (c Controller) Supervisor(ctx context.Context) bool {
 	return err == nil && ok
 }
 
+// Writable is entity.ErrWorkspaceArchived when the workspace is archived, as
+// it is now: it takes no question, memory change or approval, and reading
+// goes on. One that cannot be read is archived if it was when its server
+// started, or if the server has been told so since.
+func (c Controller) Writable(ctx context.Context, toldArchived bool) error {
+	w, err := c.Repo.SystemGetWorkspace(ctx, c.workspaceID)
+	if err != nil {
+		w = c.started
+	}
+	if w.ArchivedAt != nil || err != nil && toldArchived {
+		return entity.ErrWorkspaceArchived
+	}
+	return nil
+}
+
 // Resolve reads the workspace an MCP server is being built for, and
 // returns it with the account it belongs to and the workspace whose memory,
 // skills, site shares and attachment files it uses — its parent, for a fork.

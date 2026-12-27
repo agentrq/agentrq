@@ -134,7 +134,7 @@ func TestToolsRememberTheSessionsTask(t *testing.T) {
 	t.Run("getTask with no task named", func(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
-		ps.getNextTask = func(context.Context) (entity.Task, error) { return entity.Task{ID: 77, Title: "next"}, nil }
+		ps.getNextTask = func(context.Context, []string) (entity.Task, error) { return entity.Task{ID: 77, Title: "next"}, nil }
 		ss := namedSession(t, ps, "session-next")
 
 		res, _, _ := ps.handleGetTask(context.Background(), callOn(ss), GetTaskParams{})
