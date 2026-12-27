@@ -609,16 +609,23 @@ func (ps *WorkspaceServer) allowAlways(ctx context.Context, call *permissionCall
 // settleFromCard reads a call's card for what became of it elsewhere, and
 // reports whether no answer may be given any more: what this server still holds,
 // an answer included, is then out of date. A card that another server answered
-// or closed ends the call. One that closing its task refused has its agent told
-// no, and closed is the status that did it. The caller has the call's lock.
+// or closed ends the call. One that closing its task refused, or whose task was
+// deleted, has its agent told no, and closed says what became of the task. The
+// caller has the call's lock.
 func (ps *WorkspaceServer) settleFromCard(ctx context.Context, call *permissionCall) (closed string, settled bool) {
 	taskID, cardID := ps.cardPlace(call)
 	if call.end != callOpen || cardID == 0 || call.marked {
 		return "", false
 	}
 	t, err := ps.getTask(ctx, taskID)
+	// Not found here is a moved task, whose card can still be written, or one
+	// deleted, perhaps on another server, unheard here.
+	if errors.Is(err, entity.ErrNotFound) && ps.patchMessage(ctx, taskID, cardID, map[string]any{}) {
+		ps.refuseCall(ctx, call)
+		return "deleted", true
+	}
 	if err != nil {
-		return "", false // gone, or not readable: what is held here is all there is
+		return "", false // moved, or not readable: what is held here is all there is
 	}
 	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
 	if i < 0 {
