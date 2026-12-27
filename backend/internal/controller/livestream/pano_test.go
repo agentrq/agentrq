@@ -34,8 +34,8 @@ func TestPublishPanoChange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bus := eventbus.New()
-			mine := bus.Subscribe(0, monoflake.ID(owner).String())
-			theirs := bus.Subscribe(0, monoflake.ID(other).String())
+			mine := bus.Subscribe(0, monoflake.ID(owner).String(), monoflake.ID(owner).String())
+			theirs := bus.Subscribe(0, monoflake.ID(other).String(), monoflake.ID(other).String())
 			tc.ev.UserID, tc.ev.ResourceID = owner, doc
 
 			if got := publishPanoChange(bus, tc.ev); got != tc.handled {
@@ -75,7 +75,7 @@ func TestPublishPanoChange(t *testing.T) {
 func TestForwardCRUDEvent_PanoNeedsNoWorkspace(t *testing.T) {
 	const owner = int64(7)
 	bus := eventbus.New()
-	ch := bus.Subscribe(0, monoflake.ID(owner).String())
+	ch := bus.Subscribe(0, monoflake.ID(owner).String(), monoflake.ID(owner).String())
 	// A nil repository: a lookup would panic.
 	ForwardCRUDEvent(context.Background(), nil, nil, bus, entity.CRUDEvent{Action: entity.ActionPanoDelete, ResourceType: entity.ResourcePano, UserID: owner, ResourceID: 9})
 	select {
@@ -120,7 +120,7 @@ func TestSyncPanoAssignees(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bus := eventbus.New()
-			ch := bus.Subscribe(0, monoflake.ID(owner).String())
+			ch := bus.Subscribe(0, monoflake.ID(owner).String(), monoflake.ID(owner).String())
 			SyncPanoAssignees(context.Background(), &tc.sync, bus, tc.ev)
 			if len(tc.sync.calls) != tc.calls {
 				t.Fatalf("synced %d times, want %d", len(tc.sync.calls), tc.calls)

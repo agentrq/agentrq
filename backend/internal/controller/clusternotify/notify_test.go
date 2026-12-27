@@ -45,8 +45,8 @@ func TestANotificationIsAppliedOnlyByItsOwnerAndOnlyOnce(t *testing.T) {
 	n.owned.Record(testEventAccount)
 	admitNow(n, testEventAccount)
 	user := monoflake.ID(testEventAccount).String()
-	ch := n.bus.Subscribe(0, user)
-	ws := n.bus.Subscribe(7, "")
+	ch := n.bus.Subscribe(0, user, user)
+	ws := n.bus.Subscribe(7, "", "")
 
 	n.receive(notice("a", "agentrq-other", testEventAccount, `{"type":"x"}`))
 	if got := receive(t, ch); got != "data: {\"type\":\"x\"}\n\n" {
@@ -311,7 +311,7 @@ func TestACRUDTopicItCannotReadStopsTheStart(t *testing.T) {
 // release admits nothing, and a fence that never comes back is sent again.
 func TestANewOwnerAppliesOnlyWhatFollowsItsFence(t *testing.T) {
 	n := newNode(t, "agentrq-owner", sqliteRepo(t), testUnreachableDSN)
-	ch := n.bus.Subscribe(0, monoflake.ID(testEventAccount).String())
+	ch := n.bus.Subscribe(0, monoflake.ID(testEventAccount).String(), monoflake.ID(testEventAccount).String())
 	queue := n.queues[queueOf(testEventAccount)]
 	if n.admit(testEventAccount) || queued(n) != 0 {
 		t.Fatal("an account owned elsewhere was admitted or fenced")

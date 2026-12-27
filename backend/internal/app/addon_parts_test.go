@@ -206,7 +206,7 @@ func TestAnAddOnsPartsAreServed(t *testing.T) {
 	if p.host.Listening(pinUserID) || p.host.AnyListening() {
 		t.Error("listening with no page open")
 	}
-	ch := a.bus.Subscribe(0, user)
+	ch := a.bus.Subscribe(0, user, user)
 	defer a.bus.Unsubscribe(0, user, ch)
 	if !p.host.Listening(pinUserID) || !p.host.AnyListening() {
 		t.Error("not listening with a page open")

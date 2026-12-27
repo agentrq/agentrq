@@ -29,7 +29,7 @@ func statusServer(t *testing.T, before string) (*WorkspaceServer, chan []byte) {
 
 	const workspaceID int64 = 100
 	bus := eventbus.New()
-	sub := bus.Subscribe(workspaceID, "")
+	sub := bus.Subscribe(workspaceID, "", "")
 	t.Cleanup(func() { bus.Unsubscribe(workspaceID, "", sub) })
 
 	ps := &WorkspaceServer{
