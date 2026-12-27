@@ -10,6 +10,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, defineComponent, h } from 'vue'
 import { createPinia } from 'pinia'
 
+// The page listens for changes made elsewhere; jsdom has no stream to open.
+vi.mock('../src/useEventBus', () => ({
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {} }),
+}))
+
 const route = { params: { id: 'w1' }, query: {} }
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 
@@ -30,7 +35,7 @@ const NotesPanel = defineComponent({
 // A tab placed after a built-in one, which tells the page the workspace changed.
 const PinsPanel = defineComponent({
   emits: ['changed'],
-  setup: (_, { emit }) => () => h('button', { 'data-test': 'pins-panel', onClick: () => emit('changed') }, 'pin'),
+  setup: (_, { emit }) => () => h('button', { type: 'button', 'data-test': 'pins-panel', onClick: () => emit('changed') }, 'pin'),
 })
 // A tab's address in ?tab= is the add-on's own, or the id it names with keepId.
 vi.mock('../addons/index.js', () => ({

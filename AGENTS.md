@@ -190,6 +190,10 @@ area they belong to — while adding a route, or a single API call.
   module level, in a store or the shell registers `onForgetPerson`, and a new
   storage key goes in `useForgetPerson.js` as the person's or the browser's —
   or the next person sees it.
+- **A form left open sends only what was changed in it**, never the whole of
+  what it loaded, or Save puts back what changed elsewhere. A workspace setting
+  goes in `settingsForm` and, as a pointer, in `view.WorkspaceChanges`; a
+  server that sends no `updatesKeepOmitted` empties what it is not sent.
 - **Never introduce an absolute API URL in the frontend.** It addresses the API
   with same-origin relative URLs and authenticates with the `at` cookie; an
   absolute URL works in the browser and breaks the desktop app, where it becomes
