@@ -128,3 +128,21 @@ describe('turning push on while a subscription waits to be dropped', () => {
     await expect(usePushNotifications().subscribeWorkspace('ws1')).resolves.toBe(true)
   })
 })
+
+describe('a subscription the server does not take', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([[true, true], [false, false]])('is on only if saving it answers ok (%s)', async (ok, want) => {
+    const sub = { endpoint: 'e', getKey: () => new Uint8Array([1]).buffer }
+    vi.stubGlobal('caches', { has: async () => false, delete: async () => false })
+    vi.stubGlobal('Notification', { requestPermission: async () => 'granted' })
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: { ready: Promise.resolve({ pushManager: { getSubscription: async () => sub, subscribe: async () => sub } }) },
+      configurable: true,
+    })
+    fetchSpy.mockImplementation(async (url, options) => options?.method === 'POST'
+      ? { ok, status: ok ? 201 : 422 }
+      : { ok: true, json: async () => ({ publicKey: 'AQAB' }) })
+    expect(await usePushNotifications().subscribeWorkspace('w1')).toBe(want)
+  })
+})

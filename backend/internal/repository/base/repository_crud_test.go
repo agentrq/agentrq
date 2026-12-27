@@ -492,8 +492,9 @@ func TestRepository_PushSubscriptions(t *testing.T) {
 	if err := repo.SavePushSubscription(ctx, sub); err != nil {
 		t.Fatalf("SavePushSubscription: %v", err)
 	}
-	// Saving the same endpoint again updates it rather than adding a row.
-	sub.Auth = "b"
+	// Saving the same endpoint again updates it rather than adding a row, under
+	// the new id that a second request comes with.
+	sub.ID, sub.Auth = 3, "b"
 	if err := repo.SavePushSubscription(ctx, sub); err != nil {
 		t.Fatalf("SavePushSubscription again: %v", err)
 	}
@@ -501,7 +502,7 @@ func TestRepository_PushSubscriptions(t *testing.T) {
 		t.Fatalf("SavePushSubscription for another workspace: %v", err)
 	}
 	subs, err := repo.ListPushSubscriptionsByUserAndWorkspace(ctx, crudUser, crudWS)
-	if err != nil || len(subs) != 1 || subs[0].Auth != "b" {
+	if err != nil || len(subs) != 1 || subs[0].Auth != "b" || subs[0].ID != 3 {
 		t.Errorf("ListPushSubscriptionsByUserAndWorkspace = %+v, %v; want one, updated", subs, err)
 	}
 	if ok, err := repo.GetPushSubscriptionForWorkspace(ctx, crudUser, crudWS, sub.Endpoint); err != nil || !ok {
@@ -918,4 +919,22 @@ func TestRepository_ListPageLinks(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(steps, want) {
 		t.Errorf("ListWorkflowStepLinksByUser = %+v, %v; want %+v (links only, by id)", steps, err, want)
 	}
+}
+
+// A browser that subscribes a workspace again, with an id of its own each time,
+// has one row, on either database.
+func TestSavingAPushSubscriptionAgain(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if err := db.AutoMigrate(&model.PushSubscription{}); err != nil {
+			t.Fatal(err)
+		}
+		for id := int64(1); id <= 2; id++ {
+			if err := r.SavePushSubscription(context.Background(), model.PushSubscription{ID: id, UserID: crudUser, WorkspaceID: crudWS, Endpoint: "https://push.example/1"}); err != nil {
+				t.Fatalf("save %d: %v", id, err)
+			}
+		}
+		if subs, err := r.ListPushSubscriptionsByUserAndWorkspace(context.Background(), crudUser, crudWS); err != nil || len(subs) != 1 || subs[0].ID != 2 {
+			t.Errorf("%+v, %v", subs, err)
+		}
+	})
 }

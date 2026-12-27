@@ -311,12 +311,15 @@ func (s *service) Respond(ctx context.Context, responseURL, threadTS, text strin
 	return nil
 }
 
+// exchangeTimeout bounds the exchange, which somebody signing in waits for.
+const exchangeTimeout = 30 * time.Second
+
 // ExchangeCode exchanges a temporary OAuth code for the installation it stands for.
 func (s *service) ExchangeCode(ctx context.Context, code, redirectURI string) (Installation, error) {
 	if !s.IsEnabled() {
 		return Installation{}, fmt.Errorf("slack: service disabled")
 	}
-	resp, err := slackapi.GetOAuthV2ResponseContext(ctx, &http.Client{}, s.cfg.ClientID, s.cfg.ClientSecret, code, redirectURI)
+	resp, err := slackapi.GetOAuthV2ResponseContext(ctx, &http.Client{Timeout: exchangeTimeout}, s.cfg.ClientID, s.cfg.ClientSecret, code, redirectURI)
 	if err != nil {
 		return Installation{}, fmt.Errorf("slack: oauth exchange failed: %w", err)
 	}
