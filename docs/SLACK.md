@@ -41,6 +41,7 @@ account is in. See [Regions](SETUP_PRODUCTION.md#regions-optional).
    - `chat:write` — Allows the bot to post task updates and reply in threads.
    - `commands` — Registers the `/t` slash command.
    - `app_mentions:read` — Allows the bot to sync thread replies.
+   - `files:read` — Lets files posted in a task's thread reach the agent.
 
 ---
 
@@ -103,7 +104,19 @@ Restart your backend server (`make dev`) to load the new settings.
    - **Automatic Provisioning (Recommended)**: If left blank, the app automatically creates a secure private channel named `agentrq-<workspace-name>` and invites the installer.
    - **Manual Provisioning**: Enter your preferred Slack Channel ID and Name manually in the input fields. A channel another account has already linked in the same Slack workspace is refused.
 
-Commands, replies and buttons count only for the Slack workspace you authorized. In a channel shared with another Slack workspace (Slack Connect), each side links its own AgentRQ workspace, and `/t` goes to the one of the side it was typed in. Everybody in the channel can read a task's thread, but only people of the Slack workspace (or organisation) that connected AgentRQ can answer it or press its buttons. Anybody else is told so, only to them.
+Commands, replies and buttons count only for the Slack workspace you authorized. In a channel shared with another Slack workspace (Slack Connect), each side links its own AgentRQ workspace, and `/t` goes to the one of the side it was typed in. Everybody in the channel can read a task's thread, but only people of the Slack workspace that connected AgentRQ (or, for an organisation-wide install, of its organisation) can answer it or press its buttons. Anybody else is told so, only to them.
+
+---
+
+## ⬆️ Updating an app set up before
+
+To let files reach the agent, and to remove links as soon as the app is removed from a Slack team:
+
+1. In the Slack app's **OAuth & Permissions**, add the bot token scope `files:read`. Do this before anybody connects with the new server.
+2. In **Event Subscriptions**, add the bot events `app_uninstalled` and `tokens_revoked`, and save.
+3. In each AgentRQ workspace that is already connected, open **Settings → Slack** and choose **Add to Slack again**. The channel and its threads stay.
+
+Until then a connected workspace works as before, and a thread whose file cannot be read says so once.
 
 In an Enterprise Grid, an app installed for one workspace cannot tell who else belongs to the organisation: colleagues of its other workspaces can read a task's thread, but cannot press its buttons, or answer where Slack names their workspace. An organisation-wide install lets them.
 

@@ -77,12 +77,14 @@ func (n *native) connect(s *Server, offer string) {
 }
 
 // goOn has another server take the running turn over, which asks again.
-func (n *native) goOn(s *Server, taskID int64, asks string) {
+func (n *native) goOn(s *Server, taskID int64, asks ...string) {
 	s.t.Helper()
 	n.connect(s, fmt.Sprintf(`{"agentrqBridge":"turn","connectionId":%q,"taskId":%q,"sessionId":"s-1","turn":%q,"session":{}}`, n.id, b62(taskID), n.turn))
 	for f := n.read(); f.Kind != "turn"; f = n.read() {
 	}
-	n.write(asks)
+	for _, ask := range asks {
+		n.write(ask)
+	}
 	n.write(`{"jsonrpc":"2.0","method":"agentrq/caughtUp"}`)
 }
 

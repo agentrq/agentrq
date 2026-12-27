@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	slackapi "github.com/slack-go/slack"
 )
 
 // fileHost is where Slack keeps files, by its documentation: the only host a
@@ -31,6 +33,9 @@ const (
 	ErrNotFileHost err = "slack: not a file address of Slack's"
 	// ErrFileTooLarge is a file over the size asked for.
 	ErrFileTooLarge err = "slack: the file is too large"
+	// ErrNoFileAccess is a token that may not read files, as of a workspace
+	// connected without files:read.
+	ErrNoFileAccess err = "slack: the token may not read files"
 
 	errRedirects err = "slack: too many redirects"
 	// errRedirectedAway is Slack not serving the file, as to a token that may
@@ -41,6 +46,37 @@ const (
 	// name an address.
 	errRequest err = "slack: the request failed"
 )
+
+// File is what Slack says of a file it keeps.
+type File struct {
+	Name, MimeType                            string
+	URLPrivateDownload, URLPrivate, Permalink string
+	// Mode and IsExternal say a file is kept outside Slack.
+	Mode       string
+	IsExternal bool
+}
+
+// FileInfo asks Slack about a file. A token that may not read files is
+// ErrNoFileAccess.
+func (s *service) FileInfo(ctx context.Context, token, fileID string) (File, error) {
+	if !s.IsEnabled() {
+		return File{}, errDisabled
+	}
+	f, _, _, err := slackapi.New(token).GetFileInfoContext(ctx, fileID, 1, 1)
+	// Slack's own refusals name no address, and say why in the log.
+	var refused slackapi.SlackErrorResponse
+	var limited *slackapi.RateLimitedError
+	switch {
+	case IsMissingScope(err):
+		return File{}, ErrNoFileAccess
+	case errors.As(err, &refused), errors.As(err, &limited):
+		return File{}, fmt.Errorf("slack: ask about a file: %w", err)
+	case err != nil:
+		return File{}, fmt.Errorf("slack: ask about a file: %w", cause(err))
+	}
+	return File{Name: f.Name, MimeType: f.Mimetype, URLPrivateDownload: f.URLPrivateDownload,
+		URLPrivate: f.URLPrivate, Permalink: f.Permalink, Mode: f.Mode, IsExternal: f.IsExternal}, nil
+}
 
 func isFileURL(u *url.URL) bool { return u.Scheme == "https" && u.Host == fileHost }
 
