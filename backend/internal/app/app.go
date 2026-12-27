@@ -76,6 +76,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/health"
 	handlermcp "github.com/agentrq/agentrq/backend/internal/handler/mcp"
 	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	appadminsrepo "github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -160,8 +161,8 @@ type (
 			RootLoginEnabled     bool   `yaml:"rootLoginEnabled"`
 			SecretsEncryptionKey string `yaml:"secretsEncryptionKey"`
 			// SecretsEncryptionOtherKey is only read with, while the key
-			// changes.
-			SecretsEncryptionOtherKey string `yaml:"secretsEncryptionOtherKey"`
+			// changes: config.SecretsOtherKey, never a setting.
+			SecretsEncryptionOtherKey string `yaml:"-"`
 			// Hosts besides baseUrl's a sign-in may return to via redirect_url.
 			AllowedRedirectDomains handlerapi.RedirectDomains `yaml:"allowedRedirectDomains"`
 		} `yaml:"auth"`
@@ -607,7 +608,7 @@ func New(cfg Config) (*App, error) {
 	closing := addOnClosedAccounts(addOns)
 	closed := newClosedAccounts(closing, db, ids, cfg.InTest)
 	addOnSvc.closed = closed
-	closed.Start(appCtx)
+	jobs = append(jobs, closed.Start(jobsCtx))
 	if err := chooseAccounts(appCtx, db, kept, addOnAccounts(addOns)); err != nil {
 		return nil, err
 	}
@@ -1306,9 +1307,15 @@ func New(cfg Config) (*App, error) {
 	}
 
 	probes := health.New(pingDB(db))
+	if cluster != nil {
+		cluster.databaseAway = probes.Away
+	}
 	if lease != nil {
 		probes.WaitWhile(lease.Lapsed)
 	}
+	jobs = append(jobs, ending(func() {
+		probes.WatchDatabase(jobsCtx, func() { bus.Broadcast(eventbus.Event{Type: eventDatabaseAway, Payload: struct{}{}}) })
+	}))
 
 	// Outside every gate above: net/http reads what is left of a refused
 	// request's body before the refusal goes out.
@@ -1561,6 +1568,10 @@ var streamPing = []byte("event: ping\ndata: {}\n\n")
 // streamPingInterval is how often it goes out; a var so a test need not wait.
 var streamPingInterval = 30 * time.Second
 
+// eventDatabaseAway tells every open page to look for itself: a page nobody
+// uses asks for nothing, and would never learn it.
+const eventDatabaseAway = "server.databaseAway"
+
 func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authenticator, tokens auth.TokenService, deciding ...*authz.Checker) http.Handler {
 	// What the person may do; nil, everything, without an add-on that says.
 	checker := append(deciding, nil)[0]
@@ -1600,7 +1611,13 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 			return
 		}
 		if workspaceID != 0 {
-			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, accountID); err != nil || !ok {
+			ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, accountID)
+			if err != nil {
+				status, msg := mapper.FromErrorToStatus(err)
+				http.Error(w, msg, status)
+				return
+			}
+			if !ok {
 				if checker != nil {
 					authzanswer.NotFound(w)
 					return

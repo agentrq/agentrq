@@ -592,7 +592,7 @@ func (e *engineV1) runTurn(d delivery) {
 		}
 		e.c.fail()
 	})
-	e.awaitOpenAccount()
+	e.awaitOpenAccount(e.ctx)
 	if e.isEnding() {
 		return
 	}
@@ -698,12 +698,13 @@ func (e *engineV1) runTurn(d delivery) {
 	})
 }
 
-// awaitOpenAccount holds a turn, in its slot, while the account is closed: a
-// message queued before, or a cut turn's carry-on, starts once it is open.
-func (e *engineV1) awaitOpenAccount() {
+// awaitOpenAccount holds a turn, in its slot, or an allow, while the account is
+// closed, until ctx ends: a message queued before, or a cut turn's carry-on,
+// starts once it is open.
+func (e *engineV1) awaitOpenAccount(ctx context.Context) {
 	for e.ws.AccountClosed() {
 		select {
-		case <-e.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-time.After(e.lim.closedLook):
 		}

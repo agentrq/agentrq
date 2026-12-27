@@ -56,8 +56,7 @@ func TestATerminalClosesAsItsAccountDoes(t *testing.T) {
 	reg := NewRegistry("pod-a")
 	reg.Add(11, &fakeConn{})
 	shut := make(chan struct{})
-	close(shut)
-	asked := make(chan int64, 1)
+	asked := make(chan int64, 4)
 	srv := httptest.NewServer(&ViewerHandler{
 		Relay:     NewRelay(reg),
 		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: person, AccountID: account}},
@@ -76,11 +75,38 @@ func TestATerminalClosesAsItsAccountDoes(t *testing.T) {
 	if got := <-asked; got != account {
 		t.Errorf("the closing watched is of %d, want the account", got)
 	}
+	close(shut)
 	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
 	for err == nil {
 		_, _, err = ws.ReadMessage()
 	}
 	if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
 		t.Error("the terminal stayed open")
+	}
+}
+
+// One whose account closed while it was looked up is never attached.
+func TestNoTerminalIsAttachedForAnAccountThatClosedMeanwhile(t *testing.T) {
+	const person, account = int64(4), int64(3)
+	reg := NewRegistry("pod-a")
+	reg.Add(11, &fakeConn{})
+	shut := make(chan struct{})
+	close(shut)
+	attached := false
+	srv := httptest.NewServer(&ViewerHandler{
+		Relay:     NewRelay(reg),
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: person, AccountID: account}},
+		SessionID: func(*http.Request) uint64 { return 7 },
+		Shut:      func(context.Context, int64, <-chan struct{}) <-chan struct{} { return shut },
+		OnAttach:  func(*http.Request, uint64, Attachment) { attached = true },
+	})
+	defer srv.Close()
+	ws, res, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err == nil {
+		ws.Close()
+		t.Fatal("the terminal opened")
+	}
+	if res == nil || res.StatusCode != http.StatusForbidden || attached {
+		t.Errorf("answered %v, attached %v", res, attached)
 	}
 }

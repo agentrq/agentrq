@@ -156,6 +156,18 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	// Asked again before anything is attached: the lookup may have taken long.
+	if h.Shut != nil {
+		select {
+		case <-h.Shut(ctx, at.AccountID, nil):
+			http.Error(w, "the account is closed", http.StatusForbidden)
+			return
+		default:
+		}
+	}
+
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -214,8 +226,6 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	done := make(chan struct{})
 	defer close(done)
-	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
-	defer cancel()
 	var keptOut <-chan struct{}
 	if h.KeptOut != nil {
 		keptOut = h.KeptOut(ctx, at.PersonID)

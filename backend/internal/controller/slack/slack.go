@@ -1500,7 +1500,11 @@ func (c *controller) Start(ctx context.Context) error {
 			defer ticker.Stop()
 			look = ticker.C
 		}
+		// What was held is posted only while events are taken, or a stop would
+		// wait for all of it, a second each.
+		posting, stopPosting := context.WithCancel(ctx)
 		defer func() {
+			stopPosting()
 			c.telling.Wait()
 			res.Done()
 		}()
@@ -1509,7 +1513,7 @@ func (c *controller) Start(ctx context.Context) error {
 			case <-ctx.Done():
 				return
 			case <-look:
-				c.postHeld(ctx)
+				c.postHeld(posting)
 			case msg, ok := <-res.Events:
 				if !ok {
 					zlog.Info().Msg("[slack] pubsub channel closed")

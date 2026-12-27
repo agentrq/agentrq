@@ -14,6 +14,7 @@ import { createAuthedFetch } from './composables/useAuthedFetch';
 import { whileSaving } from './utils/whileSaving';
 import { apiBreaker } from './utils/circuitBreaker';
 import { watchForLock } from './utils/licenseLock';
+import { watchForDatabase } from './utils/databaseAway';
 import { watchForClosed } from './utils/closedAccount';
 import { onForgetPerson, sessionEnded } from './utils/personState';
 import { tooManyAttempts } from './utils/tooManyAttempts';
@@ -30,7 +31,7 @@ import { tooManyAttempts } from './utils/tooManyAttempts';
  * rather than hammering it.
  */
 const authedFetch = createAuthedFetch({
-  fetchImpl: watchForClosed(watchForLock(apiBreaker.wrap((input, init) => fetch(input, init)))),
+  fetchImpl: watchForClosed(watchForLock(apiBreaker.wrap(watchForDatabase((input, init) => fetch(input, init))))),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
   onSessionEnded: sessionEnded,
 });
@@ -113,10 +114,12 @@ async function responseError(res, fallback) {
 }
 
 // A refusal that says why — a parent that still has forks, a fork that is
-// merged rather than deleted — is worth showing as the server wrote it. A 5xx
-// says only "internal server error", which is worth less than the fallback.
+// merged rather than deleted — is worth showing as the server wrote it, and so
+// is a 503, which says to try again. Any other 5xx says only "internal server
+// error", which is worth less than the fallback.
 async function refusal(res, fallback) {
-  return res.status < 500 ? responseError(res, fallback) : new Error(fallback);
+  const error = res.status < 500 || res.status === 503 ? await responseError(res, fallback) : new Error(fallback);
+  return Object.assign(error, { status: res.status });
 }
 
 export async function deleteWorkspace(id) {
@@ -864,7 +867,7 @@ export async function setAgentModel(workspaceId, modelId, agent) {
     // cannot be told to switch, or that it never offered this model — and that
     // reason is worth more than "failed".
     const body = await res.json().catch(() => null);
-    throw new Error(body?.error || 'Failed to change the model');
+    throw new Error(body?.error?.message || body?.error || 'Failed to change the model');
   }
   return res.json();
 }
@@ -883,7 +886,7 @@ export async function setAgentMode(workspaceId, mode, agent) {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new Error(body?.error || 'Failed to change the mode');
+    throw new Error(body?.error?.message || body?.error || 'Failed to change the mode');
   }
   return res.json();
 }
@@ -896,7 +899,7 @@ export async function setAgentEffort(workspaceId, effort, agent) {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new Error(body?.error || 'Failed to change the reasoning level');
+    throw new Error(body?.error?.message || body?.error || 'Failed to change the reasoning level');
   }
   return res.json();
 }
@@ -908,7 +911,7 @@ export async function stopTask(workspaceId, taskId, { keepWaiting } = {}) {
     // The server says why when it refuses — most usefully that whatever is
     // connected has no stop — and that reason is worth more than "failed".
     const body = await res.json().catch(() => null);
-    throw Object.assign(new Error(body?.error || 'Failed to stop the task'), { status: res.status });
+    throw Object.assign(new Error(body?.error?.message || body?.error || 'Failed to stop the task'), { status: res.status });
   }
   return res.json();
 }
@@ -935,7 +938,7 @@ export async function respondToElicitation(workspaceId, taskId, requestId, actio
     // The server says why — most usefully that nobody is waiting for the
     // answer any more — and that reason is worth more than "failed".
     const body = await res.json().catch(() => null);
-    const err = new Error(body?.error || 'Failed to send response');
+    const err = new Error(body?.error?.message || body?.error || 'Failed to send response');
     // Nobody was waiting, and the question was past its deadline: the server
     // closed it instead.
     err.closed = !!body?.closed;
