@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 )
@@ -163,16 +164,16 @@ func moveTeamSkillFile(key string, from, to addon.Files) bool {
 	data, err := from.Load(key)
 	if err == nil {
 		if err := to.Save(key, data); err != nil {
-			zlog.Error().Err(err).Str("key", key).Msg("a team skill file could not be moved; the next start tries again")
+			zlog.Error().Err(err).Str("key", svclog.Scrub(key)).Msg("a team skill file could not be moved; the next start tries again")
 			return false
 		}
 		if err := from.Delete(key); err != nil {
-			zlog.Warn().Err(err).Str("key", key).Msg("a moved team skill file stays in the skill store too")
+			zlog.Warn().Err(err).Str("key", svclog.Scrub(key)).Msg("a moved team skill file stays in the skill store too")
 		}
 		return true
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
-		zlog.Error().Err(err).Str("key", key).Msg("a team skill file could not be read from the skill store; the next start tries again")
+		zlog.Error().Err(err).Str("key", svclog.Scrub(key)).Msg("a team skill file could not be read from the skill store; the next start tries again")
 		return false
 	}
 	_, err = to.Load(key)
@@ -180,9 +181,9 @@ func moveTeamSkillFile(key string, from, to addon.Files) bool {
 	case err == nil:
 		// Moved by an earlier start, which stopped before taking it off.
 	case errors.Is(err, fs.ErrNotExist):
-		zlog.Warn().Str("key", key).Msg("a team skill file is missing from the skill store; its skill has lost its content")
+		zlog.Warn().Str("key", svclog.Scrub(key)).Msg("a team skill file is missing from the skill store; its skill has lost its content")
 	default:
-		zlog.Error().Err(err).Str("key", key).Msg("a team skill file missing from the skill store could not be looked for in the Teams add-on's; the next start tries again")
+		zlog.Error().Err(err).Str("key", svclog.Scrub(key)).Msg("a team skill file missing from the skill store could not be looked for in the Teams add-on's; the next start tries again")
 		return false
 	}
 	return true

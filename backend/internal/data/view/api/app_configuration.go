@@ -40,6 +40,11 @@ type (
 		// takes: the region's own, on the app block of a server in a region,
 		// whose baseUrl is then sent empty.
 		DefaultBaseURL string `json:"defaultBaseUrl,omitempty"`
+		// WaitsForRestart names the settings saved that this server does not
+		// use until it restarts, by dotted path within the block, such as
+		// s3.bucket; never their values. Empty when it uses all of them. With
+		// several servers on one database, each answers for itself.
+		WaitsForRestart []string `json:"waitsForRestart,omitzero"`
 		// AddOn is the add-on that reads the block; absent for the server's
 		// own.
 		AddOn *AppConfigurationAddOn `json:"addon,omitempty"`
@@ -69,16 +74,18 @@ type (
 		Value json.RawMessage `json:"value"`
 		// Revision, if set, refuses the save once the block has another.
 		Revision string `json:"revision"`
-		// Reason is why, in at most 255 characters.
+		// Reason is why, in at most 255 characters; it may be left out.
 		Reason string `json:"reason"`
 	}
 
 	// AppConfigurationHistory is a replaced version of the whole config.
 	AppConfigurationHistory struct {
-		Version        int64     `json:"version"`
-		OverriddenAt   time.Time `json:"overriddenAt"`
-		OverriddenBy   string    `json:"overriddenBy"`
-		OverrideReason string    `json:"overrideReason"`
+		Version      int64     `json:"version"`
+		OverriddenAt time.Time `json:"overriddenAt"`
+		OverriddenBy string    `json:"overriddenBy"`
+		// OverrideReason is empty when none was given, and "[ROLLBACK]" alone
+		// for a rollback without one.
+		OverrideReason string `json:"overrideReason"`
 	}
 
 	ListAppConfigurationHistoriesResponse struct {
@@ -87,7 +94,7 @@ type (
 	}
 
 	RollbackAppConfigurationRequest struct {
-		// Reason is why, in at most 244 characters.
+		// Reason is why, in at most 244 characters; it may be left out.
 		Reason string `json:"reason"`
 	}
 )

@@ -102,7 +102,7 @@ func TestTwentyFiveVersionsAreKept(t *testing.T) {
 	}
 }
 
-func TestAChangeNeedsAReasonThatFits(t *testing.T) {
+func TestAChangesReasonIsOptionalAndFits(t *testing.T) {
 	ctx := context.Background()
 	c := loaded(t, testDB(t), baseYAML, nil)
 	port := 0
@@ -124,19 +124,26 @@ func TestAChangeNeedsAReasonThatFits(t *testing.T) {
 	if err := rollback(strings.Repeat("a", 245)); !isRefused(err, "the reason is too long: at most 244 characters") {
 		t.Errorf("a rollback's reason of 245: %v", err)
 	}
-	for _, reason := range []string{"", " \n"} {
-		if err := update(reason); !isRefused(err, errNoReason.Error()) {
-			t.Errorf("a save for %q: %v", reason, err)
-		}
-		if err := rollback(reason); !isRefused(err, errNoReason.Error()) {
-			t.Errorf("a rollback for %q: %v", reason, err)
-		}
-	}
 	if err := rollback(" " + strings.Repeat("ş", 244) + " "); err != nil {
 		t.Fatalf("a rollback's reason of 244: %v", err)
 	}
 	if got := histories(t, c); got.Histories[0].OverrideReason != "[ROLLBACK] "+strings.Repeat("ş", 244) || got.CurrentVersion != 3 {
 		t.Errorf("histories = %+v", got)
+	}
+	// Without one, the history says so: nothing, or the prefix alone.
+	for _, reason := range []string{"", " \n"} {
+		if err := update(reason); err != nil {
+			t.Fatalf("a save for %q: %v", reason, err)
+		}
+		if got := histories(t, c).Histories[0].OverrideReason; got != "" {
+			t.Errorf("a save for %q is kept with %q", reason, got)
+		}
+		if err := rollback(reason); err != nil {
+			t.Fatalf("a rollback for %q: %v", reason, err)
+		}
+		if got := histories(t, c).Histories[0].OverrideReason; got != "[ROLLBACK]" {
+			t.Errorf("a rollback for %q is kept with %q", reason, got)
+		}
 	}
 }
 
@@ -145,7 +152,7 @@ func TestARollbackPutsAVersionBackAsANewOne(t *testing.T) {
 	db := testDB(t)
 	var saved []string
 	c, err := New(Params{DB: dbConn{db}, Base: testBase(t, baseYAML), Key: testKey, Check: func(config.Service) error { return nil },
-		Saved: func(key string, _ config.Service) { saved = append(saved, key) }})
+		Saved: func(key string, _ config.Service) bool { saved = append(saved, key); return false }})
 	if err != nil {
 		t.Fatal(err)
 	}

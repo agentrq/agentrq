@@ -251,6 +251,9 @@ func TestCreateTask_ArchivedWorkspace(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for archived workspace")
 	}
+	if !errors.Is(err, entity.ErrWorkspaceArchived) {
+		t.Errorf("err = %v, want ErrWorkspaceArchived", err)
+	}
 }
 
 func TestCreateTask_InvalidCronSchedule(t *testing.T) {

@@ -4,6 +4,7 @@
 
 import { test, expect } from '../lib/fixtures.js'
 import { clientAddress } from '../lib/app.js'
+import { restartBackend } from '../lib/mcp.js'
 import { rootToken } from '../lib/settings.js'
 
 // However long a block's form, its Cancel and Save stay in view at the
@@ -72,6 +73,58 @@ test('the Regions tab says how to use regions on a server with none', async ({ p
   await expect(page.getByTestId('config-save')).toHaveCount(0)
 })
 
+test('a saved setting says it waits for a restart, until the server has had one', async ({ page }) => {
+  await page.setExtraHTTPHeaders({ 'X-Real-IP': clientAddress() })
+  await page.goto('/admin/login')
+  await page.getByPlaceholder('Paste access token...').fill(rootToken)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(/\/admin\/hooks$/)
+  const CONFIGS = '/admin/v1/configurations'
+  const smtp = async () => (await (await page.request.get(CONFIGS)).json()).configurations.find((b) => b.key === 'smtp')
+  const put = async (change) => {
+    const { value } = await smtp()
+    const res = await page.request.put(`${CONFIGS}/smtp`, { data: { value: { ...value, ...change }, reason: 'QA' } })
+    expect(res.status()).toBe(200)
+  }
+  const { value: before, waitsForRestart } = await smtp()
+  expect(waitsForRestart).toEqual([])
+  const shot = (name) => page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
+
+  try {
+    await put({ host: 'relay.example.com', password: 'a-secret-of-this-test' })
+    expect((await smtp()).waitsForRestart).toEqual(['host', 'password'])
+    const answer = await (await page.request.get(CONFIGS)).text()
+    expect(answer).not.toContain('a-secret-of-this-test')
+
+    await page.goto('/admin/config')
+    await page.getByTestId('config-tab-smtp').click()
+    await expect(page.getByTestId('config-waiting')).toHaveText('Waiting for a restart: SMTP')
+    await expect(page.getByTestId('config-waits')).toHaveCount(2)
+    await shot('waits')
+    await page.evaluate(() => localStorage.setItem('theme', 'dark'))
+    await page.reload()
+    await page.getByTestId('config-tab-smtp').click()
+    await expect(page.getByTestId('config-waits')).toHaveCount(2)
+    await shot('waits-dark')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await shot('waits-phone-dark')
+
+    // The page is left open, with something typed, and looked at again after
+    // the restart: the marks go, what is typed stays.
+    await page.getByTestId('config-smtp.host').fill('typed.example.com')
+    await restartBackend()
+    await expect(page.getByTestId('config-waiting')).toHaveText('Waiting for a restart: SMTP')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(page.getByTestId('config-waiting')).toHaveText('')
+    await expect(page.getByTestId('config-waits')).toHaveCount(0)
+    await expect(page.getByTestId('config-smtp.host')).toHaveValue('typed.example.com')
+    expect(await smtp()).toMatchObject({ value: { host: 'relay.example.com' }, waitsForRestart: [] })
+  } finally {
+    await put({ host: before.host, password: '' })
+    await restartBackend()
+  }
+})
+
 test('a saved secret never reaches the page: it is replaced or removed there, not shown', async ({ page, browser }) => {
   const headers = { 'X-Real-IP': clientAddress() }
   await page.setExtraHTTPHeaders(headers)
@@ -93,11 +146,7 @@ test('a saved secret never reaches the page: it is replaced or removed there, no
   const eye = page.getByTestId('config-reveal-smtp.password')
   const remove = page.getByTestId('config-remove-smtp.password')
   const saved = page.getByText('Saved SMTP.')
-  const save = async () => {
-    await page.getByTestId('config-save').click()
-    await page.getByTestId('config-reason').fill('QA')
-    await page.getByTestId('config-reason-confirm').click()
-  }
+  const save = () => page.getByTestId('config-save').click()
   const open = async () => {
     await page.goto('/admin/config')
     await page.getByTestId('config-tab-smtp').click()
@@ -144,9 +193,7 @@ test('a saved secret never reaches the page: it is replaced or removed there, no
   const token = 'prometheus.token'
   await page.getByTestId('config-tab-prometheus').click()
   await page.getByTestId(`config-generate-${token}`).click()
-  await page.getByTestId('config-save').click()
-  await page.getByTestId('config-reason').fill('QA')
-  await page.getByTestId('config-reason-confirm').click()
+  await save()
   const inLine = async () => {
     const [a, b] = await Promise.all(['generate', 'remove'].map((n) => page.getByTestId(`config-${n}-${token}`).boundingBox()))
     expect([b.y, b.height]).toEqual([a.y, a.height])

@@ -2009,7 +2009,8 @@ export async function deleteAdminHook(id) {
 export async function fetchAdminConfigurations() {
   const res = await fetch(`${ADMIN_BASE_URL}/configurations`);
   if (res.status === 401) return null;
-  if (!res.ok) throw await responseError(res, 'Failed to fetch the config');
+  // With its status, which tells a server that is restarting from an answer.
+  if (!res.ok) throw Object.assign(await responseError(res, 'Failed to fetch the config'), { status: res.status });
   return (await res.json()).configurations;
 }
 
@@ -2044,14 +2045,14 @@ export async function fetchAdminLicense() {
 
 // Replaces one block, which takes effect when the server next starts. A value
 // the server could not start with is refused, saying which setting. The reason,
-// which the server requires, is kept in the config's history. Given the
+// if there is one, is kept in the config's history. Given the
 // revision the change was made to, the server refuses it once the block has
 // another. The block as stored, or null once the admin session has ended.
 export async function updateAdminConfiguration(key, value, reason, revision) {
   const res = await fetch(`${ADMIN_BASE_URL}/configurations/${encodeURIComponent(key)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ value, reason, revision })
+    body: JSON.stringify({ value, reason: reason || undefined, revision })
   });
   if (res.status === 401) return null;
   if (!res.ok) throw await responseError(res, 'Failed to save the config');
@@ -2074,7 +2075,7 @@ export async function rollbackAdminConfiguration(version, reason) {
   const res = await fetch(`${ADMIN_BASE_URL}/configuration-histories/${version}/rollback`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason })
+    body: JSON.stringify({ reason: reason || undefined })
   });
   if (res.status === 401) return false;
   if (!res.ok) throw await responseError(res, 'Failed to roll back the config');

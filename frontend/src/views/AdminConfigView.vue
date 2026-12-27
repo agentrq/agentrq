@@ -9,7 +9,11 @@
     <div class="flex flex-col w-full flex-1 min-h-0">
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
         <div class="flex flex-col min-w-0 flex-1">
-          <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Config</h1>
+          <!-- Beside the title, so that a save moves nothing on the page. -->
+          <div class="flex items-baseline justify-between gap-4">
+            <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Config</h1>
+            <p data-test="config-waiting" role="status" :title="waitingNote || undefined" class="min-w-0 truncate text-xs text-gray-500 dark:text-zinc-400">{{ waitingNote }}</p>
+          </div>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
             The server's settings, kept in its database. A change takes effect when the server restarts.
             The database, the node id, cluster mode, this server's own region, the root access token and the encryption key stay in env vars.
@@ -77,7 +81,7 @@
             <SettingsTabs v-model="active" :tabs="navTabs" label="Config sections" id-prefix="config-tab" />
           </div>
 
-          <section v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
+          <section v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel" @focusin="moved"
             class="relative flex-1 min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm">
             <!-- The panel scrolls; its Cancel and Save stay at its bottom. It is
                  relative, or a field's hidden file input makes the whole page
@@ -136,12 +140,13 @@
               </p>
               <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
               <StickyActions v-if="current.key !== REGIONS || current.env?.current">
-                <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missingRegion }}</p>
+                <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, 'w-full min-w-0 break-words']">{{ missingRegion }}</p>
+                <ConfigReasonField v-if="dirty(current.key)" v-model="reasons[current.key]" />
                 <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
                   :class="CANCEL_BUTTON">
                   Cancel
                 </button>
-                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="asking = true"
+                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="save(current.key)"
                   :class="PRIMARY_BUTTON">
                   Save
                 </button>
@@ -151,10 +156,6 @@
           </section>
         </div>
       </div>
-
-      <ConfigReasonModal v-model="reason" :show="asking" :title="`Save ${title(active)}`" @close="closeReason" @confirm="save(active)">
-        <p>The change takes effect when the server restarts.</p>
-      </ConfigReasonModal>
     </div>
   </AdminLayout>
 </template>
@@ -174,14 +175,17 @@ import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
 import AdminConfigHistory from '../components/AdminConfigHistory.vue'
-import ConfigReasonModal from '../components/ConfigReasonModal.vue'
+import ConfigReasonField from '../components/ConfigReasonField.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
-import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
+import { missingOwnRegion } from '../utils/adminRegions'
+import { onNextField } from '../utils/focus'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
 import { refusedSetting, settingLabel, settingPlace } from '../utils/settingName'
+import { useLookAgain } from '../composables/useLookAgain'
+import { useServerWait } from '../composables/useServerWait'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
@@ -193,13 +197,13 @@ const drafts = reactive({})
 const active = ref('')
 const error = ref('')
 const busy = ref(false)
-// Asked for before a save, and kept through one that is refused.
-const asking = ref(false)
-const reason = ref('')
+// Why each block changes, if the admin says: kept with its unsaved edits, and
+// through a save that is refused.
+const reasons = reactive({})
 // A tab's error is about its block, and goes with it.
 watch(active, () => {
-  reason.value = ''
   error.value = ''
+  dropReasons()
 })
 
 /**
@@ -270,6 +274,7 @@ const CATEGORIES = [
 ]
 
 const groups = computed(() => {
+  if (!blocks.value) return []
   const byKey = new Map(blocks.value.map((b) => [b.key, b]))
   if (clusterShown.value) byKey.set(CLUSTER, { key: CLUSTER })
   if (blocks.value.length) byKey.set(HISTORY, { key: HISTORY })
@@ -293,6 +298,26 @@ const publishedKey = computed(() => blocks.value?.find((b) => b.key === AUTH)?.p
 
 /** Those this instance made anew at its start. */
 const renewed = computed(() => (blocks.value?.find((b) => b.key === AUTH)?.secretsRenewed ?? []).filter((s) => s in SECRETS))
+
+/**
+ * What is saved and not used until a restart, by the server that answered:
+ * the settings' paths, for the mark beside each, and their tabs, for the title.
+ * With cluster mode on, the next answer may be another instance's.
+ */
+const waiting = computed(() => new Set(blocks.value.flatMap((b) => (b.waitsForRestart ?? []).map((s) => `${b.key}.${s}`))))
+provide('configWaiting', waiting)
+const waitingNote = computed(() => {
+  const tabs = groups.value.flatMap((g) => g.blocks).filter((b) => b.waitsForRestart?.length).map((b) => title(b.key))
+  if (!tabs.length) return ''
+  return `${clusterShown.value ? 'This instance waits' : 'Waiting'} for a restart: ${tabs.join(', ')}`
+})
+
+// A reason goes with the edits it is for: saved, cancelled, or put back by hand
+// and left so. A password emptied to type it again is as stored for a moment.
+function dropReasons() {
+  for (const t of navTabs.value) if (!t.dirty) delete reasons[t.id]
+}
+const moved = onNextField(dropReasons)
 
 const unsaved = computed(() => navTabs.value.some((t) => t.dirty))
 
@@ -353,6 +378,7 @@ async function showRefusal(key) {
 
 function reset(key) {
   drafts[key] = copy(stored(key))
+  dropReasons()
   error.value = ''
   forgetRefusal(key)
 }
@@ -406,31 +432,56 @@ async function load() {
   for (const b of list) drafts[b.key] = copy(b.value)
   refusal.value = null
   blocks.value = list
+  dropReasons()
   appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
   signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
   // A rollback reads the blocks again, and stays on its tab.
   active.value ||= groups.value[0]?.blocks[0].key ?? ''
 }
 
-function closeReason() {
-  asking.value = false
-  reason.value = ''
+/**
+ * Reads again what waits for a restart, as the server may have had one since:
+ * that and each add-on's state alone, so what is typed, and the settings and
+ * the revision it was typed over, stay as they are.
+ */
+const { read } = useServerWait()
+let rereading = false
+async function rereadWaiting() {
+  if (rereading || !blocks.value?.length) return
+  rereading = true
+  try {
+    let seen, list
+    do {
+      seen = blocks.value
+      list = await read(fetchAdminConfigurations)
+    } while (seen !== blocks.value) // saved meanwhile: the answer may be older
+    // An ended session is said by the next save, not while somebody types.
+    const now = new Map(list?.map((b) => [b.key, b]))
+    blocks.value = blocks.value.map((b) => (now.has(b.key) ? { ...b, addon: now.get(b.key).addon, waitsForRestart: now.get(b.key).waitsForRestart } : b))
+  } catch {
+    // The marks stay as they were until the next look.
+  } finally {
+    rereading = false
+  }
 }
+useLookAgain(rereadWaiting)
 
 async function save(key) {
-  asking.value = false
   const { revision } = blocks.value.find((b) => b.key === key)
   forgetRefusal(key)
-  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
+  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision))
   if (!saved) return showRefusal(key)
-  reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
   if (saved.signInUrls) signInUrls.value = saved.signInUrls
   const next = copy(saved.value)
   keepEntries(drafts[key], next)
   drafts[key] = next
-  addToast(`Saved ${title(key)}. It takes effect when the server restarts.`, 'success')
+  dropReasons()
+  // Put back as the server runs with it, nothing waits; but another instance
+  // may have started with something else, and an add-on left out does not run.
+  const inUse = saved.waitsForRestart?.length === 0 && !clusterShown.value && !saved.addon?.offReason
+  addToast(`Saved ${title(key)}. ${inUse ? 'The server uses it already.' : 'It takes effect when the server restarts.'}`, 'success')
 }
 
 // It may have put back another license.
@@ -443,7 +494,8 @@ function licenseSaved(saved) {
   layout.value.loadLicense()
   blocks.value = blocks.value.map((b) => (b.key === 'license' ? saved : b))
   drafts.license = copy(saved.value)
-  addToast('Saved the license. It takes effect now.', 'success')
+  // The add-ons keep the license they started with.
+  addToast(`Saved the license. It takes effect now${saved.waitsForRestart?.length ? ', for the add-ons after a restart' : ''}.`, 'success')
 }
 
 onMounted(load)

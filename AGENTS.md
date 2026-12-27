@@ -161,12 +161,18 @@ area they belong to — while adding a route, or a single API call.
   older one's cached Postgres statements. GORM names a model's columns
   (`QueryFields`); `clause.Returning{}`, a `.Scan` without `Select` and
   `table.*` do not.
+- **Hold one database connection at a time.** In a transaction or under open
+  rows, query only through them: a second connection from a small pool is
+  waited for forever.
 - **SQL text is constant; values go through `?`.** Never paste request input
   into a query, an ORDER BY, a column or a table name. A test in the
   repository fails on SQL built at run time outside a short reviewed list.
 - **Host names are built and matched only in `service/hosts`**: the app's, the
   MCP servers', and the certificate's. A copy elsewhere is missed when the
   names change, and its requests are refused or sent to the wrong server.
+- **A log holds only the request headers `service/log` lists**, and a session
+  id or a file link only as its `Mark`. Ranging over `r.Header` into a line
+  writes every header a proxy or client thought to add.
 - **A goroutine or timer recovers** (`recovery.Go`, or `defer recovery.Log`),
   or a panic in it ends the server; `service/recovery`'s test lists the few
   that are left to, and why. Recovering must leave no lock held.
@@ -193,6 +199,10 @@ area they belong to — while adding a route, or a single API call.
 - **A new dependency starts at its latest release**, and its range floor is
   that release (`^x.y.z`, not an older one). An older pin arrives with its
   advisories already open, and the floor lets a lockfile fall back to them.
+- **Never read a cookie by its name alone.** A server on a parent domain sets
+  cookies of the same names for every host below it, and the older one comes
+  first: read them all and pick with `auth.OwnCookie`, or this server's users
+  are refused.
 - **Count a client by its peer address, never by a header.** Only
   `middleware/clientip` reads `X-Real-IP`/`X-Forwarded-For`, and only from
   `AGENTRQ_TRUSTED_PROXIES`; it puts the client in `RemoteAddr`. A header read

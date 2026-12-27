@@ -240,6 +240,10 @@ docker compose exec postgres psql -U postgres -c "SELECT * FROM pg_stat_activity
 docker compose restart postgres
 ```
 
+`sorry, too many clients already` in the server log means the servers ask for
+more connections than the database accepts: see
+[Sizing the connection pool](SETUP_PRODUCTION.md#sizing-the-connection-pool).
+
 ## Network Issues
 
 ### Cannot Reach AgentRQ from Another Machine

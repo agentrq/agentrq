@@ -263,7 +263,7 @@ type GetWorkspaceParams struct {
 
 type UpdateWorkspaceParams struct {
 	ID                   string         `json:"id" jsonschema:"Workspace ID (base62)."`
-	Name                 *string        `json:"name,omitempty" jsonschema:"A new name, in kebab-case."`
+	Name                 *string        `json:"name,omitempty" jsonschema:"A new name, in kebab-case, at most 128 characters."`
 	Description          *string        `json:"description,omitempty" jsonschema:"A new mission."`
 	NotificationSettings map[string]any `json:"notificationSettings,omitempty" jsonschema:"New notification settings, as the web app stores them."`
 	SelfLearningLoopNote *string        `json:"selfLearningLoopNote,omitempty" jsonschema:"A new self-learning note."`
@@ -301,12 +301,12 @@ type ListAllTasksParams struct {
 
 type CreateTaskParams struct {
 	WorkspaceID  string                     `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
-	Title        string                     `json:"title" jsonschema:"The task's title."`
+	Title        string                     `json:"title" jsonschema:"The task's title, at most 255 characters."`
 	Body         string                     `json:"body,omitempty" jsonschema:"The task's body: what is to be done."`
 	Assignee     string                     `json:"assignee,omitempty" jsonschema:"enum: human, agent"`
 	CronSchedule string                     `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) to run the task on. A recurring task is at most hourly: a single minute 0-59, e.g. '30 * * * *'. A one-time task fixes dom and month, e.g. '30 14 25 4 *'."`
 	ParentID     string                     `json:"parentId,omitempty" jsonschema:"The task this one belongs under (base62)."`
-	Attachments  []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the task: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest task create <workspaceId> <title> --attach a.png"`
+	Attachments  []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the task: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest task create <workspaceId> <title> --attach a.png. A call is at most 4 MiB, base64 included."`
 	// AllowAllCommands is set with the task, never after: an agent task is
 	// handed over as it is made, and a request its agent makes before a
 	// second call switches it waits on the human.
@@ -354,7 +354,7 @@ type ReplyToTaskParams struct {
 	WorkspaceID string                     `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
 	TaskID      string                     `json:"taskId" jsonschema:"The task's ID (base62)."`
 	Text        string                     `json:"text" jsonschema:"The message's text."`
-	Attachments []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the message: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest reply <workspaceId> <taskId> <text> --attach a.png"`
+	Attachments []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the message: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest reply <workspaceId> <taskId> <text> --attach a.png. A call is at most 4 MiB, base64 included."`
 	Verbose     bool                       `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
 }
 
@@ -398,7 +398,7 @@ type UpdateTaskBodyParams struct {
 type UpdateScheduledTaskParams struct {
 	WorkspaceID  string  `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
 	TaskID       string  `json:"taskId" jsonschema:"The task's ID (base62)."`
-	Title        *string `json:"title,omitempty" jsonschema:"The task's new title. Leave it out to keep the title."`
+	Title        *string `json:"title,omitempty" jsonschema:"The task's new title, at most 255 characters. Leave it out to keep the title."`
 	Body         *string `json:"body,omitempty" jsonschema:"The task's new body. Leave it out to keep the body."`
 	CronSchedule *string `json:"cronSchedule,omitempty" jsonschema:"The task's new 5-field cron schedule. Leave it out to keep the schedule; an empty one removes it."`
 	IsOneTime    bool    `json:"isOneTime,omitempty" jsonschema:"Ignored: the schedule says whether it is one-time."`
@@ -435,7 +435,7 @@ type GetMemoryParams struct {
 
 type SearchSkillsParams struct {
 	WorkspaceID string `json:"workspaceId" jsonschema:"The workspace whose view of the skills to search (base62)."`
-	Q           string `json:"q,omitempty" jsonschema:"Text to find in a skill's name or description, ignoring case; at least 3 characters. Leave it out to list every skill."`
+	Q           string `json:"q,omitempty" jsonschema:"Text to find in a skill's name or description, ignoring case; 3 to 256 characters. Leave it out to list every skill."`
 	Limit       int    `json:"limit,omitempty" jsonschema:"How many skills to return, at most 100. Leave it out to return every match."`
 	Offset      int    `json:"offset,omitempty" jsonschema:"How many matches to skip, for the next page."`
 }

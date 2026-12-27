@@ -157,6 +157,10 @@ func (c *controller) handleAgentAsking(ctx context.Context, event entity.CRUDEve
 }
 
 func (c *controller) handleTaskEvent(ctx context.Context, event entity.CRUDEvent) {
+	// Nobody is told of a deletion, and its task is not there to read.
+	if event.Action == entity.ActionTaskDelete {
+		return
+	}
 	t, err := c.repo.SystemGetTask(ctx, event.ResourceID)
 	if err != nil {
 		zlog.Error().Err(err).Int64("taskID", event.ResourceID).Msg("[notification] failed to get task")

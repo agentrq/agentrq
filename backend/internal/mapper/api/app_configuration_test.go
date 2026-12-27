@@ -40,6 +40,20 @@ func TestAppConfigurationEnvIsSentOnlyWhereSet(t *testing.T) {
 	}
 }
 
+// Which settings wait for a restart: none is said as none, and nothing where
+// the server does not know.
+func TestWhatWaitsForARestartIsNamed(t *testing.T) {
+	for want, names := range map[string][]string{
+		`{"key":"smtp","value":{},"waitsForRestart":["host","relay.port"]}`: {"host", "relay.port"},
+		`{"key":"smtp","value":{},"waitsForRestart":[]}`:                    {},
+		`{"key":"smtp","value":{}}`:                                         nil,
+	} {
+		if got := string(FromAppConfigurationEntityToHTTPResponse(&entity.AppConfiguration{Key: "smtp", Value: json.RawMessage(`{}`), WaitsForRestart: names})); got != want {
+			t.Errorf("sent %s, want %s", got, want)
+		}
+	}
+}
+
 // The page is told which secrets the server made anew by their settings'
 // names, and nothing where there are none.
 func TestSecretsRenewedAreNamed(t *testing.T) {

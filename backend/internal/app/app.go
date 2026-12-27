@@ -294,6 +294,10 @@ type (
 		// lease holds the node number in cluster mode on Postgres; nil
 		// otherwise.
 		lease nodelease.Controller
+		// liveness is the database as cluster mode's member list and node
+		// lease reach it, and beats as its heartbeat does: pools of their
+		// own, nil with cluster mode off.
+		liveness, beats dbconn.DBConn
 	}
 )
 
@@ -376,12 +380,27 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 
+	// Cluster mode's liveness has connections of its own (clusterConns).
+	var liveness, beats dbconn.DBConn
+	if cfg.Cluster.Enabled {
+		if liveness, beats, err = openClusterPools(db); err != nil {
+			return nil, err
+		}
+		// Deferred before the lease's release, so it runs after it.
+		defer func() {
+			if cancelOnErr != nil {
+				beats.Close(context.Background())
+				liveness.Close(context.Background())
+			}
+		}()
+	}
+
 	// ── Core Services ──────────────────────────────────────────────────────────
 	// In cluster mode the node number is held in the database, leased when
 	// idgen.node is unset; off, it is configured or derived, as ever.
 	var lease nodelease.Controller
 	if cfg.Cluster.Enabled {
-		if lease, err = leaseClusterNode(appCtx, db, cfg.Cluster, cfg.Idgen.Node); err != nil {
+		if lease, err = leaseClusterNode(appCtx, liveness, cfg.Cluster, cfg.Idgen.Node); err != nil {
 			return nil, err
 		}
 	}
@@ -857,12 +876,11 @@ func New(cfg Config) (*App, error) {
 		ExposeHeaders: []string{"mcp-session-id", "mcp-protocol-version"},
 	}))
 	fiberApp.Use(fiberzerolog.New(fiberzerolog.Config{
-		Logger: &zlog.Logger,
+		GetLogger: accessLogger,
 		Fields: []string{
 			"ip",
 			"latency",
 			"method",
-			"path",
 			"error",
 			"status",
 		},
@@ -1112,8 +1130,8 @@ func New(cfg Config) (*App, error) {
 		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
 	})
 
-	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn, checker))
-	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, checker))
+	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
+	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
 
@@ -1141,7 +1159,7 @@ func New(cfg Config) (*App, error) {
 		// Outside clients.Middleware, so it sees the proxy's own address.
 		finalRouter = cluster.record(finalRouter)
 		cluster.formerAccounts = accountIDs.All()
-		if err := joinClusterMembers(appCtx, cluster, db, cfg.Cluster); err != nil {
+		if err := joinClusterMembers(appCtx, cluster, liveness, beats, cfg.Cluster); err != nil {
 			return nil, err
 		}
 	}
@@ -1205,7 +1223,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1412,16 +1430,16 @@ var streamPing = []byte("event: ping\ndata: {}\n\n")
 // streamPingInterval is how often it goes out; a var so a test need not wait.
 var streamPingInterval = 30 * time.Second
 
-func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authenticator, deciding ...*authz.Checker) http.Handler {
+func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authenticator, tokens auth.TokenService, deciding ...*authz.Checker) http.Handler {
 	// What the person may do; nil, everything, without an add-on that says.
 	checker := append(deciding, nil)[0]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cookie, err := r.Cookie("at")
-		if err != nil {
+		token := auth.SessionCookie(tokens, auth.CookieValues(r, "at"))
+		if token == "" {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		who, err := authn.Authenticate(r.Context(), cookie.Value)
+		who, err := authn.Authenticate(r.Context(), token)
 		if errors.Is(err, auth.ErrUnavailable) {
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 			return
@@ -1590,6 +1608,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.lease.Release(ctx)
 	}
 	sentry.Flush(sentryFlushTimeout)
+	if a.liveness != nil {
+		a.beats.Close(ctx)
+		a.liveness.Close(ctx)
+	}
 	if a.db != nil {
 		a.db.Close(ctx)
 	}
