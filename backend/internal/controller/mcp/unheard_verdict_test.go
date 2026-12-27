@@ -228,6 +228,31 @@ func TestAStoppedAllowIsDeniedOnItsCard(t *testing.T) {
 		}
 	}
 	cs.want(t, 42, "deny")
+	if rows := cs.rowStatuses(); rows != "denied" {
+		t.Errorf("its tool call says %q", rows)
+	}
+}
+
+// One whose task was moved is cancelled, as the move says it.
+func TestAMovedTasksAllowIsCancelledOnItsCard(t *testing.T) {
+	r := newWaitingRig(t)
+	cs, drop := answeredInto(t, r, true)
+	time.Sleep(400 * time.Millisecond) // the ping is over
+	cs.moved(42)
+	drop()
+	settle()
+	r.ps.confirmTimeout = 5 * time.Second
+	c, _ := r.connect(t, true)
+	c.wantHeard(t, "req-1=deny")
+	for deadline := time.Now().Add(5 * time.Second); cs.kept(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("still kept, though the client has it")
+		}
+	}
+	cs.want(t, 42, "cancelled")
+	if rows := cs.rowStatuses(); rows != "cancelled" {
+		t.Errorf("its tool call says %q", rows)
+	}
 }
 
 // A client that says it has an allow after a Stop has the allow.

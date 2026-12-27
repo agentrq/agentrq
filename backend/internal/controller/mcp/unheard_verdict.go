@@ -31,6 +31,7 @@ const heardAtOnce = 250 * time.Millisecond
 type unheardVerdict struct {
 	sessID         string
 	taskID, cardID int64
+	row            int64 // its tool_calls row, 0 for none
 	call           *permissionCall
 	heard          chan struct{} // closed once the client has it
 	given          string        // the person's, or a rule's
@@ -39,6 +40,7 @@ type unheardVerdict struct {
 	behavior string             // to be written next: a no, once an allow was refused
 	wrote    string             // what was written last
 	held     bool               // its card says that it is kept
+	left     bool               // its task was moved or deleted
 	sess     *mcp.ServerSession // where it was written last
 	stream   uint64
 }
@@ -52,7 +54,7 @@ func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call 
 	}
 	taskID, cardID := ps.cardPlace(call)
 	stream := sess.PushStream() // the one it is written on: v's moves on with the client
-	v := &unheardVerdict{sessID: sessID, taskID: taskID, cardID: cardID, call: call, heard: make(chan struct{}), given: behavior, behavior: behavior, wrote: behavior, sess: sess, stream: stream}
+	v := &unheardVerdict{sessID: sessID, taskID: taskID, cardID: cardID, row: call.row, call: call, heard: make(chan struct{}), given: behavior, behavior: behavior, wrote: behavior, sess: sess, stream: stream}
 	// Listed before it is written, or a stream opening meanwhile misses it.
 	ps.confirmingMu.Lock()
 	ps.unheard = append(ps.unheard, v)
@@ -99,7 +101,7 @@ func (ps *WorkspaceServer) answerNow(ctx context.Context, v *unheardVerdict) (st
 	ps.confirmingMu.Lock()
 	allowed := v.behavior == "allow"
 	ps.confirmingMu.Unlock()
-	refused := false
+	refused, left := false, false
 	if allowed && v.taskID != 0 {
 		t, err := ps.getTask(ctx, v.taskID)
 		if err != nil && !errors.Is(err, entity.ErrNotFound) {
@@ -109,14 +111,13 @@ func (ps *WorkspaceServer) answerNow(ctx context.Context, v *unheardVerdict) (st
 			ps.confirmingMu.Unlock()
 			return "", false
 		}
-		if err != nil || v.closedIn(t) {
-			refused = true
-		}
+		left = err != nil
+		refused = left || v.closedIn(t)
 	}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	if refused {
-		v.behavior = "deny"
+		v.behavior, v.left = "deny", left
 	}
 	v.wrote = v.behavior
 	return v.behavior, slices.Contains(ps.unheard, v)
@@ -196,11 +197,18 @@ func (ps *WorkspaceServer) hears(ctx context.Context, v *unheardVerdict) {
 		})
 	}
 	refused := v.given == "allow" && v.wrote == "deny"
+	card, row := "deny", "denied"
+	if v.left { // as a move says it on both
+		card, row = "cancelled", "cancelled"
+	}
 	ps.confirmingMu.Unlock()
+	if told && refused && v.row != 0 {
+		ps.markRow(ctx, v.row, row)
+	}
 	switch {
 	case !told || v.cardID == 0:
 	case refused:
-		_ = ps.patchMessage(ctx, v.taskID, v.cardID, map[string]any{"status": "deny", messageMetadataHeld: nil})
+		_ = ps.patchMessage(ctx, v.taskID, v.cardID, map[string]any{"status": card, messageMetadataHeld: nil})
 	case held:
 		ps.unhold(ctx, v.taskID, v.cardID)
 	}

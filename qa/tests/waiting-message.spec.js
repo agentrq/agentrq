@@ -4,7 +4,7 @@
 
 import { test, expect } from '../lib/fixtures.js'
 import { createTask, finishOngoingTasks, replyToTask, setTaskStatus, unique } from '../lib/app.js'
-import { mcpPost, openSession, openStream, workspaceToken } from '../lib/mcp.js'
+import { nextPush, openSession, openStream, workspaceToken } from '../lib/mcp.js'
 import { apiPort } from '../lib/settings.js'
 
 const origin = `http://localhost:${apiPort}`
@@ -12,14 +12,8 @@ const origin = `http://localhost:${apiPort}`
 // Reads the agent's stream, answering its pings, until a push holds text.
 async function pushed(stream, token, session, text) {
   const deadline = Date.now() + 20_000
-  while (Date.now() < deadline) {
-    // All the time left at once: a chunk that comes after next gave up is lost.
-    const line = await stream.next(deadline - Date.now()).catch(() => null)
-    if (!line) return false
-    if (!line.startsWith('data: ')) continue
-    const m = JSON.parse(line.slice(6))
-    if (m.method === 'ping') await mcpPost(origin, token, { jsonrpc: '2.0', id: m.id, result: {} }, { session })
-    else if (line.includes(text)) return true
+  for (let line; (line = await nextPush(origin, token, session, stream, deadline - Date.now()));) {
+    if (line.includes(text)) return true
   }
   return false
 }
