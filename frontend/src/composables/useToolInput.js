@@ -20,8 +20,9 @@ const MAIN_FIELDS = [
   ['url', 'Address'],
 ];
 
-// What Claude Code writes for the middle of a long value, or for one it cannot write.
-const ELIDED = /⋯ [\d,]+ code points elided ⋯|\(value unserializable\)/;
+// What Claude Code writes for what it left out ("⋯ 40 code points elided ⋯" and
+// others like it), or for a value it cannot write.
+const ELIDED = /⋯[^⋯]*elided|\(value unserializable\)/;
 
 // Characters that show nothing, or change how the others are shown.
 const UNSEEN = /[^\p{L}\p{M}\p{N}\p{P}\p{S} \n\t]|[\u034F\u115F\u1160\u17B4\u17B5\u2800\u3164\uFFA0\u180B-\u180F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;

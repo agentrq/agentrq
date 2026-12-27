@@ -299,6 +299,11 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 		if err != nil {
 			zlog.Warn().Err(err).Msg("[slack] failed to post permission request buttons")
 			c.handleSlackError(ctx, task.WorkspaceID, thread.SlackChannelID, err)
+			// The agent waits: say so in a message Slack has less to refuse in.
+			if _, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS,
+				slacksvc.BuildSystemMessageBlocks("🔧 The agent asks for an approval. Open the task to answer it: "+c.taskURL(task.WorkspaceID, task.ID))); err != nil {
+				zlog.Warn().Err(err).Int64("taskID", task.ID).Msg("[slack] failed to say that an approval is waiting")
+			}
 		} else if ts != "" {
 			// Kept on the card, so its verdict can replace the buttons. Only
 			// these keys: the card may have been answered since msg was read.

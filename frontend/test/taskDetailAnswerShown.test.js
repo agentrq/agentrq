@@ -265,6 +265,18 @@ describe('what the permission card shows', () => {
     expect(el.querySelector('[data-test="agent-words"]')).toBe(null)
   })
 
+  it('copies them as they were sent', async () => {
+    const writeText = vi.fn().mockResolvedValue()
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    card = asks({ toolName: 'Ba\u200bsh', inputPreview: '{"command":"echo ⚠\ufe0f"}' })
+    const el = await mount()
+    const copies = [...el.querySelectorAll('pre + button[title="Copy"]')]
+    expect(copies).toHaveLength(2)
+    for (const copy of copies) copy.click()
+    await settle()
+    expect(writeText.mock.calls.map(([text]) => text)).toEqual(['Ba\u200bsh', '{"command":"echo ⚠\ufe0f"}'])
+  })
+
   it('says when its agent sent less than all of it, and still takes an answer', async () => {
     card = asks({ inputPreview: '{"command":"rm -rf /…' })
     const el = await mount()

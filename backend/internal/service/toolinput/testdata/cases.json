@@ -503,6 +503,34 @@
     "agent": "",
     "whole": false
    }
+  },
+  {
+   "name": "a list with fields left out",
+   "tool": "x",
+   "description": "",
+   "preview": "{\"todos\":\"\u22ef 40 fields elided (count exceeds the bound) \u22ef\"}",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "todos: \"\u22ef 40 fields elided (count exceeds the bound) \u22ef\"",
+    "agent": "",
+    "whole": false
+   }
+  },
+  {
+   "name": "one character left out",
+   "tool": "x",
+   "description": "",
+   "preview": "{\"text\":\"a \u22ef 1 code point elided \u22ef b\"}",
+   "want": {
+    "tool": "x",
+    "label": "",
+    "main": "",
+    "args": "text: \"a \u22ef 1 code point elided \u22ef b\"",
+    "agent": "",
+    "whole": false
+   }
   }
  ],
  "cuts": [

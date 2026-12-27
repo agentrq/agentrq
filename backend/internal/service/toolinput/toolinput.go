@@ -45,9 +45,9 @@ var mainFields = []struct{ name, label string }{
 	{"url", "Address"},
 }
 
-// elided is what Claude Code writes for the middle of a long value, or for one
-// it cannot write.
-var elided = regexp.MustCompile(`⋯ [\d,]+ code points elided ⋯|\(value unserializable\)`)
+// elided is what Claude Code writes for what it left out ("⋯ 40 code points
+// elided ⋯" and others like it), or for a value it cannot write.
+var elided = regexp.MustCompile(`⋯[^⋯]*elided|\(value unserializable\)`)
 
 // cutJSON is how text that is JSON starts, or a string of it that never ends.
 // Much of what a shell takes starts with a bracket or a quote too.

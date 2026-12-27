@@ -571,6 +571,20 @@ func TestOnMessageCreatedPermissionRequestEdgeCases(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+	t.Run("buttons refused leave a way to the task", func(t *testing.T) {
+		for _, second := range []error{nil, errors.New("slack: timeout")} {
+			f := newFlowFixture(t)
+			f.expectThreadAndLink(t)
+			f.slack.replyErr = []error{errors.New("slack: invalid_blocks"), second}
+			msg := entity.Message{ID: 1, Sender: "agent", Metadata: pending(map[string]any{"requestId": "R1"})}
+			if err := f.controller().OnMessageCreated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if len(f.slack.replies) != 2 || !strings.Contains(f.slack.replies[1], "/tasks/"+monoflake.ID(9).String()) {
+				t.Errorf("replies = %v, want a link to the task last", f.slack.replies)
+			}
+		}
+	})
 	t.Run("buttons posted without a timestamp save nothing", func(t *testing.T) {
 		f := newFlowFixture(t)
 		f.expectThreadAndLink(t)
