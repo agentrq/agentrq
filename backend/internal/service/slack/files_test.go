@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +79,29 @@ func TestDownloadFileAsksOnlyTheFileHost(t *testing.T) {
 		if len(*asked) != 0 {
 			t.Errorf("%q: asked %q", address, *asked)
 		}
+	}
+}
+
+// The scheme and host of a request are the server's own: an address gives only
+// its path and query, the first and after a redirect.
+func TestDownloadFileTakesOnlyPathAndQueryFromAnAddress(t *testing.T) {
+	to := "https://user:pass@files.slack.com//example.com/b%2Fc?t=2#part"
+	s, asked := filesFrom(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery == "t=1" {
+			w.Header().Set("Location", to)
+			w.WriteHeader(http.StatusFound)
+		}
+	})
+	address := "https://user:pass@files.slack.com/a%2Fb%20c?t=1#part"
+	if _, err := s.DownloadFile(context.Background(), "tok", address, 5); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"https://files.slack.com/a%2Fb%20c?t=1 Bearer tok",
+		"https://files.slack.com/example.com/b%2Fc?t=2 Bearer tok",
+	}
+	if !slices.Equal(*asked, want) {
+		t.Errorf("asked %q, want %q", *asked, want)
 	}
 }
 

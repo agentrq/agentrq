@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -39,14 +40,29 @@ const (
 
 func isFileURL(u *url.URL) bool { return u.Scheme == "https" && u.Host == fileHost }
 
+// fileAddress is where u's file is asked for. The scheme and host are written
+// here, never copied from u, which gives only its path and query: nothing from
+// outside chooses where the token goes.
+func fileAddress(u *url.URL) string {
+	address := "https://" + fileHost + "/" + strings.TrimLeft(u.EscapedPath(), "/")
+	if u.RawQuery != "" {
+		address += "?" + u.RawQuery
+	}
+	return address
+}
+
 func (s *service) DownloadFile(ctx context.Context, token, fileURL string, maxBytes int64) ([]byte, error) {
 	if !s.IsEnabled() {
 		return nil, errDisabled
 	}
 	ctx, cancel := context.WithTimeout(ctx, fileTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)
-	if err != nil || !isFileURL(req.URL) {
+	var req *http.Request
+	from, err := url.Parse(fileURL)
+	if err == nil && isFileURL(from) {
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, fileAddress(from), nil)
+	}
+	if err != nil || req == nil {
 		return nil, ErrNotFileHost
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -60,7 +76,9 @@ func (s *service) DownloadFile(ctx context.Context, token, fileURL string, maxBy
 			if !isFileURL(next.URL) {
 				return errRedirectedAway
 			}
-			return nil
+			to, err := url.Parse(fileAddress(next.URL))
+			next.URL, next.Host = to, ""
+			return err
 		},
 	}
 	resp, err := client.Do(req)
