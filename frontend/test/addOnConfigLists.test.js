@@ -253,18 +253,40 @@ describe('a list an add-on describes', () => {
   it('keeps the mark of a refused save on its own entry, however the list changes', async () => {
     const same = ['one', 'two', 'three'].map((id) => source(id, { host: '' }))
     const el = await refusedFor(same, 'mirrors.sources[1].host: "" is not valid: it must be set')
-    expect(q(el, 'config-error').textContent.trim()).toBe('Mirroring, TWO, Host: it must be set.')
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: TWO, Host')
+    // The link opens the entry it is in.
+    await click(qa(el, 'settings-entry-toggle')[1])
+    expect(shut(el)).toEqual([true, true, true])
+    await click(q(el, 'wrong-fields').querySelector('a'))
+    await nextTick()
+    expect(shut(el)).toEqual([true, false, true])
+    expect(document.activeElement).toBe(field(el, 'sources.1.host'))
     expect(marked(el)).toEqual(['config-mirrors.sources.1.host'])
 
     // An entry before it goes: the mark moves up with its own.
     await click(qa(el, 'config-list-remove')[0])
     expect(marked(el)).toEqual(['config-mirrors.sources.0.host'])
+    expect(q(el, 'wrong-fields').querySelector('a').getAttribute('href')).toBe('#config-input-mirrors.sources.0.host')
     expect(field(el, 'sources.0.host').closest('[data-test="config-list-item"]').querySelector('[data-test="settings-entry-name"]').textContent).toBe('TWO')
 
     // Its own entry goes: the next one, with the same value, is not marked.
     await click(qa(el, 'config-list-remove')[0])
     expect(marked(el)).toEqual([])
     expect(q(el, 'field-error')).toBeNull()
+    expect(q(el, 'wrong-fields')).toBeNull()
+  })
+
+  it('says at the top why a save was refused for the whole list', async () => {
+    const el = await refusedFor([source('one')], 'mirrors.sources: two of them are the same')
+    expect(q(el, 'config-error').textContent.trim()).toMatch(/^Mirroring, .*: two of them are the same\.$/)
+    expect(q(el, 'wrong-fields')).toBeNull()
+  })
+
+  it('says a wrong number in an entry by the entry it is in', async () => {
+    const { el } = await open({ sources: [source('one', { size: 3 }), 'plain'] })
+    await type(field(el, 'sources.0.size'), 'x')
+    await click(q(el, 'config-save'))
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: ONE, Size')
   })
 
   it.each([
@@ -287,7 +309,8 @@ describe('a list an add-on describes', () => {
     answer()
     await settle()
     await nextTick()
-    expect(q(el, 'config-error').textContent.trim()).toBe('Mirroring, TWO, Host: it must be set.')
+    // Said at the field while there is one, and at the top otherwise.
+    expect(q(el, marks.length ? 'wrong-fields' : 'config-error').textContent.trim()).toBe(marks.length ? 'Check: TWO, Host' : 'Mirroring, TWO, Host: it must be set.')
     expect(marked(el)).toEqual(marks)
     if (marks.length) expect(document.activeElement).toBe(field(el, 'sources.0.host'))
   })

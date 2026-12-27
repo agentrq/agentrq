@@ -76,7 +76,7 @@
  *   Features, `titles[block]` names a block whose key does not read as a name,
  *   `order[block]` its settings in the order to show them, any other last,
  *   `sections[block]` is `{ off, sections: [{ title, help, more?, keys }] }`,
- *   `help[path]` a line of help, or `{ help, more, unit, empty, short }` as
+ *   `help[path]` a line of help, or `{ help, more, unit, empty, short, url }` as
  *   utils/adminConfigHelp.js says. A path holds no position in a list.
  *   `lists[path]` is a list of blocks edited one by one:
  *   `{ noun, label?, title?, secrets?, fields }`, `fields` a new entry with

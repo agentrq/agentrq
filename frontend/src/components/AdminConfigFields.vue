@@ -43,7 +43,7 @@
         </button>
       </SettingsCategory>
 
-      <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :note="note(key)" :help="words(key).help" :more="words(key).more" :error="refused(key)" announced :beside="typeof fields[key] === 'boolean'">
+      <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :note="note(key)" :help="words(key).help" :more="words(key).more" :error="refused(key)" :beside="typeof fields[key] === 'boolean'">
         <template #default="f">
           <div v-if="typeof fields[key] === 'boolean'" class="self-start min-h-[42px] pointer-coarse:min-h-11 flex items-center">
             <ToggleSwitch v-if="!byEnv(key)" :id="f.id" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="f.describedBy" :aria-invalid="f.invalid || undefined" />
@@ -51,10 +51,10 @@
           </div>
 
           <div v-else class="flex flex-wrap items-center gap-2">
-            <div class="relative" :class="typeof fields[key] === 'number' || words(key).short ? 'w-28' : ['min-w-0 flex-1 max-w-md', canRemove(key) ? 'basis-72' : 'basis-60']">
+            <div class="relative" :class="isNumber(fields, key) || words(key).short ? 'w-28' : ['min-w-0 flex-1 max-w-md', canRemove(key) ? 'basis-72' : 'basis-60']">
               <input :id="f.id" :aria-describedby="[f.describedBy, words(key).unit && `${f.id}-unit`].filter(Boolean).join(' ') || undefined" :aria-invalid="f.invalid || undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(key)"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
-                @input="type(key, $event.target.value)" @blur="typing = null" spellcheck="false"
+                :inputmode="isNumber(fields, key) && isWhole(words(key)) ? 'numeric' : undefined" @input="type(key, $event.target.value)" @change="mistakes.leave(fields, key)" @blur="typing = null" spellcheck="false"
                 :class="[fieldClass(f.invalid), isSecret(key, fields[key]) && 'pr-10']" class="placeholder:text-quiet!" />
               <SecretRevealButton v-if="isTyped(key)" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
                 :revealed="isRevealed(key)" :label="settingWords(key)" @toggle="toggle(key)" />
@@ -157,6 +157,7 @@ import { settingLabel as label, settingWords } from '../utils/settingName'
 import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
 import { fieldClass, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { configWords } from '../utils/adminConfigHelp'
+import { isNumber, isWhole, typedNumber } from '../utils/configMistakes'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
 import { COPIED_MS } from '../composables/useMarkdownLinks'
@@ -186,8 +187,10 @@ const emit = defineEmits(['failed'])
 
 // The setting the last save was refused for, { holder, field, message }.
 const refusal = inject('configRefusal', { value: null })
+// What is typed wrong, as the page can tell itself: useConfigMistakes.
+const mistakes = inject('configMistakes', { of: () => '', leave() {}, edit() {} })
 function refused(key) {
-  if (refusal.value?.holder !== props.fields || refusal.value.field !== key) return ''
+  if (refusal.value?.holder !== props.fields || refusal.value.field !== key) return mistakes.of(props.fields, key)
   const { message } = refusal.value
   return message.charAt(0).toUpperCase() + message.slice(1)
 }
@@ -262,7 +265,7 @@ function generate(key) {
 const LISTED_SECRETS = new Set(Object.entries(OWN_LISTS).flatMap(([path, l]) => l.secrets.map((k) => `${path}.${k}`)))
 
 /** A text setting that is a secret, by its name or its list: hidden until revealed. */
-const isSecret = (key, value) => typeof value !== 'number' && (isSecretSetting(key) || LISTED_SECRETS.has(settingPath(key)))
+const isSecret = (key, value) => typeof value !== 'number' && !isNumber(props.fields, key) && (isSecretSetting(key) || LISTED_SECRETS.has(settingPath(key)))
 
 /**
  * A setting's path with no list positions, as CONFIG_HELP and LISTS name it:
@@ -498,7 +501,6 @@ async function upload(key, event) {
 const inputId = (key) => `config-input-${props.path}.${key}`
 
 function inputType(key, value) {
-  if (typeof value === 'number') return 'number'
   return isSecret(key, value) && !isRevealed(key) ? 'password' : 'text'
 }
 
@@ -514,8 +516,10 @@ function shown(key) {
 // The text in the field being typed in, for as long as its value is the one
 // read from it: a 0 on the way from 10 to 20, or the comma before a list's next.
 const typing = shallowRef(null)
+// A number is typed as text: a number field drops what is none, and changes under the wheel.
 function type(key, text) {
-  props.fields[key] = parse(text, props.fields[key], props.original[key])
+  mistakes.edit(props.fields, key)
+  props.fields[key] = isNumber(props.fields, key) ? typedNumber(props.fields, key, text, words(key)) : parse(text, props.fields[key], props.original[key])
   typing.value = { fields: toRaw(props.fields), key, text, value: toRaw(props.fields[key]) }
 }
 
@@ -523,7 +527,6 @@ function type(key, text) {
 function parse(text, was, stored) {
   // Emptied, a secret that is set stays as it is.
   if (text === '' && stored === SECRET_MASK) return SECRET_MASK
-  if (typeof was === 'number') return text === '' ? 0 : Number(text)
   if (Array.isArray(was)) return text.split(',').map((s) => s.trim()).filter(Boolean)
   if (was === null && text === '') return null
   return text

@@ -4,10 +4,12 @@
 
 import { nextTick, provide, ref, watch } from 'vue'
 import { adminConfig } from '../addons'
-import { pathOf } from '../utils/configEntries'
+import { isBlock, pathOf } from '../utils/configEntries'
+import { goToField } from '../utils/forms'
 import { refusedSetting, settingPlace } from '../utils/settingName'
 
-const LISTS = { 'regions.list': { noun: 'region' }, ...adminConfig().lists }
+/** What an entry of each list is called, by the list's path. */
+export const LISTS = { 'regions.list': { noun: 'region' }, ...adminConfig().lists }
 
 /** The objects and lists of the block at path, by the path of each. */
 function holdersOf(block, path, into = new Map()) {
@@ -37,8 +39,22 @@ export function useConfigRefusal(draftOf) {
     if (!key || refusal.value?.path.startsWith(`${key}.`)) refusal.value = null
   }
 
+  /** A refusal of one item of a comma separated list, as one of the list, which has the field: the item is named. */
+  function itemOf(named) {
+    const [, path, i] = /^(.+)\.(\d+)$/.exec(named?.path) ?? []
+    const item = sent.holders.get(path)?.[i]
+    if (typeof item !== 'string') return named
+    return { path, message: named.message.includes(`"${item}"`) ? named.message : `“${item}”: ${named.message}` }
+  }
+
   return {
     forget,
+
+    /** Where the setting marked is now, in the block key: its path, or '' for none. */
+    path: (key) => {
+      const at = refusal.value?.path.startsWith(`${key}.`) && pathOf(refusal.value.holder, draftOf(key), key)
+      return at ? `${at}.${refusal.value.field}` : ''
+    },
 
     /** Called as the block key is sent: an earlier mark goes, and its list may change before the answer. */
     sending(key) {
@@ -49,16 +65,18 @@ export function useConfigRefusal(draftOf) {
     /**
      * Marks the setting the server's error for the block key names, and says it
      * in the page's own words, as "Europe, Name: it must be set."; '' when it
-     * names none. One whose entry is gone meanwhile is said and not marked.
+     * names none. A group or a list of entries it names, and a setting whose
+     * entry is gone meanwhile, are said and not marked.
      */
     mark(error, key) {
-      const named = refusedSetting(error)
+      const named = itemOf(refusedSetting(error))
       const place = named?.path.startsWith(`${key}.`) && settingPlace(named.path, sent.block, LISTS)
       if (!place) return ''
       const steps = named.path.split('.')
       const field = steps.pop()
       const holder = sent.holders.get(steps.join('.'))
-      const at = pathOf(holder, draftOf(key), key)
+      const list = Array.isArray(holder[field]) && LISTS[named.path.replace(/\.\d+(?=\.|$)/g, '')]
+      const at = !isBlock(holder[field]) && !list && pathOf(holder, draftOf(key), key)
       if (at) refusal.value = { ...named, path: `${at}.${field}`, field, holder }
       return `${place}: ${named.message}`
     },
@@ -68,9 +86,7 @@ export function useConfigRefusal(draftOf) {
       if (!refusal.value) return
       const { path } = refusal.value
       await nextTick()
-      const field = document.getElementById(`config-input-${path}`)
-      field?.focus()
-      field?.scrollIntoView?.({ block: 'center' })
+      return goToField(`config-input-${path}`)
     },
   }
 }

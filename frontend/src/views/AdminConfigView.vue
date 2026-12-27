@@ -82,7 +82,7 @@
           </div>
 
           <!-- The license, the cluster and the versions bring what they need: only a block of settings has the panel's own Cancel and Save. -->
-          <SettingsPanel v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
+          <SettingsPanel v-if="current" ref="panel" tabindex="-1" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
             :title="title(current.key)" :name="[HISTORY, CLUSTER].includes(current.key) ? '' : current.key" :help="configWords(current.key).help" :more="configWords(current.key).more" @focusin="moved" @submit="submit">
             <template #intro>
               <!-- An add-on under a license of its own says so before an admin turns it on, and quietly once it is. -->
@@ -138,6 +138,12 @@
               <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
             </template>
             <template v-if="editable" #actions>
+              <!-- What is wrong has a line of its own, above the reason. -->
+              <WrongFields :fields="wrongFields" class="sm:basis-full" />
+              <div v-if="conflict === current.key" class="w-full flex flex-wrap items-center justify-end gap-2">
+                <p role="alert" data-test="config-conflict" :class="[ERROR, ACTIONS_MESSAGE]">Changed meanwhile, by someone else or a restart. Reload shows it, and drops what you changed here.</p>
+                <button type="button" data-test="config-reload" :disabled="busy" @click="reload(current.key)" :class="SECONDARY_BUTTON">Reload</button>
+              </div>
               <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]" class="sm:basis-full">{{ missingRegion }}</p>
               <ConfigReasonField v-if="dirty(current.key)" v-model="reasons[current.key]" />
               <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
@@ -160,26 +166,29 @@
  * The operator's config: one vertical tab per block of the server's config,
  * each a form built from the block as the database holds it.
  */
-import { computed, onMounted, provide, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, provide, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import LoadingState from '../components/LoadingState.vue'
 import AdminConfigFields from '../components/AdminConfigFields.vue'
 import SettingsPanel from '../components/SettingsPanel.vue'
+import WrongFields from '../components/WrongFields.vue'
+import { goToField } from '../utils/forms'
 import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
 import AdminConfigHistory from '../components/AdminConfigHistory.vue'
 import ConfigReasonField from '../components/ConfigReasonField.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
-import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON } from '../utils/formStyles'
+import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { configWords } from '../utils/adminConfigHelp'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { onNextField } from '../utils/focus'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
-import { settingLabel } from '../utils/settingName'
-import { useConfigRefusal } from '../composables/useConfigRefusal'
+import { settingLabel, settingPlace } from '../utils/settingName'
+import { useConfigMistakes } from '../composables/useConfigMistakes'
+import { LISTS, useConfigRefusal } from '../composables/useConfigRefusal'
 import { useLookAgain } from '../composables/useLookAgain'
 import { useServerWait } from '../composables/useServerWait'
 import { useToasts } from '../composables/useToasts'
@@ -233,6 +242,9 @@ const SECRETS = {
   mcpJwtSecret: { name: 'MCP JWT secret', after: 'The agents of a machine start again by themselves once it connects. Start any other agent again, and connect every MCP client again.' },
 }
 
+// How the server begins to say that a save lost to another one.
+const CHANGED_MEANWHILE = 'the config was changed meanwhile'
+
 /** The names a block is known by, where its key does not read as one. */
 const TITLES = {
   cluster: 'Cluster mode', ddos: 'DDoS', mcp: 'MCP', pubsub: 'Pub/Sub', ratelimit: 'Rate limit',
@@ -247,8 +259,6 @@ function licenseMail(addon) {
   const subject = addon.licenseSubject ? `?subject=${encodeURIComponent(addon.licenseSubject)}` : ''
   return `mailto:${addon.licenseEmail}${subject}`
 }
-
-/** What an entry of each list is called, by the list's path. */
 
 const title = (key) => TITLES[key] ?? settingLabel(key)
 
@@ -330,7 +340,9 @@ const savable = computed(() => !busy.value && dirty(current.value.key) && !missi
 
 /** Save, or Enter in a field. */
 function submit() {
-  if (savable.value) save(active.value)
+  if (!savable.value) return
+  if (!mistakes.check()) return save(current.value.key)
+  goToField(wrongFields.value[0].id)
 }
 
 // The web app's address with the config as stored, for the callback URLs
@@ -350,6 +362,35 @@ const dirty = (key) => key !== CLUSTER && key !== HISTORY && JSON.stringify(draf
 const copy = (v) => JSON.parse(JSON.stringify(v))
 
 const refusal = useConfigRefusal((key) => drafts[key])
+const mistakes = useConfigMistakes(() => ({ draft: drafts[current.value.key], stored: stored(current.value.key), key: current.value.key }))
+
+/** The fields to check, for the links in the bar. */
+const wrongFields = computed(() => {
+  const { key } = current.value
+  const paths = [...mistakes.said.value.map((m) => m.path), refusal.path(key)].filter(Boolean)
+  return [...new Set(paths)].map((path) => ({ id: `config-input-${path}`, label: settingPlace(path, drafts[key], LISTS) }))
+})
+
+// The block a save lost to another one, until it is read again.
+const conflict = ref('')
+const panel = ref(null)
+
+/** Reads the block key as it is now. What is changed in another tab stays, against what it was changed from. */
+async function reload(key) {
+  const list = await act(fetchAdminConfigurations)
+  if (!list) return
+  readAddresses(list)
+  const kept = new Map(blocks.value.filter((b) => b.key !== key && dirty(b.key)).map((b) => [b.key, b]))
+  // What waits for a restart, and an add-on's state, are the server's to say, also of a tab that is kept.
+  blocks.value = list.map((b) => kept.has(b.key) ? { ...kept.get(b.key), addon: b.addon, waitsForRestart: b.waitsForRestart } : b)
+  for (const b of list) if (!kept.has(b.key)) drafts[b.key] = copy(b.value)
+  refusal.forget(key)
+  conflict.value = ''
+  dropReasons()
+  await nextTick()
+  // The button went with its message.
+  panel.value.$el.focus()
+}
 
 /**
  * Says where the setting a refused save of the block key named is, and goes to
@@ -357,18 +398,26 @@ const refusal = useConfigRefusal((key) => drafts[key])
  * opened meanwhile.
  */
 async function showRefusal(key) {
+  const here = active.value === key
+  if (error.value.startsWith(CHANGED_MEANWHILE)) {
+    conflict.value = key
+    if (here) error.value = ''
+  }
   const said = refusal.mark(error.value, key)
   if (said) {
-    error.value = `${title(key)}, ${said}`
-    return refusal.goTo()
+    // Said at its field, and in the bar. A group or a list has no field to say it at.
+    const marked = refusal.path(key)
+    error.value = here && marked ? '' : `${title(key)}, ${said}`
+    return marked && refusal.goTo()
   }
-  if (error.value && active.value !== key) error.value = `${title(key)}: ${error.value}`
+  if (error.value && !here) error.value = `${title(key)}: ${error.value}`
 }
 
 function reset(key) {
   drafts[key] = copy(stored(key))
   dropReasons()
   error.value = ''
+  if (conflict.value === key) conflict.value = ''
   refusal.forget(key)
 }
 
@@ -407,6 +456,12 @@ async function loadCluster() {
   }
 }
 
+/** The addresses the server sends with the blocks that decide them. */
+function readAddresses(list) {
+  appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
+  signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
+}
+
 async function load() {
   const [list] = await Promise.all([act(fetchAdminConfigurations), loadCluster()])
   if (!list) {
@@ -416,9 +471,9 @@ async function load() {
   for (const b of list) drafts[b.key] = copy(b.value)
   refusal.forget()
   blocks.value = list
+  conflict.value = ''
+  readAddresses(list)
   dropReasons()
-  appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
-  signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
   // A rollback reads the blocks again, and stays on its tab.
   active.value ||= groups.value[0]?.blocks[0].key ?? ''
 }
@@ -455,6 +510,7 @@ async function save(key) {
   refusal.sending(key)
   const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision))
   if (!saved) return showRefusal(key)
+  if (conflict.value === key) conflict.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
   if (saved.signInUrls) signInUrls.value = saved.signInUrls

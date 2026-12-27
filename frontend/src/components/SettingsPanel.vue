@@ -29,11 +29,18 @@ defineEmits(['submit'])
 const titleId = `settings-${useId()}`
 
 /**
- * Pressing a button or a link of the bar keeps the focus where it is until the click. Leaving a
- * field can show its error, which moves the page, and the click would miss.
+ * Pressing a button or a link keeps the focus where it is until the click. Leaving a
+ * field can show its error, which moves what is below it, and the click would miss.
  */
 function keepFocus(event) {
-  if (event.target.closest('button, a')) event.preventDefault()
+  const button = event.target.closest('button, a')
+  if (button) event.preventDefault()
+  return button
+}
+
+/** Among the settings the button takes the focus with its click, as any button does. */
+function delayFocus(event) {
+  keepFocus(event)?.addEventListener('click', ({ currentTarget }) => currentTarget.focus(), { capture: true, once: true })
 }
 </script>
 
@@ -48,7 +55,7 @@ function keepFocus(event) {
         <HelpText v-if="help" :key="help" data-test="panel-help" class="text-sm/6" :help="help" :more="more" :label="title" />
         <slot name="intro" />
       </header>
-      <div class="@container/settings flex-1 flex flex-col" :class="$slots.actions && 'pb-6'"><slot /></div>
+      <div class="@container/settings flex-1 flex flex-col" :class="$slots.actions && 'pb-6'" @mousedown="delayFocus"><slot /></div>
       <StickyActions v-if="$slots.actions" @mousedown="keepFocus"><slot name="actions" /></StickyActions>
     </component>
   </section>
