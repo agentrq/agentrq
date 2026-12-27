@@ -37,6 +37,7 @@ type recordedState struct {
 	noAnswer   []entity.NoAnswer
 	// endedWaitingWS is the workspace of an ending session with a question.
 	endedWaitingWS string
+	endedQuietWS   string
 	decided        entity.ReconcileSessionsResponse
 	err            error
 	// limits answers MachineSessionLimit; nil is a machine that cannot be
@@ -78,6 +79,9 @@ func (r *recordedState) UpdateSessionState(_ context.Context, req entity.UpdateS
 	r.reqs = append(r.reqs, req)
 	if r.endedWaitingWS != "" && req.QuestionEnded != nil {
 		req.QuestionEnded(r.endedWaitingWS)
+	}
+	if r.endedQuietWS != "" && req.NoAnswerEnded != nil {
+		req.NoAnswerEnded(r.endedQuietWS)
 	}
 	return r.err
 }
@@ -1089,12 +1093,34 @@ func TestASignInsChangesSayTheyAreASignIn(t *testing.T) {
 	}
 }
 
+func TestTheEndOfAQuietSessionIsToldToItsWorkspace(t *testing.T) {
+	var sent []announced
+	rec := &recordedState{endedQuietWS: monoflake.ID(7).String()}
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
+	f, err := wire.ControlFrame(wire.Control{Op: wire.OpSessionState, Body: mustMarshal(t, wire.SessionState{SessionID: 9, State: "killed"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handle(context.Background(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}, f); err != nil {
+		t.Fatal(err)
+	}
+	var told []map[string]any
+	for _, a := range sent {
+		if a.evt.Type == "agent.noAnswer" {
+			told = append(told, a.evt.Payload.(map[string]any))
+		}
+	}
+	if len(told) != 1 || told[0]["workspaceId"] != monoflake.ID(7).String() || told[0]["noAnswerSince"] != (*time.Time)(nil) {
+		t.Errorf("announced %+v", told)
+	}
+}
+
 // What a heartbeat finds of an agent that does not answer, or does again, is
 // told to its workspace's pages; the server's clock dates what it said.
 func TestAHeartbeatTellsWhetherAnAgentAnswers(t *testing.T) {
 	since := time.Now().Add(-time.Hour)
 	var sent []announced
-	rec := &recordedState{noAnswer: []entity.NoAnswer{{WorkspaceID: "w7", Since: &since}, {WorkspaceID: "w8"}}}
+	rec := &recordedState{noAnswer: []entity.NoAnswer{{WorkspaceID: "w7", SessionID: "s9", Since: &since}, {WorkspaceID: "w8"}}}
 	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
 	f, err := wire.ControlFrame(wire.Control{Op: wire.OpHeartbeat, Body: mustMarshal(t, wire.Heartbeat{
 		Activity: []wire.SessionActivity{{SessionID: 9, Quiet: true}},
@@ -1115,7 +1141,7 @@ func TestAHeartbeatTellsWhetherAnAgentAnswers(t *testing.T) {
 			told = append(told, a.evt.Payload.(map[string]any))
 		}
 	}
-	if len(told) != 2 || told[0]["workspaceId"] != "w7" || told[0]["noAnswerSince"] != &since || told[1]["noAnswerSince"] != (*time.Time)(nil) {
+	if len(told) != 2 || told[0]["workspaceId"] != "w7" || told[0]["noAnswerSessionId"] != "s9" || told[0]["noAnswerSince"] != &since || told[1]["noAnswerSince"] != (*time.Time)(nil) {
 		t.Errorf("told %+v", told)
 	}
 }

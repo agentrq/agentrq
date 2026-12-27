@@ -114,6 +114,10 @@ func TestAgentStateOf_Fields(t *testing.T) {
 	if got := agentStateOf(7, a, true, "sonnet", seen); got.Model != "sonnet" {
 		t.Errorf("model = %q, want sonnet", got.Model)
 	}
+	// Nothing is said of an agent that is not there.
+	if got := agentStateOf(7, a, false, "", seen); got.NoAnswerSince != nil {
+		t.Errorf("a disconnected agent does not answer since %v", got.NoAnswerSince)
+	}
 }
 
 // agentConnected was never filled for the supervisor and read false for an

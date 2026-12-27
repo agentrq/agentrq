@@ -87,6 +87,24 @@ func TestNoAnswerIsCountedFromTheServersStart(t *testing.T) {
 	}
 }
 
+// A workspace may run several agents: the longest quiet one is named.
+func TestGetWorkspace_NamesTheLongestQuietAgent(t *testing.T) {
+	env := newTestController(t)
+	upForADay(env)
+	env.repo.EXPECT().GetWorkspace(gomock.Any(), int64(7), testUserID).Return(model.Workspace{ID: 7}, nil)
+	env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return([]model.Session{
+		{ID: 12, WorkspaceID: 7, QuietSince: ago(15 * time.Minute)},
+		{ID: 11, WorkspaceID: 7, QuietSince: ago(40 * time.Minute)},
+		{ID: 10, WorkspaceID: 7, QuietSince: ago(20 * time.Minute)},
+	}, nil)
+	env.repo.EXPECT().LatestOngoingAgentTasks(gomock.Any(), testUserID).Return(map[int64]int64{7: 1}, nil)
+	env.repo.EXPECT().WorkspacesAwaitingAPerson(gomock.Any(), testUserID, []int64{7}).Return(nil, nil)
+	rs, err := env.controller.GetWorkspace(t.Context(), entity.GetWorkspaceRequest{ID: 7, UserID: testUserIDStr})
+	if err != nil || rs.Workspace.NoAnswerSessionID != 11 {
+		t.Errorf("named session %d, %v", rs.Workspace.NoAnswerSessionID, err)
+	}
+}
+
 // The supervisor reads the same beside the state.
 func TestListAgentActivity_SaysWhenAnAgentDoesNotAnswer(t *testing.T) {
 	env := newTestController(t)
@@ -135,6 +153,9 @@ func TestRecordSessionActivity_NamesWhoToTell(t *testing.T) {
 		got[n.WorkspaceID] = n.Since != nil
 	}
 	ws := func(id int64) string { return monoflake.ID(id).String() }
+	if i := slices.IndexFunc(rs.NoAnswer, func(n entity.NoAnswer) bool { return n.WorkspaceID == ws(7) }); i < 0 || rs.NoAnswer[i].SessionID != ws(1) {
+		t.Errorf("named %+v, not the quiet session", rs.NoAnswer)
+	}
 	if len(got) != 3 || !got[ws(7)] || got[ws(8)] || got[ws(6)] || !slices.ContainsFunc(rs.NoAnswer, func(n entity.NoAnswer) bool { return n.WorkspaceID == ws(8) }) {
 		t.Errorf("told %v", got)
 	}
