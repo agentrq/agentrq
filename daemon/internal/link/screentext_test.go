@@ -196,7 +196,10 @@ func TestALaunchsLastScreenOutlivesAReconnect(t *testing.T) {
 	b.dropSocket(t)
 	waitFor(t, func() bool { return len(b.controls(t, wire.OpHello)) > hellos }, "it never reconnected")
 
-	b.send(t, controlFrame(t, wire.OpKillSession, wire.KillSession{SessionID: 7}))
+	// It ends on its own, so the launch alone reports it.
+	if err := h.tty.Close(); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, func() bool {
 		for _, c := range b.controls(t, wire.OpSessionScreen) {
 			var sc wire.SessionScreen
