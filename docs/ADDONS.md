@@ -230,6 +230,20 @@ func init() {
     delete again in a later round. They are deleted as a person deletes one,
     with their messages, files and rows, and nothing else is. Count first, and
     ask for a few at a time.
+  - `EmptyAccount`, which deletes everything an account owns, with its files,
+    and stops its agents, but keeps the account: its sign-in, picture and
+    settings. What other people made in its workspaces belongs to the account
+    and goes too. It deletes all or nothing, may be called again, and cannot
+    be undone. You give it a check, run inside the same transaction before
+    anything goes: lock the row that says the account is still to be emptied
+    (`SELECT ... FOR UPDATE`, or write it) and return an error if it no longer
+    is. An account deleted or not there is `addon.ErrNotFound`, root's an
+    `*addon.Refusal`. On SQLite nothing else is written while it runs, and a
+    write that waits more than 5 seconds fails: empty large accounts when
+    the server is quiet.
+  - `AccountContents`, what `EmptyAccount` would delete now, counted by table
+    name, with `files`. It changes nothing, and counts nothing an add-on
+    keeps.
   - `AgentNames`, the names of the agents changes are put down to, as the
     server names them: one that just connected too, before its row is
     written.
@@ -269,6 +283,10 @@ func init() {
   the account is gone, and runs again for a week after and then monthly, for
   what was written meanwhile. Delete every row the add-on has on the account
   there: the person was told that only an anonymous record stays.
+  `AccountEmptied` follows `Host.EmptyAccount`, inside its change: delete
+  what the add-on keeps that the account owns, and keep who the person is
+  and what they belong to. `AccountDeleted` does not run then, so an add-on
+  with rows of an account's needs both.
   `AccountCreated` follows a sign-up, with the new account.
   `ObjectCreated` follows a new workspace (a fork too), machine, Pano doc,
   skill, event, workflow, hook or hook registration, with its type, id and

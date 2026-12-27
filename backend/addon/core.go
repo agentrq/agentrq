@@ -85,6 +85,12 @@ type Hooks struct {
 	// and again in the days after and monthly, for what a request under way wrote
 	// behind the first: it must find nothing to do then, not fail.
 	AccountDeleted func(tx *gorm.DB, userID int64, at time.Time) error
+	// AccountEmptied deletes what the add-on keeps that the account userID
+	// owns, as Host.EmptyAccount empties it at at. The account stays, so keep
+	// what says who the person is and what they belong to, such as their
+	// memberships. It runs once the account's workspaces, docs and other rows
+	// are gone, and must find nothing to do when run again.
+	AccountEmptied func(tx *gorm.DB, userID int64, at time.Time) error
 }
 
 // Task is a task as a hook and Host.CreateTask give it.

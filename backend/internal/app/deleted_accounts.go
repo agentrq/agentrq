@@ -100,3 +100,29 @@ func closeAccount(
 		terminals.CloseAccount(userID)
 	}
 }
+
+// closeEmptied closes what this instance holds open for an account just
+// emptied, as closeAccount does, but: its workspaces are deleted, so what an
+// agent waits on there is answered no, and its pages stay open to hear of it,
+// as its person is still signed in.
+func closeEmptied(
+	acp interface {
+		CloseAccount(userID, reason string) int
+	},
+	mcps interface {
+		Delete(workspaceID int64)
+		RemoveAccount(userID string) int
+	},
+	browsers, terminals interface{ CloseOpen(userID int64) },
+) func(userID int64, workspaceIDs []int64) {
+	return func(userID int64, workspaceIDs []int64) {
+		id := monoflake.ID(userID).String()
+		acp.CloseAccount(id, "the account was emptied")
+		for _, w := range workspaceIDs {
+			mcps.Delete(w)
+		}
+		mcps.RemoveAccount(id)
+		browsers.CloseOpen(userID)
+		terminals.CloseOpen(userID)
+	}
+}
