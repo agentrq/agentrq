@@ -28,13 +28,11 @@ test('the New task shortcut asks which workspace', async ({ page, workspace }) =
 })
 
 test('broken on purpose: this title is not the page\'s', async ({ page }) => {
-  await signIn(page)
   await page.goto('/')
   await expect(page).toHaveTitle('No such title')
 })
 
 test('flaky on purpose: passes only the second time', async ({ page }, testInfo) => {
-  await signIn(page)
   await page.goto('/')
   expect(testInfo.retry, 'the try').toBe(1)
 })
