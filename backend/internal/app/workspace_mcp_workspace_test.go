@@ -21,8 +21,13 @@ func TestWorkspaceMCP_Workspace(t *testing.T) {
 	// one in a status they leave out.
 	for status, n := range map[string]int{"notstarted": 1, "ongoing": 1, "completed": 2, "rejected": 1, "blocked": 1, "cron": 1} {
 		for range n {
-			id := monoflake.ID(env.create(t, map[string]any{"title": status, "body": "Counted"})).String()
-			if status != "notstarted" {
+			task := map[string]any{"title": status, "body": "Counted"}
+			// A task is scheduled when it is made, never by its status.
+			if status == "cron" {
+				task["cronSchedule"] = "0 9 * * *"
+			}
+			id := monoflake.ID(env.create(t, task)).String()
+			if status != "notstarted" && status != "cron" {
 				if text, refused := env.agent.tool("task", "updateStatus", map[string]any{"taskId": id, "status": status}); refused {
 					t.Fatal(text)
 				}
@@ -114,8 +119,8 @@ func TestWorkspaceMCP_Memory(t *testing.T) {
 	}
 }
 
-// An archived workspace's agent reads its tasks but changes none of them;
-// its memory is not held back.
+// An archived workspace's agent reads its tasks and memory, and changes
+// neither.
 func TestWorkspaceMCP_ArchivedWorkspace(t *testing.T) {
 	archived := time.Now()
 	env := newPinEnv(t, "claude-code", func(w *model.Workspace) { w.ArchivedAt = &archived })
@@ -147,8 +152,11 @@ func TestWorkspaceMCP_ArchivedWorkspace(t *testing.T) {
 	if text, refused := env.agent.tool("task", "get", map[string]any{"taskId": id}); text != "Task details:\nID: "+id+"\nStatus: notstarted\nDetails: Left as it was" || refused {
 		t.Errorf("get answered %q (refused: %v)", text, refused)
 	}
-	if text, refused := env.agent.tool("memory", "save", map[string]any{"name": "notes.md", "content": "Kept"}); text != `Saved "notes.md" (4 bytes), now at version 1.` || refused {
+	if text, refused := env.agent.tool("memory", "save", map[string]any{"name": "notes.md", "content": "Kept"}); text != `failed to save memory "notes.md": workspace is archived and read-only` || !refused {
 		t.Errorf("memory save answered %q (refused: %v)", text, refused)
+	}
+	if text, refused := env.agent.tool("memory", "load", map[string]any{"name": "notes.md"}); refused {
+		t.Errorf("memory load answered %q (refused)", text)
 	}
 }
 

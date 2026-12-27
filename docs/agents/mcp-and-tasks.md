@@ -133,6 +133,11 @@ request asked after that is still put to the person: a session's task is partly
 a guess, and agents go on working after completing one. An answer for a deleted
 task is refused, one deleted by another server included (`settleFromCard`).
 
+**An archived workspace is read-only for its agent too**: ask `ps.writable`
+before writing a question, a permission card, a memory or an approval, and
+before any auto-allow. Refusing a permission request writes nothing and says no
+person denied it; a person may still deny or dismiss what was waiting.
+
 **Waiting questions close the same way**, as `cancel` with `taskClosed`, and the
 waiting `elicit` is answered then, with a `reason`: without one an agent takes it
 for a person who did not answer, and reopens the task. The card's write refuses
@@ -286,7 +291,10 @@ written since it was due is not made up.
 ## CRUD task controller (`backend/internal/controller/crud/task.go`)
 
 - Cron validation also lives here for the REST API path (same rules).
-- `isValidTaskStatus` — valid statuses: `notstarted`, `ongoing`, `completed`, `rejected`, `cron`, `blocked`.
+- `agenttask.CheckStatusChange` is the one status rule, the web's and the
+  agent's: only `notstarted`, `ongoing`, `completed`, `rejected`, `cron` and
+  `blocked`, in any case, and a scheduled task stays `cron`. It returns the
+  status to store: compare that, never what was sent.
 - **A blank title becomes `Untitled` here**, for the web form, whose browser then
   names it. Every other caller — both MCP servers, WebMCP, Slack — must refuse a
   blank title itself before calling `CreateTask`, or agents get `Untitled` tasks.

@@ -1159,7 +1159,8 @@ func (h *handler) respondToElicitation() fiber.Handler {
 		}
 
 		if err := srv.RespondToElicitation(rq.RequestID, rq.Action, rq.Content); err != nil {
-			if errors.Is(err, mcpctrl.ErrAnsweredBefore) { // not closed here: its card says how it ended
+			// Neither held for the agent nor closing the question.
+			if errors.Is(err, mcpctrl.ErrArchivedAnswer) || errors.Is(err, mcpctrl.ErrAnsweredBefore) {
 				return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
 			var refusal entity.AnswerRefusal

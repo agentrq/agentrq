@@ -149,7 +149,16 @@ func (ps *WorkspaceServer) stoppedSince(ctx context.Context, v *unheardVerdict, 
 const (
 	taskStopped = "stopped"
 	taskUnread  = "not readable"
+	// taskArchived is no close of the task either: its workspace was archived.
+	taskArchived = "in an archived workspace"
 )
+
+// archivedSince reports whether an allow for call, nil for the answer to a
+// question, no longer counts as its workspace is archived. This server's own
+// reading goes on there.
+func (ps *WorkspaceServer) archivedSince(ctx context.Context, call *permissionCall) bool {
+	return ps.writable(ctx) != nil && (call == nil || !ps.ownReading(call.p))
+}
 
 // keepUnheard lists an answer until the agent has it.
 func (ps *WorkspaceServer) keepUnheard(v *unheardVerdict) {
@@ -220,7 +229,8 @@ func (ps *WorkspaceServer) tellUnheard(ctx context.Context, sessID string) {
 
 // answerNow is an unheard answer as it stands, for an agent of any kind: one
 // counts only while its task is open, so it is a no once the task was closed,
-// reopened since or not, stopped, deleted or moved away. False when it is to be
+// reopened since or not, stopped, deleted or moved away, or in an archived
+// workspace. False when it is to be
 // told no more. With an error its task cannot be read, and nothing is to be
 // told yet.
 func (ps *WorkspaceServer) answerNow(ctx context.Context, v *unheardVerdict) (string, bool, error) {
@@ -228,7 +238,9 @@ func (ps *WorkspaceServer) answerNow(ctx context.Context, v *unheardVerdict) (st
 	allowed := permits(v.behavior)
 	ps.confirmingMu.Unlock()
 	refused, why := false, ""
-	if allowed && v.taskID != 0 {
+	if allowed && ps.archivedSince(ctx, v.call) {
+		refused, why = true, taskArchived
+	} else if allowed && v.taskID != 0 {
 		t, err := ps.getTask(ctx, v.taskID)
 		refused = err != nil || v.closedIn(t)
 		if posted := cardTime(t, v.cardID); !refused && (v.cardID == 0 || !posted.IsZero()) {
