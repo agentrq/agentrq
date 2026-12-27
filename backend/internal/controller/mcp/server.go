@@ -1235,17 +1235,15 @@ func (ps *WorkspaceServer) pingSessions(ttl, timeout time.Duration) {
 			defer recovery.Log("mcp: pinging a session")
 			stream := sess.PushStream()
 			if err := sess.Reach(context.Background(), timeout); err != nil {
-				if sess.PushStream() != stream {
-					return // the client is back on another
-				}
 				errStr := err.Error()
 				// Treat timeout, stream closed, or already closed as reasons to evict
 				if errors.Is(err, context.DeadlineExceeded) ||
 					strings.Contains(errStr, "stream not connected") ||
 					strings.Contains(errStr, "already closed") {
-					zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP session unhealthy; evicting from registry")
-					_ = sess.Close()
-				} else {
+					if sess.CloseUnlessBack(stream) {
+						zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP session unhealthy; evicted from registry")
+					}
+				} else if sess.PushStream() == stream {
 					zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP ping error")
 				}
 			}

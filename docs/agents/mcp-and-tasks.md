@@ -82,6 +82,8 @@ The minute ping closes a session it cannot reach, except one whose client
 never opened a push stream: a ping cannot reach that client at all, and a
 client that only POSTs (Antigravity) took the 404 as final. Such a session
 goes after 24 h with no request, the longest idle first past 100 a workspace.
+It closes with `CloseUnlessBack`, never a look and then `Close`: a client that
+is back waits for the same ping, and gets its new stream just as that fails.
 
 **A permission answer belongs to a card, never to a request id**: agents use an
 id again. Each request is a `permissionCall` with a lock of its own; asking,
