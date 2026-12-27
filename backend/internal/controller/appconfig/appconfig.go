@@ -843,7 +843,7 @@ func (c *controller) decrypt(rows []model.AppConfiguration) (map[string][]byte, 
 			if c.other != "" {
 				tried += " or the second key"
 			}
-			return nil, fmt.Errorf("config %s: cannot decrypt it with %s: %w: it was encrypted with another key. If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back, or empty it if there was none. If a backup from before a key change was restored, keep the new key, put a comma and the backup's key after it, start the server and run agentrq rekey", r.ConfigKey, tried, err)
+			return nil, fmt.Errorf("config %s: cannot decrypt it with %s: %w: it was encrypted with another key. If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back, or empty it if there was none. If the key is being changed, or a backup from before a change was restored, keep the new key, put a comma and the old or the backup's key after it, start the server and run agentrq rekey", r.ConfigKey, tried, err)
 		}
 		block, err := decodeObject([]byte(plain))
 		if err != nil {

@@ -273,7 +273,7 @@ func TestLoadErrors(t *testing.T) {
 			"cannot decrypt it with auth.secretsEncryptionKey",
 			"was encrypted with another key",
 			"If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back, or empty it if there was none",
-			"keep the new key, put a comma and the backup's key after it, start the server and run agentrq rekey",
+			"keep the new key, put a comma and the old or the backup's key after it, start the server and run agentrq rekey",
 		} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("Load does not say %q: %v", want, err)

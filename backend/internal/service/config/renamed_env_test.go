@@ -51,7 +51,7 @@ func TestRenamedEnv(t *testing.T) {
 			}
 			svc, err := NewFS(fsys)
 			if tc.conflict {
-				if !errors.Is(err, ErrRenamedEnvConflict) || strings.Contains(err.Error(), "-secret") || !strings.Contains(err.Error(), oldName) {
+				if !errors.Is(err, ErrRenamedEnvConflict) || strings.Contains(err.Error(), "-secret") || !strings.Contains(err.Error(), "remove "+oldName+",") || !strings.Contains(err.Error(), "alone or as one of two") {
 					t.Fatalf("NewFS: %v", err)
 				}
 				return
@@ -64,5 +64,15 @@ func TestRenamedEnv(t *testing.T) {
 				t.Fatalf("key = %q, want %q (%v)", auth.Key, tc.want, err)
 			}
 		})
+	}
+}
+
+// The refusal says which variable to remove, for one that is not the key too.
+func TestRenamedEnvConflictSaysWhatToRemove(t *testing.T) {
+	t.Setenv("AGENTRQ_NODE_ID", "4711")
+	t.Setenv("MONOFLAKE_NODE", "4712")
+	err := checkRenamedEnv()
+	if !errors.Is(err, ErrRenamedEnvConflict) || !strings.Contains(err.Error(), "remove MONOFLAKE_NODE,") || strings.Contains(err.Error(), "471") || strings.Contains(err.Error(), "one of two") {
+		t.Errorf("checkRenamedEnv: %v", err)
 	}
 }
