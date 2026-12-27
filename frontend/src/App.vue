@@ -1441,13 +1441,14 @@ const loadUser = async () => {
     // Signed out while it was read.
     if (epoch !== personEpoch()) return
     user.value = read
-    // Only now that somebody is known to be signed in, and side by side. A
-    // locked server refuses every one of these.
-    if (read && !read.license?.locked) loadShell()
+    // A locked server refuses everything that follows.
+    if (read?.license?.locked) return
     // The database is named for the signed-in user, so it cannot be opened
     // before we know who that is. Failing to open one is not an error worth
     // showing: the app reads from the network either way.
     if (user.value?.id) {
+      // Only now that somebody is known to be signed in, and side by side.
+      loadShell()
       partsOn.value.forEach((p) => p.signedIn?.())
       loadTimeFormat()
       // Bare text the add-ons that are on recognise, such as an issue key, links to its page.

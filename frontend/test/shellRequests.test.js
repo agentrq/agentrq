@@ -95,9 +95,6 @@ async function settle() {
 }
 const openStreams = () => streams.filter((s) => !s.closed)
 const count = (name) => server.log.filter((entry) => entry === name).length
-/** What a signed-in person's shell loads, beyond the user. */
-const SHELL = ['workspaces', 'acp-registry/agents', 'events/stream', 'account/settings', 'tasks/overview']
-
 async function open(path, { platform = 'web' } = {}) {
   vi.resetModules()
   const { createAgentRQApp } = await import('../src/app')
@@ -280,13 +277,14 @@ describe('signed in', () => {
     expect(server.log).toEqual(['auth/config'])
   })
 
-  it.each(SHELL.slice(0, 3))('loads no %s where the license is locked', async (load) => {
+  it('asks for nothing but the user where the license is locked', async () => {
     server.user = { ...USER, license: { locked: true, message: 'locked' } }
 
     await open('/settings')
 
     expect(router.currentRoute.value.path).toBe('/license-locked')
-    expect(count(load)).toBe(0)
+    expect(server.log).toEqual(['auth/user'])
+    expect(rooms.signedIn).not.toHaveBeenCalled()
   })
 
   it.each([
