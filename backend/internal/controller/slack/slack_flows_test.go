@@ -73,6 +73,8 @@ type fakeSlack struct {
 	orgTeams     []string
 	orgTeamsErr  error
 	sideAsked    []string
+	checked      []string // the channels a new token was checked against
+	checkErr     error
 	ephemerals   []string
 	ephemeralErr error
 
@@ -91,6 +93,26 @@ type fakeSlack struct {
 	fileErrs map[string]error
 	// stuck are the addresses whose download lasts until its time runs out.
 	stuck map[string]bool
+	// onInfo runs as FileInfo is asked.
+	onInfo func()
+
+	// infos answers FileInfo by id; an id not there is infoErr's, or unknown.
+	infos     map[string]slacksvc.File
+	infoErr   error
+	infoAsked []string
+}
+
+func (f *fakeSlack) FileInfo(_ context.Context, token, fileID string) (slacksvc.File, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.infoAsked = append(f.infoAsked, token+" "+fileID)
+	if f.onInfo != nil {
+		f.onInfo()
+	}
+	if info, ok := f.infos[fileID]; ok {
+		return info, nil
+	}
+	return slacksvc.File{}, cmp.Or(f.infoErr, errors.New("file_not_found"))
 }
 
 func (f *fakeSlack) DownloadFile(ctx context.Context, token, fileURL string, maxBytes int64) ([]byte, error) {
@@ -169,6 +191,16 @@ func (f *fakeSlack) RevokeToken(_ context.Context, token string) error {
 	defer f.mu.Unlock()
 	f.ended = append(f.ended, token)
 	return nil
+}
+
+func (f *fakeSlack) CheckChannel(ctx context.Context, _, channelID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("a call to Slack with no deadline")
+	}
+	f.checked = append(f.checked, channelID)
+	return f.checkErr
 }
 
 func (f *fakeSlack) OrganisationTeams(context.Context, string) ([]string, error) {
@@ -316,7 +348,7 @@ func undecryptableLink(workspaceID int64) model.SlackWorkspaceLink {
 	return model.SlackWorkspaceLink{WorkspaceID: workspaceID, AccessToken: "not-hex", TokenNonce: "nope", SlackChannelID: "C1"}
 }
 
-var errNotFound = errors.New("record not found")
+var errNotFound = base.ErrNotFound
 
 // ─── OnWorkspaceCreated / OnTaskCreated ────────────────────────────────────────
 
@@ -706,6 +738,7 @@ func TestOnMessageUpdatedNeedsAUsableLink(t *testing.T) {
 	t.Run("no link", func(t *testing.T) {
 		f := newFlowFixture(t)
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(model.SlackWorkspaceLink{}, errNotFound)
+		f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return(nil, nil)
 		if err := f.controller().OnMessageUpdated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
 			t.Fatalf("err = %v", err)
 		}
@@ -891,7 +924,7 @@ func TestGetWorkspaceSlackConfig(t *testing.T) {
 		wantState := "state=slack.u7." + monoflake.ID(42).String()
 		if !strings.HasPrefix(cfg.AuthURL, "https://slack.com/oauth/v2/authorize?client_id=client-id&") ||
 			!strings.Contains(cfg.AuthURL, "redirect_uri=https%3A%2F%2Fapp.agentrq.com%2Fslack%2Foauth%2Fcallback") ||
-			!strings.HasSuffix(cfg.AuthURL, wantState) {
+			!strings.HasSuffix(cfg.AuthURL, wantState+"&team=T1") {
 			t.Errorf("AuthURL = %q", cfg.AuthURL)
 		}
 	})
@@ -943,7 +976,7 @@ func TestConnectWorkspaceFailures(t *testing.T) {
 		{"link cannot be saved", func(f *flowFixture) {
 			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
 			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T1"), nil)
-			f.repo.EXPECT().UpsertSlackWorkspaceLink(gomock.Any(), gomock.Any()).Return(errors.New("database unavailable"))
+			f.repo.EXPECT().ReplaceSlackWorkspaceLink(gomock.Any(), gomock.Any(), gomock.Any()).Return(false, errors.New("database unavailable"))
 		}, "failed to save workspace link"},
 		{"the new channel cannot be claimed", func(f *flowFixture) {
 			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
@@ -958,7 +991,7 @@ func TestConnectWorkspaceFailures(t *testing.T) {
 		{"the moved link's channel cannot be claimed", func(f *flowFixture) {
 			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
 			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T0"), nil)
-			f.repo.EXPECT().ClaimSlackWorkspaceLink(gomock.Any(), gomock.Any()).Return(false, errors.New("database unavailable"))
+			f.repo.EXPECT().ReplaceSlackWorkspaceLink(gomock.Any(), gomock.Any(), gomock.Any()).Return(false, errors.New("database unavailable"))
 		}, "failed to save workspace link: database unavailable"},
 	}
 	for _, tt := range tests {
@@ -1040,8 +1073,8 @@ func TestConnectWorkspaceKeepsAnAssignedChannel(t *testing.T) {
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
 	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T1"), nil)
 	var saved model.SlackWorkspaceLink
-	f.repo.EXPECT().UpsertSlackWorkspaceLink(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, l model.SlackWorkspaceLink) error { saved = l; return nil })
+	f.repo.EXPECT().ReplaceSlackWorkspaceLink(gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, l, _ model.SlackWorkspaceLink) (bool, error) { saved = l; return true, nil })
 
 	if err := f.controller().ConnectWorkspace(context.Background(), connect42); err != nil {
 		t.Fatalf("ConnectWorkspace: %v", err)
@@ -1405,7 +1438,7 @@ func TestHandleTaskApprovalNeedsUsableCredentials(t *testing.T) {
 		linkErr error
 		wantErr string
 	}{
-		{"no link", model.SlackWorkspaceLink{}, errNotFound, "slack workspace credentials not found: record not found"},
+		{"no link", model.SlackWorkspaceLink{}, errNotFound, "slack workspace credentials not found: not found"},
 		{"link without a token", model.SlackWorkspaceLink{WorkspaceID: 42, SlackChannelID: "C1"}, nil, "slack workspace credentials not found: the link has no bot token"},
 		{"undecryptable token", undecryptableLink(42), nil, "slack decryption failed"},
 	}
@@ -1970,7 +2003,7 @@ func TestStartDoesNothingWhenSlackIsDisabled(t *testing.T) {
 
 func TestStartFailsWhenItCannotSubscribe(t *testing.T) {
 	f := newFlowFixture(t)
-	f.pubsub.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD}).Return(nil, errors.New("closed"))
+	f.pubsub.EXPECT().Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Tells: 1}).Return(nil, errors.New("closed"))
 	if err := f.controller().Start(context.Background()); err == nil {
 		t.Fatal("expected an error")
 	}

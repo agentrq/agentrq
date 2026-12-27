@@ -875,6 +875,9 @@ type (
 		WorkspaceID    int64  `gorm:"index"`
 		SlackChannelID string `gorm:"type:varchar(32)"`
 		ThreadTS       string `gorm:"type:varchar(32)"` // Slack message ts that anchors the thread
+		// FilesNoticeSent is that the thread was told, once, that files need
+		// Slack connected again.
+		FilesNoticeSent bool `gorm:"not null;default:false"`
 	}
 )
 
