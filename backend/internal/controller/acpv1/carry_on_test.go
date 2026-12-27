@@ -226,10 +226,11 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 		a.quiet()
 	})
 
-	t.Run("one that could not be read or counted is looked at again", func(t *testing.T) {
+	t.Run("one that could not be read or counted, or is still held, is looked at again", func(t *testing.T) {
 		for name, c := range map[string]struct{ fail, mend func(r *recorder) }{
-			"not read":    {func(r *recorder) { r.cutErr = errors.New("database unavailable") }, func(r *recorder) { r.cutErr = nil }},
-			"not counted": {func(r *recorder) { r.taken = true }, func(r *recorder) { r.taken = false }},
+			"not read":                    {func(r *recorder) { r.cutErr = errors.New("database unavailable") }, func(r *recorder) { r.cutErr = nil }},
+			"held by a link that is gone": {func(r *recorder) { r.cutHeld = true }, func(r *recorder) { r.cutHeld = false }},
+			"not counted":                 {func(r *recorder) { r.taken = true }, func(r *recorder) { r.taken = false }},
 		} {
 			t.Run(name, func(t *testing.T) {
 				shrink(t, &carryOnLook, 50*time.Millisecond)

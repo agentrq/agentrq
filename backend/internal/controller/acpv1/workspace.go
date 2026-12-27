@@ -110,7 +110,9 @@ type Workspace interface {
 	AgentReadsMessages(taskID int64, ids []int64)
 	// WrittenSince is what the person wrote in the task between two times.
 	WrittenSince(ctx context.Context, taskID int64, after, until time.Time) ([]agentlink.Message, error)
-	CutAgentTurns(ctx context.Context, linkID, agent string) ([]agentlink.CutTurn, error)
+	// CutAgentTurns lists the turns cut off for linkID to carry on; held tells
+	// of others that another link still holds, a dead one in its grace window say.
+	CutAgentTurns(ctx context.Context, linkID, agent string) (cut []agentlink.CutTurn, held bool, err error)
 	// StartCarryOn counts a carry-on of a cut turn, false when it is not to
 	// be run: the turn has ended, or another link or server took it.
 	StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) bool

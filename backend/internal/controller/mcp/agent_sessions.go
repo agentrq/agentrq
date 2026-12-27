@@ -120,24 +120,27 @@ func (ps *WorkspaceServer) MarkAgentTurn(ctx context.Context, taskID int64, at t
 // CutAgentTurns lists the ongoing tasks whose turn on agent's sessions was cut
 // off before it could end, for the link linkID to carry on with. A task
 // another attached link holds is still running there, not cut: a second
-// gateway, or the old connection in its grace window, keeps it.
-func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent string) ([]agentlink.CutTurn, error) {
+// gateway, or the old connection in its grace window, keeps it. held tells of
+// such a task, which may still become this link's.
+func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent string) (cut []agentlink.CutTurn, held bool, err error) {
 	if ps.agentSessions == nil {
-		return nil, nil
+		return nil, false, nil
 	}
-	cut, err := ps.agentSessions.CutTurns(ctx, agent)
+	cut, err = ps.agentSessions.CutTurns(ctx, agent)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("could not list the agent's cut turns")
 	}
 	links := ps.agentLinks()
-	return slices.DeleteFunc(cut, func(t agentlink.CutTurn) bool {
+	cut = slices.DeleteFunc(cut, func(t agentlink.CutTurn) bool {
 		for _, l := range links {
 			if owns, _ := l.Dispatch(t.TaskID); owns && l.ID() != linkID {
+				held = true
 				return true
 			}
 		}
 		return false
-	}), err
+	})
+	return cut, held, err
 }
 
 // waitsToCarryOn is whether an attached agent is to carry the task's cut turn
@@ -151,7 +154,7 @@ func (ps *WorkspaceServer) waitsToCarryOn(ctx context.Context, taskID int64) boo
 		if info == nil || info.Name == "" {
 			continue
 		}
-		cut, _ := ps.CutAgentTurns(ctx, l.ID(), info.Name)
+		cut, _, _ := ps.CutAgentTurns(ctx, l.ID(), info.Name)
 		if slices.ContainsFunc(cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID }) {
 			return true
 		}

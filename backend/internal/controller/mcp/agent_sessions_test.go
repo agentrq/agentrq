@@ -231,7 +231,7 @@ func TestAgentTurnMarks(t *testing.T) {
 	t.Run("with no store, nothing is marked and nothing was cut", func(t *testing.T) {
 		ps := &WorkspaceServer{}
 		ps.MarkAgentTurn(ctx, 1, time.Now())
-		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
+		if ids, _, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
 		if ps.StartCarryOn(ctx, agentlink.CutTurn{TaskID: 1}, time.Now()) {
@@ -270,7 +270,7 @@ func TestAgentTurnMarks(t *testing.T) {
 		if !slices.Equal(store.turns, []string{"1|true", "1|false"}) {
 			t.Fatalf("marked %q, want started then ended", store.turns)
 		}
-		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); !slices.Equal(ids, cutTasks(7, 9)) || store.asked != "claude-acp" {
+		if ids, _, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); !slices.Equal(ids, cutTasks(7, 9)) || store.asked != "claude-acp" {
 			t.Fatalf("CutAgentTurns = %v for %q, want [7 9] for claude-acp", ids, store.asked)
 		}
 	})
@@ -280,7 +280,7 @@ func TestAgentTurnMarks(t *testing.T) {
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
 		ps.MarkAgentTurn(ctx, 1, time.Now())
-		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); len(ids) != 0 {
+		if ids, _, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); len(ids) != 0 {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
 	})
@@ -294,8 +294,13 @@ func TestCutAgentTurnsSkipsOtherLinksTasks(t *testing.T) {
 	other, asking := &fakeLink{id: "acp1:OLD", owns: map[int64]bool{9: true}}, &fakeLink{id: "acp1:NEW", owns: map[int64]bool{11: true}}
 	ps.AttachAgentLink(other)
 	ps.AttachAgentLink(asking)
-	if ids, _ := ps.CutAgentTurns(context.Background(), "acp1:NEW", "claude-acp"); !slices.Equal(ids, cutTasks(7, 11)) {
-		t.Fatalf("CutAgentTurns = %v, want [7 11]: 9 runs on the other link", ids)
+	if ids, held, _ := ps.CutAgentTurns(context.Background(), "acp1:NEW", "claude-acp"); !slices.Equal(ids, cutTasks(7, 11)) || !held {
+		t.Fatalf("CutAgentTurns = %v, held %v, want [7 11], true: 9 runs on the other link", ids, held)
+	}
+	ps.DetachAgentLink(context.Background(), other.id)
+	ps.SetAgentSessions(&fakeSessions{cut: cutTasks(7, 9, 11)})
+	if ids, held, _ := ps.CutAgentTurns(context.Background(), "acp1:NEW", "claude-acp"); !slices.Equal(ids, cutTasks(7, 9, 11)) || held {
+		t.Fatalf("CutAgentTurns = %v, held %v, want [7 9 11], false: the other link is gone", ids, held)
 	}
 }
 
