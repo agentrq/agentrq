@@ -39,6 +39,7 @@ import (
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
+	"github.com/agentrq/agentrq/backend/internal/controller/terminaltext"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -81,7 +82,10 @@ type (
 		// process holding it can do that — the database change alone leaves a
 		// connected daemon running until it next tries to authenticate.
 		MachineRegistry *machinectrl.Registry
-		EventBus        *eventbus.Bus
+		// TerminalTexts is what agents' terminals showed, as held here; nil
+		// holds none.
+		TerminalTexts *terminaltext.Store
+		EventBus      *eventbus.Bus
 		// ForkMerger merges a fork back, stopping its agent first; CoreMCP
 		// shares it.
 		ForkMerger forkMerger
@@ -172,6 +176,7 @@ type (
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller
 		machineRegistry  *machinectrl.Registry
+		terminalTexts    terminalReader
 		acpLookups       *machinectrl.LookupCache
 		acpRegistry      acpregistry.Controller
 		bus              *eventbus.Bus
@@ -235,6 +240,7 @@ func New(p Params) (Handler, error) {
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterStatus:    p.ClusterStatus,
 		machineRegistry:  p.MachineRegistry,
+		terminalTexts:    p.TerminalTexts,
 		acpLookups:       machinectrl.NewLookupCache(machinectrl.LookupCacheTTL),
 		acpRegistry:      acpregistry.New(acpregistry.URL, http.DefaultClient, mapper.FromAcpRegistryAgentsEntityToHTTPResponse),
 		bus:              p.EventBus,
@@ -616,8 +622,13 @@ func (h *handler) logout() fiber.Handler {
 	}
 }
 
-// licenseNotice is what every user is told of a licensed edition whose key
-// does not hold; nil when there is nothing to tell.
+// overLimitMessage is what every user is told of a server with more accounts
+// than its license allows: no numbers and no names, which are the admin's.
+const overLimitMessage = "This server has more people than its license allows. Ask the server's admin."
+
+// licenseNotice is what every user is told of a licensed edition: that its
+// key does not hold, or else that it has more accounts than the key allows.
+// Nil when there is nothing to tell.
 func (h *handler) licenseNotice(c fiber.Ctx) *view.LicenseNotice {
 	if h.license == nil {
 		return nil
@@ -625,8 +636,18 @@ func (h *handler) licenseNotice(c fiber.Ctx) *view.LicenseNotice {
 	ctx, cancel := newContext(c)
 	defer cancel()
 	st := h.license.State(ctx)
-	if !st.Edition.Licensed() || st.Status == license.StatusOK {
+	if !st.Edition.Licensed() {
 		return nil
+	}
+	if st.Status == license.StatusOK {
+		seats, err := h.crud.LicenseSeats(ctx, false)
+		if err != nil {
+			zlog.Warn().Err(err).Msg("[license] failed to count the accounts")
+		}
+		if !seats.Over() {
+			return nil
+		}
+		return &view.LicenseNotice{Message: overLimitMessage}
 	}
 	n := &view.LicenseNotice{Locked: st.Locked, Message: licenselock.Message(st)}
 	if !st.Locked && !st.GraceEnds.IsZero() {
@@ -892,6 +913,7 @@ func (h *handler) registerWorkspaceRoutes() error {
 	r.Post("/:id/unarchive", h.unarchiveWorkspace()).Name("workspace:unarchive")
 	r.Post("/:id/reset-id", h.resetWorkspaceID()).Name("workspace_id:reset")
 	r.Get("/:id/stats", h.getWorkspaceStats()).Name("workspace_stats:read")
+	r.Get("/:id/terminal-text", h.getTerminalText()).Name("workspace_terminal_text:read")
 	r.Get("/:id/stats/latency", h.getTaskLatencyStats(true)).Name("workspace_stats_latency:read")
 	r.Get("/:id/memories", h.listWorkspaceMemories()).Name("workspace_memory:list")
 	r.Get("/:id/memories/:name", h.getWorkspaceMemory()).Name("workspace_memory:read")

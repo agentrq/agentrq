@@ -24,11 +24,15 @@ type (
 		LocksAt *time.Time `json:"locksAt,omitempty"`
 		// Key is what the key grants, when it is genuine.
 		Key *LicenseKey `json:"key,omitempty"`
+		// Accounts is how many accounts there are, when the key in force
+		// sets the most there may be (key.maxUsers).
+		Accounts *int64 `json:"accounts,omitempty"`
 	}
 
-	// LicenseNotice is what every user is told of a licensed edition whose
-	// key does not hold: through an expired key's grace, LocksAt says when
-	// the server locks; once Locked, everything but sign-in is refused.
+	// LicenseNotice is what every user is told of a licensed edition: that
+	// its key does not hold, or else that the server has more accounts than
+	// the key allows. Through an expired key's grace, LocksAt says when the
+	// server locks; once Locked, everything but sign-in is refused.
 	LicenseNotice struct {
 		Locked  bool       `json:"locked"`
 		Message string     `json:"message"`

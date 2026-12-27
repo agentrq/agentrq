@@ -44,6 +44,7 @@ type WorkspaceServer struct {
 	forks        ForkMerger
 	launcher     AgentLauncher
 	agents       AgentPresence
+	terminals    TerminalTexts
 	notifier     TaskNotifier
 	servers      WorkspaceServers
 	baseURL      string
@@ -618,6 +619,7 @@ func (s *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 	s.fillAgent(&res.Workspace, activity, time.Now())
+	res.Workspace.Agent.Terminal = s.agentTerminal(ctx, userID, res.Workspace.ID, 0, true)
 
 	b := apiMapper.FromGetWorkspaceResponseEntityToMCPResponse(res, s.workspaceMCPURL)
 	return textResponse(string(b)), nil, nil

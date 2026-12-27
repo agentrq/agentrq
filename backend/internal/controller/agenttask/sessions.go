@@ -187,7 +187,7 @@ func (s Sessions) TurnCalls(ctx context.Context, t agentlink.CutTurn) (map[strin
 // StartCarryOn counts a carry-on of the cut turn t, false when it is not to
 // be run: the turn has ended since, or somebody else took it.
 func (s Sessions) StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) (bool, error) {
-	return s.c.Repo.StartTaskAgentCarryOn(ctx, t.TaskID, s.c.workspaceID, s.c.uid(), t.CarryOns, at.UTC())
+	return s.c.Repo.StartTaskAgentCarryOn(ctx, t.TaskID, s.c.workspaceID, s.c.uid(), t.StartedAt, t.CarryOns, at.UTC())
 }
 
 // RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.

@@ -465,6 +465,7 @@ func (c *controller) UpdateMachine(ctx context.Context, req entity.UpdateMachine
 		action := entity.ActionMachineEnable
 		if !updated.Enabled {
 			action = entity.ActionMachineDisable
+			c.forgetMachine(updated.ID)
 		}
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       action,
@@ -503,6 +504,7 @@ func (c *controller) DeleteMachine(ctx context.Context, req entity.DeleteMachine
 	if err := c.repository.DeleteMachine(ctx, id, uid); err != nil {
 		return err
 	}
+	c.forgetMachine(id)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionMachineRemove,
 		UserID:       uid,
@@ -511,4 +513,11 @@ func (c *controller) DeleteMachine(ctx context.Context, req entity.DeleteMachine
 		Actor:        entity.ActorHuman,
 	})
 	return nil
+}
+
+// forgetMachine tells what keeps a machine's terminal text that it is gone.
+func (c *controller) forgetMachine(id int64) {
+	if c.machineGone != nil {
+		c.machineGone(id)
+	}
 }

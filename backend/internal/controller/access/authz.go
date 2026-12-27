@@ -13,6 +13,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
@@ -52,6 +53,33 @@ func AsPerson(checker *authz.Checker, authn auth.Authenticator, r *http.Request,
 		if errors.Is(err, authz.ErrForbidden) {
 			authz.Refused(r, audit.RequestSourceAPI, now.PersonID, scope, refused)
 		}
+		return err
+	}
+}
+
+// TerminalStillAllowed asks what opening a terminal is asked, of a person
+// named by id, for what is read of one with no socket; nil without an add-on
+// that decides. authz.ErrUnavailable when it cannot be answered.
+func TerminalStillAllowed(checker *authz.Checker, authn auth.Authenticator, accounts Accounts) func(ctx context.Context, userID, workspaceID, machineID int64) error {
+	if checker == nil {
+		return nil
+	}
+	return func(ctx context.Context, userID, workspaceID, machineID int64) error {
+		who, err := identityOf(ctx, accounts, userID)
+		if errors.Is(err, entity.ErrNotFound) {
+			return err
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %w", authz.ErrUnavailable, err)
+		}
+		now, err := authn.Identify(ctx, who)
+		if errors.Is(err, auth.ErrUnavailable) {
+			return fmt.Errorf("%w: %w", authz.ErrUnavailable, err)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = checker.Allow(ctx, now, scopeTerminal, authz.SessionObjects(workspaceID, machineID)...)
 		return err
 	}
 }

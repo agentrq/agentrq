@@ -45,6 +45,8 @@ type Params struct {
 	Launcher AgentLauncher
 	// Agents says whether an agent is attached to a workspace, and its model.
 	Agents AgentPresence
+	// Terminals is what agents' terminals showed; nil shows none.
+	Terminals TerminalTexts
 	// Notifier sends a follow-up to an agent working on its task.
 	Notifier TaskNotifier
 	// Servers are the workspaces' running MCP servers, told of a rename.
@@ -138,6 +140,7 @@ func New(p Params) (Handler, error) {
 	srv.forks = p.ForkMerger
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
+	srv.terminals = p.Terminals
 	srv.notifier = p.Notifier
 	srv.servers = p.Servers
 	srv.workspaceMCPURL = p.Deployment.WorkspaceMCPURL()
