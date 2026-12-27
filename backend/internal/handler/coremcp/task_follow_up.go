@@ -7,6 +7,7 @@ package coremcp
 import (
 	"context"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -59,7 +60,7 @@ func (s *WorkspaceServer) handleFollowUpTask(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 	if res.Task.Status == "ongoing" && s.notifier != nil {
-		s.notifier.SendChannelNotification(ctx, res.Task.WorkspaceID, userID, res.Task.ID, followUpPushContent(res.Task.ID, args.Text))
+		s.notifier.SendChannelNotification(agentlink.WithMessages(ctx, res.MessageID), res.Task.WorkspaceID, userID, res.Task.ID, followUpPushContent(res.Task.ID, args.Text))
 	}
 	return taskChanged(args.Verbose, res.Task, res.MessageID, func() []byte {
 		return apiMapper.FromReplyToTaskResponseEntityToHTTPResponse(&entity.ReplyToTaskResponse{Task: res.Task, MessageID: res.MessageID})

@@ -357,7 +357,8 @@ func (ps *WorkspaceServer) lastCard(ctx context.Context, t agentlink.CutTurn, me
 }
 
 // messageMetadataHeld marks an answer given while its turn was on its way to
-// another connection, until the agent has it.
+// another connection, or written to a client not known to have it, until the
+// agent has it.
 const messageMetadataHeld = "heldForAgent"
 
 // messageMetadataExpired marks a permission card closed because nobody waited on
@@ -479,7 +480,7 @@ func (ps *WorkspaceServer) WrittenSince(ctx context.Context, taskID int64, after
 		if json.Unmarshal(m.MetadataJSON, &click) == nil && len(click.Action) > 0 {
 			text += "\n[A2UI action] " + string(click.Action)
 		}
-		written = append(written, agentlink.Message{Text: text, At: m.CreatedAt, Attachments: ps.linkAttachments(taskID, m.Attachments)})
+		written = append(written, agentlink.Message{ID: m.ID, Text: text, At: m.CreatedAt, Attachments: ps.linkAttachments(taskID, m.Attachments)})
 	}
 	return written, nil
 }
