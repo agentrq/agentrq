@@ -109,10 +109,15 @@ test('a saved setting says it waits for a restart, until the server has had one'
     await page.setViewportSize({ width: 390, height: 844 })
     await shot('waits-phone-dark')
 
+    // The page is left open, with something typed, and looked at again after
+    // the restart: the marks go, what is typed stays.
+    await page.getByTestId('config-smtp.host').fill('typed.example.com')
     await restartBackend()
-    await page.reload()
-    await expect(page.getByTestId('config-tab-select')).toBeVisible()
+    await expect(page.getByTestId('config-waiting')).toHaveText('Waiting for a restart: SMTP')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await expect(page.getByTestId('config-waiting')).toHaveText('')
+    await expect(page.getByTestId('config-waits')).toHaveCount(0)
+    await expect(page.getByTestId('config-smtp.host')).toHaveValue('typed.example.com')
     expect(await smtp()).toMatchObject({ value: { host: 'relay.example.com' }, waitsForRestart: [] })
   } finally {
     await put({ host: before.host, password: '' })

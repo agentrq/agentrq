@@ -2009,7 +2009,8 @@ export async function deleteAdminHook(id) {
 export async function fetchAdminConfigurations() {
   const res = await fetch(`${ADMIN_BASE_URL}/configurations`);
   if (res.status === 401) return null;
-  if (!res.ok) throw await responseError(res, 'Failed to fetch the config');
+  // With its status, which tells a server that is restarting from an answer.
+  if (!res.ok) throw Object.assign(await responseError(res, 'Failed to fetch the config'), { status: res.status });
   return (await res.json()).configurations;
 }
 
