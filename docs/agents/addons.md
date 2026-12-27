@@ -226,6 +226,11 @@ are in agentrq-pro.
   ends it too late, once something was attached, stored or sent. And a wait
   timed against closure takes the notice (`Watch`), since a look every so
   often misses a close and reopen in between.
+- **An allow reaches no agent of a closed account, on any way out**: it is
+  checked where MCP delivers one, and again where a native agent is answered,
+  resumed or taken over.
+- **A release that knows no closed accounts closes nobody**: during a rolling
+  upgrade its instances still run what a new one holds, a hook's too.
 - **Closing fails open**: a list not read for 5 minutes closes nobody, since a
   broken add-on must not lock everyone out.
 - **A signed-in route is named by its scope**, or an add-on's `Authz` is never

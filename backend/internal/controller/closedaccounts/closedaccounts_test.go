@@ -31,6 +31,7 @@ type addOn struct {
 	mark    int64
 	markErr error
 	next    int64
+	onSet   func() // runs before a mark is stored
 }
 
 func (a *addOn) set(f func(a *addOn)) {
@@ -64,6 +65,9 @@ func (a *addOn) Read(context.Context) (int64, error) {
 }
 
 func (a *addOn) Set(_ context.Context, mark int64) error {
+	if a.onSet != nil {
+		a.onSet()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.markErr != nil {
@@ -364,6 +368,64 @@ func TestAFailingListIsNotAskedAtEveryMark(t *testing.T) {
 		wait(markEvery)
 		if got := a.read(); got != quickTries+2 {
 			t.Errorf("read %d times after a newer mark", got)
+		}
+	})
+}
+
+// A stop waits for a list still being read, which may use what stops next.
+func TestAStopWaitsForAListUnderWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		returned := false
+		a := New(Params{Marks: &addOn{}, NextMark: func() int64 { return 1 }, List: func(ctx context.Context) ([]int64, error) {
+			<-ctx.Done()
+			// What it does after it is told to stop.
+			time.Sleep(time.Second)
+			returned = true
+			return nil, ctx.Err()
+		}})
+		ctx, cancel := context.WithCancel(context.Background())
+		var done <-chan struct{}
+		go func() { done = a.Start(ctx) }()
+		synctest.Wait()
+		cancel()
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if done == nil || closed(done) {
+			t.Fatal("stopped with the list still being read")
+		}
+		<-done
+		if !returned {
+			t.Error("done before the list returned")
+		}
+	})
+	var none *Accounts
+	if !closed(none.Start(context.Background())) {
+		t.Error("nothing to wait for")
+	}
+}
+
+// A change still storing its mark as the server stops asks for no list after
+// the stop was answered for.
+func TestNoListIsAskedForAfterAStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		add := &addOn{onSet: func() { <-release }}
+		a := instance(add)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := a.Start(ctx)
+		asked := add.read()
+		changed := make(chan error, 1)
+		go func() { changed <- a.Changed(context.Background()) }()
+		synctest.Wait()
+		cancel()
+		<-done
+		close(release)
+		if err := <-changed; err == nil {
+			t.Error("the change was not told that the list was not read")
+		}
+		synctest.Wait()
+		if got := add.read(); got != asked {
+			t.Errorf("the list was asked for %d times after the stop", got-asked)
 		}
 	})
 }

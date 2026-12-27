@@ -83,6 +83,8 @@ type Accounts struct {
 	// end of its context must not be joined by more, each holding what it
 	// holds, such as a database connection.
 	asking chan struct{}
+	// stopped is set as the server stops. Guarded by asking.
+	stopped bool
 }
 
 // New returns the accounts, none of them closed until Start or Changed.
@@ -150,24 +152,33 @@ func (a *Accounts) Watch(ctx context.Context, userID int64) <-chan struct{} {
 }
 
 // Start reads the list, before the first request, and then keeps it current
-// until ctx ends.
-func (a *Accounts) Start(ctx context.Context) {
+// until ctx ends. The channel is closed once nothing of it runs, a List under
+// way included.
+func (a *Accounts) Start(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
 	if a == nil {
-		return
+		close(done)
+		return done
 	}
 	a.tick(ctx)
 	recovery.Go("accounts: reading the closed ones", func() {
+		defer close(done)
 		ticker := time.NewTicker(a.p.MarkEvery)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
+				// A List under way may use what stops next, and none begins after.
+				a.asking <- struct{}{}
+				a.stopped = true
+				<-a.asking
 				return
 			case <-ticker.C:
 				a.tick(ctx)
 			}
 		}
 	})
+	return done
 }
 
 // Changed reads the list at once, and has every other instance on the database
@@ -227,6 +238,10 @@ func (a *Accounts) read(ctx context.Context) error {
 		return errSlow
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	if a.stopped {
+		<-a.asking
+		return errStopped
 	}
 	asked := a.p.Now()
 	ctx, cancel := context.WithTimeout(ctx, a.p.ReadWait)
