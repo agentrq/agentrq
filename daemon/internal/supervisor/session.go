@@ -126,6 +126,8 @@ type Session struct {
 	// late to prevent it. settled closes once Start has returned.
 	spawning bool
 	settled  chan struct{}
+	// began is when Start took the session on.
+	began time.Time
 	// stopAsked marks a session somebody asked to stop: its end counts as a
 	// kill. It is not one until the program has ended.
 	stopAsked bool
@@ -165,6 +167,11 @@ var (
 	// ErrStoppedWhileStarting means a kill arrived while a fork's folder was
 	// still being made, so the agent was never started.
 	ErrStoppedWhileStarting = errors.New("supervisor: the session was stopped before it started")
+	// ErrRestarting refuses what a restart under way can no longer take in: a
+	// start, a second restart, or a stop once its note is closed.
+	ErrRestarting = errors.New("agentrqd is restarting; try again in a moment")
+	// ErrStarting refuses a restart while an agent is starting.
+	ErrStarting = errors.New("an agent is just starting; try again in a moment")
 	// ErrStillRunning means a stop did not end the program. The session stays.
 	ErrStillRunning = errors.New("the agent is still running")
 
@@ -237,6 +244,17 @@ type Supervisor struct {
 	// heartbeat between the stop and the restart would have the backend
 	// delete their rows.
 	returning map[uint64]string
+	// The restart under way: restarting from its claim until it is given up,
+	// sealed once its note takes no more stops, and then run once it is given
+	// up. restoring is when each link now starting agents again began, and
+	// dropped the agents somebody stopped that a restart meant to start again.
+	restarting, sealed bool
+	then               []func()
+	restoring          map[*time.Time]bool
+	dropped            map[profileSession]bool
+	// startLimit is how long a start may hold restarts back; zero is
+	// startLimit's default. Set by tests.
+	startLimit time.Duration
 }
 
 // New makes a supervisor with both caps set, as flags would.
@@ -257,6 +275,8 @@ func NewWithCaps(start Starter, caps Caps) *Supervisor {
 		sessions:          map[uint64]*Session{},
 		profiles:          map[uint64]string{},
 		returning:         map[uint64]string{},
+		restoring:         map[*time.Time]bool{},
+		dropped:           map[profileSession]bool{},
 	}
 }
 
@@ -395,6 +415,16 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	}
 
 	s.mu.Lock()
+	if s.restarting {
+		s.mu.Unlock()
+		return nil, ErrRestarting
+	}
+	if !req.Restored {
+		delete(s.dropped, profileSession{profile, req.ID}) // another launch of an id is another agent
+	} else if s.dropped[profileSession{profile, req.ID}] {
+		s.mu.Unlock()
+		return nil, ErrStoppedWhileStarting
+	}
 	s.pruneFinishedLocked(time.Now())
 	if _, taken := s.sessions[req.ID]; taken {
 		s.mu.Unlock()
@@ -422,7 +452,7 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 		ID: req.ID, Kind: req.Kind, Dir: req.Dir,
 		Params: req.Params, Cols: req.Cols, Rows: req.Rows,
 		state: StateStarting, ended: make(chan struct{}), settled: make(chan struct{}),
-		progress: req.Progress, cancelPrepare: cancelPrepare,
+		progress: req.Progress, cancelPrepare: cancelPrepare, began: time.Now(),
 	}
 	s.sessions[req.ID] = sess
 	s.profiles[req.ID] = profile
@@ -706,6 +736,144 @@ func (s *Supervisor) reap(sess *Session) {
 	close(sess.ended)
 }
 
+// startLimit is past what any start should take, a fork's checkout included.
+// One still going after it no longer holds restarts back.
+var startLimit = checkoutTimeout + 5*time.Minute
+
+type profileSession struct {
+	profile string
+	id      uint64
+}
+
+// inMotion reports whether Start has yet to return for a session, and for how
+// long.
+func (sess *Session) inMotion() (bool, time.Duration) {
+	return !closed(sess.settled), time.Since(sess.began)
+}
+
+// BeginRestart claims the daemon's one restart, which takes in only agents
+// that are standing still: none starting or being started again, on any
+// profile. done gives the claim up when the restart did not happen.
+func (s *Supervisor) BeginRestart() (done func(), err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.restarting {
+		return nil, ErrRestarting
+	}
+	limit := cmp.Or(s.startLimit, startLimit)
+	for since := range s.restoring {
+		if time.Since(*since) < limit {
+			return nil, ErrStarting
+		}
+	}
+	for _, sess := range s.sessions {
+		if moving, since := sess.inMotion(); moving && since < limit {
+			return nil, ErrStarting
+		}
+	}
+	s.restarting = true
+	return func() {
+		s.mu.Lock()
+		then := s.then
+		s.restarting, s.sealed, s.then = false, false, nil
+		s.mu.Unlock()
+		for _, f := range then {
+			go f()
+		}
+	}, nil
+}
+
+// AfterRestart runs f once the restart under way is given up, or now with none
+// under way. One that happens takes f with it.
+func (s *Supervisor) AfterRestart(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.restarting {
+		go f()
+		return
+	}
+	s.then = append(s.then, f)
+}
+
+// Restoring marks that agents are being started again, until done.
+func (s *Supervisor) Restoring() (done func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	since := new(time.Time)
+	*since = time.Now()
+	s.restoring[since] = true
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.restoring, since)
+	}
+}
+
+// Drop records that somebody stopped a profile's session, so that no restart
+// starts it again. It answers [ErrRestarting] once the restart under way has
+// closed its note, when the stop can no longer be kept.
+func (s *Supervisor) Drop(profile string, id uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owner, back := s.returning[id]
+	sess, held := s.sessions[id]
+	if held && s.profiles[id] == profile {
+		sess.mu.Lock()
+		defer sess.mu.Unlock()
+		if sess.handedOver {
+			owner, back = profile, true
+		}
+	}
+	if (back && owner != profile) || (!back && (!held || s.profiles[id] != profile)) {
+		return nil // nothing of this profile's
+	}
+	if s.sealed {
+		return ErrRestarting
+	}
+	if held {
+		// Said here, under the same lock: a hand-over that begins before the
+		// kill does must leave this one out.
+		sess.handedOver = false
+		if !sess.state.Terminal() {
+			sess.stopAsked = true
+		}
+	}
+	if back {
+		delete(s.returning, id)
+		s.dropped[profileSession{profile, id}] = true
+	}
+	return nil
+}
+
+// Dropped reports whether somebody stopped a session a restart meant to start
+// again.
+func (s *Supervisor) Dropped(profile string, id uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dropped[profileSession{profile, id}]
+}
+
+// Seal closes the restart's note to stops: one made from now on is refused.
+func (s *Supervisor) Seal() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sealed = true
+}
+
+// Unstarted are the sessions named to come back that nothing has started yet.
+func (s *Supervisor) Unstarted() []uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []uint64
+	for id := range s.returning {
+		if _, held := s.sessions[id]; !held {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Kill ends a session, and returns only once its program has ended or with
 // [ErrStillRunning] and why.
 //
@@ -966,13 +1134,24 @@ func (s *Supervisor) StopAll(ctx context.Context, wait time.Duration) []uint64 {
 // A session that could not be stopped is answered with why, keeps its row and
 // its terminal, and must not be started again.
 func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) ([]*Session, map[uint64]error) {
-	live := s.Live()
+	var live []*Session
+	for _, sess := range s.Live() {
+		// Only one past every limit is still starting here: it is stopped, and
+		// there is nothing to start it again from.
+		if moving, _ := sess.inMotion(); moving {
+			s.log().Warn("an agent that never finished starting is not started again", "session", sess.ID)
+			go func() { _ = s.kill(sess.ID, wait) }()
+			continue
+		}
+		live = append(live, sess)
+	}
 	s.mu.Lock()
 	asked := make(map[uint64]bool, len(live))
 	for _, sess := range live {
 		sess.mu.Lock()
 		asked[sess.ID] = sess.stopAsked
-		back := sess.Kind != KindACPLogin && !sess.stopAsked
+		// One that ended by itself meanwhile has had its end reported.
+		back := sess.Kind != KindACPLogin && !sess.stopAsked && !sess.state.Terminal()
 		sess.handedOver = back
 		sess.mu.Unlock()
 		if back {
@@ -999,7 +1178,7 @@ func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) ([]*Sessi
 			sess.mu.Lock()
 			// The hand-over's own stop is no person's: a later end is
 			// reported as what it was.
-			sess.handedOver, sess.stopAsked = false, asked[sess.ID]
+			sess.handedOver, sess.stopAsked = false, asked[sess.ID] || s.dropped[profileSession{s.profiles[sess.ID], sess.ID}]
 			sess.mu.Unlock()
 			delete(s.returning, sess.ID)
 			stuck[sess.ID] = err

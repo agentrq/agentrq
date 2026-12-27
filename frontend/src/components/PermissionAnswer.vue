@@ -8,8 +8,8 @@
        button that allows it. One that does not fit has no Allow here. -->
   <div class="flex flex-col gap-1.5 min-w-0 text-[10px] text-gray-500 dark:text-zinc-400">
     <p class="font-semibold break-words text-gray-700 dark:text-zinc-200" :data-test="`${name}-tool`">{{ input.tool }}</p>
-    <pre v-if="main.text" :data-test="`${name}-input`" :class="CODE">{{ main.text }}</pre>
-    <pre v-if="args.text" :data-test="`${name}-args`" :class="CODE">{{ args.text }}</pre>
+    <pre v-if="main.text" :data-test="`${name}-input`" :class="CODE"><CodeText :text="main.text" /></pre>
+    <pre v-if="args.text" :data-test="`${name}-args`" :class="CODE"><CodeText :text="args.text" /></pre>
     <p v-if="!whole" class="text-amber-700 dark:text-amber-500">{{ main.text || args.text ? 'This is not all of it. Open the task to read the rest.' : 'The agent did not send what it will do. Open the task to decide.' }}</p>
     <p v-if="input.agent" class="break-words">The agent's own words: {{ input.agent }}</p>
     <div class="flex flex-wrap gap-2 mt-1">
@@ -24,6 +24,7 @@
 
 <script setup>
 import { computed } from 'vue';
+import CodeText from './CodeText';
 import { pendingCard } from '../composables/usePendingPermission';
 import { cutInput, readToolInput } from '../composables/useToolInput';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON } from '../utils/formStyles';

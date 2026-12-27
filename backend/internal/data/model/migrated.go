@@ -18,6 +18,7 @@ func Migrated() []any {
 		&ServerRegion{},
 		&AppAdmin{},
 		&AppAdminOIDC{},
+		&MailFailure{},
 		&MCPClient{},
 		&Agent{},
 		&AgentModel{},

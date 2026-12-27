@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/appadmin"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
+	"github.com/agentrq/agentrq/backend/internal/controller/maildelivery"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
 
 	zlog "github.com/rs/zerolog/log"
@@ -132,6 +133,8 @@ type (
 		// AppAdmins are the admins besides the superadmin and the provider
 		// they sign in with; nil, there are none.
 		AppAdmins appadmin.Controller
+		// Mail is the server's mail sender, nil for no email pages.
+		Mail maildelivery.Controller
 		// Sentry is where the web app reports its errors; zero, nowhere.
 		Sentry Sentry
 	}
@@ -195,6 +198,7 @@ type (
 		regions          regionctrl.Controller
 		loginIcons       loginicon.Controller
 		appAdmins        appadmin.Controller
+		mail             maildelivery.Controller
 		sentry           sentryRelay
 	}
 )
@@ -254,6 +258,7 @@ func New(p Params) (Handler, error) {
 		regions:          p.Regions,
 		loginIcons:       p.LoginIcons,
 		appAdmins:        p.AppAdmins,
+		mail:             p.Mail,
 		sentry:           newSentryRelay(p.Sentry),
 	}
 	var err error
