@@ -8,9 +8,11 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/gofiber/fiber/v3"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // registerSkillRoutes serves the account's skills under /skills, and the same
@@ -65,7 +67,7 @@ func (h *handler) searchSkills() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -85,7 +87,7 @@ func (h *handler) getSkill() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -107,7 +109,7 @@ func (h *handler) setSkillEnabled() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -127,7 +129,7 @@ func (h *handler) getSkillFile() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()
@@ -147,7 +149,7 @@ func (h *handler) deleteSkill() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 
 		ctx, cancel := newContext(c)
 		defer cancel()

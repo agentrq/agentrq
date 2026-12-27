@@ -5,13 +5,18 @@
 package egress
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // guardedDialer connects to a host only at an address it has checked,
@@ -24,6 +29,12 @@ type guardedDialer struct {
 	proxy        func(*http.Request) (*url.URL, error)
 	proxyTLS     *tls.Config
 	allowPrivate bool
+	// proxyResolves lets the proxy have a public name this machine cannot
+	// resolve.
+	proxyResolves bool
+	// timeout is what connecting may take, to whichever of a host's addresses;
+	// zero is no limit of its own.
+	timeout time.Duration
 	// own lists the server's own addresses, which no URL may reach.
 	own func() ([]net.Addr, error)
 }
@@ -33,8 +44,23 @@ func (d *guardedDialer) DialContext(ctx context.Context, network, addr string) (
 	if err != nil {
 		return nil, err
 	}
-	ips, err := d.lookup(ctx, "ip", host)
+	// A server behind a proxy may have no DNS for outside names, or one that
+	// never answers for them, which must leave the proxy its time.
+	var resolver *url.URL
+	if d.proxyResolves && PublicName(host) {
+		resolver, _ = d.proxyFor(ctx, addr)
+	}
+	lookupCtx := ctx
+	if resolver != nil && d.timeout > 0 {
+		var cancel context.CancelFunc
+		lookupCtx, cancel = context.WithTimeout(ctx, d.timeout/4)
+		defer cancel()
+	}
+	ips, err := d.lookup(lookupCtx, "ip", host)
 	if err != nil {
+		if resolver != nil {
+			return d.tunnel(ctx, resolver, network, addr)
+		}
 		return nil, err
 	}
 	if len(ips) == 0 {
@@ -50,34 +76,162 @@ func (d *guardedDialer) DialContext(ctx context.Context, network, addr string) (
 		if serverOnly(ip, own) {
 			return nil, fmt.Errorf("%q resolves to %s, which only the server's own machine may reach", host, ip)
 		}
-		if !d.allowPrivate && IsSpecialUseIP(ip) {
+		// NAT64 stands for the IPv4 address it carries, on a network with
+		// none of its own: that one is judged.
+		judged := ip
+		if ip.To4() == nil && nat64.Contains(ip) {
+			judged = embeddedIPv4(ip)
+		}
+		if !d.allowPrivate && IsSpecialUseIP(judged) {
 			return nil, fmt.Errorf("%q resolves to the special-use address %s", host, ip)
 		}
 	}
-	// The proxy is chosen by the URL's scheme, which the request puts in its
-	// context; NO_PROXY is matched against the name.
-	scheme, _ := ctx.Value(schemeKey{}).(string)
-	if scheme == "" {
-		scheme = "https"
-	}
-	p, err := d.proxy(&http.Request{URL: &url.URL{Scheme: scheme, Host: addr}})
+	p, err := d.proxyFor(ctx, addr)
 	if err != nil {
 		return nil, err
 	}
 	if p == nil {
 		// Dial the addresses checked, never the name: resolving it again
 		// would reopen the window between the check and the connection.
-		// Each in turn, as a client does when the first is unreachable.
-		var conn net.Conn
-		for _, ip := range ips {
-			if conn, err = d.dial(ctx, network, net.JoinHostPort(ip.String(), port)); err == nil || ctx.Err() != nil {
-				break
-			}
-		}
-		return conn, err
+		return d.dialFirst(ctx, network, port, ips)
+	}
+	return d.tunnel(ctx, p, network, addr)
+}
+
+// tunnel is Tunnel within the client's time: net/http leaves a dial running
+// after its request has given up, so a proxy that never answers would hold the
+// connection for good.
+func (d *guardedDialer) tunnel(ctx context.Context, p *url.URL, network, addr string) (net.Conn, error) {
+	if d.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d.timeout)
+		defer cancel()
 	}
 	return Tunnel(ctx, d.dial, p, d.proxyTLS, network, addr)
 }
+
+// proxyFor is the proxy for addr, or nil: it is chosen by the URL's scheme,
+// which the request puts in its context, and NO_PROXY is matched against the
+// name.
+func (d *guardedDialer) proxyFor(ctx context.Context, addr string) (*url.URL, error) {
+	scheme, _ := ctx.Value(schemeKey{}).(string)
+	if scheme == "" {
+		scheme = "https"
+	}
+	return d.proxy(&http.Request{URL: &url.URL{Scheme: scheme, Host: addr}})
+}
+
+// nextAfter is how long an address has before the next one is tried as well,
+// as net.Dialer does between IPv6 and IPv4.
+const nextAfter = 300 * time.Millisecond
+
+// dialFirst connects to whichever of ips answers first. The next address is
+// tried as soon as one fails or after nextAfter, and none is given up for it:
+// one behind a broken IPv6 route holds nobody up, and a slow one still wins.
+func (d *guardedDialer) dialFirst(ctx context.Context, network, port string, ips []net.IP) (net.Conn, error) {
+	ips = alternate(ips)
+	wait := nextAfter
+	var cancel context.CancelFunc
+	if d.timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, d.timeout)
+		// A short time still has room to start every address.
+		wait = min(wait, d.timeout/time.Duration(len(ips)))
+	} else {
+		ctx, cancel = context.WithCancel(ctx)
+	}
+
+	type attempt struct {
+		conn net.Conn
+		err  error
+	}
+	done := make(chan attempt, len(ips))
+	started, pending := 0, 0
+	start := func() {
+		to := net.JoinHostPort(ips[started].String(), port)
+		started, pending = started+1, pending+1
+		recovery.Go("egress: dialing an address", func() {
+			a := attempt{err: errNoAttempt}
+			defer func() { done <- a }() // also after a panic, or nobody hears of it
+			a.conn, a.err = d.dial(ctx, network, to)
+		})
+	}
+	defer func() {
+		cancel()
+		// One that connects after the first is closed.
+		left := pending
+		recovery.Go("egress: closing spare connections", func() {
+			for range left {
+				if a := <-done; a.conn != nil && a.err == nil {
+					_ = a.conn.Close()
+				}
+			}
+		})
+	}()
+
+	start()
+	next := time.NewTimer(wait)
+	defer next.Stop()
+	var failed error
+	for {
+		more := next.C
+		if started == len(ips) {
+			more = nil
+		}
+		select {
+		case <-more:
+			start()
+			next.Reset(wait)
+		case a := <-done:
+			pending--
+			if a.err == nil {
+				return a.conn, nil
+			}
+			failed = cmp.Or(failed, a.err)
+			if started < len(ips) && ctx.Err() == nil {
+				start()
+				next.Reset(wait)
+			} else if pending == 0 {
+				return nil, failed
+			}
+		}
+	}
+}
+
+// alternate has the two kinds of address take turns, the first one's kind
+// first, so that the second attempt is over the other.
+func alternate(ips []net.IP) []net.IP {
+	var first, other []net.IP
+	for _, ip := range ips {
+		if (ip.To4() == nil) == (ips[0].To4() == nil) {
+			first = append(first, ip)
+		} else {
+			other = append(other, ip)
+		}
+	}
+	turns := make([]net.IP, 0, len(ips))
+	for i := range ips {
+		if i < len(first) {
+			turns = append(turns, first[i])
+		}
+		if i < len(other) {
+			turns = append(turns, other[i])
+		}
+	}
+	return turns
+}
+
+// PublicName is a host name that can be one outside this machine's network: it
+// has a dot, is not under a name kept for a network's own, and ends in no
+// number, decimal or hex, as a short form of an address does.
+func PublicName(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	last := host[strings.LastIndex(host, ".")+1:]
+	return strings.Contains(host, ".") && last != "" && last[0] >= 'a' && last[0] <= 'z' &&
+		!slices.Contains(privateSuffixes, last) && !strings.HasSuffix(host, ".home.arpa")
+}
+
+// privateSuffixes are the last labels no name outside a network has.
+var privateSuffixes = []string{"localhost", "local", "internal", "lan"}
 
 // IsLoopback is an address on the server's own machine, which a URL an
 // account chose may never reach, private networks allowed or not: it would
@@ -152,23 +306,30 @@ func (t schemeInContext) RoundTrip(r *http.Request) (*http.Response, error) {
 // own pool of connections. Through a proxy, a plain http URL is tunnelled
 // with CONNECT too, which a proxy may allow only to port 443.
 func GuardedClient(timeout time.Duration, allowPrivate bool) *http.Client {
+	return newGuardedClient(timeout, guardedDialer{allowPrivate: allowPrivate})
+}
+
+// PublicClient is GuardedClient for public addresses only, which also leaves a
+// public name this machine cannot resolve to the proxy, so a server with no
+// DNS for outside names still reaches them through it.
+func PublicClient(timeout time.Duration) *http.Client {
+	return newGuardedClient(timeout, guardedDialer{proxyResolves: true})
+}
+
+func newGuardedClient(timeout time.Duration, d guardedDialer) *http.Client {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	return guardedClient(&guardedDialer{
-		lookup:       net.DefaultResolver.LookupIP,
-		dial:         (&net.Dialer{Timeout: timeout}).DialContext,
-		proxy:        http.ProxyFromEnvironment,
-		allowPrivate: allowPrivate,
-		own:          net.InterfaceAddrs,
-	}, timeout)
+	d.lookup, d.proxy, d.own, d.timeout = net.DefaultResolver.LookupIP, http.ProxyFromEnvironment, net.InterfaceAddrs, timeout
+	d.dial = (&net.Dialer{Timeout: timeout}).DialContext
+	return guardedClient(&d, timeout)
 }
 
 func guardedClient(d *guardedDialer, timeout time.Duration) *http.Client {
 	// Proxy stays unset: DialContext opens the tunnel itself, after the
 	// address check, which net/http would run on the proxy's own address.
 	return &http.Client{
-		Transport: schemeInContext{&http.Transport{DialContext: d.DialContext, TLSHandshakeTimeout: timeout, MaxIdleConnsPerHost: 4, IdleConnTimeout: idleTimeout}},
+		Transport: schemeInContext{&http.Transport{DialContext: d.DialContext, ForceAttemptHTTP2: true, TLSHandshakeTimeout: timeout, MaxIdleConnsPerHost: 4, IdleConnTimeout: idleTimeout}},
 		Timeout:   timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse

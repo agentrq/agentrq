@@ -11,12 +11,15 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/image"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
@@ -26,9 +29,10 @@ const (
 	Size = 32
 	// maxDownload is the largest picture fetched from a provider.
 	maxDownload = 5 << 20
-	// fetchTimeout bounds the copy, which runs while somebody signs in.
-	fetchTimeout = 5 * time.Second
 )
+
+// fetchTimeout bounds the copy, which runs while somebody signs in.
+var fetchTimeout = 5 * time.Second
 
 type (
 	Service interface {
@@ -42,8 +46,8 @@ type (
 		// Storage keeps the pictures, and must give each a public link.
 		Storage storage.Service
 		Image   image.Service
-		// HTTPClient fetches the provider's picture. Nil is
-		// http.DefaultClient.
+		// HTTPClient fetches the provider's picture. Nil is a client that
+		// reaches no private or internal address.
 		HTTPClient *http.Client
 	}
 
@@ -57,9 +61,26 @@ type (
 func New(p Params) Service {
 	client := p.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		client = egress.PublicClient(fetchTimeout)
 	}
-	return &service{storage: p.Storage, image: p.Image, client: client}
+	// A provider's picture link may redirect; each hop is https, and connects
+	// through the same checks.
+	following := *client
+	following.CheckRedirect = onlyHTTPS
+	return &service{storage: p.Storage, image: p.Image, client: &following}
+}
+
+// maxRedirects is how many a picture's link may take.
+const maxRedirects = 5
+
+func onlyHTTPS(next *http.Request, via []*http.Request) error {
+	if next.URL.Scheme != "https" {
+		return ErrRedirectNotHTTPS
+	}
+	if len(via) > maxRedirects {
+		return ErrTooManyRedirects
+	}
+	return nil
 }
 
 func (s *service) Mirror(ctx context.Context, userID int64, src, current string) (string, error) {
@@ -100,7 +121,13 @@ func (s *service) fetch(ctx context.Context, src string) ([]byte, error) {
 	}
 	res, err := s.client.Do(req)
 	if err != nil {
-		return nil, err
+		// Without the link, a redirect's included: it may be a signed one, and
+		// this is logged.
+		var sent *url.Error
+		if errors.As(err, &sent) {
+			err = sent.Err
+		}
+		return nil, fmt.Errorf("fetch picture: %w", err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {

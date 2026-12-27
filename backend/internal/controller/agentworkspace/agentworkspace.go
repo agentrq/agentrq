@@ -9,6 +9,7 @@ package agentworkspace
 
 import (
 	"context"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -81,6 +82,20 @@ func (c Controller) Writable(ctx context.Context, toldArchived bool) error {
 		return entity.ErrWorkspaceArchived
 	}
 	return nil
+}
+
+// Archived is whether the workspace is archived now, and when it was last taken
+// out of the archive, zero for never. Unlike Writable it says when the
+// workspace cannot be read: an approval waits for a better read.
+func (c Controller) Archived(ctx context.Context) (now bool, until time.Time, err error) {
+	w, err := c.Repo.SystemGetWorkspace(ctx, c.workspaceID)
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	if w.UnarchivedAt != nil {
+		until = *w.UnarchivedAt
+	}
+	return w.ArchivedAt != nil, until, nil
 }
 
 // Resolve reads the workspace an MCP server is being built for, and
