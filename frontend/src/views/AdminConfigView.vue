@@ -139,7 +139,7 @@
               </p>
             </template>
             <!-- The license is chosen from its editions, and takes effect at once. -->
-            <AdminLicensePanel v-if="current.key === 'license'" class="pt-6" :block="current.value" @saved="licenseSaved" />
+            <AdminLicensePanel v-if="current.key === 'license'" class="pt-6" :block="current.value" @saved="licenseSaved" @refused="licenseRefused" />
             <!-- Cluster mode is set in env vars on each instance: shown, never edited. -->
             <AdminClusterPanel v-else-if="current.key === CLUSTER" class="pt-6" :status="cluster" :error="clusterError" @retry="loadCluster" />
             <AdminConfigHistory v-else-if="current.key === HISTORY" class="pt-2" :unsaved="unsaved" @rolled-back="rolledBack" @signed-out="router.replace('/admin/login')" />
@@ -363,11 +363,12 @@ const doubted = ref(new Set())
 /**
  * The setting of a block that is not shown: its add-on's own license key, while
  * the server's license covers the add-on and nothing is typed there. It stays
- * in the draft, and is saved as it was.
+ * in the draft, and is saved as it was. A saved key of an add-on that could not
+ * run is shown: it may be why, and has to be removed then.
  */
 function hiddenField({ key, value, addon }) {
   const field = addon?.serverLicensed && addon.licenseField
-  return field && !doubted.value.has(key) && drafts[key][field] === value[field] ? field : ''
+  return field && !(addon.offReason && value[field]) && !doubted.value.has(key) && drafts[key][field] === value[field] ? field : ''
 }
 
 /** Shows the hidden setting a refused save names, or each of them when it names none. */
@@ -375,6 +376,11 @@ function showDoubted(message) {
   const named = refusedSetting(message)?.path
   const about = blocks.value.filter((b) => hiddenField(b) && (!named || named === `${b.key}.${hiddenField(b)}`))
   doubted.value = new Set([...doubted.value, ...about.map((b) => b.key)])
+}
+
+/** A refused license is about an add-on's own key only when it names it. */
+function licenseRefused(message) {
+  if (refusedSetting(message)) showDoubted(message)
 }
 
 // A list without the server's own region would be refused.

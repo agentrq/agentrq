@@ -1165,6 +1165,31 @@ describe("an add-on's license, beside the server's own", () => {
     expect(await find(el, 'notes.')).toContain('notes.licenseKey')
   })
 
+  it.each([
+    ['a saved key, which may be why', MASK, true], ['no key of its own', '', false],
+  ])('of an add-on that could not run, shows %s', async (_, licenseKey, shown) => {
+    serve({ [`GET ${CONFIGS}`]: [list(notes({ serverLicensed: true, offReason: 'not licensed' }, { licenseKey }))] })
+    const el = await mount()
+    await openTab(el, 'notes')
+    expect(Boolean(q(el, REFUSED))).toBe(shown)
+  })
+
+  it.each([
+    ['names it', 'notes.licenseKey: the license key is not genuine', true],
+    ['is about the license itself', 'the license key is not genuine', false],
+  ])('shows the key once a license is refused with a word that %s', async (_, message, shown) => {
+    serveUnder(COMMERCIAL, { [`GET ${CONFIGS}`]: [list(own, notes({ serverLicensed: true }))], [`PUT ${CONFIGS}/license`]: [refusal(message)] })
+    const el = await mount()
+    await openTab(el, 'license')
+    q(el, 'license-edition-commercial').click()
+    await nextTick()
+    await type(q(el, 'license-key'), 'a.b.c')
+    await press(el, 'license-save')
+    expect(el.textContent).toContain('the license key is not genuine')
+    await openTab(el, 'notes')
+    expect(Boolean(q(el, REFUSED))).toBe(shown)
+  })
+
   it('sends a key that is saved and not shown as it was', async () => {
     const seen = serve({ [`GET ${CONFIGS}`]: [list(notes({ serverLicensed: true }))], [`PUT ${CONFIGS}/notes`]: [[notes({ serverLicensed: true }, { greeting: 'yo' }), 200]] })
     const el = await mount()

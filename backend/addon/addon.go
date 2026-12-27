@@ -110,7 +110,8 @@ type AddOn struct {
 	LicenseEmail   string
 	LicenseSubject string
 	// LicenseField is the setting at the top of the block that holds the
-	// add-on's own license key, such as licenseKey, and LicensedBy whether the
+	// add-on's own license key, such as licenseKey, by a name IsSecret knows,
+	// or its key would be shown, and LicensedBy whether the
 	// server's license covers the add-on without one: the admin's config page
 	// does not show the setting while it does. An add-on declares both or
 	// neither. LicensedBy is given what Host.LicenseEdition, LicenseKey and
@@ -742,6 +743,9 @@ func checkLicenseField(a AddOn, def map[string]any) error {
 	v, ok := def[a.LicenseField]
 	if _, text := v.(string); !ok || !text && v != nil || a.LicenseField == "enabled" {
 		return fmt.Errorf("%s names %q for its license key, which is no text setting at the top of its defaults", a.Name, a.LicenseField)
+	}
+	if !IsSecret(a.LicenseField) {
+		return fmt.Errorf("%s names %q for its license key, which the config page and the audit log would show: end it in LicenseKey", a.Name, a.LicenseField)
 	}
 	return nil
 }
