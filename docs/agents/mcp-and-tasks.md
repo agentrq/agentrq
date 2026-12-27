@@ -128,7 +128,8 @@ denied it, never a person (`askCut`).
 **A failed read is not "no task", and a request is never dropped**: agents wait
 on it for ever. A failed lookup, card post or access check keeps it (`askLater`,
 `KeepPermissionRequest`), with allow-all and the rules read again when it is
-asked; only a task really missing refuses it.
+asked; only a task really missing refuses it. A ping's answer must still pass
+then, or the server closes the stream and the agent does not come back.
 
 **A completed or rejected task is not approved or rejected again.** The
 repository refuses that under the row lock (`DecideTask`, so approve through

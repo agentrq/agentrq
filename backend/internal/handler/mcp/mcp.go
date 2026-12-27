@@ -340,7 +340,7 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 	userID := claims.Subject
 	ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID)
 	if err != nil {
-		if !h.keepPermissionRequest(w, r, workspaceID, claims) {
+		if !h.serveUnchecked(w, r, workspaceID, claims) {
 			sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
 		}
 		return
@@ -380,16 +380,24 @@ func agentContext(r *http.Request, claims *auth.Claims) context.Context {
 	return audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceMCP, claims.Subject))
 }
 
-// keepPermissionRequest keeps a permission request that came while the access
-// check could not be made, and reports whether it did: an agent sends it once.
-// The check is made again before anybody is asked.
-func (h *handler) keepPermissionRequest(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) bool {
+// serveUnchecked serves the two things a connected agent may send while the
+// access check cannot be made, and reports whether this was one. A permission
+// request is kept, as an agent sends it once, and the check is made again before
+// anybody is asked. An answer to the server's ping goes through: refused, the
+// server closes the agent's stream, and it does not come back to hear the answer.
+func (h *handler) serveUnchecked(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) bool {
 	srv := h.mcpManager.Running(workspaceID)
-	if srv == nil || r.Method != http.MethodPost {
+	sessionID := r.Header.Get("Mcp-Session-Id")
+	if srv == nil || r.Method != http.MethodPost || !srv.Connected(sessionID) {
 		return false
 	}
 	body, _ := io.ReadAll(r.Body)
-	kept := srv.KeepPermissionRequest(agentContext(r, claims), r.Header.Get("Mcp-Session-Id"), body,
+	if isPingAnswer(body) {
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		srv.Handler().ServeHTTP(w, r.WithContext(agentContext(r, claims)))
+		return true
+	}
+	kept := srv.KeepPermissionRequest(agentContext(r, claims), sessionID, body,
 		func(ctx context.Context) (bool, error) {
 			return h.crud.CheckWorkspaceAccess(ctx, workspaceID, claims.Subject)
 		})
@@ -398,6 +406,18 @@ func (h *handler) keepPermissionRequest(w http.ResponseWriter, r *http.Request, 
 		w.WriteHeader(http.StatusOK)
 	}
 	return kept
+}
+
+// isPingAnswer reports whether a message is an answer to a ping: an id and an
+// empty result, which is nothing to act on.
+func isPingAnswer(body []byte) bool {
+	var msg struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Result map[string]any  `json:"result"`
+	}
+	return json.Unmarshal(body, &msg) == nil && len(msg.ID) > 0 && msg.Method == "" &&
+		msg.Result != nil && len(msg.Result) == 0
 }
 
 // writeProtectedResource answers with id's RFC 9728 metadata.

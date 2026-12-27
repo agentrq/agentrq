@@ -124,6 +124,11 @@ func (ps *WorkspaceServer) refuseUnasked(ctx context.Context, call *permissionCa
 // permissionRequestMethod is how an MCP agent relays a permission request.
 const permissionRequestMethod = "notifications/claude/channel/permission_request"
 
+// Connected reports whether a session is one of this server's.
+func (ps *WorkspaceServer) Connected(sessionID string) bool {
+	return ps.mcpSession(sessionID) != nil
+}
+
 // KeepPermissionRequest keeps a permission request of a session connected here
 // whose sender cannot be checked, as the database is away: an agent sends it
 // once, so one turned away is lost. It is asked once admit says that the sender
@@ -134,7 +139,7 @@ func (ps *WorkspaceServer) KeepPermissionRequest(ctx context.Context, sessionID 
 		Method string                      `json:"method"`
 		Params agentlink.PermissionRequest `json:"params"`
 	}
-	if json.Unmarshal(data, &msg) != nil || msg.Method != permissionRequestMethod || ps.mcpSession(sessionID) == nil {
+	if json.Unmarshal(data, &msg) != nil || msg.Method != permissionRequestMethod || !ps.Connected(sessionID) {
 		return false
 	}
 	ctx = context.WithoutCancel(ctx)

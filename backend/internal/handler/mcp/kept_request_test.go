@@ -121,6 +121,37 @@ func TestAPermissionRequestSentWhileTheDatabaseIsAwayIsKept(t *testing.T) {
 	}
 }
 
+// The server closes the stream of a client that leaves its ping unanswered, and
+// one refused does not come back: the answer it waits for would never reach it.
+func TestAPingIsStillAnsweredWhileTheDatabaseIsAway(t *testing.T) {
+	crud := &flakyCrud{allowed: true}
+	p, _ := doorProcess(t, crud)
+	token := mintWorkspaceToken(t, streamWorkspaceID, "access")
+	session := initialize(t, p, token)
+	const pong = `{"jsonrpc":"2.0","id":1,"result":{}}`
+
+	crud.says(false, errors.New("database unavailable"))
+	if status, _, _ := p.post(t, token, session, pong); status != http.StatusAccepted {
+		t.Errorf("an answer to a ping was answered %d, want 202", status)
+	}
+	for name, tc := range map[string]struct{ session, body string }{
+		"of an unknown session":    {"nobody", pong},
+		"an answer with something": {session, `{"jsonrpc":"2.0","id":1,"result":{"action":"accept"}}`},
+		"an error":                 {session, `{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":"no"}}`},
+		"no id":                    {session, `{"jsonrpc":"2.0","result":{}}`},
+	} {
+		if status, _, _ := p.post(t, token, tc.session, tc.body); status != http.StatusForbidden {
+			t.Errorf("%s: answered %d, want 403", name, status)
+		}
+	}
+
+	// Somebody the check can name as without access still gets nothing.
+	crud.says(false, nil)
+	if status, _, _ := p.post(t, token, session, pong); status == http.StatusAccepted {
+		t.Error("an answer of somebody with no access was taken")
+	}
+}
+
 // Only a permission request of a session connected here is kept: the rest is
 // refused as before.
 func TestOnlyAConnectedSessionsPermissionRequestIsKept(t *testing.T) {
