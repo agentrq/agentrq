@@ -182,14 +182,18 @@ async function save() {
   asking.value = false
   busy.value = true
   error.value = ''
+  const sent = key.value
   try {
-    const saved = await updateAdminConfiguration('license', { edition: edition.value, key: needsKey.value ? key.value : '' }, reason.value)
+    const saved = await updateAdminConfiguration('license', { edition: edition.value, key: needsKey.value ? sent : '' }, reason.value)
     if (saved === null) return router.replace('/admin/login')
     reason.value = ''
     stored.value = { edition: saved.value?.edition || 'agplv3', key: saved.value?.key || '' }
-    // The key typed is now the stored one, which only its mask stands for.
-    key.value = stored.value.key
-    revealed.value = false
+    // The key sent is now the stored one, which only its mask stands for; one
+    // typed meanwhile is still to be saved.
+    if (key.value === sent) {
+      key.value = stored.value.key
+      revealed.value = false
+    }
     await loadStatus()
     emit('saved', saved)
   } catch (err) {
