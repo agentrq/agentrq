@@ -364,7 +364,7 @@ type UpdateTaskStatusParams struct {
 	TaskID      string `json:"taskId" jsonschema:"The task's ID (base62)."`
 	// Must match crud.ValidTaskStatuses — a struct tag cannot be built from that
 	// slice, so a test compares them instead.
-	Status  string `json:"status" jsonschema:"enum: notstarted, ongoing, blocked, completed, rejected, cron"`
+	Status  string `json:"status" jsonschema:"enum: notstarted, ongoing, blocked, completed, rejected"`
 	Verbose bool   `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
 }
 

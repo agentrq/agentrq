@@ -188,7 +188,8 @@ func TestAServerNeverToldItIsArchivedStillRefuses(t *testing.T) {
 }
 
 // The card of a request that waited through a restart is closed as it is
-// refused: left pending, no one could answer it.
+// refused: left pending, no one could answer it. It does not say a person
+// denied it, and its row waits for nobody.
 func TestAnArchivedWorkspaceClosesTheCardItRefuses(t *testing.T) {
 	c := newCards(t)
 	attachLink(c.ps, "one")
@@ -200,7 +201,10 @@ func TestAnArchivedWorkspaceClosesTheCardItRefuses(t *testing.T) {
 	c.ps.sessionTasks["three"] = 42
 	c.ask("three", bash("r", "ls"))
 	wantSent(t, three, "r=deny")
-	c.want(t, 42, "deny")
+	c.want(t, 42, "cancelled")
+	if got := c.rowStatuses(); got != "cancelled" {
+		t.Errorf("rows say %q, want cancelled", got)
+	}
 }
 
 // Reading stays: this server's actions that change nothing need no person,
@@ -247,5 +251,26 @@ func TestTheWritableCheckHearsWhatTheServerWasTold(t *testing.T) {
 	_ = ps.writable(context.Background())
 	if !slices.Equal(told, []bool{false, true}) {
 		t.Errorf("told %v", told)
+	}
+}
+
+// A native agent's call has its row already: it says how the call was answered
+// here, and waits for nobody.
+func TestAnArchivedAnswerMovesTheRowTheCallHas(t *testing.T) {
+	for name, tc := range map[string]struct{ tool, preview, sent, row string }{
+		"refused": {"Bash", `{}`, "deny", "cancelled"},
+		"reading": {"mcp__agentrq__memory", `{"action":"load"}`, "allow", "auto_allowed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t)
+			one := attachLink(c.ps, "one")
+			row := c.ps.persistToolCall(context.Background(), 42, agentlink.PermissionRequest{ToolName: tc.tool}, "pending")
+			archive(c.ps)
+			c.ask("one", agentlink.PermissionRequest{RequestID: "r", ToolName: tc.tool, InputPreview: tc.preview, ToolCallRowID: row})
+			wantSent(t, one, "r="+tc.sent)
+			if got := c.rowStatuses(); got != tc.row {
+				t.Errorf("rows say %q, want %q", got, tc.row)
+			}
+		})
 	}
 }

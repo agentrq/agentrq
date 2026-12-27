@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -354,14 +355,26 @@ func (ps *WorkspaceServer) answerArchived(ctx context.Context, call *permissionC
 	if task, err := ps.getTask(ctx, taskID); err == nil {
 		if cardID := openCard(task, call.p); cardID != 0 {
 			ps.placeCall(call, taskID, cardID)
+			ps.closeLeftRow(ctx, taskID, cardID)
 		}
 	}
 	if !ps.ownReading(call.p) {
+		ps.markArchivedRow(ctx, call, "cancelled")
 		ps.refuseArchived(ctx, call)
 		return
 	}
+	ps.markArchivedRow(ctx, call, "auto_allowed")
 	call.answer = entity.PermissionVerdict{Behavior: "allow"}
 	_ = ps.giveAnswer(ctx, call)
+}
+
+// markArchivedRow moves on the row a call came with, which otherwise says that
+// it waits for a person.
+func (ps *WorkspaceServer) markArchivedRow(ctx context.Context, call *permissionCall, status string) {
+	if row := cmp.Or(call.row, call.p.ToolCallRowID); row != 0 {
+		ps.markRow(ctx, row, status)
+		call.row = 0
+	}
 }
 
 // ownReading is whether p asks for an action of this server that changes
@@ -585,6 +598,10 @@ func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCal
 		return
 	}
 	update := map[string]any{"status": call.answer.Behavior}
+	// The server's own no is not stored as a person's.
+	if call.refused {
+		update["status"] = "cancelled"
+	}
 	if held {
 		update[messageMetadataHeld] = true
 	}
