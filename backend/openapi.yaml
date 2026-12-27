@@ -3960,7 +3960,7 @@ components:
       in: query
       required: false
       schema: { type: string, enum: [pending_approval] }
-      description: Named filter. `pending_approval` selects tasks whose most recent message is a permission request.
+      description: Named filter. `pending_approval` selects the open tasks with a pending approval, or a pending question within its deadline, whatever was written after it.
     Limit:
       name: limit
       in: query

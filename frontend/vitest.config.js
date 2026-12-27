@@ -101,6 +101,7 @@ export default defineConfig({
         'src/composables/useOverlayOpen.js',
         'src/composables/useEscapeKey.js',
         'src/composables/useTaskGroups.js',
+        'src/composables/useWaiting.js',
         'src/composables/useKanbanOrder.js',
         'src/composables/useTaskView.js',
         'src/composables/useAgentIcon.js',

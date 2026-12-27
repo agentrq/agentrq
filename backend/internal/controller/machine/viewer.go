@@ -118,6 +118,9 @@ type ViewerHandler struct {
 	// KeptOut closes its channel once a person with a terminal open may no
 	// longer be here, which closes the terminal. Optional too.
 	KeptOut func(ctx context.Context, personID int64) <-chan struct{}
+	// Shut is also, closed too once the account whose session it is closes.
+	// Optional too.
+	Shut func(ctx context.Context, accountID int64, also <-chan struct{}) <-chan struct{}
 }
 
 // ServeHTTP attaches a browser to a session.
@@ -216,6 +219,9 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var keptOut <-chan struct{}
 	if h.KeptOut != nil {
 		keptOut = h.KeptOut(ctx, at.PersonID)
+	}
+	if h.Shut != nil {
+		keptOut = h.Shut(ctx, at.AccountID, keptOut)
 	}
 	if at.Watch != nil {
 		keptOut = at.Watch(ctx, keptOut)

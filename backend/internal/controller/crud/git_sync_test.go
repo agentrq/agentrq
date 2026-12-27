@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1298,6 +1300,197 @@ func TestGitSync_AnAddOnWithNoSkills(t *testing.T) {
 	}
 }
 
+// Nothing of a closed account is pushed. What waited is pushed once it is
+// open, after another start of the server too.
+func TestGitSync_AClosedAccountsPushWaits(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "acme", 9)
+	e.saveGitHub(t)
+	e.remember(t, "memory.md", "changed", 0)
+	q, err := fq.New(fq.Params{Path: t.TempDir(), Queues: Queues})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close(e.ctx)
+	var closed atomic.Bool
+	closed.Store(true)
+	e.c.queue, e.c.gitSyncDelay = q, time.Millisecond
+	e.c.closed = func(userID int64) bool { return closed.Load() && userID == skUser }
+	e.c.gitSyncStarted.Store(true)
+
+	// Saving the sync pushed once, while it was open.
+	open := e.pusher.count()
+	if err := e.c.handleGitSync(e.ctx, skUser); err != nil || e.pusher.count() != open {
+		t.Fatalf("closed: %d more pushes, %v", e.pusher.count()-open, err)
+	}
+	// Still closed, it goes on waiting, once.
+	if err := e.c.handleGitSync(e.ctx, skUser); err != nil {
+		t.Fatal(err)
+	}
+	e.c.releaseGitSync(e.ctx)
+	if _, err := q.Pop(e.ctx, gitSyncQueueID); !errors.Is(err, fq.ErrEmpty) {
+		t.Fatalf("queued while closed: %v", err)
+	}
+
+	// The server starts again, and the account is open.
+	e.c.gitSyncHeld.Clear()
+	closed.Store(false)
+	e.c.releaseGitSync(e.ctx)
+	data, err := q.Pop(e.ctx, gitSyncQueueID)
+	if err != nil || !bytes.Equal(data, account(skUser)) {
+		t.Fatalf("open again: %v, %v", data, err)
+	}
+	if _, err := q.Pop(e.ctx, gitSyncQueueID); !errors.Is(err, fq.ErrEmpty) {
+		t.Errorf("queued twice: %v", err)
+	}
+}
+
+// A push another account's change asks for waits too: neither a workspace
+// reached through an add-on nor the add-on's own target of a closed account is
+// pushed.
+func TestGitSync_AnothersPushOfAClosedAccountWaits(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "acme", 9)
+	e.saveGitHub(t)
+	e.remember(t, "memory.md", "changed", 0)
+	e.c.gitSyncAddOns = gitSyncAddOns([]GitSyncAddOn{{Name: "kit", GitSync: &addon.GitSync{
+		Workspaces: func(context.Context, int64) ([]int64, error) { return []int64{skWS}, nil },
+		Targets: func(context.Context, int64) ([]addon.GitTarget, error) {
+			return []addon.GitTarget{{ID: 5, UserID: skUser}}, nil
+		},
+	}}})
+	q := &fakeFQ{}
+	e.c.queue = q
+	e.c.closed = func(userID int64) bool { return userID == skUser }
+	open := e.pusher.count()
+	if err := e.c.handleGitSync(e.ctx, skOther); err != nil || e.pusher.count() != open {
+		t.Fatalf("%d pushes of a closed account's, %v", e.pusher.count()-open, err)
+	}
+	if got := q.queued(); !slices.Equal(got, []int64{skUser}) {
+		t.Errorf("held %v", got)
+	}
+
+	// One that cannot be held is tried again at the next change.
+	e.c.gitSyncHeld.Clear()
+	q.pushErr = errors.New("disk full")
+	if err := e.c.handleGitSync(e.ctx, skUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, held := e.c.gitSyncHeld.Load(heldGitSync{skUser, skUser}); held {
+		t.Error("taken for held")
+	}
+
+	// A queue that cannot be read releases nothing, and one cut short is passed
+	// over.
+	q.pushErr, q.added = nil, nil
+	q.pops = []fakePop{{data: []byte("bad")}, {err: errors.New("disk")}}
+	e.c.releaseGitSync(e.ctx)
+	if got := q.queued(); len(got) != 1 { // the round's marker alone
+		t.Errorf("released %v", got)
+	}
+	// Nor is anything taken off a queue that cannot mark the round.
+	q.pushErr, q.pops = errors.New("disk full"), []fakePop{{data: account(skUser)}}
+	e.c.releaseGitSync(e.ctx)
+	if len(q.pops) != 1 {
+		t.Error("read with no marker")
+	}
+}
+
+// The held pushes are looked at when Git Sync starts, on a server that closes
+// accounts.
+func TestGitSync_StartReleasesWhatWasHeld(t *testing.T) {
+	e := newGitSyncEnv(t)
+	q, err := fq.New(fq.Params{Path: t.TempDir(), Queues: Queues})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close(e.ctx)
+	if err := q.Push(e.ctx, gitSyncHeldQueueID, append(account(skUser), account(skUser)...)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(e.ctx)
+	defer stop()
+	// Still closed, so it stays where it is put back.
+	var asked atomic.Int32
+	e.c.queue, e.c.gitSyncNotify = q, make(chan struct{}, 1)
+	e.c.closed = func(int64) bool { asked.Add(1); return true }
+	if err := e.c.StartGitSync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for start := time.Now(); asked.Load() == 0; time.Sleep(time.Millisecond) {
+		if time.Since(start) > 5*time.Second {
+			t.Fatal("the held pushes were not looked at")
+		}
+	}
+}
+
+// A push put by as the server stops is still there after it.
+func TestGitSync_AHoldOutlivesAStop(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "acme", 9)
+	e.saveGitHub(t)
+	q, err := fq.New(fq.Params{Path: t.TempDir(), Queues: Queues})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close(e.ctx)
+	e.c.queue = q
+	e.c.closed = func(int64) bool { return true }
+	stopped, stop := context.WithCancel(e.ctx)
+	stop()
+	_ = e.c.handleGitSync(stopped, skUser)
+	e.c.holdGitSync(stopped, skOther, skOther)
+	for range 2 {
+		if _, err := q.Pop(e.ctx, gitSyncHeldQueueID); err != nil {
+			t.Fatalf("a held push was lost: %v", err)
+		}
+	}
+}
+
+// A closed account's change still pushes an open account's sync it reaches,
+// and what waits for a closed owner is asked for again by whose change it was:
+// only that lists an add-on's target.
+func TestGitSync_AClosedAccountsChangeAndAnothersSync(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "acme", 9)
+	e.saveGitHub(t)
+	e.remember(t, "memory.md", "changed", 0)
+	targets := 0
+	e.c.gitSyncAddOns = gitSyncAddOns([]GitSyncAddOn{{Name: "kit", GitSync: &addon.GitSync{
+		Workspaces: func(context.Context, int64) ([]int64, error) { return []int64{skWS}, nil },
+		Targets: func(context.Context, int64) ([]addon.GitTarget, error) {
+			targets++
+			return nil, nil
+		},
+	}}})
+	shut := skOther
+	e.c.closed = func(userID int64) bool { return userID == shut }
+	q := &fakeFQ{}
+	e.c.queue = q
+	open := e.pusher.count()
+	if err := e.c.handleGitSync(e.ctx, skOther); err != nil || e.pusher.count() != open+1 || targets != 1 {
+		t.Fatalf("an open account's sync: %d pushes, %d listings, %v", e.pusher.count()-open, targets, err)
+	}
+
+	// skUser's waits, for a change of skOther's.
+	shut = skUser
+	real, err := fq.New(fq.Params{Path: t.TempDir(), Queues: Queues})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer real.Close(e.ctx)
+	e.c.queue = real
+	e.c.gitSyncStarted.Store(true)
+	if err := e.c.handleGitSync(e.ctx, skOther); err != nil {
+		t.Fatal(err)
+	}
+	shut = 0
+	e.c.releaseGitSync(e.ctx)
+	if data, err := real.Pop(e.ctx, gitSyncQueueID); err != nil || !bytes.Equal(data, account(skOther)) {
+		t.Errorf("queued again: %v, %v", data, err)
+	}
+}
+
 // Told to stop while it pushes an add-on's syncs, it starts no further one and
 // counts none as failed.
 func TestGitSync_AStopEndsAnAddOnsPushes(t *testing.T) {
@@ -1321,5 +1514,54 @@ func TestGitSync_AStopEndsAnAddOnsPushes(t *testing.T) {
 	}
 	if e.pusher.count() != 1 || len(g.pushes()) != 0 || !slices.Equal(q.added, []int64{skUser}) {
 		t.Errorf("%d pushes, counted %v, queued again %v", e.pusher.count(), g.pushes(), q.added)
+	}
+}
+
+// dyingQueue dies as the second held push is taken off it, as a killed server.
+type dyingQueue struct {
+	fq.FileQueue
+	popped int
+}
+
+func (q *dyingQueue) Pop(ctx context.Context, id uint8) ([]byte, error) {
+	if id == gitSyncHeldQueueID {
+		if q.popped++; q.popped == 2 {
+			panic("killed")
+		}
+	}
+	return q.FileQueue.Pop(ctx, id)
+}
+
+// A server killed as it looks at what waits loses none of it.
+func TestGitSync_AKilledReleaseLosesNoHeldPush(t *testing.T) {
+	e := newGitSyncEnv(t)
+	q, err := fq.New(fq.Params{Path: t.TempDir(), Queues: Queues})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close(e.ctx)
+	e.c.queue = q
+	e.c.closed = func(int64) bool { return true }
+	for _, owner := range []int64{skUser, skOther, 77} {
+		e.c.holdGitSync(e.ctx, owner, owner)
+	}
+	e.c.queue = &dyingQueue{FileQueue: q}
+	func() {
+		defer func() { _ = recover() }()
+		e.c.releaseGitSync(e.ctx)
+	}()
+
+	held := map[uint64]bool{}
+	for {
+		data, err := q.Pop(e.ctx, gitSyncHeldQueueID)
+		if err != nil {
+			break
+		}
+		if len(data) == 16 {
+			held[binary.BigEndian.Uint64(data)] = true
+		}
+	}
+	if len(held) != 3 {
+		t.Errorf("%d of 3 held pushes are left", len(held))
 	}
 }

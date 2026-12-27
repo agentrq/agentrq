@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1241,5 +1242,26 @@ func TestEndTurnKeepsTheTurnsMark(t *testing.T) {
 	}
 	if r.ps.StopTask(context.Background(), waitedTask); !slices.Contains(sessions.turns, fmt.Sprintf("%d|false", int64(waitedTask))) {
 		t.Fatalf("a Stop left the mark: %q", sessions.turns)
+	}
+}
+
+// A closed account's messages wait in their rows, over a restart too, and are
+// handed over once it is open.
+func TestAClosedAccountsMessagesWait(t *testing.T) {
+	r := newWaitingRig(t)
+	var shut atomic.Bool
+	shut.Store(true)
+	r.ps.accountClosed = shut.Load
+	l := attachLink(r.ps, "acp1:a")
+	r.rows.add(waitedTask, 1)
+	time.Sleep(60 * time.Millisecond) // the hand-over of its arrival
+	r.ps.HandOver(context.Background(), r.rows.tasks)
+	if len(l.tasks) != 0 {
+		t.Fatalf("a closed account's agent was handed %q", l.tasks)
+	}
+	shut.Store(false)
+	r.ps.HandOver(context.Background(), r.rows.tasks)
+	if len(l.tasks) != 1 || !strings.Contains(l.tasks[0], "text-1.") {
+		t.Fatalf("once open: %q", l.tasks)
 	}
 }

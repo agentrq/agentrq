@@ -134,7 +134,7 @@ func newInstance(t *testing.T, ctrl *gomock.Controller, repo base.Repository, no
 		in.published.Add(1)
 		return &pubsub.PublishResponse{}, nil
 	}).AnyTimes()
-	in.s = New(repo, ids, bus, ps).(*scheduler)
+	in.s = New(repo, ids, bus, ps, nil).(*scheduler)
 	return in
 }
 

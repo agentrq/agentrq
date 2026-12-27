@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
-import { createTask, finishOngoingTasks, unique, watchTraffic } from '../lib/app.js'
+import { agentSession, createTask, finishOngoingTasks, getTask, replyToTask, unique, watchTraffic } from '../lib/app.js'
 import { mcpPost, openSession, openStream, workspaceToken } from '../lib/mcp.js'
 import { apiPort } from '../lib/settings.js'
 
@@ -83,6 +83,48 @@ test('every Allow stands beside what will run, and one too long has a way to the
   await page.screenshot({ path: test.info().outputPath('lines.png') })
   await page.getByRole('button', { name: 'Deny' }).last().click()
   expect(await answered(), 'what the agent hears of the command of several lines').toContain('"behavior":"deny"')
+  stream.close()
+  traffic.expectClean()
+})
+
+// The agent goes on waiting whatever is written after its approval or its
+// question, so both stay on Pending on Me and in the menu's count.
+test('a message written after an approval or a question leaves it waiting', async ({ page, workspace }) => {
+  const origin = `http://localhost:${apiPort}`
+  await finishOngoingTasks(page, workspace.id)
+  const approval = await createTask(page, workspace.id, unique('an approval, then a word'), 'ongoing')
+  const question = await createTask(page, workspace.id, unique('a question, then a word'), 'ongoing')
+  const token = await workspaceToken(page, workspace.id)
+  const session = await openSession(origin, token)
+  const stream = await openStream(origin, token, session)
+  expect(await stream.next(5_000), 'the agent, connected').toBe(': ok')
+  await mcpPost(origin, token, {
+    jsonrpc: '2.0', method: 'notifications/claude/channel/permission_request',
+    params: { request_id: 'waits', task_id: approval.id, tool_name: 'Bash', description: 'Runs the tests', input_preview: '{"command":"npm test"}' },
+  }, { session })
+  const call = await agentSession(page, workspace.id)
+  const asked = call('elicit', { taskId: question.id, message: 'Open the link, then say when you are done.', mode: 'url', url: 'https://example.com/' })
+  const thread = async (task) => (await (await getTask(page, workspace.id, task.id)).json()).task.messages?.length ?? 0
+  for (const task of [approval, question]) {
+    await expect.poll(() => thread(task), 'the card, posted').toBeGreaterThan(0)
+    await replyToTask(page, workspace.id, task.id, 'By the way: thank you.')
+  }
+
+  const traffic = watchTraffic(page)
+  await page.goto('/tasks/pending')
+  for (const task of [approval, question]) {
+    await expect(page.getByRole('heading', { name: task.title }), 'on Pending on Me').toBeVisible()
+  }
+  await page.screenshot({ path: test.info().outputPath('pending-after-a-word.png') })
+  const counts = async () => (await (await page.request.get('/api/v1/tasks/overview')).json()).workspaces.find((w) => w.workspaceId === workspace.id).counts
+  expect((await counts()).pending, 'the number in the menu').toBe(2)
+
+  await page.getByTestId('list-allow').click()
+  await expect(page.getByRole('heading', { name: approval.title }), 'allowed, and gone').toHaveCount(0)
+  await page.goto(`/workspaces/${workspace.id}/tasks/${question.id}`)
+  await page.getByRole('button', { name: "I'm Done" }).click()
+  expect(await asked, 'what the agent was told').toContain('accept')
+  await expect.poll(async () => (await counts()).pending, 'nothing waits').toBe(0)
   stream.close()
   traffic.expectClean()
 })

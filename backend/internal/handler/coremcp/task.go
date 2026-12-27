@@ -14,6 +14,7 @@ import (
 	"time"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/data/card"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
@@ -46,7 +47,7 @@ const allowAllHelp = "In a supervisor workspace, or a fork of one, turning allow
 
 // awaitingReplyHelp is the rule replyState follows, as list, listAll and get
 // tell it.
-const awaitingReplyHelp = "Each task has awaitingReply: true while a question or permission request of its agent is still pending, " +
+const awaitingReplyHelp = "Each task has awaitingReply: true while the task is open and a permission request or a question of its agent still waits, " +
 	"or when the newest message of its conversation (what messages returns) is the agent's and ends with \"?\", with no reply after it. " +
 	"lastMessageAt and lastMessageBy say when that newest message was sent, and by whom; a supervisor's reply counts as the human's. " +
 	"An agent often waits on an answer with its task still ongoing, so check awaitingReply, not only the status."
@@ -189,7 +190,7 @@ func (s *WorkspaceServer) handleTaskChanges(ctx context.Context, req *mcp.CallTo
 	}
 	changes := make([]entity.TaskChange, len(tasks))
 	for i, t := range tasks {
-		state := replyState(t.Messages)
+		state := replyState(t, time.Now())
 		changes[i] = entity.TaskChange{
 			TaskID:          t.ID,
 			WorkspaceID:     t.WorkspaceID,
@@ -361,31 +362,33 @@ func textMessages(msgs []entity.Message) []entity.Message {
 }
 
 // permissionWaits says whether a permission request of t still waits for the
-// person. As in the web app, none does on a completed or rejected task: a card
-// left pending there would refuse allow for good.
-func permissionWaits(t entity.Task) bool {
-	if t.Status == "completed" || t.Status == "rejected" {
+// person.
+func permissionWaits(t entity.Task) bool { return cardWaits(t, time.Now(), card.Permission) }
+
+// cardWaits says whether t waits for a person on a card of one of types, or of
+// either kind when none is given, by data/card's rule at now. As in the web app, none
+// does on a completed or rejected task: a card left pending there would refuse
+// allow for good.
+func cardWaits(t entity.Task, now time.Time, types ...string) bool {
+	if !card.Open(t.Status) {
 		return false
 	}
 	return slices.ContainsFunc(t.Messages, func(m entity.Message) bool {
 		meta, _ := m.Metadata.(map[string]any)
-		return meta["type"] == "permission_request" && meta["status"] == "pending"
+		kind, _ := meta["type"].(string)
+		return (len(types) == 0 || slices.Contains(types, kind)) && card.Waits(meta, m.CreatedAt, now)
 	})
 }
 
-// replyState answers whether a task awaits a reply, from its messages or any
-// subset holding its pending requests and its conversation's newest message:
-// yes while a question to the human (a permission request or an elicitation)
-// is still pending, or when that newest message is a plain agent message
-// ending in "?". awaitingReplyClause in the repository is the same rule in SQL.
-func replyState(msgs []entity.Message) entity.TaskReplyState {
-	var state entity.TaskReplyState
-	for _, m := range msgs {
-		if meta, _ := m.Metadata.(map[string]any); meta["status"] == "pending" {
-			state.AwaitingReply = true
-		}
-	}
-	conversation := textMessages(msgs)
+// replyState answers whether a task awaits a reply, from its status and its
+// messages, or any subset of them holding its pending requests and its
+// conversation's newest message: yes while it waits for a person on a card, or
+// when that newest message is a plain agent message ending in "?".
+// awaitingReplyClause in the repository is the same rule in SQL; now is the
+// time a list was filtered at.
+func replyState(t entity.Task, now time.Time) entity.TaskReplyState {
+	state := entity.TaskReplyState{AwaitingReply: cardWaits(t, now)}
+	conversation := textMessages(t.Messages)
 	if len(conversation) == 0 {
 		return state
 	}
@@ -400,10 +403,10 @@ func replyState(msgs []entity.Message) entity.TaskReplyState {
 
 // replyStates is replyState for each task, from the messages the list
 // preloaded for it, which then leave the task: a list carries no messages.
-func replyStates(tasks []entity.Task) []entity.TaskReplyState {
+func replyStates(tasks []entity.Task, now time.Time) []entity.TaskReplyState {
 	states := make([]entity.TaskReplyState, len(tasks))
 	for i := range tasks {
-		states[i] = replyState(tasks[i].Messages)
+		states[i] = replyState(tasks[i], now)
 		tasks[i].Messages = nil
 	}
 	return states
@@ -412,8 +415,8 @@ func replyStates(tasks []entity.Task) []entity.TaskReplyState {
 // taskList answers list and listAll with the tasks res holds: with
 // includeBody, each task whole; otherwise a summary of where each stands,
 // a task's body being most of its size.
-func taskList(includeBody bool, res *entity.ListTasksResponse) *mcp.CallToolResult {
-	states := replyStates(res.Tasks)
+func taskList(includeBody bool, res *entity.ListTasksResponse, asOf time.Time) *mcp.CallToolResult {
+	states := replyStates(res.Tasks, asOf)
 	if includeBody {
 		return textResponse(string(apiMapper.FromListTasksResponseEntityToMCPResponse(res, states)))
 	}

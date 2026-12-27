@@ -489,6 +489,7 @@
     <main v-else :class="['grow min-w-0 p-0 md:pb-4 md:pr-4 h-full min-h-0', titleBarTabs.length ? '' : 'md:pt-4', 'flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
       <div class="h-full overflow-y-auto min-w-0 md:rounded-sm scroll-smooth page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar flex flex-col">
         <LicenseGraceBanner />
+        <ClosedAccountBanner />
         <!-- Never unmounted by a route change — router-view is swapped inside
              it — so its size is also the size a page navigated to next is
              about to get. useLaunchTerminalSize.js reads it before a launch
@@ -557,7 +558,7 @@ import { useRegisterSW } from 'virtual:pwa-register/vue'
 import { progressLabel } from './desktop/useDesktopUpdates'
 import { withUpdateProgress } from './composables/usePwaUpdateProgress'
 import { loadTimeFormat } from './composables/useTimeFormat'
-import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEMETRY_UI_COPY_LINK, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_SIDE_PANEL_OPEN, TELEMETRY_UI_SIDE_PANEL_LINK, TELEMETRY_UI_ISSUE_REPORT } from './api'
+import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEMETRY_UI_COPY_LINK, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_SIDE_PANEL_OPEN, TELEMETRY_UI_SIDE_PANEL_LINK, TELEMETRY_UI_ISSUE_REPORT, forgetUser } from './api'
 // The whole module, because the WebMCP catalogue mirrors it function for
 // function — naming each one here would be a second list to keep in step.
 import * as api from './api'
@@ -612,6 +613,7 @@ import { MACHINE_ICON, WORKSPACE_ICON } from './utils/icons'
 import { useTasksPage } from './composables/useTaskView'
 import { coalesce, indexOverview } from './composables/useWorkspaceOverview'
 import { setBadge, waitingOnYou } from './composables/useAppBadge'
+import { expiries } from './composables/useWaiting'
 import DesktopTitleBar from './components/DesktopTitleBar.vue'
 import ForkNameModal from './components/ForkNameModal.vue'
 import { useForkActions, workspaceTabs } from './composables/useWorkspaceForks'
@@ -646,6 +648,8 @@ import { useExtensionPages } from './composables/useExtensionPages'
 import { useExtensionShortcuts } from './composables/useExtensionShortcuts'
 import ExtensionViewPanel from './components/ExtensionViewPanel.vue'
 import LicenseGraceBanner from './components/LicenseGraceBanner.vue'
+import ClosedAccountBanner from './components/ClosedAccountBanner.vue'
+import { closedAccount } from './utils/closedAccount'
 
 const appVersion = __APP_VERSION__
 // Desktop progress comes from the app's updater, the web's from the service worker.
@@ -900,6 +904,8 @@ const OVERVIEW_EVENTS = new Set(['task.created', 'task.updated', 'task.deleted',
 watch(taskOverview, (overview) => {
   if (platformStore.isWeb) setBadge(navigator, waitingOnYou(overview.values()))
 })
+// No event says a question's deadline passed; its task stops counting then.
+watch(expiries, () => loadTaskOverview())
 // By the ids, not the count: a profile switch can bring as many workspaces.
 watch(() => workspaces.value.map((w) => w.id).join(), (ids) => { if (ids) loadTaskOverview() }, { immediate: true })
 
@@ -1399,6 +1405,23 @@ const stopForgetting = onForgetPerson(() => {
   sweepTimer = null
 })
 
+// A closed account is refused what the shell keeps loaded, and what an agent in
+// this browser would be offered. Open again, both are read anew.
+watch(closedAccount, (closed, was) => {
+  if (closed) {
+    stopShell()
+    webmcp?.unregister()
+    webmcp = null
+  } else if (was && user.value) {
+    // Loaded at once: it was just read as open, and the next read may fail.
+    user.value = { ...user.value, closed: undefined }
+    loadShell()
+    // Whoever noted it, the user remembered here may still say closed.
+    forgetUser()
+    loadUser({ beside: true })
+  }
+})
+
 const loadWorkspaces = () => workspaceStore.fetchWorkspaces()
 
 /** What the shell keeps loaded for its user, on every page of theirs. */
@@ -1450,6 +1473,11 @@ const loadUser = async ({ beside = false } = {}) => {
     user.value = read
     // A locked server refuses everything that follows.
     if (read?.license?.locked) return stopShell()
+    // So is a closed account, all but its settings, its clock among them.
+    if (read?.closed) {
+      stopShell()
+      return loadTimeFormat()
+    }
     // The database is named for the signed-in user, so it cannot be opened
     // before we know who that is. Failing to open one is not an error worth
     // showing: the app reads from the network either way.
@@ -1485,14 +1513,14 @@ async function offerWebMCPTools() {
   const epoch = personEpoch()
   // Registered, or being registered for this person: a second would replace the
   // first one's handle and leave its tools behind.
-  if (webmcp || offeringFor === epoch) return
+  if (webmcp || offeringFor === epoch || closedAccount.value) return
   offeringFor = epoch
   try {
     // The add-ons' calls and tools too, of those that are on.
     const addOns = addOnsOn(user.value)
     const offered = await connectWebMCP({ api: { ...api, ...addOnApi(addOns) }, router, addOns })
-    // Signed out while they were registered.
-    if (epoch !== personEpoch()) return offered.unregister()
+    // Signed out, or closed, while they were registered.
+    if (epoch !== personEpoch() || closedAccount.value) return offered.unregister()
     webmcp = offered
   } catch (err) {
     // An agent-facing extra must never cost the person their interface.

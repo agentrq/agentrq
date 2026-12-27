@@ -39,13 +39,16 @@ type scheduler struct {
 	idgen  idgen.Service
 	bus    *eventbus.Bus
 	pubsub pubsub.Service
+	// closed is whether an account is closed, whose schedules make no run;
+	// nil, none is.
+	closed func(userID int64) bool
 	// unreadable is the schedule of each task the last tick skipped, told of
 	// already. Only the tick uses it.
 	unreadable map[int64]string
 }
 
-func New(repo base.Repository, idgen idgen.Service, bus *eventbus.Bus, ps pubsub.Service) Service {
-	return &scheduler{repo: repo, idgen: idgen, bus: bus, pubsub: ps}
+func New(repo base.Repository, idgen idgen.Service, bus *eventbus.Bus, ps pubsub.Service, closed func(userID int64) bool) Service {
+	return &scheduler{repo: repo, idgen: idgen, bus: bus, pubsub: ps, closed: closed}
 }
 
 func (s *scheduler) Start(ctx context.Context) <-chan struct{} {
@@ -102,7 +105,7 @@ func (s *scheduler) tickAt(grace context.Context, now time.Time) {
 		if grace.Err() != nil {
 			return
 		}
-		if c.CronSchedule == "" {
+		if c.CronSchedule == "" || s.closed != nil && s.closed(c.UserID) {
 			continue
 		}
 

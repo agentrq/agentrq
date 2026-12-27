@@ -2003,3 +2003,46 @@ func TestConnectRefusedWhileTheStoreFails(t *testing.T) {
 		t.Fatalf("got %v, %v", res, err)
 	}
 }
+
+// A closed account's browser is neither connected nor stored, and it is the
+// account's closing that counts, not the person's.
+func TestConnectRefusedForAClosedAccount(t *testing.T) {
+	const person, account int64 = 9, testUser
+	as := func(h *Handler) {
+		h.Auth = func(*http.Request) (int64, int64, error) { return person, account, nil }
+	}
+	store := newMemStore()
+	r := newRig(t, store, as, func(h *Handler) { h.Closed = func(id int64) bool { return id == account } })
+	res, err := http.Get("http" + strings.TrimPrefix(r.url, "ws") + "/?browser=b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden || r.hub.Online(account, "b1") {
+		t.Errorf("status = %d, online %v", res.StatusCode, r.hub.Online(account, "b1"))
+	}
+
+	// One open as it closes is ended.
+	shut := make(chan struct{})
+	close(shut)
+	r = newRig(t, newMemStore(), as, func(h *Handler) {
+		h.Shut = func(_ context.Context, id int64, also <-chan struct{}) <-chan struct{} {
+			if id != account {
+				t.Errorf("the closing watched is of %d", id)
+			}
+			return shut
+		}
+	})
+	ws, _, err := websocket.DefaultDialer.Dial(r.url+"/?browser=b1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for err == nil {
+		_, _, err = ws.ReadMessage()
+	}
+	if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+		t.Error("the socket stayed open")
+	}
+}
