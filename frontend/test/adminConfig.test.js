@@ -1152,6 +1152,114 @@ describe('what waits for a restart', () => {
     expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved SMTP. It takes effect when the server restarts.', 'Saved SMTP. The server uses it already.'])
   })
 
+  describe('on a page left open', () => {
+    const smtp = (waits, more = {}) => ({ key: 'smtp', value: { host: 'mail2', port: 587 }, revision: 'r1', waitsForRestart: waits, ...more })
+    const list = (...blocks) => [{ configurations: blocks }, 200]
+    const look = async (target = window, name = 'focus') => {
+      target.dispatchEvent(new Event(name))
+      await settle()
+      await nextTick()
+    }
+    const note = (el) => q(el, 'config-waiting').textContent
+    const open = async (replies, first = smtp(['host'])) => {
+      const seen = serve({ [`GET ${CONFIGS}`]: [list(first), ...replies] })
+      const el = await mount()
+      await openTab(el, 'smtp')
+      return { el, seen, reads: () => seen.filter((s) => s.url === CONFIGS).length }
+    }
+
+    it.each([['its window is entered', () => window, 'focus'], ['its tab is shown', () => document, 'visibilitychange'], ['the network is back', () => window, 'online']])('is read again when %s, and no edit is touched', async (_, target, name) => {
+      // Somebody else saved the port meanwhile: what is typed here is still over the old one.
+      const { el, seen } = await open([list(smtp([], { value: { host: 'mail2', port: 25 }, revision: 'r2' }), { key: 'new', value: {} })])
+      expect(note(el)).toBe('Waiting for a restart: SMTP')
+      await type(q(el, 'config-smtp.host'), 'typed')
+      await look(target(), name)
+      expect([note(el), marked(el)]).toEqual(['', []])
+      expect([q(el, 'config-smtp.host').value, q(el, 'config-smtp.port').value]).toEqual(['typed', '587'])
+      expect(q(el, 'config-tab-new')).toBeNull()
+      q(el, 'config-save').click()
+      await giveReason()
+      expect(JSON.parse(seen.at(-1).init.body)).toMatchObject({ value: { host: 'typed', port: 587 }, revision: 'r1' })
+    })
+
+    it('waits for a server still restarting, with one read at a time', async () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0)
+      const { el, reads } = await open([[{}, 503], list(smtp([]))])
+      await look()
+      await look()
+      expect([reads(), note(el)]).toEqual([2, 'Waiting for a restart: SMTP'])
+      await new Promise((r) => setTimeout(r, 600))
+      expect([reads(), note(el)]).toEqual([3, ''])
+      Math.random.mockRestore()
+    })
+
+    it('stays as it is when the read fails, the session has ended or a block is gone', async () => {
+      const { el, reads } = await open([[{}, 500], [{ error: 'admin session required' }, 401], list()])
+      for (const n of [2, 3, 4]) {
+        await look()
+        expect([reads(), note(el)]).toEqual([n, 'Waiting for a restart: SMTP'])
+      }
+      expect(replace).not.toHaveBeenCalled()
+      expect(q(el, 'config-error')).toBeNull()
+    })
+
+    it('is not read while hidden, nor before there is a config, nor once left', async () => {
+      const { el, reads } = await open([])
+      const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      await look(document, 'visibilitychange')
+      expect(reads()).toBe(1)
+      hidden.mockRestore()
+      apps.splice(0).forEach((app) => app.unmount())
+      await look()
+      expect([reads(), el.innerHTML]).toEqual([1, ''])
+      const empty = await open([], undefined)
+      expect(empty.reads()).toBe(1)
+      apps.splice(0).forEach((app) => app.unmount())
+      const seen = serve({ [`GET ${CONFIGS}`]: [[{}, 500]] })
+      await mount()
+      await look()
+      expect(seen).toHaveLength(1)
+    })
+
+    it('takes no answer older than a save', async () => {
+      const { el } = await open([])
+      const answer = fetch
+      const held = []
+      vi.stubGlobal('fetch', vi.fn((url, init) => {
+        if (url !== CONFIGS && !init?.method) return answer(url, init)
+        if (init?.method === 'PUT') return Promise.resolve(new Response(JSON.stringify(smtp(['host', 'port'], { value: { host: 'mail3', port: 25 } })), { status: 200 }))
+        return new Promise((r) => { held.push((block) => r(new Response(JSON.stringify({ configurations: [block] }), { status: 200 }))) })
+      }))
+      window.dispatchEvent(new Event('focus'))
+      await type(q(el, 'config-smtp.host'), 'mail3')
+      q(el, 'config-save').click()
+      await giveReason()
+      held[0](smtp(['host']))
+      await settle()
+      await nextTick()
+      expect(marked(el)).toEqual(['smtp.host · Saved, waits for a restart', 'smtp.port · Saved, waits for a restart'])
+      expect(held).toHaveLength(2)
+      held[1](smtp([]))
+      await settle()
+      await nextTick()
+      expect(marked(el)).toEqual([])
+    })
+  })
+
+  it('does not say that an add-on left out at the start is in use', async () => {
+    const addon = { name: 'notes', offReason: 'not licensed' }
+    const notes = (enabled, waits) => ({ key: 'notes', value: { enabled }, waitsForRestart: waits, addon })
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [notes(true, [])] }, 200]], [`PUT ${CONFIGS}/notes`]: [[notes(false, ['enabled']), 200], [notes(true, []), 200]] })
+    const el = await mount()
+    for (let i = 0; i < 2; i += 1) {
+      q(el, 'config-notes.enabled').click()
+      await nextTick()
+      q(el, 'config-save').click()
+      await giveReason()
+    }
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(Array(2).fill('Saved Notes. It takes effect when the server restarts.'))
+  })
+
   it('speaks of one instance where there are several', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: waiting() }, 200]], [`PUT ${CONFIGS}/skills`]: [[{ key: 'skills', value: { maxFiles: 2 }, waitsForRestart: [] }, 200]] })
     const answer = fetch

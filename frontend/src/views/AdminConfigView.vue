@@ -207,6 +207,8 @@ import { asSent, keepEntries } from '../utils/configEntries'
 import { settingLabel, settingPlace } from '../utils/settingName'
 import { useConfigMistakes } from '../composables/useConfigMistakes'
 import { LISTS, useConfigRefusal } from '../composables/useConfigRefusal'
+import { useLookAgain } from '../composables/useLookAgain'
+import { useServerWait } from '../composables/useServerWait'
 import { useToasts } from '../composables/useToasts'
 import { useShortcuts } from '../composables/useKeyboardShortcuts'
 import { focusFirstRow, onListKeydown } from '../composables/useListKeys'
@@ -448,8 +450,8 @@ async function reload(key) {
   if (!list) return
   readAddresses(list)
   const kept = new Map(blocks.value.filter((b) => b.key !== key && dirty(b.key)).map((b) => [b.key, b]))
-  // What waits for a restart is the server's to say, also of a tab that is kept.
-  blocks.value = list.map((b) => kept.has(b.key) ? { ...kept.get(b.key), waitsForRestart: b.waitsForRestart } : b)
+  // What waits for a restart, and an add-on's state, are the server's to say, also of a tab that is kept.
+  blocks.value = list.map((b) => kept.has(b.key) ? { ...kept.get(b.key), addon: b.addon, waitsForRestart: b.waitsForRestart } : b)
   for (const b of list) if (!kept.has(b.key)) drafts[b.key] = copy(b.value)
   refusal.forget(key)
   conflict.value = ''
@@ -545,6 +547,33 @@ async function load() {
   active.value ||= groups.value[0]?.blocks[0].key ?? ''
 }
 
+/**
+ * Reads again what waits for a restart, as the server may have had one since:
+ * that and each add-on's state alone, so what is typed, and the settings and
+ * the revision it was typed over, stay as they are.
+ */
+const { read } = useServerWait()
+let rereading = false
+async function rereadWaiting() {
+  if (rereading || !blocks.value?.length) return
+  rereading = true
+  try {
+    let seen, list
+    do {
+      seen = blocks.value
+      list = await read(fetchAdminConfigurations)
+    } while (seen !== blocks.value) // saved meanwhile: the answer may be older
+    // An ended session is said by the next save, not while somebody types.
+    const now = new Map(list?.map((b) => [b.key, b]))
+    blocks.value = blocks.value.map((b) => (now.has(b.key) ? { ...b, addon: now.get(b.key).addon, waitsForRestart: now.get(b.key).waitsForRestart } : b))
+  } catch {
+    // The marks stay as they were until the next look.
+  } finally {
+    rereading = false
+  }
+}
+useLookAgain(rereadWaiting)
+
 async function save(key) {
   const { revision } = blocks.value.find((b) => b.key === key)
   refusal.sending(key)
@@ -558,9 +587,9 @@ async function save(key) {
   keepEntries(drafts[key], next)
   drafts[key] = next
   dropReasons()
-  // Put back as the server runs with it, nothing waits; another instance may
-  // have started with something else.
-  const inUse = saved.waitsForRestart?.length === 0 && !clusterShown.value
+  // Put back as the server runs with it, nothing waits; but another instance
+  // may have started with something else, and an add-on left out does not run.
+  const inUse = saved.waitsForRestart?.length === 0 && !clusterShown.value && !saved.addon?.offReason
   addToast(`Saved ${title(key)}. ${inUse ? 'The server uses it already.' : 'It takes effect when the server restarts.'}`, 'success')
 }
 
