@@ -5,6 +5,9 @@
 package link
 
 import (
+	"bytes"
+	"net"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -36,14 +39,14 @@ func (c waitClock) next(t *testing.T) time.Duration {
 	}
 }
 
-// answerKeepalive sends the pong a server sends back for the daemon's ping. It
-// is read before anything that follows it on the socket, a close included.
-func (b *fakeBackend) answerKeepalive(t *testing.T) {
+// sendPong sends a pong carrying data. It is read before anything that follows
+// it on the socket, a close included.
+func (b *fakeBackend) sendPong(t *testing.T, data string) {
 	t.Helper()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	ws := b.sockets[len(b.sockets)-1]
-	if err := ws.WriteControl(websocket.PongMessage, nil, time.Now().Add(5*time.Second)); err != nil {
+	if err := ws.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(5*time.Second)); err != nil {
 		t.Fatalf("pong: %v", err)
 	}
 }
@@ -99,7 +102,7 @@ func TestTheWaitStartsOverOnlyAfterAConnectionThatWorked(t *testing.T) {
 			for i, worked := range tc.worked {
 				waitFor(t, func() bool { return len(b.controls(t, wire.OpHello)) > i }, "it did not come back")
 				if worked {
-					b.answerKeepalive(t)
+					b.sendPong(t, keepalive)
 				}
 				if i == 0 {
 					b.refuseNext(tc.after)
@@ -118,6 +121,79 @@ func TestTheWaitStartsOverOnlyAfterAConnectionThatWorked(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A pong may be sent unasked (RFC 6455, 5.5.3). Counted as an answer, one sent
+// right after connecting would keep the waits short for ever.
+func TestAPongNobodyAskedForIsNoAnswer(t *testing.T) {
+	b := newBackend(t)
+	clock := make(waitClock, 8)
+	start(t, b, func(l *Link) { l.After = clock.After })
+
+	var got []time.Duration
+	for i := range 3 {
+		waitFor(t, func() bool { return len(b.controls(t, wire.OpHello)) > i }, "it did not come back")
+		b.sendPong(t, "")
+		b.dropSocket(t)
+		got = append(got, clock.next(t))
+	}
+	want := []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}
+	if !slices.Equal(got, want) {
+		t.Fatalf("waits = %v, want %v", got, want)
+	}
+}
+
+// The real ping, and the answer a server's socket gives it by itself.
+func TestAnAnsweredPingCountsAsAWorkingConnection(t *testing.T) {
+	b := newBackend(t)
+	clock := make(waitClock, 8)
+	ponged := make(chan struct{}, 1)
+	start(t, b, func(l *Link) {
+		l.Rand = func() float64 { return 0.5 }
+		l.After = clock.After
+		l.PingEvery = 5 * time.Millisecond
+		l.Dialer = pongWatch{ponged}
+	})
+
+	select {
+	case <-ponged:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no ping was answered")
+	}
+	// The pong is ahead of the close on the socket, so it is read first.
+	b.dropSocket(t)
+	if got := clock.next(t); got != 3*time.Second {
+		t.Fatalf("wait = %v, want %v", got, 3*time.Second)
+	}
+}
+
+// pongWatch dials as realDialer does and says when an answer to a ping has
+// come off the wire.
+type pongWatch struct{ seen chan struct{} }
+
+func (p pongWatch) Dial(url string, h http.Header) (*websocket.Conn, *http.Response, error) {
+	d := websocket.Dialer{NetDial: func(network, addr string) (net.Conn, error) {
+		c, err := net.Dial(network, addr)
+		return watchedConn{c, p.seen}, err
+	}}
+	return d.Dial(url, h)
+}
+
+type watchedConn struct {
+	net.Conn
+	seen chan struct{}
+}
+
+func (c watchedConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	// An unmasked pong frame: its opcode, its length and the ping's payload.
+	if bytes.Contains(b[:n], append([]byte{0x8a, byte(len(keepalive))}, keepalive...)) {
+		select {
+		case c.seen <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
 }
 
 // A server that hands over drops all its machines together, so no one second

@@ -51,6 +51,8 @@ type Link struct {
 	Rand func() float64
 	// After is the reconnect loop's clock, injected for the same.
 	After func(time.Duration) <-chan time.Time
+	// PingEvery is how often the socket is pinged.
+	PingEvery time.Duration
 
 	// Updater replaces this daemon's binary when somebody approves it. Nil in
 	// a build that cannot update itself, which then simply refuses.
@@ -110,6 +112,7 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 		Log:            log,
 		Rand:           rand.Float64,
 		After:          time.After,
+		PingEvery:      pingPeriod,
 		HeartbeatEvery: DefaultHeartbeat,
 		streams:        newStreams(),
 		viewers:        newViewerCount(),
@@ -129,7 +132,7 @@ func (l *Link) Run(ctx context.Context) error {
 
 		attempt++
 		wait := Backoff(attempt, l.Rand)
-		// The first ping goes out pingPeriod after the dial, so an answer means
+		// The first ping goes out PingEvery after the dial, so an answer means
 		// the server kept this daemon that long and was still there. One that
 		// refuses it, or stays silent, is backed off as before.
 		if l.answered {
@@ -164,7 +167,7 @@ func (l *Link) once(ctx context.Context) error {
 		return fmt.Errorf("dial: %w", err)
 	}
 
-	conn := NewConn(ws)
+	conn := newConn(ws, l.PingEvery)
 	defer func() {
 		l.setLive(nil)
 		_ = conn.Close()
@@ -178,8 +181,11 @@ func (l *Link) once(ctx context.Context) error {
 
 	ws.SetReadLimit(maxFrame)
 	_ = ws.SetReadDeadline(time.Now().Add(pongWait))
-	ws.SetPongHandler(func(string) error {
-		l.answered = true
+	ws.SetPongHandler(func(data string) error {
+		// A peer may send a pong unasked, at any time: it is no answer.
+		if data == keepalive {
+			l.answered = true
+		}
 		_ = ws.SetReadDeadline(time.Now().Add(pongWait))
 		return nil
 	})
