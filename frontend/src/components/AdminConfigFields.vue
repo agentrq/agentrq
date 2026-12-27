@@ -135,7 +135,8 @@
       </fieldset>
     </div>
 
-    <DeleteModal :show="asking" :title="`Remove ${settingWords(removing)}`" confirm-label="Remove"
+    <!-- Out of the form: its container, and a section that is off, would confine and fade it. -->
+    <DeleteModal teleport :show="asking" :title="`Remove ${settingWords(removing)}`" confirm-label="Remove"
       message="It is removed when you save. Until then you can keep it."
       @close="asking = false" @confirm="removeSecret" />
   </div>

@@ -235,7 +235,7 @@ describe('AdminLicensePanel', () => {
       await giveReason()
       await settle()
     }
-    for (const end of [save, () => q(el, 'license-cancel').click()]) {
+    for (const end of [save, () => q(el, 'license-cancel').click(), () => typeKey(el, '')]) {
       expect(q(el, 'license-key-reveal')).toBeNull()
       await typeKey(el, 'eyJ.typed')
       q(el, 'license-key-reveal').click()
@@ -247,6 +247,19 @@ describe('AdminLicensePanel', () => {
       expect([q(el, 'license-key').tagName, q(el, 'license-key').value]).toEqual(['INPUT', ''])
       expect(el.innerHTML).not.toContain('eyJ.typed')
     }
+  })
+
+  it('goes on typing in the hidden field when a shown key is emptied', async () => {
+    serve({ [`GET ${LICENSE}`]: [[OK, 200]] })
+    const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: '' } })
+    await typeKey(el, 'eyJ.typed')
+    q(el, 'license-key-reveal').click()
+    await nextTick()
+    await typeKey(el, '')
+    await nextTick()
+    expect(document.activeElement).toBe(q(el, 'license-key'))
+    await typeKey(el, 'eyJ.next')
+    expect([q(el, 'license-key').type, q(el, 'license-key').value]).toEqual(['password', 'eyJ.next'])
   })
 
   it('shows a stored key as set, never itself, and keeps it unless a new one is typed', async () => {

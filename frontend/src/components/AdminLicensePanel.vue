@@ -67,7 +67,7 @@
  * The license the server runs under: an edition, with a key for a licensed
  * one, and how that key stands now. A save takes effect at once.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ConfigReasonModal from './ConfigReasonModal.vue'
 import LicenseStatusNote from './LicenseStatusNote.vue'
@@ -146,10 +146,15 @@ const revealed = ref(false)
 const shownKey = computed(() => (key.value === SECRET_MASK ? '' : key.value))
 const keyPlaceholder = computed(() => (key.value === SECRET_MASK ? 'Set. Type a new key to replace it' : 'eyJhbGciOiJFZERTQSIs…'))
 
-/** Takes the key typed; emptied, a stored key stays as it is. */
-function type(text) {
+/** Takes the key typed; emptied, a stored key stays as it is, and the next one typed is hidden. */
+async function type(text) {
   const typed = text.trim()
   key.value = typed === '' && stored.value.key === SECRET_MASK ? SECRET_MASK : typed
+  if (typed || !revealed.value) return
+  revealed.value = false
+  await nextTick()
+  // Hidden, it is another field: the typing goes on in it.
+  document.getElementById('license-key').focus()
 }
 
 const needsKey = computed(() => edition.value !== 'agplv3')

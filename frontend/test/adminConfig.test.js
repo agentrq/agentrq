@@ -928,6 +928,8 @@ describe('a saved secret', () => {
     expect([remove(el).textContent.trim(), remove(el).getAttribute('aria-label')]).toEqual(['Remove', 'Remove password'])
     await click(remove(el))
     expect(dialog().textContent).toContain('It is removed when you save.')
+    // Over the page, not confined to the form.
+    expect(el.contains(dialog())).toBe(false)
     await press('Cancel')
     expect(q(el, 'config-save').disabled).toBe(true)
     await click(remove(el))
