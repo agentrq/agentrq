@@ -11,6 +11,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h } from 'vue'
 import { createPinia } from 'pinia'
 
+// The page listens for changes made elsewhere; jsdom has no stream to open.
+vi.mock('../src/useEventBus', () => ({
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {} }),
+}))
+
 const route = { params: { id: 'w1' }, query: { tab: 'notifications' } }
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn() }) }))
 
@@ -64,11 +69,14 @@ beforeEach(() => {
 afterEach(() => app?.unmount())
 
 describe('the Agent Needs You trigger', () => {
-  it('shows the saved setting and saves it as it is', async () => {
+  it('shows the saved setting and turns it off', async () => {
     const { el, toggle } = await mount(WORKSPACE)
     expect(toggle).toBeTruthy()
-    expect(toggle.querySelector('[role=switch]').getAttribute('aria-checked')).toBe('true')
-    expect((await save(el)).agentNeedsInput).toBe(true)
+    const sw = toggle.querySelector('[role=switch]')
+    expect(sw.getAttribute('aria-checked')).toBe('true')
+    sw.click()
+    await settle()
+    expect((await save(el)).agentNeedsInput).toBe(false)
   })
 
   it('is off for a workspace that never set it, and turns on', async () => {

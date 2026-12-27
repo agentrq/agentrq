@@ -42,7 +42,10 @@
                     <div class="grid grid-cols-1 md:grid-cols-4 gap-6">
                       <div class="space-y-2 min-w-0">
                         <label for="workspaceName" :class="LABEL">Workspace Name</label>
-                        <input id="workspaceName" v-model="form.name" @blur="form.name = toKebabCase(form.name)" type="text" required :class="FIELD" placeholder="e.g. project-redstone" />
+                        <input id="workspaceName" v-model="form.name" @input="typeName" @blur="tidyName" type="text" required :class="FIELD" placeholder="e.g. project-redstone" />
+                        <FieldClash v-if="clashes.includes('name')" id="clash-name" data-test="conflict-name"
+                                    :saved="edits.saved('name')" :mine="form.name"
+                                    @keep-mine="edits.keepMine('name')" @use-saved="edits.useSaved('name')" />
                       </div>
                       <div class="space-y-2 min-w-0 md:col-span-3">
                         <label for="workingDirectory" :class="LABEL">Working Directory</label>
@@ -64,6 +67,9 @@
                           </button>
                         </div>
                         <p v-if="!isFork" :class="HELP">Optional. Absolute path the agent should work in.<span v-if="!canBrowseDirectories"> Browse for it in the desktop app.</span></p>
+                        <FieldClash v-if="clashes.includes('workingDirectory')" id="clash-workingDirectory" data-test="conflict-workingDirectory"
+                                    :saved="edits.saved('workingDirectory')" :mine="form.workingDirectory"
+                                    @keep-mine="edits.keepMine('workingDirectory')" @use-saved="edits.useSaved('workingDirectory')" />
                       </div>
                     </div>
                   </div>
@@ -73,9 +79,15 @@
                     <!-- What its agent gets in place of these, by an add-on,
                          such as a team workspace's. -->
                     <template #mission-help>
+                      <FieldClash v-if="clashes.includes('description')" id="clash-description" data-test="conflict-description"
+                                  :saved="edits.saved('description')" :mine="form.description"
+                                  @keep-mine="edits.keepMine('description')" @use-saved="edits.useSaved('description')" />
                       <component :is="notice" v-for="(notice, i) in textNotices" :key="i" :workspace="workspace" field="mission" @copy="form.description = $event" />
                     </template>
                     <template #strategy-help>
+                      <FieldClash v-if="clashes.includes('selfLearningLoopNote')" id="clash-selfLearningLoopNote" data-test="conflict-selfLearningLoopNote"
+                                  :saved="edits.saved('selfLearningLoopNote')" :mine="form.selfLearningLoopNote"
+                                  @keep-mine="edits.keepMine('selfLearningLoopNote')" @use-saved="edits.useSaved('selfLearningLoopNote')" />
                       <component :is="notice" v-for="(notice, i) in textNotices" :key="i" :workspace="workspace" field="selfLearningLoopNote" @copy="form.selfLearningLoopNote = $event" />
                     </template>
                   </MissionStrategyFields>
@@ -133,6 +145,9 @@
                       </label>
                     </div>
                     <p :class="HELP">Hold sent messages for a countdown before delivery, with a chance to cancel.</p>
+                    <FieldClash v-if="clashes.includes('inputSendDelaySeconds')" id="clash-inputSendDelaySeconds" data-test="conflict-inputSendDelaySeconds"
+                                :saved="delayLabel(edits.saved('inputSendDelaySeconds'))" :mine="delayLabel(form.inputSendDelaySeconds)"
+                                @keep-mine="edits.keepMine('inputSendDelaySeconds')" @use-saved="edits.useSaved('inputSendDelaySeconds')" />
                   </fieldset>
                 </div>
 
@@ -575,6 +590,12 @@
 
               <!-- Action Bar Footer -->
               <div v-if="showActionBar" data-test="settings-actions" :class="ACTIONS">
+                <p v-if="clashes.length" data-test="clash-summary" :class="['text-xs/5 text-gray-700 dark:text-zinc-300', ACTIONS_MESSAGE]">
+                  <b class="text-amber-700 dark:text-amber-400">Choose before saving:</b>
+                  <template v-for="(path, i) in clashes" :key="path">{{ i ? ', ' : ' ' }}<a :href="`#clash-${path}`"
+                    class="font-medium underline underline-offset-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"
+                    @click.prevent="goToClash(path)">{{ CLASH_FIELDS[path].label }}</a></template>
+                </p>
                 <button type="button" @click="router.back()" :class="CANCEL_BUTTON">Cancel</button>
                 <button type="submit" :class="PRIMARY_BUTTON" :disabled="saving">
                   <svg v-if="saving" class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M4 12a8 8 0 018-8v8H4z" /></svg>
@@ -626,7 +647,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, computed, watch } from 'vue';
+import { ref, reactive, onMounted, onUnmounted, computed, watch, nextTick } from 'vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
@@ -676,7 +697,11 @@ import {
   getRetentionDays,
   setRetentionDays,
 } from '../composables/useCacheRetention';
-import { shouldShowSettingsActionBar, workspaceUpdatePayload } from '../composables/useWorkspaceSettings';
+import { changesMade, shouldShowSettingsActionBar, useSettingsForm, workspaceUpdatePayload } from '../composables/useWorkspaceSettings';
+import FieldClash from '../components/FieldClash.vue';
+import { useEventBus } from '../useEventBus';
+import { ACTIONS_MESSAGE } from '../utils/adminRegions';
+import { goToField } from '../utils/forms';
 import {
   entryForTab,
   isExtensionTab,
@@ -940,26 +965,26 @@ const eventTypes = [
   { key: 'agentNeedsInput', label: 'Agent Needs You', icon: '<path d="M12 8v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />' },
 ];
 
-const form = ref({
-  name: '',
-  description: '',
-  icon: '',
-  notificationSettings: {
-    taskCreated: false,
-    taskStatusUpdated: false,
-    taskReceivedMessage: false,
-    workspaceArchived: false,
-    workspaceUnarchived: false,
-    agentNeedsInput: false,
-    channels: ['email']
-  },
-  autoAllowedTools: [],
-  allowAllCommands: false,
-  clearContextDefault: false,
-  selfLearningLoopNote: '',
-  inputSendDelaySeconds: 0,
-  workingDirectory: ''
-});
+// The page stays open while the workspace changes elsewhere, so it keeps what
+// was typed apart from what the server says.
+const edits = useSettingsForm();
+const { form, was, clashes } = edits;
+
+// The fields that can be changed in both places at once, and the tab of each.
+const CLASH_FIELDS = {
+  name: { tab: 'general', label: 'Workspace Name' },
+  workingDirectory: { tab: 'general', label: 'Working Directory' },
+  description: { tab: 'general', label: 'Mission Description' },
+  selfLearningLoopNote: { tab: 'general', label: 'Self-Learning Strategy' },
+  inputSendDelaySeconds: { tab: 'input', label: 'Message Send Delay' },
+};
+const delayLabel = (seconds) => INPUT_SEND_DELAY_OPTIONS.find((o) => o.value === seconds)?.label ?? `${seconds}s`;
+
+async function goToClash(path) {
+  activeTab.value = CLASH_FIELDS[path].tab;
+  await nextTick();
+  goToField(`clash-${path}`);
+}
 
 const isChoosingDirectory = ref(false);
 
@@ -990,104 +1015,137 @@ async function chooseWorkingDirectory() {
   }
 }
 
-watch(() => form.value.name, (newVal) => {
-  if (newVal) {
-    const formatted = liveKebabCase(newVal);
-    if (formatted !== newVal) {
-      form.value.name = formatted;
-    }
-  }
-});
+// Only what is typed is made kebab-case: a name stored otherwise, and left
+// alone, would be a rename.
+function typeName() {
+  form.value.name = liveKebabCase(form.value.name);
+}
+function tidyName() {
+  if (form.value.name !== was.value.name) form.value.name = toKebabCase(form.value.name);
+}
 
 const { read, waiting } = useServerWait();
 
+// The manual link form is filled from the channel, and left as typed while the
+// channel is the same.
 function showSlack() {
+  const linked = slackConfig.value?.channelId;
   slackConfig.value = workspace.value.slack || null;
+  if (slackConfig.value?.channelId === linked) return;
   slackForm.value.channelId = slackConfig.value?.channelId || '';
   slackForm.value.channelName = slackConfig.value?.channelName || '';
 }
 
+// Reads overlap, and only the last one asked for is taken.
+let reads = 0;
+
 async function load() {
+  const seq = ++reads;
+  const id = workspaceId.value;
+  loading.value = true;
+  workspace.value = null;
+  slackConfig.value = null;
+  slackForm.value = { channelId: '', channelName: '' };
+  // Kept on this device, under the workspace's id.
+  localCacheOn.value = isCacheEnabled(id);
+  autoTitleOn.value = isAutoTitleOn(id);
+  retentionDays.value = getRetentionDays(id);
+  voiceLanguage.value = localStorage.getItem(`stt_lang_${id}`) || 'auto';
   try {
-    const res = await read(() => getWorkspace(workspaceId.value));
+    const res = await read(() => getWorkspace(id));
+    if (seq !== reads) return;
     workspace.value = res.workspace;
-    form.value = {
-      name: workspace.value.name || '',
-      description: workspace.value.description || '',
-      icon: workspace.value.icon || '',
-      notificationSettings: {
-        taskCreated: workspace.value.notificationSettings?.taskCreated || false,
-        taskStatusUpdated: workspace.value.notificationSettings?.taskStatusUpdated || false,
-        taskReceivedMessage: workspace.value.notificationSettings?.taskReceivedMessage || false,
-        workspaceArchived: workspace.value.notificationSettings?.workspaceArchived || false,
-        workspaceUnarchived: workspace.value.notificationSettings?.workspaceUnarchived || false,
-        agentNeedsInput: workspace.value.notificationSettings?.agentNeedsInput || false,
-        channels: workspace.value.notificationSettings?.channels || ['email']
-      },
-      autoAllowedTools: workspace.value.autoAllowedTools || [],
-      allowAllCommands: workspace.value.allowAllCommands || false,
-      clearContextDefault: workspace.value.clearContextDefault || false,
-      selfLearningLoopNote: workspace.value.selfLearningLoopNote || '',
-      inputSendDelaySeconds: workspace.value.inputSendDelaySeconds || 0,
-      workingDirectory: workspace.value.workingDirectory || ''
-    };
+    edits.show(res.workspace);
     showSlack();
     loading.value = false;
     // Asked before the server was back, it found no host. Read once and shared.
     offerGitSync();
 
-    // Load local voice preference
-    voiceLanguage.value = localStorage.getItem(`stt_lang_${workspaceId.value}`) || 'auto';
-
     await initPushAvailability();
     await refreshPushStatus();
     await refreshDesktopAlerts();
   } catch (err) {
+    if (seq !== reads) return;
     notifyError("Failed to load workspace settings: " + err.message);
     router.push('/');
   } finally {
-    loading.value = false;
+    if (seq === reads) loading.value = false;
+  }
+}
+
+// A fresh read of the same workspace: what was not touched here shows what it
+// is now, and nothing typed is lost.
+function apply(fresh) {
+  workspace.value = fresh;
+  edits.take(fresh);
+  showSlack();
+}
+
+// `quiet` says nothing of a failed read: Save reads again, and says why.
+async function refresh({ quiet = false } = {}) {
+  if (loading.value) return;
+  const seq = ++reads;
+  try {
+    const res = await getWorkspace(workspaceId.value);
+    if (seq === reads) apply(res.workspace);
+  } catch (err) {
+    if (!quiet) notifyError(err.message);
   }
 }
 
 // An add-on's tab changed what the workspace's answer holds, such as which
 // mission and note its agent gets in place of its own: read it again.
-async function addOnTabChanged() {
-  try {
-    const res = await getWorkspace(workspaceId.value);
-    workspace.value = { ...workspace.value, ...res.workspace };
-  } catch (err) {
-    notifyError(err.message);
-  }
-}
+const addOnTabChanged = () => refresh();
+const slackChanged = () => refresh();
 
-// Only what Slack shows: loading the whole page would drop unsaved settings.
-async function slackChanged() {
-  try {
-    workspace.value = (await getWorkspace(workspaceId.value)).workspace;
-    showSlack();
-  } catch (err) {
-    notifyError(err.message);
-  }
-}
+// Said by the server of any change to a workspace, wherever it was made. A
+// fork shows its parent's settings.
+const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false });
+onEvent((event) => {
+  if (event.type !== 'workspaces.changed') return;
+  const changed = event.payload?.workspaceId;
+  if (changed === workspaceId.value || changed === workspace.value?.forkOfId) refresh({ quiet: true });
+});
 
 async function save() {
   saving.value = true;
+  const id = workspaceId.value;
   try {
-    const res = await updateWorkspace(workspaceId.value, workspaceUpdatePayload(form.value, workspace.value));
-    // An update answers the workspace's own fields only: what an add-on put
-    // in the answer read, such as the texts its agent gets instead, stays.
-    workspace.value = { ...workspace.value, ...res.workspace };
-    workspaceStore.updateWorkspaceMetadata(res.workspace);
-    
-    // Save local voice preference
-    if (voiceLanguage.value === 'auto') {
-      localStorage.removeItem(`stt_lang_${workspaceId.value}`);
-    } else {
-      localStorage.setItem(`stt_lang_${workspaceId.value}`, voiceLanguage.value);
+    // Read again first: a change that no event told of must not be put back.
+    const seq = ++reads;
+    const fresh = await getWorkspace(id);
+    if (id !== workspaceId.value) return;
+    if (seq === reads) apply(fresh.workspace);
+    if (clashes.value.length) return await goToClash(clashes.value[0]);
+
+    const changes = changesMade(form.value, was.value, fresh.workspace);
+    const changed = Object.keys(changes).length > 0;
+    if (changed) {
+      const sent = edits.snapshot();
+      // A server that does not say it keeps what is left out empties it
+      // instead, so it is sent everything, as it was just read.
+      const body = fresh.updatesKeepOmitted ? changes : workspaceUpdatePayload(sent, fresh.workspace);
+      const res = await updateWorkspace(id, body);
+      workspaceStore.updateWorkspaceMetadata(res.workspace);
+      if (id !== workspaceId.value) return;
+      // An update answers the workspace's own fields only: what an add-on put
+      // in the answer read, such as the texts its agent gets instead, stays.
+      workspace.value = { ...workspace.value, ...res.workspace };
+      // A read asked for before this answer may predate the save.
+      reads++;
+      edits.accept(sent, res.workspace);
     }
 
-    notifySuccess("Workspace settings updated");
+    // The voice preference is this device's, and never sent.
+    const voice = localStorage.getItem(`stt_lang_${id}`) || 'auto';
+    if (voiceLanguage.value === 'auto') {
+      localStorage.removeItem(`stt_lang_${id}`);
+    } else {
+      localStorage.setItem(`stt_lang_${id}`, voiceLanguage.value);
+    }
+
+    if (changed || voice !== voiceLanguage.value) notifySuccess("Workspace settings updated");
+    else notifyInfo('No changes to save');
   } catch (err) {
     notifyError("Failed to save settings: " + err.message);
   } finally {
@@ -1133,7 +1191,7 @@ async function doArchive() {
   try {
     await archiveWorkspace(workspaceId.value);
     notifySuccess("Workspace archived");
-    await load();
+    await refresh();
   } catch (err) {
     notifyError("Archive failed: " + err.message);
   }
@@ -1143,7 +1201,7 @@ async function doUnarchive() {
   try {
     await unarchiveWorkspace(workspaceId.value);
     notifySuccess("Workspace restored");
-    await load();
+    await refresh();
   } catch (err) {
     notifyError("Restore failed: " + err.message);
   }
@@ -1268,13 +1326,21 @@ async function clearLocalData({ quiet = false } = {}) {
   }
 }
 
+// The page is kept when the route moves to another workspace's settings, as a
+// fork's link to its parent's does.
+watch(workspaceId, (id) => {
+  if (!id) return;
+  load();
+  extensionTabs.load(id);
+});
+
+onUnmounted(disconnect);
+
 onMounted(() => {
+  connect();
   load();
   // After `load`, which is what resolves the workspace this screen is for.
   extensionTabs.load(workspaceId.value);
-  localCacheOn.value = isCacheEnabled(workspaceId.value);
-  autoTitleOn.value = isAutoTitleOn(workspaceId.value);
-  retentionDays.value = getRetentionDays(workspaceId.value);
   refreshLocalUsage();
   // Asked once, and the answer does not change what the app does — a cache that
   // gets evicted behaves exactly like one that was never written.

@@ -2,6 +2,8 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { computed, ref } from 'vue';
+
 /**
  * Workspace settings tabs and their editing policies.
  *
@@ -112,3 +114,159 @@ export function workspaceUpdatePayload(form, workspace) {
 
 /** What an absent scalar setting means; the JSON ones are simply left out. */
 const UNSET = { allowAllCommands: false, clearContextDefault: false, selfLearningLoopNote: '', inputSendDelaySeconds: 0 };
+
+/**
+ * A workspace's settings as the form holds them: always a fresh copy, so that
+ * editing one changes nothing else.
+ *
+ * Its keys are the list of what Save can send, so a setting added here is
+ * compared and sent with the others.
+ */
+export function settingsForm(workspace) {
+  const stored = workspace?.notificationSettings;
+  return {
+    name: workspace?.name || '',
+    description: workspace?.description || '',
+    icon: workspace?.icon || '',
+    notificationSettings: {
+      taskCreated: stored?.taskCreated || false,
+      taskStatusUpdated: stored?.taskStatusUpdated || false,
+      taskReceivedMessage: stored?.taskReceivedMessage || false,
+      workspaceArchived: stored?.workspaceArchived || false,
+      workspaceUnarchived: stored?.workspaceUnarchived || false,
+      agentNeedsInput: stored?.agentNeedsInput || false,
+      channels: [...(stored?.channels || ['email'])],
+    },
+    autoAllowedTools: [...(workspace?.autoAllowedTools || [])],
+    allowAllCommands: workspace?.allowAllCommands || false,
+    clearContextDefault: workspace?.clearContextDefault || false,
+    selfLearningLoopNote: workspace?.selfLearningLoopNote || '',
+    inputSendDelaySeconds: workspace?.inputSendDelaySeconds || 0,
+    workingDirectory: workspace?.workingDirectory || '',
+  };
+}
+
+const NOTIFICATION = 'notificationSettings';
+const NOTIFICATION_KEYS = Object.keys(settingsForm()[NOTIFICATION]);
+const PATHS = Object.keys(settingsForm()).flatMap((key) =>
+  key === NOTIFICATION ? NOTIFICATION_KEYS.map((name) => `${NOTIFICATION}.${name}`) : [key],
+);
+
+const at = (form, path) => path.split('.').reduce((value, key) => value[key], form);
+
+function put(form, path, value) {
+  const keys = path.split('.');
+  const last = keys.pop();
+  keys.reduce((object, key) => object[key], form)[last] = value;
+}
+
+const without = (list, other) => list.filter((item) => !other.includes(item));
+const copy = (value) => JSON.parse(JSON.stringify(value));
+
+/** Whether two values of one setting are the same; a list's order says nothing. */
+const same = (a, b) =>
+  Array.isArray(a) ? without(a, b).length === 0 && without(b, a).length === 0 : a === b;
+
+/**
+ * Brings the form up to what the server now holds.
+ *
+ * `was` is what the person started from. A setting they have not changed takes
+ * the new value. One they have changed stays as they left it, and keeps its
+ * `was`, so that a change made in both places can be told. A list takes the
+ * new one, less what they removed and with what they added.
+ */
+function takeLatest(form, was, latest) {
+  for (const path of PATHS) {
+    const mine = at(form, path);
+    const before = at(was, path);
+    const now = at(latest, path);
+    if (Array.isArray(now)) {
+      const kept = without(now, without(before, mine));
+      put(form, path, [...kept, ...without(without(mine, before), now)]);
+      put(was, path, [...now]);
+    } else if (mine === before) {
+      put(form, path, now);
+      put(was, path, now);
+    }
+  }
+}
+
+/**
+ * The settings changed both on the page and elsewhere, to different values.
+ * A list never is one, and a switch cannot be: it has no third value.
+ */
+function changedInBoth(form, was, latest) {
+  return PATHS.filter((path) => {
+    const mine = at(form, path);
+    const before = at(was, path);
+    const now = at(latest, path);
+    return !Array.isArray(now) && mine !== before && now !== before && now !== mine;
+  });
+}
+
+/**
+ * What was changed on the page, and nothing else. Where the workspace stores no
+ * value for a notification setting, the one shown goes with a change to any of
+ * them: the server has nothing to keep for it.
+ */
+export function changesMade(form, was, workspace) {
+  const changes = {};
+  for (const key of Object.keys(form)) {
+    if (key !== NOTIFICATION && !same(form[key], was[key])) changes[key] = copy(form[key]);
+  }
+  const mine = form[NOTIFICATION];
+  const changed = NOTIFICATION_KEYS.filter((key) => !same(mine[key], was[NOTIFICATION][key]));
+  if (changed.length) {
+    const sent = NOTIFICATION_KEYS.filter((key) => changed.includes(key) || workspace?.[NOTIFICATION]?.[key] == null);
+    changes[NOTIFICATION] = copy(Object.fromEntries(sent.map((key) => [key, mine[key]])));
+  }
+  return changes;
+}
+
+/**
+ * The form of a settings page that stays open while the workspace changes
+ * elsewhere: what the person typed, what they started from, and what the server
+ * last said.
+ */
+export function useSettingsForm() {
+  const form = ref(settingsForm());
+  const was = ref(settingsForm());
+  const latest = ref(settingsForm());
+
+  /** Starts on a workspace: nothing typed before is kept. */
+  function show(workspace) {
+    form.value = settingsForm(workspace);
+    was.value = settingsForm(workspace);
+    latest.value = settingsForm(workspace);
+  }
+
+  /** Takes a fresh read of the same workspace. */
+  function take(workspace) {
+    latest.value = settingsForm(workspace);
+    takeLatest(form.value, was.value, latest.value);
+  }
+
+  const clashes = computed(() => changedInBoth(form.value, was.value, latest.value));
+  const saved = (path) => at(latest.value, path);
+
+  /** The page's value is to overwrite the saved one. */
+  function keepMine(path) {
+    put(was.value, path, saved(path));
+  }
+
+  function useSaved(path) {
+    put(form.value, path, saved(path));
+    keepMine(path);
+  }
+
+  /** The form as it is being sent. */
+  const snapshot = () => copy(form.value);
+
+  /** Takes the server's answer to a save; what was typed since `sent` stays. */
+  function accept(sent, workspace) {
+    was.value = sent;
+    take(workspace);
+  }
+
+  return { form, was, clashes, saved, show, take, keepMine, useSaved, snapshot, accept };
+}
