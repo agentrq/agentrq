@@ -50,10 +50,19 @@ type recorder struct {
 	failReply  error
 	failMark   error
 	failBlock  error
-	blocked    []int64
-	ended      []int64 // tasks BlockEndedTask was asked about
-	endedNot   bool    // BlockEndedTask answers that it left the task alone
-	failEnd    error
+	// denied is the command a person said no to in the turn, noted the one
+	// the task's note keeps.
+	denied, noted     string
+	deniedBy, notedBy string
+	wroteSince        bool // the person wrote since the turn was prompted
+	blockSince        time.Time
+	blockExcept       []int64
+	endsAtBlock       int // turn ends posted when the block was asked for
+	deniedSince       time.Time
+	blocked           []int64
+	ended             []int64 // tasks BlockEndedTask was asked about
+	endedNot          bool    // BlockEndedTask answers that it left the task alone
+	failEnd           error
 	// endedUnnamed: BlockEndedTask was called without the agent's context.
 	endedUnnamed bool
 	leftTo       []int64              // what TasksLeftTo hands over
@@ -546,6 +555,51 @@ func (r *recorder) StartCarryOn(_ context.Context, t agentlink.CutTurn, at time.
 	}
 	r.cut[i].CarryOns, r.cut[i].CarriedOnAt = t.CarryOns+1, at
 	return true
+}
+
+func (r *recorder) DeniedCommand(_ context.Context, _ int64, since time.Time) agentlink.Denial {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.deniedSince = since
+	return agentlink.Denial{Command: r.denied, By: r.deniedBy}
+}
+
+// BlockAfterDeny refuses as the database does once the person has written.
+func (r *recorder) BlockAfterDeny(_ context.Context, _ string, taskID int64, since time.Time, except []int64) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.blockSince, r.blockExcept = since, except
+	if r.wroteSince {
+		return false, nil
+	}
+	r.blocked = append(r.blocked, taskID)
+	r.endsAtBlock = r.ends(taskID)
+	return r.failBlock == nil, r.failBlock
+}
+
+func (r *recorder) PostDeniedNote(ctx context.Context, linkID string, taskID int64, note string, d agentlink.Denial) error {
+	_, err := r.PostAgentReply(ctx, linkID, taskID, note)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noted, r.notedBy = d.Command, d.By
+	return err
+}
+
+func (r *recorder) StoppedOnDeny(context.Context, int64) (agentlink.Denial, int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.noted == "" {
+		return agentlink.Denial{}, 0
+	}
+	return agentlink.Denial{Command: r.noted, By: r.notedBy}, 7
+}
+
+func (r *recorder) ToldOfDeny(_ context.Context, _, note int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if note == 7 {
+		r.noted = ""
+	}
 }
 
 func (r *recorder) CarryOnTask(_ context.Context, taskID int64) (string, error) {
