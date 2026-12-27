@@ -84,14 +84,18 @@ func (n *native) goOn(s *Server, taskID int64, asks string) {
 	n.write(`{"jsonrpc":"2.0","method":"agentrq/caughtUp"}`)
 }
 
-func (n *native) dial(resume string) {
-	n.s.t.Helper()
+func (n *native) offer(resume string) (*websocket.Conn, *http.Response, error) {
 	h := http.Header{"Authorization": {"Bearer " + n.token}}
 	if resume != "" {
 		h.Set("X-AgentRQ-Resume", resume)
 	}
 	d := websocket.Dialer{Subprotocols: []string{"agentrq.bridge.2", "agentrq.bridge.1"}}
-	ws, _, err := d.Dial("ws"+strings.TrimPrefix(n.srv.URL, "http")+"/api/acp/v1", h)
+	return d.Dial("ws"+strings.TrimPrefix(n.srv.URL, "http")+"/api/acp/v1", h)
+}
+
+func (n *native) dial(resume string) {
+	n.s.t.Helper()
+	ws, _, err := n.offer(resume)
 	n.s.must(err)
 	n.ws = ws
 	w := n.read()
@@ -185,7 +189,7 @@ type away struct {
 	asked model.Message // none for a request that a rule allows
 }
 
-const awayWorkspace, elsewhere = int64(3001), int64(3002)
+const awayOwner, awayWorkspace, elsewhere = int64(5), int64(3001), int64(3002)
 
 func newAway(t *testing.T, onPostgres bool, servers int, asks string, rules ...string) *away {
 	t.Helper()
@@ -195,19 +199,20 @@ func newAway(t *testing.T, onPostgres bool, servers int, asks string, rules ...s
 	}
 	s := Start(t, Options{Config: db})
 	s.AddUser(1, "root")
-	s.AddWorkspace(awayWorkspace, 1, "mine")
-	s.AddWorkspace(elsewhere, 1, "other")
+	s.AddUser(awayOwner, "owner")
+	s.AddWorkspace(awayWorkspace, awayOwner, "mine")
+	s.AddWorkspace(elsewhere, awayOwner, "other")
 	if len(rules) > 0 {
 		list, _ := json.Marshal(rules)
 		s.must(s.DB().Model(&model.Workspace{}).Where("id = ?", awayWorkspace).Update("auto_allowed_tools", string(list)).Error)
 	}
-	a := &away{t: t, s: s, asks: asks, task: model.Task{ID: 77, WorkspaceID: awayWorkspace, UserID: 1, Title: "t", Status: "ongoing", Assignee: "agent"}}
+	a := &away{t: t, s: s, asks: asks, task: model.Task{ID: 77, WorkspaceID: awayWorkspace, UserID: awayOwner, Title: "t", Status: "ongoing", Assignee: "agent"}}
 	s.must(s.DB().Create(&a.task).Error)
 	if servers == 2 {
 		a.other = Start(t, Options{Config: db})
 	}
 	a.path = "/workspaces/" + b62(awayWorkspace) + "/tasks/" + b62(a.task.ID)
-	a.n = s.native(1, awayWorkspace)
+	a.n = s.native(awayOwner, awayWorkspace)
 	a.do(http.MethodPost, "/respond", `{"response":{"action":"text","text":"go"}}`)
 	a.n.turn = a.n.call("session/prompt").Params.Meta.Turn.Turn
 	a.n.write(asks)
@@ -229,7 +234,7 @@ func newAway(t *testing.T, onPostgres bool, servers int, asks string, rules ...s
 
 func (a *away) do(method, path, body string) {
 	a.t.Helper()
-	if code, answer := a.s.Call(1, method, a.path+path, body); code >= 300 {
+	if code, answer := a.s.Call(awayOwner, method, a.path+path, body); code >= 300 {
 		a.t.Fatalf("%s %s answered %d %s", method, path, code, answer)
 	}
 }
@@ -415,6 +420,35 @@ func TestANativeAgentIsToldNoWhenItsTaskCannotBeRead(t *testing.T) {
 	}
 }
 
+// Nobody's approval counts once their account is closed: the agent is told no,
+// or is let in no more.
+func TestANativeAgentsApprovalAndAClosedAccount(t *testing.T) {
+	for _, onPostgres := range []bool{false, true} {
+		t.Run(fmt.Sprintf("postgres=%v", onPostgres), func(t *testing.T) {
+			a := newAway(t, onPostgres, 1, askToRun)
+			a.says("/permission", "behavior", "allow")
+			if code, body := a.s.Call(awayOwner, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); code != http.StatusNoContent {
+				t.Fatalf("closing the account answered %d %s", code, body)
+			}
+			ws, _, err := a.n.offer(fmt.Sprintf("%s:%d", a.n.id, a.n.received))
+			if err != nil {
+				return
+			}
+			defer ws.Close()
+			_ = ws.SetReadDeadline(time.Now().Add(3 * time.Second))
+			for {
+				_, frame, err := ws.ReadMessage()
+				if err != nil {
+					return
+				}
+				if strings.Contains(string(frame), `"optionId":"yes"`) {
+					t.Fatalf("the agent was told %s", frame)
+				}
+			}
+		})
+	}
+}
+
 // A close at the very moment the agent is back: whoever wins, the agent, the
 // card and the tool call say the same.
 func TestANativeAgentsApprovalAndACloseAtTheSameMoment(t *testing.T) {
@@ -426,7 +460,7 @@ func TestANativeAgentsApprovalAndACloseAtTheSameMoment(t *testing.T) {
 				closed := make(chan int, 1)
 				go func() {
 					time.Sleep(time.Duration(i) * 3 * time.Millisecond)
-					code, _ := a.s.Call(1, http.MethodPatch, a.path+"/status", `{"status":{"value":"completed"}}`)
+					code, _ := a.s.Call(awayOwner, http.MethodPatch, a.path+"/status", `{"status":{"value":"completed"}}`)
 					closed <- code
 				}()
 				a.n.back()
