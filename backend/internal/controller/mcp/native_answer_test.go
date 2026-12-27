@@ -551,3 +551,117 @@ func TestAnAnswerTheAgentHasIsSaidUntilItIsWritten(t *testing.T) {
 	}
 	m.wants(t, "allow", false)
 }
+
+// An answer kept for a turn that moves is written on its card as the turn is
+// taken over, and a close then is first too.
+func TestAKeptAnswerAsItsTurnIsTakenOver(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.line()
+	m.asked(t)
+	call := callNamed(m.ps, "acp1:line:s1:c1")
+	call.answer = entity.PermissionVerdict{Behavior: "allow"}
+	write := m.ps.updateMessageMetadata
+	m.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
+		m.ps.updateMessageMetadata = write
+		m.close("deny", "completed")
+		return write(ctx, task, id, md)
+	}
+	if _, b := m.ps.TakenRequest(ctx, lineID, m.turn, "s1:c1", lsCall, noWait); b != "deny" {
+		t.Fatalf("given %q", b)
+	}
+
+	m = newMoving(t)
+	m.line()
+	m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","mode":"url","message":"m","url":"u","status":"accept","heldForAgent":true}`)
+	get, reads := m.ps.getTask, 0
+	m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		if reads++; reads == 2 { // between its card and its answer
+			_ = m.ps.updateMessageMetadata(ctx, 42, 6, map[string]any{"status": "cancel", "taskClosed": "completed"})
+		}
+		return get(ctx, id)
+	}
+	q := m.ps.TakenQuestion(ctx, m.turn, agentlink.Question{Mode: "url", Message: "m", URL: "u", LinkID: lineID})
+	if q == nil || q.Answer == nil || q.Answer.Action != "cancel" || q.Answer.Content != nil {
+		t.Fatalf("handed over %+v", q)
+	}
+}
+
+// A command that a rule allows on a task whose closings nobody can count is
+// refused: it could not be told later whether the task was closed.
+func TestARuleWhoseTaskCannotBeRead(t *testing.T) {
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(lineLink{link})
+	reads := 0
+	m.ps.SetClosings(func(context.Context, int64, time.Time) (int, error) {
+		if reads++; reads == 1 {
+			return 0, errNoDatabase
+		}
+		return 0, nil
+	})
+	call := &permissionCall{p: lsCall, busy: make(chan struct{}, 1), session: lineID, taskID: 42}
+	call.p.RequestID = "acp1:line:s1:c2"
+	m.ps.allowUnasked(context.Background(), call, 42, clientIdentity{})
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		link.mu.Lock()
+		told := slices.Clone(link.verdicts)
+		link.mu.Unlock()
+		if slices.Equal(told, []string{"acp1:line:s1:c2=deny"}) {
+			return
+		}
+		if len(told) > 0 || time.Now().After(end) {
+			t.Fatalf("the agent was told %q", told)
+		}
+	}
+}
+
+// A Stop once a question's answer is on its card, and a second answer while the
+// first waits to be taken.
+func TestAQuestionStoppedOnceItIsAnswered(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.line()
+	m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","mode":"url","message":"m","url":"u","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`)
+	q := agentlink.Question{Mode: "url", Message: "m", URL: "u", LinkID: lineID}
+	q.Card = m.ps.TakenQuestion(ctx, m.turn, q)
+	write := m.ps.updateMessageMetadata
+	m.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
+		m.ps.updateMessageMetadata = write
+		err := write(ctx, task, id, md)
+		m.ps.refuseUnheard(ctx, 42)
+		return err
+	}
+	if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := m.ps.AskHuman(ctx, 42, q); err != nil || a.Action != "cancel" {
+		t.Fatalf("answered %+v, %v", a, err)
+	}
+	m.ps.AgentHasAnswer(ctx, lineID, "q1")
+	if md := m.card(t, 6); md["status"] != "cancel" || md["taskClosed"] != taskStopped || md[messageMetadataHeld] == true {
+		t.Fatalf("the card is %v", md)
+	}
+
+	full := make(chan elicitationResponse, 1)
+	m.ps.elicitations = map[string]chan elicitationResponse{"q2": full}
+	m.ps.placeQuestion("q2", askedQuestion{taskID: 42, cardID: 6, link: lineID})
+	full <- elicitationResponse{Action: "cancel"}
+	_ = write(ctx, 42, 6, map[string]any{"status": "pending", "taskClosed": nil})
+	if err := m.ps.RespondToElicitation("q2", "accept", nil); err != nil || m.ps.unheardLen() != 0 {
+		t.Fatalf("%v, %d answers kept", err, m.ps.unheardLen())
+	}
+}
+
+// An agent that is back is told no as soon as nobody waits to read its task.
+func TestAnAnswerNobodyCanReadInTime(t *testing.T) {
+	m := newMoving(t)
+	m.allowed(t)
+	m.readErr = errNoDatabase
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if b, ok := m.ps.AnswerNow(ctx, lineID, "acp1:line:s1:c1"); !ok || b != "deny" || time.Since(start) > answerAgain {
+		t.Fatalf("answer %q, %v, after %v", b, ok, time.Since(start))
+	}
+}
