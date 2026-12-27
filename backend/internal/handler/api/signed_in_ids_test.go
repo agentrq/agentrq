@@ -394,6 +394,8 @@ func idServer(t *testing.T, db *gorm.DB, asked bool) (*fiber.App, *seenIDs) {
 	}
 	h := made.(*handler)
 	h.mcpManager = idMCP{seen}
+	// The real one fetches the public catalogue over the network.
+	h.acpRegistry = fakeAcpRegistry{body: []byte(`{"agents":[]}`)}
 
 	app := fiber.New()
 	h.router = app.Group("/api/v1", func(c fiber.Ctx) error {
@@ -459,6 +461,13 @@ func openIDDatabase(t *testing.T, dialector gorm.Dialector) *gorm.DB {
 	// One connection: SQLite's memory database is one connection's.
 	conn.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = conn.Close() })
+	// seedIDs empties every table: never those of the database the DSN names.
+	if db.Dialector.Name() == "postgres" {
+		var name string
+		if err := db.Raw("SELECT current_database()").Scan(&name).Error; err != nil || !strings.HasPrefix(name, "signed_in_ids_") {
+			t.Fatalf("not the test's own database, %q: %v", name, err)
+		}
+	}
 	if err := db.AutoMigrate(model.Migrated()...); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
