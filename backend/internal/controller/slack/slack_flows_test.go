@@ -5,6 +5,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	crudctrl "github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -1112,14 +1114,31 @@ func TestHandleSlashCommandRefusesAnEmptyDescription(t *testing.T) {
 }
 
 func TestHandleSlashCommandReportsACreateFailure(t *testing.T) {
+	for name, tt := range map[string]struct {
+		err  error
+		want string
+	}{
+		"the server's own": {errDatabase, taskNotCreated},
+		"a refusal":        {entity.ErrRateLimited, "⚠️ Failed to create task: rate limit exceeded"},
+		"an add-on's": {&addon.Refusal{Status: http.StatusForbidden, Message: "Ask an owner."},
+			"⚠️ Failed to create task: Ask an owner."},
+	} {
+		t.Run(name, func(t *testing.T) { testCreateFailure(t, tt.err, tt.want) })
+	}
+}
+
+// errDatabase is an error of the server's own, which no channel may show.
+var errDatabase = errors.New("could not read a verdict's task: SQL logic error: no such table: tasks")
+
+func testCreateFailure(t *testing.T, createErr error, want string) {
 	f := newFlowFixture(t)
 	f.expectSlashWorkspace()
 	f.crud.createTaskFunc = func(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
-		return nil, errors.New("quota exceeded")
+		return nil, createErr
 	}
 	msg, ephemeral, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", TeamID: "T1", Text: "do it"})
-	if err == nil || !ephemeral || msg != "⚠️ Failed to create task: quota exceeded" {
-		t.Fatalf("got (%q, %v, %v)", msg, ephemeral, err)
+	if !errors.Is(err, createErr) || !ephemeral || msg != want {
+		t.Fatalf("got (%q, %v, %v), want %q", msg, ephemeral, err, want)
 	}
 }
 
@@ -1270,10 +1289,10 @@ func TestHandleTaskApprovalNeedsUsableCredentials(t *testing.T) {
 	}
 }
 
-func TestHandleTaskApprovalShowsAFailedResponseInSlack(t *testing.T) {
+func TestHandleTaskApprovalShowsARefusalInSlack(t *testing.T) {
 	f := newFlowFixture(t)
 	f.crud.respondToTaskFunc = func(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
-		return nil, errors.New("task already started")
+		return nil, fmt.Errorf("task 9: %w", entity.ErrAnotherTaskOngoing)
 	}
 	f.slack.updateErr = errChannelNotFound
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
@@ -1281,11 +1300,33 @@ func TestHandleTaskApprovalShowsAFailedResponseInSlack(t *testing.T) {
 	f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C1").Return(nil)
 
 	err := f.controller().HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow"))
-	if err == nil || err.Error() != "task already started" {
+	if !errors.Is(err, entity.ErrAnotherTaskOngoing) {
 		t.Fatalf("err = %v, want the respond error", err)
 	}
-	if len(f.slack.updates) != 1 || !strings.Contains(f.slack.updates[0], "⚠️ Action failed: task already started") {
-		t.Errorf("updates = %v", f.slack.updates)
+	want := "C1/5.5 ⚠️ Action failed: another task is already ongoing in this workspace"
+	if len(f.slack.updates) != 1 || f.slack.updates[0] != want {
+		t.Errorf("updates = %q, want %q", f.slack.updates, want)
+	}
+}
+
+// The server's own error stays off the channel, and the card keeps its buttons.
+func TestHandleTaskApprovalHidesTheServersOwnError(t *testing.T) {
+	f := newFlowFixture(t)
+	f.crud.respondToTaskFunc = func(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
+		return nil, errDatabase
+	}
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+
+	err := f.controller().HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow"))
+	if !errors.Is(err, errDatabase) {
+		t.Fatalf("err = %v, want the respond error, for the log", err)
+	}
+	if len(f.slack.updates) != 0 {
+		t.Errorf("updates = %q, want the buttons left", f.slack.updates)
+	}
+	if len(f.slack.replies) != 1 || !strings.HasSuffix(f.slack.replies[0], answerNotSaved) || strings.Contains(f.slack.replies[0], "SQL") {
+		t.Errorf("replies = %q, want %q", f.slack.replies, answerNotSaved)
 	}
 }
 
@@ -1393,8 +1434,8 @@ func TestHandleMCPPermissionFailedVerdicts(t *testing.T) {
 		verdictErr error
 		wantText   string
 	}{
-		{"expired", errors.New("permission request expired"), "⚠️ This permission request has expired (agent was restarted)."},
-		{"other", errors.New("agent offline"), "⚠️ Failed: agent offline"},
+		{"expired", errors.New("unknown request ID (expired): R1"), "⚠️ This permission request has expired (agent was restarted)."},
+		{"written for the person", entity.AnswerRefusal("Open the task."), "⚠️ Failed: Open the task."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1409,6 +1450,35 @@ func TestHandleMCPPermissionFailedVerdicts(t *testing.T) {
 			}
 			if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 "+tt.wantText {
 				t.Errorf("updates = %v, want %q", f.slack.updates, tt.wantText)
+			}
+		})
+	}
+}
+
+// A card that cannot be read may still wait, so its buttons are left, and the
+// failure is told under them. No error's text is posted, whatever it says.
+func TestHandleMCPPermissionKeepsTheButtonsOfAnUnreadCard(t *testing.T) {
+	for name, tt := range map[string]struct {
+		err    error
+		thread string
+	}{
+		"in its thread":    {errDatabase, "1.1"},
+		"not in a thread":  {errDatabase, ""},
+		"a word of expiry": {errors.New("x509: certificate has expired"), "1.1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.mcp.verdictErr = tt.err
+			f.expectPermissionLookups(t)
+			f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(nil, errDatabase)
+			action := permissionAction(42, "allow")
+			action.ThreadTS = tt.thread
+			if err := f.controller().HandleMCPPermission(context.Background(), action); !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v, want %v, for the log", err, tt.err)
+			}
+			want := "C1/" + cmp.Or(tt.thread, "5.5") + " " + answerNotSaved
+			if len(f.slack.updates) != 0 || len(f.slack.replies) != 1 || f.slack.replies[0] != want {
+				t.Errorf("updates = %q, replies = %q, want the reply %q", f.slack.updates, f.slack.replies, want)
 			}
 		})
 	}
@@ -1462,7 +1532,8 @@ func TestHandleMCPPermissionRefusedKeepsTheButtonsOfAWaitingCard(t *testing.T) {
 		want string
 	}{
 		"nobody waits here": {errors.New("unknown request ID (expired): R1"), notConnected},
-		"answer held":       {errors.New("the agent is not reachable"), "⚠️ Failed: the agent is not reachable"},
+		"answer held":       {entity.AnswerRefusal("The agent is not reachable."), "⚠️ Failed: The agent is not reachable."},
+		"database failed":   {errDatabase, answerNotSaved},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFlowFixture(t)

@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -344,7 +345,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		return false
 	}
 	if taskID == 0 {
-		zlog.Warn().Str("request_id", p.RequestID).Str("session_id", sessionID).Msg("could not relay permission request: no active task")
+		zlog.Warn().Str("request_id", p.RequestID).Str("session_id", svclog.Mark(sessionID)).Msg("could not relay permission request: no active task")
 		return false
 	}
 	if task, err := ps.getTask(ctx, taskID); err == nil {
@@ -356,7 +357,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 			return false
 		}
 	}
-	zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", sessionID).Msg("relaying permission request")
+	zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", svclog.Mark(sessionID)).Msg("relaying permission request")
 	if call.row == 0 {
 		call.row = ps.persistToolCall(ctx, taskID, p, "pending")
 	}
@@ -662,12 +663,12 @@ func (ps *WorkspaceServer) settleKept(ctx context.Context, call *permissionCall)
 
 // ErrAnswerOnCard refuses an answer that names only a request id its task has
 // more than one card for. It is shown to the person as it is.
-const ErrAnswerOnCard err = "This task has more than one request with this id, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
+const ErrAnswerOnCard entity.AnswerRefusal = "This task has more than one request with this id, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
 
 // ErrAnswerElsewhere refuses an answer that names only a request id and a task
 // that is not in the workspace and has no such request: another task's request
 // with the id is not the one the person saw. It is shown to the person as it is.
-const ErrAnswerElsewhere err = "This task is no longer in this workspace, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
+const ErrAnswerElsewhere entity.AnswerRefusal = "This task is no longer in this workspace, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
 
 // errNobodyWaits refuses an answer to a request no agent waits on here.
 const errNobodyWaits err = "unknown request ID (expired)"

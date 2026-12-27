@@ -16,6 +16,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
@@ -32,7 +33,7 @@ import (
 func (ps *WorkspaceServer) HandleAgentIdentity(ctx context.Context, sessionID string, p agentlink.IdentityReport) {
 	name := strings.TrimSpace(p.Name)
 	if name == "" {
-		zlog.Debug().Str("session_id", sessionID).Msg("ignoring an agent notification that named nobody")
+		zlog.Debug().Str("session_id", svclog.Mark(sessionID)).Msg("ignoring an agent notification that named nobody")
 		return
 	}
 
@@ -55,7 +56,7 @@ func (ps *WorkspaceServer) HandleAgentIdentity(ctx context.Context, sessionID st
 	pruneAgentIdentities(ps.agentIdentities, ps.liveSessionIDs())
 	ps.agentIdentitiesMu.Unlock()
 
-	zlog.Debug().Str("session_id", sessionID).Str("agent", name).Msg("recorded the agent behind the gateway")
+	zlog.Debug().Str("session_id", svclog.Mark(sessionID)).Str("agent", name).Msg("recorded the agent behind the gateway")
 	if changed {
 		ps.publishAgents()
 	}

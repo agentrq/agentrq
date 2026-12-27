@@ -63,11 +63,11 @@ func (l Lookup) viewer(r *http.Request, sessionID uint64) (string, error) {
 		return claims.Subject, nil
 	}
 
-	cookie, err := r.Cookie("at")
-	if err != nil {
-		return "", err
+	token := auth.SessionCookie(l.Tokens, auth.CookieValues(r, "at"))
+	if token == "" {
+		return "", http.ErrNoCookie
 	}
-	who, err := l.Authn.Authenticate(r.Context(), cookie.Value)
+	who, err := l.Authn.Authenticate(r.Context(), token)
 	return who.UserID, err
 }
 

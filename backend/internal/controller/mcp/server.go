@@ -37,6 +37,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
 	"github.com/agentrq/agentrq/backend/internal/service/mcpskill"
@@ -693,7 +694,6 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 		}
 
 		sessID := r.Header.Get("Mcp-Session-Id")
-		logID := sessionLogID(sessID)
 
 		// Track agent connection status
 		isSSE := r.Header.Get("Accept") == "text/event-stream"
@@ -715,19 +715,9 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 			}()
 		}
 
-		zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("session_id", logID).Bool("sse", isSSE).Msg("MCP request")
+		zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("session_id", svclog.Mark(sessID)).Bool("sse", isSSE).Msg("MCP request")
 		ps.streamServer.ServeHTTP(w, r)
 	})
-}
-
-// sessionLogID is how a log names a session: the end of its id. Every
-// signed id starts the same way, with its header, and ends in its own
-// signature.
-func sessionLogID(id string) string {
-	if len(id) <= 12 {
-		return id
-	}
-	return "..." + id[len(id)-12:]
 }
 
 // publishAgentConnected tells the human clients whether an agent is attached.
@@ -818,14 +808,13 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 		}
 		sessionCount++
 		sessID := sess.ID()
-		logID := sessionLogID(sessID)
 
 		authStatus := "UNAUTHENTICATED"
 		if c, err := ps.tokenSvc.ValidateToken(sessID); err == nil {
 			authStatus = "AUTHENTICATED: " + c.Subject
 		}
 
-		zlog.Debug().Str("session_id", logID).Str("auth", authStatus).Msg("found active session")
+		zlog.Debug().Str("session_id", svclog.Mark(sessID)).Str("auth", authStatus).Msg("found active session")
 		if err := sess.Notify(ctx, "notifications/claude/channel", params); err != nil {
 			zlog.Error().Err(err).Msg("MCP notify error for session")
 		}
@@ -1155,10 +1144,10 @@ func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
 				if errors.Is(err, context.DeadlineExceeded) ||
 					strings.Contains(errStr, "stream not connected") ||
 					strings.Contains(errStr, "already closed") {
-					zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", sess.ID()).Msg("MCP session unhealthy; evicting from registry")
+					zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP session unhealthy; evicting from registry")
 					_ = sess.Close()
 				} else {
-					zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", sess.ID()).Msg("MCP ping error")
+					zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP ping error")
 				}
 			}
 		}()
@@ -1167,7 +1156,7 @@ func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
 	slices.SortFunc(streamless, func(a, b streamlessSession) int { return cmp.Compare(b.idle, a.idle) })
 	for i, s := range streamless {
 		if s.idle >= ttl || len(streamless)-i > maxStreamlessSessions {
-			zlog.Debug().Int64("workspace_id", ps.workspaceID).Str("session_id", s.sess.ID()).Dur("idle", s.idle).Msg("MCP session with no push stream idle; closing")
+			zlog.Debug().Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(s.sess.ID())).Dur("idle", s.idle).Msg("MCP session with no push stream idle; closing")
 			_ = s.sess.Close()
 		}
 	}
@@ -2568,7 +2557,7 @@ func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID 
 func (ps *WorkspaceServer) guessTask(ctx context.Context, sessID string) (int64, bool) {
 	t, err := ps.fallbackTask(ctx, sessID)
 	if err != nil && !errors.Is(err, entity.ErrNotFound) {
-		zlog.Warn().Err(err).Str("session_id", sessID).Msg("could not look up the task a session is on")
+		zlog.Warn().Err(err).Str("session_id", svclog.Mark(sessID)).Msg("could not look up the task a session is on")
 	}
 	if err == nil {
 		ps.rememberGuess(sessID, t)
@@ -2693,7 +2682,7 @@ const ErrExtensionCannotRemember err = "an extension may answer a request, not w
 // ErrVerdictHeld means the agent could not be told the answer now: its
 // connection is gone, or has stopped taking what it is sent. It is shown to
 // the person as it is.
-const ErrVerdictHeld err = "The agent is not reachable right now, so your answer has not reached it yet. It is sent again if the agent reconnects. If the agent was restarted, it may have to ask again."
+const ErrVerdictHeld entity.AnswerRefusal = "The agent is not reachable right now, so your answer has not reached it yet. It is sent again if the agent reconnects. If the agent was restarted, it may have to ask again."
 
 // SendPermissionVerdict hands a decision to the agent that asked for it: a
 // person's, from the HTTP route or a Slack button, or, with DecidedBy, one that
@@ -2769,11 +2758,11 @@ func (ps *WorkspaceServer) HandleCustomNotification(ctx context.Context, session
 		Params agentlink.PermissionRequest `json:"params"`
 	}
 	if err := json.Unmarshal(data, &msg); err != nil {
-		zlog.Error().Err(err).Str("session_id", sessionID).Msg("Failed to unmarshal custom MCP notification")
+		zlog.Error().Err(err).Str("session_id", svclog.Mark(sessionID)).Msg("Failed to unmarshal custom MCP notification")
 		return
 	}
 
-	zlog.Debug().Str("method", msg.Method).Str("session_id", sessionID).Msg("HandleCustomNotification received method")
+	zlog.Debug().Str("method", msg.Method).Str("session_id", svclog.Mark(sessionID)).Msg("HandleCustomNotification received method")
 
 	if msg.Method == "notifications/claude/channel/permission_request" {
 		// The POST may drop while the request waits; the agent still asks.

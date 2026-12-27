@@ -3516,6 +3516,14 @@ const ErrTaskStarted err = "only a not started task's body can be changed"
 // Its text is shown to the person as it is.
 const ErrAnotherTaskOngoing err = "another task is already ongoing in this workspace"
 
+// ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
+// shown to the person as it is.
+const ErrWorkspaceArchived err = "workspace is archived and read-only"
+
+// ErrRateLimited refuses an account that has made too many of them. Its text is
+// shown to the person as it is.
+const ErrRateLimited err = "rate limit exceeded"
+
 // ErrTaskNotEditable refuses an edit of a task that is neither scheduled nor
 // not started. Its text is shown to the person as it is.
 const ErrTaskNotEditable err = "only chronic or not started tasks can be edited"
