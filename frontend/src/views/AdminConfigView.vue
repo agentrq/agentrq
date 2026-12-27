@@ -78,7 +78,7 @@
             <!-- Relative, for what is said to a screen reader alone. -->
             <div ref="menu" class="relative flex-1 min-h-0 overflow-y-auto no-scrollbar">
               <p role="status" data-test="config-found" :class="found && !found.length ? 'px-2 text-xs/5 text-quiet wrap-anywhere' : 'sr-only'">{{ foundWords }}</p>
-              <ul v-if="found" ref="results" aria-label="Settings found" @keydown="onListKeydown">
+              <ul v-if="found" ref="results" aria-label="Settings found" @keydown="onListKeydown" @keydown.esc="leaveFinds">
                 <li v-for="i in found" :key="i.path">
                   <button type="button" data-row data-test="config-result" @click="jump(i)"
                     class="w-full px-2 py-1.5 pointer-coarse:min-h-11 rounded-md text-left outline-none hover:bg-gray-50 dark:hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25">
@@ -388,9 +388,20 @@ async function jump({ block, path }) {
   query.value = ''
   active.value = block
   await nextTick()
-  if (path !== block) return goToField(`config-input-${path}`)
+  if (path !== block) {
+    await goToField(`config-input-${path}`)
+    // A switch the environment holds on takes no focus.
+    if (document.getElementById(`config-input-${path}`)?.disabled) panel.value.$el.focus({ preventScroll: true })
+    return
+  }
   panel.value.$el.scrollTop = 0
   panel.value.$el.focus()
+}
+
+/** Esc on a find: the menu again, and the cursor in the search. */
+function leaveFinds() {
+  query.value = ''
+  search.value.focus()
 }
 // The best finds are at the top, however far down the menu or the last finds were.
 watch(query, async () => {
@@ -517,6 +528,7 @@ async function save(key) {
   refusal.forget(key)
   const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
   if (!saved) return showRefusal(key)
+  if (conflict.value === key) conflict.value = ''
   reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
