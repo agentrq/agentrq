@@ -244,3 +244,34 @@ func TestSlackLinksOfGoneWorkspaces(t *testing.T) {
 		}
 	})
 }
+
+// One caller a thread may say that files cannot be read.
+func TestClaimSlackFilesNotice(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx := context.Background()
+		if err := db.AutoMigrate(&model.SlackTaskThread{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []int64{1, 2} {
+			if err := r.UpsertSlackTaskThread(ctx, model.SlackTaskThread{TaskID: id, WorkspaceID: 7, SlackChannelID: "C1", ThreadTS: "1.1"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		claim := func(id int64) bool {
+			first, err := r.ClaimSlackFilesNotice(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return first
+		}
+		if got := []bool{claim(1), claim(1), claim(2), claim(3)}; !slices.Equal(got, []bool{true, false, true, false}) {
+			t.Errorf("claims %v", got)
+		}
+		if err := r.ReleaseSlackFilesNotice(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		if got := []bool{claim(1), claim(2)}; !slices.Equal(got, []bool{true, false}) {
+			t.Errorf("claims after a release of the first %v", got)
+		}
+	})
+}

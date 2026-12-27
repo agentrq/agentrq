@@ -3684,6 +3684,9 @@ const (
 	// ErrSlackConnectOff is Slack switched off while the person was there. The
 	// state is not spent.
 	ErrSlackConnectOff err = "Slack was switched off on this server, so nothing was connected. Ask the server's admin."
+	// ErrSlackConnectOtherTeam is Slack added to a team that cannot see the
+	// channel a connected workspace has.
+	ErrSlackConnectOtherTeam err = "Slack was added to another Slack workspace, where AgentRQ cannot see this channel, so nothing changed. To move there, disconnect the channel first, then choose Add to Slack."
 	// ErrSlackConnectFailed is Slack refusing, or not answering.
 	ErrSlackConnectFailed err = "Slack did not finish the connection. Choose Add to Slack to try again."
 )
