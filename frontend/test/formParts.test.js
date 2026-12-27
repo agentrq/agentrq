@@ -240,6 +240,29 @@ describe('SegmentedControl, with an option not yet open', () => {
   })
 })
 
+describe('DeleteModal, with a name to type', () => {
+  // The button is off until then; a click that reaches it all the same deletes nothing.
+  it('confirms only once the name is typed', async () => {
+    const onConfirm = vi.fn()
+    mount(() => h(DeleteModal, { show: true, title: 'Delete board', message: 'Gone for good.', confirmText: 'board', onConfirm }))
+    await nextTick()
+    const field = document.querySelector('[data-test="confirm-text"]')
+    const button = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Delete')
+    const type = async (text) => {
+      field.value = text
+      field.dispatchEvent(new Event('input'))
+      await nextTick()
+      button.dispatchEvent(new Event('click'))
+    }
+    await type('boar')
+    expect(button.disabled).toBe(true)
+    expect(onConfirm).not.toHaveBeenCalled()
+    await type('board')
+    expect(button.disabled).toBe(false)
+    expect(onConfirm).toHaveBeenCalledOnce()
+  })
+})
+
 describe('DeleteModal, with a gentler way out', () => {
   it('offers it beside the delete, and says which was pressed', async () => {
     const onAlternative = vi.fn()
