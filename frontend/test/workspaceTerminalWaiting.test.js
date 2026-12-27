@@ -32,6 +32,7 @@ vi.mock('../src/api', async (importOriginal) => ({
   fetchWorkspaces: () => Promise.resolve({ workspaces: [ops()] }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   fetchWorkspaceSession: () => Promise.resolve(session.current),
+  fetchWorkspaceSessions: () => Promise.resolve(session.current ? [session.current] : []),
   getTerminalText: () => Promise.resolve({ question: 'Do you want to proceed?' }),
 }))
 const stub = { render: () => null }
@@ -169,7 +170,7 @@ describe('an agent that does not answer', () => {
 
   async function quiet() {
     await mount(false)
-    useWorkspaceStore().workspaces = [{ id: 'ws1', name: 'Ops', agentConnected: true, noAnswerSince: since() }]
+    useWorkspaceStore().workspaces = [{ id: 'ws1', name: 'Ops', agentConnected: true, noAnswerSince: since(), noAnswerSessionId: 's1' }]
     await nextTick()
   }
 

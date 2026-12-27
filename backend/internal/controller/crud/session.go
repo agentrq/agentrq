@@ -155,7 +155,7 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	// the read to, and only for the two states worth counting: the report
 	// itself must not fail over telemetry, so this never returns an error.
 	var counted *model.Session
-	var waiting int64
+	var waiting, quiet int64
 	if req.UserID != "" && (req.Status == machinerules.SessionRunning || machinerules.SessionTerminal(req.Status)) {
 		if uid := monoflake.IDFromBase62(req.UserID).Int64(); uid != 0 {
 			// A sign-in is no agent's session, and is not counted as one. One
@@ -164,6 +164,9 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 			if s, err := c.repository.GetSession(ctx, id, uid); err == nil && s.Kind != model.SessionKindACPLogin {
 				if s.Asking && machinerules.SessionTerminal(req.Status) {
 					waiting = s.WorkspaceID
+				}
+				if s.QuietSince != nil && machinerules.SessionTerminal(req.Status) {
+					quiet = s.WorkspaceID
 				}
 				if s.RestartAt == nil {
 					counted = &s
@@ -182,6 +185,9 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	}
 	if waiting != 0 && req.QuestionEnded != nil {
 		req.QuestionEnded(monoflake.ID(waiting).String())
+	}
+	if quiet != 0 && req.NoAnswerEnded != nil {
+		req.NoAnswerEnded(monoflake.ID(quiet).String())
 	}
 	if counted != nil {
 		action := entity.ActionMachineSessionOpen

@@ -3966,6 +3966,9 @@ components:
             Since when the workspace's agent, which has a task, has shown no
             sign of life. Present after ten minutes of that; absent while it
             answers or waits for a person, and from a write's answer.
+        noAnswerSessionId:
+          type: string
+          description: The session of the agent that noAnswerSince speaks of.
         agentSupportsStop: { type: boolean }
         agentEndsTurns:
           type: boolean

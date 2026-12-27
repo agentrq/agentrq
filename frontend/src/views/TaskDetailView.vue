@@ -215,7 +215,7 @@
     </div>
 
     <!-- Above the chat and the trajectory alike, and never unmounted with them. -->
-    <NoAnswer :workspace-id="workspaceId" :since="noAnswerSince" class="shrink-0" />
+    <NoAnswer :workspace-id="workspaceId" :since="noAnswerSince" :session-id="workspace?.noAnswerSessionId" />
 
     <!-- The conversation, with the task's links pinned over its corner -->
     <div v-if="activeView === 'chat'" class="flex-1 min-h-0 flex relative">

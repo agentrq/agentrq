@@ -23,38 +23,50 @@ const props = defineProps({
   workspaceId: { type: String, default: '' },
   // Since when the agent has not answered; empty while it does.
   since: { type: String, default: null },
+  // The session of that agent: a workspace may run several.
+  sessionId: { type: String, default: '' },
 })
 
 const { notifySuccess, notifyError } = useToasts()
 const restarter = useSessionRestart()
 const { countdown, session: restarting } = restarter
 
+// Read for Start again alone, which needs its machine and kind.
 const session = ref(null)
 const now = ref(Date.now())
 const minutes = computed(() => Math.floor((now.value - Date.parse(props.since)) / 60_000))
 let timer
 
-watch(() => [props.since, props.workspaceId], async ([since, id]) => {
+async function read() {
+  const id = props.sessionId
+  const found = await api.fetchWorkspaceSessions(props.workspaceId)
+    .then((all) => all.find((s) => s.id === id)).catch(() => null)
+  if (props.since && props.sessionId === id) session.value = found ?? null
+}
+
+watch(() => [props.since, props.workspaceId, props.sessionId], ([since, workspaceId, sessionId]) => {
   clearInterval(timer)
   session.value = null
-  if (!since || !id) return
+  if (!since || !workspaceId || !sessionId) return
   now.value = Date.now()
-  timer = setInterval(() => { now.value = Date.now() }, 30_000)
-  // The session the buttons act on. Unread, they stay off.
-  const found = await api.fetchWorkspaceSession(id).catch(() => null)
-  if (props.since && props.workspaceId === id) session.value = found
+  timer = setInterval(() => {
+    now.value = Date.now()
+    // A read that failed, as while the server restarts, is tried again.
+    if (!session.value) read()
+  }, 30_000)
+  read()
 }, { immediate: true })
 onUnmounted(() => clearInterval(timer))
 
 async function act(call, done, failed) {
   try {
-    await call(session.value.id)
+    await call(props.sessionId)
     notifySuccess(done)
   } catch (e) {
     notifyError(e?.message || failed)
   }
 }
-const interrupt = () => act(api.interruptSession, 'Sent Esc to the agent', 'Failed to interrupt the agent')
+const interrupt = () => act(api.interruptSession, 'Asked the machine to send Esc', 'Failed to interrupt the agent')
 const stop = () => act(api.killSession, 'Asked the machine to stop this agent', 'Failed to stop the agent')
 
 async function restart() {
@@ -87,15 +99,15 @@ function confirmAction() {
 
 <template>
   <div v-if="since || restarting" data-testid="no-answer" role="status"
-       class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 border-b border-yellow-200 dark:border-yellow-900 bg-yellow-50 dark:bg-yellow-950/30 text-[11px] font-medium text-yellow-700 dark:text-yellow-400">
+       class="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 border-b border-yellow-200 dark:border-yellow-900 bg-yellow-50 dark:bg-yellow-950/30 text-[11px] font-medium text-yellow-700 dark:text-yellow-400">
     <span class="flex items-center gap-2 min-w-0">
       <span class="w-1.5 h-1.5 shrink-0 rounded-full bg-yellow-500" aria-hidden="true"></span>
       <span v-if="restarting" data-testid="no-answer-text">{{ restartLabel(restarting, countdown) }}</span>
       <span v-else data-testid="no-answer-text">No answer for {{ minutes }} minutes</span>
     </span>
     <span v-if="!restarting" class="flex flex-wrap items-center gap-2">
-      <button type="button" data-testid="no-answer-interrupt" :disabled="!session" :class="CHAT_SECONDARY_BUTTON" @click="interrupt">Interrupt (Esc)</button>
-      <button type="button" data-testid="no-answer-stop" :disabled="!session" :class="CHAT_SECONDARY_BUTTON" @click="ask('stop')">Stop</button>
+      <button type="button" data-testid="no-answer-interrupt" :disabled="!sessionId" :class="CHAT_SECONDARY_BUTTON" @click="interrupt">Interrupt (Esc)</button>
+      <button type="button" data-testid="no-answer-stop" :disabled="!sessionId" :class="CHAT_SECONDARY_BUTTON" @click="ask('stop')">Stop</button>
       <button type="button" data-testid="no-answer-restart" :disabled="!canRestart(session)" :class="CHAT_SECONDARY_BUTTON" @click="ask('restart')">Start again</button>
     </span>
   </div>

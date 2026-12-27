@@ -65,6 +65,7 @@ vi.mock('../src/api', () => ({
   fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   fetchWorkspaceSession: (...args) => fetchWorkspaceSession(...args),
+  fetchWorkspaceSessions: () => Promise.resolve([]),
   getTerminalText: () => Promise.resolve({ question: 'Do you want to proceed?' }),
   respondToTask: vi.fn(),
   getAttachmentUrl: () => '',
@@ -97,7 +98,7 @@ async function mount(asking, onShows, more = {}) {
   app.use(pinia)
   setActivePinia(pinia)
   const store = useWorkspaceStore()
-  store.workspaces = [{ ...WORKSPACE, agentAsking: asking, noAnswerSince: more.noAnswerSince }]
+  store.workspaces = [{ ...WORKSPACE, agentAsking: asking, noAnswerSince: more.noAnswerSince, noAnswerSessionId: 'sess9' }]
   app.component('RouterLink', {
     props: ['to'],
     setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()),

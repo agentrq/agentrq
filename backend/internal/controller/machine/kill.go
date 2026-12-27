@@ -25,6 +25,8 @@ const (
 	ErrNoConnections err = "machine connections are not available on this server"
 	// ErrUnreachable is KillSession's answer when the kill could not be sent.
 	ErrUnreachable err = "could not reach that machine"
+	// ErrStopped is an interrupt for an agent that has ended.
+	ErrStopped err = "that agent has stopped"
 	// ErrCannotInterrupt is a daemon too old to type Esc for anyone.
 	ErrCannotInterrupt err = "the agentrqd on that machine cannot interrupt an agent; update it"
 	// ErrStopUnanswered is a daemon that did not say whether the agent ended.
@@ -64,7 +66,10 @@ func KillSession(r *Registry, machineID int64, sessionID string) error {
 
 // Interrupt asks the daemon holding a session to type Esc into its terminal. r
 // may be nil.
-func Interrupt(r *Registry, machineID int64, sessionID string) error {
+func Interrupt(r *Registry, machineID int64, sessionID, status string) error {
+	if SessionTerminal(status) {
+		return ErrStopped
+	}
 	if r == nil {
 		return ErrNoConnections
 	}

@@ -154,46 +154,6 @@ func (h *handler) listSessions() fiber.Handler {
 // happened, and a row that says "killed" for a process still running would be
 // worse than one that takes a moment to catch up — the kill switch people
 // trust is the one that never lies about having worked.
-// interruptSession types Esc into a running session's terminal, for whoever
-// may stop it.
-func (h *handler) interruptSession() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		c.Set(_headerContentType, _mimeJSON)
-		ctx, cancel := newContext(c)
-		defer cancel()
-
-		rs, err := h.crud.GetSession(ctx, entity.GetSessionRequest{
-			UserID:    c.Locals("user_id").(string),
-			SessionID: c.Params("id"),
-		})
-		if err != nil {
-			e, status := mapper.FromErrorToHTTPResponse(err)
-			c.Status(status)
-			return c.Send(e)
-		}
-		if machinectrl.SessionTerminal(rs.Session.Status) {
-			c.Status(http.StatusConflict)
-			return c.Send(mapper.FromMessageToHTTPResponse("that agent has stopped", http.StatusConflict))
-		}
-		err = machinectrl.Interrupt(h.machineRegistry, monoflake.IDFromBase62(rs.Session.MachineID).Int64(), rs.Session.ID)
-		if err != nil {
-			status, msg := http.StatusBadGateway, err.Error()
-			switch {
-			case errors.Is(err, machinectrl.ErrCannotInterrupt):
-				status = http.StatusConflict
-			case errors.Is(err, machinectrl.ErrNoConnections):
-				status = http.StatusServiceUnavailable
-			case errors.Is(err, machinectrl.ErrNotConnected):
-				status, msg = http.StatusConflict, "that machine is not connected"
-			}
-			c.Status(status)
-			return c.Send(mapper.FromMessageToHTTPResponse(msg, status))
-		}
-		c.Status(http.StatusAccepted)
-		return nil
-	}
-}
-
 func (h *handler) killSession() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
@@ -264,6 +224,44 @@ func (h *handler) killSession() fiber.Handler {
 			c.Status(http.StatusBadGateway)
 			return c.Send(mapper.FromMessageToHTTPResponse(err.Error(), http.StatusBadGateway))
 		}
+		c.Status(http.StatusAccepted)
+		return nil
+	}
+}
+
+// interruptSession types Esc into a running session's terminal, for whoever
+// may open it.
+func (h *handler) interruptSession() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		ctx, cancel := newContext(c)
+		defer cancel()
+
+		rs, err := h.crud.GetSession(ctx, entity.GetSessionRequest{
+			UserID:    c.Locals("user_id").(string),
+			SessionID: c.Params("id"),
+		})
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		err = machinectrl.Interrupt(h.machineRegistry, monoflake.IDFromBase62(rs.Session.MachineID).Int64(), rs.Session.ID, rs.Session.Status)
+		if err != nil {
+			status, msg := http.StatusBadGateway, err.Error()
+			switch {
+			case errors.Is(err, machinectrl.ErrCannotInterrupt), errors.Is(err, machinectrl.ErrStopped):
+				status = http.StatusConflict
+			case errors.Is(err, machinectrl.ErrNoConnections):
+				status = http.StatusServiceUnavailable
+			case errors.Is(err, machinectrl.ErrNotConnected):
+				status, msg = http.StatusConflict, "that machine is not connected"
+			}
+			c.Status(status)
+			return c.Send(mapper.FromMessageToHTTPResponse(msg, status))
+		}
+		auditOK(c, audit.MachineTerminalInterrupt).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
+			Str("machine_id", rs.Session.MachineID).Msg("terminal interrupted")
 		c.Status(http.StatusAccepted)
 		return nil
 	}

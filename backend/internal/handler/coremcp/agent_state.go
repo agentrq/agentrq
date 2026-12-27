@@ -134,6 +134,10 @@ func agentStateOf(workspaceID int64, a entity.AgentActivity, connected bool, mod
 		LastActivityAt: a.LastOutputAt,
 		NoAnswerSince:  a.NoAnswerSince,
 	}
+	// Nothing is said of an agent that is not there.
+	if !connected {
+		st.NoAnswerSince = nil
+	}
 	if a.MachineID != 0 {
 		st.MachineID = monoflake.ID(a.MachineID).String()
 	}

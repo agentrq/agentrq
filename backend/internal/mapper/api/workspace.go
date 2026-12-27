@@ -273,6 +273,9 @@ func fromEntityWorkspaceToView(p entity.Workspace, mcpURL string) view.Workspace
 	if p.ForkOfID != 0 {
 		v.ForkOfID = monoflake.ID(p.ForkOfID).String()
 	}
+	if p.NoAnswerSessionID != 0 {
+		v.NoAnswerSessionID = monoflake.ID(p.NoAnswerSessionID).String()
+	}
 	if p.ForkOf != nil {
 		v.ForkOf = &view.WorkspaceRef{ID: monoflake.ID(p.ForkOf.ID).String(), Name: p.ForkOf.Name}
 	}

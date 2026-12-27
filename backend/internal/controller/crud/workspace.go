@@ -127,7 +127,8 @@ func (c *controller) GetWorkspace(ctx context.Context, req entity.GetWorkspaceRe
 	}
 	w := modelMapper.FromWorkspaceModelToWorkspaceEntity(m)
 	asking, noAnswer := c.liveAgents(ctx, uid)
-	w.AgentAsking, w.NoAnswerSince = asking[w.ID], timeOf(noAnswer, w.ID)
+	w.AgentAsking = asking[w.ID]
+	setNoAnswer(&w, noAnswer)
 	if !req.TeamTexts {
 		return &entity.GetWorkspaceResponse{Workspace: w}, nil
 	}
@@ -182,7 +183,7 @@ func (c *controller) ListWorkspaces(ctx context.Context, req entity.ListWorkspac
 		asking, noAnswer := c.liveAgents(ctx, uid)
 		for i := range workspaces {
 			workspaces[i].AgentAsking = asking[workspaces[i].ID]
-			workspaces[i].NoAnswerSince = timeOf(noAnswer, workspaces[i].ID)
+			setNoAnswer(&workspaces[i], noAnswer)
 		}
 	}
 	return &entity.ListWorkspacesResponse{Workspaces: workspaces}, nil
@@ -789,10 +790,9 @@ func (c *controller) GetDetailedUserStats(ctx context.Context, req entity.GetUse
 	return &out, nil
 }
 
-// timeOf is the time of id in times, nil where there is none.
-func timeOf(times map[int64]time.Time, id int64) *time.Time {
-	if t, ok := times[id]; ok {
-		return &t
+// setNoAnswer marks a workspace whose agent does not answer.
+func setNoAnswer(w *entity.Workspace, quiet map[int64]quietAgent) {
+	if q, ok := quiet[w.ID]; ok {
+		w.NoAnswerSessionID, w.NoAnswerSince = q.session, &q.since
 	}
-	return nil
 }

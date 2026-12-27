@@ -704,15 +704,6 @@ export async function saveAgentKey(machineId, { agent, way, key }) {
  * actually happened, and a UI that marked the session dead on its own would be
  * a kill switch that lies about having worked.
  */
-/** Types Esc into a session's terminal, as a person at it would. */
-export async function interruptSession(sessionId) {
-  const res = await apiFetch(`${API_BASE_URL}/sessions/${sessionId}/interrupt`, { method: 'POST' });
-  if (!res.ok) {
-    const body = await res.json().catch(() => null);
-    throw new Error(body?.error?.message || body?.error || 'Failed to interrupt the agent');
-  }
-}
-
 export async function killSession(sessionId) {
   const res = await apiFetch(`${API_BASE_URL}/sessions/${sessionId}`, { method: 'DELETE' });
   if (!res.ok) {
@@ -720,6 +711,15 @@ export async function killSession(sessionId) {
     throw new Error(body?.error?.message || body?.error || 'Failed to stop the session');
   }
   return true;
+}
+
+/** Types Esc into a session's terminal, as a person at it would. */
+export async function interruptSession(sessionId) {
+  const res = await apiFetch(`${API_BASE_URL}/sessions/${sessionId}/interrupt`, { method: 'POST' });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error?.message || body?.error || 'Failed to interrupt the agent');
+  }
 }
 
 /**

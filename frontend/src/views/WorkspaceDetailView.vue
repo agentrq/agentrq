@@ -126,7 +126,7 @@
            agent's last screen. -->
       <TerminalText :asking="questionHere" :question="terminalQuestion" :screen="terminalScreen"
                     :screen-at="terminalScreenAt" :to="terminalQuestionPath || (terminalOffered ? terminalPath : '')" class="shrink-0" />
-      <NoAnswer :workspace-id="workspaceId" :since="noAnswerSince" />
+      <NoAnswer :workspace-id="workspaceId" :since="noAnswerSince" :session-id="workspace?.noAnswerSessionId" />
 
       <!-- Content Area (Split Pane) -->
       <div class="flex flex-col @min-[48rem]:flex-row flex-1 min-h-0 w-full bg-transparent">

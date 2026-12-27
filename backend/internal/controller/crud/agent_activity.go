@@ -7,7 +7,6 @@ package crud
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -61,7 +60,7 @@ func (c *controller) RecordSessionAsking(ctx context.Context, req entity.RecordS
 // said, and those that do not answer. The live events that say so are never
 // sent again, so a page loaded or reconnected later learns it only from a read.
 // Best effort, as the team texts are: a failed lookup says neither.
-func (c *controller) liveAgents(ctx context.Context, uid int64) (asking map[int64]bool, noAnswer map[int64]time.Time) {
+func (c *controller) liveAgents(ctx context.Context, uid int64) (asking map[int64]bool, noAnswer map[int64]quietAgent) {
 	sessions, err := c.repository.ListLiveSessionsByUser(ctx, uid)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("could not read which agents are asking; the workspaces are read with none asking")
@@ -108,9 +107,9 @@ func (c *controller) ListAgentActivity(ctx context.Context, req entity.ListAgent
 			UsageLimited:  s.UsageLimited,
 			UsageResetsAt: s.UsageResetsAt,
 		}
-		if since, ok := noAnswer[s.WorkspaceID]; ok {
+		if q, ok := noAnswer[s.WorkspaceID]; ok {
 			a := out[s.WorkspaceID]
-			a.NoAnswerSince = &since
+			a.NoAnswerSince = &q.since
 			out[s.WorkspaceID] = a
 		}
 		ids = append(ids, s.WorkspaceID)

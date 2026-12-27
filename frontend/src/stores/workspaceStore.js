@@ -81,7 +81,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function updateAgentStatus(workspaceId, connected) {
     const idx = findIndex(workspaceId);
     if (idx !== -1) {
-      workspaces.value[idx] = { ...workspaces.value[idx], agentConnected: connected };
+      // An agent that is gone says nothing of the one that comes next; a
+      // quiet one that only dropped is said again at its next heartbeat.
+      workspaces.value[idx] = { ...workspaces.value[idx], agentConnected: connected, ...(connected ? {} : { noAnswerSince: undefined, noAnswerSessionId: undefined }) };
     }
   }
 
@@ -195,10 +197,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   /** Since when the workspace's agent has not answered; null while it does. */
-  function updateNoAnswer(workspaceId, since) {
+  function updateNoAnswer(workspaceId, since, sessionId) {
     const idx = findIndex(workspaceId);
     if (idx === -1) return;
-    workspaces.value[idx] = { ...workspaces.value[idx], noAnswerSince: since || undefined };
+    workspaces.value[idx] = { ...workspaces.value[idx], noAnswerSince: since || undefined, noAnswerSessionId: (since && sessionId) || undefined };
   }
 
   function updateAgentEffort(workspaceId, effort) {

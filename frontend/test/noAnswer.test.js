@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h, nextTick, reactive } from 'vue'
 
 const api = vi.hoisted(() => ({
-  fetchWorkspaceSession: vi.fn(), interruptSession: vi.fn(), killSession: vi.fn(),
+  fetchWorkspaceSessions: vi.fn(), interruptSession: vi.fn(), killSession: vi.fn(),
   launchAgent: vi.fn(), recordTelemetry: vi.fn(), TELEMETRY_UI_SESSION_RESTART: 1,
 }))
 vi.mock('../src/api', () => api)
@@ -49,7 +49,7 @@ const press = async (id) => {
 }
 
 async function mount(initial) {
-  props = reactive({ workspaceId: 'w1', since: null, ...initial })
+  props = reactive({ workspaceId: 'w1', since: null, sessionId: 's1', ...initial })
   el = document.createElement('div')
   app = createApp({ render: () => h(NoAnswer, { ...props }) })
   app.mount(el)
@@ -59,7 +59,7 @@ async function mount(initial) {
 beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-01-01T10:12:30Z'))
-  api.fetchWorkspaceSession.mockReset().mockResolvedValue(session)
+  api.fetchWorkspaceSessions.mockReset().mockResolvedValue([{ id: 's9', workspaceId: 'w1', machineId: 'm9', kind: 'codex' }, session])
   api.interruptSession.mockReset().mockResolvedValue()
   api.killSession.mockReset().mockResolvedValue()
   api.launchAgent.mockReset().mockResolvedValue({ session: { id: 's2' } })
@@ -77,7 +77,7 @@ describe('NoAnswer', () => {
   it('shows nothing while the agent answers, and asks for nothing', async () => {
     await mount()
     expect(at('no-answer')).toBeNull()
-    expect(api.fetchWorkspaceSession).not.toHaveBeenCalled()
+    expect(api.fetchWorkspaceSessions).not.toHaveBeenCalled()
   })
 
   it('counts the minutes, and goes when the agent answers', async () => {
@@ -94,7 +94,7 @@ describe('NoAnswer', () => {
     await mount({ since })
     await press('no-answer-interrupt')
     expect(api.interruptSession).toHaveBeenCalledWith('s1')
-    expect(toasts.notifySuccess).toHaveBeenCalledWith('Sent Esc to the agent')
+    expect(toasts.notifySuccess).toHaveBeenCalledWith('Asked the machine to send Esc')
     api.interruptSession.mockRejectedValue(new Error('update agentrqd'))
     await press('no-answer-interrupt')
     expect(toasts.notifyError).toHaveBeenCalledWith('update agentrqd')
@@ -142,21 +142,35 @@ describe('NoAnswer', () => {
     expect(toasts.notifyError).toHaveBeenCalledWith('no room')
   })
 
-  it('keeps the buttons off until the session is read', async () => {
-    api.fetchWorkspaceSession.mockRejectedValue(new Error('away'))
+  it('acts at once, and offers Start again once the session is read', async () => {
+    api.fetchWorkspaceSessions.mockRejectedValueOnce(new Error('away'))
     await mount({ since })
-    for (const id of ['no-answer-interrupt', 'no-answer-stop', 'no-answer-restart']) expect(at(id).disabled).toBe(true)
+    expect(at('no-answer-interrupt').disabled).toBe(false)
+    expect(at('no-answer-stop').disabled).toBe(false)
+    expect(at('no-answer-restart').disabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await flush()
+    expect(at('no-answer-restart').disabled).toBe(false)
+    // Read once, it is not asked for again.
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(api.fetchWorkspaceSessions).toHaveBeenCalledTimes(2)
   })
 
-  it('keeps no session read for another workspace', async () => {
+  it('has nothing to act on without the session named', async () => {
+    await mount({ since, sessionId: '' })
+    for (const id of ['no-answer-interrupt', 'no-answer-stop', 'no-answer-restart']) expect(at(id).disabled).toBe(true)
+    expect(api.fetchWorkspaceSessions).not.toHaveBeenCalled()
+  })
+
+  it('keeps no session read for another agent', async () => {
     let answer
-    api.fetchWorkspaceSession.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    api.fetchWorkspaceSessions.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     await mount({ since })
-    api.fetchWorkspaceSession.mockResolvedValue(null)
-    props.workspaceId = 'w2'
+    api.fetchWorkspaceSessions.mockResolvedValue([])
+    props.sessionId = 's2'
     await flush()
-    answer(session)
+    answer([session])
     await flush()
-    expect(at('no-answer-stop').disabled).toBe(true)
+    expect(at('no-answer-restart').disabled).toBe(true)
   })
 })

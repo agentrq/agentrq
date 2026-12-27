@@ -248,6 +248,7 @@ func TestInterruptSession(t *testing.T) {
 		}
 		return reg
 	}
+	trail := captureAudit(t)
 	takes := &interruptDaemon{}
 	ended := runningSession()
 	ended.Status = machinectrl.SessionExited
@@ -272,6 +273,8 @@ func TestInterruptSession(t *testing.T) {
 			t.Errorf("%s: status = %v, %v; want %d", name, res.StatusCode, err, tc.want)
 		}
 	}
+	// Only the one that was sent.
+	trail.one(map[string]any{"action": "machine.terminal.interrupt", "outcome": "success", "user_id": "user-1"})
 	if len(takes.sent) != 1 {
 		t.Fatalf("sent %d frames", len(takes.sent))
 	}

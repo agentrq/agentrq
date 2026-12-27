@@ -65,6 +65,8 @@ type (
 		// NoAnswerSince is since when its agent has shown no sign of life,
 		// nil while it answers or waits for a person.
 		NoAnswerSince *time.Time
+		// NoAnswerSessionID is that agent's session, set with NoAnswerSince.
+		NoAnswerSessionID int64
 		// Agent is what the workspace's agent is doing, filled only for the
 		// supervisor.
 		Agent                 *AgentState
@@ -3284,6 +3286,7 @@ type (
 	// nil once it has or where nothing is to be said.
 	NoAnswer struct {
 		WorkspaceID string
+		SessionID   string
 		Since       *time.Time
 	}
 	SessionActivity struct {
@@ -3382,6 +3385,9 @@ type (
 		// ended with a question waiting on its terminal: its row goes, so no
 		// report that the question is gone can be recorded any more.
 		QuestionEnded func(workspaceID string)
+		// NoAnswerEnded is the same for a session that ended quiet: no
+		// heartbeat names it again to say it answers.
+		NoAnswerEnded func(workspaceID string)
 	}
 
 	// TerminalTicketResponse is the credential a page presents when it opens

@@ -187,6 +187,9 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			req.EndedAt = &now
 			texts.Answered(s.Identity.MachineID, int64(st.SessionID))
 			req.QuestionEnded = func(workspaceID string) { announceAsking(notify, s.Identity, workspaceID, false) }
+			req.NoAnswerEnded = func(workspaceID string) {
+				announceNoAnswer(notify, s.Identity, entity.NoAnswer{WorkspaceID: workspaceID})
+			}
 		}
 		ended := again.RecordState(ctx, s.Identity, int64(st.SessionID), req, rec.UpdateSessionState)
 		// The folder a daemon made for a fork is the fork's from now on.
@@ -296,7 +299,7 @@ func announceNoAnswer(notify notifier, id machine.Identity, n entity.NoAnswer) {
 	}
 	notify(monoflake.ID(id.UserID).String(), eventbus.Event{
 		Type:    "agent.noAnswer",
-		Payload: map[string]any{"workspaceId": n.WorkspaceID, "noAnswerSince": n.Since},
+		Payload: map[string]any{"workspaceId": n.WorkspaceID, "noAnswerSince": n.Since, "noAnswerSessionId": n.SessionID},
 	})
 }
 

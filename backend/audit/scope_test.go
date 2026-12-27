@@ -195,7 +195,7 @@ var renamed = map[string]string{
 // link to an outside account or a live connection; expire and sweep are the
 // server's housekeeping. The rest each name one act.
 var verbs = []string{
-	"create", "update", "delete", "save", "add", "remove", "connect", "disconnect", "expire", "sweep",
+	"create", "update", "delete", "save", "add", "remove", "connect", "disconnect", "expire", "sweep", "interrupt",
 	"login", "logout", "sign_in", "enrol", "issue", "rotate", "reset", "decide", "receive", "suppress",
 	"accept", "decline", "revoke", "leave", "give", "import", "replace", "upgrade", "enable", "upload",
 	"start", "stop", "attach", "detach", "restart", "archive", "unarchive", "export", "release",

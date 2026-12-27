@@ -20,15 +20,22 @@ import (
 // said not to answer.
 const noAnswerAfter = 10 * time.Minute
 
+// quietAgent is a workspace's agent that does not answer: its session, and
+// since when.
+type quietAgent struct {
+	session int64
+	since   time.Time
+}
+
 // noAnswer is, of the workspaces of these live sessions, those whose agent has
-// shown no sign of life for noAnswerAfter, and since when. Nothing is said of
+// shown no sign of life for noAnswerAfter, the longest quiet one of each. Nothing is said of
 // one that waits for a person (a question in its terminal, a request still to
 // answer, a usage limit), nor of one with no task ongoing, nor after a failed
 // read: silence is better than a false alarm. It is only said: nothing
 // interrupts or stops an agent for it.
-func (c *controller) noAnswer(ctx context.Context, uid int64, turns []entity.AgentTurn) map[int64]time.Time {
+func (c *controller) noAnswer(ctx context.Context, uid int64, turns []entity.AgentTurn) map[int64]quietAgent {
 	now := time.Now()
-	since := map[int64]time.Time{}
+	quiet := map[int64]quietAgent{}
 	var ids []int64
 	for _, s := range turns {
 		if s.QuietSince == nil || s.Asking || s.UsageLimited {
@@ -39,10 +46,15 @@ func (c *controller) noAnswer(ctx context.Context, uid int64, turns []entity.Age
 		if from.Before(c.started) {
 			from = c.started
 		}
-		if now.Sub(from) >= noAnswerAfter {
-			since[s.WorkspaceID] = from
-			ids = append(ids, s.WorkspaceID)
+		if now.Sub(from) < noAnswerAfter {
+			continue
 		}
+		if q, ok := quiet[s.WorkspaceID]; !ok {
+			ids = append(ids, s.WorkspaceID)
+		} else if !from.Before(q.since) {
+			continue
+		}
+		quiet[s.WorkspaceID] = quietAgent{session: s.SessionID, since: from}
 	}
 	if len(ids) == 0 {
 		return nil
@@ -59,10 +71,10 @@ func (c *controller) noAnswer(ctx context.Context, uid int64, turns []entity.Age
 	}
 	for _, id := range ids {
 		if _, has := tasks[id]; !has || slices.Contains(waiting, id) {
-			delete(since, id)
+			delete(quiet, id)
 		}
 	}
-	return since
+	return quiet
 }
 
 // RecordSessionActivity stores what a heartbeat said of each session's
@@ -104,14 +116,14 @@ func (c *controller) RecordSessionActivity(ctx context.Context, req entity.Recor
 		}
 		row.UsageLimited = said.UsageLimited
 	}
-	since := c.noAnswer(ctx, uid, turns)
-	for ws := range since {
+	quiet := c.noAnswer(ctx, uid, turns)
+	for ws := range quiet {
 		tell[ws] = true
 	}
 	for ws := range tell {
 		n := entity.NoAnswer{WorkspaceID: monoflake.ID(ws).String()}
-		if at, ok := since[ws]; ok {
-			n.Since = &at
+		if q, ok := quiet[ws]; ok {
+			n.SessionID, n.Since = monoflake.ID(q.session).String(), &q.since
 		}
 		rs.NoAnswer = append(rs.NoAnswer, n)
 	}

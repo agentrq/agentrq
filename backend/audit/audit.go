@@ -102,6 +102,7 @@ const (
 	// Terminals: an agent's process on the machine and its screen.
 	MachineTerminalStart       Action = "machine.terminal.start"
 	MachineTerminalStop        Action = "machine.terminal.stop"
+	MachineTerminalInterrupt   Action = "machine.terminal.interrupt"
 	MachineTerminalTicketIssue Action = "machine.terminal.ticket.issue"
 	MachineTerminalAttach      Action = "machine.terminal.attach"
 	MachineTerminalDetach      Action = "machine.terminal.detach"

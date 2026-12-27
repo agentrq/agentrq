@@ -108,8 +108,17 @@ describe('the app shell and an agent that does not answer', () => {
     const store = useWorkspaceStore()
     store.workspaces = [{ id: 'w1', name: 'Ops' }]
 
-    stream.handler({ type: 'agent.noAnswer', payload: { workspaceId: 'w1', noAnswerSince: '2026-01-01T10:00:00Z' } })
+    const quiet = { workspaceId: 'w1', noAnswerSince: '2026-01-01T10:00:00Z', noAnswerSessionId: 's1' }
+    stream.handler({ type: 'agent.noAnswer', payload: quiet })
     expect(store.getWorkspace('w1').noAnswerSince).toBe('2026-01-01T10:00:00Z')
+    expect(store.getWorkspace('w1').noAnswerSessionId).toBe('s1')
+
+    // Its agent gone, what was said of it goes too.
+    store.updateAgentStatus('w1', false)
+    store.updateAgentStatus('w1', true)
+    expect(store.getWorkspace('w1').noAnswerSince).toBeUndefined()
+    expect(store.getWorkspace('w1').noAnswerSessionId).toBeUndefined()
+    stream.handler({ type: 'agent.noAnswer', payload: quiet })
 
     stream.handler({ type: 'agent.noAnswer', payload: { workspaceId: 'w1', noAnswerSince: null } })
     expect(store.getWorkspace('w1').noAnswerSince).toBeUndefined()
