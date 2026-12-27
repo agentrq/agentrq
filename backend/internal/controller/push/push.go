@@ -55,6 +55,9 @@ type (
 		// KeptOut is whether an account is kept from signing in, which is then
 		// sent nothing; nil keeps nobody out.
 		KeptOut func(ctx context.Context, userID int64) bool
+		// Client sends the pushes. Nil is a client that reaches public
+		// addresses only.
+		Client *http.Client
 	}
 
 	Controller interface {
@@ -95,6 +98,10 @@ const (
 )
 
 func New(p Params) Controller {
+	client := p.Client
+	if client == nil {
+		client = egress.PublicClient(sendTimeout)
+	}
 	return &controller{
 		cfg:      p.Config,
 		repo:     p.Repository,
@@ -102,7 +109,7 @@ func New(p Params) Controller {
 		ids:      p.IDGen,
 		basePath: p.BasePath,
 		keptOut:  p.KeptOut,
-		vapid:    newVAPIDTokens(egress.PublicClient(sendTimeout)),
+		vapid:    newVAPIDTokens(client),
 	}
 }
 
