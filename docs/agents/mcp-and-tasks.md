@@ -45,6 +45,13 @@ gateway, CLI or extension installed before the merge may still call it.
 
 Payloads are strict: a wrong field name is refused, and the refusal ends with the action's fields and its example. The one alias, skills.search `query` for `q`, was a human decision (sent with `q`, refused); add no other without one.
 
+## A limit is said before it refuses
+
+A name or value limit a tool enforces is in its description or the field's help,
+or agents meet it first as a refusal. The text repeats the number, so add the
+pair to `limits_description_test.go`; a limit an admin sets is read as the tool
+is added, never a constant.
+
 ## What an agent reports leaves with its link
 
 Models, commands and the usage ring come only from native ACP
@@ -90,8 +97,10 @@ it would hold `respond` for good. Its tool call row is cancelled with it: the ap
 drops an answered card from the chat, and the row is what stays. `expired` is not
 a status of its own, so that whatever reads the card reads `cancelled`.
 A stream that drops takes nothing more, even while `streamOpened` still runs
-(`serveGET` releases it at once), and its wait ends: a second stream is refused
-until the first has returned.
+(`serveGET` releases it at once), and its wait ends.
+A second GET on a session gets the stream only once the first's client left a
+ping unanswered for 3 s: always refused, Claude Code, back after a network cut,
+gives up and stays deaf; always given, two clients on one id take it in turns.
 Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).

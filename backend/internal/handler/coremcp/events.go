@@ -54,7 +54,7 @@ type DeleteEventParams struct {
 type CreateEventTriggerParams struct {
 	EventID          string `json:"eventId" jsonschema:"The event this trigger listens to"`
 	WorkspaceID      string `json:"workspaceId" jsonschema:"The workspace the task is created in"`
-	Title            string `json:"title" jsonschema:"Task title. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
+	Title            string `json:"title" jsonschema:"Task title, at most 255 characters. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
 	Body             string `json:"body,omitempty" jsonschema:"Task body. {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} are replaced with what the publisher sent"`
 	Assignee         string `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent"`
 	CronSchedule     string `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule for the spawned task. Hourly granularity at most: the minute field must be a single fixed number"`
@@ -72,7 +72,7 @@ type CreateEventTriggerParams struct {
 type CreateTargetEventTriggerParams struct {
 	EventID          string `json:"eventId" jsonschema:"The event this trigger listens to"`
 	WorkspaceID      string `json:"workspaceId,omitempty" jsonschema:"The workspace the task is created in. Name this, or targetKind and targetId, not both"`
-	Title            string `json:"title" jsonschema:"Task title. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
+	Title            string `json:"title" jsonschema:"Task title, at most 255 characters. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
 	Body             string `json:"body,omitempty" jsonschema:"Task body. {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} are replaced with what the publisher sent"`
 	Assignee         string `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent"`
 	CronSchedule     string `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule for the spawned task. Hourly granularity at most: the minute field must be a single fixed number"`
@@ -95,7 +95,7 @@ type GetEventTriggerParams struct {
 type UpdateEventTriggerParams struct {
 	TriggerID        string `json:"triggerId" jsonschema:"Event trigger ID (base62)"`
 	WorkspaceID      string `json:"workspaceId" jsonschema:"The workspace the task is created in"`
-	Title            string `json:"title" jsonschema:"Task title. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
+	Title            string `json:"title" jsonschema:"Task title, at most 255 characters. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
 	Body             string `json:"body,omitempty" jsonschema:"Task body. {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} are replaced with what the publisher sent"`
 	Assignee         string `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent"`
 	CronSchedule     string `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule for the spawned task, hourly at most"`
@@ -112,7 +112,7 @@ type UpdateEventTriggerParams struct {
 type UpdateTargetEventTriggerParams struct {
 	TriggerID        string `json:"triggerId" jsonschema:"Event trigger ID (base62)"`
 	WorkspaceID      string `json:"workspaceId,omitempty" jsonschema:"The workspace the task is created in. Name this, or targetKind and targetId, not both"`
-	Title            string `json:"title" jsonschema:"Task title. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
+	Title            string `json:"title" jsonschema:"Task title, at most 255 characters. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
 	Body             string `json:"body,omitempty" jsonschema:"Task body. {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} are replaced with what the publisher sent"`
 	Assignee         string `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent"`
 	CronSchedule     string `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule for the spawned task, hourly at most"`

@@ -5,128 +5,99 @@
 -->
 
 <template>
-  <!-- A container, so a row stacks wherever it is narrow: on a phone, or in a group's card. -->
-  <div class="@container">
-    <!-- Rows sit inside the container, which a container query cannot size itself. -->
-    <div :class="sideBySide ? 'grid gap-4 @xl:grid-cols-2' : 'divide-y divide-gray-100 dark:divide-zinc-800'"
-      :data-test="sideBySide ? 'config-side-by-side' : undefined">
-      <!-- The URLs this block's app is registered with, at the provider. -->
-      <div v-if="urls.length" data-test="config-urls" class="flex flex-col gap-3 py-5 first:pt-0 last:pb-0">
-        <div v-for="u in urls" :key="u.label + u.url" data-test="config-callback-url"
-          class="rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 py-2.5">
-          <p class="text-xs/5 font-semibold text-gray-900 dark:text-white">{{ u.label }}</p>
-          <p class="text-xs/5 text-gray-500 dark:text-zinc-400">{{ u.hint }}</p>
-          <div class="mt-1.5 flex items-center gap-2">
-            <code class="min-w-0 flex-1 break-all font-mono text-xs/5 text-gray-900 dark:text-zinc-100">{{ u.url }}</code>
-            <!-- A <field> in it is one the entry has yet to fill in. -->
-            <button type="button" data-test="config-callback-copy" :disabled="u.url.includes('<')" @click="copy(u)"
-              class="shrink-0 rounded-lg border border-gray-200 dark:border-white/10 inline-flex items-center justify-center gap-1.5 min-w-[6.5rem] px-3 py-1.5 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-50">
-              <CopiedIcon v-if="copied === u.url" class="w-3.5 h-3.5 text-gray-900 dark:text-white" />
-              <span aria-live="polite">{{ copied === u.url ? 'Copied' : 'Copy' }}</span>
-            </button>
-          </div>
+  <div>
+    <!-- The URLs this block's app is registered with, at the provider. -->
+    <div v-if="urls.length" data-test="config-urls" class="py-2.5">
+      <div v-for="u in urls" :key="u.label + u.url" data-test="config-callback-url" class="py-2.5">
+        <p class="text-sm/6 font-medium text-ink">{{ u.label }}</p>
+        <p class="text-xs/5 text-quiet text-pretty">{{ u.hint }}</p>
+        <!-- As wide as a row's name and field, so the buttons end where the fields do. -->
+        <div class="mt-1 flex items-center gap-3 max-w-[48.5rem]">
+          <code class="min-w-0 flex-1 break-all font-mono text-xs/5 text-ink">{{ u.url }}</code>
+          <!-- A <field> in it is one the entry has yet to fill in. -->
+          <button type="button" data-test="config-callback-copy" :disabled="u.url.includes('<')" @click="copy(u)" :class="SECONDARY_BUTTON" class="shrink-0 min-w-27">
+            <CopiedIcon v-if="copied === u.url" class="w-3.5 h-3.5" />
+            <span aria-live="polite">{{ copied === u.url ? 'Copied' : 'Copy' }}</span>
+          </button>
         </div>
       </div>
-      <template v-for="key in orderedKeys" :key="key">
-        <fieldset v-if="isGroup(fields[key])" data-test="config-group" class="py-6 first:pt-0 last:pb-0">
-          <legend class="float-left w-full">
-            <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ label(key) }}</span>
-            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}</span>
-          </legend>
-          <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
-          <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6">
-            <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" />
-          </div>
-        </fieldset>
+    </div>
+    <template v-for="key in orderedKeys" :key="key">
+      <SettingsCategory v-if="isGroup(fields[key])" class="mt-4 first:mt-0" data-test="config-group" :title="label(key)" :name="`${path}.${key}`" :note="note(key)" :help="words(key).help" :more="words(key).more">
+        <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" @failed="emit('failed')" />
+      </SettingsCategory>
 
-        <fieldset v-else-if="isList(key, fields[key])" data-test="config-list" class="min-w-0 py-6 first:pt-0 last:pb-0">
-          <legend class="float-left w-full">
-            <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ list(key).label || label(key) }}</span>
-            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}</span>
-          </legend>
-          <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
-          <div class="clear-both mt-4 flex flex-col gap-4">
-            <!-- Keyed by the entry, not its place: what is revealed or uploading stays with it. -->
-            <div v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item"
-              class="rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6">
-              <div class="mb-5 flex items-center justify-between gap-4">
-                <span class="min-w-0 truncate text-sm/6 font-semibold text-gray-900 dark:text-white" :title="entryName(key, item) || undefined">{{ entryName(key, item) || `New ${list(key).noun}` }}</span>
-                <button type="button" data-test="config-list-remove" @click="remove(key, i, $event)"
-                  :aria-label="`Remove ${entryName(key, item) || `new ${list(key).noun}`}`" :class="['shrink-0 pointer-coarse:min-h-11', CHAT_DANGER_BUTTON]">
-                  Remove
-                </button>
-              </div>
-              <AdminConfigFields :fields="item" :original="storedEntry(original[key], item)" :path="`${path}.${key}.${i}`"
-                :renamed="renamed || isRenamed(item)" :order="Object.keys(list(key).fields ?? {})" />
-            </div>
-            <button type="button" data-test="config-list-add" @click="add(key, $event)"
-              class="self-start pointer-coarse:min-h-11 rounded-lg border border-dashed border-gray-300 dark:border-white/15 px-3 py-2 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/5">
-              Add {{ list(key).noun }}
-            </button>
-          </div>
-        </fieldset>
+      <SettingsCategory v-else-if="isList(key, fields[key])" :id="inputId(key)" tabindex="-1" class="mt-4 first:mt-0 outline-none" data-test="config-list" :untitled="orderedKeys.length === 1 && !path.includes('.')" :title="list(key).label || label(key)" :name="`${path}.${key}`" :note="note(key)" :help="words(key).help" :more="words(key).more">
+        <!-- Keyed by the entry, not its place: what is revealed or uploading stays with it. -->
+        <SettingsEntry v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item" :name="entryName(key, item) || `New ${list(key).noun}`"
+          :note="item.id === entryName(key, item) ? '' : item.id" :open="opened.get(entryKey(item, i))" @update:open="opened.set(entryKey(item, i), $event)">
+          <AdminConfigFields :fields="item" :original="storedEntry(original[key], item)" :path="`${path}.${key}.${i}`"
+            :renamed="renamed || isRenamed(item)" :order="Object.keys(list(key).fields ?? {})" @failed="opened.set(entryKey(item, i), true)" />
+          <button type="button" data-test="config-list-remove" @click="remove(key, i, $event)"
+            :aria-label="`Remove ${list(key).noun} ${entryName(key, item) ?? ''}`.trim()" :class="QUIET_DANGER_BUTTON" class="mt-3">
+            Remove {{ list(key).noun }}
+          </button>
+        </SettingsEntry>
+        <button type="button" data-test="config-list-add" @click="add(key, $event)" :class="SECONDARY_BUTTON" class="mt-2">
+          Add {{ list(key).noun }}
+        </button>
+      </SettingsCategory>
 
-        <div v-else :class="sideBySide ? TILE : ROW">
-          <div class="min-w-0">
-            <label :for="inputId(key)" class="block text-sm/6 font-semibold text-gray-900 dark:text-white">{{ label(key) }}</label>
-            <p class="text-[10px] font-mono text-gray-400 dark:text-zinc-500 break-all">{{ path }}.{{ key }}</p>
-            <p v-if="help(key)" :id="helpId(key)" data-test="config-help" class="mt-1 text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
+      <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :note="note(key)" :help="words(key).help" :more="words(key).more" :error="refused(key)" :beside="typeof fields[key] === 'boolean'">
+        <template #default="f">
+          <div v-if="typeof fields[key] === 'boolean'" class="self-start min-h-[42px] pointer-coarse:min-h-11 flex items-center">
+            <ToggleSwitch v-if="!byEnv(key)" :id="f.id" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="f.describedBy" :aria-invalid="f.invalid || undefined" />
+            <ToggleSwitch v-else :id="f.id" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="[f.describedBy, `${f.id}-env`].filter(Boolean).join(' ')" />
           </div>
 
-          <div v-if="typeof fields[key] === 'boolean'" class="@xl:pt-0.5">
-            <ToggleSwitch v-if="!byEnv(key)" :id="inputId(key)" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="describedBy(key)" :aria-invalid="refused(key) ? 'true' : undefined" />
-            <template v-else>
-              <ToggleSwitch :id="inputId(key)" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="describedBy(key, `${helpId(key)}-env`)" />
-              <p :id="`${helpId(key)}-env`" data-test="config-by-env" class="mt-1.5 text-xs/5 text-gray-500 dark:text-zinc-400">Set by <code class="font-mono break-all">{{ enabledEnv }}</code></p>
-            </template>
-            <p v-if="refused(key)" :id="`${helpId(key)}-refused`" data-test="config-field-error" :class="['mt-1.5', REFUSED]">{{ refused(key) }}</p>
-          </div>
-
-          <div v-else class="flex flex-wrap min-w-0 gap-2 self-start">
-            <div class="relative min-w-0 flex-1">
-              <input :id="inputId(key)" :aria-describedby="describedBy(key)" :aria-invalid="refused(key) ? 'true' : undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(fields[key])"
+          <div v-else class="flex flex-wrap items-center gap-2">
+            <div class="relative" :class="isNumber(fields, key) || words(key).short ? 'w-28' : ['min-w-0 flex-1 max-w-md', canRemove(key) ? 'basis-72' : 'basis-60']">
+              <input :id="f.id" :aria-describedby="[f.describedBy, words(key).unit && `${f.id}-unit`].filter(Boolean).join(' ') || undefined" :aria-invalid="f.invalid || undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(key)"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
-                @input="fields[key] = parse($event.target.value, fields[key], original[key])" spellcheck="false"
-                class="block w-full rounded-md bg-white dark:bg-white/5 px-3 py-1.5 font-mono text-base/6 sm:text-sm/6 text-gray-900 dark:text-white outline-1 -outline-offset-1 placeholder:font-sans placeholder:text-gray-400 dark:placeholder:text-zinc-500 focus:outline-2 focus:-outline-offset-2"
-                :class="[isSecret(key, fields[key]) && 'pr-10', refused(key)
-                  ? 'outline-red-500 dark:outline-red-500/70 focus:outline-red-600 dark:focus:outline-red-400'
-                  : 'outline-gray-300 dark:outline-white/10 focus:outline-gray-900 dark:focus:outline-white']" />
-              <SecretRevealButton v-if="isSecret(key, fields[key])" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
+                :inputmode="isNumber(fields, key) && isWhole(words(key)) ? 'numeric' : undefined" @input="type(key, $event.target.value)" @change="mistakes.leave(fields, key)" @blur="typing = null" spellcheck="false"
+                :class="[fieldClass(f.invalid), isSecret(key, fields[key]) && 'pr-10']" class="placeholder:text-quiet!" />
+              <SecretRevealButton v-if="isTyped(key)" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
                 :revealed="isRevealed(key)" :label="settingWords(key)" @toggle="toggle(key)" />
             </div>
+            <span v-if="words(key).unit" :id="`${f.id}-unit`" data-test="config-unit" class="pl-1 text-sm text-quiet">{{ words(key).unit }}</span>
             <button v-if="canGenerate(key, fields[key])" type="button" :data-test="`config-generate-${path}.${key}`"
-              :aria-label="`Generate ${settingWords(key)}`" @click="generate(key)"
-              class="shrink-0 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/10">
+              :aria-label="`Generate ${settingWords(key)}`" @click="generate(key)" :class="SECONDARY_BUTTON" class="shrink-0">
               Generate
             </button>
+            <!-- One width for its two words, so the field stays as wide. -->
+            <button v-if="canRemove(key)" type="button" :data-test="`config-remove-${path}.${key}`"
+              :aria-label="`${isRemoved(key) ? 'Keep' : 'Remove'} ${settingWords(key)}`" @click="isRemoved(key) ? keep(key) : askToRemove(key, $event)"
+              :class="isRemoved(key) ? SECONDARY_BUTTON : QUIET_DANGER_BUTTON" class="shrink-0 min-w-27">
+              {{ isRemoved(key) ? 'Keep' : 'Remove' }}
+            </button>
             <template v-if="isIcon(key, fields[key])">
-              <img v-if="fields[key]" :src="fields[key]" alt="" data-test="config-icon-preview" width="20" height="20"
-                class="size-9 shrink-0 rounded-md border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 object-contain p-2" />
-              <label :data-test="`config-upload-${path}.${key}`"
-                class="shrink-0 cursor-pointer rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 flex items-center text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/10 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-gray-900 dark:has-[:focus-visible]:outline-white">
+              <img v-if="fields[key]" :src="fields[key]" alt="" data-test="config-icon-preview" width="20" height="20" class="size-9 shrink-0 object-contain p-2" />
+              <label :data-test="`config-upload-${path}.${key}`" :class="SECONDARY_BUTTON"
+                class="shrink-0 cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gray-900/20 dark:has-[:focus-visible]:ring-white/25">
                 {{ uploading.has(key) ? 'Uploading…' : 'Upload' }}
                 <input type="file" class="sr-only" accept="image/png,image/jpeg,image/gif,image/webp" :disabled="uploading.has(key)"
                   :aria-label="`Upload ${settingWords(key)}`" @change="upload(key, $event)" />
               </label>
             </template>
-            <!-- Why the server refused the save: the page's own line at the top is the alert. -->
-            <p v-if="refused(key)" :id="`${helpId(key)}-refused`" data-test="config-field-error" :class="['basis-full', REFUSED]">{{ refused(key) }}</p>
           </div>
-          <p v-if="uploadErrors[key]" role="alert" data-test="config-upload-error" class="text-xs/5 text-red-600 dark:text-red-400 @xl:col-start-2">{{ uploadErrors[key] }}</p>
-        </div>
-      </template>
+        </template>
+        <template v-if="byEnv(key) || uploadErrors[key]" #after>
+          <p v-if="byEnv(key)" :id="`${inputId(key)}-env`" data-test="config-by-env" class="text-xs/5 text-quiet">Set by <code class="font-mono break-all">{{ enabledEnv }}</code></p>
+          <FieldError v-else role="alert" data-test="config-upload-error" :message="uploadErrors[key]" />
+        </template>
+      </SettingRow>
+    </template>
 
-      <p v-if="off" data-test="config-sections-off" class="py-3 text-xs/5 text-gray-500 dark:text-zinc-400">{{ off }}</p>
-      <!-- Settings that read best together, under a heading of their own; a block's switch stays above them. -->
-      <fieldset v-for="s in sections" :key="s.title" data-test="config-section" class="py-6 first:pt-0 last:pb-0">
-        <legend class="float-left w-full text-sm/6 font-semibold text-gray-900 dark:text-white">{{ s.title }}</legend>
-        <p class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ s.help }}</p>
-        <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6"
-          :class="off && 'opacity-60'">
-          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :enabled-env="enabledEnv" />
-        </div>
-      </fieldset>
-    </div>
+    <p v-if="off" data-test="config-sections-off" class="py-3 text-xs/5 text-quiet">{{ off }}</p>
+    <!-- Settings that read best together, under a heading of their own; a block's switch stays above them. -->
+    <SettingsCategory v-for="s in sections" :key="s.title" data-test="config-section" class="mt-4 first:mt-0" :title="s.title" :help="s.help" :more="s.more" :class="off && 'opacity-60'">
+      <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :enabled-env="enabledEnv" />
+    </SettingsCategory>
+
+    <!-- Out of the form: its container, and a section that is off, would confine and fade it. -->
+    <DeleteModal ref="question" teleport :show="asking" :title="`Remove ${settingWords(removing)}`" confirm-label="Remove"
+      message="It is removed when you save. Until then you can keep it."
+      @close="closeRemove" @confirm="removeSecret" />
   </div>
 </template>
 
@@ -168,19 +139,25 @@ for (const [path, own] of Object.entries(adminConfig().callbacks)) {
 /**
  * The settings of one config block, as a form built from its JSON: a switch
  * for a boolean, a number field for a number, a field for anything else, and
- * a group for a nested block, each with its line of help from CONFIG_HELP
- * under its name. A setting added to the server appears here as
+ * a group for a nested block, each with its words from CONFIG_HELP
+ * under its name; built from the shared parts of a settings page. A setting added to the server appears here as
  * it is, with no change to the page. Edits are made in place on `fields`.
  */
-import { computed, inject, nextTick, reactive, ref } from 'vue'
+import { computed, inject, nextTick, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import CopiedIcon from './CopiedIcon.vue'
+import DeleteModal from './DeleteModal.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
+import FieldError from './FieldError.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
-import { noAutofill, SECRET_MASK } from '../utils/secretFields'
+import SettingRow from './SettingRow.vue'
+import SettingsCategory from './SettingsCategory.vue'
+import SettingsEntry from './SettingsEntry.vue'
+import { noAutofill, REQUIRED_SECRETS, SECRET_MASK } from '../utils/secretFields'
 import { settingLabel as label, settingWords } from '../utils/settingName'
 import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
-import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
-import { CONFIG_HELP } from '../utils/adminConfigHelp'
+import { fieldClass, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+import { configWords } from '../utils/adminConfigHelp'
+import { isNumber, isWhole, typedNumber } from '../utils/configMistakes'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
 import { COPIED_MS } from '../composables/useMarkdownLinks'
@@ -205,17 +182,22 @@ const props = defineProps({
   // entry's; one it does not name comes after them. Empty for the server's.
   order: { type: Array, default: () => [] },
 })
+// An upload in these settings failed: the list entry they are in opens to show it.
+const emit = defineEmits(['failed'])
 
 // The setting the last save was refused for, { holder, field, message }.
 const refusal = inject('configRefusal', { value: null })
+// What is typed wrong, as the page can tell itself: useConfigMistakes.
+const mistakes = inject('configMistakes', { of: () => '', leave() {}, edit() {} })
 function refused(key) {
-  if (refusal.value?.holder !== props.fields || refusal.value.field !== key) return ''
+  if (refusal.value?.holder !== props.fields || refusal.value.field !== key) return mistakes.of(props.fields, key)
   const { message } = refusal.value
   return message.charAt(0).toUpperCase() + message.slice(1)
 }
 
-/** The ids of what says more about a setting's field: its help and why it was refused. */
-const describedBy = (key, more) => [help(key) && helpId(key), refused(key) && `${helpId(key)}-refused`, more].filter(Boolean).join(' ') || undefined
+// The settings saved that the server does not use until it restarts, by path.
+const waiting = inject('configWaiting', { value: new Set() })
+const note = (key) => (waiting.value.has(`${props.path}.${key}`) ? 'Saved, waits for a restart' : '')
 
 /** The block's own switch, while an env var holds it on. */
 const byEnv = (key) => key === 'enabled' && !!props.enabledEnv
@@ -228,6 +210,48 @@ function toggle(key) {
   const field = `${props.path}.${key}`
   if (revealed.has(field)) revealed.delete(field)
   else revealed.add(field)
+}
+
+/** Whether a secret's field holds what was typed there: the only one there is to show. */
+const isTyped = (key) => isSecret(key, props.fields[key]) && !!props.fields[key] && props.fields[key] !== SECRET_MASK
+
+// Saved, cancelled or emptied, a secret is no longer shown: the next one typed
+// starts hidden.
+watch(() => Object.keys(props.fields).filter((k) => isRevealed(k) && !isTyped(k)), (gone) => {
+  for (const k of gone) revealed.delete(`${props.path}.${k}`)
+})
+
+/** A secret that is set and that the server can do without. */
+const canRemove = (key) => props.original[key] === SECRET_MASK && !props.renamed && !REQUIRED_SECRETS.has(settingPath(key))
+/** One to be removed with the next save: emptying its field keeps it instead. */
+const isRemoved = (key) => props.fields[key] === ''
+// The one asked about, and whether it is: the dialog keeps its name as it closes.
+const removing = ref('')
+const asking = ref(false)
+const question = ref(null)
+let asker = null
+
+async function askToRemove(key, { currentTarget }) {
+  removing.value = key
+  asker = currentTarget
+  asking.value = true
+  await nextTick()
+  question.value.focus()
+}
+
+/** Closes the question, and goes back to the button that asked it. */
+function closeRemove() {
+  asking.value = false
+  asker.focus()
+}
+
+function removeSecret() {
+  props.fields[removing.value] = ''
+  closeRemove()
+}
+
+function keep(key) {
+  props.fields[key] = SECRET_MASK
 }
 
 // The secrets the server only checks against itself, so any random value
@@ -252,7 +276,7 @@ function generate(key) {
 const LISTED_SECRETS = new Set(Object.entries(OWN_LISTS).flatMap(([path, l]) => l.secrets.map((k) => `${path}.${k}`)))
 
 /** A text setting that is a secret, by its name or its list: hidden until revealed. */
-const isSecret = (key, value) => typeof value !== 'number' && (isSecretSetting(key) || LISTED_SECRETS.has(settingPath(key)))
+const isSecret = (key, value) => typeof value !== 'number' && !isNumber(props.fields, key) && (isSecretSetting(key) || LISTED_SECRETS.has(settingPath(key)))
 
 /**
  * A setting's path with no list positions, as CONFIG_HELP and LISTS name it:
@@ -260,8 +284,8 @@ const isSecret = (key, value) => typeof value !== 'number' && (isSecretSetting(k
  */
 const settingPath = (key) => `${props.path}.${key}`.replace(/\.\d+(?=\.|$)/g, '')
 
-/** The setting's one line of help, if it has one. */
-const help = (key) => CONFIG_HELP[settingPath(key)]
+/** What is said of a setting, a group or a list. */
+const words = (key) => configWords(settingPath(key))
 
 /**
  * Settings shown right after another, rather than where the server's JSON,
@@ -285,13 +309,17 @@ const sectioned = computed(() => (props.only ? null : SECTIONS[props.path]))
 const sections = computed(() => sectioned.value?.sections.filter((s) => s.keys.some((k) => k in props.fields)) ?? [])
 const off = computed(() => (sections.value.length && props.fields.enabled === false && !props.enabledEnv ? sectioned.value.off : ''))
 
+// A group or a list has a heading, so what stands under it seems to belong to
+// it: they come after the settings that have none.
+const isCategory = (key) => isGroup(props.fields[key]) || isList(key, props.fields[key])
+
 const orderedKeys = computed(() => {
   if (props.only) return props.only.filter((k) => k in props.fields)
   const inSections = new Set(sections.value.flatMap((s) => s.keys))
   const order = props.order.length ? props.order : ORDER[props.path.replace(/\.\d+(?=\.|$)/g, '')] ?? []
   const place = (k) => (order.includes(k) ? order.indexOf(k) : order.length)
   const keys = Object.keys(props.fields).filter((k) => !inSections.has(k))
-    .sort((a, b) => (b === 'enabled') - (a === 'enabled') || place(a) - place(b))
+    .sort((a, b) => (b === 'enabled') - (a === 'enabled') || isCategory(a) - isCategory(b) || place(a) - place(b))
   for (const key of [...keys]) {
     const anchor = AFTER[settingPath(key)]
     if (!anchor || !keys.includes(anchor)) continue
@@ -318,13 +346,14 @@ const signInUrls = inject('configSignInUrls', { value: [] })
 const defaultBaseUrl = inject('configDefaultBaseUrl', { value: '' })
 
 /**
- * What an empty field says: that a secret is set, or, for app.baseUrl in a
- * region, the address it stands for.
+ * What an empty field says: that a secret is set or to be removed, what leaving it empty
+ * means, or, for app.baseUrl in a region, the address it stands for.
  */
 function placeholder(key) {
   if (props.fields[key] === SECRET_MASK) return props.renamed ? '' : 'Set. Type a new value to replace it'
+  if (canRemove(key) && isRemoved(key)) return 'Removed when you save'
   if (settingPath(key) === 'app.baseUrl' && defaultBaseUrl.value) return `${defaultBaseUrl.value} (this region's address)`
-  return ''
+  return words(key).empty ?? ''
 }
 
 // The server's own region, which its list of regions must include.
@@ -407,9 +436,26 @@ function list(key) {
 }
 const isList = (key, value) => Array.isArray(value) && !!list(key)
 
+// Which entries are open, by entryKey: one just added, to be filled in, one
+// opened by hand and one a save was refused for.
+const opened = reactive(new Map())
+
+const within = (value, holder) => value !== null && typeof value === 'object' && (toRaw(value) === toRaw(holder) || Object.values(value).some((v) => within(v, holder)))
+
+// The entry with the setting a save was refused for opens, to show it.
+// Also when its block is shown again: one instance shows every tab's block.
+watch([refusal, () => props.fields], ([now]) => {
+  if (!now) return
+  for (const [key, value] of Object.entries(props.fields)) {
+    if (isList(key, value)) value.forEach((item, i) => { if (within(item, now.holder)) opened.set(entryKey(item, i), true) })
+  }
+}, { immediate: true })
+
 /** Adds an entry to a list, and goes to its first field. */
 async function add(key, { currentTarget }) {
   props.fields[key].push(list(key).item(props.fields[key]))
+  // It stays open when it is saved.
+  opened.set(entryKey(props.fields[key].at(-1), props.fields[key].length - 1), true)
   await nextTick()
   currentTarget.previousElementSibling.querySelector('input, [role=switch]')?.focus()
 }
@@ -421,11 +467,11 @@ async function remove(key, i, { currentTarget }) {
   await nextTick()
   // The button went with its entry: focus goes to what is now in its place.
   const next = entries.children[i]
-  ;(next.querySelector('[data-test="config-list-remove"]') ?? next).focus()
+  ;(next.querySelector('[data-test="settings-entry-toggle"]') ?? next).focus()
 }
 
-/** What an entry is called in its heading. */
-const entryName = (key, item) => item[list(key).title ?? 'name']
+/** What an entry is called in its heading: by its name, or by its id without one. */
+const entryName = (key, item) => item[list(key).title ?? 'name'] || item.id
 
 const { addToast } = useToasts()
 
@@ -460,41 +506,38 @@ async function upload(key, event) {
     uploadErrors[key] = err.message
   } finally {
     uploading.delete(key)
+    if (uploadErrors[key]) emit('failed')
   }
 }
 const inputId = (key) => `config-input-${props.path}.${key}`
-const helpId = (key) => `config-help-${props.path}.${key}`
-
-// A setting's row: its name and help beside its field where there is room,
-// above it where there is not.
-const ROW = 'grid gap-x-8 gap-y-3 py-5 first:pt-0 last:pb-0 @xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'
-
-// Why the server refused a setting, under its field.
-const REFUSED = 'text-xs/5 text-red-600 dark:text-red-400 wrap-anywhere'
-
-// A setting of a side-by-side block: a card of its own, its switch beside its name.
-const TILE = 'flex items-start justify-between gap-4 rounded-lg border border-gray-200 dark:border-zinc-800 px-4 py-4'
-
-/** Blocks of switches that read best together, each setting in a card beside the next. */
-const SIDE_BY_SIDE = new Set(['telemetry'])
-const sideBySide = computed(() => SIDE_BY_SIDE.has(props.path))
 
 function inputType(key, value) {
-  if (typeof value === 'number') return 'number'
   return isSecret(key, value) && !isRevealed(key) ? 'password' : 'text'
 }
 
-/** A list is edited comma separated; unset as empty. */
-function shown(value) {
+/** A list is edited comma separated; unset as empty, and so a 0 that stands for something else. */
+function shown(key) {
+  const value = props.fields[key]
+  if (typing.value?.key === key && typing.value.fields === toRaw(props.fields) && typing.value.value === toRaw(value)) return typing.value.text
+  if (value === 0 && words(key).empty) return ''
   if (Array.isArray(value)) return value.join(', ')
   return value ?? ''
+}
+
+// The text in the field being typed in, for as long as its value is the one
+// read from it: a 0 on the way from 10 to 20, or the comma before a list's next.
+const typing = shallowRef(null)
+// A number is typed as text: a number field drops what is none, and changes under the wheel.
+function type(key, text) {
+  mistakes.edit(props.fields, key)
+  props.fields[key] = isNumber(props.fields, key) ? typedNumber(props.fields, key, text, words(key)) : parse(text, props.fields[key], props.original[key])
+  typing.value = { fields: toRaw(props.fields), key, text, value: toRaw(props.fields[key]) }
 }
 
 /** Reads a field back as the type it had. */
 function parse(text, was, stored) {
   // Emptied, a secret that is set stays as it is.
   if (text === '' && stored === SECRET_MASK) return SECRET_MASK
-  if (typeof was === 'number') return text === '' ? 0 : Number(text)
   if (Array.isArray(was)) return text.split(',').map((s) => s.trim()).filter(Boolean)
   if (was === null && text === '') return null
   return text

@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, nextTick } from 'vue'
 import { createPinia } from 'pinia'
 
 const replace = vi.fn()
@@ -111,13 +111,13 @@ describe('the admin user calls', () => {
 
 describe('AdminUsersView', () => {
   it('turns the provider on, sending every setting', async () => {
-    const seen = serve({ ...page(SUPER, OFF, []), [`PUT ${API}/oidc`]: [[{ error: { message: 'Enter the client secret.' } }, 422], [OKTA, 200]] })
+    const seen = serve({ ...page(SUPER, OFF, []), [`PUT ${API}/oidc`]: [[{ error: { message: "the issuer's discovery document could not be read: status 404" } }, 422], [{ error: { message: 'A setting is longer than 2048 bytes.' } }, 422], [{ error: { message: 'The icon must be a PNG' } }, 422], [OKTA, 200]] })
     const el = await mount(AdminUsersView)
     expect(q(el, 'admins-readonly')).toBeNull()
     expect(q(el, 'oidc-name')).toBeNull()
     expect(q(el, 'oidc-save').disabled).toBe(true)
     await click(q(el, 'oidc-enabled'))
-    expect(q(el, 'oidc-callback').value).toBe('https://app.example/auth/admin/oidc/callback')
+    expect(q(el, 'oidc-callback').textContent).toBe('https://app.example/auth/admin/oidc/callback')
     await type(q(el, 'oidc-name'), 'Okta')
     await type(q(el, 'oidc-issuer'), 'https://id.example')
     await type(q(el, 'oidc-clientId'), 'cid')
@@ -125,10 +125,37 @@ describe('AdminUsersView', () => {
     Object.defineProperty(file, 'files', { value: [new File(['x'], 'i.png', { type: 'image/png' })], configurable: true })
     file.dispatchEvent(new Event('change'))
     await vi.waitFor(() => expect(q(el, 'oidc-icon')?.getAttribute('src')).toBe('data:image/png;base64,eA=='))
-    await click(q(el, 'oidc-save'))
-    expect(q(el, 'oidc-error').textContent).toContain('Enter the client secret.')
+    const save = async () => {
+      q(el, 'oidc-form').querySelector('form').requestSubmit()
+      await settle()
+    }
+    // What is empty is said here, and nothing is sent.
+    await type(q(el, 'oidc-name'), ' ')
+    await save()
+    expect(all(el, 'field-error').map((e) => e.textContent)).toEqual(['Type the name.', 'Type the client secret.'])
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: Name, Client secret')
+    expect(document.activeElement).toBe(q(el, 'oidc-name'))
+    expect(seen.some((s) => s.key.startsWith('PUT'))).toBe(false)
+    await type(q(el, 'oidc-name'), 'Okta')
+    expect(q(el, 'oidc-reveal'), 'nothing typed to show').toBeNull()
     await type(q(el, 'oidc-clientSecret'), 's3cret')
-    await click(q(el, 'oidc-save'))
+    expect(q(el, 'wrong-fields')).toBeNull()
+    expect(q(el, 'oidc-clientSecret').type).toBe('password')
+    await click(q(el, 'oidc-reveal'))
+    expect([q(el, 'oidc-clientSecret').type, q(el, 'oidc-clientSecret').autocomplete], 'shown, no browser keeps it').toEqual(['text', 'off'])
+    await type(q(el, 'oidc-clientSecret'), '')
+    await type(q(el, 'oidc-clientSecret'), 's3cret')
+    expect(q(el, 'oidc-clientSecret').type, 'typed anew, hidden again').toBe('password')
+
+    // The server's refusals: at the field they are about, or beside Save.
+    await save()
+    expect(all(el, 'field-error').map((e) => e.textContent)).toEqual(["The issuer's discovery document could not be read: status 404"])
+    expect(document.activeElement).toBe(q(el, 'oidc-issuer'))
+    await save()
+    expect([q(el, 'field-error'), q(el, 'oidc-error').textContent]).toEqual([null, 'A setting is longer than 2048 bytes.'])
+    await save()
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: Icon')
+    await save()
     expect(seen.at(-1)).toEqual({ key: `PUT ${API}/oidc`, body: {
       enabled: true, name: 'Okta', issuer: 'https://id.example', clientId: 'cid', clientSecret: 's3cret', scopes: 'openid email profile', icon: 'data:image/png;base64,eA==',
     } })
@@ -140,10 +167,24 @@ describe('AdminUsersView', () => {
     expect(lastToast()).toBe('Saved. Admins can sign in with Okta.')
   })
 
+  it('asks no more for a secret once the stored one is kept again', async () => {
+    const seen = serve(page(SUPER, OKTA, []))
+    const el = await mount(AdminUsersView)
+    await vi.waitFor(() => expect(q(el, 'oidc-issuer')).not.toBeNull())
+    await type(q(el, 'oidc-issuer'), 'https://other.example')
+    q(el, 'oidc-form').querySelector('form').requestSubmit()
+    await settle()
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: Client secret')
+    await type(q(el, 'oidc-issuer'), OKTA.issuer)
+    expect([q(el, 'wrong-fields'), q(el, 'field-error')]).toEqual([null, null])
+    expect(seen.some((s) => s.key.startsWith('PUT'))).toBe(false)
+  })
+
   it('puts the stored settings back, and turns the provider off', async () => {
     serve({ ...page(SUPER, OKTA, []), [`PUT ${API}/oidc`]: [[{ ...OKTA, enabled: false }, 200]] })
     const el = await mount(AdminUsersView)
-    expect(el.textContent).toContain('Leave empty to keep the stored one.')
+    expect(q(el, 'oidc-clientSecret').placeholder).toBe('Set. Type a new value to replace it')
+    expect(el.textContent).toContain('Belongs to the issuer and client ID above.')
     await type(q(el, 'oidc-clientId'), 'other')
     expect(el.textContent).toContain('Another issuer or client ID needs its own secret.')
     expect(q(el, 'oidc-clientSecret').placeholder).toBe('')
@@ -151,6 +192,11 @@ describe('AdminUsersView', () => {
     expect(q(el, 'oidc-icon')).toBeNull()
     q(el, 'oidc-icon-file').dispatchEvent(new Event('change'))
     await type(q(el, 'oidc-scopes'), 'openid email groups')
+    // A look at the other tab loses nothing.
+    await users(el)
+    expect(q(el, 'oidc-form').style.display).toBe('none')
+    await click(q(el, 'admins-tab-oidc').querySelector('input'))
+    expect([q(el, 'oidc-form').style.display, q(el, 'oidc-scopes').value]).toEqual(['', 'openid email groups'])
     await click(q(el, 'oidc-cancel'))
     expect([q(el, 'oidc-scopes').value, q(el, 'oidc-icon').getAttribute('src')]).toEqual(['openid email profile', OKTA.icon])
     await click(q(el, 'oidc-enabled'))
@@ -158,8 +204,60 @@ describe('AdminUsersView', () => {
     expect(lastToast()).toBe('Saved. Admins who signed in with the provider are signed out.')
   })
 
+  it('says a refusal beside Save while the provider is off, with no field to say it at', async () => {
+    serve({ ...page(SUPER, OKTA, []), [`PUT ${API}/oidc`]: [[{ error: { message: 'The icon must be a PNG' } }, 422]] })
+    const el = await mount(AdminUsersView)
+    await click(q(el, 'oidc-enabled'))
+    await click(q(el, 'oidc-save'))
+    expect(q(el, 'oidc-error').textContent).toBe('The icon must be a PNG')
+    expect(q(el, 'wrong-fields')).toBeNull()
+  })
+
+  it('reads the admins alone again after one is deleted, not the provider being saved', async () => {
+    const replies = { ...page(SUPER, OKTA, [ADA, BOB]) }
+    for (const { id } of [ADA, BOB]) replies[`DELETE ${API}/admins/${id}`] = [[undefined, 204]]
+    replies[`GET ${API}/admins`].push([{ admins: [BOB] }, 200], [{ error: { message: 'db down' } }, 500])
+    const seen = serve(replies)
+    const el = await mount(AdminUsersView)
+    await type(q(el, 'oidc-name'), 'Mine')
+    const remove = async () => {
+      await click(q(el, 'admin-delete'))
+      const dialog = el.querySelector('[role=dialog]')
+      expect(q(el, 'admin-users').contains(dialog), 'over the whole page').toBe(false)
+      await click([...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Delete'))
+    }
+    await remove()
+    expect(all(el, 'admin-row')).toHaveLength(1)
+    expect(q(el, 'oidc-name').value).toBe('Mine')
+    expect(seen.filter((s) => s.key === `GET ${API}/oidc`)).toHaveLength(1)
+
+    await remove()
+    expect(q(el, 'admins-error').textContent).toContain('db down')
+    expect(all(el, 'admin-row'), 'as last read').toHaveLength(1)
+  })
+
+  it('goes to sign in when the session ends as the admins are read again', async () => {
+    const replies = { ...page(SUPER, OKTA, [ADA]), [`DELETE ${API}/admins/${ADA.id}`]: [[undefined, 204]] }
+    replies[`GET ${API}/admins`].push([{}, 401])
+    serve(replies)
+    const el = await mount(AdminUsersView)
+    await click(q(el, 'admin-delete'))
+    await click([...el.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Delete'))
+    expect(replace).toHaveBeenCalledWith('/admin/login')
+  })
+
+  it('has no field to check once the provider is turned off', async () => {
+    serve(page(SUPER, { ...OFF, enabled: true }, []))
+    const el = await mount(AdminUsersView)
+    await type(q(el, 'oidc-name'), 'Okta')
+    await click(q(el, 'oidc-save'))
+    expect(q(el, 'wrong-fields')).not.toBeNull()
+    await click(q(el, 'oidc-enabled'))
+    expect(q(el, 'wrong-fields')).toBeNull()
+  })
+
   it('lists the admins, adds one and deletes one', async () => {
-    const replies = { ...page(SUPER, OKTA, [ADA, GONE]), [`POST ${API}/admins`]: [[{ error: { message: 'An admin with this email already exists.' } }, 409], [BOB, 201]], [`DELETE ${API}/admins/${ADA.id}`]: [[undefined, 204]] }
+    const replies = { ...page(SUPER, OKTA, [ADA, GONE]), [`POST ${API}/admins`]: [[{ error: { message: 'An admin with this email already exists.' } }, 409], [BOB, 201]], [`DELETE ${API}/admins/${ADA.id}`]: [[{ error: { message: 'db down' } }, 500], [undefined, 204]] }
     replies[`GET ${API}/admins`].push([{ admins: [{ ...ADA, email: `${ADA.id}@deleted`, deletedAt: BOB.createdAt }, GONE, BOB] }, 200])
     const seen = serve(replies)
     const el = await mount(AdminUsersView)
@@ -173,8 +271,12 @@ describe('AdminUsersView', () => {
 
     expect(q(el, 'admin-add').disabled).toBe(true)
     await type(q(el, 'admin-email'), ' bob@example.com ')
-    await click(q(el, 'admin-add'))
-    expect(q(el, 'admin-add-error').textContent).toContain('already exists')
+    q(el, 'admin-add').click()
+    await nextTick()
+    expect(q(el, 'admin-email').readOnly, 'as it is sent').toBe(true)
+    await settle()
+    expect(q(el, 'admin-email').readOnly).toBe(false)
+    expect(q(q(el, 'admin-add-form'), 'field-error').textContent).toContain('already exists')
     await click(q(el, 'admin-add'))
     expect(seen.at(-1).body).toEqual({ email: 'bob@example.com' })
     expect(all(el, 'admin-row')).toHaveLength(3)
@@ -188,6 +290,10 @@ describe('AdminUsersView', () => {
     await click(all(el, 'admin-delete')[0])
     expect(el.querySelector('[role=dialog]').textContent).toContain('Delete ada@example.com?')
     expect(el.querySelector('[role=dialog]').textContent).toContain('Their email address is erased.')
+    await click(button('Delete'))
+    expect(q(all(el, 'admin-row')[0], 'admin-error').textContent, 'said at the admin').toBe('db down')
+    expect(q(q(el, 'admin-add-form'), 'field-error')).toBeNull()
+    await click(all(el, 'admin-delete')[0])
     await click(button('Delete'))
     expect(lastToast()).toBe('Deleted ada@example.com.')
     expect(all(el, 'admin-row')[0].textContent).toContain(`${ADA.id}@deleted`)

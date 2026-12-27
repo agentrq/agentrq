@@ -21,6 +21,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -329,7 +330,7 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 					failing += time.Since(start)
 					failed++
 				}
-				zlog.Warn().Err(err).Str("key", storage.AttachmentKey(m.ID, a.TaskID, a.ID)).
+				zlog.Warn().Err(err).Str("key", svclog.Mark(storage.AttachmentKey(m.ID, a.TaskID, a.ID))).
 					Msg("workspace id reset: a file that could not be copied is left behind")
 			case !ok && storage.Refused(err):
 				refused, refusal = refused+1, err
@@ -369,10 +370,10 @@ func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved [
 				copied = append(copied, a)
 			}
 		case !ok && storage.Refused(err) && storage.RefusalMeansMissing(c.storage, storage.AttachmentPrefix(newID)+"probe") == nil:
-			zlog.Warn().Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
+			zlog.Warn().Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", svclog.Mark(a.ID)).
 				Msg("workspace id reset: a file attached meanwhile, refused by the bucket, is taken for missing")
 		default:
-			zlog.Error().Err(err).Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
+			zlog.Error().Err(err).Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", svclog.Mark(a.ID)).
 				Msg("workspace id reset: a file attached meanwhile was not copied")
 		}
 	}
@@ -556,9 +557,8 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 	setUnless(keep.SelfLearningLoopNote, &m.SelfLearningLoopNote, w.SelfLearningLoopNote)
 	setUnless(keep.InputSendDelaySeconds, &m.InputSendDelaySeconds, w.InputSendDelaySeconds)
 	setUnless(keep.WorkingDirectory, &m.WorkingDirectory, workingDirectory)
-	if req.Workspace.NotificationSettings != nil {
-		b, _ := json.Marshal(req.Workspace.NotificationSettings)
-		m.NotificationSettings = datatypes.JSON(b)
+	if w.NotificationSettings != nil {
+		m.NotificationSettings = changedNotifications(m.NotificationSettings, *w.NotificationSettings, keep.Notifications)
 	}
 	if req.Workspace.AutoAllowedTools != nil {
 		b, _ := json.Marshal(req.Workspace.AutoAllowedTools)
@@ -612,6 +612,23 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 		Workspace: modelMapper.FromWorkspaceModelToWorkspaceEntity(updated),
 		ForkIDs:   forkIDs,
 	}, nil
+}
+
+// changedNotifications is the stored notification settings with what a change
+// carried: a switch, or the channels, left out stays as stored.
+func changedNotifications(stored datatypes.JSON, sent entity.NotificationSettings, keep entity.KeptNotifications) datatypes.JSON {
+	var s entity.NotificationSettings
+	// Nothing stored, or nothing readable, is every switch off.
+	_ = json.Unmarshal(stored, &s)
+	setUnless(keep.TaskCreated, &s.TaskCreated, sent.TaskCreated)
+	setUnless(keep.TaskStatusUpdated, &s.TaskStatusUpdated, sent.TaskStatusUpdated)
+	setUnless(keep.TaskReceivedMessage, &s.TaskReceivedMessage, sent.TaskReceivedMessage)
+	setUnless(keep.WorkspaceArchived, &s.WorkspaceArchived, sent.WorkspaceArchived)
+	setUnless(keep.WorkspaceUnarchived, &s.WorkspaceUnarchived, sent.WorkspaceUnarchived)
+	setUnless(keep.AgentNeedsInput, &s.AgentNeedsInput, sent.AgentNeedsInput)
+	setUnless(keep.Channels, &s.Channels, sent.Channels)
+	b, _ := json.Marshal(s)
+	return datatypes.JSON(b)
 }
 
 // changedSettings names the settings that differ between a workspace as read

@@ -6,7 +6,6 @@ package appconfig
 
 import (
 	"encoding/json"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -27,7 +26,9 @@ type change struct {
 // and its value never is; who someone is never shows either (shownValue).
 func changes(before, after map[string]any) json.RawMessage {
 	var out []change
-	diff("", before, after, &out)
+	eachChange("", before, after, func(path, key string, before, after any) {
+		out = append(out, change{Field: path, Before: shownValue(key, before), After: shownValue(key, after)})
+	})
 	if len(out) == 0 {
 		return json.RawMessage("[]")
 	}
@@ -35,7 +36,8 @@ func changes(before, after map[string]any) json.RawMessage {
 	return b
 }
 
-func diff(prefix string, before, after map[string]any, out *[]change) {
+// bothKeys are the names of the settings in either form of a block, in order.
+func bothKeys(before, after map[string]any) []string {
 	keys := make([]string, 0, len(before))
 	for k := range before {
 		keys = append(keys, k)
@@ -46,19 +48,7 @@ func diff(prefix string, before, after map[string]any, out *[]change) {
 		}
 	}
 	slices.Sort(keys)
-	for _, k := range keys {
-		b, a := before[k], after[k]
-		bg, bIsGroup := b.(map[string]any)
-		ag, aIsGroup := a.(map[string]any)
-		if bIsGroup && aIsGroup {
-			diff(prefix+k+".", bg, ag, out)
-			continue
-		}
-		if reflect.DeepEqual(b, a) {
-			continue
-		}
-		*out = append(*out, change{Field: prefix + k, Before: shownValue(k, b), After: shownValue(k, a)})
-	}
+	return keys
 }
 
 // personalField names a setting whose text says who someone is: an

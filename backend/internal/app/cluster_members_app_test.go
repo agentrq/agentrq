@@ -237,8 +237,11 @@ func (invalidPool) Close(context.Context) {}
 // Joining fails on a database with no pool, or whose tables cannot be made.
 func TestClusterMembersJoinFailures(t *testing.T) {
 	n := &clusterNode{metrics: newClusterMetrics(nil), instanceID: "a"}
-	if err := joinClusterMembers(context.Background(), n, invalidPool{}, ClusterConfig{}); err == nil || !strings.Contains(err.Error(), "membership pool") {
+	if err := joinClusterMembers(context.Background(), n, invalidPool{}, invalidPool{}, ClusterConfig{}); err == nil || !strings.Contains(err.Error(), "membership pool") {
 		t.Errorf("no pool: %v", err)
+	}
+	if err := joinClusterMembers(context.Background(), n, gormConn{openPostgresNamed(t)}, invalidPool{}, ClusterConfig{}); err == nil || !strings.Contains(err.Error(), "membership pool") {
+		t.Errorf("no pool for the beats: %v", err)
 	}
 	// A database no one answers on.
 	unreachable, err := sql.Open("pgx", "host=127.0.0.1 port=1 user=x dbname=x sslmode=disable connect_timeout=1")

@@ -9,9 +9,9 @@
     <div class="flex flex-col w-full">
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
         <div class="flex flex-col min-w-0 flex-1">
-          <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Built-in hooks</h1>
+          <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Hooks</h1>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
-            WebAssembly hooks every account can register, to turn requests from outside services into its events.
+            Built into this server: every account can turn requests from outside services into events with them.
           </p>
         </div>
         <PageActionButton data-test="hook-add" @click="pick('')" :disabled="busy">
@@ -21,66 +21,63 @@
       </div>
 
       <div class="px-4 flex flex-col gap-4 pb-10">
-        <div v-if="error" data-test="hook-error" role="alert"
+        <div v-if="error && !failed" data-test="hook-error" role="alert"
           class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs text-red-700 dark:text-red-300 break-words">
           {{ error }}
         </div>
 
         <LoadingState v-if="hooks === null" class="py-8" />
 
-        <div v-else-if="!hooks.length" data-test="hook-empty" class="py-10 px-4 text-center border border-dashed border-gray-200 dark:border-zinc-800 rounded-sm">
-          <p class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500">No built-in hooks</p>
-          <p class="text-xs text-gray-500 dark:text-zinc-400 mt-2">
-            Add the <span class="font-mono">agentrq-hook-*.wasm</span> files attached to the server's release.
+        <div v-else-if="!hooks.length" data-test="hook-empty" class="border-t border-line pt-6">
+          <p class="text-sm font-bold text-ink">No built-in hooks yet</p>
+          <p class="mt-1 text-xs/5 text-quiet">
+            Add the <span class="font-mono">agentrq-hook-*.wasm</span> files that come with the server's release.
           </p>
         </div>
 
-        <div v-for="hook in hooks || []" :key="hook.id" data-test="hook-row"
-          class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 rounded-sm p-4 flex flex-col gap-3 shadow-sm">
-          <div class="flex flex-wrap items-start gap-3">
-            <HookIcon :name="hook.name" :icon="hook.icon" />
-            <div class="flex-1 min-w-[180px]">
-              <p class="text-sm font-bold text-gray-900 dark:text-zinc-50">
-                <span class="font-mono">{{ hook.name }}</span>
-                <span class="ml-1 text-xs font-normal text-gray-500 dark:text-zinc-400">{{ hook.version }}</span>
-                <span v-if="!hook.enabled" class="ml-2 align-middle text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500">Off</span>
-              </p>
-              <p v-if="hook.description" class="text-xs text-gray-600 dark:text-zinc-300 mt-0.5">{{ hook.description }}</p>
-              <p data-test="hook-facts" class="text-[11px] text-gray-500 dark:text-zinc-400 mt-1">
-                {{ count(hook.events.length, 'event') }} · {{ count(hook.inputs.length, 'input') }} ·
-                {{ size(hook.sizeBytes) }} ·
-                <span class="font-mono" :title="hook.sha256">sha256 {{ short(hook.sha256) }}</span>
-              </p>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <ToggleSwitch data-test="hook-enabled" :model-value="hook.enabled"
-                :aria-label="`${hook.enabled ? 'Turn off' : 'Turn on'} ${hook.name}`" :disabled="busy" @update:model-value="toggle(hook)" />
-              <button type="button" data-test="hook-upgrade" :disabled="busy" @click="pick(hook.id)"
-                class="px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 disabled:opacity-50">
-                Upgrade
-              </button>
-              <button type="button" data-test="hook-delete" :disabled="busy" @click="deleting = hook"
-                :class="CHAT_DANGER_BUTTON">
-                Delete
-              </button>
-            </div>
-          </div>
-          <div class="flex flex-wrap gap-1.5">
-            <span v-for="event in hook.events" :key="event.name" :title="event.description"
-              class="px-1.5 py-0.5 rounded-sm bg-gray-100 dark:bg-zinc-800 text-[10px] font-mono text-gray-700 dark:text-zinc-300">{{ event.name }}</span>
-          </div>
-          <p class="text-[11px] text-gray-500 dark:text-zinc-400">
-            Inputs:
-            <template v-for="(input, i) in hook.inputs" :key="input.name">
-              <span class="font-mono text-gray-700 dark:text-zinc-300">{{ input.name }}</span><span v-if="input.secret || input.required"> ({{ [input.secret && 'secret', input.required && 'required'].filter(Boolean).join(', ') }})</span><span v-if="i < hook.inputs.length - 1">, </span>
+        <div v-else class="@container/settings border-t border-line">
+          <SettingsEntry v-for="hook in hooks" :key="hook.id" data-test="hook-row" :name="hook.name" heading="h2">
+            <template #title>
+              <HookIcon :name="hook.name" :icon="hook.icon" />
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm/5 font-medium text-ink wrap-anywhere">{{ hook.name }} <span class="font-normal text-quiet">{{ hook.version }}</span></span>
+                <span v-if="hook.description" class="block text-xs/5 text-quiet wrap-anywhere">{{ hook.description }}</span>
+              </span>
             </template>
-          </p>
+            <template #beside>
+              <!-- The switch says it aloud already. -->
+              <span aria-hidden="true" data-test="hook-state" class="w-6 shrink-0 text-right text-xs text-quiet">{{ hook.enabled ? 'On' : 'Off' }}</span>
+              <ToggleSwitch data-test="hook-enabled" class="shrink-0" :model-value="hook.enabled" :aria-label="hook.name" :disabled="busy" @update:model-value="toggle(hook)" />
+            </template>
+            <div class="@min-[40rem]/settings:pl-11">
+              <dl class="text-xs/5 text-ink">
+                <div :class="FACT">
+                  <dt class="text-quiet">Events</dt>
+                  <dd data-test="hook-events" class="font-mono text-[11px]/5 wrap-anywhere"><template v-for="(event, i) in hook.events" :key="event.name">{{ i ? ', ' : '' }}<span :title="event.description">{{ event.name }}</span></template></dd>
+                </div>
+                <div :class="FACT">
+                  <dt class="text-quiet">Asks an account for</dt>
+                  <dd data-test="hook-inputs" class="wrap-anywhere"><template v-for="(input, i) in hook.inputs" :key="input.name">{{ i ? ', ' : '' }}<span class="font-mono text-[11px]">{{ input.name }}</span>{{ kind(input) }}</template><template v-if="!hook.inputs.length">Nothing</template></dd>
+                </div>
+                <div :class="FACT">
+                  <dt class="text-quiet">File</dt>
+                  <dd data-test="hook-file-facts">{{ size(hook.sizeBytes) }}, sha256 <span class="font-mono text-[11px] break-all">{{ hook.sha256 }}</span></dd>
+                </div>
+              </dl>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <button type="button" data-test="hook-upgrade" :aria-label="`Upgrade ${hook.name}`" :disabled="busy" @click="pick(hook.id)" :class="SECONDARY_BUTTON">Upgrade</button>
+                <button type="button" data-test="hook-delete" :aria-label="`Delete ${hook.name}`" :disabled="busy" @click="deleting = hook" :class="QUIET_DANGER_BUTTON">Delete</button>
+              </div>
+              <p class="mt-3 text-xs/5 text-quiet text-pretty">
+                An upgrade keeps every registration, and is refused if it would break one. A hook that is registered can't be deleted; off, it accepts no requests.
+              </p>
+            </div>
+            <!-- On the line itself, so it is seen with the entry closed too. -->
+            <template v-if="error && failed === hook.id" #after>
+              <FieldError role="alert" data-test="hook-error" class="pb-3 @min-[40rem]/settings:pl-18" :message="error" />
+            </template>
+          </SettingsEntry>
         </div>
-
-        <p class="text-[11px] text-gray-400 dark:text-zinc-500">
-          An upgrade keeps the hook's id, so every registration follows it. One that would break a registration is refused.
-          A hook turned off stops accepting requests; deleting one is refused while anything registers it.
-        </p>
       </div>
     </div>
     <DeleteModal :show="!!deleting" title="Delete hook"
@@ -95,20 +92,27 @@
  * turn it off for every account, or delete it.
  */
 import { onMounted, ref } from 'vue'
-import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
+import { QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import LoadingState from '../components/LoadingState.vue'
 import DeleteModal from '../components/DeleteModal.vue'
+import FieldError from '../components/FieldError.vue'
+import SettingsEntry from '../components/SettingsEntry.vue'
 import HookIcon from '../components/HookIcon.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { useToasts } from '../composables/useToasts'
 import { deleteAdminHook, fetchAdminHooks, setAdminHookEnabled, uploadAdminHook } from '../api'
 import PageActionButton from '../components/PageActionButton.vue'
 
+// A fact and what it is, side by side as a setting is, where there is room.
+const FACT = 'grid gap-x-10 py-1 @min-[40rem]/settings:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]'
+
 const router = useRouter()
 const hooks = ref(null)
 const error = ref('')
+// The hook the error is about, or '' for the page.
+const failed = ref('')
 const deleting = ref(null)
 const { addToast } = useToasts()
 const busy = ref(false)
@@ -118,10 +122,11 @@ let upgrading = ''
 
 const signedOut = () => router.replace('/admin/login')
 
-/** Runs one call, saying what went wrong; false once the session has ended. */
-async function act(fn) {
+/** Runs one call, saying what went wrong, at the hook with this id if it is about one; false once the session has ended. */
+async function act(fn, id = '') {
   busy.value = true
   error.value = ''
+  failed.value = id
   try {
     const res = await fn()
     if (res === null || res === false) {
@@ -153,36 +158,34 @@ async function upload(e) {
   const file = e.target.files?.[0]
   if (!file) return
   const id = upgrading
-  const hook = await act(() => uploadAdminHook(file, id))
+  const hook = await act(() => uploadAdminHook(file, id), id)
   if (!hook) return
   await load()
   addToast(id ? `Upgraded ${hook.name} to ${hook.version}.` : `Added ${hook.name} ${hook.version}.`, 'success')
 }
 
 async function toggle(hook) {
-  const updated = await act(() => setAdminHookEnabled(hook.id, !hook.enabled))
+  const updated = await act(() => setAdminHookEnabled(hook.id, !hook.enabled), hook.id)
   if (updated) hooks.value = hooks.value.map((h) => (h.id === updated.id ? updated : h))
 }
 
 async function remove() {
   const hook = deleting.value
   deleting.value = null
-  if (await act(() => deleteAdminHook(hook.id))) {
+  if (await act(() => deleteAdminHook(hook.id), hook.id)) {
     hooks.value = hooks.value.filter((h) => h.id !== hook.id)
     addToast(`Deleted ${hook.name}.`, 'success')
   }
 }
 
-function count(n, noun) {
-  return `${n} ${noun}${n === 1 ? '' : 's'}`
+/** What an account should know of an input: " (secret, optional)". */
+function kind({ secret, required }) {
+  const said = [secret && 'secret', !required && 'optional'].filter(Boolean).join(', ')
+  return said && ` (${said})`
 }
 
 function size(bytes) {
   return bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
-}
-
-function short(sum) {
-  return `${sum.slice(0, 4)}…${sum.slice(-4)}`
 }
 
 onMounted(load)

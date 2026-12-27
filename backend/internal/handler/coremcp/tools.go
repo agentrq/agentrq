@@ -76,14 +76,14 @@ const (
 		"workspaceId comes from workspace list."
 	eventsToolDescription = "Make one workspace's work start another's. An event is a named signal an agent publishes when it finishes something; a trigger on it creates a task in a workspace each time it fires, and the task's body can carry what the publisher sent. " +
 		"Agents publish events from their own workspace's server, not from here. For a whole chain drawn as one graph, use workflows. " + twoInputs +
-		"list, get (eventId), create (name, lowercase and unique, and payloadGuidelines telling the publisher what to send), update (eventId: its payloadGuidelines only; the name is fixed) and delete (eventId; its triggers stop firing). " +
+		"list, get (eventId), create (name, unique, lowercase letters, digits and underscores starting with a letter, at most 129 characters, and payloadGuidelines telling the publisher what to send), update (eventId: its payloadGuidelines only; the name is fixed) and delete (eventId; its triggers stop firing). " +
 		"listTriggers (eventId), getTrigger, updateTrigger and deleteTrigger (triggerId) manage what happens when it fires. " +
 		"createTrigger (eventId, workspaceId, title, and a body that may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}): emitEventId publishes a second event when the spawned task completes, and cronSchedule is at most hourly. " +
 		"updateTrigger writes every field as given, so send the ones to keep as well. " +
 		"listTasks (eventId): the tasks it has spawned, to check that what was wired up is running."
 	workflowsToolDescription = "Design multi-step pipelines across workspaces. A workflow is a graph of events and the workspaces that react to them: each step creates a task in a workspace when its event fires, and can publish the next event when that task completes. " +
 		"Use it to build or read a whole chain at once; events holds the events themselves and single triggers. " + twoInputs +
-		"list, get (workflowId), create (name, description, and startEventId, the event that starts it), update (workflowId: only the fields sent change) and delete (workflowId, with its steps). " +
+		"list, get (workflowId), create (name, formed as an event's, description, and startEventId, the event that starts it), update (workflowId: only the fields sent change) and delete (workflowId, with its steps). " +
 		"listSteps (workflowId), createStep (workflowId, eventId, workspaceId, title; the body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}, and emitEventId hands off to the next step) and deleteStep (workflowId, stepId) change one step at a time. " +
 		"getText (workflowId) reads the whole graph as an indented document, and replaceFromText (workflowId, text) rewrites the whole graph from one; the events and workspaces it names must already exist, and an unknown name leaves the workflow untouched. " +
 		"listTasks (workflowId): the tasks it has spawned."

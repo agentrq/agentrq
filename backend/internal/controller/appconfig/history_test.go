@@ -102,7 +102,7 @@ func TestTwentyFiveVersionsAreKept(t *testing.T) {
 	}
 }
 
-func TestAChangeNeedsAReasonThatFits(t *testing.T) {
+func TestAChangesReasonIsOptionalAndFits(t *testing.T) {
 	ctx := context.Background()
 	c := loaded(t, testDB(t), baseYAML, nil)
 	port := 0
@@ -124,19 +124,26 @@ func TestAChangeNeedsAReasonThatFits(t *testing.T) {
 	if err := rollback(strings.Repeat("a", 245)); !isRefused(err, "the reason is too long: at most 244 characters") {
 		t.Errorf("a rollback's reason of 245: %v", err)
 	}
-	for _, reason := range []string{"", " \n"} {
-		if err := update(reason); !isRefused(err, errNoReason.Error()) {
-			t.Errorf("a save for %q: %v", reason, err)
-		}
-		if err := rollback(reason); !isRefused(err, errNoReason.Error()) {
-			t.Errorf("a rollback for %q: %v", reason, err)
-		}
-	}
 	if err := rollback(" " + strings.Repeat("ş", 244) + " "); err != nil {
 		t.Fatalf("a rollback's reason of 244: %v", err)
 	}
 	if got := histories(t, c); got.Histories[0].OverrideReason != "[ROLLBACK] "+strings.Repeat("ş", 244) || got.CurrentVersion != 3 {
 		t.Errorf("histories = %+v", got)
+	}
+	// Without one, the history says so: nothing, or the prefix alone.
+	for _, reason := range []string{"", " \n"} {
+		if err := update(reason); err != nil {
+			t.Fatalf("a save for %q: %v", reason, err)
+		}
+		if got := histories(t, c).Histories[0].OverrideReason; got != "" {
+			t.Errorf("a save for %q is kept with %q", reason, got)
+		}
+		if err := rollback(reason); err != nil {
+			t.Fatalf("a rollback for %q: %v", reason, err)
+		}
+		if got := histories(t, c).Histories[0].OverrideReason; got != "[ROLLBACK]" {
+			t.Errorf("a rollback for %q is kept with %q", reason, got)
+		}
 	}
 }
 
@@ -145,7 +152,7 @@ func TestARollbackPutsAVersionBackAsANewOne(t *testing.T) {
 	db := testDB(t)
 	var saved []string
 	c, err := New(Params{DB: dbConn{db}, Base: testBase(t, baseYAML), Key: testKey, Check: func(config.Service) error { return nil },
-		Saved: func(key string, _ config.Service) { saved = append(saved, key) }})
+		Saved: func(key string, _ config.Service) bool { saved = append(saved, key); return false }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,5 +325,64 @@ func TestASaveOnAConfigChangedMeanwhileIsRefused(t *testing.T) {
 	}
 	if h := histories(t, c); h.CurrentVersion != 2 {
 		t.Errorf("version %d", h.CurrentVersion)
+	}
+}
+
+// No answer carries a secret as saved: not the list, a save's own, a refused
+// one, one from an old page, the history or a rollback.
+func TestNoAnswerCarriesASavedSecret(t *testing.T) {
+	ctx := context.Background()
+	const first, second = "first-secret-of-this-test", "second-secret-of-this-test"
+	refuse := false
+	c := loaded(t, testDB(t), baseYAML+"\nmirror:\n  sources: []\n", func(cfg config.Service) error {
+		var smtp struct{ Host string }
+		if refuse {
+			return cfg.Populate("smtp", &struct{ Port []int }{})
+		}
+		return cfg.Populate("smtp", &smtp)
+	})
+	var answers []any
+	keep := func(v any, err error) {
+		answers = append(answers, v)
+		if err != nil {
+			answers = append(answers, err.Error())
+		}
+	}
+	put := func(key, value, revision string) error {
+		saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: key, Value: json.RawMessage(value), Revision: revision, Reason: "why", AdminID: 7})
+		keep(saved, err)
+		return err
+	}
+	for _, secret := range []string{first, second} {
+		if err := errors.Join(
+			put("smtp", `{"host":"mail","port":587,"password":"`+secret+`","relay":{"token":"`+secret+`"}}`, ""),
+			put("mirror", `{"sources":[{"id":"a","password":"`+secret+`"}]}`, ""),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if put("smtp", `{"host":"mail2","password":"`+SecretMask+`"}`, "an-old-one") == nil {
+		t.Fatal("a save from an old page went through")
+	}
+	refuse = true
+	if put("smtp", `{"host":"mail3","password":"`+SecretMask+`"}`, "") == nil {
+		t.Fatal("a refused save went through")
+	}
+	refuse = false
+	keep(c.List(ctx))
+	keep(c.Histories(ctx))
+	keep(c.Rollback(ctx, entity.RollbackAppConfigurationRequest{Version: 2, Reason: "back", AdminID: 7}))
+	keep(c.List(ctx))
+	for _, a := range answers {
+		sent, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(sent), first) || strings.Contains(string(sent), second) {
+			t.Errorf("an answer carries a secret: %s", sent)
+		}
+	}
+	if all, _ := json.Marshal(answers); !strings.Contains(string(all), SecretMask) {
+		t.Error("no answer says that a secret is set")
 	}
 }

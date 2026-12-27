@@ -218,11 +218,20 @@ func TestProcessEvent_TaskEvents(t *testing.T) {
 		}
 	})
 
+	// Its task is gone, so it is not looked for either.
+	t.Run("a deletion sends nothing", func(t *testing.T) {
+		h := newHarness(t)
+		h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionTaskDelete, ResourceType: entity.ResourceTask, ResourceID: 42})
+		if len(h.queued) != 0 {
+			t.Errorf("queued %+v", h.queued)
+		}
+	})
+
 	t.Run("an action without an email sends nothing", func(t *testing.T) {
 		h := newHarness(t)
 		h.repo.EXPECT().SystemGetTask(gomock.Any(), int64(42)).Return(model.Task{ID: 42, WorkspaceID: 1}, nil)
 		h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(workspaceModel(false), nil)
-		h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionTaskDelete, ResourceType: entity.ResourceTask, ResourceID: 42})
+		h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionTaskFork, ResourceType: entity.ResourceTask, ResourceID: 42})
 		if len(h.queued) != 0 {
 			t.Errorf("queued %+v", h.queued)
 		}

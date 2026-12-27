@@ -437,18 +437,17 @@ For running the production or development stack using the pre-built Docker image
 > [!NOTE]
 > **Agents / AI Assistants:** If you need to set up, configure, run, or diagnose a local self-hosted instance of AgentRQ using Docker, refer to [SETUP.md](SETUP.md) for step-by-step instructions, Docker run commands, and environment variable configurations.
 
-### Free License for Personal Use
-Self-hosting for yourself? A license for AgentRQ and [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) is **free for personal use**. Send an email to [license@agentrq.com](mailto:license@agentrq.com) with the host name your server runs on, such as `agentrq.example.com`: a license key is made for one host.
+### Which Image Needs a License Key?
+- **`agentrq/agentrq`: none.** Self-host it as it is, under the [AGPL-3.0](LICENSE). There is nobody to email and no key to enter.
+- **`agentrq/agentrq-pro`: a license key,** which is **free for personal use** and **paid per user for commercial use**. For either, send an email to [license@agentrq.com](mailto:license@agentrq.com) with the host name your server runs on, such as `agentrq.example.com`: a key is made for one host. Then enter it in the setup step or on the admin's License tab. See [Running it](https://github.com/agentrq/agentrq-pro#running-it).
 
-It includes:
+[AgentRQ Pro](https://github.com/agentrq/agentrq-pro) adds:
 
 - **Project management:** projects, milestones and issues that your agents work on.
 - **Sign-in (authn):** Google, GitHub and any other OAuth2 or OpenID Connect provider.
 - **Authorization (authz):** every request is checked against the organization it belongs to.
 - **Webhooks:** a workspace's events, signed and sent to your own endpoints.
 - **Limits:** the admin decides how much an account may use.
-
-Run the `agentrq/agentrq-pro` image, then enter the key in the setup step or on the admin's License tab. See [Running it](https://github.com/agentrq/agentrq-pro#running-it).
 
 Pulls of [agentrq/agentrq](https://hub.docker.com/r/agentrq/agentrq) per day, updated daily ([data](https://github.com/agentrq/agentrq/blob/stats/docker-pulls.csv)):
 
@@ -640,8 +639,8 @@ Bug reports go in a [GitHub issue](https://github.com/agentrq/agentrq/issues/new
 AgentRQ is dual-licensed:
 
 - **Open source:** [AGPL-3.0-only](LICENSE).
-- **Commercial:** a [commercial licence](LICENSE-COMMERCIAL) from Contextual, Inc., for proprietary use without the AGPL's obligations. It lets you modify the source for internal use while your subscription lasts, without changing its branding or licensing, though Contextual makes no warranty that updates will apply to modified code. Contact [hi@agentrq.com](mailto:hi@agentrq.com).
+- **Commercial:** a [commercial licence](LICENSE-COMMERCIAL) from Contextual, Inc., for proprietary use without the AGPL's obligations. It lets you modify the source for internal use while your subscription lasts, without changing its branding or licensing, though Contextual makes no warranty that updates will apply to modified code. Contact [license@agentrq.com](mailto:license@agentrq.com).
 
-For personal self-hosting with the features of AgentRQ Pro, there is a [free license](#free-license-for-personal-use).
+[AgentRQ Pro](https://github.com/agentrq/agentrq-pro) is a separate image with a license of its own, free for personal use and paid per user for commercial use: see [Which Image Needs a License Key?](#which-image-needs-a-license-key).
 
 The [`agentrqd`](daemon) machine daemon, the desktop and `agentrqd` [install scripts](installers), and the separately published packages — the plugins under [`plugins/`](plugins) — keep their own Apache-2.0 licence.

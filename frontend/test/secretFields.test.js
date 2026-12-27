@@ -10,7 +10,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { isSecretSetting, noAutofill, SECRET_SETTING } from '../src/utils/secretFields'
+import { isSecretSetting, noAutofill, REQUIRED_SECRETS, SECRET_SETTING } from '../src/utils/secretFields'
 
 const repo = (path) => readFileSync(resolve(__dirname, '../..', path), 'utf8')
 
@@ -96,5 +96,14 @@ describe('noAutofill', () => {
     expect(noAutofill()).toEqual({ autocomplete: 'off', ...marks })
     expect(noAutofill(false)).toEqual({ autocomplete: 'off', ...marks })
     expect(noAutofill(true)).toEqual({ autocomplete: 'new-password', ...marks })
+  })
+})
+
+describe('the secrets the server refuses to be without', () => {
+  it("are the server's own list", () => {
+    const [, list] = /var ownSecrets = map\[string\]\[\]string\{(.*)\}\n/.exec(repo('backend/internal/controller/appconfig/own_secrets.go'))
+    const own = [...list.matchAll(/"(\w+)": \{([^}]*)\}/g)].flatMap(([, block, names]) => [...names.matchAll(/"(\w+)"/g)].map(([, name]) => `${block}.${name}`))
+    expect(own.length).toBeGreaterThan(0)
+    expect([...REQUIRED_SECRETS].sort()).toEqual(own.sort())
   })
 })

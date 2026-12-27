@@ -3,9 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * The help shown on the admin config page for each block, group and
- * setting, by its path in the config. A path with no entry shows no help, so
- * a setting a later release adds still appears, only without a description.
+ * The words the admin config page says of each block, group and setting, by
+ * its path in the config: one short sentence, or `{ help, more, unit, empty,
+ * short, url, anyNumber }`. `more` opens behind "More", `unit` stands beside the field, `empty`
+ * says in the field what leaving it empty, or 0, means, `short` is a text
+ * that needs a short field only, `url` one that must be an http(s) address, and
+ * `anyNumber` a number that may have a decimal or a minus, which the page
+ * refuses in any other described here. A path with no entry says nothing, so a
+ * setting a later release adds still appears, only without a description.
  *
  * Every instance of the server reads the same stored config, so where it
  * matters a line says whether a limit is counted by each instance on its own
@@ -13,66 +18,71 @@
  */
 import { adminConfig } from '../addons';
 
+const PER_INSTANCE = 'Each instance counts only the requests it receives itself.'
+const publicReads = (path) => `Every file has a public link. With s3 and a public address set there, the bucket must allow public reads under ${path}/.`
+const FILES = 'local is the storage folder, s3 the bucket.'
+
 export const CONFIG_HELP = {
   // The add-ons' blocks first; core's own below.
   ...adminConfig().help,
-  history: 'The config in use and the last 25 versions it replaced, each with when, by whom and why. Rolling one back makes a new version.',
-  license: 'The license the server runs under. A key, for a licensed edition, may limit the accounts and the agents each runs at once. A save takes effect at once, on this instance; the others take it when they restart.',
-  app: 'Where the server listens and the addresses people and agents reach it at.',
-  'app.port': 'The port each instance listens on for HTTP. 3000 by default.',
-  'app.sslPort': 'The port each instance listens on for HTTPS when SSL is on.',
-  'app.baseUrl': 'The public address of the web app, such as https://agentrq.example.com. Links in emails, sign-in redirects and agent setup commands are built from it. With regions, leave it empty to use this region\'s own address.',
-  'app.domain': 'The domain the app is served on, such as agentrq.example.com. Requests for other hosts are refused, and agents reach the MCP servers at mcp.<domain>.',
-  'app.basePath': 'A path prefix when a proxy serves the app under a subpath, such as /agentrq. Empty serves it at the root.',
-  'app.cookieSecure': 'true sends the sign-in cookie only over HTTPS, false sends it over HTTP too. Empty follows the SSL setting.',
-  'app.proxyDomain': 'Another host a reverse proxy reaches the app at, such as example.com. It is accepted like the domain.',
-  'app.allowedHosts': 'Other hosts the web app is served at, comma separated, such as 192.168.1.5 or agentrq.internal. *.example.com allows every subdomain of example.com. Each is accepted like the domain; empty allows none.',
-  'app.drainDelay': 'On shutdown, how long an instance keeps serving with its readiness check failing, so a load balancer stops sending it traffic first. Such as 10s; 0s stops at once.',
+  history: 'The config in use and the last 25 versions it replaced. Rolling one back makes a new version.',
+  license: { help: 'The license the server runs under. A save takes effect at once.', more: 'That is on this instance; the others take it when they restart. A key, for a licensed edition, may limit the accounts and the agents each runs at once.' },
 
-  regions: 'Separate deployments of the server, each with its own database, that a person chooses between when they sign up. With none listed, nobody is asked to choose.',
+  app: 'Where the server listens and the addresses people and agents reach it at.',
+  'app.port': 'The port each instance listens on for HTTP.',
+  'app.sslPort': { help: 'The port each instance listens on for HTTPS when SSL is on.', empty: '443' },
+  'app.baseUrl': { url: true, help: 'The public address of the web app.', more: 'Such as https://agentrq.example.com. Links in emails, sign-in redirects and agent setup commands are built from it. With regions, leave it empty to use this region\'s own address.' },
+  'app.domain': { help: 'The domain the app is served on.', more: 'Such as agentrq.example.com. Requests for other hosts are refused, and agents reach the MCP servers at mcp.<domain>.' },
+  'app.basePath': { help: 'A path prefix, such as /agentrq, when a proxy serves the app under one.', empty: 'None, served at the root' },
+  'app.cookieSecure': { help: 'true sends the sign-in cookie only over HTTPS, false over HTTP too.', empty: 'As the SSL setting' },
+  'app.proxyDomain': { help: 'Another host a reverse proxy reaches the app at.', more: 'Such as example.com. It is accepted like the domain.', empty: 'None' },
+  'app.allowedHosts': { help: 'Other hosts the web app is served at, comma separated.', more: 'Such as 192.168.1.5 or agentrq.internal. *.example.com allows every subdomain of example.com. Each is accepted like the domain.', empty: 'None' },
+  'app.drainDelay': { help: 'How long an instance keeps serving on shutdown, such as 10s.', more: 'Its readiness check fails meanwhile, so a load balancer stops sending it traffic first. 0s stops at once.', short: true },
+
+  regions: { help: 'Separate deployments of the server that a person chooses between when they sign up.', more: 'Each has its own database. With none listed, nobody is asked to choose.' },
   'regions.list': 'Enter the same list on every region\'s server. It must include the region this server is in.',
-  'regions.list.id': 'Names the region in its host names, such as us: 2 to 20 lowercase letters, digits or -, starting with a letter and not ending in -. app, mcp, www, api, admin and any id ending in mcp are taken.',
-  'regions.list.name': 'What people see when they choose a region, such as United States. Up to 40 characters.',
+  'regions.list.id': { help: 'Names the region in its host names, such as us.', more: '2 to 20 lowercase letters, digits or -, starting with a letter and not ending in -. app, mcp, www, api, admin and any id ending in mcp are taken.' },
+  'regions.list.name': 'What people see when they choose a region. Up to 40 characters.',
 
   auth: 'How people sign in to the web app.',
-  'auth.apiJwtSecret': 'The key a person\'s session tokens, terminal and browser tickets and sign-in state are signed with. Required. Changing it signs everyone out.',
-  'auth.mcpJwtSecret': 'The key agents\' and MCP clients\' tokens, OAuth codes and client ids are signed with. Required. Changing it invalidates every token agents and MCP clients hold, so each needs a new one.',
-  'auth.rootLoginEnabled': 'Keeps the form for the root access token on the login page while an add-on signs people in. Without one, root sign-in is always on. After a wrong token its address waits 10 minutes. The admin pages sign in with the token either way.',
-  'auth.allowedRedirectDomains': 'Other hosts a sign-in may send people back to, comma separated, such as docs.example.com. Any other host is refused.',
+  'auth.apiJwtSecret': { help: 'Signs people\'s sessions. Changing it signs everyone out.', more: 'Required. It also signs terminal and browser tickets and sign-in state.' },
+  'auth.mcpJwtSecret': { help: 'Signs the tokens of agents and MCP clients. After a change each needs a new one.', more: 'Required. It also signs OAuth codes and client ids.' },
+  'auth.rootLoginEnabled': { help: 'Keeps the form for the root access token on the login page while an add-on signs people in.', more: 'Without one, root sign-in is always on. After a wrong token its address waits 10 minutes. The admin pages sign in with the token either way.' },
+  'auth.allowedRedirectDomains': { help: 'Other hosts a sign-in may send people back to, comma separated.', more: 'Such as docs.example.com. Any other host is refused.', empty: 'None' },
 
   network: 'Which address each client is counted as by the DDoS guard and the rate limits.',
-  'network.trustedProxies': 'The proxies whose client address header is believed: CIDRs or addresses, comma separated. Empty believes no header, and every client is counted as the address that connected, so behind a proxy every client counts as the proxy.',
-  'network.clientIpHeader': 'The header a trusted proxy puts the client\'s address in: X-Real-IP, X-Forwarded-For (read from the right) or CF-Connecting-IP.',
+  'network.trustedProxies': { help: 'The proxies whose client address header is believed, comma separated.', more: 'CIDRs or addresses. With none, every client is counted as the address that connected, so behind a proxy every client counts as the proxy.', empty: 'None' },
+  'network.clientIpHeader': { help: 'The header a trusted proxy puts the client\'s address in.', more: 'X-Real-IP, X-Forwarded-For (read from the right) or CF-Connecting-IP.' },
 
   ssl: 'HTTPS certificates the server obtains and renews on its own.',
-  'ssl.enabled': 'Serves HTTPS with certificates obtained and renewed automatically, which needs port 80 open to the internet. Off when a proxy in front ends HTTPS.',
+  'ssl.enabled': { help: 'Serves HTTPS, which needs port 80 open to the internet.', more: 'Certificates are obtained and renewed automatically. Turn it off when a proxy in front ends HTTPS.' },
   'ssl.cacheDir': 'The folder certificates are kept in on each instance.',
-  'ssl.letsencryptEmail': 'The contact address for the certificate account, which is told about renewal problems.',
-  'ssl.s3': 'A private bucket certificates are shared through, so several instances use one certificate instead of each obtaining its own. Needed with several instances behind a load balancer. Separate from the S3 section.',
+  'ssl.letsencryptEmail': { help: 'Told about renewal problems by the certificate authority.', empty: 'admin@<domain>' },
+  'ssl.s3': { help: 'A private bucket several instances share their certificates through.', more: 'Each then uses the same certificate instead of obtaining its own. Needed with several instances behind a load balancer. Separate from the S3 section.' },
   'ssl.s3.enabled': 'Looks for a certificate in the bucket before obtaining one, and saves each new one there.',
-  'ssl.s3.endpoint': 'The address of the S3-compatible store.',
-  'ssl.s3.accessKey': 'The access key for the bucket.',
-  'ssl.s3.secretAccessKey': 'The secret key for that access key.',
-  'ssl.s3.region': 'The bucket\'s region. us-east-1 by default.',
-  'ssl.s3.bucket': 'The bucket\'s name. Keep it private: it holds the private keys.',
+  'ssl.s3.endpoint': { url: true, help: 'The address of the S3-compatible store.', empty: 'AWS, in the region below' },
+  'ssl.s3.accessKey': { help: 'The access key for the bucket.', more: 'With neither key set, the server signs in with its own AWS credentials, such as an IAM role.' },
+  'ssl.s3.secretAccessKey': 'Belongs to that access key.',
+  'ssl.s3.region': 'The bucket\'s region.',
+  'ssl.s3.bucket': 'Keep it private: it holds the private keys.',
 
-  ddos: 'Blocks a client address that sends too many requests in one second. The setting applies on every instance, but each instance counts only the requests it receives itself: the limit is per instance, not across the whole server.',
-  'ddos.enabled': 'Turns the guard on for every instance. Each one still counts on its own.',
-  'ddos.maxRequestsPerSecond': 'The requests one client address may send to one instance in a second. A first visit to the web app is about 160, so keep it well above that.',
-  'ddos.blockDuration': 'How long an instance refuses a client after it goes over, such as 1m. Other instances keep serving that client.',
+  ddos: { help: 'Blocks a client address that sends too many requests in one second.', more: `The settings apply on every instance. ${PER_INSTANCE}` },
+  'ddos.enabled': 'Turns the guard on for every instance.',
+  'ddos.maxRequestsPerSecond': { help: 'What one client address may send to one instance.', more: 'A first visit to the web app is about 160 requests, so keep it well above that.', unit: 'requests a second' },
+  'ddos.blockDuration': { help: 'How long an instance refuses a client after it goes over, such as 1m.', more: 'Other instances keep serving that client.', short: true },
 
-  ratelimit: 'Limits the requests per client address and per signed-in user in each window. Like the DDoS guard, it applies on every instance and each instance counts on its own.',
+  ratelimit: { help: 'Limits the requests of each client address and each signed-in user in a window of time.', more: `The settings apply on every instance. ${PER_INSTANCE}` },
   'ratelimit.enabled': 'Turns the limits on for every instance.',
-  'ratelimit.maxPerIP': 'The requests one address may make to one instance in a window. The agents on one machine share its address.',
-  'ratelimit.maxPerUser': 'The requests one signed-in user may make to one instance in a window.',
-  'ratelimit.window': 'How long each window is, such as 60s.',
+  'ratelimit.maxPerIP': { help: 'What one address may send to one instance. The agents on one machine share its address.', unit: 'requests a window' },
+  'ratelimit.maxPerUser': { help: 'What one signed-in user may send to one instance.', unit: 'requests a window' },
+  'ratelimit.window': { help: 'How long each window is, such as 60s.', short: true },
 
   smtp: 'The mail server email is sent through, such as team invitations.',
   'smtp.enabled': 'Sends email through the server below. Off, no email is sent.',
   'smtp.host': 'The mail server\'s host name.',
-  'smtp.port': 'The mail server\'s port, usually 587.',
+  'smtp.port': 'Usually 587.',
   'smtp.username': 'The user to sign in to the mail server as.',
-  'smtp.password': 'The password for that user.',
+  'smtp.password': 'Belongs to that user.',
   'smtp.from': 'The sender email shows, such as AgentRQ <no-reply@example.com>.',
 
   slack: 'Lets workspaces connect to Slack, so their tasks and agent messages show up there.',
@@ -80,19 +90,19 @@ export const CONFIG_HELP = {
   'slack.signingSecret': 'Proves a request came from Slack. On the app\'s Basic Information page.',
   'slack.appId': 'The Slack app\'s ID.',
   'slack.clientId': 'The Slack app\'s OAuth client ID.',
-  'slack.clientSecret': 'The Slack app\'s OAuth client secret.',
+  'slack.clientSecret': 'Belongs to that client ID.',
 
-  githubApp: 'A GitHub App of this server\'s own, so people can import skills from their private repositories. Each person installs it on the repositories they choose; nothing else can be read.',
+  githubApp: { help: 'A GitHub App of this server\'s own, so people can import skills from their private repositories.', more: 'Each person installs it on the repositories they choose; nothing else can be read.' },
   'githubApp.enabled': 'Offers "Connect GitHub" beside skill imports.',
   'githubApp.appId': 'The App ID, on the GitHub App\'s General page.',
   'githubApp.slug': 'The app\'s name in its public link, github.com/apps/<slug>.',
   'githubApp.clientId': 'The GitHub App\'s client ID.',
-  'githubApp.clientSecret': 'A client secret generated on the GitHub App\'s General page.',
-  'githubApp.privateKey': 'A private key generated on that page: paste the whole .pem file.',
-  gitlabApp: 'The GitLab skills are imported from besides GitHub, and an OAuth application of this server\'s own on it, so people can connect GitLab and import from their private projects.',
+  'githubApp.clientSecret': 'Generated on the GitHub App\'s General page.',
+  'githubApp.privateKey': 'Generated on that page: paste the whole .pem file.',
+  gitlabApp: { help: 'The GitLab skills are imported from, and an OAuth application on it.', more: 'The application is this server\'s own. With it, people can connect GitLab and import from their private projects.' },
   'gitlabApp.enabled': 'Offers "Connect GitLab" beside skill imports. Off, public projects can still be imported.',
-  'gitlabApp.host': 'The GitLab host import links may name, such as gitlab.example.com or gitlab.example.com:8443. Default gitlab.com. Public imports read it even while connecting is off; a connection made to another host is not used.',
-  'gitlabApp.clientId': 'The Application ID of the OAuth application, registered under Edit profile > Applications on that GitLab, or by an admin for the instance, with the read_api scope.',
+  'gitlabApp.host': { help: 'The GitLab host import links may name, such as gitlab.example.com:8443.', more: 'Public imports read it even while connecting is off. A connection made to another host is not used.' },
+  'gitlabApp.clientId': { help: 'The Application ID of the OAuth application.', more: 'Registered under Edit profile > Applications on that GitLab, or by an admin for the instance, with the read_api scope.' },
   'gitlabApp.clientSecret': 'The OAuth application\'s Secret.',
 
   webPush: 'Notifications sent to people\'s browsers and phones.',
@@ -101,62 +111,68 @@ export const CONFIG_HELP = {
   'webPush.subscriber': 'A contact for push services, as mailto:you@example.com or a URL.',
 
   storage: 'Where files are kept on disk, and for how long.',
-  'storage.dir': 'The folder for attachments, and for skills when they are kept locally. Must be writable. Each instance uses its own disk, so with several instances choose s3 storage or a shared folder.',
-  'storage.attachmentRetentionPeriod': 'How long task attachments are kept before they are deleted, such as 7d.',
+  'storage.dir': { help: 'The folder for files kept locally. Must be writable.', more: 'Each instance uses its own disk, so with several instances choose s3 storage or a shared folder.' },
+  'storage.attachmentRetentionPeriod': { help: 'How long task attachments are kept, such as 7d.', short: true },
 
   s3: 'An S3-compatible store, used by every section set to s3 storage.',
-  's3.endpoint': 'The address of the store.',
-  's3.accessKey': 'The access key for the bucket.',
-  's3.secretAccessKey': 'The secret key for that access key.',
-  's3.region': 'The bucket\'s region. us-east-1 by default.',
-  's3.bucket': 'The bucket\'s name. With an endpoint and a bucket set, sign-in pictures are kept here too.',
-  's3.publicUrl': 'The base of public links to the bucket, such as a CDN. Empty uses <endpoint>/<bucket>.',
+  's3.endpoint': { url: true, help: 'The address of the store.', empty: 'AWS, in the region below' },
+  's3.accessKey': { help: 'The access key for the bucket.', more: 'With neither key set, the server signs in with its own AWS credentials, such as an IAM role.' },
+  's3.secretAccessKey': 'Belongs to that access key.',
+  's3.region': 'The bucket\'s region.',
+  's3.bucket': 'Once set, sign-in pictures are kept here too.',
+  's3.publicUrl': { url: true, help: 'The base of public links to the bucket, such as a CDN.', more: 'With none, links go through this server, and the bucket can stay private.', empty: 'None, links go through this server' },
 
   artifacts: 'Where task attachments are kept.',
-  'artifacts.storage': 'local keeps them in the storage folder, s3 in the bucket. Every file has a public link, so with s3 the bucket must allow public reads under artifacts/.',
+  'artifacts.storage': { help: FILES, more: publicReads('artifacts') },
 
   skills: 'Where skill files are kept, and how large a skill may be.',
-  'skills.storage': 'local keeps them in the storage folder, s3 in the bucket. Every file has a public link, so with s3 the bucket must allow public reads under skills/.',
-  'skills.maxFileSize': 'The most bytes one skill file may hold. A larger file is refused, never cut short.',
-  'skills.maxFiles': 'The most files one skill may have.',
+  'skills.storage': { help: FILES, more: publicReads('skills') },
+  'skills.maxFileSize': { help: 'The largest one skill file may be. A larger one is refused, never cut short.', unit: 'bytes', empty: '98304' },
+  'skills.maxFiles': { help: 'The most files one skill may have.', unit: 'files', empty: '256' },
 
   memory: 'Workspace memory: the notes agents keep between tasks.',
-  'memory.maxFileSize': 'The most bytes one memory may hold, up to 131072. 0 uses the default, 16384.',
+  'memory.maxFileSize': { help: 'The largest one memory may be. Up to 131072.', unit: 'bytes', empty: '16384' },
 
   pano: 'The Pano: markdown docs shared by every workspace of an account.',
-  'pano.storage': 'local keeps them in the storage folder, s3 in the bucket. With s3 the bucket must allow public reads under pano/.',
-  'pano.defaultTtlDays': 'The days a doc lives after its last save when its writer does not say, up to pano.maxTtlDays. 0 means as long as pano.maxTtlDays.',
-  'pano.maxTtlDays': 'The most days a doc may live after its last save. A save asking for more is refused.',
+  'pano.storage': { help: FILES, more: publicReads('pano') },
+  'pano.defaultTtlDays': { help: 'How long a doc lives after its last save when its writer does not say.', more: 'Never longer than the most days a doc may live. Left empty, as long as that.', empty: 'As the max' },
+  'pano.maxTtlDays': { help: 'The most a doc may live after its last save. A save asking for more is refused.', empty: '365' },
 
   hooks: 'Hooks turn requests from outside services, such as a CI, into events.',
-  'hooks.storage': 'Where hook modules are kept: local in the storage folder, s3 in the bucket under hooks/. They are never public.',
+  'hooks.storage': { help: FILES, more: 'In the bucket they are under hooks/. They are never public.' },
   'hooks.allowUserHooks': 'Lets every account upload hooks of its own. Off, only the built-in hooks the root user registers are available.',
-  'hooks.deliveryRetention': 'How long a delivery is kept, from its arrival, for its log, a replay and spotting repeats. Such as 7d; at least 1d.',
-  'hooks.maxPayloadSize': 'The most bytes one event payload a hook writes may hold, from 1024 to 1048576.',
+  'hooks.deliveryRetention': { help: 'How long a delivery is kept, such as 7d. At least 1d.', more: 'It is kept for its log, a replay and spotting repeats.', short: true },
+  'hooks.maxPayloadSize': { help: 'The largest event payload a hook may write. From 1024 to 1048576.', unit: 'bytes' },
 
   machines: 'Machines running agentrqd for an account.',
-  'machines.maxSessions': 'The most agents one account may run on one machine. A machine page can set a lower cap, never a higher one. 0 is no cap. Counted in the database, so across all instances; agentrqd still applies its own --max-per-profile.',
+  'machines.maxSessions': { help: 'The most agents one account may run on one machine.', more: 'A machine page can set a lower cap, never a higher one. Counted across all instances. agentrqd still applies its own --max-per-profile.', unit: 'agents a machine', empty: 'No cap' },
   account: 'What an account may do with its own data.',
-  'account.maxExportsPerDay': 'How many times one account may download all its data from Settings › Profile in any 24 hours. 0 is no cap. Counted in the database, so across all instances. Each download is emailed to the account when SMTP is set up.',
+  'account.maxExportsPerDay': { help: 'How often one account may download all its data, from Settings › Profile.', more: 'In any 24 hours, counted across all instances. Each download is emailed to the account when SMTP is set up.', unit: 'times a day', empty: 'No cap' },
 
   mcp: 'The MCP servers agents connect to.',
-  'mcp.openaiAppsChallenge': 'The domain verification token for an OpenAI plugin submission, served at /.well-known/openai-apps-challenge. Empty serves 404.',
+  'mcp.openaiAppsChallenge': { help: 'The domain verification token for an OpenAI plugin submission.', more: 'Served at /.well-known/openai-apps-challenge. With none, that address answers 404.', empty: 'None' },
 
-  sentry: 'Server panics reported to Sentry, with the server\'s version as their release and its ENV as their environment. Request bodies, cookies and auth headers are never sent.',
-  'sentry.enabled': 'Reports server panics only, not log lines. Off by default.',
-  'sentry.dsn': 'The Sentry project\'s DSN, such as https://<key>@o0.ingest.sentry.io/<project>. Required when enabled.',
-  sentryFrontend: 'The web and desktop app\'s errors reported to Sentry, relayed through this server, with the app\'s version as their release and the server\'s ENV as their environment. Read at startup.',
-  'sentryFrontend.enabled': 'Reports the app\'s errors. Off by default.',
-  'sentryFrontend.dsn': 'The Sentry project\'s DSN, usually a project apart from the server\'s. Required when enabled.',
+  sentry: { help: 'Server panics reported to Sentry.', more: 'Each with the server\'s version as its release and its ENV as its environment. Request bodies, cookies and auth headers are never sent.' },
+  'sentry.enabled': 'Reports server panics only, not log lines.',
+  'sentry.dsn': { help: 'The Sentry project\'s DSN. Required when enabled.', more: 'Such as https://<key>@o0.ingest.sentry.io/<project>.' },
+  sentryFrontend: { help: 'The web and desktop app\'s errors reported to Sentry, through this server.', more: 'Each with the app\'s version as its release and the server\'s ENV as its environment.' },
+  'sentryFrontend.enabled': 'Reports the app\'s errors.',
+  'sentryFrontend.dsn': { help: 'The Sentry project\'s DSN. Required when enabled.', more: 'Usually a project apart from the server\'s.' },
 
-  prometheus: 'HTTP request and live connection metrics for Prometheus, served at /metrics to a scrape that carries the token.',
-  'prometheus.enabled': 'Serves /metrics. Off by default.',
-  'prometheus.token': 'The secret a scrape passes as /metrics?prometheus_token=<token>; any other gets 404. Exactly 32 characters. Required when enabled.',
+  prometheus: 'HTTP request and live connection metrics for Prometheus, at /metrics.',
+  'prometheus.enabled': 'Serves /metrics to a scrape that carries the token.',
+  'prometheus.token': { help: 'Exactly 32 characters. Required when enabled.', more: 'A scrape passes it as /metrics?prometheus_token=<token>; any other gets 404.' },
 
-  telemetry: 'Where the actions people and agents take are recorded. Each place turns on or off without the other.',
-  'telemetry.database': 'Stores each action, with its account and workspace, for the stats pages. Off, nothing new is stored and the stats stop growing; what is stored stays. On by default.',
-  'telemetry.prometheus': 'Counts each action on /metrics by its name only, never an account or workspace. Needs Prometheus enabled. On by default.',
+  telemetry: 'Where the actions people and agents take are recorded.',
+  'telemetry.database': { help: 'Stores each action, with its account and workspace, for the stats pages.', more: 'Off, nothing new is stored and the stats stop growing; what is stored stays.' },
+  'telemetry.prometheus': { help: 'Counts each action on /metrics by its name only, never an account or workspace.', more: 'Needs Prometheus enabled.' },
 
   pubsub: 'Messages passed between the parts of one instance.',
-  'pubsub.maxDurationForSubscriberToReceive': 'How long a message waits for a busy receiver to take it, such as 5s.',
+  'pubsub.maxDurationForSubscriberToReceive': { help: 'How long a message waits for a busy receiver to take it, such as 5s.', short: true },
+}
+
+/** What is said of the setting, group or block at path: `{ help, more, unit, empty, short, url, anyNumber }`, each if there is one. */
+export function configWords(path) {
+  const words = CONFIG_HELP[path]
+  return typeof words === 'string' ? { help: words } : words ?? {}
 }

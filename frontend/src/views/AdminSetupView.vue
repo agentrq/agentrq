@@ -33,11 +33,11 @@
               <AdminRegionFields :fields="draft" :original="regions.value" :env="regions.env" />
               <StickyActions>
                 <p v-if="missing" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missing }}</p>
-                <p v-else-if="saveError" data-test="setup-regions-error" role="alert" :class="[ERROR, ACTIONS_MESSAGE]">{{ saveError }}</p>
+                <p v-else-if="saveError" data-test="setup-regions-error" :role="refusal.path('regions') ? undefined : 'alert'" :class="[ERROR, ACTIONS_MESSAGE]">{{ saveError }}</p>
                 <button type="button" data-test="setup-skip" :disabled="busy" @click="finish" :class="own ? SECONDARY_BUTTON : PRIMARY_BUTTON">
                   {{ own ? 'Skip' : 'Continue without regions' }}
                 </button>
-                <button v-if="own" type="button" data-test="setup-save" :disabled="busy || !changed || Boolean(missing)" @click="asking = true" :class="PRIMARY_BUTTON">
+                <button v-if="own" type="button" data-test="setup-save" :disabled="busy || !changed || Boolean(missing)" @click="saveRegions" :class="PRIMARY_BUTTON">
                   Save and finish
                 </button>
               </StickyActions>
@@ -46,9 +46,6 @@
           </div>
         </div>
       </div>
-      <ConfigReasonModal v-model="reason" :show="asking" title="Save the regions" @close="closeReason" @confirm="saveRegions">
-        <p>The regions take effect when the server restarts.</p>
-      </ConfigReasonModal>
     </div>
   </AdminLayout>
 </template>
@@ -63,11 +60,11 @@ import { useRoute, useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
-import ConfigReasonModal from '../components/ConfigReasonModal.vue'
 import LoadingState from '../components/LoadingState.vue'
 import StickyActions from '../components/StickyActions.vue'
 import { ERROR, FORM_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
+import { useConfigRefusal } from '../composables/useConfigRefusal'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
@@ -79,10 +76,8 @@ const regions = ref(null)
 const draft = ref(null)
 const error = ref('')
 const saveError = ref('')
+const refusal = useConfigRefusal(() => draft.value)
 const busy = ref(false)
-// Asked for before a save, and kept through one that is refused.
-const asking = ref(false)
-const reason = ref('')
 
 // The license comes first, whatever the address says.
 const onRegions = computed(() => route.query.step === 'regions' && Boolean(license.value?.edition))
@@ -110,22 +105,19 @@ function licenseSaved(saved) {
   router.push({ path: '/admin/setup', query: { step: 'regions' } })
 }
 
-function closeReason() {
-  asking.value = false
-  reason.value = ''
-}
-
 async function saveRegions() {
-  asking.value = false
   busy.value = true
   saveError.value = ''
+  refusal.sending('regions')
   try {
-    const saved = await updateAdminConfiguration('regions', draft.value, reason.value)
+    const saved = await updateAdminConfiguration('regions', draft.value)
     if (saved === null) return router.replace('/admin/login')
     addToast('Saved the regions. They take effect when the server restarts.', 'success')
     finish()
   } catch (err) {
-    saveError.value = err.message
+    const said = refusal.mark(err.message, 'regions')
+    saveError.value = said || err.message
+    if (said) refusal.goTo()
   } finally {
     busy.value = false
   }

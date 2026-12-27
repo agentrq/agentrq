@@ -168,6 +168,7 @@ type (
 	}
 
 	controller struct {
+		shown      *shownFiles
 		idgen      idgen.Service
 		repository base.Repository
 		storage    storage.Service
@@ -244,6 +245,7 @@ func New(p Params) Controller {
 		panoStorage = p.Storage
 	}
 	return &controller{
+		shown:      newShownFiles(),
 		idgen:      p.IDGen,
 		repository: p.Repository,
 		storage:    p.Storage,

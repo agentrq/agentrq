@@ -298,6 +298,20 @@ type (
 		SelfLearningLoopNote  bool
 		InputSendDelaySeconds bool
 		WorkingDirectory      bool
+		// Notifications names the parts of NotificationSettings the request
+		// did not carry, when it carried any.
+		Notifications KeptNotifications
+	}
+
+	// KeptNotifications are the notification settings an update leaves alone.
+	KeptNotifications struct {
+		TaskCreated         bool
+		TaskStatusUpdated   bool
+		TaskReceivedMessage bool
+		WorkspaceArchived   bool
+		WorkspaceUnarchived bool
+		AgentNeedsInput     bool
+		Channels            bool
 	}
 
 	UpdateWorkspaceResponse struct {

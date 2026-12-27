@@ -41,6 +41,9 @@ const (
 	ErrVersionConflict = dataerr.ErrVersionConflict
 	// ErrMemoryTooLarge is a memory over model.MaxMemoryContentBytes.
 	ErrMemoryTooLarge err = "memory too large"
+	// ErrDocsChanged is a deletion refused because a Pano doc was saved or
+	// commented on since the caller looked which files the docs show.
+	ErrDocsChanged err = "a Pano doc changed meanwhile"
 	// ErrLeaseLost is a write to a hook delivery that another worker has
 	// claimed since.
 	ErrLeaseLost err = "another worker claimed the delivery"
@@ -121,9 +124,13 @@ type Repository interface {
 	ListRunFiles(ctx context.Context, userID int64, parentIDs []int64) ([]model.TaskAttachment, error)
 	ListStrandedRunFiles(ctx context.Context, userID int64) ([]model.TaskAttachment, error)
 	ListAccountFiles(ctx context.Context, userID int64) ([]model.TaskAttachment, error)
-	CountFinishedTasks(ctx context.Context, userID int64, before time.Time) (int64, error)
+	CountFinishedTasks(ctx context.Context, userID int64, before time.Time, except []int64) (int64, error)
+	GetPanoDocsStamp(ctx context.Context) (model.DocsStamp, error)
+	ListPanoDocVersions(ctx context.Context) ([]model.DocVersion, error)
+	ListFilesShownInDocs(ctx context.Context, docIDs []int64) ([]model.ShownFile, error)
+	ListTaskOwners(ctx context.Context, ids []int64) (map[int64]int64, error)
 	ListFinishedTasks(ctx context.Context, userID int64, before time.Time, afterID int64, limit int) ([]model.Task, error)
-	DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time) ([]model.TaskAttachment, error)
+	DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time, docs model.DocsStamp) ([]model.TaskAttachment, error)
 
 	// Message
 	CreateMessage(ctx context.Context, m model.Message) error

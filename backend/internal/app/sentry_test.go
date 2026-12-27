@@ -6,6 +6,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 )
 
 const testSentryDSN = "https://key@sentry.example.com/1"
@@ -180,6 +182,45 @@ func TestSentryFiber(t *testing.T) {
 	}
 	if panics != 1 {
 		t.Fatalf("panic events = %d, want 1: %+v", panics, transport.Events())
+	}
+}
+
+// A reported request shows the headers a log lists, and no query, cookie, body
+// or file link.
+func TestSentryReportsFewerHeadersAndAddresses(t *testing.T) {
+	transport := withSentry(t)
+	h := reportPanics(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }))
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/storage/artifacts/w-a/b/kept-out?code=kept-out", nil)
+	req.Header.Set("User-Agent", "agent/1")
+	for _, name := range []string{"Authorization", "Cookie", "Mcp-Session-Id", "X-Proxy-Assertion", "Referer", "X-Origin-Verify"} {
+		req.Header.Set(name, "kept-out")
+	}
+	func() {
+		defer func() { _ = recover() }()
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+
+	events := transport.Events()
+	if len(events) != 1 || events[0].Request == nil {
+		t.Fatalf("events = %+v", events)
+	}
+	r := events[0].Request
+	if all := fmt.Sprintf("%+v", *r); strings.Contains(all, "kept-out") {
+		t.Errorf("reported %s", all)
+	}
+	if r.Headers["User-Agent"] != "agent/1" || r.Headers["X-Proxy-Assertion"] != "[REDACTED]" || r.Headers["Authorization"] != sentryFiltered {
+		t.Errorf("headers = %v", r.Headers)
+	}
+	if want := "http://localhost/storage/artifacts/" + svclog.Mark("w-a/b/kept-out"); r.URL != want {
+		t.Errorf("url = %q, want %q", r.URL, want)
+	}
+}
+
+// An event with no request is reported as it is.
+func TestRedactSentryRequestWithoutOne(t *testing.T) {
+	e := &sentry.Event{Message: "boom"}
+	if got := redactSentryRequest(e, nil); got != e || got.Request != nil {
+		t.Errorf("got %+v", got)
 	}
 }
 

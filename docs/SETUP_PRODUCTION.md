@@ -34,12 +34,15 @@ changing an env var does nothing, and settings are changed at `/admin/config`
 (signed in with the root access token), taking effect at the next restart.
 A setting added by a later release is copied in when that release first starts.
 
-Every change there asks for a reason, and the whole config as it was before is
+A change there can be given a reason, and the whole config as it was before is
 kept, encrypted alike, in the `_app_configuration_histories` table: the last 25
-versions, each with when, by which admin and why it was replaced. The **History**
+versions, each with when, by which admin and, if they said, why it was replaced. The **History**
 tab lists them and rolls one back, which is a new version itself and also takes
-effect at the next restart. A script that saves a block sends the reason too:
-`PUT /admin/v1/configurations/<block>` with `{"value": {...}, "reason": "..."}`.
+effect at the next restart. The page marks each saved setting the server does not
+use yet, and `GET /admin/v1/configurations` names them in each block's
+`waitsForRestart`. With several instances each answers for itself, so restart
+every one. A script saves a block with `PUT /admin/v1/configurations/<block>` and
+`{"value": {...}, "reason": "..."}`, where `reason` may be left out.
 Add the block's `revision` from `GET /admin/v1/configurations` to have the save
 refused if the block has changed since. Without it, a setting an add-on took
 over can't change a client beside a secret sent back masked or left out. A
@@ -88,6 +91,53 @@ To use the included PostgreSQL service:
 ```bash
 docker compose --profile postgres up -d
 ```
+
+#### Sizing the connection pool
+
+Each server keeps its own pool of connections, set in env vars and read at every
+start:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AGENTRQ_POSTGRES_MAX_OPEN_CONNS` | `100` | The most connections the pool opens. At least `1` |
+| `AGENTRQ_POSTGRES_MAX_IDLE_CONNS` | `10`, or the open limit when that is smaller | How many it keeps open while idle |
+
+A database accepts only so many connections (its `max_connections`), about 80 on
+some small managed ones. That is less than one server's default of 100, so set
+the pool for such a database, so that:
+
+```
+servers × 2 × (AGENTRQ_POSTGRES_MAX_OPEN_CONNS + connections outside the pool) + spare < max_connections
+```
+
+- **× 2**: during a rolling update the new servers run beside the old ones.
+- **Outside the pool**: in cluster mode (`AGENTRQ_CLUSTER_ENABLED`), 5
+  connections per server: 1 it listens for notifications on, 1 for its
+  heartbeat, and up to 3 for the list of instances and its node lease, so that
+  a busy pool never stops it. None without cluster mode: migrations, and the
+  lock a start takes for them, use the pool.
+- **Spare**: room for your own sessions and backups, and for the connections the
+  database reserves (`superuser_reserved_connections`, `3` by default; managed
+  services often reserve more).
+
+For example, two servers in cluster mode on a database that accepts 80
+connections: with `AGENTRQ_POSTGRES_MAX_OPEN_CONNS=10` they take at most
+`2 × 2 × (10 + 5) = 60`, which leaves 20 spare.
+
+A small pool is safe: the server never waits for a second connection while it
+holds one. It only queues sooner, and in trials with 50 busy clients a pool of 5
+kept 99 in 100 requests under half a second.
+
+**When the pool is full**, a request waits for a connection to come free. The
+server puts no time limit on that wait, so set one where you need it, at your
+proxy or load balancer. `/readyz` gives up after 2 seconds and answers `503`.
+
+**When Postgres refuses a connection** (`sorry, too many clients already`), a
+request that needed a new one fails with `500`, and the server log names the
+reason. `/readyz` answers `503` only if it needed a new one too: with an idle
+connection in the pool it still answers `200`, so watch the log as well. The
+server recovers by itself once there is room. A server that cannot connect
+at its start tries 8 times over about a minute and a half, then exits.
 
 ### 3. Configure TLS/SSL
 
@@ -460,7 +510,7 @@ To replace one yourself, or both at once (if the admin pages are closed, set
 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` to a token of your own and restart first):
 
 1. Open `/admin/config`, under Auth, and press **Generate** beside it.
-2. Save, with a reason.
+2. Save.
 3. Restart every instance of the server.
 
 | | After a new API JWT secret | After a new MCP JWT secret |
@@ -679,9 +729,9 @@ Every file is kept at a key that names its workspace and task, or its account an
 
 **Profile pictures.** When `AGENTRQ_S3_BUCKET` is set, each sign-in through the Sign-in add-on copies the account's picture to `avatars/u-<account id>/<hash>.png` as a 32×32 PNG, and the app shows it from there, through `<AGENTRQ_BASE_URL>/storage/avatars/...` (or under `AGENTRQ_S3_PUBLIC_URL` when set), since a provider's link can stop working. If the copy fails, the sign-in goes ahead with the provider's link.
 
-**Admins.** Whoever signs in to `/admin/login` with the root access token is the superadmin. To let others use the admin pages without that token, open `/admin/admins` as the superadmin, turn on **OIDC Config** with your identity provider's issuer URL, client ID and client secret, and add each person's email under **Admin Users**. Register `<AGENTRQ_BASE_URL>/auth/admin/oidc/callback` with the provider first (in a home region, also the same path at `app.<domain>`; the page lists every address to register). The issuer must publish an OpenID Connect discovery document with a userinfo endpoint, and its userinfo must say `email_verified`: an email it has not verified is refused. Microsoft Entra ID does not send that, so it cannot be used here directly. Only an email on the list can sign in, and deleting an admin signs them out at once and erases their email address, leaving a record with only their id and dates. An admin can do everything the superadmin can, except add or delete admins and change the provider. These settings take effect without a restart, and turning the provider off or replacing it signs out everyone it signed in. Keep the root access token set to a value of your own: it signs the admin sessions, so without one nobody can sign in, the admins who use your provider included. Every admin line of the audit log carries the admin's role (`actor`) and id (`user_id`); the superadmin's id is `00000000001`.
+**Admins.** Whoever signs in to `/admin/login` with the root access token is the superadmin. To let others use the admin pages without that token, open `/admin/admins` as the superadmin, turn on **Sign in with a provider** with your identity provider's issuer URL, client ID and client secret, and add each person's email under **People**. Register `<AGENTRQ_BASE_URL>/auth/admin/oidc/callback` with the provider first (in a home region, also the same path at `app.<domain>`; the page lists every address to register). The issuer must publish an OpenID Connect discovery document with a userinfo endpoint, and its userinfo must say `email_verified`: an email it has not verified is refused. Microsoft Entra ID does not send that, so it cannot be used here directly. Only an email on the list can sign in, and deleting an admin signs them out at once and erases their email address, leaving a record with only their id and dates. An admin can do everything the superadmin can, except add or delete admins and change the provider. These settings take effect without a restart, and turning the provider off or replacing it signs out everyone it signed in. Keep the root access token set to a value of your own: it signs the admin sessions, so without one nobody can sign in, the admins who use your provider included. Every admin line of the audit log carries the admin's role (`actor`) and id (`user_id`); the superadmin's id is `00000000001`.
 
-**Signing in with Google, GitHub and other providers** is part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) from v0.31.0: without it, a server signs in with the root access token only, so set `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` to a secret of your own before upgrading. Upgrading a server whose people signed in with a provider deletes nothing: their accounts and data stay, and their agents and tokens go on working. Until they can sign in again they get no email or push notifications, and root, an account of its own, does not see their work, even where you were the only person on the server. To sign them in again, run the agentrq-pro image, add a Pro license and set `AGENTRQ_AUTHN_ENABLED=true`. To do without it, stay on v0.30.0: a server already upgraded can go back to it. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider is not affected. Tokens MCP clients already hold keep working; connecting a new one takes a sign-in, so for anyone but root it needs the add-on too.
+**Signing in with Google, GitHub and other providers** is part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) from v0.31.0: without it, a server signs in with the root access token only, so set `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` to a secret of your own before upgrading. Upgrading a server whose people signed in with a provider deletes nothing: their accounts and data stay, and their agents and tokens go on working. Until they can sign in again they get no email or push notifications, and root, an account of its own, does not see their work, even where you were the only person on the server. To sign them in again, run the agentrq-pro image, add a Pro license and set `AGENTRQ_AUTHN_ENABLED=true`. To do without it, stay on v0.30.0: a server already upgraded can go back to it. To get AgentRQ Pro, email [license@agentrq.com](mailto:license@agentrq.com). The admin sign-in's own provider is not affected. Tokens MCP clients already hold keep working; connecting a new one takes a sign-in, so for anyone but root it needs the add-on too.
 
 An attachment's upload type is kept only when a browser cannot run it; anything else is stored as `application/octet-stream`.
 
@@ -743,7 +793,7 @@ holds on the admin's License tab unlocks the server straight away.
 | Variable | Default | Description |
 |---|---|---|
 | `AGENTRQ_LICENSE_EDITION` | *(empty)* | `agplv3`, `polyform-noncommercial` or `commercial`. Empty until an admin chooses. Seeds the stored config at the first start only. |
-| `AGENTRQ_LICENSE_KEY` | *(empty)* | The key Contextual, Inc. issued for this server's host, required by the two licensed editions. It may limit the server's accounts, which refuses a new sign-up and an invitation to a new address once they are taken, counting open invitations, and the agents one account runs at once on all its machines. Add-ons with no key of their own use this one. For a key, email hi@agentrq.com. |
+| `AGENTRQ_LICENSE_KEY` | *(empty)* | The key Contextual, Inc. issued for this server's host, required by the two licensed editions. It may limit the server's accounts, which refuses a new sign-up and an invitation to a new address once they are taken, counting open invitations, and the agents one account runs at once on all its machines. Add-ons with no key of their own use this one. For a key, email license@agentrq.com. |
 
 ### Machines
 

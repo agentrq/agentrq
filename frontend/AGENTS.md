@@ -26,7 +26,7 @@ This document outlines the core design principles and UI patterns to ensure cons
 - **Either/or and tab switches are `SegmentedControl.vue`**, never a row of styled buttons.
 - **A page's title row is shared parts, all 32px**: `ToolbarIconButton.vue` (icon-only buttons), `ToolbarDivider.vue`, `TaskViewSwitcher.vue` (task lists and the board), `ItemPicker.vue`, `PageActionButton.vue`. A test fails on a hand-rolled icon button or divider.
 - **A settings page's sidebar is `SettingsTabs.vue`**, and its fields, labels and buttons come from `utils/formStyles.js`; a test fails on the old grey field or a copied tab.
-- **A page of settings is `SettingsPanel.vue`**, one bordered panel with Cancel and Save always at its bottom edge, holding `SettingsCategory.vue` groups of `SettingRow.vue`; a number is a `NumberField.vue`, and `WrongFields.vue` in the bar links to what a save was refused for. No card inside the panel. Colours there are `ink`, `quiet` and `line`, light and dark in one name.
+- **A page of settings is `SettingsPanel.vue`**, one bordered panel with Cancel and Save always at its bottom edge, holding `SettingsCategory.vue` groups of `SettingRow.vue`; an entry of a list is a `SettingsEntry.vue`, one line that opens in place; a number is a `NumberField.vue`, and `WrongFields.vue` in the bar links to what a save was refused for. No card inside the panel. Colours there are `ink`, `quiet` and `line`, light and dark in one name.
 - **A page waits behind `LoadingState.vue`**, saying "Loading…", and **a count is `COUNT_BADGE`** (`ALERT_BADGE` when it asks for action) from `formStyles.js`; a test fails on a hand-rolled spinner, pill or hover shadow.
 - **Cards**:
   - Rounding: `rounded-xl`.

@@ -12,6 +12,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h, reactive } from 'vue'
 import { createPinia } from 'pinia'
 
+// The page listens for changes made elsewhere; jsdom has no stream to open.
+vi.mock('../src/useEventBus', () => ({
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {} }),
+}))
+
 const route = reactive({ params: { id: 'w1' }, query: { tab: 'danger' } })
 const push = vi.fn()
 const replace = vi.fn()

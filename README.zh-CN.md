@@ -232,19 +232,18 @@ AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 - 使用 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` 以 root 身份登录。在没有负责登录的扩展时，root 登录始终开启；`AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` 只在扩展负责登录时生效（v0.31.0 之前的版本中它始终生效），且仅在首次启动时读取。
 - 从 v0.31.0 起，使用 Google、GitHub 等方式登录需要 [AgentRQ Pro](https://github.com/agentrq/agentrq-pro)。原有账户和数据不会删除。
 
-### 个人使用免费许可证
+### 哪个镜像需要许可证密钥？
 
-个人自托管 AgentRQ 和 [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) 可免费获得许可证：发送邮件至 [license@agentrq.com](mailto:license@agentrq.com)，并注明服务器的主机名（例如 `agentrq.example.com`），每个许可证密钥对应一个主机。
+- **`agentrq/agentrq`：不需要。** 按 [AGPL-3.0](LICENSE) 直接自托管即可，无需发送邮件，也无需填写密钥。
+- **`agentrq/agentrq-pro`：需要许可证密钥，个人使用免费，商业使用按用户数付费。** 两种情况都请发送邮件至 [license@agentrq.com](mailto:license@agentrq.com)，并注明服务器的主机名（例如 `agentrq.example.com`），每个密钥对应一个主机。然后在初始设置步骤或管理员的 License 标签页中填写，详见 [Running it](https://github.com/agentrq/agentrq-pro#running-it)。
 
-包含的功能：
+[AgentRQ Pro](https://github.com/agentrq/agentrq-pro) 额外提供：
 
 - **项目管理：** 项目、里程碑和 Issue，由你的 Agent 执行。
 - **登录（authn）：** Google、GitHub 以及任何 OAuth2 或 OpenID Connect 提供方。
 - **授权（authz）：** 每个请求都会按其所属组织进行检查。
 - **Webhooks：** 将 Workspace 的事件签名后发送到你自己的端点。
 - **限额（Limits）：** 由管理员决定每个账户的用量。
-
-运行 `agentrq/agentrq-pro` 镜像，然后在初始设置步骤或管理员的 License 标签页中填写密钥，详见 [Running it](https://github.com/agentrq/agentrq-pro#running-it)。
 
 ### 源码开发
 

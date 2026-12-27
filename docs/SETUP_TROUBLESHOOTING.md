@@ -192,8 +192,8 @@ those who use your own sign-in provider included.
 
 If others could reach the server while it had an example value, also give
 `apiJwtSecret` and `mcpJwtSecret` of the `auth` block on `/admin/config` new
-values and restart, which signs everybody out, agents too. Then check Admin
-Users, OIDC Config and the config history.
+values and restart, which signs everybody out, agents too. Then check Admins
+(People and Provider) and the config history.
 
 ## File System Issues
 
@@ -239,6 +239,10 @@ docker compose exec postgres psql -U postgres -c "SELECT * FROM pg_stat_activity
 # Restart PostgreSQL
 docker compose restart postgres
 ```
+
+`sorry, too many clients already` in the server log means the servers ask for
+more connections than the database accepts: see
+[Sizing the connection pool](SETUP_PRODUCTION.md#sizing-the-connection-pool).
 
 ## Network Issues
 

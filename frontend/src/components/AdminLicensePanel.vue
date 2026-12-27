@@ -5,7 +5,7 @@
 -->
 
 <template>
-  <div class="flex flex-col gap-6 flex-1" data-test="license-panel">
+  <div class="flex flex-col gap-6 flex-1" data-test="license-panel" @focusin="moved">
     <LicenseStatusNote :status="status" />
 
     <fieldset class="flex flex-col gap-3">
@@ -36,29 +36,27 @@
           spellcheck="false" v-bind="noAutofill()" :placeholder="keyPlaceholder" :class="[FIELD, 'font-mono text-[11px] break-all pr-10']"></textarea>
         <input v-else id="license-key" data-test="license-key" type="password" :value="shownKey" @input="type($event.target.value)"
           spellcheck="false" v-bind="noAutofill(true)" :placeholder="keyPlaceholder" :class="[FIELD, 'font-mono pr-10']" />
-        <SecretRevealButton data-test="license-key-reveal" class="top-0 h-[42px] pointer-coarse:h-11" :revealed="revealed" label="license key"
+        <SecretRevealButton v-if="shownKey" data-test="license-key-reveal" class="top-0 h-[42px] pointer-coarse:h-11" :revealed="revealed" label="license key"
           @toggle="revealed = !revealed" />
       </div>
       <p :class="HELP">
         The key Contextual, Inc. issued for this server's host. The add-ons use it too, unless they have a key of their own.
-        For a key, email <a href="mailto:hi@agentrq.com?subject=AgentRQ%20license" class="underline underline-offset-2">hi@agentrq.com</a>.
+        For a key, email <a href="mailto:license@agentrq.com?subject=AgentRQ%20license" class="underline underline-offset-2">license@agentrq.com</a>.
       </p>
     </div>
 
     <div v-if="error" data-test="license-error" role="alert" :class="ERROR">{{ error }}</div>
 
     <StickyActions>
+      <!-- A new server's first license needs no reason: only a change may have one. -->
+      <ConfigReasonField v-if="cancellable && changed" v-model="reason" />
       <button v-if="cancellable" type="button" data-test="license-cancel" :disabled="busy || !changed" @click="cancel" :class="CANCEL_BUTTON">
         Cancel
       </button>
-      <button type="button" data-test="license-save" :disabled="busy || !edition || (needsKey && !key)" @click="asking = true" :class="PRIMARY_BUTTON">
+      <button type="button" data-test="license-save" :disabled="busy || !edition || (needsKey && !key)" @click="save" :class="PRIMARY_BUTTON">
         {{ saveLabel }}
       </button>
     </StickyActions>
-
-    <ConfigReasonModal v-model="reason" :show="asking" title="Save the license" @close="closeReason" @confirm="save">
-      <p>The license takes effect at once.</p>
-    </ConfigReasonModal>
   </div>
 </template>
 
@@ -67,12 +65,13 @@
  * The license the server runs under: an edition, with a key for a licensed
  * one, and how that key stands now. A save takes effect at once.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import ConfigReasonModal from './ConfigReasonModal.vue'
+import ConfigReasonField from './ConfigReasonField.vue'
 import LicenseStatusNote from './LicenseStatusNote.vue'
 import StickyActions from './StickyActions.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
+import { onNextField } from '../utils/focus'
 import { noAutofill, SECRET_MASK } from '../utils/secretFields'
 import { CANCEL_BUTTON, ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON } from '../utils/formStyles'
 import { fetchAdminLicense, updateAdminConfiguration } from '../api'
@@ -134,11 +133,10 @@ const key = ref(stored.value.key)
 const status = ref(null)
 const busy = ref(false)
 const error = ref('')
-// Asked for before a save, and kept through one that is refused.
-const asking = ref(false)
+// Why it changes, if the admin says: kept through a save that is refused.
 const reason = ref('')
 
-// The key shown in the clear, to read it through.
+// The key typed shown in the clear, to read it through.
 const revealed = ref(false)
 
 // A stored key comes as the mask, never itself: the field is then empty, and
@@ -146,18 +144,28 @@ const revealed = ref(false)
 const shownKey = computed(() => (key.value === SECRET_MASK ? '' : key.value))
 const keyPlaceholder = computed(() => (key.value === SECRET_MASK ? 'Set. Type a new key to replace it' : 'eyJhbGciOiJFZERTQSIs…'))
 
-/** Takes the key typed; emptied, a stored key stays as it is. */
-function type(text) {
+/** Takes the key typed; emptied, a stored key stays as it is, and the next one typed is hidden. */
+async function type(text) {
   const typed = text.trim()
   key.value = typed === '' && stored.value.key === SECRET_MASK ? SECRET_MASK : typed
+  if (typed || !revealed.value) return
+  revealed.value = false
+  await nextTick()
+  // Hidden, it is another field: the typing goes on in it.
+  document.getElementById('license-key').focus()
 }
 
 const needsKey = computed(() => edition.value !== 'agplv3')
 const changed = computed(() => edition.value !== stored.value.edition || (needsKey.value && key.value !== stored.value.key))
+// A reason goes with the change it is for: saved, cancelled, or put back by hand
+// and left so. A key emptied to type it again is as stored for a moment.
+const moved = onNextField(() => { if (!changed.value) reason.value = '' })
 
 function cancel() {
   edition.value = stored.value.edition
   key.value = stored.value.key
+  reason.value = ''
+  revealed.value = false
   error.value = ''
 }
 
@@ -167,22 +175,24 @@ async function loadStatus() {
   status.value = s
 }
 
-function closeReason() {
-  asking.value = false
-  reason.value = ''
-}
-
 async function save() {
-  asking.value = false
   busy.value = true
   error.value = ''
+  const [sentKey, sentReason] = [key.value, reason.value]
   try {
-    const saved = await updateAdminConfiguration('license', { edition: edition.value, key: needsKey.value ? key.value : '' }, reason.value)
+    const saved = await updateAdminConfiguration('license', { edition: edition.value, key: needsKey.value ? sentKey : '' }, sentReason)
     if (saved === null) return router.replace('/admin/login')
-    reason.value = ''
     stored.value = { edition: saved.value?.edition || 'agplv3', key: saved.value?.key || '' }
-    await loadStatus()
+    // The key sent is now the stored one, which only its mask stands for. One
+    // typed since, and a reason for it, are the next change.
+    if (key.value === sentKey) {
+      key.value = stored.value.key
+      revealed.value = false
+    }
+    if (!changed.value || reason.value === sentReason) reason.value = ''
+    // Before the status is read, which may fail on its own.
     emit('saved', saved)
+    await loadStatus()
   } catch (err) {
     error.value = err.message
   } finally {

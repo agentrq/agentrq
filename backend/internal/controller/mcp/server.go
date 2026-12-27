@@ -37,6 +37,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
 	"github.com/agentrq/agentrq/backend/internal/service/mcpskill"
@@ -274,10 +275,10 @@ func (ps *WorkspaceServer) Close() {
 
 // CreateTaskParams is the input to the create_task tool.
 type CreateTaskParams struct {
-	Title        string            `json:"title" jsonschema:"Short title of the task"`
+	Title        string            `json:"title" jsonschema:"Short title of the task, at most 255 characters"`
 	Body         string            `json:"body" jsonschema:"Detailed description of the task or action needed"`
 	Assignee     string            `json:"assignee,omitempty" jsonschema:"Who should complete the task: 'human' or 'agent'. Default is 'agent'."`
-	Attachments  []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments: {id, filename, mimeType, data (base64) or textContent (plain text)}. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-ws@latest task create <title> --body @brief.md --attach a.png"`
+	Attachments  []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments: {id, filename, mimeType, data (base64) or textContent (plain text)}. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-ws@latest task create <title> --body @brief.md --attach a.png. A call is at most 4 MiB, base64 included."`
 	CronSchedule string            `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule (5-field format: minute hour dom month dow). For RECURRING tasks (dom and month use wildcards) the minimum granularity is hourly — the minute field must be a single integer 0-59, not a wildcard or step (e.g. '30 * * * *'). For ONE-TIME tasks (fixed dom and month, e.g. '30 14 25 4 *') any fixed minute value 0-59 is accepted, enabling minute-level precision."`
 	EventID      string            `json:"eventId,omitempty" jsonschema:"Optional event ID (base62) — when this task completes the named event is published automatically."`
 	// ClearContext is unlisted: workspaces start tasks on a clean slate by
@@ -313,8 +314,8 @@ type UpdateTaskStatusParams struct {
 type ReplyParams struct {
 	TaskID      string            `json:"taskId" jsonschema:"The task to reply in (base62): the chat_id it arrived with."`
 	Text        string            `json:"text" jsonschema:"The message text to send"`
-	Attachments []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments to include in the reply: {id, filename, mimeType, data (base64) or textContent (plain text)}. Send files from the shell instead wherever npx is available, as above."`
-	UI          json.RawMessage   `json:"ui,omitempty" jsonschema:"Optional card: a JSON array of A2UI v1.0 messages (basic catalog, one surface): createSurface, then updateComponents with a component whose id is root. A surfaceId is 1 to 64 letters, digits, '_' or '-': no dots, so a version reads release-v1-2-3. text stays required, the fallback wherever cards are not shown. Media (Image, Video, AudioPlayer) only as attachment:<filename> of a file in attachments. Without createSurface it updates the task's newest card with that surfaceId in place, and text replaces its text; deleteSurface drops the card. Also taken as A2UI's MCP binding: an embedded resource {type: resource, resource: {mimeType: application/a2ui+json, text}} whose text is that array."`
+	Attachments []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments to include in the reply: {id, filename, mimeType, data (base64) or textContent (plain text)}. Send files from the shell instead wherever npx is available, as above. A call is at most 4 MiB, base64 included."`
+	UI          json.RawMessage   `json:"ui,omitempty" jsonschema:"Optional card: a JSON array of A2UI v1.0 messages (basic catalog, one surface): createSurface, then updateComponents with a component whose id is root. Every message carries \"version\": \"1.0\"; createSurface's catalogId is https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json, or https://app.agentrq.com/a2ui/v1_0/catalogs/agentrq/catalog.json for Chart and Progress. At most 64 KiB, 200 components, 16 levels deep. A surfaceId is 1 to 64 letters, digits, '_' or '-': no dots, so a version reads release-v1-2-3. text stays required, the fallback wherever cards are not shown. Media (Image, Video, AudioPlayer) only as attachment:<filename> of a file in attachments. Without createSurface it updates the task's newest card with that surfaceId in place, and text replaces its text; deleteSurface drops the card. Also taken as A2UI's MCP binding: an embedded resource {type: resource, resource: {mimeType: application/a2ui+json, text}} whose text is that array."`
 
 	// viaResource is set when ui came as an embedded resource, to count it.
 	viaResource bool
@@ -615,14 +616,14 @@ func NewWorkspaceServer(
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{
 		Name:        "memory",
-		Description: MemoryToolDescription,
+		Description: memoryToolDescription(),
 		Annotations: mcphint.Overwrite("Read and write this workspace's memory"),
 		InputSchema: ActionInputSchema[MemoryParams](ps.memoryActions()),
 	}, ps.handleMemory)
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{
 		Name:        "skills",
-		Description: SkillsToolDescription,
+		Description: skillsToolDescription(),
 		Annotations: mcphint.Overwrite("Find, read and write skills"),
 		InputSchema: ActionInputSchema[SkillsParams](ps.skillsActions()),
 	}, ps.handleSkills)
@@ -703,7 +704,6 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 		}
 
 		sessID := r.Header.Get("Mcp-Session-Id")
-		logID := sessionLogID(sessID)
 
 		// Track agent connection status
 		isSSE := r.Header.Get("Accept") == "text/event-stream"
@@ -725,19 +725,9 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 			}()
 		}
 
-		zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("session_id", logID).Bool("sse", isSSE).Msg("MCP request")
+		zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("session_id", svclog.Mark(sessID)).Bool("sse", isSSE).Msg("MCP request")
 		ps.streamServer.ServeHTTP(w, r)
 	})
-}
-
-// sessionLogID is how a log names a session: the end of its id. Every
-// signed id starts the same way, with its header, and ends in its own
-// signature.
-func sessionLogID(id string) string {
-	if len(id) <= 12 {
-		return id
-	}
-	return "..." + id[len(id)-12:]
 }
 
 // publishAgentConnected tells the human clients whether an agent is attached.
@@ -828,14 +818,13 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 		}
 		sessionCount++
 		sessID := sess.ID()
-		logID := sessionLogID(sessID)
 
 		authStatus := "UNAUTHENTICATED"
 		if c, err := ps.tokenSvc.ValidateToken(sessID); err == nil {
 			authStatus = "AUTHENTICATED: " + c.Subject
 		}
 
-		zlog.Debug().Str("session_id", logID).Str("auth", authStatus).Msg("found active session")
+		zlog.Debug().Str("session_id", svclog.Mark(sessID)).Str("auth", authStatus).Msg("found active session")
 		if err := sess.Notify(ctx, "notifications/claude/channel", params); err != nil {
 			zlog.Error().Err(err).Msg("MCP notify error for session")
 		}
@@ -1119,11 +1108,15 @@ var maxStreamlessSessions = 100
 // at 60-100 s. A test may shorten it.
 var pingInterval = 60 * time.Second
 
+// sessionPingTimeout is how long a client has to answer one. A test may
+// shorten it.
+var sessionPingTimeout = 3 * time.Second
+
 // StartPing pings all connected MCP client sessions every minute to keep connections alive.
 // If a session's underlying stream is already closed or times out, it is explicitly closed
 // so it leaves the server's session registry, preventing repeated errors.
 func (ps *WorkspaceServer) StartPing() {
-	interval, ttl := pingInterval, streamlessSessionTTL
+	interval, ttl, timeout := pingInterval, streamlessSessionTTL, sessionPingTimeout
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -1133,19 +1126,20 @@ func (ps *WorkspaceServer) StartPing() {
 				return
 			case <-ticker.C:
 			}
-			ps.pingSessions(ttl)
+			ps.pingSessions(ttl, timeout)
 		}
 	}()
 }
 
-// pingSessions is one round of StartPing; ttl is streamlessSessionTTL.
+// pingSessions is one round of StartPing; ttl is streamlessSessionTTL, timeout
+// how long a client has to answer, read once there: see sessionPingTimeout.
 //
 // A session whose client never opened a push stream is not pinged: a ping
 // has no way to reach it, so it would fail at once and close a session its
 // client is still using, and that client's next call would be 404 for good.
 // Such a session goes only after ttl with no request, or when the workspace
 // holds more than maxStreamlessSessions of them.
-func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
+func (ps *WorkspaceServer) pingSessions(ttl, timeout time.Duration) {
 	defer recovery.Log("mcp: pinging sessions")
 	type streamlessSession struct {
 		sess *mcp.ServerSession
@@ -1160,18 +1154,22 @@ func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
 		}
 		go func() {
 			defer recovery.Log("mcp: pinging a session")
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
+			stream := sess.PushStream()
 			if err := sess.Ping(ctx, nil); err != nil {
+				if sess.PushStream() != stream {
+					return // the client is back on another
+				}
 				errStr := err.Error()
 				// Treat timeout, stream closed, or already closed as reasons to evict
 				if errors.Is(err, context.DeadlineExceeded) ||
 					strings.Contains(errStr, "stream not connected") ||
 					strings.Contains(errStr, "already closed") {
-					zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", sess.ID()).Msg("MCP session unhealthy; evicting from registry")
+					zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP session unhealthy; evicting from registry")
 					_ = sess.Close()
 				} else {
-					zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", sess.ID()).Msg("MCP ping error")
+					zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(sess.ID())).Msg("MCP ping error")
 				}
 			}
 		}()
@@ -1180,7 +1178,7 @@ func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
 	slices.SortFunc(streamless, func(a, b streamlessSession) int { return cmp.Compare(b.idle, a.idle) })
 	for i, s := range streamless {
 		if s.idle >= ttl || len(streamless)-i > maxStreamlessSessions {
-			zlog.Debug().Int64("workspace_id", ps.workspaceID).Str("session_id", s.sess.ID()).Dur("idle", s.idle).Msg("MCP session with no push stream idle; closing")
+			zlog.Debug().Int64("workspace_id", ps.workspaceID).Str("session_id", svclog.Mark(s.sess.ID())).Dur("idle", s.idle).Msg("MCP session with no push stream idle; closing")
 			_ = s.sess.Close()
 		}
 	}
@@ -2613,7 +2611,7 @@ func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID 
 func (ps *WorkspaceServer) guessTask(ctx context.Context, sessID string) (int64, bool) {
 	t, err := ps.fallbackTask(ctx, sessID)
 	if err != nil && !errors.Is(err, entity.ErrNotFound) {
-		zlog.Warn().Err(err).Str("session_id", sessID).Msg("could not look up the task a session is on")
+		zlog.Warn().Err(err).Str("session_id", svclog.Mark(sessID)).Msg("could not look up the task a session is on")
 	}
 	if err == nil {
 		ps.rememberGuess(sessID, t)
@@ -2817,11 +2815,11 @@ func (ps *WorkspaceServer) HandleCustomNotification(ctx context.Context, session
 		Params agentlink.PermissionRequest `json:"params"`
 	}
 	if err := json.Unmarshal(data, &msg); err != nil {
-		zlog.Error().Err(err).Str("session_id", sessionID).Msg("Failed to unmarshal custom MCP notification")
+		zlog.Error().Err(err).Str("session_id", svclog.Mark(sessionID)).Msg("Failed to unmarshal custom MCP notification")
 		return
 	}
 
-	zlog.Debug().Str("method", msg.Method).Str("session_id", sessionID).Msg("HandleCustomNotification received method")
+	zlog.Debug().Str("method", msg.Method).Str("session_id", svclog.Mark(sessionID)).Msg("HandleCustomNotification received method")
 
 	if msg.Method == "notifications/claude/channel/permission_request" {
 		// The POST may drop while the request waits; the agent still asks.
