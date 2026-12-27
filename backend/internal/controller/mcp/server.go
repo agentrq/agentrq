@@ -705,6 +705,21 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 
 		sessID := r.Header.Get("Mcp-Session-Id")
 
+		// A removed server's push streams end with it: nothing is sent on one
+		// again, and its agent reconnects to the server built in its place.
+		if r.Method == http.MethodGet && ps.done != nil {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			recovery.Go("ending a removed server's push stream", func() {
+				select {
+				case <-ps.done:
+					cancel()
+				case <-ctx.Done():
+				}
+			})
+			r = r.WithContext(ctx)
+		}
+
 		// Track agent connection status
 		isSSE := r.Header.Get("Accept") == "text/event-stream"
 		if isSSE {
@@ -714,15 +729,17 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 			// snapshot is still worth serving.
 			ps.addStreamingSession(sessID)
 			ps.setStreamToken(sessID, bearerToken(r))
-			ps.refreshConnected()
-			if count == 1 {
-				ps.emitTelemetry(r.Context(), ActionMCPConnect, "connect", clientIdentityFromHTTPRequest(r))
-			}
+			// Before anything that can panic, as a refused id does: the
+			// count would otherwise never come back down.
 			defer func() {
 				ps.removeStreamingSession(sessID)
 				ps.agentConnections.Add(-1)
 				ps.refreshConnected()
 			}()
+			ps.refreshConnected()
+			if count == 1 {
+				ps.emitTelemetry(r.Context(), ActionMCPConnect, "connect", clientIdentityFromHTTPRequest(r))
+			}
 		}
 
 		zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("session_id", svclog.Mark(sessID)).Bool("sse", isSSE).Msg("MCP request")

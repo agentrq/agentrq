@@ -4,9 +4,10 @@
 
 //go:build !linux
 
-package clustermembers
+package bootclock
 
 import "time"
 
-// sinceBoot is not read here: a suspend is noticed at the next tick.
-func sinceBoot() time.Duration { return 0 }
+// Since is not read here, and is always 0: a suspend is left to the caller's
+// other clocks.
+func Since() time.Duration { return 0 }

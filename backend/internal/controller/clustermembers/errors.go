@@ -7,3 +7,6 @@ package clustermembers
 type err string
 
 func (e err) Error() string { return string(e) }
+
+// ErrSilent is a heartbeat not sent, as the node number lease is lapsed.
+const ErrSilent err = "cluster: no heartbeat while the node number lease is lapsed"
