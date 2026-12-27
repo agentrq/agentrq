@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/closedaccounts"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
@@ -104,5 +105,49 @@ func TestEveryRouteIsClosedByDefault(t *testing.T) {
 	}
 	if res, body := do("GET", "/api/v1/brand-new"); res.StatusCode != http.StatusForbidden || !strings.Contains(body, "account_closed") {
 		t.Errorf("a new route: %d %s", res.StatusCode, body)
+	}
+}
+
+// flaky is a sign-in that does not answer the first time it is asked.
+type flaky struct {
+	auth.Authenticator
+	asked int
+}
+
+func (f *flaky) Authenticate(context.Context, string) (auth.Identity, error) {
+	if f.asked++; f.asked == 1 {
+		return auth.Identity{}, auth.ErrUnavailable
+	}
+	return auth.Identity{UserID: monoflake.ID(7).String()}, nil
+}
+
+type closedSeven struct{ ClosedAccounts }
+
+func (closedSeven) Notice(userID int64) *entity.AccountClosed {
+	if userID != 7 {
+		return nil
+	}
+	return &entity.AccountClosed{Message: "closed"}
+}
+
+// A stream is served only to somebody the closed accounts were asked about:
+// one the sign-in did not answer for is not left to be asked about again by
+// what serves the stream.
+func TestClosedStreamsServesNobodyItCouldNotAsk(t *testing.T) {
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "a", MCPSecret: "m"})
+	for name, tc := range map[string]struct {
+		authn auth.Authenticator
+		want  int
+	}{
+		"the sign-in did not answer": {&flaky{}, http.StatusServiceUnavailable},
+		"nobody is signed in":        {auth.NewAuthenticator(tokens), http.StatusUnauthorized},
+	} {
+		served := false
+		h := ClosedStreams(closedSeven{}, tc.authn, tokens, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served = true }))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/events/stream", nil))
+		if served || w.Code != tc.want {
+			t.Errorf("%s: %d, served %v", name, w.Code, served)
+		}
 	}
 }

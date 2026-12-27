@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/gofiber/fiber/v3"
@@ -64,10 +65,15 @@ func ClosedStreams(closed ClosedAccounts, authn auth.Authenticator, tokens auth.
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Who is not signed in is for next to answer.
+		// One not identified here is answered here, as next would: next asks
+		// again, and could be told who only after this could not.
 		who, err := authn.Authenticate(r.Context(), auth.SessionCookie(tokens, auth.CookieValues(r, _accessCookie)))
+		if errors.Is(err, auth.ErrUnavailable) {
+			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		if err != nil {
-			next.ServeHTTP(w, r)
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
 		userID := monoflake.IDFromBase62(who.UserID).Int64()
