@@ -1046,6 +1046,9 @@ let taken = 0;
 let visit = 0;
 let missed = false;
 let gone = false;
+// The visit a save is being written in. What is read meanwhile may be older or
+// newer than the save's answer, so it is left, and read again after it.
+let writing = 0;
 
 async function load() {
   visit++;
@@ -1088,7 +1091,7 @@ async function load() {
 // A fresh read of the same workspace: what was not touched here shows what it
 // is now, and nothing typed is lost.
 function apply(seq, fresh) {
-  if (seq <= taken) return;
+  if (writing === visit || seq <= taken) return;
   taken = seq;
   workspace.value = fresh;
   edits.take(fresh);
@@ -1097,6 +1100,7 @@ function apply(seq, fresh) {
 
 // `quiet` says nothing of a failed read: Save reads again, and says why.
 async function refresh({ quiet = false } = {}) {
+  if (writing === visit) return;
   if (loading.value) {
     missed = true;
     return;
@@ -1121,8 +1125,15 @@ const { isConnected, connect, disconnect, onEvent } = useEventBus(undefined, { b
 useStreamReconnect(isConnected, () => refresh({ quiet: true }));
 onEvent((event) => {
   if (event.type !== 'workspaces.changed') return;
+  // Before the first read is in, a fork does not know its parent.
+  if (loading.value) {
+    missed = true;
+    return;
+  }
   const changed = event.payload?.workspaceId;
-  if (changed === workspaceId.value || changed === workspace.value?.forkOfId) refresh({ quiet: true });
+  const mine = [workspaceId.value, workspace.value?.forkOfId].filter(Boolean);
+  // A tool allowed from a fork is written to its parent, and only the fork is named.
+  if (mine.includes(changed) || mine.includes(workspaceStore.getWorkspace(changed)?.forkOfId)) refresh({ quiet: true });
 });
 
 async function save() {
@@ -1158,15 +1169,22 @@ async function save() {
       // A server that does not say it keeps what is left out empties it
       // instead, so it is sent everything, as it was just read.
       const body = fresh.updatesKeepOmitted ? changes : workspaceUpdatePayload(sent, edited.workspace);
-      const res = await updateWorkspace(id, body);
-      workspaceStore.updateWorkspaceMetadata(res.workspace);
-      if (stayed()) {
-        // An update answers the workspace's own fields only: what an add-on put
-        // in the answer read, such as the texts its agent gets instead, stays.
-        workspace.value = { ...workspace.value, ...res.workspace };
-        // A read asked for before this answer may predate the save.
-        taken = asked;
-        edits.accept(sent, res.workspace);
+      if (stayed()) writing = began;
+      try {
+        const res = await updateWorkspace(id, body);
+        workspaceStore.updateWorkspaceMetadata(res.workspace);
+        if (stayed()) {
+          // An update answers the workspace's own fields only: what an add-on put
+          // in the answer read, such as the texts its agent gets instead, stays.
+          workspace.value = { ...workspace.value, ...res.workspace };
+          // A read asked for before this answer may predate the save.
+          taken = asked;
+          edits.accept(sent, res.workspace);
+        }
+      } finally {
+        writing = 0;
+        // Answered or not, the write may have landed, and reads were left.
+        if (stayed()) refresh({ quiet: true });
       }
     }
 

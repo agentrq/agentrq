@@ -53,6 +53,7 @@ vi.mock('../src/api', async (importOriginal) => ({
 
 const { default: WorkspaceSettingsView } = await import('../src/views/WorkspaceSettingsView.vue')
 const { toasts } = (await import('../src/composables/useToasts')).useToasts()
+const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
 
 const WORKSPACE = () => ({
   id: 'w1',
@@ -69,6 +70,7 @@ const WORKSPACE = () => ({
 
 let app
 let el
+let listed = []
 const settle = () => new Promise((r) => setTimeout(r, 30))
 const text = (n) => (n?.textContent ?? '').replace(/\s+/g, ' ').trim()
 
@@ -76,6 +78,7 @@ beforeEach(() => {
   route.value = reactive({ params: { id: 'w1' }, query: {} })
   server.workspace = WORKSPACE()
   server.keeps = true
+  listed = []
   getWorkspace.mockReset().mockImplementation(async () => ({
     workspace: structuredClone(server.workspace),
     ...(server.keeps && { updatesKeepOmitted: true }),
@@ -98,7 +101,9 @@ async function open() {
   el = document.createElement('div')
   document.body.appendChild(el)
   app = createApp({ render: () => h(WorkspaceSettingsView) })
-  app.use(createPinia())
+  const pinia = createPinia()
+  app.use(pinia)
+  useWorkspaceStore(pinia).workspaces = structuredClone(listed)
   app.component('RouterLink', { setup: (_, { slots }) => () => h('a', slots.default?.()) })
   app.directive('click-outside', {})
   app.mount(el)
@@ -523,5 +528,167 @@ describe('a stream that was down', () => {
     await settle()
 
     expect(el.querySelector('#workingDirectory').value).toBe('/srv/new')
+  })
+})
+
+describe('a change made elsewhere while a save is on its way', () => {
+  // The server writes at once; its answer is slow to arrive.
+  async function slowSave({ fails = false } = {}) {
+    await open()
+    await type('#workspaceMission', 'ship it')
+    let done
+    updateWorkspace.mockImplementationOnce((_id, changes) => new Promise((resolve, reject) => {
+      if (!fails) Object.assign(server.workspace, changes)
+      const workspace = structuredClone(server.workspace)
+      done = () => (fails ? reject(new Error('gone')) : resolve({ workspace }))
+    }))
+    el.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    return async () => {
+      done()
+      await settle()
+    }
+  }
+
+  const directory = () => el.querySelector('#workingDirectory').value
+
+  it('is shown once the save is answered, and is not the page\'s own', async () => {
+    const answer = await slowSave()
+    await changedElsewhere({ workingDirectory: '/srv/new', allowAllCommands: true, autoAllowedTools: ['Read', 'Bash:ls *', 'Write'] })
+    await answer()
+
+    expect(directory()).toBe('/srv/new')
+
+    // Turned off again elsewhere: the next save must not turn it back on.
+    Object.assign(server.workspace, { allowAllCommands: false, autoAllowedTools: ['Read'], workingDirectory: '/srv/last' })
+    await type('#workspaceMission', 'ship it twice')
+    await save()
+
+    expect(sent()).toEqual({ description: 'ship it twice' })
+    expect(directory()).toBe('/srv/last')
+  })
+
+  it('is not covered by the answer when its read is slower than the save', async () => {
+    const answer = await slowSave()
+    let read
+    getWorkspace.mockImplementationOnce(() => new Promise((resolve) => {
+      read = () => resolve({ workspace: structuredClone(server.workspace), updatesKeepOmitted: true })
+    }))
+    await changedElsewhere({ workingDirectory: '/srv/new' })
+    await answer()
+    read()
+    await settle()
+
+    expect(directory()).toBe('/srv/new')
+  })
+
+  it('is left alone by a read that was already on its way', async () => {
+    await open()
+    let read
+    getWorkspace.mockImplementationOnce(() => new Promise((resolve) => {
+      read = () => resolve({ workspace: structuredClone(server.workspace), updatesKeepOmitted: true })
+    }))
+    await type('#workspaceMission', 'ship it')
+    // The read before the save is answered; the one the change asks for is held
+    // until the save is being written.
+    let fresh
+    getWorkspace.mockReset().mockImplementationOnce(() => new Promise((resolve) => {
+      fresh = () => resolve({ workspace: structuredClone(server.workspace), updatesKeepOmitted: true })
+    })).mockImplementationOnce(() => new Promise((resolve) => {
+      read = () => resolve({ workspace: structuredClone(server.workspace), updatesKeepOmitted: true })
+    })).mockImplementation(async () => ({ workspace: structuredClone(server.workspace), updatesKeepOmitted: true }))
+    let done
+    updateWorkspace.mockImplementationOnce((_id, changes) => new Promise((resolve) => {
+      Object.assign(server.workspace, changes)
+      const workspace = structuredClone(server.workspace)
+      done = () => resolve({ workspace })
+    }))
+    el.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    await changedElsewhere({})
+    fresh()
+    await settle()
+    server.workspace.workingDirectory = '/srv/new'
+    read()
+    await settle()
+    done()
+    await settle()
+
+    expect(directory()).toBe('/srv/new')
+    await save()
+    expect(updateWorkspace).toHaveBeenCalledTimes(1)
+  })
+
+  it('is shown when the save fails', async () => {
+    const answer = await slowSave({ fails: true })
+    await changedElsewhere({ workingDirectory: '/srv/new' })
+    await answer()
+
+    expect(directory()).toBe('/srv/new')
+    expect(el.querySelector('#workspaceMission').value).toBe('ship it')
+    expect(toasts.value.at(-1).message).toBe('Failed to save settings: gone')
+  })
+
+  it('reads again after a save that fails, which may have been written', async () => {
+    await open()
+    await type('#workspaceMission', 'ship it')
+    updateWorkspace.mockImplementationOnce(async (_id, changes) => {
+      Object.assign(server.workspace, changes)
+      throw new Error('gone')
+    })
+    await save()
+    await save()
+
+    expect(updateWorkspace).toHaveBeenCalledTimes(1)
+    expect(toasts.value.at(-1).message).toBe('No changes to save')
+  })
+
+  it('does not hold back the reads of a workspace opened meanwhile', async () => {
+    const answer = await slowSave()
+    server.workspace = { ...WORKSPACE(), id: 'w2' }
+    route.value.params = { id: 'w2' }
+    await settle()
+    await changedElsewhere({ workingDirectory: '/srv/new' }, 'w2')
+
+    expect(directory()).toBe('/srv/new')
+    const reads = getWorkspace.mock.calls.length
+    await answer()
+    expect(getWorkspace.mock.calls.length).toBe(reads)
+  })
+})
+
+describe('a change that names another workspace', () => {
+  const directory = () => el.querySelector('#workingDirectory').value
+
+  it('is read when it names a fork of this one', async () => {
+    listed = [{ id: 'f1', forkOfId: 'w1' }]
+    await open()
+    await changedElsewhere({ workingDirectory: '/srv/new' }, 'f1')
+
+    expect(directory()).toBe('/srv/new')
+  })
+
+  it('is read when it names another fork of this fork\'s parent', async () => {
+    server.workspace.forkOfId = 'p1'
+    listed = [{ id: 'f2', forkOfId: 'p1' }]
+    await open()
+    await changedElsewhere({ workingDirectory: '/srv/new' }, 'f2')
+
+    expect(directory()).toBe('/srv/new')
+  })
+
+  it('is read after the first read, before which a fork has no parent', async () => {
+    server.workspace.forkOfId = 'p1'
+    let answer
+    getWorkspace.mockImplementationOnce(() => new Promise((resolve) => {
+      const workspace = structuredClone(server.workspace)
+      answer = () => resolve({ workspace, updatesKeepOmitted: true })
+    }))
+    await open()
+    await changedElsewhere({ workingDirectory: '/srv/new' }, 'p1')
+    answer()
+    await settle()
+
+    expect(directory()).toBe('/srv/new')
   })
 })

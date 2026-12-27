@@ -115,13 +115,7 @@ export function workspaceUpdatePayload(form, workspace) {
 /** What an absent scalar setting means; the JSON ones are simply left out. */
 const UNSET = { allowAllCommands: false, clearContextDefault: false, selfLearningLoopNote: '', inputSendDelaySeconds: 0 };
 
-/**
- * A workspace's settings as the form holds them: always a fresh copy, so that
- * editing one changes nothing else.
- *
- * Its keys are the list of what Save can send, so a setting added here is
- * compared and sent with the others.
- */
+/** The settings the form holds, freshly copied. Its keys are all Save can send. */
 export function settingsForm(workspace) {
   const stored = workspace?.notificationSettings;
   // Email is offered where nothing is turned on yet. Where events are on and no
@@ -171,12 +165,8 @@ const same = (a, b) =>
   Array.isArray(a) ? without(a, b).length === 0 && without(b, a).length === 0 : a === b;
 
 /**
- * Brings the form up to what the server now holds.
- *
- * `was` is what the person started from. A setting they have not changed takes
- * the new value. One they have changed stays as they left it, and keeps its
- * `was`, so that a change made in both places can be told. A list takes the
- * new one, less what they removed and with what they added.
+ * Brings the form up to the server's. A setting changed on the page keeps its
+ * value and its `was`; a list keeps what was added to it and removed from it.
  */
 function takeLatest(form, was, latest) {
   for (const path of PATHS) {
@@ -210,9 +200,8 @@ function changedInBoth(form, was, latest) {
 }
 
 /**
- * What was changed on the page, and nothing else. Where the workspace stores no
- * value for a notification setting, the one shown goes with a change to any of
- * them: the server has nothing to keep for it.
+ * What was changed on the page. A notification setting nothing is stored for
+ * goes with a change to any of them.
  */
 export function changesMade(form, was, workspace) {
   const changes = {};
@@ -282,7 +271,8 @@ export function useSettingsForm() {
 
   /** Takes the server's answer to a save; what was typed since `sent` stays. */
   function accept(sent, workspace) {
-    was.value = sent;
+    // A copy: `sent` may be the very body the caller sent.
+    was.value = copy(sent);
     take(workspace);
   }
 
