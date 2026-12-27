@@ -341,6 +341,9 @@ func (idWorkspaceServer) RunsTask(int64) bool                                 { 
 func (idWorkspaceServer) StopTask(context.Context, int64) mcpctrl.StopOutcome {
 	return mcpctrl.StopOutcome{}
 }
+func (idWorkspaceServer) EndTurn(context.Context, int64) mcpctrl.StopOutcome {
+	return mcpctrl.StopOutcome{}
+}
 func (idWorkspaceServer) SetAgentModel(context.Context, string, string) error  { return nil }
 func (idWorkspaceServer) SetAgentEffort(context.Context, string, string) error { return nil }
 func (idWorkspaceServer) SetAgentMode(context.Context, string, string) error   { return nil }
