@@ -5,7 +5,7 @@
 -->
 
 <template>
-  <div class="flex flex-col gap-6 flex-1" data-test="license-panel">
+  <div class="flex flex-col gap-6 flex-1" data-test="license-panel" @focusin="moved">
     <LicenseStatusNote :status="status" />
 
     <fieldset class="flex flex-col gap-3">
@@ -65,12 +65,13 @@
  * The license the server runs under: an edition, with a key for a licensed
  * one, and how that key stands now. A save takes effect at once.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ConfigReasonField from './ConfigReasonField.vue'
 import LicenseStatusNote from './LicenseStatusNote.vue'
 import StickyActions from './StickyActions.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
+import { onNextField } from '../utils/focus'
 import { noAutofill, SECRET_MASK } from '../utils/secretFields'
 import { CANCEL_BUTTON, ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON } from '../utils/formStyles'
 import { fetchAdminLicense, updateAdminConfiguration } from '../api'
@@ -151,12 +152,14 @@ function type(text) {
 
 const needsKey = computed(() => edition.value !== 'agplv3')
 const changed = computed(() => edition.value !== stored.value.edition || (needsKey.value && key.value !== stored.value.key))
-// A reason goes with the change it is for: saved, cancelled, or put back by hand.
-watch(changed, (now) => { if (!now) reason.value = '' })
+// A reason goes with the change it is for: saved, cancelled, or put back by hand
+// and left so. A key emptied to type it again is as stored for a moment.
+const moved = onNextField(() => { if (!changed.value) reason.value = '' })
 
 function cancel() {
   edition.value = stored.value.edition
   key.value = stored.value.key
+  reason.value = ''
   error.value = ''
 }
 
@@ -169,14 +172,18 @@ async function loadStatus() {
 async function save() {
   busy.value = true
   error.value = ''
+  const [sentKey, sentReason] = [key.value, reason.value]
   try {
-    const saved = await updateAdminConfiguration('license', { edition: edition.value, key: needsKey.value ? key.value : '' }, reason.value)
+    const saved = await updateAdminConfiguration('license', { edition: edition.value, key: needsKey.value ? sentKey : '' }, sentReason)
     if (saved === null) return router.replace('/admin/login')
     stored.value = { edition: saved.value?.edition || 'agplv3', key: saved.value?.key || '' }
-    // The key typed is now the stored one, which only its mask stands for.
-    key.value = stored.value.key
-    await loadStatus()
+    // The key sent is now the stored one, which only its mask stands for. One
+    // typed since, and a reason for it, are the next change.
+    if (key.value === sentKey) key.value = stored.value.key
+    if (!changed.value || reason.value === sentReason) reason.value = ''
+    // Before the status is read, which may fail on its own.
     emit('saved', saved)
+    await loadStatus()
   } catch (err) {
     error.value = err.message
   } finally {

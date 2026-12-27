@@ -27,7 +27,8 @@ const input = ref(null)
 onMounted(() => {
   const setting = document.activeElement
   const bar = input.value.parentElement
-  if (setting === document.body || bar.contains(setting)) return
+  // Not one of this form, such as the tab that opened it: it stays where it is.
+  if (!bar.parentElement.contains(setting) || bar.contains(setting)) return
   if (setting.getBoundingClientRect().bottom > bar.getBoundingClientRect().top) setting.scrollIntoView({ block: 'center' })
 })
 </script>

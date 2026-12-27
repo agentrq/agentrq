@@ -15,9 +15,9 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-// _auditReasonGiven says on a config change's audit line whether the history
-// has a reason for it. The reason itself is the admin's own words, which the
-// trail never holds.
+// _auditReasonGiven says on a config change's audit line whether the admin gave
+// a reason for it. The reason itself is their own words, which the trail never
+// holds.
 const _auditReasonGiven = "reason_given"
 
 func reasonGiven(reason string) bool { return strings.TrimSpace(reason) != "" }

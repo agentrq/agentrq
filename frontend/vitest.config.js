@@ -183,6 +183,7 @@ export default defineConfig({
         'src/components/AdminConfigFields.vue',
         'src/components/SecretRevealButton.vue',
         'src/utils/secretFields.js',
+        'src/utils/focus.js',
         'src/utils/adminConfigHelp.js',
         'src/composables/useUiTelemetry.js',
         'src/composables/useWebMCP.js',

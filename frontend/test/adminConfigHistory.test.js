@@ -31,7 +31,7 @@ const CONFIGS = '/admin/v1/configurations'
 const HISTORIES = '/admin/v1/configuration-histories'
 const ADMINS = '/admin/v1/admins'
 
-const configurations = [{ key: 'app', value: { port: 1 } }, { key: 'smtp', value: { host: 'mail' } }]
+const configurations = [{ key: 'app', value: { port: 1 } }, { key: 'smtp', value: { host: 'mail', port: 25 } }]
 const history = {
   currentVersion: 4,
   histories: [
@@ -119,7 +119,7 @@ describe('the config history calls', () => {
 
 describe('the reason beside Save', () => {
   const SMTP = `PUT ${CONFIGS}/smtp`
-  const saved = [{ key: 'smtp', value: { host: 'mail2' } }]
+  const saved = [{ key: 'smtp', value: { host: 'mail2', port: 25 } }]
   async function editSmtp(replies) {
     const seen = serve({ [`GET ${CONFIGS}`]: [[{ configurations }]], ...replies })
     const el = await mount()
@@ -132,7 +132,7 @@ describe('the reason beside Save', () => {
   it('is not needed: Save saves at once', async () => {
     const { el, seen } = await editSmtp({ [SMTP]: [saved] })
     await click(q(el, 'config-save'))
-    expect(seen).toEqual([{ url: `${CONFIGS}/smtp`, body: { value: { host: 'mail2' } } }])
+    expect(seen).toEqual([{ url: `${CONFIGS}/smtp`, body: { value: { host: 'mail2', port: 25 } } }])
     expect(reasonPart('modal')).toBeNull()
     expect(q(el, 'config-reason')).toBeNull()
     expect(toasts()).toEqual(['Saved SMTP. It takes effect when the server restarts.'])
@@ -169,10 +169,28 @@ describe('the reason beside Save', () => {
     await type(q(el, 'config-reason'), 'new relay')
     await type(q(el, 'config-smtp.host'), 'mail')
     expect(q(el, 'config-reason')).toBeNull()
+    q(el, 'config-smtp.port').focus()
     await type(q(el, 'config-smtp.host'), 'mail2')
     expect(q(el, 'config-reason').value).toBe('')
     await click(q(el, 'config-save'))
-    expect(seen[0].body).toEqual({ value: { host: 'mail2' } })
+    expect(seen[0].body).toEqual({ value: { host: 'mail2', port: 25 } })
+  })
+
+  it('stays while a setting is typed again, and goes with its tab left so', async () => {
+    const { el } = await editSmtp({})
+    const host = q(el, 'config-smtp.host')
+    host.focus()
+    await type(q(el, 'config-reason'), 'new relay')
+    await type(host, 'mail')
+    // Another window, and back.
+    host.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    await type(host, 'mail3')
+    expect(q(el, 'config-reason').value).toBe('new relay')
+    await type(host, 'mail')
+    await click(q(el, 'config-tab-app'))
+    await click(q(el, 'config-tab-smtp'))
+    await type(q(el, 'config-smtp.host'), 'mail3')
+    expect(q(el, 'config-reason').value).toBe('')
   })
 
   it('stays with the edits of its own tab', async () => {
@@ -218,6 +236,13 @@ describe('the reason beside Save', () => {
       at.INPUT = 20
       await again()
       expect(scrolled).toHaveBeenCalledTimes(1)
+      // Nor the tab that opens a form with edits.
+      at.BUTTON = 90
+      await click(q(el, 'config-tab-app'))
+      q(el, 'config-tab-smtp').focus()
+      await click(q(el, 'config-tab-smtp'))
+      expect(q(el, 'config-reason')).not.toBeNull()
+      expect(scrolled).toHaveBeenCalledTimes(1)
     } finally {
       rect.mockRestore()
       delete Element.prototype.scrollIntoView
@@ -237,8 +262,13 @@ describe('the reason beside Save', () => {
     expect(q(el, 'config-reason')).toBeNull()
     await change()
     await type(q(el, 'config-reason'), 'we bought one')
+    // Typed again, the key is as stored for a moment.
+    q(el, 'license-edition-agplv3').querySelector('input').click()
+    await change()
+    expect(q(el, 'config-reason').value).toBe('we bought one')
     q(el, 'license-edition-agplv3').querySelector('input').click()
     await nextTick()
+    q(el, 'license-edition-agplv3').querySelector('input').focus()
     await change()
     expect(q(el, 'config-reason').value, 'put back by hand').toBe('')
     await type(q(el, 'config-reason'), 'we bought one')
@@ -290,6 +320,33 @@ describe('the History tab', () => {
     expect(text(reasonPart('count'))).toBe('4/244')
     await giveReason('')
     expect(seen).toEqual([{ url: `${HISTORIES}/3/rollback`, body: {} }])
+  })
+
+  it('keeps the reason of a refused rollback for the same version alone', async () => {
+    const { el, seen } = await openHistory({ [`POST ${HISTORIES}/3/rollback`]: [[{ error: { message: 'busy' } }, 422], [null, 204]] })
+    const [three, two] = qa(el, 'config-rollback')
+    await click(three)
+    await giveReason('mail is down')
+    expect(q(el, 'config-history-error').textContent).toBe('busy')
+    await click(three)
+    expect(reasonPart().value).toBe('mail is down')
+    await click(reasonPart('cancel'))
+    await click(three)
+    expect(reasonPart().value, 'closed').toBe('')
+    await giveReason('mail is down')
+    expect(seen.map((s) => s.body.reason)).toEqual(['mail is down', 'mail is down'])
+    await click(qa(el, 'config-rollback')[0])
+    expect(reasonPart().value, 'rolled back').toBe('')
+    await click(reasonPart('cancel'))
+    expect(two.isConnected).toBe(true)
+  })
+
+  it('does not carry a refused reason to another version', async () => {
+    const { el } = await openHistory({ [`POST ${HISTORIES}/3/rollback`]: [[{ error: { message: 'busy' } }, 422]] })
+    await click(qa(el, 'config-rollback')[0])
+    await giveReason('mail is down')
+    await click(qa(el, 'config-rollback')[1])
+    expect(reasonPart().value).toBe('')
   })
 
   it('names admins by id when they cannot be read', async () => {

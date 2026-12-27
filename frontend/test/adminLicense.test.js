@@ -178,6 +178,52 @@ describe('AdminLicensePanel', () => {
     expect(q(el, 'license-cancel').disabled).toBe(false)
   })
 
+  it('keeps a key typed while another is saved', async () => {
+    const seen = serve({
+      [`GET ${LICENSE}`]: [[OK, 200]],
+      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'commercial', key: MASK } }, 200]],
+    })
+    const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: '' } })
+    await typeKey(el, 'wrong')
+    q(el, 'config-reason').value = 'renewed'
+    q(el, 'config-reason').dispatchEvent(new Event('input'))
+    q(el, 'license-save').click()
+    await typeKey(el, 'right')
+    await settle()
+    await nextTick()
+    expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'commercial', key: 'wrong' }, reason: 'renewed' })
+    expect(q(el, 'license-key').value).toBe('right')
+    expect(q(el, 'license-cancel').disabled, 'it is a change of its own').toBe(false)
+    expect(q(el, 'config-reason').value, 'which the reason was not for').toBe('')
+
+    // A reason written since is for it.
+    q(el, 'license-save').click()
+    await typeKey(el, 'third')
+    q(el, 'config-reason').value = 'the third'
+    q(el, 'config-reason').dispatchEvent(new Event('input'))
+    await settle()
+    await nextTick()
+    expect(q(el, 'license-key').value).toBe('third')
+    expect(q(el, 'config-reason').value).toBe('the third')
+  })
+
+  it('is saved, its key gone from the field, when its status cannot be read after', async () => {
+    serve({
+      [`GET ${LICENSE}`]: [[OK, 200], [{ error: { message: 'status is down' } }, 500]],
+      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'commercial', key: MASK } }, 200]],
+    })
+    const saved = vi.fn()
+    const el = await mount(AdminLicensePanel, { block: { edition: 'agplv3', key: '' }, onSaved: saved })
+    await pick(el, 'commercial')
+    await typeKey(el, 'typed')
+    q(el, 'license-save').click()
+    await settle()
+    await nextTick()
+    expect(q(el, 'license-error').textContent).toBe('status is down')
+    expect(q(el, 'license-key').value).toBe('')
+    expect(saved).toHaveBeenCalledTimes(1)
+  })
+
   it('needs a key for a licensed edition, and shows what the server refused', async () => {
     const seen = serve({
       [`GET ${LICENSE}`]: [[OK, 200]],
