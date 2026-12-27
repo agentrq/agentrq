@@ -82,6 +82,8 @@ The minute ping closes a session it cannot reach, except one whose client
 never opened a push stream: a ping cannot reach that client at all, and a
 client that only POSTs (Antigravity) took the 404 as final. Such a session
 goes after 24 h with no request, the longest idle first past 100 a workspace.
+It closes with `CloseUnlessBack`, never a look and then `Close`: a client that
+is back waits for the same ping, and gets its new stream just as that fails.
 
 **A permission answer belongs to a card, never to a request id**: agents use an
 id again. Each request is a `permissionCall` with a lock of its own; asking,
@@ -113,9 +115,12 @@ never answered a ping has what was written, or it is given it for ever.
 It waits for the agent its task names (`awaitsItsAgent`): after a restart
 another may be back first, and a push would give it the task. A permission
 answer is written again likewise (`unheardVerdict`), never once its request id is
-asked again: an old allow would run a new command. Its card is `heldForAgent`
-until the agent has it, so closing the task refuses it as any other; after that,
-or a Stop, the agent is told no (`answerNow`), or it waits at its prompt.
+asked again: an old allow would run a new command. It is written on its card
+before it goes out (`sayAnswer`), and `CheckClosedCard` refuses that under the
+card's lock once the task closed it: told first and written after, the agent and
+the card can say different things. The card is `heldForAgent` until the agent has
+the answer, so closing the task refuses it as any other; after that, or a Stop,
+the agent is told no (`answerNow`), or it waits at its prompt.
 Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).

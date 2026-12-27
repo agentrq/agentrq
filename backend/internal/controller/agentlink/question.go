@@ -20,12 +20,17 @@ type Question struct {
 	// Reaches says whether an answer still gets to the agent; nil for always. One
 	// that does not is kept on the card for whoever takes the turn over.
 	Reaches func() bool
+	// LinkID is the link asking, which tells once its agent has the answer.
+	LinkID string
 }
 
 // Answer is what came back.
 type Answer struct {
 	Action  string         // "accept" | "decline" | "cancel"
 	Content map[string]any // form answers when accepted
+	// ID is the question's, for an answer to be confirmed; "" for one that
+	// stands whatever happens.
+	ID string
 }
 
 // ErrQuestionCompleted is the cause a question's context is cancelled with

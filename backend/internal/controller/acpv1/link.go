@@ -52,6 +52,10 @@ func (l *link) DeliverVerdict(_ context.Context, p agentlink.PermissionRequest, 
 	return l.e.verdict(p, behavior)
 }
 
+// Reaches says whether an answer given now goes out on a socket. A link that
+// has it says of every answer once the agent's side has it.
+func (l *link) Reaches() bool { return l.e.c.reaches() }
+
 func (l *link) SetModel(_ context.Context, acpSessionID, _ /* configID: the session knows its own */, modelID string) bool {
 	return l.e.setModel(acpSessionID, modelID)
 }

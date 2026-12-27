@@ -3460,6 +3460,8 @@ const (
 	ErrLaunchUnavailable err = "machine connections are not available"
 	// ErrLaunchUnreachable: the start request could not be sent.
 	ErrLaunchUnreachable err = "machine could not be reached"
+	// ErrLaunchStillRunning: a stop did not end the agent.
+	ErrLaunchStillRunning err = "agent could not be stopped"
 	// ErrStartLater: an agent is not started again now, and its session is
 	// kept for a later connection of its machine to ask.
 	ErrStartLater err = "the agent is started again later"

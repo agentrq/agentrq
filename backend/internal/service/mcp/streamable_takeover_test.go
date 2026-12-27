@@ -309,6 +309,23 @@ func TestTakeOverOfASessionEvictedMeanwhile(t *testing.T) {
 	carries(t, back, "rebuilt")
 }
 
+// The client can be back while CloseUnlessBack is only half done: what is sent
+// to the session by its id must reach the rebuilt one.
+func TestTakeOverOfASessionHalfClosed(t *testing.T) {
+	r := newTakeoverRig(t, 300*time.Millisecond)
+	r.opened(t)
+	old := shSession(t, r.srv, r.id)
+	if !old.out.(*httpSession).closeUnlessBack(old.PushStream()) {
+		t.Fatal("the session was not closed")
+	}
+	back := r.opened(t)
+	if shSession(t, r.srv, r.id) == old {
+		t.Fatal("the closed session is still found first")
+	}
+	r.notify(t, "rebuilt")
+	carries(t, back, "rebuilt")
+}
+
 func TestPushStreamOfAnotherTransport(t *testing.T) {
 	st, ct := NewInMemoryTransports()
 	ss, err := shServer(nil).Connect(context.Background(), st, nil)
