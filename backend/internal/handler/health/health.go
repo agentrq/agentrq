@@ -38,6 +38,7 @@ type Handler struct {
 	ping     func(ctx context.Context) error
 	waiting  func() bool
 	draining atomic.Bool
+	missed   atomic.Bool
 }
 
 func New(ping func(ctx context.Context) error) *Handler {
@@ -50,6 +51,9 @@ func (h *Handler) WaitWhile(waiting func() bool) {
 	h.waiting = waiting
 }
 
+// Away reports whether the database WatchDatabase last asked did not answer.
+func (h *Handler) Away() bool { return h.missed.Load() }
+
 // WatchDatabase asks for the database until ctx ends, and calls away each time
 // it is not there, from the second time in a row on: one slow answer is none.
 func (h *Handler) WatchDatabase(ctx context.Context, away func()) {
@@ -61,7 +65,9 @@ func (h *Handler) WatchDatabase(ctx context.Context, away func()) {
 			return
 		case <-ticker.C:
 		}
-		if h.reachable(ctx) {
+		up := h.reachable(ctx)
+		h.missed.Store(!up)
+		if up {
 			missed = 0
 		} else if missed++; missed > 1 && ctx.Err() == nil {
 			away()

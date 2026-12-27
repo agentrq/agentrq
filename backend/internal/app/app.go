@@ -1284,6 +1284,9 @@ func New(cfg Config) (*App, error) {
 	}
 
 	probes := health.New(pingDB(db))
+	if cluster != nil {
+		cluster.databaseAway = probes.Away
+	}
 	if lease != nil {
 		probes.WaitWhile(lease.Lapsed)
 	}

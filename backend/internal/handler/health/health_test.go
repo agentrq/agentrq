@@ -114,8 +114,12 @@ func TestWatchDatabase(t *testing.T) {
 	answers := []bool{true, false, true, false, false, false, true, false}
 	asked := 0
 	var toldAt []int
+	var h *Handler
 	ctx, cancel := context.WithCancel(t.Context())
-	h := New(func(context.Context) error {
+	h = New(func(context.Context) error {
+		if want := asked > 0 && !answers[asked-1]; h.Away() != want {
+			t.Errorf("after ask %d: away = %v", asked, !want)
+		}
 		asked++
 		if asked >= len(answers) {
 			cancel()

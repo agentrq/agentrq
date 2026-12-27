@@ -9,6 +9,8 @@
 import { ref } from 'vue'
 
 const REASON = 'databaseAway'
+// A server of a cluster says it here, its body being for the cluster's proxy.
+const HEADER = 'X-AgentRQ-Reason'
 
 /** The event that tells a page nobody uses to look for itself. */
 export const DATABASE_AWAY_EVENT = 'server.databaseAway'
@@ -34,7 +36,7 @@ export function watchForDatabase(fetchImpl) {
     }
     if (res.status === 503) {
       const body = await res.clone().json().catch(() => null)
-      databaseAway.value = body?.error?.reason === REASON
+      databaseAway.value = (res.headers.get(HEADER) ?? body?.error?.reason) === REASON
     } else if (res.status === 502 || res.status === 504) {
       databaseAway.value = false
     }

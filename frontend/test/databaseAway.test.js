@@ -20,6 +20,11 @@ describe('a server that has lost its database', () => {
     expect(await res.json()).toEqual(AWAY)
   })
 
+  it('is told by a header where the body is for the proxy of a cluster', async () => {
+    await watchForDatabase(async () => new Response('{"error":"cluster_fenced"}', { status: 503, headers: { 'X-AgentRQ-Reason': 'databaseAway' } }))()
+    expect(databaseAway.value).toBe(true)
+  })
+
   it('has not answered with its database yet when any other call is fine, or refused', async () => {
     await says(503, AWAY)
     await says(200, {})
