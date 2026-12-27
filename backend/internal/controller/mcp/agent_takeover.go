@@ -51,6 +51,7 @@ type cardMetadata struct {
 	Native        bool           `json:"nativeAgent"`
 	Schema        map[string]any `json:"requestedSchema"`
 	TaskClosed    string         `json:"taskClosed"`
+	AnsweredAt    time.Time      `json:"answeredAt"`
 }
 
 // closedByTask reports whether a permission card was refused because its task
@@ -205,7 +206,11 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 	if verdictFor(given) == "allow" {
 		behavior = "allow"
 	}
-	v := &unheardVerdict{sessID: linkID, requestID: call.p.RequestID, taskID: taskID, cardID: cardID, row: p.ToolCallRowID, call: call, given: behavior, card: given, held: true}
+	at := c.AnsweredAt
+	if c.Status == "pending" {
+		at = call.answeredAt // it was kept here
+	}
+	v := &unheardVerdict{sessID: linkID, requestID: call.p.RequestID, taskID: taskID, cardID: cardID, row: p.ToolCallRowID, call: call, given: behavior, at: at, card: given, held: true}
 	if behavior == "allow" && c.Status != "pending" && !c.Held {
 		// Its agent had it once, so closing the task since left the card alone.
 		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{messageMetadataHeld: true})
@@ -334,7 +339,7 @@ func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTur
 		return taken
 	case c.Held:
 		taken.Answer = &agentlink.Answer{Action: c.Status, Content: c.Content}
-		action, confirms := ps.keptFor(ctx, &unheardVerdict{sessID: q.LinkID, requestID: c.RequestID, taskID: t.TaskID, cardID: m.ID, given: c.Status, card: c.Status, held: true})
+		action, confirms := ps.keptFor(ctx, &unheardVerdict{sessID: q.LinkID, requestID: c.RequestID, taskID: t.TaskID, cardID: m.ID, given: c.Status, at: c.AnsweredAt, card: c.Status, held: true})
 		if action != c.Status {
 			taken.Answer = &agentlink.Answer{Action: action}
 		}
@@ -389,6 +394,9 @@ func (ps *WorkspaceServer) lastCard(ctx context.Context, t agentlink.CutTurn, me
 // another connection, or written to a client not known to have it, until the
 // agent has it.
 const messageMetadataHeld = "heldForAgent"
+
+// messageMetadataAnswered is when an answer yet to reach its agent was given.
+const messageMetadataAnswered = "answeredAt"
 
 // messageMetadataClosed is the status that closed a card with its task.
 const messageMetadataClosed = "taskClosed"
@@ -641,7 +649,7 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 	if !c.Native {
 		return false, nil
 	}
-	update := map[string]any{"status": action, messageMetadataHeld: true}
+	update := map[string]any{"status": action, messageMetadataHeld: true, messageMetadataAnswered: time.Now()}
 	if content != nil {
 		update["content"] = content
 	}

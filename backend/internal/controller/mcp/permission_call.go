@@ -39,7 +39,8 @@ type permissionCall struct {
 	marked bool                     // its card says that answer, written here
 	// closings is how often its task had been closed as a rule allowed it, for
 	// a call without a card, whose close says so.
-	closings int
+	closings   int
+	answeredAt time.Time // when answer was given
 	// unsaved says that its allow could not be written on its card: it did not
 	// go out.
 	unsaved bool
@@ -563,7 +564,7 @@ const autoAllowDelay = 100 * time.Millisecond
 // agent a moment later. The caller has its lock.
 func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCall, taskID int64, client clientIdentity) {
 	zlog.Info().Str("request_id", call.p.RequestID).Str("tool", call.p.ToolName).Int64("task_id", taskID).Msg("auto-allowing permission request")
-	call.answer = entity.PermissionVerdict{Behavior: "allow"}
+	call.answer, call.answeredAt = entity.PermissionVerdict{Behavior: "allow"}, time.Now()
 	ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", client)
 	if taskID != 0 {
 		call.row = ps.persistToolCall(ctx, taskID, call.p, "auto_allowed")
@@ -668,7 +669,7 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 	call.unsaved = false
 	taskID, cardID := ps.cardPlace(call)
 	if permits(call.answer.Behavior) {
-		archived, err := ps.archivedSince(ctx, call)
+		archived, err := ps.archivedSince(ctx, call, call.answeredAt)
 		if err != nil && cardID != 0 {
 			call.unsaved = true
 			return "", false
@@ -720,8 +721,9 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 	if call.refused {
 		update["status"] = "cancelled"
 	}
-	if held {
+	if held && lost == "" { // nobody takes the mark off one refused already
 		update[messageMetadataHeld] = true
+		update[messageMetadataAnswered] = call.answeredAt
 	}
 	if call.answer.DecidedBy != "" { // absent says that the user decided
 		update["decidedBy"] = call.answer.DecidedBy
@@ -760,7 +762,7 @@ func (ps *WorkspaceServer) takeBack(ctx context.Context, call *permissionCall) {
 		return
 	}
 	taskID, cardID := ps.cardPlace(call)
-	update := map[string]any{"status": "pending", messageMetadataHeld: nil}
+	update := map[string]any{"status": "pending", messageMetadataHeld: nil, messageMetadataAnswered: nil}
 	maps.Copy(update, byNobody)
 	_ = ps.patchMessage(ctx, taskID, cardID, update)
 	call.marked = false
@@ -812,7 +814,7 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 	if call.answer.Behavior != "" && origin != verdictFromHuman {
 		return fmt.Errorf("request already answered: %s", call.p.RequestID)
 	}
-	call.answer = v
+	call.answer, call.answeredAt = v, time.Now()
 	behavior := verdictFor(v.Behavior)
 	ps.countVerdict(ctx, behavior, origin)
 	if call.row != 0 {

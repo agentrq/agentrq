@@ -21,6 +21,7 @@ type (
 		Name                 string `gorm:"type:varchar(128)"`
 		Description          string `gorm:"type:text"`
 		ArchivedAt           *time.Time
+		UnarchivedAt         *time.Time // last taken out of the archive: an approval from before that its agent has not got is a no
 		Icon                 string         `gorm:"type:text"`
 		NotificationSettings datatypes.JSON `gorm:"type:text"`
 		AutoAllowedTools     datatypes.JSON `gorm:"type:text"`

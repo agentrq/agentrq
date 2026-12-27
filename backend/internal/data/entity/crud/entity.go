@@ -3590,10 +3590,6 @@ const ErrAnotherTaskOngoing err = "another task is already ongoing in this works
 // shown to the person as it is.
 const ErrWorkspaceArchived err = "workspace is archived and read-only"
 
-// ErrWorkspaceUnread is a workspace that cannot be read now, and was not
-// archived when last heard of: an approval waits for a better read.
-const ErrWorkspaceUnread err = "workspace could not be read"
-
 // ErrTaskScheduled refuses a status change to a scheduled task, which stays
 // one.
 const ErrTaskScheduled err = "cannot update status of a chronic task template; it must remain in 'cron' state"

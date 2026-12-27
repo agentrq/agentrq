@@ -446,8 +446,13 @@ func (c *controller) UnarchiveWorkspace(ctx context.Context, req entity.Unarchiv
 	if err != nil {
 		return err
 	}
-	m.ArchivedAt = nil
-	updated, err := c.repository.UpdateWorkspace(ctx, m, "ArchivedAt")
+	columns := []string{"ArchivedAt"}
+	if m.ArchivedAt != nil {
+		now := time.Now()
+		m.ArchivedAt, m.UnarchivedAt = nil, &now
+		columns = append(columns, "UnarchivedAt")
+	}
+	updated, err := c.repository.UpdateWorkspace(ctx, m, columns...)
 	if err == nil {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionWorkspaceUpdate,

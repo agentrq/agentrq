@@ -232,6 +232,7 @@ type WorkspaceServer struct {
 	archivedAt        *time.Time
 	// checkWritable is the controller's word on whether changes are taken.
 	checkWritable     func(context.Context, bool) error
+	checkArchived     func(context.Context) (bool, time.Time, error) // see SetArchivedCheck
 	lastUpdateCheckAt time.Time
 	agentConnections  atomic.Int32
 	openStreams       *atomic.Int64 // shared by the manager's workspace servers
@@ -1637,16 +1638,19 @@ func (ps *WorkspaceServer) SetWritableCheck(fn func(ctx context.Context, toldArc
 	ps.checkWritable = fn
 }
 
+// SetArchivedCheck gives the server what says whether the workspace is archived,
+// and when it was last taken out of the archive, for an approval given before.
+// Called before the server is handed out, never after.
+func (ps *WorkspaceServer) SetArchivedCheck(fn func(ctx context.Context) (now bool, until time.Time, err error)) {
+	ps.checkArchived = fn
+}
+
 // writable is entity.ErrWorkspaceArchived for an archived workspace. The
 // controller's word comes first: what this server was told goes stale when
-// another one unarchives the workspace. One that cannot be read goes on, but
-// for an approval (archivedSince).
+// another one unarchives the workspace.
 func (ps *WorkspaceServer) writable(ctx context.Context) error {
 	if ps.checkWritable != nil {
-		if err := ps.checkWritable(ctx, ps.isArchived()); !errors.Is(err, entity.ErrWorkspaceUnread) {
-			return err
-		}
-		return nil
+		return ps.checkWritable(ctx, ps.isArchived())
 	}
 	if ps.isArchived() {
 		return entity.ErrWorkspaceArchived
@@ -2247,6 +2251,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	select {
 	case resp := <-ch:
 		if msgID != 0 {
+			given := time.Now()
 			// Persist the human's answer alongside the resolved status so the
 			// chat and history views can still show what was actually submitted,
 			// not just that the request was resolved.
@@ -2258,8 +2263,12 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 			if kept && ps.unheardBy(link, requestID) == nil { // given before the question was placed
 				ps.keepAnswer(requestID, question, resp.Action)
 			}
+			if v := ps.unheardBy(link, requestID); kept && v != nil {
+				given = v.at
+			}
 			if kept || reaches != nil && !reaches() {
 				metaUpdate[messageMetadataHeld] = true
+				metaUpdate[messageMetadataAnswered] = given
 			}
 			if closed := ps.closedAtWrite(context.Background(), taskID, msgID, metaUpdate); closed != "" {
 				// Announced again: the page may show the answer as taken.

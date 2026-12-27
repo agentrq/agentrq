@@ -417,9 +417,9 @@ func TestWritableByTheStartedRowWhenItCannotBeRead(t *testing.T) {
 	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(model.Workspace{}, errRepo).Times(3)
 	at := time.Now()
 	owner := monoflake.ID(memUser).String()
-	for started, want := range map[*time.Time]error{nil: entity.ErrWorkspaceUnread, &at: entity.ErrWorkspaceArchived} {
+	for started, want := range map[*time.Time]error{nil: nil, &at: entity.ErrWorkspaceArchived} {
 		c := New(Deps{Repo: repo}, memParent, memParent, owner, model.Workspace{ArchivedAt: started})
-		if err := c.Writable(context.Background(), false); !errors.Is(err, want) {
+		if err := c.Writable(context.Background(), false); err != want {
 			t.Errorf("%v: %v", started, err)
 		}
 	}
@@ -427,5 +427,28 @@ func TestWritableByTheStartedRowWhenItCannotBeRead(t *testing.T) {
 	c := New(Deps{Repo: repo}, memParent, memParent, owner, model.Workspace{})
 	if err := c.Writable(context.Background(), true); err != entity.ErrWorkspaceArchived {
 		t.Errorf("told since: %v", err)
+	}
+}
+
+// Unlike Writable, Archived says when the workspace cannot be read.
+func TestArchivedSaysWhenItWasTakenOut(t *testing.T) {
+	at := time.Now()
+	repo := mock_repository.NewMockRepository(gomock.NewController(t))
+	c := New(Deps{Repo: repo}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{})
+	for _, tt := range []struct {
+		row   model.Workspace
+		err   error
+		now   bool
+		until time.Time
+	}{
+		{row: model.Workspace{}},
+		{row: model.Workspace{ArchivedAt: &at}, now: true},
+		{row: model.Workspace{UnarchivedAt: &at}, until: at},
+		{err: errRepo},
+	} {
+		repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(tt.row, tt.err)
+		if now, until, err := c.Archived(context.Background()); now != tt.now || !until.Equal(tt.until) || err != tt.err {
+			t.Errorf("%+v: %v, %v, %v", tt, now, until, err)
+		}
 	}
 }

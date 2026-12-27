@@ -37,6 +37,7 @@ type unheardVerdict struct {
 	row            int64           // its tool call's, 0 for none
 	call           *permissionCall // nil for the answer to a question
 	given          string          // the person's, or a rule's
+	at             time.Time       // when it was given, zero when nobody wrote it down
 	card           string          // what its card says for given
 	closings       int             // of its task as it was given, for one without a card; else since its card
 
@@ -73,7 +74,7 @@ type confirmingLink interface{ Reaches() bool }
 // says it, and has an MCP client asked whether it has it. An allow whose task
 // is closed by then goes out as a no.
 func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call *permissionCall, behavior string) bool {
-	v := &unheardVerdict{sessID: sessID, requestID: call.p.RequestID, call: call, row: call.row, given: behavior, card: call.answer.Behavior, closings: call.closings, sess: ps.mcpSession(sessID)}
+	v := &unheardVerdict{sessID: sessID, requestID: call.p.RequestID, call: call, row: call.row, given: behavior, at: call.answeredAt, card: call.answer.Behavior, closings: call.closings, sess: ps.mcpSession(sessID)}
 	v.taskID, v.cardID = ps.cardPlace(call)
 	if v.cardID != 0 {
 		v.closings = 0 // none since its card was posted, whatever a rule counted before
@@ -154,22 +155,18 @@ const (
 )
 
 // archivedSince reports whether an allow for call, nil for the answer to a
-// question, no longer counts as its workspace is archived. This server's own
-// reading goes on there. With an error the workspace cannot be read, and
-// nobody can say.
-func (ps *WorkspaceServer) archivedSince(ctx context.Context, call *permissionCall) (bool, error) {
+// question, given at, no longer counts as its workspace was archived, taken out
+// again since or not. This server's own reading goes on there. With an error
+// the workspace cannot be read, and nobody can say.
+func (ps *WorkspaceServer) archivedSince(ctx context.Context, call *permissionCall, at time.Time) (bool, error) {
 	if call != nil && ps.ownReading(call.p) {
 		return false, nil
 	}
-	check := func(ctx context.Context, _ bool) error { return ps.writable(ctx) }
-	if ps.checkWritable != nil {
-		check = ps.checkWritable
+	if ps.checkArchived == nil {
+		return ps.writable(ctx) != nil, nil
 	}
-	err := check(ctx, ps.isArchived())
-	if errors.Is(err, entity.ErrWorkspaceUnread) {
-		return false, err
-	}
-	return err != nil, nil
+	now, until, err := ps.checkArchived(ctx)
+	return now || at.Before(until), err
 }
 
 // keepUnheard lists an answer until the agent has it.
@@ -198,7 +195,7 @@ func (ps *WorkspaceServer) keepUnheard(v *unheardVerdict) {
 // keepAnswer is keepUnheard for a native agent's question, nil for one that was
 // answered before: a second answer must not take the first one's place.
 func (ps *WorkspaceServer) keepAnswer(requestID string, q askedQuestion, action string) *unheardVerdict {
-	v := &unheardVerdict{sessID: q.link, requestID: requestID, taskID: q.taskID, cardID: q.cardID, given: action, card: action, held: true, behavior: action, wrote: action}
+	v := &unheardVerdict{sessID: q.link, requestID: requestID, taskID: q.taskID, cardID: q.cardID, given: action, at: time.Now(), card: action, held: true, behavior: action, wrote: action}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	if slices.ContainsFunc(ps.unheard, func(o *unheardVerdict) bool { return o.sessID == v.sessID && o.requestID == requestID }) {
@@ -251,7 +248,7 @@ func (ps *WorkspaceServer) answerNow(ctx context.Context, v *unheardVerdict) (st
 	ps.confirmingMu.Unlock()
 	refused, why := false, ""
 	if allowed {
-		archived, err := ps.archivedSince(ctx, v.call)
+		archived, err := ps.archivedSince(ctx, v.call, v.at)
 		if err != nil {
 			return "", false, err
 		}
@@ -529,7 +526,7 @@ func (v *unheardVerdict) refused() bool { return permits(v.given) && !permits(v.
 // sayTold has a card say what its agent was told, whatever closed it or its
 // task since: one write, as a close may come at the same moment.
 func (ps *WorkspaceServer) sayTold(ctx context.Context, v *unheardVerdict, refused bool) {
-	update := map[string]any{messageMetadataHeld: nil}
+	update := map[string]any{messageMetadataHeld: nil, messageMetadataAnswered: nil}
 	switch {
 	case refused:
 		update["status"] = ps.refusedAs(ctx, v)
