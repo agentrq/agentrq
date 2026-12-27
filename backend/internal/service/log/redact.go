@@ -70,9 +70,8 @@ func Headers(ev *zerolog.Event, h http.Header) *zerolog.Event {
 	return ev
 }
 
-// Path is a request path as a log may hold it. A public file's link opens the
-// file by itself, and an attachment's id is the last part of its link, so both
-// are marked.
+// Path is a request path as a log may hold it: a public file's link and an
+// attachment's id, the last part of its link, are marked.
 func Path(p string) string {
 	if rest, ok := strings.CutPrefix(p, "/storage/"); ok {
 		kind, key, found := strings.Cut(rest, "/")
