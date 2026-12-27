@@ -279,8 +279,9 @@ export async function respondToTask(workspaceId, taskId, action, text = '', atta
     // Answered: the server has the message, however long its body takes.
     answered();
     if (!res.ok) {
-      // An approval refused for another task says which.
-      const refused = res.status === 409 ? await responseError(res, 'Failed to respond to task') : null;
+      // An approval refused for another task says which. No other send waits
+      // for a body: the timeout is cleared, and it would hold the queue.
+      const refused = res.status === 409 && action.startsWith('allow') ? await responseError(res, 'Failed to respond to task') : null;
       if (refused?.ongoingTask) throw Object.assign(refused, { status: res.status });
       throw readError(res, 'Failed to respond to task');
     }

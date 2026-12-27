@@ -11,6 +11,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h } from 'vue'
+import { readFileSync } from 'node:fs'
 
 const push = vi.fn()
 vi.mock('vue-router', () => ({
@@ -283,5 +284,16 @@ describe('Toast', () => {
     const { notifyInfo, toasts } = useToasts()
     for (const n of [1, 2, 3, 4, 5, 6]) notifyInfo(`n${n}`)
     expect(toasts.value.map((t) => t.message)).toEqual(['n3', 'n4', 'n5', 'n6'])
+  })
+
+  // jsdom lays nothing out: the lines are pinned in the stylesheet, and on the
+  // toast it has to match.
+  it('gives an error with a link six lines, so a phone shows what to do', async () => {
+    useToasts().notifyError('«A long title» is still ongoing. Finish it first.', null, { taskId: 't1', workspaceId: 'w1' })
+    const el = await mount()
+
+    expect(el.querySelector('.toast.error.clickable .toast-message')).not.toBeNull()
+    const source = readFileSync('src/components/Toast.vue', 'utf8')
+    expect(source).toMatch(/\.toast\.error\.clickable \.toast-message \{\s*-webkit-line-clamp: 6;\s*line-clamp: 6;/)
   })
 })

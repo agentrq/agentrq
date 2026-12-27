@@ -37,6 +37,11 @@ describe('updateTaskStatus', () => {
     await expect(respondToTask('w1', 't1', 'allow')).rejects.toMatchObject({ message: 'Failed to respond to task', status: 409 })
   })
 
+  it('never waits for the body of a refused message', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, json: () => new Promise(() => {}) }))
+    await expect(respondToTask('w1', 't1', 'text', 'hi')).rejects.toMatchObject({ message: 'Failed to respond to task', status: 409 })
+  })
+
   it('falls back to its own words when the server gave none', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 502, json: async () => { throw new Error('not json') } }))
     await expect(updateTaskStatus('w1', 't1', 'ongoing')).rejects.toThrow('Failed to update task status')
