@@ -159,6 +159,7 @@ type WorkspaceServer struct {
 	waiting              WaitingMessages
 	confirmingMu         sync.Mutex
 	confirming           map[string]*confirming // by session id
+	unheard              []*unheardVerdict      // answers the client may not have; guarded by confirmingMu
 	handOverMu           sync.Mutex             // one hand-over at a time, or two would give a message twice
 	away                 map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
 	handOverAge          time.Duration          // handOverAge; set with waiting, as is the next
@@ -831,7 +832,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 			continue
 		}
 		if ps.linkOf(sessID) == nil { // else a native agent's own, whose link has the message
-			ps.confirm(sess, stream, taskID, agentlink.MessagesOf(ctx))
+			ps.confirm(sess, sent{stream: stream, taskID: taskID, ids: agentlink.MessagesOf(ctx)})
 		}
 	}
 	zlog.Debug().Int("sessions", sessionCount).Msg("MCP notification sent")
@@ -1008,6 +1009,8 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
 	}
 	ps.MarkAgentTurn(ctx, taskID, time.Time{})
+	// An allow that comes after the stop would run its command.
+	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.taskID == taskID })
 	sent := 0
 	for _, link := range ps.agentLinks() {
 		if link.CancelTask(ctx, taskID) {

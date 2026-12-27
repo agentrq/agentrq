@@ -53,6 +53,8 @@ type sent struct {
 	stream uint64 // the push stream it went out on
 	taskID int64
 	ids    []int64
+	// verdict is the answer to a permission request it was, instead.
+	verdict *unheardVerdict
 }
 
 // confirming is the pushes of one session that a ping is to confirm.
@@ -63,21 +65,21 @@ type confirming struct {
 
 // confirm has the client asked whether it has what was just pushed on its
 // stream. One ping covers everything pushed before it.
-func (ps *WorkspaceServer) confirm(sess *mcp.ServerSession, stream uint64, taskID int64, ids []int64) {
-	if ps.waiting == nil || len(ids) == 0 {
+func (ps *WorkspaceServer) confirm(sess *mcp.ServerSession, push sent) {
+	if ps.waiting == nil || len(push.ids) == 0 && push.verdict == nil {
 		return
 	}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	c := ps.confirming[sess.ID()]
 	if c != nil {
-		c.pending = append(c.pending, sent{stream, taskID, ids})
+		c.pending = append(c.pending, push)
 		return
 	}
 	if ps.confirming == nil {
 		ps.confirming = map[string]*confirming{}
 	}
-	c = &confirming{pending: []sent{{stream, taskID, ids}}}
+	c = &confirming{pending: []sent{push}}
 	ps.confirming[sess.ID()] = c
 	recovery.Go("mcp: confirming pushes", func() { ps.confirmAll(sess, c) })
 }
@@ -109,8 +111,12 @@ func (ps *WorkspaceServer) confirmAll(sess *mcp.ServerSession, c *confirming) {
 		has := sess.Reach(context.Background(), ps.confirmTimeout) == nil || !sess.Answered()
 		stream := sess.PushStream()
 		for _, s := range asked {
-			if has && s.stream == stream { // else it may have been lost with the stream before
-				ps.given(context.Background(), s.taskID, s.ids)
+			if !has || s.stream != stream {
+				continue // it may have been lost with the stream before
+			}
+			ps.given(context.Background(), s.taskID, s.ids)
+			if s.verdict != nil {
+				ps.forgetVerdicts(func(v *unheardVerdict) bool { return v == s.verdict })
 			}
 		}
 	}

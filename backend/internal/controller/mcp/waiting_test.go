@@ -140,6 +140,7 @@ type client struct {
 	mu      sync.Mutex
 	answers bool
 	pushes  []string
+	heard   []string // verdicts, requestID=behavior
 	pings   int
 	unasked []json.RawMessage
 }
@@ -166,7 +167,9 @@ func (c *client) read(r *waitingRig, stream *bufio.Reader) {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params struct {
-				Content string `json:"content"`
+				Content   string `json:"content"`
+				RequestID string `json:"request_id"`
+				Behavior  string `json:"behavior"`
 			} `json:"params"`
 		}
 		_ = json.Unmarshal([]byte(data), &m)
@@ -178,6 +181,8 @@ func (c *client) read(r *waitingRig, stream *bufio.Reader) {
 			if !answer {
 				c.unasked = append(c.unasked, m.ID)
 			}
+		} else if m.Params.Behavior != "" {
+			c.heard = append(c.heard, m.Params.RequestID+"="+m.Params.Behavior)
 		} else {
 			c.pushes = append(c.pushes, m.Params.Content)
 		}
@@ -335,10 +340,10 @@ func TestOnItsWay(t *testing.T) {
 		sent    sent
 		want    bool
 	}{
-		"pushed on its stream":    {sess.ID(), sent{stream, waitedTask, []int64{1, 2}}, true},
-		"another message":         {sess.ID(), sent{stream, waitedTask, []int64{2}}, false},
-		"on the stream before":    {sess.ID(), sent{stream + 1, waitedTask, []int64{1}}, false},
-		"by a session gone since": {"gone", sent{stream, waitedTask, []int64{1}}, false},
+		"pushed on its stream":    {sess.ID(), sent{stream: stream, taskID: waitedTask, ids: []int64{1, 2}}, true},
+		"another message":         {sess.ID(), sent{stream: stream, taskID: waitedTask, ids: []int64{2}}, false},
+		"on the stream before":    {sess.ID(), sent{stream: stream + 1, taskID: waitedTask, ids: []int64{1}}, false},
+		"by a session gone since": {"gone", sent{stream: stream, taskID: waitedTask, ids: []int64{1}}, false},
 	} {
 		for _, asked := range []bool{true, false} {
 			held := &confirming{pending: []sent{c.sent}}
@@ -365,8 +370,8 @@ func TestAPingOnAnotherStreamConfirmsNothing(t *testing.T) {
 	r.rows.waitsFor(t)
 	r.rows.add(waitedTask, 3, 4)
 	for sess := range r.ps.mcpServer.Sessions() {
-		r.ps.confirm(sess, sess.PushStream()+1, waitedTask, []int64{3})
-		r.ps.confirm(sess, sess.PushStream(), waitedTask, []int64{4})
+		r.ps.confirm(sess, sent{stream: sess.PushStream() + 1, taskID: waitedTask, ids: []int64{3}})
+		r.ps.confirm(sess, sent{stream: sess.PushStream(), taskID: waitedTask, ids: []int64{4}})
 	}
 	r.rows.waitsFor(t, 3)
 }
@@ -824,7 +829,7 @@ func TestAStuckAgentHoldsUpNoOther(t *testing.T) {
 func TestAConfirmationEndsOnlyItself(t *testing.T) {
 	r := newWaitingRig(t)
 	for sess := range r.ps.mcpServer.Sessions() {
-		newer := &confirming{pending: []sent{{sess.PushStream(), waitedTask, []int64{1}}}}
+		newer := &confirming{pending: []sent{{stream: sess.PushStream(), taskID: waitedTask, ids: []int64{1}}}}
 		r.ps.confirming = map[string]*confirming{sess.ID(): newer}
 		r.ps.confirmAll(sess, &confirming{})
 		if !r.ps.onItsWay(1) {
