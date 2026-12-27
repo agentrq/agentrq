@@ -16,6 +16,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // An old finished task that a doc links to or shows a file of stays, whichever
@@ -74,6 +75,11 @@ func TestFinishedTasksWhoseFilesDocsShow(t *testing.T) {
 				t.Errorf("counted %d, %v after it, want none", n, err)
 			}
 			for _, l := range s.Log() {
+				// The notification of a task made and deleted at once may come
+				// too late to read it, and then tells nobody.
+				if l["message"] == "[notification] failed to get task" && l["error"] == base.ErrNotFound.Error() {
+					continue
+				}
 				if l["level"] == "error" {
 					t.Errorf("logged %v", l)
 				}
