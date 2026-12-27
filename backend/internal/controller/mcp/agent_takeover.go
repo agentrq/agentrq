@@ -145,7 +145,8 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 		// Its card may be on its way still.
 		ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == t.TaskID })
 		m, _, ok := ps.lastCard(ctx, t, messageTypePermission, func(c cardMetadata) bool {
-			return requestKey(c.RequestID) == key && c.asksFor(p)
+			asked, asks := requestMark(c.RequestID), requestMark(p.RequestID)
+			return requestKey(c.RequestID) == key && c.asksFor(p) && (asked == asks || asked == "" || asks == "")
 		})
 		if !ok {
 			return "", ""
@@ -319,6 +320,17 @@ func requestKey(requestID string) string {
 		return requestID
 	}
 	return parts[2]
+}
+
+// requestMark is what a native request's id says of what it asks,
+// "acp1:<id>.<mark>:", "" in one of an earlier release.
+func requestMark(requestID string) string {
+	parts := strings.SplitN(requestID, ":", 3)
+	if len(parts) < 3 {
+		return ""
+	}
+	_, mark, _ := strings.Cut(parts[1], ".")
+	return mark
 }
 
 // TakenQuestion finds the card of a question asked in the turn t, taken over

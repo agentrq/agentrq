@@ -160,10 +160,11 @@ func (ps *WorkspaceServer) waitsToCarryOn(ctx context.Context, taskID int64) boo
 }
 
 // StartCarryOn counts a carry-on of the cut turn t, false when it is not to
-// be run: the turn has ended since, another link or server took it, or it
-// could not be counted, which would leave it to be retried without a limit.
+// be run: the turn has ended since, another link or server took it, it could
+// not be counted, which would leave it to be retried without a limit, or the
+// workspace is archived, where the agent's answer would be refused.
 func (ps *WorkspaceServer) StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) bool {
-	if ps.agentSessions == nil {
+	if ps.agentSessions == nil || ps.writable(ctx) != nil {
 		return false
 	}
 	ok, err := ps.agentSessions.StartCarryOn(ctx, t, at)

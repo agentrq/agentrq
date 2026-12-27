@@ -315,8 +315,33 @@ func TestTakenRequest(t *testing.T) {
 		}
 	})
 
+	t.Run("a card that says what it asks is only for that request", func(t *testing.T) {
+		for asked, asks := range map[string]string{"acp1:old.aa:s1:c1": "aa", "acp1:old:s1:c1": "aa", "acp1:old.bb:s1:c1": ""} {
+			m := newMoving(t)
+			attachLink(m.ps, "acp1:new")
+			m.says(5, 1, "agent", strings.Replace(lsCard, "acp1:old:s1:c1", asked, 1))
+			if asks != "" {
+				p := lsCall
+				p.RequestID = "acp1:new.other:s1:c1"
+				if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", p, noWait); (id == "") != (requestMark(asked) != "") {
+					t.Errorf("%s: another request took %q", asked, id)
+				}
+			}
+			p := lsCall
+			if asks != "" {
+				p.RequestID = "acp1:new." + asks + ":s1:c1"
+			}
+			if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", p, noWait); id != asked {
+				t.Errorf("%s: its request took %q", asked, id)
+			}
+		}
+	})
+
 	if got := requestKey("r1"); got != "r1" {
 		t.Errorf("requestKey(r1) = %q", got)
+	}
+	if got := requestMark("r1"); got != "" {
+		t.Errorf("requestMark(r1) = %q", got)
 	}
 }
 

@@ -44,3 +44,13 @@
   (`FindOrCreateUserRequest.Root`).
 - **A launch in flight holds an agent seat** (`holdSeat`) until its session
   row is written, or parallel launches in an account's workspaces all pass.
+- **More accounts than the key allows only warns.** It happens when a key for
+  fewer is saved, or two take the last seat at once. Count as sign-up does
+  (`CountUsers`: not root, not a deleted account), without invitations. An
+  ended key is said first, in the one notice.
+- **The count is kept 5 s** (`headcount`), or each page load is a query; a
+  write here forgets it, and the admin's pages count afresh. One count runs at
+  a time, for 2 s at most, or a slow database holds every page load.
+- **A server reads the stored license again every 5 s** (`followLicense`), so a
+  key saved on another instance counts here: without it that one goes on
+  warning, or locked, until a restart.

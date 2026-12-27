@@ -17,13 +17,21 @@ import (
 var (
 	askingAfter = 5 * time.Second
 	askingPoll  = time.Second
+	// rewordAfter is how soon a waiting question's changed text is sent again:
+	// a dialog that redraws itself must not be sent every second.
+	rewordAfter = 5 * time.Second
 )
 
-// knownAs reports whether the backend was told on this connection that a
-// session is asking, or that it is not, as asking says.
-func knownAs(told map[uint64]bool, id uint64, asking bool) bool {
-	was, ok := told[id]
-	return ok && was == asking
+// said is what the backend was last told about one session.
+type said struct {
+	asking   bool
+	question string
+}
+
+// worthTelling reports whether now is news to a backend told was, since ago,
+// on this connection.
+func worthTelling(was said, known bool, now said, since time.Duration) bool {
+	return !known || was.asking != now.asking || was.question != now.question && since >= rewordAfter
 }
 
 // watchQuestions tells the backend when a session's agent has shown a question
@@ -34,10 +42,11 @@ func (l *Link) watchQuestions(ctx context.Context, conn *Conn) {
 	tick := time.NewTicker(askingPoll)
 	defer tick.Stop()
 	since := map[uint64]time.Time{}
-	told := map[uint64]bool{}
-	tell := func(id uint64, asking bool) {
-		told[id] = asking
-		if err := conn.Control(wire.Control{Op: wire.OpSessionAsking, Body: mustJSON(wire.SessionAsking{SessionID: id, Asking: asking})}); err != nil {
+	told := map[uint64]said{}
+	toldAt := map[uint64]time.Time{}
+	tell := func(id uint64, what said) {
+		told[id], toldAt[id] = what, time.Now()
+		if err := conn.Control(wire.Control{Op: wire.OpSessionAsking, Body: mustJSON(wire.SessionAsking{SessionID: id, Asking: what.asking, Question: what.question})}); err != nil {
 			l.Log.Debug("could not say whether a session is asking", "session", id, "error", err)
 		}
 	}
@@ -60,18 +69,23 @@ func (l *Link) watchQuestions(ctx context.Context, conn *Conn) {
 			// Told once on each connection, unknown before: the backend may
 			// still hold what the last one said.
 			start, ok := since[id]
-			if asking := ok && now.Sub(start) >= askingAfter; !knownAs(told, id, asking) {
-				tell(id, asking)
+			what := said{asking: ok && now.Sub(start) >= askingAfter}
+			if what.asking && !l.streams.isSignIn(id) {
+				what.question = p.Screen.Question()
+			}
+			if was, known := told[id]; worthTelling(was, known, what, now.Sub(toldAt[id])) {
+				tell(id, what)
 			}
 		}
-		for id, asking := range told {
+		for id, was := range told {
 			if live[id] {
 				continue
 			}
-			if asking {
-				tell(id, false)
+			if was.asking {
+				tell(id, said{})
 			}
 			delete(told, id)
+			delete(toldAt, id)
 			delete(since, id)
 		}
 	}

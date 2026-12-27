@@ -9,6 +9,10 @@
   way to act from Slack goes through it. Never judge by how the channel looks
   when asked: it may have been disconnected since. Slack names no `user_team`
   in an ordinary channel, so there the signed event's own shared flag counts.
+- **A link connected before `files:read` has no file access**: ask `files.info`
+  only when a file fails, say so once a thread, and keep everything else working.
+- **Connecting again never costs a working link**: refuse whatever the new bot
+  cannot be shown to see, and end no token on refusal (one bot per team).
 - **An organisation-wide install has no team**: its link stores the
   organisation's id as `TeamID`, and requests carry both ids. Matching the
   team alone locks these installs out.

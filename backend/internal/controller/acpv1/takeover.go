@@ -375,7 +375,21 @@ func (pr *projector) adoptFrom(p *past, callID string) {
 	}
 	c := p.calls[key][0]
 	p.calls[key] = p.calls[key][1:]
-	pr.adopt(callID, c, p.asked[callID])
+	// The id may be used again later in the turn: a row between this use's and
+	// the next one's is of another request of this one.
+	others, prefix := map[string]agentlink.TakenCall{}, agentlink.RequestCallID(callID, "")
+	for k, rows := range p.calls {
+		asks, ok := strings.CutPrefix(k, prefix)
+		if !ok {
+			continue
+		}
+		for _, r := range rows {
+			if r.Row > c.Row && (len(p.calls[key]) == 0 || r.Row < p.calls[key][0].Row) {
+				others[asks] = r
+			}
+		}
+	}
+	pr.adopt(callID, c, p.asked[callID], others)
 }
 
 // leavingTurn decides whether the turn the connection's end cuts off
@@ -444,4 +458,15 @@ func (e *engineV1) turnOf(s *session) *agentlink.CutTurn {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return s.turn
+}
+
+// turnsOf is the running turns of the sessions, as marked.
+func (e *engineV1) turnsOf(cut map[int64]*session) []agentlink.CutTurn {
+	var turns []agentlink.CutTurn
+	for _, s := range cut {
+		if t := e.turnOf(s); t != nil {
+			turns = append(turns, *t)
+		}
+	}
+	return turns
 }
