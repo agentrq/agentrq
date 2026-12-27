@@ -770,7 +770,7 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 			}
 		}
 
-		zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("session_id", svclog.Mark(sessID)).Bool("sse", isSSE).Msg("MCP request")
+		zlog.Debug().Str("method", r.Method).Str("path", svclog.Path(r.URL.Path)).Str("session_id", svclog.Mark(sessID)).Bool("sse", isSSE).Msg("MCP request")
 		ps.streamServer.ServeHTTP(w, r)
 	})
 }
