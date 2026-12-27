@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, reactive } from 'vue'
 import { createPinia } from 'pinia'
 
 // The page listens for changes made elsewhere; jsdom has no stream to open.
@@ -19,7 +19,7 @@ vi.mock('../src/useEventBus', () => ({
   useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {} }),
 }))
 
-const route = { params: { id: 'f1' }, query: {} }
+const route = reactive({ params: { id: 'f1' }, query: {} })
 const push = vi.fn()
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push }) }))
 
@@ -206,5 +206,46 @@ describe('a workspace\'s settings tabs', () => {
     expect(text(el.querySelector('[data-test=local-storage]'))).toMatch(/^Keep a copy on this device/)
     expect(el.querySelector('[data-test=send-delay]')).toBe(null)
     expect([...el.querySelectorAll('button')].some((b) => text(b) === 'Update Workspace')).toBe(false)
+  })
+})
+
+describe('an extension\'s tab, going from a fork\'s settings to its parent\'s', () => {
+  const RULES = { owner: 'guardrail', id: 'rules', label: 'Guardrail' }
+  // Offered in the workspaces named, each draw saying whose it is.
+  const bridge = (offeredIn) => ({
+    entries: vi.fn(async (_surface, { workspaceId }) => (offeredIn.includes(workspaceId) ? [RULES] : [])),
+    invoke: vi.fn(async (_target, { workspaceId }) => ({ ok: true, view: { title: `Rules of ${workspaceId}`, nodes: [{ type: 'button', label: 'Save rules', action: 'save' }] } })),
+  })
+  async function onTheTab(extensions) {
+    window.agentrq = { extensions }
+    const { el, tabButton } = await mount()
+    tabButton('guardrail').click()
+    await settle()
+    expect(el.textContent).toContain('Rules of f1')
+    return el
+  }
+  const toParent = async () => {
+    loaded = PARENT
+    route.params = { id: 'p1' }
+    await settle()
+  }
+  afterEach(() => { delete window.agentrq })
+
+  it('is drawn again for the parent, and a save goes there', async () => {
+    const extensions = bridge(['f1', 'p1'])
+    const el = await onTheTab(extensions)
+    await toParent()
+    expect(el.textContent).toContain('Rules of p1')
+    expect(el.textContent).not.toContain('Rules of f1')
+    ;[...el.querySelectorAll('button')].find((b) => text(b) === 'Save rules').click()
+    await settle()
+    expect(extensions.invoke.mock.lastCall[1]).toMatchObject({ workspaceId: 'p1', action: 'save' })
+  })
+
+  it('gives way to General where the parent has no such tab', async () => {
+    const el = await onTheTab(bridge(['f1']))
+    await toParent()
+    expect(el.textContent).not.toContain('Rules of f1')
+    expect(el.querySelector('[role=tabpanel]').getAttribute('aria-labelledby')).toBe('settings-tab-general')
   })
 })

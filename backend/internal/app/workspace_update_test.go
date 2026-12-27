@@ -19,6 +19,14 @@ import (
 // onSQLiteAndPostgres runs fn against the app on SQLite, and on Postgres when
 // AGENTRQ_TEST_POSTGRES_DSN names one.
 func onSQLiteAndPostgres(t *testing.T, fn func(t *testing.T, c *apitest.Checker)) {
+	appOnSQLiteAndPostgres(t, func(t *testing.T, a *App, signIn func(*http.Request)) {
+		fn(t, apitest.New(t, a.server.(http.Handler), signIn, "../../openapi.yaml"))
+	})
+}
+
+// appOnSQLiteAndPostgres is onSQLiteAndPostgres for a test that needs the app
+// itself: its database, or requests sent at the same moment.
+func appOnSQLiteAndPostgres(t *testing.T, fn func(t *testing.T, a *App, signIn func(*http.Request))) {
 	for name, use := range configDatabases(t) {
 		t.Run(name, func(t *testing.T) {
 			use(t)
@@ -31,8 +39,7 @@ func onSQLiteAndPostgres(t *testing.T, fn func(t *testing.T, c *apitest.Checker)
 			if err != nil {
 				t.Fatal(err)
 			}
-			signIn := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "at", Value: token}) }
-			fn(t, apitest.New(t, a.server.(http.Handler), signIn, "../../openapi.yaml"))
+			fn(t, a, func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "at", Value: token}) })
 		})
 	}
 }

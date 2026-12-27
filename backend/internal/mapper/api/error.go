@@ -144,7 +144,7 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &triggerErr) {
 		code = http.StatusUnprocessableEntity
 		msg = triggerErr.Message
-	} else if errors.Is(err, entity.ErrInvalidAssignee) || errors.Is(err, entity.ErrStatsWindow) {
+	} else if errors.Is(err, entity.ErrInvalidAssignee) || errors.Is(err, entity.ErrStatsWindow) || errors.Is(err, entity.ErrTitleRequired) {
 		code = http.StatusUnprocessableEntity
 		msg = err.Error()
 	} else if errors.Is(err, entity.ErrTaskTitleLocked) || errors.Is(err, entity.ErrAnotherTaskOngoing) ||
