@@ -59,12 +59,12 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 	}
 
 	report := func(state supervisor.State, reason string) {
-		_ = conn.Control(wire.Control{Op: wire.OpSessionState, Body: mustJSON(wire.SessionState{
+		_ = conn.ReportSessionState(wire.SessionState{
 			SessionID: s.ID,
 			State:     string(state),
 			Error:     reason,
 			Restored:  true,
-		})})
+		})
 	}
 
 	kind := supervisor.Kind(s.Kind)
@@ -127,11 +127,11 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 			return
 		}
 		state, code, _ := sess.State()
-		_ = conn.Control(wire.Control{Op: wire.OpSessionState, Body: mustJSON(wire.SessionState{
+		_ = conn.ReportSessionState(wire.SessionState{
 			SessionID: s.ID,
 			State:     string(state),
 			ExitCode:  &code,
-		})})
+		})
 	}()
 
 	if tty := sess.PTY(); tty != nil {

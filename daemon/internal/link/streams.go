@@ -30,10 +30,17 @@ type streams struct {
 	mu    sync.Mutex
 	pumps map[uint64]*stream.Pump
 	stop  map[uint64]chan struct{}
+	// ended holds the screens of the streams that closed last, until their end
+	// is reported, oldest first in order.
+	ended map[uint64]*stream.Screen
+	order []uint64
 }
 
+// endedScreens is how many closed streams' screens are kept.
+const endedScreens = 16
+
 func newStreams() *streams {
-	return &streams{pumps: map[uint64]*stream.Pump{}, stop: map[uint64]chan struct{}{}}
+	return &streams{pumps: map[uint64]*stream.Pump{}, stop: map[uint64]chan struct{}{}, ended: map[uint64]*stream.Screen{}}
 }
 
 // add starts pumping a session's terminal to the backend.
@@ -70,6 +77,7 @@ func (s *streams) place(id uint64, cols, rows uint16, sender stream.Sender, repl
 	}
 	s.pumps[id] = p
 	s.stop[id] = done
+	delete(s.ended, id)
 	s.mu.Unlock()
 
 	go s.flush(p, done)
@@ -109,8 +117,32 @@ func (s *streams) get(id uint64) (*stream.Pump, bool) {
 	return p, ok
 }
 
+// lastScreen is what a session's terminal shows, or showed when its stream
+// closed, as plain text.
+func (s *streams) lastScreen(id uint64) string {
+	s.mu.Lock()
+	screen := s.ended[id]
+	delete(s.ended, id)
+	if p, ok := s.pumps[id]; ok {
+		screen = p.Screen
+	}
+	s.mu.Unlock()
+	if screen == nil {
+		return ""
+	}
+	return screen.Text()
+}
+
 func (s *streams) remove(id uint64) {
 	s.mu.Lock()
+	if p, ok := s.pumps[id]; ok {
+		s.ended[id] = p.Screen
+		s.order = append(s.order, id)
+		if len(s.order) > endedScreens {
+			delete(s.ended, s.order[0])
+			s.order = s.order[1:]
+		}
+	}
 	done, ok := s.stop[id]
 	delete(s.pumps, id)
 	delete(s.stop, id)

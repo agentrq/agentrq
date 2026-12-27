@@ -19,11 +19,17 @@ var (
 	askingPoll  = time.Second
 )
 
-// knownAs reports whether the backend was told on this connection that a
-// session is asking, or that it is not, as asking says.
-func knownAs(told map[uint64]bool, id uint64, asking bool) bool {
+// said is what the backend was last told about one session.
+type said struct {
+	asking   bool
+	question string
+}
+
+// knownAs reports whether the backend was told just this about a session on
+// this connection.
+func knownAs(told map[uint64]said, id uint64, now said) bool {
 	was, ok := told[id]
-	return ok && was == asking
+	return ok && was == now
 }
 
 // watchQuestions tells the backend when a session's agent has shown a question
@@ -34,10 +40,10 @@ func (l *Link) watchQuestions(ctx context.Context, conn *Conn) {
 	tick := time.NewTicker(askingPoll)
 	defer tick.Stop()
 	since := map[uint64]time.Time{}
-	told := map[uint64]bool{}
-	tell := func(id uint64, asking bool) {
-		told[id] = asking
-		if err := conn.Control(wire.Control{Op: wire.OpSessionAsking, Body: mustJSON(wire.SessionAsking{SessionID: id, Asking: asking})}); err != nil {
+	told := map[uint64]said{}
+	tell := func(id uint64, what said) {
+		told[id] = what
+		if err := conn.Control(wire.Control{Op: wire.OpSessionAsking, Body: mustJSON(wire.SessionAsking{SessionID: id, Asking: what.asking, Question: what.question})}); err != nil {
 			l.Log.Debug("could not say whether a session is asking", "session", id, "error", err)
 		}
 	}
@@ -60,16 +66,20 @@ func (l *Link) watchQuestions(ctx context.Context, conn *Conn) {
 			// Told once on each connection, unknown before: the backend may
 			// still hold what the last one said.
 			start, ok := since[id]
-			if asking := ok && now.Sub(start) >= askingAfter; !knownAs(told, id, asking) {
-				tell(id, asking)
+			what := said{asking: ok && now.Sub(start) >= askingAfter}
+			if what.asking {
+				what.question = p.Screen.Question()
+			}
+			if !knownAs(told, id, what) {
+				tell(id, what)
 			}
 		}
-		for id, asking := range told {
+		for id, was := range told {
 			if live[id] {
 				continue
 			}
-			if asking {
-				tell(id, false)
+			if was.asking {
+				tell(id, said{})
 			}
 			delete(told, id)
 			delete(since, id)

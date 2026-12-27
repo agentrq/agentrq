@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/agentrq/agentrq/daemon/internal/stream"
+	"github.com/agentrq/agentrq/daemon/internal/supervisor"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -51,6 +52,9 @@ type Conn struct {
 
 	closeOnce sync.Once
 	closeErr  error
+
+	// lastScreen is what a session's terminal showed last; nil for none.
+	lastScreen func(id uint64) string
 
 	pingEvery time.Duration
 }
@@ -96,6 +100,12 @@ func (c *Conn) Send(f wire.Frame) error {
 
 // ReportSessionState sends a state change, satisfying supervisor.Reporter.
 func (c *Conn) ReportSessionState(st wire.SessionState) error {
+	// The screen goes first: the backend forgets a session on hearing it ended.
+	if supervisor.State(st.State).Terminal() && c.lastScreen != nil {
+		if text := c.lastScreen(st.SessionID); text != "" {
+			_ = c.Control(wire.Control{Op: wire.OpSessionScreen, Body: mustJSON(wire.SessionScreen{SessionID: st.SessionID, Text: text})})
+		}
+	}
 	return c.Control(wire.Control{Op: wire.OpSessionState, Body: mustJSON(st)})
 }
 
