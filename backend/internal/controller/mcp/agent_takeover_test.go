@@ -352,6 +352,17 @@ func TestTakenQuestion(t *testing.T) {
 		}
 	})
 
+	t.Run("one closed with its task is cancelled, whatever was written since", func(t *testing.T) {
+		for _, written := range []string{`"status":"cancel"`, `"status":"accept","heldForAgent":true`, `"status":"pending"`} {
+			m := newMoving(t)
+			m.says(6, 1, "agent", strings.Replace(whichOne, `"status":"pending"`, written+`,"taskClosed":"rejected"`, 1))
+			c := m.ps.TakenQuestion(ctx, m.turn, q)
+			if c == nil || c.Answer == nil || c.Answer.Action != "cancel" {
+				t.Fatalf("%s: card = %+v, want it cancelled", written, c)
+			}
+		}
+	})
+
 	t.Run("an answer is held only for a question whose turn is on its way", func(t *testing.T) {
 		held := func(m *moving) bool { return m.ps.HoldElicitationAnswer(ctx, 42, "q1", "decline", nil) }
 		m := newMoving(t)

@@ -293,6 +293,10 @@ func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTur
 	}
 	taken := &agentlink.TakenQuestion{MessageID: m.ID, ID: c.RequestID, ExpiresAt: c.ExpiresAt}
 	switch {
+	case c.TaskClosed != "": // whatever was written on the card since
+		ps.unhold(ctx, t.TaskID, m.ID)
+		taken.Answer = &agentlink.Answer{Action: "cancel"}
+		return taken
 	case c.Status == "pending" && time.Now().Before(c.ExpiresAt):
 		ps.awaitAnswer(c.RequestID) // an answer from here on waits for AskHuman
 		return taken

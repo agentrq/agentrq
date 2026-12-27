@@ -565,7 +565,8 @@ func (ps *WorkspaceServer) markRow(ctx context.Context, row int64, status string
 	if ps.updateToolCallStatus == nil {
 		return
 	}
-	if err := ps.updateToolCallStatus(ctx, row, status, ""); err != nil {
+	// Not found: the task was deleted, and its tool calls with it.
+	if err := ps.updateToolCallStatus(ctx, row, status, ""); err != nil && !errors.Is(err, entity.ErrNotFound) {
 		zlog.Error().Err(err).Int64("tool_call_id", row).Str("status", status).Msg("failed to update tool call status")
 	}
 }

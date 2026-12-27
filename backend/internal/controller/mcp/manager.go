@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -82,41 +83,66 @@ func (m *Manager) cardHeld(cardID int64) bool {
 	return false
 }
 
-// HoldsCard reports whether a request here still waits on a card.
-func (m *Manager) HoldsCard(cardID int64) bool { return m.cardHeld(cardID) }
-
-// RefuseCardRequest refuses the request that waits on a card, when the card,
-// by its metadata, was refused because its task was closed. On whichever server
-// here holds it: a moved task leaves its requests with the server that was
-// asked.
-func (m *Manager) RefuseCardRequest(ctx context.Context, cardID int64, metadata []byte) {
-	var card cardMetadata
-	if json.Unmarshal(metadata, &card) != nil || !card.closedByTask() {
-		return
-	}
-	m.refuse(ctx, func(c *permissionCall) bool { return c.cardID == cardID })
+// HoldsCard reports whether a request or a question here still waits on a card.
+func (m *Manager) HoldsCard(cardID int64) bool {
+	return m.cardHeld(cardID) || slices.ContainsFunc(m.all(), func(srv *WorkspaceServer) bool {
+		return len(srv.questionsWhere(func(q askedQuestion) bool { return q.cardID == cardID })) > 0
+	})
 }
 
-// RefuseTaskRequests refuses every request that waits on a task, as the task
-// was deleted.
+// RefuseCardRequest refuses the request, or cancels the question, that waits on
+// a card, when the card, by its metadata, was closed because its task was. On
+// whichever server here holds it: a moved task leaves what it waits on with the
+// server that was asked.
+func (m *Manager) RefuseCardRequest(ctx context.Context, cardID int64, metadata []byte) {
+	var card cardMetadata
+	if json.Unmarshal(metadata, &card) != nil {
+		return
+	}
+	switch {
+	case card.Type == messageTypeElicitation && card.TaskClosed != "":
+		m.cancelQuestions(func(q askedQuestion) bool { return q.cardID == cardID })
+	case card.closedByTask():
+		m.refuse(ctx, func(c *permissionCall) bool { return c.cardID == cardID })
+	}
+}
+
+// RefuseTaskRequests refuses every request, and cancels every question, that
+// waits on a task, as the task was deleted.
 func (m *Manager) RefuseTaskRequests(ctx context.Context, taskID int64) {
+	m.cancelQuestions(func(q askedQuestion) bool { return q.taskID == taskID })
 	m.refuse(ctx, func(c *permissionCall) bool { return c.taskID == taskID })
 }
 
-// refuse refuses the calls that which picks. The servers are read first: a
-// refusal reaches the agent, which may take long.
-func (m *Manager) refuse(ctx context.Context, which func(*permissionCall) bool) {
+// all is the servers here. Read before they are told anything: what they tell
+// an agent may take long.
+func (m *Manager) all() []*WorkspaceServer {
 	m.mu.RLock()
+	defer m.mu.RUnlock()
 	servers := make([]*WorkspaceServer, 0, len(m.servers))
 	for _, srv := range m.servers {
 		if srv != nil {
 			servers = append(servers, srv)
 		}
 	}
-	m.mu.RUnlock()
-	for _, srv := range servers {
+	return servers
+}
+
+// refuse refuses the calls that which picks.
+func (m *Manager) refuse(ctx context.Context, which func(*permissionCall) bool) {
+	for _, srv := range m.all() {
 		for _, call := range srv.callsWhere(which) {
 			srv.refuseIfOpen(ctx, call)
+		}
+	}
+}
+
+// cancelQuestions answers "cancel" to the waiting questions that which picks.
+func (m *Manager) cancelQuestions(which func(askedQuestion) bool) {
+	for _, srv := range m.all() {
+		for _, requestID := range srv.questionsWhere(which) {
+			// An error is a question answered or given up meanwhile.
+			_ = srv.RespondToElicitation(requestID, "cancel", nil)
 		}
 	}
 }

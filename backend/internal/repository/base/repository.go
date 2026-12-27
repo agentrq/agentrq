@@ -1733,7 +1733,7 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 			return nil
 		}
 		if isFinished(res.Status) {
-			if res.ClosedCards, err = closePermissionCards(tx, res.ID, res.Status); err != nil {
+			if res.ClosedCards, err = closeWaitingCards(tx, res.ID, res.Status); err != nil {
 				return err
 			}
 		}

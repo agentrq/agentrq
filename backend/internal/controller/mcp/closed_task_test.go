@@ -52,7 +52,11 @@ func (c *closing) close(task int64, status string) (metadata []byte) {
 		if md["status"] != "pending" && md["heldForAgent"] != true {
 			continue
 		}
-		maps.Copy(md, map[string]any{"status": "deny", "taskClosed": status})
+		closedAs := "deny"
+		if md["type"] == messageTypeElicitation {
+			closedAs = "cancel"
+		}
+		maps.Copy(md, map[string]any{"status": closedAs, "taskClosed": status})
 		metadata, _ = json.Marshal(md)
 		c.msgs[task][i].MetadataJSON = metadata
 	}

@@ -105,6 +105,14 @@ not the status, before handing one out. A
 request asked after that is still put to the person: a session's task is partly
 a guess, and agents go on working after completing one.
 
+**Waiting questions close the same way**, as `cancel` with `taskClosed`, and the
+waiting `elicit` is answered then. An answer written after that is not used: read
+`taskClosed`, not the status, as `askOnCard` and `TakenQuestion` do. A site
+tool's approval is such a question, so a late "allow" would run the tool.
+
+**A bare rejection over REST tells the agent nothing** (`respondToTask`): a
+stale board's Deny would otherwise start a native agent on the rejected task.
+
 A POST whose call is still unanswered sends an SSE comment every 25 s. Keep
 it: `elicit` waits up to an hour, and a silent connection is dropped by Bun's
 fetch (Claude Code) at five minutes and by proxies sooner. A call that named a

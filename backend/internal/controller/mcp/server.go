@@ -211,6 +211,7 @@ type WorkspaceServer struct {
 	streamTokens      map[string]string // sessionID -> the token its stream presented
 	elicitationsMu    sync.Mutex
 	elicitations      map[string]chan elicitationResponse // requestID -> channel the waiting elicit tool call blocks on
+	questions         map[string]askedQuestion            // where each one's card is, once it has one
 	metadataMu        sync.RWMutex
 	icon              string
 	name              string
@@ -2105,6 +2106,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	defer func() {
 		ps.elicitationsMu.Lock()
 		delete(ps.elicitations, requestID)
+		delete(ps.questions, requestID)
 		ps.elicitationsMu.Unlock()
 	}()
 
@@ -2124,6 +2126,12 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 		ps.emitA2UI(ctx, entity.ActionA2UIElicit, msgID)
 		ps.emitA2UIComponents(ctx, metadata, msgID)
 	}
+	ps.placeQuestion(requestID, taskID, msgID)
+	// Its task may have closed as the card was posted, or found: that close
+	// found no question waiting here.
+	if ps.closedWith(ctx, taskID, msgID) {
+		return elicitationResponse{Action: "cancel"}, nil
+	}
 
 	select {
 	case resp := <-ch:
@@ -2139,6 +2147,12 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 				metaUpdate[messageMetadataHeld] = true
 			}
 			ps.patchMessage(context.Background(), taskID, msgID, metaUpdate)
+			// Read after the write: the card says its task closed only if that
+			// was before the answer, which is then not used.
+			if resp.Action != "cancel" && ps.closedWith(context.Background(), taskID, msgID) {
+				ps.closeQuestion(taskID, msgID, "cancel")
+				return elicitationResponse{Action: "cancel"}, nil
+			}
 		}
 		return resp, nil
 	case <-time.After(timeout):
