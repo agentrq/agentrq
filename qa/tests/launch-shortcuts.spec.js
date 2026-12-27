@@ -28,7 +28,7 @@ test('the New task shortcut asks which workspace', async ({ page, workspace }) =
 })
 
 test('broken on purpose: this title is not the page\'s', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/events')
   await expect(page).toHaveTitle('No such title')
 })
 
