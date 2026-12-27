@@ -7,6 +7,7 @@ package log
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -67,40 +68,45 @@ func TestHeaders(t *testing.T) {
 	}
 }
 
+// Only what is known to hold no secret is shown: the routes' own words, and an
+// id where a route has one.
 func TestPath(t *testing.T) {
-	const id = "00000000003"
+	const id, att = "00000000001", "00000000003"
+	file := "w-" + id + "/" + id + "/" + att
 	for in, want := range map[string]string{
-		"/storage/artifacts/w-a/b/c":                     "/storage/artifacts/" + Mark("w-a/b/c"),
-		"/storage/skills/u-a/b/c/":                       "/storage/skills/" + Mark("u-a/b/c"),
-		"/x/Storage/artifacts/w-a/b/c":                   "/x/Storage/artifacts/" + Mark("w-a/b/c"),
-		"/storage/c":                                     "/storage/c",
-		"/storage/w-00000000001":                         "/storage/" + Mark("w-00000000001"),
-		"/storage/other/b/c":                             "/storage/" + Mark("other/b/c"),
-		"/x/w-00000000001/00000000002/" + id:             "/x/" + Mark("w-00000000001/00000000002/"+id),
-		"/x/w-00000000001/0000":                          "/x/" + Mark("w-00000000001/0000"),
-		"/api/v1/workspaces/w/tasks/t/attachments/a":     "/api/v1/workspaces/w/tasks/t/attachments/" + Mark("a"),
-		"/api/v1/workspaces/w/tasks/t/Attachments/a/":    "/api/v1/workspaces/w/tasks/t/Attachments/" + Mark("a") + "/",
-		"/api/v1/pano/d/attachments":                     "/api/v1/pano/d/attachments",
-		"/api/v1/pano/d/files/" + id:                     "/api/v1/pano/d/files/" + Mark(id),
-		"/api/v1/skills/s/files/notes.md":                "/api/v1/skills/s/files/notes.md",
-		"/api/v1/hooks/in/" + id:                         "/api/v1/hooks/in/" + id,
-		"/api/v1/hooks/in/" + id + "/kept-out/more":      "/api/v1/hooks/in/" + id + "/" + Mark("kept-out/more"),
-		"/invite/" + strings.Repeat("k", 32):             "/invite/" + Mark(strings.Repeat("k", 32)),
-		"/mcp/eyJhbGci.e30.c2ln":                         "/mcp/" + Mark("eyJhbGci.e30.c2ln"),
-		"/api/v1/workspaces":                             "/api/v1/workspaces",
-		"/assets/TaskDetailView-and-friends-Bx3k9dAb.js": "/assets/TaskDetailView-and-friends-Bx3k9dAb.js",
-		"/.well-known/oauth-protected-resource/mcp":      "/.well-known/oauth-protected-resource/mcp",
+		"/api/v1/workspaces/" + id + "/tasks/" + id:         "/api/v1/workspaces/" + id + "/tasks/" + id,
+		"/api/v1/workspaces/7/":                             "/api/v1/workspaces/7/",
+		"/api/v1/workspaces/" + id + "/" + att:              "/api/v1/workspaces/" + id + "/*",
+		"/api/v1/tasks/" + id + "/attachments/" + att:       "/api/v1/tasks/" + id + "/attachments/" + Mark(att),
+		"/api/v1/tasks/" + id + "/Attachments/" + att + "/": "/api/v1/tasks/" + id + "/Attachments/" + Mark(att) + "/",
+		"/api/v1/pano/" + id + "/files/" + att:              "/api/v1/pano/" + id + "/files/" + Mark(att),
+		"/api/v1/pano/" + id + "/attachments":               "/api/v1/pano/" + id + "/attachments",
+		"/api/v1/skills/a-name/files/notes.md":              "/api/v1/skills/*/files/*",
+		"/api/v1/hooks/in/" + id:                            "/api/v1/hooks/in/" + id,
+		"/api/v1/hooks/in/" + id + "/abcd1234":              "/api/v1/hooks/in/" + id + "/*",
+		"/storage/artifacts/" + file:                        "/storage/artifacts/" + Mark(file),
+		"/storage/skills/u-a/b/c/":                          "/storage/skills/" + Mark("u-a/b/c"),
+		"/x/Storage/artifacts/" + file:                      "/*/Storage/artifacts/" + Mark(file),
+		"/storage/artifacts/0123456789ab":                   "/storage/artifacts/0123456789ab",
+		"/storage/other/b/c":                                "/storage/" + Mark("other/b/c"),
+		"/storage/c":                                        "/storage/" + Mark("c"),
+		"/x/" + file:                                        "/*/*/*/*",
+		"/api/v1/invite/kepttoken12":                        "/api/v1/*/*",
+		"/mcp/kept-token":                                   "/mcp/*",
+		"/mcp/eyJhbGci.e30.c2ln":                            "/mcp/*",
+		"/assets/TaskDetailView-and-friends-Bx3k9dAb.js":    "/assets/TaskDetailView-and-friends-Bx3k9dAb.js",
+		"/assets/kept-token":                                "/assets/*",
+		"/.well-known/oauth-protected-resource/mcp":         "/.well-known/oauth-protected-resource/mcp",
 		"": "",
 
-		// Not plain: only the route's words are left.
-		"/storage/artifacts/x/../w-a/b/c":   "/storage/artifacts/*/../*/*/*",
-		"/x/./storage/artifacts/w-a/b/c":    "/*/./storage/artifacts/*/*/*",
-		"//Storage//artifacts/w-a/b//c/":    "//Storage//artifacts/*/*//*/",
+		// Not written plainly: only the routes' words are left.
+		"/storage/artifacts/x/../" + file:   "/storage/artifacts/*/../*/*/*",
+		"/api/v1/x/./workspaces/" + id:      "/api/v1/*/./workspaces/*",
+		"//storage//artifacts//kept/":       "//storage//artifacts//*/",
 		"/storage%2Fartifacts%2Fw-a%2Fb":    "/*",
 		"/storage/artifacts/w-a%252Fb":      "/storage/artifacts/*",
 		"/mcp/workspace?token=kept-out":     "/mcp/*",
-		"/hooks/in/" + id + "&token=secret": "/hooks/in/*",
-		"/api;token=kept-out":               "/*",
+		"/api/v1/workspaces;token=kept-out": "/api/v1/*",
 		`/storage\artifacts\w-a`:            "/*",
 		"*":                                 "*",
 	} {
@@ -110,24 +116,63 @@ func TestPath(t *testing.T) {
 	}
 }
 
+func TestAddRoutes(t *testing.T) {
+	const path = "/api/v1/gadgets/:id/levers/*"
+	if got := Path("/api/v1/gadgets/7/levers"); got != "/api/v1/*/*/*" {
+		t.Errorf("before: %q", got)
+	}
+	AddRoutes(path)
+	if got := Path("/api/v1/gadgets/7/levers/kept"); got != "/api/v1/gadgets/7/levers/*" {
+		t.Errorf("after: %q", got)
+	}
+}
+
+func TestPanic(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want string
+	}{
+		{"asking /mcp?a=kept&b=kept", "asking /mcp?a=*&b=*"},
+		{errors.New("no such member"), "no such member"},
+		{struct {
+			URL    string
+			secret string
+		}{"/mcp?a=kept&b=kept", "kept"}, `{"URL":"/mcp?a=*&b=*"}`},
+		{func() {}, "func()"},
+	} {
+		if got := Panic(c.v); got != c.want {
+			t.Errorf("Panic(%T) = %q, want %q", c.v, got, c.want)
+		}
+	}
+}
+
 func TestScrub(t *testing.T) {
 	for in, want := range map[string]string{
-		`Get "https://u:p@host/x?state=kept&code=out": EOF`: `Get "https://*@host/x?state=*&code=*": EOF`,
+		"cannot open password=se&kept user=a":               "cannot open password=* user=a",
+		`parse "postgres://me:p@kept@host/db": bad`:         `parse "postgres://*@host/*": bad`,
+		`parse "postgres://me@x.io:p/kept@host": bad`:       `parse "postgres://*@host": bad`,
+		"no /%73torage/artifacts/kept/out":                  "no /*/artifacts/*/*",
+		"no /invite/kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk":    "no /*/*",
+		"no /mcp/eyJhbGci.e30.c2ln":                         "no /mcp/*",
+		"no /x/../invite/kept":                              "no /*/../*/*",
+		"Get https://host/invite/kept-token: EOF":           "Get https://host/*/*: EOF",
+		"open /var/lib/agentrq/a.db: busy":                  "open /var/lib/agentrq/a.db: busy",
+		`Get "https://u:p@host/x?state=kept&code=out": EOF`: `Get "https://*@host/*?state=*&code=*": EOF`,
 		"parse /mcp?token=kept-out: bad":                    "parse /mcp?token=*: bad",
 		"open /data/storage/artifacts/abc/def: denied":      "open /data/storage/artifacts/" + Mark("abc/def") + ": denied",
-		"GET /Storage/skills/a%2Fb, refused":                "GET /Storage/skills/*, refused",
+		"GET /Storage/skills/a%2Fb, refused":                "GET /Storage/skills/" + Mark("a%2Fb") + ", refused",
 		"Cannot GET //storage//artifacts//kept//out":        "Cannot GET //storage//artifacts//*//*",
 		"bad /storage%2Fartifacts%2Fkept%2Fout: refused":    "bad /*: refused",
 		"bad %2Fstorage%2Fartifacts%2Fkept":                 "bad *",
 		"no /api/v1/workspaces/1/tasks/2/attachments/3.":    "no /api/v1/workspaces/1/tasks/2/attachments/" + Mark("3") + ".",
 		"no /api/v1/pano/1/files/3 here":                    "no /api/v1/pano/1/files/" + Mark("3") + " here",
-		"POST /api/v1/hooks/in/1/kept-out: 404":             "POST /api/v1/hooks/in/1/" + Mark("kept-out") + ": 404",
+		"POST /api/v1/hooks/in/1/kept-out: 404":             "POST /api/v1/hooks/in/1/*: 404",
 		"<https://host/storage/artifacts/abc/def>":          "<https://host/storage/artifacts/" + Mark("abc/def") + ">",
 		"[/storage/artifacts/abc/def]":                      "[/storage/artifacts/" + Mark("abc/def") + "]",
 		`parse "https://u:pa#ss@host": bad`:                 `parse "https://*@host": bad`,
 		`parse "https://u:p/a?s@host": bad`:                 `parse "https://*@host": bad`,
-		"dial https://host:8080/x: refused":                 "dial https://host:8080/x: refused",
-		`parse "postgres://u:pa ss@host/db": bad`:           `parse "postgres://*@host/db": bad`,
+		"dial https://host:8080/x: refused":                 "dial https://host:8080/*: refused",
+		`parse "postgres://u:pa ss@host/db": bad`:           `parse "postgres://*@host/*": bad`,
 		`parse "https://u:p a\"ss@host": bad`:               `parse "https://*@host": bad`,
 		"cannot open host=db password=kept user=a":          "cannot open host=db password=* user=a",
 		"cannot open password='kept out' user=a":            "cannot open password=* user=a",

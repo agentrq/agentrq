@@ -158,7 +158,7 @@ func TestReportPanics(t *testing.T) {
 		}()
 	}
 	events := transport.Events()
-	if len(events) != 1 || events[0].Message != "boom" || events[0].Request == nil || !strings.HasSuffix(events[0].Request.URL, "/boom") {
+	if len(events) != 1 || events[0].Message != "boom" || events[0].Request == nil || !strings.HasSuffix(events[0].Request.URL, "/*") {
 		t.Fatalf("events = %+v", events)
 	}
 }

@@ -375,12 +375,32 @@ func TestNewUsesTheRealClockAndTimings(t *testing.T) {
 	}
 }
 
+// slowLog is a log that is slow to write to, so a reader that does not wait
+// for the line reads none.
+type slowLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *slowLog) Write(p []byte) (int, error) {
+	time.Sleep(50 * time.Millisecond)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *slowLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
 // A registry's address may hold a secret anywhere in its path, so the line
 // about a failed fetch names its host only.
 func TestAFailedFetchLogsTheRegistrysHostOnly(t *testing.T) {
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
-	var log bytes.Buffer
+	var log slowLog
 	old := zlog.Logger
 	t.Cleanup(func() { zlog.Logger = old })
 	zlog.Logger = zerolog.New(&log)

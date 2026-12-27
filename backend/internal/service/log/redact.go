@@ -5,13 +5,17 @@
 package log
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog"
 )
@@ -48,25 +52,25 @@ var loggedHeaders = map[string]bool{
 var fileKey = regexp.MustCompile(`w-[0-9A-Za-z]{11}/[0-9A-Za-z]{11}/[0-9A-Za-z]{11}` +
 	`|u-[0-9A-Za-z]{11}/(?:skill|pano)-[0-9A-Za-z]{11}/[0-9A-Za-z]{11}`)
 
-// addressPath is the path of an address in a text, after its scheme and host
-// if it has them: from its first slash, however written, to what ends it.
+// An address in a text is its path, after the scheme and host if it has them.
 var addressPath = regexp.MustCompile(`((?:[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s"'<>]*)?)((?:/|%(?:25)*2[Ff])[^\s"'<>?#\\]*[^\s"'<>?#\\:;,.)\]}])`)
 
-// secretRoute is what a path that carries a secret names.
-var secretRoute = regexp.MustCompile(`(?i)storage|attachments|pano|hooks`)
+// serverPath starts a path of the server's own, so one without it, and with
+// nothing encoded or relative, is taken for a file's on disk.
+var serverPath = regexp.MustCompile(`(?i)^/+(?:api|mcp|storage|hooks|oauth2|invite|\.well-known)(?:/|$)`)
+
+// storageLink is a public file link, or a stored file's path, in a text.
+var storageLink = regexp.MustCompile(`(?i)(/storage/(?:artifacts|skills)/)([^\s"'?#]*[^\s"'?#:;,.)\]}>\\])`)
 
 // queryValue is a query parameter in a text: its name, then its value.
 var queryValue = regexp.MustCompile(`([?&][A-Za-z0-9_.%\[\]-]+=)[^&\s"'#<>]*[^&\s"'#<>:;,.)]`)
 
 // userInfo is the user and password of an address in a text. A password may
 // hold anything, as one that keeps the address from being read is quoted.
-var userInfo = regexp.MustCompile(`://(?:[^/\s"'?#@]+@|[^/\s"'?#@:]*:(?:\\.|[^"\\\n])*@)`)
+var userInfo = regexp.MustCompile(`://(?:[^/\s"'?#:]*:(?:\\.|[^"\\\n])*@|[^/\s"'?#]+@)`)
 
 // password is the password of a connection string written as name=value.
-var password = regexp.MustCompile(`(?i)\b(password=)(?:'[^']*'|[^\s'"&]+)`)
-
-// staticFile ends the name of one of the web app's files, however long.
-var staticFile = regexp.MustCompile(`\.(?:css|ico|jpe?g|js|json|map|md|png|svg|webp|woff2?)$`)
+var password = regexp.MustCompile(`(?i)\b(password=)(?:'(?:\\.|[^'\\\n])*'|[^\s'"]+)`)
 
 // An error names the file it failed on, in any line that holds one.
 func init() {
@@ -86,14 +90,48 @@ func Scrub(s string) string {
 	s = userInfo.ReplaceAllString(s, "://*@")
 	s = queryValue.ReplaceAllString(s, "${1}*")
 	s = password.ReplaceAllString(s, "${1}*")
-	s = addressPath.ReplaceAllStringFunc(s, func(address string) string {
+	s = storageLink.ReplaceAllStringFunc(s, func(link string) string {
+		m := storageLink.FindStringSubmatch(link)
+		return m[1] + Mark(m[2])
+	})
+	s = fileKey.ReplaceAllStringFunc(s, Mark)
+	return addressPath.ReplaceAllStringFunc(s, func(address string) string {
 		m := addressPath.FindStringSubmatch(address)
-		if !secretRoute.MatchString(m[2]) {
+		if m[1] == "" && !ours(m[2]) {
 			return address
 		}
 		return m[1] + Path(m[2])
 	})
-	return fileKey.ReplaceAllStringFunc(s, Mark)
+}
+
+// ours reports whether a path in a text is an address's rather than a file's.
+func ours(p string) bool {
+	for range 3 {
+		decoded, err := url.PathUnescape(p)
+		if err != nil || decoded == p {
+			break
+		}
+		if p = decoded; serverPath.MatchString(p) {
+			return true
+		}
+	}
+	return serverPath.MatchString(p) || strings.Contains(p, "%") || strings.Contains(p, "/..")
+}
+
+// Panic is what a log may hold of a recovered value: an error's or a string's
+// text, else only what the value exports.
+func Panic(v any) string {
+	switch v.(type) {
+	case error, string:
+		return Scrub(fmt.Sprint(v))
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false) // an "&" left as it is, for Scrub to see
+	if err := enc.Encode(v); err != nil {
+		return fmt.Sprintf("%T", v)
+	}
+	return Scrub(strings.TrimSpace(out.String()))
 }
 
 // Mark is how a log names a value it does not hold: the start of its SHA-256.
@@ -127,61 +165,70 @@ func Headers(ev *zerolog.Event, h http.Header) *zerolog.Event {
 // plainSegment is a path segment written as a route's or an id's is.
 var plainSegment = regexp.MustCompile(`^[A-Za-z0-9._~-]*$`)
 
-// keyStart is the first part of a stored file's key.
-var keyStart = regexp.MustCompile(`^[wu]-[0-9A-Za-z]{11}$`)
+// id is what a route takes for an id: one of the server's, a number or a mark.
+var id = regexp.MustCompile(`^(?:[0-9A-Za-z]{11}|[0-9]{1,20}|[0-9a-f]{12})$`)
 
-// tokenLength is how long a path segment is before it is taken for a token;
-// an id is far shorter.
-const tokenLength = 32
+// mark is what Mark answers.
+var mark = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
-// routeWords are what a path that is not plain may still show. One missing
-// here is hidden too.
-var routeWords = words(".well-known acp admin api artifacts attachments auth authorize browser " +
-	"callback commands connect daemon events files hooks in interactions invitations login " +
-	"logout mcp oauth oauth-authorization-server oauth-protected-resource oauth2 " +
-	"openid-configuration pano register sessions skills slack storage tasks teams terminal " +
-	"token v1 workspace workspaces")
+// assetFile ends the name of one of the web app's files.
+var assetFile = regexp.MustCompile(`\.(?:css|ico|jpe?g|js|json|map|png|svg|webp|woff2?)$`)
 
-func words(list string) map[string]bool {
-	set := map[string]bool{}
-	for _, w := range strings.Fields(list) {
-		set[w] = true
-	}
-	return set
+// routeWords are the fixed words of the routes, in lower case: here those the
+// router does not list, the rest told by AddRoutes.
+var routeWords sync.Map
+
+func init() {
+	AddRoutes("/.well-known/oauth-authorization-server/openid-configuration/oauth-protected-resource/openai-apps-challenge",
+		"/api/v1/mcp/oauth2/authorize/token/register/userinfo/workspace/workspaces/tasks/events/stream",
+		"/daemon/connect/sessions/terminal/browser/acp/hooks/in/healthz/readyz",
+		"/storage/artifacts/skills/attachments/files/pano/assets")
 }
 
-// Path is a request path, as sent or as read, as a log may hold it: what
-// carries a secret is marked, and a path not written plainly keeps only its
-// route words.
-func Path(p string) string {
-	seg := strings.Split(p, "/")
-	if !plain(seg) {
-		for i, s := range seg {
-			if s != "" && s != "." && s != ".." && !routeWords[strings.ToLower(s)] {
-				seg[i] = "*"
+// AddRoutes tells Path the fixed words of routes, so it shows them.
+func AddRoutes(paths ...string) {
+	for _, p := range paths {
+		for _, s := range strings.Split(p, "/") {
+			if s != "" && !strings.ContainsAny(s, ":*{+") {
+				routeWords.Store(strings.ToLower(s), true)
 			}
 		}
-		return strings.Join(seg, "/")
 	}
+}
+
+func isRouteWord(s string) bool {
+	_, ok := routeWords.Load(strings.ToLower(s))
+	return ok
+}
+
+// Path is a request path, as sent or as read, as a log may hold it. It shows
+// only what is known to hold no secret: the routes' words, and an id after
+// one. A file link and an attachment's id are marked, to follow them by.
+func Path(p string) string {
+	seg := strings.Split(p, "/")
+	whole := plain(seg) // else what stands where cannot be told
 	pano := false
-	for i := 1; i < len(seg); i++ {
-		before := strings.ToLower(seg[i-1])
-		pano = pano || before == "pano"
+	// Whether the segment before is a route's word, and which.
+	before := ""
+	for i, s := range seg {
+		prev := before
+		before = ""
 		switch {
-		case seg[i] == "":
-		case before == "storage":
-			return joinPath(append(seg[:i], storedFile(seg[i:])...))
-		case keyStart.MatchString(seg[i]),
-			i >= 3 && strings.EqualFold(seg[i-3], "hooks") && strings.EqualFold(seg[i-2], "in"):
-			return joinPath(append(seg[:i], Mark(strings.Join(seg[i:], "/"))))
-		case before == "attachments",
-			before == "files" && pano,
-			len(seg[i]) >= tokenLength && !staticFile.MatchString(seg[i]),
-			strings.HasPrefix(seg[i], "eyJ"): // how a signed token starts
-			seg[i] = Mark(seg[i])
+		case s == "" || s == "." || s == "..":
+		case whole && prev == "storage":
+			return strings.Join(append(seg[:i], storedFile(seg[i:])...), "/")
+		case whole && (prev == "attachments" || prev == "files" && pano):
+			seg[i] = Mark(s)
+		case isRouteWord(s):
+			before = strings.ToLower(s)
+			pano = pano || before == "pano"
+		case whole && prev != "" && id.MatchString(s):
+		case whole && prev == "assets" && assetFile.MatchString(s):
+		default:
+			seg[i] = "*"
 		}
 	}
-	return joinPath(seg)
+	return strings.Join(seg, "/")
 }
 
 // plain reports whether a path, split at its slashes, is written as routes
@@ -201,19 +248,15 @@ func storedFile(seg []string) []string {
 	if seg[len(seg)-1] == "" {
 		seg = seg[:len(seg)-1]
 	}
-	known := routeWords[strings.ToLower(seg[0])]
-	switch {
-	case len(seg) > 1 && known:
-		return []string{seg[0], Mark(strings.Join(seg[1:], "/"))}
-	case len(seg) == 1 && (known || len(seg[0]) < 11):
-		return seg
+	var kind []string
+	if len(seg) > 1 && isRouteWord(seg[0]) {
+		kind, seg = seg[:1], seg[1:]
 	}
-	return []string{Mark(strings.Join(seg, "/"))}
-}
-
-// joinPath puts a plain path together, marking a file key still in it.
-func joinPath(seg []string) string {
-	return fileKey.ReplaceAllStringFunc(strings.Join(seg, "/"), Mark)
+	rest := strings.Join(seg, "/")
+	if !mark.MatchString(rest) {
+		rest = Mark(rest)
+	}
+	return append(kind, rest)
 }
 
 // URL is a request's URL as a log may hold it: its path as Path has it,

@@ -224,7 +224,7 @@ func AskAddOn[T any](ctx context.Context, wait time.Duration, ask func(ctx conte
 		var a answer
 		defer func() {
 			if r := recover(); r != nil {
-				zlog.Error().Str("panic", svclog.Scrub(fmt.Sprint(r))).Bytes("stack", debug.Stack()).Msg("an add-on panicked while the server asked it")
+				zlog.Error().Str("panic", svclog.Panic(r)).Bytes("stack", debug.Stack()).Msg("an add-on panicked while the server asked it")
 				a = answer{err: ErrUnavailable}
 			}
 			got <- a

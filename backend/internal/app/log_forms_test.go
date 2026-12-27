@@ -71,3 +71,17 @@ func TestTheLogMasksEveryFormOfAnAddress(t *testing.T) {
 		})
 	}
 }
+
+// The words of a registered route are no secret: a line still names it.
+func TestTheLogNamesTheRoute(t *testing.T) {
+	log := captureLog(t)
+	a := newTestApp(t, func(cfg *Config) { cfg.InTest = true }, keepingAccounts(t))
+
+	const path = "/api/v1/hooks/registrations/00000000001/deliveries/00000000002/replay"
+	asRequest(a, http.MethodPost, path, "", nil)
+
+	// The router's line and Fiber's.
+	if out := log.String(); strings.Count(out, `"path":"`+path+`"`) != 2 {
+		t.Errorf("the log does not name the route:\n%s", out)
+	}
+}
