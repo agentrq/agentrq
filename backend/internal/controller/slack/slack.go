@@ -1032,6 +1032,11 @@ func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdi
 		// What became of it stays.
 		if note = settledLabel(card); note == "" {
 			note = "⚠️ This permission request has expired (agent was restarted)."
+			if card == nil {
+				if _, err := c.repo.SystemGetTask(ctx, v.TaskID); errors.Is(err, base.ErrNotFound) {
+					note = taskGone
+				}
+			}
 		}
 	}
 	return slacksvc.BuildResultBlocks(note)
