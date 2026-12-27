@@ -464,7 +464,11 @@ type Repository interface {
 	GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error)
 
 	// Slack integration
-	UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error
+	// ReplaceSlackWorkspaceLink writes link over old, the link as it was read:
+	// ErrNotFound when that one is no longer there, so that one disconnected or
+	// changed meanwhile is never written back. A new team or channel is claimed
+	// as ClaimSlackWorkspaceLink claims it, and false is one taken.
+	ReplaceSlackWorkspaceLink(ctx context.Context, link, old model.SlackWorkspaceLink) (bool, error)
 	SetSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) error
 	// SetSlackWorkspaceTeam gives a link saved without its team or its
 	// organisation both, and leaves any other as it is, one that has another
@@ -2986,10 +2990,6 @@ func (r *repository) UpdateUser(ctx context.Context, u model.User) (model.User, 
 
 // ── Slack Integration ─────────────────────────────────────────────────────────
 
-func (r *repository) UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error {
-	return r.conn(ctx).Save(&link).Error
-}
-
 // SetSlackWorkspaceChannel changes the channel of a workspace's link and
 // leaves its token alone; ErrNotFound when the link is gone.
 func (r *repository) SetSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) error {
@@ -3068,6 +3068,28 @@ func (r *repository) claimSlackChannel(ctx context.Context, claim func(tx *gorm.
 		return err
 	})
 	return claimed && err == nil, err
+}
+
+func (r *repository) ReplaceSlackWorkspaceLink(ctx context.Context, link, old model.SlackWorkspaceLink) (bool, error) {
+	claims := link.TeamID != old.TeamID || link.SlackChannelID != old.SlackChannelID
+	return r.claimSlackChannel(ctx, func(tx *gorm.DB) (bool, error) {
+		if claims {
+			if taken, err := slackChannelTaken(tx, link, false); taken || err != nil {
+				return false, err
+			}
+		}
+		res := tx.Model(&model.SlackWorkspaceLink{}).
+			Where("workspace_id = ? AND access_token = ? AND slack_channel_id = ?", old.WorkspaceID, old.AccessToken, old.SlackChannelID).
+			Updates(map[string]any{
+				"access_token": link.AccessToken, "token_nonce": link.TokenNonce, "team_id": link.TeamID,
+				"enterprise_id": link.EnterpriseID, "bot_user_id": link.BotUserID, "slack_channel_id": link.SlackChannelID,
+				"slack_channel_name": link.SlackChannelName, "auto_created": link.AutoCreated,
+			})
+		if res.Error == nil && res.RowsAffected == 0 {
+			return false, ErrNotFound
+		}
+		return true, res.Error
+	})
 }
 
 // slackChannelTaken reports whether another account has link's channel; with
@@ -3166,7 +3188,8 @@ func (r *repository) UpdateSlackTaskThreadWorkspaceID(ctx context.Context, taskI
 
 func (r *repository) ClaimSlackFilesNotice(ctx context.Context, taskID int64) (bool, error) {
 	res := r.conn(ctx).Model(&model.SlackTaskThread{}).Where("task_id = ? AND files_notice_sent = ?", taskID, false).Update("files_notice_sent", true)
-	return res.RowsAffected == 1, res.Error
+	// A row counted by a write that did not commit is nobody's claim.
+	return res.RowsAffected == 1 && res.Error == nil, res.Error
 }
 
 func (r *repository) ReleaseSlackFilesNotice(ctx context.Context, taskID int64) error {

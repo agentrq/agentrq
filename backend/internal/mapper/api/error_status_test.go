@@ -47,6 +47,7 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"Slack refuses", fmt.Errorf("%w: invalid_code", entity.ErrSlackConnectFailed), http.StatusBadGateway, entity.ErrSlackConnectFailed.Error()},
 		{"Slack channel taken", entity.ErrSlackChannelTaken, http.StatusConflict, entity.ErrSlackChannelTaken.Error()},
 		{"Slack added to another team", fmt.Errorf("%w: channel_not_found", entity.ErrSlackConnectOtherTeam), http.StatusConflict, entity.ErrSlackConnectOtherTeam.Error()},
+		{"Slack added with another bot", fmt.Errorf("%w: channel_not_found", entity.ErrSlackConnectOtherBot), http.StatusConflict, entity.ErrSlackConnectOtherBot.Error()},
 		{"Slack not authorized", entity.ErrSlackNotAuthorized, http.StatusConflict, entity.ErrSlackNotAuthorized.Error()},
 		// The cause is the storage's own, and stays in the log.
 		{"files not copied", fmt.Errorf("%w: %w", entity.ErrFilesNotCopied, errors.New("s3: access denied")), http.StatusConflict, entity.ErrFilesNotCopied.Error()},

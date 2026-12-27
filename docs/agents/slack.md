@@ -13,6 +13,10 @@
   only when a file fails, say so once a thread, and keep everything else working.
 - **Connecting again never costs a working link**: refuse whatever the new bot
   cannot be shown to see, and end no token on refusal (one bot per team).
+  Save only over the link as read (`ReplaceSlackWorkspaceLink`): a plain save
+  brings back one disconnected while Slack answered.
+- **A notice Slack may have keeps its claim**: released on a refusal alone
+  (`IsRefusal`), or a lost answer posts it twice.
 - **An organisation-wide install has no team**: its link stores the
   organisation's id as `TeamID`, and requests carry both ids. Matching the
   team alone locks these installs out.
