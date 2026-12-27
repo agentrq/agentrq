@@ -836,7 +836,7 @@ func New(cfg Config) (*App, error) {
 			recovery.Go("syncing pano assignees", func() { livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event) })
 			recovery.Go("telling task listeners", func() { livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event) })
 			recovery.Go("answering for allow all", func() { allowWhenAllowAll(context.Background(), mcpManager, event) })
-			recovery.Go("refusing for a closed task", func() { refuseWhenTaskClosed(context.Background(), repo, mcpManager, event) })
+			recovery.Go("refusing for a closed task", func() { livestream.RefuseClosedTaskRequests(context.Background(), repo, mcpManager, event) })
 		}
 		zlog.Warn().Msg("[app] central SSE forwarder pubsub channel closed")
 	}()

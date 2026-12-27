@@ -34,11 +34,11 @@ type supervisorListens interface {
 // was closed or deleted.
 func crudInMemory(repo base.Repository, listens supervisorListens, servers interface {
 	outstandingAllower
-	closedTaskRefuser
+	livestream.RequestRefuser
 }) func(context.Context, entity.CRUDEvent) {
 	return func(ctx context.Context, event entity.CRUDEvent) {
 		livestream.NotifyTaskListeners(ctx, repo, listens, event)
 		allowWhenAllowAll(ctx, servers, event)
-		refuseWhenTaskClosed(ctx, repo, servers, event)
+		livestream.RefuseClosedTaskRequests(ctx, repo, servers, event)
 	}
 }
