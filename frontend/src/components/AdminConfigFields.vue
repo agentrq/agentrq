@@ -23,7 +23,7 @@
     </div>
     <template v-for="key in orderedKeys" :key="key">
       <SettingsCategory v-if="isGroup(fields[key])" class="mt-4 first:mt-0" data-test="config-group" :title="label(key)" :name="`${path}.${key}`" :help="help(key)">
-        <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" />
+        <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" @failed="emit('failed')" />
       </SettingsCategory>
 
       <SettingsCategory v-else-if="isList(key, fields[key])" class="mt-4 first:mt-0" data-test="config-list" :untitled="orderedKeys.length === 1 && !path.includes('.')" :title="list(key).label || label(key)" :name="`${path}.${key}`" :help="help(key)">
@@ -31,7 +31,7 @@
         <SettingsEntry v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item" :name="entryName(key, item) || `New ${list(key).noun}`"
           :note="item.id === entryName(key, item) ? '' : item.id" :open="opened.get(entryKey(item, i))" @update:open="opened.set(entryKey(item, i), $event)">
           <AdminConfigFields :fields="item" :original="storedEntry(original[key], item)" :path="`${path}.${key}.${i}`"
-            :renamed="renamed || isRenamed(item)" :order="Object.keys(list(key).fields ?? {})" />
+            :renamed="renamed || isRenamed(item)" :order="Object.keys(list(key).fields ?? {})" @failed="opened.set(entryKey(item, i), true)" />
           <button type="button" data-test="config-list-remove" @click="remove(key, i, $event)"
             :aria-label="`Remove ${list(key).noun} ${entryName(key, item) ?? ''}`.trim()" :class="QUIET_DANGER_BUTTON" class="mt-3">
             Remove {{ list(key).noun }}
@@ -167,6 +167,8 @@ const props = defineProps({
   // entry's; one it does not name comes after them. Empty for the server's.
   order: { type: Array, default: () => [] },
 })
+// An upload in these settings failed: the list entry they are in opens to show it.
+const emit = defineEmits(['failed'])
 
 // The setting the last save was refused for, { holder, field, message }.
 const refusal = inject('configRefusal', { value: null })
@@ -377,7 +379,8 @@ const opened = reactive(new Map())
 const within = (value, holder) => value !== null && typeof value === 'object' && (toRaw(value) === toRaw(holder) || Object.values(value).some((v) => within(v, holder)))
 
 // The entry with the setting a save was refused for opens, to show it.
-watch(refusal, (now) => {
+// Also when its block is shown again: one instance shows every tab's block.
+watch([refusal, () => props.fields], ([now]) => {
   if (!now) return
   for (const [key, value] of Object.entries(props.fields)) {
     if (isList(key, value)) value.forEach((item, i) => { if (within(item, now.holder)) opened.set(entryKey(item, i), true) })
@@ -439,6 +442,7 @@ async function upload(key, event) {
     uploadErrors[key] = err.message
   } finally {
     uploading.delete(key)
+    if (uploadErrors[key]) emit('failed')
   }
 }
 const inputId = (key) => `config-input-${props.path}.${key}`
