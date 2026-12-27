@@ -87,7 +87,7 @@ const props = defineProps({
   /** Offers Cancel, which puts back the license as stored. */
   cancellable: { type: Boolean, default: true },
 })
-const emit = defineEmits(['saved'])
+const emit = defineEmits(['saved', 'refused'])
 
 /** The editions, and what each allows and requires, in plain words. */
 const EDITIONS = [
@@ -201,6 +201,7 @@ async function save() {
     await loadStatus()
   } catch (err) {
     error.value = err.message
+    emit('refused', err.message)
   } finally {
     busy.value = false
   }

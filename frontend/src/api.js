@@ -2119,7 +2119,8 @@ export async function updateAdminConfiguration(key, value, reason, revision) {
     body: JSON.stringify({ value, reason: reason || undefined, revision })
   });
   if (res.status === 401) return null;
-  if (!res.ok) throw await responseError(res, 'Failed to save the config');
+  // The status tells a value the server refused from a save that failed.
+  if (!res.ok) throw Object.assign(await responseError(res, 'Failed to save the config'), { status: res.status });
   return res.json();
 }
 
