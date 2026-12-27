@@ -198,3 +198,24 @@ func TestAnAnswerWhoseRequestWasWithdrawn(t *testing.T) {
 		t.Fatalf("told of %q, want %q", rec.leftRequests, want)
 	}
 }
+
+// The arrival of a request's "cancelled" is not that of the answer to the next
+// one under its id.
+func TestACancelledRequestConfirmsNoAnswer(t *testing.T) {
+	rec, a, l := midTurn(t, agentOpts{})
+	request := `{"sessionId":"sess-1","toolCall":{"toolCallId":"c1","title":"ls"},"options":[{"optionId":"approved","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}`
+	a.request(5, methodRequestPermission, request)
+	asked := rec.permissionRequests(t, 1)[0]
+	a.request(6, methodRequestPermission, request)
+	a.answerTo(5)
+	asked.AnswerID = "answer:2"
+	if !l.DeliverVerdict(context.Background(), asked, "allow") {
+		t.Fatal("not delivered")
+	}
+	a.answerTo(6)
+	go func() { _, _, _ = a.ws.ReadMessage() }() // answers the ping that follows it
+	rec.wait(t, func() bool { return slices.Equal(rec.hasAnswer, []string{"answer:2"}) })
+	if l.DeliverVerdict(context.Background(), asked, "allow") {
+		t.Fatal("delivered twice")
+	}
+}

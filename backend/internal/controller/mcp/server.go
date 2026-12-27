@@ -162,6 +162,7 @@ type WorkspaceServer struct {
 	confirming           map[string]*confirming // by session id
 	pushing              map[int64]int          // the messages being written now, under confirmingMu
 	unheard              []*unheardVerdict      // answers the client may not have; guarded by confirmingMu
+	answers              atomic.Int64           // gives each answer to a native agent its id
 	handOverMu           sync.Mutex             // one hand-over at a time, or two would give a message twice
 	away                 map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
 	handOverAge          time.Duration          // handOverAge; set with waiting, as is the next

@@ -180,7 +180,14 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 		}
 		ps.endCall(call, callAnswered)
 		return call.p.RequestID, "deny"
-	case c.Status == "pending" && call.answer.Behavior == "":
+	case c.Status == "pending":
+		if call.answer.Behavior != "" {
+			if _, saved := ps.sayAnswer(ctx, call, true); saved {
+				given = call.answer.Behavior // a no, if its task was closed
+				break
+			}
+			defer func() { _ = ps.giveKept(context.WithoutCancel(ctx), call) }()
+		}
 		if p.ToolCallRowID != 0 {
 			call.row = p.ToolCallRowID
 		}
@@ -188,11 +195,6 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 		wait(call.p.RequestID)
 		recovery.Go("mcp: rechecking allow all", func() { ps.recheckAllowAll(context.WithoutCancel(ctx), call) })
 		return call.p.RequestID, ""
-	case c.Status == "pending":
-		given = call.answer.Behavior
-		if lost, saved := ps.sayAnswer(ctx, call, true); lost != "" || !saved {
-			given = "deny"
-		}
 	case !c.Held && !p.Answered, c.Status == "cancelled":
 		ps.endCall(call, callClosed)
 		return "", "" // the agent had that answer, or there was none

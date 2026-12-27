@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -31,6 +32,7 @@ const maxUnheardVerdicts = 100
 type unheardVerdict struct {
 	sessID         string // the MCP session, or the link
 	requestID      string
+	id             string // its own, for a native agent, which may use requestID again
 	taskID, cardID int64
 	row            int64           // its tool call's, 0 for none
 	call           *permissionCall // nil for the answer to a question
@@ -79,7 +81,11 @@ func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call 
 	link, native := ps.agentLink(sessID)
 	_, confirms := link.(confirmingLink)
 	var stream uint64
-	if !native {
+	p := call.p
+	if native {
+		v.id = "answer:" + strconv.FormatInt(ps.answers.Add(1), 10)
+		p.AnswerID = v.id
+	} else {
 		if v.sess == nil || !v.sess.Streaming() {
 			return false // nobody is there: the card goes on waiting
 		}
@@ -111,7 +117,7 @@ func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call 
 	if call.lost != "" {
 		behavior = "deny"
 	}
-	told = saved && ps.deliverVerdict(ctx, sessID, call.p, behavior)
+	told = saved && ps.deliverVerdict(ctx, sessID, p, behavior)
 	if told && !native && confirms {
 		ps.confirm(v.sess, sent{stream: stream, verdict: v})
 	}
@@ -268,9 +274,10 @@ func (ps *WorkspaceServer) askNow(ctx context.Context, v *unheardVerdict) (strin
 	}
 }
 
-// AgentHasAnswer records that a link's agent has the answer to its request.
-func (ps *WorkspaceServer) AgentHasAnswer(ctx context.Context, linkID, requestID string) {
-	if v := ps.unheardBy(linkID, requestID); v != nil {
+// AgentHasAnswer records that a link's agent has the answer to its request. id
+// is the answer's own, or the request's for the last answer to it.
+func (ps *WorkspaceServer) AgentHasAnswer(ctx context.Context, linkID, id string) {
+	if v := ps.unheardBy(linkID, id); v != nil {
 		ps.hears(ctx, v)
 	}
 }
@@ -290,11 +297,13 @@ func (ps *WorkspaceServer) AgentLeftRequest(ctx context.Context, linkID, request
 	ps.hears(ctx, v)
 }
 
-func (ps *WorkspaceServer) unheardBy(sessID, requestID string) *unheardVerdict {
+// unheardBy is the answer of a session's with that id, or the last one to the
+// request with it.
+func (ps *WorkspaceServer) unheardBy(sessID, id string) *unheardVerdict {
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	for _, v := range slices.Backward(ps.unheard) {
-		if v.sessID == sessID && v.requestID == requestID && !v.told {
+		if v.sessID == sessID && (v.id == id || v.requestID == id) && !v.told {
 			return v
 		}
 	}
@@ -405,9 +414,9 @@ func (ps *WorkspaceServer) unheardWhere(which func(*unheardVerdict) bool) (picke
 }
 
 // closedIn reports whether closing its task t, or a Stop, refused v: its card
-// says so, which another server may have written; and
-// where a rule allowed it without one, the task does. A request may be asked,
-// and allowed, on a task that was closed before it.
+// says so, which another server may have written; and where a rule
+// allowed it without one, the task does. A request may be asked, and allowed, on
+// a task that was closed before it.
 func (v *unheardVerdict) closedIn(t entity.Task) bool {
 	if v.cardID == 0 {
 		return isClosed(t)
