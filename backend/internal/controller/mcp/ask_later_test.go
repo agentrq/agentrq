@@ -6,9 +6,11 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -327,12 +329,27 @@ func TestAKeptRequestAskedAgainIsOneRequest(t *testing.T) {
 	}
 }
 
+// keptOnly has a request kept for d before it is refused.
+func keptOnly(t *testing.T, d time.Duration) {
+	was := keptFor
+	keptFor = d
+	t.Cleanup(func() { keptFor = was })
+}
+
+// retryNever has nothing tried again during the test, so that only the agent
+// asking again moves a kept request, and ends it with the test.
+func retryNever(t *testing.T, ps *WorkspaceServer) {
+	was := sayAgain
+	sayAgain = time.Hour
+	ps.done = make(chan struct{})
+	t.Cleanup(func() { ps.Close(); sayAgain = was })
+}
+
 // After about an hour the request is refused, and asked again it is kept and
 // tried again.
 func TestARequestKeptTooLongIsRefused(t *testing.T) {
-	was := sayAgain
-	sayAgain = 50 * time.Microsecond
-	t.Cleanup(func() { sayAgain = was })
+	retrySoon(t)
+	keptOnly(t, 100*time.Millisecond)
 	c := newCards(t)
 	link := attachLink(c.ps, "one")
 	away := databaseOf(c)
@@ -349,20 +366,20 @@ func TestARequestKeptTooLongIsRefused(t *testing.T) {
 // A request kept at the door is asked once its sender is admitted, dropped if
 // it is not, and refused after about an hour of no answer.
 func TestKeepPermissionRequest(t *testing.T) {
-	was := sayAgain
-	sayAgain = 50 * time.Microsecond
-	t.Cleanup(func() { sayAgain = was })
+	retrySoon(t)
+	keptOnly(t, 500*time.Millisecond)
 	ctx := context.Background()
 	body := permissionNotification("r1", "Bash")
 	for _, sender := range []string{"admitted", "not admitted", "never checked"} {
 		c := newCards(t)
 		namedSession(t, c.ps, "one")
 		link := attachLink(c.ps, "one")
-		var checks atomic.Int32
+		var checks, admitted atomic.Int32
 		admit := func(context.Context) (bool, error) {
 			if checks.Add(1) < 3 || sender == "never checked" {
 				return false, errNoDatabase
 			}
+			admitted.Add(1)
 			return sender == "admitted", nil
 		}
 		if !c.ps.KeepPermissionRequest(ctx, "one", body, admit) || !c.ps.KeepPermissionRequest(ctx, "one", body, admit) {
@@ -373,7 +390,7 @@ func TestKeepPermissionRequest(t *testing.T) {
 			case "admitted":
 				return c.asked(42) == 1
 			case "not admitted":
-				return len(callsNamed(c.ps, "r1")) == 0
+				return admitted.Load() > 0
 			}
 			return slices.Equal(verdictsOf(link), []string{"r1=deny"})
 		})
@@ -387,13 +404,22 @@ func TestKeepPermissionRequest(t *testing.T) {
 	}
 }
 
-// Only a permission request of a session connected here is kept, and one that
-// takes another's id replaces it as when it is asked.
+// Only a permission request of a session connected here is kept. One that takes
+// another's id has the old card answer nobody at once, and closes it once its
+// sender is admitted.
 func TestKeepPermissionRequestOnlyFromHere(t *testing.T) {
+	retrySoon(t)
 	ctx := context.Background()
 	c := newCards(t)
 	namedSession(t, c.ps, "one")
-	never := func(context.Context) (bool, error) { return false, errNoDatabase }
+	link := attachLink(c.ps, "one")
+	var back atomic.Bool
+	never := func(context.Context) (bool, error) {
+		if !back.Load() {
+			return false, errNoDatabase
+		}
+		return true, nil
+	}
 	for name, tc := range map[string]struct {
 		session string
 		body    []byte
@@ -411,7 +437,10 @@ func TestKeepPermissionRequestOnlyFromHere(t *testing.T) {
 	if !c.ps.KeepPermissionRequest(ctx, "one", permissionNotification("r1", "Write"), never) {
 		t.Fatal("not kept")
 	}
-	c.want(t, 42, "cancelled")
+	wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")))
+	wantSent(t, link)
+	back.Store(true)
+	eventually(t, "the new one is not asked", func() bool { return c.statuses(42) == "cancelled pending" })
 }
 
 // The thread may fail to be read where the task's row is: without it nobody
@@ -512,42 +541,483 @@ func TestAKeptRequestTheRulesAllowIsAllowedThoughItsTaskClosed(t *testing.T) {
 	eventually(t, "it is not allowed", func() bool { return slices.Equal(verdictsOf(link), []string{"1=allow"}) })
 }
 
-// A call dropped for its sender leaves nothing that says it waits for a person,
-// the row its agent's engine recorded included.
-func TestADroppedRequestsRowIsNotLeftPending(t *testing.T) {
-	c := newCards(t)
-	namedSession(t, c.ps, "one")
-	c.ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{ID: 42, Status: "ongoing"}, nil }
-	var row atomic.Value
+// rowWrites records what is written to tool call rows.
+func rowWrites(c *cards) func() string {
+	var mu sync.Mutex
+	var all []string
 	c.ps.updateToolCallStatus = func(_ context.Context, id int64, status, _ string) error {
-		row.Store(fmt.Sprintf("%d %s", id, status))
+		mu.Lock()
+		defer mu.Unlock()
+		all = append(all, fmt.Sprintf("%d %s", id, status))
 		return nil
 	}
-	p := bash("r1", "ls")
-	p.ToolCallRowID = 7
-	c.ps.relayFrom(context.Background(), "one", p, clientIdentity{}, func(context.Context) (bool, error) { return false, nil })
-	if row.Load() != "7 cancelled" || len(callsNamed(c.ps, "r1")) != 0 || c.asked(42) != 0 {
-		t.Errorf("row %v, %d calls, %d cards", row.Load(), len(callsNamed(c.ps, "r1")), c.asked(42))
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(all, ", ")
 	}
 }
 
-// A panic ends the retries: the request is refused, not left to wait for ever.
-func TestAKeptRequestWhoseRetryPanicsIsRefused(t *testing.T) {
+func recorded(p agentlink.PermissionRequest, row int64) agentlink.PermissionRequest {
+	p.ToolCallRowID = row
+	return p
+}
+
+// The row an agent's engine recorded for a request is its request's: nothing of
+// a dropped, withdrawn or replaced one goes on saying that it waits for a
+// person, and one whose agent is gone is left to whatever takes its turn over.
+func TestTheRecordedRowOfAKeptRequest(t *testing.T) {
+	retrySoon(t)
+	ctx := context.Background()
+	p := recorded(inTask(bash(nativeAsk, "ls"), 42), 7)
+	for name, tc := range map[string]struct {
+		end  func(c *cards)
+		want string
+	}{
+		"its sender may not": {want: "7 cancelled", end: func(c *cards) {
+			k := c.ps.arrived("acp1:a", p, clientIdentity{})
+			k.admit = func(context.Context) (bool, error) { return false, nil }
+			c.ps.tryKept(ctx, k)
+		}},
+		"it is withdrawn": {want: "7 cancelled", end: func(c *cards) {
+			c.ask("acp1:a", p)
+			c.ps.ClosePermissionRequest(ctx, nativeAsk)
+		}},
+		"another takes its id": {want: "7 cancelled", end: func(c *cards) {
+			c.ask("acp1:a", p)
+			c.ask("acp1:a", recorded(inTask(bash(nativeAsk, "make"), 42), 8))
+		}},
+		"its agent is gone": {want: "", end: func(c *cards) {
+			c.ask("acp1:a", p)
+			c.ps.DetachAgentLink(ctx, "acp1:a")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t)
+			attachLink(c.ps, "acp1:a")
+			writes := rowWrites(c)
+			databaseOf(c).Store(true)
+			tc.end(c)
+			time.Sleep(aWhile)
+			if got := writes(); got != tc.want {
+				t.Errorf("the rows were written %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A panic ends nothing silently: before there is a call the request is tried
+// again, and after it is refused.
+func TestAKeptRequestWhoseRetryPanics(t *testing.T) {
+	retrySoon(t)
+	for _, when := range []string{"before it is filed", "as it is asked"} {
+		c := newCards(t)
+		link := attachLink(c.ps, "one")
+		var back, panicked atomic.Bool
+		get, post := c.ps.getTask, c.ps.reply
+		c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+			if !back.Load() {
+				return entity.Task{}, errNoDatabase
+			}
+			if when == "before it is filed" && panicked.CompareAndSwap(false, true) {
+				panic("a retry")
+			}
+			return get(ctx, id)
+		}
+		c.ps.reply = func(ctx context.Context, chat, text string, a []entity.Attachment, md any) (int64, error) {
+			if when == "as it is asked" && panicked.CompareAndSwap(false, true) {
+				panic("a retry")
+			}
+			return post(ctx, chat, text, a, md)
+		}
+		c.ask("one", bash("1", "ls"))
+		back.Store(true)
+		eventually(t, when+": the request is left", func() bool {
+			if when == "before it is filed" {
+				return c.asked(42) == 1
+			}
+			return slices.Equal(verdictsOf(link), []string{"1=deny"})
+		})
+	}
+}
+
+// Asked again while nobody can check who asks, a request whose card waits, its
+// answer not yet delivered, gives that sender nothing.
+func TestASenderNotAdmittedGetsNoKeptAnswer(t *testing.T) {
+	retrySoon(t)
+	c := newCards(t)
+	namedSession(t, c.ps, "two")
+	other := attachLink(c.ps, "two")
+	c.ask("one", bash("1", "ls"))
+	if err := c.ps.SendPermissionVerdict(context.Background(), byID(42, "1", "allow")); !errors.Is(err, ErrVerdictHeld) {
+		t.Fatalf("the answer returned %v", err)
+	}
+	var checked atomic.Int32
+	body := []byte(`{"method":"notifications/claude/channel/permission_request","params":{"request_id":"1","tool_name":"Bash","description":"run","input_preview":"ls"}}`)
+	if !c.ps.KeepPermissionRequest(context.Background(), "two", body, func(context.Context) (bool, error) {
+		checked.Add(1)
+		return false, nil
+	}) {
+		t.Fatal("not kept")
+	}
+	eventually(t, "the sender is not checked", func() bool { return checked.Load() > 0 })
+	time.Sleep(aWhile)
+	wantSent(t, other)
+	if got := c.ps.askedBy("1"); got != "one" {
+		t.Errorf("the request waits on %q", got)
+	}
+}
+
+// Another server may change the rules while a request is kept: the ones stored
+// when it is asked decide.
+func TestAKeptRequestIsAskedUnderTheStoredRules(t *testing.T) {
+	retrySoon(t)
+	for _, stored := range []string{"", "Bash"} {
+		had := []string{"Bash"}
+		if stored != "" {
+			had = nil
+		}
+		c := newCards(t, had...)
+		link := attachLink(c.ps, "one")
+		var unread atomic.Bool
+		unread.Store(true)
+		c.ps.SetRules(func(context.Context) ([]string, error) {
+			if unread.Swap(false) {
+				return nil, errNoDatabase
+			}
+			return strings.Fields(stored), nil
+		})
+		away := databaseOf(c)
+		away.Store(true)
+		c.ask("one", bash("1", "ls"))
+		away.Store(false)
+		if stored == "" {
+			eventually(t, "nobody is asked", func() bool { return c.asked(42) == 1 })
+			time.Sleep(autoAllowDelay + aWhile)
+			wantSent(t, link)
+		} else {
+			eventually(t, "it is not allowed", func() bool { return slices.Equal(verdictsOf(link), []string{"1=allow"}) })
+		}
+	}
+}
+
+// A server removed, or given to another instance, leaves what it kept alone.
+func TestARemovedServerAsksNothingItKept(t *testing.T) {
+	retrySoon(t)
+	c := newCards(t)
+	c.ps.done = make(chan struct{})
+	link := attachLink(c.ps, "one")
+	away := databaseOf(c)
+	away.Store(true)
+	c.ask("one", bash("1", "ls"))
+	c.ps.Close()
+	away.Store(false)
+	time.Sleep(aWhile)
+	if c.asked(42) != 0 || c.said(42) != "" || c.rowStatuses() != "" {
+		t.Errorf("%d cards, %q said, rows %q", c.asked(42), c.said(42), c.rowStatuses())
+	}
+	wantSent(t, link)
+}
+
+// An agent that asks again before the next try goes through the same door: the
+// closings since it first asked count.
+func TestARequestRepeatedBeforeTheNextTryIsChecked(t *testing.T) {
+	c := newCards(t)
+	retryNever(t, c.ps)
+	link := attachLink(c.ps, "one")
+	var closed atomic.Bool
+	c.ps.SetClosings(func(context.Context, int64, time.Time) (int, error) {
+		if closed.Load() {
+			return 1, nil
+		}
+		return 0, nil
+	})
+	away := databaseOf(c)
+	away.Store(true)
+	c.ask("one", bash("1", "ls"))
+	away.Store(false)
+	closed.Store(true)
+	c.ask("one", bash("1", "ls"))
+	wantSent(t, link, "1=deny")
+	if c.asked(42) != 0 {
+		t.Errorf("%d cards", c.asked(42))
+	}
+}
+
+// The card it then posts waits for anybody who may answer it.
+func TestARequestRepeatedBeforeTheNextTryTakesAnyAnswer(t *testing.T) {
+	c := newCards(t)
+	retryNever(t, c.ps)
+	link := attachLink(c.ps, "one")
+	away := databaseOf(c)
+	away.Store(true)
+	c.ask("one", bash("1", "ls"))
+	away.Store(false)
+	c.ask("one", bash("1", "ls"))
+	if err := c.ps.SendPermissionVerdict(context.Background(), byExtension(42, "1", "allow", "guard")); err != nil {
+		t.Fatal(err)
+	}
+	wantSent(t, link, "1=allow")
+}
+
+// A task completed while the card was being written, before the write failed,
+// was completed after the request was asked.
+func TestAClosingDuringTheFailedWriteCounts(t *testing.T) {
 	retrySoon(t)
 	c := newCards(t)
 	link := attachLink(c.ps, "one")
-	var back, panicked atomic.Bool
-	get := c.ps.getTask
-	c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
-		if !back.Load() {
-			return entity.Task{}, errNoDatabase
+	var closedAt atomic.Value
+	closedAt.Store(time.Time{})
+	c.ps.SetClosings(func(_ context.Context, _ int64, since time.Time) (int, error) {
+		if closedAt.Load().(time.Time).After(since) {
+			return 1, nil
 		}
-		if panicked.CompareAndSwap(false, true) {
-			panic("a retry")
+		return 0, nil
+	})
+	post := c.ps.reply
+	var failed atomic.Bool
+	c.ps.reply = func(ctx context.Context, chat, text string, a []entity.Attachment, md any) (int64, error) {
+		if failed.Swap(true) {
+			return post(ctx, chat, text, a, md)
 		}
-		return get(ctx, id)
+		time.Sleep(time.Millisecond)
+		closedAt.Store(time.Now())
+		time.Sleep(time.Millisecond)
+		return 0, errNoDatabase
 	}
 	c.ask("one", bash("1", "ls"))
-	back.Store(true)
-	eventually(t, "the request is left", func() bool { return slices.Equal(verdictsOf(link), []string{"1=deny"}) })
+	eventually(t, "it is not refused", func() bool { return slices.Equal(verdictsOf(link), []string{"1=deny"}) })
+	if c.asked(42) != 0 {
+		t.Errorf("%d cards", c.asked(42))
+	}
+}
+
+// Allowed by a rule or by allow-all before the next try, a request whose card
+// failed leaves one tool call and no card that waits.
+func TestAllowedAfterACardThatFailed(t *testing.T) {
+	retrySoon(t)
+	for _, by := range []string{"a rule", "allow-all"} {
+		for _, stored := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, card stored %v", by, stored), func(t *testing.T) {
+				c := newCards(t)
+				link := attachLink(c.ps, "one")
+				if by == "allow-all" {
+					// Allow-all is for a task the session set ongoing.
+					c.ps.sessionTaken = map[string][]takenTask{"one": {{id: 42, n: 1}}}
+				}
+				var failed atomic.Bool
+				c.ps.SetRules(func(context.Context) ([]string, error) {
+					if by == "a rule" {
+						return []string{"Bash"}, nil
+					}
+					return nil, nil
+				})
+				get, post := c.ps.getTask, c.ps.reply
+				c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+					task, err := get(ctx, id)
+					task.AllowAllCommands = by == "allow-all" && failed.Load()
+					return task, err
+				}
+				c.ps.reply = func(ctx context.Context, chat, text string, a []entity.Attachment, md any) (int64, error) {
+					if failed.Swap(true) {
+						return post(ctx, chat, text, a, md)
+					}
+					if stored {
+						if _, err := post(ctx, chat, text, a, md); err != nil {
+							return 0, err
+						}
+					}
+					return 0, errNoDatabase
+				}
+				c.ask("one", bash("1", "ls"))
+				eventually(t, "it is not allowed", func() bool { return slices.Equal(verdictsOf(link), []string{"1=allow"}) })
+				eventually(t, "a card still waits", func() bool { return !strings.Contains(c.statuses(42), "pending") })
+				if rows := c.rowStatuses(); rows != "auto_allowed" {
+					t.Errorf("the tool calls say %q", rows)
+				}
+			})
+		}
+	}
+}
+
+// Given up on in an archived workspace, a request gets its no and its task
+// nothing new.
+func TestARequestGivenUpOnInAnArchivedWorkspaceSaysNothing(t *testing.T) {
+	retrySoon(t)
+	keptOnly(t, time.Nanosecond)
+	c := newCards(t)
+	link := attachLink(c.ps, "one")
+	c.ps.SetWritableCheck(func(context.Context, bool) error { return entity.ErrWorkspaceArchived })
+	k := c.ps.arrived("one", bash("1", "ls"), clientIdentity{})
+	k.about = 42
+	time.Sleep(time.Millisecond)
+	c.ps.tryKept(context.Background(), k)
+	wantSent(t, link, "1=deny")
+	if said := c.said(42); said != "" {
+		t.Errorf("the task says %q", said)
+	}
+}
+
+// Deleting the workspace, or a Stop its agent is told of, ends a kept request
+// as it ends one on a card.
+func TestWhatEndsOpenRequestsEndsKeptOnes(t *testing.T) {
+	ctx := context.Background()
+	for _, by := range []string{"delete", "a Stop its agent takes"} {
+		c := newCards(t)
+		m := NewManager(func(int64, string) *WorkspaceServer { return c.ps })
+		retryNever(t, c.ps)
+		done := c.ps.done
+		m.Get(1, "u")
+		c.ps.done = done
+		link := attachLink(c.ps, "acp1:a")
+		link.hasTask = map[int64]bool{42: true}
+		databaseOf(c).Store(true)
+		c.ask("acp1:a", inTask(bash(nativeAsk, "ls"), 42))
+		if by == "delete" {
+			m.Delete(1)
+			eventually(t, "it is not refused", func() bool { return slices.Equal(verdictsOf(link), []string{nativeAsk + "=deny"}) })
+		} else {
+			c.ps.StopTask(ctx, 42)
+		}
+		c.ps.callsMu.Lock()
+		left := len(c.ps.kept)
+		c.ps.callsMu.Unlock()
+		if left != 0 {
+			t.Errorf("%s: %d still kept", by, left)
+		}
+	}
+}
+
+// Finding a running server waits for nothing, another being built from a
+// database that hangs included.
+func TestRunningWaitsForNoServerBeingBuilt(t *testing.T) {
+	building, built := make(chan struct{}), make(chan struct{})
+	first := newCards(t).ps
+	m := NewManager(func(id int64, _ string) *WorkspaceServer {
+		if id == 2 {
+			close(building)
+			<-built
+			return nil
+		}
+		return first
+	})
+	m.Get(1, "u")
+	go m.Get(2, "u")
+	<-building
+	defer close(built)
+	got := make(chan *WorkspaceServer)
+	go func() { got <- m.Running(1) }()
+	select {
+	case srv := <-got:
+		if srv != first {
+			t.Error("not the running server")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Running waits for another server being built")
+	}
+	if m.Running(3) != nil {
+		t.Error("a server that was never built")
+	}
+}
+
+func keptOf(ps *WorkspaceServer) (all []string) {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	for _, k := range ps.kept {
+		all = append(all, k.session+" "+k.p.RequestID+" "+k.p.InputPreview)
+	}
+	return all
+}
+
+// Only a request that says the same stands for another: under another id, or
+// under its id from another session saying something else, both are kept. A
+// Stop of one task takes its own alone.
+func TestKeptRequestsThatAreNotOneAnother(t *testing.T) {
+	c := newCards(t)
+	retryNever(t, c.ps)
+	attachLink(c.ps, "acp1:a")
+	attachLink(c.ps, "acp1:b")
+	databaseOf(c).Store(true)
+	c.ask("acp1:a", inTask(bash(nativeAsk, "ls"), 42))
+	c.ask("acp1:a", inTask(bash("acp1:a:s1:c2", "ls"), 43))
+	c.ask("acp1:b", inTask(bash(nativeAsk, "make"), 42))
+	if got := keptOf(c.ps); len(got) != 3 {
+		t.Fatalf("kept %q", got)
+	}
+	c.ps.unkeepAsCalls(func(k *keptRequest) bool { return k.about == 43 })
+	if got := keptOf(c.ps); len(got) != 2 {
+		t.Errorf("kept %q", got)
+	}
+}
+
+// A server that shuts down tries nothing again.
+func TestAServerShuttingDownAsksNothingItKept(t *testing.T) {
+	retrySoon(t)
+	c := newCards(t)
+	stopping := make(chan struct{})
+	c.ps.stopping = stopping
+	attachLink(c.ps, "one")
+	away := databaseOf(c)
+	away.Store(true)
+	c.ask("one", bash("1", "ls"))
+	close(stopping)
+	time.Sleep(aWhile)
+	away.Store(false)
+	time.Sleep(aWhile)
+	if n := c.asked(42); n != 0 {
+		t.Errorf("%d cards", n)
+	}
+}
+
+// Given up on, a request closes what its session asked before under the id, and
+// does nothing where a call for it is open already.
+func TestGivingUpOnARequest(t *testing.T) {
+	ctx := context.Background()
+	c := newCards(t)
+	link := attachLink(c.ps, "one")
+	c.ask("one", bash("1", "ls"))
+	c.ps.giveUp(ctx, c.ps.arrived("one", bash("1", "ls"), clientIdentity{}))
+	c.want(t, 42, "pending")
+	wantSent(t, link)
+
+	c.ps.giveUp(ctx, c.ps.arrived("one", bash("1", "make"), clientIdentity{}))
+	c.want(t, 42, "cancelled")
+	wantSent(t, link, "1=deny")
+}
+
+// What a kept request is checked against may itself fail to be read, or be gone
+// by then.
+func TestAKeptRequestChecksThatFailOrFindNothing(t *testing.T) {
+	retrySoon(t)
+	for _, what := range []string{"closings unread", "thread unread", "task gone"} {
+		c := newCards(t)
+		link := attachLink(c.ps, "one")
+		var back, failed atomic.Bool
+		get := c.ps.getTask
+		c.ps.SetTaskRow(func(_ context.Context, id int64) (entity.Task, error) {
+			if !back.Load() {
+				return entity.Task{}, errNoDatabase
+			}
+			return entity.Task{ID: id, Status: "ongoing"}, nil
+		})
+		c.ps.SetClosings(func(context.Context, int64, time.Time) (int, error) {
+			if what == "closings unread" && !failed.Swap(true) {
+				return 0, errNoDatabase
+			}
+			return 0, nil
+		})
+		c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+			if what == "thread unread" && !failed.Swap(true) {
+				return entity.Task{}, errNoDatabase
+			}
+			if what == "task gone" {
+				return entity.Task{}, entity.ErrNotFound
+			}
+			return get(ctx, id)
+		}
+		c.ask("one", bash("1", "ls"))
+		back.Store(true)
+		eventually(t, what+": nobody is asked", func() bool { return c.asked(42) == 1 })
+		wantSent(t, link)
+	}
 }

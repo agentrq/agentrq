@@ -7,6 +7,7 @@ package agentworkspace
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -449,6 +450,25 @@ func TestArchivedSaysWhenItWasTakenOut(t *testing.T) {
 		repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(tt.row, tt.err)
 		if now, until, err := c.Archived(context.Background()); now != tt.now || !until.Equal(tt.until) || err != tt.err {
 			t.Errorf("%+v: %v, %v, %v", tt, now, until, err)
+		}
+	}
+}
+
+func TestRulesAreTheStoredOnes(t *testing.T) {
+	repo := mock_repository.NewMockRepository(gomock.NewController(t))
+	c := New(Deps{Repo: repo}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{})
+	for _, tt := range []struct {
+		row  model.Workspace
+		err  error
+		want []string
+	}{
+		{row: model.Workspace{}},
+		{row: model.Workspace{AutoAllowedTools: []byte(`["Bash"]`)}, want: []string{"Bash"}},
+		{err: errRepo},
+	} {
+		repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(tt.row, tt.err)
+		if rules, err := c.Rules(context.Background()); !slices.Equal(rules, tt.want) || err != tt.err {
+			t.Errorf("%+v: %v, %v", tt, rules, err)
 		}
 	}
 }

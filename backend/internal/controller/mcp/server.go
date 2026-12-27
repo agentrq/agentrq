@@ -182,6 +182,8 @@ type WorkspaceServer struct {
 	// waited for.
 	callsMu sync.Mutex
 	calls   []*permissionCall // the open permission requests
+	kept    []*keptRequest    // those still to be asked
+	keptSeq uint64
 	// takingMu makes finding the card of a turn taken over, and waiting on it,
 	// one step for an answer to that card.
 	takingMu sync.Mutex
@@ -234,6 +236,7 @@ type WorkspaceServer struct {
 	// checkWritable is the controller's word on whether changes are taken.
 	checkWritable     func(context.Context, bool) error
 	checkArchived     func(context.Context) (bool, time.Time, error) // see SetArchivedCheck
+	rules             func(context.Context) ([]string, error)        // see SetRules
 	lastUpdateCheckAt time.Time
 	agentConnections  atomic.Int32
 	openStreams       *atomic.Int64 // shared by the manager's workspace servers
@@ -1106,6 +1109,9 @@ func (ps *WorkspaceServer) ReleaseTask(ctx context.Context, taskID int64) {
 // holding a question whose reply would never arrive.
 func (ps *WorkspaceServer) denyOutstandingRequests(ctx context.Context, taskID int64, which func(requestID string) bool) int {
 	denied := 0
+	ps.unkeepAsCalls(func(k *keptRequest) bool {
+		return k.about == taskID && (which == nil || which(k.p.RequestID))
+	})
 	for _, call := range ps.outstandingCalls(taskID) {
 		if which != nil && !which(call.p.RequestID) {
 			continue
@@ -1170,6 +1176,7 @@ func (ps *WorkspaceServer) patchMessage(ctx context.Context, taskID, msgID int64
 // questions for the rest of the workspace's life, and the task would keep
 // showing as waiting on someone.
 func (ps *WorkspaceServer) closeOutstandingRequests(ctx context.Context, taskID int64) {
+	ps.unkeepAsCalls(func(k *keptRequest) bool { return k.about == taskID })
 	for _, call := range ps.outstandingCalls(taskID) {
 		ps.closeCall(ctx, call)
 	}
@@ -1643,6 +1650,13 @@ func (ps *WorkspaceServer) UpdateArchivedAt(at *time.Time) {
 // change, as it is now. Called before the server is handed out, never after.
 func (ps *WorkspaceServer) SetWritableCheck(fn func(ctx context.Context, toldArchived bool) error) {
 	ps.checkWritable = fn
+}
+
+// SetRules gives the server the workspace's auto-allow rules as stored now, for
+// a request kept while they may have changed. Called before the server is
+// handed out, never after.
+func (ps *WorkspaceServer) SetRules(read func(context.Context) ([]string, error)) {
+	ps.rules = read
 }
 
 // SetArchivedCheck gives the server what says whether the workspace is archived,

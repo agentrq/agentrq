@@ -42,6 +42,7 @@ func (ps *WorkspaceServer) HandlePermissionRequest(ctx context.Context, linkID s
 // answered in time, as cancelled — the card and its tool call — and forgets
 // it, as a Stop does for the requests a stopped task was waiting on.
 func (ps *WorkspaceServer) ClosePermissionRequest(ctx context.Context, requestID string) {
+	ps.unkeepAsCalls(func(k *keptRequest) bool { return k.p.RequestID == requestID })
 	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.p.RequestID == requestID }) {
 		ps.closeCall(ctx, call)
 	}

@@ -26,6 +26,10 @@ type Manager struct {
 
 	routed bool // see SetRouted
 
+	// up is servers again, read without mu: that is held while a server is
+	// built, which reads the database.
+	up sync.Map
+
 	openStreams  atomic.Int64
 	stopping     chan struct{} // closed by CloseQuestions
 	stoppingOnce sync.Once
@@ -89,15 +93,16 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 		srv.routed = m.routed
 	}
 	m.servers[workspaceID] = srv
+	m.up.Store(workspaceID, srv)
 	return srv
 }
 
 // Running is the workspace's server if one is up, nil otherwise: unlike Get it
-// reads nothing.
+// reads nothing, and waits for no server being built.
 func (m *Manager) Running(workspaceID int64) *WorkspaceServer {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.servers[workspaceID]
+	srv, _ := m.up.Load(workspaceID)
+	running, _ := srv.(*WorkspaceServer)
+	return running
 }
 
 // cardHeld reports whether a server here has the request that waits on a card. A
@@ -205,6 +210,7 @@ func (m *Manager) remove(workspaceID int64) *WorkspaceServer {
 	m.mu.Lock()
 	srv := m.servers[workspaceID]
 	delete(m.servers, workspaceID)
+	m.up.Delete(workspaceID)
 	m.mu.Unlock()
 	if srv != nil {
 		srv.Close() // stop StartPing/StartPoller so they don't leak
@@ -222,6 +228,7 @@ func (m *Manager) Delete(workspaceID int64) {
 	}
 	srv.cancelQuestions(func(askedQuestion) bool { return true })
 	recovery.Go("mcp: refusing for a deleted workspace", func() {
+		srv.unkeepAsCalls(func(*keptRequest) bool { return true })
 		srv.refuse(context.Background(), false, func(*permissionCall) bool { return true })
 	})
 }
@@ -254,6 +261,7 @@ func (m *Manager) RemoveAccount(userID string) int {
 		if srv != nil && srv.userID == userID {
 			removed = append(removed, srv)
 			delete(m.servers, id)
+			m.up.Delete(id)
 		}
 	}
 	m.mu.Unlock()
