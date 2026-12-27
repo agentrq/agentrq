@@ -175,17 +175,24 @@ func slackLinksWhere(links []model.SlackChannelLink, keep func(model.SlackChanne
 	return kept
 }
 
+// teams are the teams and organisations the event names, and of those the
+// organisations.
+func (p SlackEventPayload) teams() (teams, orgs []string) {
+	teams = []string{p.TeamID, p.ContextTeamID, p.ContextEnterpriseID}
+	orgs = []string{p.ContextEnterpriseID}
+	for _, a := range p.Authorizations {
+		teams = append(teams, a.TeamID, a.EnterpriseID)
+		orgs = append(orgs, a.EnterpriseID)
+	}
+	return teams, orgs
+}
+
 // countsFor reports whether the event counts for link: it names the link's
 // team, or it comes from a channel that team shares with another and mentions
 // the link's own bot. Slack sends such an event once, naming only one of the
 // teams the app is installed in.
 func (p SlackEventPayload) countsFor(link model.SlackWorkspaceLink) bool {
-	teams := []string{p.TeamID, p.ContextTeamID, p.ContextEnterpriseID}
-	orgs := []string{p.ContextEnterpriseID}
-	for _, a := range p.Authorizations {
-		teams = append(teams, a.TeamID, a.EnterpriseID)
-		orgs = append(orgs, a.EnterpriseID)
-	}
+	teams, orgs := p.teams()
 	if ofTeam(link, teams) {
 		return true
 	}
