@@ -100,6 +100,13 @@ func (ps *WorkspaceServer) keepUnheard(v *unheardVerdict) {
 	ps.unheard = ps.unheard[max(0, len(ps.unheard)-maxUnheardVerdicts):]
 }
 
+// keepAnswer is keepUnheard for a native agent's question.
+func (ps *WorkspaceServer) keepAnswer(requestID string, q askedQuestion, action string) *unheardVerdict {
+	v := &unheardVerdict{sessID: q.link, requestID: requestID, taskID: q.taskID, cardID: q.cardID, given: action, card: action, held: true}
+	ps.keepUnheard(v)
+	return v
+}
+
 // tellUnheard writes the answers a session's streams before this one may have
 // lost.
 func (ps *WorkspaceServer) tellUnheard(ctx context.Context, sessID string) {
@@ -239,6 +246,44 @@ func (ps *WorkspaceServer) refuseUnheard(ctx context.Context, taskID int64) {
 	}
 }
 
+// refuseUnheardOn has the answer kept on a card that was closed with its task
+// be a no, and its tool call say so, though its agent may never come for it.
+func (ps *WorkspaceServer) refuseUnheardOn(ctx context.Context, cardID int64) {
+	for _, v := range ps.unheardWhere(func(v *unheardVerdict) bool { return v.cardID == cardID && permits(v.behavior) }) {
+		ps.confirmingMu.Lock()
+		v.behavior = v.refusal()
+		ps.confirmingMu.Unlock()
+		if v.row != 0 {
+			ps.markRow(ctx, v.row, "denied")
+		}
+	}
+}
+
+// leaveUnheard ends the answers kept for a link that is gone. The tool call of
+// one that another server refused says so here, as only this one knows it.
+func (ps *WorkspaceServer) leaveUnheard(ctx context.Context, linkID string) {
+	left := ps.unheardWhere(func(v *unheardVerdict) bool { return v.sessID == linkID })
+	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.sessID == linkID })
+	for _, v := range left {
+		if c := ps.cardNow(ctx, v.taskID, v.cardID); v.row != 0 && permits(v.given) && c.Status != "" && !permits(c.Status) {
+			ps.markRow(ctx, v.row, "denied")
+		}
+	}
+}
+
+// unheardWhere is the unheard answers that which, called under confirmingMu,
+// picks.
+func (ps *WorkspaceServer) unheardWhere(which func(*unheardVerdict) bool) (picked []*unheardVerdict) {
+	ps.confirmingMu.Lock()
+	defer ps.confirmingMu.Unlock()
+	for _, v := range ps.unheard {
+		if which(v) {
+			picked = append(picked, v)
+		}
+	}
+	return picked
+}
+
 // closedIn reports whether closing its task t refused v: its card says so, and
 // where a rule allowed it without one, the task does. A request may be asked,
 // and allowed, on a task that was closed before it.
@@ -365,6 +410,9 @@ func (ps *WorkspaceServer) hears(ctx context.Context, v *unheardVerdict) {
 	if c.Status != "" && c.Status != v.card {
 		// Closed, or stopped, once it was on its way: the agent has it all the same.
 		_ = ps.patchMessage(ctx, v.taskID, v.cardID, map[string]any{"status": v.card, messageMetadataHeld: nil, messageMetadataClosed: nil})
+		if v.row != 0 && permits(v.given) {
+			ps.markRow(ctx, v.row, "allowed")
+		}
 		return
 	}
 	ps.unhold(ctx, v.taskID, v.cardID)

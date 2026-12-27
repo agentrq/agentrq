@@ -126,17 +126,13 @@ func (ps *WorkspaceServer) AskHuman(ctx context.Context, taskID int64, q agentli
 	default:
 		return agentlink.Answer{}, ErrBadQuestion
 	}
-	id := ""
-	var answered func(string, int64, elicitationResponse)
-	if q.LinkID != "" {
-		answered = func(requestID string, cardID int64, resp elicitationResponse) {
-			id = requestID
-			ps.keepUnheard(&unheardVerdict{sessID: q.LinkID, requestID: requestID, taskID: taskID, cardID: cardID, given: resp.Action, card: resp.Action, held: true})
-		}
-	}
-	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.Reaches, answered, nil)
+	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.LinkID, q.Reaches, nil)
 	if err != nil {
 		return agentlink.Answer{}, err
+	}
+	id, _ := metadata["requestId"].(string)
+	if ps.unheardBy(q.LinkID, id) == nil {
+		id = ""
 	}
 	return agentlink.Answer{Action: resp.Action, Content: resp.Content, ID: id}, nil
 }

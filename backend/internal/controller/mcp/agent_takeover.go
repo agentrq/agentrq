@@ -634,7 +634,15 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 		switch {
 		case c.Type == MessageTypeAgentUsage:
 			footer, marked = m.ID, c.TurnStartedAt != ""
-		case c.Status != "pending" || m.CreatedAt.Before(t.Since()):
+		case m.CreatedAt.Before(t.Since()):
+		case c.Held && permits(c.Status) && len(ps.unheardWhere(func(v *unheardVerdict) bool { return v.cardID == m.ID })) == 0: // nobody comes for it
+			if c.Type == messageTypeElicitation {
+				update(m.ID, map[string]any{"status": "cancel", messageMetadataHeld: nil})
+				break
+			}
+			update(m.ID, map[string]any{"status": "cancelled", messageMetadataHeld: nil})
+			ps.closeLeftRow(ctx, t.TaskID, m.ID, "allowed")
+		case c.Status != "pending":
 		case c.Type == messageTypePermission && nativeRequest(c.RequestID): // an MCP agent waits on its own
 			asked = true
 			if call := ps.pendingCall(ctx, t.TaskID, m.ID); call != nil {

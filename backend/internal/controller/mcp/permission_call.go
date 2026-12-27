@@ -566,6 +566,15 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 		}
 		ps.markRow(ctx, call.row, status)
 	}
+	// Its task may have closed as that was written, and an allow counts only
+	// while it is open.
+	if behavior == "allow" {
+		if closed, settled := ps.settleFromCard(ctx, call); settled && closed != "" {
+			return errTaskClosed(closed)
+		} else if settled {
+			return errAnswered(call)
+		}
+	}
 	return ps.giveAnswer(ctx, call)
 }
 
@@ -851,14 +860,14 @@ func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int
 	})
 	if c.Status == "pending" && len(again) == 0 {
 		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
-		ps.closeLeftRow(ctx, taskID, cardID)
+		ps.closeLeftRow(ctx, taskID, cardID, "pending")
 	}
 }
 
 // closeLeftRow cancels the tool call row of a card closed with no call, which
-// otherwise says that it waits for the person. A card does not name its row: it
+// otherwise says that it waits for the person, or for its agent: was. A card does not name its row: it
 // is the last like it recorded before the card was posted.
-func (ps *WorkspaceServer) closeLeftRow(ctx context.Context, taskID, cardID int64) {
+func (ps *WorkspaceServer) closeLeftRow(ctx context.Context, taskID, cardID int64, was string) {
 	t, err := ps.getTask(ctx, taskID)
 	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
 	if err != nil || i < 0 {
@@ -872,7 +881,7 @@ func (ps *WorkspaceServer) closeLeftRow(ctx context.Context, taskID, cardID int6
 			row = r
 		}
 	}
-	if row.Status == "pending" {
+	if row.Status == was {
 		ps.markRow(ctx, row.ID, "cancelled")
 	}
 }

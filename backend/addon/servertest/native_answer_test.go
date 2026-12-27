@@ -30,6 +30,7 @@ type native struct {
 	token    string
 	ws       *websocket.Conn
 	id       string // the connection's
+	turn     string // the running one's
 	received int
 }
 
@@ -37,23 +38,50 @@ type acpFrame struct {
 	Kind         string `json:"agentrqBridge"`
 	ConnectionID string
 	Resumed      bool
+	Accepted     bool
 	ID           json.RawMessage
 	Method       string
-	Params       struct{ SessionID string }
-	Result       json.RawMessage
+	Params       struct {
+		SessionID string
+		Meta      struct {
+			Turn struct{ Turn string } `json:"agentrq.com/turn"`
+		} `json:"_meta"`
+	}
+	Result json.RawMessage
 }
+
+const noTurn = `{"agentrqBridge":"turn"}`
 
 func (s *Server) native(userID, workspaceID int64) *native {
 	s.t.Helper()
 	token, err := s.tokens.CreateMCPToken(monoflake.ID(userID).String(), monoflake.ID(workspaceID).String(), "access")
 	s.must(err)
-	n := &native{s: s, srv: httptest.NewServer(s), token: token}
+	n := &native{token: token}
+	n.connect(s, noTurn)
+	n.answer(n.call("session/new"), `{"sessionId":"s-1"}`)
+	return n
+}
+
+// connect starts a connection to a server, and offers it the turn its agent is
+// in the middle of.
+func (n *native) connect(s *Server, offer string) {
+	s.t.Helper()
+	n.s, n.srv, n.received = s, httptest.NewServer(s), 0
 	s.t.Cleanup(n.srv.Close)
 	n.dial("")
 	s.t.Cleanup(func() { _ = n.ws.Close() })
-	n.answer(n.call("initialize"), `{"protocolVersion":1,"agentCapabilities":{},"agentInfo":{"name":"servertest","version":"1.0.0"}}`)
-	n.answer(n.call("session/new"), `{"sessionId":"s-1"}`)
-	return n
+	n.answer(n.call("initialize"), `{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"agentInfo":{"name":"servertest","version":"1.0.0"}}`)
+	n.write(offer)
+}
+
+// goOn has another server take the running turn over, which asks again.
+func (n *native) goOn(s *Server, taskID int64, asks string) {
+	s.t.Helper()
+	n.connect(s, fmt.Sprintf(`{"agentrqBridge":"turn","connectionId":%q,"taskId":%q,"sessionId":"s-1","turn":%q,"session":{}}`, n.id, b62(taskID), n.turn))
+	for f := n.read(); f.Kind != "turn"; f = n.read() {
+	}
+	n.write(asks)
+	n.write(`{"jsonrpc":"2.0","method":"agentrq/caughtUp"}`)
 }
 
 func (n *native) dial(resume string) {
@@ -62,7 +90,7 @@ func (n *native) dial(resume string) {
 	if resume != "" {
 		h.Set("X-AgentRQ-Resume", resume)
 	}
-	d := websocket.Dialer{Subprotocols: []string{"agentrq.bridge.1"}}
+	d := websocket.Dialer{Subprotocols: []string{"agentrq.bridge.2", "agentrq.bridge.1"}}
 	ws, _, err := d.Dial("ws"+strings.TrimPrefix(n.srv.URL, "http")+"/api/acp/v1", h)
 	n.s.must(err)
 	n.ws = ws
@@ -70,7 +98,9 @@ func (n *native) dial(resume string) {
 	if w.Kind != "welcome" || w.Resumed != (resume != "") {
 		n.s.t.Fatalf("welcomed with %+v", w)
 	}
-	n.id = w.ConnectionID
+	if resume == "" && n.id == "" {
+		n.id = w.ConnectionID
+	}
 }
 
 // back resumes the connection after its line was cut.
@@ -145,18 +175,19 @@ const (
 // away is a task whose native agent asked something just before its line was
 // cut.
 type away struct {
-	t      *testing.T
-	s      *Server
-	n      *native
-	task   model.Task
-	path   string // of the task
-	asked  model.Message
-	params string
+	t     *testing.T
+	s     *Server
+	other *Server // on the same database; nil for one server
+	n     *native
+	task  model.Task
+	path  string // of the task
+	asks  string
+	asked model.Message // none for a request that a rule allows
 }
 
 const awayWorkspace, elsewhere = int64(3001), int64(3002)
 
-func newAway(t *testing.T, onPostgres bool, method, params string) *away {
+func newAway(t *testing.T, onPostgres bool, servers int, asks string, rules ...string) *away {
 	t.Helper()
 	db := map[string]string{"sqlite": "dsn: file:" + filepath.Join(t.TempDir(), "shared.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"}
 	if onPostgres {
@@ -166,23 +197,33 @@ func newAway(t *testing.T, onPostgres bool, method, params string) *away {
 	s.AddUser(1, "root")
 	s.AddWorkspace(awayWorkspace, 1, "mine")
 	s.AddWorkspace(elsewhere, 1, "other")
-	a := &away{t: t, s: s, task: model.Task{ID: 77, WorkspaceID: awayWorkspace, UserID: 1, Title: "t", Status: "ongoing", Assignee: "agent"}}
+	if len(rules) > 0 {
+		list, _ := json.Marshal(rules)
+		s.must(s.DB().Model(&model.Workspace{}).Where("id = ?", awayWorkspace).Update("auto_allowed_tools", string(list)).Error)
+	}
+	a := &away{t: t, s: s, asks: asks, task: model.Task{ID: 77, WorkspaceID: awayWorkspace, UserID: 1, Title: "t", Status: "ongoing", Assignee: "agent"}}
 	s.must(s.DB().Create(&a.task).Error)
-	a.path = "/workspaces/" + monoflake.ID(awayWorkspace).String() + "/tasks/" + monoflake.ID(a.task.ID).String()
+	if servers == 2 {
+		a.other = Start(t, Options{Config: db})
+	}
+	a.path = "/workspaces/" + b62(awayWorkspace) + "/tasks/" + b62(a.task.ID)
 	a.n = s.native(1, awayWorkspace)
 	a.do(http.MethodPost, "/respond", `{"response":{"action":"text","text":"go"}}`)
-	a.n.call("session/prompt")
-	a.n.write(`{"jsonrpc":"2.0","id":7,"method":"` + method + `","params":` + params + `}`)
-	a.until("the card is up", func() bool {
-		var ms []model.Message
-		s.must(s.DB().Where("task_id = ?", a.task.ID).Find(&ms).Error)
-		i := slices.IndexFunc(ms, func(m model.Message) bool { return strings.Contains(string(m.Metadata), "_request") })
-		if i >= 0 {
-			a.asked = ms[i]
-		}
-		return i >= 0
-	})
+	a.n.turn = a.n.call("session/prompt").Params.Meta.Turn.Turn
+	a.n.write(asks)
+	if len(rules) == 0 {
+		a.until("the card is up", func() bool {
+			var ms []model.Message
+			s.must(s.DB().Where("task_id = ?", a.task.ID).Find(&ms).Error)
+			i := slices.IndexFunc(ms, func(m model.Message) bool { return strings.Contains(string(m.Metadata), "_request") })
+			if i >= 0 {
+				a.asked = ms[i]
+			}
+			return i >= 0
+		})
+	}
 	s.must(a.n.ws.Close())
+	time.Sleep(100 * time.Millisecond) // the server sees that the line is cut
 	return a
 }
 
@@ -191,6 +232,19 @@ func (a *away) do(method, path, body string) {
 	if code, answer := a.s.Call(1, method, a.path+path, body); code >= 300 {
 		a.t.Fatalf("%s %s answered %d %s", method, path, code, answer)
 	}
+}
+
+// says answers the card as a person does.
+func (a *away) says(path, field, answer string) {
+	a.t.Helper()
+	var card struct{ RequestID string }
+	a.s.must(json.Unmarshal(a.asked.Metadata, &card))
+	a.do(http.MethodPost, path, fmt.Sprintf(`{"requestId":%q,%q:%q,"content":{"which":"a"}}`, card.RequestID, field, answer))
+}
+
+func (a *away) status(s string) {
+	a.t.Helper()
+	a.do(http.MethodPatch, "/status", `{"status":{"value":"`+s+`"}}`)
 }
 
 func (a *away) until(what string, is func() bool) {
@@ -202,76 +256,138 @@ func (a *away) until(what string, is func() bool) {
 	}
 }
 
-// card is the request's card as it says now, "" when it is gone.
-func (a *away) card() (status string, kept bool) {
-	var m model.Message
-	if errors.Is(a.s.DB().Take(&m, a.asked.ID).Error, gorm.ErrRecordNotFound) {
-		return "", false
+// back is the agent back on line, on the other server if there is one, and what
+// it hears last.
+func (a *away) back(want string) {
+	a.t.Helper()
+	if a.other == nil {
+		a.n.back()
+	} else {
+		a.n.goOn(a.other, a.task.ID, a.asks)
 	}
-	var c struct {
-		Status       string
-		HeldForAgent bool
+	if heard := a.n.hears(); heard[len(heard)-1] != want || a.other == nil && len(heard) != 1 {
+		a.t.Fatalf("the agent heard %v, want %s", heard, want)
 	}
-	a.s.must(json.Unmarshal(m.Metadata, &c))
-	return c.Status, c.HeldForAgent
 }
 
-const askToRun = `{"sessionId":"s-1","toolCall":{"toolCallId":"c-1","title":"ls","kind":"execute","rawInput":{"command":"ls"}},
-	"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}`
-
-// An approval given while the agent's line was down counts only while its task
-// is open: the agent is told what stands as it is back, and its card and its
-// tool call say the same.
-func TestANativeAgentsApprovalCountsWhileItsTaskIsOpen(t *testing.T) {
-	status := func(s string) func(*away) {
-		return func(a *away) { a.do(http.MethodPatch, "/status", `{"status":{"value":"`+s+`"}}`) }
+// shows is what the request's card and tool call say once the agent was told,
+// "" for one that is gone.
+func (a *away) shows(card, row string) {
+	// A card closed before another server took the request over stays marked as
+	// kept: nobody is to take it.
+	a.t.Helper()
+	a.n.readOn()
+	if a.asked.ID != 0 {
+		a.until("the card says "+card, func() bool {
+			var m model.Message
+			if errors.Is(a.s.DB().Take(&m, a.asked.ID).Error, gorm.ErrRecordNotFound) {
+				return card == ""
+			}
+			var c struct {
+				Status       string
+				HeldForAgent bool
+			}
+			a.s.must(json.Unmarshal(m.Metadata, &c))
+			return c.Status == card && (!c.HeldForAgent || a.other != nil && !permitted[card])
+		})
 	}
-	for name, c := range map[string]struct {
-		since func(*away)
-		heard string
-		card  string // "" for one that is gone
-		row   string
+	if row != "" {
+		a.until("the tool call says "+row, func() bool {
+			var rows []model.ToolCall
+			a.s.must(a.s.DB().Where("task_id = ?", a.task.ID).Find(&rows).Error)
+			return len(rows) == 1 && rows[0].Status == row
+		})
+	}
+}
+
+const (
+	askToRun = `{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s-1","toolCall":{"toolCallId":"c-1","title":"ls","kind":"execute","rawInput":{"command":"ls"}},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}`
+	askWhich = `{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{"sessionId":"s-1","mode":"form","message":"Which?","requestedSchema":{"type":"object","properties":{"which":{"type":"string"}}}}}`
+	chosen   = `{"action":"accept","content":{"which":"a"}}`
+	taken    = `{"action":"cancel"}`
+	// noTask is the answer to a request that no open task has.
+	noTask = `{"outcome":{"outcome":"cancelled"}}`
+)
+
+var permitted = map[string]bool{"allow": true, "accept": true}
+
+// since is what becomes of a task between the answer and the agent's return.
+var since = map[string]struct {
+	do     func(*away)
+	counts bool // the answer still does
+	gone   bool // with its card
+}{
+	"nothing":                {func(*away) {}, true, false},
+	"a message":              {func(a *away) { a.do(http.MethodPost, "/respond", `{"response":{"action":"text","text":"more"}}`) }, true, false},
+	"rejected":               {func(a *away) { a.do(http.MethodPost, "/respond", `{"response":{"action":"reject"}}`) }, false, false},
+	"completed":              {func(a *away) { a.status("completed") }, false, false},
+	"completed and reopened": {func(a *away) { a.status("completed"); a.status("ongoing") }, false, false},
+	"stopped":                {func(a *away) { a.do(http.MethodPost, "/stop", "") }, false, false},
+	"deleted":                {func(a *away) { a.do(http.MethodDelete, "", "") }, false, true},
+	"moved": {func(a *away) {
+		a.do(http.MethodPatch, "/workspace", `{"workspace":{"value":"`+b62(elsewhere)+`"}}`)
+	}, false, false},
+	"handed on": {func(a *away) { a.do(http.MethodPost, "/handoff", `{"agent":"another"}`) }, false, false},
+}
+
+// An answer given while a native agent's line was down counts only while its
+// task is open: the agent is told what stands as it is back, on the server it
+// left or on another, and its card and its tool call say the same.
+func TestANativeAgentsApprovalCountsWhileItsTaskIsOpen(t *testing.T) {
+	for kind, k := range map[string]struct {
+		asks        string
+		rules       []string
+		answer      func(*away)
+		yes, no     string // as the agent hears it
+		card, back  string // as the card says it
+		row, denied string // as the tool call does
 	}{
-		"nothing since": {func(*away) {}, allowed, "allow", "allowed"},
-		"a message since": {func(a *away) {
-			a.do(http.MethodPost, "/respond", `{"response":{"action":"text","text":"more"}}`)
-		}, allowed, "allow", "allowed"},
-		"rejected":               {func(a *away) { a.do(http.MethodPost, "/respond", `{"response":{"action":"reject"}}`) }, refused, "deny", "denied"},
-		"completed":              {status("completed"), refused, "deny", "denied"},
-		"completed and reopened": {func(a *away) { status("completed")(a); status("ongoing")(a) }, refused, "deny", "denied"},
-		"stopped":                {func(a *away) { a.do(http.MethodPost, "/stop", "") }, refused, "deny", "denied"},
-		"deleted":                {func(a *away) { a.do(http.MethodDelete, "", "") }, refused, "", ""},
-		"moved": {func(a *away) {
-			a.do(http.MethodPatch, "/workspace", `{"workspace":{"value":"`+monoflake.ID(elsewhere).String()+`"}}`)
-		}, refused, "deny", "denied"},
+		"allow": {askToRun, nil, func(a *away) { a.says("/permission", "behavior", "allow") }, allowed, refused, "allow", "deny", "allowed", "denied"},
+		"allow all": {askToRun, nil, func(a *away) {
+			a.do(http.MethodPatch, "/allow_all", `{"allowAll":{"value":true}}`)
+			a.until("the request is allowed", func() bool {
+				var m model.Message
+				a.s.must(a.s.DB().Take(&m, a.asked.ID).Error)
+				return strings.Contains(string(m.Metadata), `"allow"`)
+			})
+		}, allowed, refused, "allow", "deny", "allowed", "denied"},
+		"rule":     {askToRun, []string{"Execute"}, func(a *away) { time.Sleep(500 * time.Millisecond) }, allowed, refused, "", "", "auto_allowed", "denied"},
+		"question": {askWhich, nil, func(a *away) { a.says("/elicitation", "action", "accept") }, chosen, taken, "accept", "cancel", "", ""},
 	} {
-		for _, onPostgres := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/postgres=%v", name, onPostgres), func(t *testing.T) {
-				a := newAway(t, onPostgres, "session/request_permission", askToRun)
-				var card struct{ RequestID string }
-				a.s.must(json.Unmarshal(a.asked.Metadata, &card))
-				a.do(http.MethodPost, "/permission", `{"requestId":"`+card.RequestID+`","behavior":"allow"}`)
-				c.since(a)
-				a.n.back()
-				if heard := a.n.hears(); len(heard) != 1 || heard[0] != c.heard {
-					t.Fatalf("the agent heard %v, want %s", heard, c.heard)
+		for name, c := range since {
+			for _, servers := range []int{1, 2} {
+				if servers == 2 && (name == "stopped" || name == "handed on" || name == "deleted" || name == "moved" || kind == "rule") {
+					continue // no turn is left to take over
 				}
-				if name == "stopped" {
-					a.n.call("session/cancel") // the end of the turn, after the no
-				}
-				a.n.readOn()
-				a.until("the card says what the agent heard", func() bool {
-					status, kept := a.card()
-					return status == c.card && !kept
-				})
-				if c.row != "" {
-					a.until("the tool call says so too", func() bool {
-						var row model.ToolCall
-						a.s.must(a.s.DB().Where("task_id = ?", a.task.ID).Take(&row).Error)
-						return row.Status == c.row
+				for _, onPostgres := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/%s/servers=%d/postgres=%v", kind, name, servers, onPostgres), func(t *testing.T) {
+						a := newAway(t, onPostgres, servers, k.asks, k.rules...)
+						k.answer(a)
+						c.do(a)
+						if c.counts {
+							a.back(k.yes)
+							a.shows(k.card, k.row)
+							return
+						}
+						switch closed := name == "rejected" || name == "completed"; {
+						case servers == 1 || !closed:
+							a.back(k.no)
+						case kind == "question":
+							a.n.goOn(a.other, a.task.ID, a.asks) // asked again, in a task of its own
+						default:
+							a.back(noTask)
+						}
+						if name == "stopped" {
+							a.n.call("session/cancel") // the end of the turn, after the no
+						}
+						if c.gone {
+							a.shows("", "")
+						} else {
+							a.shows(k.back, k.denied)
+						}
 					})
 				}
-			})
+			}
 		}
 	}
 }

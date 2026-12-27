@@ -84,10 +84,12 @@ func (m *Manager) cardHeld(cardID int64) bool {
 	return false
 }
 
-// HoldsCard reports whether a request or a question here still waits on a card.
+// HoldsCard reports whether a request or a question here still waits on a card,
+// or an answer to one is kept for its agent.
 func (m *Manager) HoldsCard(cardID int64) bool {
 	return m.cardHeld(cardID) || slices.ContainsFunc(m.all(), func(srv *WorkspaceServer) bool {
-		return len(srv.questionsWhere(func(q askedQuestion) bool { return q.cardID == cardID })) > 0
+		return len(srv.questionsWhere(func(q askedQuestion) bool { return q.cardID == cardID })) > 0 ||
+			len(srv.unheardWhere(func(v *unheardVerdict) bool { return v.cardID == cardID })) > 0
 	})
 }
 
@@ -99,6 +101,11 @@ func (m *Manager) RefuseCardRequest(ctx context.Context, cardID int64, metadata 
 	var card cardMetadata
 	if json.Unmarshal(metadata, &card) != nil {
 		return
+	}
+	if card.TaskClosed != "" {
+		for _, srv := range m.all() {
+			srv.refuseUnheardOn(ctx, cardID)
+		}
 	}
 	switch {
 	case card.Type == messageTypeElicitation && card.TaskClosed != "":

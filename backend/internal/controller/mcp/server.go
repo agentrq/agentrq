@@ -2127,7 +2127,7 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 
 	start := ps.beforeReply(ctx, req, taskID)
 	// The question starts the task as a reply does, whatever the answer.
-	resp, err := ps.askOnCard(ctx, taskID, params.Message, metadata, timeout, nil, nil, nil, func() { ps.startedByReply(req, start) })
+	resp, err := ps.askOnCard(ctx, taskID, params.Message, metadata, timeout, nil, "", nil, func() { ps.startedByReply(req, start) })
 	if errors.Is(err, errAskCancelled) || errors.Is(err, errAskStopping) {
 		return toolError("%v", err), nil, nil
 	}
@@ -2148,14 +2148,14 @@ const errAskStopping err = "the server is restarting, so the question was closed
 // human's answer. A timeout is the answer "cancel", not an error; the error
 // is a failed post, errAskCancelled or errAskStopping.
 func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration) (elicitationResponse, error) {
-	return ps.askOnCard(ctx, taskID, message, metadata, timeout, nil, nil, nil, nil)
+	return ps.askOnCard(ctx, taskID, message, metadata, timeout, nil, "", nil, nil)
 }
 
 // askOnCard is askHuman, or with a card that already asks the question, of a
 // turn taken over, waits for the answer to that one. It calls posted, if given,
-// once its own card is up, and answered, if given, once the card says the
-// answer: it is then kept there until the agent has it.
-func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration, card *agentlink.TakenQuestion, reaches func() bool, answered func(requestID string, cardID int64, resp elicitationResponse), posted func()) (elicitationResponse, error) {
+// once its own card is up. With link, the native agent's that asks, the answer
+// is kept on the card until that agent has it.
+func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration, card *agentlink.TakenQuestion, link string, reaches func() bool, posted func()) (elicitationResponse, error) {
 	select {
 	case <-ps.stopping:
 		return elicitationResponse{}, errAskStopping
@@ -2196,7 +2196,14 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 		ps.emitA2UI(ctx, entity.ActionA2UIElicit, msgID)
 		ps.emitA2UIComponents(ctx, metadata, msgID)
 	}
-	ps.placeQuestion(requestID, taskID, msgID)
+	question := askedQuestion{taskID: taskID, cardID: msgID, link: link}
+	ps.placeQuestion(requestID, question)
+	told := false
+	defer func() {
+		if !told { // an answer nobody took
+			ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.requestID == requestID && v.sessID == link })
+		}
+	}()
 	// Its task may have closed as the card was posted, or found: that close
 	// found no question waiting here.
 	closed, err := ps.closedWith(ctx, taskID, msgID)
@@ -2217,7 +2224,11 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 			if resp.Content != nil {
 				metaUpdate["content"] = resp.Content
 			}
-			if reaches != nil && !reaches() || answered != nil && resp.Action != "cancel" {
+			kept := link != "" && resp.Action != "cancel"
+			if kept && ps.unheardBy(link, requestID) == nil { // given before the question was placed
+				ps.keepAnswer(requestID, question, resp.Action)
+			}
+			if kept || reaches != nil && !reaches() {
 				metaUpdate[messageMetadataHeld] = true
 			}
 			if closed := ps.closedAtWrite(context.Background(), taskID, msgID, metaUpdate); closed != "" {
@@ -2225,8 +2236,10 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 				ps.closeQuestion(taskID, msgID, "cancel")
 				return cancelledWith(closed), nil
 			}
-			if answered != nil && resp.Action != "cancel" {
-				answered(requestID, msgID, resp)
+			if told = kept; kept {
+				if action, ok := ps.AnswerNow(context.WithoutCancel(ctx), link, requestID); ok && action != resp.Action {
+					return elicitationResponse{Action: action}, nil
+				}
 			}
 			if resp.Action == "cancel" {
 				if closed, _ := ps.closedWith(context.Background(), taskID, msgID); closed != "" {
@@ -2304,10 +2317,17 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 			return &entity.TaskClosedError{Status: closed}
 		}
 	}
+	// Listed before the agent's side takes it, so that a Stop right after it
+	// finds it.
+	var v *unheardVerdict
+	if q.link != "" && action != "cancel" {
+		v = ps.keepAnswer(requestID, q, action)
+	}
 	select {
 	case ch <- elicitationResponse{Action: action, Content: content}:
 	default:
 		// Already answered or the tool call already timed out.
+		ps.forgetVerdicts(func(o *unheardVerdict) bool { return o == v })
 	}
 	return nil
 }
