@@ -187,7 +187,10 @@ func (c *controller) handleTaskEvent(ctx context.Context, event entity.CRUDEvent
 	// Not ActionTaskComplete: a completion raises ActionTaskUpdate too, and
 	// would email twice.
 	case entity.ActionTaskUpdate:
-		c.NotifyTaskStatusUpdated(workspace, task)
+		// An edit, a move or a reply is an update too, and no status update.
+		if event.StatusChanged {
+			c.NotifyTaskStatusUpdated(workspace, task)
+		}
 	case entity.ActionTaskAllowAllCommandsToggle:
 		c.NotifyTaskAllowAllCommandsToggled(workspace, task)
 	}
