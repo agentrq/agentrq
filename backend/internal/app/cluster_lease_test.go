@@ -9,13 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/leasegate"
+	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	leaserepo "github.com/agentrq/agentrq/backend/internal/repository/nodelease"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -27,6 +32,12 @@ type heldNode struct{ nodelease.Controller }
 
 func (heldNode) Lease() entity.ClusterNodeLease { return entity.ClusterNodeLease{Node: 3} }
 func (heldNode) Failures() int64                { return 1 }
+func (heldNode) Lapsed() bool                   { return false }
+
+// lapsedNode is a heldNode whose lease is lapsed.
+type lapsedNode struct{ heldNode }
+
+func (lapsedNode) Lapsed() bool { return true }
 
 // The lease's metrics: the node held, and failed renewals; none without a
 // lease or a registry.
@@ -43,17 +54,29 @@ func TestNodeLeaseMetrics(t *testing.T) {
 # HELP agentrq_cluster_node The idgen node number this instance holds in the database, leased or configured.
 # TYPE agentrq_cluster_node gauge
 agentrq_cluster_node 3
-# HELP agentrq_cluster_node_lease_renewals_failed_total Renewals of this instance's node lease that failed. They are retried every 3 s; failing for 25 s, or finding the number held by another instance, the instance exits.
+# HELP agentrq_cluster_node_lease_renewals_failed_total Renewals of this instance's node lease that failed. They are retried every 3 s; failing for 25 s lapses the lease, failing for 10 minutes, or finding the number held by another instance, exits the instance.
 # TYPE agentrq_cluster_node_lease_renewals_failed_total counter
 agentrq_cluster_node_lease_renewals_failed_total 1
-`), "agentrq_cluster_node", "agentrq_cluster_node_lease_renewals_failed_total"); err != nil {
+# HELP agentrq_cluster_node_lease_lapsed 1 while this instance's node lease could have expired: it then mints no id, leaves the database alone and answers requests 503.
+# TYPE agentrq_cluster_node_lease_lapsed gauge
+agentrq_cluster_node_lease_lapsed 0
+`), "agentrq_cluster_node", "agentrq_cluster_node_lease_renewals_failed_total", "agentrq_cluster_node_lease_lapsed"); err != nil {
+		t.Error(err)
+	}
+	lapsed := prometheus.NewRegistry()
+	clusterNodeLeaseMetrics(newClusterMetrics(lapsed), lapsedNode{})
+	if err := testutil.GatherAndCompare(lapsed, strings.NewReader(`
+# HELP agentrq_cluster_node_lease_lapsed 1 while this instance's node lease could have expired: it then mints no id, leaves the database alone and answers requests 503.
+# TYPE agentrq_cluster_node_lease_lapsed gauge
+agentrq_cluster_node_lease_lapsed 1
+`), "agentrq_cluster_node_lease_lapsed"); err != nil {
 		t.Error(err)
 	}
 }
 
 // A lease needs the Postgres pool.
 func TestLeaseClusterNodeWithNoPool(t *testing.T) {
-	if l, err := leaseClusterNode(context.Background(), invalidPool{}, ClusterConfig{InstanceID: "a"}, 0); l != nil || !errors.Is(err, leaserepo.ErrNoPool) {
+	if l, err := leaseClusterNode(context.Background(), invalidPool{}, nil, ClusterConfig{InstanceID: "a"}, 0); l != nil || !errors.Is(err, leaserepo.ErrNoPool) {
 		t.Errorf("lease %+v, %v", l, err)
 	}
 }
@@ -139,7 +162,7 @@ func TestPGLeaseClusterNodeWithNoName(t *testing.T) {
 	db := openPostgres(t, dsn)
 	leaseHostname = func() (string, error) { return "", errFlaky }
 	t.Cleanup(func() { leaseHostname = os.Hostname })
-	l, err := leaseClusterNode(context.Background(), gormConn{db}, ClusterConfig{}, 0)
+	l, err := leaseClusterNode(context.Background(), gormConn{db}, gormConn{db}, ClusterConfig{}, 0)
 	if l != nil || !errors.Is(err, nodelease.ErrNoHolder) {
 		t.Errorf("lease %+v, %v", l, err)
 	}
@@ -219,5 +242,111 @@ func TestPGClusterModeOffIgnoresALeaseTable(t *testing.T) {
 	}
 	if after := row(); after != before {
 		t.Errorf("the lease table changed: %q, was %q", after, before)
+	}
+}
+
+// A server whose node lease lapses stays up, takes nothing and leaves the
+// live list, and goes on by itself once it can renew. Its renewals and the
+// readiness ping do not go through the refusal.
+func TestPGALapsedNodeLeaseRefusesAndComesBack(t *testing.T) {
+	leaseTimings = nodelease.Timings{TTL: 3 * time.Second, Renew: 200 * time.Millisecond, Margin: time.Second, GiveUp: time.Hour, Quarantine: 10 * time.Minute}
+	t.Cleanup(func() { leaseTimings = nodelease.DefaultTimings })
+	dsn := freshPostgres(t)
+	db := openPostgres(t, dsn)
+	var conn dbconn.DBConn
+	a := newTestApp(t, clusterOnPostgres(t, dsn, freeAddr(t)), func(cfg *Config) { conn = cfg.DB })
+	get := func(method, path, accept string) (int, string) {
+		req := httptest.NewRequest(method, "http://localhost"+path, nil)
+		req.Header.Set("Accept", accept)
+		rec := httptest.NewRecorder()
+		a.server.(http.Handler).ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	statement := func() error {
+		var n int
+		return conn.Conn(context.Background()).Raw("SELECT 1").Scan(&n).Error
+	}
+	lastBeat := func() (at time.Time) {
+		if err := db.Raw("SELECT max(last_seen) FROM cluster_instances").Row().Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	gauge := func(value string) bool {
+		return regexp.MustCompile(`(?m)^agentrq_cluster_node_lease_lapsed\{[^}]*\} ` + value + `$`).MatchString(scrapeMetrics(a))
+	}
+	waitMembers(t, 10*time.Second, "ready", func() bool { code, _ := get(http.MethodGet, "/readyz", ""); return code == http.StatusOK })
+	if err := statement(); err != nil || !gauge("0") {
+		t.Fatalf("held: %v", err)
+	}
+
+	// The lease's row is locked, so no renewal lands.
+	lock := db.Begin()
+	t.Cleanup(func() { lock.Rollback() })
+	var node int
+	if err := lock.Raw("SELECT node FROM cluster_node_leases WHERE node = 7 FOR UPDATE").Scan(&node).Error; err != nil || node != 7 {
+		t.Fatalf("lock node %d: %v", node, err)
+	}
+	waitMembers(t, 10*time.Second, "the lapse", a.lease.Lapsed)
+	if err := statement(); !errors.Is(err, dbconn.ErrRefused) {
+		t.Errorf("a statement while lapsed: %v", err)
+	}
+	if code, body := get(http.MethodGet, "/api/v1/workspaces", "application/json"); code != http.StatusServiceUnavailable || !strings.Contains(body, leasegate.Message) {
+		t.Errorf("a request while lapsed: %d %s", code, body)
+	}
+	if code, body := get(http.MethodGet, "/readyz", ""); code != http.StatusServiceUnavailable || body != "waiting for database" {
+		t.Errorf("readiness while lapsed: %d %q", code, body)
+	}
+	if err := pingDB(conn)(context.Background()); err != nil {
+		t.Errorf("the readiness ping while lapsed: %v", err)
+	}
+	if code, _ := get(http.MethodGet, "/healthz", ""); code != http.StatusOK {
+		t.Errorf("liveness while lapsed: %d", code)
+	}
+	if !gauge("1") {
+		t.Error("no lapsed gauge")
+	}
+	// Longer than a beat already on its way.
+	time.Sleep(1500 * time.Millisecond)
+	before := lastBeat()
+	time.Sleep(2500 * time.Millisecond)
+	if after := lastBeat(); !after.Equal(before) {
+		t.Errorf("a heartbeat while lapsed: %s after %s", after, before)
+	}
+	if a.lease.Failures() == 0 {
+		t.Error("no failed renewal counted")
+	}
+
+	if err := lock.Rollback().Error; err != nil {
+		t.Fatal(err)
+	}
+	waitMembers(t, 10*time.Second, "the lease held again", func() bool { return !a.lease.Lapsed() })
+	if err := statement(); err != nil {
+		t.Errorf("a statement held again: %v", err)
+	}
+	waitMembers(t, 10*time.Second, "a heartbeat again", func() bool { return lastBeat().After(before) })
+	if code, body := get(http.MethodGet, "/readyz", ""); code != http.StatusOK {
+		t.Errorf("readiness held again: %d %q", code, body)
+	}
+}
+
+// A database whose statements cannot be guarded is not served from: the
+// number is released and the start fails.
+func TestPGLeaseClusterNodeUnguarded(t *testing.T) {
+	dsn := freshPostgres(t)
+	db := openPostgres(t, dsn)
+	if err := leaserepo.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Create().Before("agentrq:refuse").After("agentrq:refuse").Register("test:probe", func(*gorm.DB) {}); err != nil {
+		t.Fatal(err)
+	}
+	l, err := leaseClusterNode(context.Background(), gormConn{db}, gormConn{db}, ClusterConfig{InstanceID: "a"}, 0)
+	if l != nil || !errors.Is(err, ErrClusterGuard) {
+		t.Fatalf("lease %+v, %v", l, err)
+	}
+	var released bool
+	if err := db.Raw("SELECT released_at IS NOT NULL FROM cluster_node_leases WHERE holder = 'a'").Scan(&released).Error; err != nil || !released {
+		t.Errorf("released = %v, %v", released, err)
 	}
 }
