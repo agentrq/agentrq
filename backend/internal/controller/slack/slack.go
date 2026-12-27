@@ -879,7 +879,7 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 			if atts := formatSlackAttachments(resp.Task.Attachments); atts != "" {
 				content += "\n" + atts
 			}
-			c.mcp.SendChannelNotification(ctx, link.WorkspaceID, ownerID, resp.Task.ID, content, resp.Task.Attachments...)
+			c.mcp.SendChannelNotification(agentlink.WithTaskOffer(ctx, resp.Task.Body), link.WorkspaceID, ownerID, resp.Task.ID, content, resp.Task.Attachments...)
 		}
 	}
 

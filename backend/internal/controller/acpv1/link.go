@@ -21,7 +21,9 @@ func (l *link) ID() string { return l.e.linkID }
 func (l *link) Token() string { return l.e.c.Token() }
 
 func (l *link) DeliverTask(ctx context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
-	l.e.q.deliver(taskID, content, agentlink.TypedOf(ctx), agentlink.MessagesOf(ctx), attachments...)
+	brief, offer := agentlink.TaskOfferOf(ctx)
+	l.e.q.queue(delivery{taskID: taskID, content: content, command: agentlink.TypedOf(ctx),
+		messages: agentlink.MessagesOf(ctx), attachments: attachments, offer: offer, brief: brief})
 }
 
 // CancelTask is Stop: anything queued for the task is skipped, and a running

@@ -85,3 +85,13 @@ func TestBuildWithoutEventReturnsNothing(t *testing.T) {
 		t.Errorf("expected empty string, got: %s", got)
 	}
 }
+
+func TestInFindsOnlyTheTasksOwnInstruction(t *testing.T) {
+	body := "do it" + Build(Params{EventName: "built", TaskID: "abc"})
+	if !In(body, "abc") {
+		t.Error("its own instruction was not found")
+	}
+	if In(body, "xyz") {
+		t.Error("another task's instruction was taken for its own")
+	}
+}
