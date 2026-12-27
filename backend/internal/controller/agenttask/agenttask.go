@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -137,6 +138,18 @@ func (c Controller) GetTask(ctx context.Context, taskID int64) (entity.Task, err
 func (c Controller) GetTaskRow(ctx context.Context, taskID int64) (entity.Task, error) {
 	m, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, c.uid())
 	return modelMapper.FromTaskModelToTaskEntity(m), err
+}
+
+// Closings is how often a task was completed or rejected after a time.
+func (c Controller) Closings(ctx context.Context, taskID int64, since time.Time) (int, error) {
+	rows, err := c.Repo.ListTaskStateTransitions(ctx, taskID)
+	n := 0
+	for _, r := range rows {
+		if r.CreatedAt.After(since) && (r.ToState == model.TaskStateCompleted || r.ToState == model.TaskStateRejected) {
+			n++
+		}
+	}
+	return n, err
 }
 
 // NextTask is the next task waiting for an agent going by names: one that

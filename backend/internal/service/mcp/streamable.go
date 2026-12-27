@@ -983,6 +983,18 @@ func (ss *ServerSession) PushStream() uint64 {
 	return s.opened
 }
 
+// Streaming reports whether a notification of no call's has a stream to go out
+// on now.
+func (ss *ServerSession) Streaming() bool {
+	s, ok := ss.out.(*httpSession)
+	if !ok {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.standalone != nil || slices.ContainsFunc(s.streams, func(st *stream) bool { return st.listen })
+}
+
 // attachStandalone claims the push stream for a GET, whose context is ctx and
 // which end ends. A held stream is taken over only once its client answers no
 // ping: always refused, a client back from a network cut stays deaf; always
