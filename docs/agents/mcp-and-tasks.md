@@ -140,7 +140,10 @@ tasks are untouched, and writing in it wakes the agent. Without cluster mode an
 agent on another server stops only at its next request. After its **own**
 completion requests are still asked: agents go on working. A close on another
 server finds nothing to close there: a rule, allow-all, a card and a question
-each read `takenBy` again after they write, and allow nothing if it fails.
+each read `takenBy` again after they write, and an answer once more, and
+allow nothing if it fails. What the close drops or refuses is settled in the
+write itself (an agent's status write, the waiting messages), and only a tool
+offered here, never a native agent's, is still asked for.
 
 **An archived workspace is read-only for its agent too**: ask `ps.writable`
 before writing a question, a permission card, a memory or an approval, and
