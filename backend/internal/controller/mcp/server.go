@@ -2335,13 +2335,15 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 		v = ps.keepAnswer(requestID, q, action)
 	}
 	if q.link != "" && action != "cancel" && v == nil {
-		return nil // answered already: the first one stands
+		return ErrAnsweredBefore
 	}
 	select {
 	case ch <- elicitationResponse{Action: action, Content: content}:
 	default:
-		// Already answered or the tool call already timed out.
 		ps.forgetVerdicts(func(o *unheardVerdict) bool { return o == v })
+		if action != "cancel" {
+			return ErrAnsweredBefore
+		}
 	}
 	return nil
 }

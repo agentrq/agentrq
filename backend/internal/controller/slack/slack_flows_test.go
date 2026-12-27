@@ -673,6 +673,47 @@ func TestOnMessageUpdatedNeedsAUsableLink(t *testing.T) {
 	})
 }
 
+// A moved task leaves its Slack messages behind: the account's link on their
+// channel changes them.
+func TestOnMessageUpdatedOfAMovedTask(t *testing.T) {
+	msg := entity.Message{ID: 1, Metadata: map[string]any{
+		"type": "permission_request", "status": "cancelled", "slack_channel_id": "C-OLD", "slack_message_ts": "2.2",
+	}}
+	on := func(ws, user int64) model.SlackChannelLink {
+		l := authorizedLink(t, ws)
+		l.SlackChannelID = "C-OLD"
+		return model.SlackChannelLink{SlackWorkspaceLink: l, UserID: user}
+	}
+	for name, tt := range map[string]struct {
+		own     model.SlackWorkspaceLink
+		ownErr  error
+		links   []model.SlackChannelLink
+		listErr error
+		dropped int64 // the workspace whose link goes as Slack has no such channel
+		updates int
+	}{
+		"to a workspace with no channel":      {ownErr: base.ErrNotFound, links: []model.SlackChannelLink{on(7, 8), on(41, 100)}, dropped: 41, updates: 1},
+		"to a workspace with another channel": {own: authorizedLink(t, 42), links: []model.SlackChannelLink{on(41, 100)}, dropped: 41, updates: 1},
+		"and the old channel is disconnected": {own: authorizedLink(t, 42), dropped: 42, updates: 1},
+		"and only another account has a link": {ownErr: base.ErrNotFound, links: []model.SlackChannelLink{on(7, 8)}},
+		"and the links cannot be read":        {ownErr: base.ErrNotFound, listErr: errors.New("no database")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.slack.updateErr = errors.New("channel_not_found")
+			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(tt.own, tt.ownErr)
+			f.repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C-OLD").Return(tt.links, tt.listErr)
+			if tt.dropped != 0 {
+				f.repo.EXPECT().DeleteSlackWorkspaceLinkTo(gomock.Any(), tt.dropped, "C-OLD").Return(nil)
+			}
+			_ = f.controller().OnMessageUpdated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42, UserID: 100})
+			if len(f.slack.updates) != tt.updates {
+				t.Errorf("updates = %v", f.slack.updates)
+			}
+		})
+	}
+}
+
 // ─── channel assignment ────────────────────────────────────────────────────────
 
 func TestSetWorkspaceChannel(t *testing.T) {

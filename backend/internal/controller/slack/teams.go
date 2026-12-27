@@ -5,6 +5,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -60,6 +61,26 @@ func (c *controller) mentionLink(ctx context.Context, p SlackEventPayload, threa
 		}
 	}
 	return model.SlackWorkspaceLink{}, false, err
+}
+
+// messageLink is the link that can change a message posted in channelID for a
+// task: its workspace's, or, as a moved task leaves its messages behind, another
+// one its account has on the channel.
+func (c *controller) messageLink(ctx context.Context, task entity.Task, channelID string) (model.SlackWorkspaceLink, error) {
+	link, err := c.repo.GetSlackWorkspaceLink(ctx, task.WorkspaceID)
+	if err != nil && !errors.Is(err, base.ErrNotFound) || err == nil && link.SlackChannelID == channelID {
+		return link, err
+	}
+	links, listErr := c.repo.ListSlackWorkspaceLinksByChannel(ctx, channelID)
+	for _, l := range links {
+		if l.UserID == task.UserID && l.AccessToken != "" {
+			return l.SlackWorkspaceLink, nil
+		}
+	}
+	if err != nil {
+		return link, cmp.Or(listErr, err)
+	}
+	return link, nil
 }
 
 // commandLink is the one of a channel's links cmd is for: one of its team. The

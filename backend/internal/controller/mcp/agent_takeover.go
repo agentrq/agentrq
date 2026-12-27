@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -624,8 +625,11 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 	}
 	ps.takingMu.Lock()
 	defer ps.takingMu.Unlock()
-	if ps.RespondToElicitation(requestID, action, content) == nil {
+	switch err := ps.RespondToElicitation(requestID, action, content); {
+	case err == nil:
 		return true, nil // its turn was taken over a moment ago
+	case errors.Is(err, ErrAnsweredBefore):
+		return false, err
 	}
 	msgID, c, ok := ps.pendingQuestion(ctx, taskID, requestID)
 	if !ok || time.Now().After(c.ExpiresAt) {

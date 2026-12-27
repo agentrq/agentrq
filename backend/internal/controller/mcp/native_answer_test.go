@@ -292,9 +292,9 @@ func TestAQuestionStoppedAsItIsAnswered(t *testing.T) {
 	m := newMoving(t)
 	m.ps.elicitations = map[string]chan elicitationResponse{"q1": make(chan elicitationResponse, 1)}
 	m.ps.placeQuestion("q1", askedQuestion{taskID: 42, cardID: 6, link: lineID})
-	for range 2 {
-		if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
-			t.Fatal(err)
+	for i := range 2 {
+		if err := m.ps.RespondToElicitation("q1", "accept", nil); errors.Is(err, ErrAnsweredBefore) != (i == 1) {
+			t.Fatalf("answer %d: %v", i+1, err)
 		}
 	}
 	if n := m.ps.unheardLen(); n != 1 {
@@ -564,8 +564,14 @@ func TestASecondAnswerToAQuestion(t *testing.T) {
 	m.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
 		if first { // the first answer is taken, and on its way to the card
 			first = false
-			if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
-				t.Error(err)
+			if err := m.ps.RespondToElicitation("q1", "accept", nil); !errors.Is(err, ErrAnsweredBefore) {
+				t.Errorf("the second answer: %v", err)
+			}
+			if held, err := m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil); held || !errors.Is(err, ErrAnsweredBefore) {
+				t.Errorf("the second answer, held: %v, %v", held, err)
+			}
+			if err := m.ps.RespondToElicitation("q1", "cancel", nil); err != nil {
+				t.Errorf("a cancel: %v", err)
 			}
 		}
 		return write(ctx, task, id, md)
@@ -717,7 +723,7 @@ func TestAQuestionStoppedOnceItIsAnswered(t *testing.T) {
 	m.ps.placeQuestion("q2", askedQuestion{taskID: 42, cardID: 6, link: lineID})
 	full <- elicitationResponse{Action: "cancel"}
 	_ = write(ctx, 42, 6, map[string]any{"status": "pending", "taskClosed": nil})
-	if err := m.ps.RespondToElicitation("q2", "accept", nil); err != nil || m.ps.unheardLen() != 0 {
+	if err := m.ps.RespondToElicitation("q2", "accept", nil); !errors.Is(err, ErrAnsweredBefore) || m.ps.unheardLen() != 0 {
 		t.Fatalf("%v, %d answers kept", err, m.ps.unheardLen())
 	}
 }

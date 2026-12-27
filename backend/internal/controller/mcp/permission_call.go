@@ -938,6 +938,10 @@ const ErrTaskGone entity.AnswerRefusal = "This request was stopped because its t
 // is. It is shown to the person as it is.
 const ErrNotHeld entity.AnswerRefusal = "Your answer did not reach the agent: try again where it is connected, or ask it again."
 
+// ErrAnsweredBefore refuses an answer to a question that has one, or that a
+// Stop ended a moment before.
+const ErrAnsweredBefore entity.AnswerRefusal = "This question was already answered or closed, so this answer was not used."
+
 // taskMovedAway is what a card says closed it when its task was moved.
 const taskMovedAway = "moved"
 

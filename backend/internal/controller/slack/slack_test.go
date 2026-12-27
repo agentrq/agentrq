@@ -813,7 +813,7 @@ func TestOnMessageUpdated_Success(t *testing.T) {
 			WorkspaceID:    42,
 			AccessToken:    encToken,
 			TokenNonce:     nonceStr,
-			SlackChannelID: "C123",
+			SlackChannelID: "C_TEST",
 		}, nil)
 
 	err = c.OnMessageUpdated(context.Background(), msg, task)
@@ -860,7 +860,7 @@ func TestOnMessageUpdated_WritesAnAnswerGivenInSlack(t *testing.T) {
 		t.Fatal(err)
 	}
 	mockRepo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).
-		Return(model.SlackWorkspaceLink{AccessToken: cipher, TokenNonce: nonce}, nil)
+		Return(model.SlackWorkspaceLink{SlackChannelID: "C_TEST", AccessToken: cipher, TokenNonce: nonce}, nil)
 
 	msg := entity.Message{
 		ID:     1,

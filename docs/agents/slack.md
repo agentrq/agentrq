@@ -53,6 +53,8 @@
   `taskRefusals`; anything else is told as `answerNotSaved`, and logged.
 - **`OnMessageUpdated` writes Slack answers too**: a held answer is delivered
   after its click left the message saying that it had not been.
+- **A moved task's messages are changed through the account's link on their
+  channel** (`messageLink`): its new workspace may have no channel, or another.
 - **A message waits for its task's thread** (`threads`): an agent may ask while
   the thread is still being posted, and its buttons would go nowhere.
 - **Who pressed a permission button goes with the verdict**, which writes it on

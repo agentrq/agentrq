@@ -416,7 +416,7 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 		return nil
 	}
 
-	link, err := c.repo.GetSlackWorkspaceLink(ctx, task.WorkspaceID)
+	link, err := c.messageLink(ctx, task, slackChannelID)
 	if err != nil || link.AccessToken == "" {
 		unread(err, "channel link", task.WorkspaceID)
 		return nil
@@ -424,13 +424,13 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 
 	decryptedToken, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 	if err != nil {
-		zlog.Error().Err(err).Int64("workspaceID", task.WorkspaceID).Msg("[slack] failed to decrypt workspace bot token in OnMessageUpdated")
+		zlog.Error().Err(err).Int64("workspaceID", link.WorkspaceID).Msg("[slack] failed to decrypt workspace bot token in OnMessageUpdated")
 		return err
 	}
 
 	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, slackChannelID, slackMessageTS,
 		c.permissionBlocks(task.WorkspaceID, task.ID, msg.ID, metaMap, label))
-	c.handleSlackError(ctx, task.WorkspaceID, slackChannelID, updateErr)
+	c.handleSlackError(ctx, link.WorkspaceID, slackChannelID, updateErr)
 	return updateErr
 }
 

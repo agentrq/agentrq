@@ -1470,9 +1470,9 @@ func TestWorkspaceServer_RespondToElicitation_AlreadyAnswered(t *testing.T) {
 	ch <- elicitationResponse{Action: "accept"}
 	ps := &WorkspaceServer{elicitations: map[string]chan elicitationResponse{"req-1": ch}}
 
-	// The buffer is already full; a second send must not block or error.
-	if err := ps.RespondToElicitation("req-1", "decline", nil); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	// The buffer is already full: a second send must not block, and is refused.
+	if err := ps.RespondToElicitation("req-1", "decline", nil); !errors.Is(err, ErrAnsweredBefore) {
+		t.Fatalf("answered with %v", err)
 	}
 }
 
