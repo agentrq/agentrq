@@ -1162,6 +1162,13 @@ type (
 		User User
 	}
 
+	// LicenseSeats is how many accounts there are, and the most the license
+	// allows; both zero when it sets no number.
+	LicenseSeats struct {
+		Accounts int64
+		Max      int64
+	}
+
 	// CRUDEvent is the central structure for all CRUD events published via PubSub
 	CRUDEvent struct {
 		Action       Action       `json:"action"`
@@ -3648,6 +3655,9 @@ func (e *OngoingTaskError) Sentence(name string) string {
 	}
 	return name + " is still ongoing in this workspace. Finish it first."
 }
+
+// Over is whether there are more accounts than the license allows.
+func (s LicenseSeats) Over() bool { return s.Max > 0 && s.Accounts > s.Max }
 
 // ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
 // shown to the person as it is.

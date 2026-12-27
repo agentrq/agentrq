@@ -127,6 +127,7 @@ type engineV1 struct {
 	permissions     map[string]*pendingPermission      // by request id
 	urlQuestions    map[string]context.CancelCauseFunc // url questions still open, by elicitation id
 	stderr          []string
+	looked          bool               // the first look for cut turns has begun
 	carrying        *agentlink.CutTurn // the cut turn being carried on, as counted; nil for none
 	cause           error              // why the connection is ending, once it is
 	offerDecided    bool               // what the bridge is told of a running turn is settled
@@ -151,6 +152,7 @@ func NewEngineFactory(d EngineDeps) func(c *connection) engine {
 		e.q = newTurnQueue(e.runTurn, e.askForWork)
 		c.OnFrame(e.peer.receive)
 		c.OnControl(e.onControl)
+		c.OnLost(e.carryOnLost)
 		return e
 	}
 }
@@ -328,6 +330,9 @@ func (e *engineV1) attach() {
 	if e.deps.OnConnect != nil {
 		e.deps.OnConnect(e.ctx, e.c.WorkspaceID(), e.c.UserID())
 	}
+	e.mu.Lock()
+	e.looked = true
+	e.mu.Unlock()
 	e.carryOn()
 	if e.q.free() {
 		e.askForWork()
@@ -443,6 +448,11 @@ func (e *engineV1) teardown() {
 		e.ws.DetachAgentLink(context.Background(), e.linkID)
 		for _, taskID := range e.ws.TasksLeftTo(e.linkID) {
 			idle[taskID] = true
+		}
+		if errors.Is(cause, errGraceExpired) {
+			// A killed gateway started again is another connection, which found
+			// this one still holding the cut turns when it looked.
+			e.c.tellLost(e.turnsOf(cut))
 		}
 		// After the detach, so no new task is offered to the link meanwhile.
 		switch {

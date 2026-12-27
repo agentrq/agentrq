@@ -389,3 +389,26 @@ func TestUnused(t *testing.T) {
 		}
 	}
 }
+
+// A read repeated every few seconds is not logged, failed or not.
+func TestQuietReadIsNotLogged(t *testing.T) {
+	db := sqliteDB(t)
+	log := &traced{Interface: logger.Discard}
+	db.Logger = log
+	repo := New(gormConn{db})
+	ctx := context.Background()
+	if _, err := repo.List(Quiet(ctx)); err != nil || log.n != 0 {
+		t.Fatalf("quiet read: %d logged, %v", log.n, err)
+	}
+	if _, err := repo.List(ctx); err != nil || log.n != 1 {
+		t.Fatalf("a read: %d logged, %v", log.n, err)
+	}
+}
+
+// traced counts the queries GORM is given to log.
+type traced struct {
+	logger.Interface
+	n int
+}
+
+func (l *traced) Trace(context.Context, time.Time, func() (string, int64), error) { l.n++ }

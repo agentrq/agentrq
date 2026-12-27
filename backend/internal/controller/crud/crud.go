@@ -187,6 +187,7 @@ type (
 		pubsub     pubsub.Service
 		limiter    ratelimit.Limiter
 		license    license.Limiter
+		headcount  headcount
 		region     string
 
 		skillStorage storage.Service
@@ -370,6 +371,7 @@ type UserController interface {
 	FindUserByID(ctx context.Context, id int64) (entity.User, error)
 	FindOrCreateUser(ctx context.Context, req entity.FindOrCreateUserRequest) (*entity.FindOrCreateUserResponse, error)
 	AccountName(userID int64) string
+	LicenseSeats(ctx context.Context, fresh bool) (entity.LicenseSeats, error)
 }
 
 // TaskController defines task operations.

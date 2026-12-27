@@ -77,6 +77,7 @@ type recorder struct {
 	taken       bool                // another link or server takes every carry-on first
 	taskErr     error               // CarryOnTask fails with it
 	cutErr      error               // CutAgentTurns fails with it
+	cutHeldBy   string              // the link that still holds the cut turns, until it is detached
 	cutAsked    string              // the agent CutAgentTurns was asked about
 	drafts      []draftFrame
 	chosen      map[int64]chosenFor // what each task was created to run on
@@ -530,7 +531,7 @@ func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlin
 	if r.cutErr != nil {
 		return nil, r.cutErr
 	}
-	if r.unmovable {
+	if r.unmovable || r.cutHeldBy != "" && !slices.Contains(r.detached, r.cutHeldBy) {
 		return nil, nil
 	}
 	return slices.Clone(r.cut), nil
