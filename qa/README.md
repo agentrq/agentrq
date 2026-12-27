@@ -43,8 +43,9 @@ push to `main` that touches the web app, the server or these tests.
   server's log. Open a trace with `npx playwright show-trace trace.zip`.
 - Anyone may download those files, so `.github/scripts/qa_artifacts.py` takes
   the tokens out first. A trace has no film, and a test whose page got or
-  showed a token no screenshot; the trace still shows the page at each step. The script knows a token by its name or its form:
-  add a new kind of token there, with a test.
+  showed a token no screenshot; the trace still shows the page at each step.
+  The script knows a token by its name or its form: add a new kind of token
+  there, with a test.
 - The job's log hides only the tokens the run makes for itself. An error that
   prints a value may show another one; it opens nothing once the run is over.
 
