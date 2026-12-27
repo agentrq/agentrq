@@ -124,7 +124,7 @@ func TestUpdateScheduledTask_ReplacesTheChoice(t *testing.T) {
 	want := choiceOf(names, "gemini", "pro", "low")
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "cron", AgentID: 1, AgentModelID: 2, AgentEffortID: 3}, nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID").
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "CronDueAt", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID").
 		DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 			if m.AgentID != want.ChosenAgentID || m.AgentModelID != want.ChosenModelID || m.AgentEffortID != want.ChosenEffortID || m.AgentModeID != names.RegisterMode(context.Background(), "ask") {
 				t.Errorf("stored %d/%d/%d, want the IDs of gemini, pro and low", m.AgentID, m.AgentModelID, m.AgentEffortID)

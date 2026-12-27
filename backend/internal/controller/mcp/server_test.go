@@ -91,11 +91,11 @@ func TestWorkspaceServer_HandleGetWorkspace(t *testing.T) {
 		name:        "My Workspace",
 		description: "My Description",
 		pubsub:      mockPS,
-		listTasks: func(ctx context.Context, _ ListTasksFilter) ([]entity.Task, error) {
-			return []entity.Task{
-				{Status: "ongoing"},
-				{Status: "completed"},
-			}, nil
+		countTasks: func(_ context.Context, f ListTasksFilter) (int64, error) {
+			if f.Status[0] == "ongoing" || f.Status[0] == "completed" {
+				return 1, nil
+			}
+			return 0, nil
 		},
 	}
 
@@ -127,9 +127,9 @@ func TestWorkspaceServer_HandleGetWorkspace(t *testing.T) {
 		t.Errorf("with no team mission, workspace get answered %s", text)
 	}
 
-	// Error case: listTasks fails
-	ps.listTasks = func(ctx context.Context, _ ListTasksFilter) ([]entity.Task, error) {
-		return nil, fmt.Errorf("database unavailable")
+	// Error case: the count fails
+	ps.countTasks = func(context.Context, ListTasksFilter) (int64, error) {
+		return 0, fmt.Errorf("database unavailable")
 	}
 	res, _, _ = ps.handleGetWorkspace(context.Background(), nil, nil)
 	if !res.IsError || !contains(res.Content[0].(*mcp.TextContent).Text, "database unavailable") {
@@ -744,7 +744,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	mockPS.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).AnyTimes()
 
 	// Case 1: Success
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{
 			ID:    42,
 			Title: "Test Task",
@@ -768,7 +768,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 1b: Success with attachments
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{
 			ID:          43,
 			Title:       "Task with Attachments",
@@ -783,7 +783,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 2: Not Found
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{}, entity.ErrNotFound
 	}
 	res, _, _ = ps.handleGetTask(context.Background(), nil, GetTaskParams{})
@@ -796,7 +796,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 3: Error
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{}, fmt.Errorf("database unavailable")
 	}
 	res, _, _ = ps.handleGetTask(context.Background(), nil, GetTaskParams{})
@@ -1470,9 +1470,9 @@ func TestWorkspaceServer_RespondToElicitation_AlreadyAnswered(t *testing.T) {
 	ch <- elicitationResponse{Action: "accept"}
 	ps := &WorkspaceServer{elicitations: map[string]chan elicitationResponse{"req-1": ch}}
 
-	// The buffer is already full; a second send must not block or error.
-	if err := ps.RespondToElicitation("req-1", "decline", nil); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	// The buffer is already full: a second send must not block, and is refused.
+	if err := ps.RespondToElicitation("req-1", "decline", nil); !errors.Is(err, ErrAnsweredBefore) {
+		t.Fatalf("answered with %v", err)
 	}
 }
 

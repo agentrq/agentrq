@@ -160,10 +160,11 @@ func (ps *WorkspaceServer) waitsToCarryOn(ctx context.Context, taskID int64) boo
 }
 
 // StartCarryOn counts a carry-on of the cut turn t, false when it is not to
-// be run: the turn has ended since, another link or server took it, or it
-// could not be counted, which would leave it to be retried without a limit.
+// be run: the turn has ended since, another link or server took it, it could
+// not be counted, which would leave it to be retried without a limit, or the
+// workspace is archived, where the agent's answer would be refused.
 func (ps *WorkspaceServer) StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) bool {
-	if ps.agentSessions == nil {
+	if ps.agentSessions == nil || ps.writable(ctx) != nil {
 		return false
 	}
 	ok, err := ps.agentSessions.StartCarryOn(ctx, t, at)
@@ -201,7 +202,6 @@ func (ps *WorkspaceServer) CarryOnTask(ctx context.Context, taskID int64) (strin
 		if !person && !inConversation(*m) {
 			continue
 		}
-		m.Text = firstRunes(m.Text, carryOnMessageRunes)
 		// The person's go further back, or an agent that reports often
 		// pushes one it never got out of the list.
 		if all < carryOnMessages || (person && persons < carryOnMessages) {
@@ -213,19 +213,27 @@ func (ps *WorkspaceServer) CarryOnTask(ctx context.Context, taskID int64) (strin
 		}
 	}
 	slices.Reverse(newest)
-	items := conversationItems(newest)
-	for _, item := range items {
-		if metadata, ok := item["metadata"].(string); ok {
-			item["metadata"] = firstRunes(metadata, carryOnMessageRunes)
-		}
-	}
-	b, _ := json.Marshal(items)
 	t.Body = firstRunes(t.Body, carryOnBodyRunes)
 	left := ""
 	if all > len(newest) {
 		left = fmt.Sprintf(" (%d older ones are left out: read them if you do not remember them)", all-len(newest))
 	}
-	return taskIDLine(t) + ps.taskDetails(ctx, t) + "\n\nNewest messages" + left + ":\n" + string(b), nil
+	ps.given(ctx, taskID, waitingIn(t.Messages)) // those left out too: it is told of them
+	return taskIDLine(t) + ps.taskDetails(ctx, t) + "\n\nNewest messages" + left + ":\n" + promptMessages(newest), nil
+}
+
+// promptMessages is messages as JSON for a prompt, the long ones cut.
+func promptMessages(messages []entity.Message) string {
+	items := conversationItems(messages)
+	for _, item := range items {
+		for _, key := range []string{"text", "metadata"} {
+			if s, ok := item[key].(string); ok {
+				item[key] = firstRunes(s, carryOnMessageRunes)
+			}
+		}
+	}
+	b, _ := json.Marshal(items)
+	return string(b)
 }
 
 // firstRunes is s, or its first n runes and how many are left out.

@@ -153,6 +153,13 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Msg("http request")
 	}()
 
+	// Ahead of the router, and so of every check of a path there.
+	if !readsOneWay(r) {
+		sw.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(sw, errPathTwoWays)
+		return
+	}
+
 	m := s.hosts.Classify(r.Host)
 	switch m.Kind {
 	case hosts.NotOurs:

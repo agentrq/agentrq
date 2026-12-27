@@ -17,15 +17,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/gofiber/fiber/v3"
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // The error paths of the sign-in and workspace routes in api.go, with the
@@ -397,7 +399,7 @@ func TestLogout_ExpiresBothCookiesWhereTheyWereSet(t *testing.T) {
 			stub := &authPathCrud{}
 			h := &handler{domain: tc.domain, crud: stub}
 			app.Post("/auth/logout", func(c fiber.Ctx) error {
-				c.Locals("user_id", monoflake.ID(7).String())
+				signedin.Set(c, monoflake.ID(7).String(), monoflake.ID(7).String())
 				return c.Next()
 			}, h.logout())
 
@@ -436,7 +438,7 @@ func TestGetAuthenticatedUser_WithoutASignedInUser(t *testing.T) {
 	app := fiber.New()
 	app.Get("/anonymous", h.getAuthenticatedUser())
 	app.Get("/odd-locals", func(c fiber.Ctx) error {
-		c.Locals("user_id", "u1")
+		signedin.Set(c, "u1", "u1")
 		c.Locals("user_email", 42) // not a string: read as missing
 		return h.getAuthenticatedUser()(c)
 	})
@@ -638,7 +640,7 @@ func (m *wsPathSlack) GetWorkspaceSlackConfig(_ context.Context, _ int64, userID
 func wsPathApp(h *handler) *fiber.App {
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", errPathUser)
+		signedin.Set(c, errPathUser, errPathUser)
 		return c.Next()
 	})
 	h.router = app

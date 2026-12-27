@@ -532,6 +532,10 @@ describe('a new or edited task', () => {
     api.getTask.mockResolvedValueOnce({ task: { ...TASK, clearContext: true, cronSchedule: '0 9 * * *' } })
     await open('form', { path: '/workspaces/w1/tasks/t1/edit', params: { id: 'w1', taskId: 't1' } })
     expect(field('#taskForm').style.display).toBe('')
+    field('#taskForm input').value = 'Renamed'
+    field('#taskForm input').dispatchEvent(new Event('input', { bubbles: true }))
+    api.getTask.mockResolvedValueOnce({ task: { ...TASK, clearContext: true, cronSchedule: '0 9 * * *' } })
+    await pass()
     field('#taskForm').dispatchEvent(new Event('submit', { cancelable: true }))
     await pass()
     expect(api.updateScheduledTask.mock.calls[0][7]).toBe(true)
@@ -645,7 +649,7 @@ describe('an answer', () => {
   it('says a task is gone, and asks no more', async () => {
     api.getTask.mockRejectedValueOnce(Object.assign(new Error('Failed'), { status: 404 }))
     await open('task', PAGES.task.at)
-    expect(el.textContent).toContain('This task does not exist, or it was deleted.')
+    expect(el.textContent).toContain('This task does not exist, or it was deleted or moved.')
     await pass(60000)
     expect(api.getTask).toHaveBeenCalledTimes(1)
     route.params = { id: 'w1', taskId: 't1b' }

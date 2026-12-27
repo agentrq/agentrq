@@ -26,7 +26,7 @@ func TestANamedFieldIsEmptied(t *testing.T) {
 	forEachSeededDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		emptied(t, db, machineColumns, model.Machine{ID: 1, UserID: cwUser, Name: "n", TokenHash: "h", Enabled: true, MaxSessions: &five},
 			func(m model.Machine, c string) (model.Machine, error) { return r.UpdateMachine(ctx, m, c) })
-		emptied(t, db, workspaceColumns, model.Workspace{ID: 2, UserID: cwUser, Name: "n", Description: "d", ArchivedAt: &now, Icon: "i",
+		emptied(t, db, workspaceColumns, model.Workspace{ID: 2, UserID: cwUser, Name: "n", Description: "d", ArchivedAt: &now, UnarchivedAt: &now, Icon: "i",
 			NotificationSettings: js, AutoAllowedTools: js, AllowAllCommands: true, ClearContextDefault: true,
 			SelfLearningLoopNote: "s", InputSendDelaySeconds: 5, WorkingDirectory: "/w"},
 			func(w model.Workspace, c string) (model.Workspace, error) { return r.UpdateWorkspace(ctx, w, c) })

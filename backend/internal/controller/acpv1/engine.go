@@ -126,6 +126,7 @@ type engineV1 struct {
 	permissions     map[string]*pendingPermission      // by request id
 	urlQuestions    map[string]context.CancelCauseFunc // url questions still open, by elicitation id
 	stderr          []string
+	looked          bool               // the first look for cut turns has begun
 	carrying        *agentlink.CutTurn // the cut turn being carried on, as counted; nil for none
 	cause           error              // why the connection is ending, once it is
 	offerDecided    bool               // what the bridge is told of a running turn is settled
@@ -146,9 +147,11 @@ func NewEngineFactory(d EngineDeps) func(c *connection) engine {
 		e.link = &link{e: e}
 		e.ws = d.Workspace(c.WorkspaceID(), c.UserID())
 		e.peer = newPeer(c.Send, e)
+		e.peer.sendAnswer = c.SendAnswer
 		e.q = newTurnQueue(e.runTurn, e.askForWork)
 		c.OnFrame(e.peer.receive)
 		c.OnControl(e.onControl)
+		c.OnLost(e.carryOnLost)
 		return e
 	}
 }
@@ -326,6 +329,9 @@ func (e *engineV1) attach() {
 	if e.deps.OnConnect != nil {
 		e.deps.OnConnect(e.ctx, e.c.WorkspaceID(), e.c.UserID())
 	}
+	e.mu.Lock()
+	e.looked = true
+	e.mu.Unlock()
 	e.carryOn()
 	if e.q.free() {
 		e.askForWork()
@@ -405,6 +411,9 @@ func (e *engineV1) ending(cause error) {
 // off, every waiting permission answered and its card closed, and the link
 // gone.
 func (e *engineV1) teardown() {
+	// Deferred, so a panic on the way, as a refused id makes, still ends the
+	// engine.
+	defer e.stop()
 	e.ending(e.c.Err())
 	e.mu.Lock()
 	cause, attached, leaving := e.cause, e.attached, e.leaving
@@ -439,6 +448,11 @@ func (e *engineV1) teardown() {
 		for _, taskID := range e.ws.TasksLeftTo(e.linkID) {
 			idle[taskID] = true
 		}
+		if errors.Is(cause, errGraceExpired) {
+			// A killed gateway started again is another connection, which found
+			// this one still holding the cut turns when it looked.
+			e.c.tellLost(e.turnsOf(cut))
+		}
 		// After the detach, so no new task is offered to the link meanwhile.
 		switch {
 		case errors.Is(cause, errServerShutdown), errors.Is(cause, errAccountReleased), len(idle) == 0:
@@ -458,7 +472,6 @@ func (e *engineV1) teardown() {
 			e.blockEndedTasks(agentCtx, idle)
 		}
 	}
-	e.stop()
 }
 
 // tellCut tells of what the connection's end cut off: a note and an end for

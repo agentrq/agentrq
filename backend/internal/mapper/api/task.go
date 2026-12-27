@@ -14,6 +14,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 )
@@ -131,7 +132,9 @@ func FromListTaskToolCallsResponseEntityToHTTPResponse(rs *entity.ListTaskToolCa
 }
 
 func FromGetTaskResponseEntityToHTTPResponse(rs *entity.GetTaskResponse) []byte {
-	payload, _ := json.Marshal(fromGetTaskResponseEntityToView(rs))
+	v := fromGetTaskResponseEntityToView(rs)
+	v.UpdatesKeepOmitted = true
+	payload, _ := json.Marshal(v)
 	return payload
 }
 
@@ -173,6 +176,7 @@ func FromListTasksResponseEntityToTaskListMCPResponse(rs *entity.ListTasksRespon
 			LastMessageBy: states[i].LastMessageBy,
 			AwaitingReply: states[i].AwaitingReply,
 			CronSchedule:  t.CronSchedule,
+			MissedAt:      schedule.Missed(t.Status, t.CronSchedule, t.CronDueAt, time.Now()),
 		}
 		if !states[i].LastMessageAt.IsZero() {
 			tasks[i].LastMessageAt = &states[i].LastMessageAt
@@ -378,6 +382,7 @@ func FromGetTaskOverviewResponseEntityToHTTPResponse(rs *entity.GetTaskOverviewR
 				Status:       t.Status,
 				Assignee:     t.Assignee,
 				CronSchedule: t.CronSchedule,
+				MissedAt:     schedule.Missed(t.Status, t.CronSchedule, t.CronDueAt, time.Now()),
 				CreatedAt:    t.CreatedAt,
 				UpdatedAt:    t.UpdatedAt,
 			}
@@ -720,6 +725,7 @@ func FromEntityTaskToView(t entity.Task) view.Task {
 		ToolCalls:        fromEntityToolCallsToView(t.ToolCalls),
 		ToolCallCount:    t.ToolCallCount,
 		CronSchedule:     t.CronSchedule,
+		MissedAt:         schedule.Missed(t.Status, t.CronSchedule, t.CronDueAt, time.Now()),
 		SortOrder:        t.SortOrder,
 		AllowAllCommands: t.AllowAllCommands,
 		ClearContext:     t.ClearContext,
@@ -784,6 +790,8 @@ func fromEntityMessagesToView(msgs []entity.Message) []view.Message {
 			AgentModel:  m.AgentModel,
 			AgentEffort: m.AgentEffort,
 			ClientKey:   m.ClientKey,
+
+			WaitsForAgent: m.WaitsForAgent,
 		}
 	}
 	return res
@@ -829,23 +837,29 @@ func FromHTTPRequestToUpdateScheduledTaskRequestEntity(c fiber.Ctx) *entity.Upda
 	}
 	workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
 	taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
-	if workspaceID == 0 || taskID == 0 || payload.Task.Title == "" {
+	if workspaceID == 0 || taskID == 0 {
 		return nil
 	}
-	return &entity.UpdateScheduledTaskRequest{
-		WorkspaceID:      workspaceID,
-		TaskID:           taskID,
-		Title:            payload.Task.Title,
-		Body:             payload.Task.Body,
-		Assignee:         payload.Task.Assignee,
-		CronSchedule:     payload.Task.CronSchedule,
-		AllowAllCommands: payload.Task.AllowAllCommands,
-		ClearContext:     payload.Task.ClearContext,
-		ChosenAgent:      payload.Task.ChosenAgent,
-		ChosenModel:      payload.Task.ChosenModel,
-		ChosenEffort:     payload.Task.ChosenEffort,
-		ChosenMode:       payload.Task.ChosenMode,
+	rq := &entity.UpdateScheduledTaskRequest{WorkspaceID: workspaceID, TaskID: taskID}
+	task := payload.Task
+	var keep entity.KeptSchedule
+	keep.Title = leftOut(&rq.Title, task.Title)
+	keep.Body = leftOut(&rq.Body, task.Body)
+	keep.Assignee = leftOut(&rq.Assignee, task.Assignee)
+	keep.CronSchedule = leftOut(&rq.CronSchedule, task.CronSchedule)
+	keep.AllowAllCommands = leftOut(&rq.AllowAllCommands, task.AllowAllCommands)
+	keep.ClearContext = leftOut(&rq.ClearContext, task.ClearContext)
+	agent := leftOut(&rq.ChosenAgent, task.ChosenAgent)
+	model := leftOut(&rq.ChosenModel, task.ChosenModel)
+	effort := leftOut(&rq.ChosenEffort, task.ChosenEffort)
+	mode := leftOut(&rq.ChosenMode, task.ChosenMode)
+	keep.Choice = agent && model && effort && mode
+	if payload.KeepOmitted {
+		rq.Keep = keep
+	} else if rq.Title == "" {
+		return nil
 	}
+	return rq
 }
 
 func FromUpdateScheduledTaskResponseEntityToHTTPResponse(rs *entity.UpdateScheduledTaskResponse) []byte {

@@ -99,11 +99,14 @@ type fakeWorkspaceServer struct {
 	stopOutcome mcpctrl.StopOutcome
 	// cancelled records each task SendCancelNotification was asked to stop.
 	cancelled []int64
+	// stopped is those of them that were the person's own Stop.
+	stopped []int64
 
 	// elicitErr is RespondToElicitation's answer: nobody waiting, when set.
 	elicitErr error
 	// elicitHeld: the question's turn is on its way to another connection.
-	elicitHeld bool
+	elicitHeld    bool
+	elicitNotHeld error
 	// elicitAction and elicitContent are the answer it was given.
 	elicitAction  string
 	elicitContent map[string]any
@@ -117,6 +120,8 @@ type fakeWorkspaceServer struct {
 	notifiedTaskID      int64
 	notifiedContent     string
 	notifiedAttachments []entity.Attachment
+	notifiedMessages    []int64
+	notifiedOffer       bool
 
 	// notes are the workspace's notes AgentTaskBody appends; handedOver
 	// records each task it was asked for, with the note id it was given.
@@ -183,6 +188,11 @@ func (f *fakeWorkspaceServer) SendCancelNotification(ctx context.Context, taskID
 	return f.stopOutcome
 }
 
+func (f *fakeWorkspaceServer) StopTask(ctx context.Context, taskID int64) mcpctrl.StopOutcome {
+	f.stopped = append(f.stopped, taskID)
+	return f.SendCancelNotification(ctx, taskID)
+}
+
 // The rest of the interface, which these tests do not exercise. Present because
 // the handler needs them, not because anything here asserts on them.
 
@@ -191,6 +201,8 @@ func (f *fakeWorkspaceServer) SendChannelNotification(ctx context.Context, taskI
 	f.notifiedTaskID = taskID
 	f.notifiedContent = content
 	f.notifiedAttachments = attachments
+	f.notifiedMessages = agentlink.MessagesOf(ctx)
+	_, f.notifiedOffer = agentlink.TaskOfferOf(ctx)
 }
 
 func (f *fakeWorkspaceServer) AgentTaskBody(ctx context.Context, taskID, agentNoteID int64, body string) string {
@@ -217,8 +229,8 @@ func (f *fakeWorkspaceServer) RespondToElicitation(requestID, action string, con
 	return f.elicitErr
 }
 
-func (f *fakeWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, string, map[string]any) bool {
-	return f.elicitHeld
+func (f *fakeWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, string, map[string]any) (bool, error) {
+	return f.elicitHeld, f.elicitNotHeld
 }
 
 func (f *fakeWorkspaceServer) UpdateArchivedAt(at *time.Time) {

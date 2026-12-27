@@ -24,6 +24,8 @@ type Manager struct {
 	servers map[int64]*WorkspaceServer
 	newFn   func(workspaceID int64, userID string) *WorkspaceServer
 
+	routed bool // see SetRouted
+
 	openStreams  atomic.Int64
 	stopping     chan struct{} // closed by CloseQuestions
 	stoppingOnce sync.Once
@@ -36,6 +38,25 @@ func NewManager(newFn func(workspaceID int64, userID string) *WorkspaceServer) *
 
 		stopping: make(chan struct{}),
 	}
+}
+
+// UpdateMetadata tells a workspace's running server what the workspace is
+// called now. One built later reads it.
+func (m *Manager) UpdateMetadata(workspaceID int64, name, description, icon string) {
+	m.mu.RLock()
+	srv := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if srv != nil {
+		srv.UpdateMetadata(name, description, icon)
+	}
+}
+
+// SetRouted says that every answer reaches the server holding its request, as
+// cluster mode does. Called before the first workspace server is made.
+func (m *Manager) SetRouted() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.routed = true
 }
 
 // CloseQuestions closes every question an agent here is waiting on, and
@@ -65,6 +86,7 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 		srv.stopping = m.stopping
 		srv.openStreams = &m.openStreams
 		srv.cardHeld = m.cardHeld
+		srv.routed = m.routed
 	}
 	m.servers[workspaceID] = srv
 	return srv
@@ -84,27 +106,38 @@ func (m *Manager) cardHeld(cardID int64) bool {
 	return false
 }
 
-// HoldsCard reports whether a request or a question here still waits on a card.
+// HoldsCard reports whether a request or a question here still waits on a card,
+// or an answer to one is kept for its agent.
 func (m *Manager) HoldsCard(cardID int64) bool {
 	return m.cardHeld(cardID) || slices.ContainsFunc(m.all(), func(srv *WorkspaceServer) bool {
-		return len(srv.questionsWhere(func(q askedQuestion) bool { return q.cardID == cardID })) > 0
+		return len(srv.questionsWhere(func(q askedQuestion) bool { return q.cardID == cardID })) > 0 ||
+			len(srv.unheardWhere(func(v *unheardVerdict) bool { return v.cardID == cardID })) > 0
 	})
 }
 
 // RefuseCardRequest refuses the request, or cancels the question, that waits on
-// a card, when the card, by its metadata, was closed because its task was. On
-// whichever server here holds it: a moved task leaves what it waits on with the
-// server that was asked.
+// a card, when the card, by its metadata, was closed because its task was
+// closed or moved. On whichever server here holds it: a moved task leaves what
+// it waits on with the server that was asked.
 func (m *Manager) RefuseCardRequest(ctx context.Context, cardID int64, metadata []byte) {
 	var card cardMetadata
 	if json.Unmarshal(metadata, &card) != nil {
 		return
 	}
+	if card.TaskClosed != "" {
+		for _, srv := range m.all() {
+			srv.refuseUnheardOn(ctx, cardID, card.Status)
+		}
+	}
 	switch {
 	case card.Type == messageTypeElicitation && card.TaskClosed != "":
-		m.cancelQuestions(func(q askedQuestion) bool { return q.cardID == cardID })
+		for _, srv := range m.all() {
+			for _, id := range srv.questionsWhere(func(q askedQuestion) bool { return q.cardID == cardID }) {
+				srv.endQuestion(id, card.TaskClosed)
+			}
+		}
 	case card.closedByTask():
-		m.refuse(ctx, func(c *permissionCall) bool { return c.cardID == cardID })
+		m.refuse(ctx, card.stopped(), func(c *permissionCall) bool { return c.cardID == cardID })
 	}
 }
 
@@ -112,7 +145,7 @@ func (m *Manager) RefuseCardRequest(ctx context.Context, cardID int64, metadata 
 // waits on a task, as the task was deleted.
 func (m *Manager) RefuseTaskRequests(ctx context.Context, taskID int64) {
 	m.cancelQuestions(func(q askedQuestion) bool { return q.taskID == taskID })
-	m.refuse(ctx, func(c *permissionCall) bool { return c.taskID == taskID })
+	m.refuse(ctx, false, func(c *permissionCall) bool { return c.taskID == taskID })
 }
 
 // all is the servers here. Read before they are told anything: what they tell
@@ -129,16 +162,17 @@ func (m *Manager) all() []*WorkspaceServer {
 	return servers
 }
 
-// refuse refuses the calls that which picks.
-func (m *Manager) refuse(ctx context.Context, which func(*permissionCall) bool) {
+// refuse refuses the calls that which picks, stopped ones as refuseIfOpen has
+// it.
+func (m *Manager) refuse(ctx context.Context, stopped bool, which func(*permissionCall) bool) {
 	for _, srv := range m.all() {
-		srv.refuse(ctx, which)
+		srv.refuse(ctx, stopped, which)
 	}
 }
 
-func (ps *WorkspaceServer) refuse(ctx context.Context, which func(*permissionCall) bool) {
+func (ps *WorkspaceServer) refuse(ctx context.Context, stopped bool, which func(*permissionCall) bool) {
 	for _, call := range ps.callsWhere(which) {
-		ps.refuseIfOpen(ctx, call)
+		ps.refuseIfOpen(ctx, call, stopped)
 	}
 }
 
@@ -180,7 +214,7 @@ func (m *Manager) Delete(workspaceID int64) {
 	}
 	srv.cancelQuestions(func(askedQuestion) bool { return true })
 	recovery.Go("mcp: refusing for a deleted workspace", func() {
-		srv.refuse(context.Background(), func(*permissionCall) bool { return true })
+		srv.refuse(context.Background(), false, func(*permissionCall) bool { return true })
 	})
 }
 

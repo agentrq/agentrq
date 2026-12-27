@@ -299,6 +299,27 @@ func TestCutAgentTurnsSkipsOtherLinksTasks(t *testing.T) {
 	}
 }
 
+// No cut turn is carried on in an archived workspace, which would refuse the
+// agent's answer, nor counted; it is once the workspace is taken out again.
+func TestStartCarryOnWaitsWhileArchived(t *testing.T) {
+	ps, _ := newLinkServer(t)
+	ps.SetAgentSessions(&fakeSessions{cut: cutTasks(7)})
+	archived := true // as another server left it
+	ps.checkWritable = func(context.Context, bool) error {
+		if archived {
+			return ErrWorkspaceArchived
+		}
+		return nil
+	}
+	if ps.StartCarryOn(context.Background(), agentlink.CutTurn{TaskID: 7}, time.Now()) {
+		t.Fatal("carried on in an archived workspace")
+	}
+	archived = false
+	if !ps.StartCarryOn(context.Background(), agentlink.CutTurn{TaskID: 7}, time.Now()) {
+		t.Fatal("not carried on once the workspace was taken out of the archive")
+	}
+}
+
 // A task stopped while its cut turn waits to be carried on is not started
 // again once its agent is back, even with no agent connected to stop.
 func TestStopEndsACutTurn(t *testing.T) {

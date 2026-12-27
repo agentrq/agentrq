@@ -74,6 +74,7 @@ type recorder struct {
 	taken       bool                // another link or server takes every carry-on first
 	taskErr     error               // CarryOnTask fails with it
 	cutErr      error               // CutAgentTurns fails with it
+	cutHeldBy   string              // the link that still holds the cut turns, until it is detached
 	cutAsked    string              // the agent CutAgentTurns was asked about
 	drafts      []draftFrame
 	chosen      map[int64]chosenFor // what each task was created to run on
@@ -95,6 +96,12 @@ type recorder struct {
 	written      []agentlink.Message
 	writtenAfter time.Time
 	writtenErr   error
+	has          []int64                           // the person's messages the agent is known to have
+	stands       string                            // what a kept answer comes to now, "" for as it was given
+	leftRequests []string                          // the answered requests the agent withdrew
+	onPermission func(agentlink.PermissionRequest) // called as a request is taken, unless nil
+	hasAnswer    []string                          // the requests whose answer the agent is known to have
+	shown        []int64                           // those the page says it has
 }
 
 // chosenFor is a task's choice, and the agent it was made for.
@@ -200,8 +207,12 @@ func (r *recorder) HandleAgentTelemetry(_ context.Context, _ string, p agentlink
 
 func (r *recorder) HandlePermissionRequest(_ context.Context, _ string, p agentlink.PermissionRequest) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.permissions = append(r.permissions, p)
+	on := r.onPermission
+	r.mu.Unlock()
+	if on != nil {
+		on(p)
+	}
 }
 
 func (r *recorder) ClosePermissionRequest(_ context.Context, requestID string) {
@@ -431,6 +442,24 @@ func (r *recorder) TakenQuestion(context.Context, agentlink.CutTurn, agentlink.Q
 	return r.openQuestion
 }
 
+func (r *recorder) AnswerNow(_ context.Context, _, _ string) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stands, r.stands != ""
+}
+
+func (r *recorder) AgentHasAnswer(_ context.Context, _, requestID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hasAnswer = append(r.hasAnswer, requestID)
+}
+
+func (r *recorder) AgentLeftRequest(_ context.Context, _, requestID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.leftRequests = append(r.leftRequests, requestID)
+}
+
 func (r *recorder) LeaveTurn(_ string, taskID int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -449,6 +478,21 @@ func (r *recorder) CloseLeftTurns(context.Context) {
 	r.leftClosed++
 }
 
+func (r *recorder) AgentReadsMessages(_ int64, ids []int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.shown = append(r.shown, ids...)
+}
+
+func (r *recorder) AgentHasMessages(_ context.Context, taskID int64, ids []int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, id := range ids {
+		r.has = append(r.has, id)
+	}
+	r.log = append(r.log, fmt.Sprintf("has %d %v", taskID, ids))
+}
+
 func (r *recorder) WrittenSince(_ context.Context, _ int64, after, _ time.Time) ([]agentlink.Message, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -463,7 +507,7 @@ func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlin
 	if r.cutErr != nil {
 		return nil, r.cutErr
 	}
-	if r.unmovable {
+	if r.unmovable || r.cutHeldBy != "" && !slices.Contains(r.detached, r.cutHeldBy) {
 		return nil, nil
 	}
 	return slices.Clone(r.cut), nil

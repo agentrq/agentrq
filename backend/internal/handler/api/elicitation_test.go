@@ -14,10 +14,13 @@ import (
 	"strings"
 	"testing"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type mockCrudElicitation struct {
@@ -29,10 +32,15 @@ func (m *mockCrudElicitation) CloseExpiredElicitation(ctx context.Context, req e
 	return m.closeFunc(ctx, req)
 }
 
-// postElicitationAnswer answers request "req-1" on task 2 of workspace 1 to a
+func postElicitationAnswer(t *testing.T, closeFunc func(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error), held ...bool) (int, elicitationError, []byte) {
+	t.Helper()
+	return postElicitationAnswerOf(t, errors.New("elicitation request not found (expired)"), closeFunc, held...)
+}
+
+// postElicitationAnswerOf answers request "req-1" on task 2 of workspace 1 to a
 // server nobody is waiting on, and returns the status, the error text and
 // what the workspace's event stream received.
-func postElicitationAnswer(t *testing.T, closeFunc func(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error), held ...bool) (int, elicitationError, []byte) {
+func postElicitationAnswerOf(t *testing.T, refused error, closeFunc func(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error), held ...bool) (int, elicitationError, []byte) {
 	t.Helper()
 	userID := monoflake.ID(100).String()
 	crudCtrl := &mockCrudElicitation{closeFunc: closeFunc}
@@ -41,12 +49,12 @@ func postElicitationAnswer(t *testing.T, closeFunc func(ctx context.Context, req
 	events := bus.Subscribe(1, userID)
 	h := &handler{
 		crud:       crudCtrl,
-		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitHeld: len(held) > 0, elicitErr: errors.New("elicitation request not found (expired)")}},
+		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitHeld: len(held) > 0, elicitErr: refused}},
 		bus:        bus,
 	}
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/elicitation", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.respondToElicitation()(c)
 	})
 
@@ -109,6 +117,15 @@ func TestRespondToElicitation_SaysTheTaskClosed(t *testing.T) {
 	}
 }
 
+// An answer to a question of a task moved away on another server is refused in
+// words for the person, and the page is told to close the question.
+func TestRespondToElicitation_SaysTheTaskMoved(t *testing.T) {
+	status, body, _ := postElicitationAnswerOf(t, mcpctrl.ErrTaskGone, nil)
+	if status != http.StatusGone || !body.Closed || body.Error != mcpctrl.ErrTaskGone.Error() {
+		t.Errorf("got %d %+v", status, body)
+	}
+}
+
 // Before the deadline the agent may be waiting on another instance, so the
 // question stays as it is.
 func TestRespondToElicitation_LeavesAQuestionBeforeItsDeadline(t *testing.T) {
@@ -146,7 +163,7 @@ func TestRespondToElicitation_ACardsAnswerReachesTheAgent(t *testing.T) {
 	trail := captureAudit(t)
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/elicitation", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
+		signedin.Set(c, userID, userID)
 		return h.respondToElicitation()(c)
 	})
 	req := httptest.NewRequest(http.MethodPost,
@@ -182,5 +199,57 @@ func TestRespondToElicitation_HeldForTheAgent(t *testing.T) {
 	}, true)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
+	}
+}
+
+// A second answer is refused, and the page must not take the question for a
+// cancelled one.
+func TestRespondToElicitation_AnsweredBefore(t *testing.T) {
+	h := &handler{
+		crud:       &mockCrudElicitation{},
+		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitErr: mcpctrl.ErrAnsweredBefore}},
+	}
+	h.crud.(*mockCrudElicitation).checkWorkspaceAccessFunc = func(context.Context, int64, string) (bool, error) { return true, nil }
+	app := fiber.New()
+	app.Post("/:id/:taskID", func(c fiber.Ctx) error {
+		c.Locals("user_id", monoflake.ID(100).String())
+		return h.respondToElicitation()(c)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/"+monoflake.ID(1).String()+"/"+monoflake.ID(2).String(), bytes.NewBufferString(`{"requestId":"req-1","action":"decline"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body elicitationError
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	if resp.StatusCode != http.StatusConflict || body.Error != mcpctrl.ErrAnsweredBefore.Error() || body.Closed {
+		t.Errorf("%d %+v", resp.StatusCode, body)
+	}
+}
+
+// A question that still waits, maybe on another server, stays open: the person
+// is told so, and nothing says it expired.
+func TestRespondToElicitation_NotHeldHere(t *testing.T) {
+	h := &handler{
+		crud:       &mockCrudElicitation{},
+		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitErr: errors.New("not found (expired)"), elicitNotHeld: mcpctrl.ErrNotHeld}},
+	}
+	h.crud.(*mockCrudElicitation).checkWorkspaceAccessFunc = func(context.Context, int64, string) (bool, error) { return true, nil }
+	app := fiber.New()
+	app.Post("/:id/:taskID", func(c fiber.Ctx) error {
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
+		return h.respondToElicitation()(c)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/"+monoflake.ID(1).String()+"/"+monoflake.ID(2).String(), bytes.NewBufferString(`{"requestId":"req-1","action":"decline"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body elicitationError
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	if resp.StatusCode != http.StatusConflict || body.Error != mcpctrl.ErrNotHeld.Error() || body.Closed {
+		t.Errorf("%d %+v", resp.StatusCode, body)
 	}
 }

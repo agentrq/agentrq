@@ -253,7 +253,7 @@ func (e *engineV1) redeliver(t agentlink.CutTurn, until time.Time) {
 		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("acp v1: could not read what was written while a turn changed hands")
 	}
 	for _, m := range written {
-		e.q.deliverWritten(t.TaskID, "[Reply to task "+b62(t.TaskID)+"] "+m.Text, strings.TrimLeft(m.Text, " \t\r\n"), m.At, m.Attachments)
+		e.q.deliverWritten(t.TaskID, "[Reply to task "+b62(t.TaskID)+"] "+m.Text, strings.TrimLeft(m.Text, " \t\r\n"), m)
 	}
 }
 
@@ -444,4 +444,15 @@ func (e *engineV1) turnOf(s *session) *agentlink.CutTurn {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return s.turn
+}
+
+// turnsOf is the running turns of the sessions, as marked.
+func (e *engineV1) turnsOf(cut map[int64]*session) []agentlink.CutTurn {
+	var turns []agentlink.CutTurn
+	for _, s := range cut {
+		if t := e.turnOf(s); t != nil {
+			turns = append(turns, *t)
+		}
+	}
+	return turns
 }

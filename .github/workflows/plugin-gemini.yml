@@ -21,6 +21,12 @@ on:
       - '.github/workflows/plugin-gemini.yml'
   workflow_dispatch:
 
+# A new commit of a pull request ends the runs of the one before it. Any other
+# run has a group of its own, so nothing ends it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 

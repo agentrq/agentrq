@@ -83,10 +83,10 @@
                     <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
                   </button>
                   <!-- A scheduled task says when it next runs, not when it was made. -->
-                  <span v-if="t.status === 'cron'" data-test="card-next-run" title="Next run"
+                  <span v-if="t.status === 'cron'" data-test="card-next-run" :title="t.missedAt ? 'Not started' : 'Next run'"
                         class="flex items-center gap-1 text-[10px] text-gray-500 dark:text-zinc-400 font-medium uppercase tracking-wider tabular-nums">
                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                    {{ getNextRunLabel(t.cronSchedule) }}
+                    {{ getNextRunLabel(t.cronSchedule, t.missedAt) }}
                   </span>
                   <span v-else class="text-[10px] text-gray-500 dark:text-zinc-400 font-medium uppercase tracking-wider tabular-nums">
                     {{ formatTime(t.createdAt) }}
@@ -125,9 +125,10 @@
 
               <!-- Quick actions for Pending -->
               <div v-if="!readOnly && isPendingOnHuman(t) && requiresAllowDeny(t)" class="mt-3" @click.stop>
-                <div class="flex flex-wrap gap-2" v-if="isAgentConnected(t)">
+                <PermissionAnswer v-if="isAgentConnected(t) && asksToRun(t)" :task="t" name="card" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
+                <div class="flex flex-wrap gap-2" v-else-if="isAgentConnected(t)">
                   <button @click="handleAction(t, 'allow')" data-test="card-allow" :class="CHAT_PRIMARY_BUTTON">
-                    {{ isHumanNotStarted(t) ? 'Assign to agent' : 'Allow' }}
+                    Assign to agent
                   </button>
                   <button @click="handleAction(t, 'deny')" :class="CHAT_DANGER_BUTTON">
                     Deny
@@ -181,9 +182,11 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
+import { ongoingTaskLink } from '../utils/ongoingTask';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, respondToTask } from '../api';
-import { answerPendingPermission } from '../composables/usePendingPermission';
+import PermissionAnswer from '../components/PermissionAnswer.vue';
+import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { useEventBus } from '../useEventBus';
 import { freshReads, useStreamReconnect } from '../composables/useStreamReconnect';
 import { useToasts } from '../composables/useToasts';
@@ -241,6 +244,9 @@ const workspaceName = (t) => (inMode.value
 
 // A task waiting on the human to hand it over: its Allow assigns it to the agent.
 const isHumanNotStarted = (t) => t?.status === 'notstarted' && t?.assignee === 'human';
+
+// Asked by the agent to run something: what, is shown with its Allow.
+const asksToRun = (t) => !isHumanNotStarted(t) && !!pendingCard(t);
 
 function requiresAllowDeny(t) {
   if (!t || typeof t !== 'object') return false;
@@ -347,6 +353,8 @@ function upsert(t) {
   } else {
     const prev = tasks.value[idx];
     const next = { ...prev, ...t };
+    // Left out of a task that is no longer missed, so the merge would keep it.
+    if (t.createdAt) next.missedAt = t.missedAt;
     // A move that brings no timing (a drag, a live update) times itself.
     if (!('timing' in t) && t.status && t.status !== prev.status) next.timing = timingAfterMove(prev.timing, t.status, t.updatedAt);
     tasks.value[idx] = next;
@@ -535,7 +543,7 @@ async function onDrop(e, colId) {
       if (res?.task) upsert(res.task);
     } catch (err) {
       upsert({ id: task.id, ...snapshot }); // revert
-      notifyError('Move failed: ' + ((err && err.message) || 'failed to move task'));
+      notifyError('Move failed: ' + ((err && err.message) || 'failed to move task'), null, ongoingTaskLink(err));
     }
     return;
   }
@@ -563,7 +571,7 @@ async function onDrop(e, colId) {
   } catch (err) {
     upsert({ id: task.id, status: snapshot.status, sortOrder: snapshot.sortOrder, timing: snapshot.timing }); // revert
     const msg = (err && err.message) || 'failed to move task';
-    notifyError('Move failed: ' + msg);
+    notifyError('Move failed: ' + msg, null, ongoingTaskLink(err));
   }
 }
 

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -42,18 +43,32 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 func TestScheduler(t *testing.T) {
 	bus := eventbus.New()
 
+	// The bubble ends only once the poller has: one still stopping would write
+	// into the log of a test after it.
 	t.Run("StartStop", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-		mockRepo := mock_repo.NewMockRepository(ctrl)
-		mockIdgen := mock_idgen.NewMockService(ctrl)
-		mockPubSub := mock_pubsub.NewMockService(ctrl)
-		s := New(mockRepo, mockIdgen, bus, mockPubSub)
+		synctest.Test(t, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+			mockRepo := mock_repo.NewMockRepository(ctrl)
+			mockIdgen := mock_idgen.NewMockService(ctrl)
+			mockPubSub := mock_pubsub.NewMockService(ctrl)
+			s := New(mockRepo, mockIdgen, bus, mockPubSub)
+			read := false
+			mockRepo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").
+				DoAndReturn(func(context.Context, string) ([]model.Task, error) {
+					read = true
+					return nil, nil
+				})
 
-		ctx, cancel := context.WithCancel(context.Background())
-		s.Start(ctx)
-		cancel()
-		time.Sleep(10 * time.Millisecond)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s.Start(ctx)
+			// Well before the first minute is up.
+			synctest.Wait()
+			if !read {
+				t.Fatal("the schedules were not read at the start")
+			}
+		})
 	})
 
 	t.Run("TickNoCrons", func(t *testing.T) {
@@ -85,6 +100,7 @@ func TestScheduler(t *testing.T) {
 			AgentID: 5, AgentModelID: 7, AgentEffortID: 8,
 		}
 		mockRepo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").Return([]model.Task{task}, nil)
+		mockRepo.EXPECT().SystemSetCronDue(gomock.Any(), task.ID, task.CronSchedule, gomock.Any()).Return(nil)
 
 		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "notstarted").Return(false, nil).AnyTimes()
 		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "ongoing").Return(false, nil).AnyTimes()
@@ -153,7 +169,7 @@ func TestScheduler(t *testing.T) {
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *", Body: "once"}
 		// No NextID, CreateTask or DeleteTask expectation: gomock fails the
 		// test if the one-time run makes a child or deletes the template.
-		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, run model.Task) (bool, error) {
+		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, run, _ model.Task) (bool, error) {
 			if run.ID != 1 || run.Status != "notstarted" || run.CronSchedule != "" || run.Body != "once" {
 				t.Errorf("unexpected run: %+v", run)
 			}
@@ -196,7 +212,7 @@ func TestScheduler(t *testing.T) {
 		logs := captureLogs(t)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *"}
-		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any()).Return(false, nil)
+		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any(), gomock.Any()).Return(false, nil)
 
 		s.(*scheduler).spawn(context.Background(), task, spawnAt)
 
@@ -218,7 +234,7 @@ func TestScheduler(t *testing.T) {
 		logs := captureLogs(t)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *"}
-		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any()).Return(false, errors.New("database unavailable"))
+		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any(), gomock.Any()).Return(false, errors.New("database unavailable"))
 
 		s.(*scheduler).spawn(context.Background(), task, spawnAt)
 
@@ -239,7 +255,7 @@ func TestScheduler(t *testing.T) {
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *", Body: "once", EventID: 77}
 		mockRepo.EXPECT().GetEvent(gomock.Any(), int64(77), int64(1)).Return(model.Event{ID: 77, UserID: 1, Name: "run_done"}, nil)
-		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, run model.Task) (bool, error) {
+		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, run, _ model.Task) (bool, error) {
 			want := "once" + eventinstruction.Build(eventinstruction.Params{EventName: "run_done", TaskID: monoflake.ID(1).String()})
 			if run.Body != want {
 				t.Errorf("expected the instruction to name the template:\ngot  %q\nwant %q", run.Body, want)

@@ -47,6 +47,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/controller/maildelivery"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
@@ -56,14 +57,17 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	"github.com/agentrq/agentrq/backend/internal/controller/slackevents"
+	"github.com/agentrq/agentrq/backend/internal/controller/slacklinks"
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
+	"github.com/agentrq/agentrq/backend/internal/controller/terminaltext"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ddos"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/leasegate"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ratelimit"
 	"github.com/agentrq/agentrq/backend/internal/handler/authzanswer"
@@ -75,6 +79,7 @@ import (
 	appadminsrepo "github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	mailfailuresrepo "github.com/agentrq/agentrq/backend/internal/repository/mailfailures"
 	slackeventsrepo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -253,7 +258,9 @@ type (
 		// calls come all at once: nothing limits how fast an account writes,
 		// a Git Sync push waits for no more changes, and the add-on that signs
 		// people in is soon asked again about an open connection. It logs to the
-		// process's logger as it is, which the test has set up.
+		// process's logger as it is, which the test has set up, and pushes and
+		// copies sign-in pictures over the process's default transport, which
+		// the test answers for.
 		InTest bool `yaml:"-"`
 	}
 
@@ -264,7 +271,8 @@ type (
 		telemetry telemetry.Controller
 		// taskAgents writes the agent and model names still pending on
 		// shutdown.
-		taskAgents taskagent.Controller
+		taskAgents    taskagent.Controller
+		terminalTexts *terminaltext.Store
 		// acpV1Hub holds the native ACP v1 connections, told on shutdown.
 		acpV1Hub *acpv1.Hub
 		// taskListeners holds the supervisor's listens to tasks, ended on
@@ -400,7 +408,7 @@ func New(cfg Config) (*App, error) {
 	// idgen.node is unset; off, it is configured or derived, as ever.
 	var lease nodelease.Controller
 	if cfg.Cluster.Enabled {
-		if lease, err = leaseClusterNode(appCtx, liveness, cfg.Cluster, cfg.Idgen.Node); err != nil {
+		if lease, err = leaseClusterNode(appCtx, liveness, db, cfg.Cluster, cfg.Idgen.Node); err != nil {
 			return nil, err
 		}
 	}
@@ -469,7 +477,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("avatars: %w", err)
 	}
-	avatarSvc := newAvatars(avatarStorageSvc, image.New())
+	avatarSvc := newAvatars(avatarStorageSvc, image.New(), outsideClient(cfg.InTest))
 
 	loginIconStorageSvc, err := newLoginIconStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, handlerapi.PublicFilesLoginIcon), filesURL+"/"+handlerapi.PublicFilesLoginIcon)
 	if err != nil {
@@ -488,7 +496,13 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("memq: %w", err)
 	}
-	smtpSvc := smtp.New(cfg.SMTP)
+	// Every email goes through it, so the admin pages can say when none does.
+	mailCtrl := maildelivery.New(maildelivery.Params{
+		SMTP:     smtp.New(cfg.SMTP),
+		SetUp:    cfg.SMTP.Enabled && cfg.SMTP.Host != "",
+		Failures: mailfailuresrepo.New(db),
+		Admins:   appadminsrepo.New(db),
+	})
 	slackSvc := slacksvc.New(cfg.Slack)
 	zlog.Info().
 		Bool("configured_enabled", cfg.Slack.Enabled).
@@ -565,7 +579,7 @@ func New(cfg Config) (*App, error) {
 	// once it exists.
 	addOnSvc := &addOnServices{
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
-		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
+		mailer: smtpMailer(cfg.SMTP, mailCtrl), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		accounts: kept.Store,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
@@ -611,7 +625,16 @@ func New(cfg Config) (*App, error) {
 	base.SetHooks(addOnHooks(addon.Registered()))
 	sharedMemory, sharedMemoryBy := addOnWorkspaceMemory(addOns)
 	workspaceSkills := addOnWorkspaceSkills(addOns)
+	// Built below, once the accounts it asks about can be read.
+	var terminalTexts *terminaltext.Store
+	slackLinks := slacklinks.New(slacklinks.Params{
+		Repository:    repo,
+		SlackSvc:      slackSvc,
+		TokenKey:      cfg.Auth.SecretsEncryptionKey,
+		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
+	})
 	crudCtrl := crud.New(crud.Params{
+		SlackLinks:       slackLinks,
 		IDGen:            ids,
 		Repository:       repo,
 		Storage:          storageSvc,
@@ -632,6 +655,7 @@ func New(cfg Config) (*App, error) {
 		GitSync:          gitsync.New(),
 		Queue:            queue,
 		Machines:         machineRegistry,
+		MachineGone:      func(machineID int64) { terminalTexts.DropMachine(machineID) },
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
 		GitSyncDelay:       gitSyncDelay,
@@ -683,10 +707,6 @@ func New(cfg Config) (*App, error) {
 	startMachineSweep(appCtx, crudCtrl, machineSweepInterval, sweepJitter)
 	recovery.Go("pano: backfilling doc-task links", func() { backfillPanoDocTasks(appCtx, repo, crudCtrl) })
 
-	// ── Scheduler ─────────────────────────────────────────────────────────────
-	schedSvc := scheduler.New(repo, ids, bus, pubsubSvc)
-	schedSvc.Start(context.Background())
-
 	// ── Telemetry aggregator ─────────────────────────────────────────────────
 	telemetryAggSvc := telemetryaggregator.New(repo)
 	telemetryAggSvc.Start(context.Background())
@@ -697,6 +717,12 @@ func New(cfg Config) (*App, error) {
 	// unguessable: a result is matched to its call by id alone.
 	siteHub := sitetools.NewHub(processID, rand.Text)
 	machineRelay := machine.NewRelay(machineRegistry)
+	// What agents' terminals showed: in this process's memory only.
+	terminalTexts = terminaltext.New(terminaltext.Params{
+		Repo:    repo,
+		Allowed: access.TerminalStillAllowed(checker, authn, crudCtrl),
+		KeptOut: access.KeptOut(authn, crudCtrl),
+	})
 
 	// The agent launch, built below once the MCP manager it needs exists; the
 	// workspace servers read it only when they hand a task over.
@@ -769,6 +795,9 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
+		srv.SetWritableCheck(agentWorkspace.Writable)
+		srv.SetArchivedCheck(agentWorkspace.Archived)
+		srv.SetTaskCounter(tasks.CountTasks)
 		if sharedMemory != nil {
 			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
 		}
@@ -776,13 +805,21 @@ func New(cfg Config) (*App, error) {
 			srv.SetSkillGroups(*workspaceSkills)
 		}
 		srv.SetAgentSessions(tasks.Sessions())
+		srv.SetWaitingMessages(tasks.Waiting())
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.SetTaskRow(tasks.GetTaskRow)
+		srv.SetClosings(tasks.Closings)
+		srv.SetEvents(crudCtrl.GetEvent)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()
 		return srv
 	})
+	if cfg.Cluster.Enabled {
+		mcpManager.SetRouted()
+	}
+
+	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
 
 	slackCtrl := slackctrl.New(slackctrl.Params{
 		Repository:    repo,
@@ -798,13 +835,15 @@ func New(cfg Config) (*App, error) {
 	if err := slackCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
 	}
+	// Once a start, beside the requests: what an earlier release left.
+	recovery.Go("slack: removing the links of workspaces that are gone", func() { slackLinks.Sweep(appCtx) })
 
 	sendsNothing := access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait)
 	notificationSvc, err := notification.New(notification.Params{
 		Repository: repo,
 		PubSub:     pubsubSvc,
 		MemQ:       mqSvc,
-		SMTP:       smtpSvc,
+		SMTP:       mailCtrl,
 		BaseURL:    cfg.App.BaseURL,
 
 		SMTPEnabled: cfg.SMTP.Enabled && cfg.SMTP.Host != "",
@@ -824,6 +863,7 @@ func New(cfg Config) (*App, error) {
 		IDGen:      ids,
 		BasePath:   cfg.App.BasePath,
 		KeptOut:    sendsNothing,
+		Client:     outsideClient(cfg.InTest),
 	})
 	if err := pushCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start push controller")
@@ -908,7 +948,9 @@ func New(cfg Config) (*App, error) {
 		ForkMerger: forkMerger,
 		Launcher:   launcher,
 		Agents:     mcpManager,
+		Terminals:  terminalTexts,
 		Notifier:   mcpManager,
+		Servers:    mcpManager,
 		TokenSvc:   tokenSvc,
 		Authn:      authn,
 		Authz:      checker,
@@ -961,6 +1003,7 @@ func New(cfg Config) (*App, error) {
 		Authz:             checker,
 		MCPManager:        mcpManager,
 		MachineRegistry:   machineRegistry,
+		TerminalTexts:     terminalTexts,
 		EventBus:          bus,
 		ForkMerger:        forkMerger,
 		Launcher:          launcher,
@@ -988,6 +1031,7 @@ func New(cfg Config) (*App, error) {
 		License:           cfg.LicenseSvc,
 		Regions:           cfg.RegionCtrl,
 		LoginIcons:        loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
+		Mail:              mailCtrl,
 		AppAdmins: appadmin.New(appadmin.Params{
 			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			OtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
@@ -1083,7 +1127,8 @@ func New(cfg Config) (*App, error) {
 			// Workspace 0: a machine belongs to an account, not a workspace,
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
-		}, newRestarter(cfg, crudCtrl, launcher)),
+		}, newRestarter(cfg, crudCtrl, launcher), terminalTexts),
+		Gone: func(machineID int64) { terminalTexts.Disconnected(machineID) },
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
@@ -1137,6 +1182,11 @@ func New(cfg Config) (*App, error) {
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
 
+	// The log shows the fixed words of these routes, add-ons' included.
+	for _, route := range fiberApp.GetRoutes(true) {
+		svclog.AddRoutes(route.Path)
+	}
+
 	var finalRouter = handlerapi.PublicBody(publicFilesFirst(mux, fiberHandler))
 	// Inside the throttles, so a locked server still counts what it refuses.
 	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
@@ -1162,6 +1212,11 @@ func New(cfg Config) (*App, error) {
 		// Outside clients.Middleware, so it sees the proxy's own address.
 		finalRouter = cluster.record(finalRouter)
 		cluster.formerAccounts = accountIDs.All()
+		if lease != nil {
+			cluster.lapsed = lease.Lapsed
+			// Outermost, so a refused request reaches no handler or throttle.
+			finalRouter = leasegate.New(lease.Lapsed, metricsPath)(finalRouter)
+		}
 		if err := joinClusterMembers(appCtx, cluster, liveness, beats, cfg.Cluster); err != nil {
 			return nil, err
 		}
@@ -1193,6 +1248,9 @@ func New(cfg Config) (*App, error) {
 	}
 
 	probes := health.New(pingDB(db))
+	if lease != nil {
+		probes.WaitWhile(lease.Lapsed)
+	}
 
 	serverSvc, err := server.New(server.Params{
 		Config: server.Config{
@@ -1220,13 +1278,20 @@ func New(cfg Config) (*App, error) {
 	// Only now: a delivery waiting from before this start tells the listeners
 	// above of its tasks, and has the add-ons make their work.
 	hookCtrl.Start(appCtx)
+	// The scheduler for the same reason: it reads the schedules at once, and
+	// announces the runs that came due while no server ran.
+	scheduler.New(repo, ids, bus, pubsubSvc).Start(context.Background())
 
 	if cluster != nil {
 		cluster.serve()
 	}
 
+	if cfg.AppConfig != nil {
+		followLicense(appCtx, cfg.AppConfig, licenseFollowEvery)
+	}
+
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, terminalTexts: terminalTexts, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1417,7 +1482,7 @@ type terminalViewCounter interface {
 func countTerminalView(rec terminalViewCounter, open bool) func(*http.Request, uint64, machine.Attachment) {
 	return func(_ *http.Request, sessionID uint64, at machine.Attachment) {
 		rec.RecordTerminalView(context.Background(), entity.RecordTerminalViewRequest{
-			UserID:      at.UserID,
+			UserID:      at.AccountID,
 			WorkspaceID: at.WorkspaceID,
 			SessionID:   int64(sessionID),
 			Open:        open,
@@ -1451,7 +1516,8 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		userID := who.UserID
+		// Who may is the person's; what is watched is the account's.
+		personID, accountID := who.PersonID, who.AccountID()
 
 		workspaceIDParam := r.PathValue("id")
 		var workspaceID int64
@@ -1467,11 +1533,11 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		// is not there, and an add-on failing too.
 		scope, objects := access.StreamQuestion(workspaceID)
 		if refused, err := checker.Allow(r.Context(), who, scope, objects...); err != nil {
-			authzanswer.Answer(w, r, audit.RequestSourceAPI, userID, scope, refused, err)
+			authzanswer.Answer(w, r, audit.RequestSourceAPI, personID, scope, refused, err)
 			return
 		}
 		if workspaceID != 0 {
-			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
+			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, accountID); err != nil || !ok {
 				if checker != nil {
 					authzanswer.NotFound(w)
 					return
@@ -1486,8 +1552,8 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		w.Header().Set("Connection", "keep-alive")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 
-		ch := bus.Subscribe(workspaceID, userID)
-		defer bus.Unsubscribe(workspaceID, userID, ch)
+		ch := bus.Subscribe(workspaceID, accountID)
+		defer bus.Unsubscribe(workspaceID, accountID, ch)
 
 		flusher, ok := w.(http.Flusher)
 		if !ok {
@@ -1606,6 +1672,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.taskAgents != nil {
 		a.taskAgents.Close()
 	}
+	a.terminalTexts.Close()
 	// Last before the database: nothing mints an id after it.
 	if a.lease != nil {
 		a.lease.Release(ctx)

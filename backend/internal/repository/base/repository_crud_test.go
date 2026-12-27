@@ -234,7 +234,7 @@ func TestRepository_PostgresBranches(t *testing.T) {
 			return err
 		}},
 		{"next task", func(r Repository) error {
-			_, err := r.GetNextTask(ctx, crudWS, crudUser)
+			_, err := r.GetNextTask(ctx, crudWS, crudUser, []int64{0})
 			return err
 		}},
 		{"workspace stats", func(r Repository) error {
@@ -492,8 +492,9 @@ func TestRepository_PushSubscriptions(t *testing.T) {
 	if err := repo.SavePushSubscription(ctx, sub); err != nil {
 		t.Fatalf("SavePushSubscription: %v", err)
 	}
-	// Saving the same endpoint again updates it rather than adding a row.
-	sub.Auth = "b"
+	// Saving the same endpoint again updates it rather than adding a row, under
+	// the new id that a second request comes with.
+	sub.ID, sub.Auth = 3, "b"
 	if err := repo.SavePushSubscription(ctx, sub); err != nil {
 		t.Fatalf("SavePushSubscription again: %v", err)
 	}
@@ -501,7 +502,7 @@ func TestRepository_PushSubscriptions(t *testing.T) {
 		t.Fatalf("SavePushSubscription for another workspace: %v", err)
 	}
 	subs, err := repo.ListPushSubscriptionsByUserAndWorkspace(ctx, crudUser, crudWS)
-	if err != nil || len(subs) != 1 || subs[0].Auth != "b" {
+	if err != nil || len(subs) != 1 || subs[0].Auth != "b" || subs[0].ID != 3 {
 		t.Errorf("ListPushSubscriptionsByUserAndWorkspace = %+v, %v; want one, updated", subs, err)
 	}
 	if ok, err := repo.GetPushSubscriptionForWorkspace(ctx, crudUser, crudWS, sub.Endpoint); err != nil || !ok {
@@ -638,8 +639,12 @@ func TestRepository_Events_StatementFailures(t *testing.T) {
 			return err
 		}},
 		{"delete workflow", "delete", "workflows", func(r Repository) error { return r.DeleteWorkflow(ctx, 3, crudUser) }},
+		{"create step: steps read", "query", "workflow_steps", func(r Repository) error {
+			_, err := r.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 9, UserID: crudUser, WorkflowID: 3}, allow)
+			return err
+		}},
 		{"create step", "create", "workflow_steps", func(r Repository) error {
-			_, err := r.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 9, UserID: crudUser})
+			_, err := r.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 9, UserID: crudUser, WorkflowID: 3}, allow)
 			return err
 		}},
 		{"list steps", "query", "workflow_steps", func(r Repository) error {
@@ -656,10 +661,12 @@ func TestRepository_Events_StatementFailures(t *testing.T) {
 			return err
 		}},
 		{"replace steps: delete", "delete", "workflow_steps", func(r Repository) error {
-			return r.ReplaceWorkflowSteps(ctx, 3, crudUser, nil)
+			_, err := r.ReplaceWorkflow(ctx, model.Workflow{ID: 3, UserID: crudUser}, nil, nil)
+			return err
 		}},
 		{"replace steps: create", "create", "workflow_steps", func(r Repository) error {
-			return r.ReplaceWorkflowSteps(ctx, 3, crudUser, []model.WorkflowStep{{ID: 9, UserID: crudUser, WorkflowID: 3}})
+			_, err := r.ReplaceWorkflow(ctx, model.Workflow{ID: 3, UserID: crudUser}, []model.WorkflowStep{{ID: 9, UserID: crudUser, WorkflowID: 3}}, nil)
+			return err
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -732,7 +739,7 @@ func TestRepository_Workflows(t *testing.T) {
 
 	// Steps.
 	for i, id := range []int64{10, 11} {
-		if _, err := repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: id, UserID: crudUser, WorkflowID: 3, EventID: 1, CreatedAt: now.Add(time.Duration(i) * time.Second)}); err != nil {
+		if _, err := repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: id, UserID: crudUser, WorkflowID: 3, EventID: 1, CreatedAt: now.Add(time.Duration(i) * time.Second)}, allow); err != nil {
 			t.Fatalf("CreateWorkflowStep: %v", err)
 		}
 	}
@@ -749,15 +756,16 @@ func TestRepository_Workflows(t *testing.T) {
 	if err := repo.DeleteWorkflowStep(ctx, 10, crudUser); err != nil {
 		t.Errorf("DeleteWorkflowStep: %v", err)
 	}
-	if err := repo.ReplaceWorkflowSteps(ctx, 3, crudUser, []model.WorkflowStep{{ID: 12, UserID: crudUser, WorkflowID: 3}, {ID: 13, UserID: crudUser, WorkflowID: 3}}); err != nil {
-		t.Fatalf("ReplaceWorkflowSteps: %v", err)
+	replaced := model.Workflow{ID: 3, UserID: crudUser, Name: "release"}
+	if _, err := repo.ReplaceWorkflow(ctx, replaced, []model.WorkflowStep{{ID: 12, UserID: crudUser, WorkflowID: 3}, {ID: 13, UserID: crudUser, WorkflowID: 3}}, nil); err != nil {
+		t.Fatalf("ReplaceWorkflow: %v", err)
 	}
 	steps, _ = repo.ListWorkflowStepsByWorkflow(ctx, 3, crudUser)
 	if len(steps) != 2 || steps[0].ID+steps[1].ID != 25 {
 		t.Errorf("steps after replace = %+v, want 12 and 13", steps)
 	}
-	if err := repo.ReplaceWorkflowSteps(ctx, 3, crudUser, nil); err != nil {
-		t.Fatalf("ReplaceWorkflowSteps(empty): %v", err)
+	if _, err := repo.ReplaceWorkflow(ctx, replaced, nil, nil); err != nil {
+		t.Fatalf("ReplaceWorkflow(empty): %v", err)
 	}
 	if steps, _ = repo.ListWorkflowStepsByWorkflow(ctx, 3, crudUser); len(steps) != 0 {
 		t.Errorf("steps after an empty replace = %+v, want none", steps)
@@ -884,7 +892,7 @@ func TestRepository_GetTaskCountsByWorkspace(t *testing.T) {
 // and each step's workflow, events and workspace.
 func TestRepository_ListPageLinks(t *testing.T) {
 	ctx := context.Background()
-	_, repo := crudDB(t)
+	repoDB, repo := crudDB(t)
 	for _, tr := range []model.EventTrigger{{ID: 20, UserID: crudUser, EventID: 1}, {ID: 21, UserID: crudUser, EventID: 1}, {ID: 22, UserID: crudOther, EventID: 2}} {
 		if _, err := repo.CreateEventTrigger(ctx, tr); err != nil {
 			t.Fatalf("CreateEventTrigger: %v", err)
@@ -893,12 +901,13 @@ func TestRepository_ListPageLinks(t *testing.T) {
 	if ids, err := repo.ListEventTriggerEventIDsByUser(ctx, crudUser); err != nil || !reflect.DeepEqual(ids, []int64{1, 1}) {
 		t.Errorf("ListEventTriggerEventIDsByUser = %v, %v; want one id per trigger, none of another account's", ids, err)
 	}
+	mustCreate(t, repoDB, &model.Workflow{ID: 3, UserID: crudUser, Name: "one"}, &model.Workflow{ID: 4, UserID: crudOther, Name: "two"})
 	for _, s := range []model.WorkflowStep{
 		{ID: 31, UserID: crudUser, WorkflowID: 3, EventID: 1, EmitEventID: 2, WorkspaceID: crudWS, Title: "second"},
 		{ID: 30, UserID: crudUser, WorkflowID: 3, EventID: 2, WorkspaceID: crudWS, Title: "first"},
 		{ID: 32, UserID: crudOther, WorkflowID: 4, EventID: 1},
 	} {
-		if _, err := repo.CreateWorkflowStep(ctx, s); err != nil {
+		if _, err := repo.CreateWorkflowStep(ctx, s, allow); err != nil {
 			t.Fatalf("CreateWorkflowStep: %v", err)
 		}
 	}
@@ -910,4 +919,22 @@ func TestRepository_ListPageLinks(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(steps, want) {
 		t.Errorf("ListWorkflowStepLinksByUser = %+v, %v; want %+v (links only, by id)", steps, err, want)
 	}
+}
+
+// A browser that subscribes a workspace again, with an id of its own each time,
+// has one row, on either database.
+func TestSavingAPushSubscriptionAgain(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if err := db.AutoMigrate(&model.PushSubscription{}); err != nil {
+			t.Fatal(err)
+		}
+		for id := int64(1); id <= 2; id++ {
+			if err := r.SavePushSubscription(context.Background(), model.PushSubscription{ID: id, UserID: crudUser, WorkspaceID: crudWS, Endpoint: "https://push.example/1"}); err != nil {
+				t.Fatalf("save %d: %v", id, err)
+			}
+		}
+		if subs, err := r.ListPushSubscriptionsByUserAndWorkspace(context.Background(), crudUser, crudWS); err != nil || len(subs) != 1 || subs[0].ID != 2 {
+			t.Errorf("%+v, %v", subs, err)
+		}
+	})
 }

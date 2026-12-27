@@ -5,9 +5,12 @@
 package link
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/internal/restore"
@@ -21,6 +24,50 @@ const HandOverGrace = 5 * time.Second
 // ErrNotRestarted means the agents were stopped and the daemon did not
 // restart, so this process has to start them again itself.
 var ErrNotRestarted = errors.New("the daemon stopped its agents and could not restart")
+
+// RetryEvery is how often an update tries again while an agent is starting.
+const RetryEvery = 15 * time.Second
+
+// calledOff is a restart that did not happen after the agents were stopped:
+// what to start again, and which agents would not stop.
+type calledOff struct {
+	sessions []restore.Session
+	stuck    []stuckAgent
+	cause    error
+	// broughtBack is called once the sessions are started again.
+	broughtBack func()
+}
+
+// stuckAgent is one that would not stop, and why.
+type stuckAgent struct {
+	profile string
+	why     error
+}
+
+func (c *calledOff) Error() string   { return errors.Join(ErrNotRestarted, c.cause).Error() }
+func (c *calledOff) Unwrap() []error { return []error{ErrNotRestarted, c.cause} }
+
+// toldTo is err as the server of profile may read it: the folder of another
+// account's agent is not named to it.
+func toldTo(profile string, err error) string {
+	var off *calledOff
+	if !errors.As(err, &off) || len(off.stuck) == 0 {
+		return err.Error()
+	}
+	why := []error{ErrNotRestarted}
+	others := false
+	for _, s := range off.stuck {
+		if s.profile == profile {
+			why = append(why, s.why)
+		} else {
+			others = true
+		}
+	}
+	if others {
+		why = append(why, errors.New("an agent of another account on this machine could not be stopped"))
+	}
+	return errors.Join(why...).Error()
+}
 
 // Restarter stops this daemon and starts it again, agents included.
 //
@@ -47,6 +94,31 @@ type Restarter struct {
 	Restart func(update.Mode, string, []string) error
 	// Grace bounds the wait for the agents to go; zero is HandOverGrace.
 	Grace time.Duration
+	// Retry is the pause before an update tries again; zero is RetryEvery.
+	Retry time.Duration
+	// Life is the daemon's, which an update waits as long as: the connection
+	// that approved it may not last. Nil waits as long as the caller does.
+	Life context.Context
+}
+
+// claim takes the daemon's one restart. An update waits until no agent is
+// starting; a person who asked for a restart is told to ask again.
+func (r *Restarter) claim(ctx context.Context, reason string) (func(), error) {
+	if r.Life != nil {
+		ctx = r.Life
+	}
+	for {
+		done, err := r.Supervisor.BeginRestart()
+		if reason != "update" || !errors.Is(err, supervisor.ErrStarting) {
+			return done, err
+		}
+		r.Log.Info("an agent is just starting; the update is tried again")
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(cmp.Or(r.Retry, RetryEvery)):
+		}
+	}
 }
 
 // Now restarts the daemon as it is. It returns only on failure.
@@ -57,7 +129,32 @@ func (r *Restarter) Now(ctx context.Context) error {
 // handOver does the part an update and a restart share. install runs once the
 // agents have gone and undo if the restart then fails; both are nil for a
 // restart.
-func (r *Restarter) handOver(ctx context.Context, reason, to string, install, undo func() error) error {
+func (r *Restarter) handOver(ctx context.Context, reason, to string, install, undo func() error) (failed error) {
+	// Held until the process is replaced, so given up only on failure.
+	done, err := r.claim(ctx, reason)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if failed == nil {
+			return
+		}
+		// Removed before the claim is given up: a later start must not act on
+		// it, and a later restart writes its own.
+		if _, err := restore.Take(r.StateDir, time.Now()); err != nil {
+			r.Log.Warn("could not remove the note of the sessions to start again", "error", err)
+		}
+		// No other restart until those stopped for this one are back: taken
+		// before the claim is given up, and held by whoever brings them back.
+		var off *calledOff
+		if errors.As(failed, &off) {
+			off.broughtBack = r.Supervisor.Restoring()
+		}
+		done()
+	}()
+	if waiting := r.Supervisor.Unstarted(); len(waiting) > 0 {
+		r.Log.Warn("agents still waiting for their connection are not started again after this restart", "sessions", waiting)
+	}
 	live := r.Supervisor.Live()
 	note := restore.File{
 		Reason:      reason,
@@ -101,21 +198,67 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 	if grace <= 0 {
 		grace = HandOverGrace
 	}
-	r.Supervisor.HandOver(ctx, grace)
+	// Not the connection's context: one that drops must not leave agents
+	// half stopped.
+	live, stuck := r.Supervisor.HandOver(context.WithoutCancel(ctx), grace)
 
+	// Only what was stopped to be started again stays in the note: not one
+	// somebody asked to stop, and not one that would not go, which started
+	// again would be two in one folder.
+	back := map[uint64]bool{}
+	var why []error
+	var stayed []stuckAgent
+	for _, sess := range live {
+		back[sess.ID] = sess.HandedOver()
+		if err, still := stuck[sess.ID]; still {
+			err = fmt.Errorf("the agent in %s could not be stopped: %w", sess.Dir, err)
+			why = append(why, err)
+			stayed = append(stayed, stuckAgent{profile: r.Supervisor.Profile(sess.ID), why: err})
+		}
+	}
+	off := func(cause error) error {
+		return &calledOff{sessions: note.Sessions, stuck: stayed, cause: cause}
+	}
+	// prune takes out of the note what must not come back, as it stands now. A
+	// note that cannot be rewritten still names them: nothing restarts on it.
+	prune := func() error {
+		written := len(note.Sessions)
+		note.Sessions = slices.DeleteFunc(note.Sessions, func(s restore.Session) bool { return !back[s.ID] || r.Supervisor.Dropped(s.Profile, s.ID) })
+		if len(note.Sessions) == written {
+			return nil
+		}
+		if err := restore.Write(r.StateDir, note); err != nil {
+			return fmt.Errorf("could not save which agents to start again: %w", err)
+		}
+		return nil
+	}
+	saved := prune()
+	if len(stuck) > 0 || saved != nil {
+		return off(errors.Join(append(why, saved)...))
+	}
+
+	// undone puts back what install replaced, for a restart called off after it.
+	undone := func(err error) error {
+		if undo != nil {
+			if undoErr := undo(); undoErr != nil {
+				return off(errors.Join(err, undoErr))
+			}
+		}
+		return off(err)
+	}
 	if install != nil {
 		if err := install(); err != nil {
-			return errors.Join(ErrNotRestarted, err)
+			return off(err)
 		}
+	}
+	// The last word on the note: no stop is taken after it.
+	r.Supervisor.Seal()
+	if err := prune(); err != nil {
+		return undone(err)
 	}
 	if err := r.Restart(r.Mode, r.BinaryPath, restartArgs()); err != nil {
 		r.Log.Error("the daemon could not restart", "error", err)
-		if undo != nil {
-			if undoErr := undo(); undoErr != nil {
-				return errors.Join(ErrNotRestarted, err, undoErr)
-			}
-		}
-		return errors.Join(ErrNotRestarted, err)
+		return undone(err)
 	}
 	return nil
 }

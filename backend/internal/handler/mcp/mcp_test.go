@@ -62,15 +62,15 @@ func (m *mockTokenSvc) CreateOAuthCodeToken(userID, workspaceID, codeChallenge s
 	return m.validCode, nil
 }
 
-func (m *mockTokenSvc) CreateTerminalTicket(userID, sessionID string) (string, error) {
-	return "mocked-ticket-" + userID + "-" + sessionID, nil
+func (m *mockTokenSvc) CreateTerminalTicket(personID, accountID, sessionID string) (string, error) {
+	return "mocked-ticket-" + personID + "-" + sessionID, nil
 }
 
 func (m *mockTokenSvc) ValidateTerminalTicket(tokenStr, sessionID string) (*auth.Claims, error) {
 	return nil, jwt.ErrSignatureInvalid
 }
 
-func (m *mockTokenSvc) CreateBrowserTicket(userID string) (string, error) {
+func (m *mockTokenSvc) CreateBrowserTicket(personID, accountID string) (string, error) {
 	return "", nil
 }
 

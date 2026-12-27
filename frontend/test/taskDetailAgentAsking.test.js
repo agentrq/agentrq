@@ -65,6 +65,7 @@ vi.mock('../src/api', () => ({
   fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   fetchWorkspaceSession: (...args) => fetchWorkspaceSession(...args),
+  getTerminalText: () => Promise.resolve({ question: 'Do you want to proceed?' }),
   respondToTask: vi.fn(),
   getAttachmentUrl: () => '',
   getWorkspaceToken: vi.fn(),
@@ -87,10 +88,10 @@ const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const mounted = []
 
-async function mount(asking) {
+async function mount(asking, onShows) {
   const el = document.createElement('div')
   document.body.appendChild(el)
-  const app = createApp({ render: () => h(TaskDetailView) })
+  const app = createApp({ render: () => h(TaskDetailView, { onShowsQuestion: onShows }) })
   mounted.push(app)
   const pinia = createPinia()
   app.use(pinia)
@@ -132,6 +133,26 @@ describe('the working line while a question waits in the terminal', () => {
     expect(line().className).toContain('yellow')
     expect(fetchWorkspaceSession).toHaveBeenCalledWith('ws1')
     expect(link().getAttribute('href')).toBe('/sessions/sess9')
+  })
+
+  it('shows the question\'s text under it, until it is answered', async () => {
+    const { el, store } = await mount(true)
+    const text = () => el.querySelector('[data-testid="agent-asking-question"]')
+    expect(text().textContent).toBe('Do you want to proceed?')
+    store.updateAgentAsking('ws1', false)
+    await settle()
+    expect(text()).toBeNull()
+  })
+
+  it('tells the workspace whether it shows the question', async () => {
+    const told = vi.fn()
+    const { store } = await mount(true, told)
+    expect(told).toHaveBeenLastCalledWith(true)
+    store.updateAgentAsking('ws1', false)
+    await settle()
+    expect(told).toHaveBeenLastCalledWith(false)
+    mounted.pop().unmount()
+    expect(told).toHaveBeenLastCalledWith(false)
   })
 
   it('goes back to working once the question is answered', async () => {

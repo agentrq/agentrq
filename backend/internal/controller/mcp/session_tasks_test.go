@@ -70,7 +70,7 @@ func newTaskBoard(t *testing.T, tasks ...entity.Task) *taskBoard {
 		}
 		return out, nil
 	}
-	ps.getNextTask = func(context.Context) (entity.Task, error) {
+	ps.getNextTask = func(context.Context, []string) (entity.Task, error) {
 		for _, task := range b.tasks {
 			if task.Status == "notstarted" && task.Assignee == "agent" {
 				return task, nil

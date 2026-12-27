@@ -13,15 +13,18 @@ import (
 )
 
 // askedQuestion is where the card of a question waited on here is.
-type askedQuestion struct{ taskID, cardID int64 }
+type askedQuestion struct {
+	taskID, cardID int64
+	link           string // the native agent's that asked, "" for none
+}
 
-func (ps *WorkspaceServer) placeQuestion(requestID string, taskID, cardID int64) {
+func (ps *WorkspaceServer) placeQuestion(requestID string, q askedQuestion) {
 	ps.elicitationsMu.Lock()
 	defer ps.elicitationsMu.Unlock()
 	if ps.questions == nil {
 		ps.questions = make(map[string]askedQuestion)
 	}
-	ps.questions[requestID] = askedQuestion{taskID, cardID}
+	ps.questions[requestID] = q
 }
 
 // questionsWhere is the request ids of the waiting questions that which picks.
@@ -55,6 +58,17 @@ func (ps *WorkspaceServer) closedWith(ctx context.Context, taskID, cardID int64)
 		return "", nil
 	}
 	return cardOf(t.Messages[i]).TaskClosed, nil
+}
+
+// endQuestion answers a waiting question "cancel", saying how its task ended.
+func (ps *WorkspaceServer) endQuestion(requestID, how string) {
+	ps.elicitationsMu.Lock()
+	ch := ps.elicitations[requestID]
+	ps.elicitationsMu.Unlock()
+	select {
+	case ch <- cancelledWith(how):
+	default: // answered or given up meanwhile
+	}
 }
 
 // closedAtWrite writes update to a question's card and returns how its task

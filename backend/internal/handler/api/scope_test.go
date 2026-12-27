@@ -38,6 +38,8 @@ var routeScopes = map[string]string{
 	// The person's session.
 	"GET /auth/user": "auth_user:read",
 
+	"GET /workspaces/:id/terminal-text": "workspace_terminal_text:read",
+
 	// The account.
 	"GET /account/settings":         "account_settings:read",
 	"PUT /account/settings":         "account_settings:update",
@@ -195,6 +197,7 @@ var routeScopes = map[string]string{
 	"GET /workflows/:id/steps":               "workflow_step:list",
 	"POST /workflows/:id/steps":              "workflow_step:create",
 	"DELETE /workflows/:id/steps/:stepID":    "workflow_step:delete",
+	"PATCH /workflows/:id/steps/:stepID":     "workflow_step:update",
 
 	// Hooks.
 	"GET /hooks":                                                  "hook:list",
@@ -314,6 +317,7 @@ var namedInRequest = map[string]string{
 	"PUT /workflows/:id/text":                                     "events and workspaces",
 	"POST /workflows/:id/steps":                                   "events, a workspace",
 	"DELETE /workflows/:id/steps/:stepID":                         "",
+	"PATCH /workflows/:id/steps/:stepID":                          "an event to emit, a workspace",
 	"POST /hooks":                                                 "",
 	"PUT /hooks/:id":                                              "",
 	"DELETE /hooks/:id":                                           "",

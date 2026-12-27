@@ -98,14 +98,16 @@ serves, and the signed calls it accepts.
   handed to `New` that is not Postgres, in tests, runs without it.
   - **It and the node lease have pools of their own** (`repopg.Aside`,
     `openClusterPools`). On the server's pool, requests that hold every
-    connection fence the instance after 3 s and end the process after 25 s;
+    connection fence the instance after 3 s and lapse its lease after 25 s;
     the beat's connection is its alone, or slow reads fence it too. A beat
     that fails on it goes over the others: a full database refuses a redial.
   - Every second each instance upserts its row in the UNLOGGED
     `cluster_instances` (`cluster.upstreamAddr`, `internalAddr`, `last_seen`
     = `now()`). Shutdown sets `draining` first, and waits, before anything
     else stops, until the list without it is in force and it has fenced (up
-    to two leads: a list may be waiting already). A failed beat is counted,
+    to two leads: a list may be waiting already). With no other live instance
+    to take over, it does not wait: a list is never published empty. It asks
+    every tick, or servers stopped together wait for each other. A failed beat is counted,
     never fatal. Postgres 14 or later, for `idle_session_timeout`: an older
     server stops the start.
   - One instance holds `pg_try_advisory_lock(membersLockKey)` on a session of
@@ -256,16 +258,16 @@ serves, and the signed calls it accepts.
     holder only); after a kill -9 it waits up to TTL + margin for its old
     lease to lapse, and a row still renewed after that is a live sibling on
     the same host, so it takes a fresh number.
-  - TTL 30 s, renewed every 3 s by token. **`NextID` refuses (panics) once
-    25 s passed since the last renewal that landed was sent**, on the
-    monotonic or the wall clock, whichever is later: the monotonic clock
-    stops while a VM is suspended. **The instance exits 1 when a renewal
-    finds the row another token's, or renewals failed until that
-    deadline**: another instance may mint with that number from then on.
-    Released last in `Shutdown`, before the database closes.
+  - TTL 30 s, renewed every 3 s by token; released last in `Shutdown`.
+    **25 s without a renewal lapses the lease**: only the same token ends it.
+    Never switch numbers in a running process: `node-<N>` names it elsewhere.
+  - **Lapsed, `NextID` panics and GORM refuses every statement.** A background
+    job must recover and mint no id it needs not; a write through `db.DB()`
+    is not refused, so make none.
 - **Metrics** are `agentrq_cluster_*` (membership: `heartbeats_total`,
   `members_lock_held`, `member_lists_published_total`, `fences_total`,
-  `fenced`; the lease: `node`, `node_lease_renewals_failed_total`), built in `newClusterMetrics`, which
+  `fenced`; the lease: `node`, `node_lease_renewals_failed_total`,
+  `node_lease_lapsed`), built in `newClusterMetrics`, which
   `New` calls only in cluster mode: a nil `*clustermetrics.Metrics` is how a piece
   built before the node knows cluster mode is off.
 - **Connection gauges count this instance only.** Sum across Prometheus targets for cluster totals. Publishing cluster-wide totals on each instance would multiply the result.

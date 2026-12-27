@@ -82,3 +82,23 @@ func TestReadinessFailsOnceDrainingWithoutAPing(t *testing.T) {
 		t.Error("a draining instance still pinged the database")
 	}
 }
+
+// While the instance waits for its database it is not ready, and says why,
+// without a ping; it stays alive, so nothing restarts it.
+func TestReadinessWhileWaiting(t *testing.T) {
+	pings, waiting := 0, true
+	h := New(func(context.Context) error { pings++; return nil })
+	h.WaitWhile(func() bool { return waiting })
+
+	rr := probe(t, h, ReadyPath)
+	if rr.Code != http.StatusServiceUnavailable || rr.Body.String() != "waiting for database" || pings != 0 {
+		t.Errorf("readiness = %d %q after %d pings", rr.Code, rr.Body.String(), pings)
+	}
+	if rr := probe(t, h, LivePath); rr.Code != http.StatusOK {
+		t.Errorf("liveness = %d, want 200", rr.Code)
+	}
+	waiting = false
+	if rr := probe(t, h, ReadyPath); rr.Code != http.StatusOK || pings != 1 {
+		t.Errorf("readiness = %d after %d pings", rr.Code, pings)
+	}
+}

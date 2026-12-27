@@ -117,6 +117,43 @@ func TestOpenDBReportsAnUnreachableServer(t *testing.T) {
 	}
 }
 
+// A server that accepts a connection and never answers, as a database just
+// failed over can, is given up on: after the DSN's connect_timeout, or ours.
+func TestOpenDBGivesUpOnASilentServer(t *testing.T) {
+	// Never accepted: the kernel completes the handshake, and nothing answers.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	t.Setenv("PGCONNECT_TIMEOUT", "")
+	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=u dbname=d sslmode=disable", ln.Addr().(*net.TCPAddr).Port)
+	old := connectTimeout
+	t.Cleanup(func() { connectTimeout = old })
+	for name, c := range map[string]struct {
+		dsn  string
+		ours time.Duration
+	}{
+		"ours":          {dsn, 100 * time.Millisecond},
+		"the DSN's own": {dsn + " connect_timeout=1", time.Hour},
+	} {
+		connectTimeout = c.ours
+		done := make(chan error, 1)
+		go func() {
+			_, err := openDB(c.dsn)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s: a silent server opened", name)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: still waiting", name)
+		}
+	}
+}
+
 // A DSN the driver cannot read stops startup at once, without retrying.
 func TestNewRefusesAnUnreadableDSN(t *testing.T) {
 	for name, dsn := range map[string]string{

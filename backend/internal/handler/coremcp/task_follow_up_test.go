@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
@@ -40,10 +41,14 @@ type pushed struct {
 	userID, content     string
 }
 
-type fakeNotifier struct{ sent []pushed }
+type fakeNotifier struct {
+	sent     []pushed
+	messages []int64
+}
 
-func (n *fakeNotifier) SendChannelNotification(_ context.Context, workspaceID int64, userID string, taskID int64, content string, _ ...entity.Attachment) {
+func (n *fakeNotifier) SendChannelNotification(ctx context.Context, workspaceID int64, userID string, taskID int64, content string, _ ...entity.Attachment) {
 	n.sent = append(n.sent, pushed{workspaceID, taskID, userID, content})
+	n.messages = append(n.messages, agentlink.MessagesOf(ctx)...)
 }
 
 func callFollowUp(srv *WorkspaceServer, verbose bool) callResult {
@@ -78,8 +83,8 @@ func TestTaskFollowUp_SendsItNowToAnAgentOnTheTask(t *testing.T) {
 	textOf(t, callFollowUp(&WorkspaceServer{crud: &followUpCrud{status: "ongoing"}, notifier: n}, false))
 
 	want := pushed{testWorkspace, 42, testUserID, "[Follow-up from supervisor on task " + base62(42) + "] Also cover the error path."}
-	if len(n.sent) != 1 || n.sent[0] != want {
-		t.Errorf("pushed %+v, want %+v", n.sent, want)
+	if len(n.sent) != 1 || n.sent[0] != want || len(n.messages) != 1 || n.messages[0] != 101 {
+		t.Errorf("pushed %+v of messages %v, want %+v of 101", n.sent, n.messages, want)
 	}
 	// With no notifier the follow-up is still posted.
 	textOf(t, callFollowUp(&WorkspaceServer{crud: &followUpCrud{status: "ongoing"}}, false))

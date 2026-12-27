@@ -69,12 +69,21 @@ type (
 	// AgentState is what a workspace's agent is doing, for the supervisor:
 	// running, idle, paused (a usage limit) or offline.
 	AgentState struct {
-		State          string     `json:"state"`
-		PausedUntil    *time.Time `json:"pausedUntil,omitempty"`
-		MachineID      string     `json:"machineId,omitempty"`
-		Model          string     `json:"model,omitempty"`
-		TaskID         string     `json:"taskId,omitempty"`
-		LastActivityAt *time.Time `json:"lastActivityAt,omitempty"`
+		State          string         `json:"state"`
+		PausedUntil    *time.Time     `json:"pausedUntil,omitempty"`
+		MachineID      string         `json:"machineId,omitempty"`
+		Model          string         `json:"model,omitempty"`
+		TaskID         string         `json:"taskId,omitempty"`
+		LastActivityAt *time.Time     `json:"lastActivityAt,omitempty"`
+		Terminal       *AgentTerminal `json:"terminal,omitempty"`
+	}
+
+	// AgentTerminal is what an agent's terminal showed, as plain text.
+	AgentTerminal struct {
+		Note         string     `json:"note"`
+		Question     string     `json:"question,omitempty"`
+		LastScreen   string     `json:"lastScreen,omitempty"`
+		LastScreenAt *time.Time `json:"lastScreenAt,omitempty"`
 	}
 
 	// WorkspaceSummary is a workspace in the supervisor's short list.
@@ -296,6 +305,8 @@ type (
 		AgentEffort string `json:"agentEffort,omitempty"`
 		// ClientKey is the key its sender gave the message.
 		ClientKey string `json:"clientKey,omitempty"`
+		// WaitsForAgent says the agent is not known to have the message yet.
+		WaitsForAgent bool `json:"waitsForAgent,omitempty"`
 	}
 
 	// Status: "auto_allowed" | "pending" | "allowed" | "denied" | "running" |
@@ -384,11 +395,14 @@ type (
 		Messages    []Message    `json:"messages,omitempty"`
 		ToolCalls   []ToolCall   `json:"toolCalls,omitempty"`
 		// ToolCallCount counts them all; a task carries only its latest.
-		ToolCallCount    int64   `json:"toolCallCount,omitempty"`
-		CronSchedule     string  `json:"cronSchedule,omitempty"`
-		ParentID         string  `json:"parentId,omitempty"`
-		SortOrder        float64 `json:"sortOrder"`
-		AllowAllCommands bool    `json:"allowAllCommands"`
+		ToolCallCount int64  `json:"toolCallCount,omitempty"`
+		CronSchedule  string `json:"cronSchedule,omitempty"`
+		// MissedAt is when a one-time task that was never started was due: no
+		// server ran then, or for a day after.
+		MissedAt         *time.Time `json:"missedAt,omitempty"`
+		ParentID         string     `json:"parentId,omitempty"`
+		SortOrder        float64    `json:"sortOrder"`
+		AllowAllCommands bool       `json:"allowAllCommands"`
 		// ClearContext asks the backend to send /clear down the agent's
 		// terminal before it pushes this task, so the task starts on a clean
 		// context rather than on whatever the last one left behind.
@@ -447,6 +461,9 @@ type (
 		Timing           TaskTiming            `json:"timing"`
 		PanoDocs         []TaskPanoDoc         `json:"panoDocs,omitempty"`
 		AgentDraft       *AgentDraft           `json:"agentDraft,omitempty"`
+		// UpdatesKeepOmitted says an edit of the task's schedule may name only
+		// what it changes, with keepOmitted.
+		UpdatesKeepOmitted bool `json:"updatesKeepOmitted,omitempty"`
 	}
 
 	// AgentDraft is the answer a native agent is still writing, so a page
@@ -490,14 +507,15 @@ type (
 	}
 
 	TaskPreview struct {
-		ID           string    `json:"id"`
-		WorkspaceID  string    `json:"workspaceId"`
-		Title        string    `json:"title"`
-		Status       string    `json:"status"`
-		Assignee     string    `json:"assignee"`
-		CronSchedule string    `json:"cronSchedule,omitempty"`
-		CreatedAt    time.Time `json:"createdAt"`
-		UpdatedAt    time.Time `json:"updatedAt"`
+		ID           string     `json:"id"`
+		WorkspaceID  string     `json:"workspaceId"`
+		Title        string     `json:"title"`
+		Status       string     `json:"status"`
+		Assignee     string     `json:"assignee"`
+		CronSchedule string     `json:"cronSchedule,omitempty"`
+		MissedAt     *time.Time `json:"missedAt,omitempty"`
+		CreatedAt    time.Time  `json:"createdAt"`
+		UpdatedAt    time.Time  `json:"updatedAt"`
 	}
 
 	SupervisorListTasksResponse struct {
@@ -524,6 +542,7 @@ type (
 		LastMessageBy string     `json:"lastMessageBy,omitempty"`
 		AwaitingReply bool       `json:"awaitingReply"`
 		CronSchedule  string     `json:"cronSchedule,omitempty"`
+		MissedAt      *time.Time `json:"missedAt,omitempty"`
 	}
 
 	SupervisorGetTaskResponse struct {
@@ -837,8 +856,26 @@ type (
 		Content   map[string]any `json:"content,omitempty"`
 	}
 
+	// UpdateScheduledTaskRequest is the whole task: a field left out is
+	// emptied. With KeepOmitted it is only what changes.
 	UpdateScheduledTaskRequest struct {
-		Task Task `json:"task"`
+		KeepOmitted bool                 `json:"keepOmitted,omitempty"`
+		Task        ScheduledTaskChanges `json:"task"`
+	}
+
+	// ScheduledTaskChanges is what an edit of a scheduled task sets. The four
+	// chosen fields are one choice: any of them sent replaces it.
+	ScheduledTaskChanges struct {
+		Title            *string `json:"title"`
+		Body             *string `json:"body"`
+		Assignee         *string `json:"assignee"`
+		CronSchedule     *string `json:"cronSchedule"`
+		AllowAllCommands *bool   `json:"allowAllCommands"`
+		ClearContext     *bool   `json:"clearContext"`
+		ChosenAgent      *string `json:"chosenAgent"`
+		ChosenModel      *string `json:"chosenModel"`
+		ChosenEffort     *string `json:"chosenEffort"`
+		ChosenMode       *string `json:"chosenMode"`
 	}
 
 	UpdateScheduledTaskResponse struct {
@@ -1150,16 +1187,20 @@ type (
 		EventTrigger EventTrigger `json:"eventTrigger"`
 	}
 
+	// UpdateEventTriggerRequest is the whole trigger: a field left out is
+	// emptied. With KeepOmitted it is only what changes, a field left out
+	// staying as it is, and the place being workspaceId or the target.
 	UpdateEventTriggerRequest struct {
-		WorkspaceID      string `json:"workspaceId,omitempty"`
-		TargetKind       string `json:"targetKind,omitempty"`
-		TargetID         string `json:"targetId,omitempty"`
-		Title            string `json:"title"`
-		Body             string `json:"body"`
-		Assignee         string `json:"assignee"`
-		CronSchedule     string `json:"cronSchedule,omitempty"`
-		AllowAllCommands bool   `json:"allowAllCommands"`
-		EmitEventID      string `json:"emitEventId,omitempty"`
+		KeepOmitted      bool    `json:"keepOmitted,omitempty"`
+		WorkspaceID      *string `json:"workspaceId,omitempty"`
+		TargetKind       *string `json:"targetKind,omitempty"`
+		TargetID         *string `json:"targetId,omitempty"`
+		Title            *string `json:"title"`
+		Body             *string `json:"body"`
+		Assignee         *string `json:"assignee"`
+		CronSchedule     *string `json:"cronSchedule,omitempty"`
+		AllowAllCommands *bool   `json:"allowAllCommands"`
+		EmitEventID      *string `json:"emitEventId,omitempty"`
 	}
 
 	UpdateEventTriggerResponse struct {
@@ -1170,8 +1211,28 @@ type (
 		EventTrigger EventTrigger `json:"eventTrigger"`
 	}
 
+	// AdminMailStatus is how sending the server's email stands.
+	AdminMailStatus struct {
+		SetUp        bool       `json:"setUp"`
+		FailingSince *time.Time `json:"failingSince,omitempty"`
+		LastFailedAt *time.Time `json:"lastFailedAt,omitempty"`
+		Reason       string     `json:"reason,omitempty"`
+		TestAddress  string     `json:"testAddress,omitempty"`
+	}
+
+	SendTestEmailRequest struct {
+		To string `json:"to,omitempty"`
+	}
+
+	SendTestEmailResponse struct {
+		SentTo string `json:"sentTo"`
+	}
+
 	ListEventTriggersResponse struct {
 		EventTriggers []EventTrigger `json:"eventTriggers"`
+		// UpdatesKeepOmitted says an update of a trigger may name only what
+		// it changes, with keepOmitted.
+		UpdatesKeepOmitted bool `json:"updatesKeepOmitted,omitempty"`
 	}
 
 	// Workflow views (experimental)
@@ -1257,23 +1318,65 @@ type (
 		WorkflowStep WorkflowStep `json:"workflowStep"`
 	}
 
+	// UpdateWorkflowStepRequest is what changes of a step: a field left out
+	// stays as it is.
+	UpdateWorkflowStepRequest struct {
+		WorkspaceID      *string `json:"workspaceId"`
+		EmitEventID      *string `json:"emitEventId"`
+		Title            *string `json:"title"`
+		Body             *string `json:"body"`
+		Assignee         *string `json:"assignee"`
+		AllowAllCommands *bool   `json:"allowAllCommands"`
+	}
+
+	UpdateWorkflowStepResponse struct {
+		WorkflowStep WorkflowStep `json:"workflowStep"`
+	}
+
 	ListWorkflowStepsResponse struct {
 		WorkflowSteps []WorkflowStep `json:"workflowSteps"`
+		// UpdatesKeepOmitted says a step is changed in place, by naming what
+		// changes. A client that does not see it, on an older server, deletes
+		// the step and creates it again.
+		UpdatesKeepOmitted bool `json:"updatesKeepOmitted,omitempty"`
 	}
 
 	// Workflow text mode
 
 	GetWorkflowTextResponse struct {
 		Text string `json:"text"`
+		// Version names the workflow this text was written from.
+		Version string `json:"version,omitempty"`
 	}
 
 	ReplaceWorkflowFromTextRequest struct {
 		Text string `json:"text"`
+		// Version is the one read with the text being replaced: the save is
+		// refused when the workflow has changed since. Without it, the
+		// workflow is replaced as it is.
+		Version string `json:"version,omitempty"`
+	}
+
+	// WorkflowTextConflictResponse refuses a save over a workflow that has
+	// changed, with what it now reads.
+	WorkflowTextConflictResponse struct {
+		Error   WorkflowTextError `json:"error"`
+		Text    string            `json:"text"`
+		Version string            `json:"version"`
 	}
 
 	ReplaceWorkflowFromTextResponse struct {
 		Workflow  Workflow `json:"workflow"`
 		StepCount int      `json:"stepCount"`
+	}
+
+	// OngoingTask is the ongoing task a start or approval was refused for,
+	// with the count of the others ongoing beside it.
+	OngoingTask struct {
+		ID          string `json:"id"`
+		WorkspaceID string `json:"workspaceId"`
+		Title       string `json:"title"`
+		More        int64  `json:"more"`
 	}
 
 	// WorkflowTextError reports a parse or validation failure with the source

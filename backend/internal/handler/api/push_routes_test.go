@@ -14,9 +14,11 @@ import (
 	"strings"
 	"testing"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // pushRoutesCtrl adds the one call mockPushController leaves out.
@@ -34,7 +36,7 @@ func (m *pushRoutesCtrl) DeleteSubscription(ctx context.Context, req entity.Dele
 func pushRoutesApp(ctrl *pushRoutesCtrl, user string) *fiber.App {
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", user)
+		signedin.Set(c, user, user)
 		return c.Next()
 	})
 	h := &handler{

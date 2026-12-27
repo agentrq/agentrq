@@ -11,12 +11,16 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/mustafaturan/monoflake"
 )
 
 type httpError struct {
 	Error struct {
 		Message string `json:"message"`
 		Code    int    `json:"code"`
+		// OngoingTask is the task in the way of a refused start or approval.
+		OngoingTask *view.OngoingTask `json:"ongoingTask,omitempty"`
 	} `json:"error"`
 }
 
@@ -25,9 +29,28 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	e := httpError{}
 	e.Error.Code = code
 	e.Error.Message = msg
+	var ongoing *entity.OngoingTaskError
+	if errors.As(err, &ongoing) {
+		e.Error.OngoingTask = &view.OngoingTask{
+			ID:          monoflake.ID(ongoing.TaskID).String(),
+			WorkspaceID: monoflake.ID(ongoing.WorkspaceID).String(),
+			Title:       ongoing.Title,
+			More:        ongoing.More,
+		}
+	}
 
 	b, _ := json.Marshal(e)
 	return b, code
+}
+
+// FromWaitingMessageToHTTPResponse is a 503 saying message, in the API's
+// error shape.
+func FromWaitingMessageToHTTPResponse(message string) []byte {
+	e := httpError{}
+	e.Error.Code = http.StatusServiceUnavailable
+	e.Error.Message = message
+	b, _ := json.Marshal(e)
+	return b
 }
 
 // FromErrorToStatus is the status and message the REST API answers err
@@ -48,6 +71,8 @@ func FromErrorToStatus(err error) (int, string) {
 	var deletionErr *entity.AccountDeletionError
 	var triggerErr *entity.TriggerError
 	var adminErr *entity.AppAdminError
+	var ongoingErr *entity.OngoingTaskError
+	var mailErr *entity.TestEmailError
 	var closedErr *entity.TaskClosedError
 	if errors.Is(err, entity.ErrLicenseUserLimit) || errors.Is(err, entity.ErrRootAccountEmail) || errors.Is(err, entity.ErrNoSignUp) ||
 		errors.Is(err, entity.ErrPersonSetsAllowAll) || errors.Is(err, entity.ErrPersonNamesSupervisor) {
@@ -69,6 +94,9 @@ func FromErrorToStatus(err error) (int, string) {
 	if errors.Is(err, entity.ErrNotFound) {
 		code = http.StatusNotFound
 		msg = "not found"
+	} else if errors.As(err, &mailErr) {
+		code = http.StatusUnprocessableEntity
+		msg = mailErr.Message
 	} else if errors.As(err, &closedErr) {
 		code = http.StatusConflict
 		msg = closedErr.Error()
@@ -134,13 +162,17 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &triggerErr) {
 		code = http.StatusUnprocessableEntity
 		msg = triggerErr.Message
-	} else if errors.Is(err, entity.ErrInvalidAssignee) || errors.Is(err, entity.ErrStatsWindow) {
+	} else if errors.Is(err, entity.ErrInvalidAssignee) || errors.Is(err, entity.ErrStatsWindow) || errors.Is(err, entity.ErrTitleRequired) ||
+		errors.Is(err, entity.ErrInvalidTaskStatus) || errors.Is(err, entity.ErrPushEndpoint) {
 		code = http.StatusUnprocessableEntity
 		msg = err.Error()
+	} else if errors.As(err, &ongoingErr) {
+		code = http.StatusConflict
+		msg = ongoingErr.Sentence(ongoingErr.Name())
 	} else if errors.Is(err, entity.ErrTaskTitleLocked) || errors.Is(err, entity.ErrAnotherTaskOngoing) ||
 		errors.Is(err, entity.ErrTaskNotEditable) || errors.Is(err, entity.ErrSlackNotAuthorized) ||
 		errors.Is(err, entity.ErrSlackChannelTaken) || errors.Is(err, entity.ErrSlackConnectUsed) ||
-		errors.Is(err, entity.ErrSlackConnectOff) {
+		errors.Is(err, entity.ErrSlackConnectOff) || errors.Is(err, entity.ErrTaskScheduled) {
 		code = http.StatusConflict
 		msg = err.Error()
 	} else if errors.Is(err, entity.ErrSlackConnectExpired) {
@@ -193,7 +225,7 @@ func forkErrorStatus(kind error) int {
 // launchErrorStatus answers a refused agent launch.
 func launchErrorStatus(kind error) int {
 	switch kind {
-	case entity.ErrLaunchBusy:
+	case entity.ErrLaunchBusy, entity.ErrLaunchStillRunning:
 		return http.StatusConflict
 	case entity.ErrLaunchNoFolder:
 		return http.StatusPreconditionRequired

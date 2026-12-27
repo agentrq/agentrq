@@ -5,10 +5,12 @@
 package slack
 
 import (
+	"context"
 	"errors"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 )
 
 type err string
@@ -20,6 +22,8 @@ func (e err) Error() string { return string(e) }
 const (
 	taskGone       = "⚠️ This task was deleted or moved, so nothing was changed."
 	answerNotSaved = "⚠️ Your answer could not be saved. Please try again, or answer in AgentRQ."
+	askAgain       = "⚠️ Your answer was not used: this message did not show what will run. Please read it and answer again."
+	askInTask      = "⚠️ Your answer was not used: this message does not show what will run. Open the task to answer: "
 	taskNotCreated = "⚠️ Your task could not be created. Please try again, or create it in AgentRQ."
 )
 
@@ -28,6 +32,29 @@ const (
 var taskRefusals = []error{
 	entity.ErrAnotherTaskOngoing, entity.ErrPersonSetsAllowAll,
 	entity.ErrWorkspaceArchived, entity.ErrRateLimited, entity.ErrNotFound,
+}
+
+// refusal is refusalText, with a task in the way named and linked.
+func (c *controller) refusal(err error) (string, bool) {
+	var ongoing *entity.OngoingTaskError
+	if errors.As(err, &ongoing) {
+		link := slacksvc.Link(c.taskURL(ongoing.WorkspaceID, ongoing.TaskID), ongoing.Name())
+		return ongoing.Sentence(link), true
+	}
+	return refusalText(err)
+}
+
+// pressRefusal is refusal for a press in channelID. A card stays in its
+// channel after the workspace is linked to another, so another task is named
+// only in the channel linked now.
+func (c *controller) pressRefusal(ctx context.Context, workspaceID int64, channelID string, err error) (string, bool) {
+	var ongoing *entity.OngoingTaskError
+	if errors.As(err, &ongoing) {
+		if link, linkErr := c.repo.GetSlackWorkspaceLink(ctx, workspaceID); linkErr != nil || link.SlackChannelID != channelID {
+			return refusalText(err)
+		}
+	}
+	return c.refusal(err)
 }
 
 // finalRefusal is what replaces a task's buttons when no later press of them

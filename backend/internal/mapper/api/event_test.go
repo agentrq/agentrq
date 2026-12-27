@@ -128,8 +128,11 @@ func TestEventTriggerResponses(t *testing.T) {
 	checkResponse(t, FromGetEventTriggerResponseEntityToHTTPResponse(&entity.GetEventTriggerResponse{EventTrigger: leaf}),
 		view.GetEventTriggerResponse{EventTrigger: wantLeaf})
 	raw := FromListEventTriggersResponseEntityToHTTPResponse(&entity.ListEventTriggersResponse{EventTriggers: []entity.EventTrigger{leaf, chained}})
-	checkResponse(t, raw, view.ListEventTriggersResponse{EventTriggers: []view.EventTrigger{wantLeaf, wantChained}})
-	if got := decodeResponse[map[string][]map[string]any](t, raw)["eventTriggers"][0]; got["emitEventId"] != nil || got["targetKind"] != nil || got["targetId"] != nil {
+	checkResponse(t, raw, view.ListEventTriggersResponse{EventTriggers: []view.EventTrigger{wantLeaf, wantChained}, UpdatesKeepOmitted: true})
+	// An agent's update takes the whole trigger, so its list says nothing else.
+	checkResponse(t, FromListEventTriggersResponseEntityToMCPResponse(&entity.ListEventTriggersResponse{EventTriggers: []entity.EventTrigger{leaf}}),
+		view.ListEventTriggersResponse{EventTriggers: []view.EventTrigger{wantLeaf}})
+	if got := decodeResponse[struct{ EventTriggers []map[string]any }](t, raw).EventTriggers[0]; got["emitEventId"] != nil || got["targetKind"] != nil || got["targetId"] != nil {
 		t.Errorf("a trigger into a workspace carries emitEventId %v, or a target", got["emitEventId"])
 	}
 	// A trigger into an add-on's target names it, and no workspace.

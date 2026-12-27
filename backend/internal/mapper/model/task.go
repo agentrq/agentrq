@@ -49,6 +49,7 @@ func FromTaskModelToTaskEntity(m model.Task) entity.Task {
 		ToolCalls:             FromToolCallModelsToToolCallEntities(m.ToolCalls),
 		ToolCallCount:         m.ToolCallCount,
 		CronSchedule:          m.CronSchedule,
+		CronDueAt:             m.CronDueAt,
 		ParentID:              m.ParentID,
 		SortOrder:             m.SortOrder,
 		AllowAllCommands:      m.AllowAllCommands,
@@ -94,6 +95,7 @@ func FromTaskEntityToTaskModel(e entity.Task) model.Task {
 		Response:              e.Response,
 		ReplyText:             e.ReplyText,
 		CronSchedule:          e.CronSchedule,
+		CronDueAt:             e.CronDueAt,
 		ParentID:              e.ParentID,
 		SortOrder:             e.SortOrder,
 		AllowAllCommands:      e.AllowAllCommands,
@@ -143,6 +145,7 @@ func FromMessageModelToMessageEntity(msg model.Message) entity.Message {
 		AgentModelID:  msg.AgentModelID,
 		AgentEffortID: msg.AgentEffortID,
 		ClientKey:     msg.ClientKey,
+		WaitsForAgent: msg.WaitsForAgent,
 	}
 }
 

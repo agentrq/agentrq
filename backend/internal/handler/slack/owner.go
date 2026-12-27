@@ -15,6 +15,7 @@ import (
 	"time"
 
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -168,7 +169,7 @@ func Owner(p OwnerParams) func(path string, next http.Handler) http.Handler {
 				http.Error(w, "invalid payload", http.StatusBadRequest)
 			case err != nil:
 				observe(path, OwnerError)
-				zlog.Warn().Err(err).Str("path", path).Msg("[cluster/slack] find the request's account")
+				zlog.Warn().Err(err).Str("path", svclog.Path(path)).Msg("[cluster/slack] find the request's account")
 				w.WriteHeader(http.StatusServiceUnavailable)
 			case account == 0:
 				observe(path, OwnerNone)
@@ -178,7 +179,7 @@ func Owner(p OwnerParams) func(path string, next http.Handler) http.Handler {
 				w.WriteHeader(http.StatusServiceUnavailable)
 			case stamped != account:
 				observe(path, OwnerMismatch)
-				zlog.Warn().Int64("account", account).Int64("stamped", stamped).Str("path", path).Msg("[cluster/slack] refused a request stamped for another account")
+				zlog.Warn().Int64("account", account).Int64("stamped", stamped).Str("path", svclog.Path(path)).Msg("[cluster/slack] refused a request stamped for another account")
 				w.WriteHeader(http.StatusServiceUnavailable)
 			default:
 				observe(path, OwnerHandled)

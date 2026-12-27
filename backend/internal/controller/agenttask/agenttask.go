@@ -3,15 +3,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // Package agenttask is a workspace's tasks as its agent changes them over
-// MCP. Its rules are not a person's: a status is stored as sent, no task is
-// held to one ongoing, no rate limit applies, and every change is put down to
-// the agent.
+// MCP. Its rules are not all a person's: no task is held to one ongoing, no
+// rate limit applies, and every change is put down to the agent.
 package agenttask
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 )
 
 // Writers is the part of the crud controller that names the agent, model
@@ -74,11 +76,19 @@ func New(d Deps, workspaceID int64, owner string, started model.Workspace) Contr
 
 func (c Controller) uid() int64 { return monoflake.IDFromBase62(c.owner).Int64() }
 
-// CreateTask stores a task the agent created and announces it.
+// CreateTask stores a task the agent created and announces it. A failure that
+// may have stored it all the same is an entity.MayBeStoredError.
 func (c Controller) CreateTask(ctx context.Context, task entity.Task) (entity.Task, error) {
+	if !ValidAssignee(task.Assignee) {
+		return entity.Task{}, entity.ErrInvalidAssignee
+	}
 	row := c.withDefaults(ctx, modelMapper.FromTaskEntityToTaskModel(task))
 	res, err := c.Repo.CreateTask(ctx, row)
-	if err == nil {
+	if err != nil {
+		if gone := c.Repo.CheckTaskOwner(context.WithoutCancel(ctx), row.ID, c.uid()); !errors.Is(gone, entity.ErrNotFound) {
+			err = entity.MayBeStoredError{Err: err}
+		}
+	} else {
 		if res.AllowAllCommands {
 			c.audited(ctx, audit.WorkspaceTaskAllowAllUpdate, res.ID).Bool("allow_all", true).Msg("task created with allow-all")
 		}
@@ -107,6 +117,7 @@ func (c Controller) withDefaults(ctx context.Context, task model.Task) model.Tas
 	if err != nil {
 		workspace = c.started
 	}
+	task.CronDueAt = schedule.DueAt(task.CronSchedule, task.CreatedAt)
 	task.AllowAllCommands = workspace.AllowAllCommands
 	// Unlike allowAllCommands above, an explicit true from the tool is kept:
 	// asking for a clean context is a per-task decision, and the workspace
@@ -129,9 +140,31 @@ func (c Controller) GetTaskRow(ctx context.Context, taskID int64) (entity.Task, 
 	return modelMapper.FromTaskModelToTaskEntity(m), err
 }
 
-// NextTask is the next task waiting for the agent.
-func (c Controller) NextTask(ctx context.Context) (entity.Task, error) {
-	m, err := c.Repo.GetNextTask(ctx, c.workspaceID, c.uid())
+// Closings is how often a task was completed or rejected after a time.
+func (c Controller) Closings(ctx context.Context, taskID int64, since time.Time) (int, error) {
+	rows, err := c.Repo.ListTaskStateTransitions(ctx, taskID)
+	n := 0
+	for _, r := range rows {
+		if r.CreatedAt.After(since) && (r.ToState == model.TaskStateCompleted || r.ToState == model.TaskStateRejected) {
+			n++
+		}
+	}
+	return n, err
+}
+
+// NextTask is the next task waiting for an agent going by names: one that
+// names no agent, or names it. With no names, one that names none.
+func (c Controller) NextTask(ctx context.Context, names []string) (entity.Task, error) {
+	agentIDs := []int64{0}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		if id := c.Names.AgentID(name); !slices.Contains(agentIDs, id) {
+			agentIDs = append(agentIDs, id)
+		}
+	}
+	m, err := c.Repo.GetNextTask(ctx, c.workspaceID, c.uid(), agentIDs)
 	return modelMapper.FromTaskModelToTaskEntity(m), err
 }
 
@@ -171,6 +204,11 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 	if err != nil {
 		return model.Task{}, err
 	}
+	// The web's rule, before "unchanged": neither is a change to take.
+	status, err = CheckStatusChange(m.Status, status)
+	if err != nil {
+		return model.Task{}, err
+	}
 	if m.Status == status {
 		return m, nil
 	}
@@ -184,13 +222,14 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 			PubSubID: entity.PubSubTopicCRUD,
 			Event: entity.CRUDEvent{
-				Action:       action,
-				WorkspaceID:  c.workspaceID,
-				UserID:       uid,
-				ResourceType: entity.ResourceTask,
-				ResourceID:   updated.ID,
-				Actor:        entity.ActorAgent,
-				Origin:       entity.OriginMCP,
+				StatusChanged: updated.StatusChanged,
+				Action:        action,
+				WorkspaceID:   c.workspaceID,
+				UserID:        uid,
+				ResourceType:  entity.ResourceTask,
+				ResourceID:    updated.ID,
+				Actor:         entity.ActorAgent,
+				Origin:        entity.OriginMCP,
 			},
 		})
 	}

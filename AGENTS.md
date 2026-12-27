@@ -151,6 +151,11 @@ area they belong to — while adding a route, or a single API call.
 
 - **API naming**: All JSON fields in API requests and responses MUST use `camelCase` (e.g., `workspaceId`, `createdAt`). Never use `snake_case` in the API surface.
 - **Backend layers**: Follow view-entity-model separation; only `view` structs define the API schema. Avoid using repository directly from handlers; use controller methods instead.
+- **A handler reads the signed-in id from `service/signedin`**: `PersonID` for
+  what is the person's own and who did something, `AccountID` for everything
+  else. Both are the same today, so a wrong one shows only in
+  `TestEveryRouteWorksByThePersonOrTheAccount`, where a new route needs a case. A door beside REST asks `auth.Identity.PersonID`
+  or `AccountID()` the same way, and a ticket it takes carries both.
 - **An add-on's tables are named `addon_<add-on>_<table, plural>`**, set by
   the model's `TableName`; `addon.Register` refuses any other, so an add-on
   never collides with a core table or another add-on's.
@@ -167,6 +172,10 @@ area they belong to — while adding a route, or a single API call.
 - **SQL text is constant; values go through `?`.** Never paste request input
   into a query, an ORDER BY, a column or a table name. A test in the
   repository fails on SQL built at run time outside a short reviewed list.
+- **Paths are read the same way everywhere**: `service/server` refuses one
+  with "." or ".." segments or a "#", and any CONNECT, before any check or
+  route. A new public listener needs the same, or its checks and its router can
+  disagree.
 - **Host names are built and matched only in `service/hosts`**: the app's, the
   MCP servers', and the certificate's. A copy elsewhere is missed when the
   names change, and its requests are refused or sent to the wrong server.
@@ -195,7 +204,8 @@ area they belong to — while adding a route, or a single API call.
   `loadShell`, its end in `stopShell` (`App.vue`): one started on mount also
   runs on the login page. `test/shellRequests.test.js` counts the requests.
 - **A form left open sends only what was changed in it**, never the whole of
-  what it loaded, or Save puts back what changed elsewhere. A workspace setting
+  what it loaded, or Save puts back what changed elsewhere
+  (`useChangedElsewhere` does this for a form). A workspace setting
   goes in `settingsForm` and, as a pointer, in `view.WorkspaceChanges`; a
   server that sends no `updatesKeepOmitted` empties what it is not sent.
 - **Never introduce an absolute API URL in the frontend.** It addresses the API
@@ -211,6 +221,8 @@ area they belong to — while adding a route, or a single API call.
   cookies of the same names for every host below it, and the older one comes
   first: read them all and pick with `auth.OwnCookie`, or this server's users
   are refused.
+- **A request to an address a person or another service chose goes through
+  `egress.GuardedClient`**, redirects included, never a plain client.
 - **Count a client by its peer address, never by a header.** Only
   `middleware/clientip` reads `X-Real-IP`/`X-Forwarded-For`, and only from
   `AGENTRQ_TRUSTED_PROXIES`; it puts the client in `RemoteAddr`. A header read

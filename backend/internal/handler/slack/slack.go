@@ -60,7 +60,8 @@ const (
 
 // New registers the Slack webhook routes on the provided mux.
 //
-//	POST /slack/events       — Slack Events API (app_mention, url_verification)
+//	POST /slack/events       — Slack Events API (app_mention, app_uninstalled,
+//	                            tokens_revoked, url_verification)
 //	POST /slack/interactions — Slack Block Kit Interactive Components (button clicks)
 //	GET  /slack/oauth/callback — Slack OAuth v2 callback redirect
 //	POST /slack/commands     — Slack Slash Commands (e.g. /t)
@@ -185,9 +186,11 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 			action := slackctrl.SlackBlockAction{
 				ActionID:  act.ActionID,
 				Value:     act.Value,
+				BlockID:   act.BlockID,
 				ChannelID: interaction.Channel.ID,
 				MessageTS: interaction.Message.Ts,
 				ThreadTS:  interaction.Message.ThreadTs,
+				UserTeam:  interaction.User.TeamID,
 				UserID:    interaction.User.ID,
 				UserName:  interaction.User.Username,
 				Teams:     interaction.teams(),
@@ -349,6 +352,7 @@ type interaction struct {
 	Actions     []struct {
 		ActionID string `json:"action_id"`
 		Value    string `json:"value"`
+		BlockID  string `json:"block_id"`
 	} `json:"actions"`
 }
 

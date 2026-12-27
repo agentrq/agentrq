@@ -100,7 +100,7 @@ func (c *Checker) Allow(ctx context.Context, who auth.Identity, scope string, ob
 	}
 	for _, o := range objects {
 		ok, err := c.Ask(ctx, addon.AuthzRequest{
-			UserID: monoflake.IDFromBase62(who.UserID).Int64(), OrganizationID: who.OrganizationID,
+			UserID: monoflake.IDFromBase62(who.PersonID).Int64(), OrganizationID: who.OrganizationID,
 			Scope: scope, ObjectType: o.Type, ObjectID: o.ID,
 		})
 		if err != nil {

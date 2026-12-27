@@ -193,3 +193,19 @@ describe('the status menu on a task page', () => {
     expect(holder.className).toContain('self-stretch')
   })
 })
+
+describe('a status the server refuses', () => {
+  it('says why, and links the task in the way', async () => {
+    const { useToasts } = await import('../src/composables/useToasts')
+    updateTaskStatus.mockRejectedValue(Object.assign(new Error('«Fix the login» is still ongoing'), { ongoingTask: { id: 't9', workspaceId: 'w1' } }))
+    await mount()
+    await open()
+    options()[0].click()
+    await settle()
+
+    expect(useToasts().toasts.value.at(-1)).toMatchObject({
+      message: 'Failed to update status: «Fix the login» is still ongoing',
+      link: { taskId: 't9', workspaceId: 'w1' },
+    })
+  })
+})

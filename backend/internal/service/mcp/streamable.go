@@ -481,7 +481,9 @@ func (h *StreamableHTTPHandler) serveGET(w http.ResponseWriter, req *http.Reques
 	defer end()
 	st, tookOver, err := sess.attachStandalone(ctx, end, w)
 	if errors.Is(err, errSessionClosed) {
-		// Evicted while its old stream was tried: carry on in it, rebuilt.
+		// Evicted while its old stream was tried: carry on in it, rebuilt. Its
+		// Close may still be under way, and two of one id must not be found.
+		sess.session.server.removeSession(sess.session)
 		h.forget(sess)
 		h.serveGET(w, req)
 		return
@@ -983,6 +985,40 @@ func (ss *ServerSession) PushStream() uint64 {
 	return s.opened
 }
 
+// CloseUnlessBack closes the session, unless its client has opened another push
+// stream than the one numbered stream, and reports whether it did. The two are
+// one step: a client is often given its new stream just as the ping on the old
+// one fails, and a Close after a look at PushStream would end the new one.
+func (ss *ServerSession) CloseUnlessBack(stream uint64) bool {
+	if s, ok := ss.out.(*httpSession); ok && !s.closeUnlessBack(stream) {
+		return false
+	}
+	_ = ss.Close()
+	return true
+}
+
+func (s *httpSession) closeUnlessBack(stream uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.opened != stream {
+		return false
+	}
+	s.closeLocked()
+	return true
+}
+
+// Streaming reports whether a notification of no call's has a stream to go out
+// on now.
+func (ss *ServerSession) Streaming() bool {
+	s, ok := ss.out.(*httpSession)
+	if !ok {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.standalone != nil || slices.ContainsFunc(s.streams, func(st *stream) bool { return st.listen })
+}
+
 // attachStandalone claims the push stream for a GET, whose context is ctx and
 // which end ends. A held stream is taken over only once its client answers no
 // ping: always refused, a client back from a network cut stays deaf; always
@@ -1022,24 +1058,9 @@ func (s *httpSession) attachStandalone(ctx context.Context, end context.CancelFu
 	}
 }
 
-// answers pings the client on the push stream and reports whether it answered
-// in time, be it with an error.
+// answers reports whether the client answers a ping on the push stream in time.
 func (s *httpSession) answers(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, s.handler.probe)
-	defer cancel()
-	answered := make(chan bool, 1)
-	// On its own: a write stuck on the stream holds a ping past its time.
-	recovery.Go("mcp: pinging a push stream", func() {
-		err := s.session.Ping(ctx, nil)
-		var refused *jsonrpc.Error
-		answered <- err == nil || errors.As(err, &refused) && !errors.Is(err, errRejected)
-	})
-	select {
-	case ok := <-answered:
-		return ok
-	case <-ctx.Done():
-		return false
-	}
+	return s.session.Reach(ctx, s.handler.probe) == nil
 }
 
 func (s *httpSession) detachStandalone(st *stream) {
@@ -1146,6 +1167,11 @@ func errorStatus(err error) int {
 func (s *httpSession) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closeLocked()
+}
+
+// closeLocked is close, for a caller holding mu.
+func (s *httpSession) closeLocked() {
 	if s.closed {
 		return
 	}

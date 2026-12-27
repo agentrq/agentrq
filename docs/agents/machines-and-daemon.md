@@ -108,6 +108,7 @@ pseudo-terminals, and streams them to the browser.
   egress TLS went to the proxy (`tls: first record does not look like a TLS
   handshake`) while enrolment, on net/http, worked.
 - **A `/model` or `/effort` the server types waits in agentrqd while a question is open in Claude Code**, one at a time per session: its Enter would answer the question. The server's own `asking` check can't see a question for its first 5 s, and a `/model` may bring one up itself. Each connection tells the backend every session's `asking` once, so it never keeps a stale `true` from the last one. **The workspace list and read carry it as `agentAsking`**, since the `agent.asking` event is never sent again: without it a reload or reconnect drops the yellow, and a page's own copy from load brings an answered question back (#1669).
+- **Terminal text stays in one server's memory** (`controller/terminaltext`): it can hold a secret, so no database, log, event or push, and only for who may open that terminal. Its API path is never cached by the service worker, a server forgets a machine's question when the daemon's connection to it ends, and a sign-in's screen never leaves the daemon.
 - **A machine coming online is pushed; one going offline is not.** The hello
   and every heartbeat's `machine.updated` carry `online: true`, which is what
   turns an offline page back into Start agent after `agentrqd serve`. Offline
@@ -145,6 +146,16 @@ Both were found by disabling a machine while an agent was running on it, which
 closes the daemon's socket from the server's side — the cheapest way to make a
 reconnect happen on demand.
 
+## A stop is done when the program has ended
+
+- **The terminal is closed only after the program has ended.** `Kill` signals
+  first (hang-up, then kill); closing the terminal of a program that stays leaves
+  it running with no way to reach it, and the session reading as stopped.
+- **A daemon with `stopResult` answers each kill**, and the server waits for it,
+  so a person and `stopAgent` read the reason rather than a success.
+- **A restart or update is called off while an agent cannot be stopped**, or the
+  new daemon would start a second one in its folder.
+
 ## The agents go when the daemon goes
 
 Stopping `agentrqd` stops every session it is running, explicitly, before the
@@ -163,9 +174,9 @@ Two details in `cmdServe` are load-bearing and easy to undo:
   killed and their exits reported while the sockets are still up; sharing the
   signal's context closes them first and the backend never hears what happened
   to the agents, which then linger in the panel as running.
-- **The wait is bounded.** A process that ignores the hang-up must not hold the
-  machine's shutdown open, so `StopAll` gives up after `shutdownGrace` and says
-  how many it stopped.
+- **The wait is bounded.** A process that ignores the hang-up is killed, and one
+  that may not be must not hold the machine's shutdown open, so `StopAll` gives
+  up after `shutdownGrace` and says how many it stopped.
 - **SIGHUP is one of the signals it stops for**, because `agentrqd serve` is
   documented as something you run in a terminal: unhandled, the default
   disposition ends the process when that terminal closes and none of this runs,
@@ -200,6 +211,13 @@ Two details in `cmdServe` are load-bearing and easy to undo:
   `Expect`) keeps naming them until restored — or the backend deletes the rows
   and the restored agents run unlisted. Both commands are sent only to a daemon
   ≥ `wire.MinRemoteControlVersion` with the `restart`/`update` capability.
+- **A restart begins only with nothing in motion** (`BeginRestart`): one at a
+  time, and none while an agent on any profile is starting or being restored; an
+  update tries again, a person is told to. One that waited for starters would
+  lose agents to whatever happened meanwhile.
+- **From then to the exec no start and, once the note is closed (`Seal`), no
+  stop is taken**: a stop is left out of the note or refused, never confirmed and
+  undone. Agents still waiting for their connection are not carried over.
 - **`agentrqd update` never swaps the binary under a running daemon**; it asks
   that daemon, through a request file, for the panel's handover. A swap under it
   would leave the old version running, and its agents would not be restored.

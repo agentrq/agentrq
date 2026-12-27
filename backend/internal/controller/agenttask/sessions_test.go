@@ -114,7 +114,7 @@ func TestAgentSessionStoreTurns(t *testing.T) {
 	if want := []agentlink.CutTurn{{TaskID: 101, StartedAt: at}, {TaskID: 102, StartedAt: at, CarryOns: 2, CarriedOnAt: at}}; err != nil || !slices.Equal(cut, want) {
 		t.Fatalf("CutTurns = %v, %v; want %v", cut, err, want)
 	}
-	repo.EXPECT().StartTaskAgentCarryOn(ctx, int64(102), memParent, memUser, 2, at).Return(true, nil)
+	repo.EXPECT().StartTaskAgentCarryOn(ctx, int64(102), memParent, memUser, at, 2, at).Return(true, nil)
 	if ok, err := s.StartCarryOn(ctx, cut[1], at); err != nil || !ok {
 		t.Fatalf("StartCarryOn = %v, %v; want it counted", ok, err)
 	}
@@ -215,5 +215,17 @@ func TestAgentSessionStoreRunningTurn(t *testing.T) {
 	calls, err := s.TurnCalls(ctx, want)
 	if err != nil || !slices.Equal(calls["c"], []agentlink.TakenCall{{Row: 1, Status: "completed"}, {Row: 2, Status: "running"}}) {
 		t.Fatalf("TurnCalls = %+v, %v", calls, err)
+	}
+}
+
+// The next task for an agent is one that names no agent, or names it by any of
+// the names it goes by.
+func TestNextTaskKeepsToTheCallersAgent(t *testing.T) {
+	s, repo, names := newAgentSessionStore(t)
+	ctx := context.Background()
+	repo.EXPECT().GetNextTask(ctx, memParent, memUser, []int64{0, names.AgentID("claude-acp"), names.AgentID("Claude")}).
+		Return(model.Task{ID: 101}, nil)
+	if got, err := s.c.NextTask(ctx, []string{"claude-acp", "Claude", "claude-acp", ""}); err != nil || got.ID != 101 {
+		t.Errorf("next %+v, %v", got, err)
 	}
 }

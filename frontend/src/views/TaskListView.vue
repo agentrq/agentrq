@@ -157,10 +157,15 @@
                   
                   <!-- Quick actions for Pending -->
                   <div v-if="filterType === 'pending' && !readOnly" class="mt-3" @click.stop>
-                    <div class="flex flex-wrap gap-2" v-if="isAgentConnected(task.workspaceId)">
+                    <PermissionAnswer v-if="isAgentConnected(task.workspaceId) && asksToRun(task)" :task="task" name="list" @allow="handleAction(task, 'allow')" @deny="handleAction(task, 'deny')">
+                      <button data-test="list-open" @click="openTask(task)" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all shadow-sm">
+                        Review
+                      </button>
+                    </PermissionAnswer>
+                    <div class="flex flex-wrap gap-2" v-else-if="isAgentConnected(task.workspaceId)">
                       <template v-if="requiresAllowDeny(task)">
                         <button @click="handleAction(task, 'allow')" data-test="list-allow" :class="CHAT_PRIMARY_BUTTON">
-                          {{ isHumanNotStarted(task) ? 'Assign to agent' : 'Allow' }}
+                          Assign to agent
                         </button>
                         <button @click="handleAction(task, 'deny')" :class="CHAT_DANGER_BUTTON">
                           Deny
@@ -175,7 +180,7 @@
                   <!-- Next execution for scheduled tasks -->
                   <div v-if="task.status === 'cron' && task.cronSchedule" class="mt-2 flex items-center gap-1.5 text-[9px] text-gray-500 dark:text-zinc-500 font-medium uppercase tracking-tight">
                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                    <span>{{ getNextRunLabel(task.cronSchedule) }}</span>
+                    <span>{{ getNextRunLabel(task.cronSchedule, task.missedAt) }}</span>
                   </div>
                 </div>
                 </TaskSwipeRow>
@@ -214,7 +219,8 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchGlobalTasks, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask, respondToTask } from '../api';
-import { answerPendingPermission } from '../composables/usePendingPermission';
+import PermissionAnswer from '../components/PermissionAnswer.vue';
+import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { useToasts } from '../composables/useToasts';
 import { useCron } from '../composables/useCron';
 import { buildTaskGroups, pendingOnHuman } from '../composables/useTaskGroups';
@@ -446,6 +452,9 @@ const getLastMessageText = (task) => {
 
 // A task waiting on the human to hand it over: its Allow assigns it to the agent.
 const isHumanNotStarted = (t) => t?.status === 'notstarted' && t?.assignee === 'human';
+
+// Asked by the agent to run something: what, is shown with its Allow.
+const asksToRun = (t) => !isHumanNotStarted(t) && !!pendingCard(t);
 
 function requiresAllowDeny(t) {
   if (!t || typeof t !== 'object') return false;

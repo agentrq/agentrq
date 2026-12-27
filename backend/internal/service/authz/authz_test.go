@@ -26,7 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
-var who = auth.Identity{UserID: monoflake.ID(5).String(), OrganizationID: 7, Email: "a@example.com"}
+var who = auth.Identity{PersonID: monoflake.ID(5).String(), OrganizationID: 7, Email: "a@example.com"}
 
 // Without an add-on nothing is asked and everything is allowed.
 func TestNoAddOnAllowsEverything(t *testing.T) {

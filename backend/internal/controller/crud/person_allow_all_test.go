@@ -117,9 +117,8 @@ func allowAllDoors(t *testing.T) map[string]allowAllDoor {
 				workspace(e)
 			},
 			written: func(e *testEnv, on bool) {
-				e.repo.EXPECT().ListWorkflowStepsByWorkflow(gomock.Any(), int64(5), testUserID).Return(nil, nil)
 				e.idgen.EXPECT().NextID().Return(int64(300))
-				e.repo.EXPECT().CreateWorkflowStep(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.WorkflowStep) (model.WorkflowStep, error) {
+				e.repo.EXPECT().CreateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.WorkflowStep, _ stepCheck) (model.WorkflowStep, error) {
 					stored(m.AllowAllCommands, on)
 					return m, nil
 				})
@@ -246,8 +245,8 @@ func TestUpdateScheduledTask_WritesOnlyWhatWasSent(t *testing.T) {
 	}{
 		"the title":            {entity.UpdateScheduledTaskRequest{Title: "new"}, func(k *entity.KeptSchedule) { k.Title = false }, []any{"Title"}, model.Task{Title: "new", Body: "b", Status: "cron", CronSchedule: kept}},
 		"the body":             {entity.UpdateScheduledTaskRequest{Body: "new"}, func(k *entity.KeptSchedule) { k.Body = false }, []any{"Body"}, model.Task{Title: "t", Body: "new", Status: "cron", CronSchedule: kept}},
-		"the schedule":         {entity.UpdateScheduledTaskRequest{CronSchedule: "0 9 * * *"}, func(k *entity.KeptSchedule) { k.CronSchedule = false }, []any{"Status", "CronSchedule"}, model.Task{Title: "t", Body: "b", Status: "cron", CronSchedule: "0 9 * * *"}},
-		"the schedule removed": {entity.UpdateScheduledTaskRequest{}, func(k *entity.KeptSchedule) { k.CronSchedule = false }, []any{"Status", "CronSchedule"}, model.Task{Title: "t", Body: "b", Status: "notstarted"}},
+		"the schedule":         {entity.UpdateScheduledTaskRequest{CronSchedule: "0 9 * * *"}, func(k *entity.KeptSchedule) { k.CronSchedule = false }, []any{"Status", "CronSchedule", "CronDueAt"}, model.Task{Title: "t", Body: "b", Status: "cron", CronSchedule: "0 9 * * *"}},
+		"the schedule removed": {entity.UpdateScheduledTaskRequest{}, func(k *entity.KeptSchedule) { k.CronSchedule = false }, []any{"Status", "CronSchedule", "CronDueAt"}, model.Task{Title: "t", Body: "b", Status: "notstarted"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newTestController(t)

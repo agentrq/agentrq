@@ -10,8 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/agentrq/agentrq/backend/audit"
@@ -19,9 +24,12 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
+	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
@@ -48,6 +56,9 @@ type (
 		// KeptOut is whether an account is kept from signing in, which is then
 		// sent nothing; nil keeps nobody out.
 		KeptOut func(ctx context.Context, userID int64) bool
+		// Client sends the pushes. Nil is a client that reaches public
+		// addresses only.
+		Client *http.Client
 	}
 
 	Controller interface {
@@ -88,6 +99,10 @@ const (
 )
 
 func New(p Params) Controller {
+	client := p.Client
+	if client == nil {
+		client = egress.PublicClient(sendTimeout)
+	}
 	return &controller{
 		cfg:      p.Config,
 		repo:     p.Repository,
@@ -95,8 +110,36 @@ func New(p Params) Controller {
 		ids:      p.IDGen,
 		basePath: p.BasePath,
 		keptOut:  p.KeptOut,
-		vapid:    newVAPIDTokens(&http.Client{}),
+		vapid:    newVAPIDTokens(client),
 	}
+}
+
+// sendTimeout bounds one push: a push service that is slow or away is given up
+// on.
+var sendTimeout = 10 * time.Second
+
+// sendsAtOnce is how many of one event's pushes are in flight together, so a
+// slow one holds up no other device.
+const sendsAtOnce = 8
+
+// checkEndpoint refuses a subscription's address no browser's push service
+// has: anything but https on a public host. It reads the address alone; what
+// the name resolves to is checked at every send.
+func checkEndpoint(endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" || u.User != nil {
+		return entity.ErrPushEndpoint
+	}
+	if ip := net.ParseIP(u.Hostname()); ip != nil {
+		if egress.IsLoopback(ip) || egress.IsSpecialUseIP(ip) {
+			return entity.ErrPushEndpoint
+		}
+		return nil
+	}
+	if !egress.PublicName(u.Hostname()) {
+		return entity.ErrPushEndpoint
+	}
+	return nil
 }
 
 func (c *controller) IsEnabled() bool {
@@ -108,6 +151,9 @@ func (c *controller) VAPIDPublicKey() string {
 }
 
 func (c *controller) SaveSubscription(ctx context.Context, req entity.SavePushSubscriptionRequest) error {
+	if err := checkEndpoint(req.Endpoint); err != nil {
+		return err
+	}
 	sub := model.PushSubscription{
 		ID:          c.ids.NextID(),
 		UserID:      req.UserID,
@@ -219,7 +265,7 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 			c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeTaskCreate, taskCreatePayload(c.basePath, ws.Name, workspaceIDStr, t))
 		// Not ActionTaskComplete: a completion raises ActionTaskUpdate too, and
 		// would notify twice.
-		case ev.Action == entity.ActionTaskUpdate && triggers.TaskStatusUpdated:
+		case ev.Action == entity.ActionTaskUpdate && ev.StatusChanged && triggers.TaskStatusUpdated:
 			c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeTaskUpdate, taskStatusPayload(c.basePath, ws.Name, workspaceIDStr, t))
 		}
 		return
@@ -348,10 +394,17 @@ func taskStatusPayload(basePath, wsName, workspaceIDStr string, t model.Task) pu
 	}
 }
 
+// replyPayload is an agent's message. An approval names the tool alone: the
+// message's text is the agent's description, which is not what will run.
 func replyPayload(basePath, workspaceIDStr string, t model.Task, m model.Message) pushPayload {
+	title, body := "Reply on: ", truncate(m.Text, 100)
+	if messageType(m) == "permission_request" {
+		title = "Approval needed: "
+		body = fmt.Sprintf("The agent asks to use %s. Open the task to see what will run.", truncate(toolinput.OfCard(m.Metadata).Tool, 40))
+	}
 	return pushPayload{
-		Title: fmt.Sprintf("Reply on: %s", truncate(t.Title, 55)),
-		Body:  truncate(m.Text, 100),
+		Title: title + truncate(t.Title, 55),
+		Body:  body,
 		URL:   taskURL(basePath, workspaceIDStr, t.ID),
 		Tag:   fmt.Sprintf("reply-%d", m.ID),
 	}
@@ -398,53 +451,80 @@ func (c *controller) sendToUser(ctx context.Context, userID int64, workspaceID, 
 	}
 
 	subscriber := vapidSubscriber(c.cfg.Subscriber)
+	// The library pads the message in its own buffer: clipped, each send pads a copy.
+	data = slices.Clip(data)
 
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, sendsAtOnce)
 	for _, sub := range subs {
 		if !subscriptionAllowsType(sub.Types, eventType) {
 			continue
 		}
-		wpSub := &webpush.Subscription{
-			Endpoint: sub.Endpoint,
-			Keys: webpush.Keys{
-				P256dh: sub.P256dh,
-				Auth:   sub.Auth,
-			},
-		}
-		resp, err := webpush.SendNotification(data, wpSub, &webpush.Options{
-			VAPIDPublicKey:  c.cfg.VAPIDPublicKey,
-			VAPIDPrivateKey: c.cfg.VAPIDPrivateKey,
-			Subscriber:      subscriber,
-			TTL:             3600,
-			HTTPClient:      c.vapid,
+		slots <- struct{}{}
+		wg.Add(1)
+		recovery.Go("[push] sending a notification", func() {
+			defer func() { <-slots; wg.Done() }()
+			c.send(ctx, userID, sub, data, subscriber)
 		})
-		if err != nil {
-			zlog.Warn().Err(err).Str("endpoint", sub.Endpoint).Msg("[push] failed to send notification")
-			continue
-		}
-		reason, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		resp.Body.Close()
-
-		// webpush.SendNotification only returns a non-nil error for transport-level
-		// failures; a delivered-but-rejected request comes back here with err == nil and
-		// the failure encoded in the status code. Per RFC 8030 §7.3 the push service
-		// returns 404 Not Found or 410 Gone once a subscription no longer exists, so
-		// prune it — otherwise it lingers in the DB and every future event re-attempts
-		// delivery to a dead endpoint.
-		switch {
-		case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
-			if c.repo.DeletePushSubscription(ctx, userID, sub.Endpoint) == nil {
-				// The server's own work for the owner, whoever's write sent the
-				// push; the endpoint is a URL only its browser should know.
-				audit.Success(audit.WorkspacePushUnsubscribe, audit.ActorSystem, audit.RequestSourceInternal).
-					Str("user_id", monoflake.ID(userID).String()).Str("push_subscription_id", monoflake.ID(sub.ID).String()).
-					Str("cause", "gone").Int("status", resp.StatusCode).Msg("dead push subscription deleted")
-			}
-		case resp.StatusCode >= 300:
-			// Any other refusal is ours to fix, such as Apple's 403 BadJwtToken.
-			zlog.Warn().Int("status", resp.StatusCode).Str("reason", string(reason)).
-				Str("endpoint", sub.Endpoint).Msg("[push] push service refused notification")
-		}
 	}
+	wg.Wait()
+}
+
+// send pushes data to one subscription, and deletes one its push service says
+// is gone.
+func (c *controller) send(ctx context.Context, userID int64, sub model.PushSubscription, data []byte, subscriber string) {
+	wpSub := &webpush.Subscription{
+		Endpoint: sub.Endpoint,
+		Keys: webpush.Keys{
+			P256dh: sub.P256dh,
+			Auth:   sub.Auth,
+		},
+	}
+	resp, err := webpush.SendNotification(data, wpSub, &webpush.Options{
+		VAPIDPublicKey:  c.cfg.VAPIDPublicKey,
+		VAPIDPrivateKey: c.cfg.VAPIDPrivateKey,
+		Subscriber:      subscriber,
+		TTL:             3600,
+		HTTPClient:      c.vapid,
+	})
+	if err != nil {
+		// The client's error quotes the whole address: only its cause is logged.
+		var failed *url.Error
+		if errors.As(err, &failed) {
+			err = failed.Err
+		}
+		logged(zlog.Warn().Err(err), sub).Msg("[push] failed to send notification")
+		return
+	}
+	reason, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	resp.Body.Close()
+
+	// webpush.SendNotification only returns a non-nil error for transport-level
+	// failures; a delivered-but-rejected request comes back here with err == nil and
+	// the failure encoded in the status code. Per RFC 8030 §7.3 the push service
+	// returns 404 Not Found or 410 Gone once a subscription no longer exists, so
+	// prune it — otherwise it lingers in the DB and every future event re-attempts
+	// delivery to a dead endpoint.
+	switch {
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+		if c.repo.DeletePushSubscription(ctx, userID, sub.Endpoint) == nil {
+			// The server's own work for the owner, whoever's write sent the
+			// push; the endpoint is a URL only its browser should know.
+			audit.Success(audit.WorkspacePushUnsubscribe, audit.ActorSystem, audit.RequestSourceInternal).
+				Str("user_id", monoflake.ID(userID).String()).Str("push_subscription_id", monoflake.ID(sub.ID).String()).
+				Str("cause", "gone").Int("status", resp.StatusCode).Msg("dead push subscription deleted")
+		}
+	case resp.StatusCode >= 300:
+		// Any other refusal is ours to fix, such as Apple's 403 BadJwtToken.
+		logged(zlog.Warn().Int("status", resp.StatusCode).Str("reason", string(reason)), sub).
+			Msg("[push] push service refused notification")
+	}
+}
+
+// logged names sub in a line by its id and its push service: the rest of its
+// address lets its holder send to the browser.
+func logged(e *zerolog.Event, sub model.PushSubscription) *zerolog.Event {
+	return e.Str("push_subscription_id", monoflake.ID(sub.ID).String()).Str("endpoint", svclog.Origin(sub.Endpoint))
 }
 
 // defaultSubscriber is the VAPID contact used when none is configured.

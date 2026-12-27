@@ -126,6 +126,7 @@ describe('parity with the interface', () => {
   const NOT_TOOLS = {
     // Instrumentation the app records about itself, not an action a person takes.
     recordTelemetry: 'internal telemetry, not a UI capability',
+    getTerminalText: 'terminal output, shown to the person and never handed to an agent in the page',
     forgetUser: 'drops the page\'s own copy of who is signed in, not an action',
     // The JSON call every add-on's call goes through, and the error it
     // throws, exported for the add-ons' calls.
@@ -201,6 +202,8 @@ describe('parity with the interface', () => {
     // through the tools that already list it.
     exportAccountData: 'saves a file to the person\'s disk; its data is read through other tools',
     deleteAccount: 'only the person may delete their account, by typing the sentence themselves',
+    fetchAdminMailStatus: 'needs the operator session above; the same non-grant',
+    sendAdminTestEmail: 'needs the operator session above; the same non-grant',
     fetchAdminConfigurations: 'needs the operator session above; the same non-grant',
     fetchAdminCluster: 'needs the operator session above; the same non-grant',
     fetchAdminLicense: 'needs the operator session above; the same non-grant',

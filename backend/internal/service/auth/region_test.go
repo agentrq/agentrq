@@ -53,8 +53,8 @@ var tokenKinds = map[string]tokenKind{
 	"supervisor launch": {func(s *tokenService) (string, error) { return s.CreateSupervisorLaunchToken("u", wsA) }, mcpRead, urlsAt("us.").CoreMCP},
 	"session":           {func(s *tokenService) (string, error) { return s.CreateToken("u", "", "", "") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateSessionToken(tok) }, urlsAt("us.").App},
 	"session refresh":   {func(s *tokenService) (string, error) { return s.CreateRefreshToken("u") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateRefreshToken(tok) }, urlsAt("us.").App},
-	"terminal ticket":   {func(s *tokenService) (string, error) { return s.CreateTerminalTicket("u", "9") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateTerminalTicket(tok, "9") }, urlsAt("us.").App},
-	"browser ticket":    {func(s *tokenService) (string, error) { return s.CreateBrowserTicket("u") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateBrowserTicket(tok) }, urlsAt("us.").App},
+	"terminal ticket":   {func(s *tokenService) (string, error) { return s.CreateTerminalTicket("u", "u", "9") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateTerminalTicket(tok, "9") }, urlsAt("us.").App},
+	"browser ticket":    {func(s *tokenService) (string, error) { return s.CreateBrowserTicket("u", "u") }, func(s *tokenService, tok string) (*Claims, error) { return s.ValidateBrowserTicket(tok) }, urlsAt("us.").App},
 }
 
 func wantRefused(t *testing.T, err error, says ...string) {

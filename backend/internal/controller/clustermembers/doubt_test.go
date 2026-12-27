@@ -40,6 +40,16 @@ func (r *clockRepo) TryLock(context.Context, time.Duration) (membersrepo.Lock, e
 	return nil, nil
 }
 
+// Instances answers another instance beside a, to take over from it.
+func (r *clockRepo) Instances(context.Context, time.Duration) (model.ClusterInstancesSeen, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failReads {
+		return model.ClusterInstancesSeen{}, errFlaky
+	}
+	return model.ClusterInstancesSeen{Instances: []model.ClusterInstanceSeen{{InstanceID: "b"}}}, nil
+}
+
 // set changes the database while the loops use it.
 func (r *clockRepo) set(change func()) { r.mu.Lock(); defer r.mu.Unlock(); change() }
 
@@ -403,14 +413,6 @@ func TestAnUnfenceArmedBeforeASleep(t *testing.T) {
 	ms.doubt = &doubt{from: stampOf(time.Now().Add(-time.Minute)), within: ms.t.Lead}
 	if ms.switchLocked(); !ms.fenced.Load() {
 		t.Error("it serves though a list without it may be in force")
-	}
-}
-
-// The clock since boot goes on, and not backwards.
-func TestSinceBoot(t *testing.T) {
-	first := sinceBoot()
-	if first < 0 || sinceBoot() < first {
-		t.Errorf("%s, then less", first)
 	}
 }
 

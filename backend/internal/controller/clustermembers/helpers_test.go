@@ -21,6 +21,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	membersrepo "github.com/agentrq/agentrq/backend/internal/repository/clustermembers"
+	"github.com/agentrq/agentrq/backend/internal/service/bootclock"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -330,7 +331,7 @@ func waitMembers(t *testing.T, within time.Duration, what string, cond func() bo
 }
 
 // stampOf is t on both clocks.
-func stampOf(t time.Time) stamp { return stamp{t, sinceBoot() - time.Since(t)} }
+func stampOf(t time.Time) stamp { return stamp{t, bootclock.Since() - time.Since(t)} }
 
 // waitFor waits for cond, named what, for as long as the test may run: a
 // loaded machine only makes it slower, never a failure. What must happen

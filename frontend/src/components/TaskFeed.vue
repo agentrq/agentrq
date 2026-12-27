@@ -119,9 +119,10 @@
 
               <!-- Quick actions for Pending -->
               <div v-if="grp.title === 'Action Required' && requiresAllowDeny(t)" class="mt-3" @click.stop>
-                <div class="flex flex-wrap gap-2" v-if="isAgentConnected">
+                <PermissionAnswer v-if="isAgentConnected && asksToRun(t)" :task="t" name="feed" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
+                <div class="flex flex-wrap gap-2" v-else-if="isAgentConnected">
                   <button @click="handleAction(t, 'allow')" data-test="feed-allow" :class="CHAT_PRIMARY_BUTTON">
-                    {{ isHumanNotStarted(t) ? 'Assign to agent' : 'Allow' }}
+                    Assign to agent
                   </button>
                   <button @click="handleAction(t, 'deny')" :class="CHAT_DANGER_BUTTON">
                     Deny
@@ -131,7 +132,7 @@
 
               <div v-if="t.status === 'cron' && t.cronSchedule" class="mt-2 flex items-center gap-1.5 text-[9px] text-gray-500 dark:text-zinc-500 font-medium uppercase tracking-tight">
                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                <span>{{ getNextRunLabel(t.cronSchedule) }}</span>
+                <span>{{ getNextRunLabel(t.cronSchedule, t.missedAt) }}</span>
               </div>
             </div>
             </TaskSwipeRow>
@@ -154,7 +155,8 @@ import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/f
 import { useRouter } from 'vue-router';
 import cronParser from 'cron-parser';
 import { deleteTask, respondToTask, updateTaskOrder, updateTaskStatus, updateTaskAssignee, moveTask, fetchTasks, fetchTaskCounts } from '../api';
-import { answerPendingPermission } from '../composables/usePendingPermission';
+import PermissionAnswer from './PermissionAnswer.vue';
+import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { useCron } from '../composables/useCron';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
 import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
@@ -537,6 +539,9 @@ function getTaskOrder(t) {
 // A task waiting on the human to hand it over: its Allow assigns it to the agent.
 const isHumanNotStarted = (t) => t?.status === 'notstarted' && t?.assignee === 'human';
 
+// Asked by the agent to run something: what, is shown with its Allow.
+const asksToRun = (t) => !isHumanNotStarted(t) && !!pendingCard(t);
+
 function requiresAllowDeny(t) {
   if (!t || typeof t !== 'object') return false;
   if (t.messages && t.messages.some(m => m.metadata?.type === 'permission_request' && m.metadata?.status === 'pending')) return true;
@@ -628,8 +633,8 @@ const displayGroups = computed(() => {
 
   if (f === 'active') {
     const sortedCron = [...scheduledTasks.value].sort((a, b) => {
-      const aTime = getNextRunDate(a.cronSchedule).getTime();
-      const bTime = getNextRunDate(b.cronSchedule).getTime();
+      const aTime = getNextRunDate(a.cronSchedule, a.missedAt).getTime();
+      const bTime = getNextRunDate(b.cronSchedule, b.missedAt).getTime();
       return aTime - bTime;
     });
     groups.push({ 

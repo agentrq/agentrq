@@ -7,6 +7,8 @@ package coremcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -42,7 +44,9 @@ type WorkspaceServer struct {
 	forks        ForkMerger
 	launcher     AgentLauncher
 	agents       AgentPresence
+	terminals    TerminalTexts
 	notifier     TaskNotifier
+	servers      WorkspaceServers
 	baseURL      string
 	// workspaceMCPURL is the mcpUrl each workspace is answered with.
 	workspaceMCPURL string
@@ -53,6 +57,12 @@ type WorkspaceServer struct {
 	// lists them.
 	addOns     AddOns
 	addOnTools []mcpevent.ActionTool
+}
+
+// WorkspaceServers tells a workspace's running MCP server what the workspace
+// is called now.
+type WorkspaceServers interface {
+	UpdateMetadata(workspaceID int64, name, description, icon string)
 }
 
 // ForkMerger is forkmerge.Merger: the merge REST runs too, so mergeFork stops
@@ -194,11 +204,16 @@ const errSinceRequired err = "since is required: an RFC3339 time, like 2026-10-2
 // error goes to the log only.
 func errorResponse(err error) *mcp.CallToolResult {
 	err = dberr.Public(err, "[coremcp] a tool call failed in the database")
+	text := err.Error()
+	var ongoing *entity.OngoingTaskError
+	if errors.As(err, &ongoing) {
+		text = apiMapper.FromOngoingTaskErrorToToolText(ongoing)
+	}
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{
 			&mcp.TextContent{
-				Text: err.Error(),
+				Text: text,
 			},
 		},
 	}
@@ -305,7 +320,7 @@ type CreateTaskParams struct {
 	Title        string                     `json:"title" jsonschema:"The task's title, at most 255 characters."`
 	Body         string                     `json:"body,omitempty" jsonschema:"The task's body: what is to be done."`
 	Assignee     string                     `json:"assignee,omitempty" jsonschema:"enum: human, agent"`
-	CronSchedule string                     `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) to run the task on. A recurring task is at most hourly: a single minute 0-59, e.g. '30 * * * *'. A one-time task fixes dom and month, e.g. '30 14 25 4 *'."`
+	CronSchedule string                     `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) in UTC to run the task on. At most hourly: a single minute 0-59. It runs once only when hour, dom and month are single values too and dow is '*', e.g. '30 14 25 4 *'; every other schedule repeats, e.g. '0 9 1 */3 *'."`
 	ParentID     string                     `json:"parentId,omitempty" jsonschema:"The task this one belongs under (base62)."`
 	Attachments  []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the task: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest task create <workspaceId> <title> --attach a.png. A call is at most 4 MiB, base64 included."`
 	// AllowAllCommands is set with the task, never after: an agent task is
@@ -364,7 +379,7 @@ type UpdateTaskStatusParams struct {
 	TaskID      string `json:"taskId" jsonschema:"The task's ID (base62)."`
 	// Must match crud.ValidTaskStatuses — a struct tag cannot be built from that
 	// slice, so a test compares them instead.
-	Status  string `json:"status" jsonschema:"enum: notstarted, ongoing, blocked, completed, rejected, cron"`
+	Status  string `json:"status" jsonschema:"enum: notstarted, ongoing, blocked, completed, rejected"`
 	Verbose bool   `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
 }
 
@@ -401,7 +416,7 @@ type UpdateScheduledTaskParams struct {
 	TaskID       string  `json:"taskId" jsonschema:"The task's ID (base62)."`
 	Title        *string `json:"title,omitempty" jsonschema:"The task's new title, at most 255 characters. Leave it out to keep the title."`
 	Body         *string `json:"body,omitempty" jsonschema:"The task's new body. Leave it out to keep the body."`
-	CronSchedule *string `json:"cronSchedule,omitempty" jsonschema:"The task's new 5-field cron schedule. Leave it out to keep the schedule; an empty one removes it."`
+	CronSchedule *string `json:"cronSchedule,omitempty" jsonschema:"The task's new 5-field cron schedule, in UTC. Leave it out to keep the schedule; an empty one removes it."`
 	IsOneTime    bool    `json:"isOneTime,omitempty" jsonschema:"Ignored: the schedule says whether it is one-time."`
 	Verbose      bool    `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
 }
@@ -508,6 +523,20 @@ func (s *WorkspaceServer) handleListWorkspaces(ctx context.Context, req *mcp.Cal
 	return textResponse(string(b)), nil, nil
 }
 
+// notificationChanges reads a tool's notification settings, naming one of the
+// wrong type: decoded past it, the call would report a success that changed
+// nothing.
+func notificationChanges(sent map[string]any) (*view.NotificationChanges, error) {
+	// Decoded from JSON, so it encodes, and only a type can be wrong.
+	b, _ := json.Marshal(sent)
+	var changes view.NotificationChanges
+	var wrong *json.UnmarshalTypeError
+	if errors.As(json.Unmarshal(b, &changes), &wrong) {
+		return nil, fmt.Errorf("notificationSettings.%s cannot be a %s", wrong.Field, wrong.Value)
+	}
+	return &changes, nil
+}
+
 func (s *WorkspaceServer) handleCreateWorkspace(ctx context.Context, req *mcp.CallToolRequest, args CreateWorkspaceParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "createWorkspace", 0)
 	userID := getUserID(ctx)
@@ -522,11 +551,11 @@ func (s *WorkspaceServer) handleCreateWorkspace(ctx context.Context, req *mcp.Ca
 	}
 
 	if args.NotificationSettings != nil {
-		b, _ := json.Marshal(args.NotificationSettings)
-		var ns entity.NotificationSettings
-		if err := json.Unmarshal(b, &ns); err == nil {
-			workspace.NotificationSettings = &ns
+		changes, err := notificationChanges(args.NotificationSettings)
+		if err != nil {
+			return errorResponse(err), nil, nil
 		}
+		workspace.NotificationSettings, _ = apiMapper.FromNotificationChangesViewToEntity(changes)
 	}
 
 	res, err := s.crud.CreateWorkspace(ctx, entity.CreateWorkspaceRequest{
@@ -590,6 +619,7 @@ func (s *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 	s.fillAgent(&res.Workspace, activity, time.Now())
+	res.Workspace.Agent.Terminal = s.agentTerminal(ctx, userID, res.Workspace.ID, 0, true)
 
 	b := apiMapper.FromGetWorkspaceResponseEntityToMCPResponse(res, s.workspaceMCPURL)
 	return textResponse(string(b)), nil, nil
@@ -616,11 +646,11 @@ func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.Ca
 		workspace.SelfLearningLoopNote = *args.SelfLearningLoopNote
 	}
 	if args.NotificationSettings != nil {
-		b, _ := json.Marshal(args.NotificationSettings)
-		var changes view.NotificationChanges
-		if err := json.Unmarshal(b, &changes); err == nil {
-			workspace.NotificationSettings, keep.Notifications = apiMapper.FromNotificationChangesViewToEntity(&changes)
+		changes, err := notificationChanges(args.NotificationSettings)
+		if err != nil {
+			return errorResponse(err), nil, nil
 		}
+		workspace.NotificationSettings, keep.Notifications = apiMapper.FromNotificationChangesViewToEntity(changes)
 	}
 
 	res, err := s.crud.UpdateWorkspace(ctx, entity.UpdateWorkspaceRequest{
@@ -630,6 +660,9 @@ func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.Ca
 	})
 	if err != nil {
 		return errorResponse(err), nil, nil
+	}
+	if s.servers != nil {
+		s.servers.UpdateMetadata(workspace.ID, res.Workspace.Name, res.Workspace.Description, res.Workspace.Icon)
 	}
 
 	b := apiMapper.FromUpdateWorkspaceResponseEntityToMCPResponse(&res.Workspace, s.workspaceMCPURL)

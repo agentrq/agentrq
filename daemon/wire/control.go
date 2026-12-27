@@ -16,12 +16,16 @@ import (
 type Op string
 
 const (
-	OpHello           Op = "hello"           // daemon → backend, first message
-	OpHeartbeat       Op = "heartbeat"       // daemon → backend, liveness + metrics
-	OpStartSession    Op = "startSession"    // backend → daemon
-	OpKillSession     Op = "killSession"     // backend → daemon
-	OpRemoveForkDir   Op = "removeForkDir"   // backend → daemon, a merge asked for the folder to go
-	OpSessionState    Op = "sessionState"    // daemon → backend
+	OpHello         Op = "hello"         // daemon → backend, first message
+	OpHeartbeat     Op = "heartbeat"     // daemon → backend, liveness + metrics
+	OpStartSession  Op = "startSession"  // backend → daemon
+	OpKillSession   Op = "killSession"   // backend → daemon
+	OpRemoveForkDir Op = "removeForkDir" // backend → daemon, a merge asked for the folder to go
+	OpSessionState  Op = "sessionState"  // daemon → backend
+	// OpStopResult answers an [OpKillSession] that carried an id, once the
+	// agent's program has ended or could not be ended. Needs
+	// [CapabilityStopResult].
+	OpStopResult      Op = "stopResult"      // daemon → backend, reply
 	OpAttach          Op = "attach"          // backend → daemon
 	OpDetach          Op = "detach"          // backend → daemon
 	OpUpdateAvailable Op = "updateAvailable" // daemon → backend
@@ -49,6 +53,9 @@ const (
 	// OpSessionAsking says a session's agent has shown a question waiting for a
 	// person for a while, or no longer does. An older backend ignores it.
 	OpSessionAsking Op = "sessionAsking" // daemon → backend
+	// OpSessionScreen is what a session's terminal showed last, sent before the
+	// report of its end. An older backend ignores it.
+	OpSessionScreen Op = "sessionScreen" // daemon → backend
 	// OpSessionLimit is the most agents the server lets this machine's
 	// account run there. An older daemon ignores it and keeps its own caps.
 	OpSessionLimit Op = "sessionLimit" // backend → daemon
@@ -144,6 +151,10 @@ const CapabilityAcpGateway = "acpGateway"
 // [AcpModelsList] whether an agent is signed in or installed.
 const CapabilityAgentSignIn = "agentSignIn"
 
+// CapabilityStopResult is a daemon that answers [OpKillSession] with an
+// [OpStopResult]. An older one is only asked, and says nothing when it fails.
+const CapabilityStopResult = "stopResult"
+
 // CapabilityRestart is a daemon that honours [OpRestart], and CapabilityUpdate
 // one that can also install an [OpUpdateNow]. An older daemon ignores the op,
 // so the backend refuses to send either unless it is listed here and the
@@ -222,6 +233,13 @@ type Heartbeat struct {
 	Caps *SessionCaps `json:"caps,omitempty"`
 }
 
+// StopResult is the payload of [OpStopResult].
+type StopResult struct {
+	SessionID uint64 `json:"sessionId"`
+	// Error is why the agent is still running; empty when it has ended.
+	Error string `json:"error,omitempty"`
+}
+
 // SessionLimit is the payload of [OpSessionLimit]. 0 is no cap.
 type SessionLimit struct {
 	Limit int `json:"limit"`
@@ -248,6 +266,13 @@ const (
 	CapFromAuto    = "auto"
 )
 
+// SessionScreen is the payload of [OpSessionScreen]; Text is terminal output,
+// as [SessionAsking.Question] is.
+type SessionScreen struct {
+	SessionID uint64 `json:"sessionId"`
+	Text      string `json:"text"`
+}
+
 // SessionActivity is one session's terminal, as the heartbeat reports it.
 type SessionActivity struct {
 	SessionID uint64 `json:"sessionId"`
@@ -264,6 +289,10 @@ type SessionActivity struct {
 type SessionAsking struct {
 	SessionID uint64 `json:"sessionId"`
 	Asking    bool   `json:"asking"`
+	// Question is what the terminal shows of the question and its choices, as
+	// plain text. It can hold anything the agent printed, a secret too: it is
+	// terminal output, never logged or stored. Absent from an older daemon.
+	Question string `json:"question,omitempty"`
 }
 
 // Presence names everyone attached to a session.

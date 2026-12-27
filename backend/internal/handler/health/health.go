@@ -28,15 +28,23 @@ const (
 //
 // Liveness checks nothing but the process: restarting an instance because its
 // database is slow only adds load to the database. Readiness pings the
-// database, and fails from the moment shutdown starts, so traffic moves to the
-// other instances while this one drains.
+// database, fails while the instance waits for it (WaitWhile), and fails from
+// the moment shutdown starts, so traffic moves to the other instances while
+// this one drains.
 type Handler struct {
 	ping     func(ctx context.Context) error
+	waiting  func() bool
 	draining atomic.Bool
 }
 
 func New(ping func(ctx context.Context) error) *Handler {
 	return &Handler{ping: ping}
+}
+
+// WaitWhile makes readiness fail, saying the instance waits for its database,
+// while waiting reports true. Call it before the handler serves.
+func (h *Handler) WaitWhile(waiting func() bool) {
+	h.waiting = waiting
 }
 
 // Drain makes every readiness probe from now on fail.
@@ -51,6 +59,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h.draining.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte("draining"))
+			return
+		}
+		if h.waiting != nil && h.waiting() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("waiting for database"))
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), pingTimeout)

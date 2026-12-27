@@ -221,7 +221,8 @@ describe('a list an add-on describes', () => {
     await type(field(el, 'sources.0.label'), 'changed')
     const answered = fetch
     let answer
-    vi.stubGlobal('fetch', vi.fn((...call) => new Promise((done) => { answer = () => done(answered(...call)) })))
+    // Only the save waits: the SMTP tab reads how email stands.
+    vi.stubGlobal('fetch', vi.fn((...call) => call[1]?.method !== 'PUT' ? answered(...call) : new Promise((done) => { answer = () => done(answered(...call)) })))
     await click(q(el, 'config-save'))
     await click(q(el, 'config-tab-smtp'))
     answer()

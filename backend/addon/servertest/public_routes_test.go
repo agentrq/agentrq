@@ -36,7 +36,7 @@ func outsideAddOn() addon.AddOn {
 						h.Audit(c, "outside.event.receive").Msg("taken")
 						c.Set("X-Cookie", c.Get(fiber.HeaderCookie)+c.Cookies("at")+c.Cookies("rt"))
 						c.Set("X-Signature", c.Get("Authorization"))
-						c.Set("X-User", h.UserID(c))
+						c.Set("X-User", h.PersonID(c)+h.AccountID(c))
 						c.Set("X-Length", strconv.Itoa(len(c.Body())))
 						return c.Send(c.BodyRaw())
 					})

@@ -48,7 +48,7 @@ func viewerServer(t *testing.T, sessionID uint64) (*httptest.Server, *Relay, *fa
 
 	h := &ViewerHandler{
 		Relay:     relay,
-		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3, ViewerName: "Ada"}},
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3, ViewerName: "Ada"}},
 		SessionID: func(*http.Request) uint64 { return sessionID },
 	}
 	srv := httptest.NewServer(h)
@@ -397,7 +397,7 @@ func TestAnOpenTerminalClosesForAPersonKeptOut(t *testing.T) {
 	watched := make(chan context.Context, 1)
 	srv := httptest.NewServer(&ViewerHandler{
 		Relay:     NewRelay(reg),
-		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3}},
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3}},
 		SessionID: func(*http.Request) uint64 { return 7 },
 		KeptOut: func(ctx context.Context, userID int64) <-chan struct{} {
 			if userID != 3 {
@@ -457,7 +457,7 @@ func TestATerminalTheAddOnRefuses(t *testing.T) {
 	out := make(chan struct{})
 	srv := httptest.NewServer(&ViewerHandler{
 		Relay: NewRelay(reg),
-		Lookup: fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3,
+		Lookup: fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3,
 			Watch: func(context.Context, <-chan struct{}) <-chan struct{} { return out }}},
 		SessionID: func(*http.Request) uint64 { return 7 },
 	})

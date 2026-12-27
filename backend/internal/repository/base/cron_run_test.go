@@ -127,6 +127,8 @@ func TestSystemCreateCronRun(t *testing.T) {
 
 func TestSystemStartOneTimeTask(t *testing.T) {
 	ctx := context.Background()
+	// read is the template as the scheduler reads it, before it is started.
+	read := model.Task{ID: 1, CronSchedule: "0 9 1 1 *", Body: "once"}
 	seed := func(t *testing.T, repo Repository) model.Task {
 		t.Helper()
 		tmpl, err := repo.CreateTask(ctx, model.Task{ID: 1, UserID: 1, WorkspaceID: 10, Status: "cron", CronSchedule: "0 9 1 1 *", Body: "once"})
@@ -142,11 +144,11 @@ func TestSystemStartOneTimeTask(t *testing.T) {
 	t.Run("StartsOnce", func(t *testing.T) {
 		db, repo := cronRunRepo(t, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{})
 		tmpl := seed(t, repo)
-		started, err := repo.SystemStartOneTimeTask(ctx, tmpl)
+		started, err := repo.SystemStartOneTimeTask(ctx, tmpl, read)
 		if err != nil || !started {
 			t.Fatalf("expected the template started, got %v, %v", started, err)
 		}
-		started, err = repo.SystemStartOneTimeTask(ctx, tmpl)
+		started, err = repo.SystemStartOneTimeTask(ctx, tmpl, read)
 		if err != nil || started {
 			t.Fatalf("expected a second start to change nothing, got %v, %v", started, err)
 		}
@@ -162,9 +164,47 @@ func TestSystemStartOneTimeTask(t *testing.T) {
 		}
 	})
 
+	// A schedule or a body written since the template was read is not written
+	// over, and nothing starts.
+	t.Run("ChangedSinceRead", func(t *testing.T) {
+		for column, value := range map[string]string{"cron_schedule": "0 10 1 1 *", "body": "edited"} {
+			db, repo := cronRunRepo(t, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{})
+			tmpl := seed(t, repo)
+			if err := db.Model(&model.Task{ID: 1}).Update(column, value).Error; err != nil {
+				t.Fatal(err)
+			}
+			if started, err := repo.SystemStartOneTimeTask(ctx, tmpl, read); err != nil || started {
+				t.Fatalf("%s changed: got %v, %v; want nothing started", column, started, err)
+			}
+			var got model.Task
+			db.First(&got, 1)
+			if got.Status != "cron" {
+				t.Errorf("%s changed: status %q", column, got.Status)
+			}
+		}
+	})
+
+	// A body left as it was read is not written, so one edited meanwhile stays.
+	t.Run("BodyUntouched", func(t *testing.T) {
+		db, repo := cronRunRepo(t, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{})
+		tmpl := seed(t, repo)
+		tmpl.Body = read.Body
+		if err := db.Model(&model.Task{ID: 1}).Update("body", "edited").Error; err != nil {
+			t.Fatal(err)
+		}
+		if started, err := repo.SystemStartOneTimeTask(ctx, tmpl, read); err != nil || !started {
+			t.Fatalf("got %v, %v; want it started", started, err)
+		}
+		var got model.Task
+		db.First(&got, 1)
+		if got.Body != "edited" || got.Status != "notstarted" {
+			t.Errorf("body %q, status %q", got.Body, got.Status)
+		}
+	})
+
 	t.Run("DatabaseUnavailable", func(t *testing.T) {
 		_, repo := cronRunRepo(t)
-		if started, err := repo.SystemStartOneTimeTask(ctx, model.Task{ID: 1}); err == nil || started {
+		if started, err := repo.SystemStartOneTimeTask(ctx, model.Task{ID: 1}, model.Task{ID: 1}); err == nil || started {
 			t.Fatalf("expected an error with no tasks table, got %v, %v", started, err)
 		}
 	})
@@ -174,7 +214,7 @@ func TestSystemStartOneTimeTask(t *testing.T) {
 		if err := db.Create(&model.Task{ID: 1, Status: "cron"}).Error; err != nil {
 			t.Fatalf("seed: %v", err)
 		}
-		if started, err := repo.SystemStartOneTimeTask(ctx, model.Task{ID: 1}); err == nil || started {
+		if started, err := repo.SystemStartOneTimeTask(ctx, model.Task{ID: 1}, model.Task{ID: 1}); err == nil || started {
 			t.Fatalf("expected an error with no history table, got %v, %v", started, err)
 		}
 	})
@@ -183,7 +223,7 @@ func TestSystemStartOneTimeTask(t *testing.T) {
 		db, repo := cronRunRepo(t, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{})
 		tmpl := seed(t, repo)
 		failHistoryWrites(t, db)
-		if started, err := repo.SystemStartOneTimeTask(ctx, tmpl); err == nil || started {
+		if started, err := repo.SystemStartOneTimeTask(ctx, tmpl, read); err == nil || started {
 			t.Fatalf("expected the history failure returned, got %v, %v", started, err)
 		}
 		var got model.Task
@@ -192,4 +232,28 @@ func TestSystemStartOneTimeTask(t *testing.T) {
 			t.Errorf("expected the start rolled back, got status %q", got.Status)
 		}
 	})
+}
+
+// The due minute is recorded only while the task is still that schedule, and
+// without touching updated_at.
+func TestSystemSetCronDue(t *testing.T) {
+	ctx := context.Background()
+	db, repo := cronRunRepo(t, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{})
+	if _, err := repo.CreateTask(ctx, model.Task{ID: 1, Status: "cron", CronSchedule: "0 9 1 1 *", UpdatedAt: cronRunAt}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	for _, c := range []struct {
+		schedule string
+		due      int64
+		want     int64
+	}{{"0 9 1 1 *", 42, 42}, {"0 10 1 1 *", 43, 42}} {
+		if err := repo.SystemSetCronDue(ctx, 1, c.schedule, c.due); err != nil {
+			t.Fatal(err)
+		}
+		var got model.Task
+		db.First(&got, 1)
+		if got.CronDueAt != c.want || !got.UpdatedAt.Equal(cronRunAt) {
+			t.Errorf("after %q: due %d, updated %v; want due %d and updated_at kept", c.schedule, got.CronDueAt, got.UpdatedAt, c.want)
+		}
+	}
 }
