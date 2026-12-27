@@ -6,6 +6,7 @@ package machine
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -379,5 +380,15 @@ func TestAMachinesLastConnectionEndingIsTold(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("the machine going was never told")
+	}
+}
+
+// Without its database the server does not know the token, and says so rather
+// than refuse the machine.
+func TestSocketWithNoDatabaseIsAnOutage(t *testing.T) {
+	auth := StoreAuthenticator{Store: &fakeStore{getErr: driver.ErrBadConn}}
+	_, res, err := dial(t, newServer(t, testHandler(auth, NewRegistry("pod-a"), nil)), http.Header{"Authorization": []string{"Bearer good"}})
+	if err == nil || res == nil || res.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("answered %v, %v, want 503", res, err)
 	}
 }

@@ -23,6 +23,9 @@ vi.mock('../src/useEventBus', () => ({
   useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: (f) => { heard.push(f); return () => {} }, events, isConnected: ref(true) }),
 }))
 
+const paused = ref(false)
+vi.mock('../src/composables/useChatMinimap', async (original) => ({ ...await original(), useAutoscrollPause: () => ({ paused, pause() {}, toggle() {} }) }))
+
 const notifyError = vi.fn()
 vi.mock('../src/composables/useToasts', () => ({
   useToasts: () => ({ notifyError, notifySuccess: vi.fn(), notifyInfo: vi.fn() }),
@@ -86,7 +89,7 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', vi.fn(server))
   localStorage.clear()
   notifyError.mockReset()
-  heard = []; calls = []; messages = []; failing = null; answered = undefined; agentSupportsStop = false; events.value = []
+  heard = []; calls = []; messages = []; failing = null; answered = undefined; paused.value = false; agentSupportsStop = false; events.value = []
   const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
   el = document.createElement('div')
   document.body.appendChild(el)
@@ -223,6 +226,17 @@ describe('a server with no database', () => {
     failing = () => new Promise(() => {})
     for (let i = 0; i < 4; i += 1) { say(); await settle(10000) }
     expect(calls.filter((c) => c === 'GET /auth/user' || c === 'GET /workspaces/ws1').length).toBeLessThanOrEqual(2)
+  })
+
+  it('leaves a reader who paused where they are when it looks', async () => {
+    paused.value = true
+    const thread = el.querySelector('.custom-scrollbar.overflow-y-auto')
+    thread.scrollTop = 7
+    calls = []
+    say()
+    await settle(100)
+    expect(reads()).toBe(1)
+    expect(thread.scrollTop).toBe(7)
   })
 
   // The look read the task before its agent's turn began.

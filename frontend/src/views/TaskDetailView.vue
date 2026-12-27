@@ -2163,11 +2163,12 @@ async function load({ again = false } = {}) {
     // the one thing where showing something stale is worse than showing
     // nothing, so nothing local survives this line.
     // Looked at again, the task on screen follows the stream, which may have
-    // told more since this was read.
+    // told more since this was read, and its reader keeps their place.
+    const kept = again && answered === asked;
     answering = true;
-    task.value = again && answered === asked ? applyTaskUpdate(task.value, tRes.task) : tRes.task;
+    task.value = kept ? applyTaskUpdate(task.value, tRes.task) : tRes.task;
     answered = asked;
-    isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
+    if (!kept) isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
     stateTransitions.value = tRes.stateTransitions || [];
     panoDocs.value = tRes.panoDocs || [];
     seedAgentDraft(tRes.agentDraft);
@@ -2176,14 +2177,14 @@ async function load({ again = false } = {}) {
     connect();
     nextTick(() => {
       answering = false;
-      scrollToBottom();
+      if (!kept) scrollToBottom();
       // A queue restored from the last session has no turn-end to wait for if
       // the turn ended while the page was closed. This is the only other
       // moment it can be known, and by now the task is real rather than null.
       // Still one message: it starts a turn, and the watcher takes it from
       // there. A look that worked at once saw no outage end: what failed is a
       // write, and sending it again now would go round without a pause.
-      if (!agentWorking.value && !(again && tries === 1)) sendNextQueued();
+      if (!agentWorking.value && !(kept && tries === 1)) sendNextQueued();
     });
   } catch(err) {
     loading = false;
