@@ -808,12 +808,12 @@ func TestAnAnswerByRequestIDIsForACard(t *testing.T) {
 	c.ask("loose", bash("1", "make"))
 
 	wantExpired(t, c.ps.SendPermissionVerdict(ctx, byID(42, "1", "allow")))
-	wantSent(t, loose)
+	wantSent(t, loose, "1=deny")
 	c.ask("one", bash("1", "ls"))
 	if err := c.ps.SendPermissionVerdict(ctx, byID(42, "1", "allow")); err != nil {
 		t.Fatal(err)
 	}
-	wantSent(t, loose)
+	wantSent(t, loose, "1=deny")
 	wantSent(t, one, "1=allow")
 	c.want(t, 42, "cancelled allow")
 }

@@ -2731,7 +2731,7 @@ func permissionRequestMessageText(toolName, description string) string {
 func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		zlog.Debug().Str("method", method).Msg("MCP incoming")
-		if method == "notifications/claude/channel/permission_request" {
+		if method == permissionRequestMethod {
 			ps.emitTelemetry(ctx, ActionMCPNotification, "permission_request", clientIdentityFromRequest(req))
 			params := req.GetParams()
 			var p agentlink.PermissionRequest
@@ -2761,15 +2761,16 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 	if id := ps.knownTask(ctx, sessID, payloadTaskID); id != 0 {
 		return id, true
 	}
-	return ps.guessTask(ctx, sessID)
+	id, err := ps.guessTask(ctx, sessID)
+	return id, err == nil && id != 0
 }
 
 // knownTask is the task a request names, else the one its session is on; 0 for
-// neither.
+// neither. One that cannot be read is still the one named.
 func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID string) int64 {
 	if payloadTaskID != "" {
 		if id := monoflake.IDFromBase62(payloadTaskID); id != 0 {
-			if _, err := ps.taskRow(ctx, id.Int64()); err == nil {
+			if _, err := ps.taskRow(ctx, id.Int64()); !errors.Is(err, entity.ErrNotFound) {
 				return id.Int64()
 			}
 		}
@@ -2784,16 +2785,19 @@ func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID 
 	return 0
 }
 
-// guessTask is the open task of a session's agent.
-func (ps *WorkspaceServer) guessTask(ctx context.Context, sessID string) (int64, bool) {
+// guessTask is the open task of a session's agent, 0 for none. An error says
+// that nobody could look, which is not "none".
+func (ps *WorkspaceServer) guessTask(ctx context.Context, sessID string) (int64, error) {
 	t, err := ps.fallbackTask(ctx, sessID)
-	if err != nil && !errors.Is(err, entity.ErrNotFound) {
+	if errors.Is(err, entity.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
 		zlog.Warn().Err(err).Str("session_id", svclog.Mark(sessID)).Msg("could not look up the task a session is on")
+		return 0, err
 	}
-	if err == nil {
-		ps.rememberGuess(sessID, t)
-	}
-	return t.ID, err == nil
+	ps.rememberGuess(sessID, t)
+	return t.ID, nil
 }
 
 // toolCallInputPreviewMaxLen caps how much of a tool call's input preview gets
@@ -3009,7 +3013,7 @@ func (ps *WorkspaceServer) HandleCustomNotification(ctx context.Context, session
 
 	zlog.Debug().Str("method", msg.Method).Str("session_id", svclog.Mark(sessionID)).Msg("HandleCustomNotification received method")
 
-	if msg.Method == "notifications/claude/channel/permission_request" {
+	if msg.Method == permissionRequestMethod {
 		// The POST may drop while the request waits; the agent still asks.
 		// Nothing here names the client.
 		ps.relayPermissionRequest(context.WithoutCancel(ctx), sessionID, msg.Params, clientIdentity{})

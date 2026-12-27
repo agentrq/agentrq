@@ -60,6 +60,10 @@ type permissionCall struct {
 	// stopped says that the call's task was moved or deleted: nothing more is
 	// written on its card.
 	stopped bool
+	// later says that nobody could be asked yet, and that it is being asked
+	// again; admit, that its sender is still to be checked.
+	later bool
+	admit func(context.Context) (bool, error)
 
 	// Under the server's callsMu.
 	taskID  int64
@@ -325,16 +329,16 @@ func (ps *WorkspaceServer) refuseCut(ctx context.Context, call *permissionCall, 
 		ps.markRow(ctx, call.row, "cancelled")
 		call.row = 0
 	}
-	ps.tellRefused(ctx, call, taskID)
+	ps.tellRefused(ctx, call, taskID, fmt.Sprintf("The server failed while asking for permission to use %s, so nobody was asked. "+
+		"The server refused the request; no person denied it. You may ask again.", call.p.ToolName), true)
 }
 
-// tellRefused says on the task, and to the asking agent, that the server's
-// failure refused its request. A verdict carries no words of its own.
-func (ps *WorkspaceServer) tellRefused(ctx context.Context, call *permissionCall, taskID int64) {
+// tellRefused says on the task, and to the asking agent, why the server refused
+// its request: a verdict carries no words of its own. turn gives them to a
+// native agent too, which starts it another turn.
+func (ps *WorkspaceServer) tellRefused(ctx context.Context, call *permissionCall, taskID int64, text string, turn bool) {
 	// What failed may fail here too: the verdict still goes.
 	defer recovery.Log("mcp: saying that a permission request was refused")
-	text := fmt.Sprintf("The server failed while asking for permission to use %s, so nobody was asked. "+
-		"The server refused the request; no person denied it. You may ask again.", call.p.ToolName)
 	chat := ""
 	if taskID != 0 {
 		chat = monoflake.ID(taskID).String()
@@ -344,7 +348,7 @@ func (ps *WorkspaceServer) tellRefused(ctx context.Context, call *permissionCall
 	}
 	session, _ := ps.waitsOn(call)
 	if link, ok := ps.agentLink(session); ok {
-		if taskID != 0 {
+		if taskID != 0 && turn {
 			link.DeliverTask(ctx, taskID, text)
 		}
 		return
@@ -382,18 +386,18 @@ func (ps *WorkspaceServer) answerArchived(ctx context.Context, call *permissionC
 		}
 	}
 	if !ps.ownReading(call.p) {
-		ps.markArchivedRow(ctx, call, "cancelled")
+		ps.markCallRow(ctx, call, "cancelled")
 		ps.refuseArchived(ctx, call)
 		return
 	}
-	ps.markArchivedRow(ctx, call, "auto_allowed")
+	ps.markCallRow(ctx, call, "auto_allowed")
 	call.answer = entity.PermissionVerdict{Behavior: "allow"}
 	_ = ps.giveAnswer(ctx, call)
 }
 
-// markArchivedRow moves on the row a call came with, which otherwise says that
-// it waits for a person.
-func (ps *WorkspaceServer) markArchivedRow(ctx context.Context, call *permissionCall, status string) {
+// markCallRow moves on the row a call came with, which otherwise says that it
+// waits for a person.
+func (ps *WorkspaceServer) markCallRow(ctx context.Context, call *permissionCall, status string) {
 	if row := cmp.Or(call.row, call.p.ToolCallRowID); row != 0 {
 		ps.markRow(ctx, row, status)
 		call.row = 0
@@ -459,12 +463,19 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		return false
 	}
 	sessionID, _ := ps.waitsOn(call)
+	var err error
 	if taskID == 0 {
-		taskID, _ = ps.guessTask(ctx, sessionID)
+		if taskID, err = ps.guessTask(ctx, sessionID); err != nil {
+			ps.askLater(ctx, call, client)
+			return false
+		}
 		ps.placeCall(call, taskID, 0)
 	}
 	// One that closing its task refused, asked again after a restart.
-	if cardID = ps.refusedCard(ctx, taskID, p); cardID != 0 {
+	if cardID, err = ps.refusedCard(ctx, taskID, p); err != nil {
+		ps.askLater(ctx, call, client) // before any rule: its task is not read
+		return false
+	} else if cardID != 0 {
 		ps.placeCall(call, taskID, cardID)
 		ps.refuseCall(ctx, call)
 		return false
@@ -474,12 +485,22 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		return false
 	}
 	if taskID == 0 {
-		zlog.Warn().Str("request_id", p.RequestID).Str("session_id", svclog.Mark(sessionID)).Msg("could not relay permission request: no active task")
+		zlog.Warn().Str("request_id", p.RequestID).Str("session_id", svclog.Mark(sessionID)).Msg("refused a permission request: no active task")
+		ps.refuseUnasked(ctx, call, 0, "No task is open for this request", "Set your task to ongoing and ask again.")
 		return false
 	}
-	if task, err := ps.getTask(ctx, taskID); err == nil {
-		if cardID = openCard(task, p); cardID != 0 { // from before a restart
+	task, err := ps.getTask(ctx, taskID)
+	if err != nil && !errors.Is(err, entity.ErrNotFound) {
+		ps.askLater(ctx, call, client)
+		return false
+	}
+	if err == nil {
+		if cardID = openCard(task, p); cardID != 0 { // from before a restart, or a post that failed
 			ps.placeCall(call, taskID, cardID)
+			if call.later {
+				// No page heard of one stored though its write failed.
+				_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{})
+			}
 		}
 		if ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
 			ps.allowUnasked(ctx, call, taskID, client)
@@ -491,8 +512,9 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		call.row = ps.persistToolCall(ctx, taskID, p, "pending")
 	}
 	posted := cardID == 0
+	var unposted error
 	if posted {
-		cardID, _ = ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, map[string]any{
+		cardID, unposted = ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, map[string]any{
 			"type":         messageTypePermission,
 			"requestId":    p.RequestID,
 			"toolName":     p.ToolName,
@@ -511,6 +533,10 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 		ps.refuseCall(ctx, call)
 		return false
 	}
+	if unposted != nil {
+		ps.askLater(ctx, call, client) // nobody was asked
+		return false
+	}
 	if err == nil && isClosed(row) || errors.Is(err, entity.ErrNotFound) {
 		if closed, settled := ps.settleFromCard(ctx, call); settled {
 			if closed == taskMovedAway { // the move's write did not see this card
@@ -527,28 +553,31 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 }
 
 // refusedCard is the card of p that closing its task refused, 0 for none, and
-// for a task that is open again.
-func (ps *WorkspaceServer) refusedCard(ctx context.Context, taskID int64, p agentlink.PermissionRequest) int64 {
+// for a task that is open again or gone. An error says that nobody could look.
+func (ps *WorkspaceServer) refusedCard(ctx context.Context, taskID int64, p agentlink.PermissionRequest) (int64, error) {
 	if taskID == 0 {
-		return 0
+		return 0, nil
 	}
 	// The row first: an open task's thread is not read for this.
-	if row, err := ps.taskRow(ctx, taskID); err != nil || !isClosed(row) {
-		return 0
+	t, err := ps.taskRow(ctx, taskID)
+	if err == nil && isClosed(t) {
+		t, err = ps.getTask(ctx, taskID)
 	}
-	t, err := ps.getTask(ctx, taskID)
-	if err != nil {
-		return 0
+	if errors.Is(err, entity.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil || !isClosed(t) {
+		return 0, err
 	}
 	for _, m := range slices.Backward(oldestFirst(t)) {
 		if c := cardOf(m); c.Type == messageTypePermission && c.RequestID == p.RequestID && c.asksFor(p) {
 			if c.closedByTask() {
-				return m.ID
+				return m.ID, nil
 			}
 			break
 		}
 	}
-	return 0
+	return 0, nil
 }
 
 // openCard is the newest card of a task that still waits for an answer to p.

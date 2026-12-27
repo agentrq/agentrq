@@ -92,6 +92,14 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 	return srv
 }
 
+// Running is the workspace's server if one is up, nil otherwise: unlike Get it
+// reads nothing.
+func (m *Manager) Running(workspaceID int64) *WorkspaceServer {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.servers[workspaceID]
+}
+
 // cardHeld reports whether a server here has the request that waits on a card. A
 // task moved to another workspace takes its cards there, and leaves their
 // requests with the server that was asked.

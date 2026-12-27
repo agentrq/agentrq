@@ -298,7 +298,7 @@ func TestAskedAgainAfterItsTaskClosed(t *testing.T) {
 		c.ps.getTask = func(context.Context, int64) (entity.Task, error) {
 			return entity.Task{}, errNoDatabase
 		}
-		if got := c.ps.refusedCard(context.Background(), 42, bash("r", "ls")); got != 0 {
+		if got, _ := c.ps.refusedCard(context.Background(), 42, bash("r", "ls")); got != 0 {
 			t.Errorf("card %d", got)
 		}
 	})

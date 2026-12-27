@@ -340,7 +340,9 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 	userID := claims.Subject
 	ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID)
 	if err != nil {
-		sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
+		if !h.keepPermissionRequest(w, r, workspaceID, claims) {
+			sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
+		}
 		return
 	}
 	if !ok {
@@ -352,9 +354,7 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 
 	srv := h.mcpManager.Get(workspaceID, userID)
 	zlog.Debug().Int64("workspace_id", workspaceID).Str("user_id", userID).Str("method", r.Method).Msg("MCP streamable handler")
-	ctx := context.WithValue(r.Context(), auth.CtxKeyMCPClaims, claims)
-	// Every write a tool makes is audited as this agent's, for the token's user.
-	ctx = audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceMCP, userID))
+	ctx := agentContext(r, claims)
 
 	if r.Method == http.MethodPost {
 		body, _ := io.ReadAll(r.Body)
@@ -371,6 +371,33 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 		}
 	}
 	srv.Handler().ServeHTTP(w, r.WithContext(ctx))
+}
+
+// agentContext is the context a request of a token's agent is served in: every
+// write it makes is audited as the agent's, for the token's user.
+func agentContext(r *http.Request, claims *auth.Claims) context.Context {
+	ctx := context.WithValue(r.Context(), auth.CtxKeyMCPClaims, claims)
+	return audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceMCP, claims.Subject))
+}
+
+// keepPermissionRequest keeps a permission request that came while the access
+// check could not be made, and reports whether it did: an agent sends it once.
+// The check is made again before anybody is asked.
+func (h *handler) keepPermissionRequest(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) bool {
+	srv := h.mcpManager.Running(workspaceID)
+	if srv == nil || r.Method != http.MethodPost {
+		return false
+	}
+	body, _ := io.ReadAll(r.Body)
+	kept := srv.KeepPermissionRequest(agentContext(r, claims), r.Header.Get("Mcp-Session-Id"), body,
+		func(ctx context.Context) (bool, error) {
+			return h.crud.CheckWorkspaceAccess(ctx, workspaceID, claims.Subject)
+		})
+	if kept {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+	}
+	return kept
 }
 
 // writeProtectedResource answers with id's RFC 9728 metadata.
