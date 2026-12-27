@@ -105,8 +105,12 @@ func TestGlance(t *testing.T) {
 		"a tail far to the right": {Input{Main: "ls" + strings.Repeat(" ", 20) + "; rm x"}, "ls        …"},
 		"arguments alone":         {Input{Args: "a: 1\nb: 2"}, "a: 1 (and 1 more line)"},
 	} {
+		tc.in.Whole = true
 		if got := Glance(tc.in, 10); got != tc.want {
 			t.Errorf("%s: got %q, want %q", name, got, tc.want)
 		}
+	}
+	if got, want := Glance(Input{Main: "ls\npwd"}, 10), "ls (and 1 more line) (not all of it)"; got != want {
+		t.Errorf("a part: got %q, want %q", got, want)
 	}
 }

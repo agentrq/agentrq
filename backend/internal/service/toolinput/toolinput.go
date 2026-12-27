@@ -256,7 +256,8 @@ func counted(n int, unit string) string {
 }
 
 // Glance is what runs, for where there is little room: its first line, at most
-// most characters of it, and how many lines follow. "" when nothing was sent.
+// most characters of it, how many lines follow, and that the agent sent only a
+// part when it did. "" when nothing was sent.
 func Glance(in Input, most int) string {
 	lines := strings.Split(cmp.Or(in.Main, in.Args), "\n")
 	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
@@ -271,6 +272,9 @@ func Glance(in Input, most int) string {
 	first, _ := shorten(strings.TrimSpace(lines[0]), most)
 	if more := len(lines) - 1; more > 0 {
 		first += " (and " + counted(more, "more line") + ")"
+	}
+	if !in.Whole {
+		first += " (not all of it)"
 	}
 	return first
 }

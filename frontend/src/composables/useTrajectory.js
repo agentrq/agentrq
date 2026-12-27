@@ -437,9 +437,13 @@ export function useTrajectoryFollow(items, selectedId, { delay = FOLLOW_STEP_MS,
   return { following, setFollowing };
 }
 
+// An emoji with its joiners and selectors: a label keeps it whole.
+const EMOJI = /(\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?(?:\u200D\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?)*)/u;
+
 /** A value as its first line and how many follow, so no line reads as part of the one before. */
 export function firstLine(value, len = Infinity) {
-  const lines = visible(String(value)).replace(/^\s*\n|\s+$/g, '').split('\n');
+  const marked = String(value).replace(/\r\n/g, '\n').split(EMOJI).map((part, i) => (i % 2 ? part : visible(part))).join('');
+  const lines = marked.replace(/^\s*\n|\s+$/g, '').split('\n');
   const more = lines.length - 1;
   const first = truncate(lines[0], len);
   return more ? `${first} (and ${more.toLocaleString('en-US')} more line${more > 1 ? 's' : ''})` : first;

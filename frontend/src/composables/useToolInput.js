@@ -86,6 +86,20 @@ function members(text) {
 // a shell takes starts with a bracket or a quote too, but a space follows its bracket.
 const CUT_JSON = /^\{\s*("|$)|^(\[(\n\s*)?)+(["{\d]|$)|^"(\\.|[^"\\])*\\?$/;
 
+// The text of an argument that is a string, else ''.
+const textOf = (args, key) => (args.get(key)?.startsWith('"') ? JSON.parse(args.get(key)) : '');
+const mainField = (args) => MAIN_FIELDS.find(([key]) => textOf(args, key));
+
+/**
+ * What a copy of an input gives: the command, path or address as the agent sent
+ * it, so that it can be pasted, else all that it sent.
+ */
+export function copyOfInput(preview) {
+  const args = isJSON(preview) ? members(preview) : null;
+  const [key] = (args && mainField(args)) ?? [];
+  return key ? textOf(args, key) : preview;
+}
+
 /**
  * A permission card's metadata as a person is shown it: `main`, the command, the
  * path or the address, called `label`; `args`, every other argument, one a line;
@@ -114,8 +128,8 @@ export function readToolInput(metadata) {
     input.main = visible(preview);
     if (!valid && (preview.endsWith('…') || CUT_JSON.test(preview))) input.sent = false;
   } else {
-    const text = (key) => (args.get(key)?.startsWith('"') ? JSON.parse(args.get(key)) : '');
-    const [key, label] = MAIN_FIELDS.find(([k]) => text(k)) ?? ['', ''];
+    const text = (key) => textOf(args, key);
+    const [key, label] = mainField(args) ?? ['', ''];
     if (label) {
       ran = text(key);
       Object.assign(input, { label, main: visible(ran) });
@@ -180,3 +194,9 @@ export function cutInput(text, rows) {
   const tail = chars.length - fitting([...chars].reverse(), rows / 2);
   return { text: `${chars.slice(0, head).join('')}\n… ${leftOut(chars, head, tail)} …\n${chars.slice(tail).join('')}`, whole: false };
 }
+
+/** Lines of each part an approval card on a task shows before it folds. */
+export const CARD_ROWS = 14;
+
+/** Whether that card folds some of the input away. */
+export const foldedOnCard = (input) => [input.main, input.args].some((text) => !cutInput(text, CARD_ROWS).whole);

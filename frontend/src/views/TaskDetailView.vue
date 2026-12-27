@@ -374,7 +374,7 @@
                        </div>
                      </div>
                      <ApprovalInput v-if="permMeta(m).inputPreview" :input="toolInput(m)" :copied="copiedMessages.has(m.id + '-payload')"
-                                    @copy="copyMessageText(m.id + '-payload', permMeta(m).inputSent)" />
+                                    @copy="copyMessageText(m.id + '-payload', copyOfInput(permMeta(m).inputSent))" @opened="openedInputs.add(m.id)" />
                      <p v-if="!toolInput(m).sent" data-test="input-missing" class="text-[10px] font-medium text-amber-700 dark:text-amber-500">
                        {{ toolInput(m).main || toolInput(m).args ? 'The agent sent only a part of this. What it will do may be more than what is shown.' : 'The agent did not send what it will do.' }}
                      </p>
@@ -383,12 +383,12 @@
                      <!-- Pending verdict buttons -->
                      <div v-if="!readOnly" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
                         <button @click="handleVerdict(m, 'allow')"
-                                :disabled="!!workspace.archivedAt"
-                                :class="CHAT_PRIMARY_BUTTON">
+                                :disabled="!!workspace.archivedAt || notRead(m)"
+                                :class="[CHAT_PRIMARY_BUTTON, DISABLED_BUTTON]">
                           Allow Once
                         </button>
                         <button @click="handleVerdict(m, 'allow_always')"
-                                :disabled="!!workspace.archivedAt"
+                                :disabled="!!workspace.archivedAt || notRead(m)"
                                 class="px-3 py-1.5 rounded-sm bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-100 border border-gray-200 dark:border-zinc-700 text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
                           Always Allow
                         </button>
@@ -397,6 +397,7 @@
                                 :class="CHAT_DANGER_BUTTON">
                           Deny
                         </button>
+                        <span v-if="notRead(m)" data-test="allow-waits" class="self-center text-[10px] text-gray-500 dark:text-zinc-400">Show all of it to allow.</span>
                      </div>
                    </template>
 
@@ -1120,7 +1121,7 @@ import {
   telemetryText,
 } from '../composables/useAgentTelemetry';
 import { belongsInThread, messagesSince, recentToolCalls } from '../composables/useTrajectory';
-import { readToolInput, visible } from '../composables/useToolInput';
+import { copyOfInput, foldedOnCard, readToolInput, visible } from '../composables/useToolInput';
 import ApprovalInput from '../components/ApprovalInput.vue';
 import { groupTurns, summarize, useActivityShown } from '../composables/useToolActivity';
 import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
@@ -1145,7 +1146,7 @@ import { draftEnded, draftReplacedBy, useAgentDraft, withDraft } from '../compos
 import A2uiSurface from '../components/a2ui/A2uiSurface.vue';
 import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
-import { BUTTON_ROW, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
+import { DISABLED_BUTTON, BUTTON_ROW, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
 import DateTimeInput from '../components/DateTimeInput.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import { isCardMetadata } from '../a2ui/surface.js';
@@ -1390,6 +1391,9 @@ function toolInput(m) {
   return toolInputs.get(m.metadata);
 }
 
+// No Allow for what has not been shown: a folded card waits to be opened once.
+const notRead = (m) => !openedInputs.value.has(m.id) && !!permMeta(m).inputPreview && foldedOnCard(toolInput(m));
+
 // Normalizes permission_request metadata: the API now sends camelCase keys,
 // but messages persisted before that change still have snake_case keys.
 function permMeta(m) {
@@ -1423,6 +1427,8 @@ function toggleMessageRender(id) {
   rawMessages.value = s;
 }
 const copiedMessages = ref(new Set());
+// Approval cards whose folded input has been opened.
+const openedInputs = ref(new Set());
 
 /**
  * Put text on the clipboard, saying so when it does not work.

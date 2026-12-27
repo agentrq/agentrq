@@ -294,6 +294,11 @@ describe('what the permission card shows', () => {
     card = running(lines(200))
     const el = await mount()
     expect(shown(el)).toContain('… 186 more lines …')
+    // No Allow for what has not been shown.
+    const allows = () => [button(el, 'Allow Once'), button(el, 'Always Allow')]
+    expect(allows().map((b) => b.disabled)).toEqual([true, true])
+    expect(button(el, 'Deny').disabled).toBe(false)
+    expect(el.querySelector('[data-test="allow-waits"]').textContent).toBe('Show all of it to allow.')
     expect(shown(el).startsWith('echo 1\n')).toBe(true)
     expect(shown(el).endsWith('\necho 200')).toBe(true)
     const fold = el.querySelector('[data-test="approval-fold"]')
@@ -304,7 +309,13 @@ describe('what the permission card shows', () => {
     fold.click()
     await settle()
     expect(shown(el)).toContain('… 186 more lines …')
-    expect(button(el, 'Allow Once')).toBeTruthy()
+    // Read once, it stays allowed.
+    expect(allows().map((b) => b.disabled)).toEqual([false, false])
+    expect(el.querySelector('[data-test="allow-waits"]')).toBe(null)
+    sendPermissionVerdict.mockResolvedValue({})
+    button(el, 'Allow Once').click()
+    await settle()
+    expect(sendPermissionVerdict).toHaveBeenCalledWith('ws1', 't1', 'r1', 'allow', 'm2')
   })
 
   it('does not say the command again, joined, as the agent’s words', async () => {
@@ -323,7 +334,17 @@ describe('what the permission card shows', () => {
     expect(copies).toHaveLength(2)
     for (const copy of copies) copy.click()
     await settle()
-    expect(writeText.mock.calls.map(([text]) => text)).toEqual(['Ba\u200bsh', '{"command":"echo ⚠\ufe0f"}'])
+    expect(writeText.mock.calls.map(([text]) => text)).toEqual(['Ba\u200bsh', 'echo ⚠\ufe0f'])
+  })
+
+  it.each(['{"count":2}', 'not json'])('copies all that was sent when no one argument says what runs: %s', async (sent) => {
+    const writeText = vi.fn().mockResolvedValue()
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    card = asks({ toolName: 'Bash', inputPreview: sent })
+    const el = await mount()
+    for (const copy of el.querySelectorAll('pre + button[title="Copy"]')) copy.click()
+    await settle()
+    expect(writeText).toHaveBeenLastCalledWith(sent)
   })
 
   it('says when its agent sent less than all of it, and still takes an answer', async () => {

@@ -26,6 +26,11 @@ describe('a command of several lines in the activity line', () => {
       .toBe(`Wants to run ${'x'.repeat(80)}… (and 1 more line)`)
   })
 
+  it('leaves emoji and Windows line ends as they read', () => {
+    expect(describeToolCall(bash('echo "I ❤️ 👩🏽\u200d💻"\r\n', { status: 'pending' }))).toBe('Wants to run echo "I ❤️ 👩🏽\u200d💻"')
+    expect(describeToolCall(bash('a\u200db\rc', { status: 'pending' }))).toBe('Wants to run a⟨U+200D⟩b⟨U+000D⟩c')
+  })
+
   it('writes out a character that hides others, also in a title or a preview cut for storage', () => {
     expect(describeToolCall(bash('echo a\u202eb', { status: 'pending' }))).toBe('Wants to run echo a⟨U+202E⟩b')
     expect(describeToolCall({ toolName: 'Bash', description: 'one\ntwo', status: 'pending' })).toBe('Wants to run one (and 1 more line)')
