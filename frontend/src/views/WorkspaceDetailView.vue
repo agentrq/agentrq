@@ -124,7 +124,7 @@
 
       <!-- What the agent's terminal shows: its waiting question, or a stopped
            agent's last screen. -->
-      <TerminalText :asking="terminalWaiting" :question="terminalQuestion" :screen="terminalScreen"
+      <TerminalText :asking="questionHere" :question="terminalQuestion" :screen="terminalScreen"
                     :screen-at="terminalScreenAt" :to="terminalOffered ? terminalPath : ''" class="shrink-0" />
 
       <!-- Content Area (Split Pane) -->
@@ -352,9 +352,11 @@ const {
 // read, or the event stream said since. Never a copy kept from the page's
 // load: a list read again after the answer would bring it back.
 const terminalWaiting = computed(() => workspace.value?.agentAsking === true);
+// An open task says it under its own working line, so it is not said twice.
+const questionHere = computed(() => terminalWaiting.value && !selectedTaskId.value);
 const { question: terminalQuestion, screen: terminalScreen, screenAt: terminalScreenAt } = useTerminalText({
   workspaceId,
-  asking: terminalWaiting,
+  asking: questionHere,
   // Unknown until the workspace is read: nothing is asked for before.
   connected: computed(() => workspace.value?.agentConnected),
 });

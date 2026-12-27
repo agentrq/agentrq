@@ -846,7 +846,7 @@
         </template>
       </div>
       <pre v-if="agentAsking && terminalQuestion" data-testid="agent-asking-question"
-           class="max-h-64 overflow-auto custom-scrollbar rounded-sm bg-gray-50 dark:bg-zinc-950 border border-yellow-200 dark:border-yellow-900 p-2 text-[11px] leading-snug font-mono whitespace-pre text-gray-800 dark:text-zinc-200">{{ terminalQuestion }}</pre>
+           class="max-h-64 overflow-auto custom-scrollbar rounded-sm bg-gray-50 dark:bg-zinc-950 border border-yellow-200 dark:border-yellow-900 p-2 text-[11px] leading-snug font-mono whitespace-pre-wrap break-words text-gray-800 dark:text-zinc-200">{{ terminalQuestion }}</pre>
       <!-- The glance: its last three calls since it last spoke. With tool calls
            shown in the chat, a row opens its details. -->
       <ul v-if="agentBusy && !agentAsking && busyToolCalls.length && !busyToolsFolded" data-testid="agent-working-tools"

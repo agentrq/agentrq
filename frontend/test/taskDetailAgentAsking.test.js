@@ -65,6 +65,7 @@ vi.mock('../src/api', () => ({
   fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   fetchWorkspaceSession: (...args) => fetchWorkspaceSession(...args),
+  getTerminalText: () => Promise.resolve({ question: 'Do you want to proceed?' }),
   respondToTask: vi.fn(),
   getAttachmentUrl: () => '',
   getWorkspaceToken: vi.fn(),
@@ -132,6 +133,15 @@ describe('the working line while a question waits in the terminal', () => {
     expect(line().className).toContain('yellow')
     expect(fetchWorkspaceSession).toHaveBeenCalledWith('ws1')
     expect(link().getAttribute('href')).toBe('/sessions/sess9')
+  })
+
+  it('shows the question\'s text under it, until it is answered', async () => {
+    const { el, store } = await mount(true)
+    const text = () => el.querySelector('[data-testid="agent-asking-question"]')
+    expect(text().textContent).toBe('Do you want to proceed?')
+    store.updateAgentAsking('ws1', false)
+    await settle()
+    expect(text()).toBeNull()
   })
 
   it('goes back to working once the question is answered', async () => {

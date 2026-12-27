@@ -25,7 +25,7 @@ const when = computed(() => (props.screenAt
   ? new Date(props.screenAt).toLocaleTimeString([], withClock({ hour: '2-digit', minute: '2-digit' }))
   : ''))
 
-const TEXT = 'mt-1.5 max-h-64 overflow-auto custom-scrollbar rounded-sm bg-white dark:bg-zinc-950 border border-gray-100 dark:border-zinc-800 p-2 text-[11px] leading-snug font-mono whitespace-pre text-gray-800 dark:text-zinc-200 text-left'
+const TEXT = 'mt-1.5 max-h-64 overflow-auto custom-scrollbar rounded-sm bg-white dark:bg-zinc-950 border border-gray-100 dark:border-zinc-800 p-2 text-[11px] leading-snug font-mono whitespace-pre-wrap break-words text-gray-800 dark:text-zinc-200 text-left'
 </script>
 
 <template>
