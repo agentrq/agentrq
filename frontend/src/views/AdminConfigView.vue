@@ -5,7 +5,7 @@
 -->
 
 <template>
-  <AdminLayout ref="layout" fill>
+  <AdminLayout ref="layout" fill :license-shown="current?.key === 'license'">
     <div class="flex flex-col w-full flex-1 min-h-0">
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
         <div class="flex flex-col min-w-0 flex-1">

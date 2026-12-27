@@ -45,7 +45,8 @@
   through `Params.Saved`, or the page asks for a restart nobody needs. The
   license says so only on a server without add-ons, which keep the one they
   were built with. Another
-  instance is not told of the save, so it goes on saying that it waits.
+  instance is not told of a save: it reads the license again every few seconds
+  (`Follow`), and for any other block goes on saying that it waits.
 - **A new block or setting needs no admin page work**: it is seeded and shows
   on `/admin/config`, whose forms are built from the stored JSON. A new
   startup check goes in `checkConfig` too, or an admin save can stop the next

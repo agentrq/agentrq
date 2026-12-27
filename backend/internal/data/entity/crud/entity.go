@@ -1154,6 +1154,13 @@ type (
 		User User
 	}
 
+	// LicenseSeats is how many accounts there are, and the most the license
+	// allows; both zero when it sets no number.
+	LicenseSeats struct {
+		Accounts int64
+		Max      int64
+	}
+
 	// CRUDEvent is the central structure for all CRUD events published via PubSub
 	CRUDEvent struct {
 		Action       Action       `json:"action"`
@@ -3540,6 +3547,9 @@ const ErrTaskStarted err = "only a not started task's body can be changed"
 // ErrAnotherTaskOngoing refuses a task a second ongoing place in its workspace.
 // Its text is shown to the person as it is.
 const ErrAnotherTaskOngoing err = "another task is already ongoing in this workspace"
+
+// Over is whether there are more accounts than the license allows.
+func (s LicenseSeats) Over() bool { return s.Max > 0 && s.Accounts > s.Max }
 
 // ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
 // shown to the person as it is.

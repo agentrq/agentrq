@@ -68,6 +68,9 @@ type (
 		// Stored is the yaml config with the stored blocks laid over it, as
 		// they are: nothing is seeded or brought up to date.
 		Stored(ctx context.Context) (config.Service, error)
+		// Follow puts in use what is stored for the block key, when another
+		// server saved it.
+		Follow(ctx context.Context, key string) error
 		// AddOnsOn records that the server runs with the add-ons reading
 		// blocks on: from here on Load leaves what they adopted as it is.
 		AddOnsOn(ctx context.Context, blocks []string) error
@@ -146,6 +149,12 @@ type (
 		saved  func(key string, next config.Service) bool
 		// running is what this process runs with.
 		running inUse
+		// telling holds one block at a time put in use, and told counts them:
+		// see Follow.
+		telling sync.Mutex
+		told    int
+		// handed is each block as Params.Saved last got it, taken or not.
+		handed map[string]map[string]any
 		// renewed are the secrets this process made at its start, as
 		// block.setting. Load alone writes it, before anything else reads it.
 		renewed []string
