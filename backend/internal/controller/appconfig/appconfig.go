@@ -118,8 +118,9 @@ type (
 		// itself, and whether app.baseUrl is left so.
 		DefaultBaseURL func(config.Service) (url string, inUse bool)
 		// Saved, if set, is told of each block saved, with the config it
-		// makes, for a setting that takes effect at once.
-		Saved func(key string, next config.Service)
+		// makes, and is true where all of the server uses it from then on.
+		// Any other block waits for a restart.
+		Saved func(key string, next config.Service) bool
 	}
 
 	controller struct {
@@ -142,7 +143,9 @@ type (
 		appURL func(config.Service) string
 		signIn func(config.Service) []string
 		defURL func(config.Service) (string, bool)
-		saved  func(key string, next config.Service)
+		saved  func(key string, next config.Service) bool
+		// running is what this process runs with.
+		running inUse
 		// renewed are the secrets this process made at its start, as
 		// block.setting. Load alone writes it, before anything else reads it.
 		renewed []string
@@ -201,7 +204,11 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 		zlog.Warn().Str("block", block).Str("env", c.enabledEnv(block)).Str("reason", reason).
 			Msg("config: the add-on the env var turns on refuses its settings: the server starts without it")
 	}
-	return c.Stored(ctx)
+	cfg, err := c.Stored(ctx)
+	if err == nil {
+		c.running.started(c.keys(), cfg)
+	}
+	return cfg, err
 }
 
 func (c *controller) Stored(ctx context.Context) (config.Service, error) {
@@ -484,9 +491,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 		}
 		rev = row.Nonce
 	}
-	if c.saved != nil {
-		c.saved(rq.Key, next)
-	}
+	c.tellSaved(rq.Key, next)
 	shown := c.shown(rq.Key, val, next)
 	shown.Changes, shown.Revision = changes(old, block), rev
 	return &shown, nil
@@ -524,7 +529,7 @@ func (c *controller) checkEnabled(key string, block, old map[string]any) error {
 // it stands for, so the page shows the address in effect, and a save of the
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
-	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
+	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key), WaitsForRestart: c.waiting(key, cfg)}
 	if key == "auth" {
 		out.UnusedAccounts = c.unused.Load()
 	}

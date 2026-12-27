@@ -31,7 +31,7 @@
         <fieldset v-if="isGroup(fields[key])" data-test="config-group" class="py-6 first:pt-0 last:pb-0">
           <legend class="float-left w-full">
             <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ label(key) }}</span>
-            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}</span>
+            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}<span v-if="waits(key)" data-test="config-waits" class="font-sans leading-none">{{ WAITS }}</span></span>
           </legend>
           <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6">
@@ -42,7 +42,7 @@
         <fieldset v-else-if="isList(key, fields[key])" data-test="config-list" class="min-w-0 py-6 first:pt-0 last:pb-0">
           <legend class="float-left w-full">
             <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ list(key).label || label(key) }}</span>
-            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}</span>
+            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}<span v-if="waits(key)" data-test="config-waits" class="font-sans leading-none">{{ WAITS }}</span></span>
           </legend>
           <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           <div class="clear-both mt-4 flex flex-col gap-4">
@@ -69,7 +69,7 @@
         <div v-else :class="sideBySide ? TILE : ROW">
           <div class="min-w-0">
             <label :for="inputId(key)" class="block text-sm/6 font-semibold text-gray-900 dark:text-white">{{ label(key) }}</label>
-            <p class="text-[10px] font-mono text-gray-400 dark:text-zinc-500 break-all">{{ path }}.{{ key }}</p>
+            <p class="text-[10px] font-mono text-gray-400 dark:text-zinc-500 break-all">{{ path }}.{{ key }}<span v-if="waits(key)" :id="`${helpId(key)}-waits`" data-test="config-waits" class="font-sans leading-none">{{ WAITS }}</span></p>
             <p v-if="help(key)" :id="helpId(key)" data-test="config-help" class="mt-1 text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           </div>
 
@@ -214,8 +214,13 @@ function refused(key) {
   return message.charAt(0).toUpperCase() + message.slice(1)
 }
 
-/** The ids of what says more about a setting's field: its help and why it was refused. */
-const describedBy = (key, more) => [help(key) && helpId(key), refused(key) && `${helpId(key)}-refused`, more].filter(Boolean).join(' ') || undefined
+// The settings saved that the server does not use until it restarts, by path.
+const waiting = inject('configWaiting', { value: new Set() })
+const waits = (key) => waiting.value.has(`${props.path}.${key}`)
+const WAITS = ' · Saved, waits for a restart'
+
+/** The ids of what says more about a setting's field: its help, that it waits and why it was refused. */
+const describedBy = (key, more) => [help(key) && helpId(key), waits(key) && `${helpId(key)}-waits`, refused(key) && `${helpId(key)}-refused`, more].filter(Boolean).join(' ') || undefined
 
 /** The block's own switch, while an env var holds it on. */
 const byEnv = (key) => key === 'enabled' && !!props.enabledEnv

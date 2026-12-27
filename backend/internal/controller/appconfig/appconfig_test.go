@@ -654,12 +654,13 @@ func TestUpdateTellsSavedOfTheBlock(t *testing.T) {
 	var key string
 	var size int
 	c, err := New(Params{DB: dbConn{db}, Base: testBase(t, baseYAML), Key: testKey, Check: func(config.Service) error { return nil },
-		Saved: func(k string, next config.Service) {
+		Saved: func(k string, next config.Service) bool {
 			var mem struct {
 				MaxFileSize int `yaml:"maxFileSize"`
 			}
 			_ = next.Populate("memory", &mem)
 			key, size = k, mem.MaxFileSize
+			return false
 		}})
 	if err != nil {
 		t.Fatal(err)
