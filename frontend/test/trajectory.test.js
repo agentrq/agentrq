@@ -514,6 +514,8 @@ describe('describeToolCall', () => {
     ['Bash', '{"command":"npm test"}', 'run npm test'],
     ['Edit', '{"file_path":"a.js"}', 'edit a.js'],
     ['Write', '{"path":"b.md"}', 'write b.md'],
+    ['Delete', '{"path":"b.md"}', 'delete b.md'],
+    ['move_file', '{"path":"b.md"}', 'move b.md'],
     ['Read', '{"file_path":"a.js"}', 'read a.js'],
     ['WebFetch', '{"url":"https://example.com"}', 'fetch https://example.com'],
     ['WebSearch', '{"query":"oauth"}', 'search the web for oauth'],

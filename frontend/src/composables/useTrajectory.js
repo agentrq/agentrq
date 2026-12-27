@@ -472,6 +472,8 @@ const TOOL_VERBS = [
   [/^read/i, 'Read', 'read', 'read'],
   [/^(multi)?edit/i, 'Edited', 'edit', 'edit'],
   [/^(write|create)/i, 'Wrote', 'write', 'edit'],
+  [/^delete(_?files?)?$/i, 'Deleted', 'delete', 'edit'],
+  [/^move(_?files?)?$/i, 'Moved', 'move', 'edit'],
   [/^(grep|glob|search|find)/i, 'Searched for', 'search for', 'search'],
   [/^(web)?fetch/i, 'Fetched', 'fetch', 'read'],
   [/^(task|agent)$/i, 'Delegated', 'delegate', 'tool'],

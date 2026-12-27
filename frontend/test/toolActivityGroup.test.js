@@ -141,6 +141,11 @@ describe('ToolActivityGroup', () => {
 })
 
 describe('ToolCallInspector', () => {
+  it('shows the whole command of a call that waits', () => {
+    const { el } = mount(ToolCallInspector, { call: { id: 'c', toolName: 'Bash', inputPreview: '{"command":"cd /etc && sudo make"}', status: 'pending' }, live: null })
+    expect(q(el, 'tool-command').textContent).toBe('$ cd /etc && sudo make')
+  })
+
   it('shows a command, its files, its output without colour codes, and its diff', () => {
     const { el } = mount(ToolCallInspector, {
       call: { id: 'c', toolName: 'Bash', inputPreview: '{"command":"sudo make"}', status: 'completed' },

@@ -107,12 +107,17 @@ export function unwrapCommand(command) {
   return cmd;
 }
 
-/** The command a call ran, unwrapped, or '' when its input names none. */
+/**
+ * The command a call ran, unwrapped, or '' when its input names none. One that
+ * waits for a person, or was refused, is whole: a `sudo` or a `cd` is part of
+ * what is asked for.
+ */
 export function commandOf(call) {
   const input = inputOf(call);
-  const command = COMMAND_KEYS.map((k) => input?.[k]).find((c) => c != null);
-  if (Array.isArray(command)) return unwrapCommand(command.join(' '));
-  return typeof command === 'string' ? unwrapCommand(command) : '';
+  const given = COMMAND_KEYS.map((k) => input?.[k]).find((c) => c != null);
+  const command = Array.isArray(given) ? given.join(' ') : given;
+  if (typeof command !== 'string') return '';
+  return call.status === 'pending' || isRefused(call) ? command.trim() : unwrapCommand(command);
 }
 
 const PATH_KEYS = ['file_path', 'filePath', 'path', 'notebook_path', 'TargetFile', 'AbsolutePath'];

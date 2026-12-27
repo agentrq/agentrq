@@ -167,11 +167,11 @@ describe('liveLabel, rowLabel', () => {
 
   it('says of a row that waits, or was refused, that it has not run', () => {
     const rows = (status) => [
-      bash('sudo ls'), { toolName: 'Read', inputPreview: '{"file_path":"a.go"}' }, { toolName: 'Edit', inputPreview: '{"file_path":"a.go"}' },
+      bash('cd /etc && sudo ls'), { toolName: 'Read', inputPreview: '{"file_path":"a.go"}' }, { toolName: 'Edit', inputPreview: '{"file_path":"a.go"}' },
       { toolName: 'WebFetch', inputPreview: '{"url":"https://a.example"}' },
     ].map((call) => rowLabel({ ...call, status }, null))
-    expect(rows('pending')).toEqual(['Wants to run ls', 'Wants to read a.go', 'Wants to edit a.go', 'Wants to fetch https://a.example'])
-    expect(rows('denied')).toEqual(['Not allowed to run ls', 'Not allowed to read a.go', 'Not allowed to edit a.go', 'Not allowed to fetch https://a.example'])
+    expect(rows('pending')).toEqual(['Wants to run cd /etc && sudo ls', 'Wants to read a.go', 'Wants to edit a.go', 'Wants to fetch https://a.example'])
+    expect(rows('denied')).toEqual(['Not allowed to run cd /etc && sudo ls', 'Not allowed to read a.go', 'Not allowed to edit a.go', 'Not allowed to fetch https://a.example'])
     expect(rows('allowed')).toEqual(['ls', 'Read a.go', 'Edit a.go', 'Fetched https://a.example'])
   })
 
@@ -181,6 +181,10 @@ describe('liveLabel, rowLabel', () => {
     expect(rowLabel({ toolName: 'Clean up', inputPreview, status: 'denied' }, { kind: 'delete' })).toBe('Not allowed to delete a.go')
     expect(rowLabel({ toolName: 'move_file', inputPreview }, null)).toBe('Move a.go')
     expect(rowLabel({ inputPreview, status: 'pending' }, { kind: 'edit' })).toBe('Wants to edit a.go')
+    // An ACP agent's own kinds, on a page opened later.
+    expect(rowLabel({ toolName: 'Delete', inputPreview, status: 'pending' }, null)).toBe('Wants to delete a.go')
+    expect(rowLabel({ toolName: 'Move', inputPreview, status: 'denied' }, null)).toBe('Not allowed to move a.go')
+    expect(summarize([{ toolName: 'Delete', inputPreview }])).toBe('Changed 1 file')
   })
 
   it('names an ACP agent\'s rows by what they did, not by their titles', () => {
