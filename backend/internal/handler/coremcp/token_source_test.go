@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 // Which credential a request is judged on, when it carries more than one.
@@ -76,9 +78,26 @@ func TestGetTokenVal_PrefersTheCredentialTheClientNamed(t *testing.T) {
 			req := httptest.NewRequest("POST", "/mcp", nil)
 			tt.build(req)
 
-			if got := getTokenVal(req); got != tt.expect {
+			if got := getTokenVal(req, nil); got != tt.expect {
 				t.Fatalf("getTokenVal() = %q, want %q", got, tt.expect)
 			}
 		})
+	}
+}
+
+// Of two `at` cookies, the one this server signed is judged, whichever a server
+// on a parent domain put first.
+func TestGetTokenVal_TakesItsOwnCookie(t *testing.T) {
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "a", MCPSecret: "m"})
+	own, err := tokens.CreateSupervisorToken("00000000003", auth.SupervisorResource, "access")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cookies := range []string{"at=other; at=" + own, "at=" + own + "; at=other"} {
+		req := httptest.NewRequest("POST", "/mcp", nil)
+		req.Header.Set("Cookie", cookies)
+		if got := getTokenVal(req, tokens); got != own {
+			t.Errorf("%q: getTokenVal() = %q", cookies, got)
+		}
 	}
 }

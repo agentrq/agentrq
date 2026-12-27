@@ -13,6 +13,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -88,17 +89,20 @@ func (h *handler) startSignIn(c fiber.Ctx, redirectURL, provider string) (string
 // could finish their own sign-in in someone else's browser, and sign them in
 // as themselves. The cookie is spent either way.
 func (h *handler) startedSignIn(c fiber.Ctx, provider string) (startedSignIn, error) {
-	// No cookie reads as "", which no state is bound to.
-	nonce := c.Cookies(_signInCookie)
-	c.Cookie(h.sessionCookie(c, _signInCookie, "", time.Now().Add(-time.Hour), h.signInCookiePath()))
 	state := c.Query("state")
-	if region := h.deployment.Region; region != "" {
-		if to, err := h.tokenSvc.ValidateOAuthStateToken(state, boundTo(signUpState(region, provider), nonce)); err == nil {
-			return startedSignIn{redirectURL: to, signUpRegion: region}, nil
+	startedWith := func(nonce string) (startedSignIn, error) {
+		if region := h.deployment.Region; region != "" {
+			if to, err := h.tokenSvc.ValidateOAuthStateToken(state, boundTo(signUpState(region, provider), nonce)); err == nil {
+				return startedSignIn{redirectURL: to, signUpRegion: region}, nil
+			}
 		}
+		to, err := h.tokenSvc.ValidateOAuthStateToken(state, boundTo(provider, nonce))
+		return startedSignIn{redirectURL: to}, err
 	}
-	to, err := h.tokenSvc.ValidateOAuthStateToken(state, boundTo(provider, nonce))
-	return startedSignIn{redirectURL: to}, err
+	// No cookie reads as "", which no state is bound to.
+	nonce := auth.OwnCookie(cookieValues(c, _signInCookie), startedWith)
+	c.Cookie(h.sessionCookie(c, _signInCookie, "", time.Now().Add(-time.Hour), h.signInCookiePath()))
+	return startedWith(nonce)
 }
 
 // boundTo is the audience of a state token for provider, made in the browser

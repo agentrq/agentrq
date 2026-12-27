@@ -279,7 +279,8 @@ func TestRepository_DeleteTask_TaskDeleteFails(t *testing.T) {
 	db, repo := crudDB(t)
 	mustCreate(t, db, &model.Task{ID: 1, WorkspaceID: crudWS, UserID: crudUser, Status: "ongoing"})
 	failOn(t, db, "delete", "tasks")
-	wantInjected(t, "DeleteTask", repo.DeleteTask(context.Background(), crudWS, 1, crudUser))
+	_, err := repo.DeleteTask(context.Background(), crudWS, 1, crudUser)
+	wantInjected(t, "DeleteTask", err)
 }
 
 func TestRepository_SystemGetters(t *testing.T) {

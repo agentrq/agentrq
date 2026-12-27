@@ -49,6 +49,10 @@ type Link struct {
 
 	// Rand is the jitter source, injected so backoff can be tested.
 	Rand func() float64
+	// After is the reconnect loop's clock, injected for the same.
+	After func(time.Duration) <-chan time.Time
+	// PingEvery is how often the socket is pinged.
+	PingEvery time.Duration
 
 	// Updater replaces this daemon's binary when somebody approves it. Nil in
 	// a build that cannot update itself, which then simply refuses.
@@ -85,6 +89,9 @@ type Link struct {
 	streams  *streams
 	viewers  *viewerCount
 	restored bool
+	// answered is whether the last connection's server answered a keepalive.
+	// Run's goroutine only, which is also the one that reads the socket.
+	answered bool
 	switches typedSwitches
 	// beat asks for a heartbeat now, so the panel hears a new cap at once.
 	beat chan struct{}
@@ -104,6 +111,8 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 		Supervisor:     s,
 		Log:            log,
 		Rand:           rand.Float64,
+		After:          time.After,
+		PingEvery:      pingPeriod,
 		HeartbeatEvery: DefaultHeartbeat,
 		streams:        newStreams(),
 		viewers:        newViewerCount(),
@@ -115,6 +124,7 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 func (l *Link) Run(ctx context.Context) error {
 	attempt := 0
 	for {
+		l.answered = false
 		err := l.once(ctx)
 		if ctx.Err() != nil {
 			return nil
@@ -122,6 +132,12 @@ func (l *Link) Run(ctx context.Context) error {
 
 		attempt++
 		wait := Backoff(attempt, l.Rand)
+		// The first ping goes out PingEvery after the dial, so an answer means
+		// the server kept this daemon that long and was still there. One that
+		// refuses it, or stays silent, is backed off as before.
+		if l.answered {
+			attempt, wait = 1, Resume(l.Rand)
+		}
 		// Logged at the level it deserves: a machine that cannot reach its
 		// backend is something the owner of that machine wants to find in the
 		// journal, not a debug line.
@@ -133,7 +149,7 @@ func (l *Link) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(wait):
+		case <-l.After(wait):
 		}
 	}
 }
@@ -151,7 +167,7 @@ func (l *Link) once(ctx context.Context) error {
 		return fmt.Errorf("dial: %w", err)
 	}
 
-	conn := NewConn(ws)
+	conn := newConn(ws, l.PingEvery)
 	defer func() {
 		l.setLive(nil)
 		_ = conn.Close()
@@ -165,7 +181,11 @@ func (l *Link) once(ctx context.Context) error {
 
 	ws.SetReadLimit(maxFrame)
 	_ = ws.SetReadDeadline(time.Now().Add(pongWait))
-	ws.SetPongHandler(func(string) error {
+	ws.SetPongHandler(func(data string) error {
+		// A peer may send a pong unasked, at any time: it is no answer.
+		if data == keepalive {
+			l.answered = true
+		}
 		_ = ws.SetReadDeadline(time.Now().Add(pongWait))
 		return nil
 	})
@@ -589,7 +609,8 @@ func (l *Link) customAgents(conn *Conn, c wire.Control) {
 		var a wire.CustomAgent
 		if err = json.Unmarshal(c.Body, &a); err == nil {
 			if agents, err = supervisor.SaveCustomAgent(l.Profile, a); err == nil {
-				l.Log.Info("custom ACP agent saved", "profile", l.Profile, "agent", a.ID, "command", strings.Join(a.Command, " "))
+				// The program alone: an argument may be a key.
+				l.Log.Info("custom ACP agent saved", "profile", l.Profile, "agent", a.ID, "program", a.Command[0])
 			}
 		}
 	case wire.OpRemoveCustomAgent:

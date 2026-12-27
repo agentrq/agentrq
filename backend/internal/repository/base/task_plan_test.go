@@ -123,7 +123,7 @@ func TestTaskPlan_DeletedWithItsTask(t *testing.T) {
 			if _, err := repo.SaveTaskPlan(ctx, model.TaskPlan{ID: dtTaskID, Content: "- [ ] step"}, dtWorkspaceID, dtUserID); err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.DeleteTask(ctx, dtWorkspaceID, dtTaskID, dtUserID); err != nil {
+			if _, err := repo.DeleteTask(ctx, dtWorkspaceID, dtTaskID, dtUserID); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := repo.GetTaskPlan(ctx, dtTaskID); !errors.Is(err, ErrNotFound) {
@@ -138,7 +138,7 @@ func TestTaskPlan_DeletedWithItsTask(t *testing.T) {
 	if _, err := repo.SaveTaskPlan(ctx, model.TaskPlan{ID: 200, Content: "- [ ] step"}, wfParent, wfUser); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err != nil {
+	if _, err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.GetTaskPlan(ctx, 200); !errors.Is(err, ErrNotFound) {
@@ -158,10 +158,10 @@ func TestTaskPlan_DeleteFailureRollsBack(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeleteTask(ctx, wfParent, 200, wfUser); err == nil || err.Error() != "delete failed" {
+	if _, err := repo.DeleteTask(ctx, wfParent, 200, wfUser); err == nil || err.Error() != "delete failed" {
 		t.Errorf("DeleteTask = %v, want \"delete failed\"", err)
 	}
-	if err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err == nil || err.Error() != "delete failed" {
+	if _, err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err == nil || err.Error() != "delete failed" {
 		t.Errorf("DeleteWorkspace = %v, want \"delete failed\"", err)
 	}
 	if _, err := repo.GetTaskRow(ctx, wfParent, 200, wfUser); err != nil {

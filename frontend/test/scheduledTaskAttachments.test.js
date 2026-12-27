@@ -60,6 +60,16 @@ describe('a scheduled task with attachments', () => {
       .toBe('/api/v1/workspaces/ws1/tasks/t1/attachments/a1')
   })
 
+  it('draws the file icon for an image that does not load', async () => {
+    tasks = [cron([{ id: 'a1', filename: 'shot.png', mimeType: 'image/png' }])]
+    const el = await mount()
+    const row = chip(el, 'shot.png').closest('div.cursor-pointer')
+    row.querySelector('img').dispatchEvent(new Event('error'))
+    await settle()
+    expect(row.querySelector('img')).toBeNull()
+    expect(row.querySelector('svg')).not.toBeNull()
+  })
+
   it('opens one in the preview, with its public link, and closes it', async () => {
     tasks = [cron([{ id: 'a1', filename: 'shot.png', mimeType: 'image/png', url: 'https://agentrq.example/storage/a1' }])]
     const el = await mount()

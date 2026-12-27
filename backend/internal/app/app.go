@@ -857,12 +857,11 @@ func New(cfg Config) (*App, error) {
 		ExposeHeaders: []string{"mcp-session-id", "mcp-protocol-version"},
 	}))
 	fiberApp.Use(fiberzerolog.New(fiberzerolog.Config{
-		Logger: &zlog.Logger,
+		GetLogger: accessLogger,
 		Fields: []string{
 			"ip",
 			"latency",
 			"method",
-			"path",
 			"error",
 			"status",
 		},
@@ -1112,8 +1111,8 @@ func New(cfg Config) (*App, error) {
 		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
 	})
 
-	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn, checker))
-	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, checker))
+	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
+	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn, tokenSvc, checker))
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
 
@@ -1412,16 +1411,16 @@ var streamPing = []byte("event: ping\ndata: {}\n\n")
 // streamPingInterval is how often it goes out; a var so a test need not wait.
 var streamPingInterval = 30 * time.Second
 
-func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authenticator, deciding ...*authz.Checker) http.Handler {
+func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authenticator, tokens auth.TokenService, deciding ...*authz.Checker) http.Handler {
 	// What the person may do; nil, everything, without an add-on that says.
 	checker := append(deciding, nil)[0]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cookie, err := r.Cookie("at")
-		if err != nil {
+		token := auth.SessionCookie(tokens, auth.CookieValues(r, "at"))
+		if token == "" {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		who, err := authn.Authenticate(r.Context(), cookie.Value)
+		who, err := authn.Authenticate(r.Context(), token)
 		if errors.Is(err, auth.ErrUnavailable) {
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 			return

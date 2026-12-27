@@ -7,6 +7,7 @@ package agenttask
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -127,6 +128,16 @@ func TestReply(t *testing.T) {
 		e.repo.EXPECT().SystemGetTask(ctx, int64(101)).Return(row("ongoing"), nil)
 		e.ids.EXPECT().NextID().Return(int64(8))
 		e.repo.EXPECT().CreateMessage(ctx, gomock.Any()).Return(errRepo)
+		e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(101), memUser).Return(nil)
+		if _, err := e.c.Reply(call, chatID, "x", nil, nil); err != (entity.MayBeStoredError{Err: errRepo}) || !errors.Is(err, errRepo) || err.Error() != errRepo.Error() {
+			t.Errorf("err = %v, want %v, maybe stored", err, errRepo)
+		}
+
+		// Its task gone, the message is stored nowhere for sure.
+		e.repo.EXPECT().SystemGetTask(ctx, int64(101)).Return(row("ongoing"), nil)
+		e.ids.EXPECT().NextID().Return(int64(9))
+		e.repo.EXPECT().CreateMessage(ctx, gomock.Any()).Return(errRepo)
+		e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(101), memUser).Return(entity.ErrNotFound)
 		if _, err := e.c.Reply(call, chatID, "x", nil, nil); err != errRepo {
 			t.Errorf("err = %v, want %v", err, errRepo)
 		}

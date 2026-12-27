@@ -138,7 +138,7 @@ func TestDeleteWorkspace_DeletesItsSlackLink(t *testing.T) {
 	db, r := forkDB(t)
 	mustCreate(t, db, &model.Workspace{ID: 1, UserID: 100}, &model.Workspace{ID: 2, UserID: 100},
 		&model.SlackWorkspaceLink{WorkspaceID: 1, AccessToken: "enc"}, &model.SlackWorkspaceLink{WorkspaceID: 2, AccessToken: "enc"})
-	if err := r.DeleteWorkspace(context.Background(), 1, 100); err != nil {
+	if _, err := r.DeleteWorkspace(context.Background(), 1, 100); err != nil {
 		t.Fatal(err)
 	}
 	if gone, kept := countRows(db, &model.SlackWorkspaceLink{}, "workspace_id = 1"), countRows(db, &model.SlackWorkspaceLink{}, "workspace_id = 2"); gone != 0 || kept != 1 {

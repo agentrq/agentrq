@@ -41,6 +41,9 @@ const (
 	ErrVersionConflict = dataerr.ErrVersionConflict
 	// ErrMemoryTooLarge is a memory over model.MaxMemoryContentBytes.
 	ErrMemoryTooLarge err = "memory too large"
+	// ErrDocsChanged is a deletion refused because a Pano doc was saved or
+	// commented on since the caller looked which files the docs show.
+	ErrDocsChanged err = "a Pano doc changed meanwhile"
 	// ErrLeaseLost is a write to a hook delivery that another worker has
 	// claimed since.
 	ErrLeaseLost err = "another worker claimed the delivery"
@@ -67,7 +70,7 @@ type Repository interface {
 	ListWorkspacesByActivity(ctx context.Context, userID int64) ([]model.Workspace, error)
 	RedeemOAuthCode(ctx context.Context, redemption model.OAuthCodeRedemption, expired time.Time) (bool, error)
 	ListWorkspaces(ctx context.Context, userID int64, includeArchived bool) ([]model.Workspace, error)
-	DeleteWorkspace(ctx context.Context, id int64, userID int64) error
+	DeleteWorkspace(ctx context.Context, id int64, userID int64) ([]model.TaskAttachment, error)
 	UpdateWorkspace(ctx context.Context, p model.Workspace, columns ...string) (model.Workspace, error)
 	AllowWorkspaceTool(ctx context.Context, id, userID int64, rule string) (model.Workspace, error)
 	// SetWorkingDirectory writes a workspace's folder and nothing else.
@@ -104,7 +107,6 @@ type Repository interface {
 	GetTaskRow(ctx context.Context, workspaceID, taskID int64, userID int64) (model.Task, error)
 	ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error)
 	ListTasksInWorkspaces(ctx context.Context, req TaskFilter, workspaceIDs []int64) ([]model.Task, error)
-	CountRuns(ctx context.Context, parentID, userID int64) (int64, error)
 	// CheckTaskOwner answers ErrNotFound unless the task is the account's, in
 	// whichever workspace it is.
 	CheckTaskOwner(ctx context.Context, taskID, userID int64) error
@@ -115,10 +117,20 @@ type Repository interface {
 	ListStatusChanges(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (changed, moved map[int64]time.Time, err error)
 	// UpdateTask writes only the columns of t it names, and UpdatedAt.
 	UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error)
-	DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) error
-	CountFinishedTasks(ctx context.Context, userID int64, before time.Time) (int64, error)
+	DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) ([]model.TaskAttachment, error)
+	// These read who may still name a file: its task, the runs of it, the
+	// runs of a run, and, for one kept flat, any task of the account.
+	ListTaskFiles(ctx context.Context, userID int64, ids []int64) ([]model.TaskAttachment, error)
+	ListRunFiles(ctx context.Context, userID int64, parentIDs []int64) ([]model.TaskAttachment, error)
+	ListStrandedRunFiles(ctx context.Context, userID int64) ([]model.TaskAttachment, error)
+	ListAccountFiles(ctx context.Context, userID int64) ([]model.TaskAttachment, error)
+	CountFinishedTasks(ctx context.Context, userID int64, before time.Time, except []int64) (int64, error)
+	GetPanoDocsStamp(ctx context.Context) (model.DocsStamp, error)
+	ListPanoDocVersions(ctx context.Context) ([]model.DocVersion, error)
+	ListFilesShownInDocs(ctx context.Context, docIDs []int64) ([]model.ShownFile, error)
+	ListTaskOwners(ctx context.Context, ids []int64) (map[int64]int64, error)
 	ListFinishedTasks(ctx context.Context, userID int64, before time.Time, afterID int64, limit int) ([]model.Task, error)
-	DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time) error
+	DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time, docs model.DocsStamp) ([]model.TaskAttachment, error)
 
 	// Message
 	CreateMessage(ctx context.Context, m model.Message) error
@@ -851,7 +863,9 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 		if err := moveTaskLatencyRollups(tx, forkID, parentID); err != nil {
 			return err
 		}
-		return deleteWorkspaceRows(tx, forkID, fork.UserID)
+		// No task of the fork's is left, so there is no file to remove.
+		_, err := deleteWorkspaceRows(tx, forkID, fork.UserID)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -926,19 +940,27 @@ func deleteEventRouting(tx *gorm.DB, workspaceID int64) error {
 	return tx.Where("workspace_id = ?", workspaceID).Delete(&model.WorkflowStep{}).Error
 }
 
-func (r *repository) DeleteWorkspace(ctx context.Context, id int64, userID int64) error {
-	return r.change(ctx, func(tx *gorm.DB) error {
-		return deleteWorkspaceRows(tx, id, userID)
+// DeleteWorkspace deletes a workspace and everything in it, and answers the
+// files its tasks and their messages named.
+func (r *repository) DeleteWorkspace(ctx context.Context, id int64, userID int64) ([]model.TaskAttachment, error) {
+	var files []model.TaskAttachment
+	err := r.change(ctx, func(tx *gorm.DB) (err error) {
+		files, err = deleteWorkspaceRows(tx, id, userID)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
 }
 
 // deleteWorkspaceRows deletes a workspace and everything in it, inside tx.
-func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
+func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) ([]model.TaskAttachment, error) {
 	// 0. What an add-on keeps on it goes first.
 	if err := runHooks(hooks.workspaceDeleting, func(f func(*gorm.DB, int64, int64, time.Time) error) error {
 		return f(tx, id, userID, time.Now().UTC())
 	}); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 1. Delete everything that references any task in this workspace.
@@ -946,81 +968,118 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	//    foreign key to tasks.id, so leaving them would refuse the delete
 	//    in step 2 exactly as it did for a single task.
 	taskIDs := tx.Model(&model.Task{}).Select("id").Where("workspace_id = ?", id)
-	if err := tx.Where("task_id IN (?)", taskIDs).Delete(&model.Message{}).Error; err != nil {
-		return err
+	var messages []model.Message
+	if err := tx.Clauses(messageFiles).Where("task_id IN (?)", taskIDs).Delete(&messages).Error; err != nil {
+		return nil, err
 	}
 	if err := tx.Where("task_id IN (?)", taskIDs).Delete(&model.ToolCall{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("id IN (?)", taskIDs).Delete(&model.TaskPlan{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("id IN (?)", taskIDs).Delete(&model.TaskAgentSession{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.SlackTaskThread{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	// With the bot token it holds.
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.SlackWorkspaceLink{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("task_id IN (?)", taskIDs).Delete(&model.TaskStateTransition{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	// Docs belong to the account and stay; only their links to its tasks go.
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.PanoDocTask{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, taskIDs) }); err != nil {
-		return err
+		return nil, err
 	}
 	// Skills belong to the account and stay; only their being on here goes.
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.WorkspaceSkill{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.SiteShare{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	// Made into a fork, a share is its parent's from now on.
 	if err := tx.Model(&model.SiteShare{}).Where("fork_workspace_id = ?", id).UpdateColumn("fork_workspace_id", 0).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.ForkFolder{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.Preset{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.WorkspaceGitSync{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := deleteEventRouting(tx, id); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 2. Delete all tasks in this workspace, and the notes only they were
 	//    handed with.
-	if err := tx.Where("workspace_id = ?", id).Delete(&model.Task{}).Error; err != nil {
-		return err
+	var tasks []model.Task
+	if err := tx.Clauses(taskFiles).Where("workspace_id = ?", id).Delete(&tasks).Error; err != nil {
+		return nil, err
+	}
+	// A schedule's run made while the delete above waited for its schedule's
+	// row was not in what it saw, nor any other task made meanwhile. With the
+	// schedules gone no other run is made.
+	var late []int64
+	if err := tx.Model(&model.Task{}).Where("workspace_id = ?", id).Pluck("id", &late).Error; err != nil {
+		return nil, err
+	}
+	if len(late) > 0 {
+		var said []model.Message
+		if err := tx.Clauses(messageFiles).Where("task_id IN ?", late).Delete(&said).Error; err != nil {
+			return nil, err
+		}
+		messages = append(messages, said...)
+		for _, m := range []any{&model.ToolCall{}, &model.SlackTaskThread{}, &model.TaskStateTransition{}, &model.PanoDocTask{}} {
+			if err := tx.Where("task_id IN ?", late).Delete(m).Error; err != nil {
+				return nil, err
+			}
+		}
+		for _, m := range []any{&model.TaskPlan{}, &model.TaskAgentSession{}} {
+			if err := tx.Where("id IN ?", late).Delete(m).Error; err != nil {
+				return nil, err
+			}
+		}
+		if err := runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, late) }); err != nil {
+			return nil, err
+		}
+		var runs []model.Task
+		if err := tx.Clauses(taskFiles).Where("id IN ?", late).Delete(&runs).Error; err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, runs...)
 	}
 	if err := deleteUnusedAgentNotes(tx, userID); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 3. Delete the workspace itself, revoking a supervisor's launch tokens.
 	if err := revokeSupervisorID(tx, id, userID); err != nil {
-		return err
+		return nil, err
 	}
 	res := tx.Where("id = ? AND user_id = ?", id, userID).Delete(&model.Workspace{})
 	if res.Error != nil {
-		return res.Error
+		return nil, res.Error
 	}
 	if res.RowsAffected == 0 {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
 	// 4. After the workspace's row, whose lock an add-on's rows may wait on.
-	return runHooks(hooks.workspaceDeleted, func(f func(*gorm.DB, int64) error) error { return f(tx, id) })
+	if err := runHooks(hooks.workspaceDeleted, func(f func(*gorm.DB, int64) error) error { return f(tx, id) }); err != nil {
+		return nil, err
+	}
+	return namedFiles(tasks, messages), nil
 }
 
 // revokeSupervisorID records, inside tx, that id is about to name no workspace
@@ -1694,54 +1753,66 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 // The Slack thread mapping carries no such constraint, so it cannot block the
 // delete — it is cleared anyway, because a row keyed by a task id that no
 // longer exists is never going to be read again.
-func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) error {
-	return r.change(ctx, func(tx *gorm.DB) error { return deleteTask(tx, workspaceID, taskID, userID) })
+//
+// It answers the files the task and its messages named.
+func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) ([]model.TaskAttachment, error) {
+	var files []model.TaskAttachment
+	err := r.change(ctx, func(tx *gorm.DB) (err error) {
+		files, err = deleteTask(tx, workspaceID, taskID, userID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
 }
 
-func deleteTask(tx *gorm.DB, workspaceID, taskID, userID int64) error {
+func deleteTask(tx *gorm.DB, workspaceID, taskID, userID int64) ([]model.TaskAttachment, error) {
 	// 0. What an add-on keeps on it goes first.
 	if err := runHooks(hooks.taskDeleting, func(f func(*gorm.DB, *gorm.DB, int64, time.Time) error) error {
 		return f(tx, tx.Model(&model.Task{}).Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID), userID, time.Now().UTC())
 	}); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 1. Delete everything that references this task
-	if err := tx.Where("task_id = ?", taskID).Delete(&model.Message{}).Error; err != nil {
-		return err
+	var messages []model.Message
+	if err := tx.Clauses(messageFiles).Where("task_id = ?", taskID).Delete(&messages).Error; err != nil {
+		return nil, err
 	}
 	if err := tx.Where("task_id = ?", taskID).Delete(&model.ToolCall{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("id = ?", taskID).Delete(&model.TaskPlan{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("id = ?", taskID).Delete(&model.TaskAgentSession{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("task_id = ?", taskID).Delete(&model.SlackTaskThread{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("task_id = ?", taskID).Delete(&model.TaskStateTransition{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Where("task_id = ?", taskID).Delete(&model.PanoDocTask{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, []int64{taskID}) }); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 2. Delete the task
-	res := tx.Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID).
-		Delete(&model.Task{})
+	var tasks []model.Task
+	res := tx.Clauses(taskFiles).Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID).
+		Delete(&tasks)
 	if res.Error != nil {
-		return res.Error
+		return nil, res.Error
 	}
 	if res.RowsAffected == 0 {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
-	return nil
+	return namedFiles(tasks, messages), nil
 }
 
 // CreateMessage writes a message, put down to the workspace whose agent the
@@ -2262,14 +2333,6 @@ func (r *repository) SystemCheckTaskExists(ctx context.Context, workspaceID, par
 	return count > 0, err
 }
 
-// CountRuns counts the account's runs of the schedule parentID, in whichever
-// workspace each is now.
-func (r *repository) CountRuns(ctx context.Context, parentID, userID int64) (int64, error) {
-	var count int64
-	err := r.conn(ctx).Model(&model.Task{}).Where("parent_id = ? AND user_id = ?", parentID, userID).Count(&count).Error
-	return count, err
-}
-
 func (r *repository) CheckTaskOwner(ctx context.Context, taskID, userID int64) error {
 	var count int64
 	err := r.conn(ctx).Model(&model.Task{}).Where("id = ? AND user_id = ?", taskID, userID).Count(&count).Error
@@ -2291,9 +2354,22 @@ func (r *repository) SystemCreateCronRun(ctx context.Context, t model.Task) (boo
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}
+		// The schedule is held while its run is made: its deletion waits, then
+		// sees the run among those naming its files. One deleted, or no longer
+		// scheduled, has no run. Read after the insert: a SQLite transaction
+		// that reads before it writes is refused while another writes.
+		var parent model.Task
+		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id").
+			Where("id = ? AND status = ?", t.ParentID, "cron").Take(&parent).Error; err != nil {
+			return err
+		}
 		created = true
 		return recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status))
 	})
+	// Not found is the schedule's: the run was taken back with the insert.
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
 	return created && err == nil, err
 }
 

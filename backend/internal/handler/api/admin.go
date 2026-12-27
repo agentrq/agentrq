@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
@@ -231,16 +232,20 @@ func (h *handler) adminSession(c fiber.Ctx) (int64, error) {
 	if h.rootToken == "" {
 		return 0, nil
 	}
+	verified := func(token string) (claims adminClaims, err error) {
+		_, err = jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) { return h.adminKey(), nil },
+			jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+			jwt.WithAudience(_adminAudience),
+			jwt.WithExpirationRequired(),
+		)
+		return claims, err
+	}
 	token, ok := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
 	if !ok {
-		token = c.Cookies(_adminCookie)
+		token = auth.OwnCookie(cookieValues(c, _adminCookie), verified)
 	}
-	var claims adminClaims
-	if _, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) { return h.adminKey(), nil },
-		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
-		jwt.WithAudience(_adminAudience),
-		jwt.WithExpirationRequired(),
-	); err != nil {
+	claims, err := verified(token)
+	if err != nil {
 		return 0, nil
 	}
 	id := monoflake.IDFromBase62(claims.Subject).Int64()

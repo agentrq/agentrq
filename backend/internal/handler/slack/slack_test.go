@@ -333,7 +333,7 @@ func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 		"type":"block_actions",
 		"user":{"id":"U1","username":"ada"},
 		"channel":{"id":"C1"},
-		"message":{"ts":"111.222"},
+		"message":{"ts":"111.222","thread_ts":"100.000"},
 		"actions":[
 			{"action_id":"task_respond:W:T:allow"},
 			{"action_id":"task_permission:W:T:R:deny","value":"card"},
@@ -345,7 +345,7 @@ func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 	}
 
 	approval := receive(t, f.ctrl.approvals)
-	want := slackctrl.SlackBlockAction{ActionID: "task_respond:W:T:allow", ChannelID: "C1", MessageTS: "111.222", UserID: "U1", UserName: "ada", Teams: []string{"", ""}}
+	want := slackctrl.SlackBlockAction{ActionID: "task_respond:W:T:allow", ChannelID: "C1", MessageTS: "111.222", ThreadTS: "100.000", UserID: "U1", UserName: "ada", Teams: []string{"", ""}}
 	if !reflect.DeepEqual(approval, want) {
 		t.Errorf("approval = %+v, want %+v", approval, want)
 	}

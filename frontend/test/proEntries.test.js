@@ -33,10 +33,10 @@ describe('whether an entry shows', () => {
 })
 
 describe('the mail link', () => {
-  it('asks hi@agentrq.com about Pro, for the entry\'s feature', () => {
+  it('asks license@agentrq.com about Pro, for the entry\'s feature', () => {
     const url = new URL(proMailto(PROJECTS_ENTRY))
     expect(url.protocol).toBe('mailto:')
-    expect(url.pathname).toBe('hi@agentrq.com')
+    expect(url.pathname).toBe('license@agentrq.com')
     expect(url.searchParams.get('subject')).toBe('AgentRQ Pro: projects')
     expect(url.searchParams.get('body')).toContain('Please tell us about AgentRQ Pro.')
     expect(new URL(proMailto(TEAMS_ENTRY)).searchParams.get('subject')).toBe('AgentRQ Pro: teams and projects')

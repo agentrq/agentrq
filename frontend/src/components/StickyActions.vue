@@ -5,9 +5,10 @@
 -->
 
 <template>
-  <!-- Bleeds over its card's padding, so the bar is the card's whole bottom edge. -->
+  <!-- Bleeds over its card's padding, so the bar is the card's whole bottom edge; a pixel past it, or on a
+       screen scaled to 150% a row of the text under it shows below. -->
   <div data-test="sticky-actions"
-    class="sticky bottom-0 z-10 mt-auto -mx-4 -mb-4 sm:-mx-8 sm:-mb-8 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-end gap-2 border-t border-gray-100 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-sm rounded-b-sm">
+    class="sticky -bottom-px z-10 mt-auto -mx-4 -mb-4 sm:-mx-8 sm:-mb-8 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-end gap-2 border-t border-gray-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 rounded-b-sm">
     <slot />
   </div>
 </template>

@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 )
 
 // Reasons a model cannot be selected, so the handler can say which it was
@@ -70,7 +71,7 @@ func (ps *WorkspaceServer) HandleAgentModels(ctx context.Context, sessionID stri
 	ps.agentModelsMu.Unlock()
 
 	zlog.Debug().
-		Str("session_id", sessionID).
+		Str("session_id", svclog.Mark(sessionID)).
 		Int("models", len(p.Models)).
 		Str("current_model", snapshot.CurrentModel).
 		Bool("changed", changed).
@@ -297,7 +298,7 @@ func (ps *WorkspaceServer) SetAgentModel(ctx context.Context, agent, modelID str
 	// agent may have refused.
 	zlog.Info().
 		Int64("workspace_id", ps.workspaceID).
-		Str("session_id", sessID).
+		Str("session_id", svclog.Mark(sessID)).
 		Str("model_id", modelID).
 		Msg("asked the connected agent to switch model")
 	return nil

@@ -480,13 +480,36 @@ func (h *handler) clearSession(c fiber.Ctx) {
 }
 
 // anotherSitesForm reports whether another site's page posted to a refresh or
-// to /logout: it carries neither cookie, and answering it by removing them would
-// sign the person out. Their own request may carry none either, as the refresh
-// cookie is not sent to /logout, but the app's names itself with a header no
-// other site can send.
+// to /logout: it carries neither cookie of this server, and answering it by
+// removing them would sign the person out. Their own request may carry none
+// either, as the refresh cookie is not sent to /logout, but the app's names
+// itself with a header no other site can send.
 func (h *handler) anotherSitesForm(c fiber.Ctx) bool {
-	return c.Cookies(_accessCookie) == "" && c.Cookies(_refreshCookie) == "" &&
-		c.Get(fiber.HeaderXRequestedWith) == "" && h.fromAnotherSite(c)
+	if c.Get(fiber.HeaderXRequestedWith) != "" || !h.fromAnotherSite(c) {
+		return false
+	}
+	// Checked even when alone: a server on a parent domain is another site too.
+	if token := h.accessToken(c); token != "" {
+		if _, err := auth.NewAuthenticator(h.tokenSvc).Authenticate(c.Context(), token); err == nil {
+			return false
+		}
+	}
+	if token := h.refreshToken(c); token != "" {
+		if _, err := h.tokenSvc.ValidateRefreshToken(token); err == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// accessToken is the session token of the `at` cookie, "" with none.
+func (h *handler) accessToken(c fiber.Ctx) string {
+	return auth.SessionCookie(h.tokenSvc, cookieValues(c, _accessCookie))
+}
+
+// refreshToken is the token of the `rt` cookie, "" with none.
+func (h *handler) refreshToken(c fiber.Ctx) string {
+	return auth.OwnCookie(cookieValues(c, _refreshCookie), func(token string) (*auth.Claims, error) { return h.tokenSvc.ValidateRefreshToken(token) })
 }
 
 // refreshSession answers the web app's refresh of its session.
@@ -513,7 +536,7 @@ func (h *handler) refreshSession() fiber.Handler {
 // Both cookies are reissued, so a session in regular use never reaches the idle
 // limit while one that is genuinely abandoned still expires.
 func (h *handler) renewSession(c fiber.Ctx) error {
-	claims, err := h.tokenSvc.ValidateRefreshToken(c.Cookies(_refreshCookie))
+	claims, err := h.tokenSvc.ValidateRefreshToken(h.refreshToken(c))
 	if err != nil || claims == nil {
 		// Missing or expired is the ordinary end of a session, not a fault.
 		// Clearing both cookies stops the client retrying with a credential
@@ -658,7 +681,7 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 func (h *handler) authMiddleware() fiber.Handler {
 	authn := auth.AuthenticatorOr(h.authn, h.tokenSvc)
 	return func(c fiber.Ctx) error {
-		tokenStr := c.Cookies("at")
+		tokenStr := h.accessToken(c)
 		if tokenStr == "" {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
 		}
