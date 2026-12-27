@@ -92,7 +92,7 @@ const (
 		"list: every machine's id, name, OS, agentrqd version, whether it is enabled and online, and the agents on it with their workspaces and state. " +
 		"createEnrolmentCode: a one-time code a human uses to enrol a new machine; it is shown once and expires shortly, so hand it on at once (the agentrq://guides/agentrqd-setup resource has the steps). " +
 		"launchAgent (workspaceId, machineId from list, kind claude-code or acp-gateway, optional model and effort): starts an agent, which connects a few seconds later and picks up its tasks; refused while the workspace already has an agent or has no working directory, or when the machine is disabled, offline or runs an agentrqd too old for what was asked. " +
-		"stopAgent (workspaceId): stops that workspace's agent at once, ending whatever it is in the middle of."
+		"stopAgent (workspaceId): stops that workspace's agent at once, ending whatever it is in the middle of. An error means it may still be running."
 	helpToolDescription = "How to call this server's tools. Every tool here takes an action and its payload: call help when you do not know an action's fields. Read-only. " +
 		"With no action, every tool and its actions; with action set to a tool, like task, its actions; with tool.action, like task.create, that action's payload and an example."
 )

@@ -157,8 +157,9 @@ func init() {
     back a sealed value you read: seal it again, or leave the column out of the
     save.
   - `HTTPClient`, for URLs an account chose: it never reaches the server's own
-    machine (loopback or its own addresses) or link-local, nor a private
-    network unless allowed, and follows no redirect. Make one and reuse it.
+    machine (loopback or its own addresses), link-local or a cloud's metadata
+    service, nor a private network unless allowed, and follows no redirect.
+    Make one and reuse it.
   - `DataDir`, a folder of the add-on's own that outlives a restart.
   - `Files`, a file store of the add-on's own when its `FilesLike` names one of
     the server's kinds of files (`artifacts`, `skills`, `pano` or `hooks`). It

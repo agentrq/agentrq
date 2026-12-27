@@ -60,7 +60,8 @@ const (
 
 // New registers the Slack webhook routes on the provided mux.
 //
-//	POST /slack/events       — Slack Events API (app_mention, url_verification)
+//	POST /slack/events       — Slack Events API (app_mention, app_uninstalled,
+//	                            tokens_revoked, url_verification)
 //	POST /slack/interactions — Slack Block Kit Interactive Components (button clicks)
 //	GET  /slack/oauth/callback — Slack OAuth v2 callback redirect
 //	POST /slack/commands     — Slack Slash Commands (e.g. /t)
