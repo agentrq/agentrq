@@ -741,6 +741,48 @@
     "agent": "",
     "whole": true
    }
+  },
+  {
+   "name": "a command that is a part of a word in the description",
+   "tool": "Bash",
+   "description": "Validate customer records",
+   "preview": "{\"command\": \"id\\n\", \"description\": \"Validate customer records\"}",
+   "want": {
+    "tool": "Bash",
+    "label": "Command",
+    "main": "id\n",
+    "args": "",
+    "agent": "Validate customer records",
+    "whole": true
+   }
+  },
+  {
+   "name": "a no-break space at the end is part of what runs",
+   "tool": "Run",
+   "description": "",
+   "preview": "\n cat report\u00a0\n",
+   "want": {
+    "tool": "Run",
+    "label": "Input",
+    "main": "cat report⟨U+00A0⟩",
+    "args": "",
+    "agent": "",
+    "whole": true
+   }
+  },
+  {
+   "name": "words that hold the command of several lines stay an argument",
+   "tool": "shell",
+   "description": "shell · ls\nrm -rf x",
+   "preview": "{\"command\": \"ls\\nrm -rf x\", \"description\": \"shell · ls\\nrm -rf x\"}",
+   "want": {
+    "tool": "shell",
+    "label": "Command",
+    "main": "ls\nrm -rf x",
+    "args": "description: \"shell · ls\\nrm -rf x\"",
+    "agent": "",
+    "whole": true
+   }
   }
  ],
  "cuts": [

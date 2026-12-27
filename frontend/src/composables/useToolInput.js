@@ -43,6 +43,20 @@ function shorten(text, most) {
   return all.length > most ? { text: `${all.slice(0, most).join('')}…`, whole: false } : { text, whole: true };
 }
 
+// Only what a shell takes as blank is cut off: String.trim would also take a
+// no-break space, which at the end of a file name is a part of it.
+const BLANKS = ' \t\r\n';
+function trimmed(text) {
+  let from = 0;
+  let to = text.length;
+  while (from < to && BLANKS.includes(text[from])) from += 1;
+  while (to > from && BLANKS.includes(text[to - 1])) to -= 1;
+  return text.slice(from, to);
+}
+
+// Whether words hold a command of several lines, joined into one.
+const holds = (words, ran) => trimmed(ran).includes('\n') && words.includes(oneLine(ran));
+
 function isJSON(text) {
   try {
     JSON.parse(text);
@@ -95,7 +109,7 @@ const mainField = (args) => MAIN_FIELDS.find(([key]) => textOf(args, key));
  * it, so that it can be pasted, else all that it sent.
  */
 export function copyOfInput(preview) {
-  const args = isJSON(preview) ? members(preview) : null;
+  const args = isJSON(preview) ? members(trimmed(preview)) : null;
   const [key] = (args && mainField(args)) ?? [];
   return key ? textOf(args, key) : preview;
 }
@@ -111,7 +125,7 @@ export function readToolInput(metadata) {
   const md = metadata ?? {};
   const name = oneLine(md.toolName || md.tool_name || md.tool || '');
   const description = md.description || '';
-  const preview = (md.inputPreview || md.input_preview || md.args || '').trim();
+  const preview = trimmed(md.inputPreview || md.input_preview || md.args || '');
   const tool = shorten(name, MAX_TOOL);
   const valid = isJSON(preview);
   const args = valid ? members(preview) : null;
@@ -135,7 +149,10 @@ export function readToolInput(metadata) {
       Object.assign(input, { label, main: visible(ran) });
     }
     // Shown in full as the agent's words.
-    const repeated = (k) => k === 'description' && text(k) === description && agent !== '' && shorten(agent, MAX_AGENT).whole;
+    // Words that hold the command among others are not shown as words, so here
+    // they stay.
+    const repeated = (k) => k === 'description' && text(k) === description && agent !== '' && shorten(agent, MAX_AGENT).whole
+      && (agent === oneLine(ran) || !holds(agent, ran));
     const others = [...args.keys()].filter((k) => !(label && k === key));
     // The only argument is shown as one too.
     input.args = others.filter((k) => !repeated(k) || (!label && others.length === 1))
@@ -146,8 +163,7 @@ export function readToolInput(metadata) {
   input.whole = input.sent && tool.whole;
   // An agent may give what runs as its words, or in them ("shell · …"): joined
   // into one line, a comment in it would seem to cover what follows.
-  const joined = oneLine(ran);
-  const repeats = agent !== '' && (agent === joined || (ran.includes('\n') && agent.includes(joined)));
+  const repeats = agent !== '' && (agent === oneLine(ran) || holds(agent, ran));
   input.agent = agent === input.main || repeats ? '' : shorten(agent, MAX_AGENT).text;
   return input;
 }

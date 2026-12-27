@@ -105,6 +105,7 @@ func TestGlance(t *testing.T) {
 		"one long line":           {Input{Main: strings.Repeat("é", 11)}, "éééééééééé…"},
 		"a tail far to the right": {Input{Main: "ls" + strings.Repeat(" ", 20) + "; rm x"}, "ls        …"},
 		"arguments alone":         {Input{Args: "a: 1\nb: 2"}, "a: 1 (and 1 more line)"},
+		"right to left words":     {Input{Main: "cp \u05d0 \u05d1"}, "cp \u2068\u05d0\u2069 \u2068\u05d1\u2069"},
 	} {
 		tc.in.Whole = true
 		if got := Glance(tc.in, 10); got != tc.want {

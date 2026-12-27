@@ -443,7 +443,8 @@ const EMOJI = /(\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?(?:\u200D\p{E
 /** A value as its first line and how many follow, so no line reads as part of the one before. */
 export function firstLine(value, len = Infinity) {
   const marked = String(value).replace(/\r\n/g, '\n').split(EMOJI).map((part, i) => (i % 2 ? part : visible(part))).join('');
-  const lines = marked.replace(/^\s*\n|\s+$/g, '').split('\n');
+  // trimEnd, not /\s+$/, which takes time squared on a long run of spaces.
+  const lines = marked.replace(/^\s*\n/, '').trimEnd().split('\n');
   const more = lines.length - 1;
   const first = truncate(lines[0], len);
   return more ? `${first} (and ${more.toLocaleString('en-US')} more line${more > 1 ? 's' : ''})` : first;

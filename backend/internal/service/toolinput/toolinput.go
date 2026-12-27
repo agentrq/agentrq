@@ -59,6 +59,10 @@ var cutJSON = regexp.MustCompile(`^\{\s*("|$)|^(\[(\n\s*)?)+(["{\d]|$)|^"(\\.|[^
 
 var plainKey = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
+// rightToLeft are runs of the letters that are written right to left, as
+// frontend/src/components/CodeText.js has them.
+var rightToLeft = regexp.MustCompile(`[\x{0590}-\x{08FF}\x{FB1D}-\x{FDFF}\x{FE70}-\x{FEFF}\x{10800}-\x{10FFF}\x{1E800}-\x{1EFFF}]+`)
+
 type argument struct {
 	name string
 	raw  json.RawMessage
@@ -75,7 +79,9 @@ func Read(tool, description, preview string) Input {
 	// ran is Main as the agent sent it.
 	var ran string
 	args, isObject := arguments(preview)
-	switch preview = strings.TrimSpace(preview); {
+	// Only what a shell takes as blank is cut off: a no-break space at the end of
+	// a file name is a part of it, and is written out.
+	switch preview = strings.Trim(preview, blanks); {
 	case isObject && len(args) == 0, preview == "", preview == "null":
 		in.Whole = false
 	case !isObject:
@@ -88,11 +94,19 @@ func Read(tool, description, preview string) Input {
 	}
 	// An agent may give what runs as its words, or in them ("shell · …"): joined
 	// into one line, a comment in it would seem to cover what follows.
-	if joined := oneLine(ran); in.Agent == in.Main || in.Agent != "" && (in.Agent == joined || strings.Contains(ran, "\n") && strings.Contains(in.Agent, joined)) {
+	if in.Agent == in.Main || in.Agent != "" && (in.Agent == oneLine(ran) || holds(in.Agent, ran)) {
 		in.Agent = ""
 	}
 	in.Agent, _ = shorten(in.Agent, maxAgent)
 	return in
+}
+
+// blanks are what a shell takes as blank at an end.
+const blanks = " \t\r\n"
+
+// holds reports whether words hold a command of several lines, joined into one.
+func holds(words, ran string) bool {
+	return strings.Contains(strings.Trim(ran, blanks), "\n") && strings.Contains(words, oneLine(ran))
 }
 
 // fill answers what Main shows as it was sent.
@@ -111,7 +125,10 @@ func (in *Input) fill(args []argument, description string) (ran string) {
 		var s string
 		isText := json.Unmarshal(a.raw, &s) == nil && a.raw[0] == '"'
 		// Shown in full as the agent's words.
-		repeated := isText && a.name == "description" && s == description && in.Agent != "" && len([]rune(in.Agent)) <= maxAgent
+		// Words that hold the command among others are not shown as words, so
+		// here they stay.
+		repeated := isText && a.name == "description" && s == description && in.Agent != "" && len([]rune(in.Agent)) <= maxAgent &&
+			(in.Agent == oneLine(ran) || !holds(in.Agent, ran))
 		if i == shown || repeated {
 			continue
 		}
@@ -270,6 +287,9 @@ func Glance(in Input, most int) string {
 		return ""
 	}
 	first, _ := shorten(strings.TrimSpace(lines[0]), most)
+	// Each right to left word alone, or two of them are drawn in each other's
+	// place: "cp a b" reading as "cp b a".
+	first = rightToLeft.ReplaceAllString(first, "\u2068$0\u2069")
 	if more := len(lines) - 1; more > 0 {
 		first += " (and " + counted(more, "more line") + ")"
 	}

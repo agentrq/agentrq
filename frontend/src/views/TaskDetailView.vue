@@ -1396,7 +1396,14 @@ function toolInput(m) {
 // No Allow for what has not been shown: a folded card waits to be opened once.
 // The one place that decides it: answer false here to take the rule out.
 const openedInputs = ref(new Set());
-const notRead = (m) => !openedInputs.value.has(m.id) && !!permMeta(m).inputPreview && foldedOnCard(toolInput(m));
+// Worked out once a card: it reads all of an input, which may be a whole file,
+// and is asked several times at every redraw.
+const folded = new WeakMap();
+function isFolded(m) {
+  if (!folded.has(m.metadata)) folded.set(m.metadata, !!permMeta(m).inputPreview && foldedOnCard(toolInput(m)));
+  return folded.get(m.metadata);
+}
+const notRead = (m) => !openedInputs.value.has(m.id) && isFolded(m);
 
 // Normalizes permission_request metadata: the API now sends camelCase keys,
 // but messages persisted before that change still have snake_case keys.

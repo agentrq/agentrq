@@ -54,6 +54,13 @@ const task = () => ({
   toolCalls: [],
 })
 
+// Counted: it reads all of an input, which may be a whole file.
+const folds = vi.hoisted(() => ({ count: 0 }))
+vi.mock('../src/composables/useToolInput', async (original) => {
+  const real = await original()
+  return { ...real, foldedOnCard: (input) => { folds.count += 1; return real.foldedOnCard(input) } }
+})
+
 const respondToElicitation = vi.fn()
 const sendPermissionVerdict = vi.fn()
 vi.mock('../src/api', () => ({
@@ -320,6 +327,20 @@ describe('what the permission card shows', () => {
     button(el, 'Allow Once').click()
     await settle()
     expect(sendPermissionVerdict).toHaveBeenCalledWith('ws1', 't1', 'r1', 'allow', 'm2')
+  })
+
+  it('works out once a card whether it is folded, however often it is drawn', async () => {
+    card = running(lines(200))
+    const el = await mount()
+    const box = el.querySelector('textarea')
+    const before = folds.count
+    // Each letter typed draws the thread again; the card stays unopened.
+    for (const text of ['a', 'ab', 'abc']) {
+      box.value = text
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+    }
+    expect(folds.count).toBe(before)
   })
 
   it('does not say the command again, joined, as the agent’s words', async () => {
