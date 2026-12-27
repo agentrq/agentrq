@@ -182,6 +182,8 @@ type controller struct {
 	tokenKey string
 	otherKey string
 	baseURL  string
+	// telling are the posts to Slack under way.
+	telling sync.WaitGroup
 	// threads holds, by task id, a channel that closes once the task's thread
 	// is posted, or could not be.
 	threads sync.Map
@@ -1410,7 +1412,8 @@ func (c *controller) Start(ctx context.Context) error {
 	if !c.slack.IsEnabled() {
 		return nil
 	}
-	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD})
+	// A card posted is published, to be counted.
+	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Tells: 1})
 	if err != nil {
 		return fmt.Errorf("failed to subscribe to CRUD topic: %w", err)
 	}
@@ -1418,13 +1421,17 @@ func (c *controller) Start(ctx context.Context) error {
 	zlog.Info().Msg("[slack] started controller background loop")
 
 	go func() {
+		defer func() {
+			c.telling.Wait()
+			res.Done()
+		}()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case msg, ok := <-res.Events:
 				if !ok {
-					zlog.Warn().Msg("[slack] pubsub channel closed")
+					zlog.Info().Msg("[slack] pubsub channel closed")
 					return
 				}
 
@@ -1457,7 +1464,7 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 				posted := make(chan struct{})
 				c.threads.Store(task.ID, posted)
 				// Deferred, so that a panic leaves no message waiting on the thread.
-				recovery.Go("[slack] telling of a task created", func() {
+				c.tell("[slack] telling of a task created", func() {
 					defer close(posted)
 					defer c.threads.Delete(task.ID)
 					c.OnTaskCreated(ctx, task)
@@ -1471,7 +1478,7 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 			w, err := c.repo.SystemGetWorkspace(ctx, event.ResourceID)
 			if err == nil {
 				workspace := c.fromModelWorkspaceToEntity(w)
-				recovery.Go("[slack] telling of a workspace created", func() { c.OnWorkspaceCreated(ctx, workspace) })
+				c.tell("[slack] telling of a workspace created", func() { c.OnWorkspaceCreated(ctx, workspace) })
 			} else {
 				unread(err, "workspace", event.ResourceID)
 			}
@@ -1486,7 +1493,7 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 					task := c.fromModelTaskToEntity(t)
 					// Of a task just created: its thread is still being posted.
 					posted, _ := c.threads.Load(task.ID)
-					recovery.Go("[slack] telling of a message created", func() {
+					c.tell("[slack] telling of a message created", func() {
 						if posted, ok := posted.(chan struct{}); ok {
 							<-posted
 						}
@@ -1505,7 +1512,7 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 				if err == nil {
 					message := c.fromModelMessageToEntity(m)
 					task := c.fromModelTaskToEntity(t)
-					recovery.Go("[slack] telling of a message updated", func() { c.OnMessageUpdated(ctx, message, task) })
+					c.tell("[slack] telling of a message updated", func() { c.OnMessageUpdated(ctx, message, task) })
 				} else {
 					unread(err, "task", m.TaskID)
 				}
@@ -1515,9 +1522,17 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 		}
 	case entity.ResourceSession:
 		if event.Action == entity.ActionSessionAsking {
-			recovery.Go("[slack] telling of an agent asking", func() { c.onAgentAsking(ctx, event.WorkspaceID) })
+			c.tell("[slack] telling of an agent asking", func() { c.onAgentAsking(ctx, event.WorkspaceID) })
 		}
 	}
+}
+
+// tell runs f, which posts to Slack, apart from the event loop.
+func (c *controller) tell(what string, f func()) {
+	c.telling.Go(func() {
+		defer recovery.Log(what)
+		f()
+	})
 }
 
 // unread logs what a failed read kept from Slack. A row that is not there is none: a
