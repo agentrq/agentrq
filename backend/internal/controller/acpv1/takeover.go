@@ -180,7 +180,7 @@ func (e *engineV1) claim(offer control) (*takenTurn, error) {
 	if !ok || kept.SessionID != offer.SessionID {
 		return nil, errOtherTurn
 	}
-	cut, _, err := e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name)
+	cut, err := e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -413,7 +413,7 @@ func (e *engineV1) leavingTurn(cause error) *session {
 // movable reports whether another connection could take the turn over: not
 // once its task is done, blocked or somebody else's, and its end is then ours.
 func (e *engineV1) movable(t agentlink.CutTurn) bool {
-	cut, _, err := e.ws.CutAgentTurns(context.Background(), e.linkID, e.agent.Name)
+	cut, err := e.ws.CutAgentTurns(context.Background(), e.linkID, e.agent.Name)
 	return err != nil || slices.ContainsFunc(cut, func(c agentlink.CutTurn) bool { return c.TaskID == t.TaskID && t.Held(c) })
 }
 

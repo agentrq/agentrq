@@ -226,11 +226,10 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 		a.quiet()
 	})
 
-	t.Run("one that could not be read or counted, or is still held, is looked at again", func(t *testing.T) {
+	t.Run("one that could not be read or counted is looked at again", func(t *testing.T) {
 		for name, c := range map[string]struct{ fail, mend func(r *recorder) }{
-			"not read":                    {func(r *recorder) { r.cutErr = errors.New("database unavailable") }, func(r *recorder) { r.cutErr = nil }},
-			"held by a link that is gone": {func(r *recorder) { r.cutHeld = true }, func(r *recorder) { r.cutHeld = false }},
-			"not counted":                 {func(r *recorder) { r.taken = true }, func(r *recorder) { r.taken = false }},
+			"not read":    {func(r *recorder) { r.cutErr = errors.New("database unavailable") }, func(r *recorder) { r.cutErr = nil }},
+			"not counted": {func(r *recorder) { r.taken = true }, func(r *recorder) { r.taken = false }},
 		} {
 			t.Run(name, func(t *testing.T) {
 				shrink(t, &carryOnLook, 50*time.Millisecond)
@@ -356,4 +355,46 @@ func TestNotesStartTheSame(t *testing.T) {
 			t.Errorf("%q does not start with %q", n, agentlink.NotePrefix)
 		}
 	}
+}
+
+// A killed gateway started again finds its dead connection still holding the
+// cut turn. The turn is carried on once that connection's grace window is over,
+// and is left to its own gateway when it ended any other way.
+func TestCarryOnAfterAnotherLinkIsLost(t *testing.T) {
+	for name, c := range map[string]struct {
+		end     func(old *agent)
+		carried bool
+	}{
+		"killed":       {func(old *agent) { _ = old.ws.Close() }, true},
+		"started over": {func(old *agent) { old.conn().End(errReplaced) }, false},
+		"said goodbye": {func(old *agent) { old.conn().End(errBridgeBye) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shrink(t, &graceWindow, 100*time.Millisecond)
+			rec := &recorder{}
+			old := back(t, rec)
+			held := rec.link(t).ID()
+			rec.read(func() { rec.cut, rec.kept, rec.cutHeldBy, rec.cutAsked = cutOff(42), keptOld(), held, "" })
+			a := old.again()
+			a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+			a.answer(a.expect("session/new"), `{"sessionId":"idle-2"}`)
+			rec.wait(t, func() bool { return rec.cutAsked != "" })
+			a.quiet()
+			c.end(old)
+			rec.wait(t, func() bool { return slices.Contains(rec.detached, held) })
+			if !c.carried {
+				a.quiet()
+				return
+			}
+			a.answer(a.expect("session/resume"), `{}`)
+			a.expectPrompt("old-1", carriesOn)
+		})
+	}
+}
+
+// conn is the server's side of the agent's connection.
+func (a *agent) conn() *connection {
+	a.hub.mu.Lock()
+	defer a.hub.mu.Unlock()
+	return a.hub.byID[a.connID]
 }

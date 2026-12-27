@@ -150,6 +150,7 @@ func NewEngineFactory(d EngineDeps) func(c *connection) engine {
 		e.q = newTurnQueue(e.runTurn, e.askForWork)
 		c.OnFrame(e.peer.receive)
 		c.OnControl(e.onControl)
+		c.OnLost(e.carryOn)
 		return e
 	}
 }
@@ -442,6 +443,11 @@ func (e *engineV1) teardown() {
 		e.ws.DetachAgentLink(context.Background(), e.linkID)
 		for _, taskID := range e.ws.TasksLeftTo(e.linkID) {
 			idle[taskID] = true
+		}
+		if errors.Is(cause, errGraceExpired) {
+			// A killed gateway started again is another connection, which found
+			// this one still holding the cut turns when it looked.
+			e.c.tellLost()
 		}
 		// After the detach, so no new task is offered to the link meanwhile.
 		switch {

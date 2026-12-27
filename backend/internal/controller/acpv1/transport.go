@@ -254,6 +254,7 @@ type connection struct {
 	onFrame   func([]byte)
 	onControl func(control)
 	onState   func(bool)
+	onLost    func()
 }
 
 func newConnection(id string, workspaceID int64, userID string, meta bridgeMeta) *connection {
@@ -310,6 +311,30 @@ func (c *connection) engineStopped() <-chan struct{} {
 func (c *connection) OnFrame(fn func([]byte))    { c.onFrame = fn }
 func (c *connection) OnControl(fn func(control)) { c.onControl = fn }
 func (c *connection) Done() <-chan struct{}      { return c.done }
+
+// OnLost is told when another of the workspace's connections did not come
+// back within its grace window, once its engine has torn down.
+func (c *connection) OnLost(fn func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onLost = fn
+}
+
+// tellLost tells the workspace's other connections that this one did not come
+// back.
+func (c *connection) tellLost() {
+	if c.hub == nil {
+		return
+	}
+	for _, o := range c.hub.others(c) {
+		o.mu.Lock()
+		fn := o.onLost
+		o.mu.Unlock()
+		if fn != nil {
+			recovery.Go("acp: telling of a lost connection", fn)
+		}
+	}
+}
 
 // OnState is told when a socket attaches (true) and when one drops into the
 // grace window (false), in order and from one goroutine. A drop and a resume

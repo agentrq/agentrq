@@ -146,7 +146,7 @@ func TestTaskAgentSession_Failures(t *testing.T) {
 	if _, err := repo.ListCutTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 1); err == nil {
 		t.Error("listing cut turns with no table: no error, want the database's")
 	}
-	if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, 0, time.Now()); err == nil || ok {
+	if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, time.Now(), 0, time.Now()); err == nil || ok {
 		t.Error("counting a carry-on with no table: no error, want the database's")
 	}
 	if err := repo.RaiseTaskAgentCarryOns(ctx, dtTaskID, dtWorkspaceID, dtUserID, 5); err == nil {
@@ -205,7 +205,7 @@ func TestTakeOverAndEndTaskAgentTurn(t *testing.T) {
 			if !take(dtWorkspaceID, dtUserID, at, 0) || take(dtWorkspaceID, dtUserID, at, 0) {
 				t.Fatal("the turn was taken over by nobody, or by two")
 			}
-			if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, 0, time.Now().UTC()); err != nil || ok {
+			if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, at, 0, time.Now().UTC()); err != nil || ok {
 				t.Fatalf("carried on beside its take-over: %v, %v", ok, err)
 			}
 			got, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID)
@@ -409,7 +409,7 @@ func TestTaskAgentCarryOns(t *testing.T) {
 			at := time.Now().UTC().Truncate(time.Millisecond)
 			start := func(userID int64, carryOns int, want bool, why string) {
 				t.Helper()
-				if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, userID, carryOns, at); err != nil || ok != want {
+				if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, userID, at, carryOns, at); err != nil || ok != want {
 					t.Fatalf("%s: %v, %v; want %v", why, ok, err, want)
 				}
 			}
@@ -439,6 +439,9 @@ func TestTaskAgentCarryOns(t *testing.T) {
 				t.Fatal(err)
 			}
 			start(dtUserID+1, 0, false, "another user's task")
+			if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, at.Add(-time.Second), 0, at); err != nil || ok {
+				t.Fatalf("an earlier turn's carry-on ran on the new one: %v, %v", ok, err)
+			}
 			start(dtUserID, 0, true, "the first carry-on")
 			start(dtUserID, 0, false, "a second caller that read the same count")
 			count(1)

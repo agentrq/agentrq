@@ -593,14 +593,13 @@ func (e *engineV1) markTurn(s *session, t agentlink.CutTurn) {
 // before it could end, and that no other link is running. Nothing is posted in
 // the chat. The mark stays until the carrying on ends, so one cut off too, by a
 // second server move say, is handed back again. One cut off too often waits
-// first (carryOnWaits). It looks again until none is marked any more: one held
-// by a link that is gone becomes free only when its grace window ends.
+// first (carryOnWaits). It looks again until none is marked any more.
 func (e *engineV1) carryOn() {
 	if !e.keepsSessions() {
 		return
 	}
-	cut, held, err := e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name)
-	if err == nil && len(cut) == 0 && !held {
+	cut, err := e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name)
+	if err == nil && len(cut) == 0 {
 		return
 	}
 	next := e.lim.carryOnLook
