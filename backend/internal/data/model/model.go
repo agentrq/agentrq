@@ -65,6 +65,9 @@ type (
 		ToolCalls   []ToolCall `gorm:"foreignKey:TaskID"`
 		// ToolCallCount counts every tool call when ToolCalls holds only the latest.
 		ToolCallCount int64 `gorm:"-"`
+		// ClosedCards are the permission cards that the write returning this
+		// task closed, as it completed or rejected the task. Not stored.
+		ClosedCards []int64 `gorm:"-"`
 
 		CronSchedule string `gorm:"type:varchar(64)"`
 		// CronDueAt is, for a schedule, the minute it is next due, in Unix

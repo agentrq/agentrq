@@ -7,6 +7,7 @@ package agenttask
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -303,6 +304,22 @@ func TestSetStatus(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("says which permission cards it closed", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).Return(row, nil)
+		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+			m.ClosedCards = []int64{7, 8}
+			return m, nil
+		})
+		if _, err := e.c.SetStatus(context.Background(), 101, "completed"); err != nil {
+			t.Fatal(err)
+		}
+		want := []entity.CRUDEvent{agentEvent(entity.ActionMessageUpdate, entity.ResourceMessage, 7), agentEvent(entity.ActionMessageUpdate, entity.ResourceMessage, 8)}
+		if got := (*e.events)[len(*e.events)-2:]; !slices.Equal(got, want) {
+			t.Errorf("published %+v, want %+v last", got, want)
+		}
+	})
 
 	t.Run("unchanged", func(t *testing.T) {
 		e := newEnv(t, model.Workspace{})

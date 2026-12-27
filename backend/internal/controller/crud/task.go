@@ -594,9 +594,16 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	msgSender := "human"
 	var changed []string
 	reopened := false
+	// What an approval or a rejection is counted as, once it is made.
+	var decided entity.Action
+	decision := false
 
 	switch req.Action {
 	case "allow", "allow_all":
+		// Said before a temporary refusal, which would ask to try again.
+		if err := stillOpenTask(m.Status); err != nil {
+			return nil, err
+		}
 		// Enforce single ongoing task per workspace
 		uid := monoflake.IDFromBase62(req.UserID).Int64()
 		tasks, err := c.repository.ListTasks(ctx, base.TaskFilter{WorkspaceID: req.WorkspaceID}, uid)
@@ -613,29 +620,18 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		if msgText == "" {
 			msgText = "Human approved this task."
 		}
-		c.emitEvent(ctx, entity.CRUDEvent{
-			Action:       entity.ActionTaskApproveManual,
-			WorkspaceID:  req.WorkspaceID,
-			UserID:       uid,
-			ResourceType: entity.ResourceTask,
-			ResourceID:   req.TaskID,
-			Actor:        entity.ActorHuman,
-		})
+		decision, decided = true, entity.ActionTaskApproveManual
 	case "reject":
+		if err := stillOpenTask(m.Status); err != nil {
+			return nil, err
+		}
 		m.Status = "rejected"
 		changed = append(changed, "Status")
 		createMsg = true
 		if msgText == "" {
 			msgText = "Human rejected this task."
 		}
-		c.emitEvent(ctx, entity.CRUDEvent{
-			Action:       entity.ActionTaskRejectManual,
-			WorkspaceID:  req.WorkspaceID,
-			UserID:       uid,
-			ResourceType: entity.ResourceTask,
-			ResourceID:   req.TaskID,
-			Actor:        entity.ActorHuman,
-		})
+		decision, decided = true, entity.ActionTaskRejectManual
 	case "text":
 		// Just a message, don't necessarily change status unless indicated
 		createMsg = true
@@ -672,10 +668,24 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 
 	m.UpdatedAt = time.Now()
 	var updated model.Task
-	if msg == nil {
+	switch {
+	case msg == nil:
 		updated, err = c.repository.UpdateTask(ctx, m, changed...)
-	} else {
+	case decision:
+		updated, err = c.repository.DecideTask(ctx, *msg, m, changed...)
+	default:
 		updated, err = c.repository.PostMessage(ctx, *msg, m, changed...)
+	}
+	var closed *base.TaskClosedError
+	if errors.As(err, &closed) {
+		unsave()
+		// The same answer, sent twice at once, finds the task closed by itself.
+		if msg.ClientKey != "" {
+			if sent, herr := c.repository.HasMessage(ctx, m.ID, msg.ClientKey); herr == nil && sent {
+				return c.respondedAlready(ctx, req, heard, uid)
+			}
+		}
+		return nil, &entity.TaskClosedError{Status: closed.Status}
 	}
 	if msg != nil && isUniqueConstraintErr(err) {
 		unsave() // refused, so not stored
@@ -691,6 +701,16 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	if err != nil {
 		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)
 		return nil, err
+	}
+	if decision {
+		c.emitEvent(ctx, entity.CRUDEvent{
+			Action:       decided,
+			WorkspaceID:  req.WorkspaceID,
+			UserID:       msg.UserID,
+			ResourceType: entity.ResourceTask,
+			ResourceID:   req.TaskID,
+			Actor:        entity.ActorHuman,
+		})
 	}
 	if msg != nil {
 		c.heardMessage(ctx, heard, *msg)
@@ -711,6 +731,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		ResourceID:   updated.ID,
 		Actor:        entity.ActorHuman,
 	})
+	c.tellClosedCards(ctx, updated)
 
 	// Fetch latest state with messages
 	uid = monoflake.IDFromBase62(req.UserID).Int64()
@@ -719,6 +740,32 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		return &entity.RespondToTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), Reopened: reopened}, nil
 	}
 	return &entity.RespondToTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(latest), Reopened: reopened}, nil
+}
+
+// stillOpenTask refuses an approval or a rejection of a task that is completed
+// or rejected: an old button must not move it. A person reopens one by setting
+// its status, or by replying in an agent's one.
+func stillOpenTask(status string) error {
+	if status == "completed" || status == "rejected" {
+		return &entity.TaskClosedError{Status: status}
+	}
+	return nil
+}
+
+// tellClosedCards announces the permission cards a write of t closed. Never as
+// Slack's own change, which it does not repeat there: their buttons are to go.
+func (c *controller) tellClosedCards(ctx context.Context, t model.Task) {
+	for _, id := range t.ClosedCards {
+		c.emitEvent(ctx, entity.CRUDEvent{
+			Action:       entity.ActionMessageUpdate,
+			WorkspaceID:  t.WorkspaceID,
+			UserID:       t.UserID,
+			ResourceType: entity.ResourceMessage,
+			ResourceID:   id,
+			Actor:        entity.ActorHuman,
+			Origin:       entity.OriginAPI,
+		})
+	}
 }
 
 // respondedAlready is the answer to a message the task already has.
@@ -778,6 +825,7 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 		ResourceID:   updated.ID,
 		Actor:        entity.ActorHuman,
 	})
+	c.tellClosedCards(ctx, updated)
 
 	if updated.Status == "completed" || updated.Status == "done" {
 		c.emitEvent(ctx, entity.CRUDEvent{

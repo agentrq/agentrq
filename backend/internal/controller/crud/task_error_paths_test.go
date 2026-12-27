@@ -193,7 +193,7 @@ func TestRespondToTask_Failures(t *testing.T) {
 		e := newTestController(t)
 		reads(e)
 		e.idgen.EXPECT().NextID().Return(int64(101))
-		e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(model.Task{}, errDBDown)
+		e.repo.EXPECT().DecideTask(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(model.Task{}, errDBDown)
 		_, err := e.controller.RespondToTask(context.Background(), req("reject", ""))
 		wantErrIs(t, "RespondToTask", err, errDBDown)
 	})

@@ -33,6 +33,7 @@ const taskToolDescription = "Hand out, follow and steer the work of every worksp
 
 // respondHelp is what respond does and does not do.
 const respondHelp = "text posts a reply, which sets an agent's blocked, completed or rejected task ongoing. " +
+	"A completed or rejected task takes no allow and no reject: reopen it first, with updateStatus, or with a text where the agent is the assignee. " +
 	"The agent hears of none of these: leave a notstarted task for it to pick up, and use followUp to hand it a message. " +
 	"While a permission request waits on the task, allow and allow_all are refused: " + respondAnswersNone
 

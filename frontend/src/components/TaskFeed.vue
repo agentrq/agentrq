@@ -553,7 +553,9 @@ const handleAction = async (task, action) => {
         await updateTaskAssignee(task.workspaceId, task.id, 'agent');
         notifySuccess('Task assigned to agent');
       } else {
-        await updateTaskStatus(task.workspaceId, task.id, 'rejected');
+        // Not a status change: the server refuses this one for a task closed
+        // since the page last heard of it.
+        await respondToTask(task.workspaceId, task.id, 'reject');
         notifySuccess('Task rejected');
       }
       return;
