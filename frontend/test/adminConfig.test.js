@@ -438,7 +438,7 @@ describe('AdminConfigView', () => {
     expect(size.value, 'kept as typed').toBe('12x')
     expect(errors(), 'not while it is typed').toEqual([])
     await leave(size)
-    expect(errors()).toEqual(['Type a whole number, in digits only.'])
+    expect(errors()).toEqual(['Type a number, such as 5, 0.5 or -1.'])
     await type(size, '12')
     expect(errors()).toEqual([])
     await type(size, '')
@@ -447,7 +447,7 @@ describe('AdminConfigView', () => {
     q(el, 'config-save').click()
     await nextTick()
     expect(document.querySelector('[data-test="config-reason"]')).toBeNull()
-    expect(errors()).toEqual(['Type an address that starts with https:// or http://.', 'Type a whole number, in digits only.'])
+    expect(errors()).toEqual(['Type an address that starts with https:// or http://.', 'Type a number, such as 5, 0.5 or -1.'])
     expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: Public URL, Size')
     expect(document.activeElement).toBe(url)
 
@@ -996,6 +996,68 @@ describe('AdminConfigView', () => {
     await nextTick()
     expect(q(el, 'config-error').textContent.trim()).toBe('SSL, S3: accessKey and secretAccessKey are set together.')
     expect(q(el, 'wrong-fields')).toBeNull()
+  })
+
+  it('says a refusal of one item of a comma separated list at its field, and which item it is', async () => {
+    const auth = { key: 'auth', value: { allowedRedirectDomains: ['a.example', 'b c'], sources: '' } }
+    const refused = (message) => [{ error: { message, code: 422 } }, 422]
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [auth] }, 200]], [`PUT ${CONFIGS}/auth`]: [
+      refused('auth.allowedRedirectDomains[1]: "b c" is not valid: it must be a host name'),
+      refused('auth.allowedRedirectDomains[1]: "b c" is no host name'),
+      refused('auth.allowedRedirectDomains[7]: it must be a host name'),
+    ] })
+    const el = await mount()
+    await openTab(el, 'auth')
+    const domains = q(el, 'config-auth.allowedRedirectDomains')
+    await type(q(el, 'config-auth.sources'), 'x')
+    const said = async () => {
+      q(el, 'config-save').click()
+      await giveReason()
+      await settle()
+      await nextTick()
+      return q(el, 'field-error')?.textContent
+    }
+    expect(await said()).toBe('“b c”: it must be a host name.')
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: Allowed redirect domains')
+    expect(document.activeElement).toBe(domains)
+    q(el, 'wrong-fields').querySelector('a').click()
+    expect(document.activeElement).toBe(domains)
+    expect(await said(), 'one that names it itself').toBe('"b c" is no host name.')
+    expect(await said(), 'one that is not in the list').toBeUndefined()
+    expect(q(el, 'config-error').textContent).toContain('it must be a host name')
+  })
+
+  it('takes a decimal and a minus where nobody says that only whole numbers do', async () => {
+    const future = { key: 'future', value: { rate: 0.5, offset: 3 } }
+    const s3 = { key: 'smtp', value: { port: 25 } }
+    const seen = serve({ [`GET ${CONFIGS}`]: [[{ configurations: [future, s3] }, 200]], [`PUT ${CONFIGS}/future`]: [[future, 200]] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    const port = q(el, 'config-smtp.port')
+    expect(port.inputMode).toBe('numeric')
+    for (const wrong of ['2.5', '-1']) {
+      await type(port, wrong)
+      port.dispatchEvent(new Event('change'))
+      await nextTick()
+      expect(q(el, 'field-error').textContent).toBe('Type a whole number, in digits only.')
+    }
+    q(el, 'config-reset').click()
+    await nextTick()
+    await openTab(el, 'future')
+    const [rate, offset] = ['rate', 'offset'].map((k) => q(el, `config-future.${k}`))
+    expect(rate.hasAttribute('inputmode'), 'a keyboard with a minus').toBe(false)
+    for (const wrong of ['0.', '-', '1e3', '1234567890.1234567']) {
+      await type(rate, wrong)
+      rate.dispatchEvent(new Event('change'))
+      await nextTick()
+      expect(q(el, 'field-error')?.textContent, wrong).toBe('Type a number, such as 5, 0.5 or -1.')
+    }
+    await type(rate, '0.25')
+    await type(offset, '-3')
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    expect(JSON.parse(seen.at(-1).init.body).value).toEqual({ rate: 0.25, offset: -3 })
   })
 
   it('leaves a refusal that names no field of the block at the top alone', async () => {

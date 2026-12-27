@@ -54,7 +54,7 @@
             <div class="relative" :class="isNumber(fields, key) || words(key).short ? 'w-28' : 'min-w-0 flex-1 basis-60 max-w-md'">
               <input :id="f.id" :aria-describedby="[f.describedBy, words(key).unit && `${f.id}-unit`].filter(Boolean).join(' ') || undefined" :aria-invalid="f.invalid || undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(key)"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
-                :inputmode="isNumber(fields, key) ? 'numeric' : undefined" @input="type(key, $event.target.value)" @change="mistakes.leave(fields, key)" @blur="typing = null" spellcheck="false"
+                :inputmode="isNumber(fields, key) && isWhole(words(key)) ? 'numeric' : undefined" @input="type(key, $event.target.value)" @change="mistakes.leave(fields, key)" @blur="typing = null" spellcheck="false"
                 :class="[fieldClass(f.invalid), isSecret(key, fields[key]) && 'pr-10']" class="placeholder:text-quiet!" />
               <SecretRevealButton v-if="isSecret(key, fields[key])" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
                 :revealed="isRevealed(key)" :label="settingWords(key)" @toggle="toggle(key)" />
@@ -145,7 +145,7 @@ import { settingLabel as label, settingWords } from '../utils/settingName'
 import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
 import { fieldClass, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { configWords } from '../utils/adminConfigHelp'
-import { isNumber, typedNumber } from '../utils/configMistakes'
+import { isNumber, isWhole, typedNumber } from '../utils/configMistakes'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
 import { COPIED_MS } from '../composables/useMarkdownLinks'
@@ -471,7 +471,7 @@ const typing = shallowRef(null)
 // A number is typed as text: a number field drops what is none, and changes under the wheel.
 function type(key, text) {
   mistakes.edit(props.fields, key)
-  props.fields[key] = isNumber(props.fields, key) ? typedNumber(props.fields, key, text, Boolean(words(key).empty)) : parse(text, props.fields[key], props.original[key])
+  props.fields[key] = isNumber(props.fields, key) ? typedNumber(props.fields, key, text, words(key)) : parse(text, props.fields[key], props.original[key])
   typing.value = { fields: toRaw(props.fields), key, text, value: toRaw(props.fields[key]) }
 }
 
