@@ -21,6 +21,7 @@ import '@fontsource-variable/inter'
 import App from './App.vue'
 import { BASE_PATH, fetchUser, forgetUser } from './api'
 import { alreadySignedOut, forgetPerson, noteSignedIn, watchOtherTabs } from './composables/useForgetPerson'
+import { reopenStreams } from './useEventBus'
 import { forgetPersonState, onSessionEnded } from './utils/personState'
 import { usePlatformStore } from './stores/platformStore'
 import { firstMachineLanding } from './composables/useFirstMachine'
@@ -242,10 +243,11 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   // Sentry starts once someone is signed in, as only their errors are
   // reported; off, the server answers null and no SDK is loaded.
   let sentryStarted = false
-  // Whatever another person left in this browser goes before a page draws.
+  // Whatever another person left in this browser goes before a page draws. A
+  // stream another tab still holds is of their session, so it is reopened.
   const readUser = async () => {
     const user = await fetchUser()
-    if (user) await noteSignedIn(user)
+    if (user) await noteSignedIn(user, { onOtherPerson: reopenStreams })
     return user
   }
   // Off a signed-out person's page. A public one, or the page still being

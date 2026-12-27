@@ -623,7 +623,7 @@ import { watchOverlays } from './composables/useOverlayOpen'
 import ProfileList from './components/ProfileList.vue'
 import { cacheTaskEvent, cacheToolCallEvent, connectCache, sharedCache } from './composables/useCachedTasks'
 import { forgetCachedTask } from './composables/useCacheStorage'
-import { countUnsent, forgetPerson } from './composables/useForgetPerson'
+import { countUnsent, forgetPerson, signedInHere, signedInLately } from './composables/useForgetPerson'
 import { forgetPersonState, onForgetPerson, personEpoch } from './utils/personState'
 import { cacheUser } from './composables/useLocalCache'
 import { SWEEP_INTERVAL_MS, sweepIfDue, whenIdle } from './composables/useCacheRetention'
@@ -674,9 +674,12 @@ const route = useRoute()
 const router = useRouter()
 const { addToast, notifySuccess, notifyInfo, notifyError, notifyEvent } = useToasts()
 // Public pages — the login, and the operator's admin pages — are drawn without
-// the app around them: there is no signed-in user to build it for.
-// An admin page is known by its address, before it has loaded.
-const isLoginPage = computed(() => route.meta.public === true || onAdminPage(router))
+// the app around them: there is no signed-in user to build it for, and nothing
+// of theirs is asked for.
+// A page is known by its address, before it has loaded: until the first
+// navigation ends the router has no route.
+const isPublicRoute = () => (route.matched.length ? route : router.resolve(router.options.history.location)).meta.public === true
+const isLoginPage = computed(() => isPublicRoute() || onAdminPage(router))
 const panoChatOpen = computed(() => isPanoChatRoute(route))
 const user = ref(null)
 const isUserMenuOpen = ref(false)
@@ -1291,12 +1294,15 @@ watch(
 onMounted(() => {
   themeStore.init()
   loadProfiles()
-  // The operator's pages have no user to load for, and a locked server refuses
-  // a user's calls. Leaving them for the app loads it (below).
-  if (!onAdminPage(router)) {
-    loadUser()
-    loadShell()
-  }
+  // Nothing on a public page. Leaving it for the app loads (below). Somebody
+  // read as signed in here lately still is: their load does not wait to be
+  // told who they are.
+  const beside = !isLoginPage.value && signedInLately()
+  if (beside) loadShell()
+  loadUser({ beside })
+  // A session that ran out with no tab open is seen only by asking, and what
+  // this browser kept of theirs goes with it.
+  if (isPublicRoute() && !onAdminPage(router) && signedInHere()) fetchUser().catch(() => {})
   refreshExtensions()
   // The host disables an extension after three failures, with no navigation
   // involved — so its row and its key would otherwise stay on screen until the
@@ -1351,13 +1357,15 @@ async function logout({ accountGone = false } = {}) {
     if (user.value?.id) offerWebMCPTools()
     return
   }
-  // Every stream still carries this person's session.
-  reopenStreams()
+  stopShell()
   // The server has confirmed: now what the browser keeps of theirs goes.
   await forget()
   try {
     await router.push('/login')
   } finally {
+    // Every stream still carries this person's session. Not before the pages
+    // have left: a stream of theirs would be opened again for nobody.
+    reopenStreams()
     // What their pages held, and what was answered to them meanwhile.
     forgetPersonState({ gone: true })
     await forget()
@@ -1377,6 +1385,7 @@ function confirmLogout() {
 
 // What the shell itself holds for the person, forgotten with the rest.
 const stopForgetting = onForgetPerson(() => {
+  stopShell()
   webmcp?.unregister()
   webmcp = null
   user.value = null
@@ -1398,6 +1407,13 @@ function loadShell() {
   // The launch forms list these; loaded up front so opening one never waits.
   stopAcpRegistry ??= startAcpRegistry()
   connect() // Connect to global event stream
+}
+
+/** Ends what loadShell keeps going: there is nobody to load for. */
+function stopShell() {
+  disconnect()
+  stopAcpRegistry?.()
+  stopAcpRegistry = null
 }
 
 // The page mode on screen (pageModes.js), such as a team's, and the shell
@@ -1424,7 +1440,7 @@ onWebMCPChange(loadWorkspaces)
 
 const { unsubscribe: unsubscribePush } = usePushNotifications()
 
-const loadUser = async () => {
+const loadUser = async ({ beside = false } = {}) => {
   if (isLoginPage.value) return;
   const epoch = personEpoch()
   try {
@@ -1432,10 +1448,14 @@ const loadUser = async () => {
     // Signed out while it was read.
     if (epoch !== personEpoch()) return
     user.value = read
+    // A locked server refuses everything that follows.
+    if (read?.license?.locked) return stopShell()
     // The database is named for the signed-in user, so it cannot be opened
     // before we know who that is. Failing to open one is not an error worth
     // showing: the app reads from the network either way.
     if (user.value?.id) {
+      // Only now that somebody is known to be signed in, and side by side.
+      if (!beside) loadShell()
       partsOn.value.forEach((p) => p.signedIn?.())
       loadTimeFormat()
       // Bare text the add-ons that are on recognise, such as an issue key, links to its page.
@@ -1447,6 +1467,8 @@ const loadUser = async () => {
       if (platformStore.isWeb) offerHomeScreen((message) => addToast(message, 'info', null, 0))
     }
   } catch (err) {
+    // Loaded beside a read that failed: they are sent to the login page.
+    if (!user.value) stopShell()
     console.error('Failed to fetch user:', err)
   }
 }
@@ -1538,7 +1560,6 @@ const SIGN_IN_PATHS = new Set(['/login', '/signup', '/admin/login', ...shellSign
 watch(() => [isLoginPage.value, route.path], ([val], [wasPublic, from]) => {
   if (val || !wasPublic) return
   loadUser()
-  loadShell()
   // Signed in without a reload: the streams opened before carry no session,
   // or the last person's. Every tab's are reopened, so only on a sign-in.
   if (SIGN_IN_PATHS.has(from)) reopenStreams()

@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 import { ANSWER_MS, CHECK_MS, CLAIM_MS, STALL_MS } from '../src/useEventBus'
 
-import { ACCOUNT, FakeEventSource, connectedEvent, flush, tabHarness, termAt, ws } from './fakeTabs'
+import { ACCOUNT, FakeEventSource, channelClass, connectedEvent, flush, tabHarness, termAt, ws } from './fakeTabs'
 
 const tabs = tabHarness(vi)
 const openTab = tabs.openTab
@@ -686,6 +686,24 @@ describe('tabs sharing their streams', () => {
     fresh[0].open()
     await flush()
     expect(bus.isConnected.value).toBe(true)
+  })
+
+  // Signing in on a freshly opened login page: the other tabs' streams still
+  // carry whoever was signed in before.
+  it('asks the leader to reopen from a tab that has not streamed yet', async () => {
+    const a = await openTab()
+    a.bus('w')
+    await flush()
+    const old = FakeEventSource.live(ws('w'))[0]
+    const b = await openTab()
+    Object.defineProperty(navigator, 'locks', { value: tabs.locks.facade(b.owner), configurable: true })
+    vi.stubGlobal('BroadcastChannel', channelClass(tabs.channels, b.owner))
+
+    b.mod.reopenStreams()
+    await flush()
+
+    expect(old.closed).toBe(true)
+    expect(FakeEventSource.live(ws('w'))).toHaveLength(1)
   })
 
   it('reopens nothing in a tab that never streamed', async () => {
