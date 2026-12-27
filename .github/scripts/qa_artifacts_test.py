@@ -51,7 +51,7 @@ class QaArtifacts(unittest.TestCase):
             "0-trace.network": json.dumps({"headers": headers}, separators=(",", ":")),
             "resources/a.json": json.dumps({"webhookSecret": "lin_wh_abcdef", "title": "Login fails"}),
             "resources/b.json": json.dumps({"body": json.dumps({"access_token": "abcdefgh1234"})}),
-            "0-trace.trace": f"goto /cb?code=auth-code-1&state=s7a7e-abcdef fill {ROOT} then lin_wh_abcdef",
+            "resources/c.txt": f"goto /cb?code=auth-code-1&state=s7a7e-abcdef fill {ROOT} then lin_wh_abcdef",
         })
         self.log.write_text(f"GET /mcp?token=mcpToken99 with {ROOT}\n")
         self.assertEqual(self.clean(), [])
@@ -61,6 +61,34 @@ class QaArtifacts(unittest.TestCase):
             self.assertNotIn(token.encode(), everything)
         for kept in (b"text/html", b"Login fails", b"goto /cb?code="):
             self.assertIn(kept, everything)
+
+    def test_a_token_goes_in_every_form_it_is_written_in(self):
+        self.leave("t", {
+            "resources/a.json": json.dumps({"password": "p@ssw0rd-longer", "ticket": "tick,et!123"}),
+            "resources/b.txt": "GET /a?token=ab%2Fcdefghijklmnop%3D (see /b?token=qrstuvwx12) then ab/cdefghijklmnop= and qrstuvwx12, p@ssw0rd-longer, enroll --code 7X4A-XYKR",
+        })
+        self.clean()
+        left = b"".join(self.left("t").values())
+        for token in (b"cdefghijklmnop", b"qrstuvwx12", b"p@ssw0rd", b"tick,et", b"7X4A"):
+            self.assertNotIn(token, left)
+
+    def test_a_token_made_in_the_page_is_found_in_its_field(self):
+        made = ["INPUT", {"type": "text", "data-test": "config-prometheus.token", "__playwright_value_": "made-in-the-page"}]
+        self.leave("t", {"0-trace.trace": snapshot(made)})
+        self.assertEqual(self.clean(), ["t"])
+        self.assertNotIn(b"made-in-the-page", self.left("t")["0-trace.trace"])
+
+    def test_what_is_no_token_stays(self):
+        lines = [json.dumps({"url": "/in?agentrq_hook_token=00000000", "time": 5.841000000000001}), json.dumps({"url": "/in?token=12345678", "time": 7.123456789}),
+                 json.dumps({"clientSecret": "\u2022" * 9, "source": "`/x?token=${encodeURIComponent(t)}`", "range": "U+2C7E-2C7F", "urlWithToken": "https://localhost/mcp"})]
+        self.leave("t", {"0-trace.trace": "\n".join(lines)})
+        self.clean()
+        self.assertEqual(self.left("t")["0-trace.trace"].decode(), "\n".join(lines).replace("token=12345678", "token=[removed]"))
+
+    def test_a_trace_that_no_longer_opens_is_not_uploaded(self):
+        self.leave("t", {"0-trace.trace": '{"url":"/in?token=12345678","n":12345678}'})
+        with self.assertRaises(SystemExit):
+            self.clean()
 
     def test_pictures_stay_while_no_page_shows_a_token(self):
         field = ["INPUT", {"type": "password", "__playwright_value_": ROOT}]
@@ -90,7 +118,7 @@ class QaArtifacts(unittest.TestCase):
         self.assertEqual([f.name for f in self.out.iterdir()], ["server.log"])
 
     def test_nothing_is_left_when_a_token_is(self):
-        self.leave("t", {"0-trace.trace": f"?token={HOOK}"})
+        self.leave("t", {"resources/a.txt": f"?token={HOOK}"})
         with mock.patch.object(qa, "without", lambda data, secrets: data), self.assertRaises(SystemExit):
             self.clean()
         self.assertFalse(self.out.exists())

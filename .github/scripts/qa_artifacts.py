@@ -12,7 +12,7 @@ first, by the names they go under and by their form, and then taken out
 wherever they stand. A picture cannot be searched: a test whose page showed a
 token as text loses its pictures, and keeps the trace's snapshots of the page.
 What was written is searched again at the end, and one token left in it fails
-the run with nothing to upload.
+the run with nothing to upload. A new kind of token must be added to FORMS.
 """
 
 import io
@@ -23,32 +23,42 @@ import shutil
 import sys
 import zipfile
 from pathlib import Path
+from urllib.parse import quote, unquote_to_bytes
 
 GONE = b"[removed]"
 # What the run made up for itself, given to it in the environment.
 RUN_SECRETS = ("QA_ROOT_TOKEN", "AGENTRQ_AUTH_JWT_SECRET", "AGENTRQ_SECRETS_ENCRYPTION_KEY")
 
 VALUE = rb"[\w.~+/=%-]{8,}"
-NAMED = rb"[\w-]*(?:token|secret|password|signature|api[_-]?key)"
+NAMED = rb"[\w.-]*(?:token|secret|password|signature|ticket|(?:api|license|encryption|private|access)[_-]?key)"
 FORMS = [
-    # "webhookSecret":"...", also inside a string of JSON, where the quotes are escaped.
-    re.compile(rb'(?i)\\*"' + NAMED + rb'\\*"\s*:\s*\\*"(' + VALUE + rb")"),
     # ?agentrq_hook_token=... and what a sign-in hands over in a link.
-    re.compile(rb"(?i)(?:[?&]|\\u0026|&amp;|%3F|%26)(?:" + NAMED + rb"|code|state|sig)(?:=|%3D)([\w.~+/-]{8,})"),
+    re.compile(rb"(?i)(?:[?&]|\\u0026|&amp;|%3F|%26)(?:" + NAMED + rb"|code|state|sig)(?:=|%3D)([^&\"'`\\\s<>]{8,})"),
     re.compile(rb"(?i)\bBearer\s+(" + VALUE + rb")"),
     re.compile(rb"(eyJ[\w-]{8,}\.[\w-]+\.[\w-]+)"),
     re.compile(rb"(-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----)", re.S),
+    # A machine's enrolment code, in the server's alphabet for it (controller/machine/credentials.go).
+    re.compile(rb"(?<![\w+-])([2-9A-HJKMNP-TV-Z]{4}-[2-9A-HJKMNP-TV-Z]{4})(?![\w-])"),
 ]
-HEADER = re.compile(rb'(?i)"name":"(cookie|set-cookie|authorization|proxy-authorization|x-[\w-]*(?:token|key))","value":"((?:[^"\\]|\\.)*)"')
+# "webhookSecret":"...", also inside a string of JSON, where the quotes are escaped.
+JSON_VALUE = re.compile(rb'(?i)(\\*)"' + NAMED + rb'\1"\s*:\s*\1"((?:(?!\1")[^\s]){8,2000})\1"')
+HEADER = re.compile(rb'(?i)"name":"(cookie|set-cookie|authorization|proxy-authorization|mcp-session-id|x-[\w-]*(?:token|key))","value":"((?:[^"\\]|\\.)*)"')
 COOKIE = re.compile(rb"(?:^|;\s*)[^=;\s]+=([^;]{8,})")
+FIELD = re.compile(r"(?i)token|secret|password|key")
 PICTURES = (b"\x89PNG", b"\xff\xd8\xff", b"RIFF", b"GIF8", b"%PDF")
 # Packed content cannot be searched either, and no test needs it to be read.
 PACKED = (b"\x1f\x8b", b"PK\x03\x04", b"\x28\xb5\x2f\xfd")
 
 
+def is_secret(value):
+    """Whether a value found where a token stands can be one: not a mask of dots, a test's 00000000, code, or an address."""
+    letters = value.decode(errors="replace").replace("\\u2022", "\u2022")
+    return len(value) >= 8 and len(set(letters)) > 2 and GONE not in value and b"${" not in value and not value.lower().startswith((b"http://", b"https://"))
+
+
 def secrets_in(data):
     """The tokens that stand in data."""
-    found = {m for form in FORMS for m in form.findall(data)}
+    found = {m for form in FORMS for m in form.findall(data)} | {value for _, value in JSON_VALUE.findall(data)}
     for name, value in HEADER.findall(data):
         if name.lower() == b"cookie":
             found.update(COOKIE.findall(value))
@@ -57,7 +67,19 @@ def secrets_in(data):
             found.update(COOKIE.findall(value.split(b";")[0]))
         else:
             found.update(re.findall(VALUE, value))
-    return {f for f in found if GONE not in f}
+    for page in snapshots(data):
+        found.update(v.encode() for v in secret_fields(page))
+    # A token may be written encoded in a link and plain elsewhere, or end before a bracket of the text around it.
+    found = {f for f in found if is_secret(f)}
+    found |= {m[0] for f in found if (m := re.match(VALUE, f))}
+    found |= {unquote_to_bytes(f) for f in found} | {quote(f, safe="").encode() for f in found if len(f) < 2000}
+    return {f for f in found if is_secret(f)}
+
+
+def places(secret):
+    """Where a secret stands. One of digits only is not looked for inside a longer number."""
+    word = re.escape(secret)
+    return re.compile(rb"(?<![\d.])" + word + rb"(?![\d.])" if secret.isdigit() else word)
 
 
 def without(data, secrets):
@@ -65,8 +87,30 @@ def without(data, secrets):
     data = HEADER.sub(lambda m: b'"name":"' + m[1] + b'","value":"' + GONE + b'"', data)
     # The longest first: one may be a part of another.
     for s in sorted(secrets, key=len, reverse=True):
-        data = data.replace(s, GONE)
+        data = places(s).sub(GONE, data)
     return data
+
+
+def holds(data, secrets):
+    return any(places(s).search(data) for s in secrets)
+
+
+def snapshots(trace):
+    """The page snapshots of a trace."""
+    for line in trace.splitlines() if b'"frame-snapshot"' in trace else ():
+        if line.startswith(b'{"type":"frame-snapshot"') or line.startswith(b'{"type": "frame-snapshot"'):
+            yield json.loads(line)["snapshot"]["html"]
+
+
+def secret_fields(node):
+    """What the fields for a token hold: one made in the page may never have been sent."""
+    if isinstance(node, list) and node and isinstance(node[0], str):
+        attrs = node[1] if len(node) > 1 and isinstance(node[1], dict) else {}
+        value = attrs.get("__playwright_value_")
+        if value and (attrs.get("type") == "password" or any(FIELD.search(str(attrs.get(k, ""))) for k in ("data-test", "name", "id"))):
+            yield str(value)
+        for child in node[2:]:
+            yield from secret_fields(child)
 
 
 def texts(node):
@@ -85,12 +129,20 @@ def texts(node):
 
 def draws(trace, secrets):
     """Whether a page of this trace showed one of the secrets."""
-    for line in trace.splitlines():
-        if b'"frame-snapshot"' in line:
-            seen = "".join(texts(json.loads(line)["snapshot"]["html"])).encode()
-            if any(s in seen for s in secrets):
-                return True
-    return False
+    return any(holds("".join(texts(page)).encode(), secrets) for page in snapshots(trace))
+
+
+def reads(trace):
+    """Whether a cleaned trace still opens: each of its lines is JSON."""
+    with zipfile.ZipFile(io.BytesIO(trace)) as z:
+        for name in z.namelist():
+            if name.endswith((".trace", ".network")):
+                try:
+                    for line in z.read(name).splitlines():
+                        json.loads(line)
+                except ValueError:
+                    return False
+    return True
 
 
 def is_picture(data):
@@ -132,7 +184,7 @@ def clean(results, log, out, known=()):
 
     bare = []
     for test, its in files.items():
-        shown = any(s in f.read_bytes() for f in its if f.suffix == ".md" for s in secrets) or any(
+        shown = any(holds(f.read_bytes(), secrets) for f in its if f.suffix == ".md") or any(
             draws(p, secrets) for f in its if f.suffix == ".zip" for p in parts(f) if not is_picture(p))
         if shown:
             bare.append(test.name)
@@ -141,6 +193,8 @@ def clean(results, log, out, known=()):
             data = f.read_bytes()
             if f.suffix == ".zip":
                 data = clean_trace(data, secrets, pictures=not shown)
+                if not reads(data):
+                    raise SystemExit(f"::error::The trace of {test.name} no longer opens: nothing is uploaded")
             elif f.suffix == ".md":
                 data = without(data, secrets)
             elif shown:
@@ -152,7 +206,7 @@ def clean(results, log, out, known=()):
 
     for f in [f for f in out.rglob("*") if f.is_file()]:
         for part in parts(f):
-            if not is_picture(part) and (secrets_in(part) or any(s in part for s in secrets)):
+            if not is_picture(part) and (secrets_in(part) or holds(part, secrets)):
                 shutil.rmtree(out)
                 raise SystemExit(f"::error::A token is left in {f.relative_to(out)}: nothing is uploaded")
     return bare
