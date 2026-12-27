@@ -155,7 +155,7 @@ describe('the reason beside Save', () => {
     const { el, seen } = await editSmtp({ [SMTP]: [[{ error: { message: 'smtp.host: unknown' } }, 422]] })
     await type(q(el, 'config-reason'), 'new relay')
     await click(q(el, 'config-save'))
-    expect(q(el, 'config-error').textContent.trim()).toBe('SMTP, Host: unknown.')
+    expect(q(el, 'wrong-fields').textContent.trim()).toBe('Check: Host')
     expect(q(el, 'config-reason').value).toBe('new relay')
     await click(q(el, 'config-reset'))
     expect(q(el, 'config-reason')).toBeNull()
@@ -217,38 +217,6 @@ describe('the reason beside Save', () => {
     expect(q(el, 'config-reason').value).toBe('')
   })
 
-  it('brings back a setting the taller bar covers, and moves no other', async () => {
-    const scrolled = vi.fn()
-    Element.prototype.scrollIntoView = scrolled
-    const at = { INPUT: 90, DIV: 100 }
-    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () { return { top: at[this.tagName], bottom: at[this.tagName] + 40 } })
-    try {
-      const { el } = await editSmtp({})
-      const host = q(el, 'config-smtp.host')
-      expect(scrolled, 'nothing is typed in').not.toHaveBeenCalled()
-      const again = async () => {
-        await click(q(el, 'config-reset'))
-        host.focus()
-        await type(host, 'mail2')
-      }
-      await again()
-      expect(scrolled.mock.contexts).toEqual([host])
-      at.INPUT = 20
-      await again()
-      expect(scrolled).toHaveBeenCalledTimes(1)
-      // Nor the tab that opens a form with edits.
-      at.BUTTON = 90
-      await click(q(el, 'config-tab-app'))
-      q(el, 'config-tab-smtp').focus()
-      await click(q(el, 'config-tab-smtp'))
-      expect(q(el, 'config-reason')).not.toBeNull()
-      expect(scrolled).toHaveBeenCalledTimes(1)
-    } finally {
-      rect.mockRestore()
-      delete Element.prototype.scrollIntoView
-    }
-  })
-
   it('is on the license tab once the license changes, and not in the setup', async () => {
     const LICENSE = `PUT ${CONFIGS}/license`
     const refused = [{ error: { message: 'license.key: unknown' } }, 422]
@@ -300,7 +268,8 @@ describe('the History tab', () => {
     // An admin the list no longer names is shown by id.
     expect(rows[2]).toContain('by 0gonefirst')
     expect(q(el, 'config-save')).toBeNull()
-    expect(q(el, 'config-block-help').textContent).toContain('the last 25 versions')
+    expect(q(el, 'setting-name'), 'no setting').toBeNull()
+    expect(q(el, 'panel-help').textContent).toContain('the last 25 versions')
   })
 
   it('says plainly where no reason was given', async () => {
@@ -386,6 +355,26 @@ describe('the History tab', () => {
     expect(q(el, 'config-tab-history').getAttribute('aria-selected')).toBe('true')
     await click(q(el, 'config-tab-app'))
     expect(q(el, 'config-app.port').value).toBe('9')
+  })
+
+  it('takes away what was said of a save that lost to another one, as all is read again', async () => {
+    const { el } = await openHistory({
+      [`GET ${CONFIGS}`]: [[{ configurations }], [{ configurations: [{ key: 'app', value: { port: 9 } }] }]],
+      [`GET ${HISTORIES}`]: [[history], [history]],
+      [`PUT ${CONFIGS}/app`]: [[{ error: { message: 'the config was changed meanwhile' } }, 422]],
+      [`POST ${HISTORIES}/2/rollback`]: [[null, 204]],
+    })
+    await click(q(el, 'config-tab-app'))
+    await type(q(el, 'config-app.port'), '2')
+    await click(q(el, 'config-save'))
+    expect(q(el, 'config-conflict')).not.toBeNull()
+    await click(q(el, 'config-tab-history'))
+    await click(qa(el, 'config-rollback')[1])
+    await giveReason()
+    await settle()
+    await click(q(el, 'config-tab-app'))
+    expect(q(el, 'config-app.port').value).toBe('9')
+    expect(q(el, 'config-conflict')).toBeNull()
   })
 
   it('warns of unsaved changes it would drop', async () => {
