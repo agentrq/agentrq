@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 // recorder is a Workspace that writes down everything the engine asked of it.
 // log keeps the order of the replies and telemetry, as the human reads them.
 type recorder struct {
+	shut      atomic.Bool
 	mu        sync.Mutex
 	links     []agentlink.Link
 	replies   []string // "taskID|text"
@@ -121,6 +123,8 @@ type askedQuestion struct {
 	taskID int64
 	q      agentlink.Question
 }
+
+func (r *recorder) AccountClosed() bool { return r.shut.Load() }
 
 func (r *recorder) AttachAgentLink(l agentlink.Link) {
 	r.mu.Lock()

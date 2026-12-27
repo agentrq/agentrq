@@ -15,7 +15,8 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 vi.mock('../addons/index.js', async () => {
   const { h } = await import('vue')
   const page = { render: () => h('div', { 'data-test': 'billing' }) }
-  return { default: [{ name: 'rooms', pages: [{ path: '/billing', component: page }] }] }
+  const invoices = { render: () => h('div', { 'data-test': 'invoices' }) }
+  return { default: [{ name: 'rooms', pages: [{ path: '/billing', component: page }, { path: '/invoices', component: invoices }] }] }
 })
 
 const USER = { id: 'u1', name: 'Dev', email: 'user@example.com', addons: ['rooms'] }
@@ -139,7 +140,16 @@ const goTo = async (to) => {
   await settle()
 }
 
+// What each app listens for on the window: taken away with it, or one test's
+// app would answer another's events.
+let listening = []
+
 beforeEach(() => {
+  const listen = window.addEventListener.bind(window)
+  vi.spyOn(window, 'addEventListener').mockImplementation((...args) => {
+    listening.push(args)
+    listen(...args)
+  })
   server = { session: true, refreshable: true, user: USER, log: [], override: {} }
   streams = []
   localStorage.clear()
@@ -155,6 +165,7 @@ beforeEach(() => {
 afterEach(() => {
   app?.unmount()
   app = null
+  for (const args of listening.splice(0)) window.removeEventListener(...args)
   document.body.innerHTML = ''
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -227,6 +238,48 @@ describe('a closed account', () => {
     expect(count('workspaces')).toBeGreaterThan(0)
   })
 
+  it('is left on another of the add-on\'s pages when a call there is refused', async () => {
+    await open('/invoices')
+    close()
+    server.user = { ...USER, closed: { ...CLOSED, pages: ['/billing', '/invoices'] } }
+
+    const { fetchWorkspaces } = await import('../src/api')
+    await fetchWorkspaces().catch(() => {})
+    await settle()
+
+    expect(path()).toBe('/invoices')
+    expect(find('invoices')).not.toBeNull()
+  })
+
+  it('is moved on though who is signed in cannot be read just then', async () => {
+    await open('/machines')
+    close()
+    server.override['auth/user'] = () => {
+      delete server.override['auth/user']
+      return Promise.resolve(json(500, {}))
+    }
+
+    const { fetchWorkspaces } = await import('../src/api')
+    await fetchWorkspaces().catch(() => {})
+
+    await vi.waitFor(() => expect(path()).toBe('/billing'))
+  })
+
+  it('is moved on when it is noted as a page is already being opened', async () => {
+    await open('/machines')
+    close()
+    const { noteAccount } = await import('../src/utils/closedAccount')
+    // Past the guard that asks who is signed in.
+    const drop = router.beforeEach(() => {
+      drop()
+      noteAccount(CLOSED)
+    })
+
+    await goTo('/workflows')
+
+    await vi.waitFor(() => expect(path()).toBe('/billing'))
+  })
+
   it('can sign out, and the next person is not closed', async () => {
     close()
     await open('/settings')
@@ -290,10 +343,10 @@ describe('closedAccount', () => {
     expect(await read(new Response('{}', { status: 403 }))).toBe(403)
     expect(lib.closedAccount.value).toBeNull()
 
-    // A refusal names the first page only; the signed-in user names them all.
+    // A refusal names the first page only, and does not take the others away.
     await read(marked(JSON.stringify({ error: { message: 'Closed.', page: '/billing' } })))
     expect(lib.closedAccount.value).toEqual({ message: 'Closed.', pages: ['/billing'] })
-    await read(marked(JSON.stringify({ closed: { message: 'Closed.', pages: ['/billing', '/invoices'] } })))
+    lib.noteAccount({ message: 'Closed.', pages: ['/billing', '/invoices'] })
     await read(marked(JSON.stringify({ error: { message: 'Closed.', page: '/billing' } })))
     expect(lib.closedAccount.value.pages).toEqual(['/billing', '/invoices'])
   })

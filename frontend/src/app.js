@@ -272,10 +272,21 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     }
   })
   watchOtherTabs(leave)
-  // Ahead of the guards, so a refusal met while a page is opened is left to them.
+  // Off a page a closed account cannot use, to the add-on's.
+  const leaveClosed = () => {
+    const page = router.currentRoute.value
+    if (!closedAccount.value || page.meta.public || onAdminPage(router)) return
+    const { pages } = closedAccount.value
+    if (!openWhileClosed(page.path, pages)) router.replace(pages[0])
+  }
+  // Ahead of the guards, so a refusal met while a page is opened is left to
+  // them, and to afterEach for one met past them.
   let opening = false
   router.beforeEach(() => { opening = true })
-  router.afterEach(() => { opening = false })
+  router.afterEach(() => {
+    opening = false
+    leaveClosed()
+  })
   router.beforeEach(createAuthGuard(readUser, () => {
     if (!sentryStarted) {
       sentryStarted = true
@@ -303,12 +314,14 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     if (router.currentRoute.value.path !== LOCKED_PATH && !onAdminPage(router)) router.replace(LOCKED_PATH)
   })
 
-  // The account closed while a page was on screen: the add-on's page, from any
-  // it can no longer use.
-  window.addEventListener(CLOSED_EVENT, ({ detail: { pages } }) => {
-    const page = router.currentRoute.value
-    if (opening || page.meta.public || onAdminPage(router)) return
-    if (!openWhileClosed(page.path, pages)) router.replace(pages[0])
+  // The account closed while a page was on screen.
+  window.addEventListener(CLOSED_EVENT, async () => {
+    if (opening) return
+    // A refusal names one page; the signed-in user names them all.
+    forgetUser()
+    const user = await fetchUser().catch(() => null)
+    if (user) noteAccount(user.closed)
+    leaveClosed()
   })
 
   const pinia = createPinia()

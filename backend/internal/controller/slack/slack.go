@@ -677,9 +677,6 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 			Msg("[slack] ignoring a mention from a slack team the workspace is not linked to")
 		return nil
 	}
-	if c.accountClosed(ws.UserID) {
-		return nil
-	}
 	decryptedToken := ""
 	if link.AccessToken != "" {
 		dec, decErr := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
@@ -688,6 +685,13 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		} else {
 			zlog.Warn().Err(decErr).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] failed to decrypt token in event handler")
 		}
+	}
+
+	if no := c.closedNotice(ws.UserID); no != nil {
+		if _, err := c.slack.PostThreadReply(ctx, decryptedToken, ev.Channel, ev.ThreadTS, slacksvc.BuildSystemMessageBlocks("⚠️ "+no.Message)); err != nil {
+			zlog.Warn().Err(err).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] could not answer a mention")
+		}
+		return nil
 	}
 
 	// Strip the bot mention (<@BOTID>) from the text

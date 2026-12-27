@@ -306,3 +306,25 @@ func TestNoAccountsCloseNobody(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A list that keeps failing is asked for no more often than each retry, though
+// the mark was never taken in, after a few quick tries of a newer one.
+func TestAFailingListIsNotAskedAtEveryMark(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := &addOn{err: errors.New("down"), mark: 7}
+		started(t, a)
+		wait(5 * markEvery)
+		if got := a.read(); got != quickTries {
+			t.Errorf("read %d times before a retry was due", got)
+		}
+		wait(retryEvery)
+		if got := a.read(); got != quickTries+1 {
+			t.Errorf("read %d times after the retry was due", got)
+		}
+		a.set(func(a *addOn) { a.mark = 8 })
+		wait(markEvery)
+		if got := a.read(); got != quickTries+2 {
+			t.Errorf("read %d times after a newer mark", got)
+		}
+	})
+}

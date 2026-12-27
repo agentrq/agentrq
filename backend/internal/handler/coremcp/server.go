@@ -48,7 +48,9 @@ type WorkspaceServer struct {
 	workspaceMCPURL string
 	pubsub          pubsub.Service
 	listeners       *TaskListeners
-	skills          *mcpskill.Set
+	// closing, when set, is setClosed's.
+	closing ClosedAccounts
+	skills  *mcpskill.Set
 	// addOns are the add-ons' parts, and addOnTools their tools as help
 	// lists them.
 	addOns     AddOns

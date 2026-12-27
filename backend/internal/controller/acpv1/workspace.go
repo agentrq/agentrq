@@ -31,6 +31,9 @@ const (
 // is declared here, not shared, so acpv1 depends on no other ACP package and on
 // nothing from MCP.
 type Workspace interface {
+	// AccountClosed is whether the workspace's account is closed, whose agent
+	// is given nothing.
+	AccountClosed() bool
 	AttachAgentLink(link agentlink.Link)
 	DetachAgentLink(ctx context.Context, id string)
 	HandleAgentIdentity(ctx context.Context, sessionID string, p agentlink.IdentityReport)

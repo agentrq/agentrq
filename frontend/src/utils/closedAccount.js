@@ -39,9 +39,8 @@ export function watchForClosed(fetchImpl) {
     const res = await fetchImpl(input, init)
     if (res?.headers?.get(CLOSED_HEADER) !== 'closed') return res
     const body = await res.clone().json().catch(() => null)
-    // The signed-in user names every page; a refusal only the first.
-    if (body?.closed) noteAccount(body.closed)
-    else if (body?.error?.page && !closedAccount.value) noteAccount({ message: body.error.message, pages: [body.error.page] })
+    // A refusal names the first page only; the app reads the signed-in user for the rest.
+    if (body?.error?.page && !closedAccount.value) noteAccount({ message: body.error.message, pages: [body.error.page] })
     return res
   }
 }

@@ -7,6 +7,7 @@ package hook
 import (
 	"context"
 	"errors"
+	"github.com/agentrq/agentrq/backend/audit"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -18,6 +19,9 @@ import (
 // A closed account's hook URL refuses, and what it took before waits as it is
 // until the account is open: queued, or routed and not yet published.
 func TestAClosedAccountsHooksWait(t *testing.T) {
+	// Its refusals are of the same address as other tests'.
+	audit.ResetRefusalLimits()
+	t.Cleanup(audit.ResetRefusalLimits)
 	ctx := context.Background()
 	for name, routed := range map[string]bool{"a queued delivery": false, "a routed one": true} {
 		t.Run(name, func(t *testing.T) {

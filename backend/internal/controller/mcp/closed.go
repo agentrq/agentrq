@@ -47,6 +47,7 @@ func (ps *WorkspaceServer) SetClosed(c Closing, ownerID int64) {
 	}))
 }
 
-func (ps *WorkspaceServer) closedAccount() bool {
+// AccountClosed is whether the workspace's account is closed.
+func (ps *WorkspaceServer) AccountClosed() bool {
 	return ps.accountClosed != nil && ps.accountClosed()
 }

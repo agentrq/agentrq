@@ -792,7 +792,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	// switched agents, and a message for the one that left reaches nobody.
 	// Nothing reaches a closed account's agent: the poller offers what waits
 	// once it is open.
-	if ps.closedAccount() {
+	if ps.AccountClosed() {
 		return
 	}
 	t := ps.routedTask(ctx, taskID)
@@ -1404,7 +1404,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	isArchived := ps.archivedAt != nil
 	ps.metadataMu.RUnlock()
 	// A closed account's tasks are left as they are.
-	if isArchived || ps.closedAccount() {
+	if isArchived || ps.AccountClosed() {
 		return 0
 	}
 

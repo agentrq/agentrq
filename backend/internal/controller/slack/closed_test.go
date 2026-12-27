@@ -47,6 +47,9 @@ func TestAClosedAccountTakesNothingFromSlack(t *testing.T) {
 	if err := f.controller().HandleSlackEvent(ctx, mention("carry on", "1.1")); err != nil {
 		t.Errorf("a mention: %v", err)
 	}
+	if want := []string{"C1/1.1 ⚠️ closed here"}; !slices.Equal(f.slack.replies, want) {
+		t.Errorf("a mention was answered %v", f.slack.replies)
+	}
 
 	ids := monoflake.ID(42).String() + ":" + monoflake.ID(9).String()
 	for _, press := range []struct {

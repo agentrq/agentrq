@@ -39,6 +39,7 @@ import (
 type ClosedAccounts interface {
 	mcpevent.Closing
 	oauthconsent.Closed
+	Watch(ctx context.Context, userID int64) <-chan struct{}
 }
 
 type Params struct {

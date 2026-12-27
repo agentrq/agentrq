@@ -1097,7 +1097,7 @@ func New(cfg Config) (*App, error) {
 			// Workspace 0: a machine belongs to an account, not a workspace,
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
-		}, newRestarter(cfg, crudCtrl, launcher)),
+		}, newRestarter(cfg, crudCtrl, launcher, closed.Closed)),
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
@@ -1280,9 +1280,9 @@ func newLauncher(cfg Config, d hosts.Deployment, c agentlaunch.Crud, agents agen
 }
 
 // newRestarter builds what starts agents again after their secret is replaced.
-func newRestarter(cfg Config, sessions agentlaunch.RestartSessions, l *agentlaunch.Launcher) *agentlaunch.Restarter {
+func newRestarter(cfg Config, sessions agentlaunch.RestartSessions, l *agentlaunch.Launcher, closed func(int64) bool) *agentlaunch.Restarter {
 	return agentlaunch.NewRestarter(agentlaunch.RestarterParams{
-		Config: cfg.AppConfig, Secret: cfg.Auth.MCPJWTSecret, Sessions: sessions, Launch: l.StartAgain,
+		Config: cfg.AppConfig, Secret: cfg.Auth.MCPJWTSecret, Sessions: sessions, Launch: l.StartAgain, Closed: closed,
 		Fingerprint: func(secret string) string {
 			return security.SecretFingerprint(cfg.Auth.SecretsEncryptionKey, secret)
 		},

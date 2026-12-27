@@ -32,6 +32,9 @@ const (
 	readWait = 2 * time.Second
 	// keptFor is how long the last list read holds while none can be.
 	keptFor = 5 * time.Minute
+	// quickTries is how many times a moved mark's list is asked for at once,
+	// before retryEvery.
+	quickTries = 3
 )
 
 // errSlow is a read that did not answer in readWait.
@@ -76,9 +79,11 @@ type Accounts struct {
 	watchers map[int64]map[chan struct{}]struct{}
 
 	// triedAt, failed, slow and mark are the loop's alone.
-	triedAt      time.Time
-	failed, slow bool
-	mark         int64
+	triedAt         time.Time
+	failed, slow    bool
+	mark, triedMark int64
+	// tries counts the reads of triedMark's list.
+	tries int
 }
 
 // New returns the accounts, none of them closed until Start or Changed.
@@ -134,6 +139,7 @@ func (a *Accounts) Watch(ctx context.Context, userID int64) <-chan struct{} {
 	}
 	a.watchers[userID][ch] = struct{}{}
 	context.AfterFunc(ctx, func() {
+		defer recovery.Log("accounts: forgetting a watcher")
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		delete(a.watchers[userID], ch)
@@ -186,13 +192,23 @@ func (a *Accounts) tick(ctx context.Context) {
 	moved := err == nil && mark != a.mark
 
 	since := a.p.Now().Sub(a.triedAt)
-	due := moved || since >= a.p.ReadEvery || (a.failed && since >= a.p.RetryEvery)
+	due := moved || since >= a.p.ReadEvery
+	if a.failed {
+		// A moved mark is worth asking again before RetryEvery, a few times.
+		due = since >= a.p.RetryEvery || (moved && (mark != a.triedMark || a.tries < quickTries))
+	}
 	// An add-on that did not answer is given time: a read it ignores the end
 	// of stays running.
 	if !due || (a.slow && since < a.p.RetryEvery) {
 		return
 	}
 	a.triedAt = a.p.Now()
+	if moved {
+		if mark != a.triedMark {
+			a.triedMark, a.tries = mark, 0
+		}
+		a.tries++
+	}
 	err = a.read(ctx)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("the add-on that closes accounts did not say which are closed")
