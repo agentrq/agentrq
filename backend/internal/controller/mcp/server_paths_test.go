@@ -504,15 +504,15 @@ func (s *toolCallStatuses) update(err error) UpdateToolCallStatusFunc {
 }
 
 // An answer naming a task that is not in the workspace never reaches another
-// task's request. A task that moved away still reaches its own, and its tool
-// call row moves to the decision, even when that row cannot be saved.
-func TestSendVerdict_ReachesTheNamedTasksOwnRequestOnly(t *testing.T) {
+// task's request. A task that moved away has its own refused, whatever was
+// answered, and its tool call row cancelled, even when that row cannot be saved.
+func TestSendVerdict_ReachesNoRequestOfAnotherOrAMovedTask(t *testing.T) {
 	for _, tc := range []struct {
-		behavior, status string
-		err              error
+		behavior string
+		err      error
 	}{
-		{"allow", "allowed", nil},
-		{"deny", "denied", errNotTheRealThing},
+		{"allow", nil},
+		{"deny", errNotTheRealThing},
 	} {
 		t.Run(tc.behavior, func(t *testing.T) {
 			replies := 0
@@ -527,23 +527,23 @@ func TestSendVerdict_ReachesTheNamedTasksOwnRequestOnly(t *testing.T) {
 			statuses := &toolCallStatuses{}
 			ps.updateToolCallStatus = statuses.update(tc.err)
 			var updatedTask int64
-			ps.updateMessageMetadata = func(_ context.Context, taskID, _ int64, _ any) error {
-				updatedTask = taskID
+			ps.updateMessageMetadata = func(_ context.Context, taskID, _ int64, update any) error {
+				if md, _ := update.(map[string]any); len(md) > 0 { // an empty one asks whether the card is there
+					updatedTask = taskID
+				}
 				return nil
 			}
 			fileID(ps, ss.ID(), 42, 701, "req-v").row = 5
 
 			err := ps.SendPermissionVerdict(context.Background(), byID(999, "req-v", tc.behavior))
-			if !errors.Is(err, ErrAnswerElsewhere) || updatedTask != 0 || len(statuses.rows) != 0 {
+			if !errors.Is(err, ErrTaskGone) || updatedTask != 0 || len(statuses.rows) != 0 {
 				t.Fatalf("naming another task returned %v, filed under %d, rows %v", err, updatedTask, statuses.rows)
 			}
-			if err := ps.SendPermissionVerdict(context.Background(), byID(42, "req-v", tc.behavior)); err != nil {
-				t.Fatalf("verdict failed: %v", err)
+			err = ps.SendPermissionVerdict(context.Background(), byID(42, "req-v", tc.behavior))
+			if !errors.Is(err, ErrTaskGone) || updatedTask != 0 {
+				t.Errorf("answering a moved task's request returned %v, filed under %d", err, updatedTask)
 			}
-			if updatedTask != 42 {
-				t.Errorf("the verdict was filed under task %d, want 42", updatedTask)
-			}
-			if want := monoflake.ID(5).String() + "=" + tc.status; !slices.Equal(statuses.rows, []string{want}) {
+			if want := monoflake.ID(5).String() + "=cancelled"; !slices.Equal(statuses.rows, []string{want}) {
 				t.Errorf("tool call rows moved to %v, want %s", statuses.rows, want)
 			}
 		})

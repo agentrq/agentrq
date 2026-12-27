@@ -90,10 +90,11 @@ and gets the answer. Do not look a call up by its id alone, nor wait for its
 lock while holding `callsMu` or `takingMu`. Its card is written before the call
 is forgotten: what the server does not know, it reads from the card. A card another
 server answered or closed wins over what a call still holds (`settleFromCard`).
-A card a restart left with no call on any server here (a moved task leaves its
-call with the old workspace's) is closed, `cancelled` and `expired`, once an
-answer to it comes or the agent asks something new (`closeLeftCards`): pending,
-it would hold `respond` for good. Its tool call row is cancelled with it: the app
+A card a restart left with no call is closed, `cancelled` and `expired`, once
+the agent asks something new (`closeLeftCards`), or, in cluster mode only
+(`SetRouted`), once an answer to it comes: pending, it would hold `respond` for
+good. A server alone never closes on an answer, nor keeps one, a question's too
+(`ErrNotHeld`): another server on the database may hold the request. Its tool call row is cancelled with it: the app
 drops an answered card from the chat, and the row is what stays. `expired` is not
 a status of its own, so that whatever reads the card reads `cancelled`.
 A stream that drops takes nothing more, even while `streamOpened` still runs
@@ -101,6 +102,20 @@ A stream that drops takes nothing more, even while `streamOpened` still runs
 A second GET on a session gets the stream only once the first's client left a
 ping unanswered for 3 s: always refused, Claude Code, back after a network cut,
 gives up and stays deaf; always given, two clients on one id take it in turns.
+**A push that was written is not one that was read**: a write into a dead
+connection succeeds. So a person's message is stored with `waits_for_agent`,
+which only a sign of the agent clears: a ping answered after the push on the same
+stream, a native turn started with it, or a read of it. What still waits is
+handed over when an agent is back. A new path that pushes a person's message
+names it with `agentlink.WithMessages`, or it is given twice; one that pushes
+nothing, as the supervisor's own reply, must not store the mark. A client that
+never answered a ping has what was written, or it is given it for ever.
+It waits for the agent its task names (`awaitsItsAgent`): after a restart
+another may be back first, and a push would give it the task. A permission
+answer is written again likewise (`unheardVerdict`), never once its request id is
+asked again: an old allow would run a new command. Its card is `heldForAgent`
+until the agent has it, so closing the task refuses it as any other; after that,
+or a Stop, the agent is told no (`answerNow`), or it waits at its prompt.
 Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
@@ -121,9 +136,13 @@ for a person who did not answer, and reopens the task. The card's write refuses
 an answer after that (`CheckClosedQuestion`); never decide it by a read, which
 can fail. A site tool's approval is such a question, so a late "allow" would run
 the tool.
-A task not found in the workspace may only have moved: its answer still counts
-while the card can be written. A deleted workspace goes through
+A deleted workspace goes through
 `Manager.Delete`, not `Remove`, which would leave its agent waiting.
+
+**A move cancels what waits, in its write** (`stopWaiting`): permission cards,
+questions and pending tool call rows, `taskClosed: "moved"`. The agent asked
+works in the workspace the task leaves and is told no, so a task not found there
+is never allowed, nor handed an answer (`ErrTaskGone`).
 
 **A bare rejection over REST tells the agent nothing** (`respondToTask`): a
 stale board's Deny would otherwise start a native agent on the rejected task.

@@ -29,6 +29,26 @@ Postgres one, on a fresh database each run.
 
 Run some of the specs by naming them: `npx playwright test escape forks`.
 
+## In CI
+
+The **Browser tests** workflow (`.github/workflows/browser-tests.yml`) runs the
+whole suite on SQLite and on Postgres, side by side, for a pull request or a
+push to `main` that touches the web app, the server or these tests.
+
+- A failed test is tried once more. One that passes only then is listed as
+  **flaky**, and the run is still red: the second try starts in a new
+  workspace, which can hide a real fault.
+- A red run keeps `failed-sqlite` or `failed-postgres` for seven days, at the
+  bottom of its page: each failed test's screenshot and trace, and the
+  server's log. Open a trace with `npx playwright show-trace trace.zip`.
+- Anyone may download those files, so `.github/scripts/qa_artifacts.py` takes
+  the tokens out first. A trace has no film, and a test whose page got or
+  showed a token no screenshot; the trace still shows the page at each step.
+  The script knows a token by its name or its form: add a new kind of token
+  there, with a test.
+- The job's log hides only the tokens the run makes for itself. An error that
+  prints a value may show another one; it opens nothing once the run is over.
+
 ## Add-ons' specs
 
 An add-on's repository runs its specs with this rig: its Playwright config
@@ -54,6 +74,7 @@ server built with the add-on in). The specs import `lib/` from here.
 | `account-settings.spec.js` | The account menu opens Settings. A clock picked there (12h or 24h) is saved, kept after a reload, and used for the times on a task and in the schedule's time fields. An account preset added there is offered in a workspace's new task form. Connections shows GitHub because the run's GitHub App is set up; Profile shows the signed-in name and email, and Export my data downloads a .json.gz holding the workspace and its task; a third export in a day is refused (429) and the page says when the next is allowed. |
 | `launch-shortcuts.spec.js` | The installed app's icon shortcuts: `?shortcut=find-task` opens the task finder and `?shortcut=new-task` asks which workspace, and both drop the query. |
 | `app-badge.spec.js` | The installed app's icon badge counts the tasks waiting on the person, live: one more when a task is blocked, back again when it completes. |
+| `waiting-message.spec.js` | Messages sent while the agent's connection is down say "Not with the agent yet" after ten seconds, without moving the page. Back on its stream, the agent gets them, and the line goes without a reload. |
 | `mcp-sessions.spec.js` | A workspace's MCP session id is a signed token holding only the handshake, and opens nothing without the bearer token. After the backend restarts, a call is 404 until the client reopens its push stream; then the session carries on: calls, the stream, and a task pushed to it. Forged, foreign and deleted ids are 404. The server speaks 2025-11-25 and 2025-06-18, and refuses 2026-07-28 with the versions to fall back to. |
 | `diagrams.spec.js` | A message's ```` ```mermaid ```` diagram and ```` ```math ```` equation are drawn by the web app itself, in sandboxed frames, and a broken equation shows KaTeX's reason above its TeX. The Code switch shows the source, Copy carries it, and Expand opens the drawing wide in a dialog that Escape closes. |
 | `html-preview.spec.js` | An HTML file on a task, or linked from a Pano doc, is shown in a sandboxed preview: it draws and its script runs, but the app, its storage and the network are out of its reach, even by navigating itself. Its in-page links scroll; a link out of it does nothing. It opens in full screen at every size, and one click closes it. A very long file name leaves the buttons on screen. |

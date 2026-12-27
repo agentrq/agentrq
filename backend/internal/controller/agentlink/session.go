@@ -117,6 +117,7 @@ type TakenQuestion struct {
 
 // Message is what a person wrote in a task.
 type Message struct {
+	ID          int64
 	Text        string // with its files listed
 	At          time.Time
 	Attachments []Attachment

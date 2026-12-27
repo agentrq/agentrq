@@ -140,6 +140,17 @@ type Repository interface {
 	// rejected by then.
 	DecideTask(ctx context.Context, m model.Message, t model.Task, columns ...string) (model.Task, error)
 	HasMessage(ctx context.Context, taskID int64, clientKey string) (bool, error)
+	// ListTasksWaitedOn lists the tasks of these workspaces that have a message
+	// waiting for their agent, with only what says where they are.
+	ListTasksWaitedOn(ctx context.Context, workspaceIDs []int64) ([]model.Task, error)
+	// ListWaitingMessages lists a task's messages waiting for its agent,
+	// oldest first.
+	ListWaitingMessages(ctx context.Context, taskID int64) ([]model.Message, error)
+	// AgentHasMessages records that the task's agent has these messages, and
+	// returns how many still waited.
+	AgentHasMessages(ctx context.Context, taskID int64, ids []int64) (int64, error)
+	// DropWaitingMessages has none of the task's messages wait any more.
+	DropWaitingMessages(ctx context.Context, taskID int64) (int64, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error
 	// MergeMessageMetadata changes what a message's metadata holds, with what
@@ -837,6 +848,12 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 		}
 		if err := forkTasksMoved(tx, moved, forkID); err != nil {
 			return err
+		}
+		// Nothing of a moved task waits: the fork's agent is stopped.
+		for _, id := range moved {
+			if _, err := stopWaiting(tx, id); err != nil {
+				return err
+			}
 		}
 
 		// The columns a task move keeps in step (MoveTask, UpdateTask).
@@ -1738,14 +1755,24 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 			if err := taskMoved(tx, res, prev.WorkspaceID); err != nil {
 				return err
 			}
+			if res.ClosedCards, err = stopWaiting(tx, res.ID); err != nil {
+				return err
+			}
+			if len(res.ClosedCards) > 0 {
+				if err := syncNeedsInput(tx, res.ID); err != nil {
+					return err
+				}
+			}
 		}
 		if prev.Status == res.Status {
 			return nil
 		}
 		if isFinished(res.Status) {
-			if res.ClosedCards, err = closeWaitingCards(tx, res.ID, res.Status); err != nil {
+			finished, err := closeWaitingCards(tx, res.ID, res.Status)
+			if err != nil {
 				return err
 			}
+			res.ClosedCards = append(res.ClosedCards, finished...)
 		}
 		from, err := currentTaskState(tx, t.ID, prev.Status)
 		if err != nil {

@@ -792,7 +792,11 @@
                  </div>
                </div>
           <!-- Message actions sit under the message, where the eye lands when it has read it. -->
-          <div class="flex items-center gap-1.5 mt-1 self-end">
+          <div class="relative flex items-center gap-1.5 mt-1 self-end">
+                   <!-- In the buttons' row, so it comes and goes without moving
+                        anything: beside them on a phone, and in their place
+                        until the pointer brings them on a wide page. -->
+                   <span v-if="notWithAgent(m)" data-test="not-with-agent" class="text-[10px] leading-none font-medium whitespace-nowrap text-gray-500 dark:text-zinc-400 @min-[40rem]:absolute @min-[40rem]:right-0 @min-[40rem]:pointer-events-none @min-[40rem]:group-hover:opacity-0 transition-opacity duration-150">Not with the agent yet</span>
                    <!-- MD and copy work on a message not yet sent too; forking
                         from one does not, as there is nothing on the server to fork. -->
                    <div class="flex items-center gap-1 @min-[40rem]:opacity-0 @min-[40rem]:group-hover:opacity-100 transition-opacity duration-150">
@@ -1102,6 +1106,7 @@ import { useViewport } from '../composables/useViewport';
 import { useSpeechToText } from '../composables/useSpeechToText';
 import { usePendingSend } from '../composables/usePendingSend';
 import { useQueuedMessages } from '../composables/useQueuedMessages';
+import { useWaitingMessages } from '../composables/useWaitingMessages';
 import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } from '../composables/useChatScroll';
 import { useEventBus } from '../useEventBus';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -1211,7 +1216,7 @@ const gone = ref(false);
 // Why the task could not be read, when the server has not answered with it yet.
 const failed = ref('');
 const goneCopy = computed(() => mode.value?.copy?.gone
-  || { title: 'Task not found', text: 'This task does not exist, or it was deleted.' });
+  || { title: 'Task not found', text: 'This task does not exist, or it was deleted or moved.' });
 const workspace = computed(() => (inMode.value
   ? modeWorkspace.value
   : workspaceStore.getWorkspace(workspaceId.value) || localWorkspace.value));
@@ -1696,6 +1701,8 @@ watch(agentBusy, (busy) => {
   if (!autoscrollPaused.value) scrollToBottom();
 });
 const busyClockTimer = setInterval(() => { busyClock.value = Date.now(); }, 1000);
+// Not on somebody else's task: that page is not told when the agent has them.
+const { onEvent: givenToAgent, notWithAgent } = useWaitingMessages({ task: () => (inMode.value ? null : task.value), now: () => busyClock.value });
 onUnmounted(() => clearInterval(busyClockTimer));
 // What it is doing, in words: its last three tool calls since the turn began or
 // the agent last spoke, newest at the foot. The trajectory has them all, filterable; this is the glance.
@@ -2141,6 +2148,9 @@ async function load() {
   }
 }
 
+// A task moved to another workspace is opened there under the same id.
+watch(workspaceId, () => { if (gone.value) load(); });
+
 // Automatically reload task when route param changes (important for nested routes)
 watch(() => route.params.taskId, (newTaskId, oldTaskId) => {
   if (newTaskId === oldTaskId) return;
@@ -2176,7 +2186,9 @@ const handleVerdict = async (m, behavior) => {
     markAnswered(requestId, { status: behavior }, m.id);
     notifySuccess("Verdict sent successfully");
   } catch (err) {
-    notifyError('Failed to send verdict: ' + err.message);
+    // The server's own sentence, or "Failed to send verdict" when it gave none.
+    // A TypeError is fetch's own: the server was not reached.
+    notifyError(err instanceof TypeError ? `Failed to send verdict: ${err.message}` : err.message);
   }
 };
 
@@ -2568,8 +2580,16 @@ watch(events, (evts) => {
   const last = pageMode.event(evts[evts.length - 1]);
   if (!last) return;
 
-  // Gone from the team: deleted, and no other event will say so.
-  if (inMode.value && last.type === 'task.deleted' && last.payload?.id === taskId.value) loadModeTask();
+  // Deleted or moved while open, or gone from the team: no other event says so.
+  if (last.type === 'task.deleted' && last.payload?.id === taskId.value) {
+    if (inMode.value) loadModeTask();
+    else {
+      // Forgotten, or a reconnect's 404 would leave it on screen again.
+      task.value = null;
+      answered = null;
+      gone.value = true;
+    }
+  }
 
   if (['task.updated', 'task.created', 'reply.received', 'respond.ack', 'status.updated'].includes(last.type)) {
     if (last.payload && last.payload.id === taskId.value) {
@@ -2580,6 +2600,7 @@ watch(events, (evts) => {
     }
   }
 
+  givenToAgent(last);
   if (last.type === 'taskPlan.updated') applyTaskPlan(last.payload, taskId.value);
 
   // One tool call, never the whole task: see upsertToolCall.
