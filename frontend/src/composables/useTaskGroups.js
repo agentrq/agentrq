@@ -26,22 +26,15 @@
  * no component-test harness.
  */
 
+import { waitsOnPerson } from './useWaiting';
+
 /**
  * Tasks awaiting something from the person, rather than from the agent.
  *
  * @param {Array<object>} tasks
  */
 export function pendingOnHuman(tasks) {
-  return tasks.filter(
-    (t) =>
-      t.status !== 'completed' &&
-      t.status !== 'rejected' &&
-      ((t.status === 'notstarted' && t.assignee === 'human') ||
-        (t.messages &&
-          t.messages.some(
-            (m) => m.metadata?.type === 'permission_request' && m.metadata?.status === 'pending'
-          )))
-  );
+  return tasks.filter(waitsOnPerson);
 }
 
 /**

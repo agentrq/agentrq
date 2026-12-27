@@ -104,6 +104,13 @@ func TestReadTaskLists(t *testing.T) {
 			t.Errorf("%s: tasks %+v, want the one task, awaiting a reply", tc.uri, list.Tasks)
 		}
 	}
+	// Each read judges deadlines at its own time.
+	for i := range got {
+		if got[i].AsOf.IsZero() {
+			t.Errorf("read %d names no time to judge deadlines at", i)
+		}
+		got[i].AsOf = time.Time{}
+	}
 	want := []entity.ListTasksRequest{
 		{WorkspaceID: testWorkspace, UserID: testUserID, PreloadReplyMessages: true, Limit: 50},
 		{CreatedByWorkspaceID: testWorkspace, UserID: testUserID, PreloadReplyMessages: true, Limit: 50},
