@@ -990,3 +990,11 @@ func TestSaveSubscription_LongUserAgentFits(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+// A push shows on a locked phone: nothing the tool is given is in it.
+func TestReplyPayload_PermissionRequestShowsNoInput(t *testing.T) {
+	m := model.Message{Metadata: []byte(`{"type":"permission_request","toolName":"Bash","inputPreview":"{\\"command\\":\\"curl -u me:hunter2 https://x/storage/artifacts/ab\\"}"}`)}
+	if got := replyPayload("", "w", model.Task{ID: 5}, m).Body; strings.Contains(got, "hunter2") || strings.Contains(got, "artifacts") {
+		t.Errorf("the input is in the push: %q", got)
+	}
+}

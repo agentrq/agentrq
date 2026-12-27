@@ -373,14 +373,8 @@
                          </button>
                        </div>
                      </div>
-                     <div v-if="permMeta(m).inputPreview" class="relative">
-                       <pre class="text-[10px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-3 pr-8 rounded-sm overflow-x-auto whitespace-pre-wrap break-all custom-scrollbar">{{ permMeta(m).inputPreview }}</pre>
-                       <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputSent)"
-                               class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
-                         <svg v-if="!copiedMessages.has(m.id + '-payload')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                         <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
-                       </button>
-                     </div>
+                     <ApprovalInput v-if="permMeta(m).inputPreview" :input="toolInput(m)" :copied="copiedMessages.has(m.id + '-payload')"
+                                    @copy="copyMessageText(m.id + '-payload', copyOfInput(permMeta(m).inputSent))" @opened="openedInputs.add(m.id)" />
                      <p v-if="!toolInput(m).sent" data-test="input-missing" class="text-[10px] font-medium text-amber-700 dark:text-amber-500">
                        {{ toolInput(m).main || toolInput(m).args ? 'The agent sent only a part of this. What it will do may be more than what is shown.' : 'The agent did not send what it will do.' }}
                      </p>
@@ -389,12 +383,14 @@
                      <!-- Pending verdict buttons -->
                      <div v-if="!readOnly" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
                         <button @click="handleVerdict(m, 'allow')"
-                                :disabled="!!workspace.archivedAt"
-                                :class="CHAT_PRIMARY_BUTTON">
+                                :disabled="!!workspace.archivedAt || notRead(m)"
+                                :aria-describedby="notRead(m) ? `allow-waits-${m.id}` : undefined"
+                                :class="[CHAT_PRIMARY_BUTTON, DISABLED_BUTTON]">
                           Allow Once
                         </button>
                         <button @click="handleVerdict(m, 'allow_always')"
-                                :disabled="!!workspace.archivedAt"
+                                :disabled="!!workspace.archivedAt || notRead(m)"
+                                :aria-describedby="notRead(m) ? `allow-waits-${m.id}` : undefined"
                                 class="px-3 py-1.5 rounded-sm bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-100 border border-gray-200 dark:border-zinc-700 text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
                           Always Allow
                         </button>
@@ -403,6 +399,7 @@
                                 :class="CHAT_DANGER_BUTTON">
                           Deny
                         </button>
+                        <span v-if="notRead(m)" :id="`allow-waits-${m.id}`" data-test="allow-waits" class="self-center text-[10px] text-gray-500 dark:text-zinc-400">Show all of it to allow.</span>
                      </div>
                    </template>
 
@@ -1126,7 +1123,8 @@ import {
   telemetryText,
 } from '../composables/useAgentTelemetry';
 import { belongsInThread, messagesSince, recentToolCalls } from '../composables/useTrajectory';
-import { readToolInput, visible } from '../composables/useToolInput';
+import { copyOfInput, foldedOnCard, readToolInput, visible } from '../composables/useToolInput';
+import ApprovalInput from '../components/ApprovalInput.vue';
 import { groupTurns, summarize, useActivityShown } from '../composables/useToolActivity';
 import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
 import { agentDisplayName, messageWriter } from '../composables/useAgentPicker';
@@ -1150,7 +1148,7 @@ import { draftEnded, draftReplacedBy, useAgentDraft, withDraft } from '../compos
 import A2uiSurface from '../components/a2ui/A2uiSurface.vue';
 import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
-import { BUTTON_ROW, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
+import { DISABLED_BUTTON, BUTTON_ROW, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
 import DateTimeInput from '../components/DateTimeInput.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import { isCardMetadata } from '../a2ui/surface.js';
@@ -1394,6 +1392,18 @@ function toolInput(m) {
   if (!toolInputs.has(m.metadata)) toolInputs.set(m.metadata, readToolInput(m.metadata));
   return toolInputs.get(m.metadata);
 }
+
+// No Allow for what has not been shown: a folded card waits to be opened once.
+// The one place that decides it: answer false here to take the rule out.
+const openedInputs = ref(new Set());
+// Worked out once a card: it reads all of an input, which may be a whole file,
+// and is asked several times at every redraw.
+const folded = new WeakMap();
+function isFolded(m) {
+  if (!folded.has(m.metadata)) folded.set(m.metadata, !!permMeta(m).inputPreview && foldedOnCard(toolInput(m)));
+  return folded.get(m.metadata);
+}
+const notRead = (m) => !openedInputs.value.has(m.id) && isFolded(m);
 
 // Normalizes permission_request metadata: the API now sends camelCase keys,
 // but messages persisted before that change still have snake_case keys.
