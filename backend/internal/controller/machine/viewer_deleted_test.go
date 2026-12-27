@@ -1,0 +1,40 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package machine
+
+import (
+	"testing"
+	"time"
+)
+
+// A deleted person or account loses the terminals open here, and nobody else
+// does.
+func TestCloseAccountClosesAnOpenTerminal(t *testing.T) {
+	const sessionID = 7
+	for _, deleted := range []int64{3, 4} {
+		srv, relay, _ := viewerServer(t, sessionID)
+		h := srv.Config.Handler.(*ViewerHandler)
+		h.Lookup = fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 4}}
+		ws := dialViewer(t, srv)
+		waitFor(t, func() bool { return relay.Viewers(sessionID) == 1 }, "the viewer never attached")
+
+		relay.CloseAccount(5)
+		time.Sleep(20 * time.Millisecond)
+		if relay.Viewers(sessionID) != 1 {
+			t.Fatal("another account's deletion closed the terminal")
+		}
+
+		relay.CloseAccount(deleted)
+		waitFor(t, func() bool { return relay.Viewers(sessionID) == 0 }, "the terminal stayed attached")
+		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var err error
+		for err == nil {
+			_, _, err = ws.ReadMessage()
+		}
+		if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+			t.Error("the terminal stayed open")
+		}
+	}
+}

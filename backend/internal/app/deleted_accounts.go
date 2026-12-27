@@ -78,14 +78,16 @@ func accountsUnused(stored appconfig.Controller, n int64) {
 }
 
 // closeAccount closes what this instance holds open for a deleted account:
-// its native ACP links, its workspaces' MCP servers, its browsers' sockets
-// and its pages' streams. The links go first, as they work on the servers.
+// its native ACP links, its workspaces' MCP servers, its browsers' sockets,
+// its open terminals and its pages' streams. The links go first, as they work
+// on the servers. The last three also close what a deleted person has open of
+// another account.
 func closeAccount(
 	acp interface {
 		CloseAccount(userID, reason string) int
 	},
 	mcps interface{ RemoveAccount(userID string) int },
-	browsers interface{ CloseAccount(userID int64) },
+	browsers, terminals interface{ CloseAccount(userID int64) },
 	pages interface{ CloseUser(userID string) },
 ) func(userID int64) {
 	return func(userID int64) {
@@ -93,6 +95,7 @@ func closeAccount(
 		acp.CloseAccount(id, "the account was deleted")
 		mcps.RemoveAccount(id)
 		browsers.CloseAccount(userID)
+		terminals.CloseAccount(userID)
 		pages.CloseUser(id)
 	}
 }

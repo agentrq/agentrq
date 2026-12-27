@@ -50,7 +50,7 @@ func TestHubCallDeliver(t *testing.T) {
 	browser.onSend = func(f Frame) {
 		go h.Deliver(Frame{Type: FrameResult, CallID: f.CallID, Text: "done"})
 	}
-	h.Add(1, "b", browser)
+	h.Add(1, 1, "b", browser)
 
 	got, err := h.Call(context.Background(), 1, "b", "https://a.b", "search", json.RawMessage(`{"q":1}`))
 	if err != nil {
@@ -88,7 +88,7 @@ func TestHubDeliverTwiceBeforeRead(t *testing.T) {
 			t.Error("a second result to the same call was accepted")
 		}
 	}
-	h.Add(1, "b", browser)
+	h.Add(1, 1, "b", browser)
 	got, err := h.Call(context.Background(), 1, "b", "o", "t", nil)
 	if err != nil || got.Text != "first" {
 		t.Fatalf("Call returned %+v and error %v, want the first result and no error", got, err)
@@ -97,7 +97,7 @@ func TestHubDeliverTwiceBeforeRead(t *testing.T) {
 
 func TestHubCallOffline(t *testing.T) {
 	h := NewHub("i", counter())
-	h.Add(1, "other", &fakeConn{})
+	h.Add(1, 1, "other", &fakeConn{})
 	if _, err := h.Call(context.Background(), 1, "b", "o", "t", nil); !errors.Is(err, ErrOffline) {
 		t.Fatalf("a call to a browser the user has not connected returned %v, want ErrOffline", err)
 	}
@@ -109,7 +109,7 @@ func TestHubCallOffline(t *testing.T) {
 func TestHubCallTimeout(t *testing.T) {
 	h := NewHub("i", counter())
 	h.deadline = 50 * time.Millisecond
-	h.Add(1, "b", &fakeConn{})
+	h.Add(1, 1, "b", &fakeConn{})
 	if _, err := h.Call(context.Background(), 1, "b", "o", "t", nil); !errors.Is(err, ErrTimeout) {
 		t.Fatalf("a call nobody answered returned %v, want ErrTimeout", err)
 	}
@@ -122,7 +122,7 @@ func TestHubCallContextCancelled(t *testing.T) {
 	h := NewHub("i", counter())
 	ctx, cancel := context.WithCancel(context.Background())
 	browser := &fakeConn{onSend: func(Frame) { cancel() }}
-	h.Add(1, "b", browser)
+	h.Add(1, 1, "b", browser)
 	if _, err := h.Call(ctx, 1, "b", "o", "t", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a call whose context was cancelled returned %v, want context.Canceled", err)
 	}
@@ -131,7 +131,7 @@ func TestHubCallContextCancelled(t *testing.T) {
 func TestHubCallSendError(t *testing.T) {
 	h := NewHub("i", counter())
 	errSocket := errors.New("browser socket closed")
-	h.Add(1, "b", &fakeConn{err: errSocket})
+	h.Add(1, 1, "b", &fakeConn{err: errSocket})
 	if _, err := h.Call(context.Background(), 1, "b", "o", "t", nil); !errors.Is(err, errSocket) {
 		t.Fatalf("Call returned %v, want the socket's send error %v", err, errSocket)
 	}
@@ -145,7 +145,7 @@ func TestHubRemoveDuringCall(t *testing.T) {
 	other := &fakeConn{}
 	otherSent := make(chan string, 1)
 	other.onSend = func(f Frame) { otherSent <- f.CallID }
-	h.Add(1, "other", other)
+	h.Add(1, 1, "other", other)
 	otherDone := make(chan Frame, 1)
 	go func() {
 		result, _ := h.Call(context.Background(), 1, "other", "o", "t", nil)
@@ -155,7 +155,7 @@ func TestHubRemoveDuringCall(t *testing.T) {
 
 	browser := &fakeConn{}
 	browser.onSend = func(Frame) { go h.Remove(1, "b", browser) }
-	h.Add(1, "b", browser)
+	h.Add(1, 1, "b", browser)
 	start := time.Now()
 	if _, err := h.Call(context.Background(), 1, "b", "o", "t", nil); !errors.Is(err, ErrOffline) {
 		t.Fatalf("a call to a browser removed mid-call returned %v, want ErrOffline", err)
@@ -179,10 +179,10 @@ func TestHubRemoveDuringCall(t *testing.T) {
 func TestHubDisplaced(t *testing.T) {
 	h := NewHub("i", counter())
 	old, fresh := &fakeConn{}, &fakeConn{}
-	if displaced := h.Add(1, "b", old); displaced != nil {
+	if displaced := h.Add(1, 1, "b", old); displaced != nil {
 		t.Fatalf("the first Add displaced %v, want nothing", displaced)
 	}
-	if displaced := h.Add(1, "b", fresh); displaced != old {
+	if displaced := h.Add(1, 1, "b", fresh); displaced != old {
 		t.Fatalf("the second Add displaced %v, want the old conn", displaced)
 	}
 	h.Remove(1, "b", old)
@@ -219,11 +219,28 @@ func (c *closingConn) Close() error { c.closed = true; return nil }
 func TestCloseAccountClosesItsBrowsersAlone(t *testing.T) {
 	h := NewHub("i", nil)
 	one, two, other := &closingConn{}, &closingConn{}, &closingConn{}
-	h.Add(1, "a", one)
-	h.Add(1, "b", two)
-	h.Add(2, "a", other)
+	h.Add(1, 1, "a", one)
+	h.Add(1, 1, "b", two)
+	h.Add(2, 2, "a", other)
 	h.CloseAccount(1)
 	if !one.closed || !two.closed || other.closed {
 		t.Errorf("closed %v, %v and another account's %v", one.closed, two.closed, other.closed)
+	}
+}
+
+func TestCloseAccountClosesByPersonAndByAccount(t *testing.T) {
+	for _, deleted := range []int64{5, 9} {
+		h := NewHub("i", counter())
+		theirs, other := &closingConn{}, &closingConn{}
+		h.Add(5, 9, "theirs", theirs)
+		h.Add(1, 1, "other", other)
+		h.CloseAccount(deleted)
+		if !theirs.closed || other.closed {
+			t.Errorf("%d deleted: closed %v and %v, want the first alone", deleted, theirs.closed, other.closed)
+		}
+		h.Remove(9, "theirs", theirs)
+		if len(h.persons) != 1 {
+			t.Errorf("%d deleted: %d persons held, want the other's", deleted, len(h.persons))
+		}
 	}
 }

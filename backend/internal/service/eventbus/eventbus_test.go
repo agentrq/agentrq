@@ -14,7 +14,7 @@ func TestEventBus(t *testing.T) {
 	workspaceID := int64(123)
 
 	t.Run("SubscribeAndPublish", func(t *testing.T) {
-		ch := bus.Subscribe(workspaceID, "")
+		ch := bus.Subscribe(workspaceID, "", "")
 		evt := Event{Type: "test", Payload: "data"}
 
 		go bus.Publish(workspaceID, "", evt)
@@ -33,7 +33,7 @@ func TestEventBus(t *testing.T) {
 	})
 
 	t.Run("SlowConsumer", func(t *testing.T) {
-		ch := bus.Subscribe(workspaceID, "")
+		ch := bus.Subscribe(workspaceID, "", "")
 		// fill the buffer (32)
 		for i := 0; i < 35; i++ {
 			bus.Publish(workspaceID, "", Event{Type: "drop"})
@@ -54,8 +54,8 @@ func TestEventBus(t *testing.T) {
 // the stored events after it still get through.
 func TestPublishTransientLeavesRoom(t *testing.T) {
 	bus := New()
-	ws := bus.Subscribe(7, "")
-	user := bus.Subscribe(0, "u1")
+	ws := bus.Subscribe(7, "", "")
+	user := bus.Subscribe(0, "u1", "u1")
 	for i := 0; i < 100; i++ {
 		bus.PublishTransient(7, "u1", Event{Type: "agent.draft"})
 	}
@@ -111,12 +111,12 @@ func TestForwardOnlyWhatHasNoStreamHere(t *testing.T) {
 	if !bus.Forwarding() {
 		t.Fatal("Forward set no forwarder")
 	}
-	ws := bus.Subscribe(7, "")
+	ws := bus.Subscribe(7, "", "")
 	defer bus.Unsubscribe(7, "", ws)
 	bus.Publish(7, "u1", Event{Type: "task.updated", Payload: map[string]int{"n": 1}, Scope: "t"})
 	bus.PublishTransient(7, "u1", Event{Type: "agent.draft"})
 	bus.Publish(7, "", Event{Type: "workspace.only"})
-	user := bus.Subscribe(0, "u2")
+	user := bus.Subscribe(0, "u2", "u2")
 	defer bus.Unsubscribe(0, "u2", user)
 	bus.Publish(7, "u2", Event{Type: "here"})
 
@@ -134,9 +134,9 @@ func TestForwardOnlyWhatHasNoStreamHere(t *testing.T) {
 func TestDeliverIsLocalOnly(t *testing.T) {
 	bus := New()
 	bus.Forward(funcForwarder(func(int64, string, []byte) { t.Error("a delivered event was forwarded") }))
-	ws := bus.Subscribe(7, "")
+	ws := bus.Subscribe(7, "", "")
 	defer bus.Unsubscribe(7, "", ws)
-	user := bus.Subscribe(0, "u1")
+	user := bus.Subscribe(0, "u1", "u1")
 	defer bus.Unsubscribe(0, "u1", user)
 
 	bus.Deliver(7, "u1", []byte(`{"type":"x"}`))
@@ -157,7 +157,7 @@ func TestListening(t *testing.T) {
 	if bus.Listening("u1") || bus.AnyListening() {
 		t.Error("off: listening with no stream open")
 	}
-	ch := bus.Subscribe(0, "here")
+	ch := bus.Subscribe(0, "here", "here")
 	if !bus.Listening("here") || !bus.AnyListening() || bus.Listening("u1") {
 		t.Error("off: a stream here is not listening, or another user is")
 	}
@@ -170,8 +170,8 @@ func TestListening(t *testing.T) {
 
 func TestCloseUserEndsTheirStreamsAlone(t *testing.T) {
 	b := New()
-	mine := map[chan []byte]int64{b.Subscribe(0, "u"): 0, b.Subscribe(0, "u"): 0, b.Subscribe(7, "u"): 7}
-	other, beside := b.Subscribe(0, "v"), b.Subscribe(7, "v")
+	mine := map[chan []byte]int64{b.Subscribe(0, "u", "u"): 0, b.Subscribe(0, "u", "u"): 0, b.Subscribe(7, "u", "u"): 7}
+	other, beside := b.Subscribe(0, "v", "v"), b.Subscribe(7, "v", "v")
 	b.CloseUser("u")
 	for ch, workspace := range mine {
 		if _, open := <-ch; open {
@@ -183,5 +183,46 @@ func TestCloseUserEndsTheirStreamsAlone(t *testing.T) {
 	b.Publish(0, "v", Event{})
 	if b.UserSubscribed("u") || !b.UserSubscribed("v") || len(other) != 1 || len(beside) != 1 {
 		t.Errorf("another user's streams got %d and %d events, want one each", len(other), len(beside))
+	}
+}
+
+// A person watching another account is closed with either, and with neither's
+// other streams.
+func TestCloseUserEndsAStreamByPersonAndByAccount(t *testing.T) {
+	for _, deleted := range []string{"person", "account"} {
+		b := New()
+		mine, beside := b.Subscribe(0, "person", "account"), b.Subscribe(7, "person", "account")
+		own := map[string]chan []byte{"person": b.Subscribe(0, "person", "person"), "account": b.Subscribe(0, "account", "account")}
+		b.CloseUser(deleted)
+		for _, ch := range []chan []byte{mine, beside, own[deleted]} {
+			select {
+			case _, open := <-ch:
+				if open {
+					t.Errorf("%s deleted: a stream got an event", deleted)
+				}
+			default:
+				t.Errorf("%s deleted: a stream is still open", deleted)
+			}
+		}
+		b.Publish(7, "person", Event{})
+		b.Publish(0, "account", Event{})
+		for who, ch := range own {
+			if who != deleted && len(ch) != 1 {
+				t.Errorf("%s deleted: %s's own stream got %d events, want one", deleted, who, len(ch))
+			}
+		}
+		b.Unsubscribe(0, "account", mine)
+		b.Unsubscribe(7, "account", beside)
+		if len(b.persons) != 0 {
+			t.Errorf("%s deleted: %d persons still held", deleted, len(b.persons))
+		}
+	}
+}
+
+func TestUnsubscribeForgetsWhoWatched(t *testing.T) {
+	b := New()
+	b.Unsubscribe(0, "account", b.Subscribe(0, "person", "account"))
+	if len(b.persons) != 0 {
+		t.Errorf("%d persons still held", len(b.persons))
 	}
 }

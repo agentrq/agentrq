@@ -749,6 +749,22 @@ func TestKeepaliveStopsOnClosedSocket(t *testing.T) {
 
 // The socket closes once its person is kept out: no call reaches their
 // browser any more.
+func TestTheSocketClosesForADeletedPersonOnAnotherAccount(t *testing.T) {
+	r := newRig(t, newMemStore(), func(h *Handler) {
+		h.Auth = func(*http.Request) (int64, int64, error) { return testUser + 1, testUser, nil }
+	})
+	ws, _ := r.dial(t)
+	r.hub.CloseAccount(testUser + 1)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var err error
+	for err == nil {
+		_, _, err = ws.ReadMessage()
+	}
+	if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+		t.Error("the socket stayed open")
+	}
+}
+
 func TestTheSocketClosesForAPersonKeptOut(t *testing.T) {
 	out := make(chan struct{})
 	r := newRig(t, newMemStore(), func(h *Handler) {

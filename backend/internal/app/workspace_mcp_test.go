@@ -377,7 +377,7 @@ type liveEvents struct {
 
 func recordLiveEvents(t *testing.T, a *App) *liveEvents {
 	t.Helper()
-	ch := a.bus.Subscribe(pinWorkspaceID, "")
+	ch := a.bus.Subscribe(pinWorkspaceID, "", "")
 	t.Cleanup(func() { a.bus.Unsubscribe(pinWorkspaceID, "", ch) })
 	return &liveEvents{ch: ch}
 }

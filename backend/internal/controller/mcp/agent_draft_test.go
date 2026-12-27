@@ -84,7 +84,7 @@ func TestAgentDraftEndsWithTheFooter(t *testing.T) {
 	ctx := context.Background()
 	rec := newTelemetryRecorder(t)
 	bus := eventbus.New()
-	sub := bus.Subscribe(100, "")
+	sub := bus.Subscribe(100, "", "")
 	t.Cleanup(func() { bus.Unsubscribe(100, "", sub) })
 	rec.ps.bus, rec.ps.agentDrafts = bus, map[int64]agentlink.DraftSnapshot{}
 

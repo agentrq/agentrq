@@ -135,6 +135,25 @@ func (r *Relay) Detach(sessionID uint64, v Viewer) {
 	}
 }
 
+// CloseAccount closes the terminals open here that a deleted id has a part
+// in, as who watches or as whose terminal it is. Each one's handler then
+// detaches it, as when the browser goes.
+func (r *Relay) CloseAccount(id int64) {
+	r.mu.Lock()
+	var held []Viewer
+	for _, vs := range r.viewers {
+		for v := range vs {
+			if h, ok := v.(interface{ heldBy(int64) bool }); ok && h.heldBy(id) {
+				held = append(held, v)
+			}
+		}
+	}
+	r.mu.Unlock()
+	for _, v := range held {
+		_ = v.Close()
+	}
+}
+
 // announce tells every viewer of a session who is watching it.
 //
 // Send errors are ignored rather than detaching: a viewer whose socket has

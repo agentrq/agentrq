@@ -33,6 +33,9 @@
   holds in memory: at once here, within 30 seconds on another instance. The
   row is what the list is read from, so it is never removed: with it gone, a
   launch token would work again for its 30 days.
+- **A token is checked only when a connection opens, so `closeAccount` ends
+  them.** An event stream, terminal or browser socket is held by the person and
+  the account, and ends with either; a new one must be too.
 - **The queue forgets an account once it is taken**, so its row's `cleared_at` is
   what says its data is gone: the daily job, which also runs soon after a
   start, clears whoever has none, whatever their age. It clears everyone again

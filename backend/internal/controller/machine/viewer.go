@@ -64,6 +64,8 @@ type SessionLookup interface {
 type viewerConn struct {
 	ws   *websocket.Conn
 	name string
+	// personID is who is watching, and accountID whose terminal it is.
+	personID, accountID int64
 
 	mu     sync.Mutex
 	closed bool
@@ -71,6 +73,8 @@ type viewerConn struct {
 
 // Name is what the other viewers of this session are shown.
 func (c *viewerConn) Name() string { return c.name }
+
+func (c *viewerConn) heldBy(id int64) bool { return id == c.personID || id == c.accountID }
 
 func (c *viewerConn) Send(f wire.Frame) error {
 	b, err := f.Encode()
@@ -153,7 +157,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	conn := &viewerConn{ws: ws, name: at.ViewerName}
+	conn := &viewerConn{ws: ws, name: at.ViewerName, personID: at.PersonID, accountID: at.AccountID}
 
 	if err := h.Relay.Attach(sessionID, at.MachineID, conn); err != nil {
 		_ = conn.Close()
