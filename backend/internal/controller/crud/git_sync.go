@@ -339,7 +339,7 @@ func (c *controller) GitSyncChanged(ctx context.Context, userID int64) {
 // runGitSync pushes the queued accounts until ctx ends or the queue closes.
 // What is still queued then stays on disk, for the next start.
 func (c *controller) runGitSync(ctx context.Context) {
-	for {
+	for ctx.Err() == nil {
 		data, err := c.queue.Pop(ctx, gitSyncQueueID)
 		switch {
 		case err == nil && len(data) == 8:
@@ -372,11 +372,21 @@ func (c *controller) runGitSync(ctx context.Context) {
 // account reaches whose skills or memory changed since its last push.
 func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error) {
 	defer recovery.Into(&err, "git sync: pushing for an account")
+	// The account has left the queue: cut short by a stop, it goes back, for
+	// the next start to push.
+	defer func() {
+		if ctx.Err() != nil {
+			c.GitSyncChanged(context.WithoutCancel(ctx), userID)
+		}
+	}()
 	select {
 	case <-time.After(c.gitSyncDelay):
 	case <-ctx.Done():
 	}
 	c.gitSyncPending.Delete(userID)
+	if ctx.Err() != nil {
+		return nil
+	}
 	var reached []int64
 	for _, a := range c.gitSyncAddOns {
 		if a.Workspaces == nil {

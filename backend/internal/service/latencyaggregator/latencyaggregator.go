@@ -50,7 +50,10 @@ func (a *aggregator) Start(ctx context.Context) <-chan struct{} {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				a.tick(work, a.now().UTC())
+				// Both may have been ready: a stopped one starts no new run.
+				if ctx.Err() == nil {
+					a.tick(work, a.now().UTC())
+				}
 			}
 		}
 	})

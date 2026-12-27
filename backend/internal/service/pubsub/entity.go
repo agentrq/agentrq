@@ -28,6 +28,10 @@ type (
 
 	SubscribeRequest struct {
 		PubSubID int64
+		// Tells is set by a subscriber that publishes while it handles an
+		// event. Close ends the highest first, so that what it publishes
+		// still reaches those below it.
+		Tells int
 	}
 
 	// SubscribeResponse is a subscriber's events. Who reads them calls Done

@@ -386,6 +386,52 @@ func TestCloseWaitsForTheSubscribers(t *testing.T) {
 	waitPublishersDone(t)
 }
 
+// What a subscriber publishes while it handles an event reaches the others,
+// whenever the close came: it is ended before them.
+func TestCloseHearsWhatASubscriberPublishesWhileHandling(t *testing.T) {
+	s := newService(t, time.Minute)
+	ctx := context.Background()
+	_, err := s.Create(ctx, CreatePubSubRequest{ID: 1})
+	require.NoError(t, err)
+	hearer, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1})
+	require.NoError(t, err)
+	teller, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1, Tells: 2})
+	require.NoError(t, err)
+	relay, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1, Tells: 1})
+	require.NoError(t, err)
+
+	// Each publishes a while after it got an event, so after Close began.
+	tell := func(sub *SubscribeResponse, on, what string) {
+		defer sub.Done()
+		for e := range sub.Events {
+			if e != on {
+				continue
+			}
+			time.Sleep(20 * time.Millisecond)
+			_, err := s.Publish(ctx, PublishRequest{PubSubID: 1, Event: what})
+			assert.NoError(t, err)
+		}
+	}
+	go tell(teller, "one", "two")
+	go tell(relay, "two", "three")
+	var heard []any
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer hearer.Done()
+		for e := range hearer.Events {
+			heard = append(heard, e)
+		}
+	}()
+
+	_, err = s.Publish(ctx, PublishRequest{PubSubID: 1, Event: "one"})
+	require.NoError(t, err)
+	require.NoError(t, s.Close(ctx))
+	<-done
+	assert.ElementsMatch(t, []any{"one", "two", "three"}, heard)
+	waitPublishersDone(t)
+}
+
 func TestCloseGivesUpWithItsContext(t *testing.T) {
 	for name, take := range map[string]bool{"an event nobody takes": false, "a subscriber never done": true} {
 		t.Run(name, func(t *testing.T) {

@@ -26,7 +26,8 @@ func TestTelemetryAggregator_StartStop(t *testing.T) {
 }
 
 // A run under way when the aggregator is stopped is finished, not cut off: a
-// period claimed and not added up is never added up.
+// period claimed and not added up is never added up. No other run starts, even
+// with the next tick already due.
 func TestTelemetryAggregator_AStoppedAggregatorFinishesItsRun(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -42,8 +43,9 @@ func TestTelemetryAggregator_AStoppedAggregatorFinishesItsRun(t *testing.T) {
 			if err := run.Err(); err != nil {
 				t.Errorf("the run was cut off: %v", err)
 			}
+			time.Sleep(5 * a.every)
 			return false, nil
-		}).MinTimes(1)
+		})
 
 	select {
 	case <-a.Start(ctx):

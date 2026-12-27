@@ -5,6 +5,7 @@
 package pubsub
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sync"
@@ -62,7 +63,8 @@ type (
 		// pubsub's lock, while the subscriber is in it.
 		sending *sync.WaitGroup
 		// done is closed once the reader has handled its last event.
-		done chan struct{}
+		done  chan struct{}
+		tells int
 	}
 
 	pubsubConfig struct {
@@ -183,6 +185,7 @@ func (c *service) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscri
 		cancel:  freshCancel,
 		sending: &sync.WaitGroup{},
 		done:    make(chan struct{}),
+		tells:   req.Tells,
 	}
 
 	pubsub.mutex.Lock()
@@ -313,20 +316,53 @@ func (c *service) delivered() {
 }
 
 func (c *service) Close(ctx context.Context) error {
-	waited := c.waitForDeliveries(ctx)
+	highest := 0
+	c.each(func(p *pubsub) {
+		for _, sub := range p.subscribers {
+			highest = max(highest, sub.tells)
+		}
+	})
+	var err error
+	// Those that publish while they handle go first, while the subscribers
+	// that hear them are still there.
+	for tells := highest; tells >= 0; tells-- {
+		err = cmp.Or(err, c.waitForDeliveries(ctx, tells == 0))
+		err = cmp.Or(err, waitDone(ctx, c.end(tells)))
+	}
+	return err
+}
 
-	var ended []subscriber
+// each runs f on every pubsub, under its lock.
+func (c *service) each(f func(*pubsub)) {
 	c.pubsubs.Range(func(_, v any) bool {
 		p := v.(*pubsub)
 		p.mutex.Lock()
 		defer p.mutex.Unlock()
-		for _, s := range p.subscribers {
-			s.end()
-		}
-		ended = append(ended, p.subscribers...)
-		p.subscribers = nil
+		f(p)
 		return true
 	})
+}
+
+// end ends the subscriptions that tell this much or more, and answers them.
+func (c *service) end(tells int) []subscriber {
+	var ended []subscriber
+	c.each(func(p *pubsub) {
+		var kept []subscriber
+		for _, s := range p.subscribers {
+			if s.tells < tells {
+				kept = append(kept, s)
+				continue
+			}
+			s.end()
+			ended = append(ended, s)
+		}
+		p.subscribers = kept
+	})
+	return ended
+}
+
+// waitDone waits until each subscriber has handled what it got.
+func waitDone(ctx context.Context, ended []subscriber) error {
 	for _, s := range ended {
 		select {
 		case <-s.done:
@@ -334,16 +370,16 @@ func (c *service) Close(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	return waited
+	return nil
 }
 
 // waitForDeliveries waits until no publish is under way, those a subscriber
-// makes while handling one included, and closes the service to more.
-func (c *service) waitForDeliveries(ctx context.Context) error {
+// makes while handling one included; last closes the service to more.
+func (c *service) waitForDeliveries(ctx context.Context, last bool) error {
 	for {
 		c.mu.Lock()
 		if c.delivering == 0 || ctx.Err() != nil {
-			c.closed = true
+			c.closed = c.closed || last
 			c.mu.Unlock()
 			return ctx.Err()
 		}

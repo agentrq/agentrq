@@ -5,13 +5,16 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
@@ -176,4 +179,82 @@ func TestShutdownGivesUpOnWorkThatNeverEnds(t *testing.T) {
 	if !told {
 		t.Error("the jobs were not told to end")
 	}
+}
+
+// The waits for jobs and events have time of their own: what comes after them,
+// sending what is queued among it, still has what was left for it.
+func TestShutdownKeepsTimeForWhatComesAfterTheWaits(t *testing.T) {
+	jobs := jobStopTimeout
+	jobStopTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { jobStopTimeout = jobs })
+
+	var after error
+	a := &App{server: &stubServer{}, cancel: func() {}, jobs: []<-chan struct{}{make(chan struct{})},
+		addOns: []builtAddOn{{name: "later", parts: addon.Parts{Stop: func(ctx context.Context) error {
+			after = ctx.Err()
+			return nil
+		}}}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if err := a.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown returned %v", err)
+	}
+	if after != nil {
+		t.Errorf("the step after the waits had no time: %v", after)
+	}
+}
+
+// The forwarder publishes while it handles an event, so it is ended, and has
+// handled its last, before those that hear it are: here one standing in for
+// Slack.
+func TestShutdownEndsTheForwarderFirst(t *testing.T) {
+	const workspace = int64(4721)
+	reading, release := make(chan struct{}), make(chan struct{})
+	var held sync.Once
+	a, _ := appOnItsDatabase(t, func(db *gorm.DB) {
+		err := db.Callback().Query().After("gorm:query").Register("test:hold_the_forwarder", func(tx *gorm.DB) {
+			if slices.Contains(tx.Statement.Vars, any(workspace)) && bytes.Contains(debug.Stack(), []byte("livestream.ForwardCRUDEvent(")) {
+				held.Do(func() {
+					close(reading)
+					<-release
+				})
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	hearer, err := a.pubsub.Subscribe(t.Context(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Tells: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		defer hearer.Done()
+		defer close(ended)
+		for range hearer.Events {
+		}
+	}()
+	if _, err := a.pubsub.Publish(t.Context(), pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
+		Action: entity.ActionTaskUpdate, ResourceType: entity.ResourceTask, ResourceID: 4722, WorkspaceID: workspace, UserID: 1,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reading:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the forwarder did not read the event's workspace")
+	}
+
+	stopped := stopping(a)
+	select {
+	case <-ended:
+		t.Error("a subscriber that hears the forwarder was ended while it was still handling an event")
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(release)
+	if err := <-stopped; err != nil {
+		t.Fatalf("Shutdown returned %v", err)
+	}
+	<-ended
 }

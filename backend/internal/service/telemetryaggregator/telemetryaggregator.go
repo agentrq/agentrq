@@ -59,7 +59,10 @@ func (a *aggregator) Start(ctx context.Context) <-chan struct{} {
 				zlog.Info().Msg("telemetryaggregator: background poller stopped")
 				return
 			case <-ticker.C:
-				a.tick(context.WithoutCancel(ctx), a.now().UTC())
+				// Both may have been ready: a stopped one starts no new run.
+				if ctx.Err() == nil {
+					a.tick(context.WithoutCancel(ctx), a.now().UTC())
+				}
 			}
 		}
 	}()

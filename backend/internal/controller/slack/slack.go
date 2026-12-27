@@ -1215,7 +1215,8 @@ func (c *controller) Start(ctx context.Context) error {
 	if !c.slack.IsEnabled() {
 		return nil
 	}
-	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD})
+	// A card posted is published, to be counted.
+	res, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD, Tells: 1})
 	if err != nil {
 		return fmt.Errorf("failed to subscribe to CRUD topic: %w", err)
 	}

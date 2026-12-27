@@ -852,8 +852,10 @@ func New(cfg Config) (*App, error) {
 
 	// Central PubSub to EventBus SSE Forwarder. It subscribes before New
 	// returns: from a goroutine, the first events could go before it listened.
+	// It publishes while it handles an event, and Slack hears it.
 	forwarderSub, err := pubsubSvc.Subscribe(context.Background(), pubsub.SubscribeRequest{
 		PubSubID: entity.PubSubTopicCRUD,
+		Tells:    2,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("subscribe the SSE forwarder to pubsub (id:%d): %w", entity.PubSubTopicCRUD, err)
@@ -1666,6 +1668,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.questions.CloseQuestions()
 	}
 	err := a.server.Shutdown(ctx)
+	waited := time.Now()
 	// Before the context ends, and while there is a database: what the hook
 	// workers cannot finish is released for another instance or the next
 	// start. With time of its own, since the requests may have used it all.
@@ -1675,6 +1678,13 @@ func (a *App) Shutdown(ctx context.Context) error {
 		stop()
 	}
 	a.stopWork(ctx)
+	// Those waits had time of their own: the steps below keep what was left
+	// for them, to send what is queued and give the lease back.
+	if deadline, ok := ctx.Deadline(); ok {
+		rest, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(time.Since(waited)))
+		defer cancel()
+		ctx = rest
+	}
 	if a.cluster != nil {
 		if cerr := a.cluster.shutdown(ctx); cerr != nil {
 			zlog.Warn().Err(cerr).Msg("shutdown: the internal listener did not stop cleanly")

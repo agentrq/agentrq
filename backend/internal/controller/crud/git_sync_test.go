@@ -805,14 +805,20 @@ func TestGitSync_Breaker(t *testing.T) {
 	}
 }
 
-// The wait before a push ends early when the worker stops.
+// The wait before a push ends early when the worker stops, and the account it
+// had taken goes back into the queue for the next start.
 func TestGitSync_HandleStopsWaitingWhenCancelled(t *testing.T) {
 	e := newGitSyncEnv(t)
-	e.c.gitSyncDelay = time.Hour
+	q := &fakeFQ{}
+	e.c.queue, e.c.gitSyncNotify, e.c.gitSyncDelay = q, make(chan struct{}, 1), time.Hour
+	e.c.gitSyncStarted.Store(true)
 	ctx, cancel := context.WithCancel(e.ctx)
 	cancel()
-	if err := e.c.handleGitSync(ctx, skUser); err == nil {
-		t.Fatal("a cancelled read went through")
+	if err := e.c.handleGitSync(ctx, skUser); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(q.added, []int64{skUser}) || e.pusher.count() != 0 {
+		t.Fatalf("queued %v after %d pushes", q.added, e.pusher.count())
 	}
 }
 

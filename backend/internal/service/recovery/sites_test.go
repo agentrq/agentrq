@@ -83,7 +83,7 @@ var sites = map[string]site{
 	"internal/service/telemetryaggregator Start func":     {via: "runHourly"},
 
 	// Nothing here that could panic, or net/http and Fiber recover under it.
-	"internal/app New func":                    {plain: "starts every part of an event's fan-out under recovery.Go"},
+	"internal/app New func":                    {plain: "starts every part of an event's fan-out under apart, which recovers it"},
 	"internal/app serve n.listen":              {plain: "the internal listener's handlers recover"},
 	"internal/controller/hook Stop func":       {plain: "waits"},
 	"internal/handler/coremcp listen cancel":   {plain: "cancels a context"},
