@@ -34,12 +34,12 @@ changing an env var does nothing, and settings are changed at `/admin/config`
 (signed in with the root access token), taking effect at the next restart.
 A setting added by a later release is copied in when that release first starts.
 
-Every change there asks for a reason, and the whole config as it was before is
+A change there can be given a reason, and the whole config as it was before is
 kept, encrypted alike, in the `_app_configuration_histories` table: the last 25
-versions, each with when, by which admin and why it was replaced. The **History**
+versions, each with when, by which admin and, if they said, why it was replaced. The **History**
 tab lists them and rolls one back, which is a new version itself and also takes
-effect at the next restart. A script that saves a block sends the reason too:
-`PUT /admin/v1/configurations/<block>` with `{"value": {...}, "reason": "..."}`.
+effect at the next restart. A script saves a block with `PUT /admin/v1/configurations/<block>` and
+`{"value": {...}, "reason": "..."}`, where `reason` may be left out.
 Add the block's `revision` from `GET /admin/v1/configurations` to have the save
 refused if the block has changed since. Without it, a setting an add-on took
 over can't change a client beside a secret sent back masked or left out. A
@@ -460,7 +460,7 @@ To replace one yourself, or both at once (if the admin pages are closed, set
 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` to a token of your own and restart first):
 
 1. Open `/admin/config`, under Auth, and press **Generate** beside it.
-2. Save, with a reason.
+2. Save.
 3. Restart every instance of the server.
 
 | | After a new API JWT secret | After a new MCP JWT secret |

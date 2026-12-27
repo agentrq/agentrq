@@ -16,7 +16,7 @@
         <div class="min-w-0 flex-1">
           <p :class="NAME">Version {{ h.version }}</p>
           <p :class="HELP">Replaced {{ when(h.overriddenAt) }} by <span class="wrap-anywhere [font-feature-settings:'calt'_0]">{{ who(h.overriddenBy) }}</span></p>
-          <p class="mt-1 text-xs text-gray-700 dark:text-zinc-300 whitespace-pre-wrap break-words">{{ h.overrideReason }}</p>
+          <p class="mt-1 text-xs text-gray-700 dark:text-zinc-300 whitespace-pre-wrap break-words"><template v-if="h.overrideReason && h.overrideReason !== ROLLBACK">{{ h.overrideReason }}</template><template v-else>{{ h.overrideReason ? `${ROLLBACK} ` : '' }}<span data-test="config-no-reason" class="text-gray-500 dark:text-zinc-400">No reason given</span></template></p>
         </div>
         <button type="button" data-test="config-rollback" :aria-label="`Roll back to version ${h.version}`" :disabled="busy" :class="SECONDARY_BUTTON"
           @click="ask(h.version)">Roll back</button>
@@ -24,7 +24,7 @@
     </ol>
 
     <ConfigReasonModal v-model="reason" :show="asking" :title="`Roll back to version ${target}`" confirm-label="Roll back" :max="ROLLBACK_REASON_MAX"
-      @close="asking = false" @confirm="rollback">
+      @close="close" @confirm="rollback">
       <p>
         The whole config goes back to version {{ target }}, as a new version. Settings added to the server since keep their value.
         It takes effect when the server restarts; the license, at once.
@@ -54,7 +54,9 @@ defineProps({
 const emit = defineEmits(['rolled-back', 'signed-out'])
 
 const SUPERADMIN_ID = '00000000001'
-// The server puts "[ROLLBACK] " before it, in the 255 it keeps.
+// The server puts it before a rollback's reason, or alone where none is given.
+const ROLLBACK = '[ROLLBACK]'
+// What it leaves, with a space, of the 255 characters the server keeps.
 const ROLLBACK_REASON_MAX = 244
 const ROW = 'flex flex-wrap items-center gap-3 py-4 border-t border-line first:border-t-0'
 const NAME = 'text-sm font-bold text-gray-900 dark:text-zinc-50'
@@ -67,6 +69,7 @@ const error = ref('')
 const busy = ref(false)
 const asking = ref(false)
 const target = ref(0)
+// Kept through a rollback that is refused, for the same version.
 const reason = ref('')
 
 const when = (at) => new Date(at).toLocaleString([], withClock({ year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
@@ -84,9 +87,14 @@ async function load() {
 }
 
 function ask(version) {
+  if (version !== target.value) reason.value = ''
   target.value = version
-  reason.value = ''
   asking.value = true
+}
+
+function close() {
+  asking.value = false
+  reason.value = ''
 }
 
 async function rollback() {
@@ -95,6 +103,7 @@ async function rollback() {
   error.value = ''
   try {
     if (!(await rollbackAdminConfiguration(target.value, reason.value))) return emit('signed-out')
+    reason.value = ''
     // Said before the list is read again, which may fail on its own.
     addToast(`Rolled back to version ${target.value}. It takes effect when the server restarts.`, 'success')
     emit('rolled-back')

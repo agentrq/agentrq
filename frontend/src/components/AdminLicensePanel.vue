@@ -5,7 +5,7 @@
 -->
 
 <template>
-  <div class="flex flex-col gap-6 flex-1" data-test="license-panel">
+  <div class="flex flex-col gap-6 flex-1" data-test="license-panel" @focusin="moved">
     <LicenseStatusNote :status="status" />
 
     <fieldset class="flex flex-col gap-3">
@@ -48,17 +48,15 @@
     <div v-if="error" data-test="license-error" role="alert" :class="ERROR">{{ error }}</div>
 
     <StickyActions>
+      <!-- A new server's first license needs no reason: only a change may have one. -->
+      <ConfigReasonField v-if="cancellable && changed" v-model="reason" />
       <button v-if="cancellable" type="button" data-test="license-cancel" :disabled="busy || !changed" @click="cancel" :class="CANCEL_BUTTON">
         Cancel
       </button>
-      <button type="button" data-test="license-save" :disabled="busy || !edition || (needsKey && !key)" @click="asking = true" :class="PRIMARY_BUTTON">
+      <button type="button" data-test="license-save" :disabled="busy || !edition || (needsKey && !key)" @click="save" :class="PRIMARY_BUTTON">
         {{ saveLabel }}
       </button>
     </StickyActions>
-
-    <ConfigReasonModal v-model="reason" :show="asking" title="Save the license" @close="closeReason" @confirm="save">
-      <p>The license takes effect at once.</p>
-    </ConfigReasonModal>
   </div>
 </template>
 
@@ -69,10 +67,11 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import ConfigReasonModal from './ConfigReasonModal.vue'
+import ConfigReasonField from './ConfigReasonField.vue'
 import LicenseStatusNote from './LicenseStatusNote.vue'
 import StickyActions from './StickyActions.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
+import { onNextField } from '../utils/focus'
 import { noAutofill, SECRET_MASK } from '../utils/secretFields'
 import { CANCEL_BUTTON, ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON } from '../utils/formStyles'
 import { fetchAdminLicense, updateAdminConfiguration } from '../api'
@@ -134,8 +133,7 @@ const key = ref(stored.value.key)
 const status = ref(null)
 const busy = ref(false)
 const error = ref('')
-// Asked for before a save, and kept through one that is refused.
-const asking = ref(false)
+// Why it changes, if the admin says: kept through a save that is refused.
 const reason = ref('')
 
 // The key shown in the clear, to read it through.
@@ -154,10 +152,14 @@ function type(text) {
 
 const needsKey = computed(() => edition.value !== 'agplv3')
 const changed = computed(() => edition.value !== stored.value.edition || (needsKey.value && key.value !== stored.value.key))
+// A reason goes with the change it is for: saved, cancelled, or put back by hand
+// and left so. A key emptied to type it again is as stored for a moment.
+const moved = onNextField(() => { if (!changed.value) reason.value = '' })
 
 function cancel() {
   edition.value = stored.value.edition
   key.value = stored.value.key
+  reason.value = ''
   error.value = ''
 }
 
@@ -167,22 +169,21 @@ async function loadStatus() {
   status.value = s
 }
 
-function closeReason() {
-  asking.value = false
-  reason.value = ''
-}
-
 async function save() {
-  asking.value = false
   busy.value = true
   error.value = ''
+  const [sentKey, sentReason] = [key.value, reason.value]
   try {
-    const saved = await updateAdminConfiguration('license', { edition: edition.value, key: needsKey.value ? key.value : '' }, reason.value)
+    const saved = await updateAdminConfiguration('license', { edition: edition.value, key: needsKey.value ? sentKey : '' }, sentReason)
     if (saved === null) return router.replace('/admin/login')
-    reason.value = ''
     stored.value = { edition: saved.value?.edition || 'agplv3', key: saved.value?.key || '' }
-    await loadStatus()
+    // The key sent is now the stored one, which only its mask stands for. One
+    // typed since, and a reason for it, are the next change.
+    if (key.value === sentKey) key.value = stored.value.key
+    if (!changed.value || reason.value === sentReason) reason.value = ''
+    // Before the status is read, which may fail on its own.
     emit('saved', saved)
+    await loadStatus()
   } catch (err) {
     error.value = err.message
   } finally {

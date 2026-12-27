@@ -95,7 +95,7 @@
 
           <!-- The license, the cluster and the versions bring what they need: only a block of settings has the panel's own Cancel and Save. -->
           <SettingsPanel v-if="current" ref="panel" tabindex="-1" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
-            :title="title(current.key)" :name="[HISTORY, CLUSTER].includes(current.key) ? '' : current.key" :help="configWords(current.key).help" :more="configWords(current.key).more" @submit="askReason">
+            :title="title(current.key)" :name="[HISTORY, CLUSTER].includes(current.key) ? '' : current.key" :help="configWords(current.key).help" :more="configWords(current.key).more" @focusin="moved" @submit="submit">
             <template #intro>
               <!-- An add-on under a license of its own says so before an admin turns it on, and quietly once it is. -->
               <p v-if="current.addon?.license && (current.value.enabled || current.addon.enabledEnv)" data-test="config-addon-license" class="mt-1 text-xs/5 text-quiet">
@@ -150,12 +150,14 @@
               <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
             </template>
             <template v-if="editable" #actions>
-              <WrongFields :fields="wrongFields" />
-              <template v-if="conflict === current.key">
+              <!-- What is wrong has a line of its own, above the reason. -->
+              <WrongFields :fields="wrongFields" class="sm:basis-full" />
+              <div v-if="conflict === current.key" class="w-full flex flex-wrap items-center justify-end gap-2">
                 <p role="alert" data-test="config-conflict" :class="[ERROR, ACTIONS_MESSAGE]">Changed meanwhile, by someone else or a restart. Reload shows it, and drops what you changed here.</p>
                 <button type="button" data-test="config-reload" :disabled="busy" @click="reload(current.key)" :class="SECONDARY_BUTTON">Reload</button>
-              </template>
-              <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missingRegion }}</p>
+              </div>
+              <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]" class="sm:basis-full">{{ missingRegion }}</p>
+              <ConfigReasonField v-if="dirty(current.key)" v-model="reasons[current.key]" />
               <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
                 :class="CANCEL_BUTTON">
                 Cancel
@@ -167,10 +169,6 @@
           </SettingsPanel>
         </div>
       </div>
-
-      <ConfigReasonModal v-model="reason" :show="asking" :title="`Save ${title(active)}`" @close="closeReason" @confirm="save(active)">
-        <p>The change takes effect when the server restarts.</p>
-      </ConfigReasonModal>
     </div>
   </AdminLayout>
 </template>
@@ -193,12 +191,13 @@ import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
 import AdminConfigHistory from '../components/AdminConfigHistory.vue'
-import ConfigReasonModal from '../components/ConfigReasonModal.vue'
+import ConfigReasonField from '../components/ConfigReasonField.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { configWords } from '../utils/adminConfigHelp'
 import { configIndex, searchConfig } from '../utils/configIndex'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
+import { onNextField } from '../utils/focus'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
 import { settingLabel, settingPlace } from '../utils/settingName'
@@ -217,13 +216,13 @@ const drafts = reactive({})
 const active = ref('')
 const error = ref('')
 const busy = ref(false)
-// Asked for before a save, and kept through one that is refused.
-const asking = ref(false)
-const reason = ref('')
+// Why each block changes, if the admin says: kept with its unsaved edits, and
+// through a save that is refused.
+const reasons = reactive({})
 // A tab's error is about its block, and goes with it.
 watch(active, () => {
-  reason.value = ''
   error.value = ''
+  dropReasons()
 })
 
 /**
@@ -318,6 +317,13 @@ const publishedKey = computed(() => blocks.value?.find((b) => b.key === AUTH)?.p
 /** Those this instance made anew at its start. */
 const renewed = computed(() => (blocks.value?.find((b) => b.key === AUTH)?.secretsRenewed ?? []).filter((s) => s in SECRETS))
 
+// A reason goes with the edits it is for: saved, cancelled, or put back by hand
+// and left so. A password emptied to type it again is as stored for a moment.
+function dropReasons() {
+  for (const t of navTabs.value) if (!t.dirty) delete reasons[t.id]
+}
+const moved = onNextField(dropReasons)
+
 const unsaved = computed(() => navTabs.value.some((t) => t.dirty))
 
 const current = computed(() => {
@@ -334,10 +340,10 @@ const editable = computed(() => isEdited(current.value))
 const savable = computed(() => !busy.value && dirty(current.value.key) && !missingRegion.value)
 
 /** Save, or Enter in a field. */
-function askReason() {
+function submit() {
   if (!savable.value) return
-  if (!mistakes.check()) asking.value = true
-  else goToField(wrongFields.value[0].id)
+  if (!mistakes.check()) return save(current.value.key)
+  goToField(wrongFields.value[0].id)
 }
 
 // The web app's address with the config as stored, for the callback URLs
@@ -428,6 +434,7 @@ async function reload(key) {
   for (const b of blocks.value) if (!kept.includes(b)) drafts[b.key] = copy(b.value)
   refusal.forget(key)
   conflict.value = ''
+  dropReasons()
   await nextTick()
   // The button went with its message.
   panel.value.$el.focus()
@@ -456,6 +463,7 @@ async function showRefusal(key) {
 
 function reset(key) {
   drafts[key] = copy(stored(key))
+  dropReasons()
   error.value = ''
   if (conflict.value === key) conflict.value = ''
   refusal.forget(key)
@@ -513,29 +521,24 @@ async function load() {
   blocks.value = list
   conflict.value = ''
   readAddresses(list)
+  dropReasons()
   // A rollback reads the blocks again, and stays on its tab.
   active.value ||= groups.value[0]?.blocks[0].key ?? ''
 }
 
-function closeReason() {
-  asking.value = false
-  reason.value = ''
-}
-
 async function save(key) {
-  asking.value = false
   const { revision } = blocks.value.find((b) => b.key === key)
   refusal.forget(key)
-  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
+  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision))
   if (!saved) return showRefusal(key)
   if (conflict.value === key) conflict.value = ''
-  reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
   if (saved.signInUrls) signInUrls.value = saved.signInUrls
   const next = copy(saved.value)
   keepEntries(drafts[key], next)
   drafts[key] = next
+  dropReasons()
   addToast(`Saved ${title(key)}. It takes effect when the server restarts.`, 'success')
 }
 
