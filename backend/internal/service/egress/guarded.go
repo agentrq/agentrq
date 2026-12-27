@@ -40,13 +40,22 @@ func (d *guardedDialer) DialContext(ctx context.Context, network, addr string) (
 	if err != nil {
 		return nil, err
 	}
-	ips, err := d.lookup(ctx, "ip", host)
+	// A server behind a proxy may have no DNS for outside names, or one that
+	// never answers for them, which must leave the proxy its time.
+	var resolver *url.URL
+	if d.proxyResolves && PublicName(host) {
+		resolver, _ = d.proxyFor(ctx, addr)
+	}
+	lookupCtx := ctx
+	if resolver != nil && d.timeout > 0 {
+		var cancel context.CancelFunc
+		lookupCtx, cancel = context.WithTimeout(ctx, d.timeout/4)
+		defer cancel()
+	}
+	ips, err := d.lookup(lookupCtx, "ip", host)
 	if err != nil {
-		// A server behind a proxy may have no DNS for outside names.
-		if d.proxyResolves && PublicName(host) {
-			if p, perr := d.proxyFor(ctx, addr); perr == nil && p != nil {
-				return Tunnel(ctx, d.dial, p, d.proxyTLS, network, addr)
-			}
+		if resolver != nil {
+			return Tunnel(ctx, d.dial, resolver, d.proxyTLS, network, addr)
 		}
 		return nil, err
 	}

@@ -307,3 +307,39 @@ func TestThePublicClientLeavesNamesToTheProxy(t *testing.T) {
 		t.Errorf("timeout = %v", c.Timeout)
 	}
 }
+
+// DNS that never answers for outside names leaves the proxy time to take one;
+// with no proxy it has all of the time.
+func TestASilentDNSLeavesTheProxyItsTime(t *testing.T) {
+	const timeout = 400 * time.Millisecond
+	for name, proxied := range map[string]bool{"a proxy": true, "none": false} {
+		dialed, waited := "", time.Duration(0)
+		d := &guardedDialer{
+			own: noOwn, proxyResolves: true, timeout: timeout,
+			lookup: func(ctx context.Context, _, _ string) ([]net.IP, error) {
+				start := time.Now()
+				<-ctx.Done()
+				waited = time.Since(start)
+				return nil, ctx.Err()
+			},
+			proxy: func(*http.Request) (*url.URL, error) {
+				if proxied {
+					return url.Parse("http://proxy.example.com:3128")
+				}
+				return nil, nil
+			},
+			dial: func(ctx context.Context, _, addr string) (net.Conn, error) {
+				if ctx.Err() == nil {
+					dialed = addr
+				}
+				return nil, errDown
+			},
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		_, err := d.DialContext(ctx, "tcp", "push.example.com:443")
+		cancel()
+		if proxied != (dialed == "proxy.example.com:3128") || proxied != errors.Is(err, errDown) || proxied != (waited < timeout*3/4) {
+			t.Errorf("%s: dialed %q after %v, %v", name, dialed, waited, err)
+		}
+	}
+}

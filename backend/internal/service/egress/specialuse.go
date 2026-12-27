@@ -25,6 +25,10 @@ var blockedIPNets = func() []*net.IPNet {
 		"203.0.113.0/24",  // TEST-NET-3
 		"240.0.0.0/4",     // reserved for future use
 		"64:ff9b::/96",    // RFC 6052 NAT64 — embeds an arbitrary IPv4 address
+		"64:ff9b:1::/48",  // RFC 8215 NAT64 of a network's own — likewise
+		"2001::/32",       // Teredo — likewise
+		"::/96",           // IPv4-compatible, deprecated — likewise
+		"fec0::/10",       // site-local, deprecated: a private network
 		"2002::/16",       // 6to4 — likewise wraps an IPv4 address
 		"100::/64",        // RFC 6666 discard-only
 	}
