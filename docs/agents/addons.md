@@ -45,6 +45,16 @@ are in agentrq-pro.
   variables must match.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
+- **`PublicRoutes` go under `/api/v1/public/addons/<name>`, before the sign-in
+  middleware**, and the 404 for the rest of `/public` stays between them: a
+  core route under `/public` would be open to anybody.
+- **A public route's `Authorization` is dropped by how it is written**
+  (a bearer or a schemeless credential, anywhere in its list), never by what it
+  holds: comparing it with a token shows a right guess apart from a wrong one.
+- **A public route's body is bounded in net/http** (`PublicDeadline`,
+  `PublicBody`): Fiber reads it whole, and for ever, before any route runs.
+  The deadline wraps every gate that may refuse one; neither touches an MCP
+  host, where every path is MCP's.
 - **`AdminRoutes` go under `/admin/v1/addons/<name>`, never on `/admin/v1`
   itself**: a `Use` there runs on core's admin routes, config among them.
 - **The admin pages read which add-ons are on from `/admin/v1/session`**, not

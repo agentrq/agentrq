@@ -34,6 +34,11 @@ type Bus struct {
 	mu            sync.RWMutex
 	workspaceSubs map[int64][]workspaceSub // workspaceID → channels
 	userSubs      map[string][]chan []byte // userID → channels
+	// persons is who opened a stream of an account not their own.
+	persons map[chan []byte]string
+	// gone are the deleted ids CloseUser was told of: one that passed its
+	// check just before must not subscribe just after.
+	gone map[string]bool
 	// forward takes a user's event when the user has no account stream
 	// here; unset unless cluster mode is on. Atomic: it is set while
 	// scheduled work may already publish.
@@ -58,14 +63,25 @@ func New() *Bus {
 	return &Bus{
 		workspaceSubs: make(map[int64][]workspaceSub),
 		userSubs:      make(map[string][]chan []byte),
+		persons:       make(map[chan []byte]string),
+		gone:          make(map[string]bool),
 	}
 }
 
 // Subscribe returns a channel that receives SSE-formatted data lines.
+// personID is who is watching, and userID the account whose events these are.
 // The caller must call Unsubscribe with the same channel when done.
-func (b *Bus) Subscribe(workspaceID int64, userID string) chan []byte {
+func (b *Bus) Subscribe(workspaceID int64, personID, userID string) chan []byte {
 	ch := make(chan []byte, 32)
 	b.mu.Lock()
+	if b.gone[personID] || b.gone[userID] {
+		b.mu.Unlock()
+		close(ch)
+		return ch
+	}
+	if personID != userID {
+		b.persons[ch] = personID
+	}
 	if workspaceID == 0 {
 		b.userSubs[userID] = append(b.userSubs[userID], ch)
 	} else {
@@ -114,6 +130,7 @@ func (b *Bus) UserSubscribed(userID string) bool {
 func (b *Bus) Unsubscribe(workspaceID int64, userID string, ch chan []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	delete(b.persons, ch)
 
 	if workspaceID == 0 {
 		subs := b.userSubs[userID]
@@ -136,23 +153,36 @@ func (b *Bus) Unsubscribe(workspaceID int64, userID string, ch chan []byte) {
 	}
 }
 
-// CloseUser ends every stream of the user's, on the account or a workspace:
-// their account is deleted, and a stream checks its session only when it
-// opens.
+// CloseUser ends every stream of the user's, on the account or a workspace,
+// whether they watch or their account is watched: they are deleted, and a
+// stream checks its session only when it opens.
 func (b *Bus) CloseUser(userID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for _, ch := range b.userSubs[userID] {
+	b.gone[userID] = true
+	ends := func(ch chan []byte, accountID string) bool {
+		if accountID != userID && b.persons[ch] != userID {
+			return false
+		}
+		delete(b.persons, ch)
 		close(ch)
+		return true
 	}
-	delete(b.userSubs, userID)
+	// An emptied list is dropped: its array may still hold a stream that left,
+	// and what that one never read.
+	for account, subs := range b.userSubs {
+		if subs = slices.DeleteFunc(subs, func(ch chan []byte) bool { return ends(ch, account) }); len(subs) == 0 {
+			delete(b.userSubs, account)
+		} else {
+			b.userSubs[account] = subs
+		}
+	}
 	for id, subs := range b.workspaceSubs {
-		b.workspaceSubs[id] = slices.DeleteFunc(subs, func(s workspaceSub) bool {
-			if s.userID == userID {
-				close(s.ch)
-			}
-			return s.userID == userID
-		})
+		if subs = slices.DeleteFunc(subs, func(s workspaceSub) bool { return ends(s.ch, s.userID) }); len(subs) == 0 {
+			delete(b.workspaceSubs, id)
+		} else {
+			b.workspaceSubs[id] = subs
+		}
 	}
 }
 

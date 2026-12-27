@@ -873,7 +873,7 @@ func (h *handler) sseEvents() fiber.Handler {
 			return notChecked(c, err, "forbidden")
 		}
 
-		ch := h.bus.Subscribe(workspaceID, userID)
+		ch := h.bus.Subscribe(workspaceID, signedin.PersonID(c), userID)
 		who, _ := c.Locals(_localIdentity).(auth.Identity)
 		recheck := h.streamRecheck(c, who, workspaceID)
 

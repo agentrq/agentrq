@@ -5,7 +5,9 @@
 package hosts
 
 import (
+	"net"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -38,4 +40,14 @@ func Origin(host string, secure bool) string {
 		return "https://" + host
 	}
 	return "http://" + host
+}
+
+// Muxed reports whether http.ServeMux gives a request for host to a pattern of
+// one of names: it drops the port and matches the rest as written, so unlike
+// Name this keeps the case.
+func Muxed(host string, names []string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return slices.Contains(names, host)
 }

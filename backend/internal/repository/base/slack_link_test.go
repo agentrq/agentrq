@@ -7,6 +7,7 @@ package base
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -69,7 +70,7 @@ func TestClaimSlackWorkspaceLink(t *testing.T) {
 						return r.ClaimSlackWorkspaceChannel(context.Background(), tc.claim.WorkspaceID, "C1", "ops", false)
 					},
 				} {
-					if err := r.UpsertSlackWorkspaceLink(context.Background(), before); err != nil {
+					if err := db.Save(&before).Error; err != nil {
 						t.Fatal(err)
 					}
 					wanted := tc.want
@@ -241,6 +242,83 @@ func TestSlackLinksOfGoneWorkspaces(t *testing.T) {
 		}
 		if n := countRows(db, &model.SlackWorkspaceLink{}, "1 = 1"); n != 1 {
 			t.Errorf("%d links left, want workspace 9's", n)
+		}
+	})
+}
+
+// A connect writes over the link it read, and over no other.
+func TestReplaceSlackWorkspaceLink(t *testing.T) {
+	old := model.SlackWorkspaceLink{WorkspaceID: 3, TeamID: "T1", SlackChannelID: "C0", SlackChannelName: "ops", AccessToken: "old", BotUserID: "B1"}
+	added := model.SlackWorkspaceLink{WorkspaceID: 3, TeamID: "T1", SlackChannelID: "C0", SlackChannelName: "ops", AccessToken: "new", TokenNonce: "n", BotUserID: "B2", EnterpriseID: new("E1"), AutoCreated: true}
+	moved, channel := added, added
+	moved.TeamID, channel.SlackChannelID = "T2", "C1"
+	others := func(team, channel string) model.SlackWorkspaceLink {
+		return model.SlackWorkspaceLink{WorkspaceID: 1, TeamID: team, SlackChannelID: channel}
+	}
+	for name, tc := range map[string]struct {
+		others []model.SlackWorkspaceLink
+		change map[string]any // made after old was read; nil for a disconnect
+		link   model.SlackWorkspaceLink
+		saved  bool
+		err    error
+	}{
+		"as it was read":                  {link: added, change: map[string]any{}, saved: true},
+		"to a new channel":                {link: channel, change: map[string]any{}, saved: true},
+		"disconnected":                    {link: added, err: ErrNotFound},
+		"connected again":                 {link: added, change: map[string]any{"access_token": "third"}, err: ErrNotFound},
+		"another channel":                 {link: added, change: map[string]any{"slack_channel_id": "C9"}, err: ErrNotFound},
+		"a channel taken":                 {link: channel, change: map[string]any{}, others: []model.SlackWorkspaceLink{others("T1", "C1")}},
+		"a team where it is taken":        {link: moved, change: map[string]any{}, others: []model.SlackWorkspaceLink{others("T2", "C0")}},
+		"its own channel, shared by hand": {link: added, change: map[string]any{}, others: []model.SlackWorkspaceLink{others("T1", "C0")}, saved: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+				ctx := context.Background()
+				slackLinks(t, db, append(tc.others, old)...)
+				switch {
+				case tc.change == nil:
+					if err := r.DeleteSlackWorkspaceLink(ctx, 3); err != nil {
+						t.Fatal(err)
+					}
+				case len(tc.change) > 0:
+					if err := db.Model(&model.SlackWorkspaceLink{}).Where("workspace_id = ?", 3).Updates(tc.change).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				was, wasErr := r.GetSlackWorkspaceLink(ctx, 3)
+				saved, err := r.ReplaceSlackWorkspaceLink(ctx, tc.link, old)
+				if saved != tc.saved || !errors.Is(err, tc.err) {
+					t.Fatalf("saved %v, %v; want %v, %v", saved, err, tc.saved, tc.err)
+				}
+				want, wantErr := was, wasErr
+				if tc.saved {
+					want, wantErr = tc.link, nil
+				}
+				got, err := r.GetSlackWorkspaceLink(ctx, 3)
+				if !errors.Is(err, wantErr) || !reflect.DeepEqual(got, want) {
+					t.Errorf("there is %+v, %v; want %+v, %v", got, err, want, wantErr)
+				}
+			})
+		})
+	}
+}
+
+// A claim whose write failed is no claim, whatever it counted.
+func TestClaimSlackFilesNoticeNotCommitted(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx := context.Background()
+		if err := db.AutoMigrate(&model.SlackTaskThread{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.UpsertSlackTaskThread(ctx, model.SlackTaskThread{TaskID: 1, WorkspaceID: 7, SlackChannelID: "C1", ThreadTS: "1.1"}); err != nil {
+			t.Fatal(err)
+		}
+		failed := errors.New("commit")
+		if err := db.Callback().Update().After("gorm:update").Register("test:fail", func(tx *gorm.DB) { _ = tx.AddError(failed) }); err != nil {
+			t.Fatal(err)
+		}
+		if first, err := r.ClaimSlackFilesNotice(ctx, 1); first || !errors.Is(err, failed) {
+			t.Errorf("claimed %v, %v", first, err)
 		}
 	})
 }

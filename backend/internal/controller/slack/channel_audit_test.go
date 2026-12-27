@@ -46,7 +46,7 @@ func TestAudit_SlackConnect(t *testing.T) {
 	f.spends()
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 7, Name: "Demo"}, nil)
 	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T1"), nil)
-	f.repo.EXPECT().UpsertSlackWorkspaceLink(gomock.Any(), gomock.Any()).Return(nil)
+	f.repo.EXPECT().ReplaceSlackWorkspaceLink(gomock.Any(), gomock.Any(), gomock.Any()).Return(true, nil)
 	if err := f.controller().ConnectWorkspace(auditCtx(audit.ActorUser, audit.RequestSourceAPI, "u7"), connect42); err != nil {
 		t.Fatal(err)
 	}

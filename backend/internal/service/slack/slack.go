@@ -276,6 +276,25 @@ func IsMissingScope(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "missing_scope")
 }
 
+// IsRefusal reports whether Slack answered that it did not do what it was
+// asked. Without an answer, or with one that says something broke part way, it
+// may have.
+func IsRefusal(err error) bool {
+	var limited *slackapi.RateLimitedError
+	if errors.As(err, &limited) {
+		return true
+	}
+	var answer slackapi.SlackErrorResponse
+	if !errors.As(err, &answer) {
+		return false
+	}
+	switch answer.Err {
+	case "internal_error", "fatal_error", "request_timeout", "service_unavailable":
+		return false
+	}
+	return true
+}
+
 func (s *service) OrganisationTeams(ctx context.Context, token string) ([]string, error) {
 	if !s.IsEnabled() {
 		return nil, errDisabled
