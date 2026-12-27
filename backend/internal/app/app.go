@@ -1284,6 +1284,10 @@ func New(cfg Config) (*App, error) {
 		cluster.serve()
 	}
 
+	if cfg.AppConfig != nil {
+		followLicense(appCtx, cfg.AppConfig, licenseFollowEvery)
+	}
+
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
 	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, terminalTexts: terminalTexts, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }

@@ -66,8 +66,15 @@ func (h *handler) getLicense() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		ctx, cancel := newContext(c)
 		defer cancel()
+		st := h.license.State(ctx)
+		// Counted now: the admin looks right after removing an account. One
+		// that cannot be counted still leaves the key to be seen and saved.
+		seats, err := h.crud.LicenseSeats(ctx, true)
+		if err != nil {
+			zlog.Warn().Err(err).Msg("[license] failed to count the accounts")
+		}
 		c.Set(_headerContentType, _mimeJSON)
-		return c.Send(mapper.FromLicenseStateToHTTPResponse(h.license.State(ctx)))
+		return c.Send(mapper.FromLicenseStateToHTTPResponse(st, seats))
 	}
 }
 

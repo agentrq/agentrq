@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 // Repository reads and writes the config and its history.
@@ -49,8 +50,20 @@ func New(db dbconn.DBConn) Repository {
 	return &repository{db: db}
 }
 
+type quietKey struct{}
+
+// Quiet is ctx whose queries are not logged, nor reported when they fail: for
+// a read repeated every few seconds, whose caller warns once of an outage.
+func Quiet(ctx context.Context) context.Context {
+	return context.WithValue(ctx, quietKey{}, true)
+}
+
 func (r *repository) conn(ctx context.Context) *gorm.DB {
-	return r.db.Conn(ctx).WithContext(ctx)
+	db := r.db.Conn(ctx).WithContext(ctx)
+	if ctx.Value(quietKey{}) != nil {
+		db = db.Session(&gorm.Session{Logger: logger.Discard})
+	}
+	return db
 }
 
 func list(tx *gorm.DB) ([]model.AppConfiguration, error) {
