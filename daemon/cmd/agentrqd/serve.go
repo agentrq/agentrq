@@ -343,6 +343,8 @@ func cmdServe(ctx context.Context, args []string) error {
 
 	var wg sync.WaitGroup
 	links := make([]*link.Link, 0, len(profiles))
+	// They share the sessions, so a called-off restart is each one's to undo.
+	siblings := &link.Siblings{}
 	started := 0
 	for _, p := range profiles {
 		token, err := st.tokens.Get(p.ID)
@@ -376,6 +378,7 @@ func cmdServe(ctx context.Context, args []string) error {
 		l.Pending = pending
 		l.Restarter, l.Updater = remoteControl(st.dir, log.With("profile", p.ID), sup, *manifestURL, via)
 
+		siblings.Join(l)
 		links = append(links, l)
 		started++
 		wg.Add(1)

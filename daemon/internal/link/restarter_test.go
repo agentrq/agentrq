@@ -261,7 +261,9 @@ func TestARestartThatFailsBringsTheAgentsBack(t *testing.T) {
 	}
 }
 
-func TestARecoveryWithAnUnreadableNoteStopsNamingTheSessions(t *testing.T) {
+// What comes back is held in memory, so a note that cannot be read or was not
+// rewritten changes nothing.
+func TestARecoveryDoesNotReadTheNoteBack(t *testing.T) {
 	b := newBackend(t)
 	rig := &restartRig{state: t.TempDir(), err: errors.New("exec format error")}
 	rig.atRestart = func() { _ = os.WriteFile(restore.Path(rig.state), []byte("{not json"), 0o600) }
@@ -270,7 +272,14 @@ func TestARecoveryWithAnUnreadableNoteStopsNamingTheSessions(t *testing.T) {
 
 	b.send(t, controlFrame(t, wire.OpRestart, struct{}{}))
 	waitFor(t, func() bool { return len(b.controls(t, wire.OpError)) > 0 }, "the failure was never reported")
-	waitFor(t, func() bool { return len(h.link.Supervisor.Running("work")) == 0 }, "a session nothing will start is still named")
+	waitFor(t, func() bool {
+		for _, st := range states(t, b, 7) {
+			if st.Restored && st.State == string(supervisor.StateRunning) {
+				return true
+			}
+		}
+		return false
+	}, "the session never came back")
 }
 
 func TestADaemonThatCannotRestartSaysSo(t *testing.T) {
