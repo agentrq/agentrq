@@ -7,6 +7,7 @@ package schedule
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateCronGranularity(t *testing.T) {
@@ -120,5 +121,45 @@ func TestOneTimeAndRepeats(t *testing.T) {
 	}
 	if Repeats("") {
 		t.Error("no schedule repeats")
+	}
+}
+
+func TestDueAt(t *testing.T) {
+	now := time.Date(2026, 12, 27, 9, 30, 45, 0, time.UTC)
+	for spec, want := range map[string]time.Time{
+		// The minute now is in counts as due at it.
+		"30 9 27 12 *": time.Date(2026, 12, 27, 9, 30, 0, 0, time.UTC),
+		"29 9 27 12 *": time.Date(2027, 12, 27, 9, 29, 0, 0, time.UTC),
+		"0 9 29 2 *":   time.Date(2028, 2, 29, 9, 0, 0, 0, time.UTC),
+	} {
+		if got := DueAt(spec, now); got != want.Unix() {
+			t.Errorf("DueAt(%q) = %s, want %s", spec, time.Unix(got, 0).UTC(), want)
+		}
+	}
+	for _, spec := range []string{"", "not a schedule", "0 9 31 2 *"} {
+		if got := DueAt(spec, now); got != 0 {
+			t.Errorf("DueAt(%q) = %d, want 0", spec, got)
+		}
+	}
+}
+
+func TestMissed(t *testing.T) {
+	now := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	old := now.Add(-CatchUp - time.Minute)
+	const once = "59 8 26 12 *"
+
+	if got := Missed("cron", once, old.Unix(), now); got == nil || !got.Equal(old) {
+		t.Errorf("a one-time task due %s is missed since then, got %v", old, got)
+	}
+	for name, got := range map[string]*time.Time{
+		"still within the catch-up": Missed("cron", once, now.Add(-CatchUp).Unix(), now),
+		"not yet due":               Missed("cron", once, now.Add(time.Hour).Unix(), now),
+		"nothing recorded":          Missed("cron", once, 0, now),
+		"a repeating schedule":      Missed("cron", "0 9 * * *", old.Unix(), now),
+		"a task that started":       Missed("notstarted", once, old.Unix(), now),
+	} {
+		if got != nil {
+			t.Errorf("%s: missed at %s, want not missed", name, got)
+		}
 	}
 }
