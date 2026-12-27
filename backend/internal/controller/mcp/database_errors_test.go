@@ -26,7 +26,7 @@ func TestAWorkspaceToolTellsADatabaseFailurePlainly(t *testing.T) {
 	broken := fmt.Errorf("read: %w", &pgconn.PgError{Message: `relation "tasks" does not exist`, Code: "42P01"})
 	ps := &WorkspaceServer{
 		listTasks:    func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, broken },
-		getNextTask:  func(context.Context) (entity.Task, error) { return entity.Task{}, broken },
+		getNextTask:  func(context.Context, []string) (entity.Task, error) { return entity.Task{}, broken },
 		getTask:      func(context.Context, int64) (entity.Task, error) { return entity.Task{}, broken },
 		publishEvent: func(context.Context, string, string, []entity.EventFAQ, WorkflowRunContext) error { return broken },
 		loadMemory: func(context.Context, string) (string, int64, bool, error) {

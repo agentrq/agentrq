@@ -63,7 +63,7 @@ type GetTaskFunc func(ctx context.Context, taskID int64) (entity.Task, error)
 type ListTasksFilter = entity.AgentTaskFilter
 
 type ListTasksFunc func(ctx context.Context, filter ListTasksFilter) ([]entity.Task, error)
-type GetNextTaskFunc func(ctx context.Context) (entity.Task, error)
+type GetNextTaskFunc func(ctx context.Context, names []string) (entity.Task, error)
 type ReplyFunc func(ctx context.Context, chatID string, text string, attachments []entity.Attachment, metadata any) (int64, error)
 type UpdateMessageMetadataFunc func(ctx context.Context, taskID int64, messageID int64, metadata any) error
 
@@ -218,6 +218,8 @@ type WorkspaceServer struct {
 	name              string
 	description       string
 	archivedAt        *time.Time
+	// checkWritable is the controller's word on whether changes are taken.
+	checkWritable     func(context.Context) error
 	lastUpdateCheckAt time.Time
 	agentConnections  atomic.Int32
 	openStreams       *atomic.Int64 // shared by the manager's workspace servers
@@ -1582,6 +1584,23 @@ func (ps *WorkspaceServer) UpdateArchivedAt(at *time.Time) {
 	ps.archivedAt = at
 }
 
+// SetWritableCheck gives the server what says whether the workspace takes a
+// change, as it is now. Called before the server is handed out, never after.
+func (ps *WorkspaceServer) SetWritableCheck(fn func(context.Context) error) {
+	ps.checkWritable = fn
+}
+
+// writable is entity.ErrWorkspaceArchived for an archived workspace.
+func (ps *WorkspaceServer) writable(ctx context.Context) error {
+	if ps.isArchived() {
+		return entity.ErrWorkspaceArchived
+	}
+	if ps.checkWritable == nil {
+		return nil
+	}
+	return ps.checkWritable(ctx)
+}
+
 func (ps *WorkspaceServer) UpdateAutoAllowedTools(tools []string) {
 	ps.autoAllowedToolsMu.Lock()
 	defer ps.autoAllowedToolsMu.Unlock()
@@ -1625,9 +1644,7 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 	taskID := ps.idgen.NextID()
 
 	atts := ToEntityAttachments(params.Attachments)
-	if len(atts) > 0 {
-		crud.SaveAttachments(ps.storage, ps.idgen, ps.contentID(), taskID, atts)
-	}
+	unsave := ps.saveAttachments(taskID, atts)
 
 	now := time.Now()
 	assignee := params.Assignee
@@ -1661,6 +1678,10 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 
 	created, err := ps.createTask(ctx, t)
 	if err != nil {
+		// A task that may be stored all the same names them.
+		if !errors.As(err, &entity.MayBeStoredError{}) {
+			unsave()
+		}
 		return toolError("failed to create task: %v", err), nil, nil
 	}
 
@@ -2091,7 +2112,7 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 	start := ps.beforeReply(ctx, req, taskID)
 	// The question starts the task as a reply does, whatever the answer.
 	resp, err := ps.askOnCard(ctx, taskID, params.Message, metadata, timeout, nil, nil, func() { ps.startedByReply(req, start) })
-	if errors.Is(err, errAskCancelled) || errors.Is(err, errAskStopping) {
+	if errors.Is(err, errAskCancelled) || errors.Is(err, errAskStopping) || errors.Is(err, entity.ErrWorkspaceArchived) {
 		return toolError("%v", err), nil, nil
 	}
 	if err != nil {
@@ -2122,6 +2143,12 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	case <-ps.stopping:
 		return elicitationResponse{}, errAskStopping
 	default:
+	}
+	// A new question is a change; one already up is only waited on.
+	if card == nil {
+		if err := ps.writable(ctx); err != nil {
+			return elicitationResponse{}, err
+		}
 	}
 	var requestID string
 	if card != nil {
@@ -2247,6 +2274,10 @@ func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
 // timed out, or the server restarted since the tool call started), or if its
 // task closed it or was moved, which cancels it here if that was not heard yet.
 func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, content map[string]any) error {
+	// A dismissal still lets the agent stop waiting.
+	if action == "accept" && ps.writable(context.Background()) != nil {
+		return ErrArchivedAnswer
+	}
 	ps.elicitationsMu.Lock()
 	ch, ok := ps.elicitations[requestID]
 	q, placed := ps.questions[requestID]
@@ -2378,7 +2409,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 
 	if params.TaskID == "" {
 		// No taskId: behave like the former getNextTask — dequeue the next task.
-		t, err := ps.getNextTask(ctx)
+		t, err := ps.getNextTask(ctx, ps.callerNames(req))
 		if err != nil {
 			if errors.Is(err, entity.ErrNotFound) {
 				return &mcp.CallToolResult{

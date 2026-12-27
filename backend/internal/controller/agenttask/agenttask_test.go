@@ -155,7 +155,8 @@ func TestCreateTaskAnnouncesNothingItDidNotStore(t *testing.T) {
 	ctx := context.Background()
 	e.repo.EXPECT().SystemGetWorkspace(ctx, memParent).Return(model.Workspace{ID: memParent}, nil)
 	e.repo.EXPECT().CreateTask(ctx, gomock.Any()).Return(model.Task{}, errRepo)
-	if _, err := e.c.CreateTask(ctx, entity.Task{Body: "Do it."}); err != errRepo {
+	e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(0), memUser).Return(base.ErrNotFound)
+	if _, err := e.c.CreateTask(ctx, entity.Task{Assignee: "agent", Body: "Do it."}); err != errRepo {
 		t.Errorf("err = %v, want %v", err, errRepo)
 	}
 	if len(*e.events) != 0 {
@@ -172,8 +173,8 @@ func TestGetTaskAndNextTask(t *testing.T) {
 	gomock.InOrder(
 		e.repo.EXPECT().GetTask(ctx, memParent, int64(101), memUser).Return(stored, nil),
 		e.repo.EXPECT().GetTask(ctx, memParent, int64(102), memUser).Return(model.Task{}, errRepo),
-		e.repo.EXPECT().GetNextTask(ctx, memParent, memUser).Return(stored, nil),
-		e.repo.EXPECT().GetNextTask(ctx, memParent, memUser).Return(model.Task{}, base.ErrNotFound),
+		e.repo.EXPECT().GetNextTask(ctx, memParent, memUser, []int64{0}).Return(stored, nil),
+		e.repo.EXPECT().GetNextTask(ctx, memParent, memUser, []int64{0}).Return(model.Task{}, base.ErrNotFound),
 	)
 	if got, err := e.c.GetTask(ctx, 101); err != nil || got.ID != 101 || got.ChosenAgentID != 3 || len(got.Messages) != 1 || got.Messages[0].Text != "hi" {
 		t.Errorf("got %+v, %v", got, err)
@@ -185,10 +186,10 @@ func TestGetTaskAndNextTask(t *testing.T) {
 	if _, err := e.c.GetTask(ctx, 102); err != errRepo {
 		t.Errorf("err = %v, want %v", err, errRepo)
 	}
-	if got, err := e.c.NextTask(ctx); err != nil || got.ID != 101 || len(got.Messages) != 1 {
+	if got, err := e.c.NextTask(ctx, nil); err != nil || got.ID != 101 || len(got.Messages) != 1 {
 		t.Errorf("next %+v, %v", got, err)
 	}
-	if _, err := e.c.NextTask(ctx); !errors.Is(err, entity.ErrNotFound) {
+	if _, err := e.c.NextTask(ctx, nil); !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("err = %v, want not found", err)
 	}
 }
@@ -277,7 +278,6 @@ func TestSetStatus(t *testing.T) {
 		want   []entity.Action
 	}{
 		{"completed", []entity.Action{entity.ActionTaskComplete, entity.ActionTaskUpdate}},
-		{"done", []entity.Action{entity.ActionTaskComplete, entity.ActionTaskUpdate}},
 		{"blocked", []entity.Action{entity.ActionTaskUpdate}},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
@@ -434,5 +434,70 @@ func TestNameMessages(t *testing.T) {
 		if views[0].Agent != "" || views[1].Agent != "" {
 			t.Errorf("with %v named %+v, want nothing", w, views)
 		}
+	}
+}
+
+// An agent's status change takes only the states a task can hold, as written,
+// and never one off a scheduled task; each is refused in the web's words.
+func TestSetStatusRefusesWhatTheWebRefuses(t *testing.T) {
+	for name, tc := range map[string]struct {
+		from, to string
+		want     error
+		says     string
+	}{
+		"capitals":       {"ongoing", "ONGOING", entity.ErrInvalidTaskStatus, "invalid task status: ONGOING"},
+		"another word":   {"ongoing", "in_progress", entity.ErrInvalidTaskStatus, "invalid task status: in_progress"},
+		"done":           {"ongoing", "done", entity.ErrInvalidTaskStatus, "invalid task status: done"},
+		"unknown as is":  {"banana", "banana", entity.ErrInvalidTaskStatus, "invalid task status: banana"},
+		"scheduled":      {"cron", "completed", entity.ErrTaskScheduled, "cannot update status of a chronic task template; it must remain in 'cron' state"},
+		"scheduled cron": {"cron", "cron", entity.ErrTaskScheduled, "cannot update status of a chronic task template; it must remain in 'cron' state"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, model.Workspace{})
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).
+				Return(model.Task{ID: 101, Status: tc.from}, nil)
+			_, err := e.c.SetStatus(context.Background(), 101, tc.to)
+			if !errors.Is(err, tc.want) || err.Error() != tc.says {
+				t.Errorf("got %v, want %q", err, tc.says)
+			}
+			if len(*e.events) != 0 {
+				t.Errorf("announced %v", e.actions())
+			}
+		})
+	}
+}
+
+// A task is for the agent or the human; nobody else is taken.
+func TestCreateTaskChecksWhoItIsFor(t *testing.T) {
+	for _, assignee := range []string{"", "bob", "Human", "AGENT"} {
+		e := newEnv(t, model.Workspace{})
+		_, err := e.c.CreateTask(context.Background(), entity.Task{ID: 101, Assignee: assignee})
+		if !errors.Is(err, entity.ErrInvalidAssignee) {
+			t.Errorf("%q: %v", assignee, err)
+		}
+	}
+}
+
+// A create that failed may have stored the row all the same: the caller is
+// told which, so it keeps the files the row names.
+func TestCreateTaskSaysWhenTheTaskMayBeThere(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lookup error
+		maybe  bool
+	}{
+		"not there": {base.ErrNotFound, false},
+		"there":     {nil, true},
+		"unknown":   {errRepo, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, model.Workspace{})
+			e.repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(model.Workspace{}, nil)
+			e.repo.EXPECT().CreateTask(gomock.Any(), gomock.Any()).Return(model.Task{}, errRepo)
+			e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(101), memUser).Return(tc.lookup)
+			_, err := e.c.CreateTask(context.Background(), entity.Task{ID: 101, Assignee: "agent"})
+			if !errors.Is(err, errRepo) || errors.As(err, &entity.MayBeStoredError{}) != tc.maybe {
+				t.Errorf("got %v", err)
+			}
+		})
 	}
 }

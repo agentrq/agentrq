@@ -9,6 +9,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/golang/mock/gomock"
@@ -115,6 +116,7 @@ func TestAForksMemoryIsItsParents(t *testing.T) {
 func TestWorkspaceMemoryReportsStorageFailures(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
+	repo.EXPECT().SystemGetWorkspace(gomock.Any(), gomock.Any()).Return(model.Workspace{}, nil).AnyTimes()
 	m := New(Deps{Repo: repo, IDs: &countingIDs{}}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
 	ctx := context.Background()
 
@@ -275,6 +277,7 @@ func TestASharedMemoryIsTheAddOnsIndexOfPeers(t *testing.T) {
 // A shared memory's failed reads are the agent's errors.
 func TestASharedMemoryReportsItsFailures(t *testing.T) {
 	repo := mock_repository.NewMockRepository(gomock.NewController(t))
+	repo.EXPECT().SystemGetWorkspace(gomock.Any(), gomock.Any()).Return(model.Workspace{}, nil).AnyTimes()
 	m := New(Deps{Repo: repo, IDs: &countingIDs{}, SharedMemory: sharedMemory{err: errRepo}.parts()}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
 	ctx := context.Background()
 	if _, _, _, err := m.Load(ctx, "memory.md"); err != errRepo {
@@ -366,6 +369,7 @@ func TestSupervisorIsReadAsItIsNow(t *testing.T) {
 func TestWorkspaceMemoryWithNoSharedMemory(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
+	repo.EXPECT().SystemGetWorkspace(gomock.Any(), gomock.Any()).Return(model.Workspace{}, nil).AnyTimes()
 	m := New(Deps{Repo: repo, IDs: &countingIDs{}}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
 	ctx := context.Background()
 	other := monoflake.ID(31).String() + "/memory.md"
@@ -381,5 +385,42 @@ func TestWorkspaceMemoryWithNoSharedMemory(t *testing.T) {
 	repo.EXPECT().GetMemory(gomock.Any(), memUser, memParent, "memory.md").Return(model.Memory{Content: "own", Version: 2}, nil)
 	if content, version, found, err := m.Load(ctx, "memory.md"); err != nil || !found || content != "own" || version != 2 {
 		t.Errorf("own index: %q %d %v %v", content, version, found, err)
+	}
+}
+
+// An archived workspace's memory is read and never changed.
+func TestAnArchivedWorkspacesMemoryIsReadOnly(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := mock_repository.NewMockRepository(ctrl)
+	c := New(Deps{Repo: repo, IDs: &countingIDs{}}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{})
+	ctx := context.Background()
+	at := time.Now()
+	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(model.Workspace{ID: memParent, ArchivedAt: &at}, nil).AnyTimes()
+	repo.EXPECT().GetMemory(gomock.Any(), memUser, memParent, "memory.md").Return(model.Memory{Content: "kept", Version: 2}, nil)
+
+	if got, _, found, err := c.Memory().Load(ctx, "memory.md"); err != nil || !found || got != "kept" {
+		t.Errorf("load: %q, %v", got, err)
+	}
+	if _, err := c.Memory().Save(ctx, "memory.md", "new", 2); !errors.Is(err, entity.ErrWorkspaceArchived) {
+		t.Errorf("save: %v", err)
+	}
+	if _, err := c.Memory().Delete(ctx, "memory.md"); !errors.Is(err, entity.ErrWorkspaceArchived) {
+		t.Errorf("delete: %v", err)
+	}
+}
+
+// A workspace that cannot be read is judged by what it was when its server
+// started.
+func TestWritableByTheStartedRowWhenItCannotBeRead(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := mock_repository.NewMockRepository(ctrl)
+	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(model.Workspace{}, errRepo).Times(2)
+	at := time.Now()
+	owner := monoflake.ID(memUser).String()
+	for started, want := range map[*time.Time]error{nil: nil, &at: entity.ErrWorkspaceArchived} {
+		c := New(Deps{Repo: repo}, memParent, memParent, owner, model.Workspace{ArchivedAt: started})
+		if err := c.Writable(context.Background()); err != want {
+			t.Errorf("%v: %v", started, err)
+		}
 	}
 }

@@ -1184,6 +1184,11 @@ func (h *handler) respondToElicitation() fiber.Handler {
 		}
 
 		if err := srv.RespondToElicitation(rq.RequestID, rq.Action, rq.Content); err != nil {
+			// Neither held for the agent nor closing the question.
+			if errors.Is(err, mcpctrl.ErrArchivedAnswer) {
+				c.Set(_headerContentType, _mimeJSON)
+				return c.Status(http.StatusConflict).Send(mapper.FromMessageToHTTPResponse(err.Error(), http.StatusConflict))
+			}
 			var refusal entity.AnswerRefusal
 			if errors.As(err, &refusal) {
 				return c.Status(http.StatusGone).JSON(fiber.Map{"error": refusal.Error(), "closed": true})

@@ -639,8 +639,22 @@ func TestUpdateTaskStatus_CronRejected(t *testing.T) {
 	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
 		WorkspaceID: 1, TaskID: 10, Status: "ongoing", UserID: testUserIDStr,
 	})
-	if err == nil {
-		t.Fatal("expected error for chronic task")
+	if !errors.Is(err, entity.ErrTaskScheduled) {
+		t.Fatalf("expected ErrTaskScheduled, got %v", err)
+	}
+}
+
+func TestUpdateTaskStatus_UnknownStatusRejected(t *testing.T) {
+	e := newTestController(t)
+
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "ongoing"}, nil)
+
+	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
+		WorkspaceID: 1, TaskID: 10, Status: "ONGOING", UserID: testUserIDStr,
+	})
+	if !errors.Is(err, entity.ErrInvalidTaskStatus) || err.Error() != "invalid task status: ONGOING" {
+		t.Fatalf("got %v", err)
 	}
 }
 

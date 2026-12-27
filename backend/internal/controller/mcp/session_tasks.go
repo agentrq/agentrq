@@ -593,6 +593,35 @@ func (ps *WorkspaceServer) mayRun(agent *agentlink.ClientInfo, t entity.Task) bo
 	return agent == nil || ps.runsAgent(agent, t.ChosenAgentID)
 }
 
+// callerNames are the names the agent behind a tool call goes by: what it
+// reported or calls itself. agentrq-ws names nobody and acts for the agent
+// attached; with none attached, or several, for none.
+func (ps *WorkspaceServer) callerNames(req *mcp.CallToolRequest) []string {
+	info := ps.callerInfo(req)
+	if info == nil {
+		info = ps.onlyAgent()
+	}
+	if info == nil {
+		return nil
+	}
+	return []string{info.Agent, info.Name}
+}
+
+// onlyAgent is the agent attached, when all that are attached are one agent.
+func (ps *WorkspaceServer) onlyAgent() *agentlink.ClientInfo {
+	var only *agentlink.ClientInfo
+	for _, a := range ps.Agents() {
+		if isCLI(&a.ClientInfo) {
+			continue
+		}
+		if only != nil && launchName(only) != launchName(&a.ClientInfo) {
+			return nil
+		}
+		only = &a.ClientInfo
+	}
+	return only
+}
+
 // sessionClient is the agent behind a session: what it reported, else its
 // client's own name while it holds a stream, as Agents lists it. nil when that
 // is not known: a client that only POSTs, or that an attached native agent

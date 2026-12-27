@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -127,6 +128,9 @@ func (ps *WorkspaceServer) AskHuman(ctx context.Context, taskID int64, q agentli
 		return agentlink.Answer{}, ErrBadQuestion
 	}
 	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.Reaches, nil)
+	if errors.Is(err, entity.ErrWorkspaceArchived) {
+		err = ErrWorkspaceArchived
+	}
 	if err != nil {
 		return agentlink.Answer{}, err
 	}

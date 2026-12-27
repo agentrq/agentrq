@@ -234,7 +234,7 @@ func TestRepository_PostgresBranches(t *testing.T) {
 			return err
 		}},
 		{"next task", func(r Repository) error {
-			_, err := r.GetNextTask(ctx, crudWS, crudUser)
+			_, err := r.GetNextTask(ctx, crudWS, crudUser, []int64{0})
 			return err
 		}},
 		{"workspace stats", func(r Repository) error {

@@ -113,8 +113,8 @@ func TestWorkspaceMCP_Memory(t *testing.T) {
 	}
 }
 
-// An archived workspace's agent reads its tasks but changes none of them;
-// its memory is not held back.
+// An archived workspace's agent reads its tasks and memory, and changes
+// neither.
 func TestWorkspaceMCP_ArchivedWorkspace(t *testing.T) {
 	archived := time.Now()
 	env := newPinEnv(t, "claude-code", func(w *model.Workspace) { w.ArchivedAt = &archived })
@@ -146,7 +146,10 @@ func TestWorkspaceMCP_ArchivedWorkspace(t *testing.T) {
 	if text, refused := env.agent.tool("task", "get", map[string]any{"taskId": id}); text != "Task details:\nID: "+id+"\nStatus: notstarted\nDetails: Left as it was" || refused {
 		t.Errorf("get answered %q (refused: %v)", text, refused)
 	}
-	if text, refused := env.agent.tool("memory", "save", map[string]any{"name": "notes.md", "content": "Kept"}); text != `Saved "notes.md" (4 bytes), now at version 1.` || refused {
+	if text, refused := env.agent.tool("memory", "save", map[string]any{"name": "notes.md", "content": "Kept"}); text != `failed to save memory "notes.md": workspace is archived and read-only` || !refused {
 		t.Errorf("memory save answered %q (refused: %v)", text, refused)
+	}
+	if text, refused := env.agent.tool("memory", "load", map[string]any{"name": "notes.md"}); refused {
+		t.Errorf("memory load answered %q (refused)", text)
 	}
 }

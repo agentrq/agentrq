@@ -3540,6 +3540,14 @@ const ErrAnotherTaskOngoing err = "another task is already ongoing in this works
 // shown to the person as it is.
 const ErrWorkspaceArchived err = "workspace is archived and read-only"
 
+// ErrTaskScheduled refuses a status change to a scheduled task, which stays
+// one.
+const ErrTaskScheduled err = "cannot update status of a chronic task template; it must remain in 'cron' state"
+
+// ErrInvalidTaskStatus refuses a state no task can hold; the state sent
+// follows its text.
+const ErrInvalidTaskStatus err = "invalid task status"
+
 // ErrRateLimited refuses an account that has made too many of them. Its text is
 // shown to the person as it is.
 const ErrRateLimited err = "rate limit exceeded"

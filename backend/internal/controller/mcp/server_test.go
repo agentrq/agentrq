@@ -744,7 +744,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	mockPS.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).AnyTimes()
 
 	// Case 1: Success
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{
 			ID:    42,
 			Title: "Test Task",
@@ -768,7 +768,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 1b: Success with attachments
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{
 			ID:          43,
 			Title:       "Task with Attachments",
@@ -783,7 +783,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 2: Not Found
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{}, entity.ErrNotFound
 	}
 	res, _, _ = ps.handleGetTask(context.Background(), nil, GetTaskParams{})
@@ -796,7 +796,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 3: Error
-	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+	ps.getNextTask = func(ctx context.Context, _ []string) (entity.Task, error) {
 		return entity.Task{}, fmt.Errorf("database unavailable")
 	}
 	res, _, _ = ps.handleGetTask(context.Background(), nil, GetTaskParams{})

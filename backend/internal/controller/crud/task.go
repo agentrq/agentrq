@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -71,7 +72,7 @@ func (c *controller) CreateTaskStoring(ctx context.Context, req entity.CreateTas
 
 func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTaskRequest, store TaskStore) (*entity.CreateTaskResponse, error) {
 	// Refused before the limiter, so a malformed request costs no quota.
-	if !validAssignee(req.Task.Assignee) {
+	if !agenttask.ValidAssignee(req.Task.Assignee) {
 		return nil, entity.ErrInvalidAssignee
 	}
 	userID := monoflake.IDFromBase62(req.UserID).Int64()
@@ -105,7 +106,7 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 		}
 	}
 	if !isValidTaskStatus(status) {
-		return nil, fmt.Errorf("invalid task status: %s", status)
+		return nil, fmt.Errorf("%w: %s", entity.ErrInvalidTaskStatus, status)
 	}
 
 	if status == "cron" {
@@ -785,15 +786,11 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	if err != nil {
 		return nil, err
 	}
-	if m.Status == "cron" {
-		return nil, fmt.Errorf("cannot update status of a chronic task template; it must remain in 'cron' state")
+	if err := agenttask.CheckStatusChange(m.Status, req.Status); err != nil {
+		return nil, err
 	}
 	if ctx, _, err = c.asSupervisor(ctx, req.BySupervisor, uid); err != nil {
 		return nil, err
-	}
-
-	if !isValidTaskStatus(req.Status) {
-		return nil, fmt.Errorf("invalid task status: %s", req.Status)
 	}
 
 	if req.Status == "ongoing" {
@@ -892,7 +889,7 @@ func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTa
 		return nil, err
 	}
 
-	if !validAssignee(req.Assignee) {
+	if !agenttask.ValidAssignee(req.Assignee) {
 		return nil, entity.ErrInvalidAssignee
 	}
 
@@ -1466,14 +1463,7 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 // tag cannot drift from what the server actually accepts. It has: an agent was
 // once told it could use `done` and `failed`, neither of which validates, and
 // never told about `blocked`, which is how it asks a human for help.
-var ValidTaskStatuses = []string{
-	"notstarted",
-	"ongoing",
-	"blocked",
-	"completed",
-	"rejected",
-	"cron",
-}
+var ValidTaskStatuses = agenttask.Statuses
 
 // ValidTaskResponseActions is every action RespondToTask accepts. Kept here
 // beside the statuses, and tested against the tool schema, for the same reason.
@@ -1545,9 +1535,4 @@ func (c *controller) GetTaskOverview(ctx context.Context, userID string) (*entit
 func (c *controller) GetWorkspaceTaskCounts(ctx context.Context, req entity.GetWorkspaceTaskCountsRequest) (map[string]int64, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	return c.repository.GetWorkspaceTaskCountsByCategory(ctx, req.WorkspaceID, uid)
-}
-
-// validAssignee is who a task can be given to.
-func validAssignee(a string) bool {
-	return a == "human" || a == "agent"
 }

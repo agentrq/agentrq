@@ -330,6 +330,35 @@ func (ps *WorkspaceServer) tellRefused(ctx context.Context, call *permissionCall
 	})
 }
 
+// ErrArchivedAnswer refuses an approval in an archived workspace. It is shown
+// to the person as it is.
+const ErrArchivedAnswer entity.AnswerRefusal = "This workspace is archived and read-only, so your answer was not used."
+
+// archivedRefusalText says to an agent whose no its request got.
+func archivedRefusalText(toolName string) string {
+	return fmt.Sprintf("This workspace is archived and read-only, so the server refused the request to use %s; no person denied it.", toolName)
+}
+
+// refuseArchived has the server refuse a call made in an archived workspace.
+// Nothing is written: it is read-only. The caller has the call's lock.
+func (ps *WorkspaceServer) refuseArchived(ctx context.Context, call *permissionCall) {
+	call.answer, call.refused = entity.PermissionVerdict{Behavior: "deny"}, true
+	taskID, _ := ps.cardPlace(call)
+	chat := ""
+	if taskID != 0 {
+		chat = monoflake.ID(taskID).String()
+	}
+	// A native link gets the no alone: words would start it another turn.
+	session, _ := ps.waitsOn(call)
+	if _, link := ps.agentLink(session); !link {
+		ps.notifySession(ctx, session, "notifications/claude/channel", map[string]any{
+			"content": archivedRefusalText(call.p.ToolName),
+			"meta":    map[string]string{"chat_id": chat, "message_id": chat, "user": "agentrq", "ts": time.Now().Format(time.RFC3339)},
+		})
+	}
+	_ = ps.giveAnswer(ctx, call)
+}
+
 // askCall puts a call that has no card yet to the rules, the task's allow-all or
 // the person, and reports whether a person was asked. The caller has its lock.
 func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, client clientIdentity) bool {
@@ -337,6 +366,11 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	taskID, cardID := ps.cardPlace(call)
 	if cardID != 0 {
 		return false // asked already
+	}
+	// Before any rule or allow-all: an archived workspace allows nothing.
+	if ps.writable(ctx) != nil {
+		ps.refuseArchived(ctx, call)
+		return false
 	}
 	sessionID, _ := ps.waitsOn(call)
 	if taskID == 0 {
@@ -546,6 +580,10 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 	defer call.unlock()
 	if call.end != callOpen || ps.replaced(call) {
 		return errAnswered(call)
+	}
+	// Neither a person nor allow-all approves in an archived workspace.
+	if v.Behavior != "deny" && ps.writable(ctx) != nil {
+		return ErrArchivedAnswer
 	}
 	if closed, settled := ps.settleFromCard(ctx, call); settled {
 		if closed != "" {

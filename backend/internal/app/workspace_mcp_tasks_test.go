@@ -197,14 +197,18 @@ func TestWorkspaceMCP_UpdateTaskStatus(t *testing.T) {
 		env.events.expect(t, id, agentEvent(entity.ActionTaskCreate, entity.ResourceTask, id), agentEvent(entity.ActionTaskUpdate, entity.ResourceTask, id))
 	})
 
-	t.Run("a status it does not know is stored as sent", func(t *testing.T) {
+	t.Run("a status no task holds is refused in words, and writes nothing", func(t *testing.T) {
 		id := env.create(t, map[string]any{"title": "Odd", "body": "Unheard of"})
-		update(t, id, "weird")
-		if got := env.row(t, id).Status; got != "weird" {
-			t.Errorf("status %q, want weird", got)
+		for _, status := range []string{"weird", "Completed", "done", "in_progress"} {
+			want := "failed to update task status: invalid task status: " + status
+			if text, refused := env.agent.tool("task", "updateStatus", map[string]any{"taskId": monoflake.ID(id).String(), "status": status}); text != want || !refused {
+				t.Errorf("%s answered %q (refused: %v), want %q", status, text, refused, want)
+			}
 		}
-		// The history has no name for it.
-		if got, want := env.history(t, id), []step{created, byAgent(model.TaskStateNotStarted, model.TaskStateNone)}; !slices.Equal(got, want) {
+		if got := env.row(t, id).Status; got != "notstarted" {
+			t.Errorf("status %q, want notstarted", got)
+		}
+		if got, want := env.history(t, id), []step{created}; !slices.Equal(got, want) {
 			t.Errorf("history %+v, want %+v", got, want)
 		}
 	})
