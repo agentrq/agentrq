@@ -113,28 +113,36 @@ func TestTheSameRequestAskedAgain(t *testing.T) {
 	}
 }
 
+// taken is a row of a turn taken over that records a request.
+func taken(row int64, status, title, cmd string) agentlink.TakenCall {
+	return agentlink.TakenCall{Row: row, Status: status, ToolName: "Unknown Tool", Description: title, InputPreview: `{"cmd":"` + cmd + `"}`}
+}
+
+func beside(title, cmd string) string {
+	return agentlink.RequestCallID("c1", whatAsks(agentlink.PermissionRequest{ToolName: "Unknown Tool", Description: title, InputPreview: `{"cmd":"` + cmd + `"}`}, toolCallUpdate{}))
+}
+
 // Asked again after their turn was taken over, in any order, each has the row
-// that says what it asks.
+// that says what it asks, also when only their input tells them apart. The
+// first has the call's, which may have been recorded before it had a title.
 func TestTwoRequestsTakenOver(t *testing.T) {
-	for _, tc := range []struct {
-		order []string
-		rows  map[string]int64
-	}{
-		{[]string{"cat a", "cat b"}, map[string]int64{"cat a": 7, "cat b": 8}},
-		{[]string{"cat b", "cat a"}, map[string]int64{"cat a": 7, "cat b": 8}},
-		{[]string{"cat b", "cat b", "cat a"}, map[string]int64{"cat a": 7, "cat b": 8}},
-		{[]string{"cat c", "cat b"}, map[string]int64{"cat c": 7, "cat b": 8}}, // the first has the call's, whatever it says
-	} {
-		t.Run(strings.Join(tc.order, ", "), func(t *testing.T) {
+	for i, order := range [][]string{{"1", "2"}, {"2", "1"}, {"2", "2", "1"}, {"1", "2"}, {"2", "1"}} {
+		title := "Edit it"
+		if i > 2 {
+			title = "Edit"
+		}
+		t.Run(title+" "+strings.Join(order, ", "), func(t *testing.T) {
 			rec := running()
-			rec.past.Calls = map[string][]agentlink.TakenCall{"c1": {{Row: 7, Status: "pending", Description: "cat a"}, {Row: 8, Status: "denied", Description: "cat b"}}}
+			rec.past.Calls = map[string][]agentlink.TakenCall{
+				"c1": {taken(7, "pending", title, "1")}, beside("Edit it", "2"): {taken(8, "denied", "Edit it", "2")}}
 			a, _ := takenOver(t, rec)
-			for i, title := range tc.order {
-				a.request(5+i, methodRequestPermission, asksToRun("old-1", title))
+			for i, cmd := range order {
+				a.request(5+i, methodRequestPermission, strings.ReplaceAll(asksToRun("old-1", cmd), `"title":"`+cmd, `"title":"Edit it`))
 				rec.wait(t, func() bool { return len(rec.takenAsks) == i+1 })
+				want := map[string]int64{"1": 7, "2": 8}[cmd]
 				rec.read(func() {
-					if p := rec.takenAsks[i]; p.ToolCallRowID != tc.rows[title] || p.Answered != (p.ToolCallRowID == 8) {
-						t.Errorf("%s looked for with %+v, want row %d", title, p, tc.rows[title])
+					if p := rec.takenAsks[i]; p.ToolCallRowID != want || p.Answered != (want == 8) {
+						t.Errorf("%s looked for with %+v, want row %d", cmd, p, want)
 					}
 				})
 			}
@@ -144,5 +152,133 @@ func TestTwoRequestsTakenOver(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A request made after the take-over has a row of its own, not the answered one
+// of another under its id; asked again, it has its own.
+func TestANewRequestAfterATakeOver(t *testing.T) {
+	for title, own := range map[string]bool{"cat a": true, "cat b": false} {
+		rec := running()
+		rec.past.Calls = map[string][]agentlink.TakenCall{"c1": {taken(7, "allowed", "cat a", "cat a")}}
+		a, _ := takenOver(t, rec)
+		a.update("old-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"cat a","status":"pending"}`)
+		a.caughtUp()
+		a.request(5, methodRequestPermission, asksToRun("old-1", title))
+		if p := rec.permissionRequests(t, 1)[0]; (p.ToolCallRowID == 7) != own || p.ToolCallRowID == 0 {
+			t.Errorf("%s has row %d", title, p.ToolCallRowID)
+		}
+	}
+}
+
+// What a call reports after a take-over is for the row of the request allowed
+// last, and its id used again has none of the rows of its first use.
+func TestACallWithTwoRequestsGoesOnAfterATakeOver(t *testing.T) {
+	rec := running()
+	rec.past.Calls = map[string][]agentlink.TakenCall{
+		"c1":                     {taken(7, "denied", "cat a", "cat a"), {Row: 9, Status: "running"}},
+		beside("cat b", "cat b"): {taken(8, "allowed", "cat b", "cat b")}}
+	a, _ := takenOver(t, rec)
+	a.update("old-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"cat","status":"pending"}`)
+	a.update("old-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"failed"}`)
+	a.update("old-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"ls","status":"in_progress"}`)
+	a.update("old-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"}`)
+	rec.wait(t, func() bool { return len(rec.callStatus) == 2 })
+	rec.read(func() {
+		if !strings.HasPrefix(rec.callStatus[0], "8|failed") || rec.callStatus[1] != "9|completed" || len(rec.toolCalls) != 0 {
+			t.Errorf("moved %q, recorded %+v", rec.callStatus, rec.toolCalls)
+		}
+	})
+}
+
+// What a request shows of its call, such as the diff to approve, goes with its
+// own row, also once a turn taken over has caught up.
+func TestEachRequestShowsItsOwnDiff(t *testing.T) {
+	edit := func(session, file string) string {
+		return fmt.Sprintf(`{"sessionId":%q,"toolCall":{"toolCallId":"c1","title":"Edit %s","kind":"edit","content":[{"type":"diff","path":%q,"oldText":"x","newText":"y"}]},"options":[]}`, session, file, file)
+	}
+	shows := func(t *testing.T, rec *recorder, rows map[string]int64) {
+		t.Helper()
+		rec.wait(t, func() bool { return len(rec.activity) >= 2 })
+		rec.read(func() {
+			for _, s := range rec.activity {
+				for file, row := range rows {
+					if strings.Contains(s.a.Diff, file) != (s.row == row) {
+						t.Errorf("row %d shows %q", s.row, s.a.Diff)
+					}
+				}
+			}
+		})
+	}
+	t.Run("the diff alone tells them apart", func(t *testing.T) {
+		rec, a, l := midTurn(t, agentOpts{})
+		a.request(5, methodRequestPermission, strings.Replace(edit("sess-1", "a.go"), "Edit a.go", "Edit", 1))
+		a.request(6, methodRequestPermission, strings.Replace(edit("sess-1", "b.go"), "Edit b.go", "Edit", 1))
+		all := rec.permissionRequests(t, 2)
+		if all[0].RequestID == all[1].RequestID || !l.DeliverVerdict(context.Background(), all[0], "deny") || !l.DeliverVerdict(context.Background(), all[1], "deny") {
+			t.Errorf("asked %+v", all)
+		}
+	})
+	t.Run("live", func(t *testing.T) {
+		rec, a, _ := midTurn(t, agentOpts{})
+		a.request(5, methodRequestPermission, edit("sess-1", "a.go"))
+		one := rec.asked(t, 1, "Edit a.go")
+		a.request(6, methodRequestPermission, edit("sess-1", "b.go"))
+		shows(t, rec, map[string]int64{"a.go": one.ToolCallRowID, "b.go": rec.asked(t, 2, "Edit b.go").ToolCallRowID})
+	})
+	t.Run("taken over", func(t *testing.T) {
+		rec := running()
+		rec.openRequest = "acp1:gone:old-1:c1"
+		a, _ := takenOver(t, rec)
+		a.request(5, methodRequestPermission, edit("old-1", "a.go"))
+		rec.wait(t, func() bool { return len(rec.takenAsks) == 1 })
+		a.request(6, methodRequestPermission, edit("old-1", "b.go"))
+		rec.wait(t, func() bool { return len(rec.takenAsks) == 2 })
+		a.caughtUp()
+		shows(t, rec, map[string]int64{"a.go": rec.takenAsks[0].ToolCallRowID, "b.go": rec.takenAsks[1].ToolCallRowID})
+	})
+}
+
+// The call is that of the request allowed last, and of the one before once that
+// is taken back; one whose row could not be stored takes nobody's place.
+func TestWhichRequestACallIsOf(t *testing.T) {
+	never := func(agentlink.TakenCall) bool { return false }
+	p := newProjector(1, 1, 10)
+	u := toolCallUpdate{ToolCallID: "c1"}
+	for i, asks := range []string{"a", "b", "c"} {
+		if _, beside := p.request(u, asks, never); beside != (i > 0) {
+			t.Errorf("%s: beside another %v", asks, beside)
+		}
+		if asks != "c" {
+			p.setRequestRow("c1", asks, int64(7+i))
+		}
+	}
+	for _, step := range []struct {
+		do      func(id, asks string)
+		asks    string
+		row     int64
+		allowed bool
+	}{
+		{p.allow, "a", 7, true},
+		{p.allow, "b", 8, true},
+		{p.allow, "c", 8, true},
+		{p.refuse, "b", 7, true},
+		{p.refuse, "a", 7, false},
+	} {
+		if step.do("c1", step.asks); p.toolCall("c1").row != step.row || p.toolCall("c1").allowed != step.allowed {
+			t.Errorf("after %s: %+v, want row %d, allowed %v", step.asks, p.toolCall("c1"), step.row, step.allowed)
+		}
+	}
+	if r, _ := p.request(u, "d", never); p.streaming("c1", r.activity).activity != r.activity {
+		t.Error("what a request beside the call shows is lost")
+	}
+	p.allow("gone", "a") // ended meanwhile
+	p.refuse("gone", "a")
+	p.setRequestRow("gone", "a", 1)
+	if tc := p.streaming("gone", nil); tc.activity != nil {
+		t.Errorf("streams %+v", tc)
+	}
+	if tc := p.streaming("c1", &activityStream{}); tc.activity != nil {
+		t.Errorf("streams %+v", tc)
 	}
 }

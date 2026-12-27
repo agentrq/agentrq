@@ -375,27 +375,21 @@ func (pr *projector) adoptFrom(p *past, callID string) {
 	}
 	c := p.calls[key][0]
 	p.calls[key] = p.calls[key][1:]
-	pr.adopt(callID, c, p.asked[callID])
-}
-
-// adoptAsked gives a replayed request the row that says what it asks: under its
-// tool call id there may be another's, which adoptFrom took for the call.
-func (pr *projector) adoptAsked(p *past, callID, asks, title string) {
-	tc, key := pr.toolCall(callID), agentlink.CallKey(callID)
-	if _, ok := tc.asked[asks]; ok || p == nil {
-		return
+	// The id may be used again later in the turn: a row between this use's and
+	// the next one's is of another request of this one.
+	others, prefix := map[string]agentlink.TakenCall{}, agentlink.RequestCallID(callID, "")
+	for k, rows := range p.calls {
+		asks, ok := strings.CutPrefix(k, prefix)
+		if !ok {
+			continue
+		}
+		for _, r := range rows {
+			if r.Row > c.Row && (len(p.calls[key]) == 0 || r.Row < p.calls[key][0].Row) {
+				others[asks] = r
+			}
+		}
 	}
-	if tc.taken != nil && tc.taken.Description == title {
-		pr.setAsked(callID, asks, askedRow{tc.taken.Row, tc.taken.Status})
-		return
-	}
-	i := slices.IndexFunc(p.calls[key], func(c agentlink.TakenCall) bool { return c.Description == title })
-	if i < 0 {
-		return // gate has the call's for it, or none
-	}
-	c := p.calls[key][i]
-	p.calls[key] = slices.Delete(p.calls[key], i, i+1)
-	pr.setAsked(callID, asks, askedRow{c.Row, c.Status})
+	pr.adopt(callID, c, p.asked[callID], others)
 }
 
 // leavingTurn decides whether the turn the connection's end cuts off

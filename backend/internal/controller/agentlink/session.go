@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -92,8 +93,24 @@ const maxCallID = 255
 // CallKey is what a call's row is filed and found under: the agent's id for the
 // call, or its hash when the id is too long to keep. Cut short, it could be
 // another call's.
-func CallKey(id string) string {
-	if utf8.RuneCountInString(id) <= maxCallID {
+func CallKey(id string) string { return callKey(id, maxCallID) }
+
+// askMark is how long the part of a RequestCallID is that says what is asked,
+// which comes after asksPart.
+const (
+	askMark  = 16
+	asksPart = "#asks:"
+)
+
+// RequestCallID is CallKey for a request made under the id of a call that
+// another request asked about first: asks, of askMark characters, says what
+// this one asks. With "" it is what those of one call begin with.
+func RequestCallID(id, asks string) string {
+	return callKey(id, maxCallID-askMark-len(asksPart)) + asksPart + asks
+}
+
+func callKey(id string, most int) string {
+	if utf8.RuneCountInString(id) <= most {
 		return id
 	}
 	sum := sha256.Sum256([]byte(id))
@@ -102,9 +119,17 @@ func CallKey(id string) string {
 
 // TakenCall is a tool call's row.
 type TakenCall struct {
-	Row         int64
-	Status      string
-	Description string
+	Row    int64
+	Status string
+	// As stored, where a long name or input is cut.
+	ToolName, Description, InputPreview string
+}
+
+// Records reports whether the row is one that recorded r.
+func (c TakenCall) Records(r ToolCall) bool {
+	begins, cut := strings.CutSuffix(c.InputPreview, "…")
+	return c.Description == r.Description && strings.HasPrefix(r.ToolName, c.ToolName) &&
+		(c.InputPreview == r.InputPreview || cut && strings.HasPrefix(r.InputPreview, begins))
 }
 
 // TakenQuestion is the card of a question asked before its turn was taken over:

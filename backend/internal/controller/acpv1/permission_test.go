@@ -174,7 +174,7 @@ func TestPermissions(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, request)
 		got := rec.permissionRequests(t, 1)[0]
-		want := agentlink.PermissionRequest{RequestID: "acp1:" + a.connID + "." + whatAsks(got) + ":sess-1:call-2", TaskID: b62(42),
+		want := agentlink.PermissionRequest{RequestID: "acp1:" + a.connID + "." + whatAsks(got, toolCallUpdate{}) + ":sess-1:call-2", TaskID: b62(42),
 			ToolName: "Unknown Tool", Description: "Unknown Tool", InputPreview: "{}", ToolCallRowID: 100, RuleName: "Unknown Tool"}
 		if got != want {
 			t.Fatalf("the workspace was asked %+v, want %+v", got, want)

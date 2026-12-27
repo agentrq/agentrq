@@ -86,14 +86,13 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput),
 		RuleName: title,
 	}
-	asks := whatAsks(ask)
+	asks := whatAsks(ask, req.ToolCall)
 	ask.RequestID = e.linkID + "." + asks + ":" + key
-	r, stopped := e.takeRow(ctx, s, req, asks, agentlink.ToolCall{
+	row, shown, stopped := e.takeRow(ctx, s, req, asks, agentlink.ToolCall{
 		ToolName: ask.ToolName, Description: title, InputPreview: ask.InputPreview, Status: "pending", ID: req.ToolCall.ToolCallID})
 	if stopped {
 		return cancelled, nil
 	}
-	row := r.row
 	ask.ToolCallRowID = row
 	answer := make(chan settled, 1)
 	var once sync.Once
@@ -115,17 +114,17 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	}
 	open := false // its card is open already
 	if turn := e.turnOf(s); turn != nil && isReplayed(ctx) {
-		ask.Answered = r.shown == "allowed" || r.shown == "denied"
+		ask.Answered = shown == "allowed" || shown == "denied"
 		id, behavior := e.ws.TakenRequest(ctx, e.linkID, *turn, key, ask, wait)
 		if behavior != "" {
 			o := outcomeFor(req.Options, behavior)
 			status := "denied"
 			if allows(req.Options, o) {
 				status = "allowed"
-				s.proj.allow(req.ToolCall.ToolCallID, row)
+				s.proj.allow(req.ToolCall.ToolCallID, asks)
 			}
 			e.ws.SetToolCallStatus(ctx, row, status, "")
-			return e.answered(s, id, req, row, o), nil
+			return e.answered(s, id, req, asks, o), nil
 		}
 		if id != "" {
 			ask.RequestID, open = id, true
@@ -160,9 +159,9 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 			return cancelled // no answer of anybody's, whose arrival would be another's
 		}
 		if allows(req.Options, a.outcome) {
-			s.proj.allow(req.ToolCall.ToolCallID, row)
+			s.proj.allow(req.ToolCall.ToolCallID, asks)
 		}
-		return e.answered(s, a.answerID, req, row, a.outcome)
+		return e.answered(s, a.answerID, req, asks, a.outcome)
 	}
 	// late is the verdict that came just as the wait ended; none comes after.
 	late := func() (settled, bool) {
@@ -217,24 +216,25 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	}
 }
 
-// whatAsks marks what a request asks about. It is in the request's id,
-// "<link>.<whatAsks>:<session>:<tool call>": an agent may ask for two calls
-// under one tool call id, even at once, and an answer is for one of them. It
-// is in the link's part, as a link that takes the turn over looks for the rest
-// (requestKey).
-func whatAsks(p agentlink.PermissionRequest) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%q%q%q", p.ToolName, p.Description, p.InputPreview))
+// whatAsks marks what a request asks about, with the files and the diff it
+// shows. It is in the request's id, "<link>.<whatAsks>:<session>:<tool call>":
+// an agent may ask for two calls under one tool call id, even at once, and an
+// answer is for one of them. It is in the link's part, which a server of an
+// earlier release skips (requestKey).
+func whatAsks(p agentlink.PermissionRequest, u toolCallUpdate) string {
+	shows, _ := json.Marshal([]any{u.Content, u.Locations}) // plain fields: it cannot fail
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q%q%q%q", p.ToolName, p.Description, p.InputPreview, shows))
 	return hex.EncodeToString(sum[:8])
 }
 
 // answered is the answer to a request, which the workspace may take back until
 // the agent's side has it. id is the answer's, or the request's.
-func (e *engineV1) answered(s *session, id string, req requestPermissionRequest, row int64, o permissionOutcome) standing {
+func (e *engineV1) answered(s *session, id string, req requestPermissionRequest, asks string, o permissionOutcome) standing {
 	return standing{
 		result: requestPermissionResponse{Outcome: o},
 		now: func(ctx context.Context) any {
 			if behavior, ok := e.ws.AnswerNow(ctx, e.linkID, id); ok && behavior != "allow" && allows(req.Options, o) {
-				s.proj.refuse(req.ToolCall.ToolCallID, row)
+				s.proj.refuse(req.ToolCall.ToolCallID, asks)
 				return requestPermissionResponse{Outcome: outcomeFor(req.Options, behavior)}
 			}
 			return requestPermissionResponse{Outcome: o}
@@ -245,35 +245,39 @@ func (e *engineV1) answered(s *session, id string, req requestPermissionRequest,
 }
 
 // takeRow gives the request the row of its call, under s.proj.rows: the one
-// already recorded for it, else one recorded now, as for a second request
-// under one tool call id that asks something else. It is stopped when the
-// replay it came in says so.
-func (e *engineV1) takeRow(ctx context.Context, s *session, req requestPermissionRequest, asks string, record agentlink.ToolCall) (r askedRow, stopped bool) {
+// already recorded for it, else one recorded now, as for a second request that
+// asks something else under the id of the first. shown is the status the row
+// had when its turn was taken over. It is stopped when the replay it came in
+// says so.
+func (e *engineV1) takeRow(ctx context.Context, s *session, req requestPermissionRequest, asks string, record agentlink.ToolCall) (row int64, shown string, stopped bool) {
 	s.proj.rows.Lock()
 	defer s.proj.rows.Unlock()
 	callID := req.ToolCall.ToolCallID
-	if isReplayed(ctx) {
+	replayed := isReplayed(ctx)
+	if replayed {
 		// The replay it came in may have caught up since: updates do not wait for it.
 		e.mu.Lock()
 		past := s.past
 		e.mu.Unlock()
 		s.proj.adoptFrom(past, callID)
-		s.proj.adoptAsked(past, callID, asks, record.Description)
 	}
-	r = s.proj.gate(callID, asks)
 	if e.stoppedReplay(ctx, s) {
-		return askedRow{}, true
-	}
-	if taskID := e.taskOf(s); r.row == 0 && taskID != 0 {
-		r.row = e.ws.RecordToolCall(ctx, taskID, record)
-		s.proj.setAsked(callID, asks, r)
+		return 0, "", true
 	}
 	// What the request says of the call (its kind, files, a diff to approve)
 	// goes with the card; its status is the request's to decide.
-	shown := req.ToolCall
-	shown.Status = nil
-	e.streamActivity(s, s.proj.rememberCall(shown), false)
-	return r, false
+	says := req.ToolCall
+	says.Status = nil
+	tc, beside := s.proj.request(says, asks, func(c agentlink.TakenCall) bool { return replayed || c.Records(record) })
+	if taskID := e.taskOf(s); tc.row == 0 && taskID != 0 {
+		if beside {
+			record.ID = agentlink.RequestCallID(callID, asks)
+		}
+		tc.row = e.ws.RecordToolCall(ctx, taskID, record)
+		s.proj.setRequestRow(callID, asks, tc.row)
+	}
+	e.streamActivity(s, tc, false)
+	return tc.row, tc.shown, false
 }
 
 // permissionWait is how long a tool call waits for the human: the bridge's
