@@ -1159,9 +1159,17 @@ func (h *handler) respondToElicitation() fiber.Handler {
 		}
 
 		if err := srv.RespondToElicitation(rq.RequestID, rq.Action, rq.Content); err != nil {
+			var refusal entity.AnswerRefusal
+			if errors.As(err, &refusal) {
+				return c.Status(http.StatusGone).JSON(fiber.Map{"error": refusal.Error(), "closed": true})
+			}
 			taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
-			if srv.HoldElicitationAnswer(ctx, taskID, rq.RequestID, rq.Action, rq.Content) {
+			held, notHeld := srv.HoldElicitationAnswer(ctx, taskID, rq.RequestID, rq.Action, rq.Content)
+			if held {
 				return c.SendStatus(http.StatusOK)
+			}
+			if notHeld != nil { // the question stays open
+				return c.Status(http.StatusConflict).JSON(fiber.Map{"error": notHeld.Error()})
 			}
 			rs, err := h.crud.CloseExpiredElicitation(ctx, entity.CloseExpiredElicitationRequest{
 				WorkspaceID: workspaceID,

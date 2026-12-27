@@ -1209,7 +1209,7 @@ const gone = ref(false);
 // Why the task could not be read, when the server has not answered with it yet.
 const failed = ref('');
 const goneCopy = computed(() => mode.value?.copy?.gone
-  || { title: 'Task not found', text: 'This task does not exist, or it was deleted.' });
+  || { title: 'Task not found', text: 'This task does not exist, or it was deleted or moved.' });
 const workspace = computed(() => (inMode.value
   ? modeWorkspace.value
   : workspaceStore.getWorkspace(workspaceId.value) || localWorkspace.value));
@@ -2131,6 +2131,9 @@ async function load() {
   }
 }
 
+// A task moved to another workspace is opened there under the same id.
+watch(workspaceId, () => { if (gone.value) load(); });
+
 // Automatically reload task when route param changes (important for nested routes)
 watch(() => route.params.taskId, (newTaskId, oldTaskId) => {
   if (newTaskId === oldTaskId) return;
@@ -2166,7 +2169,9 @@ const handleVerdict = async (m, behavior) => {
     markAnswered(requestId, { status: behavior }, m.id);
     notifySuccess("Verdict sent successfully");
   } catch (err) {
-    notifyError('Failed to send verdict: ' + err.message);
+    // The server's own sentence, or "Failed to send verdict" when it gave none.
+    // A TypeError is fetch's own: the server was not reached.
+    notifyError(err instanceof TypeError ? `Failed to send verdict: ${err.message}` : err.message);
   }
 };
 
@@ -2558,8 +2563,16 @@ watch(events, (evts) => {
   const last = pageMode.event(evts[evts.length - 1]);
   if (!last) return;
 
-  // Gone from the team: deleted, and no other event will say so.
-  if (inMode.value && last.type === 'task.deleted' && last.payload?.id === taskId.value) loadModeTask();
+  // Deleted or moved while open, or gone from the team: no other event says so.
+  if (last.type === 'task.deleted' && last.payload?.id === taskId.value) {
+    if (inMode.value) loadModeTask();
+    else {
+      // Forgotten, or a reconnect's 404 would leave it on screen again.
+      task.value = null;
+      answered = null;
+      gone.value = true;
+    }
+  }
 
   if (['task.updated', 'task.created', 'reply.received', 'respond.ack', 'status.updated'].includes(last.type)) {
     if (last.payload && last.payload.id === taskId.value) {
