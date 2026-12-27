@@ -280,6 +280,8 @@ type (
 		AgentEffort string `json:"agentEffort,omitempty"`
 		// ClientKey is the key its sender gave the message.
 		ClientKey string `json:"clientKey,omitempty"`
+		// WaitsForAgent says the agent is not known to have the message yet.
+		WaitsForAgent bool `json:"waitsForAgent,omitempty"`
 	}
 
 	// Status: "auto_allowed" | "pending" | "allowed" | "denied" | "running" |

@@ -1028,9 +1028,7 @@ func (s *httpSession) answers(ctx context.Context) bool {
 	answered := make(chan bool, 1)
 	// On its own: a write stuck on the stream holds a ping past its time.
 	recovery.Go("mcp: pinging a push stream", func() {
-		err := s.session.Ping(ctx, nil)
-		var refused *jsonrpc.Error
-		answered <- err == nil || errors.As(err, &refused) && !errors.Is(err, errRejected)
+		answered <- s.session.Reached(ctx)
 	})
 	select {
 	case ok := <-answered:

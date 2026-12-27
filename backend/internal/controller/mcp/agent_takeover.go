@@ -435,7 +435,7 @@ func (ps *WorkspaceServer) WrittenSince(ctx context.Context, taskID int64, after
 		if json.Unmarshal(m.MetadataJSON, &click) == nil && len(click.Action) > 0 {
 			text += "\n[A2UI action] " + string(click.Action)
 		}
-		written = append(written, agentlink.Message{Text: text, At: m.CreatedAt, Attachments: ps.linkAttachments(taskID, m.Attachments)})
+		written = append(written, agentlink.Message{ID: m.ID, Text: text, At: m.CreatedAt, Attachments: ps.linkAttachments(taskID, m.Attachments)})
 	}
 	return written, nil
 }

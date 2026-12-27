@@ -20,6 +20,7 @@ type delivery struct {
 	taskID      int64
 	content     string
 	attachments []agentlink.Attachment
+	messages    []int64 // the person's messages it holds
 	seq         uint64
 	at          time.Time // when it was handed over
 	restart     bool
@@ -61,9 +62,9 @@ func newTurnQueue(start func(delivery), room func()) *turnQueue {
 
 // deliver queues a message. A byte-identical repeat of a task's last message
 // while that task is still queued or running is dropped: the poller re-pushes
-// pending tasks every minute by design.
-func (q *turnQueue) deliver(taskID int64, content string, attachments ...agentlink.Attachment) {
-	q.queue(delivery{taskID: taskID, content: content, attachments: attachments})
+// pending tasks every minute by design. A person's own second "yes" is none.
+func (q *turnQueue) deliver(taskID int64, content string, messages []int64, attachments ...agentlink.Attachment) {
+	q.queue(delivery{taskID: taskID, content: content, messages: messages, attachments: attachments})
 }
 
 // carryOn queues a cut turn's carrying on, as deliver queues a message. Its
@@ -80,8 +81,8 @@ func (q *turnQueue) takeOver(t *takenTurn) uint64 {
 
 // deliverWritten queues a message the person wrote at at, before there was a
 // link to hand it to. typed is it without the task named in front.
-func (q *turnQueue) deliverWritten(taskID int64, content, typed string, at time.Time, attachments []agentlink.Attachment) {
-	q.queue(delivery{taskID: taskID, content: content, command: typed, at: at, attachments: attachments})
+func (q *turnQueue) deliverWritten(taskID int64, content, typed string, m agentlink.Message) {
+	q.queue(delivery{taskID: taskID, content: content, command: typed, at: m.At, messages: []int64{m.ID}, attachments: m.Attachments})
 }
 
 // queue reports the delivery's place, 0 for a repeat dropped.
@@ -93,7 +94,7 @@ func (q *turnQueue) queue(d delivery) uint64 {
 	taskID, content := d.taskID, d.content
 	q.mu.Lock()
 	ch := q.chains[taskID]
-	if ch != nil && ch.last == content {
+	if ch != nil && ch.last == content && len(d.messages) == 0 {
 		q.mu.Unlock()
 		return 0
 	}

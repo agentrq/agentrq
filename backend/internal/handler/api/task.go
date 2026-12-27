@@ -368,7 +368,7 @@ func (h *handler) respondToTask() fiber.Handler {
 			content += "\n" + atts
 		}
 		content += reopenedNotice(rs.Reopened)
-		srv.SendChannelNotification(ctx, rq.TaskID, content, rq.Attachments...)
+		srv.SendChannelNotification(agentlink.WithMessages(ctx, rs.MessageID), rq.TaskID, content, rq.Attachments...)
 
 		// Push SSE event to human subscribers (ack)
 		h.bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
@@ -528,7 +528,7 @@ func (h *handler) replyToTask() fiber.Handler {
 		// Notify LLM of the human's reply via MCP channel
 		srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
 		content := replyChannelContent(rq.TaskID, rq.Text, rq.Attachments, h.mcpManager.AgentCommands(rq.WorkspaceID)) + reopenedNotice(rs.Reopened)
-		srv.SendChannelNotification(ctx, rq.TaskID, content, rq.Attachments...)
+		srv.SendChannelNotification(agentlink.WithMessages(ctx, rs.MessageID), rq.TaskID, content, rq.Attachments...)
 
 		// Push reply.received SSE event to human subscribers
 		h.bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
@@ -562,7 +562,7 @@ func (h *handler) sendA2uiAction() fiber.Handler {
 		}
 
 		srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
-		srv.SendChannelNotification(ctx, rq.TaskID, a2uiActionChannelContent(rq, rs.Text)+reopenedNotice(rs.Reopened))
+		srv.SendChannelNotification(agentlink.WithMessages(ctx, rs.MessageID), rq.TaskID, a2uiActionChannelContent(rq, rs.Text)+reopenedNotice(rs.Reopened))
 
 		h.bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
 			Type:    "reply.received",

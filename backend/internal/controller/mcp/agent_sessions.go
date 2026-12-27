@@ -225,6 +225,7 @@ func (ps *WorkspaceServer) CarryOnTask(ctx context.Context, taskID int64) (strin
 	if all > len(newest) {
 		left = fmt.Sprintf(" (%d older ones are left out: read them if you do not remember them)", all-len(newest))
 	}
+	ps.given(ctx, taskID, waitingIn(t.Messages)) // those left out too: it is told of them
 	return taskIDLine(t) + ps.taskDetails(ctx, t) + "\n\nNewest messages" + left + ":\n" + string(b), nil
 }
 

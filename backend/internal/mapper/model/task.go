@@ -143,6 +143,7 @@ func FromMessageModelToMessageEntity(msg model.Message) entity.Message {
 		AgentModelID:  msg.AgentModelID,
 		AgentEffortID: msg.AgentEffortID,
 		ClientKey:     msg.ClientKey,
+		WaitsForAgent: msg.WaitsForAgent,
 	}
 }
 

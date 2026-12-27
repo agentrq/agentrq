@@ -134,6 +134,16 @@ type ServerSession struct {
 	seq atomic.Int64
 	// answered is set once the client has answered a request of the server's.
 	answered atomic.Bool
+
+	// pinging is the ping on its way, and nextPing the one that follows it,
+	// for everybody who asked meanwhile. Both are guarded by mu.
+	pinging, nextPing *pingFlight
+}
+
+// pingFlight is one ping, and how it ended once done is closed.
+type pingFlight struct {
+	done chan struct{}
+	err  error
 }
 
 func newServerSession(s *Server, id string, out outbound, versions []string) *ServerSession {
@@ -210,10 +220,75 @@ func (ss *ServerSession) Notify(ctx context.Context, method string, params any) 
 	return ss.out.send(ctx, msg)
 }
 
-// Ping asks the client to answer, and waits for it to.
+// Answered reports whether the client has answered any request of the
+// server's in this session: some never answer a ping.
+func (ss *ServerSession) Answered() bool { return ss.answered.Load() }
+
+// Ping asks the client to answer, and waits for it to. The ping goes out after
+// everything sent before the call, so its answer says that the client has it.
+//
+// One is on its way at a time: whoever asks meanwhile shares the next, which
+// lasts as long as the first of them has.
 func (ss *ServerSession) Ping(ctx context.Context, _ *PingParams) error {
-	_, err := ss.call(ctx, methodPing, nil)
-	return err
+	ss.mu.Lock()
+	current, f := ss.pinging, ss.nextPing
+	if f != nil { // not sent yet, even when the one before has just ended
+		ss.mu.Unlock()
+		return f.wait(ctx)
+	}
+	f = &pingFlight{done: make(chan struct{})}
+	if current == nil {
+		ss.pinging = f
+	} else {
+		ss.nextPing = f
+	}
+	ss.mu.Unlock()
+	if current != nil {
+		if err := ss.pingAfter(ctx, current, f); err != nil {
+			return err
+		}
+	}
+	_, f.err = ss.call(ctx, methodPing, nil)
+	ss.mu.Lock()
+	ss.pinging = nil
+	ss.mu.Unlock()
+	close(f.done)
+	return f.err
+}
+
+// pingAfter has f follow current, or ends it with ctx.
+func (ss *ServerSession) pingAfter(ctx context.Context, current, f *pingFlight) error {
+	select {
+	case <-current.done:
+	case <-ctx.Done():
+		f.err = ctx.Err()
+	}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	ss.nextPing = nil
+	if f.err != nil {
+		close(f.done)
+		return f.err
+	}
+	ss.pinging = f
+	return nil
+}
+
+// Reached reports whether the client answers a ping within ctx, be it with an
+// error: it then has everything sent before.
+func (ss *ServerSession) Reached(ctx context.Context) bool {
+	err := ss.Ping(ctx, nil)
+	var refused *jsonrpc.Error
+	return err == nil || errors.As(err, &refused) && !errors.Is(err, errRejected)
+}
+
+func (f *pingFlight) wait(ctx context.Context) error {
+	select {
+	case <-f.done:
+		return f.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // call sends the client a request and waits for its response.

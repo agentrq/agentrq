@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -733,7 +734,7 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		if resp.Reopened {
 			content += "\n" + entity.TaskReopenedNotice
 		}
-		c.mcp.SendChannelNotification(ctx, thread.WorkspaceID, ownerID, thread.TaskID, content, attachments...)
+		c.mcp.SendChannelNotification(agentlink.WithMessages(ctx, resp.MessageID), thread.WorkspaceID, ownerID, thread.TaskID, content, attachments...)
 	}
 	return nil
 }

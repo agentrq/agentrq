@@ -156,6 +156,10 @@ type WorkspaceServer struct {
 	updateToolCallStatus UpdateToolCallStatusFunc
 	plans                TaskPlanStore
 	agentSessions        AgentSessionStore
+	waiting              WaitingMessages
+	confirmingMu         sync.Mutex
+	confirming           map[string]*confirming // by session id
+	handOverMu           sync.Mutex             // one hand-over at a time, or two would give a message twice
 	bus                  *eventbus.Bus
 	idgen                idgen.Service
 	storage              storage.Service
@@ -653,7 +657,10 @@ func NewWorkspaceServer(
 	streamOpts := &mcp.StreamableHTTPOptions{
 		CrossOriginProtection: cp,
 		TrustedHost:           hosts.IsOwnHost,
-		OnStreamOpen:          ps.streamOpened,
+		OnStreamOpen: func(ctx context.Context, sessID string) {
+			ps.streamOpened(ctx, sessID)
+			ps.handOverOnStream(sessID)
+		},
 		OnStreamChange: func(delta int64) {
 			if ps.openStreams != nil {
 				ps.openStreams.Add(delta)
@@ -815,9 +822,12 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 		}
 
 		zlog.Debug().Str("session_id", svclog.Mark(sessID)).Str("auth", authStatus).Msg("found active session")
+		stream := sess.PushStream()
 		if err := sess.Notify(ctx, "notifications/claude/channel", params); err != nil {
 			zlog.Error().Err(err).Msg("MCP notify error for session")
+			continue
 		}
+		ps.confirm(sess, stream, taskID, agentlink.MessagesOf(ctx))
 	}
 	zlog.Debug().Int("sessions", sessionCount).Msg("MCP notification sent")
 }
@@ -965,13 +975,18 @@ func (o StopOutcome) Acted() bool { return o.Stopped || o.ApprovalsDenied > 0 }
 //
 // A turn cut off earlier ends here too, or a stopped task would carry on once
 // its agent is back.
-func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
+func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) (out StopOutcome) {
 	var cut agentlink.CutTurn
 	moving := ps.turnMoves(ctx, taskID)
 	if moving {
 		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
 	}
 	ps.MarkAgentTurn(ctx, taskID, time.Time{})
+	defer func() {
+		if out.Stopped {
+			ps.dropWaiting(ctx, taskID) // what was sent before the Stop starts nothing after it
+		}
+	}()
 	sent := 0
 	for _, link := range ps.agentLinks() {
 		if link.CancelTask(ctx, taskID) {
@@ -2345,6 +2360,8 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 	if params.IncludeConversation {
 		sb.WriteString("\n\nConversation:\n")
 		sb.WriteString(buildConversationJSON(task, params.Cursor, params.Limit))
+		read, _, _ := conversationPage(task, params.Cursor, params.Limit)
+		ps.given(ctx, task.ID, waitingIn(read))
 	}
 
 	return &mcp.CallToolResult{
@@ -2373,6 +2390,18 @@ func (ps *WorkspaceServer) taskDetails(ctx context.Context, task entity.Task) st
 // filtered out (the LLM doesn't need allow/deny history) and attachments include
 // metadata only (no base64 data).
 func buildConversationJSON(task entity.Task, cursor, limit int) string {
+	messages, total, end := conversationPage(task, cursor, limit)
+	b, _ := json.Marshal(map[string]any{
+		"messages": conversationItems(messages),
+		"total":    total,
+		"cursor":   end,
+	})
+	return string(b)
+}
+
+// conversationPage is the messages buildConversationJSON answers with, how
+// many there are in all, and where the next page starts.
+func conversationPage(task entity.Task, cursor, limit int) (page []entity.Message, total, end int) {
 	if limit <= 0 {
 		limit = 5
 	}
@@ -2398,22 +2427,16 @@ func buildConversationJSON(task entity.Task, cursor, limit int) string {
 		messages = append(messages, m)
 	}
 
-	total := len(messages)
+	total = len(messages)
 	start := cursor
 	if start > total {
 		start = total
 	}
-	end := start + limit
+	end = start + limit
 	if end > total {
 		end = total
 	}
-
-	b, _ := json.Marshal(map[string]any{
-		"messages": conversationItems(messages[start:end]),
-		"total":    total,
-		"cursor":   end,
-	})
-	return string(b)
+	return messages[start:end], total, end
 }
 
 // conversationItems is messages as an agent reads them.

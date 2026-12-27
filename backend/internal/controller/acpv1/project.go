@@ -446,6 +446,12 @@ func (e *engineV1) runTurn(d delivery) {
 	if e.isEnding() {
 		return
 	}
+	// However it ends, but by the connection going, the person sees how.
+	defer func() {
+		if len(d.messages) > 0 && !e.isEnding() {
+			e.ws.AgentHasMessages(e.ctx, d.taskID, d.messages)
+		}
+	}()
 	if e.q.cancelledSince(d.taskID, d.seq) {
 		return // stopped before it started
 	}
@@ -486,6 +492,11 @@ func (e *engineV1) runTurn(d delivery) {
 	}
 	if d.cut == nil {
 		e.markTurn(s, agentlink.CutTurn{TaskID: d.taskID, StartedAt: d.at})
+		// A marked turn is carried on, its messages with it, should it be cut.
+		if len(d.messages) > 0 && e.turnOf(s) != nil {
+			e.ws.AgentHasMessages(e.ctx, d.taskID, d.messages)
+			d.messages = nil
+		}
 	} else {
 		d.content = e.carryOnContent(d.taskID, fresh)
 		e.mu.Lock()

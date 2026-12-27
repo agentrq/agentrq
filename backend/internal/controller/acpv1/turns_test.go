@@ -67,15 +67,15 @@ func (s *starts) numbers(t *testing.T, active, queued int) {
 func TestTurnQueue(t *testing.T) {
 	t.Run("a delivery starts at once when a slot is free", func(t *testing.T) {
 		s := newStarts()
-		s.queue.deliver(1, "a")
+		s.queue.deliver(1, "a", nil)
 		s.waitStarted(t, "1a")
 		s.numbers(t, 1, 0)
 	})
 
 	t.Run("a second task waits for the slot", func(t *testing.T) {
 		s := newStarts()
-		s.queue.deliver(1, "a")
-		s.queue.deliver(2, "b")
+		s.queue.deliver(1, "a", nil)
+		s.queue.deliver(2, "b", nil)
 		s.waitStarted(t, "1a")
 		s.numbers(t, 1, 1)
 		s.queue.finish(1)
@@ -85,9 +85,9 @@ func TestTurnQueue(t *testing.T) {
 
 	t.Run("a second message for a running task waits behind the tasks already waiting", func(t *testing.T) {
 		s := newStarts()
-		s.queue.deliver(1, "a")
-		s.queue.deliver(1, "b")
-		s.queue.deliver(2, "c")
+		s.queue.deliver(1, "a", nil)
+		s.queue.deliver(1, "b", nil)
+		s.queue.deliver(2, "c", nil)
 		s.waitStarted(t, "1a")
 		s.numbers(t, 1, 1)
 		s.queue.finish(1)
@@ -99,8 +99,8 @@ func TestTurnQueue(t *testing.T) {
 
 	t.Run("a byte-identical repeat for a queued task is dropped", func(t *testing.T) {
 		s := newStarts()
-		s.queue.deliver(1, "a")
-		s.queue.deliver(1, "a")
+		s.queue.deliver(1, "a", nil)
+		s.queue.deliver(1, "a", nil)
 		s.waitStarted(t, "1a")
 		s.queue.finish(1)
 		s.numbers(t, 0, 0)
@@ -111,17 +111,17 @@ func TestTurnQueue(t *testing.T) {
 
 	t.Run("the same text after the task finished runs again", func(t *testing.T) {
 		s := newStarts()
-		s.queue.deliver(1, "a")
+		s.queue.deliver(1, "a", nil)
 		s.waitStarted(t, "1a")
 		s.queue.finish(1)
-		s.queue.deliver(1, "a")
+		s.queue.deliver(1, "a", nil)
 		s.waitStarted(t, "1a", "1a")
 	})
 
 	t.Run("turns run strictly one at a time, in the order they came", func(t *testing.T) {
 		s := newStarts()
 		for i := int64(1); i <= 3; i++ {
-			s.queue.deliver(i, "x")
+			s.queue.deliver(i, "x", nil)
 		}
 		s.waitStarted(t, "1x")
 		s.numbers(t, 1, 2)
@@ -137,11 +137,11 @@ func TestTurnQueue(t *testing.T) {
 
 	t.Run("a cancel skips what was queued before it and not what came after", func(t *testing.T) {
 		s := newStarts()
-		s.queue.deliver(1, "a") // seq 1
+		s.queue.deliver(1, "a", nil) // seq 1
 		if !s.queue.cancel(1) {
 			t.Fatal("cancel reported no turn for a task with one running")
 		}
-		s.queue.deliver(1, "b") // seq 3
+		s.queue.deliver(1, "b", nil) // seq 3
 		if !s.queue.cancelledSince(1, 1) {
 			t.Error("the delivery queued before the cancel was not skipped")
 		}
@@ -162,7 +162,7 @@ func TestTurnQueue(t *testing.T) {
 
 	t.Run("a freed slot with nothing waiting asks for work", func(t *testing.T) {
 		s := newStarts()
-		s.queue.deliver(1, "a")
+		s.queue.deliver(1, "a", nil)
 		s.waitStarted(t, "1a")
 		s.queue.finish(1)
 		if got := s.roomAsks(); got != 1 {
@@ -172,8 +172,8 @@ func TestTurnQueue(t *testing.T) {
 
 	t.Run("a freed slot with a turn waiting asks for nothing", func(t *testing.T) {
 		s := newStarts()
-		s.queue.deliver(1, "a")
-		s.queue.deliver(2, "b")
+		s.queue.deliver(1, "a", nil)
+		s.queue.deliver(2, "b", nil)
 		s.queue.finish(1)
 		if got := s.roomAsks(); got != 0 {
 			t.Fatalf("the queue asked for work %d times, want none while a turn waits", got)
@@ -183,7 +183,7 @@ func TestTurnQueue(t *testing.T) {
 	t.Run("nothing is kept about finished tasks", func(t *testing.T) {
 		s := newStarts()
 		for i := int64(1); i <= 300; i++ {
-			s.queue.deliver(i, "x")
+			s.queue.deliver(i, "x", nil)
 			s.queue.cancel(i)
 			s.queue.finish(i)
 		}
