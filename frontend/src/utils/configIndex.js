@@ -53,10 +53,12 @@ export function configIndex(tabs, fieldsOf) {
   return tabs.flatMap(({ id, label, group }) => [item(id, id, label, [group]), ...settings(id, fieldsOf(id), id, [label])])
 }
 
-/** Those of index that have every word of query, the ones named so before the ones only described so. */
+/** Those of index that have every word of query: the ones with exactly that name, then those named so, then those only described so. */
 export function searchConfig(index, query) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const exact = (i) => [i.label, i.path].some((name) => name.toLowerCase() === words.join(' '))
   const has = (text) => words.every((w) => text.includes(w))
   const found = index.filter((i) => has(i.text))
-  return [...found.filter((i) => has(i.name)), ...found.filter((i) => !has(i.name))]
+  const rank = (i) => (exact(i) ? 0 : has(i.name) ? 1 : 2)
+  return found.sort((a, b) => rank(a) - rank(b))
 }
