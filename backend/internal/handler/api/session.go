@@ -145,6 +145,9 @@ func (h *handler) listSessions() fiber.Handler {
 
 // killSession asks the daemon to end a session.
 //
+// It answers once the daemon says the agent ended, or why it did not, and for
+// a daemon too old to say once it is asked.
+//
 // The row is not marked killed here. The daemon reports what actually
 // happened, and a row that says "killed" for a process still running would be
 // worse than one that takes a moment to catch up — the kill switch people
@@ -179,9 +182,16 @@ func (h *handler) killSession() fiber.Handler {
 
 		machineID := monoflake.IDFromBase62(rs.Session.MachineID).Int64()
 		h.crud.KeepStopped(ctx, userID, rs.Session)
-		if err := machinectrl.KillSession(h.machineRegistry, machineID, rs.Session.ID); err != nil {
+		err = machinectrl.Stop(ctx, h.machineRegistry, machineID, rs.Session.ID)
+		// Unanswered, the kill was sent all the same and may well have
+		// worked: counted and audited as sent, and answered as unconfirmed.
+		unanswered := errors.Is(err, machinectrl.ErrStopUnanswered)
+		if err != nil && !unanswered {
 			status, msg := http.StatusBadGateway, err.Error()
+			var still *machinectrl.StillRunningError
 			switch {
+			case errors.As(err, &still):
+				status = http.StatusConflict
 			case errors.Is(err, machinectrl.ErrNoConnections):
 				status = http.StatusServiceUnavailable
 			case errors.Is(err, machinectrl.ErrNotConnected):
@@ -191,8 +201,8 @@ func (h *handler) killSession() fiber.Handler {
 			return c.Send(mapper.FromMessageToHTTPResponse(msg, status))
 		}
 
-		// Counted only once the request is on its way to the machine. A kill
-		// that was refused above never happened, and counting the attempt
+		// Counted only when the stop did not fail. A kill that was refused above
+		// never happened, and counting the attempt
 		// would make the number mean something else.
 		h.crud.RecordSessionKill(ctx, entity.RecordSessionKillRequest{
 			UserID:      userID,
@@ -202,8 +212,16 @@ func (h *handler) killSession() fiber.Handler {
 		})
 		// The same line as a stop asked through CoreMCP, which goes through
 		// agentlaunch and writes its own: one line for each stop.
-		auditOK(c, audit.MachineTerminalStop).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
-			Str("machine_id", rs.Session.MachineID).Msg("terminal stopped")
+		line := auditOK(c, audit.MachineTerminalStop).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
+			Str("machine_id", rs.Session.MachineID)
+		if unanswered {
+			line = line.Bool("confirmed", false)
+		}
+		line.Msg("terminal stopped")
+		if unanswered {
+			c.Status(http.StatusBadGateway)
+			return c.Send(mapper.FromMessageToHTTPResponse(err.Error(), http.StatusBadGateway))
+		}
 		c.Status(http.StatusAccepted)
 		return nil
 	}
