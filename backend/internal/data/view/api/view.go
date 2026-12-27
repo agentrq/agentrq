@@ -1202,6 +1202,23 @@ type (
 		EventTrigger EventTrigger `json:"eventTrigger"`
 	}
 
+	// AdminMailStatus is how sending the server's email stands.
+	AdminMailStatus struct {
+		SetUp        bool       `json:"setUp"`
+		FailingSince *time.Time `json:"failingSince,omitempty"`
+		LastFailedAt *time.Time `json:"lastFailedAt,omitempty"`
+		Reason       string     `json:"reason,omitempty"`
+		TestAddress  string     `json:"testAddress,omitempty"`
+	}
+
+	SendTestEmailRequest struct {
+		To string `json:"to,omitempty"`
+	}
+
+	SendTestEmailResponse struct {
+		SentTo string `json:"sentTo"`
+	}
+
 	ListEventTriggersResponse struct {
 		EventTriggers []EventTrigger `json:"eventTriggers"`
 		// UpdatesKeepOmitted says an update of a trigger may name only what
@@ -1342,6 +1359,15 @@ type (
 	ReplaceWorkflowFromTextResponse struct {
 		Workflow  Workflow `json:"workflow"`
 		StepCount int      `json:"stepCount"`
+	}
+
+	// OngoingTask is the ongoing task a start or approval was refused for,
+	// with the count of the others ongoing beside it.
+	OngoingTask struct {
+		ID          string `json:"id"`
+		WorkspaceID string `json:"workspaceId"`
+		Title       string `json:"title"`
+		More        int64  `json:"more"`
 	}
 
 	// WorkflowTextError reports a parse or validation failure with the source

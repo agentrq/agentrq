@@ -309,6 +309,10 @@ for `StartPoller`'s next tick. Both must call `PrepareTerminalForTask` before
 `SendChannelNotification`, exactly like the poller does — clear after, and the
 clear wipes the task text the agent was just handed.
 
+**Mark a connect offer and a creation push with `WithTaskOffer`**: a native link
+holding one drops the next that asks the same, which would run as a second turn
+after a Stop. One that asks something else is taken.
+
 **A pending task must never be able to hide the ones behind it.** The handler
 holds a push back only when the agent is already running a task — an agent
 works on one task at a time — never because another task is merely queued,
@@ -410,6 +414,10 @@ through those, never with a column `Update`, or the change leaves no history.
 `needsinput` (code 7) is a state of the history only, synced from pending
 questions in `CreateMessage`/`UpdateMessageMetadata`; never make it a task
 status, since the poller and every count read the status.
+
+**A status email or push goes out only for a task update whose event carries
+`StatusChanged`**, copied from the row the write returned: a new status write
+that leaves it off tells nobody.
 
 **A question nobody waits for must not stay pending**, or its buttons can only
 fail and the task needs input for good. `askHuman` closes it however the wait

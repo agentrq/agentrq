@@ -106,7 +106,10 @@ export async function getWorkspace(id) {
 // reader of the API's error shape goes through here.
 async function responseError(res, fallback) {
   const body = await res.json().catch(() => null);
-  return new Error(body?.error?.message || fallback);
+  const error = new Error(body?.error?.message || fallback);
+  // A start or approval refused for another task names it: see ongoingTaskLink.
+  if (body?.error?.ongoingTask) error.ongoingTask = body.error.ongoingTask;
+  return error;
 }
 
 // A refusal that says why — a parent that still has forks, a fork that is
@@ -276,7 +279,13 @@ export async function respondToTask(workspaceId, taskId, action, text = '', atta
     });
     // Answered: the server has the message, however long its body takes.
     answered();
-    if (!res.ok) throw readError(res, 'Failed to respond to task');
+    if (!res.ok) {
+      // An approval refused for another task says which. No other send waits
+      // for a body: the timeout is cleared, and it would hold the queue.
+      const refused = res.status === 409 && action.startsWith('allow') ? await responseError(res, 'Failed to respond to task') : null;
+      if (refused?.ongoingTask) throw Object.assign(refused, { status: res.status });
+      throw readError(res, 'Failed to respond to task');
+    }
     return res.json();
   });
 }
@@ -2033,6 +2042,29 @@ export async function fetchAdminConfigurations() {
   // With its status, which tells a server that is restarting from an answer.
   if (!res.ok) throw Object.assign(await responseError(res, 'Failed to fetch the config'), { status: res.status });
   return (await res.json()).configurations;
+}
+
+// How sending the server's email stands: { setUp, failingSince, lastFailedAt,
+// reason, testAddress }; null once the admin session has ended.
+export async function fetchAdminMailStatus() {
+  const res = await fetch(`${ADMIN_BASE_URL}/email`);
+  if (res.status === 401) return null;
+  // With its status, which tells a server that is restarting from an answer.
+  if (!res.ok) throw Object.assign(await responseError(res, 'Failed to read how email stands'), { status: res.status });
+  return res.json();
+}
+
+// Sends a test email to the admin's own address, or for one with none to `to`:
+// { sentTo }; null once the admin session has ended.
+export async function sendAdminTestEmail(to) {
+  const res = await fetch(`${ADMIN_BASE_URL}/email/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ to: to || undefined })
+  });
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to send the test email');
+  return res.json();
 }
 
 // Cluster mode as it is in effect on the instance that answers; false when

@@ -16,6 +16,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // What a closed account is refused, where an add-on closes accounts.
@@ -54,7 +55,7 @@ func (h *handler) closedMiddleware() fiber.Handler {
 
 // accountWorkedOn is the account whose things the request works on.
 func accountWorkedOn(c fiber.Ctx) int64 {
-	return monoflake.IDFromBase62(SignedIn(c).UserID).Int64()
+	return monoflake.IDFromBase62(signedin.AccountID(c)).Int64()
 }
 
 // ClosedStreams keeps a closed account from the live events next serves, and

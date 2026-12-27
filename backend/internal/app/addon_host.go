@@ -43,6 +43,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 )
 
@@ -137,7 +138,8 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		LicenseNames:          licenseNamesOf(s.cfg.LicenseSvc),
 		LicenseKey:            licenseKey(s.cfg.LicenseSvc),
 		LicenseEdition:        licenseEdition(s.cfg.LicenseSvc),
-		UserID:                signedInUserID,
+		PersonID:              signedin.PersonID,
+		AccountID:             signedin.AccountID,
 		Identity:              signedInIdentity,
 		Authorize:             access.HostAuthorize(func() *authz.Checker { return s.authz }, func() access.Accounts { return s.workspaces }),
 		SignIn:                s.signIn(),
@@ -305,17 +307,11 @@ func (s *addOnServices) taskReads() addonread.Reads {
 // *addon.Refusal with its status and message, any other as it is.
 func addOnError(err error) error { return addonread.Error(err) }
 
-// signedInUserID is the id the signed-in middleware leaves on the request.
-func signedInUserID(c fiber.Ctx) string {
-	id, _ := c.Locals("user_id").(string)
-	return id
-}
-
 // workspaceOpener checks access to a workspace as the server's own routes
-// do: the user owns it. A fork is its forker's own workspace.
+// do: the account owns it. A fork is its forker's own workspace.
 func workspaceOpener(workspaces crud.Controller) func(context.Context, string, int64) error {
-	return func(ctx context.Context, userID string, workspaceID int64) error {
-		_, err := workspaces.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: userID})
+	return func(ctx context.Context, accountID string, workspaceID int64) error {
+		_, err := workspaces.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: accountID})
 		return err
 	}
 }

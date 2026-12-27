@@ -306,6 +306,18 @@ describe('KanbanBoardView', () => {
     expect(order('Task o1', el)).toBeLessThan(order('Task d3', el))
   })
 
+  it('links the task in the way when a move into Ongoing is refused for it', async () => {
+    const { useToasts } = await import('../src/composables/useToasts')
+    updateTaskStatus.mockRejectedValue(Object.assign(new Error('«Task o1» is still ongoing'), { ongoingTask: { id: 'o1', workspaceId: 'ws1' } }))
+    const { drag } = await mount()
+    await drag('Task d1', { into: 'Ongoing' })
+
+    expect(useToasts().toasts.value.at(-1)).toMatchObject({
+      message: 'Move failed: «Task o1» is still ongoing',
+      link: { taskId: 'o1', workspaceId: 'ws1' },
+    })
+  })
+
   it('puts a card back where it was when the move into Done fails', async () => {
     updateTaskStatus.mockRejectedValue(new Error('network unreachable'))
     const { inColumn, drag } = await mount()

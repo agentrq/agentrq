@@ -20,7 +20,7 @@ type Client struct {
 	Actor string
 	// RequestSource is RequestSourceAPI and the rest.
 	RequestSource string
-	// UserID is the signed-in account, base62; "" when there is none.
+	// UserID is the person signed in, base62; "" when there is none.
 	UserID string
 	// IP is the client's address, as the trusted-proxy middleware resolved
 	// it; UserAgent the one it gave.

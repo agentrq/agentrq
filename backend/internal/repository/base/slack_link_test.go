@@ -182,8 +182,15 @@ func TestSetSlackWorkspaceTeam(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		slackLinks(t, db, model.SlackWorkspaceLink{WorkspaceID: 1, AccessToken: "sealed"}, model.SlackWorkspaceLink{WorkspaceID: 2, TeamID: "T1", EnterpriseID: new(""), AccessToken: "sealed"},
 			model.SlackWorkspaceLink{WorkspaceID: 3, TeamID: "T1", AccessToken: "sealed"})
+		// An answer about a token the link no longer has is of another install.
+		if err := r.SetSlackWorkspaceTeam(context.Background(), 1, "replaced", "T9", "E9"); err != nil {
+			t.Fatal(err)
+		}
+		if l, err := r.GetSlackWorkspaceLink(context.Background(), 1); err != nil || l.TeamID != "" || l.EnterpriseID != nil {
+			t.Errorf("written over another install: %+v, %v", l, err)
+		}
 		for ws, want := range map[int64]string{1: "E1", 2: "T1", 3: "E1"} {
-			if err := r.SetSlackWorkspaceTeam(context.Background(), ws, "E1", "E1"); err != nil {
+			if err := r.SetSlackWorkspaceTeam(context.Background(), ws, "sealed", "E1", "E1"); err != nil {
 				t.Fatal(err)
 			}
 			if l, err := r.GetSlackWorkspaceLink(context.Background(), ws); err != nil || l.TeamID != want || l.AccessToken != "sealed" || l.EnterpriseID == nil || (*l.EnterpriseID == "E1") != (ws != 2) {

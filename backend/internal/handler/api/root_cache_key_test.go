@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type accountNamer struct {
@@ -38,7 +40,7 @@ func TestTheSignedInUsersCacheKey(t *testing.T) {
 		h := &handler{crud: accountNamer{name: tc.name}}
 		app := fiber.New()
 		app.Get("/auth/user", func(c fiber.Ctx) error {
-			c.Locals("user_id", monoflake.ID(tc.user).String())
+			signedin.Set(c, monoflake.ID(tc.user).String(), monoflake.ID(tc.user).String())
 			return h.getAuthenticatedUser()(c)
 		})
 		status, raw := hookRequest(t, app, http.MethodGet, "/auth/user", nil, nil)

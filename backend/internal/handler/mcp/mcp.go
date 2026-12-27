@@ -322,7 +322,7 @@ func (h *handler) oauthRegisterHandler() http.Handler {
 
 // logCall logs an MCP call with the headers a log may hold.
 func logCall(r *http.Request) {
-	ev := zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("remote", r.RemoteAddr)
+	ev := zlog.Debug().Str("method", r.Method).Str("path", svclog.Path(r.URL.Path)).Str("remote", r.RemoteAddr)
 	svclog.Headers(ev, r.Header).Msg("MCP call")
 }
 

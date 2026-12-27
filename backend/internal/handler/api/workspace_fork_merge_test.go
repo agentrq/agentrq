@@ -13,14 +13,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 const (
@@ -128,7 +130,7 @@ func mergeApp(c *mergeCrud, reg *machinectrl.Registry, mgr *fakeMCPManager) *fib
 	forks := &forkmerge.Merger{Crud: c, Machines: reg, Servers: mgr, Bus: eventbus.New(), StopWait: time.Second, StopPoll: 5 * time.Millisecond}
 	h := &handler{crud: c, forks: forks, router: app.Group("")}
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(ctx, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return ctx.Next()
 	})
 	_ = h.registerWorkspaceRoutes()

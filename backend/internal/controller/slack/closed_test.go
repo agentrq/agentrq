@@ -70,7 +70,7 @@ func TestAClosedAccountTakesNothingFromSlack(t *testing.T) {
 		f = closedFixture(t)
 		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
-		if err := press.do(f.controller(), SlackBlockAction{ActionID: press.id, ResponseURL: "https://hooks.example/r", ThreadTS: "1.1"}); err != nil {
+		if err := press.do(f.controller(), SlackBlockAction{ActionID: press.id, Teams: []string{"T1"}, UserTeam: "T1", ResponseURL: "https://hooks.example/r", ThreadTS: "1.1"}); err != nil {
 			t.Errorf("%s: %v", press.name, err)
 		}
 		if want := []string{"https://hooks.example/r 1.1 ⚠️ closed here"}; !slices.Equal(f.slack.responds, want) {

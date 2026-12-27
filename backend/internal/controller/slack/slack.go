@@ -134,10 +134,12 @@ type SlackEventPayload struct {
 	} `json:"authorizations"`
 	// IsExtSharedChannel is true for a channel shared with another
 	// organisation.
-	IsExtSharedChannel bool `json:"is_ext_shared_channel"`
+	IsExtSharedChannel *bool `json:"is_ext_shared_channel"`
 	Event              struct {
-		Type        string      `json:"type"`
-		User        string      `json:"user"`
+		Type string `json:"type"`
+		User string `json:"user"`
+		// UserTeam is the Slack workspace the sender belongs to.
+		UserTeam    string      `json:"user_team"`
 		Text        string      `json:"text"`
 		Channel     string      `json:"channel"`
 		ThreadTS    string      `json:"thread_ts"`
@@ -154,11 +156,13 @@ type SlackBlockAction struct {
 	Value string
 	// BlockID is the row the button stands in: slacksvc.InputShown under the
 	// whole of what a permission request will run.
-	BlockID          string
-	ChannelID        string
-	MessageTS        string
-	UserName         string
-	UserID           string
+	BlockID   string
+	ChannelID string
+	MessageTS string
+	UserName  string
+	UserID    string
+	// UserTeam is the Slack workspace the presser belongs to.
+	UserTeam         string
 	WorkspaceOwnerID string // base62 user ID of the workspace owner (resolved from workspace)
 	// Teams are the ids the press names its Slack team by: the team, and its
 	// organisation, whose id an organisation-wide install is linked by.
@@ -748,6 +752,13 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		return nil
 	}
 
+	if why := c.sideRefusal(ctx, link, decryptedToken, ev.UserTeam, payload.IsExtSharedChannel, c.taskURL(thread.WorkspaceID, thread.TaskID)); why != "" {
+		if err := c.slack.PostEphemeral(ctx, decryptedToken, ev.Channel, ev.User, ev.ThreadTS, why); err != nil {
+			zlog.Warn().Err(err).Int64("workspaceID", thread.WorkspaceID).Msg("[slack] could not tell a person their answer was refused")
+		}
+		return nil
+	}
+
 	attachments, left := c.slackFiles(ctx, decryptedToken, ev.Files)
 	if len(left) > 0 {
 		text = strings.TrimSpace(text + "\n" + strings.Join(left, "\n"))
@@ -857,7 +868,7 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 	})
 	if err != nil {
 		note := taskNotCreated
-		if reason, ok := refusalText(err); ok {
+		if reason, ok := c.refusal(err); ok {
 			note = "⚠️ Failed to create task: " + reason
 		}
 		return note, true, err
@@ -885,7 +896,7 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 			if atts := formatSlackAttachments(resp.Task.Attachments); atts != "" {
 				content += "\n" + atts
 			}
-			c.mcp.SendChannelNotification(ctx, link.WorkspaceID, ownerID, resp.Task.ID, content, resp.Task.Attachments...)
+			c.mcp.SendChannelNotification(agentlink.WithTaskOffer(ctx, resp.Task.Body), link.WorkspaceID, ownerID, resp.Task.ID, content, resp.Task.Attachments...)
 		}
 	}
 
@@ -917,13 +928,16 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 	ownerID := monoflake.ID(ws.UserID).String()
 
 	// Credentials first: an approval that cannot be shown in Slack is not applied.
-	decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
+	link, decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
 	if err != nil {
 		c.unanswered(ctx, action, err)
 		return err
 	}
-	// Asked after the team is, so that only a press from a linked one hears of
-	// it. The card keeps its buttons: what waits is not answered.
+	if !c.ownSidePressed(ctx, link, decryptedToken, action, c.taskURL(workspaceID, taskID)) {
+		return nil
+	}
+	// Asked after the team and the side are, so that only a press from the
+	// connected one hears of it. The card keeps its buttons: what waits is not answered.
 	if no := c.closedNotice(ws.UserID); no != nil {
 		c.answerClosed(ctx, action, no)
 		return nil
@@ -942,7 +956,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 				slacksvc.BuildResultBlocks(final))
 		} else {
 			note := answerNotSaved
-			if reason, ok := refusalText(err); ok {
+			if reason, ok := c.pressRefusal(ctx, workspaceID, action.ChannelID, err); ok {
 				note = "⚠️ Action failed: " + reason
 			}
 			// Under the card, which keeps its buttons for the next try.
@@ -993,12 +1007,16 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
-	decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
+	link, decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
 	if err != nil {
 		c.unanswered(ctx, action, err)
 		return err
 	}
-	// As at an approval: after the team, and the card keeps its buttons.
+	if !c.ownSidePressed(ctx, link, decryptedToken, action, c.taskURL(workspaceID, taskID)) {
+		return nil
+	}
+	// As at an approval: after the team and the side, and the card keeps its
+	// buttons.
 	if no := c.closedNotice(ws.UserID); no != nil {
 		c.answerClosed(ctx, action, no)
 		return nil
@@ -1186,24 +1204,25 @@ func (c *controller) answerClosed(ctx context.Context, action SlackBlockAction, 
 	}
 }
 
-// botToken is the workspace's decrypted Slack bot token, for a button pressed
-// in teams; errOtherTeam when the workspace is linked to none of them.
-func (c *controller) botToken(ctx context.Context, workspaceID int64, teams []string) (string, error) {
+// botToken is the workspace's link and its decrypted Slack bot token, for a
+// button pressed in teams; errOtherTeam when the workspace is linked to none
+// of them.
+func (c *controller) botToken(ctx context.Context, workspaceID int64, teams []string) (model.SlackWorkspaceLink, string, error) {
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID)
 	if err != nil {
-		return "", fmt.Errorf("slack workspace credentials not found: %w", err)
+		return link, "", fmt.Errorf("slack workspace credentials not found: %w", err)
 	}
 	if !ofTeam(link, teams) {
-		return "", errOtherTeam
+		return link, "", errOtherTeam
 	}
 	if link.AccessToken == "" {
-		return "", fmt.Errorf("slack workspace credentials not found: the link has no bot token")
+		return link, "", fmt.Errorf("slack workspace credentials not found: the link has no bot token")
 	}
 	token, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 	if err != nil {
-		return "", fmt.Errorf("slack decryption failed: %w", err)
+		return link, "", fmt.Errorf("slack decryption failed: %w", err)
 	}
-	return token, nil
+	return link, token, nil
 }
 
 func stripBotMention(text, botUserID string) string {

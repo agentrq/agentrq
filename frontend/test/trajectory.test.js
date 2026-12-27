@@ -622,3 +622,12 @@ describe('detailTabForKey', () => {
     expect(detailTabForKey({ key: 's' }, undefined)).toBeNull()
   })
 })
+
+describe('a label of a long run of spaces', () => {
+  it('is made at once', () => {
+    const before = performance.now();
+    describeToolCall({ toolName: 'Bash', description: `a${' '.repeat(100000)}b`, inputPreview: '' });
+    // Squared, it took over ten seconds.
+    expect(performance.now() - before).toBeLessThan(2000);
+  });
+});

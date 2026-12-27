@@ -472,7 +472,7 @@ func (h *handler) oauthRegisterHandler() http.Handler {
 
 func (h *handler) streamableHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ev := zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("remote", r.RemoteAddr)
+		ev := zlog.Debug().Str("method", r.Method).Str("path", svclog.Path(r.URL.Path)).Str("remote", r.RemoteAddr)
 		svclog.Headers(ev, r.Header).Msg("CoreMCP call")
 
 		if wantsSetupPage(r) {

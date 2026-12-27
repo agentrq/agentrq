@@ -47,6 +47,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/controller/maildelivery"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
@@ -77,6 +78,7 @@ import (
 	appadminsrepo "github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	mailfailuresrepo "github.com/agentrq/agentrq/backend/internal/repository/mailfailures"
 	slackeventsrepo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -255,7 +257,9 @@ type (
 		// calls come all at once: nothing limits how fast an account writes,
 		// a Git Sync push waits for no more changes, and the add-on that signs
 		// people in is soon asked again about an open connection. It logs to the
-		// process's logger as it is, which the test has set up.
+		// process's logger as it is, which the test has set up, and pushes and
+		// copies sign-in pictures over the process's default transport, which
+		// the test answers for.
 		InTest bool `yaml:"-"`
 	}
 
@@ -471,7 +475,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("avatars: %w", err)
 	}
-	avatarSvc := newAvatars(avatarStorageSvc, image.New())
+	avatarSvc := newAvatars(avatarStorageSvc, image.New(), outsideClient(cfg.InTest))
 
 	loginIconStorageSvc, err := newLoginIconStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, handlerapi.PublicFilesLoginIcon), filesURL+"/"+handlerapi.PublicFilesLoginIcon)
 	if err != nil {
@@ -490,7 +494,13 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("memq: %w", err)
 	}
-	smtpSvc := smtp.New(cfg.SMTP)
+	// Every email goes through it, so the admin pages can say when none does.
+	mailCtrl := maildelivery.New(maildelivery.Params{
+		SMTP:     smtp.New(cfg.SMTP),
+		SetUp:    cfg.SMTP.Enabled && cfg.SMTP.Host != "",
+		Failures: mailfailuresrepo.New(db),
+		Admins:   appadminsrepo.New(db),
+	})
 	slackSvc := slacksvc.New(cfg.Slack)
 	zlog.Info().
 		Bool("configured_enabled", cfg.Slack.Enabled).
@@ -567,7 +577,7 @@ func New(cfg Config) (*App, error) {
 	// once it exists.
 	addOnSvc := &addOnServices{
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
-		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
+		mailer: smtpMailer(cfg.SMTP, mailCtrl), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		accounts: kept.Store,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
@@ -797,6 +807,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.SetTaskRow(tasks.GetTaskRow)
 		srv.SetClosings(tasks.Closings)
+		srv.SetEvents(crudCtrl.GetEvent)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()
@@ -831,7 +842,7 @@ func New(cfg Config) (*App, error) {
 		Repository: repo,
 		PubSub:     pubsubSvc,
 		MemQ:       mqSvc,
-		SMTP:       smtpSvc,
+		SMTP:       mailCtrl,
 		BaseURL:    cfg.App.BaseURL,
 
 		SMTPEnabled: cfg.SMTP.Enabled && cfg.SMTP.Host != "",
@@ -851,6 +862,7 @@ func New(cfg Config) (*App, error) {
 		IDGen:      ids,
 		BasePath:   cfg.App.BasePath,
 		KeptOut:    sendsNothing,
+		Client:     outsideClient(cfg.InTest),
 	})
 	if err := pushCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start push controller")
@@ -1020,6 +1032,7 @@ func New(cfg Config) (*App, error) {
 		License:          cfg.LicenseSvc,
 		Regions:          cfg.RegionCtrl,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
+		Mail:             mailCtrl,
 		AppAdmins: appadmin.New(appadmin.Params{
 			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			OtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
@@ -1170,6 +1183,11 @@ func New(cfg Config) (*App, error) {
 	mux.Handle("/api/v1/events/stream", streams)
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
+
+	// The log shows the fixed words of these routes, add-ons' included.
+	for _, route := range fiberApp.GetRoutes(true) {
+		svclog.AddRoutes(route.Path)
+	}
 
 	var finalRouter = publicFilesFirst(mux, fiberHandler)
 	// Inside the throttles, so a locked server still counts what it refuses.

@@ -289,6 +289,7 @@ func TestSetStatus(t *testing.T) {
 				if by := entity.GetAgentWorkspace(ctx); by != memParent {
 					t.Errorf("changed as workspace %d, want %d", by, memParent)
 				}
+				m.StatusChanged = true
 				return m, nil
 			})
 			got, err := e.c.SetStatus(context.Background(), 101, tc.status)
@@ -299,8 +300,10 @@ func TestSetStatus(t *testing.T) {
 				t.Errorf("published %v, want %v", e.actions(), tc.want)
 			}
 			for _, ev := range *e.events {
-				if ev != agentEvent(ev.Action, entity.ResourceTask, 101) {
-					t.Errorf("published %+v, want it put down to the agent", ev)
+				want := agentEvent(ev.Action, entity.ResourceTask, 101)
+				want.StatusChanged = true
+				if ev != want {
+					t.Errorf("published %+v, want it put down to the agent, the status changed", ev)
 				}
 			}
 		})

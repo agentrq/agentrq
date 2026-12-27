@@ -22,6 +22,7 @@ import (
 	crudentity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -52,7 +53,7 @@ func customAgentsApp(c *customAgentsCrud, reg *machinectrl.Registry, cache *mach
 	h := &handler{crud: c, machineRegistry: reg, acpLookups: cache}
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", "user-1")
+		signedin.Set(ctx, "user-1", "user-1")
 		return ctx.Next()
 	})
 	h.router = app

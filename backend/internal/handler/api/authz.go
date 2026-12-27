@@ -26,6 +26,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // notAsked are the scopes no add-on is asked about: reading who is signed in
@@ -109,7 +110,7 @@ func (h *handler) authzMiddleware() fiber.Handler {
 		case missing != nil:
 			err = missing
 		default:
-			err = access.PathThere(ctx, h.crud, h.pathThere(SignedIn(c).UserID, route, c.Path(), objects))
+			err = access.PathThere(ctx, h.crud, h.pathThere(signedin.AccountID(c), route, c.Path(), objects))
 		}
 		if err != nil {
 			c.Set(_headerContentType, _mimeJSON)
@@ -191,7 +192,8 @@ func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string)
 	if segments := strings.Split(c.Path(), "/"); at < len(segments) {
 		value = segments[at]
 	}
-	userID := SignedIn(c).UserID
+	// The objects are the account's: who may see them is asked about the person.
+	userID := signedin.AccountID(c)
 	switch kind {
 	case addon.ObjectSkill:
 		// Decoded as the handlers do; one that cannot be is "", no skill's name.

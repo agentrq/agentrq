@@ -15,9 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type exportCrud struct {
@@ -42,6 +44,7 @@ func exportRequest(t *testing.T, c crud.Controller, locals map[string]any) *http
 	t.Helper()
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
+		signedin.Set(ctx, "user-1", "user-1")
 		for k, v := range locals {
 			ctx.Locals(k, v)
 		}
@@ -58,7 +61,7 @@ func exportRequest(t *testing.T, c crud.Controller, locals map[string]any) *http
 
 func TestExportAccountData_DownloadsTheAccountsDataAsAFile(t *testing.T) {
 	c := &exportCrud{}
-	res := exportRequest(t, c, map[string]any{"user_id": "user-1", "user_email": "ada@example.com", "user_name": "Ada"})
+	res := exportRequest(t, c, map[string]any{"user_email": "ada@example.com", "user_name": "Ada"})
 	if res.StatusCode != http.StatusOK || res.Header.Get(fiber.HeaderContentType) != "application/gzip" || res.Header.Get(fiber.HeaderContentEncoding) != "" {
 		t.Fatalf("answered %d %v, want 200 with a gzip file, not a gzip transfer", res.StatusCode, res.Header)
 	}
@@ -83,7 +86,7 @@ func TestExportAccountData_DownloadsTheAccountsDataAsAFile(t *testing.T) {
 
 func TestExportAccountData_ASessionWithNoEmailOrNameStillExports(t *testing.T) {
 	c := &exportCrud{}
-	if res := exportRequest(t, c, map[string]any{"user_id": "user-1"}); res.StatusCode != http.StatusOK {
+	if res := exportRequest(t, c, nil); res.StatusCode != http.StatusOK {
 		t.Fatalf("answered %d, want 200", res.StatusCode)
 	}
 	if c.saw != (entity.ExportAccountDataRequest{UserID: "user-1"}) {
@@ -92,7 +95,7 @@ func TestExportAccountData_ASessionWithNoEmailOrNameStillExports(t *testing.T) {
 }
 
 func TestExportAccountData_AFailedReadIsNoFile(t *testing.T) {
-	res := exportRequest(t, &exportCrud{err: errors.New("database unavailable")}, map[string]any{"user_id": "user-1"})
+	res := exportRequest(t, &exportCrud{err: errors.New("database unavailable")}, nil)
 	if res.StatusCode != http.StatusInternalServerError || res.Header.Get(fiber.HeaderContentType) != "application/json" {
 		t.Fatalf("answered %d, want 500", res.StatusCode)
 	}
@@ -103,7 +106,7 @@ func TestExportAccountData_AFailedReadIsNoFile(t *testing.T) {
 
 func TestExportAccountData_PastTheCapIs429WithWhenToRetry(t *testing.T) {
 	retry := time.Now().Add(90 * time.Minute)
-	res := exportRequest(t, &exportCrud{err: &entity.AccountExportThrottled{Limit: 2, RetryAt: retry}}, map[string]any{"user_id": "user-1"})
+	res := exportRequest(t, &exportCrud{err: &entity.AccountExportThrottled{Limit: 2, RetryAt: retry}}, nil)
 	body, _ := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusTooManyRequests || !strings.Contains(string(body), `"message":"Your data can be exported 2 times a day"`) {
 		t.Fatalf("answered %d %s, want 429 with the cap", res.StatusCode, body)
