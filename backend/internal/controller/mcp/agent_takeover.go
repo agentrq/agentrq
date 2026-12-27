@@ -53,10 +53,15 @@ type cardMetadata struct {
 }
 
 // closedByTask reports whether a permission card was refused because its task
-// was completed or rejected while it waited. An allow kept for the agent counts
-// too: it read the card before the task closed, and was written after.
+// was completed, rejected or moved while it waited. An allow kept for the agent
+// counts too: it read the card before the task closed, and was written after.
 func (c cardMetadata) closedByTask() bool {
-	return c.TaskClosed != "" && (c.Status == "deny" || c.Held)
+	return c.TaskClosed != "" && (c.Status == "deny" || c.Held) || c.stopped()
+}
+
+// stopped reports whether moving its task cancelled a permission card.
+func (c cardMetadata) stopped() bool {
+	return c.TaskClosed != "" && c.Status == "cancelled"
 }
 
 // asksFor reports whether a permission card asks about the very call p is.
@@ -148,8 +153,9 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 		}
 		if call.end == callOpen {
 			defer call.unlock()
-			// Its task may have closed with this server yet to hear of it.
-			if now := ps.cardNow(ctx, t.TaskID, m.ID); now.closedByTask() {
+			// Its card may say by now what this server has yet to hear of: its
+			// task closed, or it was answered at another server.
+			if now := ps.cardNow(ctx, t.TaskID, m.ID); now.closedByTask() || now.Status != "" && now.Status != "pending" {
 				c = now
 			}
 			return ps.takeCall(ctx, linkID, call, c, p, wait)
@@ -165,10 +171,11 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 	given := c.Status
 	switch {
 	case c.closedByTask():
+		call.stopped = c.stopped()
 		if call.row != 0 {
-			ps.markRow(ctx, call.row, "denied")
+			ps.markRow(ctx, call.row, call.refusedRow())
 		}
-		if ps.updateMessageMetadata != nil {
+		if ps.updateMessageMetadata != nil && !call.stopped {
 			_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "deny", messageMetadataHeld: nil})
 		}
 		ps.endCall(call, callAnswered)
@@ -553,8 +560,11 @@ func (ps *WorkspaceServer) pendingQuestion(ctx context.Context, taskID int64, re
 // movingCall is the call of a card this server never saw, which waits in a task
 // whose turn is on its way here: the answer is then kept on the card for
 // whoever takes the turn over. match picks the card the verdict v is for.
+//
+// Only in cluster mode: without it, a turn no link here runs may well be
+// running on another server, which would never read the answer off the card.
 func (ps *WorkspaceServer) movingCall(ctx context.Context, v entity.PermissionVerdict, match func(entity.Message, cardMetadata) bool) (*permissionCall, error) {
-	if !ps.turnMoves(ctx, v.TaskID) {
+	if !ps.routed || !ps.turnMoves(ctx, v.TaskID) {
 		return nil, errExpired(v)
 	}
 	t, err := ps.getTask(ctx, v.TaskID)

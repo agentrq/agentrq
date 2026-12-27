@@ -1012,6 +1012,8 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		ResourceID:   updated.ID,
 		Actor:        entity.ActorHuman,
 	})
+	// The requests the move cancelled: their agent is told, and open pages.
+	c.tellClosedCards(ctx, updated)
 
 	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), LeftTurn: left}, nil
 }

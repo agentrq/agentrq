@@ -47,6 +47,7 @@ func newMoving(t *testing.T) *moving {
 	running := m.turn
 	m.store.running = &running
 	ps := m.ps
+	ps.routed = true // as in cluster mode, where a turn moves between servers
 	ps.SetAgentSessions(m.store)
 	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
 		m.mu.Lock()

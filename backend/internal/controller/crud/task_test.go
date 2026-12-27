@@ -1065,6 +1065,39 @@ func TestMoveTask_Success(t *testing.T) {
 	}
 }
 
+// The requests a move cancelled are announced, so that their agent is told and
+// open pages drop their buttons.
+func TestMoveTask_AnnouncesTheRequestsItCancelled(t *testing.T) {
+	e := newTestController(t)
+	events := publishedBy(t, e)
+
+	task := model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID}
+	updated := model.Task{ID: 10, WorkspaceID: 2, UserID: testUserID, ClosedCards: []int64{100, 101}}
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID").Return(updated, nil)
+	e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
+	e.repo.EXPECT().UpdateSlackTaskThreadWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
+	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(nil)
+
+	if _, err := e.controller.MoveTask(context.Background(), entity.MoveTaskRequest{
+		WorkspaceID: 1, TaskID: 10, DestinationWorkspaceID: 2, UserID: testUserIDStr,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var cards []int64
+	for _, ev := range *events {
+		if ev.Action == entity.ActionMessageUpdate {
+			cards = append(cards, ev.ResourceID)
+		}
+	}
+	if !slices.Equal(cards, []int64{100, 101}) {
+		t.Errorf("announced cards %v", cards)
+	}
+}
+
 // TestMoveTask_UpdateToolCallsWorkspaceIDError ensures a failure reconciling
 // ToolCall.WorkspaceID (denormalized from the task) surfaces as an error
 // instead of silently leaving tool-call rows pointing at the old workspace.

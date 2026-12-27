@@ -90,10 +90,11 @@ and gets the answer. Do not look a call up by its id alone, nor wait for its
 lock while holding `callsMu` or `takingMu`. Its card is written before the call
 is forgotten: what the server does not know, it reads from the card. A card another
 server answered or closed wins over what a call still holds (`settleFromCard`).
-A card a restart left with no call on any server here (a moved task leaves its
-call with the old workspace's) is closed, `cancelled` and `expired`, once an
-answer to it comes or the agent asks something new (`closeLeftCards`): pending,
-it would hold `respond` for good. Its tool call row is cancelled with it: the app
+A card a restart left with no call is closed, `cancelled` and `expired`, once
+the agent asks something new (`closeLeftCards`), or, in cluster mode only
+(`SetRouted`), once an answer to it comes: pending, it would hold `respond` for
+good. A server alone never closes on an answer (`ErrNotHeld`): another server
+on the database may hold the request. Its tool call row is cancelled with it: the app
 drops an answered card from the chat, and the row is what stays. `expired` is not
 a status of its own, so that whatever reads the card reads `cancelled`.
 A stream that drops takes nothing more, even while `streamOpened` still runs
@@ -121,9 +122,13 @@ for a person who did not answer, and reopens the task. The card's write refuses
 an answer after that (`CheckClosedQuestion`); never decide it by a read, which
 can fail. A site tool's approval is such a question, so a late "allow" would run
 the tool.
-A task not found in the workspace may only have moved: its answer still counts
-while the card can be written. A deleted workspace goes through
+A deleted workspace goes through
 `Manager.Delete`, not `Remove`, which would leave its agent waiting.
+
+**A move cancels what waits, in its write** (`stopWaiting`): permission cards,
+questions and pending tool call rows, `taskClosed: "moved"`. The agent asked
+works in the workspace the task leaves and is told no, so a task not found there
+is never allowed, nor handed an answer (`ErrTaskGone`).
 
 **A bare rejection over REST tells the agent nothing** (`respondToTask`): a
 stale board's Deny would otherwise start a native agent on the rejected task.

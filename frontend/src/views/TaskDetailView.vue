@@ -2124,6 +2124,9 @@ async function load() {
   }
 }
 
+// A task moved to another workspace is opened there under the same id.
+watch(() => route.params.id, () => { if (gone.value) load(); });
+
 // Automatically reload task when route param changes (important for nested routes)
 watch(() => route.params.taskId, (newTaskId, oldTaskId) => {
   if (newTaskId === oldTaskId) return;
@@ -2159,7 +2162,8 @@ const handleVerdict = async (m, behavior) => {
     markAnswered(requestId, { status: behavior }, m.id);
     notifySuccess("Verdict sent successfully");
   } catch (err) {
-    notifyError('Failed to send verdict: ' + err.message);
+    // The server's own sentence, or "Failed to send verdict" when it gave none.
+    notifyError(err.message);
   }
 };
 
@@ -2551,8 +2555,11 @@ watch(events, (evts) => {
   const last = pageMode.event(evts[evts.length - 1]);
   if (!last) return;
 
-  // Gone from the team: deleted, and no other event will say so.
-  if (inMode.value && last.type === 'task.deleted' && last.payload?.id === taskId.value) loadModeTask();
+  // Deleted or moved while open, or gone from the team: no other event says so.
+  if (last.type === 'task.deleted' && last.payload?.id === taskId.value) {
+    if (inMode.value) loadModeTask();
+    else gone.value = true;
+  }
 
   if (['task.updated', 'task.created', 'reply.received', 'respond.ack', 'status.updated'].includes(last.type)) {
     if (last.payload && last.payload.id === taskId.value) {

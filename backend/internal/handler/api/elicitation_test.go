@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/gofiber/fiber/v3"
@@ -29,10 +30,15 @@ func (m *mockCrudElicitation) CloseExpiredElicitation(ctx context.Context, req e
 	return m.closeFunc(ctx, req)
 }
 
-// postElicitationAnswer answers request "req-1" on task 2 of workspace 1 to a
+func postElicitationAnswer(t *testing.T, closeFunc func(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error), held ...bool) (int, elicitationError, []byte) {
+	t.Helper()
+	return postElicitationAnswerOf(t, errors.New("elicitation request not found (expired)"), closeFunc, held...)
+}
+
+// postElicitationAnswerOf answers request "req-1" on task 2 of workspace 1 to a
 // server nobody is waiting on, and returns the status, the error text and
 // what the workspace's event stream received.
-func postElicitationAnswer(t *testing.T, closeFunc func(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error), held ...bool) (int, elicitationError, []byte) {
+func postElicitationAnswerOf(t *testing.T, refused error, closeFunc func(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error), held ...bool) (int, elicitationError, []byte) {
 	t.Helper()
 	userID := monoflake.ID(100).String()
 	crudCtrl := &mockCrudElicitation{closeFunc: closeFunc}
@@ -41,7 +47,7 @@ func postElicitationAnswer(t *testing.T, closeFunc func(ctx context.Context, req
 	events := bus.Subscribe(1, userID)
 	h := &handler{
 		crud:       crudCtrl,
-		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitHeld: len(held) > 0, elicitErr: errors.New("elicitation request not found (expired)")}},
+		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitHeld: len(held) > 0, elicitErr: refused}},
 		bus:        bus,
 	}
 	app := fiber.New()
@@ -106,6 +112,15 @@ func TestRespondToElicitation_SaysTheTaskClosed(t *testing.T) {
 	}
 	if !strings.Contains(string(published), "task.updated") {
 		t.Errorf("expected a task.updated event, got %q", published)
+	}
+}
+
+// An answer to a question of a task moved away on another server is refused in
+// words for the person, and the page is told to close the question.
+func TestRespondToElicitation_SaysTheTaskMoved(t *testing.T) {
+	status, body, _ := postElicitationAnswerOf(t, mcpctrl.ErrTaskGone, nil)
+	if status != http.StatusGone || !body.Closed || body.Error != mcpctrl.ErrTaskGone.Error() {
+		t.Errorf("got %d %+v", status, body)
 	}
 }
 
