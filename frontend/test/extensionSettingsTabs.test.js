@@ -169,4 +169,21 @@ describe('useExtensionSettingsTabs', () => {
     // without one rather than requiring a caller to pass a double.
     expect(useExtensionSettingsTabs().tabs.value).toEqual([]);
   });
+
+  it('keeps the newest workspace\'s tabs when an older read answers late', async () => {
+    let answerFirst;
+    const surfaces = fakeSurfaces({
+      entriesFor: vi.fn()
+        .mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }))
+        .mockImplementationOnce(async () => []),
+    });
+    const tabs = useExtensionSettingsTabs({ surfaces });
+
+    const first = tabs.load('ws1');
+    await tabs.load('ws2');
+    answerFirst([entry()]);
+    await first;
+
+    expect(tabs.tabs.value).toEqual([]);
+  });
 });

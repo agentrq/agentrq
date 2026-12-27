@@ -1380,10 +1380,17 @@ async function clearLocalData({ quiet = false } = {}) {
 
 // The page is kept when the route moves to another workspace's settings, as a
 // fork's link to its parent's does.
-watch(workspaceId, (id) => {
+watch(workspaceId, async (id) => {
   if (!id) return;
   load();
-  extensionTabs.load(id);
+  // An extension's tab was drawn for the workspace just left: it is drawn again
+  // for this one, or left where this one has no such tab.
+  extensionTabs.dismiss();
+  await extensionTabs.load(id);
+  if (workspaceId.value !== id || !isExtensionTab(activeTab.value)) return;
+  const entry = entryForTab(extensionTabs.entries.value, activeTab.value);
+  if (entry) extensionTabs.open(entry);
+  else activeTab.value = 'general';
 });
 
 onUnmounted(() => {

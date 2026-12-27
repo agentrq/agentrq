@@ -61,7 +61,7 @@ func TestWorkspaceMCP_PublishEventStoresItsTasks(t *testing.T) {
 	if _, err := env.repo.CreateWorkflow(ctx, model.Workflow{ID: workflowID, UserID: pinUserID, Name: "flow", StartEventID: eventID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 4_300_020, WorkflowID: workflowID, EventID: eventID, UserID: pinUserID, WorkspaceID: pinWorkspaceID, Title: "step", Body: "{{EVENT_PAYLOAD}}", Assignee: "human"}); err != nil {
+	if _, err := env.repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 4_300_020, WorkflowID: workflowID, EventID: eventID, UserID: pinUserID, WorkspaceID: pinWorkspaceID, Title: "step", Body: "{{EVENT_PAYLOAD}}", Assignee: "human"}, func([]model.WorkflowStep) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.repo.CreateTask(ctx, model.Task{ID: runID, WorkspaceID: pinWorkspaceID, UserID: pinUserID, Status: "ongoing", Assignee: "agent", Title: "run", WorkflowID: workflowID, WorkflowDepth: 1}); err != nil {
