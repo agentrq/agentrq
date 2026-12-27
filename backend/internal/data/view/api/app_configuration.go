@@ -58,6 +58,11 @@ type (
 		LicenseURL     string `json:"licenseUrl,omitempty"`
 		LicenseEmail   string `json:"licenseEmail,omitempty"`
 		LicenseSubject string `json:"licenseSubject,omitempty"`
+		// LicenseField is the setting of the block that holds the add-on's own
+		// license key, and ServerLicensed whether the server's license, as it
+		// is now, covers the add-on, so that the page need not show it.
+		LicenseField   string `json:"licenseField,omitempty"`
+		ServerLicensed bool   `json:"serverLicensed,omitempty"`
 		// EnabledEnv is the env var that turned the add-on on when the server
 		// started, whatever the block's enabled says: no save changes it.
 		EnabledEnv string `json:"enabledEnv,omitempty"`

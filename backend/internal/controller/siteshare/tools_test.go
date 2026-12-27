@@ -45,8 +45,8 @@ func newTools(t *testing.T) (Tools, *mock_repository.MockRepository, *sitetools.
 
 func TestToolsList(t *testing.T) {
 	b, repo, hub := newTools(t)
-	hub.Add(7, "b1", &browserConn{hub: hub})
-	hub.Add(7, "b3", &browserConn{hub: hub})
+	hub.Add(7, 7, "b1", &browserConn{hub: hub})
+	hub.Add(7, 7, "b3", &browserConn{hub: hub})
 	repo.EXPECT().ListSiteSharesForWorkspace(gomock.Any(), int64(70), int64(7)).Return([]model.SiteShare{
 		{Origin: "https://a.test", BrowserID: "b1", InstanceID: "here", Tools: `[{"name":"search"}]`, AlwaysAllow: `["search"]`},
 		{Origin: "https://b.test", BrowserID: "b2", InstanceID: "here", Tools: `[]`, AlwaysAllow: `[]`},
@@ -120,7 +120,7 @@ func TestToolsAllowAlways(t *testing.T) {
 func TestToolsCall(t *testing.T) {
 	b, _, hub := newTools(t)
 	conn := &browserConn{hub: hub, reply: sitetools.Frame{Text: "3 results"}}
-	hub.Add(7, "b1", conn)
+	hub.Add(7, 7, "b1", conn)
 	share := entity.SiteShare{Origin: "https://a.test", BrowserID: "b1", InstanceID: "here"}
 
 	text, image, err := b.Call(context.Background(), 7, share, "search", json.RawMessage(`{"q":"x"}`))
