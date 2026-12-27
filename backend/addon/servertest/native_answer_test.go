@@ -360,6 +360,13 @@ var since = map[string]struct {
 	"moved": {func(a *away) {
 		a.do(http.MethodPatch, "/workspace", `{"workspace":{"value":"`+b62(elsewhere)+`"}}`)
 	}, false, false},
+	"archived and out again": {func(a *away) {
+		for _, path := range []string{"/archive", "/unarchive"} {
+			if code, answer := a.s.Call(a.owner, http.MethodPost, "/workspaces/"+b62(awayWorkspace)+path, ""); code >= 300 {
+				a.t.Fatalf("%s answered %d %s", path, code, answer)
+			}
+		}
+	}, false, false},
 	"handed on": {func(a *away) { a.do(http.MethodPost, "/handoff", `{"agent":"another"}`) }, false, false},
 }
 
