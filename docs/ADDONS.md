@@ -394,6 +394,37 @@ func init() {
     a type a page could run is downloaded, and what is shown inline is
     sandboxed.
 
+### Requests from outside
+
+A route that takes a request from outside, with no one signed in, goes in
+`Parts.PublicRoutes`, on a router at `/api/v1/public/addons/<name>`:
+
+```go
+PublicRoutes: func(r fiber.Router) { // under /api/v1/public/addons/notes
+	r.Post("/events", func(c fiber.Ctx) error {
+		body := c.BodyRaw()
+		if !signed(c.Get("X-Signature"), body) {
+			return c.SendStatus(fiber.StatusUnauthorized)
+		}
+		return take(h, c, body)
+	})
+},
+```
+
+- **Anybody can call it.** Check the sender's proof, such as a signature over
+  `c.BodyRaw()`, before the route does anything, and expect a request twice.
+- Nothing of a session reaches it: cookies are removed, `h.UserID(c)` is empty,
+  and no scope or name is asked of the route. `Authorization` is left, as the
+  sender's own.
+- A body over 1 MiB is refused with 413, and one with a `Content-Encoding`
+  with 415. The server's rate limits count the request as any other, and a
+  server with a locked license refuses it.
+- `h.Audit(c, action)` names an outside service, and no user.
+- With the add-on off, its paths are not found (404).
+- In cluster mode any instance may answer, whichever account the request is
+  about: keep nothing in memory that only one instance would know.
+- Describe it in the add-on's `openapi.yaml` with `security: []`.
+
 ### The config page
 
 The admin config page draws an add-on's block as a form from the stored JSON.

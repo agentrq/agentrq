@@ -45,6 +45,9 @@ are in agentrq-pro.
   variables must match.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
+- **`PublicRoutes` go under `/api/v1/public/addons/<name>`, before the sign-in
+  middleware**, and the 404 for the rest of `/public` stays between them: a
+  core route under `/public` would be open to anybody.
 - **`AdminRoutes` go under `/admin/v1/addons/<name>`, never on `/admin/v1`
   itself**: a `Use` there runs on core's admin routes, config among them.
 - **The admin pages read which add-ons are on from `/admin/v1/session`**, not

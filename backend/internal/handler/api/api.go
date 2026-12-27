@@ -118,6 +118,8 @@ type (
 		AddOnRoutes []AddOnRoutes
 		// AddOnAdminRoutes are those for their admin pages.
 		AddOnAdminRoutes []AddOnRoutes
+		// AddOnPublicRoutes are those that need no sign-in.
+		AddOnPublicRoutes []AddOnRoutes
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -273,6 +275,7 @@ func New(p Params) (Handler, error) {
 		h.registerPublicFileRoutes(p.Root)
 		h.registerAdminRoutes(p.Root, p.AddOnAdminRoutes...)
 	}
+	h.registerAddOnPublicRoutes(p.AddOnPublicRoutes)
 
 	// Protected routes
 	h.router.Use(h.authMiddleware())

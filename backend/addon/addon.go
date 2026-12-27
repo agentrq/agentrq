@@ -389,6 +389,18 @@ type Parts struct {
 	// Routes registers routes on the signed-in /api/v1 router. Name each with
 	// its scope, as in r.Get(path, h).Name("project:read").
 	Routes func(r fiber.Router)
+	// PublicRoutes registers routes that need no sign-in, on a router at
+	// /api/v1/public/addons/<Name>, for requests from outside that prove who
+	// sent them, such as by a signature. The route checks that proof itself,
+	// over c.BodyRaw(), before it does anything.
+	//
+	// Nothing of a session reaches it: the request's cookies are removed, and
+	// Host.UserID is empty. A body over 1 MiB is refused with 413 and an
+	// encoded one with 415, and the server's rate limits count the request
+	// as any other. Its audit lines name an outside service. With the add-on
+	// off, the path is not found. In cluster mode any instance may answer,
+	// whichever account the request is about.
+	PublicRoutes func(r fiber.Router)
 	// AdminRoutes registers routes for the add-on's pages of the admin pages,
 	// on a router at /admin/v1/addons/<Name> that only a signed-in admin
 	// reaches. An admin is no account: Host.UserID is the admin's id there,
