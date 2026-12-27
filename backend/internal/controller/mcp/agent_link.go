@@ -38,8 +38,10 @@ func (ps *WorkspaceServer) DetachAgentLink(ctx context.Context, id string) {
 	if i < 0 {
 		return
 	}
+	// Deferred, so a panic below, as a refused id makes, cannot leave a gone
+	// agent shown as connected.
+	defer ps.refreshConnected()
 	ps.agentSessionEnded(context.WithoutCancel(ctx), id)
-	ps.refreshConnected()
 }
 
 // agentLinks is a copy of the attached links, in attach order, so a link's

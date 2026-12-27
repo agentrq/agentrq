@@ -619,7 +619,9 @@ the `Host` header:
 - `GET /healthz` — liveness: `200 ok` while the process serves HTTP. It checks
   nothing else, so a slow database never gets an instance restarted.
 - `GET /readyz` — readiness: `200 ok` when the database answers a ping within
-  2 seconds, `503` otherwise, and `503 draining` from the moment shutdown starts.
+  2 seconds, `503` otherwise, `503 draining` from the moment shutdown starts, and
+  in cluster mode `503 waiting for database` while the instance waits for its
+  database (below).
 
 When several instances sit behind a load balancer, set
 `AGENTRQ_APP_DRAIN_DELAY` (e.g. `10s`, longer than the probe interval): on
@@ -630,6 +632,19 @@ orchestrator's termination grace period.
 After the delay, live-update and agent event streams are ended, so their
 clients reconnect to another instance at once. Other requests get up to 15
 seconds to finish, and emails already queued are sent, before the process exits.
+
+### A database outage in cluster mode
+
+An instance holds its node number in the database. After about 25 s without
+renewing it, the instance stays up but takes nothing: requests get `503` with
+"The server is waiting for its database and is not taking changes. Try again
+shortly.", and `/healthz` stays `200`, so do not restart it. It goes on by itself
+once it can renew. After 10 minutes without, it exits, and your orchestrator
+must start it again; it exits at once if another instance holds its number.
+`agentrq_cluster_node_lease_lapsed` is 1 meanwhile. A schedule whose minute
+passes in that time is made up afterwards, as after a restart: a one-time one
+runs if at most 24 hours late, a repeating one once, if its next run is more
+than an hour away.
 
 ### Closed instances in cluster mode
 

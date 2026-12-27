@@ -57,6 +57,9 @@ type clusterNode struct {
 	// formerAccounts are the accounts that got a new id, which the live
 	// list's answer names to the cluster proxy.
 	formerAccounts []entity.FormerAccount
+	// lapsed reports the node lease lapsed, which silences this instance in
+	// the live list; nil without a lease.
+	lapsed func() bool
 }
 
 // clusterHeld is what an instance holds for an account in its own memory,
@@ -159,6 +162,7 @@ func (n *clusterNode) joinMembers(ctx context.Context, repo membersrepo.Reposito
 		Timings:    t,
 		Metrics:    n.metrics,
 		Fencer:     n.accounts,
+		Silent:     n.lapsed,
 	})
 	if err != nil {
 		return err

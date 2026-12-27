@@ -134,9 +134,7 @@ func (c *service) Publish(ctx context.Context, req PublishRequest) (*PublishResp
 		return nil, err
 	}
 
-	return &PublishResponse{
-		ID: c.idgen.NextID(),
-	}, nil
+	return &PublishResponse{}, nil
 }
 
 func (c *service) Subscribe(ctx context.Context, req SubscribeRequest) (*SubscribeResponse, error) {

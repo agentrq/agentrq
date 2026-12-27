@@ -111,9 +111,15 @@ func (ms *membership) look(ctx context.Context, limit time.Duration) bool {
 	return ms.judge(v, sent)
 }
 
+func (ms *membership) isSilent() bool { return ms.silent != nil && ms.silent() }
+
 // beat records this instance as live, at the database's now(). A beat that
 // fails is counted; FenceAfter of them fences the instance.
 func (ms *membership) beat(ctx context.Context) error {
+	if ms.isSilent() {
+		// No beat, and none counted: the watchdog fences.
+		return ErrSilent
+	}
 	ctx, cancel := context.WithTimeout(ctx, ms.t.Tick)
 	defer cancel()
 	sent := ms.now()
