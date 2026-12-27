@@ -131,17 +131,19 @@ const licenseProblem = computed(() => ['missing', 'invalid', 'expired', 'otherSe
 // Until an admin has chosen the license, setup comes before every other page.
 async function loadLicense() {
   try {
-    license.value = await fetchAdminLicense()
+    const now = await fetchAdminLicense()
+    if (!now) return // the session has ended, which the page says too
+    license.value = now
   } catch {
     return // the page says what went wrong with its own calls
   }
-  if (license.value?.setupRequired && route.path !== SETUP) router.replace(SETUP)
+  if (license.value.setupRequired && route.path !== SETUP) router.replace(SETUP)
 }
 onMounted(loadLicense)
 // Not read, the menu stays as it is.
 onMounted(() => { if (bundledAdminPages().length) readAdminSession().catch(() => {}) })
-// For a page that changed the license: it takes effect at once.
-defineExpose({ loadLicense })
+// For a page that changed the license, which takes effect at once, or shows by it.
+defineExpose({ loadLicense, license })
 
 async function signOut() {
   emit('sign-out')

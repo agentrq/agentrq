@@ -14,3 +14,9 @@ export function licensePeople(status) {
   const max = status.key.maxUsers;
   return `${status.accounts} of ${max} ${max === 1 ? 'person' : 'people'}`;
 }
+
+/**
+ * Whether the server runs under a commercial license whose key is in force, as
+ * an expired one is until the server locks, by fetchAdminLicense's answer.
+ */
+export const commercialInForce = (status) => status?.edition === 'commercial' && (status.status === 'ok' || (status.status === 'expired' && !status.locked));

@@ -259,3 +259,34 @@ func TestRegisterChecksAdoptions(t *testing.T) {
 		}
 	}
 }
+
+// The setting that holds the add-on's own license key is declared with who
+// says that the server's license covers the add-on, and is text in its defaults.
+func TestRegisterChecksTheLicenseField(t *testing.T) {
+	covers := func(string, string, []string) bool { return true }
+	for name, tc := range map[string]struct {
+		field  string
+		covers func(edition, key string, names []string) bool
+		want   string
+	}{
+		"both":            {"licenseKey", covers, ""},
+		"filled from env": {"envKey", covers, ""},
+		"without a value": {"unset", covers, ""},
+		"neither":         {"", nil, ""},
+		"no function":     {"licenseKey", nil, "names the license setting licenseKey but not when the server's license covers it"},
+		"no setting":      {"", covers, "says when the server's license covers it but not which setting holds its own key"},
+		"no such setting": {"licenceKey", covers, `"licenceKey" for its license key, which is no text setting at the top of its defaults`},
+		"a nested one":    {"more.key", covers, "which is no text setting"},
+		"a group":         {"more", covers, "which is no text setting"},
+		"a number":        {"most", covers, "which is no text setting"},
+		"its switch":      {"enabled", covers, "which is no text setting"},
+	} {
+		a := valid()
+		a.Defaults = []byte("enabled: ${AGENTRQ_NOTES_ON:false}\nlicenseKey: \"\"\nenvKey: ${AGENTRQ_NOTES_KEY:}\nunset:\nmost: 1\nmore:\n  key: x\n")
+		a.LicenseField, a.LicensedBy = tc.field, tc.covers
+		err := check(a, nil)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}

@@ -323,6 +323,24 @@ describe('the History tab', () => {
     expect(text(qa(el, 'config-version')[1])).toContain('by 0o7udHIWRkH')
   })
 
+  it("shows an add-on's license and key by the server's license it put back", async () => {
+    const notes = (serverLicensed) => [{ configurations: [{ key: 'notes', value: { enabled: true, licenseKey: '' }, addon: { name: 'notes', license: 'Notes License', licenseField: 'licenseKey', serverLicensed } }] }]
+    const { el } = await openHistory({
+      [`GET ${CONFIGS}`]: [notes(true), notes(false)],
+      [`POST ${HISTORIES}/3/rollback`]: [[null, 204]],
+      'GET /admin/v1/license': [[{ edition: 'commercial', status: 'ok' }], [{ edition: 'agplv3', status: 'notNeeded' }]],
+    })
+    const shown = async () => {
+      await click(q(el, 'config-tab-notes'))
+      return [q(el, 'config-addon-license'), q(el, 'config-notes.licenseKey')].map(Boolean)
+    }
+    expect(await shown()).toEqual([false, false])
+    await click(q(el, 'config-tab-history'))
+    await click(q(el, 'config-rollback'))
+    await click(reasonPart('confirm'))
+    expect(await shown()).toEqual([true, true])
+  })
+
   it('rolls back for a reason, then shows the config and the versions as they are now', async () => {
     const after = { currentVersion: 5, histories: [{ version: 4, overriddenAt: '2026-12-24T07:00:00Z', overriddenBy: '00000000001', overrideReason: '[ROLLBACK] oops' }, ...history.histories] }
     const { el, seen } = await openHistory({
