@@ -210,6 +210,64 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-addon-license')).toBeNull()
   })
 
+  it('says the license of an add-on that is on quietly, with nothing left to decide', async () => {
+    const on = (key, license) => ({ key, value: { enabled: true }, addon: { name: key, license, ...(key === 'webhook' && { licenseUrl: 'https://example.com/license', licenseEmail: 'hi@agentrq.com' }) } })
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [on('webhook', 'PolyForm Noncommercial License 1.0.0'), on('bare', 'Bare License'), { key: 'held', value: { enabled: false }, addon: { name: 'held', license: 'Held License', enabledEnv: 'AGENTRQ_HELD_ENABLED' } }] }, 200]] })
+    const el = await mount()
+    const said = () => q(el, 'config-addon-license').textContent.replace(/\s+/g, ' ').trim()
+    await openTab(el, 'webhook')
+    expect(said()).toBe('Licensed under the PolyForm Noncommercial License 1.0.0. For a commercial license, email hi@agentrq.com.')
+    expect(q(el, 'config-addon-license-link').getAttribute('href')).toBe('https://example.com/license')
+    await openTab(el, 'bare')
+    expect(said()).toBe('Licensed under the Bare License.')
+    // Turned on by the environment is on too.
+    await openTab(el, 'held')
+    expect(said()).toBe('Licensed under the Held License.')
+  })
+
+  it('has the unit beside a number, and says in the field what leaving it empty means', async () => {
+    const saved = { maxSessions: 0 }
+    const seen = serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'machines', value: { maxSessions: 8 } }, { key: 'ratelimit', value: { maxPerIP: 0, window: '60s' } }] }, 200]],
+      [`PUT ${CONFIGS}/machines`]: [[{ key: 'machines', value: saved }, 200]],
+    })
+    const el = await mount()
+    await openTab(el, 'machines')
+    const max = q(el, 'config-machines.maxSessions')
+    expect(max.getAttribute('aria-describedby').split(' ').map((id) => document.getElementById(id).textContent)).toEqual(['The most agents one account may run on one machine.', 'agents a machine'])
+    expect([max.value, max.placeholder]).toEqual(['8', 'No cap'])
+    max.value = ''
+    max.dispatchEvent(new Event('input'))
+    await nextTick()
+    q(el, 'config-save').click()
+    await settle()
+    await nextTick()
+    await settle()
+    expect(JSON.parse(seen.at(-1).init.body).value).toEqual(saved)
+    expect(max.value, 'as empty as it was left').toBe('')
+
+    // Typed over from its second digit: the 0 stays until the field is left.
+    await type(max, '10')
+    await type(max, '0')
+    expect(max.value).toBe('0')
+    await type(max, '20')
+    expect(max.value).toBe('20')
+    await type(max, '0')
+    max.dispatchEvent(new Event('blur'))
+    await nextTick()
+    expect(max.value).toBe('')
+    await type(max, '5')
+    // Cancel leaves the cursor in the field, and takes what was typed away.
+    q(el, 'config-reset').click()
+    await nextTick()
+    expect(max.value).toBe('')
+
+    // A 0 that is only a number is shown.
+    await openTab(el, 'ratelimit')
+    expect([q(el, 'config-ratelimit.maxPerIP').value, q(el, 'config-ratelimit.maxPerIP').placeholder]).toEqual(['0', ''])
+    expect(q(el, 'config-ratelimit.window').parentElement.className).toContain('w-28')
+  })
+
   it('describes each block, group and setting in a line linked to its field', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
     const el = await mount()
@@ -223,7 +281,13 @@ describe('AdminConfigView', () => {
     // A field's line describes it, and its name is its label.
     const input = q(el, 'config-auth.apiJwtSecret')
     const line = document.getElementById(input.getAttribute('aria-describedby'))
-    expect(line.textContent).toBe("The key a person's session tokens, terminal and browser tickets and sign-in state are signed with. Required. Changing it signs everyone out.")
+    expect(line.textContent).toBe("Signs people's sessions. Changing it signs everyone out.")
+    // The rest is behind More, and then part of what describes the field.
+    const more = line.parentElement.querySelector('button')
+    expect(more.getAttribute('aria-label')).toBe('More about API JWT secret')
+    more.click()
+    await nextTick()
+    expect(line.textContent).toBe("Signs people's sessions. Changing it signs everyone out. Required. It also signs terminal and browser tickets and sign-in state.")
     expect(el.querySelector(`label[for="${input.id}"]`).textContent).toContain('API JWT secret')
 
     await openTab(el, 'smtp')
@@ -289,6 +353,9 @@ describe('AdminConfigView', () => {
     const el = await mount()
     await openTab(el, 'smtp')
     await type(q(el, 'config-smtp.port'), '')
+    expect(q(el, 'config-smtp.port').value, 'empty while it is typed in').toBe('')
+    q(el, 'config-smtp.port').dispatchEvent(new Event('blur'))
+    await nextTick()
     expect(q(el, 'config-smtp.port').value).toBe('0')
     expect(q(el, 'config-reset').textContent.trim()).toBe('Cancel')
     expectButtonRow(q(el, 'sticky-actions'), { labels: ['Cancel', 'Save'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON })
@@ -301,7 +368,11 @@ describe('AdminConfigView', () => {
 
     el.querySelector('[data-test="config-tab-auth"]').click()
     await nextTick()
+    await type(q(el, 'config-auth.allowedRedirectDomains'), 'x.com,')
+    expect(q(el, 'config-auth.allowedRedirectDomains').value, 'the comma before the next').toBe('x.com,')
     await type(q(el, 'config-auth.allowedRedirectDomains'), 'x.com, , y.com')
+    q(el, 'config-auth.allowedRedirectDomains').dispatchEvent(new Event('blur'))
+    await nextTick()
     expect(q(el, 'config-auth.allowedRedirectDomains').value).toBe('x.com, y.com')
   })
 

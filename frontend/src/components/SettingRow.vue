@@ -14,6 +14,7 @@
  */
 import { computed, useId } from 'vue'
 import FieldError from './FieldError.vue'
+import HelpText from './HelpText.vue'
 
 const props = defineProps({
   label: { type: String, required: true },
@@ -22,6 +23,8 @@ const props = defineProps({
   // How it stands, beside its name.
   note: { type: String, default: '' },
   help: { type: String, default: '' },
+  // The rest of the help, behind "More".
+  more: { type: String, default: '' },
   error: { type: String, default: '' },
   // The control's id, when the page needs to know it; one is made otherwise.
   id: { type: String, default: '' },
@@ -52,7 +55,7 @@ const describedBy = computed(() => [
     <div class="min-w-0 @min-[40rem]/settings:pt-[9px]" :class="beside && 'pt-[9px]'">
       <label :for="id" class="block text-sm/6 font-medium text-ink">{{ label }}</label>
       <p v-if="name" data-test="setting-name" class="text-[10px]/4 text-quiet"><span class="font-mono leading-none break-all">{{ name }}</span><span v-if="note" :id="noteId" data-test="setting-note" class="leading-none"> · {{ note }}</span></p>
-      <p v-if="help" :id="helpId" data-test="setting-help" class="text-xs/5 text-quiet text-pretty">{{ help }}</p>
+      <HelpText v-if="help" :key="help" :id="helpId" data-test="setting-help" class="text-xs/5" :help="help" :more="more" :label="label" />
     </div>
     <!-- Beside its label a switch has only its own width: what is said of it goes below both. -->
     <div class="min-w-0" :class="beside && 'contents @min-[40rem]/settings:block'">

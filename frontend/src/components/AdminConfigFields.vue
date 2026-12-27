@@ -23,11 +23,11 @@
       </div>
     </div>
     <template v-for="key in orderedKeys" :key="key">
-      <SettingsCategory v-if="isGroup(fields[key])" class="mt-4 first:mt-0" data-test="config-group" :title="label(key)" :name="`${path}.${key}`" :note="note(key)" :help="help(key)">
+      <SettingsCategory v-if="isGroup(fields[key])" class="mt-4 first:mt-0" data-test="config-group" :title="label(key)" :name="`${path}.${key}`" :note="note(key)" :help="words(key).help" :more="words(key).more">
         <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" @failed="emit('failed')" />
       </SettingsCategory>
 
-      <SettingsCategory v-else-if="isList(key, fields[key])" class="mt-4 first:mt-0" data-test="config-list" :untitled="orderedKeys.length === 1 && !path.includes('.')" :title="list(key).label || label(key)" :name="`${path}.${key}`" :note="note(key)" :help="help(key)">
+      <SettingsCategory v-else-if="isList(key, fields[key])" class="mt-4 first:mt-0" data-test="config-list" :untitled="orderedKeys.length === 1 && !path.includes('.')" :title="list(key).label || label(key)" :name="`${path}.${key}`" :note="note(key)" :help="words(key).help" :more="words(key).more">
         <!-- Keyed by the entry, not its place: what is revealed or uploading stays with it. -->
         <SettingsEntry v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item" :name="entryName(key, item) || `New ${list(key).noun}`"
           :note="item.id === entryName(key, item) ? '' : item.id" :open="opened.get(entryKey(item, i))" @update:open="opened.set(entryKey(item, i), $event)">
@@ -43,7 +43,7 @@
         </button>
       </SettingsCategory>
 
-      <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :note="note(key)" :help="help(key)" :error="refused(key)" announced :beside="typeof fields[key] === 'boolean'">
+      <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :note="note(key)" :help="words(key).help" :more="words(key).more" :error="refused(key)" announced :beside="typeof fields[key] === 'boolean'">
         <template #default="f">
           <div v-if="typeof fields[key] === 'boolean'" class="self-start min-h-[42px] pointer-coarse:min-h-11 flex items-center">
             <ToggleSwitch v-if="!byEnv(key)" :id="f.id" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="f.describedBy" :aria-invalid="f.invalid || undefined" />
@@ -51,14 +51,15 @@
           </div>
 
           <div v-else class="flex flex-wrap items-center gap-2">
-            <div class="relative" :class="typeof fields[key] === 'number' ? 'w-28' : ['min-w-0 flex-1 max-w-md', canRemove(key) ? 'basis-72' : 'basis-60']">
-              <input :id="f.id" :aria-describedby="f.describedBy" :aria-invalid="f.invalid || undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(fields[key])"
+            <div class="relative" :class="typeof fields[key] === 'number' || words(key).short ? 'w-28' : ['min-w-0 flex-1 max-w-md', canRemove(key) ? 'basis-72' : 'basis-60']">
+              <input :id="f.id" :aria-describedby="[f.describedBy, words(key).unit && `${f.id}-unit`].filter(Boolean).join(' ') || undefined" :aria-invalid="f.invalid || undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(key)"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
-                @input="fields[key] = parse($event.target.value, fields[key], original[key])" spellcheck="false"
+                @input="type(key, $event.target.value)" @blur="typing = null" spellcheck="false"
                 :class="[fieldClass(f.invalid), isSecret(key, fields[key]) && 'pr-10']" class="placeholder:text-quiet!" />
               <SecretRevealButton v-if="isTyped(key)" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
                 :revealed="isRevealed(key)" :label="settingWords(key)" @toggle="toggle(key)" />
             </div>
+            <span v-if="words(key).unit" :id="`${f.id}-unit`" data-test="config-unit" class="pl-1 text-sm text-quiet">{{ words(key).unit }}</span>
             <button v-if="canGenerate(key, fields[key])" type="button" :data-test="`config-generate-${path}.${key}`"
               :aria-label="`Generate ${settingWords(key)}`" @click="generate(key)" :class="SECONDARY_BUTTON" class="shrink-0">
               Generate
@@ -89,7 +90,7 @@
 
     <p v-if="off" data-test="config-sections-off" class="py-3 text-xs/5 text-quiet">{{ off }}</p>
     <!-- Settings that read best together, under a heading of their own; a block's switch stays above them. -->
-    <SettingsCategory v-for="s in sections" :key="s.title" data-test="config-section" class="mt-4 first:mt-0" :title="s.title" :help="s.help" :class="off && 'opacity-60'">
+    <SettingsCategory v-for="s in sections" :key="s.title" data-test="config-section" class="mt-4 first:mt-0" :title="s.title" :help="s.help" :more="s.more" :class="off && 'opacity-60'">
       <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :enabled-env="enabledEnv" />
     </SettingsCategory>
 
@@ -138,11 +139,11 @@ for (const [path, own] of Object.entries(adminConfig().callbacks)) {
 /**
  * The settings of one config block, as a form built from its JSON: a switch
  * for a boolean, a number field for a number, a field for anything else, and
- * a group for a nested block, each with its line of help from CONFIG_HELP
+ * a group for a nested block, each with its words from CONFIG_HELP
  * under its name; built from the shared parts of a settings page. A setting added to the server appears here as
  * it is, with no change to the page. Edits are made in place on `fields`.
  */
-import { computed, inject, nextTick, reactive, ref, toRaw, watch } from 'vue'
+import { computed, inject, nextTick, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import CopiedIcon from './CopiedIcon.vue'
 import DeleteModal from './DeleteModal.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
@@ -155,7 +156,7 @@ import { noAutofill, REQUIRED_SECRETS, SECRET_MASK } from '../utils/secretFields
 import { settingLabel as label, settingWords } from '../utils/settingName'
 import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
 import { fieldClass, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
-import { CONFIG_HELP } from '../utils/adminConfigHelp'
+import { configWords } from '../utils/adminConfigHelp'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
 import { COPIED_MS } from '../composables/useMarkdownLinks'
@@ -269,8 +270,8 @@ const isSecret = (key, value) => typeof value !== 'number' && (isSecretSetting(k
  */
 const settingPath = (key) => `${props.path}.${key}`.replace(/\.\d+(?=\.|$)/g, '')
 
-/** The setting's one line of help, if it has one. */
-const help = (key) => CONFIG_HELP[settingPath(key)]
+/** What is said of a setting, a group or a list. */
+const words = (key) => configWords(settingPath(key))
 
 /**
  * Settings shown right after another, rather than where the server's JSON,
@@ -331,14 +332,14 @@ const signInUrls = inject('configSignInUrls', { value: [] })
 const defaultBaseUrl = inject('configDefaultBaseUrl', { value: '' })
 
 /**
- * What an empty field says: that a secret is set or to be removed, or, for app.baseUrl in a
- * region, the address it stands for.
+ * What an empty field says: that a secret is set or to be removed, what leaving it
+ * empty means, or, for app.baseUrl in a region, the address it stands for.
  */
 function placeholder(key) {
   if (props.fields[key] === SECRET_MASK) return props.renamed ? '' : 'Set. Type a new value to replace it'
   if (canRemove(key) && isRemoved(key)) return 'Removed when you save'
   if (settingPath(key) === 'app.baseUrl' && defaultBaseUrl.value) return `${defaultBaseUrl.value} (this region's address)`
-  return ''
+  return words(key).empty ?? ''
 }
 
 // The server's own region, which its list of regions must include.
@@ -501,10 +502,21 @@ function inputType(key, value) {
   return isSecret(key, value) && !isRevealed(key) ? 'password' : 'text'
 }
 
-/** A list is edited comma separated; unset as empty. */
-function shown(value) {
+/** A list is edited comma separated; unset as empty, and so a 0 that stands for something else. */
+function shown(key) {
+  const value = props.fields[key]
+  if (typing.value?.key === key && typing.value.fields === toRaw(props.fields) && typing.value.value === toRaw(value)) return typing.value.text
+  if (value === 0 && words(key).empty) return ''
   if (Array.isArray(value)) return value.join(', ')
   return value ?? ''
+}
+
+// The text in the field being typed in, for as long as its value is the one
+// read from it: a 0 on the way from 10 to 20, or the comma before a list's next.
+const typing = shallowRef(null)
+function type(key, text) {
+  props.fields[key] = parse(text, props.fields[key], props.original[key])
+  typing.value = { fields: toRaw(props.fields), key, text, value: toRaw(props.fields[key]) }
 }
 
 /** Reads a field back as the type it had. */

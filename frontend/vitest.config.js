@@ -84,6 +84,7 @@ export default defineConfig({
         'src/utils/adminRegions.js',
         'src/components/StickyActions.vue',
         'src/components/SettingsPanel.vue',
+        'src/components/HelpText.vue',
         'src/components/SettingsCategory.vue',
         'src/components/SettingsEntry.vue',
         'src/components/SettingRow.vue',
