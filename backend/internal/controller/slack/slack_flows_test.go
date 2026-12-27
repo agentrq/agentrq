@@ -2096,7 +2096,7 @@ func TestHandleTaskApprovalNamesTheTaskInTheWay(t *testing.T) {
 			return nil, &entity.OngoingTaskError{WorkspaceID: 42, TaskID: 11, Title: tc.title, More: 2}
 		}
 		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
-		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil).Times(2)
 
 		c := f.controller()
 		if err := c.HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow")); !errors.Is(err, entity.ErrAnotherTaskOngoing) {
@@ -2106,5 +2106,26 @@ func TestHandleTaskApprovalNamesTheTaskInTheWay(t *testing.T) {
 		if !slices.Equal(f.slack.replies, []string{"C1/5.5 " + want}) {
 			t.Errorf("replies = %q, want %q", f.slack.replies, want)
 		}
+	}
+}
+
+// A card stays in the channel it was posted in after the workspace is linked
+// to another: a press there is told no other task's name.
+func TestHandleTaskApprovalNamesNoTaskInAChannelNoLongerLinked(t *testing.T) {
+	f := newFlowFixture(t)
+	f.crud.respondToTaskFunc = func(context.Context, entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
+		return nil, &entity.OngoingTaskError{WorkspaceID: 42, TaskID: 11, Title: "Kept in the new channel", More: 2}
+	}
+	link := authorizedLink(t, 42)
+	link.SlackChannelID = "C2"
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(link, nil).AnyTimes()
+
+	c := f.controller()
+	if err := c.HandleTaskApproval(context.Background(), approvalAction(42, 9, "allow")); !errors.Is(err, entity.ErrAnotherTaskOngoing) {
+		t.Fatalf("err = %v", err)
+	}
+	if want := []string{"C1/5.5 ⚠️ Action failed: " + entity.ErrAnotherTaskOngoing.Error()}; !slices.Equal(f.slack.replies, want) {
+		t.Errorf("replies = %q, want %q", f.slack.replies, want)
 	}
 }

@@ -5,6 +5,7 @@
 package slack
 
 import (
+	"context"
 	"errors"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -41,6 +42,19 @@ func (c *controller) refusal(err error) (string, bool) {
 		return ongoing.Sentence(link), true
 	}
 	return refusalText(err)
+}
+
+// pressRefusal is refusal for a press in channelID. A card stays in its
+// channel after the workspace is linked to another, so another task is named
+// only in the channel linked now.
+func (c *controller) pressRefusal(ctx context.Context, workspaceID int64, channelID string, err error) (string, bool) {
+	var ongoing *entity.OngoingTaskError
+	if errors.As(err, &ongoing) {
+		if link, linkErr := c.repo.GetSlackWorkspaceLink(ctx, workspaceID); linkErr != nil || link.SlackChannelID != channelID {
+			return refusalText(err)
+		}
+	}
+	return c.refusal(err)
 }
 
 // finalRefusal is what replaces a task's buttons when no later press of them
