@@ -196,3 +196,30 @@ func TestIsLoopback(t *testing.T) {
 		}
 	}
 }
+
+// A dial function of its own turns a transport's HTTP/2 off; a push service
+// may want it.
+func TestAGuardedClientSpeaksHTTP2(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	d := &guardedDialer{
+		lookup: lookupOf("93.184.216.34"),
+		dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+		},
+		proxy: func(*http.Request) (*url.URL, error) { return nil, nil },
+		own:   noOwn,
+	}
+	c := guardedClient(d, time.Second)
+	c.Transport.(schemeInContext).next.(*http.Transport).TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	res, err := c.Get("https://example.com/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.ProtoMajor != 2 {
+		t.Errorf("spoke %s", res.Proto)
+	}
+}

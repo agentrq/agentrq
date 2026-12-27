@@ -168,7 +168,7 @@ func guardedClient(d *guardedDialer, timeout time.Duration) *http.Client {
 	// Proxy stays unset: DialContext opens the tunnel itself, after the
 	// address check, which net/http would run on the proxy's own address.
 	return &http.Client{
-		Transport: schemeInContext{&http.Transport{DialContext: d.DialContext, TLSHandshakeTimeout: timeout, MaxIdleConnsPerHost: 4, IdleConnTimeout: idleTimeout}},
+		Transport: schemeInContext{&http.Transport{DialContext: d.DialContext, ForceAttemptHTTP2: true, TLSHandshakeTimeout: timeout, MaxIdleConnsPerHost: 4, IdleConnTimeout: idleTimeout}},
 		Timeout:   timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse

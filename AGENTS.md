@@ -216,6 +216,8 @@ area they belong to — while adding a route, or a single API call.
   cookies of the same names for every host below it, and the older one comes
   first: read them all and pick with `auth.OwnCookie`, or this server's users
   are refused.
+- **A request to an address a person or another service chose goes through
+  `egress.GuardedClient`**, redirects included, never a plain client.
 - **Count a client by its peer address, never by a header.** Only
   `middleware/clientip` reads `X-Real-IP`/`X-Forwarded-For`, and only from
   `AGENTRQ_TRUSTED_PROXIES`; it puts the client in `RemoteAddr`. A header read

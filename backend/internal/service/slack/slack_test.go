@@ -681,3 +681,16 @@ func TestBuildChannelNameFromWorkspace(t *testing.T) {
 		})
 	}
 }
+
+func TestTheCodeExchangeHasATimeLimit(t *testing.T) {
+	was := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = was })
+	limited := false
+	http.DefaultTransport = roundTripper(func(r *http.Request) (*http.Response, error) {
+		_, limited = r.Context().Deadline()
+		return nil, context.Canceled
+	})
+	if _, err := New(enabledCfg).ExchangeCode(context.Background(), "code", "https://app/cb"); err == nil || !limited {
+		t.Errorf("limited = %v, %v", limited, err)
+	}
+}
