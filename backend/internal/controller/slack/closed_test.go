@@ -257,3 +257,45 @@ func (s *postHook) PostMessage(ctx context.Context, token, channelID string, blo
 	defer s.posted()
 	return s.fakeSlack.PostMessage(ctx, token, channelID, blocks)
 }
+
+// A stop ends the posting of what was held, rather than waiting out the rest.
+func TestAStopEndsThePostingOfWhatWasHeld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFlowFixture(t)
+		var shut atomic.Bool
+		shut.Store(true)
+		f.params.Closed = func(int64) *entity.AccountClosed {
+			if !shut.Load() {
+				return nil
+			}
+			return &entity.AccountClosed{Message: "closed here"}
+		}
+		events := make(chan any)
+		f.pubsub.EXPECT().Subscribe(gomock.Any(), gomock.Any()).Return(&pubsub.SubscribeResponse{Events: events}, nil)
+		f.repo.EXPECT().SystemGetTask(gomock.Any(), gomock.Any()).Return(model.Task{ID: 9, WorkspaceID: 42, UserID: 100}, nil).AnyTimes()
+		f.repo.EXPECT().SystemGetMessage(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id int64) (model.Message, error) {
+			return model.Message{ID: id, TaskID: 9, Sender: "agent", Text: "note"}, nil
+		}).AnyTimes()
+		f.repo.EXPECT().GetSlackTaskThreadByTask(gomock.Any(), int64(9)).Return(model.SlackTaskThread{}, errNotFound).AnyTimes()
+
+		c := f.controller()
+		// As the server starts it: with a context that never ends.
+		if err := c.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for id := int64(1); id <= 20; id++ {
+			events <- entity.CRUDEvent{Action: entity.ActionMessageCreate, ResourceType: entity.ResourceMessage, ResourceID: id}
+		}
+		synctest.Wait()
+		shut.Store(false)
+		time.Sleep(closedLook + postGap/2)
+
+		stopped := time.Now()
+		close(events)
+		synctest.Wait()
+		c.telling.Wait()
+		if took := time.Since(stopped); took >= 2*postGap {
+			t.Errorf("the stop waited %s", took)
+		}
+	})
+}
