@@ -1141,6 +1141,7 @@ describe('what waits for a restart', () => {
       await type(q(el, 'config-smtp.host'), host)
       q(el, 'config-save').click()
       await settle()
+      await nextTick()
     }
     await save('mail2')
     expect(q(el, 'config-waiting').textContent).toBe('Waiting for a restart: SMTP')
@@ -1162,6 +1163,7 @@ describe('what waits for a restart', () => {
     await type(q(el, 'config-skills.maxFiles'), '2')
     q(el, 'config-save').click()
     await settle()
+    await nextTick()
     expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved Skills. It takes effect when the server restarts.'])
   })
 })
@@ -1370,6 +1372,7 @@ describe('a saved secret', () => {
   const save = async (el) => {
     q(el, 'config-save').click()
     await settle()
+    await nextTick()
   }
   async function open(replies, block = smtp()) {
     const seen = serve({ [`GET ${CONFIGS}`]: [[{ configurations: [block] }, 200]], [`PUT ${CONFIGS}/${block.key}`]: replies })

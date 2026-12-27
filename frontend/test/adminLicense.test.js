@@ -279,6 +279,7 @@ describe('AdminLicensePanel', () => {
     const save = async () => {
       q(el, 'license-save').click()
       await settle()
+      await nextTick()
     }
     for (const end of [save, () => q(el, 'license-cancel').click(), () => typeKey(el, '')]) {
       expect(q(el, 'license-key-reveal')).toBeNull()
@@ -296,15 +297,21 @@ describe('AdminLicensePanel', () => {
 
   it('goes on typing in the hidden field when a shown key is emptied', async () => {
     serve({ [`GET ${LICENSE}`]: [[OK, 200]] })
-    const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: '' } })
+    const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: MASK } })
     await typeKey(el, 'eyJ.typed')
+    q(el, 'config-reason').value = 'renewed'
+    q(el, 'config-reason').dispatchEvent(new Event('input'))
+    q(el, 'license-key').focus()
     q(el, 'license-key-reveal').click()
     await nextTick()
+    q(el, 'license-key').focus()
     await typeKey(el, '')
     await nextTick()
     expect(document.activeElement).toBe(q(el, 'license-key'))
     await typeKey(el, 'eyJ.next')
     expect([q(el, 'license-key').type, q(el, 'license-key').value]).toEqual(['password', 'eyJ.next'])
+    // The same key's field to whoever types: the reason is still for it.
+    expect(q(el, 'config-reason').value).toBe('renewed')
   })
 
   it('keeps a key typed while another is being saved', async () => {
