@@ -19,3 +19,17 @@ func MessagesOf(ctx context.Context) []int64 {
 	ids, _ := ctx.Value(messagesKey{}).([]int64)
 	return ids
 }
+
+type typedKey struct{}
+
+// WithTyped gives what is delivered under ctx as the person typed it, for an
+// agent to be prompted with instead when it opens with a slash command.
+func WithTyped(ctx context.Context, text string) context.Context {
+	return context.WithValue(ctx, typedKey{}, text)
+}
+
+// TypedOf is the text WithTyped gave ctx.
+func TypedOf(ctx context.Context) string {
+	text, _ := ctx.Value(typedKey{}).(string)
+	return text
+}

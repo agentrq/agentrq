@@ -467,7 +467,7 @@ func replyChannelContent(
 	trimmed := strings.TrimLeft(text, " \t\r\n")
 
 	content := fmt.Sprintf("[Reply to task %s] %s", monoflake.ID(taskID).String(), text)
-	if isAdvertisedCommand(trimmed, commands) {
+	if commands.Opens(trimmed) {
 		content = trimmed
 	}
 
@@ -478,31 +478,6 @@ func replyChannelContent(
 		content += "\n" + atts
 	}
 	return content
-}
-
-// isAdvertisedCommand reports whether the text opens with a slash command the
-// connected agent said it accepts.
-func isAdvertisedCommand(text string, commands *agentlink.CommandsSnapshot) bool {
-	if commands == nil || !strings.HasPrefix(text, "/") {
-		return false
-	}
-
-	// Everything up to the first whitespace, so "/web agent protocol" is the
-	// "web" command carrying an argument.
-	name := strings.TrimPrefix(text, "/")
-	if i := strings.IndexAny(name, " \t\r\n"); i >= 0 {
-		name = name[:i]
-	}
-	if name == "" {
-		return false
-	}
-
-	for _, c := range commands.Commands {
-		if c.Name == name {
-			return true
-		}
-	}
-	return false
 }
 
 func (h *handler) replyToTask() fiber.Handler {
@@ -1136,7 +1111,7 @@ func (h *handler) stopTask() fiber.Handler {
 		// the human is told which it was: reporting a plain success for an
 		// agent that never stopped would leave them believing a task had
 		// ended while it is still running.
-		outcome := srv.SendCancelNotification(c.Context(), taskID)
+		outcome := srv.StopTask(c.Context(), taskID)
 		if !outcome.Acted() {
 			// An agent that can stop but had nothing to: the dashboard was
 			// wrong to think it was working, and says so (#1347).

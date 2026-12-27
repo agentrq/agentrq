@@ -1684,7 +1684,8 @@ watch(agentBusy, (busy) => {
   if (!autoscrollPaused.value) scrollToBottom();
 });
 const busyClockTimer = setInterval(() => { busyClock.value = Date.now(); }, 1000);
-const { onEvent: givenToAgent, notWithAgent } = useWaitingMessages({ task: () => task.value, now: () => busyClock.value });
+// Not on somebody else's task: that page is not told when the agent has them.
+const { onEvent: givenToAgent, notWithAgent } = useWaitingMessages({ task: () => (inMode.value ? null : task.value), now: () => busyClock.value });
 onUnmounted(() => clearInterval(busyClockTimer));
 // What it is doing, in words: its last three tool calls since the turn began or
 // the agent last spoke, newest at the foot. The trajectory has them all, filterable; this is the glance.

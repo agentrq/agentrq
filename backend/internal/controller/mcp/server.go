@@ -160,6 +160,7 @@ type WorkspaceServer struct {
 	confirmingMu         sync.Mutex
 	confirming           map[string]*confirming // by session id
 	handOverMu           sync.Mutex             // one hand-over at a time, or two would give a message twice
+	away                 map[int64]away         // the waiting tasks whose agent is missing; guarded by handOverMu
 	handOverAge          time.Duration          // handOverAge; set with waiting, as is the next
 	confirmTimeout       time.Duration          // sessionPingTimeout
 	bus                  *eventbus.Bus
@@ -829,7 +830,9 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 			zlog.Error().Err(err).Msg("MCP notify error for session")
 			continue
 		}
-		ps.confirm(sess, stream, taskID, agentlink.MessagesOf(ctx))
+		if ps.linkOf(sessID) == nil { // else a native agent's own, whose link has the message
+			ps.confirm(sess, stream, taskID, agentlink.MessagesOf(ctx))
+		}
 	}
 	zlog.Debug().Int("sessions", sessionCount).Msg("MCP notification sent")
 }
@@ -878,6 +881,18 @@ func (ps *WorkspaceServer) isStreaming(sessID string) bool {
 	n, token := ps.streaming[sessID], ps.streamTokens[sessID]
 	ps.streamingMu.RUnlock()
 	return n > 0 && !ps.isLinkToken(token)
+}
+
+// linkOf is the link whose agent streams on this session for its tools, or nil.
+func (ps *WorkspaceServer) linkOf(sessID string) agentlink.Link {
+	ps.streamingMu.RLock()
+	token := ps.streamTokens[sessID]
+	ps.streamingMu.RUnlock()
+	links := ps.agentLinks()
+	if i := slices.IndexFunc(links, func(l agentlink.Link) bool { return token != "" && l.Token() == token }); i >= 0 {
+		return links[i]
+	}
+	return nil
 }
 
 // isLinkToken reports whether an attached link presented token.
@@ -964,6 +979,15 @@ type StopOutcome struct {
 // Acted reports whether the stop request changed anything at all.
 func (o StopOutcome) Acted() bool { return o.Stopped || o.ApprovalsDenied > 0 }
 
+// StopTask is the person's Stop: what they sent before it starts nothing after.
+func (ps *WorkspaceServer) StopTask(ctx context.Context, taskID int64) StopOutcome {
+	out := ps.SendCancelNotification(ctx, taskID)
+	if out.Stopped {
+		ps.dropWaiting(ctx, taskID)
+	}
+	return out
+}
+
 // SendCancelNotification asks whatever is working on a task to stop, reporting
 // how far it got.
 //
@@ -977,18 +1001,13 @@ func (o StopOutcome) Acted() bool { return o.Stopped || o.ApprovalsDenied > 0 }
 //
 // A turn cut off earlier ends here too, or a stopped task would carry on once
 // its agent is back.
-func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) (out StopOutcome) {
+func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
 	var cut agentlink.CutTurn
 	moving := ps.turnMoves(ctx, taskID)
 	if moving {
 		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
 	}
 	ps.MarkAgentTurn(ctx, taskID, time.Time{})
-	defer func() {
-		if out.Stopped {
-			ps.dropWaiting(ctx, taskID) // what was sent before the Stop starts nothing after it
-		}
-	}()
 	sent := 0
 	for _, link := range ps.agentLinks() {
 		if link.CancelTask(ctx, taskID) {
@@ -1158,10 +1177,8 @@ func (ps *WorkspaceServer) pingSessions(ttl, timeout time.Duration) {
 		}
 		go func() {
 			defer recovery.Log("mcp: pinging a session")
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
 			stream := sess.PushStream()
-			if err := sess.Ping(ctx, nil); err != nil {
+			if err := sess.Reach(context.Background(), timeout); err != nil {
 				if sess.PushStream() != stream {
 					return // the client is back on another
 				}
@@ -2363,7 +2380,9 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		sb.WriteString("\n\nConversation:\n")
 		sb.WriteString(buildConversationJSON(task, params.Cursor, params.Limit))
 		read, _, _ := conversationPage(task, params.Cursor, params.Limit)
-		ps.given(ctx, task.ID, waitingIn(read))
+		if ps.mayRun(ps.readerOf(req), task) { // another agent may only be looking
+			ps.given(ctx, task.ID, waitingIn(read))
+		}
 	}
 
 	return &mcp.CallToolResult{

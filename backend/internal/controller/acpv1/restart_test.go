@@ -256,7 +256,7 @@ func TestRestartQueue(t *testing.T) {
 	t.Run("switches during a turn make one restart, after it", func(t *testing.T) {
 		started := make(chan delivery, 4)
 		q := newTurnQueue(func(d delivery) { started <- d }, func() {})
-		q.deliver(1, "go", nil)
+		q.deliver(1, "go", "", nil)
 		<-started
 		q.restartAfter(1)
 		q.restartAfter(1)

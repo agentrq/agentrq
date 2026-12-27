@@ -16,7 +16,7 @@ const waiting = "waits_for_agent"
 
 func (r *repository) ListTasksWaitedOn(ctx context.Context) ([]model.Task, error) {
 	var tasks []model.Task
-	err := r.conn(ctx).Select("id", "workspace_id", "user_id", "assignee", "status").
+	err := r.conn(ctx).Select("id", "workspace_id", "user_id", "assignee", "status", "agent_id").
 		Where("id IN (?)", r.conn(ctx).Model(&model.Message{}).Select("task_id").Where(waiting)).
 		Order("id").Find(&tasks).Error
 	return tasks, err

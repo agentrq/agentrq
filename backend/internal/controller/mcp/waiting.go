@@ -6,9 +6,9 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -83,10 +83,12 @@ func (ps *WorkspaceServer) confirm(sess *mcp.ServerSession, stream uint64, taskI
 }
 
 func (ps *WorkspaceServer) confirmAll(sess *mcp.ServerSession, c *confirming) {
-	defer func() { // empty already, but after a panic
+	defer func() { // gone already, but after a panic
 		ps.confirmingMu.Lock()
-		delete(ps.confirming, sess.ID())
-		ps.confirmingMu.Unlock()
+		defer ps.confirmingMu.Unlock()
+		if ps.confirming[sess.ID()] == c { // not a newer push's
+			delete(ps.confirming, sess.ID())
+		}
 	}()
 	for {
 		ps.confirmingMu.Lock()
@@ -99,11 +101,9 @@ func (ps *WorkspaceServer) confirmAll(sess *mcp.ServerSession, c *confirming) {
 		asked := c.asked
 		ps.confirmingMu.Unlock()
 
-		ctx, cancel := context.WithTimeout(context.Background(), ps.confirmTimeout)
 		// A client that never answers has what was written to it, or it would
 		// be given every message for ever.
-		has := sess.Reached(ctx) || !sess.Answered()
-		cancel()
+		has := sess.Reach(context.Background(), ps.confirmTimeout) == nil || !sess.Answered()
 		stream := sess.PushStream()
 		for _, s := range asked {
 			if has && s.stream == stream { // else it may have been lost with the stream before
@@ -180,9 +180,7 @@ func (ps *WorkspaceServer) handOverOnStream(sessID string) {
 	for sess := range ps.mcpServer.Sessions() {
 		if sess.ID() == sessID && !sess.Answered() {
 			recovery.Go("mcp: asking a new client", func() {
-				ctx, cancel := context.WithTimeout(context.Background(), ps.confirmTimeout)
-				defer cancel()
-				sess.Reached(ctx)
+				_ = sess.Reach(context.Background(), ps.confirmTimeout)
 			})
 			return
 		}
@@ -202,13 +200,24 @@ func (ps *WorkspaceServer) handOverSoon() {
 		if err != nil {
 			zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Msg("could not list the tasks with messages waiting for the agent")
 		}
-		ps.HandOver(ctx, tasks)
+		ps.handOverMu.Lock()
+		defer ps.handOverMu.Unlock()
+		ps.handOverAll(ctx, tasks)
 	})
 }
 
 // HandOver gives the agent the messages waiting for it on these tasks of the
-// workspace, unless they are on their way or its turn is to have them.
+// workspace, unless they are on their way or its turn is to have them. It does
+// nothing while another is still at it.
 func (ps *WorkspaceServer) HandOver(ctx context.Context, tasks []entity.Task) {
+	if ps.handOverMu.TryLock() {
+		defer ps.handOverMu.Unlock()
+		ps.handOverAll(ctx, tasks)
+	}
+}
+
+// handOverAll is called with handOverMu held.
+func (ps *WorkspaceServer) handOverAll(ctx context.Context, tasks []entity.Task) {
 	if ps.waiting == nil || len(tasks) == 0 {
 		return
 	}
@@ -218,22 +227,16 @@ func (ps *WorkspaceServer) HandOver(ctx context.Context, tasks []entity.Task) {
 	if archived || !ps.IsAgentConnected() {
 		return
 	}
-	ps.handOverMu.Lock()
-	defer ps.handOverMu.Unlock()
 	for _, t := range tasks {
 		ps.handOver(ctx, t)
 	}
 }
 
 func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task) {
-	switch {
-	case t.Status == "notstarted" || t.Status == "cron":
+	if t.Status == "notstarted" || t.Status == "cron" {
 		return // offered whole, once it is its turn
-	case t.Assignee != "agent" || t.Status != "ongoing" && t.Status != "blocked":
-		ps.dropWaiting(ctx, t.ID)
-		return
 	}
-	if _, held := ps.linkHolding(t.ID); held || ps.waitsToCarryOn(ctx, t.ID) {
+	if _, held := ps.linkHolding(t.ID); held || ps.waitsToCarryOn(ctx, t.ID) || ps.awaitsItsAgent(t) {
 		return // they are queued behind its turn, or carried on with it
 	}
 	messages, err := ps.waiting.Messages(ctx, t.ID)
@@ -247,21 +250,97 @@ func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task) {
 	if len(messages) == 0 {
 		return
 	}
-	ids := waitingIn(messages)
-	left := max(0, len(messages)-carryOnMessages)
-	messages = messages[left:]
-	var files []entity.Attachment
-	for i := range messages {
-		messages[i].Text = firstRunes(messages[i].Text, carryOnMessageRunes)
-		files = append(files, messages[i].Attachments...)
+	// Read after its messages: one that reopens a task is stored first.
+	if ps.getTask != nil {
+		if t, err = ps.getTask(ctx, t.ID); err != nil {
+			zlog.Warn().Err(err).Int64("task_id", t.ID).Msg("could not read a task with messages waiting for the agent")
+			return
+		}
 	}
-	b, _ := json.Marshal(conversationItems(messages))
-	older := ""
-	if left > 0 {
-		older = fmt.Sprintf(" %d older ones are left out: read the task's conversation for them.", left)
+	if t.Assignee != "agent" || t.Status != "ongoing" && t.Status != "blocked" {
+		ps.given(ctx, t.ID, waitingIn(messages)) // nobody is to have them
+		return
+	}
+	left := max(0, len(messages)-carryOnMessages)
+	older, messages := messages[:left], messages[left:]
+	for len(messages) > 0 {
+		// One that may be a slash command goes by itself: it is one only at the
+		// start of a prompt.
+		n := 1
+		if typed := typedCommand(messages[0]); typed != "" {
+			ps.handOverCommand(ctx, t, messages[0], typed)
+		} else {
+			for n < len(messages) && typedCommand(messages[n]) == "" {
+				n++
+			}
+			ps.handOverMessages(ctx, t, older, messages[:n])
+			older = nil
+		}
+		messages = messages[n:]
+	}
+}
+
+// away is since when a task's agent has been seen to be missing.
+type away struct {
+	agentID int64
+	since   time.Time
+}
+
+// awaitsItsAgent reports whether the task names an agent that is not here and
+// may be on its way back: a push would give its task to another. Called with
+// handOverMu held.
+func (ps *WorkspaceServer) awaitsItsAgent(t entity.Task) bool {
+	if ps.agentAttached(t.ChosenAgentID) {
+		delete(ps.away, t.ID)
+		return false
+	}
+	if a := ps.away[t.ID]; a.agentID == t.ChosenAgentID {
+		return time.Since(a.since) < reconnectGrace
+	}
+	if ps.away == nil {
+		ps.away = map[int64]away{}
+	}
+	ps.away[t.ID] = away{t.ChosenAgentID, time.Now()}
+	return true
+}
+
+// typedCommand is a message as it was typed, if it may be a slash command.
+func typedCommand(m entity.Message) string {
+	typed := strings.TrimLeft(m.Text, " \t\r\n")
+	if !strings.HasPrefix(typed, "/") {
+		return ""
+	}
+	if atts := formatAttachments(m.Attachments); atts != "" {
+		typed += "\n" + atts
+	}
+	return typed
+}
+
+func (ps *WorkspaceServer) handOverCommand(ctx context.Context, t entity.Task, m entity.Message, typed string) {
+	if !ps.AgentCommands().Opens(typed) {
+		// A native agent may still advertise it before its turn starts.
+		ps.handOverMessages(agentlink.WithTyped(ctx, typed), t, nil, []entity.Message{m})
+		return
+	}
+	ps.SendChannelNotification(agentlink.WithMessages(ctx, m.ID), t.ID, typed, m.Attachments...)
+}
+
+// handOverMessages gives the agent messages, and says that the older ones wait.
+func (ps *WorkspaceServer) handOverMessages(ctx context.Context, t entity.Task, older, messages []entity.Message) {
+	ids := waitingIn(slices.Concat(older, messages))
+	var files []entity.Attachment
+	for _, m := range messages {
+		files = append(files, m.Attachments...)
+	}
+	note := ""
+	if len(older) > 0 {
+		note = fmt.Sprintf(" %d older ones are left out: read the task's conversation for them.", len(older))
+	}
+	if t.Status == "ongoing" { // which one of them may have made it
+		note += " The task is ongoing: mark it completed when done."
 	}
 	ps.SendChannelNotification(agentlink.WithMessages(ctx, ids...), t.ID,
-		fmt.Sprintf(missedMessages, monoflake.ID(t.ID).String(), older, b), files...)
+		fmt.Sprintf(missedMessages, monoflake.ID(t.ID).String(), note, promptMessages(messages)), files...)
 }
 
 // missedMessages is what an agent is sent with the messages of a task it may
@@ -303,7 +382,8 @@ func (m *Manager) handOverWaiting(ctx context.Context, list func(context.Context
 		srv := m.servers[workspaceID]
 		m.mu.RUnlock()
 		if srv != nil {
-			srv.HandOver(ctx, tasks)
+			// On its own: a write to a dead connection can take a minute.
+			recovery.Go("mcp: handing over waiting messages", func() { srv.HandOver(ctx, tasks) })
 		}
 	}
 }

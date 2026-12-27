@@ -473,11 +473,11 @@ func TestWaitingMessagesDroppedAndRead(t *testing.T) {
 	r := newWaitingRig(t)
 	l := attachLink(r.ps, "acp1:a")
 	r.rows.add(waitedTask, 1, 2)
-	if r.ps.SendCancelNotification(ctx, waitedTask); len(r.rows.waiting()) != 2 {
+	if r.ps.StopTask(ctx, waitedTask); len(r.rows.waiting()) != 2 {
 		t.Fatal("a Stop with nothing to stop dropped what waits")
 	}
 	l.hasTask = map[int64]bool{waitedTask: true}
-	if r.ps.SendCancelNotification(ctx, waitedTask); len(r.rows.waiting()) != 0 {
+	if r.ps.StopTask(ctx, waitedTask); len(r.rows.waiting()) != 0 {
 		t.Fatalf("still waiting after a Stop: %v", r.rows.waiting())
 	}
 

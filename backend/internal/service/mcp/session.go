@@ -13,14 +13,16 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 const (
-	errSessionClosed err = "session is closed"
-	errMissingParams err = `missing required "params"`
+	errSessionClosed  err = "session is closed"
+	errMissingParams  err = `missing required "params"`
+	errStreamReplaced err = "the push stream was replaced before the ping"
 )
 
 // Methods and notifications the server receives or sends.
@@ -135,15 +137,16 @@ type ServerSession struct {
 	// answered is set once the client has answered a request of the server's.
 	answered atomic.Bool
 
-	// pinging is the ping on its way, and nextPing the one that follows it,
-	// for everybody who asked meanwhile. Both are guarded by mu.
-	pinging, nextPing *pingFlight
+	pinging *pingFlight // the ping on its way, guarded by mu
 }
 
 // pingFlight is one ping, and how it ended once done is closed.
 type pingFlight struct {
-	done chan struct{}
-	err  error
+	stream  uint64 // the push stream it is for
+	timeout time.Duration
+	next    *pingFlight // follows it, for everybody who asked meanwhile
+	done    chan struct{}
+	err     error
 }
 
 func newServerSession(s *Server, id string, out outbound, versions []string) *ServerSession {
@@ -224,71 +227,82 @@ func (ss *ServerSession) Notify(ctx context.Context, method string, params any) 
 // server's in this session: some never answer a ping.
 func (ss *ServerSession) Answered() bool { return ss.answered.Load() }
 
-// Ping asks the client to answer, and waits for it to. The ping goes out after
+// Ping asks the client to answer, and waits for it to.
+func (ss *ServerSession) Ping(ctx context.Context, _ *PingParams) error {
+	_, err := ss.call(ctx, methodPing, nil)
+	return err
+}
+
+// Reach pings the client on its push stream, and fails unless it answers, be
+// it with an error, within timeout of being asked. The ping goes out after
 // everything sent before the call, so its answer says that the client has it.
 //
-// One is on its way at a time: whoever asks meanwhile shares the next, which
-// lasts as long as the first of them has.
-func (ss *ServerSession) Ping(ctx context.Context, _ *PingParams) error {
+// One is on its way on a stream at a time: whoever asks meanwhile shares the
+// next, or the failure of the first, whose client did not answer in time.
+func (ss *ServerSession) Reach(ctx context.Context, timeout time.Duration) error {
+	stream := ss.PushStream()
 	ss.mu.Lock()
-	current, f := ss.pinging, ss.nextPing
-	if f != nil { // not sent yet, even when the one before has just ended
-		ss.mu.Unlock()
-		return f.wait(ctx)
-	}
-	f = &pingFlight{done: make(chan struct{})}
-	if current == nil {
+	f := ss.pinging
+	switch {
+	case f == nil || f.stream < stream: // one on a stream since replaced holds up nothing
+		f = &pingFlight{stream: stream, timeout: timeout, done: make(chan struct{})}
 		ss.pinging = f
-	} else {
-		ss.nextPing = f
+		recovery.Go("mcp: pinging a client", func() { ss.fly(f) })
+	case f.next == nil:
+		f.next = &pingFlight{stream: f.stream, timeout: timeout, done: make(chan struct{})}
+		f = f.next
+	default:
+		f = f.next
 	}
 	ss.mu.Unlock()
-	if current != nil {
-		if err := ss.pingAfter(ctx, current, f); err != nil {
-			return err
-		}
-	}
-	_, f.err = ss.call(ctx, methodPing, nil)
-	ss.mu.Lock()
-	ss.pinging = nil
-	ss.mu.Unlock()
-	close(f.done)
-	return f.err
-}
-
-// pingAfter has f follow current, or ends it with ctx.
-func (ss *ServerSession) pingAfter(ctx context.Context, current, f *pingFlight) error {
-	select {
-	case <-current.done:
-	case <-ctx.Done():
-		f.err = ctx.Err()
-	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	ss.nextPing = nil
-	if f.err != nil {
-		close(f.done)
-		return f.err
-	}
-	ss.pinging = f
-	return nil
-}
-
-// Reached reports whether the client answers a ping within ctx, be it with an
-// error: it then has everything sent before.
-func (ss *ServerSession) Reached(ctx context.Context) bool {
-	err := ss.Ping(ctx, nil)
-	var refused *jsonrpc.Error
-	return err == nil || errors.As(err, &refused) && !errors.Is(err, errRejected)
-}
-
-func (f *pingFlight) wait(ctx context.Context) error {
 	select {
 	case <-f.done:
 		return f.err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// fly sends f, and then the ones that follow it.
+func (ss *ServerSession) fly(f *pingFlight) {
+	for f != nil {
+		f.err = ss.reach(f.timeout)
+		ss.mu.Lock()
+		next := f.next
+		replaced := ss.pinging != f
+		if next != nil && (replaced || errors.Is(f.err, context.DeadlineExceeded)) {
+			if next.err = f.err; replaced {
+				next.err = errStreamReplaced
+			}
+			close(next.done)
+			next = nil
+		}
+		if !replaced {
+			ss.pinging = next
+		}
+		ss.mu.Unlock()
+		close(f.done)
+		f = next
+	}
+}
+
+// reach is one ping, over after timeout even while its write is stuck.
+func (ss *ServerSession) reach(timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	answered := make(chan error, 1)
+	recovery.Go("mcp: waiting for a ping's answer", func() { answered <- ss.Ping(ctx, nil) })
+	var err error
+	select {
+	case err = <-answered:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	var refused *jsonrpc.Error
+	if errors.As(err, &refused) && !errors.Is(err, errRejected) {
+		return nil
+	}
+	return err
 }
 
 // call sends the client a request and waits for its response.

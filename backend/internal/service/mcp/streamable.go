@@ -1022,22 +1022,9 @@ func (s *httpSession) attachStandalone(ctx context.Context, end context.CancelFu
 	}
 }
 
-// answers pings the client on the push stream and reports whether it answered
-// in time, be it with an error.
+// answers reports whether the client answers a ping on the push stream in time.
 func (s *httpSession) answers(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, s.handler.probe)
-	defer cancel()
-	answered := make(chan bool, 1)
-	// On its own: a write stuck on the stream holds a ping past its time.
-	recovery.Go("mcp: pinging a push stream", func() {
-		answered <- s.session.Reached(ctx)
-	})
-	select {
-	case ok := <-answered:
-		return ok
-	case <-ctx.Done():
-		return false
-	}
+	return s.session.Reach(ctx, s.handler.probe) == nil
 }
 
 func (s *httpSession) detachStandalone(st *stream) {

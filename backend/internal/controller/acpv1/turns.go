@@ -63,8 +63,9 @@ func newTurnQueue(start func(delivery), room func()) *turnQueue {
 // deliver queues a message. A byte-identical repeat of a task's last message
 // while that task is still queued or running is dropped: the poller re-pushes
 // pending tasks every minute by design. A person's own second "yes" is none.
-func (q *turnQueue) deliver(taskID int64, content string, messages []int64, attachments ...agentlink.Attachment) {
-	q.queue(delivery{taskID: taskID, content: content, messages: messages, attachments: attachments})
+// typed is the content as the person typed it, if it may be a command.
+func (q *turnQueue) deliver(taskID int64, content, typed string, messages []int64, attachments ...agentlink.Attachment) {
+	q.queue(delivery{taskID: taskID, content: content, command: typed, messages: messages, attachments: attachments})
 }
 
 // carryOn queues a cut turn's carrying on, as deliver queues a message. Its

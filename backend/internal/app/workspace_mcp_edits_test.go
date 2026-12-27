@@ -294,7 +294,7 @@ func TestWorkspaceMCP_PermissionAnswer(t *testing.T) {
 }
 
 // listen opens the agent's stream for what the server sends it unasked, as
-// an agent does, and returns each message's data.
+// an agent does, and returns each message's data, pings left out.
 func (ag *pinAgent) listen(t *testing.T) <-chan string {
 	t.Helper()
 	srv := httptest.NewServer(ag.handler)
@@ -324,7 +324,7 @@ func (ag *pinAgent) listen(t *testing.T) <-chan string {
 	go func() {
 		sc := bufio.NewScanner(resp.Body)
 		for sc.Scan() {
-			if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+			if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok && !strings.Contains(data, `"method":"ping"`) {
 				out <- data
 			}
 		}

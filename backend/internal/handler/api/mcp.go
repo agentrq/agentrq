@@ -77,7 +77,10 @@ type (
 		// has to decide whether this one is a repeat.
 		PrepareTerminalForTask(ctx context.Context, taskID int64, clearContext bool)
 		SendPermissionVerdict(ctx context.Context, v entity.PermissionVerdict) error
+		// SendCancelNotification stops the task's turn. StopTask is the person's
+		// own Stop: what waits for the agent is dropped with it.
 		SendCancelNotification(ctx context.Context, taskID int64) mcpctrl.StopOutcome
+		StopTask(ctx context.Context, taskID int64) mcpctrl.StopOutcome
 		// ReleaseTask has the native agents forget their session for a task
 		// handed to another agent.
 		ReleaseTask(ctx context.Context, taskID int64)
