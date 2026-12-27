@@ -480,6 +480,56 @@ func TestAnAllowGivenAgain(t *testing.T) {
 	}
 }
 
+// A server of an earlier release closes a task without a word on the card of an
+// answer that is kept here: the task's closings since the card was posted say it.
+func TestAKeptAnswerWhoseCardSaysNothingOfTheClose(t *testing.T) {
+	ctx := context.Background()
+	closings := 0
+	count := func(_ context.Context, _ int64, since time.Time) (int, error) {
+		if since.IsZero() {
+			t.Error("the closings before its card count too")
+		}
+		return closings, nil
+	}
+	check := func(m *moving, id, refusal string) {
+		t.Helper()
+		if b, ok := m.ps.AnswerNow(ctx, lineID, id); !ok || !permits(b) {
+			t.Fatalf("on an open task: %q, %v", b, ok)
+		}
+		closings = 1
+		if b, ok := m.ps.AnswerNow(ctx, lineID, id); !ok || b != refusal {
+			t.Errorf("closed since: %q, %v, want %q", b, ok, refusal)
+		}
+		m.ps.AgentHasAnswer(ctx, lineID, id)
+		if c := m.card(t, 5); c["status"] != refusal || c["taskClosed"] != taskClosedSince || c[messageMetadataHeld] != nil {
+			t.Errorf("the card is %v", c)
+		}
+		closings = 0
+	}
+
+	const id = "acp1:line:s1:c2"
+	m := newMoving(t)
+	m.ps.AttachAgentLink(lineLink{&fakeLink{id: lineID}})
+	m.ps.SetClosings(count)
+	m.says(5, 1, "agent", `{"type":"permission_request","requestId":"`+id+`","toolName":"Bash","description":"ls","inputPreview":"{}","status":"pending"}`)
+	call := &permissionCall{p: lsCall, taskID: 42, cardID: 5, row: 7, session: lineID, closings: 3, answer: entity.PermissionVerdict{Behavior: "allow"}}
+	call.p.RequestID = id
+	if !m.ps.tellVerdict(ctx, lineID, call, "allow") {
+		t.Fatal("not told")
+	}
+	check(m, id, "deny")
+	m.row(t, "denied")
+
+	m = newMoving(t)
+	m.line()
+	m.ps.SetClosings(count)
+	m.says(5, 1, "agent", `{"type":"elicitation_request","requestId":"q1","mode":"url","message":"m","url":"u","status":"accept","heldForAgent":true}`)
+	if q := m.ps.TakenQuestion(ctx, m.turn, agentlink.Question{Mode: "url", Message: "m", URL: "u", LinkID: lineID}); q == nil || q.Answer == nil || q.Answer.Action != "accept" {
+		t.Fatalf("handed over %+v", q)
+	}
+	check(m, "q1", "cancel")
+}
+
 // A Stop with no connection left refuses what is kept on the cards, on their
 // tool calls too, and says that it was the Stop.
 func TestAStopWithNoConnectionLeft(t *testing.T) {
