@@ -185,6 +185,10 @@ area they belong to — while adding a route, or a single API call.
 - **A goroutine or timer recovers** (`recovery.Go`, or `defer recovery.Log`),
   or a panic in it ends the server; `service/recovery`'s test lists the few
   that are left to, and why. Recovering must leave no lock held.
+- **A job ends when told, and `Shutdown` waits for it**: its start answers a
+  channel closed once it has, appended to `jobs` in `app.New`, and a reader of
+  events calls `Done`. Otherwise it runs on after the database is closed. A
+  reader that publishes while it handles sets `Tells`, or those events drop.
 - **REST routes go on Fiber**, under `/api/v1`. The stdlib `mux` in `app.go` is
   only for SSE and the WebSockets (daemon, terminal, browser,
   native ACP), and it **takes precedence for

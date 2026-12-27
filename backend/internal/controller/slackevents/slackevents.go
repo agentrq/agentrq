@@ -38,7 +38,7 @@ type Controller interface {
 	Claim(ctx context.Context, delivery entity.SlackEventDelivery) (bool, error)
 	// Start sweeps the claims older than Keep, every SweepEvery, until ctx
 	// is done.
-	Start(ctx context.Context)
+	Start(ctx context.Context) <-chan struct{}
 }
 
 // Params are the controller's dependencies.
@@ -88,8 +88,10 @@ func (c *controller) Claim(ctx context.Context, delivery entity.SlackEventDelive
 	return first, nil
 }
 
-func (c *controller) Start(ctx context.Context) {
+func (c *controller) Start(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		tick := time.NewTicker(c.sweepEvery)
 		defer tick.Stop()
 		for {
@@ -101,6 +103,7 @@ func (c *controller) Start(ctx context.Context) {
 			}
 		}
 	}()
+	return done
 }
 
 // sweep deletes the claims older than keep. A failure is only logged: the
