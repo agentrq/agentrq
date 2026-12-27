@@ -158,6 +158,9 @@ function put(form, path, value) {
 }
 
 const without = (list, other) => list.filter((item) => !other.includes(item));
+/** The entries turned on or off between two lists, each with where it went. */
+const switched = (before, now) =>
+  Object.fromEntries([...without(now, before).map((name) => [name, true]), ...without(before, now).map((name) => [name, false])]);
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
 /** Whether two values of one setting are the same; a list's order says nothing. */
@@ -213,6 +216,9 @@ export function changesMade(form, was, workspace) {
   if (changed.length) {
     const sent = NOTIFICATION_KEYS.filter((key) => changed.includes(key) || workspace?.[NOTIFICATION]?.[key] == null);
     changes[NOTIFICATION] = copy(Object.fromEntries(sent.map((key) => [key, mine[key]])));
+    // The server turns these alone, so a channel turned elsewhere at the same
+    // moment stays. An older server reads the list, which is still sent.
+    if (sent.includes('channels')) changes[NOTIFICATION].channelSwitches = switched(was[NOTIFICATION].channels, mine.channels);
   }
   return changes;
 }

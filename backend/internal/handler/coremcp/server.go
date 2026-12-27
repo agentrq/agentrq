@@ -268,7 +268,7 @@ type UpdateWorkspaceParams struct {
 	ID                   string         `json:"id" jsonschema:"Workspace ID (base62)."`
 	Name                 *string        `json:"name,omitempty" jsonschema:"A new name, in kebab-case, at most 128 characters."`
 	Description          *string        `json:"description,omitempty" jsonschema:"A new mission."`
-	NotificationSettings map[string]any `json:"notificationSettings,omitempty" jsonschema:"Notification settings to change, as the web app stores them; one left out stays as it is."`
+	NotificationSettings map[string]any `json:"notificationSettings,omitempty" jsonschema:"Notification settings to change, as the web app stores them; one left out stays as it is. channelSwitches, such as {\"email\": false}, turns single channels on or off; channels replaces the whole list."`
 	SelfLearningLoopNote *string        `json:"selfLearningLoopNote,omitempty" jsonschema:"A new self-learning note."`
 }
 
@@ -631,18 +631,21 @@ func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.Ca
 	if args.SelfLearningLoopNote != nil {
 		workspace.SelfLearningLoopNote = *args.SelfLearningLoopNote
 	}
+	var switches map[string]bool
 	if args.NotificationSettings != nil {
 		changes, err := notificationChanges(args.NotificationSettings)
 		if err != nil {
 			return errorResponse(err), nil, nil
 		}
 		workspace.NotificationSettings, keep.Notifications = apiMapper.FromNotificationChangesViewToEntity(changes)
+		switches = changes.ChannelSwitches
 	}
 
 	res, err := s.crud.UpdateWorkspace(ctx, entity.UpdateWorkspaceRequest{
-		UserID:    userID,
-		Workspace: workspace,
-		Keep:      keep,
+		UserID:          userID,
+		Workspace:       workspace,
+		Keep:            keep,
+		ChannelSwitches: switches,
 	})
 	if err != nil {
 		return errorResponse(err), nil, nil

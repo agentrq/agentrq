@@ -190,7 +190,7 @@ describe('a settings page left open', () => {
     await toggle('Task Created')
     await save()
 
-    expect(sent().notificationSettings).toEqual({ taskCreated: true, taskStatusUpdated: false, taskReceivedMessage: false, workspaceArchived: false, workspaceUnarchived: false, agentNeedsInput: false, channels: ['email'] })
+    expect(sent().notificationSettings).toEqual({ taskCreated: true, taskStatusUpdated: false, taskReceivedMessage: false, workspaceArchived: false, workspaceUnarchived: false, agentNeedsInput: false, channels: ['email'], channelSwitches: {} })
   })
 
   it('shows what changed elsewhere as it happens, and leaves what is being edited', async () => {
@@ -497,6 +497,22 @@ describe('notification channels', () => {
     await tab('Notifications')
 
     expect(on(email())).toBe(true)
+  })
+
+  // The list goes as ever, for a server that reads it alone; the switches are
+  // what keeps a channel turned elsewhere at the same moment.
+  it.each([
+    { from: ['email', 'sms'], channels: ['sms'], channelSwitches: { email: false } },
+    { from: ['sms'], channels: ['sms', 'email'], channelSwitches: { email: true } },
+  ])('are named one by one as they are turned, from $from', async ({ from, channels, channelSwitches }) => {
+    server.workspace.notificationSettings.channels = from
+    await open()
+    await tab('Notifications')
+    email().click()
+    await nextTick()
+    await save()
+
+    expect(sent()).toEqual({ notificationSettings: { channels, channelSwitches } })
   })
 })
 

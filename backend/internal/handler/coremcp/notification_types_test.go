@@ -17,6 +17,7 @@ func TestAWorkspaceToolRefusesANotificationSettingOfTheWrongType(t *testing.T) {
 		"taskCreated":     {"taskCreated": "true", "channels": []string{"email"}},
 		"agentNeedsInput": {"agentNeedsInput": 1},
 		"channels":        {"channels": "email"},
+		"channelSwitches": {"channelSwitches": map[string]any{"email": "on"}},
 	} {
 		t.Run(field, func(t *testing.T) {
 			rec := &workspaceRecorder{}

@@ -181,6 +181,9 @@ func FromHTTPRequestToUpdateWorkspaceRequestEntity(c fiber.Ctx) *entity.UpdateWo
 	}
 	w, keep := &rq.Workspace, &rq.Keep
 	w.NotificationSettings, keep.Notifications = FromNotificationChangesViewToEntity(in.NotificationSettings)
+	if n := in.NotificationSettings; n != nil {
+		rq.ChannelSwitches = n.ChannelSwitches
+	}
 	keep.Name = leftOut(&w.Name, in.Name)
 	keep.Description = leftOut(&w.Description, in.Description)
 	keep.AllowAllCommands = leftOut(&w.AllowAllCommands, in.AllowAllCommands)

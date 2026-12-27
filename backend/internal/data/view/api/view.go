@@ -246,6 +246,9 @@ type (
 
 	// NotificationChanges is what a change carries of the notification
 	// settings: a switch left out stays as it is, and so do the channels.
+	// ChannelSwitches turns single channels on or off and leaves the rest;
+	// Channels then only stands where no list is stored, and is what an
+	// older server reads.
 	NotificationChanges struct {
 		TaskCreated         *bool    `json:"taskCreated"`
 		TaskStatusUpdated   *bool    `json:"taskStatusUpdated"`
@@ -254,6 +257,8 @@ type (
 		WorkspaceUnarchived *bool    `json:"workspaceUnarchived"`
 		AgentNeedsInput     *bool    `json:"agentNeedsInput"`
 		Channels            []string `json:"channels"`
+
+		ChannelSwitches map[string]bool `json:"channelSwitches"`
 	}
 
 	GetWorkspaceResponse struct {

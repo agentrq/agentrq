@@ -286,6 +286,10 @@ type (
 		// Keep names the settings the request did not carry, which stay as
 		// stored whatever Workspace says of them.
 		Keep KeptSettings
+		// ChannelSwitches are the notification channels turned on or off,
+		// nil when the request names none. With it, the channels in
+		// Workspace only stand where none are stored.
+		ChannelSwitches map[string]bool
 	}
 
 	// KeptSettings are the workspace settings an update leaves alone. The
