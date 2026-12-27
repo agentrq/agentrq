@@ -377,6 +377,19 @@ describe('closedAccount', () => {
     }
   })
 
+  it('is not noted from an answer to the last person\'s call', async () => {
+    const { closedAccount, watchForClosed, CLOSED_HEADER } = await import('../src/utils/closedAccount')
+    const { forgetPersonState } = await import('../src/utils/personState')
+    let answer
+    const call = watchForClosed(() => new Promise((resolve) => { answer = resolve }))('/x')
+
+    forgetPersonState()
+    answer(new Response(JSON.stringify({ error: { message: 'closed', page: '/billing' } }), { status: 403, headers: { [CLOSED_HEADER]: 'closed' } }))
+    await call
+
+    expect(closedAccount.value).toBeNull()
+  })
+
   it('is read from a marked answer, which still answers', async () => {
     const marked = (body) => new Response(body, { status: 403, headers: { 'X-AgentRQ-Account-State': 'closed' } })
     const read = async (res) => {

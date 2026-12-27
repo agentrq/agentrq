@@ -28,7 +28,7 @@ import { firstMachineLanding } from './composables/useFirstMachine'
 import { onAdminPage } from './utils/adminPages'
 import { SIGN_IN_UNAVAILABLE } from './utils/loginRedirect'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
-import { CLOSED_EVENT, closedAccount, noteAccount, openWhileClosed } from './utils/closedAccount'
+import { CLOSED_EVENT, accountNoter, closedAccount, openWhileClosed } from './utils/closedAccount'
 import { startSentry } from './utils/sentry'
 import { adminPageRoutes } from './addons'
 import { pageModeRoutes } from './pageModes'
@@ -213,6 +213,7 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
       // A closed account may be open by now: asked again, not remembered.
       const closed = closedAccount.value
       if (closed) forgetUser()
+      const note = accountNoter()
       // A read that fails, as over a network drop, is no sign-out: a 401 is none.
       const user = await fetchUserFn().catch((err) => {
         if (!closed) throw err
@@ -223,7 +224,7 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
         lockMessage.value = user.license.message
         return LOCKED_PATH
       }
-      noteAccount(user.closed)
+      note(user.closed)
       if (user.closed && !openWhileClosed(to.path, user.closed.pages)) return user.closed.pages[0]
     } catch (err) {
       if (err?.status !== 503) return signIn
@@ -326,8 +327,9 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     if (opening) return
     // A refusal names one page; the signed-in user names them all.
     forgetUser()
+    const note = accountNoter()
     const user = await fetchUser().catch(() => null)
-    if (user) noteAccount(user.closed)
+    if (user) note(user.closed)
     leaveClosed()
   })
 
