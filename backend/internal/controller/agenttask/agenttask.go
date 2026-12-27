@@ -196,6 +196,34 @@ func (c Controller) SetStatus(ctx context.Context, taskID int64, status string) 
 	return modelMapper.FromTaskModelToTaskEntity(m), err
 }
 
+// BlockAfterDeny is repository.BlockUntouchedTask for a task of the
+// workspace's, announced when it was blocked.
+func (c Controller) BlockAfterDeny(ctx context.Context, taskID int64, since time.Time, except []int64) (bool, error) {
+	ctx = entity.WithAgentWorkspace(ctx, c.workspaceID)
+	updated, blocked, err := c.Repo.BlockUntouchedTask(ctx, c.workspaceID, taskID, c.uid(), since, except)
+	if blocked {
+		c.publishStatus(entity.ActionTaskUpdate, updated)
+	}
+	return blocked, err
+}
+
+// publishStatus announces the agent's change of a task's status.
+func (c Controller) publishStatus(action entity.Action, t model.Task) {
+	c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
+		PubSubID: entity.PubSubTopicCRUD,
+		Event: entity.CRUDEvent{
+			StatusChanged: t.StatusChanged,
+			Action:        action,
+			WorkspaceID:   c.workspaceID,
+			UserID:        c.uid(),
+			ResourceType:  entity.ResourceTask,
+			ResourceID:    t.ID,
+			Actor:         entity.ActorAgent,
+			Origin:        entity.OriginMCP,
+		},
+	})
+}
+
 func (c Controller) setStatus(ctx context.Context, taskID int64, status string) (model.Task, error) {
 	// The change is put down to the agent's workspace.
 	ctx = entity.WithAgentWorkspace(ctx, c.workspaceID)
@@ -218,25 +246,10 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 	if err != nil {
 		return updated, err
 	}
-	publish := func(action entity.Action) {
-		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
-			PubSubID: entity.PubSubTopicCRUD,
-			Event: entity.CRUDEvent{
-				StatusChanged: updated.StatusChanged,
-				Action:        action,
-				WorkspaceID:   c.workspaceID,
-				UserID:        uid,
-				ResourceType:  entity.ResourceTask,
-				ResourceID:    updated.ID,
-				Actor:         entity.ActorAgent,
-				Origin:        entity.OriginMCP,
-			},
-		})
-	}
 	if updated.Status == "completed" || updated.Status == "done" {
-		publish(entity.ActionTaskComplete)
+		c.publishStatus(entity.ActionTaskComplete, updated)
 	}
-	publish(entity.ActionTaskUpdate)
+	c.publishStatus(entity.ActionTaskUpdate, updated)
 	// The waiting cards this closed: open pages and Slack are told of each.
 	for _, id := range updated.ClosedCards {
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{

@@ -118,6 +118,11 @@ type Repository interface {
 	ListStatusChanges(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (changed, moved map[int64]time.Time, err error)
 	// UpdateTask writes only the columns of t it names, and UpdatedAt.
 	UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error)
+	// BlockUntouchedTask moves the task to blocked, only while it is ongoing,
+	// assigned to the agent and in workspaceID, the workspace is not archived,
+	// and the person has written nothing on it since since but the messages in
+	// except. False for any other, with nothing written.
+	BlockUntouchedTask(ctx context.Context, workspaceID, taskID, userID int64, since time.Time, except []int64) (model.Task, bool, error)
 	DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) ([]model.TaskAttachment, error)
 	// These read who may still name a file: its task, the runs of it, the
 	// runs of a run, and, for one kept flat, any task of the account.
@@ -1748,6 +1753,41 @@ var taskColumns = map[string]bool{
 // why the history is written here and not by the callers.
 func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error) {
 	return r.updateTask(ctx, t, columns, nil, nil)
+}
+
+func (r *repository) BlockUntouchedTask(ctx context.Context, workspaceID, taskID, userID int64, since time.Time, except []int64) (model.Task, bool, error) {
+	res, err := r.updateTask(ctx, model.Task{ID: taskID, Status: "blocked", UpdatedAt: time.Now()}, []string{"Status"},
+		func(t model.Task) error {
+			if t.WorkspaceID != workspaceID || t.UserID != userID || t.Status != "ongoing" || t.Assignee != "agent" {
+				return errTaskTouched
+			}
+			return nil
+		},
+		// Read in the write's own transaction, which holds the task's row.
+		func(tx *gorm.DB) error {
+			var archived int64
+			if err := tx.Model(&model.Workspace{}).Where("id = ? AND archived_at IS NOT NULL", workspaceID).Count(&archived).Error; err != nil {
+				return err
+			}
+			// The newest message of the person's, its time compared here:
+			// SQLite compares times as text, whatever their zones.
+			q := tx.Model(&model.Message{}).Select("id", "created_at").Where("task_id = ? AND sender = ?", taskID, "human")
+			if len(except) > 0 {
+				q = q.Where("id NOT IN ?", except)
+			}
+			var newest []model.Message
+			if err := q.Order("id DESC").Limit(1).Find(&newest).Error; err != nil {
+				return err
+			}
+			if archived > 0 || len(newest) > 0 && newest[0].CreatedAt.After(since) {
+				return errTaskTouched
+			}
+			return nil
+		})
+	if errors.Is(err, errTaskTouched) || errors.Is(err, ErrNotFound) {
+		return model.Task{}, false, nil
+	}
+	return res, err == nil, err
 }
 
 // updateTask is UpdateTask, with what first writes, if any, in the same

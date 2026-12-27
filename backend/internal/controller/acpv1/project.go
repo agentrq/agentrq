@@ -659,10 +659,12 @@ func (e *engineV1) runTurn(d delivery) {
 		s.turn = e.carrying
 		e.mu.Unlock()
 	}
-	// A command of the agent's goes bare, or it is none.
-	if d.cut == nil && !e.isCommand(d.taskID, d.content) {
-		if command, note := e.ws.StoppedOnDeny(e.ctx, d.taskID); command != "" {
-			d.content, d.told = fmt.Sprintf(deniedPrompt, command)+"\n\n"+d.content, note
+	// A command of the agent's goes bare, or it is none. A carry-on tells of
+	// it too: its own words leave notes out, and its session can be new.
+	if !e.isCommand(d.taskID, d.content) {
+		if denial, note := e.ws.StoppedOnDeny(e.ctx, d.taskID); denial.Command != "" {
+			_, who, unless := deniedBy(denial.By)
+			d.content, d.told = fmt.Sprintf(deniedPrompt, who, denial.Command, unless)+"\n\n"+d.content, note
 		}
 	}
 	// From now, not from when a queued message was written: the turn before
@@ -702,6 +704,7 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 	s.stopTurn = stopTurn
 	e.mu.Unlock()
 	err := answer(turnCtx, &resp)
+	answered := err == nil // before a Stop's silence or error reads as an end
 	e.mu.Lock()
 	s.stopTurn = nil
 	e.mu.Unlock()
@@ -716,8 +719,10 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 		resp.StopReason, err = "cancelled", nil
 	}
 	streamed := e.endDraft(s)
-	if err == nil {
-		e.toldOfDeny(d)
+	// Only a prompt that was answered told the agent anything. A turn taken
+	// over cannot say what its prompt held, so it is told again.
+	if answered && d.told != 0 {
+		e.ws.ToldOfDeny(e.ctx, d.taskID, d.told)
 	}
 	if e.startWriting(s) {
 		defer e.writing.Done()
@@ -914,17 +919,6 @@ func (e *engineV1) settleAfterCancel(s *session) {
 	}
 }
 
-// toldOfDeny records that the agent has answered a prompt that knows of the
-// denial. A turn carried on or taken over was prompted before.
-func (e *engineV1) toldOfDeny(d delivery) {
-	if d.cut != nil || d.taken != nil {
-		_, d.told = e.ws.StoppedOnDeny(e.ctx, d.taskID)
-	}
-	if d.told != 0 {
-		e.ws.ToldOfDeny(e.ctx, d.taskID, d.told)
-	}
-}
-
 func (e *engineV1) setIdle(s *session) {
 	e.mu.Lock()
 	s.busy, s.restarting, s.stopSent = false, false, false
@@ -940,7 +934,7 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 	s.busy, s.turn, s.taken, s.posting, s.promptID, s.stopSent = false, nil, false, false, nil, false
 	e.mu.Unlock()
 	if since.IsZero() && turn != nil {
-		since = turn.StartedAt // carried on or taken over
+		since = turn.Since() // carried on or taken over
 	}
 	switch {
 	case turn != nil && !e.ws.EndAgentTurn(e.ctx, *turn):
@@ -975,8 +969,8 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 	case stopReason == "cancelled" && !stopSent:
 		// The agent ended it itself: over the person's no, nobody works on the
 		// task until they say what to do instead.
-		if command := e.ws.DeniedCommand(e.ctx, taskID, since); command != "" {
-			e.waitAfterDeny(taskID, command)
+		if denial := e.ws.DeniedCommand(e.ctx, taskID, since); denial.Command != "" {
+			e.waitAfterDeny(taskID, denial, since)
 		}
 	case stopNote(stopReason) != "":
 		e.note(taskID, stopNote(stopReason))
@@ -984,21 +978,59 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 	return true
 }
 
-func (e *engineV1) waitAfterDeny(taskID int64, command string) {
-	// A message already waiting is the next turn: nothing waits for the person.
-	waiting, note := e.q.waits(taskID), noteDenied
-	if waiting {
-		note = noteDeniedQueued
+func (e *engineV1) waitAfterDeny(taskID int64, denial agentlink.Denial, since time.Time) {
+	// A message already waiting for the agent is its next turn: nothing waits
+	// for the person.
+	waits, here := e.queuedBehind(taskID)
+	blocked := false
+	if !waits {
+		var err error
+		if blocked, err = e.ws.BlockAfterDeny(e.ctx, e.linkID, taskID, since, here); err != nil {
+			zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not mark the task blocked after the agent stopped on a no")
+		}
 	}
-	if err := e.ws.PostDeniedNote(e.ctx, e.linkID, taskID, note, command); err != nil {
+	note := noteDeniedStopped
+	switch {
+	case waits:
+		note = noteDeniedQueued
+	case blocked:
+		note = noteDenied
+	}
+	who, _, _ := deniedBy(denial.By)
+	if err := e.ws.PostDeniedNote(e.ctx, e.linkID, taskID, fmt.Sprintf(note, who), denial); err != nil {
 		zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not post a turn note")
 	}
-	if waiting {
-		return
+}
+
+// queuedBehind reports whether a message queued behind the task's turn is work for
+// the agent, and lists the messages of those the engine answers itself.
+func (e *engineV1) queuedBehind(taskID int64) (waits bool, here []int64) {
+	for _, d := range e.q.behind(taskID) {
+		if e.answeredHere(d) {
+			here = append(here, d.messages...)
+		} else {
+			waits = true
+		}
 	}
-	if err := e.ws.MarkTaskBlocked(e.ctx, e.linkID, taskID); err != nil {
-		zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not mark the task blocked after the agent stopped on a no")
+	return waits, here
+}
+
+// answeredHere reports whether runTurn answers d without prompting the agent.
+func (e *engineV1) answeredHere(d delivery) bool {
+	content := d.content
+	if d.command != "" && e.isCommand(d.taskID, d.command) {
+		content = d.command
 	}
+	if isLogout(content) && supported(e.caps.Auth.Logout) {
+		return true
+	}
+	if _, ok := modeCommandOf(content); !ok {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.sessions.byTask[d.taskID]
+	return s != nil && s.modes != nil && len(pickableModes(s.modes)) > 1
 }
 
 // cutByTeardown reports whether the connection's end posts the task's note

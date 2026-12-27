@@ -28,14 +28,24 @@ const (
 	noteLoggedOut       = "⚠️ The agent logged out: its next session asks for a login again."
 	noteSessionEnded    = "⚠️ The agent stopped: its session ended before the task was closed, so it is marked blocked. Reply to start it again."
 	noteMoved           = "⚠️ The agent stopped: AgentRQ moved to another server."
-	noteDenied          = "⚠️ The agent stopped because you denied a command. It waits for you: write what it should do instead."
-	noteDeniedQueued    = "⚠️ The agent stopped because you denied a command. It goes on with what you wrote since."
+	noteDenied          = "⚠️ The agent stopped because %s denied a command. It waits for you: write what it should do instead."
+	noteDeniedQueued    = "⚠️ The agent stopped because %s denied a command. It goes on with what you wrote since."
+	noteDeniedStopped   = "⚠️ The agent stopped because %s denied a command."
 )
 
-// deniedPrompt goes before the person's next message to an agent that ended
-// its turn over their no: one whose only no is to end the turn takes the
-// command for interrupted otherwise, and asks for it again.
-const deniedPrompt = "The person denied this command:\n%s\nDo not run it again unless they ask for it."
+// deniedPrompt goes before the next prompt of an agent that ended its turn
+// over a no: one whose only no is to end the turn takes the command for
+// interrupted otherwise, and asks for it again.
+const deniedPrompt = "%s denied this command:\n%s\nDo not run it again unless %s for it."
+
+// deniedBy is who said no, as a note and a prompt name them: by is the desktop
+// extension, "" for the person.
+func deniedBy(by string) (noted, told, unless string) {
+	if by == "" {
+		return "you", "The person", "they ask"
+	}
+	return "the extension \"" + by + "\"", "The extension \"" + by + "\"", "the person asks"
+}
 
 // carriesOnIn follows a note on a turn that is not carried on at once: the
 // agent keeps being cut off, so it is left a while.

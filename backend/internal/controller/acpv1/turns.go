@@ -205,12 +205,15 @@ func (q *turnQueue) cancelTurn(taskID int64, seq uint64) {
 	}
 }
 
-// waits reports whether a message of the task's waits behind its turn.
-func (q *turnQueue) waits(taskID int64) bool {
+// behind lists the messages of the task's waiting behind its turn.
+func (q *turnQueue) behind(taskID int64) []delivery {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	ch := q.chains[taskID]
-	return ch != nil && slices.ContainsFunc(ch.parked, func(d delivery) bool { return !d.restart && d.seq > ch.cancelled })
+	if ch == nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(ch.parked), func(d delivery) bool { return d.restart || d.seq <= ch.cancelled })
 }
 
 // cancelledSince reports whether the task was cancelled after delivery seq.

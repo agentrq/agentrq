@@ -35,7 +35,7 @@ func (c *cards) answer(t *testing.T, request, behavior string) {
 func TestDeniedCommand(t *testing.T) {
 	ctx := context.Background()
 	since := time.Now().Add(-time.Second)
-	denied := func(c *cards) string { return c.ps.DeniedCommand(ctx, 42, since) }
+	denied := func(c *cards) string { return c.ps.DeniedCommand(ctx, 42, since).Command }
 	start := func(t *testing.T) *cards {
 		c := newCards(t)
 		attachLink(c.ps, "one")
@@ -72,7 +72,7 @@ func TestDeniedCommand(t *testing.T) {
 	t.Run("not a no of an earlier turn, nor of an MCP agent", func(t *testing.T) {
 		c := start(t)
 		c.answer(t, c.native(t, "c1", "rm x"), "deny")
-		if got := c.ps.DeniedCommand(ctx, 42, time.Now().Add(time.Second)); got != "" {
+		if got := c.ps.DeniedCommand(ctx, 42, time.Now().Add(time.Second)).Command; got != "" {
 			t.Errorf("a turn begun since: %q", got)
 		}
 		c.msgs[42] = []entity.Message{{ID: 1, CreatedAt: time.Now(), MetadataJSON: []byte(`{"type":"permission_request","requestId":"mcp-1","status":"deny","description":"rm"}`)}}
@@ -128,12 +128,15 @@ func TestDeniedCommand(t *testing.T) {
 func TestStoppedOnDeny(t *testing.T) {
 	ctx := context.Background()
 	c := newCards(t)
-	stopped := func() (string, int64) { return c.ps.StoppedOnDeny(ctx, 42) }
+	stopped := func() (string, int64) {
+		d, note := c.ps.StoppedOnDeny(ctx, 42)
+		return d.Command, note
+	}
 	if got, _ := stopped(); got != "" {
 		t.Errorf("an empty task: %q", got)
 	}
 	for _, command := range []string{"rm old", "rm x"} {
-		if err := c.ps.PostDeniedNote(ctx, "one", 42, "⚠️ The agent stopped because you denied a command.", command); err != nil {
+		if err := c.ps.PostDeniedNote(ctx, "one", 42, "⚠️ The agent stopped because you denied a command.", agentlink.Denial{Command: command}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -143,27 +146,90 @@ func TestStoppedOnDeny(t *testing.T) {
 	if got != "rm x" || note == 0 {
 		t.Errorf("stopped on %q, note %d", got, note)
 	}
+	held := func() string {
+		d, _ := stopped()
+		return d
+	}
+	c.readErr = errNoDatabase // as for a task moved to another workspace
 	c.ps.ToldOfDeny(ctx, 42, note)
-	if got, _ := stopped(); got != "" {
-		t.Errorf("once told: %q", got)
+	c.readErr = nil
+	if held() != "rm x" {
+		t.Error("ticked off on a task that is not this workspace's")
 	}
-	c.readErr = errNoDatabase
-	if got, _ := stopped(); got != "" {
-		t.Errorf("an unread task: %q", got)
-	}
+	write := c.ps.updateMessageMetadata
 	c.ps.updateMessageMetadata = func(context.Context, int64, int64, any) error { return errNoDatabase }
 	c.ps.ToldOfDeny(ctx, 42, note)
 	c.ps.updateMessageMetadata = nil
 	c.ps.ToldOfDeny(ctx, 42, note)
+	c.ps.updateMessageMetadata = write
+	c.ps.ToldOfDeny(ctx, 42, note)
+	if got := held(); got != "" {
+		t.Errorf("once told: %q", got)
+	}
+	c.readErr = errNoDatabase
+	if got := held(); got != "" {
+		t.Errorf("an unread task: %q", got)
+	}
 }
 
 func TestPostDeniedNoteInAnArchivedWorkspace(t *testing.T) {
 	c := newCards(t)
 	archive(c.ps)
-	if err := c.ps.PostDeniedNote(context.Background(), "one", 42, "note", "rm"); !errors.Is(err, ErrWorkspaceArchived) {
+	if err := c.ps.PostDeniedNote(context.Background(), "one", 42, "note", agentlink.Denial{Command: "rm"}); !errors.Is(err, ErrWorkspaceArchived) {
 		t.Errorf("err = %v", err)
 	}
 	if len(c.msgs[42]) != 0 {
 		t.Errorf("posted %d", len(c.msgs[42]))
+	}
+}
+
+// The command is what the call was given where it says so, since its title can
+// be the tool's name alone.
+func TestDeniedCommandFromTheInput(t *testing.T) {
+	c := newCards(t)
+	for name, k := range map[string]struct{ metadata, want, by string }{
+		"cmd":                       {`"description":"Bash","toolName":"Bash","inputPreview":"{\"cmd\":\"ls -la\"}"`, "ls -la", ""},
+		"command":                   {`"description":"rm -rf build","inputPreview":"{\"command\":\"sh -c 'rm -rf build'\"}"`, "sh -c 'rm -rf build'", ""},
+		"an argument list":          {`"description":"Bash","toolName":"Bash","inputPreview":"{\"command\":[\"bash\",\"-lc\",\"ls\"]}"`, "bash -lc ls", ""},
+		"a bare title, other input": {`"description":"Edit","toolName":"Edit","inputPreview":"{\"path\":\"a\"}"`, `Edit {"path":"a"}`, ""},
+		"input cut short":           {`"description":"Bash","toolName":"Bash","inputPreview":"{\"cmd\":\"ls"`, `Bash {"cmd":"ls`, ""},
+		"a title that says it":      {`"description":"Edit a","toolName":"Edit","inputPreview":"{\"path\":\"a\"}"`, "Edit a", ""},
+		"an extension's no":         {`"description":"rm","inputPreview":"{}","decidedBy":"guard"`, "rm", "guard"},
+	} {
+		c.msgs[42] = []entity.Message{{ID: 1, CreatedAt: time.Now(), MetadataJSON: []byte(`{"type":"permission_request","requestId":"acp1:x","status":"deny",` + k.metadata + `}`)}}
+		if got := c.ps.DeniedCommand(context.Background(), 42, time.Time{}); got.Command != k.want || got.By != k.by {
+			t.Errorf("%s: %+v, want %q by %q", name, got, k.want, k.by)
+		}
+	}
+}
+
+// The note keeps who said no.
+func TestPostDeniedNoteKeepsWhoDecided(t *testing.T) {
+	c := newCards(t)
+	ctx := context.Background()
+	want := agentlink.Denial{Command: "rm", By: "guard"}
+	if err := c.ps.PostDeniedNote(ctx, "one", 42, "note", want); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.ps.StoppedOnDeny(ctx, 42); got != want {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestBlockAfterDeny(t *testing.T) {
+	c := newCards(t)
+	ctx := context.Background()
+	since := time.Now()
+	if blocked, err := c.ps.BlockAfterDeny(ctx, "one", 42, since, nil); blocked || err != nil {
+		t.Errorf("with no store: %v, %v", blocked, err)
+	}
+	c.ps.SetDenyBlock(func(_ context.Context, taskID int64, at time.Time, except []int64) (bool, error) {
+		if taskID != 42 || !at.Equal(since) || len(except) != 1 {
+			t.Errorf("asked %d since %v except %v", taskID, at, except)
+		}
+		return true, nil
+	})
+	if blocked, err := c.ps.BlockAfterDeny(ctx, "one", 42, since, []int64{5}); !blocked || err != nil {
+		t.Errorf("%v, %v", blocked, err)
 	}
 }

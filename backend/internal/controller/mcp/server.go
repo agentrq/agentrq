@@ -125,12 +125,14 @@ type WorkspaceServer struct {
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
 	getTaskRow         GetTaskFunc
-	closings           func(ctx context.Context, taskID int64, since time.Time) (int, error) // see SetClosings
-	workspaceNotes     WorkspaceNotesFunc
-	workspaceMission   WorkspaceNotesFunc
-	supervisor         func(context.Context) bool
-	memoryHelp         MemoryHelp
-	skillGroups        addon.WorkspaceSkills
+	// blockAfterDeny is BlockAfterDeny's write; nil blocks nothing.
+	blockAfterDeny   func(ctx context.Context, taskID int64, since time.Time, except []int64) (bool, error)
+	closings         func(ctx context.Context, taskID int64, since time.Time) (int, error) // see SetClosings
+	workspaceNotes   WorkspaceNotesFunc
+	workspaceMission WorkspaceNotesFunc
+	supervisor       func(context.Context) bool
+	memoryHelp       MemoryHelp
+	skillGroups      addon.WorkspaceSkills
 	// a2ui validates cards; nil uses sharedA2UI.
 	a2ui                  a2ui.Service
 	recordAgentNote       AgentNoteRecorder

@@ -256,3 +256,145 @@ func TestAStopWithNoPromptIsNotTheNextTurns(t *testing.T) {
 		t.Error("still marked stopped")
 	}
 }
+
+// A carried on turn tells of a denial the agent has not had, in its own
+// session or a fresh one, which has no other way to hear of it.
+func TestACarryOnTellsOfAPendingDenial(t *testing.T) {
+	for name, fresh := range map[string]bool{"in its session": false, "in a fresh one": true} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{cut: cutOff(42), kept: keptOld(), noted: "rm x"}
+			a := back(t, rec)
+			resume := a.expect("session/resume")
+			session, carries := "old-1", carriesOn
+			if fresh {
+				session, carries = "idle-1", carriesOnAfresh
+				a.fail(resume, codeNotFound, "session not found")
+			} else {
+				a.answer(resume, `{}`)
+			}
+			a.answer(a.expectPrompt(session, toldPrompt("rm x", carries)), `{"stopReason":"end_turn"}`)
+			rec.wait(t, func() bool { return rec.noted == "" })
+		})
+	}
+}
+
+// A turn taken over counts denials from its prompt, not from when its message
+// was written, and cannot tell what that prompt said, so ticks nothing off.
+func TestATakenOverTurnAndADenial(t *testing.T) {
+	prompted := turnStart.Add(time.Minute)
+	for name, end := range map[string]string{"ends cancelled": "cancelled", "finishes": "end_turn"} {
+		t.Run(name, func(t *testing.T) {
+			rec := running()
+			rec.cut[0].PromptedAt = prompted
+			if end == "cancelled" {
+				rec.denied = "rm y"
+			} else {
+				rec.noted = "rm x"
+			}
+			a, _ := takenOver(t, rec)
+			a.caughtUp()
+			a.ends(`{"stopReason":"` + end + `"}`)
+			rec.wait(t, func() bool { return rec.ends(42) == 1 })
+			rec.read(func() {
+				if end == "cancelled" && (!rec.deniedSince.Equal(prompted) || !rec.blockSince.Equal(prompted)) {
+					t.Errorf("asked since %v, blocked since %v, want the prompt's %v", rec.deniedSince, rec.blockSince, prompted)
+				}
+				if end == "end_turn" && rec.noted != "rm x" {
+					t.Error("ticked off a denial it may never have told")
+				}
+			})
+		})
+	}
+}
+
+// A Stop the agent never answered told it nothing.
+func TestAStoppedPromptWithNoAnswerTellsNothing(t *testing.T) {
+	for name, answer := range map[string]func(a *agent, p rpcMessage){
+		"an error":  func(a *agent, p rpcMessage) { a.fail(p, codeInternalError, "stopped") },
+		"no answer": func(*agent, rpcMessage) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shrink(t, &cancelSettleWait, 50*time.Millisecond)
+			rec, a, l, p := firstTurn(t, agentOpts{})
+			stopOnDeny(t, rec, a, p, "rm x")
+			l.DeliverTask(context.Background(), 42, "next")
+			next := a.expect("session/prompt")
+			l.CancelTask(context.Background(), 42)
+			a.expect("session/cancel")
+			answer(a, next)
+			rec.posted(t, 2)
+			l.DeliverTask(context.Background(), 42, "after")
+			if got := promptText(t, a.expect("session/prompt")); got != toldPrompt("rm x", "after") {
+				t.Errorf("prompted with %q", got)
+			}
+		})
+	}
+}
+
+// What the engine answers itself is no work waiting: the task still waits for
+// the person.
+func TestADenialWithOnlyALocalCommandWaiting(t *testing.T) {
+	for name, command := range map[string]string{"mode": "/mode", "logout": "/logout"} {
+		t.Run(name, func(t *testing.T) {
+			var rec *recorder
+			var a *agent
+			var l agentlink.Link
+			var p rpcMessage
+			if name == "mode" { // needs two modes to pick from, or the agent gets it
+				rec = &recorder{}
+				a = startAgent(t, rec)
+				l = a.ready(rec, `{"sessionId":"sess-1","modes":{"currentModeId":"ask","availableModes":[{"id":"ask","name":"Ask"},{"id":"plan","name":"Plan"}]}}`)
+				l.DeliverTask(context.Background(), 42, "go")
+				p = a.expect("session/prompt")
+			} else {
+				rec, a, l, p = firstTurn(t, agentOpts{})
+			}
+			l.DeliverTask(agentlink.WithMessages(context.Background(), 55), 42, command)
+			rec.mu.Lock()
+			rec.denied = "rm x"
+			rec.mu.Unlock()
+			a.answer(p, `{"stopReason":"cancelled"}`)
+			rec.wait(t, func() bool { return len(rec.blocked) == 1 })
+			rec.read(func() {
+				if !slices.Contains(rec.replies, deniedReply) || !slices.Equal(rec.blockExcept, []int64{55}) {
+					t.Errorf("posted %q, except %v", rec.replies, rec.blockExcept)
+				}
+			})
+		})
+	}
+}
+
+// What the person wrote while the turn ended, not queued yet, leaves the task
+// as it is, and the note promises nothing.
+func TestADenialAfterThePersonWrote(t *testing.T) {
+	rec, a, _, p := firstTurn(t, agentOpts{})
+	rec.mu.Lock()
+	rec.wroteSince = true
+	rec.mu.Unlock()
+	stopOnDeny(t, rec, a, p, "rm x")
+	rec.read(func() {
+		if !slices.Contains(rec.replies, "42|⚠️ The agent stopped because you denied a command.") || len(rec.blocked) != 0 {
+			t.Errorf("posted %q, blocked %v", rec.replies, rec.blocked)
+		}
+	})
+}
+
+// A desktop extension's no is not the person's: both are told who it was.
+func TestADenialByAnExtension(t *testing.T) {
+	rec, a, l, p := firstTurn(t, agentOpts{})
+	rec.mu.Lock()
+	rec.deniedBy = "guard"
+	rec.mu.Unlock()
+	stopOnDeny(t, rec, a, p, "rm x")
+	want := `42|⚠️ The agent stopped because the extension "guard" denied a command. It waits for you: write what it should do instead.`
+	rec.read(func() {
+		if !slices.Contains(rec.replies, want) {
+			t.Errorf("posted %q", rec.replies)
+		}
+	})
+	l.DeliverTask(context.Background(), 42, "go on")
+	want = "The extension \"guard\" denied this command:\nrm x\nDo not run it again unless the person asks for it.\n\ngo on"
+	if got := promptText(t, a.expect("session/prompt")); got != want {
+		t.Errorf("prompted with %q", got)
+	}
+}
