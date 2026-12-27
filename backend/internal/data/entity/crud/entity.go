@@ -451,9 +451,9 @@ type (
 		ToolCalls     []ToolCall
 		ToolCallCount int64
 		CronSchedule  string
-		// MissedAt is when a one-time task that was never started was due, set
-		// once it is too late to start it.
-		MissedAt         *time.Time
+		// CronDueAt is when a schedule is next due, or a one-time task's missed
+		// minute, in Unix seconds; zero when not recorded.
+		CronDueAt        int64
 		ParentID         int64
 		SortOrder        float64
 		AllowAllCommands bool
@@ -669,7 +669,7 @@ type (
 		Status       string
 		Assignee     string
 		CronSchedule string
-		MissedAt     *time.Time
+		CronDueAt    int64
 		CreatedAt    time.Time
 		UpdatedAt    time.Time
 	}

@@ -1478,7 +1478,7 @@ func (c *controller) GetTaskOverview(ctx context.Context, userID string) (*entit
 			Status:       t.Status,
 			Assignee:     t.Assignee,
 			CronSchedule: t.CronSchedule,
-			MissedAt:     schedule.Missed(t.Status, t.CronSchedule, t.CronDueAt, time.Now()),
+			CronDueAt:    t.CronDueAt,
 			CreatedAt:    t.CreatedAt,
 			UpdatedAt:    t.UpdatedAt,
 		})

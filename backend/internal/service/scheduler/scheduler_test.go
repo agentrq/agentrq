@@ -85,6 +85,7 @@ func TestScheduler(t *testing.T) {
 			AgentID: 5, AgentModelID: 7, AgentEffortID: 8,
 		}
 		mockRepo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").Return([]model.Task{task}, nil)
+		mockRepo.EXPECT().SystemSetCronDue(gomock.Any(), task.ID, task.CronSchedule, gomock.Any()).Return(nil)
 
 		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "notstarted").Return(false, nil).AnyTimes()
 		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "ongoing").Return(false, nil).AnyTimes()
