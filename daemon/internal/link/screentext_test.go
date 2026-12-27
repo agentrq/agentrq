@@ -176,3 +176,34 @@ func TestAChangedQuestionIsNotSentEverySecond(t *testing.T) {
 		}
 	}
 }
+
+// An agent launched before a reconnect ends after it: the server still gets its
+// last screen, ahead of its end.
+func TestALaunchsLastScreenOutlivesAReconnect(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b)
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a",
+		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
+		Cols: 80, Rows: 24,
+	}))
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
+	if _, err := h.tty.outW.Write([]byte("said before the gap")); err != nil {
+		t.Fatal(err)
+	}
+
+	hellos := len(b.controls(t, wire.OpHello))
+	b.dropSocket(t)
+	waitFor(t, func() bool { return len(b.controls(t, wire.OpHello)) > hellos }, "it never reconnected")
+
+	b.send(t, controlFrame(t, wire.OpKillSession, wire.KillSession{SessionID: 7}))
+	waitFor(t, func() bool {
+		for _, c := range b.controls(t, wire.OpSessionScreen) {
+			var sc wire.SessionScreen
+			if json.Unmarshal(c.Body, &sc) == nil && sc.SessionID == 7 && strings.Contains(sc.Text, "said before the gap") {
+				return true
+			}
+		}
+		return false
+	}, "the last screen was lost with the old connection")
+}
