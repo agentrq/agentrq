@@ -35,7 +35,7 @@ func message(n int, sender, text string, metadata any) entity.Message {
 // busyTask is a task an agent has worked on for a while: a question in the
 // middle of its thread, between the noise of it working.
 func busyTask() *entity.GetTaskResponse {
-	question := message(4, "agent", "Which branch should I release from?", map[string]any{"type": "elicitation_request", "status": "pending"})
+	question := message(4, "agent", "Which branch should I release from?", map[string]any{"type": "elicitation_request", "status": "pending", "expiresAt": "2099-01-01T00:00:00Z"})
 	reply := message(1, "agent", "On it.", nil)
 	reply.Attachments = []entity.Attachment{{ID: "a1", Filename: "plan.md", Data: "aGVsbG8="}, {ID: "a2", Filename: "chart.png"}}
 	return &entity.GetTaskResponse{Task: entity.Task{
@@ -319,7 +319,7 @@ func TestGetTask_LeavesOutCardJSON(t *testing.T) {
 // thread, by its text, and the task awaits its answer.
 func TestTaskMessages_ACardQuestionIsInTheThread(t *testing.T) {
 	question := message(1, "agent", "Release v1.2 from main?", map[string]any{
-		"type": "elicitation_request", "mode": "a2ui", "status": "pending", "surfaceId": "release", "messages": []any{map[string]any{"version": "1.0"}},
+		"type": "elicitation_request", "mode": "a2ui", "status": "pending", "expiresAt": "2099-01-01T00:00:00Z", "surfaceId": "release", "messages": []any{map[string]any{"version": "1.0"}},
 	})
 	task := entity.Task{ID: testTriggerID, WorkspaceID: testWorkspace, Status: "ongoing", Messages: []entity.Message{
 		message(0, "human", "Release it.", nil), question,
@@ -331,7 +331,7 @@ func TestTaskMessages_ACardQuestionIsInTheThread(t *testing.T) {
 	if want := []string{"Release it.", "Release v1.2 from main?"}; !slices.Equal(texts(got.Messages), want) {
 		t.Errorf("messages = %q, want %q", texts(got.Messages), want)
 	}
-	if state := replyState(task.Messages); !state.AwaitingReply || state.LastMessageBy != "agent" {
+	if state := replyState(task); !state.AwaitingReply || state.LastMessageBy != "agent" {
 		t.Errorf("state = %+v, want awaiting the human's answer", state)
 	}
 }

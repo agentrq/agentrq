@@ -635,3 +635,18 @@ func TestMigrateFailsWhenANameIndexCannotBeMade(t *testing.T) {
 		t.Errorf("migrate = %v, want it to name the index", err)
 	}
 }
+
+// A start that cannot make the index of the pending messages says so: without
+// it every list and count of what waits reads every thread.
+func TestAStartThatCannotIndexThePendingMessagesSaysSo(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := db.Exec("CREATE TABLE idx_messages_pending (id INTEGER)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateSchema(db); err == nil || !strings.HasPrefix(err.Error(), "index the pending messages: ") {
+		t.Fatalf("migrate = %v, want the index's error", err)
+	}
+}

@@ -1511,8 +1511,8 @@ type TaskFilter struct {
 	CreatedBy   string
 	Assignee    string
 	Status      []string
-	// Filter "pending_approval" keeps the tasks whose newest message asks for
-	// a permission.
+	// Filter "pending_approval" keeps the open tasks with a card waiting for a
+	// person: an approval or a question, whatever was written after it.
 	Filter string
 	// Search keeps the tasks whose title or body contains it, ignoring case.
 	Search               string
@@ -1569,19 +1569,10 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 	}
 
 	if req.Filter == "pending_approval" {
-		// Find tasks whose most recent message is a permission_request.
-		// PostgreSQL: JSONB columns don't support LIKE; cast to text or use @> containment.
-		// SQLite: metadata is plain text, LIKE works fine.
-		var metadataExpr string
-		if r.conn(ctx).Dialector.Name() == "postgres" {
-			metadataExpr = "metadata @> '{\"type\":\"permission_request\"}'::jsonb"
-		} else {
-			metadataExpr = "metadata LIKE '%\"type\":\"permission_request\"%'"
-		}
-		q = q.Where("id IN (SELECT task_id FROM messages m1 WHERE created_at = (SELECT MAX(created_at) FROM messages m2 WHERE m2.task_id = m1.task_id) AND " + metadataExpr + ")")
+		q = tasksWithPendingCard(q.Where("status NOT IN ?", finishedStatuses))
 	}
 	if req.AwaitingReply {
-		q = q.Where(awaitingReplyClause(r.conn(ctx)), endsWithQuestionMark)
+		q = q.Where(awaitingReplyClause(r.conn(ctx)), append(pendingCardArgs(time.Now()), endsWithQuestionMark)...)
 	}
 
 	orderBy := "created_at desc"
@@ -1636,12 +1627,7 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 	}
 
 	if req.PreloadMessages && len(tasks) > 0 {
-		var metadataExpr string
-		if r.conn(ctx).Dialector.Name() == "postgres" {
-			metadataExpr = "metadata @> '{\"type\":\"permission_request\",\"status\":\"pending\"}'::jsonb"
-		} else {
-			metadataExpr = "metadata LIKE '%\"type\":\"permission_request\"%' AND metadata LIKE '%\"status\":\"pending\"%'"
-		}
+		args := pendingCardArgs(time.Now())
 
 		taskIDs := make([]int64, len(tasks))
 		taskMap := make(map[int64]*model.Task, len(tasks))
@@ -1661,7 +1647,7 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 			var batchMessages []model.Message
 			err := r.conn(ctx).
 				Where("task_id IN ?", batch).
-				Where("id = (SELECT MAX(id) FROM messages m2 WHERE m2.task_id = messages.task_id) OR (" + metadataExpr + ")").
+				Where(lastOrPendingCardClause(r.conn(ctx)), args...).
 				Order("created_at asc").
 				Find(&batchMessages).Error
 			if err != nil {
@@ -3202,8 +3188,7 @@ func newTaskCategoryCounts() map[string]int64 {
 // taskCountsByCategory counts the user's tasks by workspace and category, in
 // one workspace or, when workspaceID is 0, in all of them. Categories
 // collapse statuses the way the task feed groups them, and pending counts the
-// open tasks whose newest message is a permission request still waiting for
-// an answer. Blocked (also counted in
+// open tasks with a card waiting for a person. Blocked (also counted in
 // ongoing) and queued, the not started tasks the agent will pick up, are what
 // the sidebar marks a workspace with.
 func (r *repository) taskCountsByCategory(ctx context.Context, userID, workspaceID int64) (map[int64]map[string]int64, error) {
@@ -3257,17 +3242,9 @@ func (r *repository) taskCountsByCategory(ctx context.Context, userID, workspace
 	}
 
 	// Pending (Action Required)
-	var metadataExpr string
-	if r.conn(ctx).Dialector.Name() == "postgres" {
-		metadataExpr = "metadata @> '{\"type\":\"permission_request\",\"status\":\"pending\"}'::jsonb"
-	} else {
-		metadataExpr = "metadata LIKE '%\"type\":\"permission_request\"%' AND metadata LIKE '%\"status\":\"pending\"%'"
-	}
 	var pending []statusCount
-	if err := scope().
+	if err := tasksWithPendingCard(scope().Where("status NOT IN ?", finishedStatuses)).
 		Select("workspace_id, count(*) as count").
-		Where("status NOT IN ?", []string{"completed", "rejected"}).
-		Where("id IN (SELECT task_id FROM messages m1 WHERE created_at = (SELECT MAX(created_at) FROM messages m2 WHERE m2.task_id = m1.task_id) AND " + metadataExpr + ")").
 		Group("workspace_id").
 		Scan(&pending).Error; err != nil {
 		return nil, err

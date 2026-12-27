@@ -119,6 +119,9 @@ func migrateSchema(conn *gorm.DB) error {
 	if err := accounts.RecordRoot(conn); err != nil {
 		return fmt.Errorf("record the root account: %w", err)
 	}
+	if err := base.MakePendingIndex(conn); err != nil {
+		return fmt.Errorf("index the pending messages: %w", err)
+	}
 	if err := base.RefuseOrphanMessages(conn); err != nil {
 		return fmt.Errorf("guard the messages table: %w", err)
 	}

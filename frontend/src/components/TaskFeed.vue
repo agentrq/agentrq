@@ -157,6 +157,7 @@ import cronParser from 'cron-parser';
 import { deleteTask, respondToTask, updateTaskOrder, updateTaskStatus, updateTaskAssignee, moveTask, fetchTasks, fetchTaskCounts } from '../api';
 import PermissionAnswer from './PermissionAnswer.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
+import { waitsOnPerson } from '../composables/useWaiting';
 import { useCron } from '../composables/useCron';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
 import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
@@ -500,11 +501,7 @@ watch(() => props.liveEvents.length, (newLen, oldLen) => {
           ongoingTasks.value.push(t);
         }
 
-        const isPendingOnMe = t.status !== 'completed' && t.status !== 'rejected' && (
-          (t.status === 'notstarted' && t.assignee === 'human') ||
-          (t.messages && t.messages.some(m => m.metadata?.type === 'permission_request' && m.metadata?.status === 'pending'))
-        );
-        if (isPendingOnMe) {
+        if (waitsOnPerson(t)) {
           pendingTasks.value.push(t);
         }
 

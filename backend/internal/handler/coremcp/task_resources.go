@@ -140,7 +140,7 @@ func (s *WorkspaceServer) readTask(ctx context.Context, req *mcp.ReadResourceReq
 	}
 	msgs := textMessages(res.Task.Messages)
 	msgs = msgs[max(0, len(msgs)-taskResourceMessages):]
-	body := apiMapper.FromTaskEntityToTaskResourceMCPResponse(res.Task, msgs, replyState(res.Task.Messages).AwaitingReply)
+	body := apiMapper.FromTaskEntityToTaskResourceMCPResponse(res.Task, msgs, replyState(res.Task).AwaitingReply)
 	return jsonResource(req.Params.URI, body), nil
 }
 

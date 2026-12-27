@@ -409,6 +409,15 @@ Claude Code is doing.
 (`entity.ErrTaskStarted`): once taken up, the body is the brief its agent
 works from.
 
+## Waiting for a person
+
+A task waits while it is open and holds a pending approval, or a pending
+question within its deadline, **however many messages came after**: asking only
+the newest message hid it as soon as anybody wrote. One rule in three places:
+`data/card` (Go), `pending_card.go` (SQL: Pending on Me, counts, lists,
+`awaitingReply`) and `useWaiting.js` (web). The SQL starts with
+`idx_messages_pending`'s condition word for word, or every message is read.
+
 ## Status history is written by the repository
 
 `task_state_transitions` gets a row from `CreateTask`, `CreateTaskWithMessages`
