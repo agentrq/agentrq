@@ -4,6 +4,8 @@
 
 import { nextTick } from 'vue';
 
+import { cardsMoved } from './useSettledAnswer';
+
 /**
  * Pin a chat pane to its newest message.
  *
@@ -27,7 +29,9 @@ export function scrollToBottom(getContainer, schedule = nextTick) {
   return schedule(() => {
     const el = getContainer();
     if (!el) return;
+    const from = el.scrollTop;
     el.scrollTop = el.scrollHeight;
+    if (el.scrollTop !== from) cardsMoved(el);
   });
 }
 

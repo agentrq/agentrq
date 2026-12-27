@@ -126,7 +126,7 @@
               <!-- Quick actions for Pending -->
               <div v-if="!readOnly && waitsOnPerson(t) && requiresAllowDeny(t)" class="mt-3" @click.stop>
                 <PermissionAnswer v-if="isAgentConnected(t) && asksToRun(t)" :task="t" name="card" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
-                <div class="flex flex-wrap gap-2" v-else-if="isAgentConnected(t)">
+                <div v-settled="t.id" class="flex flex-wrap gap-2" v-else-if="isAgentConnected(t)">
                   <button @click="handleAction(t, 'allow')" data-test="card-allow" :class="CHAT_PRIMARY_BUTTON">
                     Assign to agent
                   </button>
@@ -186,6 +186,7 @@ import { ongoingTaskLink } from '../utils/ongoingTask';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, respondToTask } from '../api';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
+import { vSettled } from '../composables/useSettledAnswer';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
 import { waitsOnPerson } from '../composables/useWaiting';
 import { useEventBus } from '../useEventBus';

@@ -162,7 +162,7 @@
                         Review
                       </button>
                     </PermissionAnswer>
-                    <div class="flex flex-wrap gap-2" v-else-if="isAgentConnected(task.workspaceId)">
+                    <div v-settled="task.id" class="flex flex-wrap gap-2" v-else-if="isAgentConnected(task.workspaceId)">
                       <template v-if="requiresAllowDeny(task)">
                         <button @click="handleAction(task, 'allow')" data-test="list-allow" :class="CHAT_PRIMARY_BUTTON">
                           Assign to agent
@@ -221,6 +221,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { fetchGlobalTasks, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask, respondToTask } from '../api';
 import PermissionAnswer from '../components/PermissionAnswer.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
+import { vSettled } from '../composables/useSettledAnswer';
 import { useToasts } from '../composables/useToasts';
 import { useCron } from '../composables/useCron';
 import { buildTaskGroups, pendingOnHuman } from '../composables/useTaskGroups';

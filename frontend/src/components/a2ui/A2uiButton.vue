@@ -18,6 +18,7 @@ import A2uiNode from './A2uiNode.vue'
 import { buttonEnabled, clickButton, failedChecks, isChosen, isSending } from '../../a2ui/interact.js'
 import { buttonClass } from '../../a2ui/render.js'
 import { HELP } from '../../utils/formStyles.js'
+import { vSettled } from '../../composables/useSettledAnswer.js'
 
 const props = defineProps({ c: { type: Object, required: true }, ctx: { type: Object, required: true } })
 
@@ -27,6 +28,9 @@ const chosen = computed(() => isChosen(props.c, props.ctx.ui))
 const sending = computed(() => isSending(props.c, props.ctx.ui))
 const problems = computed(() => (props.ctx.ui.readOnly ? [] : failedChecks(props.c, props.ctx)))
 const checkId = `a2ui-check-${useId()}`
+// Only a button that sends an answer waits for its card to stand still; an
+// update that changes what it sends makes it another one.
+const answers = computed(() => (props.c.action.event ? JSON.stringify([props.ctx.surface.surfaceId, props.c.id, props.c.action]) : null))
 
 function click() {
   if (trigger.value) props.ctx.modal.open()
@@ -35,7 +39,7 @@ function click() {
 </script>
 
 <template>
-  <div class="inline-flex flex-col items-start min-w-0 max-w-full">
+  <div v-settled="answers" class="inline-flex flex-col items-start min-w-0 max-w-full">
     <button type="button" data-test="a2ui-button" :data-chosen="chosen ? 'true' : undefined" :disabled="!enabled"
             :aria-pressed="ctx.ui.answered && c.action.event ? String(chosen) : undefined" :aria-busy="sending || undefined"
             :aria-describedby="problems.length ? checkId : undefined"

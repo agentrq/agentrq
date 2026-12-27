@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
-import { agentSession, createTask, finishOngoingTasks, getTask, replyToTask, unique, watchTraffic } from '../lib/app.js'
+import { agentSession, answerCard, createTask, finishOngoingTasks, getTask, replyToTask, unique, watchTraffic } from '../lib/app.js'
 import { mcpPost, openSession, openStream, workspaceToken } from '../lib/mcp.js'
 import { apiPort } from '../lib/settings.js'
 
@@ -41,7 +41,7 @@ test('every Allow stands beside what will run, and one too long has a way to the
     await expect(page.getByTestId(`${name}-args`), where).toHaveText('timeout: 5000')
     await expect(page.getByText("The agent's own words: Runs the *tests*").first(), where).toBeVisible()
     await page.screenshot({ path: test.info().outputPath(`${name}-short.png`) })
-    await page.getByTestId(`${name}-allow`).click()
+    await answerCard(page.getByTestId(`${name}-allow`))
     const told = await answered()
     expect(told, `what the agent hears from ${where}`).toContain(`"request_id":"short-${name}"`)
     expect(told).toContain('"behavior":"allow"')
@@ -52,7 +52,7 @@ test('every Allow stands beside what will run, and one too long has a way to the
     await expect(page.getByTestId(`${name}-allow`), where).toHaveCount(0)
     await expect(page.getByTestId(`${name}-open`), where).toBeVisible()
     await page.screenshot({ path: test.info().outputPath(`${name}-long.png`) })
-    await page.getByTestId(`${name}-deny`).click()
+    await answerCard(page.getByTestId(`${name}-deny`))
     expect(await answered(), `what the agent hears from ${where}`).toContain('"behavior":"deny"')
   }
 
@@ -60,7 +60,7 @@ test('every Allow stands beside what will run, and one too long has a way to the
   await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
   await expect(page.getByTestId('agent-words').last()).toHaveText("The agent's own words: Fixes the **typo**")
   await page.screenshot({ path: test.info().outputPath('page.png') })
-  await page.getByRole('button', { name: 'Allow Once' }).click()
+  await answerCard(page.getByRole('button', { name: 'Allow Once' }))
   expect(await answered(), 'what the agent hears from the task page').toContain('"behavior":"allow"')
   // A command of several lines keeps them, folded when it is long.
   const script = [
@@ -81,7 +81,7 @@ test('every Allow stands beside what will run, and one too long has a way to the
   await expect.poll(() => shown.evaluate((el) => el.textContent)).toBe(script)
   await expect(allow).toBeEnabled()
   await page.screenshot({ path: test.info().outputPath('lines.png') })
-  await page.getByRole('button', { name: 'Deny' }).last().click()
+  await answerCard(page.getByRole('button', { name: 'Deny' }).last())
   expect(await answered(), 'what the agent hears of the command of several lines').toContain('"behavior":"deny"')
   stream.close()
   traffic.expectClean()
@@ -119,10 +119,10 @@ test('a message written after an approval or a question leaves it waiting', asyn
   const counts = async () => (await (await page.request.get('/api/v1/tasks/overview')).json()).workspaces.find((w) => w.workspaceId === workspace.id).counts
   expect((await counts()).pending, 'the number in the menu').toBe(2)
 
-  await page.getByTestId('list-allow').click()
+  await answerCard(page.getByTestId('list-allow'))
   await expect(page.getByRole('heading', { name: approval.title }), 'allowed, and gone').toHaveCount(0)
   await page.goto(`/workspaces/${workspace.id}/tasks/${question.id}`)
-  await page.getByRole('button', { name: "I'm Done" }).click()
+  await answerCard(page.getByRole('button', { name: "I'm Done" }))
   expect(await asked, 'what the agent was told').toContain('accept')
   await expect.poll(async () => (await counts()).pending, 'nothing waits').toBe(0)
   stream.close()

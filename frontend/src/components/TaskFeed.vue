@@ -120,7 +120,7 @@
               <!-- Quick actions for Pending -->
               <div v-if="grp.title === 'Action Required' && requiresAllowDeny(t)" class="mt-3" @click.stop>
                 <PermissionAnswer v-if="isAgentConnected && asksToRun(t)" :task="t" name="feed" @allow="handleAction(t, 'allow')" @deny="handleAction(t, 'deny')" @open="openTask(t)" />
-                <div class="flex flex-wrap gap-2" v-else-if="isAgentConnected">
+                <div v-settled="t.id" class="flex flex-wrap gap-2" v-else-if="isAgentConnected">
                   <button @click="handleAction(t, 'allow')" data-test="feed-allow" :class="CHAT_PRIMARY_BUTTON">
                     Assign to agent
                   </button>
@@ -157,6 +157,7 @@ import cronParser from 'cron-parser';
 import { deleteTask, respondToTask, updateTaskOrder, updateTaskStatus, updateTaskAssignee, moveTask, fetchTasks, fetchTaskCounts } from '../api';
 import PermissionAnswer from './PermissionAnswer.vue';
 import { answerPendingPermission, pendingCard } from '../composables/usePendingPermission';
+import { vSettled } from '../composables/useSettledAnswer';
 import { expiries, waitsOnPerson } from '../composables/useWaiting';
 import { useCron } from '../composables/useCron';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
