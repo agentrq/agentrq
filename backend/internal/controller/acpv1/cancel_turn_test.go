@@ -58,7 +58,8 @@ func TestCancelTurn(t *testing.T) {
 	})
 
 	// Its session still opening, or queued behind another task's turn, a
-	// message is waiting and no turn of it runs.
+	// message is waiting and no turn of it runs: nothing is cut, and Send now
+	// is not refused.
 	t.Run("one not prompted yet is left to run", func(t *testing.T) {
 		rec := &recorder{}
 		a := startAgent(t, rec)
@@ -67,14 +68,14 @@ func TestCancelTurn(t *testing.T) {
 		l := rec.link(t)
 		l.DeliverTask(ctx, 42, "go")
 		req := a.expect("session/new")
-		if l.CancelTurn(ctx, 42) {
-			t.Fatal("stopped a turn not prompted yet")
+		if !l.CancelTurn(ctx, 42) {
+			t.Fatal("refused over a turn not prompted yet")
 		}
 		a.answer(req, `{"sessionId":"s-42"}`)
 		p := a.expect("session/prompt")
 		l.DeliverTask(ctx, 43, "waiting")
-		if l.CancelTurn(ctx, 43) {
-			t.Fatal("stopped a turn still waiting for the slot")
+		if !l.CancelTurn(ctx, 43) {
+			t.Fatal("refused over a turn waiting for the slot")
 		}
 		a.answer(p, `{"stopReason":"end_turn"}`)
 		a.answer(a.expect("session/new"), `{"sessionId":"s-43"}`)
@@ -95,12 +96,32 @@ func TestCancelTurn(t *testing.T) {
 		stop := s.stopTurn
 		s.stopTurn = nil
 		e.mu.Unlock()
-		if l.CancelTurn(ctx, 42) {
-			t.Fatal("stopped a turn not prompted")
+		if !l.CancelTurn(ctx, 42) {
+			t.Fatal("refused over a turn not prompted")
 		}
 		e.mu.Lock()
 		s.stopTurn = stop
 		e.mu.Unlock()
 		a.answer(p, `{"stopReason":"end_turn"}`)
+	})
+}
+
+// Stopped while its session was opening, which then failed: the agent never
+// saw the message, so it is not said to have it, and keeps what the Stop marked.
+func TestAMessageStoppedBeforeItsSessionFailedIsNotGiven(t *testing.T) {
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+	a.answer(a.expect("session/new"), `{}`) // no idle session
+	l := rec.link(t)
+	l.DeliverTask(agentlink.WithMessages(context.Background(), 1), 42, "go")
+	req := a.expect("session/new")
+	l.CancelTask(context.Background(), 42)
+	a.fail(req, codeInternalError, "no session")
+	rec.wait(t, func() bool { return rec.ends(42) == 1 })
+	rec.read(func() {
+		if len(rec.has) != 0 || len(rec.replies) != 0 {
+			t.Fatalf("the agent has %v and said %q, want neither", rec.has, rec.replies)
+		}
 	})
 }

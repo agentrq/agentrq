@@ -2801,7 +2801,8 @@ paths:
       description: |
         Hands over one message marked `notDelivered`, and reopens a task that
         is blocked, completed or rejected, as a reply does. A message sent
-        already changes nothing.
+        already changes nothing. A task assigned to a person is refused with
+        409, and the message keeps its mark.
       responses:
         '200':
           description: The task as it is now

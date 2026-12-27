@@ -204,6 +204,17 @@ func (ps *WorkspaceServer) holdWaiting(ctx context.Context, taskID int64) {
 	}
 }
 
+// unseenIn is the ids of the messages the agent does not have: those that wait,
+// and those a Stop held. Once it reads one, sending it would give it twice.
+func unseenIn(messages []entity.Message) (ids []int64) {
+	for _, m := range messages {
+		if m.WaitsForAgent || m.NotDelivered {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
+}
+
 // waitingIn is the ids of the messages that wait for the agent.
 func waitingIn(messages []entity.Message) (ids []int64) {
 	for _, m := range messages {

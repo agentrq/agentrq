@@ -44,6 +44,7 @@ vi.mock('../src/composables/useCachedTasks', () => ({
 
 const notDelivered = { id: 'm3', sender: 'human', text: 'held back', createdAt: '2026-10-03T04:55:00Z', notDelivered: true }
 const sendHeldMessage = vi.fn()
+let workspaceExtra = {}
 
 const task = () => ({
   id: 't1',
@@ -60,7 +61,7 @@ const task = () => ({
 })
 
 vi.mock('../src/api', () => ({
-  getWorkspace: () => Promise.resolve({ workspace: { id: 'ws1', name: 'Ops', agentConnected: true } }),
+  getWorkspace: () => Promise.resolve({ workspace: { id: 'ws1', name: 'Ops', agentConnected: true, ...workspaceExtra } }),
   getTask: () => Promise.resolve({ task: task() }),
   fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
@@ -113,6 +114,7 @@ beforeEach(async () => {
   params = (await import('vue')).reactive({ id: 'ws1', taskId: 't1' })
   app?.unmount()
   app = null
+  workspaceExtra = {}
   document.body.innerHTML = ''
   localStorage.clear()
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
@@ -200,6 +202,14 @@ describe('a message a stop kept from the agent', () => {
     await settle()
     expect(sendButton(el).disabled).toBe(false)
     expect(useToasts().toasts.value.map((t) => t.message)).toContain('Failed to send the message: the workspace is archived')
+  })
+
+  it('waits for the turn to end rather than send into the middle of it', async () => {
+    path = '/workspaces/ws1/tasks/t1'
+    workspaceExtra = { agentSupportsStop: true }
+    const el = await mount()
+    expect(label(el).textContent).toContain('Not delivered · send it when the agent finishes')
+    expect(sendButton(el).disabled).toBe(true)
   })
 
   it('offers no sending on a task read through a page mode', async () => {

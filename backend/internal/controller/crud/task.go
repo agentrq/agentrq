@@ -762,6 +762,9 @@ func (c *controller) SendHeldMessage(ctx context.Context, req entity.SendHeldMes
 	if err != nil {
 		return nil, err
 	}
+	if m.Assignee != "agent" {
+		return nil, entity.ErrTaskWithPerson
+	}
 	waits, reopened := waitsForAgent(m), reopenedByMessage(m)
 	changed := resumedByMessage(&m)
 	m.UpdatedAt = time.Now()

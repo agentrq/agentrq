@@ -770,8 +770,8 @@
                </div>
                <!-- One a Stop kept from the agent. -->
                <div v-else-if="notDelivered(m)" data-test="not-delivered" class="flex items-center gap-2 mt-3 pt-3 border-t border-dashed border-gray-300 dark:border-zinc-600 justify-end">
-                 <span class="text-[10px] font-medium text-gray-500 dark:text-zinc-400">Not delivered</span>
-                 <button v-if="!readOnly && !workspace.archivedAt && task?.assignee !== 'human'" type="button" @click="sendHeld(m)" :disabled="sendingHeld !== null" :class="CHAT_PRIMARY_BUTTON">Send</button>
+                 <span class="text-[10px] font-medium text-gray-500 dark:text-zinc-400">{{ agentWorking ? 'Not delivered · send it when the agent finishes' : 'Not delivered' }}</span>
+                 <button v-if="!readOnly && !workspace.archivedAt && task?.assignee !== 'human'" type="button" @click="sendHeld(m)" :disabled="sendingHeld !== null || agentWorking" :class="CHAT_PRIMARY_BUTTON">Send</button>
                </div>
                <!-- Attachments on human message -->
                <div v-if="m.attachments && m.attachments.length > 0" class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-300 dark:border-zinc-600 justify-end">
@@ -2326,6 +2326,7 @@ const stopRunningTask = async ({ keepWaiting = false } = {}) => {
   // A Stop holds what is queued here, and before it asks: the turn's end,
   // which sends the next, can be heard before the answer.
   const release = keepWaiting ? undefined : holdQueued();
+  const stopping = taskId.value;
   try {
     const result = await stopTask(workspaceId.value, taskId.value, ...(keepWaiting ? [{ keepWaiting }] : []));
     if (result?.stopped) {
@@ -2342,6 +2343,8 @@ const stopRunningTask = async ({ keepWaiting = false } = {}) => {
       return;
     }
     notifyError("Failed to stop the task: " + err.message);
+    // A turn that ended meanwhile found the queue held, and sends nothing more.
+    if (release && !agentWorking.value && stopping === taskId.value) await sendNextQueued();
   }
 };
 

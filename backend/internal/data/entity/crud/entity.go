@@ -3597,6 +3597,10 @@ var ErrVersionConflict = dataerr.ErrVersionConflict
 // caller but the REST API fills in a default, so an empty one is refused too.
 const ErrInvalidAssignee err = "assignee must be human or agent"
 
+// ErrTaskWithPerson refuses to send the agent a message of a task that is a
+// person's now: nobody would be given it, and its mark would be gone.
+const ErrTaskWithPerson err = "the task is assigned to a person"
+
 // ErrTitleRequired refuses an update that empties a title.
 const ErrTitleRequired err = "title is required"
 

@@ -38,6 +38,18 @@ func TestSendHeldMessage(t *testing.T) {
 		e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	}
 
+	t.Run("a person's task keeps the mark", func(t *testing.T) {
+		theirs := task
+		theirs.Assignee = "human"
+		_, events, err := send(t, func(e *testEnv) {
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(theirs, nil)
+		})
+		if !errors.Is(err, entity.ErrTaskWithPerson) || len(events) != 0 {
+			t.Fatalf("got %v, %+v", err, events)
+		}
+	})
+
 	t.Run("sent, and the task reopened", func(t *testing.T) {
 		rs, events, err := send(t, func(e *testEnv) {
 			read(e)

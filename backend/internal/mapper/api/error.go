@@ -169,7 +169,7 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &ongoingErr) {
 		code = http.StatusConflict
 		msg = ongoingErr.Sentence(ongoingErr.Name())
-	} else if errors.Is(err, entity.ErrTaskTitleLocked) || errors.Is(err, entity.ErrAnotherTaskOngoing) ||
+	} else if errors.Is(err, entity.ErrTaskTitleLocked) || errors.Is(err, entity.ErrAnotherTaskOngoing) || errors.Is(err, entity.ErrTaskWithPerson) ||
 		errors.Is(err, entity.ErrTaskNotEditable) || errors.Is(err, entity.ErrSlackNotAuthorized) ||
 		errors.Is(err, entity.ErrSlackChannelTaken) || errors.Is(err, entity.ErrSlackConnectUsed) ||
 		errors.Is(err, entity.ErrSlackConnectOff) || errors.Is(err, entity.ErrTaskScheduled) {

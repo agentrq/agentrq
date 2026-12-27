@@ -2571,7 +2571,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		sb.WriteString(buildConversationJSON(task, params.Cursor, params.Limit))
 		read, _, _ := conversationPage(task, params.Cursor, params.Limit)
 		if ps.mayRun(ps.readerOf(req), task) { // another agent may only be looking
-			ps.given(ctx, task.ID, waitingIn(read))
+			ps.given(ctx, task.ID, unseenIn(read))
 		}
 	}
 

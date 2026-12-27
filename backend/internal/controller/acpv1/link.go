@@ -38,21 +38,20 @@ func (l *link) CancelTask(_ context.Context, taskID int64) bool {
 }
 
 // CancelTurn is Send now: the running turn is told to stop, as by Stop, and
-// what is queued for the task stays. One not yet prompted is left to run.
+// what is queued for the task stays. A turn not yet prompted is left to run,
+// and is no reason to refuse: what waits goes in its turn.
 func (l *link) CancelTurn(_ context.Context, taskID int64) bool {
-	s := l.e.busySession(taskID)
-	if s == nil {
-		return false
+	if s := l.e.busySession(taskID); s != nil {
+		l.e.mu.Lock()
+		prompted, seq := s.stopTurn != nil, s.seq
+		l.e.mu.Unlock()
+		if prompted {
+			l.e.q.cancelTurn(taskID, seq) // answered with an error, it is still the person's stop
+			l.e.cancelTurn(s)
+			return true
+		}
 	}
-	l.e.mu.Lock()
-	prompted, seq := s.stopTurn != nil, s.seq
-	l.e.mu.Unlock()
-	if !prompted {
-		return false
-	}
-	l.e.q.cancelTurn(taskID, seq) // answered with an error, it is still the person's stop
-	l.e.cancelTurn(s)
-	return true
+	return l.e.q.owns(taskID)
 }
 
 // cancelTurn asks the agent to stop the session's running turn.

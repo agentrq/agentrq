@@ -54,9 +54,26 @@ func (w *waitingRows) Messages(_ context.Context, taskID int64) ([]entity.Messag
 func (w *waitingRows) clear(of func(entity.Message) bool) {
 	for i := range w.messages {
 		if of(w.messages[i]) {
-			w.messages[i].WaitsForAgent = false
+			w.messages[i].WaitsForAgent, w.messages[i].NotDelivered = false, false
 		}
 	}
+}
+
+func (w *waitingRows) all(taskID int64) []entity.Message {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(w.messages), func(m entity.Message) bool { return m.TaskID != taskID })
+}
+
+func (w *waitingRows) notDelivered() (ids []int64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, m := range w.messages {
+		if m.NotDelivered {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
 }
 
 func (w *waitingRows) Read(_ int64, ids []int64) {
@@ -76,7 +93,11 @@ func (w *waitingRows) Hold(_ context.Context, taskID int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.held = append(w.held, taskID)
-	w.clear(func(m entity.Message) bool { return m.TaskID == taskID })
+	for i, m := range w.messages {
+		if m.TaskID == taskID && m.WaitsForAgent {
+			w.messages[i].WaitsForAgent, w.messages[i].NotDelivered = false, true
+		}
+	}
 	return w.fail
 }
 
@@ -534,6 +555,30 @@ func TestWaitingMessagesHeldAndRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.rows.waitsFor(t)
+
+	// One a Stop held, read by either, is the agent's too.
+	for _, m := range []func(){
+		func() { read(GetTaskParams{IncludeConversation: true}) },
+		func() {
+			if _, err := r.ps.CarryOnTask(ctx, waitedTask); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		r.rows.add(waitedTask, 9)
+		r.ps.StopTask(ctx, waitedTask)
+		r.ps.getTask = func(context.Context, int64) (entity.Task, error) {
+			msgs := r.rows.all(waitedTask)
+			return entity.Task{ID: waitedTask, Status: "ongoing", Assignee: "agent", Messages: msgs}, nil
+		}
+		if len(r.rows.notDelivered()) == 0 {
+			t.Fatal("the Stop held nothing")
+		}
+		m()
+		if held := r.rows.notDelivered(); len(held) != 0 {
+			t.Fatalf("read by the agent, still not delivered: %v", held)
+		}
+	}
 }
 
 // The minute check reads once for every workspace with an agent here, and

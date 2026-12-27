@@ -1077,6 +1077,21 @@ describe('stopping with messages queued', () => {
     expect(held(el)).toHaveLength(1)
   })
 
+  it('sends the next when the turn ended while the failing stop was out', async () => {
+    let fail
+    stopTask.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    const { el, send, endTheTurn } = await mount()
+    await send('first thought')
+    await stop(el)
+    await endTheTurn()
+    expect(respondToTask).not.toHaveBeenCalled()
+
+    fail(new Error('Failed to fetch'))
+    await settle()
+
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['first thought'])
+  })
+
   it('lets them go again when the stop is refused', async () => {
     stopTask.mockRejectedValueOnce(new Error('the connected agent does not support being stopped'))
     const { el, send, endTheTurn } = await mount()

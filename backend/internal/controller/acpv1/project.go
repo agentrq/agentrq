@@ -485,6 +485,9 @@ func (e *engineV1) runTurn(d delivery) {
 		if e.isEnding() {
 			return // the person has the note from when the turn was cut
 		}
+		if skipped = e.q.cancelledSince(d.taskID, d.seq); skipped {
+			return // stopped while its session opened: it has nothing to have
+		}
 		if errors.Is(err, errAuthUnavailable) {
 			err = e.loginRequired()
 		}
