@@ -659,6 +659,7 @@ func New(cfg Config) (*App, error) {
 		HookStorage:        hookStorageSvc,
 		AccountDeleted:     deletedAccounts.Add,
 		AccountIDs:         accountIDs,
+		Closed:             closed.Closed,
 	})
 	// Before Git Sync, whose workers call the add-ons.
 	addOnSvc.workspaces = crudCtrl
