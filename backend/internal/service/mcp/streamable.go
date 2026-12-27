@@ -481,7 +481,9 @@ func (h *StreamableHTTPHandler) serveGET(w http.ResponseWriter, req *http.Reques
 	defer end()
 	st, tookOver, err := sess.attachStandalone(ctx, end, w)
 	if errors.Is(err, errSessionClosed) {
-		// Evicted while its old stream was tried: carry on in it, rebuilt.
+		// Evicted while its old stream was tried: carry on in it, rebuilt. Its
+		// Close may still be under way, and two of one id must not be found.
+		sess.session.server.removeSession(sess.session)
 		h.forget(sess)
 		h.serveGET(w, req)
 		return
