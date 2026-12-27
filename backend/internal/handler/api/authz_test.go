@@ -260,17 +260,20 @@ func TestAddOnRoutesMustBeAskable(t *testing.T) {
 		add  func(fiber.Router)
 		want string
 	}{
-		"named":                  {func(r fiber.Router) { r.Get("/a", ok).Name("a:read") }, ""},
-		"named group and use":    {func(r fiber.Router) { r.Use(ok); r.Group("/a").Get("/b", ok).Name("a:read") }, ""},
-		"unnamed":                {func(r fiber.Router) { r.Post("/a", ok) }, "the route POST /api/v1/a has no name"},
-		"unnamed, core's path":   {func(r fiber.Router) { r.Get("/core", ok); r.Get("/x", ok).Name("x:read") }, "the route GET /api/v1/core has no name"},
-		"unnamed, on every verb": {func(r fiber.Router) { r.All("/a", ok) }, "has no name"},
-		"under the public path":  {func(r fiber.Router) { r.Get("/public/links", ok).Name("a:read") }, "the route GET /api/v1/public/links is under /public"},
-		"the public path itself": {func(r fiber.Router) { r.Post("/Public", ok).Name("a:read") }, "is under /public"},
-		"starts like the public": {func(r fiber.Router) { r.Get("/publications", ok).Name("a:read") }, ""},
-		"part of a segment":      {func(r fiber.Router) { r.Get("/pano/:id.md", ok).Name("a:read") }, "with part of a segment"},
-		"a server's route again": {func(r fiber.Router) { r.Get("/later", ok).Name("a:read") }, `the route GET /api/v1/later is taken, and naming it "a:read" would rename it`},
-		"a path the server has":  {func(r fiber.Router) { r.Get("/core", ok).Name("a:read") }, ""},
+		"named":                   {func(r fiber.Router) { r.Get("/a", ok).Name("a:read") }, ""},
+		"named group and use":     {func(r fiber.Router) { r.Use(ok); r.Group("/a").Get("/b", ok).Name("a:read") }, ""},
+		"unnamed":                 {func(r fiber.Router) { r.Post("/a", ok) }, "the route POST /api/v1/a has no name"},
+		"unnamed, core's path":    {func(r fiber.Router) { r.Get("/core", ok); r.Get("/x", ok).Name("x:read") }, "the route GET /api/v1/core has no name"},
+		"unnamed, on every verb":  {func(r fiber.Router) { r.All("/a", ok) }, "has no name"},
+		"under the public path":   {func(r fiber.Router) { r.Get("/public/links", ok).Name("a:read") }, "the route GET /api/v1/public/links is under /public"},
+		"the public path itself":  {func(r fiber.Router) { r.Post("/Public", ok).Name("a:read") }, "is under /public"},
+		"starts like the public":  {func(r fiber.Router) { r.Get("/publications", ok).Name("a:read") }, ""},
+		"used on the public path": {func(r fiber.Router) { r.Use("/public/links", ok) }, "is under /public"},
+		"used on a group of it":   {func(r fiber.Router) { r.Group("/Public").Use(ok) }, "is under /public"},
+		"used on every path":      {func(r fiber.Router) { r.Use(ok) }, ""},
+		"part of a segment":       {func(r fiber.Router) { r.Get("/pano/:id.md", ok).Name("a:read") }, "with part of a segment"},
+		"a server's route again":  {func(r fiber.Router) { r.Get("/later", ok).Name("a:read") }, `the route GET /api/v1/later is taken, and naming it "a:read" would rename it`},
+		"a path the server has":   {func(r fiber.Router) { r.Get("/core", ok).Name("a:read") }, ""},
 		"a mounted app": {func(r fiber.Router) {
 			sub := fiber.New()
 			sub.Get("/x", ok)

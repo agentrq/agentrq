@@ -48,6 +48,9 @@ are in agentrq-pro.
 - **`PublicRoutes` go under `/api/v1/public/addons/<name>`, before the sign-in
   middleware**, and the 404 for the rest of `/public` stays between them: a
   core route under `/public` would be open to anybody.
+- **A public route's `Authorization` is dropped by how it is written**
+  (bearer, or a value alone), never by what it holds: comparing it with a token
+  shows a right guess apart from a wrong one.
 - **A public route's body is bounded in net/http** (`PublicDeadline`,
   `PublicBody`): Fiber reads it whole, and for ever, before any route runs.
 - **`AdminRoutes` go under `/admin/v1/addons/<name>`, never on `/admin/v1`

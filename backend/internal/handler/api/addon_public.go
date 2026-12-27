@@ -6,7 +6,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,17 +13,17 @@ import (
 	"os"
 	"path"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/valyala/fasthttp"
 
 	"github.com/agentrq/agentrq/backend/audit"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
-	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
 
 // The add-ons' routes that need no sign-in, for requests from outside that
@@ -70,7 +69,7 @@ func underPublic(path string) bool {
 func (h *handler) publicRequest(c fiber.Ctx) (err error) {
 	c.Request().Header.DelAllCookies()
 	for _, v := range c.Request().Header.PeekAll(fiber.HeaderAuthorization) {
-		if h.ownCredential(string(v)) {
+		if bearerOrBare(string(v)) {
 			c.Request().Header.Del(fiber.HeaderAuthorization)
 			break
 		}
@@ -103,32 +102,12 @@ func (h *handler) publicRequest(c fiber.Ctx) (err error) {
 	return c.Next()
 }
 
-// ownCredential is whether an Authorization value holds a token this server
-// takes: the root access token, or a session, refresh, agent or admin token it
-// signed. Any other is the sender's own, and the route reads it.
-func (h *handler) ownCredential(value string) bool {
-	fields := strings.Fields(value)
-	if len(fields) == 0 {
-		return false
-	}
-	token := fields[len(fields)-1]
-	if h.rootToken != "" {
-		if security.SecureCompare(token, h.rootToken) {
-			return true
-		}
-		if _, err := h.adminTokenClaims(token); err == nil {
-			return true
-		}
-	}
-	// Whether this server signed it, not whether its person may still come in.
-	if _, err := auth.NewAuthenticator(h.tokenSvc).Authenticate(context.Background(), token); err == nil {
-		return true
-	}
-	if _, err := h.tokenSvc.ValidateRefreshToken(token); err == nil {
-		return true
-	}
-	_, err := h.tokenSvc.ValidateToken(token)
-	return err == nil
+// bearerOrBare is whether an Authorization value is written as this server
+// takes a token: as a bearer, or alone. It is decided by how the value is
+// written, never by what it holds, so it says nothing of any token.
+func bearerOrBare(value string) bool {
+	fields := strings.FieldsFunc(value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	return len(fields) == 1 || slices.ContainsFunc(fields, func(f string) bool { return strings.EqualFold(f, "bearer") })
 }
 
 // publicPanic answers a route that panicked. Its panic may quote the request,

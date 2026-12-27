@@ -272,14 +272,8 @@ func TestAPublicRouteReadsNoTokenOfTheServers(t *testing.T) {
 	s.must(err)
 	agent, err := s.tokens.CreateMCPToken(b62(alice), b62(alice), "access")
 	s.must(err)
-	for name, value := range map[string]string{
-		"an admin's":     "Bearer " + s.admin,
-		"a session":      "Bearer " + at.Value,
-		"a bare session": at.Value,
-		"a refresh":      "bearer " + refresh,
-		"an agent's":     "Bearer " + agent,
-		"root's token":   "Bearer " + superadminToken,
-	} {
+	removed := func(name, value string) {
+		t.Helper()
 		w := sendPublic(s, "POST", publicBase+"/events", "", "Authorization", value)
 		if got := w.Header().Get("X-Signature"); w.Code != http.StatusOK || got != "" {
 			t.Errorf("%s: %d, the route read %q", name, w.Code, got)
@@ -289,12 +283,35 @@ func TestAPublicRouteReadsNoTokenOfTheServers(t *testing.T) {
 			t.Errorf("%s on a second line: %d, the route read %q", name, w.Code, got)
 		}
 	}
-	for _, own := range []string{"Basic c2VuZGVyOnNlY3JldA==", "Bearer whsec_the_senders_own", ""} {
+	// Whatever it holds: a route that was handed only the wrong ones would
+	// tell a right guess from a wrong one.
+	for name, value := range map[string]string{
+		"an admin's":            "Bearer " + s.admin,
+		"a session":             "Bearer " + at.Value,
+		"a bare session":        at.Value,
+		"a refresh":             "bearer " + refresh,
+		"an agent's":            "Bearer " + agent,
+		"root's token":          "Bearer " + superadminToken,
+		"a wrong guess at it":   "Bearer not-the-root-token",
+		"a phrase with spaces":  "Bearer correct horse battery staple",
+		"a bare word":           "a-bare-secret",
+		"a token nobody signed": "BEARER eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln",
+		"one in a list":         "Basic c2VuZGVy,Bearer " + at.Value,
+	} {
+		removed(name, value)
+	}
+	for _, own := range []string{"Basic c2VuZGVyOnNlY3JldA==", "Signature abc", `Signature keyId="a",signature="b"`, ""} {
 		w := sendPublic(s, "POST", publicBase+"/events", "", "Authorization", own)
 		if got := w.Header().Get("X-Signature"); got != own {
 			t.Errorf("the sender's own %q: the route read %q", own, got)
 		}
 	}
+
+	// A token outlives its account, and still names its person.
+	if status, body := s.Call(alice, "DELETE", "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusNoContent {
+		t.Fatalf("delete the account: %d %s", status, body)
+	}
+	removed("a deleted account's", "Bearer "+at.Value)
 }
 
 func TestWhatAPublicRouteChangesIsAnOutsideServices(t *testing.T) {

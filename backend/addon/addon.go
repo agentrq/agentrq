@@ -394,8 +394,9 @@ type Parts struct {
 	// sent them, such as by a signature. The route checks that proof itself,
 	// over c.BodyRaw(), before it does anything.
 	//
-	// Nothing of a session reaches it: the request's cookies are removed, and
-	// Host.UserID is empty. A body over 1 MiB is refused with 413 and an
+	// Nothing of a session reaches it: the request's cookies are removed, as
+	// is an Authorization that is a bearer or a value alone, whatever it
+	// holds, and Host.UserID is empty. A body over 1 MiB is refused with 413 and an
 	// encoded one with 415, and the server's rate limits count the request
 	// as any other. Its audit lines name an outside service. With the add-on
 	// off, the path is not found. In cluster mode any instance may answer,

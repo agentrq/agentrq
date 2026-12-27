@@ -223,16 +223,6 @@ func (h *handler) adminToken(s entity.AdminSession, expiresAt time.Time) string 
 	return signed
 }
 
-// adminTokenClaims are an unexpired admin token's.
-func (h *handler) adminTokenClaims(token string) (claims adminClaims, err error) {
-	_, err = jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) { return h.adminKey(), nil },
-		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
-		jwt.WithAudience(_adminAudience),
-		jwt.WithExpirationRequired(),
-	)
-	return claims, err
-}
-
 // adminSession is the id of the admin whose unexpired token the request
 // carries, as a bearer or as the admin cookie; 0 for none, and always when no
 // root token is configured. An admin other than the superadmin is looked up
@@ -242,11 +232,19 @@ func (h *handler) adminSession(c fiber.Ctx) (int64, error) {
 	if h.rootToken == "" {
 		return 0, nil
 	}
+	verified := func(token string) (claims adminClaims, err error) {
+		_, err = jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) { return h.adminKey(), nil },
+			jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+			jwt.WithAudience(_adminAudience),
+			jwt.WithExpirationRequired(),
+		)
+		return claims, err
+	}
 	token, ok := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
 	if !ok {
-		token = auth.OwnCookie(cookieValues(c, _adminCookie), h.adminTokenClaims)
+		token = auth.OwnCookie(cookieValues(c, _adminCookie), verified)
 	}
-	claims, err := h.adminTokenClaims(token)
+	claims, err := verified(token)
 	if err != nil {
 		return 0, nil
 	}
