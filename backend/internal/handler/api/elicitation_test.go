@@ -253,3 +253,12 @@ func TestRespondToElicitation_NotHeldHere(t *testing.T) {
 		t.Errorf("%d %+v", resp.StatusCode, body)
 	}
 }
+
+// An answer that could not be checked leaves the question open: it is waited
+// on still, and may be answered again.
+func TestRespondToElicitation_AnAnswerToGiveAgain(t *testing.T) {
+	status, body, published := postElicitationAnswerOf(t, entity.ErrAnswerNotSaved, nil)
+	if status != http.StatusConflict || body.Error != entity.ErrAnswerNotSaved.Error() || body.Closed || len(published) != 0 {
+		t.Errorf("got %d %+v %q", status, body, published)
+	}
+}

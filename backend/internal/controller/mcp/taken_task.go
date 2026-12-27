@@ -51,6 +51,8 @@ func (ps *WorkspaceServer) EndTakenTurn(ctx context.Context, taskID int64) {
 	// closing is stopped once.
 	ps.endingMu.Lock()
 	defer ps.endingMu.Unlock()
+	// Read first: a turn marked before the task was found closed is the one.
+	turn := ps.seenTurn(ctx, taskID)
 	closing, _ := ps.takenBy(ctx, taskID)
 	if closing <= 0 || ps.ended[taskID] == closing {
 		return
@@ -66,7 +68,51 @@ func (ps *WorkspaceServer) EndTakenTurn(ctx context.Context, taskID int64) {
 	}
 	// Not StopTask: the close dropped what waited for this turn, as it was
 	// written, and what waits now was written since.
-	ps.SendCancelNotification(ctx, taskID)
+	ps.cancelTurn(ctx, taskID, turn)
+}
+
+// seenTurn is the task's marked turn, the zero one, which ends none, for none.
+func (ps *WorkspaceServer) seenTurn(ctx context.Context, taskID int64) *agentlink.CutTurn {
+	var t agentlink.CutTurn
+	if ps.agentSessions != nil {
+		t, _, _ = ps.agentSessions.Turn(ctx, taskID)
+	}
+	return &t
+}
+
+// endSeenTurn clears t's mark, and reports whether it was still the one marked.
+func (ps *WorkspaceServer) endSeenTurn(ctx context.Context, t agentlink.CutTurn) bool {
+	if ps.agentSessions == nil {
+		return false
+	}
+	ours, err := ps.agentSessions.EndTurn(ctx, t)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not mark an ended turn")
+	}
+	return ours
+}
+
+// stopArchived is StopTask for a turn an archive ends, unless the workspace is
+// out of the archive by now: what runs then was started since.
+func (ps *WorkspaceServer) stopArchived(ctx context.Context, taskID int64) {
+	ps.endingMu.Lock()
+	defer ps.endingMu.Unlock()
+	turn := ps.seenTurn(ctx, taskID)
+	if ps.unarchived(ctx) {
+		return
+	}
+	if ps.cancelTurn(ctx, taskID, turn).Acted() {
+		ps.dropWaiting(ctx, taskID)
+	}
+}
+
+// unarchived reports that the workspace is known to be out of the archive.
+func (ps *WorkspaceServer) unarchived(ctx context.Context) bool {
+	if ps.checkArchived == nil {
+		return false
+	}
+	now, _, err := ps.checkArchived(ctx)
+	return err == nil && !now
 }
 
 // awaitEnding returns once no turn is being ended. A message passes it before
@@ -121,10 +167,8 @@ func (ps *WorkspaceServer) refuseTaken(ctx context.Context, call *permissionCall
 // archived: of each task an agent holds, or is working on.
 func (ps *WorkspaceServer) EndWorkspaceTurns(ctx context.Context) {
 	// Out of the archive already: what runs now was started since.
-	if ps.checkArchived != nil {
-		if now, _, err := ps.checkArchived(ctx); err == nil && !now {
-			return
-		}
+	if ps.unarchived(ctx) {
+		return
 	}
 	var tasks []int64
 	for _, link := range ps.agentLinks() {
@@ -152,7 +196,7 @@ func (ps *WorkspaceServer) EndWorkspaceTurns(ctx context.Context) {
 	}
 	slices.Sort(tasks)
 	for _, taskID := range slices.Compact(tasks) {
-		ps.StopTask(ctx, taskID)
+		ps.stopArchived(ctx, taskID)
 	}
 }
 

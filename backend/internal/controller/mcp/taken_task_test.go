@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -502,33 +503,177 @@ func TestATaskClosedSinceItWasListedIsNotOffered(t *testing.T) {
 }
 
 // The server a person rejects on may not be the one the turn runs on: what the
-// close refused is recorded as refused there too, not as cancelled.
+// close refused is recorded as refused there too, however old its row.
 func TestClosingACutTurnKeepsWhatTheCloseRefused(t *testing.T) {
 	c := newCards(t)
-	c.ask("one", bash("r", "ls"))
+	p := bash("r", "ls")
+	c.ask("one", p)
 	for i, m := range c.msgs[42] {
 		md := map[string]any{}
 		_ = json.Unmarshal(m.MetadataJSON, &md)
 		md["status"], md["taskClosed"] = "deny", "rejected"
 		c.msgs[42][i].MetadataJSON, _ = json.Marshal(md)
 	}
-	// As a server that holds nothing of the turn.
-	c.ps.calls = nil
-	c.ps.agentSessions = &liveRows{c: c}
+	// As a server that holds nothing of the turn, with a task too long for the
+	// row to be among those read with it.
+	row := c.rows[0].ID
+	c.ps.calls, c.rows = nil, nil
+	c.ps.agentSessions = &fakeSessions{calls: map[string][]agentlink.TakenCall{"c": {
+		{Row: row, Status: "pending", ToolName: p.ToolName, Description: p.Description, InputPreview: p.InputPreview},
+		{Row: row + 1, Status: "pending", ToolName: "Read"},
+	}}}
+	var got []string
+	c.ps.updateToolCallStatus = func(_ context.Context, id int64, status, _ string) error {
+		got = append(got, fmt.Sprintf("%d=%s", id-row, status))
+		return nil
+	}
 	c.ps.CloseCutTurn(context.Background(), agentlink.CutTurn{TaskID: 42}, true)
-	if got := c.rowStatuses(); got != "denied" {
-		t.Errorf("rows say %q", got)
+	if !slices.Equal(got, []string{"0=denied", "1=cancelled"}) {
+		t.Errorf("rows moved %v", got)
 	}
 }
 
-// liveRows answers a turn's tool calls as they are stored when asked.
-type liveRows struct {
-	fakeSessions
-	c *cards
+// A named task that cannot be read is still the request's task.
+func TestANamedTaskThatCannotBeReadIsStillChecked(t *testing.T) {
+	c := newCards(t, "Bash")
+	takes(c.ps, "rejected", nil)
+	c.ps.getTaskRow = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, errors.New("away") }
+	// A session on no task of its own: the one named is all there is to check.
+	c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
+	link := attachLink(c.ps, "three")
+	c.ask("three", inTask(bash("r", "ls"), 42))
+	time.Sleep(autoAllowDelay + 500*time.Millisecond) // for an allow by rule to be out
+	wantSent(t, link, "r=deny")
 }
 
-func (l *liveRows) TurnCalls(context.Context, agentlink.CutTurn) (map[string][]agentlink.TakenCall, error) {
-	l.c.mu.Lock()
-	defer l.c.mu.Unlock()
-	return map[string][]agentlink.TakenCall{"c": {{Row: l.c.rows[0].ID, Status: l.c.rows[0].Status}}}, nil
+// Another server may reopen the task and start a turn between the read of the
+// close and the ending.
+func TestADelayedEndingLeavesANewerTurnAlone(t *testing.T) {
+	old := agentlink.CutTurn{TaskID: 42, StartedAt: time.Unix(1, 0)}
+	for name, newer := range map[string]bool{"the closed turn": false, "a newer one": true} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t)
+			running := old
+			sessions := &fakeSessions{running: &running}
+			c.ps.agentSessions = sessions
+			c.ps.SetTaken(func(context.Context, int64) (int64, string, error) {
+				if newer {
+					sessions.running = &agentlink.CutTurn{TaskID: 42, StartedAt: time.Unix(2, 0)}
+				}
+				return 9, "rejected", nil
+			})
+			c.ps.EndTakenTurn(context.Background(), 42)
+			if (sessions.running != nil) != newer {
+				t.Errorf("marked %+v", sessions.running)
+			}
+		})
+	}
+}
+
+// Unarchived while the cleanup goes through the tasks: the rest is left.
+func TestAnArchiveUndoneMidCleanupStopsNothingMore(t *testing.T) {
+	c := newCards(t)
+	var reads int
+	c.ps.SetArchivedCheck(func(context.Context) (bool, time.Time, error) {
+		reads++
+		return reads <= 2, time.Now(), nil
+	})
+	one := attachLink(c.ps, "one")
+	one.queued = []int64{41, 42}
+	one.hasTask = map[int64]bool{41: true, 42: true}
+	waits := &droppedWaiting{}
+	c.ps.SetWaitingMessages(waits)
+	c.ps.EndWorkspaceTurns(context.Background())
+	wantStops(t, one, 41)
+	// And, as at Stop, what waited for the stopped turn is dropped.
+	if waits.drops != 1 {
+		t.Errorf("dropped %d times", waits.drops)
+	}
+}
+
+// A close whose ending was over before the offer was out stops it all the same.
+func TestATaskClosedAsItWasOfferedIsStopped(t *testing.T) {
+	ps := pushServer(t)
+	ps.lastUpdateCheckAt = time.Now()
+	link := attachLink(ps, "acp1:a")
+	link.free = 1
+	link.hasTask = map[int64]bool{7: true}
+	listed := entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"}
+	ps.getTaskRow = func(context.Context, int64) (entity.Task, error) { return listed, nil }
+	ps.SetTaken(func(context.Context, int64) (int64, string, error) { return 9, "rejected", nil })
+	ps.pollOnce(pendingTaskRepo(listed))
+	wantStops(t, link, 7)
+}
+
+// An answer given before its question was placed is checked as it is taken.
+func TestAnEarlyAnswerIsCheckedLikeALateOne(t *testing.T) {
+	for name, after := range map[string]error{"taken": nil, "cannot be read": errors.New("away")} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t)
+			var reads atomic.Int32
+			c.ps.SetTaken(func(context.Context, int64) (int64, string, error) {
+				switch reads.Add(1) {
+				case 1:
+					return 0, "", nil
+				case 2:
+					return 0, "", errors.New("away")
+				}
+				return 9, "rejected", after
+			})
+			c.posting = func() {
+				c.ps.elicitationsMu.Lock()
+				var id string
+				for requestID := range c.ps.elicitations {
+					id = requestID
+				}
+				c.ps.elicitationsMu.Unlock()
+				if err := c.ps.RespondToElicitation(id, "accept", nil); err != nil {
+					t.Error(err)
+				}
+			}
+			resp, err := c.ps.askHuman(context.Background(), 42, "run it?", map[string]any{}, 5*time.Second)
+			if err != nil || resp.Action != "cancel" {
+				t.Errorf("answered %+v, %v", resp, err)
+			}
+		})
+	}
+}
+
+// An "allow always" held for a client that lost its stream saves no rule for a
+// task taken from its agent.
+func TestNoRuleIsSavedForATaskTakenFromItsAgent(t *testing.T) {
+	for status, want := range map[string]int{"": 1, "rejected": 0} {
+		t.Run("closed "+status, func(t *testing.T) {
+			c := newCards(t)
+			saved := 0
+			c.ps.allowTool = func(context.Context, string) ([]string, error) {
+				saved++
+				return nil, nil
+			}
+			c.ps.sessionTasks["gone"] = 42
+			c.ask("gone", bash("r", "ls"))
+			takes(c.ps, status, nil)
+			err := c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "allow_always"))
+			if !errors.Is(err, ErrVerdictHeld) {
+				t.Fatalf("answered: %v", err)
+			}
+			if saved != want {
+				t.Errorf("saved %d rules, want %d", saved, want)
+			}
+		})
+	}
+}
+
+// A turn's mark that cannot be cleared leaves what the turn left open, as does
+// a server that keeps no turns.
+func TestEndingATurnWhoseMarkCannotBeCleared(t *testing.T) {
+	ctx := context.Background()
+	ps := newCards(t).ps
+	if ps.endSeenTurn(ctx, agentlink.CutTurn{TaskID: 42}) {
+		t.Error("ended a turn nobody keeps")
+	}
+	ps.agentSessions = &fakeSessions{claimErr: errors.New("away")}
+	if ps.endSeenTurn(ctx, agentlink.CutTurn{TaskID: 42}) {
+		t.Error("ended a turn that could not be written")
+	}
 }

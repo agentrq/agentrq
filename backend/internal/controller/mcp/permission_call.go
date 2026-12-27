@@ -386,7 +386,7 @@ func (ps *WorkspaceServer) answerArchived(ctx context.Context, call *permissionC
 		ps.markUnaskedRow(ctx, call, "cancelled")
 		ps.refuseArchived(ctx, call)
 		if taskID != 0 { // archived on another server, unheard here
-			ps.endTurnLater(ctx, session, taskID, func(ctx context.Context, taskID int64) { ps.StopTask(ctx, taskID) })
+			ps.endTurnLater(ctx, session, taskID, ps.stopArchived)
 		}
 		return
 	}
@@ -968,8 +968,13 @@ func (ps *WorkspaceServer) allowAlways(ctx context.Context, call *permissionCall
 	if call.answer.Behavior != "allow_always" || call.ruled || tool == "" || ps.allowTool == nil {
 		return
 	}
-	call.ruled = true
 	taskID, _ := ps.cardPlace(call)
+	// None for a task taken from its agent, or one that cannot be read: an
+	// answer held for the agent has had no such check.
+	if closing, _ := ps.takenBy(ctx, taskID); closing != 0 {
+		return
+	}
+	call.ruled = true
 	rule := ps.buildAutoAllowRule(tool, &call.p)
 	ps.autoAllowedToolsMu.Lock()
 	defer ps.autoAllowedToolsMu.Unlock()

@@ -412,8 +412,9 @@ type elicitationResponse struct {
 	Content map[string]any `json:"content,omitempty"`
 	// Reason is why a question was cancelled with its task: read as a person
 	// who did not answer, the agent would reopen the task to ask again.
-	Reason string    `json:"reason,omitempty"`
-	at     time.Time // when it was given
+	Reason  string    `json:"reason,omitempty"`
+	at      time.Time // when it was given
+	checked bool      // its task was found open as it was given
 }
 
 // cancelledWith is the answer to a question whose task was closed: how is
@@ -1061,12 +1062,23 @@ func (ps *WorkspaceServer) StopTask(ctx context.Context, taskID int64) StopOutco
 // A turn cut off earlier ends here too, or a stopped task would carry on once
 // its agent is back.
 func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
+	return ps.cancelTurn(ctx, taskID, nil)
+}
+
+// cancelTurn is SendCancelNotification. With seen, the turn that was marked as
+// the task was found closed, only that one's mark is cleared and its cards
+// closed: another server may have marked a newer one since.
+func (ps *WorkspaceServer) cancelTurn(ctx context.Context, taskID int64, seen *agentlink.CutTurn) StopOutcome {
 	var cut agentlink.CutTurn
 	moving := ps.turnMoves(ctx, taskID)
 	if moving {
 		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
 	}
-	ps.MarkAgentTurn(ctx, taskID, time.Time{})
+	if seen == nil {
+		ps.MarkAgentTurn(ctx, taskID, time.Time{})
+	} else if !ps.endSeenTurn(ctx, *seen) {
+		moving = false
+	}
 	ps.refuseUnheard(ctx, taskID)
 	sent := 0
 	for _, link := range ps.agentLinks() {
@@ -1599,6 +1611,11 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 			}
 		}
 		ps.SendChannelNotification(ctx, nextTask.ID, msg+step, nextTask.Attachments...)
+		// Closed as it was on its way, its ending over before there was
+		// anything to stop.
+		if closing, _ := ps.takenBy(ctx, nextTask.ID); closing > 0 {
+			ps.SendCancelNotification(ctx, nextTask.ID)
+		}
 		return nextTask.ID
 	}
 	return 0
@@ -2220,7 +2237,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	if card == nil {
 		if err := ps.writable(ctx); err != nil {
 			// Archived on another server, unheard here.
-			ps.endTurnLater(ctx, link, taskID, func(ctx context.Context, taskID int64) { ps.StopTask(ctx, taskID) })
+			ps.endTurnLater(ctx, link, taskID, ps.stopArchived)
 			return elicitationResponse{}, err
 		}
 		if closing, status := ps.takenBy(ctx, taskID); closing > 0 {
@@ -2291,6 +2308,17 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 
 	select {
 	case resp := <-ch:
+		// One given before the question was placed was checked by nobody.
+		if !resp.checked && resp.Action != "cancel" {
+			switch closing, status := ps.takenBy(context.WithoutCancel(ctx), taskID); {
+			case closing > 0:
+				ps.closedAtWrite(context.WithoutCancel(ctx), taskID, msgID, map[string]any{"status": "cancel", "taskClosed": status})
+				return cancelledWith(status), nil
+			case closing < 0:
+				ps.closeQuestion(taskID, msgID, "cancel")
+				return elicitationResponse{Action: "cancel"}, nil
+			}
+		}
 		if msgID != 0 {
 			given := resp.at
 			// Persist the human's answer alongside the resolved status so the
@@ -2424,7 +2452,7 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 	if q.link != "" && action != "cancel" && v == nil {
 		return ErrAnsweredBefore
 	}
-	if !ps.deliverAnswer(requestID, ch, elicitationResponse{Action: action, Content: content, at: at}) {
+	if !ps.deliverAnswer(requestID, ch, elicitationResponse{Action: action, Content: content, at: at, checked: placed}) {
 		ps.forgetVerdicts(func(o *unheardVerdict) bool { return o == v })
 		if action != "cancel" {
 			return ErrAnsweredBefore
@@ -2811,7 +2839,9 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID string) int64 {
 	if payloadTaskID != "" {
 		if id := monoflake.IDFromBase62(payloadTaskID); id != 0 {
-			if _, err := ps.taskRow(ctx, id.Int64()); err == nil {
+			// One that cannot be read is still the one named, or no check
+			// of it is made at all.
+			if _, err := ps.taskRow(ctx, id.Int64()); !errors.Is(err, entity.ErrNotFound) {
 				return id.Int64()
 			}
 		}

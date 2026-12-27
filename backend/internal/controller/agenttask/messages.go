@@ -59,7 +59,8 @@ func (c Controller) Reply(ctx context.Context, chatID string, text string, attac
 	// A task assigned to the human changes status only by hand.
 	if m.Status == "notstarted" && m.Assignee != "human" && !isUsageFooter(metadataJSON) {
 		m.Status = "ongoing"
-		_, _ = c.Repo.UpdateTask(ctx, m, "Status")
+		// Not over a close made since it was read, as in SetStatus.
+		_, _ = c.Repo.UpdateTaskByAgent(ctx, m, "Status")
 	}
 
 	msgID := c.IDs.NextID()
