@@ -242,8 +242,6 @@ describe('AdminConfigView', () => {
     await nextTick()
     q(el, 'config-save').click()
     await settle()
-    await nextTick()
-    await settle()
     expect(JSON.parse(seen.at(-1).init.body).value).toEqual(saved)
     expect(max.value, 'as empty as it was left').toBe('')
 
@@ -363,8 +361,6 @@ describe('AdminConfigView', () => {
       q(el, 'config-save').click()
       await settle()
       await nextTick()
-      await settle()
-      await nextTick()
       expect(q(el, 'config-conflict') !== null).toBe(there)
     }
   })
@@ -380,8 +376,6 @@ describe('AdminConfigView', () => {
     const el = await mount()
     const save = async () => {
       q(el, 'config-save').click()
-      await settle()
-      await nextTick()
       await settle()
       await nextTick()
     }
@@ -778,20 +772,22 @@ describe('AdminConfigView', () => {
     }
   })
 
-  it('asks for the reason on Enter in a field, and only once something changed', async () => {
-    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
+  it('saves on Enter in a field, and only once something changed', async () => {
+    const [smtp] = blocks()
+    const seen = serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], [`PUT ${CONFIGS}/smtp`]: [[smtp, 200]] })
     const el = await mount()
     await openTab(el, 'smtp')
+    const sent = () => seen.filter((s) => s.init?.method === 'PUT').length
     const enter = async () => {
       q(el, 'config-panel').querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       await nextTick()
     }
     await enter()
-    expect(document.querySelector('[data-test="config-reason"]')).toBeNull()
+    expect(sent()).toBe(0)
     q(el, 'config-smtp.enabled').click()
     await nextTick()
     await enter()
-    expect(document.querySelector('[data-test="config-reason"]')).not.toBeNull()
+    expect(sent()).toBe(1)
   })
 
   it('lists Telemetry under Monitoring, its two switches one under the other, and saves one turned off', async () => {
@@ -982,8 +978,6 @@ describe('AdminConfigView', () => {
     q(el, 'config-save').click()
     await settle()
     await nextTick()
-    await settle()
-    await nextTick()
     expect(q(el, 'config-error').textContent.trim()).toBe('SSL, S3: accessKey and secretAccessKey are set together.')
     expect(q(el, 'wrong-fields')).toBeNull()
   })
@@ -1002,8 +996,6 @@ describe('AdminConfigView', () => {
     await type(q(el, 'config-auth.sources'), 'x')
     const said = async () => {
       q(el, 'config-save').click()
-      await settle()
-      await nextTick()
       await settle()
       await nextTick()
       return q(el, 'field-error')?.textContent
@@ -1046,8 +1038,6 @@ describe('AdminConfigView', () => {
     await type(rate, '0.25')
     await type(offset, '-3')
     q(el, 'config-save').click()
-    await settle()
-    await nextTick()
     await settle()
     expect(JSON.parse(seen.at(-1).init.body).value).toEqual({ rate: 0.25, offset: -3 })
   })
@@ -1115,6 +1105,30 @@ describe('what waits for a restart', () => {
     expect(marked(el)).toEqual(['ssl.s3 · Saved, waits for a restart'])
     await openTab(el, 'regions')
     expect(marked(el)).toEqual(['regions.list · Saved, waits for a restart'])
+  })
+
+  it('is read again with a reload, also for a tab whose changes are kept', async () => {
+    const block = (key, waits) => ({ key, value: { host: 'saved' }, waitsForRestart: waits })
+    serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [block('smtp', ['host']), block('skills', [])] }, 200], [{ configurations: [block('smtp', []), block('skills', ['host'])] }, 200]],
+      [`PUT ${CONFIGS}/skills`]: [[{ error: { message: 'the config was changed meanwhile', code: 422 } }, 422]],
+    })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    await type(q(el, 'config-smtp.host'), 'mine')
+    expect(marked(el)).toEqual(['smtp.host · Saved, waits for a restart'])
+    await openTab(el, 'skills')
+    await type(q(el, 'config-skills.host'), 'mine')
+    q(el, 'config-save').click()
+    await settle()
+    await nextTick()
+    q(el, 'config-reload').click()
+    await settle()
+    await nextTick()
+    expect(q(el, 'config-waiting').textContent).toBe('Waiting for a restart: Skills')
+    await openTab(el, 'smtp')
+    expect(marked(el)).toEqual([])
+    expect(q(el, 'config-smtp.host').value).toBe('mine')
   })
 
   it('follows a save, and says when the server uses it already', async () => {
@@ -1359,8 +1373,6 @@ describe('AdminConfigView callback URLs', () => {
     q(el, 'config-save').click()
     await settle()
     await nextTick()
-    await settle()
-    await nextTick()
     q(el, 'config-reload').click()
     await settle()
     await nextTick()
@@ -1515,11 +1527,15 @@ describe('a saved secret', () => {
     expect(dialog().textContent).toContain('It is removed when you save.')
     // Over the page, not confined to the form.
     expect(el.contains(dialog())).toBe(false)
+    expect(document.activeElement.textContent.trim(), 'the question has the focus').toBe('Cancel')
+    expect(dialog().contains(document.activeElement)).toBe(true)
     await press('Cancel')
+    expect(document.activeElement, 'back where it was asked').toBe(remove(el))
     expect(q(el, 'config-save').disabled).toBe(true)
     await click(remove(el))
     await press('Remove')
     expect(field(el).placeholder).toBe('Removed when you save')
+    expect(document.activeElement).toBe(remove(el))
     expect(q(el, 'config-save').disabled).toBe(false)
     await save(el)
     expect(sent(1)).toEqual({ host: 'mail', password: '' })

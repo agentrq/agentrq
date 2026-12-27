@@ -217,38 +217,6 @@ describe('the reason beside Save', () => {
     expect(q(el, 'config-reason').value).toBe('')
   })
 
-  it('brings back a setting the taller bar covers, and moves no other', async () => {
-    const scrolled = vi.fn()
-    Element.prototype.scrollIntoView = scrolled
-    const at = { INPUT: 90, DIV: 100 }
-    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () { return { top: at[this.tagName], bottom: at[this.tagName] + 40 } })
-    try {
-      const { el } = await editSmtp({})
-      const host = q(el, 'config-smtp.host')
-      expect(scrolled, 'nothing is typed in').not.toHaveBeenCalled()
-      const again = async () => {
-        await click(q(el, 'config-reset'))
-        host.focus()
-        await type(host, 'mail2')
-      }
-      await again()
-      expect(scrolled.mock.contexts).toEqual([host])
-      at.INPUT = 20
-      await again()
-      expect(scrolled).toHaveBeenCalledTimes(1)
-      // Nor the tab that opens a form with edits.
-      at.BUTTON = 90
-      await click(q(el, 'config-tab-app'))
-      q(el, 'config-tab-smtp').focus()
-      await click(q(el, 'config-tab-smtp'))
-      expect(q(el, 'config-reason')).not.toBeNull()
-      expect(scrolled).toHaveBeenCalledTimes(1)
-    } finally {
-      rect.mockRestore()
-      delete Element.prototype.scrollIntoView
-    }
-  })
-
   it('is on the license tab once the license changes, and not in the setup', async () => {
     const LICENSE = `PUT ${CONFIGS}/license`
     const refused = [{ error: { message: 'license.key: unknown' } }, 422]

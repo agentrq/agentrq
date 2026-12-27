@@ -66,7 +66,7 @@
             </button>
             <!-- One width for its two words, so the field stays as wide. -->
             <button v-if="canRemove(key)" type="button" :data-test="`config-remove-${path}.${key}`"
-              :aria-label="`${isRemoved(key) ? 'Keep' : 'Remove'} ${settingWords(key)}`" @click="isRemoved(key) ? keep(key) : askToRemove(key)"
+              :aria-label="`${isRemoved(key) ? 'Keep' : 'Remove'} ${settingWords(key)}`" @click="isRemoved(key) ? keep(key) : askToRemove(key, $event)"
               :class="isRemoved(key) ? SECONDARY_BUTTON : QUIET_DANGER_BUTTON" class="shrink-0 min-w-27">
               {{ isRemoved(key) ? 'Keep' : 'Remove' }}
             </button>
@@ -95,9 +95,9 @@
     </SettingsCategory>
 
     <!-- Out of the form: its container, and a section that is off, would confine and fade it. -->
-    <DeleteModal teleport :show="asking" :title="`Remove ${settingWords(removing)}`" confirm-label="Remove"
+    <DeleteModal ref="question" teleport :show="asking" :title="`Remove ${settingWords(removing)}`" confirm-label="Remove"
       message="It is removed when you save. Until then you can keep it."
-      @close="asking = false" @confirm="removeSecret" />
+      @close="closeRemove" @confirm="removeSecret" />
   </div>
 </template>
 
@@ -228,15 +228,26 @@ const isRemoved = (key) => props.fields[key] === ''
 // The one asked about, and whether it is: the dialog keeps its name as it closes.
 const removing = ref('')
 const asking = ref(false)
+const question = ref(null)
+let asker = null
 
-function askToRemove(key) {
+async function askToRemove(key, { currentTarget }) {
   removing.value = key
+  asker = currentTarget
   asking.value = true
+  await nextTick()
+  question.value.focus()
+}
+
+/** Closes the question, and goes back to the button that asked it. */
+function closeRemove() {
+  asking.value = false
+  asker.focus()
 }
 
 function removeSecret() {
   props.fields[removing.value] = ''
-  asking.value = false
+  closeRemove()
 }
 
 function keep(key) {
@@ -335,8 +346,8 @@ const signInUrls = inject('configSignInUrls', { value: [] })
 const defaultBaseUrl = inject('configDefaultBaseUrl', { value: '' })
 
 /**
- * What an empty field says: that a secret is set or to be removed, what leaving it
- * empty means, or, for app.baseUrl in a region, the address it stands for.
+ * What an empty field says: that a secret is set or to be removed, what leaving it empty
+ * means, or, for app.baseUrl in a region, the address it stands for.
  */
 function placeholder(key) {
   if (props.fields[key] === SECRET_MASK) return props.renamed ? '' : 'Set. Type a new value to replace it'

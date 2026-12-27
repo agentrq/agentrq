@@ -174,7 +174,7 @@ test('a saved secret never reaches the page: it is replaced or removed there, no
   expect((await other.request.put(`${url}/smtp`, { data: { value: { ...smtp.value, password: SECOND }, reason: 'QA' } })).status()).toBe(200)
   await page.getByTestId('config-smtp.host').fill('relay.example.com')
   await save()
-  await expect(page.getByTestId('config-error')).toContainText('changed meanwhile')
+  await expect(page.getByTestId('config-conflict')).toContainText('Changed meanwhile')
   await none(FIRST, SECOND)
   await open()
   await expect(password).toHaveValue('')
