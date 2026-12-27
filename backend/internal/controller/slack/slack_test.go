@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -49,6 +48,9 @@ func (s *stubSlackService) UpdateMessage(ctx context.Context, token, channelID, 
 	return nil
 }
 func (s *stubSlackService) Respond(context.Context, string, string, string) error { return nil }
+func (s *stubSlackService) DownloadFile(context.Context, string, string, int64) ([]byte, error) {
+	return nil, nil
+}
 func (s *stubSlackService) TeamOf(ctx context.Context, token string) (string, string, error) {
 	return "", "", nil
 }
@@ -485,17 +487,9 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 	mockPubSub := mock_pubsub.NewMockService(gomockCtrl)
 	mcp := &mockMCP{}
 
-	// Setup a mock HTTP test server to serve the private file download
 	fileContent := "hello from slack attachment"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-decrypted-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(fileContent))
-	}))
-	defer server.Close()
+	const fileAt = "https://files.slack.com/files-pri/T1-F1/download/test_attachment.txt"
+	files := &fakeSlack{files: map[string]string{fileAt: fileContent}}
 
 	var capturedReq entity.ReplyToTaskRequest
 	crud := &mockCRUD{
@@ -507,7 +501,7 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 
 	c := New(Params{
 		Repository: mockRepo,
-		SlackSvc:   nil,
+		SlackSvc:   files,
 		Crud:       crud,
 		MCPManager: mcp,
 		PubSub:     mockPubSub,
@@ -555,7 +549,7 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 			ID:                 "F_123",
 			Name:               "test_attachment.txt",
 			MimeType:           "text/plain",
-			URLPrivateDownload: server.URL,
+			URLPrivateDownload: fileAt,
 		},
 	}
 
@@ -579,6 +573,10 @@ func TestHandleSlackEvent_WithFiles(t *testing.T) {
 	}
 	if att.MimeType != "text/plain" {
 		t.Errorf("expected mimeType 'text/plain', got %q", att.MimeType)
+	}
+
+	if len(files.downloads) != 1 || files.downloads[0] != "test-decrypted-token "+fileAt+" 4194304" {
+		t.Errorf("downloads %q", files.downloads)
 	}
 
 	decodedBytes, err := base64.StdEncoding.DecodeString(att.Data)

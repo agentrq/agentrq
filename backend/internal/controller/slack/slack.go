@@ -14,8 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -106,6 +104,12 @@ type SlackFile struct {
 	Name               string `json:"name"`
 	MimeType           string `json:"mimetype"`
 	URLPrivateDownload string `json:"url_private_download"`
+	// A file kept outside Slack: URLPrivate is then an address of whoever
+	// added it, anywhere, and there is usually no download address.
+	Mode       string `json:"mode"`
+	IsExternal bool   `json:"is_external"`
+	URLPrivate string `json:"url_private"`
+	Permalink  string `json:"permalink"`
 }
 
 // SlackEventPayload is the subset of Slack's Events API payload we need.
@@ -688,24 +692,9 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 		return nil
 	}
 
-	// Download any attached files
-	var attachments []entity.Attachment
-	if decryptedToken != "" && len(ev.Files) > 0 {
-		for _, f := range ev.Files {
-			if f.URLPrivateDownload == "" {
-				continue
-			}
-			dataBase64, downloadErr := downloadSlackFile(ctx, decryptedToken, f.URLPrivateDownload)
-			if downloadErr != nil {
-				zlog.Warn().Err(downloadErr).Str("fileID", f.ID).Msg("[slack] failed to download attachment from Slack")
-				continue
-			}
-			attachments = append(attachments, entity.Attachment{
-				Filename: f.Name,
-				MimeType: f.MimeType,
-				Data:     dataBase64,
-			})
-		}
+	attachments, left := c.slackFiles(ctx, decryptedToken, ev.Files)
+	if len(left) > 0 {
+		text = strings.TrimSpace(text + "\n" + strings.Join(left, "\n"))
 	}
 
 	// Resolve workspace owner to use as UserID for ReplyToTask
@@ -1107,29 +1096,46 @@ func stripBotMention(text, botUserID string) string {
 	return strings.TrimSpace(strings.ReplaceAll(text, mention, ""))
 }
 
-func downloadSlackFile(ctx context.Context, token string, url string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
+// maxFileBytes is the largest file taken from Slack: what a request to the API
+// may weigh, attachments and all.
+const maxFileBytes = 4 << 20
 
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", err
+// slackFiles is a mention's files as attachments, and a line for the message
+// about each one left behind that the reader can still open.
+func (c *controller) slackFiles(ctx context.Context, token string, files []SlackFile) (attachments []entity.Attachment, left []string) {
+	leave := func(f SlackFile, why, link string) {
+		line := fmt.Sprintf("[File not downloaded: %q %s", f.Name, why)
+		if link != "" {
+			line += ": " + link
+		}
+		left = append(left, line+"]")
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("bad status code: %d", resp.StatusCode)
+	for _, f := range files {
+		if f.IsExternal || f.Mode == "external" {
+			leave(f, "is kept outside Slack", cmp.Or(f.URLPrivate, f.Permalink))
+			continue
+		}
+		if token == "" || f.URLPrivateDownload == "" {
+			continue
+		}
+		data, err := c.slack.DownloadFile(ctx, token, f.URLPrivateDownload, maxFileBytes)
+		if err != nil {
+			zlog.Warn().Err(err).Str("fileID", f.ID).Msg("[slack] failed to download attachment from Slack")
+			switch {
+			case errors.Is(err, slacksvc.ErrFileTooLarge):
+				leave(f, "is over 4 MB", f.Permalink)
+			case errors.Is(err, slacksvc.ErrNotFileHost):
+				leave(f, "has an address that is not Slack's", cmp.Or(f.Permalink, f.URLPrivate))
+			}
+			continue
+		}
+		attachments = append(attachments, entity.Attachment{
+			Filename: f.Name,
+			MimeType: f.MimeType,
+			Data:     base64.StdEncoding.EncodeToString(data),
+		})
 	}
-
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-
-	return base64.StdEncoding.EncodeToString(b), nil
+	return attachments, left
 }
 
 // isEmptyTurnEnd is a usage footer with nothing in it: how the native ACP

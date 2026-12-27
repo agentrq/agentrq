@@ -61,3 +61,7 @@
 - **Check a connect's state before spending it**: its account and workspace
   first, then `RedeemOAuthCode`, then Slack. Spent first, a stranger opening
   the link would use up the person's own.
+- **A Slack file is fetched only from `files.slack.com`**, redirects too, by the
+  Slack service (`DownloadFile`): the request carries the bot token. A remote
+  file's address is whoever added it's, so it is named in the message, never
+  fetched.

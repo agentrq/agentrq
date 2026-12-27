@@ -77,6 +77,11 @@ type Service interface {
 	// threadTS, if the message was in one.
 	Respond(ctx context.Context, responseURL, threadTS, text string) error
 
+	// DownloadFile reads a file Slack keeps, at most maxBytes of it, with the
+	// bot token. An address that is not Slack's file host, or a redirect off
+	// it, is ErrNotFileHost; a longer file ErrFileTooLarge.
+	DownloadFile(ctx context.Context, token, fileURL string, maxBytes int64) ([]byte, error)
+
 	// OAuth v2 Flow
 	ExchangeCode(ctx context.Context, code string, redirectURI string) (Installation, error)
 	// TeamOf is the team a bot token is of, as Installation has it, and that
@@ -89,6 +94,8 @@ type Service interface {
 
 type service struct {
 	cfg Config
+	// files carries the requests for files; nil is http.DefaultTransport.
+	files http.RoundTripper
 }
 
 // New returns a new Slack Service. When Slack is disabled the service
