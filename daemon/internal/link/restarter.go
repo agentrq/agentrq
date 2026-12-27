@@ -103,20 +103,29 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 	if grace <= 0 {
 		grace = HandOverGrace
 	}
-	if _, stuck := r.Supervisor.HandOver(ctx, grace); len(stuck) > 0 {
-		// An agent that would not stop is not started a second time: there is
-		// no restart, and this process brings the others back.
-		var why []error
-		note.Sessions = slices.DeleteFunc(note.Sessions, func(s restore.Session) bool {
-			err, still := stuck[s.ID]
-			if still {
-				why = append(why, fmt.Errorf("the agent in %s could not be stopped: %w", s.Dir, err))
-			}
-			return still
-		})
-		if err := restore.Write(r.StateDir, note); err != nil {
-			why = append(why, err)
+	// Not the connection's context: one that drops must not leave agents
+	// half stopped.
+	live, stuck := r.Supervisor.HandOver(context.WithoutCancel(ctx), grace)
+
+	// Only what was stopped to be started again stays in the note: not one
+	// somebody asked to stop, and not one that would not go, which started
+	// again would be two in one folder.
+	back := map[uint64]bool{}
+	var why []error
+	for _, sess := range live {
+		back[sess.ID] = sess.HandedOver()
+		if err, still := stuck[sess.ID]; still {
+			why = append(why, fmt.Errorf("the agent in %s could not be stopped: %w", sess.Dir, err))
 		}
+	}
+	written := len(note.Sessions)
+	note.Sessions = slices.DeleteFunc(note.Sessions, func(s restore.Session) bool { return !back[s.ID] })
+	if len(note.Sessions) != written {
+		if err := restore.Write(r.StateDir, note); err != nil {
+			r.Log.Warn("could not rewrite the note of the sessions to start again", "error", err)
+		}
+	}
+	if len(stuck) > 0 {
 		return errors.Join(ErrNotRestarted, errors.Join(why...))
 	}
 

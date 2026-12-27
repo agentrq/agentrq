@@ -754,7 +754,8 @@ func TestStop_AnAnswerNobodyCanReadIsNotAStop(t *testing.T) {
 	defer cancel()
 	_, err := l.Stop(ctx, StopRequest{UserID: "user-1", WorkspaceID: workspace1})
 	wantRefusal(t, err, entity.ErrLaunchUnreachable, machinectrl.ErrStopUnanswered.Error())
-	if len(crud.killed) != 0 {
+	// The kill was sent: it is counted as one.
+	if len(crud.killed) != 1 {
 		t.Errorf("counted %+v", crud.killed)
 	}
 }

@@ -545,13 +545,14 @@ func (l *Launcher) Stop(ctx context.Context, rq StopRequest) (*entity.SessionVie
 func (l *Launcher) stopSession(ctx context.Context, userID string, session *entity.SessionView) error {
 	machineID := monoflake.IDFromBase62(session.MachineID).Int64()
 	l.Crud.RecordStopAsked(ctx, userID, session.ID)
-	if err := machinectrl.Stop(ctx, l.Machines, machineID, session.ID); err != nil {
+	err := machinectrl.Stop(ctx, l.Machines, machineID, session.ID)
+	// Unanswered, the kill was sent all the same and may well have worked.
+	unanswered := errors.Is(err, machinectrl.ErrStopUnanswered)
+	if err != nil && !unanswered {
 		var still *machinectrl.StillRunningError
 		switch {
 		case errors.As(err, &still):
 			return entity.NewLaunchError(entity.ErrLaunchStillRunning, still.Error())
-		case errors.Is(err, machinectrl.ErrStopUnanswered):
-			return entity.NewLaunchError(entity.ErrLaunchUnreachable, err.Error())
 		case errors.Is(err, machinectrl.ErrNoConnections):
 			return entity.NewLaunchError(entity.ErrLaunchUnavailable,
 				"machine connections are not available on this server")
@@ -561,8 +562,12 @@ func (l *Launcher) stopSession(ctx context.Context, userID string, session *enti
 		return entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
 	}
 
-	auditedFor(ctx, audit.MachineTerminalStop, userID).Str("workspace_id", session.WorkspaceID).Str("machine_id", session.MachineID).
-		Str("session_id", session.ID).Msg("terminal stopped")
+	line := auditedFor(ctx, audit.MachineTerminalStop, userID).Str("workspace_id", session.WorkspaceID).Str("machine_id", session.MachineID).
+		Str("session_id", session.ID)
+	if unanswered {
+		line = line.Bool("confirmed", false)
+	}
+	line.Msg("terminal stopped")
 	// Counted only when it did not fail, as the web's stop is.
 	l.Crud.RecordSessionKill(ctx, entity.RecordSessionKillRequest{
 		UserID:      userID,
@@ -570,6 +575,9 @@ func (l *Launcher) stopSession(ctx context.Context, userID string, session *enti
 		SessionID:   session.ID,
 		Kind:        session.Kind,
 	})
+	if unanswered {
+		return entity.NewLaunchError(entity.ErrLaunchUnreachable, err.Error())
+	}
 	return nil
 }
 

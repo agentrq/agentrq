@@ -122,6 +122,10 @@ type Session struct {
 	// cancelPrepare stops a fork's folder being made, for a kill that
 	// arrives meanwhile.
 	cancelPrepare context.CancelFunc
+	// spawning is the program being started: a stop from then on may be too
+	// late to prevent it. settled closes once Start has returned.
+	spawning bool
+	settled  chan struct{}
 	// stopAsked marks a session somebody asked to stop: its end counts as a
 	// kill. It is not one until the program has ended.
 	stopAsked bool
@@ -417,13 +421,14 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	sess := &Session{
 		ID: req.ID, Kind: req.Kind, Dir: req.Dir,
 		Params: req.Params, Cols: req.Cols, Rows: req.Rows,
-		state: StateStarting, ended: make(chan struct{}),
+		state: StateStarting, ended: make(chan struct{}), settled: make(chan struct{}),
 		progress: req.Progress, cancelPrepare: cancelPrepare,
 	}
 	s.sessions[req.ID] = sess
 	s.profiles[req.ID] = profile
 	delete(s.returning, req.ID)
 	s.mu.Unlock()
+	defer close(sess.settled)
 	// A login waits on a person's code; one left behind, by a closed tab, is
 	// stopped once no sign-in page would still take its code.
 	if req.Kind == KindACPLogin {
@@ -583,6 +588,14 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	// npx may be on the login shell's PATH only: it is looked up there.
 	// The kept key last, so it wins over one the daemon was started with.
 	env := append(gitEnv(), keyEnv...)
+	sess.mu.Lock()
+	stopped := sess.state == StateKilled
+	sess.spawning = !stopped
+	sess.mu.Unlock()
+	if stopped {
+		release()
+		return nil, ErrStoppedWhileStarting
+	}
 	tty, err := s.start(context.WithoutCancel(ctx), pty.Spec{
 		Argv: slices.Concat([]string{commandIn(env, argv[0])}, argv[1:]),
 		Dir:  req.Dir,
@@ -719,20 +732,35 @@ func (s *Supervisor) kill(id uint64, grace time.Duration) error {
 		return nil // already gone; killing it again is not an error
 	}
 	tty := sess.tty
+	sess.stopAsked = true
 	if tty == nil {
 		// No program yet: [Supervisor.Start] sees this and keeps none.
 		sess.state = StateKilled
-	} else {
-		sess.stopAsked = true
 	}
-	cancelPrepare := sess.cancelPrepare
+	cancelPrepare, spawning := sess.cancelPrepare, sess.spawning
 	sess.mu.Unlock()
 
 	if cancelPrepare != nil {
 		cancelPrepare()
 	}
+	if tty == nil && !spawning {
+		return nil // and none will be started
+	}
 	if tty == nil {
-		return nil
+		// One being spawned may still appear, and not go: the answer waits
+		// for what Start makes of it.
+		select {
+		case <-sess.settled:
+		case <-time.After(grace):
+			return fmt.Errorf("%w: it is still starting", ErrStillRunning)
+		}
+		sess.mu.RLock()
+		tty, state := sess.tty, sess.state
+		sess.mu.RUnlock()
+		if tty == nil || state.Terminal() {
+			return nil
+		}
+		return s.kill(id, grace)
 	}
 
 	asked := tty.Terminate(false)
@@ -919,21 +947,24 @@ func (s *Supervisor) StopAll(ctx context.Context, wait time.Duration) []uint64 {
 // the map so the same ids can be started again.
 //
 // A login is stopped too, but it is not coming back: its end is reported as
-// any other's, or the dialog waiting on it is never told.
+// any other's, or the dialog waiting on it is never told. Nor is one somebody
+// had already asked to stop.
 //
 // A session that could not be stopped is answered with why, keeps its row and
 // its terminal, and must not be started again.
 func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) ([]*Session, map[uint64]error) {
 	live := s.Live()
 	s.mu.Lock()
+	asked := make(map[uint64]bool, len(live))
 	for _, sess := range live {
-		if sess.Kind == KindACPLogin {
-			continue
-		}
 		sess.mu.Lock()
-		sess.handedOver = true
+		asked[sess.ID] = sess.stopAsked
+		back := sess.Kind != KindACPLogin && !sess.stopAsked
+		sess.handedOver = back
 		sess.mu.Unlock()
-		s.returning[sess.ID] = s.profiles[sess.ID]
+		if back {
+			s.returning[sess.ID] = s.profiles[sess.ID]
+		}
 	}
 	s.mu.Unlock()
 
@@ -953,7 +984,9 @@ func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) ([]*Sessi
 		}
 		if err, still := failed[sess.ID]; still {
 			sess.mu.Lock()
-			sess.handedOver = false
+			// The hand-over's own stop is no person's: a later end is
+			// reported as what it was.
+			sess.handedOver, sess.stopAsked = false, asked[sess.ID]
 			sess.mu.Unlock()
 			delete(s.returning, sess.ID)
 			stuck[sess.ID] = err

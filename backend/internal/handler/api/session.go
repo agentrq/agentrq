@@ -182,7 +182,11 @@ func (h *handler) killSession() fiber.Handler {
 
 		machineID := monoflake.IDFromBase62(rs.Session.MachineID).Int64()
 		h.crud.KeepStopped(ctx, userID, rs.Session)
-		if err := machinectrl.Stop(ctx, h.machineRegistry, machineID, rs.Session.ID); err != nil {
+		err = machinectrl.Stop(ctx, h.machineRegistry, machineID, rs.Session.ID)
+		// Unanswered, the kill was sent all the same and may well have
+		// worked: counted and audited as sent, and answered as unconfirmed.
+		unanswered := errors.Is(err, machinectrl.ErrStopUnanswered)
+		if err != nil && !unanswered {
 			status, msg := http.StatusBadGateway, err.Error()
 			var still *machinectrl.StillRunningError
 			switch {
@@ -208,8 +212,16 @@ func (h *handler) killSession() fiber.Handler {
 		})
 		// The same line as a stop asked through CoreMCP, which goes through
 		// agentlaunch and writes its own: one line for each stop.
-		auditOK(c, audit.MachineTerminalStop).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
-			Str("machine_id", rs.Session.MachineID).Msg("terminal stopped")
+		line := auditOK(c, audit.MachineTerminalStop).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
+			Str("machine_id", rs.Session.MachineID)
+		if unanswered {
+			line = line.Bool("confirmed", false)
+		}
+		line.Msg("terminal stopped")
+		if unanswered {
+			c.Status(http.StatusBadGateway)
+			return c.Send(mapper.FromMessageToHTTPResponse(err.Error(), http.StatusBadGateway))
+		}
 		c.Status(http.StatusAccepted)
 		return nil
 	}

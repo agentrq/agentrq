@@ -109,22 +109,64 @@ func TestAProgramThatSurvivesAKillIsReported(t *testing.T) {
 	}
 }
 
-func TestAStopWhileTheProgramIsSpawnedStopsIt(t *testing.T) {
-	tty := newFakePTY()
+// spawning starts a session that is stopped while its program is spawned.
+func spawning(t *testing.T, tty *fakePTY) (*Supervisor, error, error) {
+	t.Helper()
 	var s *Supervisor
+	killed := make(chan error, 1)
 	s = New(func(context.Context, pty.Spec) (pty.Session, error) {
-		if err := s.Kill(1); err != nil {
-			t.Error(err)
+		go func() { killed <- s.Kill(1) }()
+		sess, _ := s.Get(1)
+		for state, _, _ := sess.State(); state != StateKilled; state, _, _ = sess.State() {
+			time.Sleep(time.Millisecond)
 		}
 		return tty, nil
 	}, 4, 4)
+	s.killGrace = 200 * time.Millisecond
 	_, err := s.Start(t.Context(), "", Request{ID: 1, Kind: KindClaudeCode, Dir: t.TempDir(),
 		Params: Params{Workspace: "w", ServerName: "agentrq-w"}, MCPURL: "https://mcp.example.com/?token=t"})
-	if !errors.Is(err, ErrStoppedWhileStarting) {
-		t.Fatalf("Start = %v", err)
+	return s, err, <-killed
+}
+
+func TestAStopWhileTheProgramIsSpawnedStopsIt(t *testing.T) {
+	tty := newFakePTY()
+	s, err, killErr := spawning(t, tty)
+	if !errors.Is(err, ErrStoppedWhileStarting) || killErr != nil {
+		t.Fatalf("Start = %v, Kill = %v", err, killErr)
 	}
 	if _, closed := tty.sent(); !closed || s.Count() != 0 {
 		t.Errorf("closed = %v, sessions = %d", closed, s.Count())
+	}
+}
+
+func TestAStopWhileSpawningIsNotAnsweredForAProgramThatStays(t *testing.T) {
+	tty := newFakePTY()
+	tty.refused = syscall.EACCES
+	s, err, killErr := spawning(t, tty)
+	if err != nil || !errors.Is(killErr, ErrStillRunning) {
+		t.Fatalf("Start = %v, Kill = %v", err, killErr)
+	}
+	if got := s.Running(""); !slices.Equal(got, []uint64{1}) {
+		t.Errorf("Running = %v, want it listed", got)
+	}
+}
+
+// One somebody asked to stop is not handed over, and one the hand-over could
+// not stop is not then counted as stopped by a person.
+func TestAHandOverKeepsWhoAskedForTheStop(t *testing.T) {
+	s, sess, tty := oneSession(t, func(f *fakePTY) { f.refused = syscall.EACCES })
+	_, _ = s.HandOver(t.Context(), 40*time.Millisecond)
+	tty.exit(3, nil)
+	<-sess.Ended()
+	if state, code, _ := sess.State(); state != StateExited || code != 3 {
+		t.Errorf("state = %s %d, want its own exit", state, code)
+	}
+
+	s, sess, _ = oneSession(t, func(f *fakePTY) { f.refused = syscall.EACCES })
+	_ = s.Kill(1)
+	live, _ := s.HandOver(t.Context(), 40*time.Millisecond)
+	if len(live) != 1 || sess.HandedOver() {
+		t.Errorf("live = %v, handed over = %v: asked to stop, it must not come back", live, sess.HandedOver())
 	}
 }
 
