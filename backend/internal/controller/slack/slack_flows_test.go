@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -76,6 +75,26 @@ type fakeSlack struct {
 
 	responds   []string
 	respondErr error
+
+	downloads []string
+	// files and fileErrs answer DownloadFile by address.
+	files    map[string]string
+	fileErrs map[string]error
+	// stuck are the addresses whose download lasts until its time runs out.
+	stuck map[string]bool
+}
+
+func (f *fakeSlack) DownloadFile(ctx context.Context, token, fileURL string, maxBytes int64) ([]byte, error) {
+	if f.stuck[fileURL] {
+		<-ctx.Done()
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.downloads = append(f.downloads, fmt.Sprintf("%s %s %d", token, fileURL, maxBytes))
+	return []byte(f.files[fileURL]), f.fileErrs[fileURL]
 }
 
 func (f *fakeSlack) Respond(_ context.Context, responseURL, threadTS, text string) error {
@@ -996,12 +1015,8 @@ func TestHandleSlackEventIgnoresAnEmptyMention(t *testing.T) {
 }
 
 func TestHandleSlackEventRepliesWithoutAttachmentsItCannotFetch(t *testing.T) {
-	missing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "gone", http.StatusNotFound)
-	}))
-	defer missing.Close()
-
 	f := newFlowFixture(t)
+	f.slack.fileErrs = map[string]error{"https://files.slack.com/gone": errors.New("status 404")}
 	var got entity.ReplyToTaskRequest
 	f.crud.replyToTaskFunc = func(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
 		got = req
@@ -1013,15 +1028,17 @@ func TestHandleSlackEventRepliesWithoutAttachmentsItCannotFetch(t *testing.T) {
 
 	err := f.controller().HandleSlackEvent(context.Background(), mention("see files", "1.1",
 		SlackFile{ID: "F0", Name: "inline.txt"}, // no download URL
-		SlackFile{ID: "F1", Name: "gone.txt", URLPrivateDownload: missing.URL},
+		SlackFile{ID: "F1", Name: "gone.txt", URLPrivateDownload: "https://files.slack.com/gone"},
 	))
 	if err != nil {
 		t.Fatalf("HandleSlackEvent: %v", err)
 	}
-	if got.Text != "see files" || len(got.Attachments) != 0 || got.SlackUser != "U_USER" || got.UserID != monoflake.ID(100).String() {
+	const said = "see files\n[File not downloaded: \"inline.txt\" could not be downloaded]" +
+		"\n[File not downloaded: \"gone.txt\" could not be downloaded]"
+	if got.Text != said || len(got.Attachments) != 0 || got.SlackUser != "U_USER" || got.UserID != monoflake.ID(100).String() {
 		t.Errorf("reply = %+v", got)
 	}
-	want := "[Reply to task " + monoflake.ID(9).String() + "] see files"
+	want := "[Reply to task " + monoflake.ID(9).String() + "] " + said
 	if f.mcp.pushed != want {
 		t.Errorf("pushed %q, want %q", f.mcp.pushed, want)
 	}
@@ -1046,12 +1063,8 @@ func TestHandleSlackEventTellsTheAgentItReopenedTheTask(t *testing.T) {
 }
 
 func TestHandleSlackEventTellsTheAgentAboutTheFilesItSaved(t *testing.T) {
-	files := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("png"))
-	}))
-	defer files.Close()
-
 	f := newFlowFixture(t)
+	f.slack.files = map[string]string{"https://files.slack.com/shot": "png"}
 	ids := mock_idgen.NewMockService(gomock.NewController(t))
 	ids.EXPECT().NextID().Return(int64(62))
 	store, err := storage.NewNestedPublic(t.TempDir(), "https://agentrq.example/storage/artifacts")
@@ -1067,7 +1080,7 @@ func TestHandleSlackEventTellsTheAgentAboutTheFilesItSaved(t *testing.T) {
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
 
 	err = f.controller().HandleSlackEvent(context.Background(), mention("see the shot", "1.1",
-		SlackFile{ID: "F1", Name: "shot.png", MimeType: "image/png", URLPrivateDownload: files.URL}))
+		SlackFile{ID: "F1", Name: "shot.png", MimeType: "image/png", URLPrivateDownload: "https://files.slack.com/shot"}))
 	if err != nil {
 		t.Fatalf("HandleSlackEvent: %v", err)
 	}
@@ -1099,7 +1112,7 @@ func TestHandleSlackEventSkipsDownloadsWithAnUndecryptableToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HandleSlackEvent: %v", err)
 	}
-	if got.Text != "hello" || len(got.Attachments) != 0 {
+	if got.Text != "hello\n[File not downloaded: \"a.txt\" could not be downloaded]" || len(got.Attachments) != 0 {
 		t.Errorf("reply = %+v", got)
 	}
 }
@@ -1794,41 +1807,6 @@ func TestOnMessageUpdatedClosesTheButtons(t *testing.T) {
 }
 
 // ─── helpers ───────────────────────────────────────────────────────────────────
-
-func TestDownloadSlackFileFailures(t *testing.T) {
-	t.Run("bad url", func(t *testing.T) {
-		if _, err := downloadSlackFile(context.Background(), "tok", "://nope"); err == nil {
-			t.Fatal("expected an error")
-		}
-	})
-	t.Run("unreachable", func(t *testing.T) {
-		srv := httptest.NewServer(http.NotFoundHandler())
-		srv.Close()
-		if _, err := downloadSlackFile(context.Background(), "tok", srv.URL); err == nil {
-			t.Fatal("expected an error")
-		}
-	})
-	t.Run("not ok", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusForbidden)
-		}))
-		defer srv.Close()
-		if _, err := downloadSlackFile(context.Background(), "tok", srv.URL); err == nil || !strings.Contains(err.Error(), "403") {
-			t.Fatalf("err = %v, want the status", err)
-		}
-	})
-	t.Run("cut short", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Length", "100")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("short"))
-		}))
-		defer srv.Close()
-		if _, err := downloadSlackFile(context.Background(), "tok", srv.URL); err == nil {
-			t.Fatal("expected a read error")
-		}
-	})
-}
 
 func TestPermissionMetadataThatCannotBeRead(t *testing.T) {
 	for name, meta := range map[string]any{
