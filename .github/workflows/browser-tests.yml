@@ -78,6 +78,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test the script that takes the tokens out
+        run: python3 -m unittest discover -s .github/scripts -p 'qa_artifacts_test.py'
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -117,11 +120,8 @@ jobs:
             echo "$name=$value" >> "$GITHUB_ENV"
           done
 
-      # A failed test is tried once more, to tell a flaky one from a broken
-      # one. Either fails the run: the second try gets a new workspace, which
-      # can hide a real fault. The run ends itself after 20 minutes, so that one
-      # with many hanging tests still leaves its files: a job over its own limit
-      # is cancelled and keeps nothing.
+      # A second try tells a flaky test from a broken one; both are red. The run
+      # ends itself in time to keep its files, as a cancelled job keeps none.
       - name: Run the browser tests
         run: npx playwright test --reporter=list,github --retries=1 --fail-on-flaky-tests --global-timeout=1200000
         working-directory: qa
@@ -134,9 +134,7 @@ jobs:
       - name: Take the tokens out of what the failed tests left
         id: clean
         if: failure()
-        run: |
-          python3 -m unittest discover -s .github/scripts -p 'qa_artifacts_test.py'
-          python3 .github/scripts/qa_artifacts.py qa/test-results "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/failed"
+        run: python3 .github/scripts/qa_artifacts.py qa/test-results "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/failed"
 
       - name: Keep the screenshots, traces and the server's log
         if: failure() && steps.clean.outcome == 'success'

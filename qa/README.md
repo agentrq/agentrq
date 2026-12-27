@@ -45,6 +45,8 @@ push to `main` that touches the web app, the server or these tests.
   the tokens out first. A test whose page showed a token has no pictures; its
   trace still shows the page. The script knows a token by its name or its form:
   add a new kind of token there, with a test.
+- The job's log hides only the tokens the run makes for itself. An error that
+  prints a value may show another one; it opens nothing once the run is over.
 
 ## Add-ons' specs
 

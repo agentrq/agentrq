@@ -7,12 +7,8 @@ log) to a folder that anyone may read, without the tokens in it.
 
     python3 qa_artifacts.py <test-results> <server.log> <out>
 
-A trace holds every request, cookie and page of its test. The tokens are found
-first, by the names they go under and by their form, and then taken out
-wherever they stand. A picture cannot be searched: a test whose page showed a
-token as text loses its pictures, and keeps the trace's snapshots of the page.
-What was written is searched again at the end, and one token left in it fails
-the run with nothing to upload. A new kind of token must be added to FORMS.
+A token is known by its name or its form: add a new kind to FORMS. A picture
+cannot be searched, so a test whose page showed a token loses its pictures.
 """
 
 import io
@@ -23,7 +19,7 @@ import shutil
 import sys
 import zipfile
 from pathlib import Path
-from urllib.parse import quote, unquote_to_bytes
+from urllib.parse import quote, quote_plus, unquote_to_bytes
 
 GONE = b"[removed]"
 # What the run made up for itself, given to it in the environment.
@@ -32,16 +28,19 @@ RUN_SECRETS = ("QA_ROOT_TOKEN", "AGENTRQ_AUTH_JWT_SECRET", "AGENTRQ_SECRETS_ENCR
 VALUE = rb"[\w.~+/=%-]{8,}"
 NAMED = rb"[\w.-]*(?:token|secret|password|signature|ticket|(?:api|license|encryption|private|access)[_-]?key)"
 FORMS = [
-    # ?agentrq_hook_token=... and what a sign-in hands over in a link.
-    re.compile(rb"(?i)(?:[?&]|\\u0026|&amp;|%3F|%26)(?:" + NAMED + rb"|code|state|sig)(?:=|%3D)([^&\"'`\\\s<>]{8,})"),
+    # ?agentrq_hook_token=... in a link or a form, and what a sign-in hands over there.
+    re.compile(rb"(?i)(?:^|[?&\"]|\\u0026|&amp;|%3F|%26)(?:" + NAMED + rb"|code|state|sig)(?:=|%3D)([^&\"'`\\\s<>]{8,})"),
     re.compile(rb"(?i)\bBearer\s+(" + VALUE + rb")"),
     re.compile(rb"(eyJ[\w-]{8,}\.[\w-]+\.[\w-]+)"),
     re.compile(rb"(-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----)", re.S),
     # A machine's enrolment code, in the server's alphabet for it (controller/machine/credentials.go).
     re.compile(rb"(?<![\w+-])([2-9A-HJKMNP-TV-Z]{4}-[2-9A-HJKMNP-TV-Z]{4})(?![\w-])"),
 ]
-# "webhookSecret":"...", also inside a string of JSON, where the quotes are escaped.
-JSON_VALUE = re.compile(rb'(?i)(\\*)"' + NAMED + rb'\1"\s*:\s*\1"((?:(?!\1")[^\s]){8,2000})\1"')
+# "webhookSecret":"...", then the same inside a string of JSON, where the quotes are escaped.
+JSON_VALUES = [
+    re.compile(rb'(?i)"(?P<name>' + NAMED + rb')"\s*:\s*"(?P<value>(?:[^"\\]|\\.){8,2000})"'),
+    re.compile(rb'(?i)(\\+)"(?P<name>' + NAMED + rb')\1"\s*:\s*\1"(?P<value>(?:(?!(?<!\\)\1").){8,2000})(?<!\\)\1"'),
+]
 HEADER = re.compile(rb'(?i)"name":"(cookie|set-cookie|authorization|proxy-authorization|mcp-session-id|x-[\w-]*(?:token|key))","value":"((?:[^"\\]|\\.)*)"')
 COOKIE = re.compile(rb"(?:^|;\s*)[^=;\s]+=([^;]{8,})")
 FIELD = re.compile(r"(?i)token|secret|password|key")
@@ -58,7 +57,11 @@ def is_secret(value):
 
 def secrets_in(data):
     """The tokens that stand in data."""
-    found = {m for form in FORMS for m in form.findall(data)} | {value for _, value in JSON_VALUE.findall(data)}
+    found = {m for form in FORMS for m in form.findall(data)}
+    for m in (m for form in JSON_VALUES for m in form.finditer(data)):
+        # Only a person's password or secret has spaces; elsewhere it is a sentence.
+        if not re.search(rb"\s", m["value"]) or m["name"].lower().endswith((b"password", b"secret")):
+            found.add(m["value"])
     for name, value in HEADER.findall(data):
         if name.lower() == b"cookie":
             found.update(COOKIE.findall(value))
@@ -69,11 +72,30 @@ def secrets_in(data):
             found.update(re.findall(VALUE, value))
     for page in snapshots(data):
         found.update(v.encode() for v in secret_fields(page))
-    # A token may be written encoded in a link and plain elsewhere, or end before a bracket of the text around it.
-    found = {f for f in found if is_secret(f)}
-    found |= {m[0] for f in found if (m := re.match(VALUE, f))}
-    found |= {unquote_to_bytes(f) for f in found} | {quote(f, safe="").encode() for f in found if len(f) < 2000}
-    return {f for f in found if is_secret(f)}
+    # A bracket of the text around a link may stand at a token's end.
+    found |= {m[0] for f in found if is_secret(f) and (m := re.match(VALUE, f))}
+    return {w for f in found if is_secret(f) for w in written(f) if is_secret(w)}
+
+
+def unescaped(value):
+    try:
+        return json.loads(b'"' + value + b'"').encode()
+    except ValueError:
+        return value
+
+
+def escaped(value):
+    return json.dumps(value.decode(errors="replace"), ensure_ascii=False)[1:-1].encode()
+
+
+def written(secret):
+    """The ways a secret may be written: plain, encoded in a link or a form, and escaped in JSON, once or twice."""
+    plain = {secret, unescaped(secret), unescaped(unescaped(secret)), unquote_to_bytes(secret)}
+    ways = plain | {encode(p, safe="").encode() for p in plain for encode in (quote, quote_plus)}
+    ways |= {escaped(w) for w in ways}
+    ways |= {escaped(w) for w in ways}
+    # The server's JSON writes these three as codes.
+    return ways | {w.replace(b"&", b"\\u0026").replace(b"<", b"\\u003c").replace(b">", b"\\u003e") for w in ways}
 
 
 def places(secret):
