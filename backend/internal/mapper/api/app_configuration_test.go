@@ -30,6 +30,21 @@ func TestAppConfigurationViews(t *testing.T) {
 	}
 }
 
+// An add-on's block names the setting of its own license key, and says that
+// the server's license covers the add-on only when it does.
+func TestTheLicenseSettingOfAnAddOnIsNamed(t *testing.T) {
+	for want, licensed := range map[string]bool{
+		`{"key":"notes","value":{},"addon":{"name":"notes","licenseField":"licenseKey","serverLicensed":true}}`: true,
+		`{"key":"notes","value":{},"addon":{"name":"notes","licenseField":"licenseKey"}}`:                       false,
+	} {
+		got := string(FromAppConfigurationEntityToHTTPResponse(&entity.AppConfiguration{Key: "notes", Value: json.RawMessage(`{}`),
+			AddOn: &entity.AppConfigurationAddOn{Name: "notes", LicenseField: "licenseKey", ServerLicensed: licensed}}))
+		if got != want {
+			t.Errorf("sent %s, want %s", got, want)
+		}
+	}
+}
+
 func TestAppConfigurationEnvIsSentOnlyWhereSet(t *testing.T) {
 	got := string(FromAppConfigurationEntityToHTTPResponse(&entity.AppConfiguration{Key: "regions", Value: json.RawMessage(`{}`), Env: map[string]any{"current": "us"}}))
 	if want := `{"key":"regions","value":{},"env":{"current":"us"}}`; got != want {
