@@ -159,7 +159,7 @@ func openMigratedDatabase(c config.Service) (dbconn.DBConn, error) {
 	}
 	// The migration runs the add-ons' AccountIDReset hooks.
 	base.SetHooks(migrationHooks(addon.Registered()))
-	if err := withMigrationLock(db.Conn(context.Background()), migrateSchema); err != nil {
+	if err := migrateDatabase(db.Conn(context.Background())); err != nil {
 		db.Close(context.Background())
 		return nil, fmt.Errorf("migrate db: %w", err)
 	}

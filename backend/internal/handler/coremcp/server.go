@@ -298,7 +298,7 @@ type ListTasksParams struct {
 	Status               string `json:"status,omitempty" jsonschema:"Only tasks with this status."`
 	CreatedBy            string `json:"createdBy,omitempty" jsonschema:"Only tasks created by 'human' or 'agent'."`
 	CreatedByWorkspaceID string `json:"createdByWorkspaceId,omitempty" jsonschema:"Only tasks delegated by this workspace (base62) through this tool's create."`
-	AwaitingReply        bool   `json:"awaitingReply,omitempty" jsonschema:"true keeps only the tasks awaiting a reply: a question or permission request still pending, or an agent's last message ending in a question mark."`
+	AwaitingReply        bool   `json:"awaitingReply,omitempty" jsonschema:"true keeps only the tasks awaiting a reply: a question or permission request waiting on an open task, or an agent's last message ending in a question mark."`
 	Limit                int    `json:"limit,omitempty" jsonschema:"Maximum number of tasks to return, default 5, capped at 50"`
 	Offset               int    `json:"offset,omitempty" jsonschema:"Number of tasks to skip"`
 	IncludeBody          bool   `json:"includeBody,omitempty" jsonschema:"true answers each task whole, its body included; left out, a summary of where each task stands."`
@@ -309,7 +309,7 @@ type ListAllTasksParams struct {
 	Status               string `json:"status,omitempty" jsonschema:"Only tasks with this status."`
 	CreatedBy            string `json:"createdBy,omitempty" jsonschema:"Only tasks created by 'human' or 'agent'."`
 	CreatedByWorkspaceID string `json:"createdByWorkspaceId,omitempty" jsonschema:"Only tasks delegated by this workspace (base62) through this tool's create."`
-	AwaitingReply        bool   `json:"awaitingReply,omitempty" jsonschema:"true keeps only the tasks awaiting a reply: a question or permission request still pending, or an agent's last message ending in a question mark."`
+	AwaitingReply        bool   `json:"awaitingReply,omitempty" jsonschema:"true keeps only the tasks awaiting a reply: a question or permission request waiting on an open task, or an agent's last message ending in a question mark."`
 	Limit                int    `json:"limit,omitempty" jsonschema:"Maximum number of tasks to return, default 5, capped at 50"`
 	Offset               int    `json:"offset,omitempty" jsonschema:"Number of tasks to skip"`
 	IncludeBody          bool   `json:"includeBody,omitempty" jsonschema:"true answers each task whole, its body included; left out, a summary of where each task stands."`
@@ -708,7 +708,9 @@ func (s *WorkspaceServer) handleListTasks(ctx context.Context, req *mcp.CallTool
 		limit = 50
 	}
 
+	asOf := time.Now()
 	res, err := s.crud.ListTasks(ctx, entity.ListTasksRequest{
+		AsOf:                 asOf,
 		UserID:               userID,
 		WorkspaceID:          parseID(args.WorkspaceID),
 		Search:               args.Filter,
@@ -724,7 +726,7 @@ func (s *WorkspaceServer) handleListTasks(ctx context.Context, req *mcp.CallTool
 		return errorResponse(err), nil, nil
 	}
 
-	return taskList(args.IncludeBody, res), nil, nil
+	return taskList(args.IncludeBody, res, asOf), nil, nil
 }
 
 func (s *WorkspaceServer) handleListAllTasks(ctx context.Context, req *mcp.CallToolRequest, args ListAllTasksParams) (*mcp.CallToolResult, any, error) {
@@ -744,7 +746,9 @@ func (s *WorkspaceServer) handleListAllTasks(ctx context.Context, req *mcp.CallT
 		limit = 50
 	}
 
+	asOf := time.Now()
 	res, err := s.crud.ListTasks(ctx, entity.ListTasksRequest{
+		AsOf:                 asOf,
 		UserID:               userID,
 		Search:               args.Filter,
 		CreatedByWorkspaceID: parseID(args.CreatedByWorkspaceID),
@@ -760,7 +764,7 @@ func (s *WorkspaceServer) handleListAllTasks(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 
-	return taskList(args.IncludeBody, res), nil, nil
+	return taskList(args.IncludeBody, res, asOf), nil, nil
 }
 
 func (s *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallToolRequest, args CreateTaskParams) (*mcp.CallToolResult, any, error) {
@@ -817,7 +821,7 @@ func (s *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolRe
 	if !args.IncludeToolCalls {
 		res.Task.ToolCalls = nil
 	}
-	state := replyState(res.Task.Messages)
+	state := replyState(res.Task, time.Now())
 	res.Task.Messages = withoutCards(messagesAfter(res.Task.Messages, since))
 
 	return textResponse(string(apiMapper.FromGetTaskResponseEntityToMCPResponse(res, state))), nil, nil

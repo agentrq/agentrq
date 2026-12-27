@@ -638,6 +638,9 @@ type (
 		// reads: the pending requests and the conversation's newest message.
 		AwaitingReply        bool
 		PreloadReplyMessages bool
+		// AsOf is when the deadlines of the tasks' questions are judged, by
+		// the filters and by whoever reads the answer; zero is now.
+		AsOf time.Time
 		// PreloadAgents names each task's latest agent, as Task.Agent.
 		PreloadAgents bool
 	}
