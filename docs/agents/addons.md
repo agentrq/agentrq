@@ -233,6 +233,9 @@ are in agentrq-pro.
 - **A session on another account than its person's is asked of `Authn.WorksOn`
   at every request and on every open connection.** No answer is a 503, never a
   turn to the person's own account. Root never switches.
+- **Going back to a release without this is not safe once somebody has
+  switched**: it renews their session as their own account, under a page that
+  still shows the other.
 - **Its tokens have an audience of their own** (`audienceFor`), so a server that
   does not know `acc` refuses them instead of serving the person's own.
 - **A page names the account it was loaded for** (`X-AgentRQ-Page-Account`, or
