@@ -20,6 +20,8 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -183,36 +185,49 @@ type away struct {
 	s     *Server
 	other *Server // on the same database; nil for one server
 	n     *native
+	owner int64
 	task  model.Task
 	path  string // of the task
 	asks  string
 	asked model.Message // none for a request that a rule allows
 }
 
-const awayOwner, awayWorkspace, elsewhere = int64(5), int64(3001), int64(3002)
+const awayWorkspace, elsewhere = int64(3001), int64(3002)
 
 func newAway(t *testing.T, onPostgres bool, servers int, asks string, rules ...string) *away {
+	t.Helper()
+	return newAwayOf(t, addon.RootAccountID, onPostgres, servers, asks, rules...)
+}
+
+// newAwayOf is newAway in a workspace of owner's.
+func newAwayOf(t *testing.T, owner int64, onPostgres bool, servers int, asks string, rules ...string) *away {
 	t.Helper()
 	db := map[string]string{"sqlite": "dsn: file:" + filepath.Join(t.TempDir(), "shared.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"}
 	if onPostgres {
 		db = map[string]string{"postgres": "enabled: true\ndsn: " + (&Server{t: t}).newPostgres()}
 	}
-	s := Start(t, Options{Config: db})
-	s.AddUser(1, "root")
-	s.AddUser(awayOwner, "owner")
-	s.AddWorkspace(awayWorkspace, awayOwner, "mine")
-	s.AddWorkspace(elsewhere, awayOwner, "other")
+	o := Options{Config: db}
+	if owner != addon.RootAccountID {
+		o.AddOns = []addon.AddOn{addontest.AccountsAddOn(), addontest.SignInAddOn()}
+	}
+	s := Start(t, o)
+	s.AddUser(addon.RootAccountID, "root")
+	if owner != addon.RootAccountID {
+		s.AddUser(owner, "owner")
+	}
+	s.AddWorkspace(awayWorkspace, owner, "mine")
+	s.AddWorkspace(elsewhere, owner, "other")
 	if len(rules) > 0 {
 		list, _ := json.Marshal(rules)
 		s.must(s.DB().Model(&model.Workspace{}).Where("id = ?", awayWorkspace).Update("auto_allowed_tools", string(list)).Error)
 	}
-	a := &away{t: t, s: s, asks: asks, task: model.Task{ID: 77, WorkspaceID: awayWorkspace, UserID: awayOwner, Title: "t", Status: "ongoing", Assignee: "agent"}}
+	a := &away{t: t, s: s, owner: owner, asks: asks, task: model.Task{ID: 77, WorkspaceID: awayWorkspace, UserID: owner, Title: "t", Status: "ongoing", Assignee: "agent"}}
 	s.must(s.DB().Create(&a.task).Error)
 	if servers == 2 {
-		a.other = Start(t, Options{Config: db})
+		a.other = Start(t, o)
 	}
 	a.path = "/workspaces/" + b62(awayWorkspace) + "/tasks/" + b62(a.task.ID)
-	a.n = s.native(awayOwner, awayWorkspace)
+	a.n = s.native(owner, awayWorkspace)
 	a.do(http.MethodPost, "/respond", `{"response":{"action":"text","text":"go"}}`)
 	a.n.turn = a.n.call("session/prompt").Params.Meta.Turn.Turn
 	a.n.write(asks)
@@ -234,7 +249,7 @@ func newAway(t *testing.T, onPostgres bool, servers int, asks string, rules ...s
 
 func (a *away) do(method, path, body string) {
 	a.t.Helper()
-	if code, answer := a.s.Call(awayOwner, method, a.path+path, body); code >= 300 {
+	if code, answer := a.s.Call(a.owner, method, a.path+path, body); code >= 300 {
 		a.t.Fatalf("%s %s answered %d %s", method, path, code, answer)
 	}
 }
@@ -425,13 +440,17 @@ func TestANativeAgentIsToldNoWhenItsTaskCannotBeRead(t *testing.T) {
 func TestANativeAgentsApprovalAndAClosedAccount(t *testing.T) {
 	for _, onPostgres := range []bool{false, true} {
 		t.Run(fmt.Sprintf("postgres=%v", onPostgres), func(t *testing.T) {
-			a := newAway(t, onPostgres, 1, askToRun)
+			a := newAwayOf(t, 5, onPostgres, 1, askToRun)
 			a.says("/permission", "behavior", "allow")
-			if code, body := a.s.Call(awayOwner, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); code != http.StatusNoContent {
+			if code, body := a.s.Call(a.owner, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); code != http.StatusNoContent {
 				t.Fatalf("closing the account answered %d %s", code, body)
 			}
-			ws, _, err := a.n.offer(fmt.Sprintf("%s:%d", a.n.id, a.n.received))
+			ws, res, err := a.n.offer(fmt.Sprintf("%s:%d", a.n.id, a.n.received))
 			if err != nil {
+				if res == nil || res.StatusCode != http.StatusUnauthorized {
+					t.Fatalf("not let in: %v %v", res, err)
+				}
+				t.Log("refused")
 				return
 			}
 			defer ws.Close()
@@ -460,7 +479,7 @@ func TestANativeAgentsApprovalAndACloseAtTheSameMoment(t *testing.T) {
 				closed := make(chan int, 1)
 				go func() {
 					time.Sleep(time.Duration(i) * 3 * time.Millisecond)
-					code, _ := a.s.Call(awayOwner, http.MethodPatch, a.path+"/status", `{"status":{"value":"completed"}}`)
+					code, _ := a.s.Call(a.owner, http.MethodPatch, a.path+"/status", `{"status":{"value":"completed"}}`)
 					closed <- code
 				}()
 				a.n.back()
