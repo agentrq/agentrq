@@ -165,11 +165,11 @@ type Host struct {
 	// SignIn is for the add-on whose Parts.Authn signs people in: the
 	// sessions, state and redirect checks the server keeps.
 	SignIn SignIn
-	// CanOpenWorkspace is nil when the user may open the workspace, by the
+	// CanOpenWorkspace is nil when the account may open the workspace, by the
 	// check the server's own routes make, and an error when not, which a
 	// route answers as not found. A route that takes a workspace id makes it
 	// before it reads or writes anything of that workspace's.
-	CanOpenWorkspace func(ctx context.Context, userID string, workspaceID int64) error
+	CanOpenWorkspace func(ctx context.Context, accountID string, workspaceID int64) error
 	// Authorize asks what Authz answers, for a request that names more
 	// objects than its path does; true without an add-on that has Authz.
 	Authorize func(ctx context.Context, r AuthzRequest) (bool, error)

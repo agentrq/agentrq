@@ -303,10 +303,10 @@ func (s *addOnServices) taskReads() addonread.Reads {
 func addOnError(err error) error { return addonread.Error(err) }
 
 // workspaceOpener checks access to a workspace as the server's own routes
-// do: the user owns it. A fork is its forker's own workspace.
+// do: the account owns it. A fork is its forker's own workspace.
 func workspaceOpener(workspaces crud.Controller) func(context.Context, string, int64) error {
-	return func(ctx context.Context, userID string, workspaceID int64) error {
-		_, err := workspaces.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: userID})
+	return func(ctx context.Context, accountID string, workspaceID int64) error {
+		_, err := workspaces.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: accountID})
 		return err
 	}
 }

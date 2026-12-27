@@ -57,6 +57,15 @@ const (
 	seededMachine   = int64(5003)
 	seededSession   = int64(5004)
 	unknownID       = int64(5999)
+
+	seededEvent        = int64(5005)
+	seededTrigger      = int64(5006)
+	seededWorkflow     = int64(5007)
+	seededStep         = int64(5008)
+	seededDoc          = int64(5009)
+	seededSkill        = int64(5010)
+	seededHook         = int64(5011)
+	seededRegistration = int64(5012)
 )
 
 var (
@@ -338,7 +347,7 @@ func (idWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, s
 
 // idServer is the server's own signed-in routes over db, with a person signed
 // in who works on another account.
-func idServer(t *testing.T, db *gorm.DB) (*fiber.App, *seenIDs) {
+func idServer(t *testing.T, db *gorm.DB, asked bool) (*fiber.App, *seenIDs) {
 	t.Helper()
 	seen := &seenIDs{}
 	note := func(tx *gorm.DB) { seen.note(tx.Statement.Vars...) }
@@ -391,8 +400,10 @@ func idServer(t *testing.T, db *gorm.DB) (*fiber.App, *seenIDs) {
 	})
 	// An add-on that allows everything, so what a route's path names is
 	// looked up as it is when one decides.
-	h.authz = authz.New(&addon.Authz{Check: func(context.Context, addon.AuthzRequest) (bool, error) { return true, nil }}, 0)
-	h.router.Use(h.authzMiddleware())
+	if asked {
+		h.authz = authz.New(&addon.Authz{Check: func(context.Context, addon.AuthzRequest) (bool, error) { return true, nil }}, 0)
+		h.router.Use(h.authzMiddleware())
+	}
 	h.registerPublicAuthRoutes()
 	if err := h.registerSignedInRoutes(); err != nil {
 		t.Fatal(err)
@@ -451,8 +462,8 @@ func openIDDatabase(t *testing.T, dialector gorm.Dialector) *gorm.DB {
 	return db
 }
 
-// seedIDs empties db, then gives the account a workspace, a task, a machine
-// and a session; the person owns nothing.
+// seedIDs empties db, then gives the account one of everything a route's path
+// can name, so a handler gets past its lookups; the person owns nothing.
 func seedIDs(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	all := model.Migrated()
@@ -468,6 +479,16 @@ func seedIDs(t *testing.T, db *gorm.DB) {
 		&model.Task{ID: seededTask, UserID: accountNumber, WorkspaceID: seededWorkspace, Title: "seeded", Status: "notstarted", Assignee: "human", CreatedBy: "human", CreatedAt: now, UpdatedAt: now},
 		&model.Machine{ID: seededMachine, UserID: accountNumber, Name: "seeded", TokenHash: "hash", Enabled: true, CreatedAt: now, UpdatedAt: now},
 		&model.Session{ID: seededSession, UserID: accountNumber, MachineID: seededMachine, WorkspaceID: seededWorkspace, Kind: "claude-code", Status: "running", CreatedAt: now, UpdatedAt: now},
+		&model.Event{ID: seededEvent, UserID: accountNumber, Name: "seeded", CreatedAt: now, UpdatedAt: now},
+		&model.EventTrigger{ID: seededTrigger, UserID: accountNumber, EventID: seededEvent, WorkspaceID: seededWorkspace, Title: "seeded", Assignee: "agent", CreatedAt: now, UpdatedAt: now},
+		&model.Workflow{ID: seededWorkflow, UserID: accountNumber, Name: "seeded", StartEventID: seededEvent, CreatedAt: now, UpdatedAt: now},
+		&model.WorkflowStep{ID: seededStep, UserID: accountNumber, WorkflowID: seededWorkflow, EventID: seededEvent, WorkspaceID: seededWorkspace, Title: "seeded", Assignee: "agent", CreatedAt: now, UpdatedAt: now},
+		&model.PanoDoc{ID: seededDoc, UserID: accountNumber, Title: "seeded", ExpiresAt: now.AddDate(1, 0, 0), CreatedAt: now, UpdatedAt: now},
+		&model.Skill{ID: seededSkill, UserID: accountNumber, Name: "notes", Description: "seeded", SourceType: "manual", CreatedAt: now, UpdatedAt: now},
+		&model.Preset{ID: 5013, UserID: accountNumber, Name: "notes", Body: "b", CreatedAt: now},
+		&model.Preset{ID: 5014, UserID: accountNumber, WorkspaceID: seededWorkspace, Name: "notes", Body: "b", CreatedAt: now},
+		&model.Hook{ID: seededHook, UserID: accountNumber, Name: "seeded", Version: "1.0.0", BlobKey: "k", SHA256: strings.Repeat("0", 64), Manifest: "{}", CreatedAt: now, UpdatedAt: now},
+		&model.HookRegistration{ID: seededRegistration, UserID: accountNumber, HookID: seededHook, Name: "seeded", TokenHash: "h", Inputs: "", Routes: "{}", CreatedAt: now, UpdatedAt: now},
 	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatalf("seeding %T: %v", row, err)
@@ -594,7 +615,7 @@ var idCases = map[string]idCase{
 	"POST /github/installations":                                  {uses: usesAccount, body: `{"code":"c","state":"s"}`},
 	"POST /gitlab/connection":                                     {uses: usesAccount, body: `{"code":"c","state":"s"}`},
 	"POST /hooks":                                                 {uses: usesAccount, body: `module`},
-	"POST /hooks/registrations":                                   {uses: usesAccount, body: `{"hookId":"{E}","name":"n"}`},
+	"POST /hooks/registrations":                                   {uses: usesAccount, body: `{"hookId":"{H}","name":"n"}`},
 	"POST /hooks/registrations/:id/deliveries/:deliveryId/replay": {uses: usesAccount},
 	"POST /hooks/registrations/:id/rotateToken":                   {uses: usesAccount},
 	"POST /machines/:id/restart":                                  {uses: usesAccount},
@@ -609,7 +630,7 @@ var idCases = map[string]idCase{
 	"POST /skills/import":                                         {uses: usesAccount, body: `{"url":"https://github.com/a/b"}`},
 	"POST /telemetry":                                             {uses: usesAccount, body: `{"action":"ui_search","workspaceId":"{W}"}`},
 	"POST /workflows":                                             {uses: usesAccount, body: `{"name":"w"}`},
-	"POST /workflows/:id/steps":                                   {uses: usesAccount, body: `{"eventId":"{E}","workspaceId":"{W}","assignee":"agent","title":"t"}`},
+	"POST /workflows/:id/steps":                                   {uses: usesAccount, body: `{"eventId":"{V}","workspaceId":"{W}","assignee":"agent","title":"t"}`},
 	"POST /workspaces":                                            {uses: usesAccount, body: `{"workspace":{"name":"w"}}`},
 	"POST /workspaces/:id/agent":                                  {uses: usesAccount, body: `{"machineId":"{M}","kind":"claude-code"}`},
 	"POST /workspaces/:id/agent/effort":                           {uses: usesAccount, body: `{"effort":"high"}`},
@@ -652,16 +673,25 @@ var idCases = map[string]idCase{
 // with no case here fails, so a new one has to say which it is.
 func TestEveryRouteWorksByThePersonOrTheAccount(t *testing.T) {
 	for name, dialector := range idDatabases(t) {
-		t.Run(name, func(t *testing.T) { walkIDRoutes(t, openIDDatabase(t, dialector)) })
+		// Without an add-on every route reaches its handler; with one, what
+		// its path names is looked up first, and the handler of an unknown
+		// object never runs.
+		for _, asked := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/addOnAsked=%v", name, asked), func(t *testing.T) {
+				walkIDRoutes(t, openIDDatabase(t, dialector), asked)
+			})
+		}
 	}
 }
 
-func walkIDRoutes(t *testing.T, db *gorm.DB) {
-	app, seen := idServer(t, db)
+func walkIDRoutes(t *testing.T, db *gorm.DB, asked bool) {
+	app, seen := idServer(t, db, asked)
 
 	ids := strings.NewReplacer(
 		"{W}", monoflake.ID(seededWorkspace).String(),
 		"{M}", monoflake.ID(seededMachine).String(),
+		"{V}", monoflake.ID(seededEvent).String(),
+		"{H}", monoflake.ID(seededHook).String(),
 		"{E}", monoflake.ID(unknownID).String())
 
 	// Every route the server serves, but the public ones, which nobody is
@@ -727,6 +757,20 @@ func fillPath(path string) string {
 			segments[i] = monoflake.ID(seededMachine).String()
 		case segments[i-1] == "sessions":
 			segments[i] = monoflake.ID(seededSession).String()
+		case segments[i-1] == "events":
+			segments[i] = monoflake.ID(seededEvent).String()
+		case segments[i-1] == "triggers":
+			segments[i] = monoflake.ID(seededTrigger).String()
+		case segments[i-1] == "workflows":
+			segments[i] = monoflake.ID(seededWorkflow).String()
+		case segments[i-1] == "steps":
+			segments[i] = monoflake.ID(seededStep).String()
+		case segments[i-1] == "pano":
+			segments[i] = monoflake.ID(seededDoc).String()
+		case segments[i-1] == "registrations":
+			segments[i] = monoflake.ID(seededRegistration).String()
+		case segments[i-1] == "hooks":
+			segments[i] = monoflake.ID(seededHook).String()
 		case segments[i-1] == "installations":
 			segments[i] = "1"
 		case s == ":name":
