@@ -31,8 +31,8 @@ const responseHost = "hooks.slack.com"
 // respondTimeout is how long that answer may take; Slack's URL needs no token.
 const respondTimeout = 10 * time.Second
 
-// postTimeout bounds a post: Slack's client has no limit of its own, and one
-// that never answers would hold its caller for good.
+// postTimeout bounds each post and edit: Slack's client has no limit of its
+// own, and one that never answers would hold its caller for good.
 var postTimeout = 10 * time.Second
 
 const (
@@ -85,12 +85,17 @@ type Service interface {
 	// bot token. An address that is not Slack's file host is ErrNotFileHost, a
 	// longer file ErrFileTooLarge. A redirect off the host is not followed.
 	DownloadFile(ctx context.Context, token, fileURL string, maxBytes int64) ([]byte, error)
+	// FileInfo asks Slack about a file. A token that may not read files is
+	// ErrNoFileAccess.
+	FileInfo(ctx context.Context, token, fileID string) (File, error)
 
 	// OAuth v2 Flow
 	ExchangeCode(ctx context.Context, code string, redirectURI string) (Installation, error)
 	// TeamOf is the team a bot token is of, as Installation has it, and that
 	// team's organisation.
 	TeamOf(ctx context.Context, token string) (teamID, enterpriseID string, err error)
+	// CheckChannel is nil when the token may read the channel.
+	CheckChannel(ctx context.Context, token, channelID string) error
 	// OrganisationTeams are the workspaces of its organisation that an
 	// organisation-wide install's token is approved for.
 	OrganisationTeams(ctx context.Context, token string) ([]string, error)
@@ -211,6 +216,8 @@ func (s *service) PostMessage(ctx context.Context, token, channelID string, bloc
 	if !s.IsEnabled() {
 		return "", fmt.Errorf("slack: service disabled")
 	}
+	ctx, cancel := context.WithTimeout(ctx, postTimeout)
+	defer cancel()
 	client := slackapi.New(token)
 	_, ts, err := client.PostMessageContext(ctx, channelID,
 		slackapi.MsgOptionBlocks(blocks...),
@@ -226,6 +233,8 @@ func (s *service) PostThreadReply(ctx context.Context, token, channelID, threadT
 	if !s.IsEnabled() {
 		return "", fmt.Errorf("slack: service disabled")
 	}
+	ctx, cancel := context.WithTimeout(ctx, postTimeout)
+	defer cancel()
 	client := slackapi.New(token)
 	_, ts, err := client.PostMessageContext(ctx, channelID,
 		slackapi.MsgOptionBlocks(blocks...),
@@ -249,6 +258,22 @@ func (s *service) PostEphemeral(ctx context.Context, token, channelID, userID, t
 		return fmt.Errorf("slack: post for one person in %s: %w", channelID, err)
 	}
 	return nil
+}
+
+func (s *service) CheckChannel(ctx context.Context, token, channelID string) error {
+	if !s.IsEnabled() {
+		return errDisabled
+	}
+	if _, err := slackapi.New(token).GetConversationInfoContext(ctx, &slackapi.GetConversationInfoInput{ChannelID: channelID}); err != nil {
+		return fmt.Errorf("slack: conversation info of %s: %w", channelID, err)
+	}
+	return nil
+}
+
+// IsMissingScope reports whether err is Slack refusing what the app was not
+// granted.
+func IsMissingScope(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "missing_scope")
 }
 
 func (s *service) OrganisationTeams(ctx context.Context, token string) ([]string, error) {
@@ -277,6 +302,8 @@ func (s *service) UpdateMessage(ctx context.Context, token, channelID, ts string
 	if !s.IsEnabled() {
 		return fmt.Errorf("slack: service disabled")
 	}
+	ctx, cancel := context.WithTimeout(ctx, postTimeout)
+	defer cancel()
 	client := slackapi.New(token)
 	_, _, _, err := client.UpdateMessageContext(ctx, channelID, ts,
 		slackapi.MsgOptionBlocks(blocks...),

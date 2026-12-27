@@ -343,7 +343,11 @@ func TestConnectWorkspaceNeverTakesAnotherAccountsChannel(t *testing.T) {
 		f.spends()
 		f.slack.createID = "C_NEW"
 		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: strings.Repeat("long ", 20)}, nil)
-		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(tc.link, nil)
+		reads := 1
+		if tc.link.AccessToken != "" { // read again after Slack was asked about its channel
+			reads = 2
+		}
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(tc.link, nil).Times(reads)
 		var claims []model.SlackWorkspaceLink
 		f.repo.EXPECT().ClaimSlackWorkspaceLink(gomock.Any(), gomock.Any()).Times(len(tc.claims)).
 			DoAndReturn(func(_ context.Context, l model.SlackWorkspaceLink) (bool, error) {
