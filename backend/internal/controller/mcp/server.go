@@ -221,6 +221,11 @@ type WorkspaceServer struct {
 	lastUpdateCheckAt time.Time
 	agentConnections  atomic.Int32
 	openStreams       *atomic.Int64 // shared by the manager's workspace servers
+	// routed says that every answer reaches the server that holds its request,
+	// as cluster mode does. Without it, a server never ends a card for a
+	// request it does not hold.
+	routed bool
+
 	// cardHeld is the Manager's; nil for a server that has none.
 	cardHeld func(cardID int64) bool
 
@@ -2171,7 +2176,8 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	// found no question waiting here.
 	closed, err := ps.closedWith(ctx, taskID, msgID)
 	if errors.Is(err, entity.ErrNotFound) {
-		closed = ps.closedAtWrite(ctx, taskID, msgID, map[string]any{"status": "pending"})
+		// The task left as the card was posted: moved, unless its card went too.
+		closed = cmp.Or(ps.closedAtWrite(ctx, taskID, msgID, map[string]any{"status": "cancel", "taskClosed": taskMovedAway}), taskMovedAway)
 	}
 	if closed != "" {
 		return cancelledWith(closed), nil
@@ -2252,7 +2258,7 @@ func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
 // RespondToElicitation delivers the human's answer to a still-waiting elicit
 // tool call. Returns an error if the request is unknown (already answered,
 // timed out, or the server restarted since the tool call started), or if its
-// task closed it, which cancels it here if that was not heard yet.
+// task closed it or was moved, which cancels it here if that was not heard yet.
 func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, content map[string]any) error {
 	ps.elicitationsMu.Lock()
 	ch, ok := ps.elicitations[requestID]
@@ -2264,10 +2270,14 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 	if placed && action != "cancel" {
 		closed, err := ps.closedWith(context.Background(), q.taskID, q.cardID)
 		if errors.Is(err, entity.ErrNotFound) {
-			closed = ps.closedAtWrite(context.Background(), q.taskID, q.cardID, map[string]any{}) // deleted, or moved
+			// Deleted, or moved: only a moved one still has its card.
+			closed = cmp.Or(ps.closedAtWrite(context.Background(), q.taskID, q.cardID, map[string]any{}), taskMovedAway)
 		}
 		if closed != "" {
-			_ = ps.RespondToElicitation(requestID, "cancel", nil)
+			ps.endQuestion(requestID, closed)
+			if closed == taskMovedAway {
+				return ErrTaskGone
+			}
 			return &entity.TaskClosedError{Status: closed}
 		}
 	}
@@ -2795,7 +2805,18 @@ func (ps *WorkspaceServer) SendPermissionVerdict(ctx context.Context, v entity.P
 		if closed := ps.closedBy(ctx, v); closed != "" {
 			return errTaskClosed(closed)
 		}
-		ps.closeAnsweredCard(context.WithoutCancel(ctx), v)
+		// Moved or deleted: said the same at the task's old workspace as at
+		// its new one.
+		if v.TaskID != 0 {
+			if _, taskErr := ps.taskRow(ctx, v.TaskID); errors.Is(taskErr, entity.ErrNotFound) {
+				return ErrTaskGone
+			}
+		}
+		if ps.routed {
+			ps.closeAnsweredCard(context.WithoutCancel(ctx), v)
+		} else if refusal := ps.notHeld(ctx, v); refusal != nil {
+			return refusal
+		}
 	}
 	if err != nil {
 		return err
