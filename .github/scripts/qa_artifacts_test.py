@@ -112,10 +112,10 @@ class QaArtifacts(unittest.TestCase):
 
     def test_pictures_stay_while_no_page_shows_a_token(self):
         field = ["INPUT", {"type": "password", "__playwright_value_": ROOT}]
-        self.leave("t", {"0-trace.trace": snapshot(field, "Sign in"), "screencast/1.jpeg": b"\xff\xd8\xff film"})
+        self.leave("t", {"0-trace.trace": snapshot(field, "Sign in"), "attachments/1": PNG, "screencast/1.jpeg": b"\xff\xd8\xff film"})
         self.assertEqual(self.clean(), [])
         self.assertTrue((self.out / "t" / "test-failed-1.png").exists())
-        self.assertIn("screencast/1.jpeg", self.left("t"))
+        self.assertEqual(sorted(self.left("t")), ["0-trace.trace", "attachments/1"], "never the film")
 
     def test_a_page_that_shows_a_token_loses_its_pictures(self):
         url = f"http://localhost/in/1?agentrq_hook_token={HOOK}"
@@ -127,16 +127,16 @@ class QaArtifacts(unittest.TestCase):
         self.assertEqual(list(self.left("text")), ["0-trace.trace"])
 
     def test_a_token_that_came_in_an_answer_costs_the_pictures(self):
-        # The film may show it after the last snapshot of the page.
-        film = {"screencast/1.jpeg": b"\xff\xd8\xff film"}
-        self.leave("code", {"resources/a.json": json.dumps({"code": "7JR8-HYHZ"}), **film})
-        self.leave("own", {"resources/a.json": json.dumps({"rootToken": ROOT}), **film})
+        # The picture may show it after the last snapshot of the page.
+        picture = {"attachments/1": PNG}
+        self.leave("code", {"resources/a.json": json.dumps({"code": "7JR8-HYHZ"}), **picture})
+        self.leave("own", {"resources/a.json": json.dumps({"rootToken": ROOT}), **picture})
         called = {"_apiRequestRef": "request-context@1", "request": {}, "response": {"content": {"_file": "resources/b.json"}}}
-        self.leave("the test's own call", {"resources/b.json": json.dumps({"token": "mcpToken99"}), "0-trace.network": json.dumps({"snapshot": called}), **film})
+        self.leave("the test's own call", {"resources/b.json": json.dumps({"token": "mcpToken99"}), "0-trace.network": json.dumps({"snapshot": called}), **picture})
         self.assertEqual(self.clean(), ["code"])
         self.assertEqual(list(self.left("code")), ["resources/a.json"])
         for test in ("own", "the test's own call"):
-            self.assertIn("screencast/1.jpeg", self.left(test))
+            self.assertIn("attachments/1", self.left(test))
 
     def test_packed_content_is_left_out(self):
         self.leave("t", {"resources/export.gz": b"\x1f\x8b packed", "0-trace.trace": "{}"})
