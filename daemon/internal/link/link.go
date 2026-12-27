@@ -174,6 +174,7 @@ func (l *Link) once(ctx context.Context) error {
 
 	conn := newConn(ws, l.PingEvery)
 	conn.lastScreen = l.streams.lastScreen
+	conn.keepScreen = l.streams.keepScreen
 	conn.live = func() *Conn {
 		if live := l.current(); live != nil {
 			return live.conn
@@ -208,6 +209,9 @@ func (l *Link) once(ctx context.Context) error {
 		<-connCtx.Done()
 		_ = conn.Close()
 	}()
+
+	// Before the hello, at which the backend forgets the sessions it does not list.
+	l.streams.sendKept(conn.sendScreen)
 
 	hostname, _ := os.Hostname()
 	if err := conn.Control(wire.Control{Op: wire.OpHello, Body: mustJSON(wire.Hello{

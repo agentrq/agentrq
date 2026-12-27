@@ -210,3 +210,73 @@ func TestALaunchsLastScreenOutlivesAReconnect(t *testing.T) {
 		return false
 	}, "the last screen was lost with the old connection")
 }
+
+// An agent that ends between connections keeps its last screen for the next
+// one, which takes it once.
+func TestAScreenNoConnectionTookIsSentOnTheNext(t *testing.T) {
+	s := newStreams()
+	gone := &Conn{out: make(chan []byte, 4), done: make(chan struct{}),
+		lastScreen: func(uint64) string { return "bye" }, keepScreen: s.keepScreen}
+	close(gone.done)
+	if err := gone.ReportSessionState(wire.SessionState{SessionID: 9, State: "exited"}); err == nil {
+		t.Fatal("sent on a closed connection")
+	}
+	s.sendKept(gone.sendScreen)
+
+	next := &Conn{out: make(chan []byte, 4), done: make(chan struct{})}
+	s.sendKept(next.sendScreen)
+	s.sendKept(next.sendScreen)
+	if len(next.out) != 1 {
+		t.Fatalf("sent %d times", len(next.out))
+	}
+
+	for id := uint64(1); id <= endedScreens+3; id++ {
+		s.keepScreen(id, "bye")
+	}
+	if len(s.unsent) != endedScreens || s.unsent[endedScreens+3] == "" {
+		t.Errorf("kept %d", len(s.unsent))
+	}
+	// One started again under the same id has no earlier screen to send.
+	s.open(endedScreens+3, 40, 5, discard{})
+	defer s.remove(endedScreens + 3)
+	if _, ok := s.unsent[endedScreens+3]; ok {
+		t.Error("the screen of the run before is still to be sent")
+	}
+}
+
+// An agent that ends while the server is out of reach: its last screen arrives
+// on the next connection, ahead of the hello that leaves the session out.
+func TestAnEndWithNoConnectionKeepsTheLastScreen(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b)
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a",
+		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
+		Cols: 80, Rows: 24,
+	}))
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
+	if _, err := h.tty.outW.Write([]byte("said before the gap")); err != nil {
+		t.Fatal(err)
+	}
+
+	hellos := len(b.controls(t, wire.OpHello))
+	b.refuseNext(1 << 20)
+	b.dropSocket(t)
+	waitFor(t, func() bool { return h.link.current() == nil }, "it never lost the connection")
+	if err := h.tty.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		h.link.streams.mu.Lock()
+		defer h.link.streams.mu.Unlock()
+		return h.link.streams.unsent[7] != ""
+	}, "the screen was not kept")
+	b.refuseNext(0)
+	waitFor(t, func() bool { return len(b.controls(t, wire.OpHello)) > hellos }, "it never reconnected")
+
+	screens := b.controls(t, wire.OpSessionScreen)
+	var sc wire.SessionScreen
+	if len(screens) != 1 || json.Unmarshal(screens[0].Body, &sc) != nil || !strings.Contains(sc.Text, "said before the gap") {
+		t.Fatalf("screens = %+v", screens)
+	}
+}

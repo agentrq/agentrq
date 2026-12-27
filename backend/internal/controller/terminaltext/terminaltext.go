@@ -358,7 +358,7 @@ func (s *Store) capScreensLocked(userID int64) {
 }
 
 // clean keeps only what prints of text, at most maxLines lines and maxBytes
-// bytes: the last of them with fromEnd, else the first.
+// bytes: the last of them, so of a question its choices.
 func clean(text string, maxLines, maxBytes int) string {
 	text = strings.Map(func(r rune) rune {
 		switch {
@@ -372,7 +372,6 @@ func clean(text string, maxLines, maxBytes int) string {
 		return -1
 	}, text)
 	lines := strings.Split(strings.Trim(text, "\n"), "\n")
-	// The end is kept: of a question, its choices.
 	text = strings.Join(lines[max(0, len(lines)-maxLines):], "\n")
 	if len(text) > maxBytes {
 		text = strings.ToValidUTF8(text[len(text)-maxBytes:], "")

@@ -184,6 +184,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			now := time.Now()
 			req.EndedAt = &now
 			texts.Answered(s.Identity.MachineID, int64(st.SessionID))
+			req.QuestionEnded = func(workspaceID string) { announceAsking(notify, s.Identity, workspaceID, false) }
 		}
 		ended := again.RecordState(ctx, s.Identity, int64(st.SessionID), req, rec.UpdateSessionState)
 		// The folder a daemon made for a fork is the fork's from now on.

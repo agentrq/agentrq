@@ -7,6 +7,14 @@ import { createApp, effectScope, h, nextTick, ref } from 'vue'
 
 const api = vi.hoisted(() => ({ getTerminalText: vi.fn() }))
 vi.mock('../src/api', () => api)
+const bus = vi.hoisted(() => ({ handlers: new Set(), joined: 0 }))
+vi.mock('../src/useEventBus', () => ({
+  useEventBus: () => ({
+    onEvent: (fn) => bus.handlers.add(fn),
+    connect: () => bus.joined++,
+    disconnect: () => bus.joined--,
+  }),
+}))
 
 import { useTerminalText, ASKING_POLL, SCREEN_POLL, AFTER_STOP } from '../src/composables/useTerminalText'
 import TerminalText from '../src/components/TerminalText.vue'
@@ -19,6 +27,8 @@ const flush = async () => {
 beforeEach(() => {
   vi.useFakeTimers()
   api.getTerminalText.mockReset().mockResolvedValue({})
+  bus.handlers.clear()
+  bus.joined = 0
 })
 afterEach(() => vi.useRealTimers())
 
@@ -84,6 +94,34 @@ describe('useTerminalText', () => {
     expect(api.getTerminalText).toHaveBeenCalledTimes(AFTER_STOP.length)
     await vi.advanceTimersByTimeAsync(SCREEN_POLL * 3)
     expect(api.getTerminalText).toHaveBeenCalledTimes(AFTER_STOP.length)
+  })
+
+  it('reads again when a session ends, for one that never connected', async () => {
+    const connected = ref(false)
+    const t = use({ workspaceId: ref('w'), asking: ref(false), connected })
+    await flush()
+    expect(t.screen.value).toBe('')
+    expect(bus.joined).toBe(1)
+    const say = (event) => bus.handlers.forEach((fn) => fn(event))
+    api.getTerminalText.mockClear().mockResolvedValue({ screen: 'command not found' })
+    say(null)
+    say({ type: 'machine.updated', payload: {} })
+    say({ type: 'session.updated' })
+    say({ type: 'session.updated', payload: { status: 'running' } })
+    await flush()
+    expect(api.getTerminalText).not.toHaveBeenCalled()
+    say({ type: 'session.updated', payload: { status: 'failed' } })
+    await flush()
+    expect(t.screen.value).toBe('command not found')
+    // With an agent connected there is no screen to read.
+    connected.value = true
+    await flush()
+    api.getTerminalText.mockClear()
+    say({ type: 'session.updated', payload: { status: 'exited' } })
+    await flush()
+    expect(api.getTerminalText).not.toHaveBeenCalled()
+    t.scope.stop()
+    expect(bus.joined).toBe(0)
   })
 
   it('keeps what it shows while the server does not answer, not once it refuses', async () => {

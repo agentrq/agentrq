@@ -34,8 +34,10 @@ type recordedState struct {
 	activity   []entity.RecordSessionActivityRequest
 	asking     []entity.RecordSessionAskingRequest
 	askingWS   string
-	decided    entity.ReconcileSessionsResponse
-	err        error
+	// endedWaitingWS is the workspace of an ending session with a question.
+	endedWaitingWS string
+	decided        entity.ReconcileSessionsResponse
+	err            error
 	// limits answers MachineSessionLimit; nil is a machine that cannot be
 	// read, so nothing is sent to a session with no socket.
 	limits      *entity.MachineSessionLimitResponse
@@ -70,6 +72,9 @@ func (r *recordedState) RecordForkDirectory(_ context.Context, req entity.Record
 
 func (r *recordedState) UpdateSessionState(_ context.Context, req entity.UpdateSessionStateRequest) error {
 	r.reqs = append(r.reqs, req)
+	if r.endedWaitingWS != "" && req.QuestionEnded != nil {
+		req.QuestionEnded(r.endedWaitingWS)
+	}
 	return r.err
 }
 
@@ -840,6 +845,32 @@ func TestASessionsQuestionReachesItsWorkspace(t *testing.T) {
 		if payload["workspaceId"] != monoflake.ID(7).String() || payload["asking"] != asking {
 			t.Errorf("payload = %v", payload)
 		}
+	}
+}
+
+// An agent that ends while it waits takes its question with it, and the pages
+// are told so, as its own report of that can no longer be recorded.
+func TestTheEndOfAWaitingSessionIsToldToItsWorkspace(t *testing.T) {
+	var sent []announced
+	rec := &recordedState{endedWaitingWS: monoflake.ID(7).String()}
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
+	for _, state := range []string{"running", "killed"} {
+		f, err := wire.ControlFrame(wire.Control{Op: wire.OpSessionState, Body: mustMarshal(t, wire.SessionState{SessionID: 9, State: state})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handle(context.Background(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var asking []map[string]any
+	for _, a := range sent {
+		if a.evt.Type == "agent.asking" {
+			asking = append(asking, a.evt.Payload.(map[string]any))
+		}
+	}
+	if len(asking) != 1 || asking[0]["workspaceId"] != monoflake.ID(7).String() || asking[0]["asking"] != false {
+		t.Errorf("announced %+v", asking)
 	}
 }
 

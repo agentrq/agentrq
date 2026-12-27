@@ -13,6 +13,8 @@
 
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import * as api from '../api'
+import { useEventBus } from '../useEventBus'
+import { isSessionLive } from './useMachineFormat'
 import { terminalPath } from './useTerminalView'
 
 export const ASKING_POLL = 10_000
@@ -24,13 +26,14 @@ export const AFTER_STOP = [3_000, 10_000, 30_000]
 /**
  * @param {object} deps refs: `workspaceId`, `asking` (a question waits in the
  *   terminal) and, for a page that shows the last screen, `connected`; in
- *   tests, the API function.
+ *   tests, the API function and the stream of the account's events.
  */
 export function useTerminalText({
   workspaceId,
   asking,
   connected,
   getTerminalText = (id) => api.getTerminalText(id),
+  accountEvents = () => useEventBus(undefined, { buffer: false }),
 }) {
   const text = ref({})
   let timer
@@ -73,6 +76,18 @@ export function useTerminalText({
     },
     { immediate: true },
   )
+
+  // An agent that failed before it connected changes nothing watched above:
+  // the end of its session is what says there is a screen to read.
+  if (connected !== undefined) {
+    const bus = accountEvents()
+    bus.onEvent((event) => {
+      const status = event?.type === 'session.updated' ? event.payload?.status : ''
+      if (status && !isSessionLive(status) && stopped()) load(AFTER_STOP)
+    })
+    bus.connect()
+    onScopeDispose(() => bus.disconnect())
+  }
 
   onScopeDispose(() => {
     run++

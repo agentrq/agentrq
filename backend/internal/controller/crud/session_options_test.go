@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
@@ -100,5 +101,41 @@ func TestRecordSessionAsking_AnnouncesANewQuestion(t *testing.T) {
 	}
 	if len(events) != 1 || events[0] != want {
 		t.Errorf("events = %+v, want one %+v", events, want)
+	}
+}
+
+// A session that ends with a question waiting says so, once its end is kept.
+func TestUpdateSessionState_SaysAWaitingQuestionEnded(t *testing.T) {
+	waits := model.Session{ID: 9, UserID: 3, WorkspaceID: 7, Asking: true}
+	now := time.Now()
+	kept, login, silent := waits, waits, waits
+	kept.RestartAt = &now
+	login.Kind = model.SessionKindACPLogin
+	silent.Asking = false
+	for name, tc := range map[string]struct {
+		row    model.Session
+		status string
+		err    error
+		want   bool
+	}{
+		"it ends":                  {waits, "killed", nil, true},
+		"kept to be started again": {kept, "exited", nil, true},
+		"it runs":                  {waits, "running", nil, false},
+		"no question waits":        {silent, "killed", nil, false},
+		"a sign-in":                {login, "killed", nil, false},
+		"the end is not kept":      {waits, "killed", errors.New("database is down"), false},
+	} {
+		env := newMachineTelemetryEnv(t)
+		env.repo.EXPECT().GetSession(gomock.Any(), int64(9), int64(3)).Return(tc.row, nil)
+		env.repo.EXPECT().UpdateSessionState(gomock.Any(), int64(9), int64(11), tc.status, nil, nil, false).Return(tc.err)
+		env.repo.EXPECT().DeleteFinishedSession(gomock.Any(), int64(9)).Return(nil).AnyTimes()
+		var told []string
+		_ = env.controller.UpdateSessionState(t.Context(), entity.UpdateSessionStateRequest{
+			SessionID: monoflake.ID(9).String(), MachineID: 11, UserID: monoflake.ID(3).String(), Status: tc.status,
+			QuestionEnded: func(ws string) { told = append(told, ws) },
+		})
+		if tc.want != (len(told) == 1) || tc.want && told[0] != monoflake.ID(7).String() {
+			t.Errorf("%s: told %v", name, told)
+		}
 	}
 }

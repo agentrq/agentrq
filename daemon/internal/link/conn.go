@@ -55,6 +55,8 @@ type Conn struct {
 
 	// lastScreen is what a session's terminal showed last; nil for none.
 	lastScreen func(id uint64) string
+	// keepScreen holds a last screen this connection did not take; nil for none.
+	keepScreen func(id uint64, text string)
 	// live is the link's connection now, nil between connections.
 	live func() *Conn
 	// ending keeps a session's last screen ahead of every report of its end.
@@ -119,11 +121,18 @@ func (c *Conn) ReportSessionState(st wire.SessionState) error {
 		// The screen goes first: the backend forgets a session on hearing it ended.
 		if c.lastScreen != nil {
 			if text := c.lastScreen(st.SessionID); text != "" {
-				_ = c.Control(wire.Control{Op: wire.OpSessionScreen, Body: mustJSON(wire.SessionScreen{SessionID: st.SessionID, Text: text})})
+				if err := c.sendScreen(st.SessionID, text); err != nil && c.keepScreen != nil {
+					c.keepScreen(st.SessionID, text)
+				}
 			}
 		}
 	}
 	return c.Control(wire.Control{Op: wire.OpSessionState, Body: mustJSON(st)})
+}
+
+// sendScreen sends the last screen of a session that ended.
+func (c *Conn) sendScreen(id uint64, text string) error {
+	return c.Control(wire.Control{Op: wire.OpSessionScreen, Body: mustJSON(wire.SessionScreen{SessionID: id, Text: text})})
 }
 
 func (c *Conn) closed() bool {

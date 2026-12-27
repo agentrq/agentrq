@@ -3346,6 +3346,10 @@ type (
 		// Again keeps the row of a session that ended, until its agent has
 		// been started again (StartedAgain).
 		Again bool
+		// QuestionEnded, when set, is told the workspace of a session that
+		// ended with a question waiting on its terminal: its row goes, so no
+		// report that the question is gone can be recorded any more.
+		QuestionEnded func(workspaceID string)
 	}
 
 	// TerminalTicketResponse is the credential a page presents when it opens

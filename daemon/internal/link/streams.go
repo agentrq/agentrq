@@ -6,6 +6,7 @@ package link
 
 import (
 	"io"
+	"maps"
 	"sync"
 	"time"
 
@@ -34,13 +35,15 @@ type streams struct {
 	// is reported, oldest first in order.
 	ended map[uint64]*stream.Screen
 	order []uint64
+	// unsent holds the last screens of ends that no connection took.
+	unsent map[uint64]string
 }
 
 // endedScreens is how many closed streams' screens are kept.
 const endedScreens = 16
 
 func newStreams() *streams {
-	return &streams{pumps: map[uint64]*stream.Pump{}, stop: map[uint64]chan struct{}{}, ended: map[uint64]*stream.Screen{}}
+	return &streams{pumps: map[uint64]*stream.Pump{}, stop: map[uint64]chan struct{}{}, ended: map[uint64]*stream.Screen{}, unsent: map[uint64]string{}}
 }
 
 // add starts pumping a session's terminal to the backend.
@@ -78,6 +81,7 @@ func (s *streams) place(id uint64, cols, rows uint16, sender stream.Sender, repl
 	s.pumps[id] = p
 	s.stop[id] = done
 	delete(s.ended, id)
+	delete(s.unsent, id)
 	s.mu.Unlock()
 
 	go s.flush(p, done)
@@ -131,6 +135,35 @@ func (s *streams) lastScreen(id uint64) string {
 		return ""
 	}
 	return screen.Text()
+}
+
+// keepScreen holds a screen no connection took, for the next one.
+func (s *streams) keepScreen(id uint64, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for old := range s.unsent {
+		if len(s.unsent) < endedScreens {
+			break
+		}
+		delete(s.unsent, old)
+	}
+	s.unsent[id] = text
+}
+
+// sendKept sends the screens no connection took, and keeps those this one does
+// not take either.
+func (s *streams) sendKept(send func(id uint64, text string) error) {
+	s.mu.Lock()
+	kept := maps.Clone(s.unsent)
+	s.mu.Unlock()
+	for id, text := range kept {
+		if send(id, text) != nil {
+			continue
+		}
+		s.mu.Lock()
+		delete(s.unsent, id)
+		s.mu.Unlock()
+	}
 }
 
 func (s *streams) remove(id uint64) {

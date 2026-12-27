@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
@@ -47,6 +48,10 @@ func TestAgentTerminalIsMarkedAsTextToRead(t *testing.T) {
 	}
 	if got := s.agentTerminal(ctx, getUserID(ctx), 7, 11, false); got == nil || got.LastScreen != "" || got.Question != "Proceed?" {
 		t.Errorf("machines list = %+v", got)
+	}
+	s.terminals = fakeTerminals{t, entity.TerminalText{Question: "Proceed?", Screen: "bye"}, 0}
+	if got := s.agentTerminal(mcpevent.WithReadOnly(ctx), getUserID(ctx), 7, 0, true); got != nil {
+		t.Errorf("a read-only connection reads %+v", got)
 	}
 	s.terminals = fakeTerminals{t, entity.TerminalText{Screen: "bye"}, 0}
 	if got := s.agentTerminal(ctx, getUserID(ctx), 7, 11, false); got != nil {
