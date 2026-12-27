@@ -52,7 +52,11 @@ func (c *closing) close(task int64, status string) (metadata []byte) {
 		if md["status"] != "pending" && md["heldForAgent"] != true {
 			continue
 		}
-		maps.Copy(md, map[string]any{"status": "deny", "taskClosed": status})
+		closedAs := "deny"
+		if md["type"] == messageTypeElicitation {
+			closedAs = "cancel"
+		}
+		maps.Copy(md, map[string]any{"status": closedAs, "taskClosed": status})
 		metadata, _ = json.Marshal(md)
 		c.msgs[task][i].MetadataJSON = metadata
 	}
@@ -129,6 +133,45 @@ func TestAnAllowAfterItsTaskClosedRefuses(t *testing.T) {
 	c.want(t, 42, "deny")
 	if got := c.rowStatuses(); got != "denied" || serversOf(c.ps).HoldsCard(701) {
 		t.Errorf("rows say %q, held %v", got, serversOf(c.ps).HoldsCard(701))
+	}
+}
+
+// Another server took the task away, unheard here. Only a moved one still has
+// its card.
+func TestAnAllowForATaskThatLeftTheWorkspace(t *testing.T) {
+	for name, gone := range map[string]bool{"moved": false, "deleted": true} {
+		t.Run(name, func(t *testing.T) {
+			c := newClosing(t)
+			one := attachLink(c.ps, "one")
+			saved := 0
+			c.ps.allowTool = func(context.Context, string) ([]string, error) {
+				saved++
+				return nil, nil
+			}
+			c.ask("one", bash("r", "ls"))
+			c.mu.Lock()
+			c.readErr = entity.ErrNotFound
+			c.mu.Unlock()
+			if gone {
+				c.ps.updateMessageMetadata = func(context.Context, int64, int64, any) error { return entity.ErrNotFound }
+			}
+
+			err := c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "allow_always"))
+			switch {
+			case gone:
+				if !errors.Is(err, errTaskClosed("deleted")) || saved != 0 {
+					t.Fatalf("err = %v, rules saved %d", err, saved)
+				}
+				wantSent(t, one, "r=deny")
+				if got := c.rowStatuses(); got != "denied" || serversOf(c.ps).HoldsCard(701) {
+					t.Errorf("rows say %q, held %v", got, serversOf(c.ps).HoldsCard(701))
+				}
+			case err != nil || saved != 1:
+				t.Fatalf("err = %v, rules saved %d", err, saved)
+			default:
+				wantSent(t, one, "r=allow")
+			}
+		})
 	}
 }
 

@@ -363,6 +363,18 @@ describe('KanbanBoardView', () => {
     expect(agent('Task n1').textContent.trim()).toBe('codex')
   })
 
+  it('drops "Missed" once a live update brings the task without it', async () => {
+    const scheduled = { cronSchedule: '0 9 1 3 *', createdAt: '2026-02-01T10:00:00Z' }
+    byStatus = { cron: [task('c1', 'cron', { ...scheduled, missedAt: '2026-03-01T09:00:00Z' })] }
+    const { card } = await mount()
+    const next = () => card('Task c1').querySelector('[data-test="card-next-run"]')
+    expect(next().textContent).toContain('Missed')
+    events.value = [{ type: 'task.updated', payload: task('c1', 'cron', { ...scheduled, cronSchedule: '0 9 1 3 ?' }) }]
+    await settle()
+    expect(next().textContent).not.toContain('Missed')
+    expect(next().getAttribute('title')).toBe('Next run')
+  })
+
   describe('the timing footer', () => {
     const mins = (m) => new Date(Date.now() - m * 60000).toISOString()
     const footer = (card, text) => card(text).querySelector('[data-test="card-timing"]')

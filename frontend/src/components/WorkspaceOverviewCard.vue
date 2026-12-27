@@ -126,6 +126,6 @@ const statusDot = computed(() => workspaceDot(counts.value, props.workspace.agen
 
 // A scheduled task is about when it runs next; anything else, when it last moved.
 function when(t) {
-  return t.status === 'cron' ? getNextRunLabel(t.cronSchedule) : timeAgo(t.updatedAt);
+  return t.status === 'cron' ? getNextRunLabel(t.cronSchedule, t.missedAt) : timeAgo(t.updatedAt);
 }
 </script>

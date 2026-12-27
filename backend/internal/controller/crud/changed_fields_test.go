@@ -136,7 +136,7 @@ func TestUpdateScheduledTaskKeepingItsRunSettings(t *testing.T) {
 		AgentID: want.ChosenAgentID, AgentModelID: want.ChosenModelID, AgentEffortID: want.ChosenEffortID}
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(row, nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body").
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "CronDueAt", "Title", "Body").
 		DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) { return m, nil })
 
 	resp, err := e.controller.UpdateScheduledTask(context.Background(), entity.UpdateScheduledTaskRequest{

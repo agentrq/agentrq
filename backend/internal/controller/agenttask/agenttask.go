@@ -26,6 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 )
 
 // Writers is the part of the crud controller that names the agent, model
@@ -107,6 +108,7 @@ func (c Controller) withDefaults(ctx context.Context, task model.Task) model.Tas
 	if err != nil {
 		workspace = c.started
 	}
+	task.CronDueAt = schedule.DueAt(task.CronSchedule, task.CreatedAt)
 	task.AllowAllCommands = workspace.AllowAllCommands
 	// Unlike allowAllCommands above, an explicit true from the tool is kept:
 	// asking for a clean context is a per-task decision, and the workspace
@@ -198,7 +200,7 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 		publish(entity.ActionTaskComplete)
 	}
 	publish(entity.ActionTaskUpdate)
-	// The permission cards this closed: open pages and Slack are told of each.
+	// The waiting cards this closed: open pages and Slack are told of each.
 	for _, id := range updated.ClosedCards {
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 			PubSubID: entity.PubSubTopicCRUD,

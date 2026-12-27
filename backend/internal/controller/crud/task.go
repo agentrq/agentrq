@@ -9,11 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/agentrq/agentrq/backend/audit"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/audit"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -196,6 +197,7 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 		Body:                  req.Task.Body,
 		Attachments:           attachJSON,
 		CronSchedule:          req.Task.CronSchedule,
+		CronDueAt:             schedule.DueAt(req.Task.CronSchedule, now),
 		ParentID:              req.Task.ParentID,
 		SortOrder:             sortOrder,
 		AllowAllCommands:      allowAll,
@@ -750,7 +752,7 @@ func stillOpenTask(status string) error {
 	return nil
 }
 
-// tellClosedCards announces the permission cards a write of t closed. Never as
+// tellClosedCards announces the waiting cards a write of t closed. Never as
 // Slack's own change, which it does not repeat there: their buttons are to go.
 func (c *controller) tellClosedCards(ctx context.Context, t model.Task) {
 	for _, id := range t.ClosedCards {
@@ -1392,15 +1394,21 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	case req.Keep.CronSchedule:
 	case req.CronSchedule == "":
 		m.Status = "notstarted"
-		m.CronSchedule = ""
-		columns = append(columns, "Status", "CronSchedule")
+		m.CronSchedule, m.CronDueAt = "", 0
+		columns = append(columns, "Status", "CronSchedule", "CronDueAt")
 	default:
 		if err := validateCronForContext(ctx, req.CronSchedule); err != nil {
 			return nil, err
 		}
+		changed := m.Status != "cron" || m.CronSchedule != req.CronSchedule
 		m.Status = "cron"
 		m.CronSchedule = req.CronSchedule
 		columns = append(columns, "Status", "CronSchedule")
+		// Sent as it was, a schedule keeps when it is due, or was missed.
+		if changed {
+			m.CronDueAt = schedule.DueAt(req.CronSchedule, time.Now())
+			columns = append(columns, "CronDueAt")
+		}
 	}
 	if !req.Keep.Title {
 		m.Title = req.Title
@@ -1518,6 +1526,7 @@ func (c *controller) GetTaskOverview(ctx context.Context, userID string) (*entit
 			Status:       t.Status,
 			Assignee:     t.Assignee,
 			CronSchedule: t.CronSchedule,
+			CronDueAt:    t.CronDueAt,
 			CreatedAt:    t.CreatedAt,
 			UpdatedAt:    t.UpdatedAt,
 		})

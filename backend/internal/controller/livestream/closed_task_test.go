@@ -32,7 +32,11 @@ func (r *refusals) RefuseTaskRequests(_ context.Context, taskID int64) {
 	r.told = append(r.told, fmt.Sprintf("task %d", taskID))
 }
 
-// A deleted task's requests are refused, and so is the one of a card that
+func (r *refusals) Delete(workspaceID int64) {
+	r.told = append(r.told, fmt.Sprintf("workspace %d", workspaceID))
+}
+
+// A deleted task's requests are refused, a deleted workspace's too, and so is the one of a card that
 // changed, as its card says; only a card waited on is read.
 func TestRefuseClosedTaskRequests(t *testing.T) {
 	repo := mock_repo.NewMockRepository(gomock.NewController(t))
@@ -46,10 +50,12 @@ func TestRefuseClosedTaskRequests(t *testing.T) {
 		{Action: entity.ActionMessageCreate, ResourceID: 51},
 		{Action: entity.ActionTaskUpdate, ResourceID: 41},
 		{Action: entity.ActionTaskDelete, ResourceID: 41},
+		{Action: entity.ActionWorkspaceUpdate, WorkspaceID: 31},
+		{Action: entity.ActionWorkspaceDelete, WorkspaceID: 32},
 	} {
 		RefuseClosedTaskRequests(context.Background(), repo, servers, event)
 	}
-	want := []string{`card 51 {"taskClosed":"rejected"}`, "task 41"}
+	want := []string{`card 51 {"taskClosed":"rejected"}`, "task 41", "workspace 32"}
 	if !slices.Equal(servers.told, want) {
 		t.Errorf("told %q, want %q", servers.told, want)
 	}

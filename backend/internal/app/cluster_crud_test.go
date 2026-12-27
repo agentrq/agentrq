@@ -60,6 +60,7 @@ type noCardsHeld struct{}
 func (noCardsHeld) HoldsCard(int64) bool                             { return false }
 func (noCardsHeld) RefuseCardRequest(context.Context, int64, []byte) {}
 func (noCardsHeld) RefuseTaskRequests(context.Context, int64)        {}
+func (noCardsHeld) Delete(int64)                                     {}
 
 func (a *fakeAllower) AllowOutstandingRequests(_ context.Context, workspaceID, taskID int64) int {
 	if workspaceID == testCRUDWorkspace && taskID == testCRUDTask {

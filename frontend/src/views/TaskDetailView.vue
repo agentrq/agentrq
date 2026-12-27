@@ -586,7 +586,7 @@
                      <svg v-if="elicitOutcome(m) === 'done'" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.75"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12.5l4.5 4.5L19 7.5" /></svg>
                      <svg v-else class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.75"><path stroke-linecap="round" stroke-linejoin="round" d="M7 17L17 7M7 7l10 10" /></svg>
                    </span>
-                   {{ elicitOutcome(m) === 'done' ? 'Answered' : elicitOutcome(m) === 'declined' ? 'Declined' : 'Cancelled' }}
+                   {{ elicitOutcome(m) === 'done' ? 'Answered' : elicitOutcome(m) === 'declined' ? 'Declined' : elicitOutcome(m) === 'closed' ? `Cancelled: the task was ${m.metadata.taskClosed}` : 'Cancelled' }}
                  </p>
                </div>
 

@@ -37,6 +37,9 @@ func (c *controller) CloseExpiredElicitation(ctx context.Context, req entity.Clo
 		return nil, err
 	}
 	for _, msg := range t.Messages {
+		if status := questionClosedWith(msg, req.RequestID); status != "" {
+			return &entity.CloseExpiredElicitationResponse{Closed: true, TaskClosed: status, Task: modelMapper.FromTaskModelToTaskEntity(t)}, nil
+		}
 		meta, ok := pendingElicitation(msg, req.RequestID)
 		if !ok {
 			continue
@@ -83,6 +86,20 @@ func pendingElicitation(msg model.Message, requestID string) (map[string]any, bo
 	var meta map[string]any
 	_ = json.Unmarshal(msg.Metadata, &meta)
 	return meta, meta["requestId"] == requestID && meta["status"] == "pending"
+}
+
+// questionClosedWith is the status that closed msg with its task, when msg is
+// the question requestID names.
+func questionClosedWith(msg model.Message, requestID string) string {
+	if metadataType(msg.Metadata) != elicitationType {
+		return ""
+	}
+	var meta struct{ RequestID, TaskClosed string }
+	_ = json.Unmarshal(msg.Metadata, &meta)
+	if meta.RequestID != requestID {
+		return ""
+	}
+	return meta.TaskClosed
 }
 
 func elicitationDeadline(meta map[string]any, askedAt time.Time) time.Time {
