@@ -436,3 +436,12 @@ func TestNameMessages(t *testing.T) {
 		}
 	}
 }
+
+func TestClosings(t *testing.T) {
+	e := newEnv(t, model.Workspace{ID: memParent})
+	rows := []model.TaskStateTransition{{ToState: model.TaskStateOngoing}, {ToState: model.TaskStateCompleted}, {ToState: model.TaskStateOngoing}, {ToState: model.TaskStateRejected}}
+	e.repo.EXPECT().ListTaskStateTransitions(gomock.Any(), int64(7)).Return(rows, nil)
+	if n, err := e.c.Closings(context.Background(), 7); n != 2 || err != nil {
+		t.Fatalf("closed %d times, %v, want 2", n, err)
+	}
+}

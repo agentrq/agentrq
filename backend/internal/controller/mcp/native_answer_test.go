@@ -1,0 +1,321 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package mcp
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+)
+
+// lineLink is a native link that says when its agent has an answer, on a line
+// that is down.
+type lineLink struct{ *fakeLink }
+
+func (lineLink) Reaches() bool { return false }
+
+const lineID = "acp1:line"
+
+func (m *moving) line() {
+	m.ps.AttachAgentLink(lineLink{&fakeLink{id: lineID}})
+}
+
+// allowed asks and allows a command while the line is down.
+func (m *moving) allowed(t *testing.T) *unheardVerdict {
+	t.Helper()
+	m.line()
+	m.says(5, 1, "agent", `{"type":"permission_request","requestId":"acp1:line:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"pending"}`)
+	p := lsCall
+	p.ToolCallRowID = 7
+	if id, behavior := m.ps.TakenRequest(context.Background(), lineID, m.turn, "s1:c1", p, noWait); id == "" || behavior != "" {
+		t.Fatalf("not waiting: %q %q", id, behavior)
+	}
+	if err := m.ps.SendPermissionVerdict(context.Background(), byID(42, "acp1:line:s1:c1", "allow")); err != nil {
+		t.Fatal(err)
+	}
+	m.wants(t, "allow", true)
+	return m.ps.unheardBy(lineID, "acp1:line:s1:c1")
+}
+
+func (m *moving) wants(t *testing.T, status string, held bool) {
+	t.Helper()
+	if md := m.card(t, 5); md["status"] != status || (md[messageMetadataHeld] == true) != held {
+		t.Fatalf("the card is %v, want %s, kept: %v", md, status, held)
+	}
+}
+
+func (m *moving) row(t *testing.T, want string) {
+	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.statuses) == 0 || m.statuses[len(m.statuses)-1] != "7|"+want {
+		t.Fatalf("the tool call went %q, want it to end %s", m.statuses, want)
+	}
+}
+
+func (m *moving) close(status, why string) {
+	_ = m.ps.updateMessageMetadata(context.Background(), 42, 5, map[string]any{"status": status, "taskClosed": why})
+}
+
+func TestAnAnswerKeptForANativeAgent(t *testing.T) {
+	ctx := context.Background()
+	const id = "acp1:line:s1:c1"
+
+	t.Run("goes out as it was given while its task is open", func(t *testing.T) {
+		m := newMoving(t)
+		m.allowed(t)
+		if b, ok := m.ps.AnswerNow(ctx, lineID, id); !ok || b != "allow" {
+			t.Fatalf("answer %q, %v", b, ok)
+		}
+		m.ps.AgentHasAnswer(ctx, lineID, id)
+		m.wants(t, "allow", false)
+		m.row(t, "allowed")
+		m.ps.AgentHasAnswer(ctx, lineID, id) // told once
+		if _, ok := m.ps.AnswerNow(ctx, lineID, id); ok || m.ps.unheardLen() != 0 {
+			t.Fatal("still kept")
+		}
+	})
+
+	t.Run("a closed task refuses it", func(t *testing.T) {
+		m := newMoving(t)
+		m.allowed(t)
+		m.close("deny", "completed")
+		if b, _ := m.ps.AnswerNow(ctx, lineID, id); b != "deny" {
+			t.Fatalf("answer %q", b)
+		}
+		m.ps.AgentHasAnswer(ctx, lineID, id)
+		m.wants(t, "deny", false)
+		m.row(t, "denied")
+	})
+
+	t.Run("one that had it as its task closed has it", func(t *testing.T) {
+		m := newMoving(t)
+		v := m.allowed(t)
+		mgr := NewManager(func(int64, string) *WorkspaceServer { return m.ps })
+		mgr.Get(100, "u")
+		if _, ok := m.ps.AnswerNow(ctx, lineID, id); !ok || !mgr.HoldsCard(5) {
+			t.Fatal("not kept")
+		}
+		m.close("deny", "completed")
+		mgr.RefuseCardRequest(ctx, 5, []byte(`{"type":"permission_request","status":"deny","taskClosed":"completed"}`))
+		m.row(t, "denied")
+		m.ps.AgentHasAnswer(ctx, lineID, id)
+		m.wants(t, "allow", false)
+		m.row(t, "allowed")
+		m.ps.refuseKept(ctx, v, "deny") // too late
+		m.row(t, "allowed")
+	})
+
+	t.Run("a Stop refuses it on its card at once", func(t *testing.T) {
+		m := newMoving(t)
+		m.allowed(t)
+		m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","status":"accept","heldForAgent":true}`)
+		m.ps.refuseUnheard(ctx, 42)
+		m.wants(t, "deny", true)
+		if m.card(t, 6)["status"] != "cancel" {
+			t.Fatalf("the question is %v", m.card(t, 6))
+		}
+		if b, _ := m.ps.AnswerNow(ctx, lineID, id); b != "deny" {
+			t.Fatalf("answer %q", b)
+		}
+		m.readErr = errNoDatabase
+		m.ps.refuseUnheard(ctx, 42)
+	})
+
+	t.Run("a task that cannot be read refuses it, one read in the end does not", func(t *testing.T) {
+		m := newMoving(t)
+		m.allowed(t)
+		m.readErr = errNoDatabase
+		time.AfterFunc(answerAgain/2, func() { m.mu.Lock(); defer m.mu.Unlock(); m.readErr = nil })
+		if b, ok := m.ps.AnswerNow(ctx, lineID, id); !ok || b != "allow" {
+			t.Fatalf("answer %q, %v", b, ok)
+		}
+		m.readErr = errNoDatabase
+		if b, ok := m.ps.AnswerNow(ctx, lineID, id); !ok || b != "deny" {
+			t.Fatalf("answer %q, %v", b, ok)
+		}
+	})
+
+	t.Run("a moved task's is cancelled", func(t *testing.T) {
+		m := newMoving(t)
+		m.allowed(t)
+		m.close("cancelled", taskMovedAway)
+		m.readErr = entity.ErrNotFound
+		if b, _ := m.ps.AnswerNow(ctx, lineID, id); b != "deny" {
+			t.Fatalf("answer %q", b)
+		}
+		m.ps.AgentHasAnswer(ctx, lineID, id)
+		m.wants(t, "cancelled", false)
+		m.row(t, "cancelled")
+	})
+
+	t.Run("a link that goes leaves the card's word on the tool call", func(t *testing.T) {
+		m := newMoving(t)
+		m.allowed(t)
+		m.close("deny", "rejected")
+		m.ps.DetachAgentLink(ctx, lineID)
+		m.row(t, "denied")
+		if m.ps.unheardLen() != 0 {
+			t.Fatal("still kept")
+		}
+	})
+
+	t.Run("nobody comes for it once its turn goes on without it", func(t *testing.T) {
+		m := newMoving(t)
+		m.allowed(t)
+		m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","status":"accept","heldForAgent":true}`)
+		m.ps.CloseCutTurn(ctx, m.turn, false)
+		m.wants(t, "allow", true) // its link is still there
+		if m.card(t, 6)["status"] != "cancel" {
+			t.Fatalf("the question is %v", m.card(t, 6))
+		}
+		m.ps.DetachAgentLink(ctx, lineID)
+		m.ps.CloseCutTurn(ctx, m.turn, false)
+		m.wants(t, "cancelled", false)
+	})
+
+	t.Run("one kept on its card stays there for the link that takes the turn over", func(t *testing.T) {
+		m := newMoving(t)
+		m.says(5, 1, "agent", `{"type":"permission_request","requestId":"acp1:old:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"allow","heldForAgent":true}`)
+		m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","mode":"url","message":"m","url":"u","status":"accept","heldForAgent":true,"expiresAt":"2999-01-01T00:00:00Z"}`)
+		m.line()
+		if _, b := m.ps.TakenRequest(ctx, lineID, m.turn, "s1:c1", lsCall, noWait); b != "allow" {
+			t.Fatalf("handed over %q", b)
+		}
+		q := m.ps.TakenQuestion(ctx, m.turn, agentlink.Question{Mode: "url", Message: "m", URL: "u", LinkID: lineID})
+		if q == nil || q.Answer == nil || q.Answer.ID != "q1" || m.card(t, 6)[messageMetadataHeld] != true {
+			t.Fatalf("handed over %+v", q)
+		}
+		m.wants(t, "allow", true)
+		m.ps.AgentHasAnswer(ctx, lineID, "acp1:old:s1:c1")
+		m.wants(t, "allow", false)
+	})
+}
+
+// An allow a rule gave has no card: what closed its task since says that it
+// counts no more, also once the task is open again.
+func TestAnAllowWithNoCard(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		closings int
+		err      error
+		want     string
+	}{
+		"open all along":      {1, nil, "allow"},
+		"closed and reopened": {2, nil, "deny"},
+		"gone":                {1, entity.ErrNotFound, "deny"},
+	} {
+		m := newMoving(t)
+		m.line()
+		closings, readErr := 1, error(nil)
+		m.ps.SetClosings(func(context.Context, int64) (int, error) { return closings, readErr })
+		call := &permissionCall{p: lsCall, taskID: 42, row: 7, answer: entity.PermissionVerdict{Behavior: "allow"}}
+		call.p.RequestID = "acp1:line:s1:c2"
+		if !m.ps.tellVerdict(ctx, lineID, call, "allow") || m.ps.awaitHeard(ctx, call) != nil {
+			t.Fatal("not told, or to be kept on a card")
+		}
+		closings, readErr = c.closings, c.err
+		if b, ok := m.ps.AnswerNow(ctx, lineID, call.p.RequestID); !ok || b != c.want {
+			t.Errorf("%s: %q, %v, want %q", name, b, ok, c.want)
+		}
+	}
+
+	m := newMoving(t)
+	m.ps.SetClosings(func(context.Context, int64) (int, error) { return 0, errNoDatabase })
+	v := &unheardVerdict{sessID: lineID, taskID: 42, call: &permissionCall{}, given: "allow"}
+	m.ps.keepUnheard(v)
+	if m.ps.countClosings(ctx, v); v.behavior != "deny" {
+		t.Error("allowed, though nobody knows what closed its task")
+	}
+	v = &unheardVerdict{call: &permissionCall{}, given: "allow"}
+	m.ps.keepUnheard(v)
+	if m.ps.countClosings(ctx, v); v.behavior != "allow" {
+		t.Error("refused, though it has no task")
+	}
+}
+
+// A person's answer to a native agent's question is kept from the moment it is
+// given, so that a Stop right after it finds it.
+func TestAQuestionStoppedAsItIsAnswered(t *testing.T) {
+	ctx := context.Background()
+	ask := agentlink.Question{Mode: "url", Message: "Open it", URL: "https://example.test", LinkID: lineID}
+	for _, stopped := range []bool{false, true} {
+		m := newMoving(t)
+		m.line()
+		m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","mode":"url","message":"Open it","url":"https://example.test","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`)
+		q := ask
+		q.Card = m.ps.TakenQuestion(ctx, m.turn, ask)
+		update, first := m.ps.updateMessageMetadata, true
+		m.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
+			if stopped && first { // as the answer is written on the card
+				first = false
+				m.ps.refuseUnheard(ctx, 42)
+			}
+			return update(ctx, task, id, md)
+		}
+		if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
+			t.Fatal(err)
+		}
+		a, err := m.ps.AskHuman(ctx, 42, q)
+		want := map[bool]string{false: "accept", true: "cancel"}[stopped]
+		if err != nil || a.Action != want || a.ID != "q1" && !stopped {
+			t.Fatalf("stopped %v: answered %+v, %v", stopped, a, err)
+		}
+		m.ps.AgentHasAnswer(ctx, lineID, "q1")
+		if md := m.card(t, 6); md["status"] != want || md[messageMetadataHeld] == true {
+			t.Fatalf("stopped %v: the card is %v", stopped, md)
+		}
+	}
+
+	// Answered twice, or by nobody waiting: nothing stays kept.
+	m := newMoving(t)
+	m.ps.elicitations = map[string]chan elicitationResponse{"q1": make(chan elicitationResponse, 1)}
+	m.ps.placeQuestion("q1", askedQuestion{taskID: 42, cardID: 6, link: lineID})
+	for range 2 {
+		if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := m.ps.unheardLen(); n != 1 {
+		t.Fatalf("%d answers kept, want the first", n)
+	}
+}
+
+// A task that closes as its Allow is recorded has the last word.
+func TestAnAllowIsLookedAtJustBeforeItGoesOut(t *testing.T) {
+	ctx := context.Background()
+	for _, how := range []string{"completed", "answered elsewhere"} {
+		m := newMoving(t)
+		link := attachLink(m.ps, "acp1:new")
+		m.says(5, 1, "agent", lsCard)
+		p := lsCall
+		p.ToolCallRowID = 7
+		m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", p, noWait)
+		record := m.ps.updateToolCallStatus
+		m.ps.updateToolCallStatus = func(ctx context.Context, row int64, status, out string) error {
+			if status == "allowed" && how == "completed" {
+				m.close("deny", "completed")
+			} else if status == "allowed" {
+				_ = m.ps.updateMessageMetadata(ctx, 42, 5, map[string]any{"status": "deny"})
+			}
+			return record(ctx, row, status, out)
+		}
+		err := m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:old:s1:c1", "allow"))
+		var refusal entity.AnswerRefusal
+		if err == nil || errors.As(err, &refusal) != (how == "completed") {
+			t.Fatalf("%s: answered %v", how, err)
+		}
+		link.mu.Lock()
+		if slices.ContainsFunc(link.verdicts, func(v string) bool { return v == "acp1:old:s1:c1=allow" }) {
+			t.Errorf("%s: the agent was told %q", how, link.verdicts)
+		}
+		link.mu.Unlock()
+	}
+}

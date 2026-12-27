@@ -19,6 +19,7 @@ func TestCheckClosedQuestion(t *testing.T) {
 	}{
 		"an answer after the close": {question("cancel", "rejected"), map[string]any{"status": "accept"}, true},
 		"closed again":              {question("cancel", "rejected"), map[string]any{"status": "cancel"}, false},
+		"the agent had it before":   {question("cancel", "rejected"), map[string]any{"status": "accept", "taskClosed": nil}, false},
 		"another key":               {question("cancel", "rejected"), map[string]any{"heldForAgent": nil}, false},
 		"an open question":          {question("pending", ""), map[string]any{"status": "accept"}, false},
 		"a permission request":      {map[string]any{"type": "permission_request", "status": "deny", "taskClosed": "rejected"}, map[string]any{"status": "allow"}, false},
