@@ -5,61 +5,59 @@
 -->
 
 <template>
-  <form novalidate data-test="oidc-form" :class="FORM_CARD" @submit.prevent="save">
-    <div class="p-4 sm:p-5 flex flex-col gap-5">
-      <div class="flex items-start justify-between gap-4">
-        <div class="min-w-0">
-          <p id="oidc-enabled" :class="LABEL">Sign in with OIDC</p>
-          <p :class="HELP" class="mt-1">
-            Lets the admins on the Admin Users tab sign in with your identity provider. The root access token always works for the superadmin.
-          </p>
-        </div>
-        <ToggleSwitch data-test="oidc-enabled" v-model="draft.enabled" :disabled="off" aria-labelledby="oidc-enabled" />
-      </div>
-
-      <template v-if="draft.enabled">
-        <div>
-          <p :class="LABEL" class="mb-1.5">Callback URL</p>
-          <div class="flex flex-col gap-2">
-            <CopyField v-for="url in provider.callbackUrls" :key="url" :value="url" label="Callback URL" copy-label="Copy the callback URL" input-test="oidc-callback" />
-          </div>
-          <p :class="HELP" class="mt-1.5">Register this address with the provider first.</p>
-        </div>
-
-        <div class="grid gap-5 lg:grid-cols-2">
-          <FormField v-for="f in FIELDS" :key="f.key" :label="f.label" :description="describe(f)" :required="f.key !== 'scopes'">
-            <template #default="field">
-              <input :id="field.id" v-model="draft[f.key]" :data-test="`oidc-${f.key}`" :type="f.secret ? 'password' : 'text'" :disabled="off"
-                :placeholder="f.secret && keepsSecret ? SECRET_MASK : f.placeholder" :aria-describedby="field.describedBy"
-                v-bind="noAutofill(f.secret)" spellcheck="false" :class="FIELD" />
-            </template>
-          </FormField>
-
-          <div>
-            <p :class="LABEL" class="mb-1.5">Icon</p>
-            <div class="flex items-center gap-2">
-              <img v-if="draft.icon" :src="draft.icon" alt="" data-test="oidc-icon" width="20" height="20"
-                class="size-[42px] shrink-0 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 object-contain p-2.5" />
-              <template v-if="!readonly">
-                <label :class="[SECONDARY_BUTTON, 'cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gray-900/20 dark:has-[:focus-visible]:ring-white/25']">
-                  {{ draft.icon ? 'Replace' : 'Upload' }}
-                  <input type="file" data-test="oidc-icon-file" class="sr-only" accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Upload the icon" :disabled="busy" @change="pickIcon" />
-                </label>
-                <button v-if="draft.icon" type="button" data-test="oidc-icon-remove" :disabled="busy" :class="CANCEL_BUTTON" @click="draft.icon = ''">Remove</button>
-              </template>
-            </div>
-            <p :class="HELP" class="mt-1.5">Shown on the sign-in button. Cropped square; at most 2 MB.</p>
-          </div>
+  <SettingsPanel data-test="oidc-form" title="Sign-in provider" help="One OpenID Connect provider for all admins. A change takes effect at once." @submit="save">
+    <SettingRow :id="fieldId('enabled')" label="Sign in with a provider" help="The admins on the People tab sign in with it. The root access token always works for the superadmin." beside>
+      <template #default="f">
+        <div class="min-h-[42px] pointer-coarse:min-h-11 flex items-center">
+          <ToggleSwitch :id="f.id" v-model="draft.enabled" data-test="oidc-enabled" :disabled="off" :aria-describedby="f.describedBy" />
         </div>
       </template>
-      <FieldError v-if="error" data-test="oidc-error" :message="error" />
-    </div>
+    </SettingRow>
 
-    <div v-if="!readonly" :class="ACTIONS">
+    <template v-if="draft.enabled">
+      <SettingRow label="Callback URL" help="Register this address with the provider first.">
+        <template #default="f">
+          <div :id="f.id" class="flex flex-col gap-2 max-w-md">
+            <CopyField v-for="url in provider.callbackUrls" :key="url" wrap :value="url" label="Callback URL" copy-label="Copy the callback URL" input-test="oidc-callback" />
+          </div>
+        </template>
+      </SettingRow>
+
+      <SettingRow v-for="s in FIELDS" :id="fieldId(s.key)" :key="s.key" :label="s.label" :help="s.key === 'clientSecret' ? secretHelp : s.help" :more="s.more" :error="errors[s.key]">
+        <template #default="f">
+          <div class="relative max-w-md">
+            <input :id="f.id" v-model="draft[s.key]" :data-test="`oidc-${s.key}`" :type="s.key === 'clientSecret' && !revealed ? 'password' : 'text'" :disabled="off"
+              :placeholder="s.key === 'clientSecret' && keepsSecret ? 'Set. Type a new value to replace it' : s.placeholder" :aria-describedby="f.describedBy" :aria-invalid="f.invalid || undefined"
+              v-bind="noAutofill(s.key === 'clientSecret')" spellcheck="false" :class="[fieldClass(f.invalid), s.key === 'clientSecret' && 'pr-10']" class="placeholder:text-quiet!" @input="delete errors[s.key]" />
+            <!-- Only for what is being typed: the stored one is never sent here. -->
+            <SecretRevealButton v-if="s.key === 'clientSecret' && draft.clientSecret" data-test="oidc-reveal" class="inset-y-0" :revealed="revealed" label="client secret" @toggle="revealed = !revealed" />
+          </div>
+        </template>
+      </SettingRow>
+
+      <SettingRow :id="fieldId('icon')" label="Icon" help="Shown on the sign-in button. Cropped square; at most 2 MB." :error="errors.icon">
+        <template #default="f">
+          <div class="flex flex-wrap items-center gap-2 min-h-[42px]">
+            <img v-if="draft.icon" :src="draft.icon" alt="" data-test="oidc-icon" width="20" height="20" class="size-9 shrink-0 object-contain p-2" />
+            <template v-if="!readonly">
+              <label :class="SECONDARY_BUTTON" class="cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gray-900/20 dark:has-[:focus-visible]:ring-white/25">
+                {{ draft.icon ? 'Replace' : 'Upload' }}
+                <input :id="f.id" type="file" data-test="oidc-icon-file" class="sr-only" accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Upload the icon" :aria-describedby="f.describedBy" :disabled="busy" @change="pickIcon" />
+              </label>
+              <button v-if="draft.icon" type="button" data-test="oidc-icon-remove" aria-label="Remove the icon" :disabled="busy" :class="QUIET_DANGER_BUTTON" @click="setIcon('')">Remove</button>
+            </template>
+          </div>
+        </template>
+      </SettingRow>
+    </template>
+
+    <template v-if="!readonly" #actions>
+      <WrongFields :fields="wrongFields" />
+      <p v-if="error" role="alert" data-test="oidc-error" :class="[ERROR, ACTIONS_MESSAGE]">{{ error }}</p>
       <button type="button" data-test="oidc-cancel" :disabled="busy || !dirty" :class="CANCEL_BUTTON" @click="reset">Cancel</button>
       <button type="submit" data-test="oidc-save" :disabled="busy || !dirty" :class="PRIMARY_BUTTON">{{ busy ? 'Saving…' : 'Save' }}</button>
-    </div>
-  </form>
+    </template>
+  </SettingsPanel>
 </template>
 
 <script setup>
@@ -67,14 +65,19 @@
  * The one OIDC provider admins sign in with. The server reads the provider's
  * endpoints from its issuer as it saves, so a wrong issuer is refused here.
  */
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import CopyField from './CopyField.vue'
-import FieldError from './FieldError.vue'
-import FormField from './FormField.vue'
+import SecretRevealButton from './SecretRevealButton.vue'
+import SettingRow from './SettingRow.vue'
+import SettingsPanel from './SettingsPanel.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
+import WrongFields from './WrongFields.vue'
 import { updateAdminOidc } from '../api'
-import { ACTIONS, CANCEL_BUTTON, FIELD, FORM_CARD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
-import { noAutofill, SECRET_MASK } from '../utils/secretFields'
+import { settingWords } from '../utils/settingName'
+import { ACTIONS_MESSAGE } from '../utils/adminRegions'
+import { goToField } from '../utils/forms'
+import { CANCEL_BUTTON, ERROR, fieldClass, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+import { noAutofill } from '../utils/secretFields'
 
 const props = defineProps({
   // The provider as stored, from fetchAdminOidc.
@@ -85,9 +88,9 @@ const emit = defineEmits(['saved', 'signed-out'])
 
 const FIELDS = [
   { key: 'name', label: 'Name', placeholder: 'Okta', help: 'The button reads "Continue with" this name.' },
-  { key: 'issuer', label: 'Issuer URL', placeholder: 'https://id.example.com', help: 'Must publish a discovery document, and confirm that each email is verified. Microsoft Entra ID does not confirm it, so it does not work here.' },
+  { key: 'issuer', label: 'Issuer URL', placeholder: 'https://id.example.com', help: 'It must confirm that each email is verified.', more: 'It must publish a discovery document. Microsoft Entra ID does not confirm emails, so it does not work here.' },
   { key: 'clientId', label: 'Client ID', placeholder: '' },
-  { key: 'clientSecret', label: 'Client secret', placeholder: '', secret: true, help: 'Stored encrypted, and never shown again.' },
+  { key: 'clientSecret', label: 'Client secret', placeholder: '' },
   { key: 'scopes', label: 'Scopes', placeholder: 'openid email profile', help: 'Separated by spaces. openid and email are needed.' },
 ]
 
@@ -97,33 +100,70 @@ const stored = () => ({
 })
 const draft = ref(stored())
 const busy = ref(false)
+// What is wrong, by the setting it is about; error is what is about none.
+const errors = ref({})
 const error = ref('')
+const revealed = ref(false)
 const off = computed(() => props.readonly || busy.value)
 // The stored secret is only for the provider it was entered with.
 const keepsSecret = computed(() => props.provider.hasClientSecret && draft.value.issuer.trim() === props.provider.issuer && draft.value.clientId.trim() === props.provider.clientId)
-const describe = (f) => {
-  if (!f.secret || !props.provider.hasClientSecret) return f.help
-  return keepsSecret.value ? 'Leave empty to keep the stored one.' : 'Another issuer or client ID needs its own secret.'
+const secretHelp = computed(() => {
+  if (!props.provider.hasClientSecret) return 'Stored encrypted, and never shown again.'
+  return keepsSecret.value ? 'Belongs to the issuer and client ID above.' : 'Another issuer or client ID needs its own secret.'
+})
+const fieldId = (key) => `oidc-input-${key}`
+const wrongFields = computed(() => [...FIELDS, { key: 'icon', label: 'Icon' }].filter((f) => errors.value[f.key]).map((f) => ({ id: fieldId(f.key), label: f.label })))
+
+/** The settings a provider cannot do without that are empty. */
+function missing() {
+  if (!draft.value.enabled) return {}
+  const needed = FIELDS.filter((f) => f.key !== 'scopes' && !(f.key === 'clientSecret' && keepsSecret.value))
+  return Object.fromEntries(needed.filter((f) => !draft.value[f.key].trim()).map((f) => [f.key, `Type the ${settingWords(f.key)}.`]))
+}
+
+// How the server begins a refusal, and the setting it is about.
+const ABOUT = [[/^the issuer/i, 'issuer'], [/^the scopes/i, 'scopes'], [/^the icon/i, 'icon']]
+
+/** Says a refusal at the setting it is about, or beside Save. */
+function refuse(message) {
+  const [, key] = ABOUT.find(([start]) => start.test(message)) ?? []
+  if (key) errors.value = { [key]: `${message.charAt(0).toUpperCase()}${message.slice(1)}` }
+  else error.value = message
+}
+
+/** Goes to the first field to check, once it can be typed in. */
+async function goToFirst() {
+  await nextTick()
+  if (wrongFields.value.length) goToField(wrongFields.value[0].id)
 }
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(stored()))
 
 function reset() {
   draft.value = stored()
+  errors.value = {}
   error.value = ''
+  revealed.value = false
+}
+
+function setIcon(icon) {
+  draft.value.icon = icon
+  delete errors.value.icon
 }
 
 function pickIcon(e) {
   const file = e.target.files?.[0]
   if (!file) return
   const reader = new FileReader()
-  reader.onload = () => { draft.value.icon = reader.result }
+  reader.onload = () => setIcon(reader.result)
   reader.readAsDataURL(file)
   e.target.value = ''
 }
 
 async function save() {
-  busy.value = true
   error.value = ''
+  errors.value = missing()
+  if (wrongFields.value.length) return goToFirst()
+  busy.value = true
   try {
     const next = await updateAdminOidc(draft.value)
     if (!next) return emit('signed-out')
@@ -132,10 +172,12 @@ async function save() {
     draft.value = { ...draft.value, ...next, clientSecret: '' }
     delete draft.value.hasClientSecret
     delete draft.value.callbackUrls
+    revealed.value = false
   } catch (err) {
-    error.value = err.message
+    refuse(err.message)
   } finally {
     busy.value = false
   }
+  return goToFirst()
 }
 </script>

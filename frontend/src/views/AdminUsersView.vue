@@ -5,8 +5,8 @@
 -->
 
 <template>
-  <AdminLayout>
-    <div class="flex flex-col w-full">
+  <AdminLayout fill>
+    <div class="flex flex-col w-full flex-1 min-h-0">
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-wrap items-start justify-between gap-4">
         <div class="flex flex-col min-w-0 flex-1 basis-60">
           <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Admins</h1>
@@ -17,19 +17,20 @@
         <SegmentedControl v-model="tab" :options="TABS" uppercase aria-label="Admins section" />
       </div>
 
-      <div class="px-4 flex flex-col gap-4 pb-10">
+      <div class="px-4 flex flex-col gap-4 flex-1 min-h-0">
         <div v-if="error" data-test="admins-error" role="alert"
           class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs text-red-700 dark:text-red-300 break-words">
           {{ error }}
         </div>
-        <p v-if="session && !superadmin" data-test="admins-readonly" role="note" :class="HELP">
+        <p v-if="session && !superadmin" data-test="admins-readonly" role="note" class="text-xs/5 text-quiet">
           Only the superadmin, who signs in with the root access token, can change this page.
         </p>
 
         <LoadingState v-if="loading" class="py-8" />
         <template v-else-if="session">
-          <AdminOidcForm v-if="tab === OIDC && provider" :provider="provider" :readonly="!superadmin" @saved="saved" @signed-out="signedOut" />
-          <AdminUserList v-if="tab === USERS && admins" :admins="admins" :session="session" :readonly="!superadmin"
+          <!-- Hidden, not gone: what is typed on one tab is there after a look at the other. -->
+          <AdminOidcForm v-show="tab === OIDC" :provider="provider" :readonly="!superadmin" @saved="saved" @signed-out="signedOut" />
+          <AdminUserList v-show="tab === USERS" :admins="admins" :session="session" :readonly="!superadmin"
             @added="admins = [...admins, $event]" @deleted="load" @signed-out="signedOut" />
         </template>
       </div>
@@ -52,13 +53,12 @@ import LoadingState from '../components/LoadingState.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminOidc, fetchAdmins, fetchAdminSession } from '../api'
-import { HELP } from '../utils/formStyles'
 
 const OIDC = 'oidc'
 const USERS = 'users'
 const TABS = [
-  { value: OIDC, label: 'OIDC Config', test: 'admins-tab-oidc' },
-  { value: USERS, label: 'Admin Users', test: 'admins-tab-users' },
+  { value: OIDC, label: 'Provider', test: 'admins-tab-oidc' },
+  { value: USERS, label: 'People', test: 'admins-tab-users' },
 ]
 
 const router = useRouter()

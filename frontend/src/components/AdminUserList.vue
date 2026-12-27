@@ -5,45 +5,49 @@
 -->
 
 <template>
-  <div class="flex flex-col gap-4">
-    <form v-if="!readonly" novalidate data-test="admin-add-form" class="flex flex-wrap items-start gap-2" @submit.prevent="add">
-      <div class="flex-1 basis-60 min-w-0">
-        <input v-model="email" data-test="admin-email" type="email" aria-label="Email of the admin to add" placeholder="name@example.com"
-          v-bind="noAutofill()" :aria-invalid="!!error" :aria-describedby="error ? 'admin-add-error' : undefined" :disabled="busy" :class="fieldClass(!!error)" />
-        <FieldError v-if="error" id="admin-add-error" data-test="admin-add-error" :message="error" />
-      </div>
-      <button type="submit" data-test="admin-add" :disabled="busy || !email.trim()" :class="PRIMARY_BUTTON" class="h-[42px]">Add admin</button>
-    </form>
-
-    <ul class="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-sm shadow-sm">
+  <SettingsPanel data-test="admin-users" title="People" help="They sign in with the provider on the other tab.">
+    <ul>
       <li data-test="superadmin-row" :class="ROW">
         <div class="min-w-0 flex-1">
           <p :class="NAME">Superadmin<span v-if="session.role === 'sys_superadmin'" :class="TAG">You</span></p>
-          <p :class="HELP">Signs in with the root access token. ID <span class="font-mono">{{ SUPERADMIN_ID }}</span></p>
+          <p :class="NOTE">Signs in with the root access token · ID <span class="font-mono">{{ SUPERADMIN_ID }}</span></p>
         </div>
       </li>
-      <li v-for="a in admins" :key="a.id" data-test="admin-row" :class="[ROW, a.deletedAt && 'opacity-60']">
+      <li v-for="a in admins" :key="a.id" data-test="admin-row" :class="ROW">
         <div class="min-w-0 flex-1">
-          <p :class="NAME">
+          <p :class="[NAME, a.deletedAt && 'text-quiet!']">
             <!-- calt off: Inter draws the x between an id's digits as ×. -->
             <span class="break-all [font-feature-settings:'calt'_0]">{{ a.email }}</span>
             <span v-if="a.id === session.id" :class="TAG">You</span>
             <span v-if="a.deletedAt" :class="TAG">Deleted</span>
           </p>
-          <p :class="HELP">
+          <p :class="NOTE">
             <template v-if="a.deletedAt">Deleted {{ when(a.deletedAt) }}</template>
             <template v-else>{{ a.lastSignedInAt ? `Last signed in ${when(a.lastSignedInAt)}` : 'Never signed in' }}</template>
             · Added {{ when(a.createdAt) }} · ID <span class="font-mono">{{ a.id }}</span>
           </p>
+          <FieldError v-if="error && failed === a.id" role="alert" data-test="admin-error" :message="error" />
         </div>
-        <button v-if="!readonly && !a.deletedAt" type="button" data-test="admin-delete" :aria-label="`Delete ${a.email}`" :disabled="busy" :class="CHAT_DANGER_BUTTON" @click="deleting = a">Delete</button>
+        <button v-if="!readonly && !a.deletedAt" type="button" data-test="admin-delete" :aria-label="`Delete ${a.email}`" :disabled="busy" :class="QUIET_DANGER_BUTTON" class="shrink-0" @click="deleting = a">Delete</button>
       </li>
     </ul>
+
+    <form v-if="!readonly" novalidate data-test="admin-add-form" class="pt-3 border-t border-line" @submit.prevent="add">
+      <SettingRow label="Add an admin by email" :error="failed ? '' : error">
+        <template #default="f">
+          <div class="flex flex-wrap gap-2 max-w-xl">
+            <input :id="f.id" v-model="email" data-test="admin-email" type="email" placeholder="name@example.com"
+              v-bind="noAutofill()" :aria-invalid="f.invalid || undefined" :aria-describedby="f.describedBy" :class="fieldClass(f.invalid)" class="flex-1 basis-40 min-w-0" @input="error = ''" />
+            <button type="submit" data-test="admin-add" :disabled="busy || !email.trim()" :class="PRIMARY_BUTTON" class="shrink-0 min-h-[42px]">Add admin</button>
+          </div>
+        </template>
+      </SettingRow>
+    </form>
 
     <DeleteModal :show="!!deleting" title="Delete admin"
       :message="deleting ? `Delete ${deleting.email}? They are signed out of the admin pages at once and can no longer sign in. Their email address is erased. A record with only their ID and dates stays for the audit log.` : ''"
       @close="deleting = null" @confirm="remove" />
-  </div>
+  </SettingsPanel>
 </template>
 
 <script setup>
@@ -54,10 +58,12 @@
 import { ref } from 'vue'
 import DeleteModal from './DeleteModal.vue'
 import FieldError from './FieldError.vue'
+import SettingRow from './SettingRow.vue'
+import SettingsPanel from './SettingsPanel.vue'
 import { useToasts } from '../composables/useToasts'
 import { withClock } from '../composables/useTimeFormat'
 import { createAdmin, deleteAdmin } from '../api'
-import { CHAT_DANGER_BUTTON, fieldClass, HELP, PRIMARY_BUTTON } from '../utils/formStyles'
+import { fieldClass, PRIMARY_BUTTON, QUIET_DANGER_BUTTON } from '../utils/formStyles'
 import { noAutofill } from '../utils/secretFields'
 
 defineProps({
@@ -69,21 +75,25 @@ defineProps({
 const emit = defineEmits(['added', 'deleted', 'signed-out'])
 
 const SUPERADMIN_ID = '00000000001'
-const ROW = 'flex flex-wrap items-center gap-3 p-4 border-b border-gray-100 dark:border-zinc-800 last:border-b-0'
-const NAME = 'text-sm font-bold text-gray-900 dark:text-zinc-50'
-const TAG = 'ml-2 align-middle text-[9px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400'
+const ROW = 'flex items-center gap-4 py-2.5 min-h-14 border-t border-line first:border-t-0'
+const NAME = 'text-sm/6 font-medium text-ink'
+const NOTE = 'text-xs/5 text-quiet'
+const TAG = 'ml-2 font-normal text-quiet'
 
 const { addToast } = useToasts()
 const email = ref('')
 const error = ref('')
+// The admin the error is about, or '' for the one being added.
+const failed = ref('')
 const busy = ref(false)
 const deleting = ref(null)
 
 const when = (at) => new Date(at).toLocaleString([], withClock({ year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
 
-/** Runs one call, saying what went wrong; null then, or once signed out. */
-async function act(fn) {
+/** Runs one call, saying what went wrong, at the admin with this id if it is about one; null then, or once signed out. */
+async function act(fn, id = '') {
   busy.value = true
+  failed.value = id
   error.value = ''
   try {
     const res = await fn()
@@ -108,7 +118,7 @@ async function add() {
 async function remove() {
   const admin = deleting.value
   deleting.value = null
-  if (!(await act(() => deleteAdmin(admin.id)))) return
+  if (!(await act(() => deleteAdmin(admin.id), admin.id))) return
   emit('deleted')
   addToast(`Deleted ${admin.email}.`, 'success')
 }
