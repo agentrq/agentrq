@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -87,5 +88,22 @@ func TestTheLogHoldsFewerHeadersAndAddresses(t *testing.T) {
 	// Both lines of a request, the router's and Fiber's, hold the mark.
 	if n := strings.Count(out, "/storage/artifacts/"+svclog.Mark(file)); n != 2 {
 		t.Errorf("the file's mark is on %d lines, want 2", n)
+	}
+}
+
+// stuckFiles is a store whose files can be read and written but not removed.
+type stuckFiles struct{ *memFiles }
+
+func (stuckFiles) Delete(string) error { return errors.New("read-only store") }
+
+// The move of a team skill file names one that is a public link by its mark.
+func TestATeamSkillMoveMarksAFileLink(t *testing.T) {
+	const key = "u-00000000001/skill-00000000002/00000000003"
+	log := captureLog(t)
+	if !moveTeamSkillFile(key, stuckFiles{newMemFiles(map[string]string{key: "A"})}, newMemFiles(nil)) {
+		t.Fatal("not moved")
+	}
+	if out := log.String(); strings.Contains(out, key) || !strings.Contains(out, `"key":"`+svclog.Mark(key)+`"`) {
+		t.Errorf("log = %s", out)
 	}
 }
