@@ -124,7 +124,7 @@ func (m Memory) Load(ctx context.Context, name string) (string, int64, bool, err
 // Save writes a memory if it is still at version, the one its writer read
 // (0 creates it), and returns its new version.
 func (m Memory) Save(ctx context.Context, name string, content string, version int64) (int64, error) {
-	if err := m.c.Writable(ctx, false); err != nil {
+	if err := m.c.Writable(ctx, false); err != nil && !errors.Is(err, entity.ErrWorkspaceUnread) {
 		return 0, err
 	}
 	workspaceID, rest, prefixed := m.split(name)
@@ -180,7 +180,7 @@ func (m Memory) notify(ctx context.Context) {
 
 // Delete removes a memory; false when there was none.
 func (m Memory) Delete(ctx context.Context, name string) (bool, error) {
-	if err := m.c.Writable(ctx, false); err != nil {
+	if err := m.c.Writable(ctx, false); err != nil && !errors.Is(err, entity.ErrWorkspaceUnread) {
 		return false, err
 	}
 	workspaceID, rest, _ := m.split(name)
