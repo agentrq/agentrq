@@ -59,6 +59,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
+	"github.com/agentrq/agentrq/backend/internal/controller/terminaltext"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
@@ -265,7 +266,8 @@ type (
 		telemetry telemetry.Controller
 		// taskAgents writes the agent and model names still pending on
 		// shutdown.
-		taskAgents taskagent.Controller
+		taskAgents    taskagent.Controller
+		terminalTexts *terminaltext.Store
 		// acpV1Hub holds the native ACP v1 connections, told on shutdown.
 		acpV1Hub *acpv1.Hub
 		// taskListeners holds the supervisor's listens to tasks, ended on
@@ -612,6 +614,8 @@ func New(cfg Config) (*App, error) {
 	base.SetHooks(addOnHooks(addon.Registered()))
 	sharedMemory, sharedMemoryBy := addOnWorkspaceMemory(addOns)
 	workspaceSkills := addOnWorkspaceSkills(addOns)
+	// Built below, once the accounts it asks about can be read.
+	var terminalTexts *terminaltext.Store
 	crudCtrl := crud.New(crud.Params{
 		IDGen:            ids,
 		Repository:       repo,
@@ -633,6 +637,7 @@ func New(cfg Config) (*App, error) {
 		GitSync:          gitsync.New(),
 		Queue:            queue,
 		Machines:         machineRegistry,
+		MachineGone:      func(machineID int64) { terminalTexts.DropMachine(machineID) },
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
 		GitSyncDelay:       gitSyncDelay,
@@ -694,6 +699,12 @@ func New(cfg Config) (*App, error) {
 	// unguessable: a result is matched to its call by id alone.
 	siteHub := sitetools.NewHub(processID, rand.Text)
 	machineRelay := machine.NewRelay(machineRegistry)
+	// What agents' terminals showed: in this process's memory only.
+	terminalTexts = terminaltext.New(terminaltext.Params{
+		Repo:    repo,
+		Allowed: access.TerminalStillAllowed(checker, authn, crudCtrl),
+		KeptOut: access.KeptOut(authn, crudCtrl),
+	})
 
 	// The agent launch, built below once the MCP manager it needs exists; the
 	// workspace servers read it only when they hand a task over.
@@ -908,6 +919,7 @@ func New(cfg Config) (*App, error) {
 		ForkMerger: forkMerger,
 		Launcher:   launcher,
 		Agents:     mcpManager,
+		Terminals:  terminalTexts,
 		Notifier:   mcpManager,
 		TokenSvc:   tokenSvc,
 		Authn:      authn,
@@ -961,6 +973,7 @@ func New(cfg Config) (*App, error) {
 		Authz:            checker,
 		MCPManager:       mcpManager,
 		MachineRegistry:  machineRegistry,
+		TerminalTexts:    terminalTexts,
 		EventBus:         bus,
 		ForkMerger:       forkMerger,
 		Launcher:         launcher,
@@ -1082,7 +1095,7 @@ func New(cfg Config) (*App, error) {
 			// Workspace 0: a machine belongs to an account, not a workspace,
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
-		}, newRestarter(cfg, crudCtrl, launcher)),
+		}, newRestarter(cfg, crudCtrl, launcher), terminalTexts),
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
@@ -1235,7 +1248,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, terminalTexts: terminalTexts, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1615,6 +1628,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.taskAgents != nil {
 		a.taskAgents.Close()
 	}
+	a.terminalTexts.Close()
 	// Last before the database: nothing mints an id after it.
 	if a.lease != nil {
 		a.lease.Release(ctx)

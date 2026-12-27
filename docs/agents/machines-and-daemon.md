@@ -108,6 +108,7 @@ pseudo-terminals, and streams them to the browser.
   egress TLS went to the proxy (`tls: first record does not look like a TLS
   handshake`) while enrolment, on net/http, worked.
 - **A `/model` or `/effort` the server types waits in agentrqd while a question is open in Claude Code**, one at a time per session: its Enter would answer the question. The server's own `asking` check can't see a question for its first 5 s, and a `/model` may bring one up itself. Each connection tells the backend every session's `asking` once, so it never keeps a stale `true` from the last one. **The workspace list and read carry it as `agentAsking`**, since the `agent.asking` event is never sent again: without it a reload or reconnect drops the yellow, and a page's own copy from load brings an answered question back (#1669).
+- **The question's text and a stopped agent's last screen are kept in one server's memory only** (`controller/terminaltext`): an agent's screen can hold a secret, so never a database, log, event, push or another server, and read only under the terminal's own check. A server without the machine's connection shows the waiting alone. An ended session's row is removed, so the screen is checked as it arrives and never by that row afterwards.
 - **A machine coming online is pushed; one going offline is not.** The hello
   and every heartbeat's `machine.updated` carry `online: true`, which is what
   turns an offline page back into Start agent after `agentrqd serve`. Offline

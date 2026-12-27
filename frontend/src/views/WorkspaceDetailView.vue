@@ -122,6 +122,11 @@
         </div>
       </div>
 
+      <!-- What the agent's terminal shows: its waiting question, or a stopped
+           agent's last screen. -->
+      <TerminalText :asking="terminalWaiting" :question="terminalQuestion" :screen="terminalScreen"
+                    :screen-at="terminalScreenAt" :to="terminalOffered ? terminalPath : ''" class="shrink-0" />
+
       <!-- Content Area (Split Pane) -->
       <div class="flex flex-col @min-[48rem]:flex-row flex-1 min-h-0 w-full bg-transparent">
         <!-- Tasks Sidebar (Left Pane) -->
@@ -264,6 +269,8 @@ import ToolbarDivider from '../components/ToolbarDivider.vue';
 import ToolbarIconButton from '../components/ToolbarIconButton.vue';
 import LoadingState from '../components/LoadingState.vue';
 import StartAgentPanel from '../components/StartAgentPanel.vue';
+import TerminalText from '../components/TerminalText.vue';
+import { useTerminalText } from '../composables/useTerminalText';
 import CopyField from '../components/CopyField.vue';
 import { SERVE_COMMAND } from '../composables/useDaemonInstall';
 
@@ -345,6 +352,12 @@ const {
 // read, or the event stream said since. Never a copy kept from the page's
 // load: a list read again after the answer would bring it back.
 const terminalWaiting = computed(() => workspace.value?.agentAsking === true);
+const { question: terminalQuestion, screen: terminalScreen, screenAt: terminalScreenAt } = useTerminalText({
+  workspaceId,
+  asking: terminalWaiting,
+  // Unknown until the workspace is read: nothing is asked for before.
+  connected: computed(() => workspace.value?.agentConnected),
+});
 
 // Reported by the panel, which is the thing that knows whether any machine is
 // online: with one, the offline state says to start the agent; with none, to

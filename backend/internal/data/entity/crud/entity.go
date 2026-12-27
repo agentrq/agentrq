@@ -3303,6 +3303,16 @@ type (
 		Model          string     `json:"model,omitempty"`
 		TaskID         string     `json:"taskId,omitempty"`
 		LastActivityAt *time.Time `json:"lastActivityAt,omitempty"`
+		// Terminal is what its terminal showed, to who may open it.
+		Terminal *AgentTerminal `json:"terminal,omitempty"`
+	}
+	// AgentTerminal is an agent's terminal text as a supervisor reads it. It
+	// is terminal output, never to be stored or logged.
+	AgentTerminal struct {
+		Note         string     `json:"note"`
+		Question     string     `json:"question,omitempty"`
+		LastScreen   string     `json:"lastScreen,omitempty"`
+		LastScreenAt *time.Time `json:"lastScreenAt,omitempty"`
 	}
 	CreateSessionResponse struct {
 		Session SessionView `json:"session"`

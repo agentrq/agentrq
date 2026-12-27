@@ -38,6 +38,8 @@ var routeScopes = map[string]string{
 	// The person's session.
 	"GET /auth/user": "auth_user:read",
 
+	"GET /workspaces/:id/terminal-text": "workspace_terminal_text:read",
+
 	// The account.
 	"GET /account/settings":         "account_settings:read",
 	"PUT /account/settings":         "account_settings:update",

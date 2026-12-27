@@ -845,6 +845,8 @@
         <span v-if="agentDraft?.thought" data-testid="agent-working-thought" class="min-w-0 truncate font-normal italic text-gray-400 dark:text-zinc-500">{{ agentDraft.thought }}</span>
         </template>
       </div>
+      <pre v-if="agentAsking && terminalQuestion" data-testid="agent-asking-question"
+           class="max-h-64 overflow-auto custom-scrollbar rounded-sm bg-gray-50 dark:bg-zinc-950 border border-yellow-200 dark:border-yellow-900 p-2 text-[11px] leading-snug font-mono whitespace-pre text-gray-800 dark:text-zinc-200">{{ terminalQuestion }}</pre>
       <!-- The glance: its last three calls since it last spoke. With tool calls
            shown in the chat, a row opens its details. -->
       <ul v-if="agentBusy && !agentAsking && busyToolCalls.length && !busyToolsFolded" data-testid="agent-working-tools"
@@ -1100,6 +1102,7 @@ import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } f
 import { useEventBus } from '../useEventBus';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
+import { useTerminalText } from '../composables/useTerminalText';
 import * as api from '../api';
 import { useInlineSkillMenu } from '../composables/useSlashCommands';
 import SlashCommandMenu from '../components/SlashCommandMenu.vue';
@@ -1669,6 +1672,7 @@ const { to: askingTerminalPath } = useWorkspaceTerminal({
   workspaceId: computed(() => (agentAsking.value ? workspaceId.value : null)),
   fetchWorkspaceSession: (id) => api.fetchWorkspaceSession(id),
 });
+const { question: terminalQuestion } = useTerminalText({ workspaceId, asking: agentAsking });
 const busyClock = ref(Date.now());
 const busyFallbackStart = ref(Date.now());
 // On appearing only, and scrolled into view: it sits below the last message,

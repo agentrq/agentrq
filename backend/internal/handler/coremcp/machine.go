@@ -51,6 +51,12 @@ func (s *WorkspaceServer) handleListMachines(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 	s.fillMachineAgents(res.Machines, activity, time.Now())
+	for i := range res.Machines {
+		for j := range res.Machines[i].Agents {
+			a := &res.Machines[i].Agents[j]
+			a.Terminal = s.agentTerminal(ctx, getUserID(ctx), parseID(a.WorkspaceID), false)
+		}
+	}
 	return jsonResponse(res), nil, nil
 }
 

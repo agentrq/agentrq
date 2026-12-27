@@ -503,6 +503,17 @@ export async function fetchWorkspaceSession(workspaceId) {
   return body?.session ?? null;
 }
 
+/**
+ * What the workspace's agent terminals showed, as plain text: `question`, one
+ * waiting there, and `screen`, the last screen of a stopped agent. Empty for
+ * one who may not open the terminal, or when this server holds nothing.
+ */
+export async function getTerminalText(workspaceId) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/terminal-text`);
+  if (!res.ok) throw readError(res, 'Failed to read the terminal text');
+  return res.json();
+}
+
 /** Every agent session live for a workspace, one per agent, newest first. */
 export async function fetchWorkspaceSessions(workspaceId) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/session`);

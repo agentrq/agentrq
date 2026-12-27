@@ -38,7 +38,7 @@ func (s *Screen) Question() string {
 	for start > 0 && selected-start < questionAbove && !isRule(lines[start-1]) {
 		start--
 	}
-	return plain(lines[start:], questionLines, questionBytes)
+	return plain(lines[start:], questionLines, questionBytes, false)
 }
 
 // Text is what is on screen, as plain text: its last lines when it has more
@@ -52,7 +52,7 @@ func (s *Screen) Text() string {
 	for end > 0 && unframed(lines[end-1]) == "" {
 		end--
 	}
-	return plain(lines[max(0, end-screenLines):end], screenLines, screenBytes)
+	return plain(lines[max(0, end-screenLines):end], screenLines, screenBytes, true)
 }
 
 // isRule reports whether line only draws: what a dialog is set apart with.
@@ -73,8 +73,9 @@ func unframed(line string) string {
 }
 
 // plain joins lines with nothing in them but what prints, blank ones at either
-// end and in a row dropped, cut to maxLines and maxBytes.
-func plain(lines []string, maxLines, maxBytes int) string {
+// end and in a row dropped, cut to maxLines and maxBytes: the last bytes of
+// them with fromEnd, else the first.
+func plain(lines []string, maxLines, maxBytes int, fromEnd bool) string {
 	var out []string
 	for _, line := range lines {
 		line = strings.TrimRight(strings.Map(func(r rune) rune {
@@ -100,7 +101,12 @@ func plain(lines []string, maxLines, maxBytes int) string {
 	out = out[:min(len(out), maxLines)]
 	text := strings.TrimRight(strings.Join(out, "\n"), "\n")
 	if len(text) > maxBytes {
-		text = strings.ToValidUTF8(text[:maxBytes], "")
+		if fromEnd {
+			text = text[len(text)-maxBytes:]
+		} else {
+			text = text[:maxBytes]
+		}
+		text = strings.ToValidUTF8(text, "")
 	}
 	return text
 }
