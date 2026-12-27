@@ -395,6 +395,23 @@ describe('a closed account', () => {
     await vi.waitFor(() => expect(openStreams()).toHaveLength(1))
   })
 
+  it('stays closed when the later read fails too', async () => {
+    await open('/machines')
+    for (const name of REFUSED) server.override[name] = refusal
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { fetchWorkspaces } = await import('../src/api')
+    await fetchWorkspaces().catch(() => {})
+    await settle()
+    server.override['auth/user'] = () => Promise.reject(new TypeError('offline'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    vi.useRealTimers()
+    await settle()
+
+    const { closedAccount } = await import('../src/utils/closedAccount')
+    expect(closedAccount.value).not.toBeNull()
+    expect(path()).toBe('/billing')
+  })
+
   it('has everything back though the read after the one that found it open fails', async () => {
     close()
     await open('/billing')
