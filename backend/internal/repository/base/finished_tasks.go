@@ -90,12 +90,21 @@ func (r *repository) ListFinishedTasks(ctx context.Context, userID int64, before
 
 // DeleteFinishedTask is DeleteTask for a task that is still finished and
 // untouched since before, read again once nobody can touch it; ErrNotFound,
-// and nothing deleted, for any other, or one somebody is touching.
-func (r *repository) DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time) ([]model.TaskAttachment, error) {
+// and nothing deleted, for any other, or one somebody is touching. docs is the
+// stamp the caller found no doc showing its files at: ErrDocsChanged when it is
+// another by now, as a doc may have been saved while this waited its turn.
+func (r *repository) DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time, docs model.DocsStamp) ([]model.TaskAttachment, error) {
 	var files []model.TaskAttachment
 	err := r.change(ctx, func(tx *gorm.DB) (err error) {
 		if err := heldFinishedTask(tx, workspaceID, taskID, userID, before); err != nil {
 			return err
+		}
+		now, err := docsStamp(tx)
+		if err != nil {
+			return err
+		}
+		if now != docs {
+			return ErrDocsChanged
 		}
 		files, err = deleteTask(tx, workspaceID, taskID, userID)
 		return err

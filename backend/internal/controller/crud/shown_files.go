@@ -22,15 +22,26 @@ type shownFiles struct {
 	turn chan struct{} // held by who reads
 	docs map[int64]shownDoc
 	all  *shownInAll // over all docs, nil when it is to be made again
-	// stamp is the docs' when all was made: while it is the same, so is all.
-	stamp entity.DocsStamp
+}
+
+// lost are the files a doc shows whose own task is not among there.
+func (s *shownInAll) lost(there map[int64]int64) map[string]bool {
+	files := map[string]bool{}
+	for f, tasks := range s.tasks {
+		if slices.ContainsFunc(tasks, func(id int64) bool { _, ok := there[id]; return !ok }) {
+			files[f] = true
+		}
+	}
+	return files
 }
 
 // shownInAll never changes once made.
 type shownInAll struct {
-	// owners is the account of each shown file's task, 0 for one gone.
-	owners map[int64]int64
-	// tasks are those each file is shown as one of.
+	// stamp is the docs' when this was made: while it is the same, so is this.
+	stamp entity.DocsStamp
+	// ids are the tasks a file is shown as one of, in order, gone ones too.
+	ids []int64
+	// tasks are those of ids each file is shown as one of.
 	tasks map[string][]int64
 }
 
@@ -57,7 +68,7 @@ func (c *controller) shownNow(ctx context.Context) (*shownInAll, error) {
 		return nil, err
 	}
 	stamp := modelMapper.FromDocsStampModelToEntity(read)
-	if s.all != nil && s.stamp == stamp {
+	if s.all != nil && s.all.stamp == stamp {
 		return s.all, nil
 	}
 	docs, err := c.repository.ListPanoDocVersions(ctx)
@@ -95,69 +106,81 @@ func (c *controller) shownNow(ctx context.Context) (*shownInAll, error) {
 		}
 	}
 	if s.all != nil {
-		s.stamp = stamp
+		// Another may be reading the old one: it keeps its stamp.
+		s.all = &shownInAll{stamp: stamp, ids: s.all.ids, tasks: s.all.tasks}
 		return s.all, nil
 	}
-	all := &shownInAll{tasks: map[string][]int64{}}
-	var ids []int64
+	all := &shownInAll{stamp: stamp, tasks: map[string][]int64{}}
 	for _, d := range s.docs {
 		for _, f := range d.files {
 			all.tasks[f.ID] = append(all.tasks[f.ID], f.TaskID)
-			ids = append(ids, f.TaskID)
+			all.ids = append(all.ids, f.TaskID)
 		}
 	}
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
-	if all.owners, err = c.repository.ListTaskOwners(ctx, ids); err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		all.owners[id] += 0 // one gone is there too
-	}
-	s.all, s.stamp = all, stamp
+	slices.Sort(all.ids)
+	all.ids = slices.Compact(all.ids)
+	s.all = all
 	return all, nil
 }
 
-// tasksShown are the account's tasks a doc shows a file of.
+// tasksShown are the account's tasks a doc would lose a file it shows with:
+// those showsFileOf says yes to.
 func (c *controller) tasksShown(ctx context.Context, userID int64) ([]int64, error) {
 	shown, err := c.shownNow(ctx)
 	if err != nil {
 		return nil, err
 	}
+	there, err := c.repository.ListTaskOwners(ctx, shown.ids)
+	if err != nil {
+		return nil, err
+	}
 	var ids []int64
-	for id, owner := range shown.owners {
+	for id, owner := range there {
 		if owner == userID {
 			ids = append(ids, id)
 		}
 	}
+	if lost := shown.lost(there); len(lost) > 0 {
+		named, err := c.repository.ListAccountFiles(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range modelMapper.FromTaskAttachmentModelsToTaskFileEntities(named) {
+			if lost[f.ID] {
+				ids = append(ids, f.TaskID)
+			}
+		}
+	}
 	slices.Sort(ids)
-	return ids, nil
+	return slices.Compact(ids), nil
 }
 
 // showsFileOf says whether a doc would lose a file it shows with the account's
 // task: one of the task's own, or one it names of a schedule that is gone, as a
-// run does.
-func (c *controller) showsFileOf(ctx context.Context, userID, taskID int64) (bool, error) {
+// run does. The stamp is the docs' it was asked at.
+func (c *controller) showsFileOf(ctx context.Context, userID, taskID int64) (bool, entity.DocsStamp, error) {
 	shown, err := c.shownNow(ctx)
 	if err != nil {
-		return false, err
+		return false, entity.DocsStamp{}, err
 	}
-	if _, own := shown.owners[taskID]; own || len(shown.tasks) == 0 {
-		return own, nil
+	if _, own := slices.BinarySearch(shown.ids, taskID); own || len(shown.ids) == 0 {
+		return own, shown.stamp, nil
 	}
 	named, err := c.repository.ListTaskFiles(ctx, userID, []int64{taskID})
 	if err != nil {
-		return false, err
+		return false, shown.stamp, err
 	}
-	var as []int64
+	of := &shownInAll{tasks: map[string][]int64{}}
 	for _, f := range modelMapper.FromTaskAttachmentModelsToTaskFileEntities(named) {
-		as = append(as, shown.tasks[f.ID]...)
+		if as := shown.tasks[f.ID]; len(as) > 0 {
+			of.tasks[f.ID] = as
+			of.ids = append(of.ids, as...)
+		}
 	}
-	if len(as) == 0 {
-		return false, nil
+	if len(of.ids) == 0 {
+		return false, shown.stamp, nil
 	}
-	slices.Sort(as)
-	as = slices.Compact(as)
-	there, err := c.repository.ListTaskOwners(ctx, as)
-	return err == nil && len(there) < len(as), err
+	slices.Sort(of.ids)
+	there, err := c.repository.ListTaskOwners(ctx, slices.Compact(of.ids))
+	return err == nil && len(of.lost(there)) > 0, shown.stamp, err
 }

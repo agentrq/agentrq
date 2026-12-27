@@ -11,7 +11,12 @@ import (
 
 // FromDocsStampModelToEntity is the docs' stamp, as the controller compares it.
 func FromDocsStampModelToEntity(m model.DocsStamp) entity.DocsStamp {
-	return entity.DocsStamp{Docs: m.Docs, Versions: m.Versions, LastDoc: m.LastDoc, Comments: m.Comments, LastComment: m.LastComment}
+	return entity.DocsStamp{Docs: m.Docs, Versions: m.Versions, Ids: m.Ids, Comments: m.Comments, LastComment: m.LastComment}
+}
+
+// FromDocsStampEntityToModel is the stamp as the repository compares it.
+func FromDocsStampEntityToModel(e entity.DocsStamp) model.DocsStamp {
+	return model.DocsStamp{Docs: e.Docs, Versions: e.Versions, Ids: e.Ids, Comments: e.Comments, LastComment: e.LastComment}
 }
 
 // FromDocVersionModelsToEntities are the docs' versions, as the controller

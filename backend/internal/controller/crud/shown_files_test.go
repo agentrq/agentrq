@@ -44,6 +44,8 @@ func TestTasksShown(t *testing.T) {
 		}
 		e.repo.EXPECT().ListTaskOwners(gomock.Any(), ids).Return(found, err)
 	}
+	// The accounts are asked again each time, as a task may be gone by now.
+	again := func() {}
 	file := func(doc, task int64) model.ShownFile { return model.ShownFile{DocID: doc, TaskID: task, ID: "f"} }
 	want := func(when string, ids ...int64) {
 		t.Helper()
@@ -51,6 +53,7 @@ func TestTasksShown(t *testing.T) {
 			t.Errorf("%s: %v, %v, want %v", when, got, err, ids)
 		}
 		e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{Versions: stamp}, nil)
+		again()
 		if got, err := c.tasksShown(ctx, testUserID); err != nil || !slices.Equal(got, ids) {
 			t.Errorf("%s, asked again: %v, %v, want %v", when, got, err, ids)
 		}
@@ -65,27 +68,33 @@ func TestTasksShown(t *testing.T) {
 		}
 	}
 
+	// asks expects what want's first call reads of the tasks, and its second.
+	asks := func(ids ...int64) {
+		owners(nil, ids...)
+		again = func() { owners(nil, ids...) }
+	}
 	docs(at(1, 1, 0), at(2, 1, 0))
-	read([]int64{1, 2}, nil, file(1, 11), file(2, 11), file(2, 10), file(2, 90))
-	owners(nil, 10, 11, 90)
+	read([]int64{1, 2}, nil, file(1, 11), file(2, 11), file(2, 10))
+	asks(10, 11)
 	want("at first", 10, 11)
 	docs(at(1, 1, 0), at(2, 1, 0))
+	asks(10, 11)
 	want("changed elsewhere", 10, 11)
 	docs(at(1, 1, 0), at(2, 2, 0))
 	read([]int64{2}, nil, file(2, 13))
-	owners(nil, 11, 13)
+	asks(11, 13)
 	want("one changed", 11, 13)
 	docs(at(1, 1, 1), at(2, 2, 0))
 	read([]int64{1}, nil, file(1, 11), file(1, 12))
-	owners(nil, 11, 12, 13)
+	asks(11, 12, 13)
 	want("one commented on", 11, 12, 13)
 	docs(at(2, 2, 0))
 	owners(errDBDown, 13)
 	if got, err := c.tasksShown(ctx, testUserID); !errors.Is(err, errDBDown) || got != nil {
 		t.Errorf("accounts not read: %v, %v", got, err)
 	}
-	docs(at(2, 2, 0))
-	owners(nil, 13)
+	e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{Versions: stamp}, nil)
+	asks(13)
 	want("one deleted", 13)
 
 	many, ids := make([]model.DocVersion, shownDocsBatch+2), make([]int64, shownDocsBatch+2)
@@ -101,8 +110,26 @@ func TestTasksShown(t *testing.T) {
 	}
 	docs(many...)
 	read(ids[shownDocsBatch:], nil)
-	owners(nil, 14)
+	asks(14)
 	want("the rest", 14)
+
+	// 90 and more are gone: who still names their file stays, once each.
+	names := func(err error) {
+		e.repo.EXPECT().ListAccountFiles(gomock.Any(), testUserID).Return([]model.TaskAttachment{{TaskID: 22, ID: "f"}, {TaskID: 21, ID: "f"}, {TaskID: 22, ID: "f"}, {TaskID: 23, ID: "x"}}, err)
+	}
+	many[1].Version++
+	docs(many...)
+	read([]int64{2}, nil, file(2, 90))
+	owners(nil, 14, 90)
+	names(nil)
+	again = func() { owners(nil, 14, 90); names(nil) }
+	want("one of a task that is gone", 14, 21, 22)
+	e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{Versions: stamp}, nil)
+	owners(nil, 14, 90)
+	names(errDBDown)
+	if got, err := c.tasksShown(ctx, testUserID); !errors.Is(err, errDBDown) || got != nil {
+		t.Errorf("the account's files not read: %v, %v", got, err)
+	}
 
 	c.shown.turn <- struct{}{}
 	gone, cancel := context.WithCancel(ctx)
@@ -125,11 +152,6 @@ func TestShowsFileOf(t *testing.T) {
 		e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{Versions: version}, nil)
 		e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return([]model.DocVersion{{ID: 1, Version: version}}, nil)
 		e.repo.EXPECT().ListFilesShownInDocs(gomock.Any(), []int64{1}).Return(files, nil)
-		var ids []int64
-		for _, f := range files {
-			ids = append(ids, f.TaskID)
-		}
-		e.repo.EXPECT().ListTaskOwners(gomock.Any(), ids).Return(map[int64]int64{}, nil)
 	}
 	names := func(err error, ids ...string) {
 		files := make([]model.TaskAttachment, len(ids))
@@ -147,8 +169,12 @@ func TestShowsFileOf(t *testing.T) {
 	}
 	want := func(when string, stays bool, fails error) {
 		t.Helper()
-		if got, err := c.showsFileOf(ctx, testUserID, 10); got != stays || !errors.Is(err, fails) || (err == nil) != (fails == nil) {
+		got, docs, err := c.showsFileOf(ctx, testUserID, 10)
+		if got != stays || !errors.Is(err, fails) || (err == nil) != (fails == nil) {
 			t.Errorf("%s: %v, %v", when, got, err)
+		}
+		if err == nil && docs.Versions != version {
+			t.Errorf("%s: as of %+v, want version %d", when, docs, version)
 		}
 	}
 	schedules := model.ShownFile{DocID: 1, TaskID: 7, ID: "f"}

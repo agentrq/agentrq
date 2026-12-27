@@ -13,7 +13,13 @@ import (
 )
 
 func TestFromDocsStampModelToEntity(t *testing.T) {
-	if got := FromDocsStampModelToEntity(model.DocsStamp{Docs: 1, Versions: 2, LastDoc: 3, Comments: 4, LastComment: 5}); got != (entity.DocsStamp{Docs: 1, Versions: 2, LastDoc: 3, Comments: 4, LastComment: 5}) {
+	if got := FromDocsStampModelToEntity(model.DocsStamp{Docs: 1, Versions: 2, Ids: 3, Comments: 4, LastComment: 5}); got != (entity.DocsStamp{Docs: 1, Versions: 2, Ids: 3, Comments: 4, LastComment: 5}) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestFromDocsStampEntityToModel(t *testing.T) {
+	if got := FromDocsStampEntityToModel(entity.DocsStamp{Docs: 1, Versions: 2, Ids: 3, Comments: 4, LastComment: 5}); got != (model.DocsStamp{Docs: 1, Versions: 2, Ids: 3, Comments: 4, LastComment: 5}) {
 		t.Errorf("got %+v", got)
 	}
 }

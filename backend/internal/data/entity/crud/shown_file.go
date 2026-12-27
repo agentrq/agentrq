@@ -6,10 +6,11 @@ package crud
 
 type (
 	// DocsStamp differs once any doc of the server changed, was added or
-	// deleted, or got a comment: a version only rises, and a new id is the
-	// highest.
+	// deleted, or got a comment: a version only rises, and Ids adds up the ids,
+	// each cut short. Not the highest id: a doc takes its id before its files
+	// are stored, so one made later may be saved first.
 	DocsStamp struct {
-		Docs, Versions, LastDoc, Comments, LastComment int64
+		Docs, Versions, Ids, Comments, LastComment int64
 	}
 
 	// DocVersion tells whether what a Pano doc shows can have changed: its

@@ -114,14 +114,18 @@ func TestDeleteFinishedTask_LeavesEveryOtherRow(t *testing.T) {
 		if got := finishedIDs(t, r, 1, 10); !slices.Equal(got, []int64{2}) {
 			t.Errorf("listed %v after 1", got)
 		}
+		docs, err := r.GetPanoDocsStamp(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
 		// Asked for each by name, only the two go.
 		for id := int64(1); id <= 12; id++ {
-			_, err := r.DeleteFinishedTask(ctx, delUser, id, delUser, ftBefore)
+			_, err := r.DeleteFinishedTask(ctx, delUser, id, delUser, ftBefore, docs)
 			if gone := id <= 2; gone != (err == nil) || !gone && !errors.Is(err, ErrNotFound) {
 				t.Errorf("deleting task %d: %v", id, err)
 			}
 		}
-		if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore); !errors.Is(err, ErrNotFound) {
+		if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore, docs); !errors.Is(err, ErrNotFound) {
 			t.Errorf("deleted twice: %v", err)
 		}
 
@@ -152,7 +156,7 @@ func TestDeleteFinishedTask_GivesWayToAMessage(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			_, err := r.DeleteFinishedTask(context.Background(), delUser, 1, delUser, ftBefore)
+			_, err := r.DeleteFinishedTask(context.Background(), delUser, 1, delUser, ftBefore, model.DocsStamp{})
 			done <- err
 		}()
 		select {
@@ -185,7 +189,7 @@ func TestDeleteFinishedTask_GivesWayToAnAnswer(t *testing.T) {
 		done := make(chan error, 1)
 		err := r.AnswerCard(context.Background(), 1, 10, func(model.Message) (model.Message, []byte, error) {
 			go func() {
-				_, err := r.DeleteFinishedTask(context.Background(), delUser, 1, delUser, ftBefore)
+				_, err := r.DeleteFinishedTask(context.Background(), delUser, 1, delUser, ftBefore, model.DocsStamp{})
 				done <- err
 			}()
 			select {
@@ -223,7 +227,7 @@ func TestWhoHoldsTheTasksFirstIsNotWaitedFor(t *testing.T) {
 		if err := tx.Model(&model.Task{}).Where("id = 1").UpdateColumn("workspace_id", 5).Error; err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore); !errors.Is(err, ErrNotFound) {
+		if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore, model.DocsStamp{}); !errors.Is(err, ErrNotFound) {
 			t.Errorf("deleting: %v", err)
 		}
 		if err := r.EditMessage(ctx, 1, 10, func(model.Message) (string, []byte, error) { return "new", []byte("{}"), nil }); err != nil {
@@ -264,7 +268,7 @@ func TestDeleteFinishedTask_GivesWayToAPersonsDeletion(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() {
-				_, err := r.DeleteFinishedTask(context.Background(), delUser, 1, delUser, ftBefore)
+				_, err := r.DeleteFinishedTask(context.Background(), delUser, 1, delUser, ftBefore, model.DocsStamp{})
 				done <- err
 			}()
 			select {
@@ -383,12 +387,12 @@ func TestAFinishedTaskWaitsForThoseUnderIt(t *testing.T) {
 				if slices.Contains(listed, id) {
 					continue
 				}
-				if _, err := r.DeleteFinishedTask(ctx, delUser, id, delUser, ftBefore); !errors.Is(err, ErrNotFound) {
+				if _, err := r.DeleteFinishedTask(ctx, delUser, id, delUser, ftBefore, model.DocsStamp{}); !errors.Is(err, ErrNotFound) {
 					t.Errorf("deleting task %d out of its round: %v", id, err)
 				}
 			}
 			for _, id := range listed {
-				if _, err := r.DeleteFinishedTask(ctx, delUser, id, delUser, ftBefore); err != nil {
+				if _, err := r.DeleteFinishedTask(ctx, delUser, id, delUser, ftBefore, model.DocsStamp{}); err != nil {
 					t.Errorf("deleting task %d: %v", id, err)
 				}
 			}
@@ -450,7 +454,7 @@ func TestDeleteFinishedTask_IsAllOrNothing(t *testing.T) {
 	all := rowsByTable(t, db)
 	for _, fail := range []string{"TaskDeleting", "TasksDeleted"} {
 		rec.fail = fail
-		if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore); !errors.Is(err, errHook) {
+		if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore, model.DocsStamp{}); !errors.Is(err, errHook) {
 			t.Errorf("%s refusing: %v", fail, err)
 		}
 	}
@@ -458,7 +462,7 @@ func TestDeleteFinishedTask_IsAllOrNothing(t *testing.T) {
 	for _, read := range []struct {
 		table string
 		nth   int
-	}{{"tasks", 1}, {"messages", 1}, {"messages", 2}, {"tool_calls", 1}, {"tool_calls", 2}, {"task_plans", 1}, {"task_plans", 2}, {"pano_doc_tasks", 1}, {"tasks", 2}} {
+	}{{"tasks", 1}, {"messages", 1}, {"messages", 2}, {"tool_calls", 1}, {"tool_calls", 2}, {"task_plans", 1}, {"task_plans", 2}, {"pano_doc_tasks", 1}, {"tasks", 2}, {"pano_docs", 1}, {"pano_comments", 1}} {
 		name, reads := "fail_"+read.table, 0
 		failing := func(tx *gorm.DB) {
 			if tx.Statement.Table != read.table {
@@ -471,7 +475,7 @@ func TestDeleteFinishedTask_IsAllOrNothing(t *testing.T) {
 		if err := db.Callback().Query().Before("gorm:query").Register(name, failing); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore); !errors.Is(err, errHook) {
+		if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore, model.DocsStamp{}); !errors.Is(err, errHook) {
 			t.Errorf("%s not read, time %d: %v", read.table, read.nth, err)
 		}
 		if err := db.Callback().Query().Remove(name); err != nil {
@@ -481,7 +485,7 @@ func TestDeleteFinishedTask_IsAllOrNothing(t *testing.T) {
 	if err := db.Callback().Update().Before("gorm:update").Register("fail_lock", func(tx *gorm.DB) { _ = tx.AddError(errHook) }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore); !errors.Is(err, errHook) {
+	if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore, model.DocsStamp{}); !errors.Is(err, errHook) {
 		t.Errorf("the lock refused: %v", err)
 	}
 	if err := db.Callback().Update().Remove("fail_lock"); err != nil {
@@ -491,7 +495,7 @@ func TestDeleteFinishedTask_IsAllOrNothing(t *testing.T) {
 		t.Error("a deletion that failed changed something")
 	}
 	rec.took()
-	if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore); err != nil {
+	if _, err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore, model.DocsStamp{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := rec.took(); got != "TaskDeleting [1] 1000; TasksDeleted [1]; after TaskDeleting; after TasksDeleted" {

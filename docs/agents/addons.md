@@ -121,6 +121,8 @@ are in agentrq-pro.
   Nor is one a file of which any account's doc, or a comment on it, shows by
   its address: the picture would be a 404 there. `shownFiles` reads a doc once
   a version, so a write to `markdown` that leaves `version` alone is missed.
+  The deletion compares the docs' stamp again once it holds its rows: a doc
+  saved while it waited would lose its file.
 - **Nor is one with a task under it**: a schedule's runs link its files. A
   person's deletion of a schedule still breaks those links.
 - **An edit in place of a message is written on its task only when the task
