@@ -71,8 +71,8 @@ them only when the tool list has them.
    and the other deletes cannot be undone; to stop a scheduled task but keep its history,
    set it to `rejected` instead.
 8. **Recurring cron schedules are hourly at the finest**: the minute field must be a
-   single number, e.g. `30 * * * *`. A one-time schedule (fixed day and month) may use
-   any minute.
+   single number, e.g. `30 * * * *`. A schedule runs once only when its hour, day and
+   month are single numbers too and its day of week is `*`, e.g. `30 14 25 4 *`.
 9. **Wire workspaces together with events.** `events.create` and `events.createTrigger` make
    one workspace's finished work start another's; `workflows.getText` and
    `workflows.replaceFromText` read and write a whole workflow as text:

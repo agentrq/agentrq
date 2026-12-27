@@ -278,7 +278,7 @@ type CreateTaskParams struct {
 	Body         string            `json:"body" jsonschema:"Detailed description of the task or action needed"`
 	Assignee     string            `json:"assignee,omitempty" jsonschema:"Who should complete the task: 'human' or 'agent'. Default is 'agent'."`
 	Attachments  []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments: {id, filename, mimeType, data (base64) or textContent (plain text)}. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-ws@latest task create <title> --body @brief.md --attach a.png"`
-	CronSchedule string            `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule (5-field format: minute hour dom month dow). For RECURRING tasks (dom and month use wildcards) the minimum granularity is hourly — the minute field must be a single integer 0-59, not a wildcard or step (e.g. '30 * * * *'). For ONE-TIME tasks (fixed dom and month, e.g. '30 14 25 4 *') any fixed minute value 0-59 is accepted, enabling minute-level precision."`
+	CronSchedule string            `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule (5-field format: minute hour dom month dow), at most hourly: the minute is a single integer 0-59. It runs ONCE only when hour, day of month and month are single values too and day of week is '*' (e.g. '30 14 25 4 *'); every other schedule REPEATS (e.g. '30 * * * *' hourly, '0 9 1 */3 *' every quarter)."`
 	EventID      string            `json:"eventId,omitempty" jsonschema:"Optional event ID (base62) — when this task completes the named event is published automatically."`
 	// ClearContext is unlisted: workspaces start tasks on a clean slate by
 	// default, and older agents still send it.

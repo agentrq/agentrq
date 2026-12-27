@@ -304,7 +304,7 @@ type CreateTaskParams struct {
 	Title        string                     `json:"title" jsonschema:"The task's title."`
 	Body         string                     `json:"body,omitempty" jsonschema:"The task's body: what is to be done."`
 	Assignee     string                     `json:"assignee,omitempty" jsonschema:"enum: human, agent"`
-	CronSchedule string                     `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) to run the task on. A recurring task is at most hourly: a single minute 0-59, e.g. '30 * * * *'. A one-time task fixes dom and month, e.g. '30 14 25 4 *'."`
+	CronSchedule string                     `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) to run the task on. At most hourly: a single minute 0-59. It runs once only when hour, dom and month are single values too and dow is '*', e.g. '30 14 25 4 *'; every other schedule repeats, e.g. '0 9 1 */3 *'."`
 	ParentID     string                     `json:"parentId,omitempty" jsonschema:"The task this one belongs under (base62)."`
 	Attachments  []mcpevent.AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional files for the task: {filename, mimeType, data (base64) or textContent (plain text)}. The server gives each its own id. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-core@latest task create <workspaceId> <title> --attach a.png"`
 	// AllowAllCommands is set with the task, never after: an agent task is
