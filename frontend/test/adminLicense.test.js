@@ -180,8 +180,8 @@ describe('AdminLicensePanel', () => {
 
   it('keeps a key typed while another is saved', async () => {
     const seen = serve({
-      [`GET ${LICENSE}`]: [[OK, 200]],
-      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'commercial', key: MASK } }, 200]],
+      [`GET ${LICENSE}`]: [[OK, 200], [OK, 200], [OK, 200]],
+      [`PUT ${CONFIGS}/license`]: Array.from({ length: 2 }, () => [{ key: 'license', value: { edition: 'commercial', key: MASK } }, 200]),
     })
     const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: '' } })
     await typeKey(el, 'wrong')
@@ -203,7 +203,12 @@ describe('AdminLicensePanel', () => {
     q(el, 'config-reason').dispatchEvent(new Event('input'))
     await settle()
     await nextTick()
+    expect(q(el, 'license-error')).toBeNull()
     expect(q(el, 'license-key').value).toBe('third')
+    expect(q(el, 'config-reason').value).toBe('the third')
+    // Nor does it go when another field is entered, the key still to be saved.
+    q(el, 'license-key').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    await nextTick()
     expect(q(el, 'config-reason').value).toBe('the third')
   })
 
