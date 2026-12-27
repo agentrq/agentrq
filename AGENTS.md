@@ -151,6 +151,10 @@ area they belong to — while adding a route, or a single API call.
 
 - **API naming**: All JSON fields in API requests and responses MUST use `camelCase` (e.g., `workspaceId`, `createdAt`). Never use `snake_case` in the API surface.
 - **Backend layers**: Follow view-entity-model separation; only `view` structs define the API schema. Avoid using repository directly from handlers; use controller methods instead.
+- **A handler reads the signed-in id from `service/signedin`**: `PersonID` for
+  what is the person's own and who did something, `AccountID` for everything
+  else. Both are the same today, so a wrong one shows only in
+  `TestEveryRouteWorksByThePersonOrTheAccount`, where a new route needs a case.
 - **An add-on's tables are named `addon_<add-on>_<table, plural>`**, set by
   the model's `TableName`; `addon.Register` refuses any other, so an add-on
   never collides with a core table or another add-on's.
