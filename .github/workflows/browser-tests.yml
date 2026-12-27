@@ -6,6 +6,17 @@ on:
   push:
     branches:
       - main
+    paths:
+      - 'frontend/**'
+      - 'backend/**'
+      - 'qa/**'
+      # The server is built with the daemon's wire format, and the hook tests
+      # upload the built-in hooks.
+      - 'daemon/**'
+      - 'wasm-hooks/**'
+      - 'Makefile'
+      - '.github/scripts/qa_artifacts*.py'
+      - '.github/workflows/browser-tests.yml'
   pull_request:
     paths:
       - 'frontend/**'
@@ -23,6 +34,12 @@ on:
 permissions:
   contents: read
 
+# A newer commit of a pull request stops the run of the older one. Each push to
+# main has a group of its own, so none is skipped.
+concurrency:
+  group: browser-tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -35,9 +52,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: SQLite
+          - name: Browser tests (SQLite)
             database: sqlite
-          - name: Postgres
+          - name: Browser tests (Postgres)
             database: postgres
             image: postgres:18-alpine
     services:

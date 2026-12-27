@@ -32,8 +32,8 @@ Run some of the specs by naming them: `npx playwright test escape forks`.
 ## In CI
 
 The **Browser tests** workflow (`.github/workflows/browser-tests.yml`) runs the
-whole suite on SQLite and on Postgres, side by side, for a pull request that
-touches the web app, the server or these tests, and for every push to `main`.
+whole suite on SQLite and on Postgres, side by side, for a pull request or a
+push to `main` that touches the web app, the server or these tests.
 
 - A failed test is tried once more. One that passes only then is listed as
   **flaky**, and the run is still red: the second try starts in a new
