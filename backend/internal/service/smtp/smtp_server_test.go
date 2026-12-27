@@ -30,7 +30,9 @@ type fakeServer struct {
 	greeting string // the banner; "220 ..." unless a test wants it refused
 	failOn   string // command verb answered with failCode
 	failCode string
-	hangUp   string // command verb after whose reply the connection is reset
+	hangUp   string      // command verb after whose reply the connection is reset
+	startTLS *tls.Config // offered as STARTTLS when set
+	noAuth   bool
 
 	mu    sync.Mutex
 	from  string
@@ -95,7 +97,19 @@ func (s *fakeServer) serve(conn net.Conn) {
 		switch verb {
 		case "EHLO", "HELO":
 			reply("250-fake")
+			if s.startTLS != nil {
+				reply("250-STARTTLS")
+			}
+			if s.noAuth {
+				reply("250 8BITMIME")
+				continue
+			}
 			reply("250 AUTH PLAIN")
+		case "STARTTLS":
+			reply("220 go ahead")
+			conn = tls.Server(conn, s.startTLS)
+			s.startTLS = nil
+			tp = textproto.NewConn(conn)
 		case "AUTH":
 			s.mu.Lock()
 			s.auth = line
@@ -159,7 +173,7 @@ func listenPlain(t *testing.T) net.Listener {
 }
 
 // listenTLS listens with the standard library's fixed test certificate and
-// makes this process trust it. sendWithTLS verifies against the system roots
+// makes this process trust it. a send verifies against the system roots
 // and takes no pool of its own, so SSL_CERT_FILE is the only way in. The
 // roots are loaded once per process; that is harmless here because the
 // certificate is the same one every time.
@@ -259,9 +273,9 @@ func TestSendWithTLS_DeliversTheMessage(t *testing.T) {
 	s := &service{cfg: Config{Enabled: true, Host: "127.0.0.1", Port: 465, Username: "u", Password: "p", From: "noreply@example.com"}}
 	addr := "127.0.0.1:" + strconv.Itoa(srv.port())
 	auth := smtp.PlainAuth("", "u", "p", "127.0.0.1")
-	err := s.sendWithTLS(context.Background(), addr, auth, "noreply@example.com", []string{"a@example.com", "b@example.com"}, []byte("Subject: x\r\n\r\nhi"))
+	err := s.deliver(context.Background(), addr, true, auth, "noreply@example.com", []string{"a@example.com", "b@example.com"}, []byte("Subject: x\r\n\r\nhi"))
 	if err != nil {
-		t.Fatalf("sendWithTLS: %v", err)
+		t.Fatalf("deliver: %v", err)
 	}
 	srv.wait()
 
@@ -310,8 +324,8 @@ func TestSendWithTLS_ReportsEachRefusal(t *testing.T) {
 			if msg == nil {
 				msg = []byte("hi")
 			}
-			if err := s.sendWithTLS(context.Background(), addr, auth, "a@example.com", []string{"b@example.com"}, msg); err == nil {
-				t.Fatal("sendWithTLS returned no error")
+			if err := s.deliver(context.Background(), addr, true, auth, "a@example.com", []string{"b@example.com"}, msg); err == nil {
+				t.Fatal("deliver returned no error")
 			}
 			srv.wait()
 		})

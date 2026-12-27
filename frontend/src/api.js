@@ -2014,6 +2014,28 @@ export async function fetchAdminConfigurations() {
   return (await res.json()).configurations;
 }
 
+// How sending the server's email stands: { setUp, failingSince, lastFailedAt,
+// reason, testAddress }; null once the admin session has ended.
+export async function fetchAdminMailStatus() {
+  const res = await fetch(`${ADMIN_BASE_URL}/email`);
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to read how email stands');
+  return res.json();
+}
+
+// Sends a test email to the admin's own address, or for one with none to `to`:
+// { sentTo }; null once the admin session has ended.
+export async function sendAdminTestEmail(to) {
+  const res = await fetch(`${ADMIN_BASE_URL}/email/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ to: to || undefined })
+  });
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to send the test email');
+  return res.json();
+}
+
 // Cluster mode as it is in effect on the instance that answers; false when
 // cluster mode is off, as the route is then absent, and null once the admin
 // session has ended.

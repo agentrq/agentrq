@@ -8,9 +8,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/textproto"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -23,7 +27,13 @@ type emailTask struct {
 	// UserID is the account a workspace's email goes to, sent nothing while it
 	// is kept out; 0 for an email about the account itself.
 	UserID int64
+	// Retries counts the times it was sent again.
+	Retries int
 }
+
+// retryDelays is how long after each refusal for a while an email is sent
+// again; after the last it is given up.
+var retryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 
 func (c *controller) handleEmailTask(ctx context.Context, t memq.Task) error {
 	task, ok := t.Val.(emailTask)
@@ -36,10 +46,40 @@ func (c *controller) handleEmailTask(ctx context.Context, t memq.Task) error {
 		return nil
 	}
 
-	return c.smtp.Send(ctx, smtp.SendRequest{
+	err := c.smtp.Send(ctx, smtp.SendRequest{
 		To:      []string{task.To},
 		Subject: task.Subject,
 		Body:    task.Body,
+	})
+	if err != nil && refusedForAWhile(err) && task.Retries < len(c.retryDelays) {
+		c.sendLater(c.retryDelays[task.Retries], task)
+	}
+	return err
+}
+
+// refusedForAWhile reports whether err says the email surely did not go out
+// and may later: a 4xx reply, or a server that could not be reached. A 5xx
+// reply refuses it for good, and any other failure may come after the server
+// took it.
+func refusedForAWhile(err error) bool {
+	var reply *textproto.Error
+	if errors.As(err, &reply) {
+		return reply.Code >= 400 && reply.Code < 500
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// sendLater queues task again after delay. One waiting when the server stops
+// is lost, as the queue is.
+func (c *controller) sendLater(delay time.Duration, task emailTask) {
+	task.Retries++
+	time.AfterFunc(delay, func() {
+		defer recovery.Log("[notification] sending an email again")
+		err := c.memq.AddTask(context.Background(), memq.AddTaskRequest{QueueID: c.queueID, Task: memq.Task{Val: task}})
+		if err != nil && !errors.Is(err, memq.ErrQueueClosed) {
+			zlog.Error().Err(err).Msg("[notification] failed to enqueue email")
+		}
 	})
 }
 

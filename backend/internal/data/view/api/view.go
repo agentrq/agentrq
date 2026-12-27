@@ -1177,6 +1177,23 @@ type (
 		EventTrigger EventTrigger `json:"eventTrigger"`
 	}
 
+	// AdminMailStatus is how sending the server's email stands.
+	AdminMailStatus struct {
+		SetUp        bool       `json:"setUp"`
+		FailingSince *time.Time `json:"failingSince,omitempty"`
+		LastFailedAt *time.Time `json:"lastFailedAt,omitempty"`
+		Reason       string     `json:"reason,omitempty"`
+		TestAddress  string     `json:"testAddress,omitempty"`
+	}
+
+	SendTestEmailRequest struct {
+		To string `json:"to,omitempty"`
+	}
+
+	SendTestEmailResponse struct {
+		SentTo string `json:"sentTo"`
+	}
+
 	ListEventTriggersResponse struct {
 		EventTriggers []EventTrigger `json:"eventTriggers"`
 	}
