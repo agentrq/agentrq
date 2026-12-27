@@ -153,16 +153,28 @@ function choose(el, contents) {
 const toastMessages = () => useToasts().toasts.value.map((t) => t.message)
 
 describe('AdminHooksView', () => {
-  it('shows each hook with its events, inputs, size and digest', async () => {
-    serve({ [`GET ${HOOKS}`]: [[{ hooks: [github(), github({ id: 'g2', name: 'generic', sizeBytes: 900, enabled: false, description: '', events: [{ name: 'request.received' }], inputs: [{ name: 'token', type: 'string', secret: true, required: true }] })] }, 200]] })
+  it('shows each hook on a line, with its events, inputs and file in it', async () => {
+    serve({ [`GET ${HOOKS}`]: [[{ hooks: [github(), github({ id: 'g2', name: 'generic', sizeBytes: 900, enabled: false, description: '', events: [{ name: 'request.received' }], inputs: [] })] }, 200]] })
     const el = await mount()
     const rows = qa(el, 'hook-row')
     expect(rows).toHaveLength(2)
-    expect(q(rows[0], 'hook-facts').textContent.replace(/\s+/g, ' ').trim()).toBe('2 events · 2 inputs · 4.6 MB · sha256 9f2c…a41e')
-    expect(rows[0].textContent).toContain('webhookSecret (secret, required), branches')
-    expect(rows[0].textContent).toContain('ci.failed')
-    expect(q(rows[1], 'hook-facts').textContent.replace(/\s+/g, ' ').trim()).toBe('1 event · 1 input · 1 KB · sha256 9f2c…a41e')
-    expect(rows[1].textContent).toContain('Off')
+    const fact = (row, name) => q(row, name).textContent.replace(/\s+/g, ' ').trim()
+    expect(fact(rows[0], 'settings-entry-toggle')).toContain('github 1.0.0GitHub webhooks')
+    expect(fact(rows[0], 'hook-events')).toBe('ci.failed, push')
+    expect(fact(rows[0], 'hook-inputs')).toBe('webhookSecret (secret), branches (optional)')
+    expect(fact(rows[0], 'hook-file-facts')).toBe(`4.6 MB, sha256 ${github().sha256}`)
+    expect(fact(rows[0], 'hook-state')).toBe('On')
+    expect(fact(rows[1], 'hook-inputs')).toBe('Nothing')
+    expect(fact(rows[1], 'hook-file-facts')).toContain('1 KB')
+    expect(fact(rows[1], 'hook-state')).toBe('Off')
+    // Closed at first; the switch and the line are there either way.
+    const toggle = q(rows[0], 'settings-entry-toggle')
+    const body = document.getElementById(toggle.getAttribute('aria-controls'))
+    expect(body.style.display).toBe('none')
+    toggle.click()
+    await nextTick()
+    expect(body.style.display).toBe('')
+    expect(body.contains(q(rows[0], 'hook-upgrade'))).toBe(true)
     expect(q(rows[1], 'hook-enabled').getAttribute('aria-checked')).toBe('false')
   })
 
@@ -251,6 +263,8 @@ describe('AdminHooksView', () => {
     serve({ [`GET ${HOOKS}`]: [[{ hooks: [github()] }, 200]], [`PATCH ${HOOKS}/gh1`]: [[{}, 500]] })
     const el = await mount()
     q(el, 'hook-enabled').click()
+    await nextTick()
+    expect(q(el, 'hook-error'), 'nothing said while it runs').toBeNull()
     await flush()
     expect(q(el, 'hook-error').textContent.trim()).toBe('Failed to update the hook')
     expect(q(el, 'hook-enabled').getAttribute('aria-checked')).toBe('true')
@@ -270,7 +284,7 @@ describe('AdminHooksView', () => {
     expect(document.body.textContent).toContain('Delete the hook github?')
     confirm().click()
     await flush()
-    expect(q(el, 'hook-error').textContent).toContain('is registered')
+    expect(q(qa(el, 'hook-row')[0], 'hook-error').textContent, 'said at its hook').toContain('is registered')
     expect(qa(el, 'hook-row')).toHaveLength(2)
 
     qa(el, 'hook-delete')[1].click()
