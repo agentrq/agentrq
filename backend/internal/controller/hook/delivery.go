@@ -698,8 +698,8 @@ func (c *controller) wait(ctx context.Context, d model.HookDelivery) bool {
 	if !c.accountClosed(d.UserID) {
 		return false
 	}
-	if err := c.repo.ReleaseHookDelivery(ctx, d.ID, d.Claims, c.now().Add(closedWait)); err != nil {
-		zlog.Error().Err(err).Int64("delivery", d.ID).Msg("hooks: release delivery")
+	if err := c.repo.HoldHookDelivery(ctx, d.ID, d.Claims, c.now().Add(closedWait)); err != nil {
+		zlog.Error().Err(err).Int64("delivery", d.ID).Msg("hooks: hold delivery")
 	}
 	return true
 }

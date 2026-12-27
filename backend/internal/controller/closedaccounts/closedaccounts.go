@@ -70,11 +70,8 @@ type Accounts struct {
 
 	mu     sync.Mutex
 	closed map[int64]struct{}
-	// readAt is when the list held was read; zero, never.
+	// readAt is when the list held was asked for; zero, never.
 	readAt time.Time
-	// started and applied number the reads, so that one that answers late does
-	// not undo a newer one's list.
-	started, applied uint64
 	// watchers are told when their account closes.
 	watchers map[int64]map[chan struct{}]struct{}
 
@@ -84,6 +81,11 @@ type Accounts struct {
 	mark, triedMark int64
 	// tries counts the reads of triedMark's list.
 	tries int
+
+	// asking is held by the one call of List under way. One that ignores the
+	// end of its context must not be joined by more, each holding what it
+	// holds, such as a database connection.
+	asking chan struct{}
 }
 
 // New returns the accounts, none of them closed until Start or Changed.
@@ -101,7 +103,7 @@ func New(p Params) *Accounts {
 	if p.Now == nil {
 		p.Now = time.Now
 	}
-	return &Accounts{p: p, watchers: map[int64]map[chan struct{}]struct{}{}}
+	return &Accounts{p: p, watchers: map[int64]map[chan struct{}]struct{}{}, asking: make(chan struct{}, 1)}
 }
 
 // Closed is whether the account is closed. Root's never is.
@@ -197,8 +199,7 @@ func (a *Accounts) tick(ctx context.Context) {
 		// A moved mark is worth asking again before RetryEvery, a few times.
 		due = since >= a.p.RetryEvery || (moved && (mark != a.triedMark || a.tries < quickTries))
 	}
-	// An add-on that did not answer is given time: a read it ignores the end
-	// of stays running.
+	// An add-on that did not answer is given time.
 	if !due || (a.slow && since < a.p.RetryEvery) {
 		return
 	}
@@ -219,25 +220,31 @@ func (a *Accounts) tick(ctx context.Context) {
 	}
 }
 
-// read asks the add-on for the list and holds its answer. It does not wait
-// past ReadWait, though the add-on may go on: its answer then counts if no
-// newer one has.
+// read asks the add-on for the list and holds its answer. It waits ReadWait
+// for a call already under way to end, and as long for its own answer, though
+// the add-on may go on.
 func (a *Accounts) read(ctx context.Context) error {
-	a.mu.Lock()
-	a.started++
-	seq := a.started
-	a.mu.Unlock()
-
+	select {
+	case a.asking <- struct{}{}:
+	case <-time.After(a.p.ReadWait):
+		return errSlow
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	asked := a.p.Now()
 	ctx, cancel := context.WithTimeout(ctx, a.p.ReadWait)
 	answered := make(chan error, 1)
 	recovery.Go("accounts: asking which are closed", func() {
 		defer cancel()
 		// Said even by a panic, or the caller would wait it out.
 		err := errors.New("the add-on panicked")
-		defer func() { answered <- err }()
+		defer func() {
+			<-a.asking
+			answered <- err
+		}()
 		var ids []int64
 		if ids, err = a.p.List(ctx); err == nil {
-			a.hold(seq, ids)
+			a.hold(asked, ids)
 		}
 	})
 	select {
@@ -254,9 +261,9 @@ func (a *Accounts) read(ctx context.Context) error {
 	}
 }
 
-// hold keeps the list the read seq answered, and tells the watchers of the
-// accounts it closes.
-func (a *Accounts) hold(seq uint64, ids []int64) {
+// hold keeps the list asked for at asked, unless it has taken too long to
+// still hold, and tells the watchers of the accounts it closes.
+func (a *Accounts) hold(asked time.Time, ids []int64) {
 	closed := make(map[int64]struct{}, len(ids))
 	for _, id := range ids {
 		if id != rootaccount.ID {
@@ -265,11 +272,10 @@ func (a *Accounts) hold(seq uint64, ids []int64) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if seq < a.applied {
+	if a.p.Now().Sub(asked) > a.p.KeptFor {
 		return
 	}
-	a.applied = seq
-	a.closed, a.readAt = closed, a.p.Now()
+	a.closed, a.readAt = closed, asked
 	for id, watching := range a.watchers {
 		if _, ok := closed[id]; !ok {
 			continue

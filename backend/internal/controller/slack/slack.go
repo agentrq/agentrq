@@ -182,6 +182,8 @@ type controller struct {
 	// threads holds, by task id, a channel that closes once the task's thread
 	// is posted, or could not be.
 	threads sync.Map
+	// held is what closed accounts have still to be told.
+	held held
 }
 
 func (c *controller) keys() security.Keys {
@@ -1331,10 +1333,18 @@ func (c *controller) Start(ctx context.Context) error {
 	zlog.Info().Msg("[slack] started controller background loop")
 
 	go func() {
+		var look <-chan time.Time
+		if c.closed != nil {
+			ticker := time.NewTicker(closedLook)
+			defer ticker.Stop()
+			look = ticker.C
+		}
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-look:
+				c.postHeld(ctx)
 			case msg, ok := <-res.Events:
 				if !ok {
 					zlog.Warn().Msg("[slack] pubsub channel closed")
@@ -1356,7 +1366,17 @@ func (c *controller) Start(ctx context.Context) error {
 }
 
 func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
+	c.handle(ctx, event, false)
+}
+
+// handle tells Slack of an event, on goroutines of its own unless it was held:
+// held ones are posted one after another.
+func (c *controller) handle(ctx context.Context, event entity.CRUDEvent, wasHeld bool) {
 	defer recovery.Log("[slack] handling an event")
+	start := recovery.Go
+	if wasHeld {
+		start = func(_ string, f func()) { f() }
+	}
 	if event.Origin == entity.OriginSlack && event.ResourceType == entity.ResourceMessage {
 		zlog.Debug().Interface("event", event).Msg("[slack] skipping message event originating from slack to prevent echoing")
 		return
@@ -1367,10 +1387,13 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 			t, err := c.repo.SystemGetTask(ctx, event.ResourceID)
 			if err == nil {
 				task := c.fromModelTaskToEntity(t)
+				if !wasHeld && c.hold(task.UserID, event) {
+					return
+				}
 				posted := make(chan struct{})
 				c.threads.Store(task.ID, posted)
 				// Deferred, so that a panic leaves no message waiting on the thread.
-				recovery.Go("[slack] telling of a task created", func() {
+				start("[slack] telling of a task created", func() {
 					defer close(posted)
 					defer c.threads.Delete(task.ID)
 					c.OnTaskCreated(ctx, task)
@@ -1397,9 +1420,12 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 				if err == nil {
 					message := c.fromModelMessageToEntity(m)
 					task := c.fromModelTaskToEntity(t)
+					if !wasHeld && c.hold(task.UserID, event) {
+						return
+					}
 					// Of a task just created: its thread is still being posted.
 					posted, _ := c.threads.Load(task.ID)
-					recovery.Go("[slack] telling of a message created", func() {
+					start("[slack] telling of a message created", func() {
 						if posted, ok := posted.(chan struct{}); ok {
 							<-posted
 						}
@@ -1418,7 +1444,10 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 				if err == nil {
 					message := c.fromModelMessageToEntity(m)
 					task := c.fromModelTaskToEntity(t)
-					recovery.Go("[slack] telling of a message updated", func() { c.OnMessageUpdated(ctx, message, task) })
+					if !wasHeld && c.hold(task.UserID, event) {
+						return
+					}
+					start("[slack] telling of a message updated", func() { c.OnMessageUpdated(ctx, message, task) })
 				} else {
 					unread(err, "task", m.TaskID)
 				}

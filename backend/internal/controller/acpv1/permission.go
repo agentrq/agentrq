@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -132,12 +133,9 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		e.ws.HandlePermissionRequest(ctx, e.linkID, ask)
 	}
 
-	var timeout <-chan time.Time
-	if d := e.permissionWait(); d > 0 {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		timeout = t.C
-	}
+	clock, stopClock := context.WithCancel(ctx)
+	defer stopClock()
+	timeout := e.openLongEnough(clock, e.permissionWait())
 	select {
 	case o := <-answer:
 		if allows(req.Options, o) {
@@ -201,6 +199,44 @@ func (e *engineV1) takeRow(ctx context.Context, s *session, req requestPermissio
 	shown.Status = nil
 	e.streamActivity(s, s.proj.rememberCall(shown), false)
 	return row, false
+}
+
+// openLongEnough is closed once the account has been open for d on end, unless ctx
+// ends first: nobody can answer while it is closed, so that time does not
+// count. It is never closed for a d of 0.
+func (e *engineV1) openLongEnough(ctx context.Context, d time.Duration) <-chan struct{} {
+	if d <= 0 {
+		return nil
+	}
+	over := make(chan struct{})
+	recovery.Go("acp: timing a permission request", func() {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		look := time.NewTicker(e.lim.closedLook)
+		defer look.Stop()
+		wasClosed := false
+		for {
+			due := false
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				due = true
+			case <-look.C:
+			}
+			switch closed := e.ws.AccountClosed(); {
+			case closed:
+				wasClosed = true
+			case wasClosed:
+				wasClosed = false
+				t.Reset(d)
+			case due:
+				close(over)
+				return
+			}
+		}
+	})
+	return over
 }
 
 // permissionWait is how long a tool call waits for the human: the bridge's

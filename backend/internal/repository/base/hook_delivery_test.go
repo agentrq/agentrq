@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -485,6 +486,48 @@ func TestDeleteHookDeliveriesBefore(t *testing.T) {
 	}
 	if _, err := r.DeleteHookDeliveriesBefore(ctx, t0); err == nil {
 		t.Error("without the deliveries table: no error")
+	}
+}
+
+// A delivery held for a closed account outlives the retention for as long as
+// it is held; any other goes with it, one still failing to publish too.
+func TestDeleteHookDeliveriesBefore_KeepsThoseHeld(t *testing.T) {
+	ctx := context.Background()
+	for name, r := range deliveryRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			rows := []model.HookDelivery{
+				delivery(70, 1, model.HookDeliveryProcessing, t0),
+				delivery(71, 1, model.HookDeliveryRouted, t0),
+				delivery(72, 1, model.HookDeliveryRouted, t0),
+				delivery(73, 1, model.HookDeliveryQueued, t0),
+				delivery(74, 1, model.HookDeliveryFailed, t0),
+			}
+			rows[2].Error = "publishing failed"
+			rows[4].Error = model.HookDeliveryHeld // replayed while closed, say, and failed
+			for _, d := range rows {
+				d.ReceivedAt = t0.Add(-48 * time.Hour)
+				if err := r.CreateHookDelivery(ctx, d); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Held: claimed, then put back as no attempt.
+			for _, id := range []int64{70, 71} {
+				if err := r.HoldHookDelivery(ctx, id, 0, t0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if d, err := r.GetHookDelivery(ctx, 70); err != nil || d.Status != model.HookDeliveryQueued || d.Error != model.HookDeliveryHeld || d.Attempts != -1 {
+				t.Fatalf("held = %+v, %v", d, err)
+			}
+			if n, err := r.DeleteHookDeliveriesBefore(ctx, t0.Add(-24*time.Hour)); err != nil || n != 3 {
+				t.Fatalf("deleted %d, %v; want 3", n, err)
+			}
+			var left []int64
+			r.db.Conn(ctx).Model(&model.HookDelivery{}).Order("id").Pluck("id", &left)
+			if !slices.Equal(left, []int64{70, 71}) {
+				t.Errorf("left %v", left)
+			}
+		})
 	}
 }
 

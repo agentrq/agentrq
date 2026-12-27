@@ -7,13 +7,19 @@ package slack
 import (
 	"context"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
+	slackapi "github.com/slack-go/slack"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 )
 
 // closedFixture is a flow fixture whose workspace 42 is of a closed account,
@@ -85,4 +91,125 @@ func TestAClosedAccountsChannelIsSentNothing(t *testing.T) {
 	}
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
 	c.onAgentAsking(ctx, 42)
+}
+
+// What happens while an account is closed, such as a running turn asking for an
+// approval, is posted once it is open, in the order it happened.
+func TestWhatAClosedAccountMissedIsPostedOnceOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		f := newFlowFixture(t)
+		var shut atomic.Bool
+		shut.Store(true)
+		var closeAfterFirst atomic.Bool
+		f.params.Closed = func(int64) *entity.AccountClosed {
+			if !shut.Load() {
+				return nil
+			}
+			return &entity.AccountClosed{Message: "closed here"}
+		}
+		// Closing again in the middle of posting leaves the rest for later.
+		f.params.SlackSvc = &postHook{f.slack, func() {
+			if closeAfterFirst.Swap(false) {
+				shut.Store(true)
+			}
+		}}
+		events := make(chan any)
+		f.pubsub.EXPECT().Subscribe(gomock.Any(), gomock.Any()).Return(&pubsub.SubscribeResponse{Events: events}, nil)
+
+		var thread *model.SlackTaskThread
+		f.repo.EXPECT().SystemGetTask(gomock.Any(), int64(9)).Return(model.Task{ID: 9, WorkspaceID: 42, UserID: 100, Title: "held task"}, nil).AnyTimes()
+		for id, text := range map[int64]string{5: "first note", 6: "second note", 7: "third note"} {
+			f.repo.EXPECT().SystemGetMessage(gomock.Any(), id).Return(model.Message{ID: id, TaskID: 9, Sender: "agent", Text: text}, nil).AnyTimes()
+		}
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil).AnyTimes()
+		f.repo.EXPECT().UpsertSlackTaskThread(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, saved model.SlackTaskThread) error {
+			thread = &saved
+			return nil
+		}).AnyTimes()
+		f.repo.EXPECT().GetSlackTaskThreadByTask(gomock.Any(), int64(9)).DoAndReturn(func(context.Context, int64) (model.SlackTaskThread, error) {
+			if thread == nil {
+				return model.SlackTaskThread{}, errNotFound
+			}
+			return *thread, nil
+		}).AnyTimes()
+
+		c := f.controller()
+		if err := c.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		message := func(id int64) entity.CRUDEvent {
+			return entity.CRUDEvent{Action: entity.ActionMessageCreate, ResourceType: entity.ResourceMessage, ResourceID: id}
+		}
+		events <- entity.CRUDEvent{Action: entity.ActionTaskCreate, ResourceType: entity.ResourceTask, ResourceID: 9}
+		events <- message(5)
+		events <- message(5) // told twice, posted once
+		events <- message(6)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if len(f.slack.posts)+len(f.slack.replies) != 0 {
+			t.Fatalf("posted while closed: %v, %v", f.slack.posts, f.slack.replies)
+		}
+
+		closeAfterFirst.Store(true)
+		shut.Store(false)
+		time.Sleep(closedLook + postGap)
+		synctest.Wait()
+		// What was posted as it closed stays held: posted again rather than lost.
+		if len(f.slack.posts) != 1 || strings.Contains(strings.Join(f.slack.replies, "\n"), "first note") {
+			t.Fatalf("closed again after the task: %v, %v", f.slack.posts, f.slack.replies)
+		}
+
+		shut.Store(false)
+		// One that arrives before the rest is posted goes behind it.
+		events <- message(7)
+		// One at a time, or Slack would turn a long wait's worth away.
+		time.Sleep(closedLook + postGap/2)
+		synctest.Wait()
+		if got := strings.Join(f.slack.replies, "\n"); strings.Contains(got, "third note") {
+			t.Fatalf("posted all at once: %q", got)
+		}
+		time.Sleep(10 * postGap)
+		synctest.Wait()
+		got := strings.Join(f.slack.replies, "\n")
+		first, second, third := strings.Index(got, "first note"), strings.Index(got, "second note"), strings.Index(got, "third note")
+		if first < 0 || second < first || third < second || strings.Count(got, "first note") != 1 {
+			t.Errorf("replies = %q", got)
+		}
+		if len(f.slack.posts) != 2 {
+			t.Errorf("posts = %q, want the task's again", f.slack.posts)
+		}
+		if len(c.held.of) != 0 {
+			t.Errorf("still held: %v", c.held.of)
+		}
+	})
+}
+
+// What is held for one account is bounded.
+func TestAClosedAccountHoldsSoMany(t *testing.T) {
+	f := closedFixture(t)
+	c := f.controller()
+	for id := range int64(maxHeld + 10) {
+		if !c.hold(100, entity.CRUDEvent{Action: entity.ActionMessageCreate, ResourceID: id}) {
+			t.Fatal("an event of a closed account was not held")
+		}
+	}
+	if got := len(c.held.of[100].events); got != maxHeld {
+		t.Errorf("held %d, want %d", got, maxHeld)
+	}
+	if c.hold(7, entity.CRUDEvent{}) {
+		t.Error("held an open account's event")
+	}
+}
+
+// postHook runs after each message that starts a thread.
+type postHook struct {
+	*fakeSlack
+	posted func()
+}
+
+func (s *postHook) PostMessage(ctx context.Context, token, channelID string, blocks []slackapi.Block) (string, error) {
+	defer s.posted()
+	return s.fakeSlack.PostMessage(ctx, token, channelID, blocks)
 }

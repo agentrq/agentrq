@@ -64,6 +64,10 @@ const (
 	HookDeliveryFailed    int16 = 8
 )
 
+// HookDeliveryHeld is the error of a delivery held until its closed account is
+// open: the retention leaves one that waits with it.
+const HookDeliveryHeld = "the account is closed"
+
 // HookDelivery is one request to a registration's URL: the queue's row while
 // it waits, and the log's afterwards.
 type HookDelivery struct {

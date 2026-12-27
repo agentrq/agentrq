@@ -263,6 +263,40 @@ describe('a closed account', () => {
     expect(find('invoices')).not.toBeNull()
   })
 
+  it('has everything back when something other than a page notes it is open', async () => {
+    close()
+    await open('/billing')
+    reopen()
+
+    // As the check after a cut stream does.
+    const { noteAccount } = await import('../src/utils/closedAccount')
+    noteAccount(null)
+    await settle()
+    await goTo('/machines')
+
+    expect(path()).toBe('/machines')
+    expect(count('workspaces')).toBeGreaterThan(0)
+  })
+
+  it('stays signed in while who is signed in cannot be read between pages', async () => {
+    close()
+    await open('/billing')
+
+    for (const failing of [() => Promise.reject(new TypeError('offline')), () => Promise.resolve(json(500, {}))]) {
+      server.override['auth/user'] = failing
+      await goTo('/settings')
+      expect(path()).toBe('/settings')
+      // Still closed, as last heard: a page it cannot use leads to the add-on's.
+      await goTo('/machines')
+      expect(path()).toBe('/billing')
+    }
+
+    server.override['auth/user'] = () => Promise.resolve(json(401, {}))
+    server.session = server.refreshable = false
+    await goTo('/settings')
+    expect(path()).toBe('/login')
+  })
+
   it('is moved on though who is signed in cannot be read just then', async () => {
     await open('/machines')
     close()

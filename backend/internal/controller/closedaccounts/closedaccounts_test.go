@@ -168,7 +168,7 @@ func TestAChangeThatCouldNotBeReadIsTriedAgain(t *testing.T) {
 func TestAListThatCannotBeReadHoldsForAWhileAndThenOpensEveryone(t *testing.T) {
 	for name, fail := range map[string]func(*addOn){
 		"an error": func(a *addOn) { a.ids, a.err = []int64{alice, bob}, errors.New("down") },
-		"a hang":   func(a *addOn) { a.ids, a.hang = []int64{alice, bob}, time.Hour },
+		"a hang":   func(a *addOn) { a.ids, a.hang = []int64{alice, bob}, keptFor+time.Minute },
 		"a panic":  func(a *addOn) { a.ids, a.panics = []int64{alice, bob}, true },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -185,11 +185,11 @@ func TestAListThatCannotBeReadHoldsForAWhileAndThenOpensEveryone(t *testing.T) {
 					t.Errorf("after %v someone is still closed", keptFor)
 				}
 				a.set(func(a *addOn) { a.ids, a.err, a.hang, a.panics = []int64{bob}, nil, 0, false })
-				wait(retryEvery + markEvery)
+				// A hung call has to return first.
+				wait(2*time.Minute + retryEvery + markEvery)
 				if !c.Closed(bob) || c.Closed(alice) {
 					t.Error("the list was not read once it answered again")
 				}
-				wait(2 * time.Hour) // the hung reads return
 			})
 		})
 	}
@@ -220,21 +220,60 @@ func TestAListNeverReadClosesNobody(t *testing.T) {
 	})
 }
 
-// A read that answers late does not undo a newer one.
-func TestALateAnswerIsDropped(t *testing.T) {
+// An add-on that does not return is not asked again until it does: calls that
+// pile up would each hold what they hold, such as a database connection.
+func TestTheAddOnIsAskedOneCallAtATime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		a := &addOn{ids: []int64{alice}, hang: time.Minute}
+		a := &addOn{ids: []int64{alice}, hang: time.Hour}
+		c := started(t, a)
+		for range 3 {
+			if err := c.Changed(context.Background()); !errors.Is(err, errSlow) {
+				t.Fatalf("a change while a call is under way: %v", err)
+			}
+		}
+		gone, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := c.Changed(gone); !errors.Is(err, context.Canceled) {
+			t.Errorf("a change whose request ended: %v", err)
+		}
+		wait(keptFor)
+		if n := a.read(); n != 1 {
+			t.Errorf("asked %d times while the first call was under way", n)
+		}
+		a.set(func(a *addOn) { a.hang = 0 })
+		wait(time.Hour) // it returns, and the list is read again
+		if !c.Closed(alice) {
+			t.Error("not read once the call returned")
+		}
+	})
+}
+
+// A list holds from when it was asked for, so an answer that took longer than
+// it would be kept for closes nobody.
+func TestAnAnswerHoldsFromWhenItWasAskedFor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := &addOn{ids: []int64{alice}, hang: 20 * time.Minute}
 		c := instance(a)
+		watched := c.Watch(t.Context(), alice)
 		if err := c.Changed(context.Background()); !errors.Is(err, errSlow) {
 			t.Fatalf("a hung read: %v", err)
 		}
-		a.set(func(a *addOn) { a.ids, a.hang = []int64{bob}, 0 })
-		if err := c.Changed(context.Background()); err != nil {
-			t.Fatal(err)
+		wait(20 * time.Minute)
+		if c.Closed(alice) || closed(watched) {
+			t.Error("closed by an answer 20 minutes old")
 		}
-		wait(2 * time.Minute)
-		if c.Closed(alice) || !c.Closed(bob) {
-			t.Errorf("the older answer won: alice %v, bob %v", c.Closed(alice), c.Closed(bob))
+
+		a.set(func(a *addOn) { a.hang = time.Minute })
+		if err := c.Changed(context.Background()); !errors.Is(err, errSlow) {
+			t.Fatalf("a slow read: %v", err)
+		}
+		wait(time.Minute)
+		if !c.Closed(alice) || !closed(watched) {
+			t.Error("a late answer that still holds was dropped")
+		}
+		wait(keptFor - time.Minute)
+		if c.Closed(alice) {
+			t.Error("held for longer than from when it was asked for")
 		}
 	})
 }

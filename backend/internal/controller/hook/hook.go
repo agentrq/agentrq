@@ -98,6 +98,7 @@ type Repository interface {
 	CountQueuedHookDeliveries(ctx context.Context, registrationID int64) (int64, error)
 	ListDueHookDeliveries(ctx context.Context, now time.Time, busyHooks []int64, limit int) ([]model.DueHookDelivery, error)
 	ReleaseHookDelivery(ctx context.Context, id int64, claims int32, now time.Time) error
+	HoldHookDelivery(ctx context.Context, id int64, claims int32, until time.Time) error
 	PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error
 	ListHooksInUse(ctx context.Context, limit int) ([]model.Hook, error)
 	ClaimHookDelivery(ctx context.Context, id int64, claims int32, now, leaseUntil time.Time) (bool, error)

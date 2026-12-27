@@ -558,7 +558,7 @@ import { useRegisterSW } from 'virtual:pwa-register/vue'
 import { progressLabel } from './desktop/useDesktopUpdates'
 import { withUpdateProgress } from './composables/usePwaUpdateProgress'
 import { loadTimeFormat } from './composables/useTimeFormat'
-import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEMETRY_UI_COPY_LINK, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_SIDE_PANEL_OPEN, TELEMETRY_UI_SIDE_PANEL_LINK, TELEMETRY_UI_ISSUE_REPORT } from './api'
+import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEMETRY_UI_COPY_LINK, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_SIDE_PANEL_OPEN, TELEMETRY_UI_SIDE_PANEL_LINK, TELEMETRY_UI_ISSUE_REPORT, forgetUser } from './api'
 // The whole module, because the WebMCP catalogue mirrors it function for
 // function — naming each one here would be a second list to keep in step.
 import * as api from './api'
@@ -1410,6 +1410,8 @@ watch(closedAccount, (closed, was) => {
     webmcp?.unregister()
     webmcp = null
   } else if (was && user.value) {
+    // Whoever noted it, the user remembered here may still say closed.
+    forgetUser()
     loadUser()
   }
 })

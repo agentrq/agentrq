@@ -9,6 +9,7 @@ import (
 	"errors"
 	"github.com/agentrq/agentrq/backend/audit"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -59,6 +60,14 @@ func TestAClosedAccountsHooksWait(t *testing.T) {
 				}
 				*f.clock = f.clock.Add(closedWait)
 			}
+			// And past the retention.
+			*f.clock = f.clock.Add(f.ctl().retention + time.Hour)
+			f.ctl().drain(ctx)
+			f.ctl().sweep(ctx)
+			if d := f.delivery(t, id); d.Status != waiting {
+				t.Fatalf("closed past the retention: %+v", d)
+			}
+			*f.clock = f.clock.Add(closedWait)
 			if events, _ := f.published(); len(events) != 0 || f.tasks(t) != 0 {
 				t.Fatalf("published for a closed account: %v", events)
 			}

@@ -19,7 +19,8 @@ import "context"
 // one: every instance then reads the list within seconds. While the list
 // cannot be read, the last one holds for 5 minutes, and then nobody is closed.
 type ClosedAccounts struct {
-	// List answers the ids of the accounts closed now. It is given 2 seconds.
+	// List answers the ids of the accounts closed now. It is given 2 seconds,
+	// and has to return when ctx ends: until it does, no other call is made.
 	List func(ctx context.Context) ([]int64, error)
 	// Pages are the web app's paths a closed account can use, such as
 	// "/billing"; the person is sent to the first.

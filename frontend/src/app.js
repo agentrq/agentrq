@@ -197,6 +197,8 @@ export const clickOutside = {
  * A failed lookup is treated the same as no user — if we cannot confirm who is
  * signed in, the login page is the safe destination. A 503 is a server that
  * cannot tell right now: the page says so, and keeps where they were going.
+ * Except while the account is closed, when the user is read at every page:
+ * then only a 401 signs them out, and a failed read keeps what was last heard.
  *
  * `fetchUserFn` is a parameter so the guard can be tested without a network.
  */
@@ -209,8 +211,13 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
     const signIn = to.meta.resume ? { path: '/login', query: { redirect_url: BASE_PATH + to.fullPath } } : '/login'
     try {
       // A closed account may be open by now: asked again, not remembered.
-      if (closedAccount.value) forgetUser()
-      const user = await fetchUserFn()
+      const closed = closedAccount.value
+      if (closed) forgetUser()
+      // A read that fails, as over a network drop, is no sign-out: a 401 is none.
+      const user = await fetchUserFn().catch((err) => {
+        if (!closed) throw err
+        return { closed }
+      })
       if (!user) return signIn
       if (user.license?.locked) {
         lockMessage.value = user.license.message

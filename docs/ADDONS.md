@@ -721,17 +721,23 @@ root are never closed.
 - **Agents and apps**: a tool call answers the message as a tool error, and so
   does any other request but the few an MCP client needs to stay connected. No
   app can be allowed in. A permission an agent is waiting for is neither given
-  nor refused.
+  nor refused: the time it may wait starts anew once the account is open.
 - **What runs by itself stops**: the live events, the terminal, the Chrome
   extension, schedules, events, workflows, hooks and Slack. All of it starts
   again once the account is open. A one-time schedule that fell due meanwhile
-  runs if that was less than a day before.
+  runs if that was less than a day before. A repeating one makes one run in all
+  for those it missed, unless its next run is an hour away or less. What a
+  Slack channel would have been told meanwhile is posted then, a message a
+  second and at most the first 500, unless the server restarted in between.
+  That an agent has a question in its terminal is not kept: it is of its
+  moment.
 
 The server holds the list in memory and reads it every 30 seconds, giving
-`List` 2 seconds. Call `Host.ClosedAccountsChanged` after opening an account:
+`List` 2 seconds. One call of `List` runs at a time, so it has to return when
+its context ends: until it does, no other is made. Call `Host.ClosedAccountsChanged` after opening an account:
 every instance then reads the list within seconds. While `List` fails or does
 not answer, the last list holds for 5 minutes, and then nobody is closed: an
-account is never closed by a failure.
+account is never closed by a failure. A list holds from when it was asked for.
 
 `Pages` are paths of the web app, without a query. A route `Open` names is open
 to closed accounts, so name only what the pages need.
