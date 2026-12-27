@@ -24,6 +24,45 @@ const HandOverGrace = 5 * time.Second
 // restart, so this process has to start them again itself.
 var ErrNotRestarted = errors.New("the daemon stopped its agents and could not restart")
 
+// calledOff is a restart that did not happen after the agents were stopped:
+// what to start again, and which agents would not stop.
+type calledOff struct {
+	sessions []restore.Session
+	stuck    []stuckAgent
+	cause    error
+}
+
+// stuckAgent is one that would not stop, and why.
+type stuckAgent struct {
+	profile string
+	why     error
+}
+
+func (c *calledOff) Error() string   { return errors.Join(ErrNotRestarted, c.cause).Error() }
+func (c *calledOff) Unwrap() []error { return []error{ErrNotRestarted, c.cause} }
+
+// toldTo is err as the server of profile may read it: the folder of another
+// account's agent is not named to it.
+func toldTo(profile string, err error) string {
+	var off *calledOff
+	if !errors.As(err, &off) || len(off.stuck) == 0 {
+		return err.Error()
+	}
+	why := []error{ErrNotRestarted}
+	others := false
+	for _, s := range off.stuck {
+		if s.profile == profile {
+			why = append(why, s.why)
+		} else {
+			others = true
+		}
+	}
+	if others {
+		why = append(why, errors.New("an agent of another account on this machine could not be stopped"))
+	}
+	return errors.Join(why...).Error()
+}
+
 // Restarter stops this daemon and starts it again, agents included.
 //
 //	write the note → stop the agents → install (an update only) → restart
@@ -112,10 +151,13 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 	// again would be two in one folder.
 	back := map[uint64]bool{}
 	var why []error
+	var stayed []stuckAgent
 	for _, sess := range live {
 		back[sess.ID] = sess.HandedOver()
 		if err, still := stuck[sess.ID]; still {
-			why = append(why, fmt.Errorf("the agent in %s could not be stopped: %w", sess.Dir, err))
+			err = fmt.Errorf("the agent in %s could not be stopped: %w", sess.Dir, err)
+			why = append(why, err)
+			stayed = append(stayed, stuckAgent{profile: r.Supervisor.Profile(sess.ID), why: err})
 		}
 	}
 	written := len(note.Sessions)
@@ -125,23 +167,26 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 			r.Log.Warn("could not rewrite the note of the sessions to start again", "error", err)
 		}
 	}
+	off := func(cause error) error {
+		return &calledOff{sessions: note.Sessions, stuck: stayed, cause: cause}
+	}
 	if len(stuck) > 0 {
-		return errors.Join(ErrNotRestarted, errors.Join(why...))
+		return off(errors.Join(why...))
 	}
 
 	if install != nil {
 		if err := install(); err != nil {
-			return errors.Join(ErrNotRestarted, err)
+			return off(err)
 		}
 	}
 	if err := r.Restart(r.Mode, r.BinaryPath, restartArgs()); err != nil {
 		r.Log.Error("the daemon could not restart", "error", err)
 		if undo != nil {
 			if undoErr := undo(); undoErr != nil {
-				return errors.Join(ErrNotRestarted, err, undoErr)
+				return off(errors.Join(err, undoErr))
 			}
 		}
-		return errors.Join(ErrNotRestarted, err)
+		return off(err)
 	}
 	return nil
 }
