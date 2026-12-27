@@ -414,12 +414,18 @@ PublicRoutes: func(r fiber.Router) { // under /api/v1/public/addons/notes
 - **Anybody can call it.** Check the sender's proof, such as a signature over
   `c.BodyRaw()`, before the route does anything, and expect a request twice.
 - Nothing of a session reaches it: cookies are removed, `h.UserID(c)` is empty,
-  and no scope or name is asked of the route. `Authorization` is left, as the
-  sender's own.
+  and no scope or name is asked of the route. `Authorization` is left as the
+  sender's own, and removed when it holds a token of this server's.
+- Its answer starts no session: any `Set-Cookie` is removed.
 - A body over 1 MiB is refused with 413, and one with a `Content-Encoding`
-  with 415. The server's rate limits count the request as any other, and a
-  server with a locked license refuses it.
-- `h.Audit(c, action)` names an outside service, and no user.
+  with 415. A sender has 30 s to send the body (408). The server's rate limits
+  count the request as any other, and a server with a locked license refuses it.
+- A panic is answered with 500, and only its type is logged, as its text may
+  quote the request. Go's own errors, such as an index out of range, are kept.
+  An error the route returns is answered and logged as written: keep the
+  request out of it.
+- `h.Audit(c, action)` names an outside service, and no user, and so does an
+  audit line written from `c.Context()`.
 - With the add-on off, its paths are not found (404).
 - In cluster mode any instance may answer, whichever account the request is
   about: keep nothing in memory that only one instance would know, and make a

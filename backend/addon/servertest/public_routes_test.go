@@ -5,12 +5,16 @@
 package servertest
 
 import (
+	"bufio"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -38,6 +42,23 @@ func outsideAddOn() addon.AddOn {
 					})
 					r.Get("/ping", func(c fiber.Ctx) error { return c.SendString("pong") })
 					r.Post("/next", func(c fiber.Ctx) error { return c.Next() })
+					r.Post("/session", func(c fiber.Ctx) error {
+						c.Cookie(&fiber.Cookie{Name: "at", Value: "planted", Path: "/"})
+						c.Append(fiber.HeaderSetCookie, "rt=planted; Path=/")
+						return c.SendString("ok")
+					})
+					r.Post("/panic", func(c fiber.Ctx) error {
+						c.Cookie(&fiber.Cookie{Name: "at", Value: "planted"})
+						panic("cannot take " + string(c.BodyRaw()) + " " + c.Get("X-Signature"))
+					})
+					r.Post("/fault", func(c fiber.Ctx) error {
+						var none []int
+						return c.SendString(strconv.Itoa(none[len(c.BodyRaw())]))
+					})
+					r.Post("/change", func(c fiber.Ctx) error {
+						audit.SuccessFromContext(c.Context(), "outside.thing.change").Msg("changed")
+						return c.SendStatus(fiber.StatusNoContent)
+					})
 				},
 				Routes: func(r fiber.Router) {
 					r.Get("/outside/mine", func(c fiber.Ctx) error { return c.SendString("mine") }).Name("outside:read")
@@ -47,7 +68,7 @@ func outsideAddOn() addon.AddOn {
 	}
 }
 
-// send is a request with no session but what headers give it.
+// sendPublic is a request with no session but what headers give it.
 func sendPublic(s *Server, method, path, body string, headers ...string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
 	for i := 0; i+1 < len(headers); i += 2 {
@@ -188,5 +209,126 @@ func TestAPublicRouteIsRateLimitedAsAnyOther(t *testing.T) {
 		if w := sendPublic(s, "GET", publicBase+"/ping", ""); w.Code != want {
 			t.Errorf("request %d: %d, want %d", i+1, w.Code, want)
 		}
+	}
+}
+
+func TestAPublicRoutesAnswerStartsNoSession(t *testing.T) {
+	s := start(t, Options{AddOns: []addon.AddOn{outsideAddOn()}})
+	w := sendPublic(s, "POST", publicBase+"/session", "")
+	if w.Code != http.StatusOK || w.Body.String() != "ok" {
+		t.Fatalf("got %d %s", w.Code, w.Body)
+	}
+	if got := w.Header().Values("Set-Cookie"); len(got) != 0 {
+		t.Errorf("the answer sets %q", got)
+	}
+}
+
+func TestAPublicRouteThatPanicsAnswers500(t *testing.T) {
+	s := start(t, Options{AddOns: []addon.AddOn{outsideAddOn()}})
+	w := sendPublic(s, "POST", publicBase+"/panic", "body-secret", "X-Signature", "signature-secret")
+	if w.Code != http.StatusInternalServerError || w.Body.String() != `{"error":{"message":"Internal Server Error","code":500}}` {
+		t.Errorf("got %d %s", w.Code, w.Body)
+	}
+	if got := w.Header().Values("Set-Cookie"); len(got) != 0 {
+		t.Errorf("the answer sets %q", got)
+	}
+	// Go's own error quotes nothing of the request, and is kept.
+	if w := sendPublic(s, "POST", publicBase+"/fault", ""); w.Code != http.StatusInternalServerError {
+		t.Errorf("a fault: %d %s", w.Code, w.Body)
+	}
+	var panics []string
+	for _, l := range s.Log() {
+		if said, ok := l["panic"].(string); ok {
+			panics = append(panics, said)
+		}
+		for name, v := range l {
+			if text, _ := v.(string); strings.Contains(text, "body-secret") || strings.Contains(text, "signature-secret") {
+				t.Errorf("the log's %s quotes the request: %v", name, l)
+			}
+		}
+	}
+	want := []string{"a string, its text left out: it may quote the request", "runtime error: index out of range [0] with length 0"}
+	if !slices.Equal(panics, want) {
+		t.Errorf("the panics logged: %q", panics)
+	}
+}
+
+func TestAPublicRouteReadsNoTokenOfTheServers(t *testing.T) {
+	s := start(t, Options{
+		AddOns: []addon.AddOn{outsideAddOn()},
+		Config: map[string]string{"auth": "{rootLoginEnabled: true, rootAccessToken: servertest-root-token-0123456789}"},
+	})
+	signedIn := httptest.NewRequest("GET", "http://localhost/", nil)
+	s.SignIn(signedIn, alice)
+	at, err := signedIn.Cookie("at")
+	s.must(err)
+	refresh, err := s.tokens.CreateRefreshToken(b62(alice))
+	s.must(err)
+	agent, err := s.tokens.CreateMCPToken(b62(alice), b62(alice), "access")
+	s.must(err)
+	for name, value := range map[string]string{
+		"a session":      "Bearer " + at.Value,
+		"a bare session": at.Value,
+		"a refresh":      "bearer " + refresh,
+		"an agent's":     "Bearer " + agent,
+		"root's token":   "Bearer servertest-root-token-0123456789",
+	} {
+		w := sendPublic(s, "POST", publicBase+"/events", "", "Authorization", value)
+		if got := w.Header().Get("X-Signature"); w.Code != http.StatusOK || got != "" {
+			t.Errorf("%s: %d, the route read %q", name, w.Code, got)
+		}
+		w = sendPublic(s, "POST", publicBase+"/events", "", "Authorization", "Basic c2VuZGVy", "Authorization", value)
+		if got := w.Header().Get("X-Signature"); w.Code != http.StatusOK || got != "" {
+			t.Errorf("%s on a second line: %d, the route read %q", name, w.Code, got)
+		}
+	}
+	for _, own := range []string{"Basic c2VuZGVyOnNlY3JldA==", "Bearer whsec_the_senders_own", ""} {
+		w := sendPublic(s, "POST", publicBase+"/events", "", "Authorization", own)
+		if got := w.Header().Get("X-Signature"); got != own {
+			t.Errorf("the sender's own %q: the route read %q", own, got)
+		}
+	}
+}
+
+func TestWhatAPublicRouteChangesIsAnOutsideServices(t *testing.T) {
+	s := start(t, Options{AddOns: []addon.AddOn{outsideAddOn()}})
+	if w := sendPublic(s, "POST", publicBase+"/change", "", "User-Agent", "sender/1"); w.Code != http.StatusNoContent {
+		t.Fatalf("got %d %s", w.Code, w.Body)
+	}
+	for _, l := range s.Log() {
+		if l["action"] != "outside.thing.change" {
+			continue
+		}
+		if l["actor"] != audit.ActorService || l["request_source"] != audit.RequestSourceAPI || l["ip"] != "192.0.2.1" || l["user_agent"] != "sender/1" {
+			t.Errorf("the audit line: %v", l)
+		}
+		return
+	}
+	t.Error("no audit line")
+}
+
+// Over a connection, as a sender has it.
+func TestAPublicRouteRefusesABodyBeforeItIsReadWhole(t *testing.T) {
+	s := start(t, Options{AddOns: []addon.AddOn{outsideAddOn()}})
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	for name, request := range map[string]string{
+		"declared":             "Content-Length: 1048577\r\n\r\nabc",
+		"declared, waiting":    "Content-Length: 2000000\r\nExpect: 100-continue\r\n\r\n",
+		"chunked, never ended": "Transfer-Encoding: chunked\r\n\r\n100001\r\n" + strings.Repeat("a", 1<<20+1) + "\r\n",
+	} {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		s.must(err)
+		s.must(conn.SetDeadline(time.Now().Add(10 * time.Second)))
+		_, err = io.WriteString(conn, "POST "+publicBase+"/events HTTP/1.1\r\nHost: localhost\r\n"+request)
+		s.must(err)
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if body, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusRequestEntityTooLarge || string(body) != `{"error":{"message":"request body too large","code":413}}` {
+			t.Errorf("%s: %d %s", name, res.StatusCode, body)
+		}
+		conn.Close()
 	}
 }

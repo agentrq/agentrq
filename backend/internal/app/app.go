@@ -1137,7 +1137,7 @@ func New(cfg Config) (*App, error) {
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
 
-	var finalRouter = publicFilesFirst(mux, fiberHandler)
+	var finalRouter = handlerapi.PublicBody(publicFilesFirst(mux, fiberHandler))
 	// Inside the throttles, so a locked server still counts what it refuses.
 	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
 	// By the server's own check, never the add-on's: this runs on every request,
@@ -1146,6 +1146,7 @@ func New(cfg Config) (*App, error) {
 	floodGuard := ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)
 	finalRouter = floodGuard(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)
+	finalRouter = handlerapi.PublicDeadline(finalRouter)
 	// Cluster mode only: off, there is no listener, set or middleware.
 	if cfg.Cluster.Enabled {
 		// checkCluster read the block already.
