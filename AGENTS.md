@@ -187,6 +187,9 @@ area they belong to — while adding a route, or a single API call.
   module level, in a store or the shell registers `onForgetPerson`, and a new
   storage key goes in `useForgetPerson.js` as the person's or the browser's —
   or the next person sees it.
+- **The shell asks for nothing until a user is read.** A load of its own goes
+  in `loadShell`, its end in `stopShell` (`App.vue`): one started on mount also
+  runs on the login page. `test/shellRequests.test.js` counts the requests.
 - **Never introduce an absolute API URL in the frontend.** It addresses the API
   with same-origin relative URLs and authenticates with the `at` cookie; an
   absolute URL works in the browser and breaks the desktop app, where it becomes
