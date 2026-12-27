@@ -546,3 +546,17 @@ func TestASchedulerHeldUpPastItsGraceStartsNoRun(t *testing.T) {
 		t.Fatal("the scheduler did not say it had stopped")
 	}
 }
+
+// The scheduler looks at once, then every minute until it is told to stop.
+func TestTheSchedulerLooksEveryMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		repo := mock_repo.NewMockRepository(ctrl)
+		repo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").Return(nil, nil).Times(3)
+		ctx, stop := context.WithCancel(context.Background())
+		done := New(repo, mock_idgen.NewMockService(ctrl), eventbus.New(), nil).Start(ctx)
+		time.Sleep(2*time.Minute + time.Second)
+		stop()
+		<-done
+	})
+}
