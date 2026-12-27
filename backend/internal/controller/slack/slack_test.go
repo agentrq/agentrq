@@ -1145,7 +1145,10 @@ func TestHandleMCPPermission_Success_Allow(t *testing.T) {
 			SlackChannelID: "C123",
 		}, nil)
 
+	mockRepo.EXPECT().ListMessages(gomock.Any(), taskID).Return(nil, nil)
+
 	action := SlackBlockAction{
+		BlockID:   slacksvc.InputShown,
 		ActionID:  actionID,
 		ChannelID: "C123",
 		MessageTS: "12345678.90",
@@ -1237,44 +1240,18 @@ func TestHandleMCPPermission_NoMCPManager(t *testing.T) {
 	}
 }
 
-func TestExtractPermissionRequestFields(t *testing.T) {
-	tests := []struct {
-		name         string
-		metadata     map[string]any
-		wantRequest  string
-		wantToolDesc string
+func TestPermissionRequestID(t *testing.T) {
+	for name, tt := range map[string]struct {
+		metadata any
+		want     string
 	}{
-		{
-			name: "camelCase metadata (current API format)",
-			metadata: map[string]any{
-				"requestId":    "req-1",
-				"toolName":     "bash",
-				"inputPreview": `{"command":"ls"}`,
-			},
-			wantRequest:  "req-1",
-			wantToolDesc: "bash",
-		},
-		{
-			name: "snake_case metadata (legacy stored messages)",
-			metadata: map[string]any{
-				"request_id": "req-2",
-				"tool_name":  "bash",
-			},
-			wantRequest:  "req-2",
-			wantToolDesc: "bash",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			msg := entity.Message{Metadata: tt.metadata}
-			gotRequest, gotToolDesc := extractPermissionRequestFields(msg)
-			if gotRequest != tt.wantRequest {
-				t.Errorf("requestID = %q, want %q", gotRequest, tt.wantRequest)
-			}
-			if gotToolDesc != tt.wantToolDesc {
-				t.Errorf("toolDesc = %q, want %q", gotToolDesc, tt.wantToolDesc)
-			}
-		})
+		"camelCase, as now":        {map[string]any{"requestId": "req-1"}, "req-1"},
+		"snake_case, older cards":  {map[string]any{"request_id": "req-2"}, "req-2"},
+		"none":                     {map[string]any{}, ""},
+		"metadata with no request": {"text", ""},
+	} {
+		if got := permissionRequestID(entity.Message{Metadata: tt.metadata}); got != tt.want {
+			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
 	}
 }

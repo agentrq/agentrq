@@ -38,8 +38,7 @@ type unheardVerdict struct {
 	call           *permissionCall // nil for the answer to a question
 	given          string          // the person's, or a rule's
 	card           string          // what its card says for given
-	closings       int             // of its task as it was given, for one without a card
-	again          bool            // its agent had it before: a close of its task since its card left no mark
+	closings       int             // of its task as it was given, for one without a card; else since its card
 
 	saying    sync.Mutex // held while its card and its tool call are written
 	rowDenied bool       // its tool call says refused, under saying
@@ -76,6 +75,9 @@ type confirmingLink interface{ Reaches() bool }
 func (ps *WorkspaceServer) tellVerdict(ctx context.Context, sessID string, call *permissionCall, behavior string) bool {
 	v := &unheardVerdict{sessID: sessID, requestID: call.p.RequestID, call: call, row: call.row, given: behavior, card: call.answer.Behavior, closings: call.closings, sess: ps.mcpSession(sessID)}
 	v.taskID, v.cardID = ps.cardPlace(call)
+	if v.cardID != 0 {
+		v.closings = 0 // none since its card was posted, whatever a rule counted before
+	}
 	link, native := ps.agentLink(sessID)
 	_, confirms := link.(confirmingLink)
 	var stream uint64
@@ -211,17 +213,19 @@ func (ps *WorkspaceServer) answerNow(ctx context.Context, v *unheardVerdict) (st
 	refused, why := false, ""
 	if allowed && v.taskID != 0 {
 		t, err := ps.getTask(ctx, v.taskID)
-		if err == nil && (v.cardID == 0 || v.again) {
+		refused = err != nil || v.closedIn(t)
+		if posted := cardTime(t, v.cardID); !refused && (v.cardID == 0 || !posted.IsZero()) {
+			// The card does not say so when the task was closed by a server of an
+			// earlier release, or while the agent had the answer.
 			var closings int
-			closings, err = ps.closingsOf(ctx, v.taskID, cardTime(t, v.cardID))
-			if refused = closings != v.closings; refused {
+			closings, err = ps.closingsOf(ctx, v.taskID, posted)
+			if refused = err != nil || closings != v.closings; refused && err == nil {
 				why = taskClosedSince
 			}
 		}
 		if err != nil && !errors.Is(err, entity.ErrNotFound) {
 			return "", false, err
 		}
-		refused = refused || err != nil || v.closedIn(t)
 	}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()

@@ -207,7 +207,6 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 	v := &unheardVerdict{sessID: linkID, requestID: call.p.RequestID, taskID: taskID, cardID: cardID, row: p.ToolCallRowID, call: call, given: behavior, card: given, held: true}
 	if behavior == "allow" && c.Status != "pending" && !c.Held {
 		// Its agent had it once, so closing the task since left the card alone.
-		v.again = true
 		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{messageMetadataHeld: true})
 	}
 	behavior, _ = ps.keptFor(ctx, v)

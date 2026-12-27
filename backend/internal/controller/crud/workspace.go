@@ -582,7 +582,17 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 	}
 
 	changed := changedSettings(before, m)
-	updated, err := c.repository.UpdateWorkspace(ctx, m, changed...)
+	var updated model.Workspace
+	if slices.Contains(changed, "NotificationSettings") {
+		// Merged again with what is stored at the write: a switch turned by
+		// another request since the read stays turned.
+		merge := func(stored datatypes.JSON) datatypes.JSON {
+			return changedNotifications(stored, *w.NotificationSettings, keep.Notifications)
+		}
+		updated, err = c.repository.UpdateWorkspaceNotifications(ctx, m, merge, changed...)
+	} else {
+		updated, err = c.repository.UpdateWorkspace(ctx, m, changed...)
+	}
 	if err != nil {
 		return nil, err
 	}

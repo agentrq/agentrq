@@ -241,7 +241,7 @@ func TestTaskUpdates_PassOnFailures(t *testing.T) {
 			return err
 		}},
 		{"schedule", func(c Controller) error {
-			_, err := c.UpdateScheduledTask(ctx, entity.UpdateScheduledTaskRequest{WorkspaceID: 1, TaskID: 10, UserID: testUserIDStr})
+			_, err := c.UpdateScheduledTask(ctx, entity.UpdateScheduledTaskRequest{WorkspaceID: 1, TaskID: 10, Title: "t", UserID: testUserIDStr})
 			return err
 		}},
 	} {

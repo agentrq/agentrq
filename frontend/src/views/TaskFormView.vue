@@ -90,6 +90,11 @@
             </button>
           </div>
 
+          <div v-if="clashes.title !== undefined" data-test="conflict-title" class="px-4 pb-2">
+            <FieldClash :saved="clashes.title" :mine="fields.title"
+              @keep-mine="elsewhere.keepMine('title')" @use-saved="elsewhere.useSaved('title')" />
+          </div>
+
           <!-- Description Textarea -->
           <textarea v-model="bodyRef"
                     ref="bodyInput"
@@ -99,6 +104,11 @@
                     class="w-full px-4 pt-3 pb-2 text-[13px] font-medium text-gray-800 dark:text-zinc-200 bg-transparent outline-none border-none focus:outline-none focus:ring-0 resize-y min-h-[160px] custom-scrollbar"
                     required></textarea>
 
+          <div v-if="clashes.body !== undefined" data-test="conflict-body" class="px-4 pb-2">
+            <FieldClash :saved="clashes.body" :mine="fields.body"
+              @keep-mine="elsewhere.keepMine('body')" @use-saved="elsewhere.useSaved('body')" />
+          </div>
+
           <!-- The workspace's skills, offered as a word starts with `/`. -->
           <SlashCommandMenu :menu="slashMenu" class="mx-4 mb-2" @accept="slashMenu.accept" />
           <!-- The workspace's presets, offered as a word starts with `#`. -->
@@ -107,6 +117,15 @@
           <!-- Attachments Preview -->
           <TaskAttachmentChips :attachments="opts.attachments.value" @remove="(i) => opts.attachments.value.splice(i, 1)"
                                class="px-4 pb-2 border-t border-gray-50 dark:border-zinc-800/50 pt-2" />
+
+          <!-- What the toolbar sets has no place of its own to say this in. -->
+          <template v-for="option in OPTION_FIELDS" :key="option.key">
+            <div v-if="clashes[option.key] !== undefined" :data-test="`conflict-${option.key}`" class="px-4 pb-2">
+              <FieldClash :name="option.name" :saved="option.say(clashes[option.key], fields[option.key])"
+                :mine="option.say(fields[option.key], clashes[option.key])"
+                @keep-mine="elsewhere.keepMine(option.key)" @use-saved="elsewhere.useSaved(option.key)" />
+            </div>
+          </template>
 
           <!-- Bottom Toolbar -->
           <!-- One row of actions: on a phone the gaps close and send is as
@@ -145,7 +164,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, nextTick } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted, nextTick, reactive, shallowRef } from 'vue';
 import { BUTTON_ROW, CANCEL_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, createTask, updateScheduledTask, getTask, fetchEvents, fetchWorkflows } from '../api';
@@ -169,6 +188,10 @@ import LoadingState from '../components/LoadingState.vue';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { pasteFiles } from '../utils/pasteFiles';
 import { boardReturnPath } from '../utils/boardReturn';
+import FieldClash from '../components/FieldClash.vue';
+import { useChangedElsewhere } from '../composables/useChangedElsewhere';
+import { isOneTime, useCron } from '../composables/useCron';
+import { whileSaving } from '../utils/whileSaving';
 
 const route = useRoute();
 const router = useRouter();
@@ -305,6 +328,51 @@ function handleDrop(e) {
   }
 }
 
+// A task left open may have changed since: a save reads it again, and sends
+// only what was changed here (useChangedElsewhere).
+const choiceKey = (c) => (c?.agent ? JSON.stringify({ agent: c.agent, model: c.model || '', effort: c.effort || '', mode: c.mode || '' }) : '');
+let missedAt = '';
+const fields = reactive({
+  title: titleRef,
+  body: bodyRef,
+  assignee: opts.assignee,
+  allowAllCommands: opts.allowAllCommands,
+  clearContext: opts.clearContext,
+  cronSchedule: computed({ get: () => opts.cronSchedule.value, set: (v) => opts.parseCronToUI(v, missedAt) }),
+  choice: computed({ get: () => choiceKey(opts.agentChoice.value), set: (v) => { opts.agentChoice.value = v ? JSON.parse(v) : null; } }),
+});
+const fieldsOf = (t) => ({
+  title: t.title ?? '',
+  body: t.body ?? '',
+  assignee: t.assignee || 'agent',
+  allowAllCommands: !!t.allowAllCommands,
+  clearContext: !!t.clearContext,
+  cronSchedule: t.cronSchedule ?? '',
+  choice: choiceKey({ agent: t.chosenAgent, model: t.chosenModel, effort: t.chosenEffort, mode: t.chosenMode }),
+});
+// Set once the task is read.
+const elsewhere = shallowRef(null);
+let left = false;
+onUnmounted(() => { left = true; });
+const clashes = computed(() => elsewhere.value?.clashes ?? {});
+
+const { formatCron, getNextRunDateTime } = useCron();
+const onOff = (on) => (on ? 'On' : 'Off');
+function scheduleName(cron, other) {
+  if (!cron) return 'Not scheduled';
+  if (isOneTime(cron)) return `Once, ${getNextRunDateTime(cron)}`;
+  // Two schedules can read the same, as two weekly ones do.
+  const name = formatCron(cron);
+  return name !== cron && !isOneTime(other) && other && formatCron(other) === name ? `${name} (${cron} UTC)` : name;
+}
+const OPTION_FIELDS = [
+  { key: 'cronSchedule', name: 'Schedule', say: scheduleName },
+  { key: 'assignee', name: 'Assignee', say: (v) => (v === 'human' ? 'Human' : 'Agent') },
+  { key: 'allowAllCommands', name: 'YOLO mode', say: onOff },
+  { key: 'clearContext', name: 'Clear context', say: onOff },
+  { key: 'choice', name: 'Agent and model', say: (v) => (v ? Object.values(JSON.parse(v)).filter(Boolean).join(' · ') : "The running agent's own") },
+];
+
 // The defaults the app already knows, until the workspace itself is read.
 if (!taskId) opts.applyWorkspaceDefaults(liveWorkspace.value);
 // The switches set by hand before the workspace's defaults are read: on or off,
@@ -336,9 +404,11 @@ onMounted(async () => {
       opts.agentChoice.value = t.chosenAgent ? { agent: t.chosenAgent, model: t.chosenModel || '', effort: t.chosenEffort || '', mode: t.chosenMode } : null;
       markOverridden(); // Assume edited tasks shouldn't auto-title
 
+      missedAt = t.missedAt;
       if (t.cronSchedule) {
-        opts.parseCronToUI(t.cronSchedule, t.missedAt);
+        opts.parseCronToUI(t.cronSchedule, missedAt);
       }
+      elsewhere.value = useChangedElsewhere(fields);
       formReady.value = true;
       await nextTick();
       bodyInput.value?.focus();
@@ -385,20 +455,48 @@ async function submitHumanTask() {
 async function submitEditProtocol() {
   sending.value = true;
   try {
+    const { task, updatesKeepOmitted } = await whileSaving(getTask(workspaceId, taskId));
+    // Left meanwhile, and so not saved.
+    if (left) return;
+    missedAt = task.missedAt;
+    // Allow-all is asked about together with whose task it is and how often it
+    // runs: one changed here never takes the other's change along unseen.
+    const { opened } = elsewhere.value;
+    const held = [];
+    if (fields.allowAllCommands && !opened.allowAllCommands) held.push('assignee', 'cronSchedule');
+    if (fields.assignee !== opened.assignee || fields.cronSchedule !== opened.cronSchedule) held.push('allowAllCommands');
+    // A person's task has no model and no context to clear: one set here is not
+    // dropped without saying whose the task now is.
+    if (fields.choice !== opened.choice || fields.clearContext !== opened.clearContext) held.push('assignee');
+    const changed = elsewhere.value.changes(fieldsOf(task), held);
+    if (!changed) {
+      await nextTick();
+      formColumn.value.querySelector('[role="status"][tabindex="-1"]').focus();
+      return;
+    }
+    if (!changed.length) {
+      notifyInfo('No changes to save');
+      return goBack(fields.cronSchedule !== '');
+    }
+    let allowAll = fields.allowAllCommands;
+    // Handed over, it takes no other agent's choice along, and only an agent
+    // runs commands.
+    if (changed.includes('assignee')) {
+      allowAll = fields.assignee === 'agent' && allowAll;
+      for (const key of ['allowAllCommands', 'choice']) if (!changed.includes(key)) changed.push(key);
+    }
     await updateScheduledTask(
-      workspaceId, taskId, newTask.value.title, newTask.value.body,
-      opts.assignee.value, opts.cronSchedule.value,
-      opts.allowAllCommands.value,
-      // Sent on edit as well as create, so the icon is not a control that
-      // looks like it saved and did not. Still only offered where there is a
-      // terminal to act on it.
-      clearContextWanted(),
-      opts.chosen()
+      workspaceId, taskId, fields.title, fields.body,
+      fields.assignee, fields.cronSchedule,
+      allowAll,
+      fields.clearContext,
+      opts.chosen(),
+      updatesKeepOmitted ? changed : undefined
     );
     notifySuccess('Task Updated');
-    goBack(opts.cronSchedule.value !== '');
+    goBack(fields.cronSchedule !== '');
   } catch(err) {
-    notifyError("Update Error: " + err.message);
+    notifyError(err.status === 404 ? 'This task was deleted somewhere else' : "Update Error: " + err.message);
   } finally { sending.value = false; }
 }
 

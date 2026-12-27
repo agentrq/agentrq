@@ -7,6 +7,8 @@ package coremcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -508,6 +510,20 @@ func (s *WorkspaceServer) handleListWorkspaces(ctx context.Context, req *mcp.Cal
 	return textResponse(string(b)), nil, nil
 }
 
+// notificationChanges reads a tool's notification settings, naming one of the
+// wrong type: decoded past it, the call would report a success that changed
+// nothing.
+func notificationChanges(sent map[string]any) (*view.NotificationChanges, error) {
+	// Decoded from JSON, so it encodes, and only a type can be wrong.
+	b, _ := json.Marshal(sent)
+	var changes view.NotificationChanges
+	var wrong *json.UnmarshalTypeError
+	if errors.As(json.Unmarshal(b, &changes), &wrong) {
+		return nil, fmt.Errorf("notificationSettings.%s cannot be a %s", wrong.Field, wrong.Value)
+	}
+	return &changes, nil
+}
+
 func (s *WorkspaceServer) handleCreateWorkspace(ctx context.Context, req *mcp.CallToolRequest, args CreateWorkspaceParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "createWorkspace", 0)
 	userID := getUserID(ctx)
@@ -522,11 +538,11 @@ func (s *WorkspaceServer) handleCreateWorkspace(ctx context.Context, req *mcp.Ca
 	}
 
 	if args.NotificationSettings != nil {
-		b, _ := json.Marshal(args.NotificationSettings)
-		var ns entity.NotificationSettings
-		if err := json.Unmarshal(b, &ns); err == nil {
-			workspace.NotificationSettings = &ns
+		changes, err := notificationChanges(args.NotificationSettings)
+		if err != nil {
+			return errorResponse(err), nil, nil
 		}
+		workspace.NotificationSettings, _ = apiMapper.FromNotificationChangesViewToEntity(changes)
 	}
 
 	res, err := s.crud.CreateWorkspace(ctx, entity.CreateWorkspaceRequest{
@@ -616,11 +632,11 @@ func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.Ca
 		workspace.SelfLearningLoopNote = *args.SelfLearningLoopNote
 	}
 	if args.NotificationSettings != nil {
-		b, _ := json.Marshal(args.NotificationSettings)
-		var changes view.NotificationChanges
-		if err := json.Unmarshal(b, &changes); err == nil {
-			workspace.NotificationSettings, keep.Notifications = apiMapper.FromNotificationChangesViewToEntity(&changes)
+		changes, err := notificationChanges(args.NotificationSettings)
+		if err != nil {
+			return errorResponse(err), nil, nil
 		}
+		workspace.NotificationSettings, keep.Notifications = apiMapper.FromNotificationChangesViewToEntity(changes)
 	}
 
 	res, err := s.crud.UpdateWorkspace(ctx, entity.UpdateWorkspaceRequest{
