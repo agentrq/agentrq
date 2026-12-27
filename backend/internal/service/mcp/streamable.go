@@ -983,6 +983,28 @@ func (ss *ServerSession) PushStream() uint64 {
 	return s.opened
 }
 
+// CloseUnlessBack closes the session, unless its client has opened another push
+// stream than the one numbered stream, and reports whether it did. The two are
+// one step: a client is often given its new stream just as the ping on the old
+// one fails, and a Close after a look at PushStream would end the new one.
+func (ss *ServerSession) CloseUnlessBack(stream uint64) bool {
+	if s, ok := ss.out.(*httpSession); ok && !s.closeUnlessBack(stream) {
+		return false
+	}
+	_ = ss.Close()
+	return true
+}
+
+func (s *httpSession) closeUnlessBack(stream uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.opened != stream {
+		return false
+	}
+	s.closeLocked()
+	return true
+}
+
 // Streaming reports whether a notification of no call's has a stream to go out
 // on now.
 func (ss *ServerSession) Streaming() bool {
@@ -1143,6 +1165,11 @@ func errorStatus(err error) int {
 func (s *httpSession) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closeLocked()
+}
+
+// closeLocked is close, for a caller holding mu.
+func (s *httpSession) closeLocked() {
 	if s.closed {
 		return
 	}
