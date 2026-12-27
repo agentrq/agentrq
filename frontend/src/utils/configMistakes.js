@@ -16,14 +16,23 @@ const numbers = new WeakMap()
 
 export const isNumber = (fields, key) => typeof fields[key] === 'number' || Boolean(numbers.get(toRaw(fields))?.has(key))
 
-/** What a number field holds once text is typed: the number, or the text while it is none. */
-export function typedNumber(fields, key, text, emptyIsZero) {
+/**
+ * Whether a number setting takes whole numbers alone, given its words. Those
+ * described do, unless they say anyNumber: a server may cut a decimal short
+ * and say nothing. Of one nobody described, only the server knows.
+ */
+export const isWhole = (words) => Boolean(words.help) && !words.anyNumber
+
+/** What a number field holds once text is typed: the number, or the text while it is none. words are the setting's. */
+export function typedNumber(fields, key, text, words) {
   const raw = toRaw(fields)
   if (!numbers.has(raw)) numbers.set(raw, new Set())
   numbers.get(raw).add(key)
-  const digits = text.trim()
-  if (digits === '' && emptyIsZero) return 0
-  return /^\d{1,15}$/.test(digits) ? Number(digits) : text
+  const typed = text.trim()
+  if (typed === '' && words.empty) return 0
+  const read = isWhole(words) ? /^\d+$/ : /^-?\d+(\.\d+)?$/
+  // More digits than these a number does not hold as typed.
+  return read.test(typed) && typed.replace(/\D/g, '').length <= 15 ? Number(typed) : text
 }
 
 /** An http or https address with a host, as the server takes one. */
@@ -38,8 +47,9 @@ function isAddress(text) {
 function mistake(fields, key, was, path) {
   const value = fields[key]
   if (typeof value !== 'string') return ''
-  if (isNumber(fields, key)) return 'Type a whole number, in digits only.'
-  if (configWords(path.replace(/\.\d+(?=\.|$)/g, '')).url && value !== '' && value !== was && !isAddress(value)) return 'Type an address that starts with https:// or http://.'
+  const words = configWords(path.replace(/\.\d+(?=\.|$)/g, ''))
+  if (isNumber(fields, key)) return isWhole(words) ? 'Type a whole number, in digits only.' : 'Type a number, such as 5, 0.5 or -1.'
+  if (words.url && value !== '' && value !== was && !isAddress(value)) return 'Type an address that starts with https:// or http://.'
   return ''
 }
 
@@ -56,14 +66,4 @@ export function configMistakes(block, stored, path) {
     const message = mistake(block, key, stored?.[key], at)
     return message ? [{ holder: block, key, path: at, message }] : []
   })
-}
-
-/** The path of the object holder in the block at path now, wherever its list has moved it; '' once it is gone. */
-export function pathOf(holder, block, path) {
-  if (toRaw(holder) === toRaw(block)) return path
-  for (const [key, value] of Object.entries(block)) {
-    const found = value !== null && typeof value === 'object' && pathOf(holder, value, `${path}.${key}`)
-    if (found) return found
-  }
-  return ''
 }
