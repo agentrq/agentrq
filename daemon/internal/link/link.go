@@ -521,9 +521,13 @@ func (l *Link) recoverFrom(err error) {
 	if !errors.As(err, &off) {
 		return
 	}
-	// Read only to remove it: a later start must not act on it.
-	if _, takeErr := restore.Take(l.Restarter.StateDir, time.Now()); takeErr != nil {
-		l.Log.Warn("could not remove the note of the sessions to start again", "error", takeErr)
+	// Read only to remove it: a later start must not act on it. Not while
+	// another restart is under way, whose note it is by then.
+	if done, ok := l.Supervisor.BeginRestart(); ok {
+		if _, takeErr := restore.Take(l.Restarter.StateDir, time.Now()); takeErr != nil {
+			l.Log.Warn("could not remove the note of the sessions to start again", "error", takeErr)
+		}
+		done()
 	}
 	owed := map[*Link][]restore.Session{}
 	for _, s := range off.sessions {

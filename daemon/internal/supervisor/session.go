@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/internal/pty"
+	"github.com/agentrq/agentrq/daemon/internal/restore"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -126,6 +127,9 @@ type Session struct {
 	// late to prevent it. settled closes once Start has returned.
 	spawning bool
 	settled  chan struct{}
+	// restored marks a session started again after a restart, set when it is
+	// made and never changed.
+	restored bool
 	// stopAsked marks a session somebody asked to stop: its end counts as a
 	// kill. It is not one until the program has ended.
 	stopAsked bool
@@ -165,6 +169,8 @@ var (
 	// ErrStoppedWhileStarting means a kill arrived while a fork's folder was
 	// still being made, so the agent was never started.
 	ErrStoppedWhileStarting = errors.New("supervisor: the session was stopped before it started")
+	// ErrRestarting refuses a start, or a second restart, while one is under way.
+	ErrRestarting = errors.New("agentrqd is restarting; try again in a moment")
 	// ErrStillRunning means a stop did not end the program. The session stays.
 	ErrStillRunning = errors.New("the agent is still running")
 
@@ -240,8 +246,12 @@ type Supervisor struct {
 	// dropped are sessions somebody stopped while a restart was going to start
 	// them again.
 	dropped map[uint64]bool
-	// handingOver is held by the restart under way; see [Supervisor.BeginRestart].
-	handingOver sync.Mutex
+	// waiting is what to start again each of those in returning from, where
+	// that is known.
+	waiting map[uint64]restore.Session
+	// restarting closes when the restart under way is given up, and is nil
+	// when there is none; see [Supervisor.BeginRestart].
+	restarting chan struct{}
 }
 
 // New makes a supervisor with both caps set, as flags would.
@@ -263,6 +273,7 @@ func NewWithCaps(start Starter, caps Caps) *Supervisor {
 		profiles:          map[uint64]string{},
 		returning:         map[uint64]string{},
 		dropped:           map[uint64]bool{},
+		waiting:           map[uint64]restore.Session{},
 	}
 }
 
@@ -401,6 +412,17 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	}
 
 	s.mu.Lock()
+	// A restart under way has listed what it stops and starts again: a new
+	// agent is refused, and one coming back waits for the restart to be given
+	// up, or to take this process with it.
+	for wait := s.restarting; wait != nil; wait = s.restarting {
+		s.mu.Unlock()
+		if !req.Restored {
+			return nil, ErrRestarting
+		}
+		<-wait
+		s.mu.Lock()
+	}
 	s.pruneFinishedLocked(time.Now())
 	if _, taken := s.sessions[req.ID]; taken {
 		s.mu.Unlock()
@@ -432,11 +454,12 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 		ID: req.ID, Kind: req.Kind, Dir: req.Dir,
 		Params: req.Params, Cols: req.Cols, Rows: req.Rows,
 		state: StateStarting, ended: make(chan struct{}), settled: make(chan struct{}),
-		progress: req.Progress, cancelPrepare: cancelPrepare,
+		progress: req.Progress, cancelPrepare: cancelPrepare, restored: req.Restored,
 	}
 	s.sessions[req.ID] = sess
 	s.profiles[req.ID] = profile
 	delete(s.returning, req.ID)
+	delete(s.waiting, req.ID)
 	s.mu.Unlock()
 	defer close(sess.settled)
 	// A login waits on a person's code; one left behind, by a closed tab, is
@@ -453,12 +476,16 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 
 	// From here, any failure has to release the reservation.
 	release := func() {
-		// A start that failed is nothing to start again.
-		s.forget(sess)
+		// A start that failed is nothing to start again. All at once, or a
+		// hand-over could mark it in between.
 		s.mu.Lock()
+		defer s.mu.Unlock()
+		sess.mu.Lock()
+		sess.handedOver = false
+		sess.mu.Unlock()
+		delete(s.returning, req.ID)
 		delete(s.sessions, req.ID)
 		delete(s.profiles, req.ID)
-		s.mu.Unlock()
 	}
 
 	if req.Fork != nil {
@@ -719,21 +746,22 @@ func (s *Supervisor) reap(sess *Session) {
 	close(sess.ended)
 }
 
-// Drop takes a profile's session out of those a restart starts again, because
-// somebody stopped it: whether its program has ended yet or not.
+// Drop records that somebody stopped a profile's session, before it is ended:
+// no restart starts it again, whether its program has gone yet or not.
 func (s *Supervisor) Drop(profile string, id uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	owner, back := s.returning[id]
-	if sess, ok := s.sessions[id]; ok {
+	if sess, ok := s.sessions[id]; ok && s.profiles[id] == profile {
 		sess.mu.Lock()
 		defer sess.mu.Unlock()
-		if sess.handedOver {
-			owner, back = s.profiles[id], true
+		// Seen by a hand-over that has yet to look.
+		sess.stopAsked = true
+		// Handed over already, or coming back and not yet there.
+		if sess.handedOver || sess.restored && sess.tty == nil {
+			owner, back = profile, true
 		}
-		if back && owner == profile {
-			sess.handedOver = false
-		}
+		sess.handedOver = false
 	}
 	if back && owner == profile {
 		delete(s.returning, id)
@@ -749,23 +777,47 @@ func (s *Supervisor) Dropped(id uint64) bool {
 	return s.dropped[id]
 }
 
-// forget takes a session whose start failed out of those coming back.
-func (s *Supervisor) forget(sess *Session) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	sess.mu.Lock()
-	sess.handedOver = false
-	sess.mu.Unlock()
-	delete(s.returning, sess.ID)
-}
-
 // BeginRestart claims the daemon's one restart, false while another profile's
 // is under way. done gives it up when the restart did not happen.
 func (s *Supervisor) BeginRestart() (done func(), ok bool) {
-	if !s.handingOver.TryLock() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.restarting != nil {
 		return nil, false
 	}
-	return s.handingOver.Unlock, true
+	over := make(chan struct{})
+	s.restarting = over
+	return func() {
+		s.mu.Lock()
+		s.restarting = nil
+		s.mu.Unlock()
+		close(over)
+	}, true
+}
+
+// Await is [Supervisor.Expect] with what each is started from, so a restart
+// made before they are started keeps them.
+func (s *Supervisor) Await(sessions ...restore.Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, session := range sessions {
+		s.returning[session.ID] = session.Profile
+		s.waiting[session.ID] = session
+	}
+}
+
+// Waiting are the sessions named to come back and not yet started.
+func (s *Supervisor) Waiting() []restore.Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []restore.Session
+	for id, session := range s.waiting {
+		if _, back := s.returning[id]; back {
+			out = append(out, session)
+		}
+	}
+	slices.SortFunc(out, func(a, b restore.Session) int { return cmp.Compare(a.ID, b.ID) })
+	return out
 }
 
 // Kill ends a session, and returns only once its program has ended or with
@@ -1030,6 +1082,17 @@ func (s *Supervisor) StopAll(ctx context.Context, wait time.Duration) []uint64 {
 // its terminal, and must not be started again.
 func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) ([]*Session, map[uint64]error) {
 	live := s.Live()
+	// One coming back is quick to start, and is let get there: it has a folder
+	// and a config to be started from again.
+	deadline := time.After(wait)
+	for _, sess := range live {
+		if sess.restored {
+			select {
+			case <-sess.settled:
+			case <-deadline:
+			}
+		}
+	}
 	s.mu.Lock()
 	asked := make(map[uint64]bool, len(live))
 	for _, sess := range live {

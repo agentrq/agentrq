@@ -77,15 +77,20 @@ func launch(t *testing.T, b *fakeBackend, h *harness, id uint64) {
 		SessionID: id, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a",
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
-	// Past starting: a session is listed before its program is spawned.
-	waitFor(t, func() bool {
-		sess, err := h.link.Supervisor.Get(id)
+	waitFor(t, running(h.link.Supervisor, id), "the session never started")
+}
+
+// running reports whether a session is past starting. It is listed before its
+// program is spawned, so a test that waits only for that may find no terminal.
+func running(sup *supervisor.Supervisor, id uint64) func() bool {
+	return func() bool {
+		sess, err := sup.Get(id)
 		if err != nil {
 			return false
 		}
 		state, _, _ := sess.State()
 		return state == supervisor.StateRunning
-	}, "the session never started")
+	}
 }
 
 func states(t *testing.T, b *fakeBackend, id uint64) []wire.SessionState {

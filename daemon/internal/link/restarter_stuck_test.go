@@ -103,7 +103,7 @@ func TestACalledOffRestartBringsEveryProfilesAgentsBack(t *testing.T) {
 			SessionID: id, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a",
 			MCPURL: "https://agentrq.example/mcp/ws?token=home", ServerName: "agentrq-workspace",
 		}))
-		waitFor(t, func() bool { return slices.Contains(other.link.Supervisor.Running("home"), id) }, "the session never started")
+		waitFor(t, running(other.link.Supervisor, id), "the session never started")
 	}
 	stuckSession, err := sup.Get(3)
 	if err != nil {

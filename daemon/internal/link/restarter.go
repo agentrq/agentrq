@@ -25,7 +25,7 @@ const HandOverGrace = 5 * time.Second
 var ErrNotRestarted = errors.New("the daemon stopped its agents and could not restart")
 
 // ErrRestarting means another profile's restart of this daemon is under way.
-var ErrRestarting = errors.New("a restart of this machine is already under way")
+var ErrRestarting = supervisor.ErrRestarting
 
 // calledOff is a restart that did not happen after the agents were stopped:
 // what to start again, and which agents would not stop.
@@ -114,10 +114,12 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 		}
 	}()
 	live := r.Supervisor.Live()
+	// Those an earlier restart left still to be started again.
+	waiting := r.Supervisor.Waiting()
 	note := restore.File{
 		Reason:      reason,
 		FromVersion: r.Version,
-		Sessions:    make([]restore.Session, 0, len(live)),
+		Sessions:    make([]restore.Session, 0, len(live)+len(waiting)),
 	}
 	for _, sess := range live {
 		// A login waits on a person's code, which a new process cannot take
@@ -142,6 +144,11 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 			Cols:            sess.Cols,
 			Rows:            sess.Rows,
 		})
+	}
+	isWaiting := map[uint64]bool{}
+	for _, s := range waiting {
+		isWaiting[s.ID] = true
+		note.Sessions = append(note.Sessions, s)
 	}
 	if err := restore.Write(r.StateDir, note); err != nil {
 		// Refused rather than pressed on with: stopping sessions that have
@@ -174,14 +181,21 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 			stayed = append(stayed, stuckAgent{profile: r.Supervisor.Profile(sess.ID), why: err})
 		}
 	}
+	// off calls the restart off. What was stopped here is this process's to
+	// start again, and is named before another restart can be claimed; what
+	// was waiting already is started by whoever owes it.
 	off := func(cause error) error {
-		return &calledOff{sessions: note.Sessions, stuck: stayed, cause: cause}
+		stopped := slices.DeleteFunc(slices.Clone(note.Sessions), func(s restore.Session) bool { return isWaiting[s.ID] })
+		r.Supervisor.Await(stopped...)
+		return &calledOff{sessions: stopped, stuck: stayed, cause: cause}
 	}
 	// prune takes out of the note what must not come back, as it stands now. A
 	// note that cannot be rewritten still names them: nothing restarts on it.
 	prune := func() error {
 		written := len(note.Sessions)
-		note.Sessions = slices.DeleteFunc(note.Sessions, func(s restore.Session) bool { return !back[s.ID] || r.Supervisor.Dropped(s.ID) })
+		note.Sessions = slices.DeleteFunc(note.Sessions, func(s restore.Session) bool {
+			return !back[s.ID] && !isWaiting[s.ID] || r.Supervisor.Dropped(s.ID)
+		})
 		if len(note.Sessions) == written {
 			return nil
 		}

@@ -282,3 +282,114 @@ func TestOnlyItsOwnProfileDropsASession(t *testing.T) {
 		t.Errorf("Start = %v, want the stopped one refused", err)
 	}
 }
+
+// A restart under way refuses a new agent, and holds one coming back until it
+// is given up.
+func TestNothingStartsWhileARestartIsUnderWay(t *testing.T) {
+	s := New((&recordingStarter{}).start, 0, 0)
+	done, ok := s.BeginRestart()
+	if !ok {
+		t.Fatal("no restart to claim")
+	}
+	if _, ok := s.BeginRestart(); ok {
+		t.Error("claimed twice")
+	}
+	if _, err := s.Start(t.Context(), "work", gatewayRequest(t, 1)); !errors.Is(err, ErrRestarting) {
+		t.Errorf("Start = %v", err)
+	}
+	req := gatewayRequest(t, 2)
+	req.Restored = true
+	started := make(chan error, 1)
+	go func() {
+		_, err := s.Start(t.Context(), "work", req)
+		started <- err
+	}()
+	select {
+	case err := <-started:
+		t.Fatalf("started during the restart: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	done()
+	if err := <-started; err != nil {
+		t.Errorf("Start after it was given up = %v", err)
+	}
+}
+
+// restoring starts a restored session whose program is held until spawn closes.
+func restoring(t *testing.T, spawn chan struct{}) (*Supervisor, chan error) {
+	t.Helper()
+	spawning := make(chan struct{})
+	s := New(func(context.Context, pty.Spec) (pty.Session, error) {
+		close(spawning)
+		<-spawn
+		return newFakePTY(), nil
+	}, 0, 0)
+	req := gatewayRequest(t, 1)
+	req.Restored = true
+	started := make(chan error, 1)
+	go func() {
+		_, err := s.Start(context.Background(), "work", req)
+		started <- err
+	}()
+	<-spawning
+	return s, started
+}
+
+// A restart that meets an agent coming back waits for it, and takes it along.
+func TestAHandOverTakesAlongAnAgentComingBack(t *testing.T) {
+	spawn := make(chan struct{})
+	s, started := restoring(t, spawn)
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		close(spawn)
+	}()
+	live, stuck := s.HandOver(t.Context(), 5*time.Second)
+	if len(live) != 1 || !live[0].HandedOver() || len(stuck) != 0 {
+		t.Errorf("handed over %v, stuck %v", live, stuck)
+	}
+	if err := <-started; err != nil {
+		t.Errorf("Start = %v", err)
+	}
+}
+
+// Stopped while it is coming back, it was stopped on purpose.
+func TestAStopOfAnAgentComingBackIsRecorded(t *testing.T) {
+	spawn := make(chan struct{})
+	s, started := restoring(t, spawn)
+	s.Drop("work", 1)
+	if !s.Dropped(1) {
+		t.Error("not recorded")
+	}
+	killed := make(chan error, 1)
+	go func() { killed <- s.Kill(1) }()
+	sess, err := s.Get(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for state, _, _ := sess.State(); state != StateKilled; state, _, _ = sess.State() {
+		time.Sleep(time.Millisecond)
+	}
+	close(spawn)
+	if err := <-started; !errors.Is(err, ErrStoppedWhileStarting) {
+		t.Errorf("Start = %v", err)
+	}
+	if err := <-killed; err != nil {
+		t.Errorf("Kill = %v", err)
+	}
+}
+
+// A stop is seen by a hand-over that has yet to look, before it ends anything.
+func TestADroppedAgentIsNotHandedOver(t *testing.T) {
+	s := New((&recordingStarter{}).start, 0, 0)
+	if _, err := s.Start(t.Context(), "work", gatewayRequest(t, 1)); err != nil {
+		t.Fatal(err)
+	}
+	s.Drop("work", 1)
+	live, _ := s.HandOver(t.Context(), 5*time.Second)
+	if len(live) != 1 || live[0].HandedOver() {
+		t.Errorf("handed over %v", live)
+	}
+	if got := s.Running("work"); len(got) != 0 {
+		t.Errorf("Running() = %v", got)
+	}
+}

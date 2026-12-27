@@ -303,3 +303,69 @@ func TestAnUpdateIsUndoneWhenALateStopCannotBeSaved(t *testing.T) {
 		t.Errorf("handOver = %v, undone %v, restarts %d", err, undone, rig.count())
 	}
 }
+
+// A second restart, made before the agents of a called-off one are back, keeps
+// them in its note.
+func TestARestartKeepsThoseStillWaiting(t *testing.T) {
+	b := newBackend(t)
+	rig := &restartRig{state: t.TempDir()}
+	var note restore.File
+	rig.atRestart = func() { note = readNote(t, rig.state) }
+	h := start(t, b, rig.option)
+	launch(t, b, h, 1)
+	h.link.Supervisor.Await(restore.Session{ID: 9, Profile: "home", Kind: "acp-gateway", Dir: t.TempDir()})
+
+	if err := h.link.Restarter.Now(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var ids []uint64
+	for _, s := range note.Sessions {
+		ids = append(ids, s.ID)
+	}
+	if !slices.Equal(ids, []uint64{1, 9}) {
+		t.Errorf("the note names %v, want both", ids)
+	}
+}
+
+// What a called-off restart gives back to be started is what it stopped, not
+// what was waiting already, which whoever owes it starts.
+func TestACalledOffRestartGivesBackOnlyWhatItStopped(t *testing.T) {
+	b := newBackend(t)
+	rig := &restartRig{state: t.TempDir(), err: errors.New("no exec")}
+	h := start(t, b, rig.option)
+	launch(t, b, h, 1)
+	h.link.Supervisor.Await(restore.Session{ID: 9, Profile: "home"})
+
+	err := h.link.Restarter.Now(context.Background())
+	var off *calledOff
+	if !errors.As(err, &off) || len(off.sessions) != 1 || off.sessions[0].ID != 1 {
+		t.Fatalf("Now = %v", err)
+	}
+	waiting := h.link.Supervisor.Waiting()
+	if len(waiting) != 2 || waiting[0].ID != 1 || waiting[1].ID != 9 {
+		t.Errorf("waiting %+v, want both named until they are started", waiting)
+	}
+}
+
+// The note of a restart under way is not removed by the one called off before it.
+func TestRecoveryLeavesTheNoteOfARestartUnderWay(t *testing.T) {
+	b := newBackend(t)
+	rig := &restartRig{state: t.TempDir()}
+	h := start(t, b, rig.option)
+	if err := restore.Write(rig.state, restore.File{Reason: "restart"}); err != nil {
+		t.Fatal(err)
+	}
+	done, ok := h.link.Supervisor.BeginRestart()
+	if !ok {
+		t.Fatal("no restart to claim")
+	}
+	h.link.recoverFrom(&calledOff{})
+	if _, err := os.Stat(restore.Path(rig.state)); err != nil {
+		t.Errorf("the note is gone: %v", err)
+	}
+	done()
+	h.link.recoverFrom(&calledOff{})
+	if _, err := os.Stat(restore.Path(rig.state)); err == nil {
+		t.Error("the note is still there")
+	}
+}
