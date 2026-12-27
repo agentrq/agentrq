@@ -144,7 +144,7 @@ func TestExtend_WorkspaceGet(t *testing.T) {
 	if s := ps.workspaceGetSummary(); s != "Get this workspace's title and mission description. And its notes." {
 		t.Errorf("summary %q", s)
 	}
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
+	ps.SetTaskCounter(func(context.Context, ListTasksFilter) (int64, error) { return 0, nil })
 	res, _, _ := ps.handleGetWorkspace(context.Background(), nil, nil)
 	if text := res.Content[0].(*mcp.TextContent).Text; res.IsError || !strings.HasSuffix(text, "\nNotes of 100, mcp") {
 		t.Errorf("get = %q", text)
