@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, nextTick } from 'vue'
 import { createPinia } from 'pinia'
 
 const replace = vi.fn()
@@ -142,7 +142,10 @@ describe('AdminUsersView', () => {
     expect(q(el, 'wrong-fields')).toBeNull()
     expect(q(el, 'oidc-clientSecret').type).toBe('password')
     await click(q(el, 'oidc-reveal'))
-    expect(q(el, 'oidc-clientSecret').type).toBe('text')
+    expect([q(el, 'oidc-clientSecret').type, q(el, 'oidc-clientSecret').autocomplete], 'shown, no browser keeps it').toEqual(['text', 'off'])
+    await type(q(el, 'oidc-clientSecret'), '')
+    await type(q(el, 'oidc-clientSecret'), 's3cret')
+    expect(q(el, 'oidc-clientSecret').type, 'typed anew, hidden again').toBe('password')
 
     // The server's refusals: at the field they are about, or beside Save.
     await save()
@@ -188,6 +191,32 @@ describe('AdminUsersView', () => {
     expect(lastToast()).toBe('Saved. Admins who signed in with the provider are signed out.')
   })
 
+  it('says a refusal beside Save while the provider is off, with no field to say it at', async () => {
+    serve({ ...page(SUPER, OKTA, []), [`PUT ${API}/oidc`]: [[{ error: { message: 'The icon must be a PNG' } }, 422]] })
+    const el = await mount(AdminUsersView)
+    await click(q(el, 'oidc-enabled'))
+    await click(q(el, 'oidc-save'))
+    expect(q(el, 'oidc-error').textContent).toBe('The icon must be a PNG')
+    expect(q(el, 'wrong-fields')).toBeNull()
+  })
+
+  it.each([
+    ['shows the provider as it is now once it is read again', false, 'New name', true],
+    ['keeps what is being changed when the provider is read again', true, 'Mine', false],
+  ])('%s', async (_, change, name, clean) => {
+    const replies = { ...page(SUPER, OKTA, [ADA]), [`DELETE ${API}/admins/${ADA.id}`]: [[undefined, 204]] }
+    replies[`GET ${API}/oidc`] = [[OKTA, 200], [{ ...OKTA, name: 'New name' }, 200]]
+    replies[`GET ${API}/admins`].push([{ admins: [] }, 200])
+    serve(replies)
+    const el = await mount(AdminUsersView)
+    if (change) await type(q(el, 'oidc-name'), 'Mine')
+    await click(q(el, 'admin-delete'))
+    const dialog = el.querySelector('[role=dialog]')
+    expect(q(el, 'admin-users').contains(dialog), 'over the whole page').toBe(false)
+    await click([...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Delete'))
+    expect([q(el, 'oidc-name').value, q(el, 'oidc-save').disabled]).toEqual([name, clean])
+  })
+
   it('lists the admins, adds one and deletes one', async () => {
     const replies = { ...page(SUPER, OKTA, [ADA, GONE]), [`POST ${API}/admins`]: [[{ error: { message: 'An admin with this email already exists.' } }, 409], [BOB, 201]], [`DELETE ${API}/admins/${ADA.id}`]: [[{ error: { message: 'db down' } }, 500], [undefined, 204]] }
     replies[`GET ${API}/admins`].push([{ admins: [{ ...ADA, email: `${ADA.id}@deleted`, deletedAt: BOB.createdAt }, GONE, BOB] }, 200])
@@ -203,7 +232,11 @@ describe('AdminUsersView', () => {
 
     expect(q(el, 'admin-add').disabled).toBe(true)
     await type(q(el, 'admin-email'), ' bob@example.com ')
-    await click(q(el, 'admin-add'))
+    q(el, 'admin-add').click()
+    await nextTick()
+    expect(q(el, 'admin-email').readOnly, 'as it is sent').toBe(true)
+    await settle()
+    expect(q(el, 'admin-email').readOnly).toBe(false)
     expect(q(q(el, 'admin-add-form'), 'field-error').textContent).toContain('already exists')
     await click(q(el, 'admin-add'))
     expect(seen.at(-1).body).toEqual({ email: 'bob@example.com' })

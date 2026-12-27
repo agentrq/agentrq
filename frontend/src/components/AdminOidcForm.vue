@@ -8,7 +8,7 @@
   <SettingsPanel data-test="oidc-form" title="Sign-in provider" help="One OpenID Connect provider for all admins. A change takes effect at once." @submit="save">
     <SettingRow :id="fieldId('enabled')" label="Sign in with a provider" help="The admins on the People tab sign in with it. The root access token always works for the superadmin." beside>
       <template #default="f">
-        <div class="min-h-[42px] pointer-coarse:min-h-11 flex items-center">
+        <div class="self-start min-h-[42px] pointer-coarse:min-h-11 flex items-center">
           <ToggleSwitch :id="f.id" v-model="draft.enabled" data-test="oidc-enabled" :disabled="off" :aria-describedby="f.describedBy" />
         </div>
       </template>
@@ -28,7 +28,7 @@
           <div class="relative max-w-md">
             <input :id="f.id" v-model="draft[s.key]" :data-test="`oidc-${s.key}`" :type="s.key === 'clientSecret' && !revealed ? 'password' : 'text'" :disabled="off"
               :placeholder="s.key === 'clientSecret' && keepsSecret ? 'Set. Type a new value to replace it' : s.placeholder" :aria-describedby="f.describedBy" :aria-invalid="f.invalid || undefined"
-              v-bind="noAutofill(s.key === 'clientSecret')" spellcheck="false" :class="[fieldClass(f.invalid), s.key === 'clientSecret' && 'pr-10']" class="placeholder:text-quiet!" @input="delete errors[s.key]" />
+              v-bind="noAutofill(s.key === 'clientSecret' && !revealed)" spellcheck="false" :class="[fieldClass(f.invalid), s.key === 'clientSecret' && 'pr-10']" class="placeholder:text-quiet!" @input="delete errors[s.key]" />
             <!-- Only for what is being typed: the stored one is never sent here. -->
             <SecretRevealButton v-if="s.key === 'clientSecret' && draft.clientSecret" data-test="oidc-reveal" class="inset-y-0" :revealed="revealed" label="client secret" @toggle="revealed = !revealed" />
           </div>
@@ -65,7 +65,7 @@
  * The one OIDC provider admins sign in with. The server reads the provider's
  * endpoints from its issuer as it saves, so a wrong issuer is refused here.
  */
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import CopyField from './CopyField.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
 import SettingRow from './SettingRow.vue'
@@ -94,10 +94,7 @@ const FIELDS = [
   { key: 'scopes', label: 'Scopes', placeholder: 'openid email profile', help: 'Separated by spaces. openid and email are needed.' },
 ]
 
-const stored = () => ({
-  enabled: props.provider.enabled, name: props.provider.name, issuer: props.provider.issuer, clientId: props.provider.clientId,
-  clientSecret: '', scopes: props.provider.scopes, icon: props.provider.icon,
-})
+const stored = ({ enabled, name, issuer, clientId, scopes, icon } = props.provider) => ({ enabled, name, issuer, clientId, clientSecret: '', scopes, icon })
 const draft = ref(stored())
 const busy = ref(false)
 // What is wrong, by the setting it is about; error is what is about none.
@@ -127,7 +124,8 @@ const ABOUT = [[/^the issuer/i, 'issuer'], [/^the scopes/i, 'scopes'], [/^the ic
 /** Says a refusal at the setting it is about, or beside Save. */
 function refuse(message) {
   const [, key] = ABOUT.find(([start]) => start.test(message)) ?? []
-  if (key) errors.value = { [key]: `${message.charAt(0).toUpperCase()}${message.slice(1)}` }
+  // Turned off, the provider shows no fields to say it at.
+  if (key && draft.value.enabled) errors.value = { [key]: `${message.charAt(0).toUpperCase()}${message.slice(1)}` }
   else error.value = message
 }
 
@@ -136,13 +134,16 @@ async function goToFirst() {
   await nextTick()
   if (wrongFields.value.length) goToField(wrongFields.value[0].id)
 }
+// Read again, the provider is shown as it is now, unless something is being changed.
+watch(() => props.provider, (_, was) => { if (JSON.stringify(draft.value) === JSON.stringify(stored(was))) draft.value = stored() })
+// The next secret typed in an emptied field is hidden again.
+watch(() => draft.value.clientSecret, (secret) => { if (!secret) revealed.value = false })
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(stored()))
 
 function reset() {
   draft.value = stored()
   errors.value = {}
   error.value = ''
-  revealed.value = false
 }
 
 function setIcon(icon) {
@@ -172,7 +173,6 @@ async function save() {
     draft.value = { ...draft.value, ...next, clientSecret: '' }
     delete draft.value.hasClientSecret
     delete draft.value.callbackUrls
-    revealed.value = false
   } catch (err) {
     refuse(err.message)
   } finally {

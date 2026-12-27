@@ -5,49 +5,52 @@
 -->
 
 <template>
-  <SettingsPanel data-test="admin-users" title="People" help="They sign in with the provider on the other tab.">
-    <ul>
-      <li data-test="superadmin-row" :class="ROW">
-        <div class="min-w-0 flex-1">
-          <p :class="NAME">Superadmin<span v-if="session.role === 'sys_superadmin'" :class="TAG">You</span></p>
-          <p :class="NOTE">Signs in with the root access token · ID <span class="font-mono">{{ SUPERADMIN_ID }}</span></p>
-        </div>
-      </li>
-      <li v-for="a in admins" :key="a.id" data-test="admin-row" :class="ROW">
-        <div class="min-w-0 flex-1">
-          <p :class="[NAME, a.deletedAt && 'text-quiet!']">
-            <!-- calt off: Inter draws the x between an id's digits as ×. -->
-            <span class="break-all [font-feature-settings:'calt'_0]">{{ a.email }}</span>
-            <span v-if="a.id === session.id" :class="TAG">You</span>
-            <span v-if="a.deletedAt" :class="TAG">Deleted</span>
-          </p>
-          <p :class="NOTE">
-            <template v-if="a.deletedAt">Deleted {{ when(a.deletedAt) }}</template>
-            <template v-else>{{ a.lastSignedInAt ? `Last signed in ${when(a.lastSignedInAt)}` : 'Never signed in' }}</template>
-            · Added {{ when(a.createdAt) }} · ID <span class="font-mono">{{ a.id }}</span>
-          </p>
-          <FieldError v-if="error && failed === a.id" role="alert" data-test="admin-error" :message="error" />
-        </div>
-        <button v-if="!readonly && !a.deletedAt" type="button" data-test="admin-delete" :aria-label="`Delete ${a.email}`" :disabled="busy" :class="QUIET_DANGER_BUTTON" class="shrink-0" @click="deleting = a">Delete</button>
-      </li>
-    </ul>
-
-    <form v-if="!readonly" novalidate data-test="admin-add-form" class="pt-3 border-t border-line" @submit.prevent="add">
-      <SettingRow label="Add an admin by email" :error="failed ? '' : error">
-        <template #default="f">
-          <div class="flex flex-wrap gap-2 max-w-xl">
-            <input :id="f.id" v-model="email" data-test="admin-email" type="email" placeholder="name@example.com"
-              v-bind="noAutofill()" :aria-invalid="f.invalid || undefined" :aria-describedby="f.describedBy" :class="fieldClass(f.invalid)" class="flex-1 basis-40 min-w-0" @input="error = ''" />
-            <button type="submit" data-test="admin-add" :disabled="busy || !email.trim()" :class="PRIMARY_BUTTON" class="shrink-0 min-h-[42px]">Add admin</button>
+  <div class="flex-1 min-h-0 flex flex-col">
+    <SettingsPanel data-test="admin-users" title="People" help="They sign in with the provider on the other tab.">
+      <ul>
+        <li data-test="superadmin-row" :class="ROW">
+          <div class="min-w-0 flex-1">
+            <p :class="NAME">Superadmin<span v-if="session.role === 'sys_superadmin'" :class="TAG">You</span></p>
+            <p :class="NOTE">Signs in with the root access token · ID <span class="font-mono">{{ SUPERADMIN_ID }}</span></p>
           </div>
-        </template>
-      </SettingRow>
-    </form>
+        </li>
+        <li v-for="a in admins" :key="a.id" data-test="admin-row" :class="ROW">
+          <div class="min-w-0 flex-1">
+            <p :class="[NAME, a.deletedAt && 'text-quiet!']">
+              <!-- calt off: Inter draws the x between an id's digits as ×. -->
+              <span class="break-all [font-feature-settings:'calt'_0]">{{ a.email }}</span>
+              <span v-if="a.id === session.id" :class="TAG">You</span>
+              <span v-if="a.deletedAt" :class="TAG">Deleted</span>
+            </p>
+            <p :class="NOTE">
+              <template v-if="a.deletedAt">Deleted {{ when(a.deletedAt) }}</template>
+              <template v-else>{{ a.lastSignedInAt ? `Last signed in ${when(a.lastSignedInAt)}` : 'Never signed in' }}</template>
+              · Added {{ when(a.createdAt) }} · ID <span class="font-mono">{{ a.id }}</span>
+            </p>
+            <FieldError v-if="error && failed === a.id" role="alert" data-test="admin-error" :message="error" />
+          </div>
+          <button v-if="!readonly && !a.deletedAt" type="button" data-test="admin-delete" :aria-label="`Delete ${a.email}`" :disabled="busy" :class="QUIET_DANGER_BUTTON" class="shrink-0" @click="deleting = a">Delete</button>
+        </li>
+      </ul>
 
+      <form v-if="!readonly" novalidate data-test="admin-add-form" class="pt-3 border-t border-line" @submit.prevent="add">
+        <SettingRow label="Add an admin by email" :error="failed ? '' : error">
+          <template #default="f">
+            <div class="flex flex-wrap gap-2 max-w-xl">
+              <input :id="f.id" v-model="email" data-test="admin-email" type="email" placeholder="name@example.com"
+                v-bind="noAutofill()" :readonly="busy" :aria-invalid="f.invalid || undefined" :aria-describedby="f.describedBy" :class="fieldClass(f.invalid)" class="flex-1 basis-40 min-w-0" @input="error = ''" />
+              <button type="submit" data-test="admin-add" :disabled="busy || !email.trim()" :class="PRIMARY_BUTTON" class="shrink-0 min-h-[42px]">Add admin</button>
+            </div>
+          </template>
+        </SettingRow>
+      </form>
+    </SettingsPanel>
+
+    <!-- Outside the panel, whose container would hold it in. -->
     <DeleteModal :show="!!deleting" title="Delete admin"
       :message="deleting ? `Delete ${deleting.email}? They are signed out of the admin pages at once and can no longer sign in. Their email address is erased. A record with only their ID and dates stays for the audit log.` : ''"
       @close="deleting = null" @confirm="remove" />
-  </SettingsPanel>
+  </div>
 </template>
 
 <script setup>
