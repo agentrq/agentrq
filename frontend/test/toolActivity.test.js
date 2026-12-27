@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { nextTick } from 'vue'
 import {
+  changeOf,
   ACTIVITY_SHOWN_KEY, useActivityShown, activityKind, unwrapCommand, commandOf, filesOf, liveLabel, rowLabel, shortPath,
   isUnsettled, isRunning, groupTurns, summarize, groupTitle, plainOutput,
 } from '../src/composables/useToolActivity'
@@ -165,6 +166,60 @@ describe('liveLabel, rowLabel', () => {
     expect(rowLabel({ toolName: 'Read', inputPreview: '{"file_path":"a.go"}' }, null)).toBe('Read a.go')
   })
 
+  it('says of a row that waits, or was refused, that it has not run', () => {
+    const rows = (status) => [
+      bash('cd /etc && sudo ls'), { toolName: 'Read', inputPreview: '{"file_path":"a.go"}' }, { toolName: 'Edit', inputPreview: '{"file_path":"a.go"}' },
+      { toolName: 'WebFetch', inputPreview: '{"url":"https://a.example"}' },
+    ].map((call) => rowLabel({ ...call, status }, null))
+    expect(rows('pending')).toEqual(['Wants to run cd /etc && sudo ls', 'Wants to read a.go', 'Wants to edit a.go', 'Wants to fetch https://a.example'])
+    expect(rows('denied')).toEqual(['Not allowed to run cd /etc && sudo ls', 'Not allowed to read a.go', 'Not allowed to edit a.go', 'Not allowed to fetch https://a.example'])
+    expect(rows('allowed')).toEqual(['ls', 'Read a.go', 'Edit a.go', 'Fetched https://a.example'])
+  })
+
+  it('says delete and move as they are, not as an edit', () => {
+    const inputPreview = '{"file_path":"a.go"}'
+    expect(rowLabel({ toolName: 'delete_file', inputPreview, status: 'pending' }, null)).toBe('Wants to delete a.go')
+    expect(rowLabel({ toolName: 'Clean up', inputPreview, status: 'denied' }, { kind: 'delete' })).toBe('Not allowed to delete a.go')
+    expect(rowLabel({ toolName: 'move_file', inputPreview }, null)).toBe('Move a.go')
+    expect(rowLabel({ inputPreview, status: 'pending' }, { kind: 'edit' })).toBe('Wants to edit a.go')
+    // An ACP agent's own kinds, on a page opened later.
+    expect(rowLabel({ toolName: 'Delete', inputPreview, status: 'pending' }, null)).toBe('Wants to delete a.go')
+    expect(rowLabel({ toolName: 'Move', inputPreview, status: 'denied' }, null)).toBe('Not allowed to move a.go')
+    expect(summarize([{ toolName: 'Delete', inputPreview }])).toBe('Changed 1 file')
+  })
+
+  it('says a cancelled call was cancelled, with its whole command, and never that it ran', () => {
+    const calls = [bash('cd /etc && sudo ls'), { toolName: 'Edit', inputPreview: '{"file_path":"a.go"}' }]
+    for (const status of ['cancelled', 'cancel']) {
+      const stopped = calls.map((call) => ({ ...call, status }))
+      expect(stopped.map((call) => rowLabel(call, null))).toEqual(['Cancelled: run cd /etc && sudo ls', 'Cancelled: edit a.go'])
+      expect(summarize(stopped)).toBe('2 cancelled')
+      expect(isUnsettled(stopped[0])).toBe(true)
+      expect(isRunning(stopped[0], { status: 'running' })).toBe(false)
+    }
+    expect(summarize([{ ...calls[0], status: 'allowed' }, { ...calls[0], status: 'cancelled' }])).toBe('Ran 1 command, 1 cancelled')
+  })
+
+  it('takes delete and move from the start of a name, past an MCP prefix, never from a path', () => {
+    const change = (toolName, live = null) => changeOf({ toolName }, live)
+    expect(['Delete src/a.go', 'delete_file', 'DeleteFiles', 'mcp__files__delete_file'].map((n) => change(n))).toEqual(Array(4).fill('delete'))
+    expect(['Move', 'move_files a.go'].map((n) => change(n))).toEqual(['move', 'move'])
+    expect(['Edit src/delete.ts', 'Edit app/move/index.js', 'Deleted', 'mover', undefined].map((n) => change(n))).toEqual(Array(5).fill('edit'))
+    // What the agent says the call is wins over its name.
+    expect(change('Delete the old flag', { kind: 'edit' })).toBe('edit')
+    const inputPreview = '{"file_path":"src/delete.ts"}'
+    expect(rowLabel({ toolName: 'Edit src/delete.ts', inputPreview, status: 'pending' }, null)).toBe('Wants to edit src/delete.ts')
+    // A title that is not known to change a file is named, never called an edit.
+    expect(rowLabel({ toolName: 'Delete src/a.go', inputPreview: '{"file_path":"src/a.go"}', status: 'pending' }, null)).toBe('Wants to use Delete src/a.go: src/a.go')
+  })
+
+  it('says a running delete or move is one', () => {
+    const inputPreview = '{"file_path":"a.go"}'
+    expect(liveLabel({ toolName: 'delete_file', inputPreview }, { kind: 'delete' })).toBe('Deleting a.go')
+    expect(liveLabel({ toolName: 'move_file', inputPreview }, null)).toBe('Moving a.go')
+    expect(liveLabel({ toolName: 'Edit', inputPreview }, null)).toBe('Editing a.go')
+  })
+
   it('names an ACP agent\'s rows by what they did, not by their titles', () => {
     expect(rowLabel({ toolName: 'npm test', inputPreview: '{"CommandLine":"npm test"}' }, { kind: 'execute' })).toBe('npm test')
     expect(rowLabel({ toolName: 'Running view_file', inputPreview: '{"file_path":"/w/x/src/a.js"}' }, { kind: 'read' })).toBe('Read src/a.js')
@@ -261,6 +316,12 @@ describe('summarize, groupTitle', () => {
     expect(summarize([{ id: 'r', toolName: 'Read' }, { id: 'e', toolName: 'Write' }, { id: 'e2', toolName: 'Edit' }]))
       .toBe('Read 1 file, changed 2 files')
     expect(summarize([bash('a'), bash('b')])).toBe('Ran 2 commands')
+  })
+
+  it('counts a call that waits, or was refused, as that and not as done', () => {
+    const as = (status) => ({ ...bash('a'), status })
+    expect(summarize([as('allowed'), as('pending'), as('denied'), as('deny')])).toBe('Ran 1 command, 1 waiting for you, 2 not allowed')
+    expect(summarize([as('pending')])).toBe('1 waiting for you')
   })
 
   it('says how long it worked: to its end, or to now while it runs', () => {
