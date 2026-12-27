@@ -109,6 +109,7 @@ pseudo-terminals, and streams them to the browser.
   handshake`) while enrolment, on net/http, worked.
 - **A `/model` or `/effort` the server types waits in agentrqd while a question is open in Claude Code**, one at a time per session: its Enter would answer the question. The server's own `asking` check can't see a question for its first 5 s, and a `/model` may bring one up itself. Each connection tells the backend every session's `asking` once, so it never keeps a stale `true` from the last one. **The workspace list and read carry it as `agentAsking`**, since the `agent.asking` event is never sent again: without it a reload or reconnect drops the yellow, and a page's own copy from load brings an answered question back (#1669).
 - **Terminal text stays in one server's memory** (`controller/terminaltext`): it can hold a secret, so no database, log, event or push, and only for who may open that terminal.
+- **"No answer" is only said, and only from a Claude Code screen that stands still** (`stream/quiet.go`, checked on recorded screens): a command still running or a thought still shown counts as alive. Never while it waits for a person, never an automatic interrupt, and never Esc into an open question, where it answers it.
 - **A machine coming online is pushed; one going offline is not.** The hello
   and every heartbeat's `machine.updated` carry `online: true`, which is what
   turns an offline page back into Start agent after `agentrqd serve`. Offline

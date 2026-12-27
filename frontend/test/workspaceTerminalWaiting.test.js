@@ -12,7 +12,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
-const opened = vi.hoisted(() => ({ taskId: undefined, shows: false }))
+const opened = vi.hoisted(() => ({ taskId: undefined, shows: false, showsNoAnswer: false }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: 'ws1', taskId: opened.taskId }, path: '/workspaces/ws1', query: {} }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -61,8 +61,12 @@ async function mount(asking) {
   app.use(pinia)
   // The open task, which says whether it shows the question itself.
   app.component('RouterView', {
-    emits: ['shows-question'],
-    setup: (_, { emit }) => { if (opened.shows) emit('shows-question', true); return () => null },
+    emits: ['shows-question', 'shows-no-answer'],
+    setup: (_, { emit }) => {
+      if (opened.shows) emit('shows-question', true)
+      if (opened.showsNoAnswer) emit('shows-no-answer', true)
+      return () => null
+    },
   })
   app.component('RouterLink', stub)
   app.directive('click-outside', {})
@@ -155,5 +159,32 @@ describe('workspaceDot', () => {
       label: 'Waiting for you in its terminal',
     })
     expect(workspaceDot({}, true).label).toBe('Agent Online')
+  })
+})
+
+describe('an agent that does not answer', () => {
+  const banner = () => el.querySelector('[data-testid="no-answer"]')
+  const since = () => new Date(Date.now() - 12 * 60_000).toISOString()
+  afterEach(() => { opened.taskId = undefined; opened.showsNoAnswer = false })
+
+  async function quiet() {
+    await mount(false)
+    useWorkspaceStore().workspaces = [{ id: 'ws1', name: 'Ops', agentConnected: true, noAnswerSince: since() }]
+    await nextTick()
+  }
+
+  it('is said at the workspace, and not once the agent is gone', async () => {
+    await quiet()
+    expect(banner().textContent).toContain('No answer for 12 minutes')
+    const store = useWorkspaceStore()
+    store.workspaces = [{ ...store.workspaces[0], agentConnected: false }]
+    await nextTick()
+    expect(banner()).toBeNull()
+  })
+
+  it('is left to an open task that says it itself', async () => {
+    Object.assign(opened, { taskId: 't1', showsNoAnswer: true })
+    await quiet()
+    expect(banner()).toBeNull()
   })
 })

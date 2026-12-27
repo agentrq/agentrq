@@ -194,6 +194,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     workspaces.value[idx] = { ...workspaces.value[idx], agentAsking: asking === true };
   }
 
+  /** Since when the workspace's agent has not answered; null while it does. */
+  function updateNoAnswer(workspaceId, since) {
+    const idx = findIndex(workspaceId);
+    if (idx === -1) return;
+    workspaces.value[idx] = { ...workspaces.value[idx], noAnswerSince: since || undefined };
+  }
+
   function updateAgentEffort(workspaceId, effort) {
     const idx = findIndex(workspaceId);
     if (idx === -1) return;
@@ -275,6 +282,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     clearAgentSessions,
     isResuming,
     updateAgentAsking,
+    updateNoAnswer,
     getWorkspace,
     forksOf,
     isAgentConnected

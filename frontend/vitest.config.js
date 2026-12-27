@@ -254,6 +254,7 @@ export default defineConfig({
         'src/composables/useLaunchTerminalSize.js',
         'src/composables/useTerminalText.js',
         'src/components/TerminalText.vue',
+        'src/components/NoAnswer.vue',
         'src/composables/useWorkspaceTerminal.js',
         'src/composables/useTerminalView.js',
         'src/composables/useTerminalKeys.js',

@@ -1223,6 +1223,9 @@ onEvent((event) => {
   if (event.type === 'agent.asking') {
     workspaceStore.updateAgentAsking(event.payload.workspaceId, event.payload.asking)
   }
+  if (event.type === 'agent.noAnswer') {
+    workspaceStore.updateNoAnswer(event.payload.workspaceId, event.payload.noAnswerSince)
+  }
 
   // Handle workspace metadata updates
   if (event.type === 'workspace.updated') {

@@ -88,16 +88,16 @@ const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const mounted = []
 
-async function mount(asking, onShows) {
+async function mount(asking, onShows, more = {}) {
   const el = document.createElement('div')
   document.body.appendChild(el)
-  const app = createApp({ render: () => h(TaskDetailView, { onShowsQuestion: onShows }) })
+  const app = createApp({ render: () => h(TaskDetailView, { onShowsQuestion: onShows, onShowsNoAnswer: more.onShowsNoAnswer }) })
   mounted.push(app)
   const pinia = createPinia()
   app.use(pinia)
   setActivePinia(pinia)
   const store = useWorkspaceStore()
-  store.workspaces = [{ ...WORKSPACE, agentAsking: asking }]
+  store.workspaces = [{ ...WORKSPACE, agentAsking: asking, noAnswerSince: more.noAnswerSince }]
   app.component('RouterLink', {
     props: ['to'],
     setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()),
@@ -169,5 +169,25 @@ describe('the working line while a question waits in the terminal', () => {
     const { line, link } = await mount(true)
     expect(line().textContent).toContain('is waiting for you in its terminal')
     expect(link()).toBeNull()
+  })
+})
+
+describe('a task whose agent does not answer', () => {
+  const banner = (el) => el.querySelector('[data-testid="no-answer"]')
+
+  it('says so above the chat and tells the workspace, until it answers', async () => {
+    const told = vi.fn()
+    const { el, store } = await mount(false, undefined, {
+      noAnswerSince: new Date(Date.now() - 11 * 60_000).toISOString(),
+      onShowsNoAnswer: told,
+    })
+    expect(banner(el).textContent).toContain('No answer for 11 minutes')
+    expect(told).toHaveBeenLastCalledWith(true)
+    store.updateNoAnswer('ws1', null)
+    await settle()
+    expect(banner(el)).toBeNull()
+    expect(told).toHaveBeenLastCalledWith(false)
+    mounted.pop().unmount()
+    expect(told).toHaveBeenLastCalledWith(false)
   })
 })
