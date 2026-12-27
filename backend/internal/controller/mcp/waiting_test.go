@@ -335,17 +335,20 @@ func TestABurstIsCoveredByOnePing(t *testing.T) {
 	before := c.pings
 	c.mu.Unlock()
 	const n = 30
+	start := time.Now()
 	for id := int64(1); id <= n; id++ {
 		r.rows.add(waitedTask, id)
 		r.push(id)
 	}
+	// Each ping waits confirmTimeout for this client: a slow burst takes more.
+	most := 2 + int(time.Since(start)/r.ps.confirmTimeout)
 	r.ps.HandOver(context.Background(), r.rows.tasks) // all on their way
 	r.rows.waitsFor(t)
 	c.quiet(t, n)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if asked := c.pings - before; asked < 1 || asked > 2 {
-		t.Fatalf("%d pings for %d messages, want one, or two", asked, n)
+	if asked := c.pings - before; asked < 1 || asked > most {
+		t.Fatalf("%d pings for %d messages, want at most %d", asked, n, most)
 	}
 }
 
