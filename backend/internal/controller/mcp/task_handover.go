@@ -62,7 +62,10 @@ func stands(t entity.Task, status string) bool {
 	if t.Assignee == "human" || isClosed(t) {
 		return false
 	}
-	return status != "notstarted" || t.Status != "blocked" && t.Status != "cron"
+	if t.Status == "cron" && status != "cron" {
+		return false
+	}
+	return status != "notstarted" || t.Status != "blocked"
 }
 
 // TaskStillStands is asked by a native link before a task that waited in its

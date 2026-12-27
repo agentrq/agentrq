@@ -112,6 +112,10 @@ func TestABlockedTaskHandedOverAsBlockedStands(t *testing.T) {
 	if !stands(entity.Task{Status: "blocked", Assignee: "agent"}, "blocked") {
 		t.Fatal("not handed over")
 	}
+	// Whatever a brief behind a turn of its own is asked at.
+	if stands(entity.Task{Status: "cron", Assignee: "agent"}, "ongoing") {
+		t.Fatal("a schedule is started")
+	}
 }
 
 // handOverRig is a waitingRig whose task is not started.
