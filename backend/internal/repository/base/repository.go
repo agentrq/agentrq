@@ -1808,6 +1808,7 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		if prev.Status == res.Status {
 			return nil
 		}
+		res.StatusChanged = true
 		if isFinished(res.Status) {
 			finished, err := closeWaitingCards(tx, res.ID, res.Status)
 			if err != nil {

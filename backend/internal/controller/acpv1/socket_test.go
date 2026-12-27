@@ -544,7 +544,8 @@ func TestSocket(t *testing.T) {
 
 	t.Run("a bridge that stops reading is dropped, not waited for", func(t *testing.T) {
 		srv, engines := serve(t)
-		ws := dial(t, srv, "") // never read from again
+		ws := dial(t, srv, "")
+		readFrame(t, ws) // the engine starts before its socket is attached; never read from again
 		e := <-engines
 		big := make([]byte, 64<<10)
 		start := time.Now()
