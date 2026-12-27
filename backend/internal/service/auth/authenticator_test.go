@@ -5,6 +5,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,9 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
@@ -267,6 +271,21 @@ func TestWatchSurvivesAnAddOnThatPanics(t *testing.T) {
 	case <-a.Watch(context.Background(), func(context.Context) (Identity, error) { return Identity{UserID: "0000000000A"}, nil }):
 	case <-time.After(5 * time.Second):
 		t.Fatal("not asked again after a panic")
+	}
+}
+
+// A panic's value may quote an address: its line keeps the token out.
+func TestAnAddOnsPanicIsLoggedScrubbed(t *testing.T) {
+	var log bytes.Buffer
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	zlog.Logger = zerolog.New(&log)
+
+	_, err := AskAddOn(context.Background(), time.Minute, func(context.Context) (Identity, error) {
+		panic("asking /mcp?token=kept-out")
+	})
+	if !errors.Is(err, ErrUnavailable) || !strings.Contains(log.String(), `"panic":"asking /mcp?token=*"`) {
+		t.Errorf("err %v, log = %s", err, log.String())
 	}
 }
 
