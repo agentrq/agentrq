@@ -214,6 +214,13 @@ describe('the sign-in page with regions', () => {
     expect((await open('/login')).querySelector('[data-test="last-region"]')).toBeNull()
   })
 
+  // A parent domain's hint beside this server's, which names this region.
+  it('offers no other region when this one is the first named', async () => {
+    const cookie = vi.spyOn(document, 'cookie', 'get').mockReturnValue('agentrq_region=us; agentrq_region=eu')
+    expect((await open('/login')).querySelector('[data-test="last-region"]')).toBeNull()
+    cookie.mockRestore()
+  })
+
   it("leaves the operator's page alone", async () => {
     document.cookie = 'agentrq_region=eu'
     const el = await open('/admin/login?error=noAccountInRegion')

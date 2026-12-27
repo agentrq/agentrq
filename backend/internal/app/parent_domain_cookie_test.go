@@ -130,7 +130,7 @@ func TestSignedInBesideAServerOnTheParentDomain(t *testing.T) {
 		})
 	}
 
-	// cleared is the cookies of the answer that are removed, as name@domain.
+	// removed is the cookies the answer removes, as name@domain.
 	removed := func(res *http.Response) []string {
 		var out []string
 		for _, c := range res.Cookies() {
@@ -158,7 +158,13 @@ func TestSignedInBesideAServerOnTheParentDomain(t *testing.T) {
 		if res.StatusCode != http.StatusNoContent {
 			t.Fatalf("%d %s", res.StatusCode, body)
 		}
-		for _, c := range removed(res) {
+		gone := removed(res)
+		for _, name := range []string{"at", "rt"} {
+			if !slices.Contains(gone, name+"@.sub.example.com") {
+				t.Errorf("kept this server's %s: removed %q", name, gone)
+			}
+		}
+		for _, c := range gone {
 			if _, domain, _ := strings.Cut(c, "@"); domain != "" && domain != ".sub.example.com" {
 				t.Errorf("removed %s", c)
 			}

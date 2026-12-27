@@ -63,8 +63,9 @@ func TestCookieValues(t *testing.T) {
 // server's when a parent domain has one: every reader takes them all, and
 // picks with OwnCookie.
 func TestNoCookieIsReadByNameAlone(t *testing.T) {
-	// The name as written or as a constant; setting a cookie passes a struct.
-	byName := regexp.MustCompile(`\.Cookies?\(\s*["_]`)
+	// Any argument is a name, but the forms a cookie is set with.
+	call := regexp.MustCompile(`\.Cookies?\(\s*([^\n]*)`)
+	sets := regexp.MustCompile(`^(\)|&|cookie\)|h\.sessionCookie\()`)
 	files := 0
 	err := filepath.WalkDir(filepath.Join("..", "..", ".."), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
@@ -75,8 +76,10 @@ func TestNoCookieIsReadByNameAlone(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for _, m := range byName.FindAll(src, -1) {
-			t.Errorf("%s reads %q: read them all and pick with auth.OwnCookie", path, m)
+		for _, m := range call.FindAllSubmatch(src, -1) {
+			if !sets.Match(m[1]) {
+				t.Errorf("%s: %q reads by name: read them all and pick with auth.OwnCookie", path, m[0])
+			}
 		}
 		return nil
 	})

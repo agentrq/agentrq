@@ -294,7 +294,12 @@ const moveError = ref('')
 watch(pickedRegion, () => { regionError.value = '' })
 const noAccount = computed(() => !props.admin && !props.signUp && !!regions.value.current && route.query.error === NO_ACCOUNT_IN_REGION)
 // Another region this browser was last signed in to, offered at sign-in.
-const elsewhere = computed(() => (props.admin || props.signUp ? undefined : regions.value.others.find((r) => r.id === lastRegion(regions.value.others))))
+const elsewhere = computed(() => {
+  if (props.admin || props.signUp) return undefined
+  // Read against every region: a hint naming this one offers no other.
+  const last = lastRegion(regions.value.all)
+  return regions.value.others.find((r) => r.id === last)
+})
 
 // The other of the two pages, keeping where the person is going after it.
 const pageLink = (path) => ({ path, query: redirect.value ? { redirect_url: redirect.value } : {} })
