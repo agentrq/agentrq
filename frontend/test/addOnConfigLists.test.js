@@ -47,7 +47,6 @@ const { mirrors } = vi.hoisted(() => ({
 vi.mock('../addons/index.js', () => ({ default: [mirrors] }))
 
 import AdminConfigView from '../src/views/AdminConfigView.vue'
-import { giveReason } from './configReason'
 
 const CONFIGS = '/admin/v1/configurations'
 const MASK = '••••••••'
@@ -115,7 +114,6 @@ async function open(value, View = AdminConfigView) {
     el,
     async save() {
       q(el, 'config-save').click()
-      await giveReason()
       await settle()
       return JSON.parse(seen.find((s) => s.init.method === 'PUT').init.body).value
     },
@@ -136,7 +134,6 @@ async function refusedFor(sources, message) {
   // Something to save, not the field refused.
   await type(field(el, 'sources.0.label'), 'changed')
   q(el, 'config-save').click()
-  await giveReason()
   await settle()
   await nextTick()
   return el
@@ -298,7 +295,6 @@ describe('a sign-in address an add-on\'s list shows', () => {
     expect(addresses(el)).toHaveLength(2)
     await type(field(el, 'sources.0.label'), 'Uno')
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
     await nextTick()
     expect(addresses(el).map(([, url]) => url)).toContain('https://other.example/api/v1/mirrors/one/done')

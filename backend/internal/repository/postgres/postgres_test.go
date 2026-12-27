@@ -69,7 +69,7 @@ func TestNewConfigError(t *testing.T) {
 // A database that is still starting is waited for, with growing waits.
 func TestNewRetriesUntilTheDatabaseAnswers(t *testing.T) {
 	attempts, waits := fakeDB(t, 3)
-	repo, err := New(Params{Config: mockConfig(t, postgresConfig{Enabled: true, DSN: "host=db", MaxIdleConns: 2, MaxOpenConns: 4, MaxConnLifetime: time.Minute}, nil)})
+	repo, err := New(Params{Config: mockConfig(t, postgresConfig{Enabled: true, DSN: "host=db", MaxIdleConns: "2", MaxOpenConns: "4", MaxConnLifetime: time.Minute}, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}

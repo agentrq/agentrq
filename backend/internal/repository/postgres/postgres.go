@@ -28,10 +28,12 @@ type (
 	}
 
 	postgresConfig struct {
-		Enabled         bool          `yaml:"enabled"`
-		DSN             string        `yaml:"dsn"`
-		MaxIdleConns    int           `yaml:"maxIdleConns"`
-		MaxOpenConns    int           `yaml:"maxOpenConns"`
+		Enabled bool   `yaml:"enabled"`
+		DSN     string `yaml:"dsn"`
+		// The pool's two sizes are read as text, so that a value that is no
+		// number is refused in words of our own: see poolSize.
+		MaxIdleConns    string        `yaml:"maxIdleConns"`
+		MaxOpenConns    string        `yaml:"maxOpenConns"`
 		MaxConnLifetime time.Duration `yaml:"maxConnLifetime"`
 	}
 )
@@ -73,6 +75,11 @@ func New(p Params) (dbconn.DBConn, error) {
 		return nil, ErrDisabled
 	}
 
+	open, idle, err := poolSize(cfg)
+	if err != nil {
+		return nil, err
+	}
+
 	// A DSN the driver cannot read, such as an unknown sslmode or a missing
 	// sslrootcert file, never improves with retrying: stop at once.
 	if _, err := pgconn.ParseConfig(cfg.DSN); err != nil {
@@ -84,19 +91,15 @@ func New(p Params) (dbconn.DBConn, error) {
 		return nil, err
 	}
 
-	zlog.Info().Msg(_logPrefix + "connected")
+	zlog.Info().Int("maxOpenConns", open).Int("maxIdleConns", idle).Msg(_logPrefix + "connected")
 
 	dbi, err := db.DB()
 	if err != nil {
 		return nil, fmt.Errorf(_logPrefix+"failed to get database connection: %w", err)
 	}
 
-	if cfg.MaxIdleConns > 0 {
-		dbi.SetMaxIdleConns(cfg.MaxIdleConns)
-	}
-	if cfg.MaxOpenConns > 0 {
-		dbi.SetMaxOpenConns(cfg.MaxOpenConns)
-	}
+	dbi.SetMaxOpenConns(open)
+	dbi.SetMaxIdleConns(idle)
 	if cfg.MaxConnLifetime > 0 {
 		dbi.SetConnMaxLifetime(cfg.MaxConnLifetime)
 	}
