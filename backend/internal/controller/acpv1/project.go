@@ -363,7 +363,22 @@ func (p *projector) request(u toolCallUpdate, asks string, own func(agentlink.Ta
 	for _, o := range call.asked {
 		beside = beside || o != r && o.row != 0
 	}
+	if len(call.asked) > p.callCap {
+		call.forgetAsked()
+	}
 	return *r, beside
+}
+
+// forgetAsked forgets the oldest request under a call's id that waits no more,
+// but for the one the call is of.
+func (tc *toolCall) forgetAsked() {
+	oldest := ""
+	for asks, r := range tc.asked {
+		if r != tc && r.open == 0 && (oldest == "" || r.row < tc.asked[oldest].row) {
+			oldest = asks
+		}
+	}
+	delete(tc.asked, oldest)
 }
 
 // answered marks that a request waits no more.

@@ -7,7 +7,9 @@ package acpv1
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -311,5 +313,35 @@ func TestOneCallEndsWhileTheOtherIsAsked(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// Only so many requests under one id are remembered, never forgetting one that
+// still waits or the one the call is of.
+func TestRequestsUnderOneIDAreCapped(t *testing.T) {
+	p := newProjector(1, 1, 3)
+	u := toolCallUpdate{ToolCallID: "c1"}
+	ask := func(i int, waits bool) {
+		asks := strconv.Itoa(i)
+		p.request(u, asks, nil)
+		p.setRequestRow("c1", asks, int64(i))
+		if !waits {
+			p.answered("c1", asks)
+		}
+	}
+	ask(1, false) // the call's own
+	ask(2, true)
+	for i := 3; i < 10; i++ {
+		ask(i, false)
+	}
+	asked := p.calls["c1"].Value.(*toolCall).asked
+	if got := slices.Sorted(maps.Keys(asked)); !slices.Equal(got, []string{"1", "2", "9"}) {
+		t.Errorf("remembers %q", got)
+	}
+	for i := 10; i < 13; i++ {
+		ask(i, true)
+	}
+	if got := slices.Sorted(maps.Keys(asked)); !slices.Equal(got, []string{"1", "10", "11", "12", "2"}) {
+		t.Errorf("with all of them waiting, remembers %q", got)
 	}
 }
