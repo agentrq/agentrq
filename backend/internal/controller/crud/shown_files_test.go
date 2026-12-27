@@ -23,7 +23,10 @@ func TestTasksShown(t *testing.T) {
 	e := newTestController(t)
 	c := e.controller.(*controller)
 	ctx := context.Background()
+	stamp := int64(0)
 	docs := func(versions ...model.DocVersion) {
+		stamp++
+		e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{Versions: stamp}, nil)
 		e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return(versions, nil)
 	}
 	at := func(id, version, comments int64) model.DocVersion {
@@ -47,6 +50,15 @@ func TestTasksShown(t *testing.T) {
 		if got, err := c.tasksShown(ctx, testUserID); err != nil || !slices.Equal(got, ids) {
 			t.Errorf("%s: %v, %v, want %v", when, got, err, ids)
 		}
+		e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{Versions: stamp}, nil)
+		if got, err := c.tasksShown(ctx, testUserID); err != nil || !slices.Equal(got, ids) {
+			t.Errorf("%s, asked again: %v, %v, want %v", when, got, err, ids)
+		}
+		e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{}, errDBDown)
+		if got, err := c.tasksShown(ctx, testUserID); !errors.Is(err, errDBDown) || got != nil {
+			t.Errorf("%s, stamp not read: %v, %v", when, got, err)
+		}
+		e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{Versions: stamp + 1}, nil)
 		e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return(nil, errDBDown)
 		if got, err := c.tasksShown(ctx, testUserID); !errors.Is(err, errDBDown) || got != nil {
 			t.Errorf("%s, docs not read: %v, %v", when, got, err)
@@ -58,7 +70,7 @@ func TestTasksShown(t *testing.T) {
 	owners(nil, 10, 11, 90)
 	want("at first", 10, 11)
 	docs(at(1, 1, 0), at(2, 1, 0))
-	want("unchanged", 10, 11)
+	want("changed elsewhere", 10, 11)
 	docs(at(1, 1, 0), at(2, 2, 0))
 	read([]int64{2}, nil, file(2, 13))
 	owners(nil, 11, 13)
@@ -110,6 +122,7 @@ func TestShowsFileOf(t *testing.T) {
 	version := int64(0)
 	shown := func(files ...model.ShownFile) {
 		version++
+		e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{Versions: version}, nil)
 		e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return([]model.DocVersion{{ID: 1, Version: version}}, nil)
 		e.repo.EXPECT().ListFilesShownInDocs(gomock.Any(), []int64{1}).Return(files, nil)
 		var ids []int64
@@ -162,6 +175,6 @@ func TestShowsFileOf(t *testing.T) {
 	names(nil, "f")
 	there(errDBDown)
 	want("the schedule not read", false, errDBDown)
-	e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return(nil, errDBDown)
+	e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{}, errDBDown)
 	want("the docs not read", false, errDBDown)
 }

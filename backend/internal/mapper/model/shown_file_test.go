@@ -12,6 +12,12 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
+func TestFromDocsStampModelToEntity(t *testing.T) {
+	if got := FromDocsStampModelToEntity(model.DocsStamp{Docs: 1, Versions: 2, LastDoc: 3, Comments: 4, LastComment: 5}); got != (entity.DocsStamp{Docs: 1, Versions: 2, LastDoc: 3, Comments: 4, LastComment: 5}) {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestFromDocVersionModelsToEntities(t *testing.T) {
 	if got := FromDocVersionModelsToEntities([]model.DocVersion{{ID: 1, Version: 2, Comments: 3}, {ID: 4}}); !slices.Equal(got, []entity.DocVersion{{ID: 1, Version: 2, Comments: 3}, {ID: 4}}) {
 		t.Errorf("got %+v", got)

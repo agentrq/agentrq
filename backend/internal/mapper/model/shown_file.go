@@ -9,6 +9,11 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
+// FromDocsStampModelToEntity is the docs' stamp, as the controller compares it.
+func FromDocsStampModelToEntity(m model.DocsStamp) entity.DocsStamp {
+	return entity.DocsStamp{Docs: m.Docs, Versions: m.Versions, LastDoc: m.LastDoc, Comments: m.Comments, LastComment: m.LastComment}
+}
+
 // FromDocVersionModelsToEntities are the docs' versions, as the controller
 // compares them.
 func FromDocVersionModelsToEntities(ms []model.DocVersion) []entity.DocVersion {

@@ -26,6 +26,13 @@ func TestListFilesShownInDocs(t *testing.T) {
 		ctx := context.Background()
 		migrateAll(t, db)
 		seedFinished(t, db)
+		stamp := func(want model.DocsStamp) {
+			t.Helper()
+			if got, err := r.GetPanoDocsStamp(ctx); err != nil || got != want {
+				t.Errorf("stamp %+v, %v, want %+v", got, err, want)
+			}
+		}
+		stamp(model.DocsStamp{})
 		id := func(n int64) string { return monoflake.ID(n).String() }
 		key := func(task int64) string { return "artifacts/w-" + id(1) + "/" + id(task) + "/" + id(900) }
 		for _, d := range []model.PanoDoc{
@@ -41,6 +48,7 @@ func TestListFilesShownInDocs(t *testing.T) {
 			mustCreate(t, db, &c)
 		}
 
+		stamp(model.DocsStamp{Docs: 4, Versions: 6, LastDoc: 4, Comments: 3, LastComment: 3})
 		docs, err := r.ListPanoDocVersions(ctx)
 		slices.SortFunc(docs, func(a, b model.DocVersion) int { return int(a.ID - b.ID) })
 		if err != nil || !slices.Equal(docs, []model.DocVersion{{ID: 1, Version: 3}, {ID: 2, Version: 1, Comments: 2}, {ID: 3, Version: 1}, {ID: 4, Version: 1, Comments: 1}}) {
@@ -71,6 +79,8 @@ func TestListFilesShownInDocs(t *testing.T) {
 			nth int
 			ask func() error
 		}{
+			"stamp":            {1, func() error { _, err := r.GetPanoDocsStamp(ctx); return err }},
+			"comments' stamp":  {2, func() error { _, err := r.GetPanoDocsStamp(ctx); return err }},
 			"docs":             {1, func() error { _, err := r.ListPanoDocVersions(ctx); return err }},
 			"comments":         {2, func() error { _, err := r.ListPanoDocVersions(ctx); return err }},
 			"texts":            {1, func() error { _, err := r.ListFilesShownInDocs(ctx, []int64{1}); return err }},

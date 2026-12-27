@@ -22,6 +22,8 @@ type shownFiles struct {
 	turn chan struct{} // held by who reads
 	docs map[int64]shownDoc
 	all  *shownInAll // over all docs, nil when it is to be made again
+	// stamp is the docs' when all was made: while it is the same, so is all.
+	stamp entity.DocsStamp
 }
 
 // shownInAll never changes once made.
@@ -49,6 +51,14 @@ func (c *controller) shownNow(ctx context.Context) (*shownInAll, error) {
 		defer func() { <-s.turn }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+	read, err := c.repository.GetPanoDocsStamp(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stamp := modelMapper.FromDocsStampModelToEntity(read)
+	if s.all != nil && s.stamp == stamp {
+		return s.all, nil
 	}
 	docs, err := c.repository.ListPanoDocVersions(ctx)
 	if err != nil {
@@ -85,6 +95,7 @@ func (c *controller) shownNow(ctx context.Context) (*shownInAll, error) {
 		}
 	}
 	if s.all != nil {
+		s.stamp = stamp
 		return s.all, nil
 	}
 	all := &shownInAll{tasks: map[string][]int64{}}
@@ -103,7 +114,7 @@ func (c *controller) shownNow(ctx context.Context) (*shownInAll, error) {
 	for _, id := range ids {
 		all.owners[id] += 0 // one gone is there too
 	}
-	s.all = all
+	s.all, s.stamp = all, stamp
 	return all, nil
 }
 

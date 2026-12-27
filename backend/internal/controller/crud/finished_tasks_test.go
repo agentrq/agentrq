@@ -47,7 +47,7 @@ func TestDeleteFinishedTasks(t *testing.T) {
 		e.repo.EXPECT().ListFinishedTasks(gomock.Any(), testUserID, before, after, limit).Return(tasks, nil)
 	}
 	looked := func() {
-		e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return([]model.DocVersion{{ID: 5, Version: 1}}, nil)
+		e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{Docs: 1}, nil)
 	}
 	// One that no doc shows a file of.
 	free := func(id int64) {
@@ -71,6 +71,7 @@ func TestDeleteFinishedTasks(t *testing.T) {
 	}
 
 	// Read once, as the doc does not change.
+	e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return([]model.DocVersion{{ID: 5, Version: 1}}, nil)
 	e.repo.EXPECT().ListFilesShownInDocs(gomock.Any(), []int64{5}).Return([]model.ShownFile{{DocID: 5, TaskID: 20, ID: "a"}, {DocID: 5, TaskID: 30, ID: "b"}}, nil)
 	e.repo.EXPECT().ListTaskOwners(gomock.Any(), []int64{20, 30}).Return(map[int64]int64{20: testUserID, 30: testUserID + 1}, nil)
 	list(0, 3, 10, 11, 12)
@@ -97,7 +98,7 @@ func TestDeleteFinishedTasks(t *testing.T) {
 	remove(22, nil)
 	call("one whose file a doc shows stays", 15, 3, 2, 22, nil)
 	e.repo.EXPECT().ListFinishedTasks(gomock.Any(), testUserID, before, int64(15), 3).Return([]model.Task{{ID: 20, WorkspaceID: 1}}, nil)
-	e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return(nil, errDBDown)
+	e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{}, errDBDown)
 	call("none goes while the docs cannot be read", 15, 3, 0, 15, errDBDown)
 	cancel()
 	list(9, 3, 10)
@@ -115,7 +116,7 @@ func TestDeleteFinishedTasks(t *testing.T) {
 	if n, err := e.controller.CountFinishedTasks(context.Background(), entity.FinishedTasksRequest{UserID: testUserID, Before: before}); n != 7 || err != nil {
 		t.Errorf("counted %d, %v", n, err)
 	}
-	e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return(nil, errDBDown)
+	e.repo.EXPECT().GetPanoDocsStamp(gomock.Any()).Return(model.DocsStamp{}, errDBDown)
 	if n, err := e.controller.CountFinishedTasks(context.Background(), entity.FinishedTasksRequest{UserID: testUserID, Before: before}); n != 0 || !errors.Is(err, errDBDown) {
 		t.Errorf("counted %d, %v while the docs cannot be read", n, err)
 	}

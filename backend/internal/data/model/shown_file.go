@@ -5,6 +5,13 @@
 package model
 
 type (
+	// DocsStamp differs once any doc of the server changed, was added or
+	// deleted, or got a comment: a version only rises, and a new id is the
+	// highest. It is no table.
+	DocsStamp struct {
+		Docs, Versions, LastDoc, Comments, LastComment int64
+	}
+
 	// DocVersion tells whether what a Pano doc shows can have changed. It is
 	// no table. A comment never changes, and goes only with its doc.
 	DocVersion struct {

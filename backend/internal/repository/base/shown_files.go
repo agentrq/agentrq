@@ -19,6 +19,20 @@ import (
 // or a bucket, or the API's own path to it.
 var taskFileAddress = regexp.MustCompile(`/(?:w-[0-9A-Za-z]{11}/([0-9A-Za-z]{11})/|tasks/([0-9A-Za-z]{11})/attachments/)([0-9A-Za-z_-]+)`)
 
+// GetPanoDocsStamp returns the stamp of every account's docs.
+func (r *repository) GetPanoDocsStamp(ctx context.Context) (model.DocsStamp, error) {
+	var stamp model.DocsStamp
+	if err := r.conn(ctx).Model(&model.PanoDoc{}).
+		Select("COUNT(*) AS docs, CAST(COALESCE(SUM(version), 0) AS BIGINT) AS versions, COALESCE(MAX(id), 0) AS last_doc").
+		Take(&stamp).Error; err != nil {
+		return stamp, err
+	}
+	err := r.conn(ctx).Model(&model.PanoComment{}).
+		Select("COUNT(*) AS comments, COALESCE(MAX(id), 0) AS last_comment").
+		Take(&stamp).Error
+	return stamp, err
+}
+
 // ListPanoDocVersions returns the version of every account's docs.
 func (r *repository) ListPanoDocVersions(ctx context.Context) ([]model.DocVersion, error) {
 	var docs, comments []model.DocVersion
