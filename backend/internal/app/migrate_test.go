@@ -735,6 +735,19 @@ func TestAnInterruptedPendingIndexIsMadeAgain(t *testing.T) {
 	if err := <-built; err == nil {
 		t.Fatal("a build cut off reported no error")
 	}
+	// Its session ends a little later, and holds the build and its lock till then.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var building int64
+		if err := other.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'CREATE INDEX%'").Scan(&building).Error; err != nil {
+			t.Fatal(err)
+		}
+		if building == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the build cut off never ended")
+		}
+	}
 	if err := writer.Rollback().Error; err != nil {
 		t.Fatal(err)
 	}
