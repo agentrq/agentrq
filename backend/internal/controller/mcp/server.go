@@ -1103,7 +1103,7 @@ var sessionPingTimeout = 3 * time.Second
 // If a session's underlying stream is already closed or times out, it is explicitly closed
 // so it leaves the server's session registry, preventing repeated errors.
 func (ps *WorkspaceServer) StartPing() {
-	interval, ttl := pingInterval, streamlessSessionTTL
+	interval, ttl, timeout := pingInterval, streamlessSessionTTL, sessionPingTimeout
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -1113,7 +1113,7 @@ func (ps *WorkspaceServer) StartPing() {
 				return
 			case <-ticker.C:
 			}
-			ps.pingSessions(ttl)
+			ps.pingSessionsWithin(ttl, timeout)
 		}
 	}()
 }
@@ -1126,13 +1126,18 @@ func (ps *WorkspaceServer) StartPing() {
 // Such a session goes only after ttl with no request, or when the workspace
 // holds more than maxStreamlessSessions of them.
 func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
+	ps.pingSessionsWithin(ttl, sessionPingTimeout)
+}
+
+// pingSessionsWithin is pingSessions with the time a client has to answer,
+// which StartPing reads once: its goroutine outlives a test that changes it.
+func (ps *WorkspaceServer) pingSessionsWithin(ttl, timeout time.Duration) {
 	defer recovery.Log("mcp: pinging sessions")
 	type streamlessSession struct {
 		sess *mcp.ServerSession
 		idle time.Duration
 	}
 	var streamless []streamlessSession
-	timeout := sessionPingTimeout
 	for sess := range ps.mcpServer.Sessions() {
 		sess := sess // shadow for closure capture
 		if idle, ok := sess.Streamless(); ok {

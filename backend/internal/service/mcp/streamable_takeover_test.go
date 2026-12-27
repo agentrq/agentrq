@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -163,6 +164,39 @@ func TestTakeOverDoesNotGoRound(t *testing.T) {
 	sess.tookOverAt = time.Now().Add(-takeOverEvery)
 	sess.mu.Unlock()
 	r.opened(t)
+}
+
+// A stream whose client has left is given at once, though its GET has not
+// returned: it is no take over, to be tried or counted.
+func TestAStreamAlreadyLeftIsNotTried(t *testing.T) {
+	r := newTakeoverRig(t, time.Second)
+	left, block := make(chan struct{}), make(chan struct{})
+	var first sync.Once
+	r.h.opts.OnStreamOpen = func(ctx context.Context, _ string) {
+		first.Do(func() {
+			<-ctx.Done()
+			close(left)
+			<-block
+		})
+	}
+	defer close(block)
+	gone := r.opened(t)
+	sess := r.h.sessions[r.id]
+	lately := time.Now()
+	sess.mu.Lock()
+	sess.tookOverAt = lately // and this client answers no ping
+	sess.mu.Unlock()
+	gone.resp.Body.Close()
+	<-left
+
+	back := r.opened(t)
+	r.notify(t, "back")
+	carries(t, back, "back")
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if !sess.tookOverAt.Equal(lately) {
+		t.Errorf("counted as a take over at %v", sess.tookOverAt)
+	}
 }
 
 // A client that does answer pings gets its stream back however often its

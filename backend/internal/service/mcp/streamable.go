@@ -983,13 +983,10 @@ func (ss *ServerSession) PushStream() uint64 {
 	return s.opened
 }
 
-// attachStandalone claims the session's push stream for a GET, whose context
-// is ctx and which end ends. The stream holds what it is sent until it is open.
-//
-// A stream another GET holds is taken over once its client answers no ping: a
-// network that went away without a word leaves it open here for up to a
-// minute, and a client refused meanwhile stops asking. One that answers keeps
-// it, so two clients on one session id never take it from each other in turn.
+// attachStandalone claims the push stream for a GET, whose context is ctx and
+// which end ends. A held stream is taken over only once its client answers no
+// ping: always refused, a client back from a network cut stays deaf; always
+// given, two on one session id take it in turns.
 func (s *httpSession) attachStandalone(ctx context.Context, end context.CancelFunc, w http.ResponseWriter) (st *stream, tookOver bool, _ error) {
 	var silent *stream // found not to answer
 	for {
@@ -999,9 +996,14 @@ func (s *httpSession) attachStandalone(ctx context.Context, end context.CancelFu
 			s.mu.Unlock()
 			return nil, false, errSessionClosed
 		}
-		if old == nil || old == silent {
+		// A stream whose request is over is nobody's: nothing to try.
+		over := old != nil && old.over()
+		if old == nil || old == silent || over {
+			held := old != nil && !over
 			if old != nil {
 				old.end() // what it had not sent yet goes to the new one
+			}
+			if held {
 				s.tookOverAt = time.Now()
 			}
 			st := newStream(w, nil, false, false)
@@ -1009,7 +1011,7 @@ func (s *httpSession) attachStandalone(ctx context.Context, end context.CancelFu
 			s.standalone = st
 			s.opened++
 			s.mu.Unlock()
-			return st, old != nil, nil
+			return st, held, nil
 		}
 		again := !s.tookOverAt.IsZero() && time.Since(s.tookOverAt) < takeOverEvery && !s.session.answered.Load()
 		s.mu.Unlock()
@@ -1265,12 +1267,7 @@ func (st *stream) write(data []byte, answers jsonrpc.ID, status int) error {
 		delete(st.pending, answers)
 	}
 	defer st.finishIfDone()
-	select {
-	case <-st.gone:
-		return errStreamClosed
-	default:
-	}
-	if st.w == nil || st.closed {
+	if st.over() || st.w == nil || st.closed {
 		return errStreamClosed
 	}
 	if status != 0 && !st.started {
@@ -1286,6 +1283,16 @@ func (st *stream) write(data []byte, answers jsonrpc.ID, status int) error {
 		return nil
 	}
 	return st.event(data)
+}
+
+// over reports whether a GET's request has ended, or another took its stream.
+func (st *stream) over() bool {
+	select {
+	case <-st.gone:
+		return true
+	default:
+		return false
+	}
 }
 
 // event writes one SSE message event and flushes it. st.mu is held.
