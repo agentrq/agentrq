@@ -34,6 +34,14 @@ describe('firstMachineLanding', () => {
     expect(fetchMachines).not.toHaveBeenCalled()
   })
 
+  // Its query opens New task or Find task, and would be lost on Machines.
+  it('leaves a shortcut of the installed app\'s icon to open what it names', async () => {
+    const fetchMachines = none()
+    expect(await firstMachineLanding({ path: '/', query: { shortcut: 'new-task' } }, OPENING, fetchMachines)).toBeUndefined()
+    expect(fetchMachines).not.toHaveBeenCalled()
+    expect(await firstMachineLanding({ path: '/', query: {} }, OPENING, fetchMachines)).toBe('/machines')
+  })
+
   // A failed read is not "no machines".
   it('keeps the page when the machines cannot be read', async () => {
     expect(await firstMachineLanding(HOME, OPENING, vi.fn().mockRejectedValue(new Error('down')))).toBeUndefined()
