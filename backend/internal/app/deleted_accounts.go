@@ -79,9 +79,10 @@ func accountsUnused(stored appconfig.Controller, n int64) {
 
 // closeAccount closes what this instance holds open for a deleted account:
 // its native ACP links, its workspaces' MCP servers, its browsers' sockets,
-// its open terminals and its pages' streams. The links go first, as they work
-// on the servers. The last three also close what a deleted person has open of
-// another account.
+// its open terminals and its pages' streams. The streams end first, as closing
+// a socket may wait for one that stopped reading; then the links, which work on
+// the servers. Browsers, terminals and streams also close what a deleted person
+// has open of another account.
 func closeAccount(
 	acp interface {
 		CloseAccount(userID, reason string) int
@@ -92,10 +93,10 @@ func closeAccount(
 ) func(userID int64) {
 	return func(userID int64) {
 		id := monoflake.ID(userID).String()
+		pages.CloseUser(id)
 		acp.CloseAccount(id, "the account was deleted")
 		mcps.RemoveAccount(id)
 		browsers.CloseAccount(userID)
 		terminals.CloseAccount(userID)
-		pages.CloseUser(id)
 	}
 }

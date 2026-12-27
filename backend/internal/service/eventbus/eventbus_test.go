@@ -244,3 +244,24 @@ func TestSubscribeAfterCloseUserIsClosed(t *testing.T) {
 		t.Error("a deleted account's stream was recorded")
 	}
 }
+
+// A stream that left before the deletion is not kept by its list.
+func TestCloseUserDropsTheEmptiedLists(t *testing.T) {
+	b := New()
+	mine, theirs := b.Subscribe(0, "u", "u"), b.Subscribe(1, "u", "u")
+	b.Publish(1, "u", Event{Type: "t"})
+	b.Unsubscribe(0, "u", mine)
+	b.Unsubscribe(1, "u", theirs)
+	other := b.Subscribe(2, "v", "v")
+	b.CloseUser("u")
+	if _, ok := b.userSubs["u"]; ok {
+		t.Error("the account's list is kept")
+	}
+	if _, ok := b.workspaceSubs[1]; ok {
+		t.Error("the workspace's list is kept")
+	}
+	if len(b.workspaceSubs[2]) != 1 {
+		t.Error("another account's stream is gone")
+	}
+	b.Unsubscribe(2, "v", other)
+}

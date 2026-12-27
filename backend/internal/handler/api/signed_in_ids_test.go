@@ -217,6 +217,8 @@ func (p idPubSub) Subscribe(context.Context, pubsub.SubscribeRequest) (*pubsub.S
 
 func (p idPubSub) Unsubscribe(context.Context, pubsub.UnsubscribeRequest) error { return nil }
 
+func (p idPubSub) Close(context.Context) error { return nil }
+
 func (p idPubSub) Publish(_ context.Context, rq pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
 	p.seen.note(rq.Event)
 	return &pubsub.PublishResponse{}, nil

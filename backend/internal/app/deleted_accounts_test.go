@@ -137,7 +137,7 @@ func TestCloseAccount(t *testing.T) {
 	c := &closes{}
 	closeAccount(c, c, closesBrowsers{c}, closesTerminals{c}, c)(5)
 	id := monoflake.ID(5).String()
-	if want := []string{"acp " + id, "mcp " + id, "browsers " + id, "terminals " + id, "pages " + id}; !slices.Equal(c.got, want) {
+	if want := []string{"pages " + id, "acp " + id, "mcp " + id, "browsers " + id, "terminals " + id}; !slices.Equal(c.got, want) {
 		t.Errorf("closed %v, want %v", c.got, want)
 	}
 }

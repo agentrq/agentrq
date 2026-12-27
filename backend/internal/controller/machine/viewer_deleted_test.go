@@ -54,3 +54,18 @@ func TestNoAttachAfterCloseAccount(t *testing.T) {
 		t.Errorf("%d viewers attached", n)
 	}
 }
+
+// A browser that stopped reading leaves a write waiting for its deadline;
+// closing its terminal does not wait with it.
+func TestClosingATerminalDoesNotWaitForItsWrite(t *testing.T) {
+	v := &viewerConn{ws: liveSocket(t)}
+	v.mu.Lock() // as a write holds it
+	defer v.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- v.Close() }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing waited for the write")
+	}
+}
