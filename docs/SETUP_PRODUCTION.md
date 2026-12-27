@@ -89,6 +89,53 @@ To use the included PostgreSQL service:
 docker compose --profile postgres up -d
 ```
 
+#### Sizing the connection pool
+
+Each server keeps its own pool of connections, set in env vars and read at every
+start:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AGENTRQ_POSTGRES_MAX_OPEN_CONNS` | `100` | The most connections the pool opens. At least `1` |
+| `AGENTRQ_POSTGRES_MAX_IDLE_CONNS` | `10`, or the open limit when that is smaller | How many it keeps open while idle |
+
+A database accepts only so many connections (its `max_connections`), about 80 on
+some small managed ones. That is less than one server's default of 100, so set
+the pool for such a database, so that:
+
+```
+servers × 2 × (AGENTRQ_POSTGRES_MAX_OPEN_CONNS + connections outside the pool) + spare < max_connections
+```
+
+- **× 2**: during a rolling update the new servers run beside the old ones.
+- **Outside the pool**: in cluster mode (`AGENTRQ_CLUSTER_ENABLED`), 5
+  connections per server: 1 it listens for notifications on, 1 for its
+  heartbeat, and up to 3 for the list of instances and its node lease, so that
+  a busy pool never stops it. None without cluster mode: migrations, and the
+  lock a start takes for them, use the pool.
+- **Spare**: room for your own sessions and backups, and for the connections the
+  database reserves (`superuser_reserved_connections`, `3` by default; managed
+  services often reserve more).
+
+For example, two servers in cluster mode on a database that accepts 80
+connections: with `AGENTRQ_POSTGRES_MAX_OPEN_CONNS=10` they take at most
+`2 × 2 × (10 + 5) = 60`, which leaves 20 spare.
+
+A small pool is safe: the server never waits for a second connection while it
+holds one. It only queues sooner, and in trials with 50 busy clients a pool of 5
+kept 99 in 100 requests under half a second.
+
+**When the pool is full**, a request waits for a connection to come free. The
+server puts no time limit on that wait, so set one where you need it, at your
+proxy or load balancer. `/readyz` gives up after 2 seconds and answers `503`.
+
+**When Postgres refuses a connection** (`sorry, too many clients already`), a
+request that needed a new one fails with `500`, and the server log names the
+reason. `/readyz` answers `503` only if it needed a new one too: with an idle
+connection in the pool it still answers `200`, so watch the log as well. The
+server recovers by itself once there is room. A server that cannot connect
+at its start tries 8 times over about a minute and a half, then exits.
+
 ### 3. Configure TLS/SSL
 
 The server serves HTTP and HTTPS itself, and obtains and renews its own

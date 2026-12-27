@@ -70,6 +70,44 @@ func TestServerVersion(t *testing.T) {
 	}
 }
 
+// Beats, and only beats, run on a pool of their own, and on the other one
+// when theirs cannot, as when a full database refuses to open it again.
+func TestBeatsRunOnTheirOwnPool(t *testing.T) {
+	pool, _ := migrated(t)
+	beats := &flakyPool{DB: pool.DB}
+	r := NewWithBeats(pool, beats)
+	ctx := context.Background()
+	row := model.ClusterInstanceRow{InstanceID: "x1"}
+	beat := func() error {
+		b, err := r.Beat(ctx, row, false, time.Minute)
+		if err == nil && !b.Changed {
+			t.Error("the beat changed nothing")
+		}
+		return err
+	}
+
+	pool.failBeats.Store(true)
+	if err := beat(); err != nil {
+		t.Errorf("the beat did not run on its own pool: %v", err)
+	}
+	pool.failBeats.Store(false)
+
+	pool.failQuery.Store(true)
+	if _, err := r.Instances(ctx, time.Minute); err == nil {
+		t.Error("a read ran on the beats' pool")
+	}
+
+	beats.failBeats.Store(true)
+	if err := beat(); err != nil {
+		t.Errorf("the beat did not run on the other pool: %v", err)
+	}
+
+	pool.failBeats.Store(true)
+	if err := beat(); err == nil {
+		t.Error("a beat landed with no pool to run on")
+	}
+}
+
 // A beat takes the row when it is the instance's own, at the same
 // addresses, or stale; under another live instance's id it changes nothing.
 func TestBeat(t *testing.T) {

@@ -161,6 +161,9 @@ area they belong to — while adding a route, or a single API call.
   older one's cached Postgres statements. GORM names a model's columns
   (`QueryFields`); `clause.Returning{}`, a `.Scan` without `Select` and
   `table.*` do not.
+- **Hold one database connection at a time.** In a transaction or under open
+  rows, query only through them: a second connection from a small pool is
+  waited for forever.
 - **SQL text is constant; values go through `?`.** Never paste request input
   into a query, an ORDER BY, a column or a table name. A test in the
   repository fails on SQL built at run time outside a short reviewed list.
