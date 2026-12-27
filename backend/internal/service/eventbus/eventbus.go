@@ -36,6 +36,9 @@ type Bus struct {
 	userSubs      map[string][]chan []byte // userID → channels
 	// persons is who opened a stream of an account not their own.
 	persons map[chan []byte]string
+	// gone are the deleted ids CloseUser was told of: one that passed its
+	// check just before must not subscribe just after.
+	gone map[string]bool
 	// forward takes a user's event when the user has no account stream
 	// here; unset unless cluster mode is on. Atomic: it is set while
 	// scheduled work may already publish.
@@ -61,6 +64,7 @@ func New() *Bus {
 		workspaceSubs: make(map[int64][]workspaceSub),
 		userSubs:      make(map[string][]chan []byte),
 		persons:       make(map[chan []byte]string),
+		gone:          make(map[string]bool),
 	}
 }
 
@@ -70,6 +74,11 @@ func New() *Bus {
 func (b *Bus) Subscribe(workspaceID int64, personID, userID string) chan []byte {
 	ch := make(chan []byte, 32)
 	b.mu.Lock()
+	if b.gone[personID] || b.gone[userID] {
+		b.mu.Unlock()
+		close(ch)
+		return ch
+	}
 	if personID != userID {
 		b.persons[ch] = personID
 	}
@@ -150,6 +159,7 @@ func (b *Bus) Unsubscribe(workspaceID int64, userID string, ch chan []byte) {
 func (b *Bus) CloseUser(userID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.gone[userID] = true
 	ends := func(ch chan []byte, accountID string) bool {
 		if accountID != userID && b.persons[ch] != userID {
 			return false

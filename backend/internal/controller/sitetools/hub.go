@@ -54,6 +54,9 @@ type Hub struct {
 	conns map[browserKey]Conn
 	// persons is who connected each browser of conns.
 	persons map[browserKey]int64
+	// gone are the deleted ids CloseAccount was told of: one that passed its
+	// check just before must not be added just after.
+	gone    map[int64]bool
 	pending map[string]pendingCall
 }
 
@@ -66,6 +69,7 @@ func NewHub(instanceID string, ids func() string) *Hub {
 		deadline:   CallDeadline,
 		conns:      map[browserKey]Conn{},
 		persons:    map[browserKey]int64{},
+		gone:       map[int64]bool{},
 		pending:    map[string]pendingCall{},
 	}
 }
@@ -75,10 +79,13 @@ func (h *Hub) InstanceID() string { return h.instanceID }
 
 // Add records a browser's socket, of the account userID and connected by
 // personID, returning any connection it displaced for the caller to close
-// outside the lock.
+// outside the lock: c itself, not recorded, when either is deleted.
 func (h *Hub) Add(personID, userID int64, browserID string, c Conn) (displaced Conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.gone[personID] || h.gone[userID] {
+		return c
+	}
 	k := browserKey{userID, browserID}
 	displaced = h.conns[k]
 	h.conns[k] = c
@@ -111,6 +118,7 @@ func (h *Hub) Remove(userID int64, browserID string, c Conn) {
 // one's handler then removes it, as when the browser goes.
 func (h *Hub) CloseAccount(userID int64) {
 	h.mu.Lock()
+	h.gone[userID] = true
 	var conns []Conn
 	for k, c := range h.conns {
 		if k.userID == userID || h.persons[k] == userID {

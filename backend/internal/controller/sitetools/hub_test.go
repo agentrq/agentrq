@@ -244,3 +244,14 @@ func TestCloseAccountClosesByPersonAndByAccount(t *testing.T) {
 		}
 	}
 }
+
+func TestAddAfterCloseAccountHandsTheSocketBack(t *testing.T) {
+	h := NewHub("i", counter())
+	h.CloseAccount(5)
+	for _, ids := range [][2]int64{{5, 5}, {5, 9}, {9, 5}} {
+		c := &closingConn{}
+		if got := h.Add(ids[0], ids[1], "b", c); got != c || h.Online(ids[1], "b") {
+			t.Errorf("%v: added a deleted account's socket", ids)
+		}
+	}
+}

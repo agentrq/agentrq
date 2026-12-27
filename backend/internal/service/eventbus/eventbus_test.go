@@ -226,3 +226,21 @@ func TestUnsubscribeForgetsWhoWatched(t *testing.T) {
 		t.Errorf("%d persons still held", len(b.persons))
 	}
 }
+
+// One that passed its check just before the deletion gets a closed stream.
+func TestSubscribeAfterCloseUserIsClosed(t *testing.T) {
+	b := New()
+	b.CloseUser("gone")
+	for _, ids := range [][2]string{{"gone", "gone"}, {"gone", "account"}, {"person", "gone"}} {
+		ch := b.Subscribe(0, ids[0], ids[1])
+		select {
+		case <-ch:
+		default:
+			t.Errorf("%v: the stream is open", ids)
+		}
+		b.Unsubscribe(0, ids[1], ch) // as its handler does on the way out
+	}
+	if b.AnyUserSubscribed() || len(b.persons) != 0 {
+		t.Error("a deleted account's stream was recorded")
+	}
+}

@@ -38,3 +38,19 @@ func TestCloseAccountClosesAnOpenTerminal(t *testing.T) {
 		}
 	}
 }
+
+// One that passed its lookup just before the deletion is not attached.
+func TestNoAttachAfterCloseAccount(t *testing.T) {
+	const sessionID = 7
+	srv, relay, _ := viewerServer(t, sessionID)
+	relay.CloseAccount(3)
+	ws := dialViewer(t, srv)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, _, err := ws.ReadMessage()
+	if ne, ok := err.(interface{ Timeout() bool }); err == nil || ok && ne.Timeout() {
+		t.Errorf("the terminal stayed open: %v", err)
+	}
+	if n := relay.Viewers(sessionID); n != 0 {
+		t.Errorf("%d viewers attached", n)
+	}
+}

@@ -747,8 +747,7 @@ func TestKeepaliveStopsOnClosedSocket(t *testing.T) {
 	}
 }
 
-// The socket closes once its person is kept out: no call reaches their
-// browser any more.
+// Deleting the person ends their socket to another account.
 func TestTheSocketClosesForADeletedPersonOnAnotherAccount(t *testing.T) {
 	r := newRig(t, newMemStore(), func(h *Handler) {
 		h.Auth = func(*http.Request) (int64, int64, error) { return testUser + 1, testUser, nil }
@@ -765,6 +764,8 @@ func TestTheSocketClosesForADeletedPersonOnAnotherAccount(t *testing.T) {
 	}
 }
 
+// The socket closes once its person is kept out: no call reaches their
+// browser any more.
 func TestTheSocketClosesForAPersonKeptOut(t *testing.T) {
 	out := make(chan struct{})
 	r := newRig(t, newMemStore(), func(h *Handler) {
