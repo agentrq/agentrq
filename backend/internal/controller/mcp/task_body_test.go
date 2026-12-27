@@ -20,7 +20,7 @@ import (
 func TestTaskTool_UpdateBody(t *testing.T) {
 	bus := eventbus.New()
 	ps := &WorkspaceServer{workspaceID: 1, userID: "user", bus: bus}
-	stream := bus.Subscribe(1, "user")
+	stream := bus.Subscribe(1, "user", "user")
 	var gotID int64
 	var gotBody string
 	ps.SetTaskBodies(func(_ context.Context, taskID int64, body string) (entity.Task, error) {

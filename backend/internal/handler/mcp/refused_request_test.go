@@ -89,50 +89,43 @@ func doorProcess(t *testing.T, door crud.Controller) (*process, *atomic.Int32) {
 const askBody = `{"jsonrpc":"2.0","method":"notifications/claude/channel/permission_request","params":{"request_id":"r1","tool_name":"Bash","description":"run","input_preview":"ls"}}`
 
 // Claude Code sends a permission request once. One that comes while the access
-// check cannot be made is kept, and asked once the check says the sender may
-// still use the workspace.
-func TestAPermissionRequestSentWhileTheDatabaseIsAwayIsKept(t *testing.T) {
+// check cannot be made is taken: asked if the check can be made within a few
+// seconds, and refused otherwise, with word to ask again once it can.
+func TestAPermissionRequestSentWhileTheDatabaseIsAway(t *testing.T) {
 	away := errors.New("database unavailable")
-	for _, stillAllowed := range []bool{true, false} {
-		crud := &flakyCrud{allowed: true}
-		p, cards := doorProcess(t, crud)
-		token := mintWorkspaceToken(t, streamWorkspaceID, "access")
-		session := initialize(t, p, token)
-		lines := p.open(t, token, session)
-
-		crud.says(false, away)
-		if status, _, _ := p.post(t, token, session, askBody); status != http.StatusOK {
-			t.Fatalf("the request was answered %d, want 200", status)
-		}
-		time.Sleep(100 * time.Millisecond)
-		if n := cards.Load(); n != 0 {
-			t.Fatalf("%d cards before the access check", n)
-		}
-
-		crud.says(stillAllowed, nil)
-		deadline := time.Now().Add(10 * time.Second)
-		for cards.Load() == 0 && time.Now().Before(deadline) {
-			// A refusal is seen by nothing coming: the first try is a second in.
-			if !stillAllowed && time.Until(deadline) < 8*time.Second {
-				break
+	for name, backAfter := range map[string]time.Duration{"back within the tries": 100 * time.Millisecond, "away for longer": 0} {
+		t.Run(name, func(t *testing.T) {
+			crud := &flakyCrud{allowed: true}
+			p, cards := doorProcess(t, crud)
+			token := mintWorkspaceToken(t, streamWorkspaceID, "access")
+			session := initialize(t, p, token)
+			lines := p.open(t, token, session)
+			until := func(words string) {
+				t.Helper()
+				for line := next(t, lines); !strings.Contains(line, words); line = next(t, lines) {
+				}
 			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		if !stillAllowed {
-			if n := cards.Load(); n != 0 {
-				t.Errorf("%d cards for a sender with no access", n)
+
+			crud.says(false, away)
+			if backAfter != 0 {
+				time.AfterFunc(backAfter, func() { crud.says(true, nil) })
 			}
-			continue
-		}
-		if n := cards.Load(); n != 1 {
-			t.Fatalf("%d cards, want one", n)
-		}
-		srv := p.manager.Get(streamWorkspace, streamUser)
-		if err := srv.SendPermissionVerdict(context.Background(), entity.PermissionVerdict{TaskID: 42, RequestID: "r1", Behavior: "allow"}); err != nil {
-			t.Fatal(err)
-		}
-		for line := next(t, lines); !strings.Contains(line, `"behavior":"allow"`); line = next(t, lines) {
-		}
+			if status, _, _ := p.post(t, token, session, askBody); status != http.StatusOK {
+				t.Fatalf("the request was answered %d, want 200", status)
+			}
+			if backAfter != 0 {
+				if n := cards.Load(); n != 1 {
+					t.Fatalf("%d cards, want one", n)
+				}
+				return
+			}
+			until(`"behavior":"deny"`)
+			crud.says(true, nil)
+			until("Ask again if you still need it.")
+			if n := cards.Load(); n != 1 { // the word of it on the task, and no card
+				t.Errorf("%d messages posted", n)
+			}
+		})
 	}
 }
 
@@ -188,9 +181,9 @@ func TestAPingIsAnsweredInTimeWhileTheDatabaseHangs(t *testing.T) {
 	}
 }
 
-// Only a permission request of a session connected here is kept: the rest is
+// Only a permission request of a session connected here is taken: the rest is
 // refused as before.
-func TestOnlyAConnectedSessionsPermissionRequestIsKept(t *testing.T) {
+func TestOnlyAConnectedSessionsPermissionRequestIsTaken(t *testing.T) {
 	crud := &flakyCrud{allowed: true}
 	p, _ := doorProcess(t, crud)
 	token := mintWorkspaceToken(t, streamWorkspaceID, "access")

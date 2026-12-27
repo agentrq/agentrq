@@ -9,7 +9,6 @@ package agentworkspace
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -83,19 +82,6 @@ func (c Controller) Writable(ctx context.Context, toldArchived bool) error {
 		return entity.ErrWorkspaceArchived
 	}
 	return nil
-}
-
-// Rules are the workspace's auto-allow rules as stored now.
-func (c Controller) Rules(ctx context.Context) ([]string, error) {
-	w, err := c.Repo.SystemGetWorkspace(ctx, c.workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	var rules []string
-	if len(w.AutoAllowedTools) > 0 {
-		_ = json.Unmarshal(w.AutoAllowedTools, &rules)
-	}
-	return rules, nil
 }
 
 // Archived is whether the workspace is archived now, and when it was last taken

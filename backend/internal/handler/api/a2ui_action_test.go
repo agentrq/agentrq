@@ -49,7 +49,7 @@ func TestSendA2uiAction_DeliversTheClickToTheAgent(t *testing.T) {
 	srv := &fakeWorkspaceServer{}
 	bus := eventbus.New()
 	app := errPathTaskApp(&handler{crud: c, mcpManager: &fakeMCPManager{server: srv}, bus: bus})
-	ch := bus.Subscribe(1, errPathUser)
+	ch := bus.Subscribe(1, errPathUser, errPathUser)
 
 	resp, body := errPathDo(t, app, http.MethodPost, a2uiActionPath, a2uiActionBody(`,"context":{"env":"prod"},"userMessage":"Ship it"`))
 	if resp.StatusCode != http.StatusOK {

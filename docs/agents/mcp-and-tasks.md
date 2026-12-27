@@ -125,9 +125,11 @@ Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
 
-**A failed read is not "no task"**: keep the request and its first time only
-(`keptRequest`) and put it through the same door again, or its agent waits for
-ever. A ping's answer must still pass meanwhile, or the stream is closed.
+**A request nobody can be asked about is refused, never dropped** (`unasked.go`),
+and nothing is kept to be asked or allowed later: a kept one was answered for the
+wrong task or after a Stop. The agent is told to ask again once that can be
+written on its task, once a minute per command. A ping's answer must still pass
+while the database is away, or the stream is closed.
 
 **A completed or rejected task is not approved or rejected again.** The
 repository refuses that under the row lock (`DecideTask`, so approve through

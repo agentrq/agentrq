@@ -136,7 +136,7 @@ func fmtTask(taskID int64, content string) string {
 func newLinkServer(t *testing.T) (*WorkspaceServer, chan []byte) {
 	t.Helper()
 	bus := eventbus.New()
-	events := bus.Subscribe(100, "user-1")
+	events := bus.Subscribe(100, "user-1", "user-1")
 	t.Cleanup(func() { bus.Unsubscribe(100, "user-1", events) })
 	return &WorkspaceServer{
 		workspaceID:            100,

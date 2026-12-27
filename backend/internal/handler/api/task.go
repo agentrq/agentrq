@@ -872,7 +872,7 @@ func (h *handler) sseEvents() fiber.Handler {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
 		}
 
-		ch := h.bus.Subscribe(workspaceID, userID)
+		ch := h.bus.Subscribe(workspaceID, signedin.PersonID(c), userID)
 		who, _ := c.Locals(_localIdentity).(auth.Identity)
 		recheck := h.streamRecheck(c, who, workspaceID)
 

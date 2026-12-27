@@ -25,9 +25,13 @@ type Viewer interface {
 	Name() string
 }
 
+// holder is a viewer that knows who watches it and whose terminal it is.
+type holder interface{ heldBy(id int64) bool }
+
 // Errors from attaching a viewer.
 const (
 	ErrSessionNotHere err = "machine: that session's machine is held by another instance"
+	errAccountDeleted err = "machine: the account was deleted"
 	ErrRateExceeded   err = "machine: session output rate exceeded"
 )
 
@@ -56,7 +60,10 @@ type Relay struct {
 	mu     sync.RWMutex
 	// session → viewers, each with the window it last reported (zero until
 	// it has). The terminal is one size for all of them; see [Relay.FromViewer].
-	viewers  map[uint64]map[Viewer]wire.Resize
+	viewers map[uint64]map[Viewer]wire.Resize
+	// gone are the deleted ids CloseAccount was told of: one that passed its
+	// check just before must not attach just after.
+	gone     map[int64]bool
 	machines map[uint64]int64 // session → machine
 	rates    map[uint64]*rate
 }
@@ -66,6 +73,7 @@ func NewRelay(r *Registry) *Relay {
 	return &Relay{
 		registry: r,
 		viewers:  map[uint64]map[Viewer]wire.Resize{},
+		gone:     map[int64]bool{},
 		machines: map[uint64]int64{},
 		rates:    map[uint64]*rate{},
 	}
@@ -82,6 +90,14 @@ func (r *Relay) Attach(sessionID uint64, machineID int64, v Viewer) error {
 	}
 
 	r.mu.Lock()
+	if h, ok := v.(holder); ok {
+		for id := range r.gone {
+			if h.heldBy(id) {
+				r.mu.Unlock()
+				return errAccountDeleted
+			}
+		}
+	}
 	if r.viewers[sessionID] == nil {
 		r.viewers[sessionID] = map[Viewer]wire.Resize{}
 	}
@@ -132,6 +148,26 @@ func (r *Relay) Detach(sessionID uint64, v Viewer) {
 	// or large: either way the ones still here get it back at their size.
 	if after != before && after != (wire.Resize{}) && machineID != 0 {
 		_ = r.resize(machineID, sessionID, after)
+	}
+}
+
+// CloseAccount closes the terminals open here that a deleted id has a part
+// in, as who watches or as whose terminal it is. Each one's handler then
+// detaches it, as when the browser goes.
+func (r *Relay) CloseAccount(id int64) {
+	r.mu.Lock()
+	r.gone[id] = true
+	var held []Viewer
+	for _, vs := range r.viewers {
+		for v := range vs {
+			if h, ok := v.(holder); ok && h.heldBy(id) {
+				held = append(held, v)
+			}
+		}
+	}
+	r.mu.Unlock()
+	for _, v := range held {
+		_ = v.Close()
 	}
 }
 

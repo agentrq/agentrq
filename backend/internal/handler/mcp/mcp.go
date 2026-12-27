@@ -404,8 +404,8 @@ func peekBody(r *http.Request) []byte {
 
 // serveUnchecked serves the two things a connected agent may send while the
 // access check cannot be made, and reports whether this was one. A permission
-// request is kept, as an agent sends it once, and the check is made again before
-// anybody is asked. An answer to the server's ping goes through: refused, the
+// request is taken, as an agent sends it once: asked if the check can be made
+// within a few seconds, and refused otherwise. An answer to the server's ping goes through: refused, the
 // server closes the agent's stream, and it does not come back to hear the answer.
 func (h *handler) serveUnchecked(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) bool {
 	srv := h.mcpManager.Running(workspaceID)
@@ -418,15 +418,15 @@ func (h *handler) serveUnchecked(w http.ResponseWriter, r *http.Request, workspa
 		srv.Handler().ServeHTTP(w, r.WithContext(agentContext(r, claims)))
 		return true
 	}
-	kept := srv.KeepPermissionRequest(agentContext(r, claims), sessionID, body,
+	taken := srv.RefuseUnchecked(agentContext(r, claims), sessionID, body,
 		func(ctx context.Context) (bool, error) {
 			return h.crud.CheckWorkspaceAccess(ctx, workspaceID, claims.Subject)
 		})
-	if kept {
+	if taken {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 	}
-	return kept
+	return taken
 }
 
 // isPingAnswer reports whether a message is an answer to a ping: an id and an

@@ -394,7 +394,7 @@ func connectedModelsServer(t *testing.T) (*WorkspaceServer, string, chan []byte)
 	ps.agentModels = make(map[string]agentlink.ModelsSnapshot)
 	sessionID := attachLink(ps, "acp1:models").id
 
-	ch := ps.bus.Subscribe(ps.workspaceID, "")
+	ch := ps.bus.Subscribe(ps.workspaceID, "", "")
 	t.Cleanup(func() { ps.bus.Unsubscribe(ps.workspaceID, "", ch) })
 	return ps, sessionID, ch
 }
