@@ -86,7 +86,7 @@ func TestIsSupervisorWorkspace_EndsWithTheID(t *testing.T) {
 	}
 	want("the merged fork", wfFork, false)
 	want("its parent", wfParent, true)
-	if err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err != nil {
+	if _, err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err != nil {
 		t.Fatal(err)
 	}
 	want("deleted", wfParent, false)

@@ -85,7 +85,7 @@ describe('the Pro entries in the sidebar', () => {
     $('pro-projects').click()
     await nextTick(); await nextTick()
     expect($('pro-projects-note').textContent).toContain('Projects is part of AgentRQ Pro')
-    expect($('pro-ask').getAttribute('href')).toMatch(/^mailto:hi@agentrq\.com\?/)
+    expect($('pro-ask').getAttribute('href')).toMatch(/^mailto:license@agentrq\.com\?/)
   })
 
   it('in the folded sidebar, are icons, the team icon opening the note beside it', async () => {

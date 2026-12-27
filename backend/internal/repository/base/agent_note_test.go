@@ -133,7 +133,7 @@ func TestDeleteWorkspace_DeletesItsUnusedAgentNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err != nil {
+	if _, err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err != nil {
 		t.Fatalf("DeleteWorkspace: %v", err)
 	}
 	var left []model.AgentNote

@@ -411,7 +411,7 @@ func TestDeleteWorkspace_KeepsTheAccountsSkills(t *testing.T) {
 	if err := db.Create(&model.Workspace{ID: skWS, UserID: skUser, Name: "doomed"}).Error; err != nil {
 		t.Fatalf("seed workspace: %v", err)
 	}
-	if err := r.DeleteWorkspace(context.Background(), skWS, skUser); err != nil {
+	if _, err := r.DeleteWorkspace(context.Background(), skWS, skUser); err != nil {
 		t.Fatalf("DeleteWorkspace: %v", err)
 	}
 	if _, err := r.GetSkill(context.Background(), skUser, "tdd"); err != nil {
