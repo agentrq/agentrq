@@ -377,6 +377,9 @@ func cmdServe(ctx context.Context, args []string) error {
 		l.Metrics = collector.Snapshot
 		l.Pending = pending
 		l.Restarter, l.Updater = remoteControl(st.dir, log.With("profile", p.ID), sup, *manifestURL, via)
+		if l.Restarter != nil {
+			l.Restarter.Life = ctx
+		}
 
 		siblings.Join(l)
 		links = append(links, l)

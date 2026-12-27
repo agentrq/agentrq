@@ -523,6 +523,39 @@ func TestSendToUser_LogsRefusal(t *testing.T) {
 	}
 }
 
+// An endpoint lets its holder send to the browser: a line about a failed or
+// refused send names its host only.
+func TestSendToUser_LogsNoEndpoint(t *testing.T) {
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer refusing.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+
+	for name, host := range map[string]string{"refused": refusing.URL, "unreachable": gone.URL} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := zlog.Logger
+			zlog.Logger = zerolog.New(&logs)
+			defer func() { zlog.Logger = prev }()
+
+			c, mockRepo := newPushTestController(t)
+			p256dh, auth := newTestSubscriptionKeys(t)
+			mockRepo.EXPECT().
+				ListPushSubscriptionsByUserAndWorkspace(gomock.Any(), int64(7), int64(3)).
+				Return([]model.PushSubscription{{Endpoint: host + "/send/kept-out", P256dh: p256dh, Auth: auth}}, nil)
+
+			c.sendToUser(context.Background(), 7, 3, 0, PushTypeTaskCreate, pushPayload{Title: "hi"})
+
+			out := logs.String()
+			if strings.Contains(out, "kept-out") || !strings.Contains(out, `"endpoint":"`+host+`"`) {
+				t.Errorf("log = %s", out)
+			}
+		})
+	}
+}
+
 // ── processEvent ─────────────────────────────────────────────────────────────
 
 // allTriggers turns on every Event Trigger push follows.
@@ -955,5 +988,13 @@ func TestSaveSubscription_LongUserAgentFits(t *testing.T) {
 		UserAgent: strings.Repeat("ü", 400),
 	}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// A push shows on a locked phone: nothing the tool is given is in it.
+func TestReplyPayload_PermissionRequestShowsNoInput(t *testing.T) {
+	m := model.Message{Metadata: []byte(`{"type":"permission_request","toolName":"Bash","inputPreview":"{\\"command\\":\\"curl -u me:hunter2 https://x/storage/artifacts/ab\\"}"}`)}
+	if got := replyPayload("", "w", model.Task{ID: 5}, m).Body; strings.Contains(got, "hunter2") || strings.Contains(got, "artifacts") {
+		t.Errorf("the input is in the push: %q", got)
 	}
 }

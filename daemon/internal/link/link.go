@@ -246,6 +246,7 @@ func (l *Link) once(ctx context.Context) error {
 
 	// Once, on the first connection that works. A reconnect is not a restart,
 	// and restoring again would start a second copy of everything.
+	restored := l.Supervisor.Restoring()
 	if !l.restored {
 		l.restored = true
 		for _, s := range l.Pending {
@@ -256,6 +257,7 @@ func (l *Link) once(ctx context.Context) error {
 	for _, s := range l.takeOwed() {
 		l.Restore(connCtx, conn, s)
 	}
+	restored()
 
 	return l.serve(connCtx, ws, conn)
 }
@@ -532,9 +534,8 @@ func (l *Link) recoverFrom(err error) {
 	if !errors.As(err, &off) {
 		return
 	}
-	// Read only to remove it: a later start must not act on it.
-	if _, takeErr := restore.Take(l.Restarter.StateDir, time.Now()); takeErr != nil {
-		l.Log.Warn("could not remove the note of the sessions to start again", "error", takeErr)
+	if off.broughtBack != nil {
+		defer off.broughtBack()
 	}
 	owed := map[*Link][]restore.Session{}
 	for _, s := range off.sessions {

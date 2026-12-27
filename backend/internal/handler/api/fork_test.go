@@ -13,13 +13,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 type mockCrudForkTask struct {
@@ -48,7 +50,7 @@ func postFork(t *testing.T, ctrl *mockCrudForkTask, srv *fakeWorkspaceServer, bo
 	app := fiber.New()
 	h := &handler{crud: ctrl, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
 	app.Post(_routePathFork, func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.forkTask()(c)
 	})
 	url := "/workspaces/" + monoflake.ID(1).String() + "/tasks/" + monoflake.ID(9).String() + "/fork"
@@ -117,7 +119,7 @@ func TestForkTask_WaitsAsNotStartedWithNoServer(t *testing.T) {
 	app := fiber.New()
 	h := &handler{crud: ctrl, mcpManager: noServerManager{&fakeMCPManager{}}, bus: eventbus.New()}
 	app.Post(_routePathFork, func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.forkTask()(c)
 	})
 	url := "/workspaces/" + monoflake.ID(1).String() + "/tasks/" + monoflake.ID(9).String() + "/fork"
