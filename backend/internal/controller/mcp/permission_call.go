@@ -215,7 +215,10 @@ func (ps *WorkspaceServer) endIfAnswered(c *permissionCall, asks int) bool {
 // waits, not that it wants to ask twice.
 func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
 	// Another request may have the id now, and must not get the last one's answer.
-	ps.forgetVerdicts(func(v *unheardVerdict) bool { return v.sessID == sessionID && v.requestID == p.RequestID })
+	// A native agent's says which answer it has, and may have the last one yet.
+	ps.forgetVerdicts(func(v *unheardVerdict) bool {
+		return v.sessID == sessionID && v.requestID == p.RequestID && v.id == ""
+	})
 	taskID := ps.knownTask(ctx, sessionID, p.TaskID)
 	for ps.fileAndAsk(ctx, sessionID, taskID, p, client) {
 		zlog.Info().Str("request_id", p.RequestID).Msg("a permission request was closed as it was asked again; asking anew")
@@ -268,7 +271,7 @@ func (ps *WorkspaceServer) askFiled(ctx context.Context, call *permissionCall, a
 		anew = !ps.replaced(call)
 	case call.end != callOpen:
 	case call.answer.Behavior != "":
-		_ = ps.giveAnswer(ctx, call)
+		_ = ps.giveKept(ctx, call)
 	default:
 		asked = ps.askCall(ctx, call, client)
 	}
@@ -474,9 +477,38 @@ func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCal
 		call.lock(nil)
 		defer call.unlock()
 		if call.end == callOpen {
-			_ = ps.giveAnswer(context.Background(), call)
+			_ = ps.giveKept(context.Background(), call)
 		}
 	}()
+}
+
+// giveKept is giveAnswer for an answer that nobody is there to give again: one
+// that could not be saved is given a little later. The caller has its lock.
+func (ps *WorkspaceServer) giveKept(ctx context.Context, call *permissionCall) error {
+	err := ps.giveAnswer(ctx, call)
+	if !errors.Is(err, errAnswerNotSaved) {
+		return err
+	}
+	answer := call.answer
+	recovery.Go("mcp: giving an answer again", func() {
+		for wait := sayAgain; wait < 32*sayAgain; wait *= 2 {
+			if time.Sleep(wait); !ps.unsavedStill(call, answer) {
+				return
+			}
+		}
+	})
+	return err
+}
+
+// unsavedStill gives a call's answer again, unless it has another by now, and
+// reports whether that could not be saved either.
+func (ps *WorkspaceServer) unsavedStill(call *permissionCall, answer entity.PermissionVerdict) bool {
+	call.lock(nil)
+	defer call.unlock()
+	if call.end != callOpen || call.answer != answer {
+		return false
+	}
+	return errors.Is(ps.giveAnswer(context.Background(), call), errAnswerNotSaved)
 }
 
 // giveAnswer hands a call's answer to its agent, says so on the card and ends
@@ -484,6 +516,7 @@ func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCal
 // the answer for the connection that asks again. The caller has its lock.
 func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall) error {
 	behavior, said := verdictFor(call.answer.Behavior), call.marked
+	call.unsaved = false
 	had, asks, ok := ps.hand(ctx, call, behavior, "")
 	if !ok && ps.replaced(call) {
 		return errAnswered(call)
@@ -494,7 +527,9 @@ func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall)
 	// server that never does, so the card stays as it is.
 	held := !ok && !call.unsaved && ps.routed && nativeRequest(call.p.RequestID) && ps.turnMoves(ctx, taskID)
 	if held {
-		call.lost, _ = ps.sayAnswer(ctx, call, true)
+		if call.lost, held = ps.sayAnswer(ctx, call, true); !held {
+			return errAnswerNotSaved
+		}
 	}
 	if !ok && !held {
 		if call.unsaved {
@@ -664,6 +699,9 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 		} else if settled {
 			return errAnswered(call)
 		}
+	}
+	if origin == verdictAutomatic {
+		return ps.giveKept(ctx, call)
 	}
 	err := ps.giveAnswer(ctx, call)
 	if errors.Is(err, errAnswerNotSaved) {
@@ -872,7 +910,7 @@ func (ps *WorkspaceServer) settleKept(ctx context.Context, call *permissionCall)
 		return false
 	}
 	if call.answer.Behavior != "" {
-		_ = ps.giveAnswer(ctx, call)
+		_ = ps.giveKept(ctx, call)
 		return false
 	}
 	return true
@@ -928,9 +966,8 @@ func (ps *WorkspaceServer) closedBy(ctx context.Context, v entity.PermissionVerd
 // a command, open again or not.
 const taskClosedSince = "closed"
 
-// errAnswerNotSaved refuses an answer that could not be written on its card. It
-// is shown to the person as it is.
-const errAnswerNotSaved entity.AnswerRefusal = "Your answer could not be saved, so it was not used. Please try again."
+// errAnswerNotSaved refuses an answer that could not be written on its card.
+const errAnswerNotSaved = entity.ErrAnswerNotSaved
 
 // errNobodyWaits refuses an answer to a request no agent waits on here.
 const errNobodyWaits err = "unknown request ID (expired)"

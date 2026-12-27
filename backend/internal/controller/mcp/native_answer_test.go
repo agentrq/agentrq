@@ -552,9 +552,7 @@ func TestARequestWithdrawnAsItIsAnswered(t *testing.T) {
 // The word that the agent has its answer is written again when it failed, or
 // closing the task would take back what the agent has.
 func TestAnAnswerTheAgentHasIsSaidUntilItIsWritten(t *testing.T) {
-	was := sayAgain
-	sayAgain = 5 * time.Millisecond
-	t.Cleanup(func() { sayAgain = was })
+	retrySoon(t)
 	m := newMoving(t)
 	m.allowed(t)
 	m.mu.Lock()
@@ -684,5 +682,173 @@ func TestAnAnswerNobodyCanReadInTime(t *testing.T) {
 	start := time.Now()
 	if b, ok := m.ps.AnswerNow(ctx, lineID, "acp1:line:s1:c1"); !ok || b != "deny" || time.Since(start) > answerAgain {
 		t.Fatalf("answer %q, %v, after %v", b, ok, time.Since(start))
+	}
+}
+
+// retrySoon has what failed be tried again at once.
+func retrySoon(t *testing.T) {
+	was := sayAgain
+	sayAgain = 5 * time.Millisecond
+	t.Cleanup(func() { sayAgain = was })
+}
+
+func (m *moving) fails(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.writeErr = err
+}
+
+func eventually(t *testing.T, what string, is func() bool) {
+	t.Helper()
+	for end := time.Now().Add(3 * time.Second); !is(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal(what)
+		}
+	}
+}
+
+func (l *fakeLink) told() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.verdicts)
+}
+
+// An answer that could not be saved once says nothing of the next one, which
+// only finds the agent away.
+func TestAnAnswerAfterOneThatCouldNotBeSaved(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.ps.AttachAgentLink(lineLink{&fakeLink{id: lineID}})
+	m.asked(t)
+	m.fails(errNoDatabase)
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:line:s1:c1", "allow")); !errors.Is(err, errAnswerNotSaved) {
+		t.Fatalf("answered %v", err)
+	}
+	m.fails(nil)
+	m.ps.DetachAgentLink(ctx, lineID)
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:line:s1:c1", "allow")); err != nil {
+		t.Fatalf("answered %v, want it kept", err)
+	}
+	m.wants(t, "allow", true)
+}
+
+// A task that cannot be read once is read again before an allow the agent had
+// is given again.
+func TestAnAllowGivenAgainReadsItsTaskAgain(t *testing.T) {
+	for fail := 1; fail <= 6; fail++ {
+		m := newMoving(t)
+		m.line()
+		m.says(5, 1, "agent", `{"type":"permission_request","requestId":"acp1:old:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"allow"}`)
+		m.ps.SetClosings(func(context.Context, int64, time.Time) (int, error) { return 1, nil })
+		get, reads := m.ps.getTask, 0
+		m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+			if reads++; reads == fail {
+				return entity.Task{}, errNoDatabase
+			}
+			return get(ctx, id)
+		}
+		p := lsCall
+		p.Answered = true
+		if _, b := m.ps.TakenRequest(context.Background(), lineID, m.turn, "s1:c1", p, noWait); b == "allow" {
+			t.Errorf("read %d failed, and it was allowed", fail)
+		}
+	}
+}
+
+// The word that one answer to a request arrived says nothing of the next one
+// under the same id.
+func TestTwoAnswersToOneRequestID(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	var ids []string
+	m.ps.AttachAgentLink(namingLink{lineLink{&fakeLink{id: lineID}}, &ids})
+	call := func(card int64) *permissionCall {
+		c := &permissionCall{p: lsCall, busy: make(chan struct{}, 1), session: lineID, taskID: 42, cardID: card, answer: entity.PermissionVerdict{Behavior: "allow"}}
+		c.p.RequestID = "acp1:line:s1:c1"
+		return c
+	}
+	for card := int64(5); card <= 6; card++ {
+		m.says(card, 1, "agent", `{"type":"permission_request","requestId":"acp1:line:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"pending"}`)
+		if !m.ps.tellVerdict(ctx, lineID, call(card), "allow") {
+			t.Fatal("not delivered")
+		}
+	}
+	if len(ids) != 2 || ids[0] == ids[1] || ids[0] == "" {
+		t.Fatalf("the answers are named %q", ids)
+	}
+	m.ps.AgentHasAnswer(ctx, lineID, ids[0])
+	if m.card(t, 5)[messageMetadataHeld] == true || m.card(t, 6)[messageMetadataHeld] != true {
+		t.Fatalf("the cards are %v and %v", m.card(t, 5), m.card(t, 6))
+	}
+	_ = m.ps.updateMessageMetadata(ctx, 42, 6, map[string]any{"status": "deny", "taskClosed": "completed"})
+	if b, ok := m.ps.AnswerNow(ctx, lineID, ids[1]); !ok || b != "deny" {
+		t.Fatalf("the second one is %q, %v", b, ok)
+	}
+}
+
+// namingLink keeps the ids of the answers it is given.
+type namingLink struct {
+	lineLink
+	ids *[]string
+}
+
+func (l namingLink) DeliverVerdict(ctx context.Context, p agentlink.PermissionRequest, behavior string) bool {
+	*l.ids = append(*l.ids, p.AnswerID)
+	return l.lineLink.DeliverVerdict(ctx, p, behavior)
+}
+
+// An allow that nobody pressed is given once it can be saved, unless it was
+// answered or closed by then.
+func TestAnAutomaticAllowThatCannotBeSavedYet(t *testing.T) {
+	ctx := context.Background()
+	retrySoon(t)
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(lineLink{link})
+	m.asked(t)
+	call := callNamed(m.ps, "acp1:line:s1:c1")
+	m.fails(errNoDatabase)
+	if err := m.ps.answerCall(ctx, call, entity.PermissionVerdict{Behavior: "allow"}, verdictAutomatic); !errors.Is(err, errAnswerNotSaved) {
+		t.Fatalf("answered %v", err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if told := link.told(); len(told) != 0 {
+		t.Fatalf("told %q before it was saved", told)
+	}
+	m.fails(nil)
+	eventually(t, "never given", func() bool { return slices.Equal(link.told(), []string{"acp1:line:s1:c1=allow"}) })
+	if m.ps.unsavedStill(call, entity.PermissionVerdict{Behavior: "allow"}) {
+		t.Fatal("given again though it has ended")
+	}
+}
+
+// So is one kept for a turn that another connection takes over: its agent waits
+// on, and the card with it.
+func TestAKeptAllowThatCannotBeSavedAsItIsTakenOver(t *testing.T) {
+	retrySoon(t)
+	m := newMoving(t)
+	link := &fakeLink{id: lineID}
+	m.ps.AttachAgentLink(lineLink{link})
+	m.asked(t)
+	callNamed(m.ps, "acp1:line:s1:c1").answer = entity.PermissionVerdict{Behavior: "allow"}
+	m.fails(errNoDatabase)
+	waits := ""
+	if id, b := m.ps.TakenRequest(context.Background(), lineID, m.turn, "s1:c1", lsCall, func(id string) { waits = id }); b != "" || id == "" || waits != id {
+		t.Fatalf("given %q for %q, waits on %q", b, id, waits)
+	}
+	m.fails(nil)
+	eventually(t, "never given", func() bool { return slices.Equal(link.told(), []string{"acp1:line:s1:c1=allow"}) })
+	m.wants(t, "allow", true)
+}
+
+// One for a turn on its way to another server is not taken for kept there.
+func TestAnAnswerForAMovingTurnThatCannotBeSaved(t *testing.T) {
+	m := newMoving(t)
+	m.asked(t)
+	m.ps.routed = true
+	call := callNamed(m.ps, "acp1:line:s1:c1")
+	m.fails(errNoDatabase)
+	if err := m.ps.answerCall(context.Background(), call, entity.PermissionVerdict{Behavior: "allow"}, verdictFromHuman); !errors.Is(err, errAnswerNotSaved) || call.end != callOpen {
+		t.Fatalf("answered %v, the call ended %v", err, call.end)
 	}
 }

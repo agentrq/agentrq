@@ -46,6 +46,10 @@ type AnswerRefusal string
 
 func (e AnswerRefusal) Error() string { return string(e) }
 
+// ErrAnswerNotSaved refuses an answer that could not be stored: the request
+// waits on, for the person to answer again.
+const ErrAnswerNotSaved AnswerRefusal = "Your answer could not be saved, so it was not used. Please try again."
+
 // MayBeStoredError is the failure of a write that may have been stored all
 // the same: it came as the database committed.
 type MayBeStoredError struct{ Err error }
