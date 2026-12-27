@@ -33,6 +33,7 @@ func recordingServer(t *testing.T) (*WorkspaceServer, *[]string) {
 	}).AnyTimes()
 	s.pubsub = pub
 	s.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
+	s.countTasks = func(context.Context, ListTasksFilter) (int64, error) { return 0, nil }
 	s.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, nil }
 	s.publishEvent = func(context.Context, string, string, []entity.EventFAQ, WorkflowRunContext) error { return nil }
 	return s.WorkspaceServer, &recorded

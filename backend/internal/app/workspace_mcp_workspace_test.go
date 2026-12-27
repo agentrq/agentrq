@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,5 +149,24 @@ func TestWorkspaceMCP_ArchivedWorkspace(t *testing.T) {
 	}
 	if text, refused := env.agent.tool("memory", "save", map[string]any{"name": "notes.md", "content": "Kept"}); text != `Saved "notes.md" (4 bytes), now at version 1.` || refused {
 		t.Errorf("memory save answered %q (refused: %v)", text, refused)
+	}
+}
+
+// The statistics count every task, not only the newest 100.
+func TestWorkspaceMCP_WorkspaceCountsEveryTask(t *testing.T) {
+	env := newPinEnv(t, "claude-code")
+	old := time.Now().Add(-time.Hour)
+	for i := range int64(102) {
+		status, at := "notstarted", time.Now()
+		if i == 0 {
+			status, at = "ongoing", old
+		}
+		if _, err := env.repo.CreateTask(context.Background(), model.Task{ID: 4_300_000 + i, CreatedAt: at, WorkspaceID: pinWorkspaceID, UserID: pinUserID, CreatedBy: "human", Assignee: "agent", Status: status, Title: "Counted", Body: "Counted"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := "Task Statistics:\n- Not Started: 101\n- Ongoing: 1\n"
+	if text, refused := env.agent.tool("workspace", "get", nil); !strings.Contains(text, want) || refused {
+		t.Errorf("get answered\n%s\n(refused: %v), want it to hold\n%s", text, refused, want)
 	}
 }

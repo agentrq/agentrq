@@ -134,6 +134,7 @@ type WorkspaceServer struct {
 	a2ui                  a2ui.Service
 	recordAgentNote       AgentNoteRecorder
 	listTasks             ListTasksFunc
+	countTasks            func(context.Context, ListTasksFilter) (int64, error)
 	getNextTask           GetNextTaskFunc
 	reply                 ReplyFunc
 	updateMessageMetadata UpdateMessageMetadataFunc
@@ -1582,6 +1583,12 @@ func (ps *WorkspaceServer) UpdateArchivedAt(at *time.Time) {
 	ps.archivedAt = at
 }
 
+// SetTaskCounter gives the server the count of the workspace's tasks a filter
+// names. Called before the server is handed out, never after.
+func (ps *WorkspaceServer) SetTaskCounter(count func(context.Context, ListTasksFilter) (int64, error)) {
+	ps.countTasks = count
+}
+
 func (ps *WorkspaceServer) UpdateAutoAllowedTools(tools []string) {
 	ps.autoAllowedToolsMu.Lock()
 	defer ps.autoAllowedToolsMu.Unlock()
@@ -2334,23 +2341,14 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 		}
 	}
 
-	tasks, err := ps.listTasks(ctx, ListTasksFilter{})
-	if err != nil {
-		return toolError("failed to fetch stats: %v", err), nil, nil
-	}
-
-	stats := map[string]int{
-		"notstarted": 0,
-		"ongoing":    0,
-		"completed":  0,
-		"rejected":   0,
-		"blocked":    0,
-	}
-
-	for _, t := range tasks {
-		if _, ok := stats[t.Status]; ok {
-			stats[t.Status]++
+	// Counted, not listed: a list holds only the newest 100.
+	stats := map[string]int64{}
+	for _, status := range []string{"notstarted", "ongoing", "completed", "rejected", "blocked"} {
+		n, err := ps.countTasks(ctx, ListTasksFilter{Status: []string{status}})
+		if err != nil {
+			return toolError("failed to fetch stats: %v", err), nil, nil
 		}
+		stats[status] = n
 	}
 
 	content := fmt.Sprintf("Workspace: %s\nDescription: %s\n\nTask Statistics:\n- Not Started: %d\n- Ongoing: %d\n- Completed: %d\n- Rejected: %d\n- Blocked: %d",

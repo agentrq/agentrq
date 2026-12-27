@@ -51,6 +51,7 @@ func newProtocolTestWorkspace(t *testing.T) (*WorkspaceServer, *httptest.Server)
 		nil, nil, nil,
 		eventbus.New(), nil, nil, "icon", "name", "desc", nil, nil, nil, pub,
 	)
+	ps.SetTaskCounter(func(context.Context, ListTasksFilter) (int64, error) { return 1, nil })
 	srv := httptest.NewServer(ps.Handler())
 	t.Cleanup(srv.Close)
 	return ps, srv

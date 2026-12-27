@@ -1162,7 +1162,7 @@ func TestHandleSlashCommandKeepsAnUnclosedQuoteAsText(t *testing.T) {
 	}
 	for _, text := range []string{`"no closing quote`, `"only a title"`} {
 		f.expectSlashWorkspace()
-		f.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), int64(100)).Return(nil, nil)
+		f.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), int64(100)).Return(nil, nil).Times(2)
 		if _, _, err := f.controller().HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C1", TeamID: "T1", Text: text}); err != nil {
 			t.Fatalf("HandleSlashCommand: %v", err)
 		}
@@ -1183,7 +1183,7 @@ func TestHandleSlashCommandCutsALongTitleByCharacters(t *testing.T) {
 		t.Run(text[59:], func(t *testing.T) {
 			f := newFlowFixture(t)
 			f.expectSlashWorkspace()
-			f.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), int64(100)).Return(nil, nil)
+			f.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), int64(100)).Return(nil, nil).Times(2)
 			var got entity.CreateTaskRequest
 			f.crud.createTaskFunc = func(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
 				got = req
@@ -1205,22 +1205,27 @@ func TestHandleSlashCommandCutsALongTitleByCharacters(t *testing.T) {
 func TestHandleSlashCommandHoldsTheAgentWhileItIsBusy(t *testing.T) {
 	// The new task is 7; a listed task 7 is the new one itself.
 	const newID = int64(7)
+	// Each is asked for by its status: a list of every task holds only the
+	// newest 100.
+	ongoingFilter := base.TaskFilter{WorkspaceID: 42, Status: []string{"ongoing"}, Limit: 2}
+	waitingFilter := base.TaskFilter{WorkspaceID: 42, Status: []string{"notstarted"}, Assignee: "agent", Limit: 2}
 	tests := []struct {
-		name       string
-		others     []model.Task
-		listErr    error
-		wantNotify bool
+		name             string
+		ongoing, waiting []model.Task
+		listErr          error
+		wantNotify       bool
 	}{
-		{"another task is ongoing", []model.Task{{ID: 8, Status: "ongoing"}}, nil, false},
-		{"another agent task is waiting", []model.Task{{ID: 8, Status: "notstarted", Assignee: "agent"}}, nil, false},
-		{"only the new task and finished ones", []model.Task{{ID: newID, Status: "notstarted", Assignee: "agent"}, {ID: 8, Status: "completed"}, {ID: 6, Status: "notstarted", Assignee: "human"}}, nil, true},
-		{"tasks cannot be listed", nil, errors.New("database unavailable"), true},
+		{"another task is ongoing", []model.Task{{ID: 8, Status: "ongoing"}}, nil, nil, false},
+		{"another agent task is waiting", nil, []model.Task{{ID: newID}, {ID: 8}}, nil, false},
+		{"only the new task", nil, []model.Task{{ID: newID}}, nil, true},
+		{"tasks cannot be listed", nil, nil, errors.New("database unavailable"), true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFlowFixture(t)
 			f.expectSlashWorkspace()
-			f.repo.EXPECT().ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: 42}, int64(100)).Return(tt.others, tt.listErr)
+			f.repo.EXPECT().ListTasks(gomock.Any(), ongoingFilter, int64(100)).Return(tt.ongoing, tt.listErr)
+			f.repo.EXPECT().ListTasks(gomock.Any(), waitingFilter, int64(100)).Return(tt.waiting, tt.listErr).MaxTimes(1)
 			f.crud.createTaskFunc = func(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
 				if entity.GetOrigin(ctx) != entity.OriginSlack {
 					t.Errorf("origin = %v, want slack", entity.GetOrigin(ctx))
