@@ -107,6 +107,8 @@ type orderedQuestions struct{ steps *steps }
 
 func (q orderedQuestions) CloseQuestions() { *q.steps = append(*q.steps, "close questions") }
 
+func (q orderedQuestions) StopPolling() { *q.steps = append(*q.steps, "stop polling") }
+
 // A listen is a POST that stays open, as is a question an agent waits on, so it would hold the drain open until
 // the deadline: each is completed first.
 func TestShutdownCompletesTaskListensBeforeTheDrain(t *testing.T) {
@@ -120,7 +122,7 @@ func TestShutdownCompletesTaskListensBeforeTheDrain(t *testing.T) {
 	if err := a.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if want := (steps{"complete task listens", "close questions", "drain http"}); !slices.Equal(got, want) {
+	if want := (steps{"complete task listens", "close questions", "drain http", "stop polling"}); !slices.Equal(got, want) {
 		t.Errorf("shutdown did %v, want %v", got, want)
 	}
 }

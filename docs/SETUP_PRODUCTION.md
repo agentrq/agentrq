@@ -641,7 +641,11 @@ orchestrator's termination grace period.
 
 After the delay, live-update and agent event streams are ended, so their
 clients reconnect to another instance at once. Other requests get up to 15
-seconds to finish, and emails already queued are sent, before the process exits.
+seconds to finish, then background work and queued events, such as emails, get
+up to 15 more, before the process exits. Set the platform's stop limit (Docker's
+`stop_grace_period`, ECS's `stopTimeout`, Kubernetes'
+`terminationGracePeriodSeconds`) to at least the drain delay plus 30 seconds: a
+process killed sooner leaves that work undone.
 
 ### A database outage in cluster mode
 
