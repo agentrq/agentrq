@@ -510,6 +510,32 @@ describe('describeToolCall', () => {
     expect(d('Foo', '', 'does a thing')).toBe('Foo: does a thing')
   })
 
+  it.each([
+    ['Bash', '{"command":"npm test"}', 'run npm test'],
+    ['Edit', '{"file_path":"a.js"}', 'edit a.js'],
+    ['Write', '{"path":"b.md"}', 'write b.md'],
+    ['Read', '{"file_path":"a.js"}', 'read a.js'],
+    ['WebFetch', '{"url":"https://example.com"}', 'fetch https://example.com'],
+    ['WebSearch', '{"query":"oauth"}', 'search the web for oauth'],
+    ['Grep', '{"pattern":"TODO"}', 'search for TODO'],
+    ['Task', '{}', 'delegate'],
+    ['TodoWrite', '{}', 'update the to-do list'],
+    ['mcp__x__read_doc', '{}', 'use Read doc (x)'],
+    ['Foo_bar', '{"x":"hello"}', 'use Foo bar: hello'],
+    ['', '', 'use a tool'],
+  ])('says of %s %s that it wants to, or was not allowed to', (toolName, inputPreview, todo) => {
+    const said = (status) => describeToolCall({ toolName, inputPreview, status })
+    expect(said('pending')).toBe(`Wants to ${todo}`)
+    expect(said('denied')).toBe(`Not allowed to ${todo}`)
+    expect(said('deny')).toBe(`Not allowed to ${todo}`)
+    // Allowed, however it ended: as a call that nobody was asked about.
+    for (const status of ['allowed', 'auto_allowed', 'completed', 'failed']) expect(said(status)).toBe(said(undefined))
+  })
+
+  it('says of a call with a title alone that it wants to', () => {
+    expect(describeToolCall({ toolName: 'Unknown Tool', description: 'Tool Load', status: 'pending' })).toBe('Wants to use Tool Load')
+  })
+
   it('has a fallback when there is no tool name', () => {
     expect(describeToolCall({})).toBe('Used a tool')
     expect(describeToolCall()).toBe('Used a tool')

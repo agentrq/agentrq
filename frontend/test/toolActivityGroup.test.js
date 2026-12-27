@@ -71,6 +71,15 @@ describe('ToolActivityGroup', () => {
     expect(qa(waiting.el, 'tool-activity-row')).toHaveLength(1)
   })
 
+  it('sets a command that ran as code, and one that has not as words', () => {
+    const { el } = mount(ToolActivityGroup, { group: {
+      calls: ['allowed', 'pending', 'denied'].map((status) => ({ id: status, toolName: 'Bash', inputPreview: '{"command":"npm test"}', status })), startedAt: 0, endedAt: 0,
+    } })
+    const labels = qa(el, 'tool-activity-row').map((r) => r.querySelector('button > span'))
+    expect(labels.map((l) => l.textContent)).toEqual(['npm test', 'Wants to run npm test', 'Not allowed to run npm test'])
+    expect(labels.map((l) => l.classList.contains('font-mono'))).toEqual([true, false, false])
+  })
+
   it('opens a call\'s inspector, says so once, and shows its diff counts', async () => {
     const inspected = []
     const group = { calls: [{ id: 'e', toolName: 'Edit', status: 'completed' }], startedAt: 0, endedAt: 0 }

@@ -13,7 +13,7 @@
  * name as the trajectory does.
  */
 import { ref, watch } from 'vue';
-import { toolCallKind, describeToolCall } from './useTrajectory';
+import { toolCallKind, describeToolCall, isRefused, sayCall } from './useTrajectory';
 import { formatElapsed, isAPlainReply } from './useAgentTurn';
 import { isMobileDevice } from './useNativeDictation';
 
@@ -144,13 +144,24 @@ export function liveLabel(call, live) {
   return describeToolCall(call);
 }
 
-/** A call's row, in words: the command it ran or the file it read or changed, else as the trajectory says it. */
+/** What a call does to its file: delete and move share edit's icon, not its word. */
+function changeOf(call, live) {
+  return ['delete', 'move'].find((k) => live?.kind === k || new RegExp(`\\b${k}(?:_?files?)?\\b`, 'i').test(call.toolName ?? '')) ?? 'edit';
+}
+
+/**
+ * A call's row, in words: the command it ran or the file it read or changed,
+ * else as the trajectory says it. One that has not run says so.
+ */
 export function rowLabel(call, live) {
   const kind = activityKind(call, live);
   const file = filesOf(call, live)[0];
-  if (kind === 'run' && commandOf(call)) return commandOf(call);
-  if (kind === 'read' && file) return `Read ${shortPath(file)}`;
-  if (kind === 'edit' && file) return `Edit ${shortPath(file)}`;
+  if (kind === 'run' && commandOf(call)) return sayCall(call, commandOf(call), `run ${commandOf(call)}`);
+  if (kind === 'read' && file) return sayCall(call, `Read ${shortPath(file)}`, `read ${shortPath(file)}`);
+  if (kind === 'edit' && file) {
+    const change = `${changeOf(call, live)} ${shortPath(file)}`;
+    return sayCall(call, change.charAt(0).toUpperCase() + change.slice(1), change);
+  }
   return describeToolCall(call);
 }
 
@@ -223,7 +234,8 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * What a turn did, in one sentence: "Read 4 files, changed 2 files, ran 3
- * commands". Files are counted once, however many calls touched them.
+ * commands". Files are counted once, however many calls touched them. A call
+ * that waits for a person, or was refused, did nothing: it is counted as that.
  *
  * @param {object[]} calls
  * @param {Record<string, object>} live the streamed activity, by call id
@@ -231,7 +243,10 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 export function summarize(calls, live = {}) {
   const files = { read: new Set(), edit: new Set() };
   const counts = { read: 0, edit: 0, run: 0, search: 0, tool: 0 };
+  const waiting = calls.filter((c) => c.status === 'pending');
+  const refused = calls.filter(isRefused);
   for (const call of calls) {
+    if (waiting.includes(call) || refused.includes(call)) continue;
     const kind = activityKind(call, live[call.id]);
     counts[kind] += 1;
     if (kind === 'read' || kind === 'edit') {
@@ -244,6 +259,8 @@ export function summarize(calls, live = {}) {
   if (counts.run) parts.push(`ran ${plural(counts.run, 'command', 'commands')}`);
   if (counts.search) parts.push(`searched ${plural(counts.search, 'time', 'times')}`);
   if (counts.tool) parts.push(`used ${plural(counts.tool, 'tool', 'tools')}`);
+  if (waiting.length) parts.push(`${waiting.length} waiting for you`);
+  if (refused.length) parts.push(`${refused.length} not allowed`);
   const sentence = parts.join(', ');
   return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }

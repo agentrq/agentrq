@@ -165,6 +165,24 @@ describe('liveLabel, rowLabel', () => {
     expect(rowLabel({ toolName: 'Read', inputPreview: '{"file_path":"a.go"}' }, null)).toBe('Read a.go')
   })
 
+  it('says of a row that waits, or was refused, that it has not run', () => {
+    const rows = (status) => [
+      bash('sudo ls'), { toolName: 'Read', inputPreview: '{"file_path":"a.go"}' }, { toolName: 'Edit', inputPreview: '{"file_path":"a.go"}' },
+      { toolName: 'WebFetch', inputPreview: '{"url":"https://a.example"}' },
+    ].map((call) => rowLabel({ ...call, status }, null))
+    expect(rows('pending')).toEqual(['Wants to run ls', 'Wants to read a.go', 'Wants to edit a.go', 'Wants to fetch https://a.example'])
+    expect(rows('denied')).toEqual(['Not allowed to run ls', 'Not allowed to read a.go', 'Not allowed to edit a.go', 'Not allowed to fetch https://a.example'])
+    expect(rows('allowed')).toEqual(['ls', 'Read a.go', 'Edit a.go', 'Fetched https://a.example'])
+  })
+
+  it('says delete and move as they are, not as an edit', () => {
+    const inputPreview = '{"file_path":"a.go"}'
+    expect(rowLabel({ toolName: 'delete_file', inputPreview, status: 'pending' }, null)).toBe('Wants to delete a.go')
+    expect(rowLabel({ toolName: 'Clean up', inputPreview, status: 'denied' }, { kind: 'delete' })).toBe('Not allowed to delete a.go')
+    expect(rowLabel({ toolName: 'move_file', inputPreview }, null)).toBe('Move a.go')
+    expect(rowLabel({ inputPreview, status: 'pending' }, { kind: 'edit' })).toBe('Wants to edit a.go')
+  })
+
   it('names an ACP agent\'s rows by what they did, not by their titles', () => {
     expect(rowLabel({ toolName: 'npm test', inputPreview: '{"CommandLine":"npm test"}' }, { kind: 'execute' })).toBe('npm test')
     expect(rowLabel({ toolName: 'Running view_file', inputPreview: '{"file_path":"/w/x/src/a.js"}' }, { kind: 'read' })).toBe('Read src/a.js')
@@ -261,6 +279,12 @@ describe('summarize, groupTitle', () => {
     expect(summarize([{ id: 'r', toolName: 'Read' }, { id: 'e', toolName: 'Write' }, { id: 'e2', toolName: 'Edit' }]))
       .toBe('Read 1 file, changed 2 files')
     expect(summarize([bash('a'), bash('b')])).toBe('Ran 2 commands')
+  })
+
+  it('counts a call that waits, or was refused, as that and not as done', () => {
+    const as = (status) => ({ ...bash('a'), status })
+    expect(summarize([as('allowed'), as('pending'), as('denied'), as('deny')])).toBe('Ran 1 command, 1 waiting for you, 2 not allowed')
+    expect(summarize([as('pending')])).toBe('1 waiting for you')
   })
 
   it('says how long it worked: to its end, or to now while it runs', () => {
