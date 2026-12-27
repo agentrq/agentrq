@@ -143,7 +143,7 @@ func TestConnectingToAnotherTeamEndsTheOldToken(t *testing.T) {
 	f.spends()
 	old := teamLink(t, 42, "T0")
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
-	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(old, nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(old, nil).Times(2)
 	f.repo.EXPECT().ClaimSlackWorkspaceLink(gomock.Any(), gomock.Any()).Return(true, nil)
 	saved := teamLink(t, 42, "T1")
 	f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(linksOf(saved), nil)

@@ -379,7 +379,7 @@
                     </div>
 
                     <!-- Connection Status Banner -->
-                    <div class="p-6 border rounded-sm flex items-center justify-between gap-6 shadow-sm"
+                    <div class="p-6 border rounded-sm flex flex-wrap items-center justify-between gap-6 shadow-sm"
                          :class="slackConfig && slackConfig.installed ? 'border-green-100 bg-green-50/20 dark:border-green-900/30 dark:bg-green-950/10' : 'border-gray-200 bg-gray-50/50 dark:border-zinc-800 dark:bg-zinc-900/30'">
                       <div class="flex items-center gap-3">
                         <div class="w-2.5 h-2.5 rounded-full animate-pulse" :class="slackConfig && slackConfig.installed ? 'bg-green-500' : 'bg-gray-400'"></div>
@@ -387,10 +387,17 @@
                           {{ slackConfig && slackConfig.installed ? 'Linked to Slack' : 'Slack Not Connected' }}
                         </span>
                       </div>
-                      <button v-if="slackConfig && slackConfig.installed" type="button" @click="handleUnlinkSlack" :disabled="linkingSlack"
-                              :class="QUIET_DANGER_BUTTON">
-                        {{ linkingSlack ? 'Unlinking...' : 'Disconnect Channel' }}
-                      </button>
+                      <div v-if="slackConfig && slackConfig.installed" class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+                        <!-- Connecting again keeps the channel, and allows what the app has asked for since. -->
+                        <a v-if="decodeURIComponent(slackConfig.authUrl).includes('files:read')" :href="slackConfig.authUrl" data-test="slack-connect-again" @click.exact.prevent="connectSlack"
+                           :class="['whitespace-nowrap text-center', SECONDARY_BUTTON]">
+                          Add to Slack again
+                        </a>
+                        <button type="button" @click="handleUnlinkSlack" :disabled="linkingSlack"
+                                :class="['whitespace-nowrap', QUIET_DANGER_BUTTON]">
+                          {{ linkingSlack ? 'Unlinking...' : 'Disconnect Channel' }}
+                        </button>
+                      </div>
                     </div>
 
                     <!-- Details of active connection -->
