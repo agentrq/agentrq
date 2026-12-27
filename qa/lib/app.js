@@ -70,6 +70,19 @@ export async function setTaskStatus(page, workspaceId, taskId, value) {
   return (await expectOk(res, `moving task ${taskId} to ${value}`)).task
 }
 
+// Every not started task of the workspace. The list answers ten at a time, the
+// oldest first, and the run's one workspace holds the other tests' tasks too.
+export async function notStartedTasks(page, workspaceId) {
+  const all = []
+  for (;;) {
+    const res = await page.request.get(`/api/v1/workspaces/${workspaceId}/tasks?status=notstarted&limit=50&offset=${all.length}`)
+    expect(res.status(), await res.text()).toBe(200)
+    const tasks = (await res.json()).tasks || []
+    all.push(...tasks)
+    if (tasks.length < 50) return all
+  }
+}
+
 // The workspace is shared and allows one ongoing task: a test that moves a
 // task to ongoing first completes whatever an earlier test left there.
 export async function finishOngoingTasks(page, workspaceId) {

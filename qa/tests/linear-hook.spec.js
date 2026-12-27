@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { test, expect } from '../lib/fixtures.js'
-import { clientAddress, nextResponse, unique, watchTraffic } from '../lib/app.js'
+import { clientAddress, nextResponse, notStartedTasks, unique, watchTraffic } from '../lib/app.js'
 import { rootToken } from '../lib/settings.js'
 
 const repo = fileURLToPath(new URL('../..', import.meta.url))
@@ -108,8 +108,8 @@ test('a Linear webhook, set up as LINEAR.md says, turns an issue labelled for th
   expect((await send(labelled({ sortOrder: 1, updatedAt: 'x' }))).status()).toBe(202)
   const title = `Linear issue ${identifier}: Login fails`
   await expect.poll(async () => {
-    const { tasks } = await (await page.request.get(`/api/v1/workspaces/${workspace.id}/tasks?status=notstarted`)).json()
-    return (tasks || []).filter((t) => t.title === title).map((t) => t.body)
+    const tasks = await notStartedTasks(page, workspace.id)
+    return tasks.filter((t) => t.title === title).map((t) => t.body)
   }, { message: 'the task the hook fired', timeout: 30_000 }).toEqual([expect.stringContaining(`Linear issue ${identifier} updated by QA: Login fails`)])
 
   // The board move left no row: a delivery with nothing to fire is not kept.
