@@ -851,7 +851,7 @@ func (c *controller) HandleSlashCommand(ctx context.Context, cmd SlackCommand) (
 	})
 	if err != nil {
 		note := taskNotCreated
-		if reason, ok := refusalText(err); ok {
+		if reason, ok := c.refusal(err); ok {
 			note = "⚠️ Failed to create task: " + reason
 		}
 		return note, true, err
@@ -933,7 +933,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 				slacksvc.BuildResultBlocks(final))
 		} else {
 			note := answerNotSaved
-			if reason, ok := refusalText(err); ok {
+			if reason, ok := c.pressRefusal(ctx, workspaceID, action.ChannelID, err); ok {
 				note = "⚠️ Action failed: " + reason
 			}
 			// Under the card, which keeps its buttons for the next try.
