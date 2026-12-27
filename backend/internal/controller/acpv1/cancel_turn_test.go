@@ -219,6 +219,26 @@ func TestCancelTurnTakesTheTurnsMark(t *testing.T) {
 	rec.wait(t, func() bool { return rec.ends(42) == 1 })
 }
 
+// Only the cancelled turn's mark is taken: one the next turn has made stays.
+func TestCancelTurnLeavesALaterTurnsMark(t *testing.T) {
+	ctx := context.Background()
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.ready(rec, `{"sessionId":"idle-1"}`)
+	l.DeliverTask(ctx, 42, "first")
+	a.expect("session/prompt")
+	rec.read(func() { rec.cut[0].StartedAt = rec.cut[0].StartedAt.Add(time.Second) })
+	if !l.CancelTurn(ctx, 42) {
+		t.Fatal("no turn to stop")
+	}
+	a.expect("session/cancel")
+	rec.read(func() {
+		if len(rec.cut) != 1 {
+			t.Errorf("%d turns marked, want the later one", len(rec.cut))
+		}
+	})
+}
+
 // A cancel never overtakes the prompt it cancels.
 func TestCancelTurnFollowsItsPrompt(t *testing.T) {
 	ctx := context.Background()

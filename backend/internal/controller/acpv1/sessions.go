@@ -42,6 +42,7 @@ type session struct {
 	proj        *projector
 	stopTurn    context.CancelFunc // gives up on the running turn's prompt; nil between turns
 	seq         uint64             // the running turn's place in the queue
+	messages    []int64            // what the running turn was prompted with, still marked waiting
 	turnMu      sync.Mutex         // held by Send now while it cancels, so no next turn is prompted under it
 	replaying   bool               // a load is replaying the conversation, which the task already has
 	restarting  bool               // busy being restarted between turns: no turn of the person's runs on it

@@ -1173,6 +1173,37 @@ func TestAHeldFollowUpIsInNoPrompt(t *testing.T) {
 	}
 }
 
+// A hand-over under way holds a copy it has read: a Stop holds that too.
+func TestAStopHoldsWhatAHandOverHasRead(t *testing.T) {
+	r := newWaitingRig(t)
+	l := attachLink(r.ps, "acp1:a")
+	time.Sleep(60 * time.Millisecond)
+	r.rows.add(waitedTask, 1, 2)
+	r.rows.set(func() { r.rows.messages[1].Text = "/compact" })
+	l.delivered = func() {
+		r.rows.set(func() { r.rows.messages[1].WaitsForAgent, r.rows.messages[1].NotDelivered = false, true })
+	}
+	r.ps.HandOver(context.Background(), r.rows.tasks)
+	if len(l.tasks) != 1 || !slices.Equal(l.messages[0], []int64{1}) {
+		t.Fatalf("the agent was given %q, holding %v", l.tasks, l.messages)
+	}
+}
+
+// A follow-up sent again on a task not started goes with its offer, so the
+// hand-over must not give it a second time.
+func TestAFollowUpOfferedWithItsTaskWaitsNoMore(t *testing.T) {
+	for status, waiting := range map[string]int{"notstarted": 0, "ongoing": 1} {
+		r := newWaitingRig(t)
+		r.rows.add(waitedTask, 1)
+		r.rows.set(func() { r.rows.messages[0].MetadataJSON = []byte(`{"followUp":true}`) })
+		msgs, _ := r.rows.Messages(context.Background(), waitedTask)
+		r.ps.followUpBlock(context.Background(), entity.Task{ID: waitedTask, Status: status, Assignee: "agent", Messages: msgs})
+		if got, _ := r.rows.Messages(context.Background(), waitedTask); len(got) != waiting {
+			t.Errorf("%s: %d wait, want %d", status, len(got), waiting)
+		}
+	}
+}
+
 // A carry-on's prompt holds nothing a Stop held, so nothing there sends it, and
 // it keeps its mark.
 func TestACarryOnLeavesOutWhatAStopHeld(t *testing.T) {

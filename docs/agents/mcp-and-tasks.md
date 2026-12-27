@@ -129,8 +129,8 @@ denied it, never a person (`askCut`).
 the thread, is handed over by nothing, and goes when somebody sends it. Send Now
 stops the running turn alone (`EndTurn`), so what waits goes next; cancelling
 the task's queued deliveries there lost messages the task then ended without.
-Sending a held one only makes it wait again: the hand-over gives it, read
-there. Pushed by the request too, it outran a later Stop, or went twice. No
+Sending a held one only makes it wait again: the hand-over gives it, reading
+each again before it goes, so a Stop holds a copy already read. Pushed by the request too, it outran a later Stop, or went twice. No
 prompt holds a held one, a follow-up included.
 
 **A completed or rejected task is not approved or rejected again.** The

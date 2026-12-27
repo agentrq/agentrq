@@ -309,6 +309,40 @@ func TestAHeldMessageOfATaskNotStartedIsNotPushed(t *testing.T) {
 	r.waits("second words", true, false)
 }
 
+// The turn Send now cancels was the agent's: a server gone before the answer
+// must not have the next one run it again, with an agent that keeps no session.
+func TestSendNowThenARestartLeavesTheCancelledTurnOut(t *testing.T) {
+	onBothDatabases(t, func(t *testing.T) {
+		cfg := testConfig(t, keepingAccounts(t), signingIn(t))
+		serve := func() *App {
+			a, err := New(cfg)
+			if err != nil {
+				t.Fatalf("New failed: %v", err)
+			}
+			return a
+		}
+		stop := func(a *App) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := a.Shutdown(ctx); err != nil {
+				t.Errorf("Shutdown returned %v", err)
+			}
+		}
+		r := stopRigOn(t, serve())
+		r.call(http.MethodPost, r.path+"/end-turn", nil, http.StatusOK, nil)
+		<-r.agent.cancels
+		stop(r.app)
+
+		r.app = serve()
+		defer stop(r.app)
+		r.agent = connectBridgeAgent(t, r.app)
+		next := r.agent.prompted("second words")
+		if strings.Contains(next.text, "first words") {
+			t.Fatalf("the cancelled message is run again: %q", next.text)
+		}
+	})
+}
+
 // The mark is the message's own: the server that takes over, after this one is
 // gone, shows it and sends it.
 func TestWhatAStopHeldIsSentByTheNextServer(t *testing.T) {

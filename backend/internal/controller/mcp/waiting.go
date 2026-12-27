@@ -358,6 +358,19 @@ func (ps *WorkspaceServer) handOver(ctx context.Context, t entity.Task, with int
 	left := max(0, len(messages)-carryOnMessages)
 	older, messages := messages[:left], messages[left:]
 	for len(messages) > 0 {
+		// Read again at each: a push can take a minute, and a Stop holds what
+		// was read before it too.
+		still, err := ps.waiting.Messages(ctx, t.ID)
+		if err != nil {
+			zlog.Warn().Err(err).Int64("task_id", t.ID).Msg("could not read the messages waiting for the agent")
+			break
+		}
+		gone := func(m entity.Message) bool {
+			return !slices.ContainsFunc(still, func(s entity.Message) bool { return s.ID == m.ID })
+		}
+		if older, messages = slices.DeleteFunc(older, gone), slices.DeleteFunc(messages, gone); len(messages) == 0 {
+			break
+		}
 		// One that may be a slash command goes by itself: it is one only at the
 		// start of a prompt.
 		n := 1

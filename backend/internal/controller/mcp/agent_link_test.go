@@ -46,6 +46,7 @@ type fakeLink struct {
 	attachments []agentlink.Attachment
 	typed       []string  // of each of tasks
 	messages    [][]int64 // of each of tasks
+	delivered   func()    // after each, unheld
 }
 
 // attachLink attaches a new fakeLink to ps under id.
@@ -58,6 +59,9 @@ func attachLink(ps *WorkspaceServer, id string) *fakeLink {
 func (l *fakeLink) ID() string { return l.id }
 
 func (l *fakeLink) DeliverTask(ctx context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
+	if l.delivered != nil {
+		defer l.delivered()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.tasks = append(l.tasks, fmtTask(taskID, content))

@@ -6,7 +6,6 @@ package acpv1
 
 import (
 	"context"
-	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
@@ -55,14 +54,21 @@ func (e *engineV1) cancelRunning(s *session, taskID int64) bool {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
 	e.mu.Lock()
-	running, seq := s.stopTurn != nil || s.taken, s.seq
+	running, seq, turn, messages := s.stopTurn != nil || s.taken, s.seq, s.turn, s.messages
 	e.mu.Unlock()
 	if !running {
 		return false
 	}
 	e.q.cancelTurn(taskID, seq) // answered with an error, it is still the person's stop
-	// Cut before its answer, the turn must not be carried on.
-	e.ws.MarkAgentTurn(context.WithoutCancel(e.ctx), taskID, time.Time{})
+	// Cut before its answer, the turn must be neither carried on nor its
+	// messages handed over again. Only this turn's mark: the next may be marked.
+	ctx := context.WithoutCancel(e.ctx)
+	if len(messages) > 0 {
+		e.ws.AgentHasMessages(ctx, taskID, messages)
+	}
+	if turn != nil {
+		e.ws.EndAgentTurn(ctx, *turn)
+	}
 	e.cancelTurn(s)
 	return true
 }

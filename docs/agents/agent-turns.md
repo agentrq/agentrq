@@ -56,6 +56,8 @@ server runs first: a flag on `/stop` is read as a Stop by an older server.
 it causes sends the head at once. A held message goes only by its own Send Now.
 It is released only on a refusal (4xx): with the answer lost, the turn may well
 have been stopped. It is marked `refused` too, for a tab of an earlier release.
+Held by two Stops, a message is let go by neither, and the site tool's Stop
+holds through the same `stopHoldingQueued`.
 
 The classic gateway sends the footer only when the agent reported usage, and
 ends an early stop with a note instead, so its notes end a turn too

@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue';
+import { getCurrentScope, onScopeDispose, reactive, ref, watch, effectScope } from 'vue';
 import { randomHex } from '../utils/hooks';
 import { lastShown, personEpoch, stillTheirs } from '../utils/personState';
 
@@ -64,9 +64,9 @@ const overdueAt = (item) => Date.now() + 35000 + new Blob([JSON.stringify(item)]
 
 // A tab open since an earlier release knows no `held`, so a held message is
 // also marked as refused, which it passes over.
-const HELD = { held: true, refused: true };
 
 // Not sent by itself: the server refused it, or a Stop holds it back.
+const HELD = { held: true, refused: true };
 const stuck = (m) => m.refused || m.held;
 
 // No longer on its way, and queued like any other.
@@ -324,14 +324,17 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
    */
   function hold() {
     const key = loadedKey;
+    const token = randomHex();
     const mine = new Map(); // key → what was refused before
     update(key, (items) => items.map((m) => {
-      if (m.held || underWay(m)) return m;
+      if (underWay(m)) return m;
+      // Held by two Stops, it is let go by neither: the other may have worked.
+      if (m.held) return { ...m, held: true };
       mine.set(m.key, m.refused);
-      return { ...m, ...HELD };
+      return { ...m, refused: true, held: token };
     }));
     return () => update(key, (items) => items.map((m) => (
-      mine.has(m.key) ? { ...m, held: undefined, refused: mine.get(m.key) } : m
+      m.held === token ? { ...m, held: undefined, refused: mine.get(m.key) } : m
     )));
   }
 
@@ -437,4 +440,22 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   }
 
   return { queued, underWay, enqueue, edit, remove, promote, hold, next, put, settle, send };
+}
+
+/** Whether a failed Stop says nothing was stopped: with the answer lost, or a
+ *  server error, the turn may well have been. */
+export const stopRefused = (err) => err.status >= 400 && err.status < 500 && err.status !== 408;
+
+/** Stops a task with what this browser has queued for it held, as the task
+ *  page's own button does, for a Stop asked from outside the page. */
+export async function stopHoldingQueued(to, stop) {
+  const scope = effectScope();
+  const release = scope.run(() => useQueuedMessages({ target: () => to }).hold());
+  scope.stop();
+  try {
+    return await stop();
+  } catch (err) {
+    if (stopRefused(err)) release();
+    throw err;
+  }
 }

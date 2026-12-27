@@ -1107,7 +1107,7 @@ import { useToasts } from '../composables/useToasts';
 import { useViewport } from '../composables/useViewport';
 import { useSpeechToText } from '../composables/useSpeechToText';
 import { usePendingSend } from '../composables/usePendingSend';
-import { useQueuedMessages } from '../composables/useQueuedMessages';
+import { useQueuedMessages, stopRefused } from '../composables/useQueuedMessages';
 import { useWaitingMessages } from '../composables/useWaitingMessages';
 import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } from '../composables/useChatScroll';
 import { useEventBus } from '../useEventBus';
@@ -2352,7 +2352,7 @@ const stopRunningTask = async ({ keepWaiting = false } = {}) => {
   } catch (err) {
     // Only a refusal says nothing was stopped. With the answer lost, or a
     // server error, the queue stays held, for the person to send.
-    const refused = err.status >= 400 && err.status < 500 && err.status !== 408;
+    const refused = stopRefused(err);
     if (refused) release?.();
     if (err.message === NOTHING_TO_STOP && agentWorking.value) {
       // Releasing the composer sends the next queued message.

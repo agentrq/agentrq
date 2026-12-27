@@ -469,6 +469,27 @@ describe('a tab whose copy is late', () => {
   })
 })
 
+describe('two tabs stopping', () => {
+  it('holds nothing already on its way', () => {
+    queue.enqueue({ text: 'going' })
+    const { item, target: to } = queue.next()
+    queue.send(item, to, { post: () => new Promise(() => {}), messages: [] })
+    queue.hold()
+    expect(stored()[0].held).toBeUndefined()
+  })
+
+  // The other's Stop may have worked: the refused one must not let its hold go.
+  it('lets go of nothing the other holds too', () => {
+    const other = useQueuedMessages({ target: () => target.value, storage })
+    queue.enqueue({ text: 'mine' })
+    const release = queue.hold()
+    other.hold()
+    release()
+    expect(stored()[0].held).toBeTruthy()
+    expect(queue.next()).toBeNull()
+  })
+})
+
 describe('a message sent at once', () => {
   it('goes at once when nothing waits before it, in the task it names', () => {
     expect(queue.put(TASK_A, { text: 'now' }).text).toBe('now')

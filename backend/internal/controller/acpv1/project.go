@@ -692,7 +692,7 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 	s.turnMu.Lock()
 	sent := sync.OnceFunc(s.turnMu.Unlock)
 	e.mu.Lock()
-	s.stopTurn, s.seq = stopTurn, d.seq
+	s.stopTurn, s.seq, s.messages = stopTurn, d.seq, d.messages
 	e.mu.Unlock()
 	err := answer(turnCtx, &resp, sent)
 	sent() // for one that failed before

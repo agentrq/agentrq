@@ -130,10 +130,11 @@ func TestWaitingMessages(t *testing.T) {
 		// Given to a person, moved or closed since it was read, the task is
 		// left and the message keeps its mark.
 		for name, change := range map[string]map[string]any{
-			"a person's now": {"assignee": "human"},
-			"moved":          {"workspace_id": 6},
-			"closed":         {"status": "completed"},
-			"another's":      {"user_id": 8},
+			"a person's now":  {"assignee": "human"},
+			"moved":           {"workspace_id": 6},
+			"closed":          {"status": "completed"},
+			"another's":       {"user_id": 8},
+			"another agent's": {"agent_id": 8},
 		} {
 			if err := db.Model(&model.Task{}).Where("id = ?", 1).UpdateColumns(change).Error; err != nil {
 				t.Fatal(err)
@@ -147,7 +148,7 @@ func TestWaitingMessages(t *testing.T) {
 				t.Fatalf("%s: the task was written: %+v, %v", name, now, err)
 			}
 			if err := db.Model(&model.Task{}).Where("id = ?", 1).UpdateColumns(map[string]any{"assignee": was.Assignee,
-				"workspace_id": was.WorkspaceID, "status": was.Status, "user_id": was.UserID}).Error; err != nil {
+				"workspace_id": was.WorkspaceID, "status": was.Status, "user_id": was.UserID, "agent_id": was.AgentID}).Error; err != nil {
 				t.Fatal(err)
 			}
 		}
