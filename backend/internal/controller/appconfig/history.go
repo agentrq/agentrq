@@ -23,10 +23,10 @@ const (
 	maxHistories = 25
 	// maxReason is the characters a reason has room for, prefix included.
 	maxReason = 255
-	// rollbackPrefix starts the reason of a rollback.
+	// rollbackPrefix starts the reason of a rollback, and is all of it when
+	// none is given.
 	rollbackPrefix = "[ROLLBACK] "
 
-	errNoReason      err = "say why: a change to the config needs a reason"
 	errReasonTooLong err = "the reason is too long"
 	errChangedSince  err = "the config was changed meanwhile, by another save or a restart: reload the page and try again"
 	errDropped       err = "the server no longer has a setting this save changes: reload the page and try again"
@@ -34,16 +34,14 @@ const (
 	errHistoryUnread err = "cannot be read"
 )
 
-// reasonFor is the reason to store: prefix, then what the admin wrote.
+// reasonFor is the reason to store: prefix, then what the admin wrote, if
+// anything.
 func reasonFor(prefix, reason string) (string, error) {
 	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return "", &entity.AppConfigurationError{Message: errNoReason.Error()}
-	}
 	if room := maxReason - len(prefix); utf8.RuneCountInString(reason) > room {
 		return "", &entity.AppConfigurationError{Message: fmt.Sprintf("%s: at most %d characters", errReasonTooLong, room)}
 	}
-	return prefix + reason, nil
+	return strings.TrimSpace(prefix + reason), nil
 }
 
 // replace stores the changed blocks, and the rows they replace as a version

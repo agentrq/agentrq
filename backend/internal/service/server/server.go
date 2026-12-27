@@ -23,6 +23,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
@@ -136,7 +137,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		zlog.Info().
 			Str("method", r.Method).
 			Str("host", r.Host).
-			Str("path", r.URL.Path).
+			Str("path", svclog.Path(r.URL.Path)).
 			Int("status", sw.status).
 			Dur("duration", duration).
 			Str("remote", r.RemoteAddr).

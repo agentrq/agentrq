@@ -160,7 +160,7 @@ func TestAnEventStreamOutlastsAnAddOnThatHangs(t *testing.T) {
 		<-hangs
 		return addon.Identity{}, addon.ErrNotSignedIn
 	}}, time.Millisecond)
-	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), authn))
+	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), authn, tokens))
 	defer srv.Close()
 	resp, cancel, _ := connect(t, srv, "/", newTestToken(t, tokens, "00000000003"), 5*time.Second)
 	defer cancel()

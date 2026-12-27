@@ -16,11 +16,19 @@ export function formKeyAction(event) {
 
 /**
  * Puts the cursor in the first field marked invalid, or on the first radio
- * of a group with an error, so a refused form says where to look.
+ * of a group with an error, so a refused form says where to look. A group in
+ * error is described by that error; one that is described by its help is not.
  */
 export function focusFirstInvalid(form) {
-  const field = form?.querySelector('[aria-invalid="true"], fieldset[aria-describedby] input');
+  const field = form?.querySelector('[aria-invalid="true"], fieldset[aria-describedby$="-error"] input');
   field?.focus();
+}
+
+/** Puts the cursor in a field, by its id, and the field in the middle of what scrolls. */
+export function goToField(id) {
+  const field = document.getElementById(id);
+  field?.focus({ preventScroll: true });
+  field?.scrollIntoView?.({ block: 'center' });
 }
 
 /** The keys that submit a form, as the keyboard in use names them. */

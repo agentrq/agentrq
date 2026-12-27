@@ -26,13 +26,17 @@ export function readRegions(config) {
 
 /**
  * The region this browser last signed up or in to: a hint every region's
- * server leaves on the domain. Anyone can write it, so it only preselects.
+ * server leaves on the domain. Anyone can write it, so it only preselects. A
+ * parent domain's servers leave theirs here too, so the first that names one of
+ * `regions` counts.
  *
+ * @param {Region[]} regions those offered here
  * @param {string} [cookies]
  * @returns {string} its id, or ''
  */
-export function lastRegion(cookies = document.cookie) {
-  return /(?:^|;\s*)agentrq_region=([a-z0-9-]+)/.exec(cookies)?.[1] ?? ''
+export function lastRegion(regions, cookies = document.cookie) {
+  const hints = cookies.matchAll(/(?:^|;\s*)agentrq_region=([a-z0-9-]+)/g)
+  return [...hints].map((m) => m[1]).find((id) => regions.some((r) => r.id === id)) ?? ''
 }
 
 /**

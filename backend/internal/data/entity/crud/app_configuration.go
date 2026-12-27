@@ -66,7 +66,7 @@ type AppConfigurationAddOn struct {
 }
 
 // UpdateAppConfigurationRequest replaces the block Key with Value, a JSON
-// object, for AdminID, who gives the Reason. Revision, if set, is the one the
+// object, for AdminID, who may give the Reason. Revision, if set, is the one the
 // change was made to: another by now refuses it.
 type UpdateAppConfigurationRequest struct {
 	Key      string
@@ -92,8 +92,8 @@ type AppConfigurationHistory struct {
 	OverrideReason string
 }
 
-// RollbackAppConfigurationRequest puts Version back, for AdminID, who gives
-// the Reason.
+// RollbackAppConfigurationRequest puts Version back, for AdminID, who may
+// give the Reason.
 type RollbackAppConfigurationRequest struct {
 	Version int64
 	Reason  string

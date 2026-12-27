@@ -6,6 +6,7 @@ package api
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -13,6 +14,13 @@ import (
 	"github.com/gofiber/fiber/v3"
 	zlog "github.com/rs/zerolog/log"
 )
+
+// _auditReasonGiven says on a config change's audit line whether the admin gave
+// a reason for it. The reason itself is their own words, which the trail never
+// holds.
+const _auditReasonGiven = "reason_given"
+
+func reasonGiven(reason string) bool { return strings.TrimSpace(reason) != "" }
 
 // registerAdminConfigRoutes adds the stored config, one block per yaml
 // namespace. A saved block takes effect when the server next starts.
@@ -89,7 +97,7 @@ func (h *handler) updateAppConfiguration() fiber.Handler {
 			return appConfigError(c, err)
 		}
 		// Its secrets masked: the controller shows only whether one is set.
-		e := auditAdmin(c, audit.AdminConfigUpdate).Str("key", rq.Key)
+		e := auditAdmin(c, audit.AdminConfigUpdate).Str("key", rq.Key).Bool(_auditReasonGiven, reasonGiven(rq.Reason))
 		if len(block.Changes) > 0 {
 			e = e.RawJSON("changes", block.Changes)
 		}
@@ -124,7 +132,7 @@ func (h *handler) rollbackAppConfiguration() fiber.Handler {
 		if err != nil {
 			return appConfigError(c, err)
 		}
-		auditAdmin(c, audit.AdminConfigRollback).Int64("version", rq.Version).RawJSON("changes", rs.Changes).Msg("configuration rolled back")
+		auditAdmin(c, audit.AdminConfigRollback).Int64("version", rq.Version).Bool(_auditReasonGiven, reasonGiven(rq.Reason)).RawJSON("changes", rs.Changes).Msg("configuration rolled back")
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }

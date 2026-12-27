@@ -78,13 +78,14 @@ func TestCustomAgentsAreSavedListedAndRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := newBackend(t)
-	start(t, b)
+	logged := &syncBuffer{}
+	start(t, b, logTo(logged))
 
 	if got := askCustomAgents(t, b, "l0", wire.OpListCustomAgents, nil); len(got.Agents) != 0 || got.Error != "" {
 		t.Fatalf("an empty machine listed %+v", got)
 	}
 
-	bub := wire.CustomAgent{ID: "bub", Name: "Bub", Command: []string{program, "--acp"}}
+	bub := wire.CustomAgent{ID: "bub", Name: "Bub", Command: []string{program, "--acp", "--api-key=sk-kept-here"}}
 	got := askCustomAgents(t, b, "s1", wire.OpSaveCustomAgent, bub)
 	if got.Error != "" || len(got.Agents) != 1 || got.Agents[0].ID != "bub" {
 		t.Fatalf("save answered %+v", got)
@@ -98,6 +99,11 @@ func TestCustomAgentsAreSavedListedAndRemoved(t *testing.T) {
 
 	if got := askCustomAgents(t, b, "r1", wire.OpRemoveCustomAgent, wire.RemoveCustomAgent{ID: "bub"}); got.Error != "" || len(got.Agents) != 0 {
 		t.Errorf("remove answered %+v", got)
+	}
+
+	// The log names the program and none of its arguments.
+	if out := logged.String(); !strings.Contains(out, "custom ACP agent saved") || strings.Contains(out, "sk-kept-here") {
+		t.Errorf("log = %q", out)
 	}
 }
 

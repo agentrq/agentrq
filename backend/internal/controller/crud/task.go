@@ -51,7 +51,7 @@ func (c *controller) ensureActiveWorkspace(ctx context.Context, id int64, userID
 		return model.Workspace{}, err
 	}
 	if w.ArchivedAt != nil {
-		return model.Workspace{}, fmt.Errorf("workspace is archived and read-only")
+		return model.Workspace{}, entity.ErrWorkspaceArchived
 	}
 	return w, nil
 }
@@ -75,7 +75,7 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 	}
 	userID := monoflake.IDFromBase62(req.UserID).Int64()
 	if c.limiter != nil && !c.limiter.AllowTask(userID) {
-		return nil, fmt.Errorf("rate limit exceeded")
+		return nil, entity.ErrRateLimited
 	}
 
 	w, err := c.ensureActiveWorkspace(ctx, req.Task.WorkspaceID, req.UserID)
@@ -584,7 +584,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	// Only a new message counts: refusing one the task has would tell its
 	// sender that it failed.
 	if c.limiter != nil && !c.limiter.AllowMessage(uid) {
-		return nil, fmt.Errorf("rate limit exceeded")
+		return nil, entity.ErrRateLimited
 	}
 
 	createMsg := false
@@ -1045,7 +1045,7 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 	// lost without a trace, as Slack never sends it again. Only the Slack
 	// controller sets this origin, after Slack's signature was checked.
 	if entity.GetOrigin(ctx) != entity.OriginSlack && c.limiter != nil && !c.limiter.AllowMessage(uid) {
-		return nil, fmt.Errorf("rate limit exceeded")
+		return nil, entity.ErrRateLimited
 	}
 
 	w, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID)

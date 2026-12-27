@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 )
 
 // Reasons a reasoning level cannot be selected.
@@ -135,7 +136,7 @@ func (ps *WorkspaceServer) SetAgentEffort(ctx context.Context, agent, effortID s
 	}
 	zlog.Info().
 		Int64("workspace_id", ps.workspaceID).
-		Str("session_id", sessID).
+		Str("session_id", svclog.Mark(sessID)).
 		Str("effort", effortID).
 		Msg("asked the connected agent to switch reasoning level")
 	return nil

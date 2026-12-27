@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 )
 
 // The kinds of telemetry a gateway sends.
@@ -57,7 +58,7 @@ func (ps *WorkspaceServer) HandleAgentTelemetry(ctx context.Context, sessionID s
 	}
 	taskID, ok := ps.resolveTaskID(ctx, sessionID, p.TaskID)
 	if !ok {
-		zlog.Warn().Str("session_id", sessionID).Str("kind", p.Kind).
+		zlog.Warn().Str("session_id", svclog.Mark(sessionID)).Str("kind", p.Kind).
 			Msg("could not relay agent telemetry: no active task")
 		return
 	}
