@@ -11,9 +11,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -119,7 +121,13 @@ func (s *service) fetch(ctx context.Context, src string) ([]byte, error) {
 	}
 	res, err := s.client.Do(req)
 	if err != nil {
-		return nil, err
+		// Without the link, a redirect's included: it may be a signed one, and
+		// this is logged.
+		var sent *url.Error
+		if errors.As(err, &sent) {
+			err = sent.Err
+		}
+		return nil, fmt.Errorf("fetch picture: %w", err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {

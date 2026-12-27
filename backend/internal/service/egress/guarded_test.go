@@ -463,3 +463,43 @@ func TestASilentDNSLeavesTheProxyItsTime(t *testing.T) {
 		}
 	}
 }
+
+// A proxy that accepts and never answers is let go of within the client's
+// time, not only given up on: the connection and what waits on it are freed.
+func TestASilentProxyIsLetGo(t *testing.T) {
+	for name, lookup := range map[string]func(context.Context, string, string) ([]net.IP, error){
+		"a name it resolves": lookupOf("93.184.216.34"),
+		"one it cannot":      func(context.Context, string, string) ([]net.IP, error) { return nil, errDown },
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			freed := make(chan struct{})
+			go func() {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				_, _ = io.Copy(io.Discard, conn) // until the other side closes
+				close(freed)
+			}()
+			client := guardedClient(&guardedDialer{
+				lookup: lookup, own: noOwn, proxyResolves: true, timeout: 200 * time.Millisecond,
+				dial:  (&net.Dialer{}).DialContext,
+				proxy: func(*http.Request) (*url.URL, error) { return &url.URL{Scheme: "http", Host: l.Addr().String()}, nil },
+			}, 200*time.Millisecond)
+			if _, err := client.Get("https://push.example.com/x"); err == nil {
+				t.Fatal("a proxy that never answers answered")
+			}
+			select {
+			case <-freed:
+			case <-time.After(2 * time.Second):
+				t.Error("the connection to the proxy is still held")
+			}
+		})
+	}
+}

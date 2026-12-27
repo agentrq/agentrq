@@ -155,3 +155,18 @@ func TestAnEndlessOrSlowPictureIsGivenUp(t *testing.T) {
 		t.Errorf("slow: %v after %v", err, time.Since(start))
 	}
 }
+
+type redirecting string
+
+func (to redirecting) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {string(to)}}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+}
+
+// A refused fetch is logged without the link, which may be a signed one.
+func TestARefusedLinkIsNotInTheError(t *testing.T) {
+	s := New(Params{HTTPClient: &http.Client{Transport: redirecting("http://pictures.example.com/a?sig=SENTINEL")}})
+	_, err := s.Mirror(context.Background(), 1, "https://pictures.example.com/me?sig=FIRST", "")
+	if !errors.Is(err, ErrRedirectNotHTTPS) || strings.Contains(err.Error(), "SENTINEL") || strings.Contains(err.Error(), "FIRST") {
+		t.Errorf("the error is %v", err)
+	}
+}

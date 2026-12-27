@@ -59,7 +59,7 @@ func (d *guardedDialer) DialContext(ctx context.Context, network, addr string) (
 	ips, err := d.lookup(lookupCtx, "ip", host)
 	if err != nil {
 		if resolver != nil {
-			return Tunnel(ctx, d.dial, resolver, d.proxyTLS, network, addr)
+			return d.tunnel(ctx, resolver, network, addr)
 		}
 		return nil, err
 	}
@@ -94,6 +94,18 @@ func (d *guardedDialer) DialContext(ctx context.Context, network, addr string) (
 		// Dial the addresses checked, never the name: resolving it again
 		// would reopen the window between the check and the connection.
 		return d.dialFirst(ctx, network, port, ips)
+	}
+	return d.tunnel(ctx, p, network, addr)
+}
+
+// tunnel is Tunnel within the client's time: net/http leaves a dial running
+// after its request has given up, so a proxy that never answers would hold the
+// connection for good.
+func (d *guardedDialer) tunnel(ctx context.Context, p *url.URL, network, addr string) (net.Conn, error) {
+	if d.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d.timeout)
+		defer cancel()
 	}
 	return Tunnel(ctx, d.dial, p, d.proxyTLS, network, addr)
 }
