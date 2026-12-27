@@ -14,7 +14,10 @@ import {
   PERSON_KEYS,
   PERSON_PREFIXES,
   PERSON_SESSION_KEYS,
+  SEEN_KEY,
   SIGNED_IN_KEY,
+  signedInHere,
+  signedInLately,
   UNSENT_PREFIX,
   countUnsent,
   forgetPerson,
@@ -197,6 +200,7 @@ describe('forgetPerson', () => {
       const again = noteSignedIn({ id: 'alice' }, { env })
       localStorage.removeItem(OWNER_KEY)
       localStorage.removeItem(SIGNED_IN_KEY)
+      localStorage.removeItem(SEEN_KEY)
       await again
       expect(localStorage.length).toBe(0)
     })
@@ -626,6 +630,47 @@ describe('personState', () => {
   })
 })
 
+describe('telling that this browser was somebody else\'s', () => {
+  it.each([
+    ['of another person', 'bob', 1],
+    ['of the same person', 'alice', 0],
+    ['of nobody', null, 0],
+  ])('a browser %s', async (_, owner, calls) => {
+    localStorage.clear()
+    if (owner) localStorage.setItem(OWNER_KEY, owner)
+    const onOtherPerson = vi.fn()
+
+    await noteSignedIn({ id: 'alice' }, { env: world().env, onOtherPerson })
+
+    expect(onOtherPerson).toHaveBeenCalledTimes(calls)
+  })
+})
+
+describe('whether somebody is still signed in here', () => {
+  it('is not said of a browser that records nobody', () => {
+    localStorage.clear()
+    expect(signedInHere()).toBe(false)
+    expect(signedInLately()).toBe(false)
+  })
+
+  it('is said for a day of a read, and not past it', async () => {
+    localStorage.clear()
+    const at = Date.now()
+    await noteSignedIn({ id: 'alice' }, { env: world().env })
+    expect(signedInHere()).toBe(true)
+    expect(signedInLately()).toBe(true)
+    vi.spyOn(Date, 'now').mockReturnValue(at + 25 * 60 * 60 * 1000)
+    expect(signedInLately()).toBe(false)
+    vi.restoreAllMocks()
+  })
+
+  it('is not said where storage is refused', () => {
+    const refusing = { getItem: () => { throw new Error('SecurityError') } }
+    expect(signedInHere(refusing)).toBe(false)
+    expect(signedInLately(refusing)).toBe(false)
+  })
+})
+
 // A new key that is in neither list would outlive its person, or be taken from
 // the browser. This names every file that writes to storage, and what it writes.
 describe('every storage key is somebody\'s', () => {
@@ -638,7 +683,7 @@ describe('every storage key is somebody\'s', () => {
     'composables/useCacheRetention.js': ['local_cache_days_w'],
     'composables/useCacheStorage.js': ['local_cache_w'],
     'composables/useCardPins.js': ['agentrq.cardPins.t'],
-    'composables/useForgetPerson.js': ['agentrq:side-panel', OWNER_KEY, SIGNED_IN_KEY],
+    'composables/useForgetPerson.js': ['agentrq:side-panel', OWNER_KEY, SIGNED_IN_KEY, SEEN_KEY],
     'composables/usePano.js': ['agentrq:pano-chat-width', 'agentrq:pano-enlarged'],
     'composables/useQueuedMessages.js': [QUEUED],
     'composables/useSidePanel.js': ['agentrq:side-panel'],
@@ -663,7 +708,7 @@ describe('every storage key is somebody\'s', () => {
 
   it('and every key is the person\'s or the browser\'s', () => {
     // Recorded as whose data this is, and handled by name.
-    const own = [OWNER_KEY, SIGNED_IN_KEY, 'agentrq:side-panel']
+    const own = [OWNER_KEY, SIGNED_IN_KEY, SEEN_KEY, 'agentrq:side-panel']
     const known = (key) => own.includes(key)
       || [...PERSON_KEYS, ...BROWSER_KEYS, ...PERSON_SESSION_KEYS].includes(key)
       || [...PERSON_PREFIXES, ...BROWSER_PREFIXES, UNSENT_PREFIX].some((p) => key.startsWith(p))
