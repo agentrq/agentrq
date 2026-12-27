@@ -43,7 +43,7 @@
         </button>
       </SettingsCategory>
 
-      <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more" :error="refused(key)" announced :beside="typeof fields[key] === 'boolean'">
+      <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :help="words(key).help" :more="words(key).more" :error="refused(key)" :beside="typeof fields[key] === 'boolean'">
         <template #default="f">
           <div v-if="typeof fields[key] === 'boolean'" class="self-start min-h-[42px] pointer-coarse:min-h-11 flex items-center">
             <ToggleSwitch v-if="!byEnv(key)" :id="f.id" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="f.describedBy" :aria-invalid="f.invalid || undefined" />

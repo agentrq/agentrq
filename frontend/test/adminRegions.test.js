@@ -115,7 +115,7 @@ describe('the regions step of the setup', () => {
   })
 
   it('opens the region a save was refused for, and goes to its field', async () => {
-    serve({ list: [US, EU], saves: [[{ error: { message: 'regions.list[1].name: "" is not valid: it must be set' } }, 422], [{ error: { message: 'the config was changed meanwhile' } }, 409]] })
+    serve({ list: [US, EU], saves: [[{ error: { message: 'regions.list[1].name: "" is not valid: it must be set' } }, 422], [{ error: { message: 'the config was changed meanwhile' } }, 409], [{ error: { message: 'regions.list: two of them are the same' } }, 422]] })
     const el = await mount(AdminSetupView)
     await type(q(el, 'config-regions.list.1.name'), '')
     q(el, 'config-regions.list.1.name').dispatchEvent(new Event('change'))
@@ -126,12 +126,21 @@ describe('the regions step of the setup', () => {
     expect(q(el, 'setup-regions-error').textContent).toBe('eu, Name: it must be set.')
     expect(q(el, 'field-error').textContent).toBe('It must be set.')
     expect(document.activeElement).toBe(q(el, 'config-regions.list.1.name'))
+    expect(el.querySelectorAll('[role=alert]'), 'said aloud once').toHaveLength(1)
 
     // One that names no setting marks none.
     await click(q(el, 'setup-save'))
     await giveReason()
     await settle()
     expect(q(el, 'setup-regions-error').textContent).toBe('the config was changed meanwhile')
+    expect(q(el, 'setup-regions-error').getAttribute('role')).toBe('alert')
+    expect(q(el, 'field-error')).toBeNull()
+
+    // Nor one of the whole list, which has no field.
+    await click(q(el, 'setup-save'))
+    await giveReason()
+    await settle()
+    expect(q(el, 'setup-regions-error').textContent).toBe('List: two of them are the same.')
     expect(q(el, 'field-error')).toBeNull()
   })
 
