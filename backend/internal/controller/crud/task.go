@@ -729,12 +729,13 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		})
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 	c.tellClosedCards(ctx, updated)
 
@@ -822,12 +823,13 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	}
 
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 	c.tellClosedCards(ctx, updated)
 
@@ -1180,12 +1182,13 @@ func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, 
 		return entity.Task{}, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 
 	// Fetch latest state with messages
@@ -1467,12 +1470,13 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		return nil, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 	task := modelMapper.FromTaskModelToTaskEntity(updated)
 	if keptChoice {

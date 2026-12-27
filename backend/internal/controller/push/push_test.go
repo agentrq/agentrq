@@ -523,6 +523,39 @@ func TestSendToUser_LogsRefusal(t *testing.T) {
 	}
 }
 
+// An endpoint lets its holder send to the browser: a line about a failed or
+// refused send names its host only.
+func TestSendToUser_LogsNoEndpoint(t *testing.T) {
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer refusing.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+
+	for name, host := range map[string]string{"refused": refusing.URL, "unreachable": gone.URL} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := zlog.Logger
+			zlog.Logger = zerolog.New(&logs)
+			defer func() { zlog.Logger = prev }()
+
+			c, mockRepo := newPushTestController(t)
+			p256dh, auth := newTestSubscriptionKeys(t)
+			mockRepo.EXPECT().
+				ListPushSubscriptionsByUserAndWorkspace(gomock.Any(), int64(7), int64(3)).
+				Return([]model.PushSubscription{{Endpoint: host + "/send/kept-out", P256dh: p256dh, Auth: auth}}, nil)
+
+			c.sendToUser(context.Background(), 7, 3, 0, PushTypeTaskCreate, pushPayload{Title: "hi"})
+
+			out := logs.String()
+			if strings.Contains(out, "kept-out") || !strings.Contains(out, `"endpoint":"`+host+`"`) {
+				t.Errorf("log = %s", out)
+			}
+		})
+	}
+}
+
 // ── processEvent ─────────────────────────────────────────────────────────────
 
 // allTriggers turns on every Event Trigger push follows.
@@ -602,7 +635,19 @@ func TestProcessEvent_TaskUpdate_AgentActor(t *testing.T) {
 		ResourceID:   5,
 		Action:       entity.ActionTaskUpdate,
 		Actor:        entity.ActorAgent,
+
+		StatusChanged: true,
 	})
+}
+
+// An agent's edit of a task is an update that changed no status: gomock fails
+// the test if the subscriptions are listed.
+func TestProcessEvent_TaskUpdate_SameStatus_NoNotification(t *testing.T) {
+	c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
+	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).
+		Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: allTriggers}, nil)
+	mockRepo.EXPECT().SystemGetTask(gomock.Any(), int64(5)).Return(model.Task{ID: 5, Title: "Fix bug"}, nil)
+	c.processEvent(context.Background(), entity.CRUDEvent{WorkspaceID: 10, ResourceType: entity.ResourceTask, ResourceID: 5, Action: entity.ActionTaskUpdate, Actor: entity.ActorAgent})
 }
 
 // A completion raises ActionTaskUpdate as well, which already notifies: the
@@ -863,7 +908,7 @@ func TestProcessEvent_Task_TriggerOff_NoNotification(t *testing.T) {
 			mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).
 				Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: []byte(tc.settings)}, nil)
 			mockRepo.EXPECT().SystemGetTask(gomock.Any(), int64(5)).Return(model.Task{ID: 5, Title: "Fix bug"}, nil)
-			c.processEvent(context.Background(), entity.CRUDEvent{WorkspaceID: 10, ResourceType: entity.ResourceTask, ResourceID: 5, Action: tc.action, Actor: entity.ActorAgent})
+			c.processEvent(context.Background(), entity.CRUDEvent{WorkspaceID: 10, ResourceType: entity.ResourceTask, ResourceID: 5, Action: tc.action, Actor: entity.ActorAgent, StatusChanged: true})
 		})
 	}
 }
