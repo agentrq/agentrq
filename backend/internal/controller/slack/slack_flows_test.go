@@ -1586,6 +1586,7 @@ func TestHandleMCPPermissionTooLate(t *testing.T) {
 		// Allowed as the task closed: the command ran, so it says so.
 		"allowed first":        {map[string]any{"status": "allow", "taskClosed": "rejected", "slack_message_ts": "5.5"}, nil, "✅ Allowed by operator (via Web UI)"},
 		"closed":               {map[string]any{"status": "cancelled", "slack_message_ts": "5.5"}, nil, "🚫 Closed: the agent no longer waits for an answer."},
+		"its task moved":       {map[string]any{"status": "cancelled", "taskClosed": "moved", "slack_message_ts": "5.5"}, nil, "🚫 Stopped: the task was moved."},
 		"card without buttons": {map[string]any{"status": "deny"}, nil, expired},
 		"unreadable":           {nil, errors.New("database unavailable"), expired},
 		"its task deleted":     {nil, nil, taskGone},

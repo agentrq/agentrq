@@ -465,6 +465,9 @@ async function submitEditProtocol() {
     const held = [];
     if (fields.allowAllCommands && !opened.allowAllCommands) held.push('assignee', 'cronSchedule');
     if (fields.assignee !== opened.assignee || fields.cronSchedule !== opened.cronSchedule) held.push('allowAllCommands');
+    // A person's task has no model and no context to clear: one set here is not
+    // dropped without saying whose the task now is.
+    if (fields.choice !== opened.choice || fields.clearContext !== opened.clearContext) held.push('assignee');
     const changed = elsewhere.value.changes(fieldsOf(task), held);
     if (!changed) {
       await nextTick();

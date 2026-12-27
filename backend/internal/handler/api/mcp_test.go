@@ -103,7 +103,8 @@ type fakeWorkspaceServer struct {
 	// elicitErr is RespondToElicitation's answer: nobody waiting, when set.
 	elicitErr error
 	// elicitHeld: the question's turn is on its way to another connection.
-	elicitHeld bool
+	elicitHeld    bool
+	elicitNotHeld error
 	// elicitAction and elicitContent are the answer it was given.
 	elicitAction  string
 	elicitContent map[string]any
@@ -217,8 +218,8 @@ func (f *fakeWorkspaceServer) RespondToElicitation(requestID, action string, con
 	return f.elicitErr
 }
 
-func (f *fakeWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, string, map[string]any) bool {
-	return f.elicitHeld
+func (f *fakeWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, string, map[string]any) (bool, error) {
+	return f.elicitHeld, f.elicitNotHeld
 }
 
 func (f *fakeWorkspaceServer) UpdateArchivedAt(at *time.Time) {

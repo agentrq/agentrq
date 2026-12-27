@@ -30,7 +30,7 @@ func TestRepository_WorkflowWritesOnlyWhatIsThere(t *testing.T) {
 	ctx := context.Background()
 	_, repo := stepSeed(t)
 
-	if _, err := repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 5, UserID: crudOther, WorkflowID: 3}); !errors.Is(err, ErrNotFound) {
+	if _, err := repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 5, UserID: crudOther, WorkflowID: 3}, allow); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a step into another account's workflow: %v", err)
 	}
 	if _, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 99, UserID: crudUser, WorkflowID: 3}, write("Title")); !errors.Is(err, ErrNotFound) {
@@ -38,6 +38,20 @@ func TestRepository_WorkflowWritesOnlyWhatIsThere(t *testing.T) {
 	}
 	if _, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 99}, write("Title")); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an update in a workflow that is gone: %v", err)
+	}
+	// A new step is checked against the others as they stand, and may be
+	// refused.
+	full := errors.New("full")
+	if _, err := repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 5, UserID: crudUser, WorkflowID: 3}, func(steps []model.WorkflowStep) error {
+		if len(steps) != 1 || steps[0].ID != 4 {
+			t.Errorf("checked against %+v", steps)
+		}
+		return full
+	}); !errors.Is(err, full) {
+		t.Errorf("a refused step: %v", err)
+	}
+	if steps, _ := repo.ListWorkflowStepsByWorkflow(ctx, 3, crudUser); len(steps) != 1 {
+		t.Errorf("a refused step left %d steps", len(steps))
 	}
 	got, err := repo.UpdateWorkflowStep(ctx, model.WorkflowStep{ID: 4, UserID: crudUser, WorkflowID: 3, Title: "two"}, write("Title"))
 	if err != nil || got.Title != "two" || got.WorkspaceID != crudWS || !got.AllowAllCommands {
@@ -124,6 +138,9 @@ func TestRepository_WorkflowWrites_StatementFailures(t *testing.T) {
 		})
 	}
 }
+
+// allow refuses no new step.
+func allow([]model.WorkflowStep) error { return nil }
 
 // write names the fields to write, whatever the row holds.
 func write(columns ...string) func(model.WorkflowStep, []model.WorkflowStep) ([]string, error) {

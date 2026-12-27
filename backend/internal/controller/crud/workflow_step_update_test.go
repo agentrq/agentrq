@@ -222,13 +222,34 @@ func TestUpdateWorkflowStepAllowAllNamesItsWorkspace(t *testing.T) {
 	e.repo.EXPECT().UpdateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s model.WorkflowStep, columnsOver stepColumns) (model.WorkflowStep, error) {
 		moved := stored
 		moved.WorkspaceID = 2
-		want := []string{"AllowAllCommands", "WorkspaceID"}
+		want := []string{"AllowAllCommands", "WorkspaceID", "Assignee"}
 		if columns, err := columnsOver(moved, nil); err != nil || !slices.Equal(columns, want) || s.WorkspaceID != 1 {
 			t.Errorf("writes %v of %+v, %v, want %v for workspace 1", columns, s, err, want)
 		}
 		return s, nil
 	})
 	if _, err := e.controller.UpdateWorkflowStep(context.Background(), entity.UpdateWorkflowStepRequest{ID: 7, WorkflowID: 5, UserID: testUserIDStr, AllowAllCommands: &on}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A step handed to a person takes no allow-all along, one turned on since it
+// was read included.
+func TestUpdateWorkflowStepHandedOverTakesNoAllowAll(t *testing.T) {
+	e := newTestController(t)
+	stored := model.WorkflowStep{ID: 7, WorkflowID: 5, UserID: testUserID, EventID: 1, WorkspaceID: 1, Title: "old", Assignee: "agent"}
+	human := "human"
+	e.repo.EXPECT().ListWorkflowStepsByWorkflow(gomock.Any(), int64(5), testUserID).Return([]model.WorkflowStep{stored}, nil)
+	e.repo.EXPECT().UpdateWorkflowStep(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s model.WorkflowStep, columnsOver stepColumns) (model.WorkflowStep, error) {
+		elsewhere := stored
+		elsewhere.AllowAllCommands = true
+		want := []string{"Assignee", "AllowAllCommands"}
+		if columns, err := columnsOver(elsewhere, nil); err != nil || !slices.Equal(columns, want) || s.AllowAllCommands {
+			t.Errorf("writes %v of %+v, %v, want %v with allow-all off", columns, s, err, want)
+		}
+		return s, nil
+	})
+	if _, err := e.controller.UpdateWorkflowStep(context.Background(), entity.UpdateWorkflowStepRequest{ID: 7, WorkflowID: 5, UserID: testUserIDStr, Assignee: &human}); err != nil {
 		t.Fatal(err)
 	}
 }

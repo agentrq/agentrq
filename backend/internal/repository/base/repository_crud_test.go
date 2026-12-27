@@ -638,8 +638,12 @@ func TestRepository_Events_StatementFailures(t *testing.T) {
 			return err
 		}},
 		{"delete workflow", "delete", "workflows", func(r Repository) error { return r.DeleteWorkflow(ctx, 3, crudUser) }},
+		{"create step: steps read", "query", "workflow_steps", func(r Repository) error {
+			_, err := r.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 9, UserID: crudUser, WorkflowID: 3}, allow)
+			return err
+		}},
 		{"create step", "create", "workflow_steps", func(r Repository) error {
-			_, err := r.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 9, UserID: crudUser, WorkflowID: 3})
+			_, err := r.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 9, UserID: crudUser, WorkflowID: 3}, allow)
 			return err
 		}},
 		{"list steps", "query", "workflow_steps", func(r Repository) error {
@@ -734,7 +738,7 @@ func TestRepository_Workflows(t *testing.T) {
 
 	// Steps.
 	for i, id := range []int64{10, 11} {
-		if _, err := repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: id, UserID: crudUser, WorkflowID: 3, EventID: 1, CreatedAt: now.Add(time.Duration(i) * time.Second)}); err != nil {
+		if _, err := repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: id, UserID: crudUser, WorkflowID: 3, EventID: 1, CreatedAt: now.Add(time.Duration(i) * time.Second)}, allow); err != nil {
 			t.Fatalf("CreateWorkflowStep: %v", err)
 		}
 	}
@@ -902,7 +906,7 @@ func TestRepository_ListPageLinks(t *testing.T) {
 		{ID: 30, UserID: crudUser, WorkflowID: 3, EventID: 2, WorkspaceID: crudWS, Title: "first"},
 		{ID: 32, UserID: crudOther, WorkflowID: 4, EventID: 1},
 	} {
-		if _, err := repo.CreateWorkflowStep(ctx, s); err != nil {
+		if _, err := repo.CreateWorkflowStep(ctx, s, allow); err != nil {
 			t.Fatalf("CreateWorkflowStep: %v", err)
 		}
 	}
