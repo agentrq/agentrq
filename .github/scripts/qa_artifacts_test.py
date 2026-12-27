@@ -50,13 +50,13 @@ class QaArtifacts(unittest.TestCase):
     def test_tokens_go_wherever_they_stand(self):
         headers = [{"name": "Cookie", "value": f"theme=dark; at={JWT}"}, {"name": "Authorization", "value": "Basic cm9vdDpyb290"}, {"name": "Accept", "value": "text/html"}]
         self.leave("t", {
-            "0-trace.network": json.dumps({"headers": headers}, separators=(",", ":")),
+            "0-trace.network": json.dumps({"snapshot": {"request": {"headers": headers}}}, separators=(",", ":")),
             "resources/a.json": json.dumps({"webhookSecret": "lin_wh_abcdef", "title": "Login fails"}),
             "resources/b.json": json.dumps({"body": json.dumps({"access_token": "abcdefgh1234"})}),
             "resources/c.txt": f"goto /cb?code=auth-code-1&state=s7a7e-abcdef fill {ROOT} then lin_wh_abcdef",
         })
         self.log.write_text(f"GET /mcp?token=mcpToken99 with {ROOT}\n")
-        self.assertEqual(self.clean(), [])
+        self.assertEqual(self.clean(), ["t"])
         left = self.left("t")
         everything = b"".join(left.values()) + (self.out / "server.log").read_bytes()
         for token in (JWT, "cm9vdDpyb290", "lin_wh_abcdef", "abcdefgh1234", "auth-code-1", "s7a7e-abcdef", "mcpToken99", ROOT):
@@ -125,6 +125,18 @@ class QaArtifacts(unittest.TestCase):
         self.assertEqual(self.clean(), ["at the end", "field", "text"])
         self.assertEqual(sorted(f.name for f in self.out.rglob("*.png")), [])
         self.assertEqual(list(self.left("text")), ["0-trace.trace"])
+
+    def test_a_token_that_came_in_an_answer_costs_the_pictures(self):
+        # The film may show it after the last snapshot of the page.
+        film = {"screencast/1.jpeg": b"\xff\xd8\xff film"}
+        self.leave("code", {"resources/a.json": json.dumps({"code": "7JR8-HYHZ"}), **film})
+        self.leave("own", {"resources/a.json": json.dumps({"rootToken": ROOT}), **film})
+        called = {"_apiRequestRef": "request-context@1", "request": {}, "response": {"content": {"_file": "resources/b.json"}}}
+        self.leave("the test's own call", {"resources/b.json": json.dumps({"token": "mcpToken99"}), "0-trace.network": json.dumps({"snapshot": called}), **film})
+        self.assertEqual(self.clean(), ["code"])
+        self.assertEqual(list(self.left("code")), ["resources/a.json"])
+        for test in ("own", "the test's own call"):
+            self.assertIn("screencast/1.jpeg", self.left(test))
 
     def test_packed_content_is_left_out(self):
         self.leave("t", {"resources/export.gz": b"\x1f\x8b packed", "0-trace.trace": "{}"})
