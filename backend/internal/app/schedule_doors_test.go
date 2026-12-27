@@ -62,12 +62,6 @@ func TestAScheduleWithoutFieldsIsRefusedEverywhere(t *testing.T) {
 			}
 			return got.Error.Message
 		}
-		// An account makes one task a second, refused ones too.
-		waitToCreate := func(creates bool) {
-			if creates {
-				time.Sleep(1100 * time.Millisecond)
-			}
-		}
 		for _, spec := range specs {
 			for _, door := range []struct {
 				name, method, path string
@@ -84,7 +78,6 @@ func TestAScheduleWithoutFieldsIsRefusedEverywhere(t *testing.T) {
 				if spec == "nonsense" && want == noFields {
 					want = "invalid cron schedule: expected exactly 5 fields, found 1: [nonsense]"
 				}
-				waitToCreate(door.path == tasks)
 				if got := message(c.Expect(http.StatusBadRequest, door.method, door.path, door.body)); got != want {
 					t.Errorf("%s, %q: said %q, want %q", door.name, spec, got, want)
 				}
@@ -101,13 +94,11 @@ func TestAScheduleWithoutFieldsIsRefusedEverywhere(t *testing.T) {
 				{core, "events", "createTrigger", map[string]any{"eventId": f.start, "workspaceId": f.workspace, "title": "t", "body": "b", "cronSchedule": spec}},
 				{core, "events", "updateTrigger", map[string]any{"triggerId": trigger, "workspaceId": f.workspace, "title": "t", "body": "b", "cronSchedule": spec}},
 			} {
-				waitToCreate(door.agent == core && door.action == "create")
 				if text, refused := door.agent.tool(door.tool, door.action, door.payload); !refused || !strings.Contains(text, notFive) {
 					t.Errorf("%s %s %s, %q: answered %q (refused: %v), want %q", door.agent.path, door.tool, door.action, spec, text, refused, notFive)
 				}
 			}
 		}
-		waitToCreate(true)
 		if got := message(c.Expect(http.StatusBadRequest, http.MethodPost, tasks, map[string]any{"task": map[string]any{"title": "t", "createdBy": "human", "assignee": "human", "status": "cron"}})); got != "cronSchedule is required for a scheduled task" {
 			t.Errorf("a scheduled task with no schedule: said %q", got)
 		}

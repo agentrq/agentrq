@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 )
 
 // A refused launch answers with its own sentence, at the status the web
@@ -89,5 +90,14 @@ func TestFromWaitingMessageToHTTPResponse(t *testing.T) {
 	want := `{"error":{"message":"wait","code":503}}`
 	if got := string(FromWaitingMessageToHTTPResponse("wait")); got != want {
 		t.Errorf("got %s", got)
+	}
+}
+
+// A refused schedule is 400, with why it was refused.
+func TestFromErrorToStatus_ARefusedSchedule(t *testing.T) {
+	for _, err := range []error{schedule.ValidateCronSyntax("TZ="), schedule.ValidateCronGranularity("* * * * *"), schedule.ErrMissing} {
+		if code, msg := FromErrorToStatus(fmt.Errorf("create: %w", err)); code != http.StatusBadRequest || msg != "create: "+err.Error() {
+			t.Errorf("%v: %d %q, want 400 with its text", err, code, msg)
+		}
 	}
 }

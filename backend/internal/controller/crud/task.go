@@ -75,6 +75,14 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 	if !agenttask.ValidAssignee(req.Task.Assignee) {
 		return nil, entity.ErrInvalidAssignee
 	}
+	if req.Task.Status == "cron" && req.Task.CronSchedule == "" {
+		return nil, schedule.ErrMissing
+	}
+	if req.Task.CronSchedule != "" {
+		if err := validateCronForContext(ctx, req.Task.CronSchedule); err != nil {
+			return nil, err
+		}
+	}
 	userID := monoflake.IDFromBase62(req.UserID).Int64()
 	if c.limiter != nil && !c.limiter.AllowTask(userID) {
 		return nil, entity.ErrRateLimited
@@ -107,15 +115,6 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 	}
 	if !isValidTaskStatus(status) {
 		return nil, fmt.Errorf("%w: %s", entity.ErrInvalidTaskStatus, status)
-	}
-
-	if status == "cron" && req.Task.CronSchedule == "" {
-		return nil, schedule.ErrMissing
-	}
-	if req.Task.CronSchedule != "" {
-		if err := validateCronForContext(ctx, req.Task.CronSchedule); err != nil {
-			return nil, err
-		}
 	}
 
 	if req.Task.ParentID != 0 {

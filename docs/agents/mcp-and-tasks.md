@@ -296,6 +296,9 @@ written since it was due is not made up.
 ## CRUD task controller (`backend/internal/controller/crud/task.go`)
 
 - Cron validation also lives here for the REST API path (same rules).
+- **Only `schedule.Parse` calls the cron library**, which panics on a time zone
+  with no fields (`TZ=`): a second caller ends a request, or the scheduler's
+  whole minute. Every refusal is a `schedule.ErrInvalid`, a 400 with its text.
 - `agenttask.CheckStatusChange` is the one status rule, the web's and the
   agent's: only `notstarted`, `ongoing`, `completed`, `rejected`, `cron` and
   `blocked`, in any case, and a scheduled task stays `cron`. It returns the
