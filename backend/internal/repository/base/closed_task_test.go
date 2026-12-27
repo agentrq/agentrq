@@ -42,7 +42,9 @@ func TestClosingATaskClosesItsWaitingCards(t *testing.T) {
 			{`{"type":"permission_request","requestId":"allowed","status":"allow"}`, false},
 			{`{"type":"permission_request","requestId":"taken","status":"allow","heldForAgent":false}`, false},
 			{`{"type":"permission_request","requestId":"cancelled","status":"cancelled"}`, false},
-			{`{"type":"elicitation_request","requestId":"question","status":"pending"}`, false},
+			{`{"type":"elicitation_request","requestId":"question","status":"pending"}`, true},
+			{`{"type":"elicitation_request","requestId":"answered","status":"accept","heldForAgent":true}`, false},
+			{`{"type":"a2ui","requestId":"a card","status":"pending"}`, false},
 			{``, false},
 		}
 		for n, status := range []string{"rejected", "completed"} {
@@ -90,7 +92,11 @@ func TestClosingATaskClosesItsWaitingCards(t *testing.T) {
 				_ = json.Unmarshal(m.Metadata, &got)
 				_ = json.Unmarshal([]byte(cards[i].metadata), &was)
 				if cards[i].closed {
-					if got["status"] != "deny" || got["taskClosed"] != status || got["requestId"] != was["requestId"] {
+					closedAs := "deny"
+					if was["type"] == "elicitation_request" {
+						closedAs = "cancel"
+					}
+					if got["status"] != closedAs || got["taskClosed"] != status || got["requestId"] != was["requestId"] {
 						t.Errorf("%s: card %v became %v", status, was["requestId"], got)
 					}
 				} else if got["status"] != was["status"] || got["taskClosed"] != nil {
@@ -110,6 +116,42 @@ func TestClosingATaskClosesItsWaitingCards(t *testing.T) {
 			var last model.TaskStateTransition
 			if err := db.Where("task_id = ?", taskID).Order("created_at desc, id desc").Take(&last).Error; err != nil || last.ToState != model.TaskStateFromStatus(status) {
 				t.Errorf("%s: last state %v, %v", status, last.ToState, err)
+			}
+		}
+	})
+}
+
+// A task whose waiting cards can't be closed is not closed either.
+func TestATaskStaysOpenIfItsCardsCantBeClosed(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateTaskTables(t, db)
+		ctx := context.Background()
+		boom := errors.New("boom")
+		var failing string
+		fail := func(kind string) func(*gorm.DB) {
+			return func(tx *gorm.DB) {
+				if failing == kind && tx.Statement.Table == "messages" {
+					_ = tx.AddError(boom)
+				}
+			}
+		}
+		if err := errors.Join(
+			db.Callback().Query().Before("gorm:query").Register("test:fail", fail("read")),
+			db.Callback().Update().Before("gorm:update").Register("test:fail", fail("write")),
+			db.Create(&model.Task{ID: 1, WorkspaceID: 5, UserID: 7, Status: "ongoing"}).Error,
+			db.Create(&model.Message{ID: 1, TaskID: 1, Metadata: datatypes.JSON(`{"type":"permission_request","status":"pending"}`)}).Error,
+		); err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []string{"read", "write"} {
+			failing = kind
+			if _, err := r.UpdateTask(ctx, model.Task{ID: 1, Status: "rejected", UpdatedAt: time.Now()}, "Status"); !errors.Is(err, boom) {
+				t.Errorf("a failed %s: %v", kind, err)
+			}
+			failing = ""
+			var m model.Task
+			if err := db.Take(&m, int64(1)).Error; err != nil || m.Status != "ongoing" {
+				t.Errorf("after a failed %s the task is %s, %v", kind, m.Status, err)
 			}
 		}
 	})

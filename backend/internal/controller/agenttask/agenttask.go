@@ -198,7 +198,7 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 		publish(entity.ActionTaskComplete)
 	}
 	publish(entity.ActionTaskUpdate)
-	// The permission cards this closed: open pages and Slack are told of each.
+	// The waiting cards this closed: open pages and Slack are told of each.
 	for _, id := range updated.ClosedCards {
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 			PubSubID: entity.PubSubTopicCRUD,

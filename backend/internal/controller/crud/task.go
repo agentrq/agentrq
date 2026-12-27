@@ -750,7 +750,7 @@ func stillOpenTask(status string) error {
 	return nil
 }
 
-// tellClosedCards announces the permission cards a write of t closed. Never as
+// tellClosedCards announces the waiting cards a write of t closed. Never as
 // Slack's own change, which it does not repeat there: their buttons are to go.
 func (c *controller) tellClosedCards(ctx context.Context, t model.Task) {
 	for _, id := range t.ClosedCards {

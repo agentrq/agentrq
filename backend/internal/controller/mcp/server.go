@@ -212,6 +212,7 @@ type WorkspaceServer struct {
 	streamTokens      map[string]string // sessionID -> the token its stream presented
 	elicitationsMu    sync.Mutex
 	elicitations      map[string]chan elicitationResponse // requestID -> channel the waiting elicit tool call blocks on
+	questions         map[string]askedQuestion            // where each one's card is, once it has one
 	metadataMu        sync.RWMutex
 	icon              string
 	name              string
@@ -382,6 +383,15 @@ type ElicitParams struct {
 type elicitationResponse struct {
 	Action  string         `json:"action"` // "accept" | "decline" | "cancel"
 	Content map[string]any `json:"content,omitempty"`
+	// Reason is why a question was cancelled with its task: read as a person
+	// who did not answer, the agent would reopen the task to ask again.
+	Reason string `json:"reason,omitempty"`
+}
+
+// cancelledWith is the answer to a question whose task was closed: how is
+// "completed", "rejected" or "deleted".
+func cancelledWith(how string) elicitationResponse {
+	return elicitationResponse{Action: "cancel", Reason: "The task was " + how + ", which cancelled this question. Leave the task as it is and do not ask again."}
 }
 
 // validateElicitRequestedSchema enforces the same restriction MCP's
@@ -1062,11 +1072,14 @@ func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID 
 
 // patchMessage merges metadata into a message's. One that fails leaves its
 // card as it was, and is logged.
-func (ps *WorkspaceServer) patchMessage(ctx context.Context, taskID, msgID int64, metadata map[string]any) {
-	// Not found: the task was deleted, and its card with it.
-	if err := ps.updateMessageMetadata(ctx, taskID, msgID, metadata); err != nil && !errors.Is(err, entity.ErrNotFound) {
+func (ps *WorkspaceServer) patchMessage(ctx context.Context, taskID, msgID int64, metadata map[string]any) error {
+	err := ps.updateMessageMetadata(ctx, taskID, msgID, metadata)
+	// Not a failure: the task was deleted, and its card with it, or closed.
+	var closed *entity.TaskClosedError
+	if err != nil && !errors.Is(err, entity.ErrNotFound) && !errors.As(err, &closed) {
 		zlog.Error().Err(err).Int64("taskID", taskID).Int64("messageID", msgID).Msg("failed to update the message's card")
 	}
+	return err
 }
 
 // closeOutstandingRequests marks a stopped task's approval requests as no
@@ -2103,6 +2116,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	defer func() {
 		ps.elicitationsMu.Lock()
 		delete(ps.elicitations, requestID)
+		delete(ps.questions, requestID)
 		ps.elicitationsMu.Unlock()
 	}()
 
@@ -2122,6 +2136,16 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 		ps.emitA2UI(ctx, entity.ActionA2UIElicit, msgID)
 		ps.emitA2UIComponents(ctx, metadata, msgID)
 	}
+	ps.placeQuestion(requestID, taskID, msgID)
+	// Its task may have closed as the card was posted, or found: that close
+	// found no question waiting here.
+	closed, err := ps.closedWith(ctx, taskID, msgID)
+	if errors.Is(err, entity.ErrNotFound) {
+		closed = ps.closedAtWrite(ctx, taskID, msgID, map[string]any{"status": "pending"})
+	}
+	if closed != "" {
+		return cancelledWith(closed), nil
+	}
 
 	select {
 	case resp := <-ch:
@@ -2136,7 +2160,16 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 			if reaches != nil && !reaches() {
 				metaUpdate[messageMetadataHeld] = true
 			}
-			ps.patchMessage(context.Background(), taskID, msgID, metaUpdate)
+			if closed := ps.closedAtWrite(context.Background(), taskID, msgID, metaUpdate); closed != "" {
+				// Announced again: the page may show the answer as taken.
+				ps.closeQuestion(taskID, msgID, "cancel")
+				return cancelledWith(closed), nil
+			}
+			if resp.Action == "cancel" {
+				if closed, _ := ps.closedWith(context.Background(), taskID, msgID); closed != "" {
+					return cancelledWith(closed), nil
+				}
+			}
 		}
 		return resp, nil
 	case <-time.After(timeout):
@@ -2182,19 +2215,31 @@ func turnMoving(ctx context.Context) bool {
 // status: "cancel", or "accept" when the agent completed it by itself.
 func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
 	if msgID != 0 && ps.updateMessageMetadata != nil {
-		ps.patchMessage(context.Background(), taskID, msgID, map[string]any{"status": status})
+		_ = ps.patchMessage(context.Background(), taskID, msgID, map[string]any{"status": status})
 	}
 }
 
 // RespondToElicitation delivers the human's answer to a still-waiting elicit
 // tool call. Returns an error if the request is unknown (already answered,
-// timed out, or the server restarted since the tool call started).
+// timed out, or the server restarted since the tool call started), or if its
+// task closed it, which cancels it here if that was not heard yet.
 func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, content map[string]any) error {
 	ps.elicitationsMu.Lock()
 	ch, ok := ps.elicitations[requestID]
+	q, placed := ps.questions[requestID]
 	ps.elicitationsMu.Unlock()
 	if !ok {
 		return fmt.Errorf("elicitation request %q not found (expired)", requestID)
+	}
+	if placed && action != "cancel" {
+		closed, err := ps.closedWith(context.Background(), q.taskID, q.cardID)
+		if errors.Is(err, entity.ErrNotFound) {
+			closed = ps.closedAtWrite(context.Background(), q.taskID, q.cardID, map[string]any{}) // deleted, or moved
+		}
+		if closed != "" {
+			_ = ps.RespondToElicitation(requestID, "cancel", nil)
+			return &entity.TaskClosedError{Status: closed}
+		}
 	}
 	select {
 	case ch <- elicitationResponse{Action: action, Content: content}:

@@ -169,7 +169,7 @@ func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *pe
 			ps.markRow(ctx, call.row, "denied")
 		}
 		if ps.updateMessageMetadata != nil {
-			ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "deny", messageMetadataHeld: nil})
+			_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "deny", messageMetadataHeld: nil})
 		}
 		ps.endCall(call, callAnswered)
 		return call.p.RequestID, "deny"
@@ -293,6 +293,12 @@ func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTur
 	}
 	taken := &agentlink.TakenQuestion{MessageID: m.ID, ID: c.RequestID, ExpiresAt: c.ExpiresAt}
 	switch {
+	case c.TaskClosed != "": // whatever was written on the card since
+		if (c.Status != "cancel" || c.Held) && ps.updateMessageMetadata != nil {
+			_ = ps.patchMessage(ctx, t.TaskID, m.ID, map[string]any{"status": "cancel", messageMetadataHeld: nil})
+		}
+		taken.Answer = &agentlink.Answer{Action: "cancel"}
+		return taken
 	case c.Status == "pending" && time.Now().Before(c.ExpiresAt):
 		ps.awaitAnswer(c.RequestID) // an answer from here on waits for AskHuman
 		return taken

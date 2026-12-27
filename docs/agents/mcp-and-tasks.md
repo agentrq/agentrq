@@ -112,7 +112,22 @@ in the same write (`taskClosed` on the card); their requests are refused. An
 allow kept for the agent can still be written after that: read `closedByTask`,
 not the status, before handing one out. A
 request asked after that is still put to the person: a session's task is partly
-a guess, and agents go on working after completing one.
+a guess, and agents go on working after completing one. An answer for a deleted
+task is refused, one deleted by another server included (`settleFromCard`).
+
+**Waiting questions close the same way**, as `cancel` with `taskClosed`, and the
+waiting `elicit` is answered then, with a `reason`: without one an agent takes it
+for a person who did not answer, and reopens the task. The card's write refuses
+an answer after that (`CheckClosedQuestion`); never decide it by a read, which
+can fail. A site tool's approval is such a question, so a late "allow" would run
+the tool.
+A task not found in the workspace may only have moved: its answer still counts
+while the card can be written. A deleted workspace goes through
+`Manager.Delete`, not `Remove`, which would leave its agent waiting.
+
+**A bare rejection over REST tells the agent nothing** (`respondToTask`): a
+stale board's Deny would otherwise start a native agent on the rejected task.
+Not so for a person's task: the agent that gave it waits for the answer.
 
 A POST whose call is still unanswered sends an SSE comment every 25 s. Keep
 it: `elicit` waits up to an hour, and a silent connection is dropped by Bun's

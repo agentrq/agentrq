@@ -498,7 +498,7 @@ func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCal
 		update["slack_user_id"] = call.answer.SlackUserID
 		update["slack_user_name"] = call.answer.SlackUserName
 	}
-	ps.patchMessage(ctx, taskID, cardID, update)
+	_ = ps.patchMessage(ctx, taskID, cardID, update)
 	call.marked = true
 }
 
@@ -566,7 +566,8 @@ func (ps *WorkspaceServer) markRow(ctx context.Context, row int64, status string
 	if ps.updateToolCallStatus == nil {
 		return
 	}
-	if err := ps.updateToolCallStatus(ctx, row, status, ""); err != nil {
+	// Not found: the task was deleted, and its tool calls with it.
+	if err := ps.updateToolCallStatus(ctx, row, status, ""); err != nil && !errors.Is(err, entity.ErrNotFound) {
 		zlog.Error().Err(err).Int64("tool_call_id", row).Str("status", status).Msg("failed to update tool call status")
 	}
 }
@@ -609,16 +610,23 @@ func (ps *WorkspaceServer) allowAlways(ctx context.Context, call *permissionCall
 // settleFromCard reads a call's card for what became of it elsewhere, and
 // reports whether no answer may be given any more: what this server still holds,
 // an answer included, is then out of date. A card that another server answered
-// or closed ends the call. One that closing its task refused has its agent told
-// no, and closed is the status that did it. The caller has the call's lock.
+// or closed ends the call. One that closing its task refused, or whose task was
+// deleted, has its agent told no, and closed says what became of the task. The
+// caller has the call's lock.
 func (ps *WorkspaceServer) settleFromCard(ctx context.Context, call *permissionCall) (closed string, settled bool) {
 	taskID, cardID := ps.cardPlace(call)
 	if call.end != callOpen || cardID == 0 || call.marked {
 		return "", false
 	}
 	t, err := ps.getTask(ctx, taskID)
+	// Not found here is a moved task, whose card can still be written, or one
+	// deleted, perhaps on another server, unheard here.
+	if errors.Is(err, entity.ErrNotFound) && errors.Is(ps.patchMessage(ctx, taskID, cardID, map[string]any{}), entity.ErrNotFound) {
+		ps.refuseCall(ctx, call)
+		return "deleted", true
+	}
 	if err != nil {
-		return "", false // gone, or not readable: what is held here is all there is
+		return "", false // moved, or not readable: what is held here is all there is
 	}
 	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
 	if i < 0 {
@@ -666,7 +674,7 @@ func (ps *WorkspaceServer) closeCall(ctx context.Context, call *permissionCall) 
 		return
 	}
 	if taskID, cardID := ps.cardPlace(call); cardID != 0 && ps.updateMessageMetadata != nil {
-		ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled"})
+		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled"})
 	}
 	if call.row != 0 {
 		ps.markRow(ctx, call.row, "cancelled")
@@ -833,7 +841,7 @@ func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int
 		return o != call && (o.cardID == cardID || o.cardID == 0 && len(o.busy) > 0 && o.p.RequestID == c.RequestID && c.asksFor(o.p))
 	})
 	if c.Status == "pending" && len(again) == 0 {
-		ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
+		_ = ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
 		ps.closeLeftRow(ctx, taskID, cardID)
 	}
 }

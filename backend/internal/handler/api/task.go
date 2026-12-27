@@ -358,17 +358,22 @@ func (h *handler) respondToTask() fiber.Handler {
 			return c.Send(mapper.FromRespondToTaskResponseEntityToHTTPResponse(rs))
 		}
 
-		// Notify LLM of the human's response via MCP channel
-		srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
-		content := fmt.Sprintf("[Response to task %s] action=%s", monoflake.ID(rq.TaskID).String(), rq.Action)
-		if rq.Text != "" {
-			content += ": " + rq.Text
+		// A bare rejection starts no agent on the task it just ended, as one
+		// from Slack starts none. Words or files sent with it are passed on, and
+		// so is the answer to a task an agent gave a person.
+		if rq.Action != "reject" || rq.Text != "" || len(rq.Attachments) > 0 || rs.Task.Assignee == "human" {
+			// Notify LLM of the human's response via MCP channel
+			srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
+			content := fmt.Sprintf("[Response to task %s] action=%s", monoflake.ID(rq.TaskID).String(), rq.Action)
+			if rq.Text != "" {
+				content += ": " + rq.Text
+			}
+			if atts := formatAttachments(rq.Attachments); atts != "" {
+				content += "\n" + atts
+			}
+			content += reopenedNotice(rs.Reopened)
+			srv.SendChannelNotification(ctx, rq.TaskID, content, rq.Attachments...)
 		}
-		if atts := formatAttachments(rq.Attachments); atts != "" {
-			content += "\n" + atts
-		}
-		content += reopenedNotice(rs.Reopened)
-		srv.SendChannelNotification(ctx, rq.TaskID, content, rq.Attachments...)
 
 		// Push SSE event to human subscribers (ack)
 		h.bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
@@ -1194,7 +1199,11 @@ func (h *handler) respondToElicitation() fiber.Handler {
 					Type:    "task.updated",
 					Payload: mapper.FromEntityTaskToView(rs.Task),
 				})
-				return c.Status(http.StatusGone).JSON(fiber.Map{"error": "The agent stopped waiting for this answer, so the question is closed now. The agent must ask again.", "closed": true})
+				why := "The agent stopped waiting for this answer, so the question is closed now. The agent must ask again."
+				if rs.TaskClosed != "" {
+					why = "This question was cancelled because its task was " + rs.TaskClosed + ", so your answer was not used."
+				}
+				return c.Status(http.StatusGone).JSON(fiber.Map{"error": why, "closed": true})
 			}
 			return c.Status(http.StatusGone).JSON(fiber.Map{"error": "This request has expired (the agent stopped waiting, or the server restarted). The agent must ask again."})
 		}

@@ -127,7 +127,7 @@ func (c Controller) EditMessage(ctx context.Context, taskID, messageID int64, ed
 }
 
 // UpdateMessageMetadata merges metadata into what a message's holds, key by
-// key, and announces the change.
+// key, and announces the change. A question its task closed takes no answer.
 func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata any) error {
 	b, err := json.Marshal(metadata)
 	if err != nil {
@@ -138,6 +138,9 @@ func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, mes
 		return fmt.Errorf("message metadata is not an object: %w", err)
 	}
 	m, err := c.Repo.MergeMessageMetadata(ctx, taskID, messageID, func(held map[string]any) error {
+		if err := entity.CheckClosedQuestion(held, update); err != nil {
+			return err
+		}
 		maps.Copy(held, update)
 		return nil
 	})

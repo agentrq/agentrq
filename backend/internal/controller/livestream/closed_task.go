@@ -26,14 +26,18 @@ type RequestRefuser interface {
 	HoldsCard(cardID int64) bool
 	RefuseCardRequest(ctx context.Context, cardID int64, metadata []byte)
 	RefuseTaskRequests(ctx context.Context, taskID int64)
+	Delete(workspaceID int64)
 }
 
 // RefuseClosedTaskRequests tells an agent no when what it waits to be allowed
-// belongs to a task that was completed, rejected or deleted, from wherever.
+// belongs to a task that was completed, rejected or deleted, alone or with its
+// workspace, from wherever.
 func RefuseClosedTaskRequests(ctx context.Context, repo base.Repository, servers RequestRefuser, ev entity.CRUDEvent) {
 	switch {
 	case ev.Action == entity.ActionTaskDelete:
 		servers.RefuseTaskRequests(ctx, ev.ResourceID)
+	case ev.Action == entity.ActionWorkspaceDelete:
+		servers.Delete(ev.WorkspaceID)
 	case ev.Action == entity.ActionMessageUpdate && servers.HoldsCard(ev.ResourceID):
 		refuseCard(ctx, repo, servers, ev.ResourceID)
 	}
