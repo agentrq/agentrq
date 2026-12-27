@@ -248,7 +248,7 @@ func TestFromTaskModelToTaskEntityMovesBucketLinks(t *testing.T) {
 func TestTaskRoundTripKeepsTheRow(t *testing.T) {
 	// Rows of their own, worked out on a read or said by a write: the row has
 	// no column here.
-	own := map[string]bool{"Messages": true, "ToolCalls": true, "ToolCallCount": true, "ClosedCards": true}
+	own := map[string]bool{"Messages": true, "ToolCalls": true, "ToolCallCount": true, "ClosedCards": true, "StatusChanged": true}
 	var want model.Task
 	v := reflect.ValueOf(&want).Elem()
 	for i := range v.NumField() {
