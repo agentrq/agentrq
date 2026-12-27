@@ -162,7 +162,7 @@ type fakeTTY struct {
 	// broken is what every write answers, when set.
 	broken error
 	code   int
-	closed  bool
+	closed bool
 }
 
 func newTTY() *fakeTTY {

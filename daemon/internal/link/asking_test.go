@@ -5,10 +5,10 @@
 package link
 
 import (
-	"io"
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
