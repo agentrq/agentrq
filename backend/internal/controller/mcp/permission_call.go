@@ -129,13 +129,15 @@ func (ps *WorkspaceServer) outstandingCalls(taskID int64) []*permissionCall {
 // says that the call is new: one read from its card was never asked here. older
 // are other calls of the session under p's id: it could not tell their answers
 // from this one's.
-func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.PermissionRequest) (call *permissionCall, ask int, filed bool, older []*permissionCall) {
+// With own, only a call of this same session is taken for it: one whose
+// sender could not be checked must not get another's card.
+func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.PermissionRequest, own bool) (call *permissionCall, ask int, filed bool, older []*permissionCall) {
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
 	for _, c := range ps.calls {
 		switch {
 		case c.p.RequestID != p.RequestID:
-		case call == nil && c.p.SameCall(p) && (taskID == 0 || c.taskID == 0 || c.taskID == taskID):
+		case call == nil && c.p.SameCall(p) && (!own || c.session == session) && (taskID == 0 || c.taskID == 0 || c.taskID == taskID):
 			call = c
 		case c.session == session:
 			c.replacedAt = c.asks
@@ -244,7 +246,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 // fileAndAsk handles one asking; true when the call it asked again was closed
 // meanwhile, and it is a new question now.
 func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, taskID int64, p agentlink.PermissionRequest, client clientIdentity) (anew bool) {
-	call, ask, filed, older := ps.fileCall(sessionID, taskID, p)
+	call, ask, filed, older := ps.fileCall(sessionID, taskID, p, false)
 	asked, anew := ps.askFiled(ctx, call, ask, filed, older, client)
 	if asked {
 		// For a switch to allow-all made on another server meanwhile.

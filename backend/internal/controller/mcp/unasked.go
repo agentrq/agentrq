@@ -9,10 +9,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -74,10 +78,12 @@ func (ps *WorkspaceServer) RefuseUnchecked(ctx context.Context, sessionID string
 	}
 	ctx = context.WithoutCancel(ctx)
 	ps.forgetLastAnswer(sessionID, msg.Params.RequestID)
-	// Under no task: one on its card must be found whatever its task.
-	call, _, filed, older := ps.fileCall(sessionID, 0, msg.Params)
+	// Only its own, on the same task: a sender who cannot be checked is shown
+	// to be nobody else.
+	taskID := cmp.Or(monoflake.IDFromBase62(msg.Params.TaskID).Int64(), ps.lastTaskOf(sessionID))
+	call, _, filed, older := ps.fileCall(sessionID, taskID, msg.Params, true)
 	for _, c := range older {
-		ps.closeCall(ctx, c) // of another command under this id
+		ps.closeCall(ctx, c) // of another command or task under this id
 	}
 	if !filed {
 		call.lock(nil)
@@ -129,32 +135,47 @@ func (ps *WorkspaceServer) dropCheck(taskID int64) {
 	delete(ps.checks, taskID)
 }
 
+// takeCheck takes a task's mark, and says whether it was still there.
+func (ps *WorkspaceServer) takeCheck(taskID int64) bool {
+	ps.checksMu.Lock()
+	defer ps.checksMu.Unlock()
+	if !ps.checks[taskID] {
+		return false
+	}
+	delete(ps.checks, taskID)
+	ps.checked[taskID] = time.Now()
+	return true
+}
+
+// wantedKey carries, on a message's context, whether it is still to be sent,
+// asked as it is queued for its agent.
+type wantedKey struct{}
+
+func stillWanted(ctx context.Context) bool {
+	wanted, ok := ctx.Value(wantedKey{}).(func() bool)
+	return !ok || wanted()
+}
+
 // sendRefusalChecks tells the agent of each marked task, once the task can be
 // read and while it is still an agent's to work on.
 func (ps *WorkspaceServer) sendRefusalChecks(ctx context.Context) {
 	ps.checksMu.Lock()
-	var marked []int64
-	for id := range ps.checks {
-		marked = append(marked, id)
-	}
+	marked := slices.Collect(maps.Keys(ps.checks))
 	ps.checksMu.Unlock()
 	for _, id := range marked {
 		t, err := ps.taskRow(ctx, id)
-		if err != nil && !errors.Is(err, entity.ErrNotFound) || !ps.IsAgentConnected() {
-			continue
-		}
-		// Unlike the hourly check, this one goes to a turn that still looks cut:
-		// one that ended while the database was away could not be marked so.
-		send := err == nil && t.Status == "ongoing" && t.Assignee == "agent"
-		ps.checksMu.Lock()
-		send = send && ps.checks[id] // not stopped meanwhile
-		delete(ps.checks, id)
-		if send {
-			ps.checked[id] = time.Now()
-		}
-		ps.checksMu.Unlock()
-		if send {
-			ps.SendChannelNotification(ctx, id, refusalCheck)
+		switch {
+		case err != nil && !errors.Is(err, entity.ErrNotFound) || !ps.IsAgentConnected():
+		case err != nil || t.Status != "ongoing" || t.Assignee != "agent":
+			ps.dropCheck(id)
+		default:
+			// The mark is taken only as the word is queued for the task's
+			// agent: a Stop made until then drops it, and with no agent there
+			// it stays. Unlike the hourly check, it goes to a turn that still
+			// looks cut: one that ended while the database was away could not
+			// be marked so.
+			wanted := sync.OnceValue(func() bool { return ps.takeCheck(id) })
+			ps.SendChannelNotification(context.WithValue(ctx, wantedKey{}, wanted), id, refusalCheck)
 		}
 	}
 }

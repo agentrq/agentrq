@@ -431,7 +431,7 @@ func TestAnUncheckedRequestSentAgainIsAnswered(t *testing.T) {
 	for name, first := range map[string]func(c *cards){
 		"its refusal is held": func(c *cards) { c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls"))) },
 		"it was never asked": func(c *cards) {
-			call, _, _, _ := c.ps.fileCall("mcp", 42, bash("1", "ls"))
+			call, _, _, _ := c.ps.fileCall("mcp", 42, bash("1", "ls"), false)
 			call.unlock()
 		},
 	} {
@@ -444,6 +444,109 @@ func TestAnUncheckedRequestSentAgainIsAnswered(t *testing.T) {
 			eventually(t, "not answered", func() bool { return log.has(`"behavior":"deny"`) })
 		})
 	}
+}
+
+// A sender who cannot be checked takes over no card of another session, or of
+// its own session on another task: it is refused, and allows nothing.
+func TestAnUncheckedRequestTakesNoOtherCard(t *testing.T) {
+	ctx := context.Background()
+	t.Run("of another session", func(t *testing.T) {
+		c := newCards(t)
+		one := attachLink(c.ps, "one")
+		c.ps.sessionTasks["mcp"] = 42
+		log := loggedSession(t, c.ps, "mcp")
+		t.Cleanup(streamFor(c.ps, "mcp"))
+		c.ask("one", bash("r", "ls"))
+		c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("r", "ls")))
+		eventually(t, "not refused", func() bool { return log.has(`"behavior":"deny"`) })
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); err != nil {
+			t.Fatal(err)
+		}
+		wantSent(t, one, "r=allow")
+		if log.has(`"behavior":"allow"`) {
+			t.Error("the other sender was allowed")
+		}
+	})
+	t.Run("of another task", func(t *testing.T) {
+		c := newCards(t)
+		c.ps.sessionTasks["mcp"] = 42
+		log := loggedSession(t, c.ps, "mcp")
+		t.Cleanup(streamFor(c.ps, "mcp"))
+		c.ask("mcp", bash("r", "ls"))
+		c.ps.sessionTasks["mcp"] = 43
+		c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("r", "ls")))
+		eventually(t, "not refused", func() bool { return log.has(`"behavior":"deny"`) })
+		c.want(t, 42, "cancelled")
+	})
+}
+
+// The word waits for the agent of its task, and a Stop made while it is on its
+// way wins.
+func TestWhenTheWordOfARefusalIsQueued(t *testing.T) {
+	ctx := context.Background()
+	bench := func(t *testing.T) *cards {
+		c := newCards(t)
+		get := c.ps.getTask
+		c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+			task, err := get(ctx, id)
+			task.Assignee = "agent"
+			return task, err
+		}
+		c.ps.checkSoon(42)
+		return c
+	}
+	// stopAsItIsSent stops the task as the word for it is being sent.
+	stopAsItIsSent := func(c *cards) {
+		c.ps.SetAgentSessions(&fakeSessions{}) // with it, sending reads the task
+		get, reads := c.ps.getTask, 0
+		c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+			if reads++; reads == 2 { // the read that routes the word
+				c.ps.StopTask(ctx, id)
+			}
+			return get(ctx, id)
+		}
+		c.ps.sendRefusalChecks(ctx)
+	}
+	t.Run("stopped on its way to a native agent", func(t *testing.T) {
+		c := bench(t)
+		link := attachLink(c.ps, "one")
+		stopAsItIsSent(c)
+		if got := link.delivered(); len(got) != 0 {
+			t.Errorf("told %q", got)
+		}
+	})
+	t.Run("on its way to an MCP agent", func(t *testing.T) {
+		for name, send := range map[string]func(c *cards){
+			"stopped": stopAsItIsSent,
+			"sent":    func(c *cards) { c.ps.sendRefusalChecks(ctx) },
+		} {
+			c := bench(t)
+			_, log := withMCPSession(t, c.ps)
+			send(c)
+			if name == "sent" {
+				eventually(t, "not told", func() bool { return log.has(refusalCheck) })
+				continue
+			}
+			time.Sleep(50 * time.Millisecond)
+			if log.has(refusalCheck) {
+				t.Error("told after the Stop")
+			}
+		}
+	})
+	t.Run("no agent to take it", func(t *testing.T) {
+		c := bench(t)
+		t.Cleanup(streamFor(c.ps, "another")) // connected, but offered nothing
+		c.ps.sendRefusalChecks(ctx)
+		if c.marked() != 1 {
+			t.Fatal("the mark was dropped")
+		}
+		link := attachLink(c.ps, "one")
+		c.ps.sendRefusalChecks(ctx)
+		c.ps.sendRefusalChecks(ctx)
+		if got := link.delivered(); len(got) != 1 || c.marked() != 0 {
+			t.Errorf("told %q, %d marks", got, c.marked())
+		}
+	})
 }
 
 // With its task unread, the word is for the task the session was last on.

@@ -845,7 +845,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	// broadcast below: links are this process's own connections and need no
 	// MCP server to reach. Exactly one, so two native agents never run the
 	// same task (an MCP gateway is still broadcast to, as before).
-	if link := ps.pickLinkFor(taskID, agentID); link != nil {
+	if link := ps.pickLinkFor(taskID, agentID); link != nil && stillWanted(ctx) {
 		link.DeliverTask(ctx, taskID, content, ps.linkAttachments(taskID, attachments)...)
 	}
 
@@ -873,6 +873,9 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 		}
 		if _, streamless := sess.Streamless(); streamless {
 			continue // nothing can be pushed to it
+		}
+		if !stillWanted(ctx) {
+			break
 		}
 		sessionCount++
 		sessID := sess.ID()
@@ -1060,8 +1063,10 @@ func (ps *WorkspaceServer) StopTask(ctx context.Context, taskID int64) StopOutco
 // A turn cut off earlier ends here too, or a stopped task would carry on once
 // its agent is back.
 func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
-	// Last, once the requests are closed: one still being asked may fail meanwhile.
-	defer ps.dropCheck(taskID) // a stopped task's agent is not told to ask again
+	// A stopped task's agent is not told to ask again: not by a mark made
+	// before, nor by one a request still being asked makes meanwhile.
+	ps.dropCheck(taskID)
+	defer ps.dropCheck(taskID)
 	var cut agentlink.CutTurn
 	moving := ps.turnMoves(ctx, taskID)
 	if moving {
