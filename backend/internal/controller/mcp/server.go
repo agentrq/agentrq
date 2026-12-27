@@ -225,6 +225,7 @@ type WorkspaceServer struct {
 	elicitationsMu    sync.Mutex
 	elicitations      map[string]chan elicitationResponse // requestID -> channel the waiting elicit tool call blocks on
 	questions         map[string]askedQuestion            // where each one's card is, once it has one
+	answered          map[string]bool                     // those that took an answer, which may be read already
 	metadataMu        sync.RWMutex
 	icon              string
 	name              string
@@ -406,6 +407,7 @@ type elicitationResponse struct {
 	// Reason is why a question was cancelled with its task: read as a person
 	// who did not answer, the agent would reopen the task to ask again.
 	Reason string `json:"reason,omitempty"`
+	at time.Time // when it was given
 }
 
 // cancelledWith is the answer to a question whose task was closed: how is
@@ -2210,6 +2212,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 		ps.elicitationsMu.Lock()
 		delete(ps.elicitations, requestID)
 		delete(ps.questions, requestID)
+		delete(ps.answered, requestID)
 		ps.elicitationsMu.Unlock()
 	}()
 
@@ -2251,7 +2254,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	select {
 	case resp := <-ch:
 		if msgID != 0 {
-			given := time.Now()
+			given := resp.at
 			// Persist the human's answer alongside the resolved status so the
 			// chat and history views can still show what was actually submitted,
 			// not just that the request was resolved.
@@ -2261,7 +2264,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 			}
 			kept := link != "" && resp.Action != "cancel"
 			if kept && ps.unheardBy(link, requestID) == nil { // given before the question was placed
-				ps.keepAnswer(requestID, question, resp.Action)
+				ps.keepAnswer(requestID, question, resp.Action, resp.at)
 			}
 			if v := ps.unheardBy(link, requestID); kept && v != nil {
 				given = v.at
@@ -2367,21 +2370,44 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 	// Listed before the agent's side takes it, so that a Stop right after it
 	// finds it.
 	var v *unheardVerdict
+	at := time.Now()
 	if q.link != "" && action != "cancel" {
-		v = ps.keepAnswer(requestID, q, action)
+		v = ps.keepAnswer(requestID, q, action, at)
 	}
 	if q.link != "" && action != "cancel" && v == nil {
 		return ErrAnsweredBefore
 	}
-	select {
-	case ch <- elicitationResponse{Action: action, Content: content}:
-	default:
+	if !ps.deliverAnswer(requestID, ch, elicitationResponse{Action: action, Content: content, at: at}) {
 		ps.forgetVerdicts(func(o *unheardVerdict) bool { return o == v })
 		if action != "cancel" {
 			return ErrAnsweredBefore
 		}
 	}
 	return nil
+}
+
+// deliverAnswer hands resp to whoever waits on ch for a question, false for
+// one that took an answer already: read off ch, that one leaves room. A
+// dismissal only needs the room.
+func (ps *WorkspaceServer) deliverAnswer(requestID string, ch chan elicitationResponse, resp elicitationResponse) bool {
+	ps.elicitationsMu.Lock()
+	defer ps.elicitationsMu.Unlock()
+	if resp.Action != "cancel" && ps.answered[requestID] {
+		return false
+	}
+	select {
+	case ch <- resp:
+	default:
+		return false
+	}
+	// One nobody waits on any more has nothing left to take it from.
+	if _, waiting := ps.elicitations[requestID]; waiting && resp.Action != "cancel" {
+		if ps.answered == nil {
+			ps.answered = make(map[string]bool)
+		}
+		ps.answered[requestID] = true
+	}
+	return true
 }
 
 // currentWorkflowRun reports the workflow run the publishing task belongs to,

@@ -194,8 +194,8 @@ func (ps *WorkspaceServer) keepUnheard(v *unheardVerdict) {
 
 // keepAnswer is keepUnheard for a native agent's question, nil for one that was
 // answered before: a second answer must not take the first one's place.
-func (ps *WorkspaceServer) keepAnswer(requestID string, q askedQuestion, action string) *unheardVerdict {
-	v := &unheardVerdict{sessID: q.link, requestID: requestID, taskID: q.taskID, cardID: q.cardID, given: action, at: time.Now(), card: action, held: true, behavior: action, wrote: action}
+func (ps *WorkspaceServer) keepAnswer(requestID string, q askedQuestion, action string, at time.Time) *unheardVerdict {
+	v := &unheardVerdict{sessID: q.link, requestID: requestID, taskID: q.taskID, cardID: q.cardID, given: action, at: at, card: action, held: true, behavior: action, wrote: action}
 	ps.confirmingMu.Lock()
 	defer ps.confirmingMu.Unlock()
 	if slices.ContainsFunc(ps.unheard, func(o *unheardVerdict) bool { return o.sessID == v.sessID && o.requestID == requestID }) {

@@ -321,7 +321,7 @@ func TestAKeptAllowInAnArchivedWorkspaceIsANo(t *testing.T) {
 	})
 	t.Run("the answer to a question", func(t *testing.T) {
 		m := newMoving(t)
-		m.ps.keepAnswer("q", askedQuestion{link: lineID, taskID: 42}, "accept")
+		m.ps.keepAnswer("q", askedQuestion{link: lineID, taskID: 42}, "accept", time.Now())
 		archive(m.ps)
 		if b, ok := m.ps.AnswerNow(ctx, lineID, "q"); !ok || b != "cancel" {
 			t.Errorf("the agent hears %q, %v, want cancel", b, ok)
@@ -492,6 +492,25 @@ func TestAnAllowGivenAgainAfterAnOlderArchive(t *testing.T) {
 	again.Answered = true
 	if _, b := m.ps.TakenRequest(ctx, lineID, m.turn, "s1:c1", again, noWait); b != "allow" {
 		t.Errorf("the agent hears %q, want allow", b)
+	}
+}
+
+// An answer to a question is weighed by when it was given, also one given
+// before the question's waiting began.
+func TestAnAnswerIsStampedAsItIsGiven(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.line()
+	m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","mode":"url","message":"m","url":"u","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`)
+	q := agentlink.Question{Mode: "url", Message: "m", URL: "u", LinkID: lineID}
+	q.Card = m.ps.TakenQuestion(ctx, m.turn, q)
+	if err := m.ps.RespondToElicitation("q1", "accept", nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Millisecond)
+	(&archiving{until: time.Now()}).of(m.ps) // archived and taken out since
+	if a, err := m.ps.AskHuman(ctx, 42, q); err != nil || a.Action != "cancel" {
+		t.Errorf("answered %+v, %v, want cancel", a, err)
 	}
 }
 

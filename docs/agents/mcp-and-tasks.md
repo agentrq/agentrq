@@ -141,7 +141,8 @@ answer on its way to its agent goes by `UnarchivedAt`, not by the state now: one
 given before it is a no. Its `answeredAt` on the card also tells the server its
 own answer when the write was reported as failed (`tried`). Delivered, the time
 moves to `hadAnswerAt`: an answer given again without it reads as older than any
-archive, and is refused.
+archive, and is refused. Stamp an answer as it arrives, not as it is read, and keep
+every unsaved one in `tried`: the card may still say an earlier of them.
 
 **Waiting questions close the same way**, as `cancel` with `taskClosed`, and the
 waiting `elicit` is answered then, with a `reason`: without one an agent takes it

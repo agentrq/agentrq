@@ -296,3 +296,14 @@ func TestPermissionBlocksShowTheInput(t *testing.T) {
 		})
 	}
 }
+
+// A click whose answer could not be saved keeps its buttons, also when the card
+// reads as answered until it is put back.
+func TestRefusedBlocksOfAnAnswerStoredButReportedAsFailed(t *testing.T) {
+	f := newFlowFixture(t)
+	f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return([]model.Message{{ID: 5, Metadata: []byte(`{"type":"permission_request","toolName":"Bash","status":"allow"}`)}}, nil)
+	blocks := f.controller().refusedBlocks(context.Background(), entity.PermissionVerdict{TaskID: 9, CardID: 5}, "2.2", 42, entity.ErrAnswerNotSaved)
+	if said, _ := json.Marshal(blocks); !strings.Contains(string(said), `"type":"actions"`) {
+		t.Errorf("says %s", said)
+	}
+}

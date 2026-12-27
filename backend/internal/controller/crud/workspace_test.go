@@ -305,15 +305,16 @@ func TestUnarchiveWorkspace_Success(t *testing.T) {
 			ws := activeWorkspace()
 			ws.ArchivedAt = archived
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil)
-			e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, w model.Workspace, columns ...string) (model.Workspace, error) {
-				if w.ArchivedAt != nil || !slices.Contains(columns, "ArchivedAt") {
-					t.Errorf("still archived at %v, writes %v", w.ArchivedAt, columns)
-				}
-				if said := slices.Contains(columns, "UnarchivedAt") && w.UnarchivedAt != nil && !w.UnarchivedAt.Before(now); said != (archived != nil) {
-					t.Errorf("taken out at %v, writes %v", w.UnarchivedAt, columns)
-				}
-				return w, nil
-			})
+			// One that was not archived is written nothing: an archive made
+			// since it was read stays.
+			if archived != nil {
+				e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, w model.Workspace, columns ...string) (model.Workspace, error) {
+					if w.ArchivedAt != nil || w.UnarchivedAt == nil || w.UnarchivedAt.Before(now) || !slices.Equal(columns, []string{"ArchivedAt", "UnarchivedAt"}) {
+						t.Errorf("still archived at %v, taken out at %v, writes %v", w.ArchivedAt, w.UnarchivedAt, columns)
+					}
+					return w, nil
+				})
+			}
 			if err := e.controller.UnarchiveWorkspace(context.Background(), entity.UnarchiveWorkspaceRequest{ID: 1, UserID: testUserIDStr}); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}

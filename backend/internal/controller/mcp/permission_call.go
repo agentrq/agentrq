@@ -41,9 +41,10 @@ type permissionCall struct {
 	// a call without a card, whose close says so.
 	closings   int
 	answeredAt time.Time // when answer was given
-	// tried is the answeredAt of an answer its card may say although nobody has
-	// it: the write was reported as failed, or could not be taken back.
-	tried time.Time
+	// tried is the answeredAt of each answer its card may say although nobody
+	// has it: the write was reported as failed, or could not be taken back.
+	// More than one, as the card may still say an earlier of them.
+	tried []time.Time
 	// unsaved says that its allow could not be written on its card: it did not
 	// go out.
 	unsaved bool
@@ -708,7 +709,7 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 		return lost, true
 	}
 	update := map[string]any{"status": call.answer.Behavior}
-	if call.marked || !call.tried.IsZero() { // with an answer before this one
+	if call.marked || len(call.tried) > 0 { // with an answer before this one
 		maps.Copy(update, byNobody)
 	}
 	if !call.answeredAt.IsZero() {
@@ -736,7 +737,7 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 	var closed *entity.TaskClosedError
 	switch {
 	case err == nil:
-		call.marked, call.tried = true, time.Time{}
+		call.marked, call.tried = true, nil
 		return lost, true
 	case !allows:
 		return lost, true // a no needs nobody's leave
@@ -745,11 +746,17 @@ func (ps *WorkspaceServer) sayAnswer(ctx context.Context, call *permissionCall, 
 	case errors.Is(err, entity.ErrNotFound):
 		lost = "deleted"
 	default:
-		call.unsaved, call.tried = true, call.answeredAt
+		call.unsaved, call.tried = true, append(call.tried, call.answeredAt)
 		return "", false
 	}
 	call.answer, call.stopped = entity.PermissionVerdict{Behavior: "deny"}, lost == taskMovedAway
 	return lost, true
+}
+
+// unsavedAnswer is whether a card that says an answer given at at says one that
+// nobody has.
+func (c *permissionCall) unsavedAnswer(at time.Time) bool {
+	return slices.ContainsFunc(c.tried, at.Equal)
 }
 
 // byNobody takes who answered off a card.
@@ -762,7 +769,7 @@ func (ps *WorkspaceServer) takeBack(ctx context.Context, call *permissionCall) {
 	}
 	call.marked = false
 	if !ps.waitsAgain(ctx, call) {
-		call.tried = call.answeredAt
+		call.tried = append(call.tried, call.answeredAt)
 		ps.takeBackLater(call)
 	}
 }
@@ -780,11 +787,10 @@ func (ps *WorkspaceServer) waitsAgain(ctx context.Context, call *permissionCall)
 // reached, if it says the answer tried: else nobody can press its buttons, and
 // its agent waits. An answer given meanwhile ends it.
 func (ps *WorkspaceServer) takeBackLater(call *permissionCall) {
-	tried := call.tried
 	ps.tryAgain("mcp: taking an answer back", func() bool {
 		call.lock(nil)
 		defer call.unlock()
-		if call.end != callOpen || !call.tried.Equal(tried) {
+		if call.end != callOpen || len(call.tried) == 0 {
 			return true
 		}
 		taskID, cardID := ps.cardPlace(call)
@@ -793,10 +799,10 @@ func (ps *WorkspaceServer) takeBackLater(call *permissionCall) {
 			return false
 		}
 		i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
-		if i >= 0 && cardOf(t.Messages[i]).AnsweredAt.Equal(tried) && !ps.waitsAgain(context.Background(), call) {
+		if i >= 0 && call.unsavedAnswer(cardOf(t.Messages[i]).AnsweredAt) && !ps.waitsAgain(context.Background(), call) {
 			return false
 		}
-		call.tried = time.Time{}
+		call.tried = nil
 		return true
 	})
 }
@@ -872,7 +878,7 @@ func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall,
 	err := ps.giveAnswer(ctx, call)
 	if errors.Is(err, errAnswerNotSaved) {
 		call.answer = entity.PermissionVerdict{} // the person may answer again
-		if !call.tried.IsZero() {
+		if len(call.tried) > 0 {
 			ps.takeBackLater(call)
 		}
 		if call.row != 0 {
@@ -970,7 +976,7 @@ func (ps *WorkspaceServer) settleFromCard(ctx context.Context, call *permissionC
 		ps.refuseCall(ctx, call)
 		return c.TaskClosed, true
 	}
-	if c.Status == "" || c.Status == "pending" || !call.tried.IsZero() && c.AnsweredAt.Equal(call.tried) {
+	if c.Status == "" || c.Status == "pending" || call.unsavedAnswer(c.AnsweredAt) {
 		return "", false // waiting, or with an answer from here that nobody has
 	}
 	ps.endCall(call, callClosed)

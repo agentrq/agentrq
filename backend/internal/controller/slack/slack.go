@@ -1069,7 +1069,10 @@ func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdi
 		note = "⚠️ Failed: " + refusal.Error()
 	}
 	cardID, card := c.buttonCard(ctx, v, ts)
-	if card["status"] == "pending" {
+	// So does one that reads as answered by an answer that could not be saved:
+	// it is put back to waiting.
+	unsaved := errors.Is(verdictErr, entity.ErrAnswerNotSaved) && card != nil && card["taskClosed"] == nil
+	if card["status"] == "pending" || unsaved {
 		if expired {
 			note = "⚠️ Your answer was not used: the agent is not connected right now. Try again once it is back."
 		}
