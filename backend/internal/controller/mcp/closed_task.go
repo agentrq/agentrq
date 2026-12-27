@@ -57,6 +57,17 @@ func (ps *WorkspaceServer) closedWith(ctx context.Context, taskID, cardID int64)
 	return cardOf(t.Messages[i]).TaskClosed, nil
 }
 
+// endQuestion answers a waiting question "cancel", saying how its task ended.
+func (ps *WorkspaceServer) endQuestion(requestID, how string) {
+	ps.elicitationsMu.Lock()
+	ch := ps.elicitations[requestID]
+	ps.elicitationsMu.Unlock()
+	select {
+	case ch <- cancelledWith(how):
+	default: // answered or given up meanwhile
+	}
+}
+
 // closedAtWrite writes update to a question's card and returns how its task
 // ended, or "". The write tells, not a read: a moved task is not found in this
 // workspace, but its card can be written. One that failed is read after all,
