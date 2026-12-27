@@ -279,7 +279,7 @@ type CreateTaskParams struct {
 	Body         string            `json:"body" jsonschema:"Detailed description of the task or action needed"`
 	Assignee     string            `json:"assignee,omitempty" jsonschema:"Who should complete the task: 'human' or 'agent'. Default is 'agent'."`
 	Attachments  []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments: {id, filename, mimeType, data (base64) or textContent (plain text)}. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-ws@latest task create <title> --body @brief.md --attach a.png. A call is at most 4 MiB, base64 included."`
-	CronSchedule string            `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule (5-field format: minute hour dom month dow). For RECURRING tasks (dom and month use wildcards) the minimum granularity is hourly — the minute field must be a single integer 0-59, not a wildcard or step (e.g. '30 * * * *'). For ONE-TIME tasks (fixed dom and month, e.g. '30 14 25 4 *') any fixed minute value 0-59 is accepted, enabling minute-level precision."`
+	CronSchedule string            `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule (5-field format: minute hour dom month dow) in UTC, at most hourly: the minute is a single integer 0-59. It runs ONCE only when hour, day of month and month are single values too and day of week is '*' (e.g. '30 14 25 4 *'); every other schedule REPEATS (e.g. '30 * * * *' hourly, '0 9 1 */3 *' every quarter)."`
 	EventID      string            `json:"eventId,omitempty" jsonschema:"Optional event ID (base62) — when this task completes the named event is published automatically."`
 	// ClearContext is unlisted: workspaces start tasks on a clean slate by
 	// default, and older agents still send it.
@@ -705,6 +705,21 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 
 		sessID := r.Header.Get("Mcp-Session-Id")
 
+		// A removed server's push streams end with it: nothing is sent on one
+		// again, and its agent reconnects to the server built in its place.
+		if r.Method == http.MethodGet && ps.done != nil {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			recovery.Go("ending a removed server's push stream", func() {
+				select {
+				case <-ps.done:
+					cancel()
+				case <-ctx.Done():
+				}
+			})
+			r = r.WithContext(ctx)
+		}
+
 		// Track agent connection status
 		isSSE := r.Header.Get("Accept") == "text/event-stream"
 		if isSSE {
@@ -714,15 +729,17 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 			// snapshot is still worth serving.
 			ps.addStreamingSession(sessID)
 			ps.setStreamToken(sessID, bearerToken(r))
-			ps.refreshConnected()
-			if count == 1 {
-				ps.emitTelemetry(r.Context(), ActionMCPConnect, "connect", clientIdentityFromHTTPRequest(r))
-			}
+			// Before anything that can panic, as a refused id does: the
+			// count would otherwise never come back down.
 			defer func() {
 				ps.removeStreamingSession(sessID)
 				ps.agentConnections.Add(-1)
 				ps.refreshConnected()
 			}()
+			ps.refreshConnected()
+			if count == 1 {
+				ps.emitTelemetry(r.Context(), ActionMCPConnect, "connect", clientIdentityFromHTTPRequest(r))
+			}
 		}
 
 		zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("session_id", svclog.Mark(sessID)).Bool("sse", isSSE).Msg("MCP request")

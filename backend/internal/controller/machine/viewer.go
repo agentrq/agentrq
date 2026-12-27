@@ -158,23 +158,15 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The audit record is the attach, and only the attach.
-	//
-	// Keystrokes are what somebody types into a shell: credentials, tokens,
-	// the contents of files. Recording them would build the most sensitive log
-	// in the system to answer a question nobody asked. That a person opened
-	// this session, and when they left, is the fact worth keeping.
-	audit.RequestSuccess(r, audit.MachineTerminalAttach, audit.ActorUser, audit.RequestSourceAPI).
-		Str("user_id", monoflake.ID(at.UserID).String()).
-		Uint64("session_id", sessionID).
-		Str("machine_id", monoflake.ID(at.MachineID).String()).
-		Msg("terminal attached")
-	if h.OnAttach != nil {
-		h.OnAttach(r, sessionID, at)
-	}
+	// Deferred before anything that can panic, as a refused id does: the
+	// relay must not keep a viewer whose handler is gone.
+	reported := false
 	defer func() {
 		h.Relay.Detach(sessionID, conn)
 		_ = conn.Close()
+		if !reported {
+			return
+		}
 		audit.RequestSuccess(r, audit.MachineTerminalDetach, audit.ActorUser, audit.RequestSourceAPI).
 			Str("user_id", monoflake.ID(at.UserID).String()).
 			Uint64("session_id", sessionID).
@@ -187,6 +179,22 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.OnDetach(r, sessionID, at)
 		}
 	}()
+
+	// The audit record is the attach, and only the attach.
+	//
+	// Keystrokes are what somebody types into a shell: credentials, tokens,
+	// the contents of files. Recording them would build the most sensitive log
+	// in the system to answer a question nobody asked. That a person opened
+	// this session, and when they left, is the fact worth keeping.
+	audit.RequestSuccess(r, audit.MachineTerminalAttach, audit.ActorUser, audit.RequestSourceAPI).
+		Str("user_id", monoflake.ID(at.UserID).String()).
+		Uint64("session_id", sessionID).
+		Str("machine_id", monoflake.ID(at.MachineID).String()).
+		Msg("terminal attached")
+	reported = true
+	if h.OnAttach != nil {
+		h.OnAttach(r, sessionID, at)
+	}
 
 	ws.SetReadLimit(maxFrame)
 	_ = ws.SetReadDeadline(time.Now().Add(pongWait))

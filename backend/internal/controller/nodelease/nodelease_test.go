@@ -21,12 +21,13 @@ const errDown err = "connection refused"
 
 func ptr(n int64) *int64 { return &n }
 
-// fakeClock is a clock a test moves: the monotonic and the wall clock
-// apart, as a suspended machine or a stepped clock moves them.
+// fakeClock is a clock a test moves: each of the three apart, as a
+// suspended machine or a stepped clock moves them.
 type fakeClock struct {
 	mu   sync.Mutex
 	mono time.Duration
 	wall time.Time
+	boot time.Duration
 }
 
 func newFakeClock() *fakeClock {
@@ -37,17 +38,25 @@ func (c *fakeClock) clock() Clock {
 	return Clock{
 		Mono: func() time.Duration { c.mu.Lock(); defer c.mu.Unlock(); return c.mono },
 		Wall: func() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.wall },
+		Boot: func() time.Duration { c.mu.Lock(); defer c.mu.Unlock(); return c.boot },
 	}
 }
 
-// advance moves both clocks by d.
-func (c *fakeClock) advance(d time.Duration) { c.move(d, d) }
+// advance moves every clock by d.
+func (c *fakeClock) advance(d time.Duration) { c.move(d, d); c.suspend(d) }
 
 func (c *fakeClock) move(mono, wall time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.mono += mono
 	c.wall = c.wall.Add(wall)
+}
+
+// suspend moves the clock since boot alone.
+func (c *fakeClock) suspend(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.boot += d
 }
 
 // fakeRepo answers renewals and releases with renewed or err, and claims
@@ -59,6 +68,13 @@ type fakeRepo struct {
 	claimErr error
 	tx       leaserepo.Tx
 	calls    int
+}
+
+// set changes what renewals answer from now on.
+func (r *fakeRepo) set(renewed bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.renewed, r.err = renewed, err
 }
 
 func (r *fakeRepo) count() int {
@@ -189,7 +205,7 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 // failed renewals in between.
 func TestDefaultTimings(t *testing.T) {
 	d := DefaultTimings
-	if d.TTL != 30*time.Second || d.Renew != 3*time.Second || d.Margin != 5*time.Second || d.Quarantine != 10*time.Minute {
+	if d.TTL != 30*time.Second || d.Renew != 3*time.Second || d.Margin != 5*time.Second || d.GiveUp != 10*time.Minute || d.Quarantine != 10*time.Minute {
 		t.Fatalf("timings = %+v", d)
 	}
 	if tries := (d.TTL - d.Margin) / d.Renew; tries < 5 {
@@ -202,8 +218,16 @@ func TestDefaultTimings(t *testing.T) {
 func TestNewDefaults(t *testing.T) {
 	a := New(Params{Holder: "h"}).(*lease)
 	b := New(Params{Holder: "h"}).(*lease)
-	if a.t != DefaultTimings || a.clock.Mono == nil || a.clock.Wall == nil || a.exit == nil {
+	if a.t != DefaultTimings || a.clock.Mono == nil || a.clock.Wall == nil || a.clock.Boot == nil || a.exit == nil {
 		t.Errorf("lease = %+v", a)
+	}
+	// A give-up left out is the default's, and a clock with no boot reading
+	// runs on the other two.
+	c := newFakeClock().clock()
+	c.Boot = nil
+	l := New(Params{Holder: "h", Timings: Timings{TTL: time.Minute}, Clock: c}).(*lease)
+	if l.t.GiveUp != DefaultTimings.GiveUp || l.t.TTL != time.Minute || l.clock.Boot() != 0 {
+		t.Errorf("timings = %+v, boot %v", l.t, l.clock.Boot())
 	}
 	if a.token == "" || a.token == b.token {
 		t.Errorf("tokens %q, %q", a.token, b.token)
@@ -292,16 +316,17 @@ func TestSystemClock(t *testing.T) {
 	}
 }
 
-// Renewals that fail are counted and retried until the deadline, then the
-// process exits; before it the instance mints as ever.
-func TestRenewalsFailingUntilTheDeadlineExit(t *testing.T) {
+// Renewals that fail are counted and retried. At the deadline the lease
+// lapses: no id is minted and the process stays. After GiveUp without one
+// that landed, it exits.
+func TestRenewalsFailingLapseThenExit(t *testing.T) {
 	c := newFakeClock()
 	l, rec := heldLease(t, &fakeRepo{err: errDown}, c)
 	ctx := context.Background()
 	for range 8 {
 		c.advance(3 * time.Second)
-		if !l.renew(ctx) {
-			t.Fatalf("stopped at %s, before the deadline", c.mono)
+		if !l.renew(ctx) || l.Lapsed() {
+			t.Fatalf("stopped or lapsed at %s, before the deadline", c.mono)
 		}
 		_ = l.NextID()
 	}
@@ -309,14 +334,65 @@ func TestRenewalsFailingUntilTheDeadlineExit(t *testing.T) {
 		t.Fatalf("%d failures, exits %v", got, rec.got())
 	}
 	c.advance(time.Second) // 25 s since the claim was sent
+	if !l.Lapsed() || !refuses(l) {
+		t.Error("holding at the deadline")
+	}
+	for range 2 {
+		if !l.renew(ctx) {
+			t.Fatal("stopped at the deadline")
+		}
+	}
+	c.advance(10*time.Minute - 25*time.Second - time.Millisecond)
+	if !l.renew(ctx) || len(rec.got()) != 0 {
+		t.Fatalf("gave up before 10 minutes: exits %v", rec.got())
+	}
+	c.advance(time.Millisecond)
 	if l.renew(ctx) {
-		t.Fatal("renewing past the deadline")
+		t.Fatal("renewing after giving up")
 	}
 	if got := rec.got(); len(got) != 1 || got[0] != 1 {
 		t.Errorf("exits = %v, want [1]", got)
 	}
-	if !refuses(l) {
-		t.Error("NextID minted past the deadline")
+}
+
+// A renewal that lands after a lapse, however long, ends it: the token shows
+// nobody had the number meanwhile, so the instance mints again.
+func TestALapsedLeaseIsHeldAgain(t *testing.T) {
+	for _, gap := range []time.Duration{time.Minute, time.Hour} {
+		c := newFakeClock()
+		repo := &fakeRepo{err: errDown}
+		l, rec := heldLease(t, repo, c)
+		c.advance(30 * time.Second)
+		if !l.renew(context.Background()) || !l.Lapsed() {
+			t.Fatal("not lapsed")
+		}
+		c.advance(gap)
+		repo.set(true, nil)
+		if !l.renew(context.Background()) || l.Lapsed() || refuses(l) || l.saidLapsed {
+			t.Errorf("%s: still lapsed", gap)
+		}
+		if len(rec.got()) != 0 {
+			t.Errorf("%s: exits %v", gap, rec.got())
+		}
+	}
+}
+
+// A number taken during the lapse ends the process at the next renewal the
+// database answers.
+func TestANumberTakenDuringALapseExits(t *testing.T) {
+	c := newFakeClock()
+	repo := &fakeRepo{err: errDown}
+	l, rec := heldLease(t, repo, c)
+	c.advance(time.Minute)
+	if !l.renew(context.Background()) {
+		t.Fatal("stopped while lapsed")
+	}
+	repo.set(false, nil)
+	if l.renew(context.Background()) {
+		t.Fatal("went on with a lost lease")
+	}
+	if got := rec.got(); len(got) != 1 || got[0] != 1 {
+		t.Errorf("exits = %v, want [1]", got)
 	}
 }
 
@@ -343,9 +419,9 @@ func TestARenewalMovesTheDeadline(t *testing.T) {
 }
 
 // A process that was frozen, its machine suspended, wakes with the
-// monotonic clock barely moved: the wall clock still tells it the deadline
-// passed, and it mints nothing. A wall clock stepped back is caught by the
-// monotonic one.
+// monotonic clock barely moved: the wall clock, or the one since boot, still
+// tells it the deadline passed, and it mints nothing. A wall clock stepped
+// back is caught by the monotonic one.
 func TestAFrozenProcessWakingPastTheDeadlineMintsNothing(t *testing.T) {
 	c := newFakeClock()
 	l, _ := heldLease(t, &fakeRepo{err: errDown}, c)
@@ -359,6 +435,14 @@ func TestAFrozenProcessWakingPastTheDeadlineMintsNothing(t *testing.T) {
 	c.move(26*time.Second, -time.Hour)
 	if !refuses(l) {
 		t.Error("minted with the monotonic clock past the deadline")
+	}
+
+	// Suspended, then resumed with the wall clock not yet set.
+	c = newFakeClock()
+	l, _ = heldLease(t, &fakeRepo{err: errDown}, c)
+	c.suspend(26 * time.Second)
+	if !refuses(l) || !l.Lapsed() {
+		t.Error("minted with the clock since boot past the deadline")
 	}
 }
 
@@ -432,6 +516,11 @@ func TestTheLoopRenewsUntilRelease(t *testing.T) {
 	}
 	if !refuses(l) {
 		t.Error("minted after release")
+	}
+	// Released, it is not lapsed: shutdown's own statements still run.
+	c.advance(time.Hour)
+	if l.Lapsed() {
+		t.Error("a released lease lapsed")
 	}
 
 	l, _ = heldLease(t, &fakeRepo{err: errDown}, c)

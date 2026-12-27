@@ -257,9 +257,11 @@ func TestPublish(t *testing.T) {
 		b, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1})
 		require.NoError(t, err)
 
+		// With no id to be had, as under a lapsed node lease.
+		s.idgen = nil
 		res, err := s.Publish(ctx, PublishRequest{PubSubID: 1, Event: "hello"})
 		require.NoError(t, err)
-		assert.NotZero(t, res.ID)
+		assert.NotNil(t, res)
 
 		var wg sync.WaitGroup
 		for _, ch := range []chan any{a.Events, b.Events} {

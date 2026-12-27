@@ -22,9 +22,9 @@ type (
 		Event    any
 	}
 
-	PublishResponse struct {
-		ID int64
-	}
+	// PublishResponse makes no id: publishing must work while the node
+	// lease is lapsed, when none is minted.
+	PublishResponse struct{}
 
 	SubscribeRequest struct {
 		PubSubID int64

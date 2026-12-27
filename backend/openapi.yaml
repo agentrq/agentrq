@@ -2069,6 +2069,7 @@ paths:
                               status: { type: string }
                               assignee: { type: string }
                               cronSchedule: { type: string }
+                              missedAt: { type: string, format: date-time }
                               createdAt: { type: string, format: date-time }
                               updatedAt: { type: string, format: date-time }
 
@@ -2094,9 +2095,13 @@ paths:
       tags: [Tasks]
       summary: Create a task
       description: |
-        A `cronSchedule` makes the task recurring and sets its status to `cron`.
-        The minute field must be a single fixed integer: granularity below
-        hourly is rejected.
+        A `cronSchedule` makes the task a schedule and sets its status to `cron`.
+        It runs once when it names one minute of one date: a single minute,
+        hour, day and month with `*` as the day of the week, such as
+        `0 9 1 1 *`. Any other schedule repeats. When no server ran at its
+        minute, a one-time task still starts up to 24 hours late, and a
+        repeating one makes one run for all it missed if its next run is more
+        than an hour away.
 
         `title` may be left out, and the task is then called `Untitled`.
 
@@ -4190,6 +4195,7 @@ components:
               createdBy: { type: string }
               assignee: { type: string }
               cronSchedule: { type: string }
+              missedAt: { type: string, format: date-time }
               createdAt: { type: string, format: date-time }
               updatedAt: { type: string, format: date-time }
               messages:
@@ -4575,9 +4581,15 @@ components:
         cronSchedule:
           type: string
           description: |
-            Cron expression. Granularity below hourly is rejected: the minute
+            Cron expression, read in UTC. Granularity below hourly is rejected: the minute
             field must be a single fixed integer, not a wildcard, step, range
             or comma-list.
+        missedAt:
+          type: string
+          format: date-time
+          description: |
+            Set on a one-time task in `cron` that was due more than 24 hours
+            ago and never started, because no server ran then. It stays unstarted.
         parentId: { type: string }
         sortOrder: { type: number, format: double }
         allowAllCommands: { type: boolean }

@@ -17,6 +17,11 @@ import (
 // lead tries the members lock, and holding it publishes and cleans up. Any
 // error lets go of the lock: the session is dropped, and the lock with it.
 func (ms *membership) lead(ctx context.Context) {
+	if ms.isSilent() {
+		// Another instance publishes the list meanwhile.
+		ms.dropLock(nil)
+		return
+	}
 	if ms.lock == nil && !ms.acquire(ctx) {
 		return
 	}

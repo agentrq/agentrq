@@ -22,7 +22,7 @@ var (
 
 // Cluster mode's liveness has pools of its own, beside the server's: waiting
 // behind requests, a beat fences the instance after 3 s and a node lease
-// renewal stops the process after 25 s.
+// renewal lapses the lease after 25 s.
 const (
 	// clusterBeatConns is the heartbeat's: nothing else takes it, so the
 	// reads of the live list cannot keep a beat waiting on a slow database.

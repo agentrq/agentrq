@@ -8,7 +8,7 @@ log) to a folder that anyone may read, without the tokens in it.
     python3 qa_artifacts.py <test-results> <server.log> <out>
 
 A token is known by its name or its form: add a new kind to FORMS. A picture
-cannot be searched, so a test whose page showed a token loses its pictures.
+cannot be searched, so a test whose page got or showed a token loses its pictures.
 """
 
 import io
@@ -149,6 +149,17 @@ def texts(node):
             yield from texts(child)
 
 
+def gets(trace, own):
+    """Whether a page got or sent a token other than the run's own: the film may show it between two
+    snapshots of the page. What the test asks for by itself never reaches a page."""
+    with zipfile.ZipFile(trace) as z:
+        calls = [json.loads(line)["snapshot"] for n in z.namelist() if n.endswith(".network") for line in z.read(n).splitlines()]
+        files = {by_test: {part.get("_file") for c in calls if ("_apiRequestRef" in c) == by_test
+                           for part in (c.get("request", {}).get("postData") or {}, c.get("response", {}).get("content") or {})} for by_test in (True, False)}
+        bodies = (z.read(n) for n in z.namelist() if n.startswith("resources/") and n not in files[True] - files[False])
+        return any(secrets_in(b) - own for b in bodies if not is_picture(b))
+
+
 def draws(trace, secrets):
     """Whether a page of this trace showed one of the secrets."""
     return any(holds("".join(texts(page)).encode(), secrets) for page in snapshots(trace))
@@ -198,7 +209,8 @@ def clean(results, log, out, known=()):
     files = {t: [f for f in sorted(t.iterdir()) if f.suffix in (".png", ".md", ".zip")] for t in tests}
     logs = [log] if log.is_file() else []
 
-    secrets = {k.encode() for k in known if len(k) >= 8}
+    own = {w for k in known if len(k) >= 8 for w in written(k.encode())}
+    secrets = set(own)
     for f in [f for fs in files.values() for f in fs] + logs:
         for part in parts(f):
             if not is_picture(part):
@@ -206,7 +218,7 @@ def clean(results, log, out, known=()):
 
     bare = []
     for test, its in files.items():
-        shown = any(holds(f.read_bytes(), secrets) for f in its if f.suffix == ".md") or any(
+        shown = any(holds(f.read_bytes(), secrets) for f in its if f.suffix == ".md") or any(gets(f, own) for f in its if f.suffix == ".zip") or any(
             draws(p, secrets) for f in its if f.suffix == ".zip" for p in parts(f) if not is_picture(p))
         if shown:
             bare.append(test.name)
@@ -237,4 +249,4 @@ def clean(results, log, out, known=()):
 if __name__ == "__main__":
     target = Path(sys.argv[3])
     for name in clean(Path(sys.argv[1]), Path(sys.argv[2]), target, [os.environ.get(k, "") for k in RUN_SECRETS]):
-        print(f"{name}: its page showed a token, so its pictures are left out")
+        print(f"{name}: its page got or showed a token, so its pictures are left out")

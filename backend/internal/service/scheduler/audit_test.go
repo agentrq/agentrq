@@ -71,7 +71,8 @@ func TestAScheduledRunIsNotAudited(t *testing.T) {
 					return false, nil
 				}).Times(tc.checks)
 			repo.EXPECT().SystemCreateCronRun(gomock.Any(), gomock.Any()).DoAndReturn(write).AnyTimes()
-			repo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any()).DoAndReturn(write).AnyTimes()
+			repo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, run, _ model.Task) (bool, error) { return write(ctx, run) }).AnyTimes()
 			ids.EXPECT().NextID().Return(int64(2)).AnyTimes()
 
 			s.spawn(context.Background(), model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Title: "secret title", CronSchedule: tc.schedule}, spawnAt)
