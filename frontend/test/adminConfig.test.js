@@ -142,6 +142,7 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-reveal-smtp.host')).toBeNull()
 
     // A secret is hidden until its eye is pressed, and hidden again after.
+    await type(q(el, 'config-smtp.password'), 'typed')
     const eye = q(el, 'config-reveal-smtp.password')
     expect(eye.getAttribute('aria-label')).toBe('Show password')
     eye.click()
@@ -152,6 +153,7 @@ describe('AdminConfigView', () => {
     eye.click()
     await nextTick()
     expect(q(el, 'config-smtp.password').type).toBe('password')
+    await type(q(el, 'config-smtp.password'), '')
     expect(el.textContent).toContain('Host')
     expect(q(el, 'config-save').disabled).toBe(true)
 
@@ -313,9 +315,7 @@ describe('AdminConfigView', () => {
     const input = q(el, 'config-smtp.password')
     expect(input.value).toBe('')
     expect(input.placeholder).toBe('Set. Type a new value to replace it')
-    q(el, 'config-reveal-smtp.password').click()
-    await nextTick()
-    expect(input.value).toBe('')
+    expect(q(el, 'config-reveal-smtp.password')).toBeNull()
 
     // Typed and emptied again, it is still the stored secret: nothing to save.
     await type(input, 'x')
@@ -688,6 +688,183 @@ describe('AdminConfigView', () => {
 
 const ICONS = '/admin/v1/login-icons'
 
+describe('what waits for a restart', () => {
+  const waiting = () => [
+    { key: 'smtp', value: { enabled: true, host: 'mail2', password: MASK, relay: { port: 1 } }, waitsForRestart: ['host', 'relay.port'] },
+    { key: 'ssl', value: { enabled: false, s3: { bucket: 'b' } }, waitsForRestart: ['s3'] },
+    { key: 'app', value: { port: 1 }, waitsForRestart: [] },
+    { key: 'regions', value: { list: [{ id: 'us', name: 'US' }] }, env: { current: 'us', home: true }, waitsForRestart: ['list'] },
+    // A server that does not say.
+    { key: 'skills', value: { maxFiles: 1 } },
+  ]
+  const marked = (el) => qa(el, 'config-waits').map((m) => m.parentElement.textContent.trim())
+
+  it('is said beside the title and at each setting', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: waiting() }, 200]] })
+    const el = await mount()
+    const note = q(el, 'config-waiting')
+    expect(note.textContent).toBe('Waiting for a restart: Regions, SSL, SMTP')
+    expect(note.title).toBe(note.textContent)
+    expect(marked(el)).toEqual([])
+    await openTab(el, 'smtp')
+    expect(marked(el)).toEqual(['smtp.host · Saved, waits for a restart', 'smtp.relay.port · Saved, waits for a restart'])
+    // The field says it to a screen reader too.
+    const said = q(el, 'config-smtp.host').getAttribute('aria-describedby').split(' ').map((id) => document.getElementById(id).textContent.trim())
+    expect(said).toContain('· Saved, waits for a restart')
+    await openTab(el, 'ssl')
+    expect(marked(el)).toEqual(['ssl.s3 · Saved, waits for a restart'])
+    await openTab(el, 'regions')
+    expect(marked(el)).toEqual(['regions.list · Saved, waits for a restart'])
+  })
+
+  it('follows a save, and says when the server uses it already', async () => {
+    const smtp = (host, waits) => [{ key: 'smtp', value: { host }, waitsForRestart: waits }, 200]
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [smtp('mail', [])[0]] }, 200]], [`PUT ${CONFIGS}/smtp`]: [smtp('mail2', ['host']), smtp('mail', [])] })
+    const el = await mount()
+    expect(q(el, 'config-waiting').textContent).toBe('')
+    expect(q(el, 'config-waiting').hasAttribute('title')).toBe(false)
+    const save = async (host) => {
+      await type(q(el, 'config-smtp.host'), host)
+      q(el, 'config-save').click()
+      await settle()
+      await nextTick()
+    }
+    await save('mail2')
+    expect(q(el, 'config-waiting').textContent).toBe('Waiting for a restart: SMTP')
+    expect(marked(el)).toEqual(['smtp.host · Saved, waits for a restart'])
+    await save('mail')
+    expect(q(el, 'config-waiting').textContent).toBe('')
+    expect(marked(el)).toEqual([])
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved SMTP. It takes effect when the server restarts.', 'Saved SMTP. The server uses it already.'])
+  })
+
+  describe('on a page left open', () => {
+    const smtp = (waits, more = {}) => ({ key: 'smtp', value: { host: 'mail2', port: 587 }, revision: 'r1', waitsForRestart: waits, ...more })
+    const list = (...blocks) => [{ configurations: blocks }, 200]
+    const look = async (target = window, name = 'focus') => {
+      target.dispatchEvent(new Event(name))
+      await settle()
+      await nextTick()
+    }
+    const note = (el) => q(el, 'config-waiting').textContent
+    const open = async (replies, first = smtp(['host'])) => {
+      const seen = serve({ [`GET ${CONFIGS}`]: [list(first), ...replies] })
+      const el = await mount()
+      await openTab(el, 'smtp')
+      return { el, seen, reads: () => seen.filter((s) => s.url === CONFIGS).length }
+    }
+
+    it.each([['its window is entered', () => window, 'focus'], ['its tab is shown', () => document, 'visibilitychange'], ['the network is back', () => window, 'online']])('is read again when %s, and no edit is touched', async (_, target, name) => {
+      // Somebody else saved the port meanwhile: what is typed here is still over the old one.
+      const { el, seen } = await open([list(smtp([], { value: { host: 'mail2', port: 25 }, revision: 'r2' }), { key: 'new', value: {} })])
+      expect(note(el)).toBe('Waiting for a restart: SMTP')
+      await type(q(el, 'config-smtp.host'), 'typed')
+      await look(target(), name)
+      expect([note(el), marked(el)]).toEqual(['', []])
+      expect([q(el, 'config-smtp.host').value, q(el, 'config-smtp.port').value]).toEqual(['typed', '587'])
+      expect(q(el, 'config-tab-new')).toBeNull()
+      q(el, 'config-save').click()
+      await settle()
+      await nextTick()
+      expect(JSON.parse(seen.at(-1).init.body)).toMatchObject({ value: { host: 'typed', port: 587 }, revision: 'r1' })
+    })
+
+    it('waits for a server still restarting, with one read at a time', async () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0)
+      const { el, reads } = await open([[{}, 503], list(smtp([]))])
+      await look()
+      await look()
+      expect([reads(), note(el)]).toEqual([2, 'Waiting for a restart: SMTP'])
+      await new Promise((r) => setTimeout(r, 600))
+      expect([reads(), note(el)]).toEqual([3, ''])
+      Math.random.mockRestore()
+    })
+
+    it('stays as it is when the read fails, the session has ended or a block is gone', async () => {
+      const { el, reads } = await open([[{}, 500], [{ error: 'admin session required' }, 401], list()])
+      for (const n of [2, 3, 4]) {
+        await look()
+        expect([reads(), note(el)]).toEqual([n, 'Waiting for a restart: SMTP'])
+      }
+      expect(replace).not.toHaveBeenCalled()
+      expect(q(el, 'config-error')).toBeNull()
+    })
+
+    it('is not read while hidden, nor before there is a config, nor once left', async () => {
+      const { el, reads } = await open([])
+      const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      await look(document, 'visibilitychange')
+      expect(reads()).toBe(1)
+      hidden.mockRestore()
+      apps.splice(0).forEach((app) => app.unmount())
+      await look()
+      expect([reads(), el.innerHTML]).toEqual([1, ''])
+      const empty = await open([], undefined)
+      expect(empty.reads()).toBe(1)
+      apps.splice(0).forEach((app) => app.unmount())
+      const seen = serve({ [`GET ${CONFIGS}`]: [[{}, 500]] })
+      await mount()
+      await look()
+      expect(seen).toHaveLength(1)
+    })
+
+    it('takes no answer older than a save', async () => {
+      const { el } = await open([])
+      const answer = fetch
+      const held = []
+      vi.stubGlobal('fetch', vi.fn((url, init) => {
+        if (url !== CONFIGS && !init?.method) return answer(url, init)
+        if (init?.method === 'PUT') return Promise.resolve(new Response(JSON.stringify(smtp(['host', 'port'], { value: { host: 'mail3', port: 25 } })), { status: 200 }))
+        return new Promise((r) => { held.push((block) => r(new Response(JSON.stringify({ configurations: [block] }), { status: 200 }))) })
+      }))
+      window.dispatchEvent(new Event('focus'))
+      await type(q(el, 'config-smtp.host'), 'mail3')
+      q(el, 'config-save').click()
+      await settle()
+      await nextTick()
+      held[0](smtp(['host']))
+      await settle()
+      await nextTick()
+      expect(marked(el)).toEqual(['smtp.host · Saved, waits for a restart', 'smtp.port · Saved, waits for a restart'])
+      expect(held).toHaveLength(2)
+      held[1](smtp([]))
+      await settle()
+      await nextTick()
+      expect(marked(el)).toEqual([])
+    })
+  })
+
+  it('does not say that an add-on left out at the start is in use', async () => {
+    const addon = { name: 'notes', offReason: 'not licensed' }
+    const notes = (enabled, waits) => ({ key: 'notes', value: { enabled }, waitsForRestart: waits, addon })
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [notes(true, [])] }, 200]], [`PUT ${CONFIGS}/notes`]: [[notes(false, ['enabled']), 200], [notes(true, []), 200]] })
+    const el = await mount()
+    for (let i = 0; i < 2; i += 1) {
+      q(el, 'config-notes.enabled').click()
+      await nextTick()
+      q(el, 'config-save').click()
+      await settle()
+      await nextTick()
+    }
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(Array(2).fill('Saved Notes. It takes effect when the server restarts.'))
+  })
+
+  it('speaks of one instance where there are several', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: waiting() }, 200]], [`PUT ${CONFIGS}/skills`]: [[{ key: 'skills', value: { maxFiles: 2 }, waitsForRestart: [] }, 200]] })
+    const answer = fetch
+    vi.stubGlobal('fetch', vi.fn((url, init) => (url === '/admin/v1/cluster' ? Promise.resolve(new Response(JSON.stringify({ instances: [] }), { status: 200 })) : answer(url, init))))
+    const el = await mount()
+    expect(q(el, 'config-waiting').textContent).toBe('This instance waits for a restart: Regions, SSL, SMTP')
+    // The one that answered uses it already; the others may not.
+    await openTab(el, 'skills')
+    await type(q(el, 'config-skills.maxFiles'), '2')
+    q(el, 'config-save').click()
+    await settle()
+    await nextTick()
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved Skills. It takes effect when the server restarts.'])
+  })
+})
+
 describe('the login icon upload', () => {
   it('sends the file as it is and returns its link', async () => {
     const seen = serve({ [`POST ${ICONS}`]: [[{ url: 'https://cdn.example/login-icons/abc' }, 201]] })
@@ -835,11 +1012,13 @@ describe('AdminConfigView secrets and autofill', () => {
       expect(input.getAttribute('data-1p-ignore')).toBe('')
       expect(input.getAttribute('data-lpignore')).toBe('true')
       expect(input.getAttribute('data-form-type')).toBe('other')
-      const eye = q(el, `config-reveal-future.${k}`)
-      expect(eye).not.toBeNull()
-      eye.click()
+      // Nothing to show until something is typed.
+      expect(q(el, `config-reveal-future.${k}`)).toBeNull()
+      await type(input, 'typed')
+      q(el, `config-reveal-future.${k}`).click()
       await nextTick()
       expect([k, input.type, input.getAttribute('autocomplete')]).toEqual([k, 'text', 'off'])
+      await type(input, '')
     }
     // A set one says so, and shows nothing of it.
     expect(q(el, 'config-future.licenseKey').value).toBe('')
@@ -849,6 +1028,99 @@ describe('AdminConfigView secrets and autofill', () => {
       expect([k, input.type, input.getAttribute('autocomplete'), input.getAttribute('data-lpignore')]).toEqual([k, 'text', 'off', 'true'])
       expect(q(el, `config-reveal-future.${k}`)).toBeNull()
     }
+  })
+})
+
+describe('a saved secret', () => {
+  const smtp = (password = MASK, more = {}) => ({ key: 'smtp', value: { host: 'mail', password }, revision: 'r1', ...more })
+  const eye = (el) => q(el, 'config-reveal-smtp.password')
+  const field = (el) => q(el, 'config-smtp.password')
+  const remove = (el) => q(el, 'config-remove-smtp.password')
+  // The dialog is at the end of the page, not in it.
+  const dialog = () => document.querySelector('[role="dialog"]')
+  const press = async (label) => {
+    [...dialog().querySelectorAll('button')].find((b) => b.textContent.trim() === label).click()
+    await nextTick()
+  }
+  const click = async (b) => {
+    b.click()
+    await nextTick()
+  }
+  const save = async (el) => {
+    q(el, 'config-save').click()
+    await settle()
+    await nextTick()
+  }
+  async function open(replies, block = smtp()) {
+    const seen = serve({ [`GET ${CONFIGS}`]: [[{ configurations: [block] }, 200]], [`PUT ${CONFIGS}/${block.key}`]: replies })
+    return { el: await mount(), sent: (i) => JSON.parse(seen[i].init.body).value }
+  }
+  // Whatever the page holds of a secret: its text, its fields and their attributes.
+  const holds = (secret) => document.documentElement.outerHTML.includes(secret) || [...document.querySelectorAll('input, textarea')].some((f) => f.value.includes(secret))
+
+  it('is shown only while it is typed, and hidden again for the next one', async () => {
+    const { el } = await open([[smtp(), 200]])
+    for (const end of [() => save(el), () => click(q(el, 'config-reset')), () => type(field(el), '')]) {
+      expect(eye(el)).toBeNull()
+      await type(field(el), 'typed-secret')
+      await click(eye(el))
+      expect(field(el).type).toBe('text')
+      expect(holds('typed-secret')).toBe(true)
+      await end()
+      expect([eye(el), field(el).type, field(el).value]).toEqual([null, 'password', ''])
+      expect(holds('typed-secret')).toBe(false)
+      expect(field(el).placeholder).toBe('Set. Type a new value to replace it')
+    }
+  })
+
+  it('is no longer on the page after a refused save is reloaded', async () => {
+    const { el } = await open([[{ error: { message: 'the config was changed meanwhile, by another save or a restart: reload the page and try again', code: 422 } }, 422]])
+    await type(field(el), 'typed-secret')
+    await save(el)
+    expect(q(el, 'config-error').textContent).toContain('changed meanwhile')
+    // What was typed is still there to send again, hidden; what is saved is not.
+    expect([field(el).value, field(el).type]).toEqual(['typed-secret', 'password'])
+    apps.splice(0).forEach((app) => app.unmount())
+    document.body.innerHTML = ''
+    const again = await open([])
+    expect([field(again.el).value, holds('typed-secret')]).toEqual(['', false])
+  })
+
+  it('is removed with the next save, once confirmed', async () => {
+    const { el, sent } = await open([[smtp(''), 200]])
+    expect([remove(el).textContent.trim(), remove(el).getAttribute('aria-label')]).toEqual(['Remove', 'Remove password'])
+    await click(remove(el))
+    expect(dialog().textContent).toContain('It is removed when you save.')
+    // Over the page, not confined to the form.
+    expect(el.contains(dialog())).toBe(false)
+    await press('Cancel')
+    expect(q(el, 'config-save').disabled).toBe(true)
+    await click(remove(el))
+    await press('Remove')
+    expect(field(el).placeholder).toBe('Removed when you save')
+    expect(q(el, 'config-save').disabled).toBe(false)
+    await save(el)
+    expect(sent(1)).toEqual({ host: 'mail', password: '' })
+    // Nothing is left to remove.
+    expect([remove(el), field(el).placeholder]).toEqual([null, ''])
+  })
+
+  it('can be kept after all, until the save', async () => {
+    const { el } = await open([])
+    for (const back of [() => click(remove(el)), () => click(q(el, 'config-reset')), async () => { await type(field(el), 'x'); await type(field(el), '') }]) {
+      await click(remove(el))
+      await press('Remove')
+      expect([remove(el).textContent.trim(), remove(el).getAttribute('aria-label')]).toEqual(['Keep', 'Keep password'])
+      await back()
+      expect(remove(el).textContent.trim()).toBe('Remove')
+      expect(field(el).placeholder).toBe('Set. Type a new value to replace it')
+      expect(q(el, 'config-save').disabled).toBe(true)
+    }
+  })
+
+  it('has no Remove where the server needs one, or where none is set', async () => {
+    const { el } = await open([], { key: 'auth', value: { apiJwtSecret: MASK, mcpJwtSecret: MASK, clientSecret: '', token: MASK } })
+    expect(['apiJwtSecret', 'mcpJwtSecret', 'clientSecret', 'token'].map((k) => !!q(el, `config-remove-auth.${k}`))).toEqual([false, false, false, true])
   })
 })
 

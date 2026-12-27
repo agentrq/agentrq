@@ -9,7 +9,11 @@
     <div class="flex flex-col w-full flex-1 min-h-0">
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
         <div class="flex flex-col min-w-0 flex-1">
-          <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Config</h1>
+          <!-- Beside the title, so that a save moves nothing on the page. -->
+          <div class="flex items-baseline justify-between gap-4">
+            <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Config</h1>
+            <p data-test="config-waiting" role="status" :title="waitingNote || undefined" class="min-w-0 truncate text-xs text-gray-500 dark:text-zinc-400">{{ waitingNote }}</p>
+          </div>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
             The server's settings, kept in its database. A change takes effect when the server restarts.
             The database, the node id, cluster mode, this server's own region, the root access token and the encryption key stay in env vars.
@@ -180,6 +184,8 @@ import { onNextField } from '../utils/focus'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
 import { refusedSetting, settingLabel, settingPlace } from '../utils/settingName'
+import { useLookAgain } from '../composables/useLookAgain'
+import { useServerWait } from '../composables/useServerWait'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
@@ -268,6 +274,7 @@ const CATEGORIES = [
 ]
 
 const groups = computed(() => {
+  if (!blocks.value) return []
   const byKey = new Map(blocks.value.map((b) => [b.key, b]))
   if (clusterShown.value) byKey.set(CLUSTER, { key: CLUSTER })
   if (blocks.value.length) byKey.set(HISTORY, { key: HISTORY })
@@ -291,6 +298,19 @@ const publishedKey = computed(() => blocks.value?.find((b) => b.key === AUTH)?.p
 
 /** Those this instance made anew at its start. */
 const renewed = computed(() => (blocks.value?.find((b) => b.key === AUTH)?.secretsRenewed ?? []).filter((s) => s in SECRETS))
+
+/**
+ * What is saved and not used until a restart, by the server that answered:
+ * the settings' paths, for the mark beside each, and their tabs, for the title.
+ * With cluster mode on, the next answer may be another instance's.
+ */
+const waiting = computed(() => new Set(blocks.value.flatMap((b) => (b.waitsForRestart ?? []).map((s) => `${b.key}.${s}`))))
+provide('configWaiting', waiting)
+const waitingNote = computed(() => {
+  const tabs = groups.value.flatMap((g) => g.blocks).filter((b) => b.waitsForRestart?.length).map((b) => title(b.key))
+  if (!tabs.length) return ''
+  return `${clusterShown.value ? 'This instance waits' : 'Waiting'} for a restart: ${tabs.join(', ')}`
+})
 
 // A reason goes with the edits it is for: saved, cancelled, or put back by hand
 // and left so. A password emptied to type it again is as stored for a moment.
@@ -419,6 +439,33 @@ async function load() {
   active.value ||= groups.value[0]?.blocks[0].key ?? ''
 }
 
+/**
+ * Reads again what waits for a restart, as the server may have had one since:
+ * that and each add-on's state alone, so what is typed, and the settings and
+ * the revision it was typed over, stay as they are.
+ */
+const { read } = useServerWait()
+let rereading = false
+async function rereadWaiting() {
+  if (rereading || !blocks.value?.length) return
+  rereading = true
+  try {
+    let seen, list
+    do {
+      seen = blocks.value
+      list = await read(fetchAdminConfigurations)
+    } while (seen !== blocks.value) // saved meanwhile: the answer may be older
+    // An ended session is said by the next save, not while somebody types.
+    const now = new Map(list?.map((b) => [b.key, b]))
+    blocks.value = blocks.value.map((b) => (now.has(b.key) ? { ...b, addon: now.get(b.key).addon, waitsForRestart: now.get(b.key).waitsForRestart } : b))
+  } catch {
+    // The marks stay as they were until the next look.
+  } finally {
+    rereading = false
+  }
+}
+useLookAgain(rereadWaiting)
+
 async function save(key) {
   const { revision } = blocks.value.find((b) => b.key === key)
   forgetRefusal(key)
@@ -431,7 +478,10 @@ async function save(key) {
   keepEntries(drafts[key], next)
   drafts[key] = next
   dropReasons()
-  addToast(`Saved ${title(key)}. It takes effect when the server restarts.`, 'success')
+  // Put back as the server runs with it, nothing waits; but another instance
+  // may have started with something else, and an add-on left out does not run.
+  const inUse = saved.waitsForRestart?.length === 0 && !clusterShown.value && !saved.addon?.offReason
+  addToast(`Saved ${title(key)}. ${inUse ? 'The server uses it already.' : 'It takes effect when the server restarts.'}`, 'success')
 }
 
 // It may have put back another license.
@@ -444,7 +494,8 @@ function licenseSaved(saved) {
   layout.value.loadLicense()
   blocks.value = blocks.value.map((b) => (b.key === 'license' ? saved : b))
   drafts.license = copy(saved.value)
-  addToast('Saved the license. It takes effect now.', 'success')
+  // The add-ons keep the license they started with.
+  addToast(`Saved the license. It takes effect now${saved.waitsForRestart?.length ? ', for the add-ons after a restart' : ''}.`, 'success')
 }
 
 onMounted(load)

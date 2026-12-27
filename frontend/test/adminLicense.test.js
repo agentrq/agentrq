@@ -273,6 +273,47 @@ describe('AdminLicensePanel', () => {
     expect(q(el, 'license-key').value).toBe('eyJ.k2')
   })
 
+  it('shows a key only while it is typed, and hides the next one', async () => {
+    serve({ [`GET ${LICENSE}`]: [[OK, 200], [OK, 200]], [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'commercial', key: MASK } }, 200]] })
+    const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: MASK } })
+    const save = async () => {
+      q(el, 'license-save').click()
+      await settle()
+      await nextTick()
+    }
+    for (const end of [save, () => q(el, 'license-cancel').click(), () => typeKey(el, '')]) {
+      expect(q(el, 'license-key-reveal')).toBeNull()
+      await typeKey(el, 'eyJ.typed')
+      q(el, 'license-key-reveal').click()
+      await nextTick()
+      expect(q(el, 'license-key').tagName).toBe('TEXTAREA')
+      await end()
+      await nextTick()
+      expect(q(el, 'license-key-reveal')).toBeNull()
+      expect([q(el, 'license-key').tagName, q(el, 'license-key').value]).toEqual(['INPUT', ''])
+      expect(el.innerHTML).not.toContain('eyJ.typed')
+    }
+  })
+
+  it('goes on typing in the hidden field when a shown key is emptied', async () => {
+    serve({ [`GET ${LICENSE}`]: [[OK, 200]] })
+    const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: MASK } })
+    await typeKey(el, 'eyJ.typed')
+    q(el, 'config-reason').value = 'renewed'
+    q(el, 'config-reason').dispatchEvent(new Event('input'))
+    q(el, 'license-key').focus()
+    q(el, 'license-key-reveal').click()
+    await nextTick()
+    q(el, 'license-key').focus()
+    await typeKey(el, '')
+    await nextTick()
+    expect(document.activeElement).toBe(q(el, 'license-key'))
+    await typeKey(el, 'eyJ.next')
+    expect([q(el, 'license-key').type, q(el, 'license-key').value]).toEqual(['password', 'eyJ.next'])
+    // The same key's field to whoever types: the reason is still for it.
+    expect(q(el, 'config-reason').value).toBe('renewed')
+  })
+
   it('shows a stored key as set, never itself, and keeps it unless a new one is typed', async () => {
     const seen = serve({ [`GET ${LICENSE}`]: [[OK, 200], [OK, 200]], [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'commercial', key: MASK } }, 200]] })
     const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: MASK } })
@@ -403,11 +444,14 @@ describe('AdminConfigView', () => {
     expect(q(el, 'admin-license-banner')).toBeNull()
   })
 
-  it('lists the license first, and saves it from its own panel', async () => {
+  it.each([
+    [[], 'Saved the license. It takes effect now.'],
+    [['edition', 'key'], 'Saved the license. It takes effect now, for the add-ons after a restart.'],
+  ])('lists the license first, and saves it from its own panel, %j waiting', async (waitsForRestart, said) => {
     serve({
       [`GET ${LICENSE}`]: [[OK, 200], [OK, 200], [OK, 200]],
       [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'app', value: { port: 3000 } }, { key: 'license', value: { edition: 'commercial', key: 'k' } }] }, 200]],
-      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'agplv3', key: '' } }, 200]],
+      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'agplv3', key: '' }, waitsForRestart }, 200]],
     })
     const el = await mount(AdminConfigView)
     expect(q(el, 'license-panel')).not.toBeNull()
@@ -416,7 +460,7 @@ describe('AdminConfigView', () => {
     q(el, 'license-save').click()
     await settle()
     await nextTick()
-    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved the license. It takes effect now.'])
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual([said])
     expect(q(el, 'license-edition-agplv3').querySelector('input').checked).toBe(true)
   })
 })

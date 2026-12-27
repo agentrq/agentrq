@@ -31,7 +31,7 @@
         <fieldset v-if="isGroup(fields[key])" data-test="config-group" class="py-6 first:pt-0 last:pb-0">
           <legend class="float-left w-full">
             <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ label(key) }}</span>
-            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}</span>
+            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}<span v-if="waits(key)" data-test="config-waits" class="font-sans leading-none">{{ WAITS }}</span></span>
           </legend>
           <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6">
@@ -42,7 +42,7 @@
         <fieldset v-else-if="isList(key, fields[key])" data-test="config-list" class="min-w-0 py-6 first:pt-0 last:pb-0">
           <legend class="float-left w-full">
             <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ list(key).label || label(key) }}</span>
-            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}</span>
+            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}<span v-if="waits(key)" data-test="config-waits" class="font-sans leading-none">{{ WAITS }}</span></span>
           </legend>
           <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           <div class="clear-both mt-4 flex flex-col gap-4">
@@ -69,7 +69,7 @@
         <div v-else :class="sideBySide ? TILE : ROW">
           <div class="min-w-0">
             <label :for="inputId(key)" class="block text-sm/6 font-semibold text-gray-900 dark:text-white">{{ label(key) }}</label>
-            <p class="text-[10px] font-mono text-gray-400 dark:text-zinc-500 break-all">{{ path }}.{{ key }}</p>
+            <p class="text-[10px] font-mono text-gray-400 dark:text-zinc-500 break-all">{{ path }}.{{ key }}<span v-if="waits(key)" :id="`${helpId(key)}-waits`" data-test="config-waits" class="font-sans leading-none">{{ WAITS }}</span></p>
             <p v-if="help(key)" :id="helpId(key)" data-test="config-help" class="mt-1 text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           </div>
 
@@ -83,7 +83,8 @@
           </div>
 
           <div v-else class="flex flex-wrap min-w-0 gap-2 self-start">
-            <div class="relative min-w-0 flex-1">
+            <!-- Where it is narrow, a line of its own: beside a button, what it says would be cut. -->
+            <div class="relative min-w-0 grow" :class="canRemove(key) ? 'basis-full @xl:basis-0' : 'basis-0'">
               <input :id="inputId(key)" :aria-describedby="describedBy(key)" :aria-invalid="refused(key) ? 'true' : undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(fields[key])"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
                 @input="fields[key] = parse($event.target.value, fields[key], original[key])" spellcheck="false"
@@ -91,13 +92,19 @@
                 :class="[isSecret(key, fields[key]) && 'pr-10', refused(key)
                   ? 'outline-red-500 dark:outline-red-500/70 focus:outline-red-600 dark:focus:outline-red-400'
                   : 'outline-gray-300 dark:outline-white/10 focus:outline-gray-900 dark:focus:outline-white']" />
-              <SecretRevealButton v-if="isSecret(key, fields[key])" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
+              <SecretRevealButton v-if="isTyped(key)" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
                 :revealed="isRevealed(key)" :label="settingWords(key)" @toggle="toggle(key)" />
             </div>
             <button v-if="canGenerate(key, fields[key])" type="button" :data-test="`config-generate-${path}.${key}`"
               :aria-label="`Generate ${settingWords(key)}`" @click="generate(key)"
-              class="shrink-0 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/10">
+              :class="['self-center pointer-coarse:min-h-11', CHAT_SECONDARY_BUTTON]">
               Generate
+            </button>
+            <!-- One width for its two words, so the field stays as wide. -->
+            <button v-if="canRemove(key)" type="button" :data-test="`config-remove-${path}.${key}`"
+              :aria-label="`${isRemoved(key) ? 'Keep' : 'Remove'} ${settingWords(key)}`" @click="isRemoved(key) ? keep(key) : askToRemove(key)"
+              :class="['self-center min-w-[5.25rem] pointer-coarse:min-h-11', isRemoved(key) ? CHAT_SECONDARY_BUTTON : CHAT_DANGER_BUTTON]">
+              {{ isRemoved(key) ? 'Keep' : 'Remove' }}
             </button>
             <template v-if="isIcon(key, fields[key])">
               <img v-if="fields[key]" :src="fields[key]" alt="" data-test="config-icon-preview" width="20" height="20"
@@ -127,6 +134,11 @@
         </div>
       </fieldset>
     </div>
+
+    <!-- Out of the form: its container, and a section that is off, would confine and fade it. -->
+    <DeleteModal teleport :show="asking" :title="`Remove ${settingWords(removing)}`" confirm-label="Remove"
+      message="It is removed when you save. Until then you can keep it."
+      @close="asking = false" @confirm="removeSecret" />
   </div>
 </template>
 
@@ -172,14 +184,15 @@ for (const [path, own] of Object.entries(adminConfig().callbacks)) {
  * under its name. A setting added to the server appears here as
  * it is, with no change to the page. Edits are made in place on `fields`.
  */
-import { computed, inject, nextTick, reactive, ref } from 'vue'
+import { computed, inject, nextTick, reactive, ref, watch } from 'vue'
 import CopiedIcon from './CopiedIcon.vue'
+import DeleteModal from './DeleteModal.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
-import { noAutofill, SECRET_MASK } from '../utils/secretFields'
+import { noAutofill, REQUIRED_SECRETS, SECRET_MASK } from '../utils/secretFields'
 import { settingLabel as label, settingWords } from '../utils/settingName'
 import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
-import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
+import { CHAT_DANGER_BUTTON, CHAT_SECONDARY_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
@@ -214,8 +227,13 @@ function refused(key) {
   return message.charAt(0).toUpperCase() + message.slice(1)
 }
 
-/** The ids of what says more about a setting's field: its help and why it was refused. */
-const describedBy = (key, more) => [help(key) && helpId(key), refused(key) && `${helpId(key)}-refused`, more].filter(Boolean).join(' ') || undefined
+// The settings saved that the server does not use until it restarts, by path.
+const waiting = inject('configWaiting', { value: new Set() })
+const waits = (key) => waiting.value.has(`${props.path}.${key}`)
+const WAITS = ' · Saved, waits for a restart'
+
+/** The ids of what says more about a setting's field: its help, that it waits and why it was refused. */
+const describedBy = (key, more) => [help(key) && helpId(key), waits(key) && `${helpId(key)}-waits`, refused(key) && `${helpId(key)}-refused`, more].filter(Boolean).join(' ') || undefined
 
 /** The block's own switch, while an env var holds it on. */
 const byEnv = (key) => key === 'enabled' && !!props.enabledEnv
@@ -228,6 +246,37 @@ function toggle(key) {
   const field = `${props.path}.${key}`
   if (revealed.has(field)) revealed.delete(field)
   else revealed.add(field)
+}
+
+/** Whether a secret's field holds what was typed there: the only one there is to show. */
+const isTyped = (key) => isSecret(key, props.fields[key]) && !!props.fields[key] && props.fields[key] !== SECRET_MASK
+
+// Saved, cancelled or emptied, a secret is no longer shown: the next one typed
+// starts hidden.
+watch(() => Object.keys(props.fields).filter((k) => isRevealed(k) && !isTyped(k)), (gone) => {
+  for (const k of gone) revealed.delete(`${props.path}.${k}`)
+})
+
+/** A secret that is set and that the server can do without. */
+const canRemove = (key) => props.original[key] === SECRET_MASK && !props.renamed && !REQUIRED_SECRETS.has(settingPath(key))
+/** One to be removed with the next save: emptying its field keeps it instead. */
+const isRemoved = (key) => props.fields[key] === ''
+// The one asked about, and whether it is: the dialog keeps its name as it closes.
+const removing = ref('')
+const asking = ref(false)
+
+function askToRemove(key) {
+  removing.value = key
+  asking.value = true
+}
+
+function removeSecret() {
+  props.fields[removing.value] = ''
+  asking.value = false
+}
+
+function keep(key) {
+  props.fields[key] = SECRET_MASK
 }
 
 // The secrets the server only checks against itself, so any random value
@@ -318,11 +367,12 @@ const signInUrls = inject('configSignInUrls', { value: [] })
 const defaultBaseUrl = inject('configDefaultBaseUrl', { value: '' })
 
 /**
- * What an empty field says: that a secret is set, or, for app.baseUrl in a
+ * What an empty field says: that a secret is set or to be removed, or, for app.baseUrl in a
  * region, the address it stands for.
  */
 function placeholder(key) {
   if (props.fields[key] === SECRET_MASK) return props.renamed ? '' : 'Set. Type a new value to replace it'
+  if (canRemove(key) && isRemoved(key)) return 'Removed when you save'
   if (settingPath(key) === 'app.baseUrl' && defaultBaseUrl.value) return `${defaultBaseUrl.value} (this region's address)`
   return ''
 }
