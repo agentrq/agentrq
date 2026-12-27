@@ -13,6 +13,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h } from 'vue'
 import { createPinia } from 'pinia'
 
+// The page listens for changes made elsewhere; jsdom has no stream to open.
+vi.mock('../src/useEventBus', () => ({
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {} }),
+}))
+
 const route = { params: { id: 'ws1' }, query: { tab: 'notifications' } }
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn() }) }))
 

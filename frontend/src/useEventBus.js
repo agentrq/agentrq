@@ -699,6 +699,9 @@ function reopenConnections() {
  * Another tab leading reopens them for every tab.
  */
 export function reopenStreams() {
+  // A tab that has streamed nothing yet, such as one opened on the login page,
+  // must reach the leading tab all the same.
+  if (sharing === null) initHub();
   if (leading) reopenConnections();
   else post({ t: 'reopen' });
 }

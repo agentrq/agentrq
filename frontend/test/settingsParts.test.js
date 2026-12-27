@@ -35,9 +35,9 @@ describe('SettingsPanel', () => {
   const panel = (props, slots = {}) => q(mount(() => h(SettingsPanel, { title: 'Storage', ...props }, { default: () => 'fields', ...slots })), 'settings-panel')
 
   it('is named by its title, and says its help and intro under it', () => {
-    const el = panel({ help: 'Where files go.' }, { intro: () => h('p', 'A note.') })
+    const el = panel({ help: 'Where files go.', name: 'storage' }, { intro: () => h('p', 'A note.') })
     expect(document.getElementById(el.getAttribute('aria-labelledby')).textContent).toBe('Storage')
-    expect(el.querySelector('header').textContent).toBe('StorageWhere files go.A note.')
+    expect(el.querySelector('header').textContent).toBe('StoragestorageWhere files go.A note.')
     expect(panel({}).querySelector('header p'), 'no empty line without help').toBeNull()
   })
 
@@ -56,6 +56,15 @@ describe('SettingsPanel', () => {
     expect(el.querySelector('form').noValidate, 'the page says what is wrong, not the browser').toBe(true)
   })
 
+  it('is no form without actions, and never answers to a form inside it', () => {
+    const onSubmit = vi.fn()
+    const submit = (form) => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    expect(panel({ onSubmit }).querySelector('form')).toBeNull()
+    const el = panel({ onSubmit }, { default: () => h('form', { id: 'inner' }), actions: () => 'Save' })
+    submit(el.querySelector('#inner'))
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
   it('leaves the focus in the field while a button is pressed, and lets a message be selected', () => {
     const el = panel({}, { actions: () => [h('p', ['Not saved. ', h('a', { href: '#port' }, 'Port')]), h('button', { type: 'button' }, [h('span', 'Cancel')])] })
     const press = (target) => !target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
@@ -63,6 +72,18 @@ describe('SettingsPanel', () => {
     expect(press(bar.querySelector('span'))).toBe(true)
     expect(press(bar.querySelector('a')), 'a link of the bar').toBe(true)
     expect(press(bar.querySelector('p'))).toBe(false)
+  })
+
+  it('does so for a button among the settings too, which has the focus once it is clicked', () => {
+    const el = panel({}, { default: () => [h('input'), h('button', { type: 'button', class: 'more' }, [h('span', 'More')]), h('p', 'Help')] })
+    const [input, button] = [el.querySelector('input'), el.querySelector('.more')]
+    input.focus()
+    expect(button.firstChild.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))).toBe(false)
+    expect(document.activeElement).toBe(input)
+    button.firstChild.click()
+    expect(document.activeElement).toBe(button)
+    const words = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    expect(el.querySelector('p:last-child').dispatchEvent(words), 'words can be selected').toBe(true)
   })
 })
 
@@ -72,13 +93,42 @@ describe('StickyActions', () => {
     expect([...classList]).toEqual(expect.arrayContaining(['bg-white', 'dark:bg-zinc-900']))
     expect(classList.toString()).not.toMatch(/bg-\S+\/|backdrop/)
   })
+
+  it('does not cover the field that has the focus when it grows', () => {
+    let grow
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class { constructor(fn) { grow = fn } observe() {} disconnect() { disconnect() } })
+    const el = mount(() => [h('button', 'Tab'), h('form', [h('input', { 'data-test': 'field' }), h('fieldset', { 'data-test': 'list', tabindex: '-1' }), h(StickyActions, () => h('input', { 'data-test': 'reason' }))])])
+    const [tab, field, list, reason] = [el.querySelector('button'), q(el, 'field'), q(el, 'list'), q(el, 'reason')]
+    for (const input of [tab, field, list, reason]) {
+      input.scrollIntoView = vi.fn()
+      input.getBoundingClientRect = () => ({ bottom: 500 })
+    }
+    let top = 500
+    q(el, 'sticky-actions').getBoundingClientRect = () => ({ top })
+    const scrolled = (input) => {
+      input.focus()
+      grow()
+      return input.scrollIntoView.mock.calls
+    }
+    expect(scrolled(field), 'just above it').toEqual([])
+    top = 499
+    expect(scrolled(field)).toEqual([[{ block: 'center' }]])
+    expect(scrolled(list), 'a list gone to stays at its heading').toEqual([])
+    expect(scrolled(reason), 'in the bar').toEqual([])
+    expect(scrolled(tab), 'not of this form').toEqual([])
+    apps.splice(0).forEach((app) => app.unmount())
+    expect(disconnect).toHaveBeenCalledOnce()
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('SettingsCategory', () => {
   it('is a group named by a heading and described by its help', () => {
-    const group = mount(() => h(SettingsCategory, { title: 'Uploads', help: 'What people attach.' }, () => 'rows')).querySelector('fieldset')
+    const group = mount(() => h(SettingsCategory, { title: 'Uploads', name: 'files.uploads', help: 'What people attach.' }, () => 'rows')).querySelector('fieldset')
     expect(group.firstElementChild.tagName, 'a legend names its fieldset only as the first child').toBe('LEGEND')
     expect(group.querySelector('legend h3').textContent).toBe('Uploads')
+    expect(q(group, 'setting-name').textContent).toBe('files.uploads')
     expect(describedBy(group)).toEqual(['What people attach.'])
   })
 
@@ -98,6 +148,20 @@ describe('SettingsCategory', () => {
   })
 })
 
+describe('HelpText', () => {
+  it('shows the rest behind More, each about its own setting', async () => {
+    const el = mount(() => [h(SettingRow, { label: 'Port', help: 'Usually 587.', more: 'Or 465.' }), h(SettingsCategory, { title: 'Mail', help: 'How it goes out.', more: 'By SMTP.' }), h(SettingsPanel, { title: 'SMTP', help: 'A server.', more: 'Of your own.' })])
+    const more = [...el.querySelectorAll('[data-test="help-more"]')]
+    expect(more.map((b) => b.getAttribute('aria-label'))).toEqual(['More about Port', 'More about Mail', 'More about SMTP'])
+    expect(el.textContent).not.toContain('Or 465.')
+    more[0].click()
+    await nextTick()
+    expect(more[0].parentElement.textContent).toBe('Usually 587. Or 465. Less')
+    expect([more[0].getAttribute('aria-expanded'), more[0].getAttribute('aria-label')]).toEqual(['true', 'Less about Port'])
+    expect(el.textContent).not.toContain('By SMTP.')
+  })
+})
+
 describe('SettingRow', () => {
   const row = (props, slots = {}) => mount(() => h(SettingRow, { label: 'Port', ...props }, {
     default: (f) => h('input', { id: f.id, 'aria-describedby': f.describedBy, 'aria-invalid': f.invalid }),
@@ -113,6 +177,29 @@ describe('SettingRow', () => {
     expect(q(el, 'field-error').getAttribute('role'), 'said aloud with the cursor already in the field').toBe('alert')
     expect(q(el, 'setting-name').textContent).toBe('smtp.port')
     expect(q(el, 'field-error').nextElementSibling.textContent, 'what puts the error right follows it').toBe('Reload')
+  })
+
+  it('leaves saying the error aloud to a page that does', () => {
+    const el = row({ announced: true, error: 'Type a number.' })
+    expect(q(el, 'field-error').hasAttribute('role')).toBe(false)
+    expect(describedBy(el.querySelector('input'))).toEqual(['Type a number.'])
+  })
+
+  it('says how a setting stands beside its name, and to its control', () => {
+    const el = row({ name: 'smtp.port', note: 'Saved, waits for a restart' })
+    expect(q(el, 'setting-name').textContent).toBe('smtp.port · Saved, waits for a restart')
+    expect(describedBy(el.querySelector('input'))).toEqual(['· Saved, waits for a restart'])
+    const group = mount(() => h(SettingsCategory, { title: 'S3', name: 'ssl.s3', note: 'Saved, waits for a restart' }, () => 'rows')).querySelector('fieldset')
+    expect(q(group, 'setting-name').textContent).toBe('ssl.s3 · Saved, waits for a restart')
+    expect(describedBy(group)).toEqual(['· Saved, waits for a restart'])
+  })
+
+  it('keeps a switch beside its label where the panel is narrow', () => {
+    const columns = (props) => q(row(props), 'setting-row').className
+    expect(columns({ beside: true })).toContain(' grid-cols-[minmax(0,1fr)_auto]')
+    expect(columns({})).not.toContain(' grid-cols-')
+    // What is said of it takes the whole width, or its label has none left.
+    expect(q(row({ beside: true, error: 'It needs a certificate.' }), 'field-error').className).toContain('col-span-full')
   })
 
   it('makes an id of its own, and shows nothing it was not given', () => {

@@ -35,6 +35,10 @@
 - **A card that still waits keeps its buttons** when a click is refused: an
   agent that asks again, after a restart or on another server, reuses its card
   and no new buttons are posted.
+- **A task's buttons go only for a task that is closed or deleted**: any other
+  refusal may pass, and Slack posts them once.
+- **A press is answered by its `response_url` when the token cannot be read**,
+  only at `hooks.slack.com`: the URL comes from the request.
 - **Never post an error's own text**: others read the channel. A sentence
   written for the person is an `entity.AnswerRefusal` or listed in
   `taskRefusals`; anything else is told as `answerNotSaved`, and logged.

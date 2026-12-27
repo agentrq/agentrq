@@ -36,6 +36,8 @@ const nameInput = ref(null)
 const name = ref('')
 const description = ref('')
 const startEventId = ref('')
+// What the dialog opened with: an edit sends only what differs from it.
+let opened = {}
 const nameError = ref('')
 const busy = ref(false)
 
@@ -46,6 +48,7 @@ watch(() => props.show, async (open) => {
   description.value = w.description
   // Absent, not empty, on a workflow without one.
   startEventId.value = w.startEventId ?? ''
+  opened = { name: name.value, description: description.value.trim(), startEventId: startEventId.value }
   nameError.value = ''
   await nextTick()
   nameInput.value.focus()
@@ -67,7 +70,11 @@ async function submit() {
   const fields = { name: name.value, description: description.value.trim(), startEventId: startEventId.value }
   try {
     if (editing.value) {
-      const { workflow } = await updateWorkflow(props.workflow.id, fields)
+      // Only what was changed here: the rest may have been changed elsewhere
+      // since the dialog opened, and the server keeps what it is not sent.
+      const changes = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== opened[key]))
+      if (Object.keys(changes).length === 0) return emit('close')
+      const { workflow } = await updateWorkflow(props.workflow.id, changes)
       emit('saved', workflow)
     } else {
       const { workflow } = await createWorkflow(fields)

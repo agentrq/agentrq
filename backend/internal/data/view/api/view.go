@@ -232,20 +232,36 @@ type (
 	// left out stays as it is, and one sent empty is emptied. An empty icon
 	// keeps the icon.
 	WorkspaceChanges struct {
-		Name                  *string               `json:"name"`
-		Description           *string               `json:"description"`
-		Icon                  string                `json:"icon"`
-		NotificationSettings  *NotificationSettings `json:"notificationSettings"`
-		AutoAllowedTools      []string              `json:"autoAllowedTools"`
-		AllowAllCommands      *bool                 `json:"allowAllCommands"`
-		ClearContextDefault   *bool                 `json:"clearContextDefault"`
-		SelfLearningLoopNote  *string               `json:"selfLearningLoopNote"`
-		InputSendDelaySeconds *int                  `json:"inputSendDelaySeconds"`
-		WorkingDirectory      *string               `json:"workingDirectory"`
+		Name                  *string              `json:"name"`
+		Description           *string              `json:"description"`
+		Icon                  string               `json:"icon"`
+		NotificationSettings  *NotificationChanges `json:"notificationSettings"`
+		AutoAllowedTools      []string             `json:"autoAllowedTools"`
+		AllowAllCommands      *bool                `json:"allowAllCommands"`
+		ClearContextDefault   *bool                `json:"clearContextDefault"`
+		SelfLearningLoopNote  *string              `json:"selfLearningLoopNote"`
+		InputSendDelaySeconds *int                 `json:"inputSendDelaySeconds"`
+		WorkingDirectory      *string              `json:"workingDirectory"`
+	}
+
+	// NotificationChanges is what a change carries of the notification
+	// settings: a switch left out stays as it is, and so do the channels.
+	NotificationChanges struct {
+		TaskCreated         *bool    `json:"taskCreated"`
+		TaskStatusUpdated   *bool    `json:"taskStatusUpdated"`
+		TaskReceivedMessage *bool    `json:"taskReceivedMessage"`
+		WorkspaceArchived   *bool    `json:"workspaceArchived"`
+		WorkspaceUnarchived *bool    `json:"workspaceUnarchived"`
+		AgentNeedsInput     *bool    `json:"agentNeedsInput"`
+		Channels            []string `json:"channels"`
 	}
 
 	GetWorkspaceResponse struct {
 		Workspace Workspace `json:"workspace"`
+		// UpdatesKeepOmitted says an update of the workspace keeps every
+		// setting it leaves out. A client that does not see it, on an older
+		// server, sends them all.
+		UpdatesKeepOmitted bool `json:"updatesKeepOmitted,omitempty"`
 	}
 
 	ListWorkspacesResponse struct {

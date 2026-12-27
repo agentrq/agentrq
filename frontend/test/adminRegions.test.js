@@ -83,7 +83,9 @@ describe('the regions step of the setup', () => {
     serve({ saves: [[{ error: { message: 'regions.list[1].id: "mcp" is reserved: choose another id' } }, 422], [{ key: 'regions', value: {} }]] })
     const el = await mount(AdminSetupView)
     expect(q(el, 'region-own').textContent).toContain('This server is in region us.')
+    // The page's one list: its heading would say Regions a second time.
     expect(q(el, 'config-list').querySelector('legend').textContent).toContain('Regions')
+    expect(q(el, 'config-list').querySelector('legend').className).toBe('sr-only')
     expect(q(el, 'setup-skip').textContent.trim()).toBe('Skip')
     expect(q(el, 'setup-save').disabled).toBe(true)
 
@@ -107,6 +109,33 @@ describe('the regions step of the setup', () => {
     expect(seen[1]).toEqual({ url: `${CONFIGS}/regions`, body: { value: { list: [US, EU] } } })
     expect(toasts()).toEqual(['Saved the regions. They take effect when the server restarts.'])
     expect(replace).toHaveBeenCalledWith('/admin/hooks')
+  })
+
+  it('opens the region a save was refused for, and goes to its field', async () => {
+    serve({ list: [US, EU], saves: [[{ error: { message: 'regions.list[1].name: "" is not valid: it must be set' } }, 422], [{ error: { message: 'the config was changed meanwhile' } }, 409], [{ error: { message: 'regions.list: two of them are the same' } }, 422]] })
+    const el = await mount(AdminSetupView)
+    await type(q(el, 'config-regions.list.1.name'), '')
+    q(el, 'config-regions.list.1.name').dispatchEvent(new Event('change'))
+    await click(q(el, 'setup-save'))
+    await settle()
+    expect([...el.querySelectorAll('[data-test="settings-entry-toggle"]')].map((b) => b.getAttribute('aria-expanded'))).toEqual(['false', 'true'])
+    expect(q(el, 'setup-regions-error').textContent).toBe('eu, Name: it must be set.')
+    expect(q(el, 'field-error').textContent).toBe('It must be set.')
+    expect(document.activeElement).toBe(q(el, 'config-regions.list.1.name'))
+    expect(el.querySelectorAll('[role=alert]'), 'said aloud once').toHaveLength(1)
+
+    // One that names no setting marks none.
+    await click(q(el, 'setup-save'))
+    await settle()
+    expect(q(el, 'setup-regions-error').textContent).toBe('the config was changed meanwhile')
+    expect(q(el, 'setup-regions-error').getAttribute('role')).toBe('alert')
+    expect(q(el, 'field-error')).toBeNull()
+
+    // Nor one of the whole list, which has no field.
+    await click(q(el, 'setup-save'))
+    await settle()
+    expect(q(el, 'setup-regions-error').textContent).toBe('List: two of them are the same.')
+    expect(q(el, 'field-error')).toBeNull()
   })
 
   it('cannot save a list without the own region, and says so', async () => {
@@ -152,7 +181,7 @@ describe('the regions tab of the config page', () => {
   it('edits the list, under General, and refuses one without the own region', async () => {
     serve({ list: [US, EU], saves: [[{ key: 'regions', value: { list: [EU, US] }, env: { current: 'us', home: false } }]] })
     const el = await open()
-    expect(q(el, 'config-block-help').textContent).toContain('Separate deployments')
+    expect(q(el, 'panel-help').textContent).toContain('Separate deployments')
     expect(q(el, 'config-save').disabled).toBe(true)
     await click(q(el, 'config-list-remove'))
     expect(q(el, 'config-save').disabled).toBe(true)
@@ -172,5 +201,11 @@ describe('the regions tab of the config page', () => {
     expect(q(el, 'region-own').textContent).toContain('set AGENTRQ_REGION')
     expect(q(el, 'config-save')).toBeNull()
     expect(q(el, 'config-list-add')).toBeNull()
+
+    // Nothing to go to but the tab.
+    q(el, 'list-search').value = 'regions'
+    q(el, 'list-search').dispatchEvent(new Event('input'))
+    await nextTick()
+    expect([...el.querySelectorAll('[data-test="config-result"]')].map((r) => r.children[2].textContent)).toEqual(['regions'])
   })
 })

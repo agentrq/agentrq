@@ -1082,7 +1082,8 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 			if errors.Is(err, mcpctrl.ErrBadDecider) || errors.Is(err, mcpctrl.ErrExtensionCannotRemember) {
 				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 			}
-			if errors.Is(err, mcpctrl.ErrVerdictHeld) || errors.Is(err, mcpctrl.ErrAnswerOnCard) || errors.Is(err, mcpctrl.ErrAnswerElsewhere) {
+			var refusal entity.AnswerRefusal // written for the person
+			if errors.Is(err, mcpctrl.ErrVerdictHeld) || errors.As(err, &refusal) {
 				c.Set(_headerContentType, _mimeJSON)
 				return c.Status(http.StatusConflict).Send(mapper.FromMessageToHTTPResponse(err.Error(), http.StatusConflict))
 			}

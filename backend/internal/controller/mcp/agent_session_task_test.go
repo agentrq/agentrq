@@ -218,6 +218,10 @@ func TestAllowOutstandingRequests(t *testing.T) {
 		rec := newEntryServer(t)
 		link := attachLink(rec.ps, "acp1:a")
 		reads := 0
+		// Status reads are apart: only reads of the thread are counted.
+		rec.ps.getTaskRow = func(_ context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: "ongoing"}, nil
+		}
 		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
 			reads++ // the third read is the check after the card is posted
 			return entity.Task{ID: taskID, Status: "ongoing", AllowAllCommands: reads >= 3}, nil

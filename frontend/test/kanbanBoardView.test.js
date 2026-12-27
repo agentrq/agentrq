@@ -42,6 +42,7 @@ vi.mock('../src/composables/useCachedReads', () => ({
 
 let byStatus = {}
 const updateTaskStatus = vi.fn()
+const respondToTask = vi.fn(async () => ({}))
 const updateTaskAssignee = vi.fn(() => Promise.resolve({}))
 const sendPermissionVerdict = vi.fn(() => Promise.resolve({}))
 const updateTaskOrder = vi.fn(() => Promise.resolve({}))
@@ -64,6 +65,7 @@ vi.mock('../src/api', async (importOriginal) => ({
   launchAgent: (...args) => launchAgent(...args),
   recordTelemetry: () => {},
   updateTaskStatus: (...args) => updateTaskStatus(...args),
+  respondToTask: (...args) => respondToTask(...args),
   updateTaskAssignee: (...args) => updateTaskAssignee(...args),
   sendPermissionVerdict: (...args) => sendPermissionVerdict(...args),
   updateTaskOrder: (...args) => updateTaskOrder(...args),
@@ -534,13 +536,14 @@ describe('KanbanBoardView across every workspace', () => {
     expect(updateTaskStatus).not.toHaveBeenCalled()
   })
 
-  it('rejects an agent’s not-started task on Deny', async () => {
-    updateTaskStatus.mockResolvedValue({})
+  it('rejects an agent’s not-started task on Deny, as an answer the server can refuse', async () => {
+    updateTaskStatus.mockClear()
     byStatus.notstarted = [task('a9', 'notstarted', { workspaceId: 'ws1', sortOrder: 1, assignee: 'human', createdBy: 'agent' })]
     const { card } = await mount({ workspaces })
     ;[...card('Task a9').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Deny').click()
     await settle()
-    expect(updateTaskStatus).toHaveBeenCalledWith('ws1', 'a9', 'rejected')
+    expect(respondToTask).toHaveBeenCalledWith('ws1', 'a9', 'reject')
+    expect(updateTaskStatus).not.toHaveBeenCalled()
   })
 
   it('keeps Allow for a pending permission request, and answers it', async () => {

@@ -135,6 +135,50 @@ describe('createAuthedFetch', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(6)
   })
 
+  // A request out while the session was renewed is answered 401 after it.
+  // `late` holds that answer back until the refresh has ended.
+  function withLateAnswer(refreshAnswer) {
+    let renewed = false
+    let late
+    const fetchImpl = vi.fn((input) => {
+      if (input === REFRESH) {
+        renewed = true
+        return refreshAnswer()
+      }
+      if (input === '/slow' && !late) return new Promise((done) => { late = () => done(res(401)) })
+      return Promise.resolve(renewed ? res(200) : res(401))
+    })
+    const refreshes = () => fetchImpl.mock.calls.filter(([input]) => input === REFRESH).length
+    return { fetchImpl, refreshes, answerLate: () => late() }
+  }
+
+  it('gives a 401 that arrives after the refresh its outcome, with no second one', async () => {
+    const { fetchImpl, refreshes, answerLate } = withLateAnswer(async () => res(200))
+    const authed = build(fetchImpl)
+
+    const slow = authed('/slow')
+    await authed('/a')
+    answerLate()
+
+    expect((await slow).status).toBe(200)
+    expect(refreshes()).toBe(1)
+  })
+
+  it.each([
+    ['refused', async () => res(401), 401],
+    ['unreachable', () => Promise.reject(new TypeError('offline')), 503],
+  ])('gives a late 401 the answer of a refresh that was %s', async (_, refresh, status) => {
+    const { fetchImpl, refreshes, answerLate } = withLateAnswer(refresh)
+    const authed = build(fetchImpl)
+
+    const slow = authed('/slow')
+    await authed('/a')
+    answerLate()
+
+    expect((await slow).status).toBe(status)
+    expect(refreshes()).toBe(1)
+  })
+
   it('never tries to refresh the refresh call itself', async () => {
     const fetchImpl = vi.fn().mockResolvedValue(res(401))
 

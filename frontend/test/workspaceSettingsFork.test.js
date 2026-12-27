@@ -14,6 +14,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h } from 'vue'
 import { createPinia } from 'pinia'
 
+// The page listens for changes made elsewhere; jsdom has no stream to open.
+vi.mock('../src/useEventBus', () => ({
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {} }),
+}))
+
 const route = { params: { id: 'f1' }, query: {} }
 const push = vi.fn()
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push }) }))
@@ -33,11 +38,12 @@ const FORK = {
 }
 let loaded = FORK
 let listed = []
+let keeps = false
 const updateWorkspace = vi.fn((_id, ws) => Promise.resolve({ workspace: { ...loaded, ...ws } }))
 const mergeFork = vi.fn(() => Promise.resolve({ parentId: 'p1', movedTasks: 1 }))
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
-  getWorkspace: () => Promise.resolve({ workspace: { ...loaded } }),
+  getWorkspace: () => Promise.resolve({ workspace: { ...loaded }, ...(keeps && { updatesKeepOmitted: true }) }),
   getWorkspaceToken: () => Promise.resolve({ token: 't' }),
   updateWorkspace: (...a) => updateWorkspace(...a),
   fetchWorkspaces: () => Promise.resolve({ workspaces: listed }),
@@ -76,6 +82,7 @@ async function mount({ workspace = FORK, list = [PARENT, { ...FORK, forkOf: { id
 }
 
 beforeEach(() => {
+  keeps = false
   document.body.innerHTML = ''
   localStorage.clear()
   vi.clearAllMocks()
@@ -105,16 +112,30 @@ describe('a fork\'s settings page', () => {
     expect(el.querySelector('#workingDirectory').placeholder).toBe('Made on the first launch, from /srv/ops')
   })
 
-  it('saves its own fields and sends the inherited ones as they came', async () => {
-    const { el } = await mount()
-    const save = [...el.querySelectorAll('button')].find((b) => text(b) === 'Update Workspace')
-    save.closest('form').dispatchEvent(new Event('submit', { cancelable: true }))
+  const rename = async (el, name) => {
+    const input = el.querySelector('#workspaceName')
+    input.value = name
+    input.dispatchEvent(new Event('input'))
+    el.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
     await settle()
+  }
+
+  // This server says nothing of keeping what is left out, so it gets the whole form.
+  it('saves its own fields and sends an older server the inherited ones as they came', async () => {
+    const { el } = await mount()
+    await rename(el, 'ops-again')
     const [id, sent] = updateWorkspace.mock.calls[0]
     expect(id).toBe('f1')
     expect(sent.notificationSettings).toEqual({ taskCreated: true })
     expect(sent).not.toHaveProperty('autoAllowedTools')
-    expect(sent).toMatchObject({ name: 'ops-try', selfLearningLoopNote: 'parent note', inputSendDelaySeconds: 5 })
+    expect(sent).toMatchObject({ name: 'ops-again', selfLearningLoopNote: 'parent note', inputSendDelaySeconds: 5 })
+  })
+
+  it('sends a server that keeps what is left out only what was changed', async () => {
+    keeps = true
+    const { el } = await mount()
+    await rename(el, 'ops-again')
+    expect(updateWorkspace.mock.calls[0][1]).toEqual({ name: 'ops-again' })
   })
 
   it('locks the send delay but keeps the voice language and Save on the input tab', async () => {

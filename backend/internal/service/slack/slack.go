@@ -9,8 +9,10 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -22,9 +24,17 @@ type err string
 
 func (e err) Error() string { return string(e) }
 
+// responseHost is where Slack takes an answer to a press, by the URL the press
+// carried.
+const responseHost = "hooks.slack.com"
+
+// respondTimeout is how long that answer may take; Slack's URL needs no token.
+const respondTimeout = 10 * time.Second
+
 const (
-	errDisabled err = "slack: service disabled"
-	errNoTeam   err = "slack: the token names no team"
+	errResponseURL err = "slack: not a response URL of Slack's"
+	errDisabled    err = "slack: service disabled"
+	errNoTeam      err = "slack: the token names no team"
 )
 
 // Config holds Slack app credentials loaded from YAML config.
@@ -62,6 +72,10 @@ type Service interface {
 	PostMessage(ctx context.Context, token string, channelID string, blocks []slackapi.Block) (ts string, err error)
 	PostThreadReply(ctx context.Context, token string, channelID, threadTS string, blocks []slackapi.Block) (ts string, err error)
 	UpdateMessage(ctx context.Context, token string, channelID, ts string, blocks []slackapi.Block) error
+	// Respond tells the person who pressed a button, and nobody else, text:
+	// by the press's response URL, which needs no token. In the thread
+	// threadTS, if the message was in one.
+	Respond(ctx context.Context, responseURL, threadTS, text string) error
 
 	// OAuth v2 Flow
 	ExchangeCode(ctx context.Context, code string, redirectURI string) (Installation, error)
@@ -216,6 +230,30 @@ func (s *service) UpdateMessage(ctx context.Context, token, channelID, ts string
 	)
 	if err != nil {
 		return fmt.Errorf("slack: update message %s/%s: %w", channelID, ts, err)
+	}
+	return nil
+}
+
+func (s *service) Respond(ctx context.Context, responseURL, threadTS, text string) error {
+	if !s.IsEnabled() {
+		return errDisabled
+	}
+	u, err := url.Parse(responseURL)
+	if err != nil || u.Scheme != "https" || u.Host != responseHost {
+		return errResponseURL
+	}
+	ctx, cancel := context.WithTimeout(ctx, respondTimeout)
+	defer cancel()
+	err = slackapi.PostWebhookContext(ctx, u.String(), &slackapi.WebhookMessage{
+		ResponseType: slackapi.ResponseTypeEphemeral, Text: text, ThreadTimestamp: threadTS,
+	})
+	// The URL lets its holder post in the channel: it stays out of the log.
+	var failed *url.Error
+	if errors.As(err, &failed) {
+		err = failed.Err
+	}
+	if err != nil {
+		return fmt.Errorf("slack: respond to a press: %w", err)
 	}
 	return nil
 }

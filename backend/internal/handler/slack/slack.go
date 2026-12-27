@@ -191,6 +191,8 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 				UserID:    interaction.User.ID,
 				UserName:  interaction.User.Username,
 				Teams:     interaction.teams(),
+
+				ResponseURL: interaction.ResponseURL,
 			}
 
 			go func(a slackctrl.SlackBlockAction) {
@@ -342,7 +344,9 @@ type interaction struct {
 		Ts       string `json:"ts"`
 		ThreadTs string `json:"thread_ts"`
 	} `json:"message"`
-	Actions []struct {
+	// ResponseURL answers the press without a token.
+	ResponseURL string `json:"response_url"`
+	Actions     []struct {
 		ActionID string `json:"action_id"`
 		Value    string `json:"value"`
 	} `json:"actions"`

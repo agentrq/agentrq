@@ -44,6 +44,9 @@ const { toKebabCase } = useFormat();
 
 const emit = defineEmits(['close', 'confirm', 'alternative'])
 const typed = ref('')
+const cancel = ref(null)
+// For who opens it from the keyboard: the question takes the focus, at its harmless answer.
+defineExpose({ focus: () => cancel.value.focus() })
 // Empty each time it opens, so a name typed once is not still there.
 watch(() => props.show, () => { typed.value = '' })
 
@@ -76,7 +79,7 @@ const confirmDelete = () => {
              :class="FIELD" />
     </label>
     <template #footer>
-      <button type="button" @click="closeModal" :class="CANCEL_BUTTON">Cancel</button>
+      <button ref="cancel" type="button" @click="closeModal" :class="CANCEL_BUTTON">Cancel</button>
       <button v-if="alternativeLabel" type="button" data-test="delete-alternative" @click="emit('alternative')" :class="SECONDARY_BUTTON" class="whitespace-nowrap">{{ alternativeLabel }}</button>
       <button type="button" @click="confirmDelete" :disabled="!!confirmText && typed !== confirmText" :class="DANGER_BUTTON" class="whitespace-nowrap">
         {{ confirmLabel }}

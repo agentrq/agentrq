@@ -314,6 +314,23 @@ describe('AdminLicensePanel', () => {
     expect(q(el, 'config-reason').value).toBe('renewed')
   })
 
+  it('keeps a key typed while another is being saved', async () => {
+    serve({ [`GET ${LICENSE}`]: [[OK, 200], [OK, 200]] })
+    const answer = fetch
+    let done
+    vi.stubGlobal('fetch', vi.fn((url, init) => (init?.method === 'PUT' ? new Promise((r) => { done = r }) : answer(url, init))))
+    const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: MASK } })
+    await typeKey(el, 'eyJ.sent')
+    q(el, 'license-save').click()
+    await nextTick()
+    await typeKey(el, 'eyJ.next')
+    done(new Response(JSON.stringify({ key: 'license', value: { edition: 'commercial', key: MASK } }), { status: 200 }))
+    await settle()
+    await nextTick()
+    expect(q(el, 'license-key').value).toBe('eyJ.next')
+    expect(q(el, 'license-cancel').disabled).toBe(false)
+  })
+
   it('shows a stored key as set, never itself, and keeps it unless a new one is typed', async () => {
     const seen = serve({ [`GET ${LICENSE}`]: [[OK, 200], [OK, 200]], [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'commercial', key: MASK } }, 200]] })
     const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: MASK } })

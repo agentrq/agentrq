@@ -77,26 +77,39 @@
           </select>
 
           <!-- The workspace settings' sidebar, in small categories. -->
-          <div class="hidden md:block w-48 shrink-0 overflow-y-auto no-scrollbar">
-            <SettingsTabs v-model="active" :tabs="navTabs" label="Config sections" id-prefix="config-tab" />
+          <div class="hidden md:flex w-48 shrink-0 flex-col gap-4 min-h-0">
+            <ListSearch ref="search" v-model="query" label="Find a setting" class="shrink-0" @down="focusFirstRow(results)" @keydown.enter.prevent="found?.length && jump(found[0])" />
+            <!-- Relative, for what is said to a screen reader alone. -->
+            <div ref="menu" class="relative flex-1 min-h-0 overflow-y-auto no-scrollbar">
+              <p role="status" data-test="config-found" :class="found && !found.length ? 'px-2 text-xs/5 text-quiet wrap-anywhere' : 'sr-only'">{{ foundWords }}</p>
+              <ul v-if="found" ref="results" aria-label="Settings found" @keydown="onListKeydown" @keydown.esc="leaveFinds">
+                <li v-for="i in found" :key="i.path">
+                  <button type="button" data-row data-test="config-result" @click="jump(i)"
+                    class="w-full px-2 py-1.5 pointer-coarse:min-h-11 rounded-md text-left outline-none hover:bg-gray-50 dark:hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25">
+                    <span class="block text-xs/5 font-medium text-ink">{{ i.label }}</span>
+                    <span class="block text-[11px]/4 text-quiet">{{ i.where }}</span>
+                    <span class="block font-mono text-[10px]/4 text-quiet break-all">{{ i.path }}</span>
+                  </button>
+                </li>
+              </ul>
+              <!-- Hidden, not gone: the open tab names the panel. -->
+              <SettingsTabs v-show="!found" v-model="active" :tabs="navTabs" label="Config sections" id-prefix="config-tab" />
+            </div>
           </div>
 
-          <section v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel" @focusin="moved"
-            class="relative flex-1 min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm">
-            <!-- The panel scrolls; its Cancel and Save stay at its bottom. It is
-                 relative, or a field's hidden file input makes the whole page
-                 scroll, the title with it. -->
-            <div class="p-4 sm:p-8 flex flex-col gap-6 min-h-full">
-            <header class="pb-6 border-b border-gray-100 dark:border-zinc-800">
-              <div class="flex items-start justify-between gap-4">
-                <div class="min-w-0">
-                  <h2 class="text-base/7 font-semibold text-gray-900 dark:text-white">{{ title(current.key) }}</h2>
-                  <p class="text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ current.key }}</p>
-                </div>
-              </div>
-              <p v-if="CONFIG_HELP[current.key]" data-test="config-block-help" class="mt-2 text-sm/6 text-gray-500 dark:text-zinc-400">{{ CONFIG_HELP[current.key] }}</p>
-              <!-- An add-on under a license of its own says so before an admin turns it on. -->
-              <div v-if="current.addon?.license" data-test="config-addon-license" role="note"
+          <!-- The license, the cluster and the versions bring what they need: only a block of settings has the panel's own Cancel and Save. -->
+          <SettingsPanel v-if="current" ref="panel" tabindex="-1" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
+            :title="title(current.key)" :name="[HISTORY, CLUSTER].includes(current.key) ? '' : current.key" :help="configWords(current.key).help" :more="configWords(current.key).more" @focusin="moved" @submit="submit">
+            <template #intro>
+              <!-- An add-on under a license of its own says so before an admin turns it on, and quietly once it is. -->
+              <p v-if="current.addon?.license && (current.value.enabled || current.addon.enabledEnv)" data-test="config-addon-license" class="mt-1 text-xs/5 text-quiet">
+                Licensed under the
+                <a v-if="current.addon.licenseUrl" data-test="config-addon-license-link" :href="current.addon.licenseUrl" target="_blank" rel="noopener noreferrer"
+                  class="underline underline-offset-2">{{ current.addon.license }}</a><template v-else>{{ current.addon.license }}</template>.
+                <template v-if="current.addon.licenseEmail">For a commercial license, email
+                  <a data-test="config-addon-license-contact" :href="licenseMail(current.addon)" class="underline underline-offset-2">{{ current.addon.licenseEmail }}</a>.</template>
+              </p>
+              <div v-else-if="current.addon?.license" data-test="config-addon-license" role="note"
                 class="mt-4 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
                 <svg class="w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
                 <span>
@@ -120,40 +133,44 @@
               </div>
               <!-- An env var holds the add-on on: its switch below says so too. -->
               <p v-if="current.addon?.enabledEnv" data-test="config-addon-env" role="note"
-                class="mt-4 rounded-md border border-gray-200 dark:border-white/10 bg-gray-50/50 dark:bg-white/[0.02] px-3 py-2.5 text-xs/5 text-gray-600 dark:text-zinc-300">
+                class="mt-2 text-xs/5 text-quiet">
                 Turned on by <code class="font-mono font-semibold break-all text-gray-900 dark:text-white">{{ current.addon.enabledEnv }}</code> in the server's environment, read at every start, so it can't be turned off here.
                 Without the variable it is {{ current.value.enabled ? 'on' : 'off' }}, as saved here, from the next restart.
               </p>
-            </header>
+            </template>
             <!-- The license is chosen from its editions, and takes effect at once. -->
-            <AdminLicensePanel v-if="current.key === 'license'" :block="current.value" @saved="licenseSaved" />
+            <AdminLicensePanel v-if="current.key === 'license'" class="pt-6" :block="current.value" @saved="licenseSaved" />
             <!-- Cluster mode is set in env vars on each instance: shown, never edited. -->
-            <AdminClusterPanel v-else-if="current.key === CLUSTER" :status="cluster" :error="clusterError" @retry="loadCluster" />
-            <AdminConfigHistory v-else-if="current.key === HISTORY" :unsaved="unsaved" @rolled-back="rolledBack" @signed-out="router.replace('/admin/login')" />
+            <AdminClusterPanel v-else-if="current.key === CLUSTER" class="pt-6" :status="cluster" :error="clusterError" @retry="loadCluster" />
+            <AdminConfigHistory v-else-if="current.key === HISTORY" class="pt-2" :unsaved="unsaved" @rolled-back="rolledBack" @signed-out="router.replace('/admin/login')" />
             <template v-else>
               <AdminRegionFields v-if="current.key === REGIONS" :fields="drafts.regions" :original="current.value" :env="current.env" />
               <!-- The MCP servers' host is set in env vars, as the proxy in front is: shown, never edited. -->
               <p v-if="current.key === MCP && current.env" data-test="mcp-host-env" role="note"
-                class="mb-6 rounded-md border border-gray-200 dark:border-white/10 bg-gray-50/50 dark:bg-white/[0.02] px-3 py-2.5 text-xs/5 text-gray-600 dark:text-zinc-300">
+                class="py-4 text-xs/5 text-quiet">
                 The MCP servers are at <code class="font-mono font-semibold text-gray-900 dark:text-white">{{ current.env.host || 'mcp.<domain>' }}</code>.
                 That is set by <code class="font-mono">AGENTRQ_MCP_HOST</code> in the server's environment, read at every start, not here.
               </p>
               <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
-              <StickyActions v-if="current.key !== REGIONS || current.env?.current">
-                <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, 'w-full min-w-0 break-words']">{{ missingRegion }}</p>
-                <ConfigReasonField v-if="dirty(current.key)" v-model="reasons[current.key]" />
-                <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
-                  :class="CANCEL_BUTTON">
-                  Cancel
-                </button>
-                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="save(current.key)"
-                  :class="PRIMARY_BUTTON">
-                  Save
-                </button>
-              </StickyActions>
             </template>
-            </div>
-          </section>
+            <template v-if="editable" #actions>
+              <!-- What is wrong has a line of its own, above the reason. -->
+              <WrongFields :fields="wrongFields" class="sm:basis-full" />
+              <div v-if="conflict === current.key" class="w-full flex flex-wrap items-center justify-end gap-2">
+                <p role="alert" data-test="config-conflict" :class="[ERROR, ACTIONS_MESSAGE]">Changed meanwhile, by someone else or a restart. Reload shows it, and drops what you changed here.</p>
+                <button type="button" data-test="config-reload" :disabled="busy" @click="reload(current.key)" :class="SECONDARY_BUTTON">Reload</button>
+              </div>
+              <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]" class="sm:basis-full">{{ missingRegion }}</p>
+              <ConfigReasonField v-if="dirty(current.key)" v-model="reasons[current.key]" />
+              <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
+                :class="CANCEL_BUTTON">
+                Cancel
+              </button>
+              <button type="submit" data-test="config-save" :disabled="!savable" :class="PRIMARY_BUTTON">
+                Save
+              </button>
+            </template>
+          </SettingsPanel>
         </div>
       </div>
     </div>
@@ -168,25 +185,33 @@
 import { computed, nextTick, onMounted, provide, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
+import ListSearch from '../components/ListSearch.vue'
 import LoadingState from '../components/LoadingState.vue'
 import AdminConfigFields from '../components/AdminConfigFields.vue'
-import StickyActions from '../components/StickyActions.vue'
+import SettingsPanel from '../components/SettingsPanel.vue'
+import WrongFields from '../components/WrongFields.vue'
+import { goToField } from '../utils/forms'
 import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
 import AdminConfigHistory from '../components/AdminConfigHistory.vue'
 import ConfigReasonField from '../components/ConfigReasonField.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
-import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON } from '../utils/formStyles'
-import { CONFIG_HELP } from '../utils/adminConfigHelp'
-import { missingOwnRegion } from '../utils/adminRegions'
+import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+import { configWords } from '../utils/adminConfigHelp'
+import { configIndex, searchConfig } from '../utils/configIndex'
+import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { onNextField } from '../utils/focus'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
-import { refusedSetting, settingLabel, settingPlace } from '../utils/settingName'
+import { settingLabel, settingPlace } from '../utils/settingName'
+import { useConfigMistakes } from '../composables/useConfigMistakes'
+import { LISTS, useConfigRefusal } from '../composables/useConfigRefusal'
 import { useLookAgain } from '../composables/useLookAgain'
 import { useServerWait } from '../composables/useServerWait'
 import { useToasts } from '../composables/useToasts'
+import { useShortcuts } from '../composables/useKeyboardShortcuts'
+import { focusFirstRow, onListKeydown } from '../composables/useListKeys'
 import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
 const router = useRouter()
@@ -237,6 +262,9 @@ const SECRETS = {
   mcpJwtSecret: { name: 'MCP JWT secret', after: 'The agents of a machine start again by themselves once it connects. Start any other agent again, and connect every MCP client again.' },
 }
 
+// How the server begins to say that a save lost to another one.
+const CHANGED_MEANWHILE = 'the config was changed meanwhile'
+
 /** The names a block is known by, where its key does not read as one. */
 const TITLES = {
   cluster: 'Cluster mode', ddos: 'DDoS', mcp: 'MCP', pubsub: 'Pub/Sub', ratelimit: 'Rate limit',
@@ -251,9 +279,6 @@ function licenseMail(addon) {
   const subject = addon.licenseSubject ? `?subject=${encodeURIComponent(addon.licenseSubject)}` : ''
   return `mailto:${addon.licenseEmail}${subject}`
 }
-
-/** What an entry of each list is called, by the list's path. */
-const LISTS = { 'regions.list': { noun: 'region' }, ...adminConfig().lists }
 
 const title = (key) => TITLES[key] ?? settingLabel(key)
 
@@ -329,6 +354,18 @@ const current = computed(() => {
 // A list without the server's own region would be refused.
 const missingRegion = computed(() => (current.value.key === REGIONS ? missingOwnRegion(drafts.regions.list, current.value.env?.current) : ''))
 
+// Whether a tab is a block edited here; a server with no region of its own can't edit the list of them.
+const isEdited = (tab) => ![HISTORY, CLUSTER, 'license'].includes(tab.key) && (tab.key !== REGIONS || Boolean(tab.env?.current))
+const editable = computed(() => isEdited(current.value))
+const savable = computed(() => !busy.value && dirty(current.value.key) && !missingRegion.value)
+
+/** Save, or Enter in a field. */
+function submit() {
+  if (!savable.value) return
+  if (!mistakes.check()) return save(current.value.key)
+  goToField(wrongFields.value[0].id)
+}
+
 // The web app's address with the config as stored, for the callback URLs
 // providers need; the page's own origin until the config has loaded.
 // The server works it out, as in a region app.baseUrl has another default, and
@@ -345,47 +382,112 @@ const stored = (key) => blocks.value.find((b) => b.key === key).value
 const dirty = (key) => key !== CLUSTER && key !== HISTORY && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
 const copy = (v) => JSON.parse(JSON.stringify(v))
 
-// The setting the last save was refused for, marked at its field until it is
-// changed or saved again: { path, message, holder, field }. holder is the object
-// the field is in, so the mark stays with a list entry that moves.
-const refusal = ref(null)
-provide('configRefusal', refusal)
-const valueAt = (steps) => steps.reduce((v, k) => v?.[k], drafts)
-watch(() => refusal.value && JSON.stringify(refusal.value.holder[refusal.value.field]), (now, was) => {
-  if (was !== null && now !== null) refusal.value = null
+const refusal = useConfigRefusal((key) => drafts[key])
+const mistakes = useConfigMistakes(() => ({ draft: drafts[current.value.key], stored: stored(current.value.key), key: current.value.key }))
+
+/** The fields to check, for the links in the bar. */
+const wrongFields = computed(() => {
+  const { key } = current.value
+  const paths = [...mistakes.said.value.map((m) => m.path), refusal.path(key)].filter(Boolean)
+  return [...new Set(paths)].map((path) => ({ id: `config-input-${path}`, label: settingPlace(path, drafts[key], LISTS) }))
 })
 
-/**
- * Marks the setting a refused save of the block key named, says where it is in
- * the page's own words, and goes to its field. An error that names none says
- * its block only when another tab was opened meanwhile.
- */
-async function showRefusal(key) {
-  const named = refusedSetting(error.value)
-  const place = named?.path.startsWith(`${key}.`) && settingPlace(named.path, drafts[key], LISTS)
-  if (!place) {
-    if (error.value && active.value !== key) error.value = `${title(key)}: ${error.value}`
+// The search above the menu, whose finds take the menu's place.
+const query = ref('')
+const search = ref(null)
+const results = ref(null)
+const menu = ref(null)
+const index = computed(() => {
+  const edited = new Set(blocks.value.filter(isEdited).map((b) => b.key))
+  return configIndex(navTabs.value, (id) => (edited.has(id) ? drafts[id] : {}))
+})
+const found = computed(() => (query.value.trim() ? searchConfig(index.value, query.value) : null))
+const foundWords = computed(() => {
+  const n = found.value?.length
+  if (n === undefined) return ''
+  return n ? `${n} ${n === 1 ? 'setting' : 'settings'} found` : `No setting matches “${query.value.trim()}”.`
+})
+useShortcuts({ 'search-list': () => search.value?.focus() })
+
+/** Opens the tab a find is in, and goes to its field. */
+async function jump({ block, path }) {
+  query.value = ''
+  active.value = block
+  await nextTick()
+  if (path !== block) {
+    await goToField(`config-input-${path}`)
+    // A switch the environment holds on takes no focus.
+    if (document.getElementById(`config-input-${path}`)?.disabled) panel.value.$el.focus({ preventScroll: true })
     return
   }
-  const steps = named.path.split('.')
-  refusal.value = { ...named, field: steps.pop(), holder: valueAt(steps) }
-  error.value = `${title(key)}, ${place}: ${named.message}`
+  panel.value.$el.scrollTop = 0
+  panel.value.$el.focus()
+}
+
+/** Esc on a find: the menu again, and the cursor in the search. */
+function leaveFinds() {
+  query.value = ''
+  search.value.focus()
+}
+// The best finds are at the top, however far down the menu or the last finds were.
+watch(query, async () => {
   await nextTick()
-  const field = document.getElementById(`config-input-${named.path}`)
-  field?.focus()
-  field?.scrollIntoView?.({ block: 'center' })
+  if (found.value) menu.value.scrollTop = 0
+})
+// The menu, back, shows the open tab.
+watch(() => Boolean(found.value), async (searching) => {
+  await nextTick()
+  if (!searching) document.getElementById(`config-tab-${active.value}`)?.scrollIntoView?.({ block: 'nearest' })
+})
+
+// The block a save lost to another one, until it is read again.
+const conflict = ref('')
+const panel = ref(null)
+
+/** Reads the block key as it is now. What is changed in another tab stays, against what it was changed from. */
+async function reload(key) {
+  const list = await act(fetchAdminConfigurations)
+  if (!list) return
+  readAddresses(list)
+  const kept = new Map(blocks.value.filter((b) => b.key !== key && dirty(b.key)).map((b) => [b.key, b]))
+  // What waits for a restart, and an add-on's state, are the server's to say, also of a tab that is kept.
+  blocks.value = list.map((b) => kept.has(b.key) ? { ...kept.get(b.key), addon: b.addon, waitsForRestart: b.waitsForRestart } : b)
+  for (const b of list) if (!kept.has(b.key)) drafts[b.key] = copy(b.value)
+  refusal.forget(key)
+  conflict.value = ''
+  dropReasons()
+  await nextTick()
+  // The button went with its message.
+  panel.value.$el.focus()
+}
+
+/**
+ * Says where the setting a refused save of the block key named is, and goes to
+ * its field. An error that names none says its block only when another tab was
+ * opened meanwhile.
+ */
+async function showRefusal(key) {
+  const here = active.value === key
+  if (error.value.startsWith(CHANGED_MEANWHILE)) {
+    conflict.value = key
+    if (here) error.value = ''
+  }
+  const said = refusal.mark(error.value, key)
+  if (said) {
+    // Said at its field, and in the bar. A group or a list has no field to say it at.
+    const marked = refusal.path(key)
+    error.value = here && marked ? '' : `${title(key)}, ${said}`
+    return marked && refusal.goTo()
+  }
+  if (error.value && !here) error.value = `${title(key)}: ${error.value}`
 }
 
 function reset(key) {
   drafts[key] = copy(stored(key))
   dropReasons()
   error.value = ''
-  forgetRefusal(key)
-}
-
-/** Takes the mark of the block key's refused save away; another block's stays. */
-function forgetRefusal(key) {
-  if (refusal.value?.path.startsWith(`${key}.`)) refusal.value = null
+  if (conflict.value === key) conflict.value = ''
+  refusal.forget(key)
 }
 
 /** Runs one call, saying what went wrong; false once the session has ended. */
@@ -423,6 +525,12 @@ async function loadCluster() {
   }
 }
 
+/** The addresses the server sends with the blocks that decide them. */
+function readAddresses(list) {
+  appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
+  signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
+}
+
 async function load() {
   const [list] = await Promise.all([act(fetchAdminConfigurations), loadCluster()])
   if (!list) {
@@ -430,11 +538,11 @@ async function load() {
     return
   }
   for (const b of list) drafts[b.key] = copy(b.value)
-  refusal.value = null
+  refusal.forget()
   blocks.value = list
+  conflict.value = ''
+  readAddresses(list)
   dropReasons()
-  appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
-  signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
   // A rollback reads the blocks again, and stays on its tab.
   active.value ||= groups.value[0]?.blocks[0].key ?? ''
 }
@@ -468,9 +576,10 @@ useLookAgain(rereadWaiting)
 
 async function save(key) {
   const { revision } = blocks.value.find((b) => b.key === key)
-  forgetRefusal(key)
+  refusal.sending(key)
   const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision))
   if (!saved) return showRefusal(key)
+  if (conflict.value === key) conflict.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
   if (saved.signInUrls) signInUrls.value = saved.signInUrls

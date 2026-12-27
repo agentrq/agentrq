@@ -8,17 +8,17 @@
   <div data-test="config-history">
     <div v-if="error" data-test="config-history-error" role="alert" :class="ERROR" class="mb-4 break-words">{{ error }}</div>
     <LoadingState v-if="!history && !error" class="py-8" />
-    <ol v-else-if="history" class="border border-gray-200 dark:border-zinc-800 rounded-sm">
+    <ol v-else-if="history">
       <li data-test="config-version-current" :class="ROW">
         <p :class="NAME">Version {{ history.currentVersion }}<span :class="TAG">Current</span></p>
       </li>
       <li v-for="h in history.histories" :key="h.version" data-test="config-version" :class="ROW">
         <div class="min-w-0 flex-1">
           <p :class="NAME">Version {{ h.version }}</p>
-          <p :class="HELP">Replaced {{ when(h.overriddenAt) }} by <span class="break-all [font-feature-settings:'calt'_0]">{{ who(h.overriddenBy) }}</span></p>
+          <p :class="HELP">Replaced {{ when(h.overriddenAt) }} by <span class="wrap-anywhere [font-feature-settings:'calt'_0]">{{ who(h.overriddenBy) }}</span></p>
           <p class="mt-1 text-xs text-gray-700 dark:text-zinc-300 whitespace-pre-wrap break-words"><template v-if="h.overrideReason && h.overrideReason !== ROLLBACK">{{ h.overrideReason }}</template><template v-else>{{ h.overrideReason ? `${ROLLBACK} ` : '' }}<span data-test="config-no-reason" class="text-gray-500 dark:text-zinc-400">No reason given</span></template></p>
         </div>
-        <button type="button" data-test="config-rollback" :aria-label="`Roll back to version ${h.version}`" :disabled="busy" :class="CHAT_SECONDARY_BUTTON"
+        <button type="button" data-test="config-rollback" :aria-label="`Roll back to version ${h.version}`" :disabled="busy" :class="SECONDARY_BUTTON"
           @click="ask(h.version)">Roll back</button>
       </li>
     </ol>
@@ -45,7 +45,7 @@ import LoadingState from './LoadingState.vue'
 import { useToasts } from '../composables/useToasts'
 import { withClock } from '../composables/useTimeFormat'
 import { fetchAdminConfigurationHistories, fetchAdmins, rollbackAdminConfiguration } from '../api'
-import { CHAT_SECONDARY_BUTTON, ERROR, HELP } from '../utils/formStyles'
+import { SECONDARY_BUTTON, ERROR, HELP } from '../utils/formStyles'
 
 defineProps({
   // Whether the page holds edits a rollback would drop.
@@ -58,7 +58,7 @@ const SUPERADMIN_ID = '00000000001'
 const ROLLBACK = '[ROLLBACK]'
 // What it leaves, with a space, of the 255 characters the server keeps.
 const ROLLBACK_REASON_MAX = 244
-const ROW = 'flex flex-wrap items-center gap-3 p-4 border-b border-gray-100 dark:border-zinc-800 last:border-b-0'
+const ROW = 'flex flex-wrap items-center gap-3 py-4 border-t border-line first:border-t-0'
 const NAME = 'text-sm font-bold text-gray-900 dark:text-zinc-50'
 const TAG = 'ml-2 align-middle text-[9px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400'
 
