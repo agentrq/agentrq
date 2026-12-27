@@ -17,6 +17,7 @@ import (
 	"github.com/gorilla/websocket"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
@@ -254,7 +255,7 @@ type connection struct {
 	onFrame   func([]byte)
 	onControl func(control)
 	onState   func(bool)
-	onLost    func()
+	onLost    func([]agentlink.CutTurn)
 }
 
 func newConnection(id string, workspaceID int64, userID string, meta bridgeMeta) *connection {
@@ -312,18 +313,18 @@ func (c *connection) OnFrame(fn func([]byte))    { c.onFrame = fn }
 func (c *connection) OnControl(fn func(control)) { c.onControl = fn }
 func (c *connection) Done() <-chan struct{}      { return c.done }
 
-// OnLost is told when another of the workspace's connections did not come
-// back within its grace window, once its engine has torn down.
-func (c *connection) OnLost(fn func()) {
+// OnLost is told the turns another of the workspace's connections had when it
+// did not come back within its grace window, once its engine has torn down.
+func (c *connection) OnLost(fn func([]agentlink.CutTurn)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onLost = fn
 }
 
 // tellLost tells the workspace's other connections that this one did not come
-// back.
-func (c *connection) tellLost() {
-	if c.hub == nil {
+// back, with the turns it had.
+func (c *connection) tellLost(turns []agentlink.CutTurn) {
+	if c.hub == nil || len(turns) == 0 {
 		return
 	}
 	for _, o := range c.hub.others(c) {
@@ -331,7 +332,7 @@ func (c *connection) tellLost() {
 		fn := o.onLost
 		o.mu.Unlock()
 		if fn != nil {
-			recovery.Go("acp: telling of a lost connection", fn)
+			recovery.Go("acp: telling of a lost connection", func() { fn(turns) })
 		}
 	}
 }

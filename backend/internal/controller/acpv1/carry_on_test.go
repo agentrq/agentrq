@@ -359,37 +359,92 @@ func TestNotesStartTheSame(t *testing.T) {
 
 // A killed gateway started again finds its dead connection still holding the
 // cut turn. The turn is carried on once that connection's grace window is over,
-// and is left to its own gateway when it ended any other way.
+// and only it, as that connection had it: one that ended any other way leaves
+// the turn to its own gateway, and other marked turns may run on another server.
 func TestCarryOnAfterAnotherLinkIsLost(t *testing.T) {
-	for name, c := range map[string]struct {
-		end     func(old *agent)
-		carried bool
-	}{
-		"killed":       {func(old *agent) { _ = old.ws.Close() }, true},
-		"started over": {func(old *agent) { old.conn().End(errReplaced) }, false},
-		"said goodbye": {func(old *agent) { old.conn().End(errBridgeBye) }, false},
+	// lost is a gateway carrying task 42 on, and a second one that found it so.
+	lost := func(t *testing.T) (rec *recorder, old, a *agent, gone func()) {
+		shrink(t, &carryOnLook, 50*time.Millisecond)
+		shrink(t, &graceWindow, 100*time.Millisecond)
+		rec = &recorder{cut: cutOff(42), kept: keptOld()}
+		old, _ = carriedOn(t, rec)
+		held := rec.link(t).ID()
+		shrink(t, &graceWindow, time.Minute)
+		rec.read(func() { rec.cutHeldBy = held })
+		return rec, old, old.again(), func() {
+			t.Helper()
+			rec.wait(t, func() bool { return slices.Contains(rec.detached, held) })
+		}
+	}
+	ready := func(t *testing.T, a *agent) {
+		t.Helper()
+		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		a.answer(a.expect("session/new"), `{"sessionId":"idle-2"}`)
+	}
+	carried := func(t *testing.T, a *agent) {
+		t.Helper()
+		a.answer(a.expect("session/resume"), `{}`)
+		a.expectPrompt("old-1", carriesOn)
+		a.quiet()
+	}
+
+	t.Run("killed", func(t *testing.T) {
+		_, old, a, _ := lost(t)
+		ready(t, a)
+		a.quiet()
+		old.drop()
+		carried(t, a)
+	})
+
+	for name, end := range map[string]func(rec *recorder, old *agent){
+		"started over": func(_ *recorder, old *agent) { old.conn().End(errReplaced) },
+		"said goodbye": func(_ *recorder, old *agent) { old.conn().End(errBridgeBye) },
+		"killed, its turn taken over on another server": func(rec *recorder, old *agent) {
+			rec.read(func() { rec.cut[0].CarryOns++ })
+			old.drop()
+		},
+		"killed, with only another server's turn marked": func(rec *recorder, old *agent) {
+			rec.read(func() { rec.cut = cutOff(43) })
+			old.drop()
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			shrink(t, &graceWindow, 100*time.Millisecond)
-			rec := &recorder{}
-			old := back(t, rec)
-			held := rec.link(t).ID()
-			rec.read(func() { rec.cut, rec.kept, rec.cutHeldBy, rec.cutAsked = cutOff(42), keptOld(), held, "" })
-			a := old.again()
-			a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
-			a.answer(a.expect("session/new"), `{"sessionId":"idle-2"}`)
-			rec.wait(t, func() bool { return rec.cutAsked != "" })
+			rec, old, a, gone := lost(t)
+			ready(t, a)
 			a.quiet()
-			c.end(old)
-			rec.wait(t, func() bool { return slices.Contains(rec.detached, held) })
-			if !c.carried {
-				a.quiet()
-				return
-			}
-			a.answer(a.expect("session/resume"), `{}`)
-			a.expectPrompt("old-1", carriesOn)
+			end(rec, old)
+			gone()
+			a.quiet()
 		})
 	}
+
+	t.Run("while the other is starting, its own first look finds the turn", func(t *testing.T) {
+		_, old, a, gone := lost(t)
+		init := a.expect("initialize")
+		old.drop()
+		gone()
+		a.answer(init, string(fixture(t, "initialize.response.json")))
+		a.answer(a.expect("session/new"), `{"sessionId":"idle-2"}`)
+		carried(t, a)
+	})
+
+	t.Run("while the other has no socket, it is carried on once it has one", func(t *testing.T) {
+		rec, old, a, gone := lost(t)
+		ready(t, a)
+		a.quiet()
+		a.drop()
+		rec.wait(t, func() bool { c := a.conn(); return c != nil && !c.reaches() })
+		old.drop()
+		gone()
+		time.Sleep(150 * time.Millisecond) // three looks
+		rec.read(func() {
+			if rec.cut[0].CarryOns != 1 {
+				t.Fatalf("carried on %d times with nobody to hear it, want only the lost one", rec.cut[0].CarryOns)
+			}
+		})
+		a.resume()
+		carried(t, a)
+	})
 }
 
 // conn is the server's side of the agent's connection.

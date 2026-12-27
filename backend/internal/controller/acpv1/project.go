@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -595,10 +596,33 @@ func (e *engineV1) markTurn(s *session, t agentlink.CutTurn) {
 // second server move say, is handed back again. One cut off too often waits
 // first (carryOnWaits). It looks again until none is marked any more.
 func (e *engineV1) carryOn() {
+	e.carryOnOf(func(agentlink.CutTurn) bool { return true })
+}
+
+// carryOnLost is carryOn for the turns a lost connection had, as it had them:
+// one that was taken over since runs on another server.
+func (e *engineV1) carryOnLost(lost []agentlink.CutTurn) {
+	e.mu.Lock()
+	looked := e.looked
+	e.mu.Unlock()
+	if !looked {
+		return // its own first look, after any turn it takes over, finds them
+	}
+	if !e.c.reaches() {
+		// Asked for the task's session now, the agent could not answer in time,
+		// and the task would lose it.
+		e.lookAgain(e.lim.carryOnLook, func() { e.carryOnLost(lost) })
+		return
+	}
+	e.carryOnOf(func(t agentlink.CutTurn) bool { return slices.ContainsFunc(lost, t.Held) })
+}
+
+func (e *engineV1) carryOnOf(ours func(agentlink.CutTurn) bool) {
 	if !e.keepsSessions() {
 		return
 	}
 	cut, err := e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name)
+	cut = slices.DeleteFunc(cut, func(t agentlink.CutTurn) bool { return !ours(t) })
 	if err == nil && len(cut) == 0 {
 		return
 	}
@@ -613,12 +637,16 @@ func (e *engineV1) carryOn() {
 		}
 		e.q.carryOn(t)
 	}
+	e.lookAgain(next, func() { e.carryOnOf(ours) })
+}
+
+func (e *engineV1) lookAgain(wait time.Duration, look func()) {
 	go func() {
 		defer recovery.Log("acp: carrying a turn on", e.c.fail)
 		select {
 		case <-e.ctx.Done():
-		case <-time.After(next):
-			e.carryOn()
+		case <-time.After(wait):
+			look()
 		}
 	}()
 }
