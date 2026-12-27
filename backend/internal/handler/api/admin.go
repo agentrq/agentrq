@@ -128,6 +128,7 @@ func (h *handler) registerAdminRoutes(root fiber.Router, addOns ...AddOnRoutes) 
 	h.registerAdminHookRoutes(r)
 	h.registerAdminConfigRoutes(r)
 	h.registerAdminClusterRoutes(r)
+	h.registerAdminMailRoutes(r)
 	for _, a := range addOns {
 		a.Add(r.Group("/addons/" + a.AddOn))
 	}
