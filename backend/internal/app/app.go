@@ -1740,8 +1740,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 	a.stopWork(ctx)
 	// Those waits had time of their own: the steps below keep what was left
-	// for them, to send what is queued and give the lease back.
-	if deadline, ok := ctx.Deadline(); ok {
+	// for them, to send what is queued and give the lease back. Not when the
+	// caller gave up.
+	if deadline, ok := ctx.Deadline(); ok && !errors.Is(ctx.Err(), context.Canceled) {
 		rest, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(time.Since(waited)))
 		defer cancel()
 		ctx = rest

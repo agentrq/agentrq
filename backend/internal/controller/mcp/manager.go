@@ -27,8 +27,16 @@ type Manager struct {
 	routed bool // see SetRouted
 
 	openStreams  atomic.Int64
+	looks        looks
 	stopping     chan struct{} // closed by CloseQuestions
 	stoppingOnce sync.Once
+}
+
+// looks are the pollers' looks for a task on every server, one removed since
+// included: each holds underWay while it looks, and none begins once stopped.
+type looks struct {
+	underWay sync.RWMutex
+	stopped  atomic.Bool
 }
 
 func NewManager(newFn func(workspaceID int64, userID string) *WorkspaceServer) *Manager {
@@ -69,14 +77,13 @@ func (m *Manager) CloseQuestions() {
 // StopPolling stops every server here from looking for tasks and pinging, and
 // returns once the looks under way are done, as the server shuts down.
 func (m *Manager) StopPolling() {
-	servers := m.all()
-	// All are told before any is waited for.
-	for _, srv := range servers {
+	// First, so that Get closes a server made after those here are read.
+	m.looks.stopped.Store(true)
+	for _, srv := range m.all() {
 		srv.Close()
 	}
-	for _, srv := range servers {
-		srv.stopPolling()
-	}
+	m.looks.underWay.Lock()
+	defer m.looks.underWay.Unlock()
 }
 
 // Get returns an existing server or creates one lazily.
@@ -98,8 +105,12 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 	if srv != nil {
 		srv.stopping = m.stopping
 		srv.openStreams = &m.openStreams
+		srv.looks = &m.looks
 		srv.cardHeld = m.cardHeld
 		srv.routed = m.routed
+		if m.looks.stopped.Load() {
+			srv.Close()
+		}
 	}
 	m.servers[workspaceID] = srv
 	return srv

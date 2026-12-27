@@ -259,3 +259,30 @@ func TestLoadKeepsWhatWasRead(t *testing.T) {
 		t.Error("a recorded deletion was dropped")
 	}
 }
+
+// Start's work is done only once what a deleted account had open is closed.
+func TestTheStopWaitsForAnAccountBeingClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &fakeRepo{deletedAt: map[int64]time.Time{}}
+		ctx, cancel := context.WithCancel(t.Context())
+		c := New(Params{Repository: r})
+		release := make(chan struct{})
+		var closed []int64
+		done := c.Start(ctx, Work{Close: func(id int64) { <-release; closed = append(closed, id) }})
+		r.set(8, time.Now(), nil)
+		time.Sleep(refreshEvery)
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Error("done while an account was still being closed")
+		default:
+		}
+		c.Add(9) // known, and closed by nobody any more
+		close(release)
+		<-done
+		if !slices.Equal(closed, []int64{8}) || !c.Has(key(9)) {
+			t.Errorf("closed %v, want 8 alone; 9 known: %v", closed, c.Has(key(9)))
+		}
+	})
+}

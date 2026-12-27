@@ -110,6 +110,8 @@ type controller struct {
 	ids atomic.Pointer[map[string]struct{}]
 	// close is Work.Close once started, under mu too.
 	close func(userID int64)
+	// closing are the calls of close under way.
+	closing sync.WaitGroup
 }
 
 // New returns the controller.
@@ -154,14 +156,15 @@ func (c *controller) publish(userIDs []int64) {
 		}
 	}
 	c.ids.Store(&next)
-	// Only now, so what is closed cannot open again; and not waited for, as
-	// an agent's connection may take seconds to end.
+	// Only now, so what is closed cannot open again; and only the stop waits
+	// for it, as an agent's connection may take seconds to end.
 	if c.close != nil && len(heard) > 0 {
-		go func(close func(int64)) {
+		close := c.close
+		c.closing.Go(func() {
 			for _, id := range heard {
 				closeOne(close, id)
 			}
-		}(c.close)
+		})
 	}
 }
 
@@ -227,6 +230,10 @@ func (c *controller) Start(ctx context.Context, w Work) <-chan struct{} {
 	go func() {
 		defer close(done)
 		running.Wait()
+		c.mu.Lock()
+		c.close = nil // so none begins while those begun are waited for
+		c.mu.Unlock()
+		c.closing.Wait()
 	}()
 	return done
 }

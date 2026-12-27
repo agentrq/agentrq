@@ -215,6 +215,24 @@ func TestShutdownKeepsTimeForWhatComesAfterTheWaits(t *testing.T) {
 	}
 }
 
+// A caller that gave up is heard by the steps after the waits.
+func TestShutdownPassesOnThatItsCallerGaveUp(t *testing.T) {
+	var after error
+	a := &App{server: &stubServer{}, cancel: func() {},
+		addOns: []builtAddOn{{name: "later", parts: addon.Parts{Stop: func(ctx context.Context) error {
+			after = ctx.Err()
+			return nil
+		}}}}}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	cancel()
+	if err := a.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown returned %v", err)
+	}
+	if after == nil {
+		t.Error("the step after the waits was not told")
+	}
+}
+
 // The forwarder publishes while it handles an event, so it is ended, and has
 // handled its last, before those that hear it are: here one standing in for
 // Slack.

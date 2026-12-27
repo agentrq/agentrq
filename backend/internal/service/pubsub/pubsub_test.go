@@ -459,3 +459,26 @@ func TestCloseGivesUpWithItsContext(t *testing.T) {
 func TestDoneWithoutAServiceDoesNothing(t *testing.T) {
 	(&SubscribeResponse{}).Done()
 }
+
+type idFunc func() int64
+
+func (f idFunc) NextID() int64 { return f() }
+
+// A closed service takes no subscription, one that began before the close
+// included: nothing would ever end it.
+func TestNoSubscriptionOnceClosed(t *testing.T) {
+	s := newService(t, time.Minute)
+	ctx := context.Background()
+	_, err := s.Create(ctx, CreatePubSubRequest{ID: 1})
+	require.NoError(t, err)
+
+	s.idgen = idFunc(func() int64 {
+		assert.NoError(t, s.Close(ctx))
+		return 5
+	})
+	for _, when := range []string{"closed meanwhile", "closed before"} {
+		sub, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1})
+		assert.ErrorContains(t, err, "pubsub is closed", when)
+		assert.Nil(t, sub, when)
+	}
+}

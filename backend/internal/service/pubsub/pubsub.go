@@ -26,7 +26,7 @@ type (
 		Unsubscribe(ctx context.Context, req UnsubscribeRequest) error
 		// Close hands the events under way to their subscribers, ends every
 		// subscription and waits until each has handled what it got, within
-		// ctx. What is published after it goes to nobody.
+		// ctx. What is published after it goes to nobody, and Subscribe fails.
 		Close(ctx context.Context) error
 	}
 
@@ -188,9 +188,15 @@ func (c *service) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscri
 		tells:   req.Tells,
 	}
 
+	// Under the lock: added before Close ends the subscriptions it is one of
+	// them, and later it is refused.
 	pubsub.mutex.Lock()
+	defer pubsub.mutex.Unlock()
+	if c.isClosed() {
+		freshCancel()
+		return nil, err.Error{Code: 503, Message: "pubsub is closed", Data: map[string]any{"id": req.PubSubID}}
+	}
 	pubsub.subscribers = append(pubsub.subscribers, subscriber)
-	pubsub.mutex.Unlock()
 
 	return &SubscribeResponse{
 		ID:     subscriber.id,
@@ -293,6 +299,12 @@ func (c *service) publish(id int64, e any) (int, error) {
 	}(e, subscribers)
 
 	return len(subscribers), nil
+}
+
+func (c *service) isClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
 }
 
 // delivery counts a publish in, and is false once the service is closed.
