@@ -666,6 +666,7 @@ func TestUpdateTaskStatus_AnyCase(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "notstarted"}, nil)
 	e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{{ID: 11, WorkspaceID: 1, Status: "ongoing"}}, nil)
+	e.repo.EXPECT().CountTasks(gomock.Any(), gomock.Any(), testUserID).Return(int64(1), nil)
 
 	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
 		WorkspaceID: 1, TaskID: 10, Status: "OnGoing", UserID: testUserIDStr,
@@ -684,6 +685,7 @@ func TestUpdateTaskStatus_OngoingConflict(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{ongoing}, nil)
+	e.repo.EXPECT().CountTasks(gomock.Any(), gomock.Any(), testUserID).Return(int64(1), nil)
 
 	_, err := e.controller.UpdateTaskStatus(context.Background(), entity.UpdateTaskStatusRequest{
 		WorkspaceID: 1, TaskID: 10, Status: "ongoing", UserID: testUserIDStr,

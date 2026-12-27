@@ -164,7 +164,7 @@ func (h *handler) streamRecheck(c fiber.Ctx, who auth.Identity, workspaceID int6
 		RemoteAddr: net.JoinHostPort(c.RequestCtx().RemoteIP().String(), "0"),
 		Header:     http.Header{"User-Agent": {strings.Clone(c.Get(fiber.HeaderUserAgent))}},
 	}
-	who.UserID = strings.Clone(who.UserID)
+	who.PersonID = strings.Clone(who.PersonID)
 	return func(ctx context.Context) error {
 		now, err := authn.Identify(ctx, who)
 		if err != nil {
@@ -172,7 +172,7 @@ func (h *handler) streamRecheck(c fiber.Ctx, who auth.Identity, workspaceID int6
 		}
 		refused, err := h.authz.Allow(ctx, now, scope, authz.Object{Type: addon.ObjectWorkspace, ID: workspaceID})
 		if errors.Is(err, authz.ErrForbidden) {
-			authz.Refused(r, audit.RequestSourceAPI, now.UserID, scope, refused)
+			authz.Refused(r, audit.RequestSourceAPI, now.PersonID, scope, refused)
 		}
 		return err
 	}

@@ -7,6 +7,8 @@ package crud
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -3300,6 +3302,9 @@ type (
 	// RecordSessionAskingResponse names the session's workspace, blank for none.
 	RecordSessionAskingResponse struct {
 		WorkspaceID string
+		// StillAsking is set when this session's question is gone and another
+		// of the workspace's agents still has one waiting.
+		StillAsking bool
 	}
 
 	// RecordSessionOptionsRequest is the model or effort last asked of a
@@ -3358,6 +3363,16 @@ type (
 		Model          string     `json:"model,omitempty"`
 		TaskID         string     `json:"taskId,omitempty"`
 		LastActivityAt *time.Time `json:"lastActivityAt,omitempty"`
+		// Terminal is what its terminal showed, to who may open it.
+		Terminal *AgentTerminal `json:"terminal,omitempty"`
+	}
+	// AgentTerminal is an agent's terminal text as a supervisor reads it. It
+	// is terminal output, never to be stored or logged.
+	AgentTerminal struct {
+		Note         string     `json:"note"`
+		Question     string     `json:"question,omitempty"`
+		LastScreen   string     `json:"lastScreen,omitempty"`
+		LastScreenAt *time.Time `json:"lastScreenAt,omitempty"`
 	}
 	CreateSessionResponse struct {
 		Session SessionView `json:"session"`
@@ -3391,6 +3406,10 @@ type (
 		// Again keeps the row of a session that ended, until its agent has
 		// been started again (StartedAgain).
 		Again bool
+		// QuestionEnded, when set, is told the workspace of a session that
+		// ended with a question waiting on its terminal: its row goes, so no
+		// report that the question is gone can be recorded any more.
+		QuestionEnded func(workspaceID string)
 	}
 
 	// TerminalTicketResponse is the credential a page presents when it opens
@@ -3599,6 +3618,45 @@ const ErrTaskStarted err = "only a not started task's body can be changed"
 // ErrAnotherTaskOngoing refuses a task a second ongoing place in its workspace.
 // Its text is shown to the person as it is.
 const ErrAnotherTaskOngoing err = "another task is already ongoing in this workspace"
+
+// OngoingTaskError is ErrAnotherTaskOngoing naming the task in the way, one
+// the person refused owns.
+type OngoingTaskError struct {
+	WorkspaceID int64
+	TaskID      int64
+	Title       string
+	// More is how many other tasks are ongoing besides that one.
+	More int64
+}
+
+func (e *OngoingTaskError) Error() string { return ErrAnotherTaskOngoing.Error() }
+
+func (e *OngoingTaskError) Unwrap() error { return ErrAnotherTaskOngoing }
+
+// ongoingTitleRunes is as much of a title as the refusal's sentence quotes.
+const ongoingTitleRunes = 80
+
+// Name is the task as a sentence writes it: its title quoted, on one line and
+// cut short, or words for a task with none.
+func (e *OngoingTaskError) Name() string {
+	title := strings.Join(strings.Fields(e.Title), " ")
+	if r := []rune(title); len(r) > ongoingTitleRunes {
+		title = strings.TrimSpace(string(r[:ongoingTitleRunes-1])) + "…"
+	}
+	if title == "" {
+		return "An untitled task"
+	}
+	return "«" + title + "»"
+}
+
+// Sentence is what a person is told, with the task written as name, such as
+// Name, or a link around it.
+func (e *OngoingTaskError) Sentence(name string) string {
+	if e.More > 0 {
+		return fmt.Sprintf("%s and %d more are still ongoing in this workspace. Finish them first.", name, e.More)
+	}
+	return name + " is still ongoing in this workspace. Finish it first."
+}
 
 // ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
 // shown to the person as it is.

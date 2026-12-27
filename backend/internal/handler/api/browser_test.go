@@ -62,7 +62,7 @@ func TestBrowserTicketOpensTheBrowserSocket(t *testing.T) {
 
 type failingBrowserTickets struct{ auth.TokenService }
 
-func (failingBrowserTickets) CreateBrowserTicket(string) (string, error) {
+func (failingBrowserTickets) CreateBrowserTicket(string, string) (string, error) {
 	return "", errors.New("signing failed")
 }
 

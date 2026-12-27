@@ -21,7 +21,7 @@ const errColumn err = "update: not a column it may write"
 var (
 	machineColumns   = map[string]bool{"Name": true, "Enabled": true, "MaxSessions": true}
 	workspaceColumns = map[string]bool{
-		"Name": true, "Description": true, "ArchivedAt": true, "Icon": true, "NotificationSettings": true,
+		"Name": true, "Description": true, "ArchivedAt": true, "UnarchivedAt": true, "Icon": true, "NotificationSettings": true,
 		"AutoAllowedTools": true, "AllowAllCommands": true, "ClearContextDefault": true,
 		"SelfLearningLoopNote": true, "InputSendDelaySeconds": true, "WorkingDirectory": true,
 	}

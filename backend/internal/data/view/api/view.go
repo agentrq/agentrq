@@ -69,12 +69,21 @@ type (
 	// AgentState is what a workspace's agent is doing, for the supervisor:
 	// running, idle, paused (a usage limit) or offline.
 	AgentState struct {
-		State          string     `json:"state"`
-		PausedUntil    *time.Time `json:"pausedUntil,omitempty"`
-		MachineID      string     `json:"machineId,omitempty"`
-		Model          string     `json:"model,omitempty"`
-		TaskID         string     `json:"taskId,omitempty"`
-		LastActivityAt *time.Time `json:"lastActivityAt,omitempty"`
+		State          string         `json:"state"`
+		PausedUntil    *time.Time     `json:"pausedUntil,omitempty"`
+		MachineID      string         `json:"machineId,omitempty"`
+		Model          string         `json:"model,omitempty"`
+		TaskID         string         `json:"taskId,omitempty"`
+		LastActivityAt *time.Time     `json:"lastActivityAt,omitempty"`
+		Terminal       *AgentTerminal `json:"terminal,omitempty"`
+	}
+
+	// AgentTerminal is what an agent's terminal showed, as plain text.
+	AgentTerminal struct {
+		Note         string     `json:"note"`
+		Question     string     `json:"question,omitempty"`
+		LastScreen   string     `json:"lastScreen,omitempty"`
+		LastScreenAt *time.Time `json:"lastScreenAt,omitempty"`
 	}
 
 	// WorkspaceSummary is a workspace in the supervisor's short list.
@@ -1359,6 +1368,15 @@ type (
 	ReplaceWorkflowFromTextResponse struct {
 		Workflow  Workflow `json:"workflow"`
 		StepCount int      `json:"stepCount"`
+	}
+
+	// OngoingTask is the ongoing task a start or approval was refused for,
+	// with the count of the others ongoing beside it.
+	OngoingTask struct {
+		ID          string `json:"id"`
+		WorkspaceID string `json:"workspaceId"`
+		Title       string `json:"title"`
+		More        int64  `json:"more"`
 	}
 
 	// WorkflowTextError reports a parse or validation failure with the source

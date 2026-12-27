@@ -829,7 +829,7 @@
         <template v-if="agentAsking">
           <span class="w-1.5 h-1.5 rounded-full bg-yellow-500 dark:bg-yellow-400 animate-pulse" aria-hidden="true"></span>
           <span class="shrink-0">{{ workingAgent }} is waiting for you in its terminal · {{ busyElapsed }}</span>
-          <RouterLink v-if="askingTerminalPath" :to="askingTerminalPath" data-testid="agent-asking-terminal"
+          <RouterLink v-if="terminalQuestionPath || askingTerminalPath" :to="terminalQuestionPath || askingTerminalPath" data-testid="agent-asking-terminal"
                       class="shrink-0 underline underline-offset-2 hover:text-yellow-700 dark:hover:text-yellow-300 transition-colors">Open terminal</RouterLink>
         </template>
         <template v-else>
@@ -852,6 +852,8 @@
         <span v-if="agentDraft?.thought" data-testid="agent-working-thought" class="min-w-0 truncate font-normal italic text-gray-400 dark:text-zinc-500">{{ agentDraft.thought }}</span>
         </template>
       </div>
+      <pre v-if="agentAsking && terminalQuestion" data-testid="agent-asking-question"
+           class="max-h-64 overflow-auto custom-scrollbar rounded-sm bg-gray-50 dark:bg-zinc-950 border border-yellow-200 dark:border-yellow-900 p-2 text-[11px] leading-snug font-mono whitespace-pre-wrap break-words text-gray-800 dark:text-zinc-200">{{ terminalQuestion }}</pre>
       <!-- The glance: its last three calls since it last spoke. With tool calls
            shown in the chat, a row opens its details. -->
       <ul v-if="agentBusy && !agentAsking && busyToolCalls.length && !busyToolsFolded" data-testid="agent-working-tools"
@@ -1108,6 +1110,7 @@ import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } f
 import { useEventBus } from '../useEventBus';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
+import { useTerminalText } from '../composables/useTerminalText';
 import * as api from '../api';
 import { useInlineSkillMenu } from '../composables/useSlashCommands';
 import SlashCommandMenu from '../components/SlashCommandMenu.vue';
@@ -1166,6 +1169,7 @@ import { foldReactions, summarizeReactions, emojiKeyboardHint, openEmojiKeyboard
 import { insertAtCursor } from '../utils/insertAtCursor';
 import { useSelectionQuote, lineEnding, quoteText, appendQuote } from '../composables/useSelectionQuote';
 import { pasteFiles } from '../utils/pasteFiles';
+import { ongoingTaskLink } from '../utils/ongoingTask';
 import TrajectoryPanel from '../components/TrajectoryPanel.vue';
 import ToolActivityGroup from '../components/ToolActivityGroup.vue';
 import ToolCallInspector from '../components/ToolCallInspector.vue';
@@ -1701,6 +1705,11 @@ const { to: askingTerminalPath } = useWorkspaceTerminal({
   workspaceId: computed(() => (agentAsking.value ? workspaceId.value : null)),
   fetchWorkspaceSession: (id) => api.fetchWorkspaceSession(id),
 });
+const { question: terminalQuestion, questionPath: terminalQuestionPath } = useTerminalText({ workspaceId, asking: agentAsking });
+// The workspace says it itself while this task does not.
+const emit = defineEmits(['shows-question']);
+watch(agentAsking, (shows) => emit('shows-question', shows), { immediate: true });
+onUnmounted(() => emit('shows-question', false));
 const busyClock = ref(Date.now());
 const busyFallbackStart = ref(Date.now());
 // On appearing only, and scrolled into view: it sits below the last message,
@@ -2303,7 +2312,7 @@ async function updateStatus(newStatus) {
     task.value = cacheTaskUpdate(sharedCache(), task.value, res.task);
     notifySuccess(`Status updated to ${newStatus}`);
   } catch (err) {
-    notifyError("Failed to update status: " + err.message);
+    notifyError("Failed to update status: " + err.message, null, ongoingTaskLink(err));
   }
 }
 

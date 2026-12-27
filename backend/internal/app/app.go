@@ -61,6 +61,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
+	"github.com/agentrq/agentrq/backend/internal/controller/terminaltext"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
@@ -270,7 +271,8 @@ type (
 		telemetry telemetry.Controller
 		// taskAgents writes the agent and model names still pending on
 		// shutdown.
-		taskAgents taskagent.Controller
+		taskAgents    taskagent.Controller
+		terminalTexts *terminaltext.Store
 		// acpV1Hub holds the native ACP v1 connections, told on shutdown.
 		acpV1Hub *acpv1.Hub
 		// taskListeners holds the supervisor's listens to tasks, ended on
@@ -623,6 +625,8 @@ func New(cfg Config) (*App, error) {
 	base.SetHooks(addOnHooks(addon.Registered()))
 	sharedMemory, sharedMemoryBy := addOnWorkspaceMemory(addOns)
 	workspaceSkills := addOnWorkspaceSkills(addOns)
+	// Built below, once the accounts it asks about can be read.
+	var terminalTexts *terminaltext.Store
 	slackLinks := slacklinks.New(slacklinks.Params{
 		Repository:    repo,
 		SlackSvc:      slackSvc,
@@ -651,6 +655,7 @@ func New(cfg Config) (*App, error) {
 		GitSync:          gitsync.New(),
 		Queue:            queue,
 		Machines:         machineRegistry,
+		MachineGone:      func(machineID int64) { terminalTexts.DropMachine(machineID) },
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
 		GitSyncDelay:       gitSyncDelay,
@@ -712,6 +717,12 @@ func New(cfg Config) (*App, error) {
 	// unguessable: a result is matched to its call by id alone.
 	siteHub := sitetools.NewHub(processID, rand.Text)
 	machineRelay := machine.NewRelay(machineRegistry)
+	// What agents' terminals showed: in this process's memory only.
+	terminalTexts = terminaltext.New(terminaltext.Params{
+		Repo:    repo,
+		Allowed: access.TerminalStillAllowed(checker, authn, crudCtrl),
+		KeptOut: access.KeptOut(authn, crudCtrl),
+	})
 
 	// The agent launch, built below once the MCP manager it needs exists; the
 	// workspace servers read it only when they hand a task over.
@@ -785,6 +796,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
 		srv.SetWritableCheck(agentWorkspace.Writable)
+		srv.SetArchivedCheck(agentWorkspace.Archived)
 		srv.SetTaskCounter(tasks.CountTasks)
 		if sharedMemory != nil {
 			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
@@ -936,6 +948,7 @@ func New(cfg Config) (*App, error) {
 		ForkMerger: forkMerger,
 		Launcher:   launcher,
 		Agents:     mcpManager,
+		Terminals:  terminalTexts,
 		Notifier:   mcpManager,
 		Servers:    mcpManager,
 		TokenSvc:   tokenSvc,
@@ -990,6 +1003,7 @@ func New(cfg Config) (*App, error) {
 		Authz:            checker,
 		MCPManager:       mcpManager,
 		MachineRegistry:  machineRegistry,
+		TerminalTexts:    terminalTexts,
 		EventBus:         bus,
 		ForkMerger:       forkMerger,
 		Launcher:         launcher,
@@ -1112,7 +1126,8 @@ func New(cfg Config) (*App, error) {
 			// Workspace 0: a machine belongs to an account, not a workspace,
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
-		}, newRestarter(cfg, crudCtrl, launcher)),
+		}, newRestarter(cfg, crudCtrl, launcher), terminalTexts),
+		Gone: func(machineID int64) { terminalTexts.Disconnected(machineID) },
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
@@ -1270,7 +1285,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, liveness: liveness, beats: beats, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, terminalTexts: terminalTexts, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1461,7 +1476,7 @@ type terminalViewCounter interface {
 func countTerminalView(rec terminalViewCounter, open bool) func(*http.Request, uint64, machine.Attachment) {
 	return func(_ *http.Request, sessionID uint64, at machine.Attachment) {
 		rec.RecordTerminalView(context.Background(), entity.RecordTerminalViewRequest{
-			UserID:      at.UserID,
+			UserID:      at.AccountID,
 			WorkspaceID: at.WorkspaceID,
 			SessionID:   int64(sessionID),
 			Open:        open,
@@ -1495,7 +1510,8 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		userID := who.UserID
+		// Who may is the person's; what is watched is the account's.
+		personID, accountID := who.PersonID, who.AccountID()
 
 		workspaceIDParam := r.PathValue("id")
 		var workspaceID int64
@@ -1511,11 +1527,11 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		// is not there, and an add-on failing too.
 		scope, objects := access.StreamQuestion(workspaceID)
 		if refused, err := checker.Allow(r.Context(), who, scope, objects...); err != nil {
-			authzanswer.Answer(w, r, audit.RequestSourceAPI, userID, scope, refused, err)
+			authzanswer.Answer(w, r, audit.RequestSourceAPI, personID, scope, refused, err)
 			return
 		}
 		if workspaceID != 0 {
-			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
+			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, accountID); err != nil || !ok {
 				if checker != nil {
 					authzanswer.NotFound(w)
 					return
@@ -1530,8 +1546,8 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		w.Header().Set("Connection", "keep-alive")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 
-		ch := bus.Subscribe(workspaceID, userID)
-		defer bus.Unsubscribe(workspaceID, userID, ch)
+		ch := bus.Subscribe(workspaceID, accountID)
+		defer bus.Unsubscribe(workspaceID, accountID, ch)
 
 		flusher, ok := w.(http.Flusher)
 		if !ok {
@@ -1650,6 +1666,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.taskAgents != nil {
 		a.taskAgents.Close()
 	}
+	a.terminalTexts.Close()
 	// Last before the database: nothing mints an id after it.
 	if a.lease != nil {
 		a.lease.Release(ctx)
