@@ -73,6 +73,24 @@ vi.mock('../src/api', () => ({
 }))
 
 const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
+const { addPageModes } = await import('../src/pageModes')
+
+// A mode that shows other people's tasks under /shared/<key>.
+const read = vi.fn(() => Promise.resolve({ task: { ...task(), workspaceId: 'ws1' } }))
+addPageModes([{
+  name: 'shared',
+  keyOf: (path) => path.match(/^\/shared\/([^/]+)/)?.[1] || '',
+  to: (location) => location,
+  event: (ev) => ev,
+  lost: () => false,
+  getTask: (...args) => read(...args),
+  fileUrl: () => '',
+  parts: {},
+  workspaces: () => [],
+  loadedWorkspaces: () => true,
+  loadWorkspaces: () => Promise.resolve(),
+  copy: { gone: { title: 'No longer shared', text: 'It is not shown to you any more.' } },
+}])
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const mounted = []
@@ -104,8 +122,10 @@ beforeEach(() => {
   localStorage.clear()
   events.value = []
   isConnected.value = false
+  route.path = '/workspaces/ws1/tasks/t1'
   route.params = { id: 'ws1', taskId: 't1' }
   getTask.mockClear()
+  read.mockClear()
 })
 
 afterEach(() => {
@@ -158,5 +178,25 @@ describe('TaskDetailView when its task leaves the workspace', () => {
     expect(getTask).toHaveBeenLastCalledWith('ws2', 't1')
     expect(gone(el)).toBeNull()
     expect(allow(el)).toBeTruthy()
+  })
+
+  it('reads nothing again for another workspace address while the task is there', async () => {
+    await mount()
+
+    route.params = { id: 'ws2', taskId: 't1' }
+    await settle()
+
+    expect(getTask).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks a page mode what became of the task', async () => {
+    route.path = '/shared/k1/workspaces/ws1/tasks/t1'
+    const el = await mount()
+    read.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }))
+
+    await publish('task.deleted', { id: 't1', workspaceId: 'ws1' })
+
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(gone(el).textContent).toContain('No longer shared')
   })
 })
