@@ -62,6 +62,10 @@ globalThis.addEventListener?.('pagehide', () => sending.forEach((giveUp) => give
 // a hidden tab's are held back, and each write could undo another tab's.
 const overdueAt = (item) => Date.now() + 35000 + new Blob([JSON.stringify(item)]).size / 10;
 
+// A tab open since an earlier release knows no `held`, so a held message is
+// also marked as refused, which it passes over.
+const HELD = { held: true, refused: true };
+
 // Not sent by itself: the server refused it, or a Stop holds it back.
 const stuck = (m) => m.refused || m.held;
 
@@ -289,7 +293,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     update(loadedKey, (items) => items.flatMap((m) => {
       if (m.id !== id || m.text === text) return [m];
       if (!text.trim() && m.atts.length === 0) return [];
-      return [{ id, key: randomHex(), text, atts: m.atts, ...(m.held && { held: true }) }];
+      return [{ id, key: randomHex(), text, atts: m.atts, ...(m.held && HELD) }];
     }));
   }
 
@@ -320,13 +324,15 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
    */
   function hold() {
     const key = loadedKey;
-    const mine = new Set();
+    const mine = new Map(); // key → what was refused before
     update(key, (items) => items.map((m) => {
       if (m.held || underWay(m)) return m;
-      mine.add(m.key);
-      return { ...m, held: true };
+      mine.set(m.key, m.refused);
+      return { ...m, ...HELD };
     }));
-    return () => update(key, (items) => items.map((m) => (mine.has(m.key) ? { ...m, held: undefined } : m)));
+    return () => update(key, (items) => items.map((m) => (
+      mine.has(m.key) ? { ...m, held: undefined, refused: mine.get(m.key) } : m
+    )));
   }
 
   /**

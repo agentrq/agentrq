@@ -320,14 +320,16 @@ func (idWorkspaceServer) AgentTaskBody(_ context.Context, _, _ int64, body strin
 }
 func (idWorkspaceServer) SendChannelNotification(context.Context, int64, string, ...entity.Attachment) {
 }
-func (idWorkspaceServer) HasRoomFor(context.Context, int64) bool              { return false }
-func (idWorkspaceServer) HasRoomForFork(context.Context, int64) bool          { return false }
-func (idWorkspaceServer) PrepareTerminalForTask(context.Context, int64, bool) {}
-func (idWorkspaceServer) UpdateMetadata(string, string, string)               {}
-func (idWorkspaceServer) UpdateAutoAllowedTools([]string)                     {}
-func (idWorkspaceServer) UpdateArchivedAt(*time.Time)                         {}
-func (idWorkspaceServer) ReleaseTask(context.Context, int64)                  {}
-func (idWorkspaceServer) RunsTask(int64) bool                                 { return false }
+func (idWorkspaceServer) Sending(int64) func()                                  { return func() {} }
+func (idWorkspaceServer) SendHeld(context.Context, int64, entity.Message, bool) {}
+func (idWorkspaceServer) HasRoomFor(context.Context, int64) bool                { return false }
+func (idWorkspaceServer) HasRoomForFork(context.Context, int64) bool            { return false }
+func (idWorkspaceServer) PrepareTerminalForTask(context.Context, int64, bool)   {}
+func (idWorkspaceServer) UpdateMetadata(string, string, string)                 {}
+func (idWorkspaceServer) UpdateAutoAllowedTools([]string)                       {}
+func (idWorkspaceServer) UpdateArchivedAt(*time.Time)                           {}
+func (idWorkspaceServer) ReleaseTask(context.Context, int64)                    {}
+func (idWorkspaceServer) RunsTask(int64) bool                                   { return false }
 func (idWorkspaceServer) StopTask(context.Context, int64) mcpctrl.StopOutcome {
 	return mcpctrl.StopOutcome{}
 }

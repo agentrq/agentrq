@@ -50,10 +50,21 @@ func TestSendHeldMessage(t *testing.T) {
 		}
 	})
 
+	t.Run("changed while being sent", func(t *testing.T) {
+		_, events, err := send(t, func(e *testEnv) {
+			read(e)
+			e.repo.EXPECT().SendHeldMessage(gomock.Any(), gomock.Any(), task, int64(100), true, "Status").
+				Return(model.Task{}, model.Message{}, base.ErrVersionConflict)
+		})
+		if !errors.Is(err, entity.ErrTaskChanged) || len(events) != 0 {
+			t.Fatalf("got %v, %+v", err, events)
+		}
+	})
+
 	t.Run("sent, and the task reopened", func(t *testing.T) {
 		rs, events, err := send(t, func(e *testEnv) {
 			read(e)
-			e.repo.EXPECT().SendHeldMessage(gomock.Any(), gomock.Any(), int64(100), true, "Status").
+			e.repo.EXPECT().SendHeldMessage(gomock.Any(), gomock.Any(), task, int64(100), true, "Status").
 				Return(reopened, model.Message{ID: 100, TaskID: 10, Text: "do this"}, nil)
 			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(reopened, nil)
 		})
@@ -69,7 +80,7 @@ func TestSendHeldMessage(t *testing.T) {
 	t.Run("sent already", func(t *testing.T) {
 		rs, events, err := send(t, func(e *testEnv) {
 			read(e)
-			e.repo.EXPECT().SendHeldMessage(gomock.Any(), gomock.Any(), int64(100), true, "Status").
+			e.repo.EXPECT().SendHeldMessage(gomock.Any(), gomock.Any(), task, int64(100), true, "Status").
 				Return(model.Task{}, model.Message{}, base.ErrNotFound)
 			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 		})
@@ -88,12 +99,12 @@ func TestSendHeldMessage(t *testing.T) {
 		},
 		"a write that fails": func(e *testEnv) {
 			read(e)
-			e.repo.EXPECT().SendHeldMessage(gomock.Any(), gomock.Any(), int64(100), true, "Status").
+			e.repo.EXPECT().SendHeldMessage(gomock.Any(), gomock.Any(), task, int64(100), true, "Status").
 				Return(model.Task{}, model.Message{}, errDBDown)
 		},
 		"a task that cannot be read back": func(e *testEnv) {
 			read(e)
-			e.repo.EXPECT().SendHeldMessage(gomock.Any(), gomock.Any(), int64(100), true, "Status").
+			e.repo.EXPECT().SendHeldMessage(gomock.Any(), gomock.Any(), task, int64(100), true, "Status").
 				Return(reopened, model.Message{ID: 100}, nil)
 			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{}, errDBDown)
 		},

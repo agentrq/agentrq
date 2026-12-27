@@ -3601,6 +3601,10 @@ const ErrInvalidAssignee err = "assignee must be human or agent"
 // person's now: nobody would be given it, and its mark would be gone.
 const ErrTaskWithPerson err = "the task is assigned to a person"
 
+// ErrTaskChanged refuses to send a held message of a task that was given to
+// somebody else, moved or closed while it was being sent.
+const ErrTaskChanged err = "the task changed meanwhile: look at it, and send again"
+
 // ErrTitleRequired refuses an update that empties a title.
 const ErrTitleRequired err = "title is required"
 

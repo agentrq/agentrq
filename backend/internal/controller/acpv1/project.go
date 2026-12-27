@@ -547,9 +547,11 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 	var resp promptResponse
 	turnCtx, stopTurn := context.WithCancel(e.ctx)
 	defer stopTurn()
+	s.turnMu.Lock() // not while the turn before is being cancelled
 	e.mu.Lock()
 	s.stopTurn, s.seq = stopTurn, d.seq
 	e.mu.Unlock()
+	s.turnMu.Unlock()
 	err := answer(turnCtx, &resp)
 	e.mu.Lock()
 	s.stopTurn = nil

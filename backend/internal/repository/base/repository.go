@@ -157,7 +157,8 @@ type Repository interface {
 	// the columns of its task t in one transaction; waits says whether the
 	// message now waits for the agent. ErrNotFound, and nothing written, for
 	// a message without the mark.
-	SendHeldMessage(ctx context.Context, t model.Task, messageID int64, waits bool, columns ...string) (model.Task, model.Message, error)
+	// It answers ErrVersionConflict when the task is no longer as was.
+	SendHeldMessage(ctx context.Context, t, was model.Task, messageID int64, waits bool, columns ...string) (model.Task, model.Message, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error
 	// MergeMessageMetadata changes what a message's metadata holds, with what

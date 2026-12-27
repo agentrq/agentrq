@@ -1045,7 +1045,7 @@ func (ps *WorkspaceServer) StopTask(ctx context.Context, taskID int64) StopOutco
 // EndTurn is the person's Send now: the running turn is stopped, and what
 // waits for the agent goes next, in its order.
 func (ps *WorkspaceServer) EndTurn(ctx context.Context, taskID int64) StopOutcome {
-	return ps.cancel(ctx, taskID, agentlink.Link.CancelTurn)
+	return ps.cancel(ctx, taskID, false)
 }
 
 // SendCancelNotification asks whatever is working on a task to stop, reporting
@@ -1062,17 +1062,23 @@ func (ps *WorkspaceServer) EndTurn(ctx context.Context, taskID int64) StopOutcom
 // A turn cut off earlier ends here too, or a stopped task would carry on once
 // its agent is back.
 func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
-	return ps.cancel(ctx, taskID, agentlink.Link.CancelTask)
+	return ps.cancel(ctx, taskID, true)
 }
 
-// cancel is SendCancelNotification, asking each link with ask.
-func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, ask func(agentlink.Link, context.Context, int64) bool) StopOutcome {
+// cancel is SendCancelNotification, and, without stop, EndTurn. Only a Stop
+// takes the turn's mark: a turn cut short ends itself, and one still queued to
+// be carried on would be dropped, with no footer, for want of it.
+func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool) StopOutcome {
 	var cut agentlink.CutTurn
 	moving := ps.turnMoves(ctx, taskID)
 	if moving {
 		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
 	}
-	ps.MarkAgentTurn(ctx, taskID, time.Time{})
+	ask := agentlink.Link.CancelTurn
+	if stop {
+		ask = agentlink.Link.CancelTask
+		ps.MarkAgentTurn(ctx, taskID, time.Time{})
+	}
 	ps.refuseUnheard(ctx, taskID)
 	sent := 0
 	for _, link := range ps.agentLinks() {

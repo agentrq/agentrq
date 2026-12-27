@@ -2817,6 +2817,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '409':
+          description: |
+            The task is assigned to a person, or was reassigned, moved or
+            closed meanwhile. The message keeps its mark.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
         '422':
           description: An id is not valid
           content:

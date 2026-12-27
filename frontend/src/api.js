@@ -899,7 +899,7 @@ export async function stopTask(workspaceId, taskId, { keepWaiting } = {}) {
     // The server says why when it refuses — most usefully that whatever is
     // connected has no stop — and that reason is worth more than "failed".
     const body = await res.json().catch(() => null);
-    throw new Error(body?.error || 'Failed to stop the task');
+    throw Object.assign(new Error(body?.error || 'Failed to stop the task'), { status: res.status });
   }
   return res.json();
 }

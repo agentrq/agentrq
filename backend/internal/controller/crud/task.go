@@ -765,13 +765,16 @@ func (c *controller) SendHeldMessage(ctx context.Context, req entity.SendHeldMes
 	if m.Assignee != "agent" {
 		return nil, entity.ErrTaskWithPerson
 	}
+	was := m
 	waits, reopened := waitsForAgent(m), reopenedByMessage(m)
 	changed := resumedByMessage(&m)
 	m.UpdatedAt = time.Now()
-	updated, msg, err := c.repository.SendHeldMessage(ctx, m, req.MessageID, waits, changed...)
+	updated, msg, err := c.repository.SendHeldMessage(ctx, m, was, req.MessageID, waits, changed...)
 	rs := &entity.SendHeldMessageResponse{}
 	switch {
 	case errors.Is(err, base.ErrNotFound): // sent already, by another press
+	case errors.Is(err, base.ErrVersionConflict):
+		return nil, entity.ErrTaskChanged
 	case err != nil:
 		return nil, err
 	default:

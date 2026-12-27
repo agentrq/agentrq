@@ -530,8 +530,7 @@ func (h *handler) replyToTask() fiber.Handler {
 	}
 }
 
-// sendHeldMessage hands the agent a message a Stop left undelivered, the way
-// a typed reply is.
+// sendHeldMessage hands the agent a message a Stop left undelivered.
 func (h *handler) sendHeldMessage() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
@@ -543,6 +542,14 @@ func (h *handler) sendHeldMessage() fiber.Handler {
 		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
+		// Before the server is made for it.
+		if ok, err := h.crud.CheckWorkspaceAccess(ctx, rq.WorkspaceID, rq.UserID); err != nil || !ok {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+		}
+		srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
+		// Before the write: what waits again is old enough to be handed over,
+		// and would then reach the agent twice.
+		defer srv.Sending(rq.MessageID)()
 		rs, err := h.crud.SendHeldMessage(ctx, *rq)
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -551,9 +558,7 @@ func (h *handler) sendHeldMessage() fiber.Handler {
 		}
 
 		if m := rs.Message; m != nil {
-			srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID)
-			content := replyChannelContent(rq.TaskID, m.Text, m.Attachments, h.mcpManager.AgentCommands(rq.WorkspaceID)) + reopenedNotice(rs.Reopened)
-			srv.SendChannelNotification(agentlink.WithMessages(ctx, m.ID), rq.TaskID, content, m.Attachments...)
+			srv.SendHeld(ctx, rq.TaskID, *m, rs.Reopened)
 		}
 
 		c.Status(http.StatusOK)

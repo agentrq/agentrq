@@ -556,28 +556,18 @@ func TestWaitingMessagesHeldAndRead(t *testing.T) {
 	}
 	r.rows.waitsFor(t)
 
-	// One a Stop held, read by either, is the agent's too.
-	for _, m := range []func(){
-		func() { read(GetTaskParams{IncludeConversation: true}) },
-		func() {
-			if _, err := r.ps.CarryOnTask(ctx, waitedTask); err != nil {
-				t.Fatal(err)
-			}
-		},
-	} {
-		r.rows.add(waitedTask, 9)
-		r.ps.StopTask(ctx, waitedTask)
-		r.ps.getTask = func(context.Context, int64) (entity.Task, error) {
-			msgs := r.rows.all(waitedTask)
-			return entity.Task{ID: waitedTask, Status: "ongoing", Assignee: "agent", Messages: msgs}, nil
-		}
-		if len(r.rows.notDelivered()) == 0 {
-			t.Fatal("the Stop held nothing")
-		}
-		m()
-		if held := r.rows.notDelivered(); len(held) != 0 {
-			t.Fatalf("read by the agent, still not delivered: %v", held)
-		}
+	// One a Stop held, read with the task, is the agent's too.
+	r.rows.add(waitedTask, 9)
+	r.ps.StopTask(ctx, waitedTask)
+	r.ps.getTask = func(context.Context, int64) (entity.Task, error) {
+		return entity.Task{ID: waitedTask, Status: "ongoing", Assignee: "agent", Messages: r.rows.all(waitedTask)}, nil
+	}
+	if len(r.rows.notDelivered()) == 0 {
+		t.Fatal("the Stop held nothing")
+	}
+	read(GetTaskParams{IncludeConversation: true})
+	if held := r.rows.notDelivered(); len(held) != 0 {
+		t.Fatalf("read by the agent, still not delivered: %v", held)
 	}
 }
 
@@ -1147,5 +1137,109 @@ func TestAnOldMessageIsNotHandedOverAsNew(t *testing.T) {
 	got := l.got()
 	if len(got) != 1 || !strings.Contains(got[0], "from 3 day(s) ago") || !strings.Contains(got[0], "/compact") || !strings.Contains(got[0], "text-2.") {
 		t.Fatalf("pushed %q", got)
+	}
+}
+
+// A held message is older than any hand-over lets be: off it from before it
+// waits again, it reaches the agent once.
+func TestAHeldMessageBeingSentIsHandedOverByNobodyElse(t *testing.T) {
+	r := newWaitingRig(t)
+	l := attachLink(r.ps, "acp1:a")
+	time.Sleep(60 * time.Millisecond)
+	done := r.ps.Sending(1)
+	r.rows.add(waitedTask, 1) // the write
+	r.ps.HandOver(context.Background(), r.rows.tasks)
+	if got := l.tasks; len(got) != 0 {
+		t.Fatalf("handed over between the write and the send: %q", got)
+	}
+	msgs, _ := r.rows.Messages(context.Background(), waitedTask)
+	r.ps.SendHeld(context.Background(), waitedTask, msgs[0], false)
+	done()
+	if len(l.tasks) != 1 || !slices.Equal(l.messages[0], []int64{1}) {
+		t.Fatalf("the agent was given %q", l.tasks)
+	}
+}
+
+// One that goes behind older ones that wait is handed over with them.
+func TestAHeldMessageGoesBehindTheOlderWaitingOnes(t *testing.T) {
+	r := newWaitingRig(t)
+	l := attachLink(r.ps, "acp1:a")
+	time.Sleep(60 * time.Millisecond)
+	r.rows.add(waitedTask, 1, 2)
+	defer r.ps.Sending(2)()
+	msgs, _ := r.rows.Messages(context.Background(), waitedTask)
+	r.ps.SendHeld(context.Background(), waitedTask, msgs[1], false)
+	if len(l.tasks) != 1 || !slices.Equal(l.messages[0], []int64{1, 2}) {
+		t.Fatalf("the agent was given %q, holding %v", l.tasks, l.messages)
+	}
+}
+
+// Sent after a Stop, a message is the kind it was.
+func TestAHeldMessageKeepsItsKind(t *testing.T) {
+	reply := "[Reply to task " + monoflake.ID(waitedTask).String() + "] "
+	for name, c := range map[string]struct {
+		sender, metadata, text string
+		reopened               bool
+		want, typed            string
+	}{
+		"typed":                {sender: "human", text: "go on", want: reply + "go on"},
+		"a command":            {sender: "human", text: "/compact", want: "/compact"},
+		"a command not listed": {sender: "human", text: "/logout", want: reply + "/logout", typed: "/logout"},
+		"from Slack":           {sender: "slack", text: "/compact", want: reply + "/compact"},
+		"a click like one":     {sender: "human", text: "/compact", metadata: `{"a2uiAction":{"name":"go","context":null}}`, want: reply + "/compact\n[A2UI action] {\"name\":\"go\"}"},
+		"a click with context": {sender: "human", text: "Deploy", metadata: `{"a2uiAction":{"name":"go","context":{"env":"prod"}}}`, want: reply + "Deploy\n[A2UI action] {\"context\":{\"env\":\"prod\"},\"name\":\"go\"}"},
+		"one reopening a task": {sender: "human", text: "again", reopened: true, want: reply + "again\n" + entity.TaskReopenedNotice},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWaitingRig(t)
+			l := attachLink(r.ps, "acp1:a")
+			time.Sleep(60 * time.Millisecond)
+			r.ps.HandleAgentCommands(context.Background(), "acp1:a", agentlink.CommandsReport{Commands: []agentlink.Command{{Name: "compact"}}})
+			m := entity.Message{ID: 1, Sender: c.sender, Text: c.text, MetadataJSON: []byte(c.metadata), CreatedAt: time.Now()}
+			r.ps.SendHeld(context.Background(), waitedTask, m, c.reopened)
+			if len(l.tasks) != 1 || l.tasks[0] != fmtTask(waitedTask, c.want) || l.typed[0] != c.typed {
+				t.Fatalf("the agent was given %q, typed %q", l.tasks, l.typed)
+			}
+		})
+	}
+}
+
+// A carry-on's prompt holds nothing a Stop held, so nothing there sends it, and
+// it keeps its mark.
+func TestACarryOnLeavesOutWhatAStopHeld(t *testing.T) {
+	r := newWaitingRig(t)
+	r.rows.add(waitedTask, 1)
+	r.rows.set(func() { r.rows.messages[0].WaitsForAgent, r.rows.messages[0].NotDelivered = false, true })
+	r.rows.add(waitedTask, 2)
+	r.ps.getTask = func(context.Context, int64) (entity.Task, error) {
+		return entity.Task{ID: waitedTask, Status: "ongoing", Assignee: "agent", Messages: r.rows.all(waitedTask)}, nil
+	}
+	got, err := r.ps.CarryOnTask(context.Background(), waitedTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "text-1.") || !strings.Contains(got, "text-2.") {
+		t.Fatalf("the prompt:\n%s", got)
+	}
+	if held := r.rows.notDelivered(); !slices.Equal(held, []int64{1}) {
+		t.Fatalf("still not delivered: %v", held)
+	}
+}
+
+// Send now takes no turn's mark: one queued to be carried on runs, and ends
+// with its footer. Stop takes it.
+func TestEndTurnKeepsTheTurnsMark(t *testing.T) {
+	r := newWaitingRig(t)
+	l := attachLink(r.ps, "acp1:a")
+	l.hasTask = map[int64]bool{waitedTask: true}
+	sessions := &fakeSessions{}
+	r.ps.SetAgentSessions(sessions)
+	r.ps.MarkAgentTurn(context.Background(), waitedTask, time.Now())
+	sessions.turns = nil
+	if out := r.ps.EndTurn(context.Background(), waitedTask); !out.Stopped || len(sessions.turns) != 0 {
+		t.Fatalf("Send now: %+v, marks %q", out, sessions.turns)
+	}
+	if r.ps.StopTask(context.Background(), waitedTask); !slices.Contains(sessions.turns, fmt.Sprintf("%d|false", int64(waitedTask))) {
+		t.Fatalf("a Stop left the mark: %q", sessions.turns)
 	}
 }

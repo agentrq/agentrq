@@ -174,6 +174,21 @@ describe('holding the queue', () => {
     expect(queue.next()).toBeNull()
   })
 
+  it('is passed over by a tab that knows only refused', () => {
+    queue.enqueue({ text: 'first' })
+    queue.hold()
+    queue.edit(queue.queued.value[0].id, 'first, again')
+    expect(stored().find((m) => !m.refused)).toBeUndefined()
+  })
+
+  it('keeps what was refused refused when it lets go', () => {
+    storage.setItem(KEY_A, JSON.stringify([{ id: 1, key: 'a', text: 'too big', atts: [], refused: true }]))
+    queue = useQueuedMessages({ target: () => target.value, storage })
+    queue.enqueue({ text: 'second' })
+    queue.hold()()
+    expect(queue.queued.value.map((m) => [!!m.refused, !!m.held])).toEqual([[true, false], [false, false]])
+  })
+
   it('lets go of only what it held itself', () => {
     queue.enqueue({ text: 'first' })
     queue.hold()

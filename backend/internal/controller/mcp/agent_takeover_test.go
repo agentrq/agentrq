@@ -440,6 +440,8 @@ func TestWrittenSince(t *testing.T) {
 	m.says(4, 3, "human", "")
 	m.msgs[3].Attachments = []entity.Attachment{{ID: "a1", Filename: "x.png", MimeType: "image/png"}}
 	m.says(5, 50, "human", "")
+	m.says(6, 4, "human", "") // a Stop held it as the turn was taken over
+	m.msgs[len(m.msgs)-1].NotDelivered = true
 	got, err := m.ps.WrittenSince(context.Background(), 42, at, at.Add(10*time.Second))
 	if err != nil || len(got) != 2 || got[0].Text != "message 3\n[A2UI action] {\"name\":\"go\"}" || !got[0].At.Equal(at.Add(2*time.Second)) || !strings.Contains(got[1].Text, "name=x.png") {
 		t.Fatalf("WrittenSince = %+v, %v; want messages 3 and 4, oldest first", got, err)

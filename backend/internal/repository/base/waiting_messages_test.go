@@ -121,18 +121,47 @@ func TestWaitingMessages(t *testing.T) {
 		marked(13, false, true)
 		marked(12, false, false) // the agent had it
 
-		row := model.Task{ID: 1, Status: "blocked", UpdatedAt: dbT0.Add(time.Hour)}
+		was, err := r.SystemGetTask(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := was
+		row.Status, row.UpdatedAt = "blocked", dbT0.Add(time.Hour)
+		// Given to a person, moved or closed since it was read, the task is
+		// left and the message keeps its mark.
+		for name, change := range map[string]map[string]any{
+			"a person's now": {"assignee": "human"},
+			"moved":          {"workspace_id": 6},
+			"closed":         {"status": "completed"},
+			"another's":      {"user_id": 8},
+		} {
+			if err := db.Model(&model.Task{}).Where("id = ?", 1).UpdateColumns(change).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := r.SendHeldMessage(ctx, row, was, 13, true, "Status"); !errors.Is(err, ErrVersionConflict) {
+				t.Fatalf("%s: %v, want a conflict", name, err)
+			}
+			marked(13, false, true)
+			now, err := r.SystemGetTask(ctx, 1)
+			if err != nil || now.Status == "blocked" {
+				t.Fatalf("%s: the task was written: %+v, %v", name, now, err)
+			}
+			if err := db.Model(&model.Task{}).Where("id = ?", 1).UpdateColumns(map[string]any{"assignee": was.Assignee,
+				"workspace_id": was.WorkspaceID, "status": was.Status, "user_id": was.UserID}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
 		// Nothing is written, the task's columns included, for a message
 		// without the mark, or another task's.
 		for _, id := range []int64{12, 21} {
-			if _, _, err := r.SendHeldMessage(ctx, row, id, true, "Status"); !errors.Is(err, ErrNotFound) {
+			if _, _, err := r.SendHeldMessage(ctx, row, was, id, true, "Status"); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("sending %d: %v", id, err)
 			}
 		}
 		if got, err := r.SystemGetTask(ctx, 1); err != nil || got.Status != "ongoing" {
 			t.Fatalf("the task was written: %q, %v", got.Status, err)
 		}
-		got, m, err := r.SendHeldMessage(ctx, row, 13, true, "Status")
+		got, m, err := r.SendHeldMessage(ctx, row, was, 13, true, "Status")
 		if err != nil || got.Status != "blocked" || m.ID != 13 || m.Text != "second" || !m.WaitsForAgent || m.NotDelivered {
 			t.Fatalf("sent %+v of %+v, %v", m, got, err)
 		}
@@ -149,7 +178,7 @@ func TestWaitingMessages(t *testing.T) {
 		if err := db.Migrator().DropTable(&model.Message{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := r.SendHeldMessage(ctx, row, 13, true, "Status"); err == nil || errors.Is(err, ErrNotFound) {
+		if _, _, err := r.SendHeldMessage(ctx, row, was, 13, true, "Status"); err == nil || errors.Is(err, ErrNotFound) {
 			t.Fatalf("sending without the table: %v", err)
 		}
 	})

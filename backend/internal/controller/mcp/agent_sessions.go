@@ -198,7 +198,8 @@ func (ps *WorkspaceServer) CarryOnTask(ctx context.Context, taskID int64) (strin
 	for i := range t.Messages {
 		m := &t.Messages[i]
 		person := m.Sender != "agent"
-		if !person && !inConversation(*m) {
+		// One a Stop held is the person's to send, never a prompt's.
+		if m.NotDelivered || !person && !inConversation(*m) {
 			continue
 		}
 		// The person's go further back, or an agent that reports often
@@ -217,7 +218,7 @@ func (ps *WorkspaceServer) CarryOnTask(ctx context.Context, taskID int64) (strin
 	if all > len(newest) {
 		left = fmt.Sprintf(" (%d older ones are left out: read them if you do not remember them)", all-len(newest))
 	}
-	ps.given(ctx, taskID, unseenIn(t.Messages)) // those left out too: it is told of them
+	ps.given(ctx, taskID, waitingIn(t.Messages)) // those left out too: it is told of them
 	return taskIDLine(t) + ps.taskDetails(ctx, t) + "\n\nNewest messages" + left + ":\n" + promptMessages(newest), nil
 }
 

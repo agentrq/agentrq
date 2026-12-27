@@ -47,9 +47,10 @@ describe('stopTask', () => {
       json: async () => ({ error: 'the connected agent does not support being stopped' }),
     }))
 
-    await expect(stopTask('ws1', 'task1')).rejects.toThrow(
-      'the connected agent does not support being stopped',
-    )
+    await expect(stopTask('ws1', 'task1')).rejects.toMatchObject({
+      message: 'the connected agent does not support being stopped',
+      status: 409,
+    })
   })
 
   it('still says something when the refusal carries no reason', async () => {

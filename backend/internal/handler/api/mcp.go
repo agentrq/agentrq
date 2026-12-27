@@ -65,6 +65,10 @@ type (
 		SetAgentEffort(ctx context.Context, agent, effort string) error
 		SetAgentMode(ctx context.Context, agent, modeID string) error
 		SendChannelNotification(ctx context.Context, taskID int64, content string, attachments ...entity.Attachment)
+		// Sending keeps a message off the hand-over until done is called, and
+		// SendHeld gives the agent one a Stop had held.
+		Sending(messageID int64) (done func())
+		SendHeld(ctx context.Context, taskID int64, m entity.Message, reopened bool)
 		// HasRoomFor reports whether the agent the task would go to is
 		// free, while another task is ongoing.
 		HasRoomFor(ctx context.Context, taskID int64) bool

@@ -665,6 +665,7 @@
                </div>
                <MarkdownBody v-if="!rawMessages.has(m.id)" :text="m.text" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" />
                <div v-else class="text-[13px] font-medium leading-relaxed whitespace-pre-wrap text-right break-words text-gray-800 dark:text-zinc-200">{{ m.text }}</div>
+               <NotDeliveredRow v-if="notDelivered(m)" :working="agentWorking" :can-send="canSendHeld" :busy="sendingHeld !== null" @send="sendHeld(m)" />
                <!-- Attachments on slack message -->
                <div v-if="m.attachments && m.attachments.length > 0" class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-200 dark:border-zinc-600 justify-end">
                  <div v-for="(att, i) in m.attachments" :key="i"
@@ -768,11 +769,7 @@
                    <button type="button" @click="sendQueuedNow(m)" title="Stop the agent and send this next" :class="CHAT_PRIMARY_BUTTON">Send Now</button>
                  </template>
                </div>
-               <!-- One a Stop kept from the agent. -->
-               <div v-else-if="notDelivered(m)" data-test="not-delivered" class="flex items-center gap-2 mt-3 pt-3 border-t border-dashed border-gray-300 dark:border-zinc-600 justify-end">
-                 <span class="text-[10px] font-medium text-gray-500 dark:text-zinc-400">{{ agentWorking ? 'Not delivered · send it when the agent finishes' : 'Not delivered' }}</span>
-                 <button v-if="!readOnly && !workspace.archivedAt && task?.assignee !== 'human'" type="button" @click="sendHeld(m)" :disabled="sendingHeld !== null || agentWorking" :class="CHAT_PRIMARY_BUTTON">Send</button>
-               </div>
+               <NotDeliveredRow v-else-if="notDelivered(m)" :working="agentWorking" :can-send="canSendHeld" :busy="sendingHeld !== null" @send="sendHeld(m)" />
                <!-- Attachments on human message -->
                <div v-if="m.attachments && m.attachments.length > 0" class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-300 dark:border-zinc-600 justify-end">
                  <div v-for="(att, i) in m.attachments" :key="i"
@@ -1098,6 +1095,7 @@ import { useEscapeKey } from '../composables/useEscapeKey';
 import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
+import NotDeliveredRow from '../components/NotDeliveredRow.vue';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import CopiedIcon from '../components/CopiedIcon.vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -1787,8 +1785,8 @@ const queuedBubbles = computed(() => queuedMessages.value.filter((m) => !(m.dire
 // Says what it is waiting for.
 function queuedLabel(m) {
   if (m._sending) return 'Sending…';
-  if (m._refused) return 'Not accepted · Edit it, or Send Now tries again';
   if (m._held) return 'Not delivered · Send Now sends it';
+  if (m._refused) return 'Not accepted · Edit it, or Send Now tries again';
   if (!m._queuedNext) return 'Queued · sends after the one before it';
   if (m._tried && !agentWorking.value) return 'Not sent yet · Send Now tries again';
   return 'Queued · sends when the agent finishes';
@@ -1817,7 +1815,9 @@ const displayMessages = computed(() => {
 // The thread as drawn: a reply of a single emoji is a reaction, shown as a
 // badge on the message it answers rather than as a bubble. The plan card is
 // not something said, so it is never what a reaction answers.
-const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !isThreadTelemetry(m)));
+// A held emoji stays a message of its own, where its Send is.
+const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !isThreadTelemetry(m), notDelivered));
+const canSendHeld = computed(() => !readOnly.value && !workspace.value.archivedAt && task.value?.assignee !== 'human');
 
 // The agent's answer as it writes it, until the message that stands for it
 // arrives: that message takes its place in the same render, without the
@@ -2335,7 +2335,10 @@ const stopRunningTask = async ({ keepWaiting = false } = {}) => {
       notifySuccess("This agent cannot be stopped, so the command it was waiting on was refused.");
     }
   } catch (err) {
-    release?.();
+    // Only a refusal says nothing was stopped. With the answer lost, or a
+    // server error, the queue stays held, for the person to send.
+    const refused = err.status >= 400 && err.status < 500 && err.status !== 408;
+    if (refused) release?.();
     if (err.message === NOTHING_TO_STOP && agentWorking.value) {
       // Releasing the composer sends the next queued message.
       nothingRunningFor.value = { taskId: taskId.value, at: turnStartedAt(sortedMessages.value) };
@@ -2344,7 +2347,7 @@ const stopRunningTask = async ({ keepWaiting = false } = {}) => {
     }
     notifyError("Failed to stop the task: " + err.message);
     // A turn that ended meanwhile found the queue held, and sends nothing more.
-    if (release && !agentWorking.value && stopping === taskId.value) await sendNextQueued();
+    if (refused && release && !agentWorking.value && stopping === taskId.value) await sendNextQueued();
   }
 };
 

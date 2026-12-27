@@ -28,15 +28,20 @@ type sendHeldCrud struct {
 	response *entity.SendHeldMessageResponse
 	err      error
 	got      []entity.SendHeldMessageRequest
+	denied   bool
+	writing  func() // called while the write is made
 }
 
 func (c *sendHeldCrud) SendHeldMessage(_ context.Context, req entity.SendHeldMessageRequest) (*entity.SendHeldMessageResponse, error) {
 	c.got = append(c.got, req)
+	if c.writing != nil {
+		c.writing()
+	}
 	return c.response, c.err
 }
 
 func (c *sendHeldCrud) CheckWorkspaceAccess(context.Context, int64, string) (bool, error) {
-	return true, nil
+	return !c.denied, nil
 }
 
 func askSignedIn(t *testing.T, h func() fiber.Handler, route, path, body string) (int, string) {
@@ -67,12 +72,13 @@ func TestSendHeldMessage(t *testing.T) {
 		return askSignedIn(t, h.sendHeldMessage, route, path, "")
 	}
 
-	t.Run("the message is handed to the agent as a reply is", func(t *testing.T) {
+	t.Run("the message is given, off the hand-over since before the write", func(t *testing.T) {
+		srv := &fakeWorkspaceServer{}
+		var during []int64
 		crud := &sendHeldCrud{response: &entity.SendHeldMessageResponse{
 			Task:    entity.Task{ID: 2, Title: "Work"},
 			Message: &entity.Message{ID: 3, Text: "do this"}, Reopened: true,
-		}}
-		srv := &fakeWorkspaceServer{}
+		}, writing: func() { during = slices.Clone(srv.sendings) }}
 		code, body := ask(crud, srv, path)
 		if code != http.StatusOK || !strings.Contains(body, `"Work"`) {
 			t.Fatalf("answered %d %s", code, body)
@@ -81,16 +87,23 @@ func TestSendHeldMessage(t *testing.T) {
 		if len(crud.got) != 1 || crud.got[0] != want {
 			t.Fatalf("asked %+v", crud.got)
 		}
-		told := "[Reply to task " + id(2) + "] do this" + "\n" + entity.TaskReopenedNotice
-		if srv.notifiedContent != told || srv.notifiedTaskID != 2 || !slices.Equal(srv.notifiedMessages, []int64{3}) {
-			t.Fatalf("the agent was told %q of %d %v, want %q", srv.notifiedContent, srv.notifiedTaskID, srv.notifiedMessages, told)
+		told := []string{"task 2 message 3 reopened=true, off the hand-over [3]"}
+		if !slices.Equal(during, []int64{3}) || !slices.Equal(srv.held, told) || len(srv.sendings) != 0 {
+			t.Fatalf("off the hand-over %v during the write and %v after, given %q", during, srv.sendings, srv.held)
 		}
 	})
 
 	t.Run("one sent already is handed to nobody", func(t *testing.T) {
 		srv := &fakeWorkspaceServer{}
-		if code, _ := ask(&sendHeldCrud{response: &entity.SendHeldMessageResponse{}}, srv, path); code != http.StatusOK || srv.notifiedContent != "" {
-			t.Fatalf("answered %d, told %q", code, srv.notifiedContent)
+		if code, _ := ask(&sendHeldCrud{response: &entity.SendHeldMessageResponse{}}, srv, path); code != http.StatusOK || len(srv.held) != 0 {
+			t.Fatalf("answered %d, given %q", code, srv.held)
+		}
+	})
+
+	t.Run("another account's workspace", func(t *testing.T) {
+		crud := &sendHeldCrud{denied: true}
+		if code, _ := ask(crud, &fakeWorkspaceServer{}, path); code != http.StatusForbidden || len(crud.got) != 0 {
+			t.Fatalf("answered %d", code)
 		}
 	})
 

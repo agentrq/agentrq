@@ -1077,7 +1077,9 @@ describe('stopping with messages queued', () => {
     expect(held(el)).toHaveLength(1)
   })
 
-  it('sends the next when the turn ended while the failing stop was out', async () => {
+  const refusal = (message) => Object.assign(new Error(message), { status: 409 })
+
+  it('sends the next when the turn ended while the refused stop was out', async () => {
     let fail
     stopTask.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
     const { el, send, endTheTurn } = await mount()
@@ -1086,14 +1088,38 @@ describe('stopping with messages queued', () => {
     await endTheTurn()
     expect(respondToTask).not.toHaveBeenCalled()
 
-    fail(new Error('Failed to fetch'))
+    fail(refusal('the connected agent does not support being stopped'))
     await settle()
 
     expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['first thought'])
   })
 
+  // With no answer, or a server error, the turn may well have been stopped.
+  for (const [what, error] of [
+    ['the answer is lost', new Error('Failed to fetch')],
+    ['the server fails', Object.assign(new Error('Failed to stop the task'), { status: 502 })],
+    ['the request timed out', Object.assign(new Error('Failed to stop the task'), { status: 408 })],
+  ]) {
+    for (const turnEndsFirst of [true, false]) {
+      it(`keeps the queue held when ${what}, the turn ending ${turnEndsFirst ? 'before' : 'after'}`, async () => {
+        let fail
+        stopTask.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+        const { el, send, endTheTurn } = await mount()
+        await send('first thought')
+        await stop(el)
+        if (turnEndsFirst) await endTheTurn()
+        fail(error)
+        await settle()
+        if (!turnEndsFirst) await endTheTurn()
+
+        expect(respondToTask).not.toHaveBeenCalled()
+        expect(held(el)).toHaveLength(1)
+      })
+    }
+  }
+
   it('lets them go again when the stop is refused', async () => {
-    stopTask.mockRejectedValueOnce(new Error('the connected agent does not support being stopped'))
+    stopTask.mockRejectedValueOnce(refusal('the connected agent does not support being stopped'))
     const { el, send, endTheTurn } = await mount()
     await send('first thought')
     await stop(el)

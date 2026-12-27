@@ -41,17 +41,26 @@ func (l *link) CancelTask(_ context.Context, taskID int64) bool {
 // what is queued for the task stays. A turn not yet prompted is left to run,
 // and is no reason to refuse: what waits goes in its turn.
 func (l *link) CancelTurn(_ context.Context, taskID int64) bool {
-	if s := l.e.busySession(taskID); s != nil {
-		l.e.mu.Lock()
-		prompted, seq := s.stopTurn != nil, s.seq
-		l.e.mu.Unlock()
-		if prompted {
-			l.e.q.cancelTurn(taskID, seq) // answered with an error, it is still the person's stop
-			l.e.cancelTurn(s)
-			return true
-		}
+	if s := l.e.busySession(taskID); s != nil && l.e.cancelRunning(s, taskID) {
+		return true
 	}
 	return l.e.q.owns(taskID)
+}
+
+// cancelRunning cancels the turn s has prompted, and no later one, and reports
+// whether it had one.
+func (e *engineV1) cancelRunning(s *session, taskID int64) bool {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	e.mu.Lock()
+	prompted, seq := s.stopTurn != nil, s.seq
+	e.mu.Unlock()
+	if !prompted {
+		return false
+	}
+	e.q.cancelTurn(taskID, seq) // answered with an error, it is still the person's stop
+	e.cancelTurn(s)
+	return true
 }
 
 // cancelTurn asks the agent to stop the session's running turn.

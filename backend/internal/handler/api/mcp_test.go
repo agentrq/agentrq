@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -84,6 +85,8 @@ func (f *fakeMCPManager) Agents(workspaceID int64) []agentlink.AgentState { retu
 type fakeWorkspaceServer struct {
 	verdict          entity.PermissionVerdict
 	autoAllowedCalls int
+	sendings         []int64
+	held             []string
 
 	modelID    string
 	modelCalls int
@@ -197,6 +200,17 @@ func (f *fakeWorkspaceServer) StopTask(ctx context.Context, taskID int64) mcpctr
 func (f *fakeWorkspaceServer) EndTurn(ctx context.Context, taskID int64) mcpctrl.StopOutcome {
 	f.turnsEnded = append(f.turnsEnded, taskID)
 	return f.stopOutcome
+}
+
+// sendings is what is off the hand-over now, and held what was given after a
+// Stop had held it.
+func (f *fakeWorkspaceServer) Sending(messageID int64) func() {
+	f.sendings = append(f.sendings, messageID)
+	return func() { f.sendings = f.sendings[:len(f.sendings)-1] }
+}
+
+func (f *fakeWorkspaceServer) SendHeld(_ context.Context, taskID int64, m entity.Message, reopened bool) {
+	f.held = append(f.held, fmt.Sprintf("task %d message %d reopened=%v, off the hand-over %v", taskID, m.ID, reopened, f.sendings))
 }
 
 // The rest of the interface, which these tests do not exercise. Present because

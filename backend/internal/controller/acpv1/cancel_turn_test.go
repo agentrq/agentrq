@@ -7,6 +7,7 @@ package acpv1
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
@@ -124,4 +125,52 @@ func TestAMessageStoppedBeforeItsSessionFailedIsNotGiven(t *testing.T) {
 			t.Fatalf("the agent has %v and said %q, want neither", rec.has, rec.replies)
 		}
 	})
+}
+
+// Send now cancels the turn it found running and no other: the next is not
+// prompted until the cancel is out, and its timeout never touches that one.
+func TestCancelTurnLeavesTheNextPromptAlone(t *testing.T) {
+	shrink(t, &cancelSettleWait, 50*time.Millisecond)
+	ctx := context.Background()
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.ready(rec, `{"sessionId":"idle-1"}`)
+	e := l.(*link).e
+	l.DeliverTask(ctx, 42, "first")
+	first := a.expect("session/prompt")
+	l.DeliverTask(ctx, 42, "second")
+
+	// Held where the cancel is sent and its timeout not yet set.
+	reached, release := make(chan struct{}), make(chan struct{})
+	e.mu.Lock()
+	e.permissions["held"] = &pendingPermission{sessionID: "idle-1", settle: func(permissionOutcome, string) bool {
+		close(reached)
+		<-release
+		return true
+	}}
+	e.mu.Unlock()
+	done := make(chan bool, 1)
+	go func() { done <- l.CancelTurn(ctx, 42) }()
+	a.expect("session/cancel")
+	<-reached
+	a.answer(first, `{"stopReason":"end_turn"}`)
+	rec.wait(t, func() bool { return rec.ends(42) == 1 })
+	time.Sleep(100 * time.Millisecond) // time enough to prompt the next, unheld
+	e.mu.Lock()
+	prompted := e.sessions.byTask[42].stopTurn != nil
+	e.mu.Unlock()
+	if prompted {
+		t.Fatal("the next turn was prompted while the one before was being cancelled")
+	}
+	close(release)
+	if !<-done {
+		t.Fatal("no turn to stop")
+	}
+	second := a.expectPrompt("idle-1", "second")
+	time.Sleep(150 * time.Millisecond) // past the cancelled turn's timeout
+	if n := rec.ends(42); n != 1 {
+		t.Fatalf("%d turns ended, want the second still running", n)
+	}
+	a.answer(second, `{"stopReason":"end_turn"}`)
+	rec.wait(t, func() bool { return rec.ends(42) == 2 })
 }

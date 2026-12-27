@@ -45,6 +45,7 @@ vi.mock('../src/composables/useCachedTasks', () => ({
 const notDelivered = { id: 'm3', sender: 'human', text: 'held back', createdAt: '2026-10-03T04:55:00Z', notDelivered: true }
 const sendHeldMessage = vi.fn()
 let workspaceExtra = {}
+let messagesExtra = []
 
 const task = () => ({
   id: 't1',
@@ -56,6 +57,7 @@ const task = () => ({
     { id: 'm1', sender: 'human', text: 'do the thing', createdAt: '2026-10-03T04:00:00Z' },
     { id: 'm2', sender: 'human', text: 'and this', createdAt: '2026-10-03T04:50:00Z', waitsForAgent: true },
     notDelivered,
+    ...messagesExtra,
   ],
   toolCalls: [],
 })
@@ -156,6 +158,25 @@ describe('a message the agent does not have yet', () => {
 })
 
 describe('a message a stop kept from the agent', () => {
+  afterEach(() => { messagesExtra = [] })
+
+  it('says so, with Send, on a Slack reply and on a single emoji', async () => {
+    path = '/workspaces/ws1/tasks/t1'
+    messagesExtra = [
+      { id: 'm4', sender: 'agent', text: 'done', createdAt: '2026-10-03T04:56:00Z' },
+      { id: 'm5', sender: 'slack', text: 'from slack', createdAt: '2026-10-03T04:57:00Z', notDelivered: true },
+      { id: 'm6', sender: 'human', text: '👍', createdAt: '2026-10-03T04:58:00Z', notDelivered: true },
+    ]
+    sendHeldMessage.mockReset().mockReturnValue(new Promise(() => {}))
+    const el = await mount()
+    const rows = [...el.querySelectorAll('[data-test=not-delivered]')]
+    expect(rows).toHaveLength(3)
+
+    rows[1].querySelector('button').click()
+    await settle()
+    expect(sendHeldMessage.mock.calls).toEqual([['ws1', 't1', 'm5']])
+  })
+
   const label = (el) => el.querySelector('[data-test=not-delivered]')
   const sendButton = (el) => label(el).querySelector('button')
 
