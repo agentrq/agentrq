@@ -146,6 +146,7 @@ func TestWhatAClosedAccountMissedIsPostedOnceOpen(t *testing.T) {
 		events <- message(5)
 		events <- message(5) // told twice, posted once
 		events <- message(6)
+		events <- entity.CRUDEvent{Action: entity.ActionMessageUpdate, ResourceType: entity.ResourceMessage, ResourceID: 5}
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		if len(f.slack.posts)+len(f.slack.replies) != 0 {

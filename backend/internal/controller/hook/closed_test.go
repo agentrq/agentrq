@@ -80,3 +80,16 @@ func TestAClosedAccountsHooksWait(t *testing.T) {
 		})
 	}
 }
+
+// A delivery that cannot be held is left to its claim's end, and not run.
+func TestAHoldThatFailsLeavesTheDeliveryToItsClaim(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	id := f.receive(t)
+	f.ctl().closed = func(int64) bool { return true }
+	f.repo.fail["HoldHookDelivery"] = errBoom
+	f.ctl().drain(ctx)
+	if d := f.delivery(t, id); d.Status != model.HookDeliveryProcessing || f.tasks(t) != 0 {
+		t.Errorf("delivery = %+v", d)
+	}
+}
