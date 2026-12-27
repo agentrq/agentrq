@@ -18,7 +18,7 @@ func (e err) Error() string { return string(e) }
 // What Slack is told of an error that is the server's own. Such an error is
 // never posted, as others read the channel: it goes to the log.
 const (
-	taskDeleted    = "⚠️ This task was deleted, so nothing was changed."
+	taskGone       = "⚠️ This task was deleted or moved, so nothing was changed."
 	answerNotSaved = "⚠️ Your answer could not be saved. Please try again, or answer in AgentRQ."
 	taskNotCreated = "⚠️ Your task could not be created. Please try again, or create it in AgentRQ."
 )
@@ -39,7 +39,7 @@ func finalRefusal(err error) (string, bool) {
 		return "⚠️ This task is already " + closed.Status + ", so nothing was changed. To work on it again, reopen it in AgentRQ.", true
 	}
 	if errors.Is(err, entity.ErrNotFound) {
-		return taskDeleted, true
+		return taskGone, true
 	}
 	return "", false
 }

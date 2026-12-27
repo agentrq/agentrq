@@ -96,10 +96,12 @@ Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
 
-**A completed or rejected task takes no approval.** The repository refuses it
-under the row lock (`DecideTask`) and closes the waiting permission cards in the
-same write (`taskClosed` on the card); the server then refuses their requests,
-never allows them. Approve through `RespondToTask`, never a status write.
+**A completed or rejected task is not approved or rejected again.** The
+repository refuses that under the row lock (`DecideTask`, so approve through
+`RespondToTask`, never a status write) and closes the waiting permission cards
+in the same write (`taskClosed` on the card); their requests are refused. A
+request asked after that is still put to the person: a session's task is partly
+a guess, and agents go on working after completing one.
 
 A POST whose call is still unanswered sends an SSE comment every 25 s. Keep
 it: `elicit` waits up to an hour, and a silent connection is dropped by Bun's

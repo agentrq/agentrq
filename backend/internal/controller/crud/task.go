@@ -742,7 +742,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 
 // stillOpenTask refuses an approval or a rejection of a task that is completed
 // or rejected: an old button must not move it. A person reopens one by setting
-// its status, or by replying in it.
+// its status, or by replying in an agent's one.
 func stillOpenTask(status string) error {
 	if status == "completed" || status == "rejected" {
 		return &entity.TaskClosedError{Status: status}

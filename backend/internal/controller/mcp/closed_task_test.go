@@ -131,6 +131,35 @@ func TestAnAllowAfterItsTaskClosedRefuses(t *testing.T) {
 	}
 }
 
+// The task closes as the card is posted, before the request knows its card:
+// the event of the close finds nothing to refuse.
+func TestARequestWhoseTaskClosesAsItIsAskedIsRefused(t *testing.T) {
+	c := newClosing(t)
+	one := attachLink(c.ps, "one")
+	post := c.ps.reply
+	c.ps.reply = func(ctx context.Context, chatID, text string, atts []entity.Attachment, metadata any) (int64, error) {
+		id, err := post(ctx, chatID, text, atts, metadata)
+		c.close(42, "rejected")
+		return id, err
+	}
+	c.ask("one", bash("r", "ls"))
+	wantSent(t, one, "r=deny")
+	c.want(t, 42, "deny")
+	if got := c.rowStatuses(); got != "denied" || serversOf(c.ps).HoldsCard(701) {
+		t.Errorf("rows say %q, held %v", got, serversOf(c.ps).HoldsCard(701))
+	}
+}
+
+// One asked on a task already closed is the person's to decide.
+func TestARequestAskedOnAClosedTaskIsAsked(t *testing.T) {
+	c := newClosing(t)
+	one := attachLink(c.ps, "one")
+	c.close(42, "completed")
+	c.ask("one", bash("r", "ls"))
+	wantSent(t, one)
+	c.want(t, 42, "pending")
+}
+
 // An allow the agent had not got yet becomes a refusal.
 func TestAHeldAllowIsNotDeliveredOnceItsTaskCloses(t *testing.T) {
 	ctx := context.Background()

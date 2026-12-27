@@ -1335,7 +1335,7 @@ func TestHandleTaskApprovalRemovesTheButtonsOfATaskThatIsClosedOrGone(t *testing
 	for want, refusal := range map[string]error{
 		"⚠️ This task is already rejected, so nothing was changed. To work on it again, reopen it in AgentRQ.":  &entity.TaskClosedError{Status: "rejected"},
 		"⚠️ This task is already completed, so nothing was changed. To work on it again, reopen it in AgentRQ.": &entity.TaskClosedError{Status: "completed"},
-		taskDeleted: entity.ErrNotFound,
+		taskGone: entity.ErrNotFound,
 	} {
 		t.Run(want, func(t *testing.T) {
 			f := newFlowFixture(t)

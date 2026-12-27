@@ -376,6 +376,13 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 			"status":       "pending",
 		})
 		ps.placeCall(call, taskID, cardID)
+		// Its task may have closed as the card was posted: that close found no
+		// request waiting on the card.
+		if row, err := ps.taskRow(ctx, taskID); err == nil && isClosed(row) {
+			if _, settled := ps.settleFromCard(ctx, call); settled {
+				return false
+			}
+		}
 		// The agent went on to something new. A native one's cards close with its turn.
 		ps.closeLeftCards(ctx, taskID, func(_ entity.Message, c cardMetadata) bool { return !nativeRequest(c.RequestID) })
 	}
@@ -739,7 +746,7 @@ const ErrAnswerElsewhere entity.AnswerRefusal = "This task is no longer in this 
 // errTaskClosed refuses an answer to a request that closing its task, to
 // status, already refused. It is shown to the person as it is.
 func errTaskClosed(status string) error {
-	return entity.AnswerRefusal("This task is already " + status + ", so your answer was not used. The request was refused.")
+	return entity.AnswerRefusal("This request was refused because its task was " + status + ", so your answer was not used.")
 }
 
 // closedBy is the status that closing the task of v's card refused it with, ""
