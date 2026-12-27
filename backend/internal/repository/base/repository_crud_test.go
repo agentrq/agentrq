@@ -443,9 +443,7 @@ func testUsers(t *testing.T, in func(*gorm.DB, Repository) Repository) {
 func TestRepository_Slack(t *testing.T) {
 	ctx := context.Background()
 	db, repo := crudDB(t)
-	if err := repo.UpsertSlackWorkspaceLink(ctx, model.SlackWorkspaceLink{WorkspaceID: crudWS, SlackChannelID: "C1"}); err != nil {
-		t.Fatalf("UpsertSlackWorkspaceLink: %v", err)
-	}
+	mustCreate(t, db, &model.SlackWorkspaceLink{WorkspaceID: crudWS, SlackChannelID: "C1"})
 	if l, err := repo.GetSlackWorkspaceLink(ctx, crudWS); err != nil || l.SlackChannelID != "C1" {
 		t.Errorf("GetSlackWorkspaceLink = %+v, %v", l, err)
 	}

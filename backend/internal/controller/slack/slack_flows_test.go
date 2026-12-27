@@ -93,6 +93,8 @@ type fakeSlack struct {
 	fileErrs map[string]error
 	// stuck are the addresses whose download lasts until its time runs out.
 	stuck map[string]bool
+	// onInfo runs as FileInfo is asked.
+	onInfo func()
 
 	// infos answers FileInfo by id; an id not there is infoErr's, or unknown.
 	infos     map[string]slacksvc.File
@@ -104,6 +106,9 @@ func (f *fakeSlack) FileInfo(_ context.Context, token, fileID string) (slacksvc.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.infoAsked = append(f.infoAsked, token+" "+fileID)
+	if f.onInfo != nil {
+		f.onInfo()
+	}
 	if info, ok := f.infos[fileID]; ok {
 		return info, nil
 	}
@@ -971,7 +976,7 @@ func TestConnectWorkspaceFailures(t *testing.T) {
 		{"link cannot be saved", func(f *flowFixture) {
 			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
 			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T1"), nil)
-			f.repo.EXPECT().UpsertSlackWorkspaceLink(gomock.Any(), gomock.Any()).Return(errors.New("database unavailable"))
+			f.repo.EXPECT().ReplaceSlackWorkspaceLink(gomock.Any(), gomock.Any(), gomock.Any()).Return(false, errors.New("database unavailable"))
 		}, "failed to save workspace link"},
 		{"the new channel cannot be claimed", func(f *flowFixture) {
 			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
@@ -985,8 +990,8 @@ func TestConnectWorkspaceFailures(t *testing.T) {
 		}, entity.ErrSlackChannelTaken.Error()},
 		{"the moved link's channel cannot be claimed", func(f *flowFixture) {
 			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
-			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T0"), nil).Times(2)
-			f.repo.EXPECT().ClaimSlackWorkspaceLink(gomock.Any(), gomock.Any()).Return(false, errors.New("database unavailable"))
+			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T0"), nil)
+			f.repo.EXPECT().ReplaceSlackWorkspaceLink(gomock.Any(), gomock.Any(), gomock.Any()).Return(false, errors.New("database unavailable"))
 		}, "failed to save workspace link: database unavailable"},
 	}
 	for _, tt := range tests {
@@ -1068,8 +1073,8 @@ func TestConnectWorkspaceKeepsAnAssignedChannel(t *testing.T) {
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
 	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T1"), nil)
 	var saved model.SlackWorkspaceLink
-	f.repo.EXPECT().UpsertSlackWorkspaceLink(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, l model.SlackWorkspaceLink) error { saved = l; return nil })
+	f.repo.EXPECT().ReplaceSlackWorkspaceLink(gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, l, _ model.SlackWorkspaceLink) (bool, error) { saved = l; return true, nil })
 
 	if err := f.controller().ConnectWorkspace(context.Background(), connect42); err != nil {
 		t.Fatalf("ConnectWorkspace: %v", err)
