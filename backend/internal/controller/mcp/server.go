@@ -1060,7 +1060,8 @@ func (ps *WorkspaceServer) StopTask(ctx context.Context, taskID int64) StopOutco
 // A turn cut off earlier ends here too, or a stopped task would carry on once
 // its agent is back.
 func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
-	ps.dropCheck(taskID) // a stopped task's agent is not told to ask again
+	// Last, once the requests are closed: one still being asked may fail meanwhile.
+	defer ps.dropCheck(taskID) // a stopped task's agent is not told to ask again
 	var cut agentlink.CutTurn
 	moving := ps.turnMoves(ctx, taskID)
 	if moving {

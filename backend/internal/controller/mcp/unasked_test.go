@@ -399,6 +399,68 @@ func TestAPermissionRequestOfAnUncheckedSender(t *testing.T) {
 	})
 }
 
+// A Stop while a request is being asked leaves no word to ask again.
+func TestAStopWhileARequestIsAskedLeavesNoWord(t *testing.T) {
+	c, _, _ := outage(t, "one")
+	asking, release := make(chan struct{}), make(chan struct{})
+	post := c.ps.reply
+	c.ps.reply = func(ctx context.Context, chat, text string, a []entity.Attachment, md any) (int64, error) {
+		if md != nil {
+			close(asking)
+			<-release
+			return 0, errNoDatabase
+		}
+		return post(ctx, chat, text, a, md)
+	}
+	asked, stopped := make(chan struct{}), make(chan struct{})
+	go func() { defer close(asked); c.ask("one", bash("1", "ls")) }()
+	<-asking
+	go func() { defer close(stopped); c.ps.StopTask(context.Background(), 42) }()
+	time.Sleep(100 * time.Millisecond) // for the Stop to come to the call
+	close(release)
+	<-asked
+	<-stopped
+	if c.marked() != 0 {
+		t.Error("marked after the Stop")
+	}
+}
+
+// A request sent again is answered: it was not heard, or nobody asked it.
+func TestAnUncheckedRequestSentAgainIsAnswered(t *testing.T) {
+	ctx := context.Background()
+	for name, first := range map[string]func(c *cards){
+		"its refusal is held": func(c *cards) { c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls"))) },
+		"it was never asked": func(c *cards) {
+			call, _, _, _ := c.ps.fileCall("mcp", 42, bash("1", "ls"))
+			call.unlock()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t)
+			log := loggedSession(t, c.ps, "mcp")
+			first(c)
+			t.Cleanup(streamFor(c.ps, "mcp"))
+			c.ps.RefuseUnchecked(ctx, "mcp", askMessage(t, bash("1", "ls")))
+			eventually(t, "not answered", func() bool { return log.has(`"behavior":"deny"`) })
+		})
+	}
+}
+
+// With its task unread, the word is for the task the session was last on.
+func TestTheWordForARequestWhoseTaskIsUnread(t *testing.T) {
+	c := newCards(t)
+	log := loggedSession(t, c.ps, "mcp")
+	t.Cleanup(streamFor(c.ps, "mcp"))
+	c.ps.sessionGuesses = map[string]sessionGuess{"mcp": {taskID: 9}}
+	c.ps.RefuseUnchecked(context.Background(), "mcp", askMessage(t, bash("1", "ls")))
+	eventually(t, "not refused", func() bool { return log.has(`"behavior":"deny"`) })
+	c.ps.checksMu.Lock()
+	defer c.ps.checksMu.Unlock()
+	if !c.ps.checks[9] {
+		t.Errorf("marks %v", c.ps.checks)
+	}
+}
+
 // The task a session was last known to be on is read from memory.
 func TestTheTaskASessionWasLastOn(t *testing.T) {
 	c := newCards(t)

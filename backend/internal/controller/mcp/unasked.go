@@ -54,7 +54,8 @@ func (ps *WorkspaceServer) refuseUnasked(ctx context.Context, call *permissionCa
 			"meta": map[string]string{"chat_id": "", "message_id": "", "user": "agentrq", "ts": time.Now().Format(time.RFC3339)},
 		})
 	} else {
-		ps.checkSoon(taskID)
+		// With the task unread, the one its session was last on.
+		ps.checkSoon(cmp.Or(taskID, ps.lastTaskOf(session)))
 	}
 	// One that did not reach the agent is held for its stream.
 	_ = ps.giveAnswer(ctx, call)
@@ -73,13 +74,20 @@ func (ps *WorkspaceServer) RefuseUnchecked(ctx context.Context, sessionID string
 	}
 	ctx = context.WithoutCancel(ctx)
 	ps.forgetLastAnswer(sessionID, msg.Params.RequestID)
-	call, _, filed, older := ps.fileCall(sessionID, ps.lastTaskOf(sessionID), msg.Params)
+	// Under no task: one on its card must be found whatever its task.
+	call, _, filed, older := ps.fileCall(sessionID, 0, msg.Params)
 	for _, c := range older {
 		ps.closeCall(ctx, c) // of another command under this id
 	}
-	// One asked before and still waiting on its card goes on waiting.
-	if filed {
-		defer call.unlock()
+	if !filed {
+		call.lock(nil)
+	}
+	defer call.unlock()
+	switch _, card := ps.cardPlace(call); {
+	case call.end != callOpen:
+	case call.answer.Behavior != "":
+		_ = ps.giveKept(ctx, call) // sent again: it did not hear
+	case card == 0: // one on its card goes on waiting
 		ps.refuseUnasked(ctx, call, errUnchecked)
 	}
 	return true
