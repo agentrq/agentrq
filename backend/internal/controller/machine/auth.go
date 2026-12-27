@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 )
 
 // Store is the slice of the repository this package needs.
@@ -38,10 +39,10 @@ func (a StoreAuthenticator) AuthenticateMachine(ctx context.Context, token strin
 	}
 
 	m, err := a.Store.GetMachineByTokenHash(ctx, HashSecret(token))
+	if dberr.Away(err) {
+		return Identity{}, err
+	}
 	if err != nil {
-		// Including "not found". A token nobody holds and a database that is
-		// down are both answered the same way here; the caller says only that
-		// the token was not accepted.
 		return Identity{}, ErrUnknownToken
 	}
 

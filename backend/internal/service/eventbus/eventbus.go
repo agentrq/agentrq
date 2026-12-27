@@ -253,6 +253,27 @@ func (b *Bus) deliver(workspaceID int64, userID string, data []byte, transient b
 	return len(b.userSubs[userID]) > 0
 }
 
+// Broadcast sends an event to every stream open here, whoever's.
+func (b *Bus) Broadcast(evt Event) {
+	data, err := json.Marshal(evt)
+	if err != nil {
+		return
+	}
+	line := append(append([]byte("data: "), data...), '\n', '\n')
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for _, subs := range b.workspaceSubs {
+		for _, s := range subs {
+			send(s.ch, line, true)
+		}
+	}
+	for _, subs := range b.userSubs {
+		for _, ch := range subs {
+			send(ch, line, true)
+		}
+	}
+}
+
 // send never blocks: a slow consumer misses the event.
 func send(ch chan []byte, line []byte, transient bool) {
 	if transient && len(ch) >= cap(ch)/2 {

@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/glebarez/go-sqlite"
@@ -61,6 +62,36 @@ func Refused(err error) bool {
 	}
 	return false
 }
+
+// Away reports whether the database could not be reached or did not take the
+// statement, for a reason that passes: it is down, starting, out of
+// connections or, for SQLite, locked or its file is out of reach.
+func Away(err error) bool {
+	if !Is(err) || errors.Is(err, sql.ErrTxDone) {
+		return false
+	}
+	// First, as it may hold the answer of a server that is starting.
+	var connect *pgconn.ConnectError
+	if errors.As(err, &connect) {
+		return true
+	}
+	var postgres *pgconn.PgError
+	if errors.As(err, &postgres) {
+		return strings.HasPrefix(postgres.Code, "08") || slices.Contains(postgresAway, postgres.Code)
+	}
+	var lite *sqlite.Error
+	if errors.As(err, &lite) {
+		return slices.Contains(sqliteAway, lite.Code()&0xff)
+	}
+	return true
+}
+
+// postgresAway are too many connections, and a server that is stopping, has
+// crashed or is starting.
+var postgresAway = []string{"53300", "57P01", "57P02", "57P03"}
+
+// sqliteAway are a file that is locked, cannot be read or cannot be opened.
+var sqliteAway = []int{5, 10, 14}
 
 // SQLite's primary result codes.
 const (

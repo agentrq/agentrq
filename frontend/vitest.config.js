@@ -47,6 +47,7 @@ export default defineConfig({
         'addons/**/*.{js,vue}',
         'src/pageKey.js',
         'src/utils/personState.js',
+        'src/utils/databaseAway.js',
         'src/utils/personCaches.js',
         'src/composables/useForgetPerson.js',
         'src/utils/prefetchPages.js',
