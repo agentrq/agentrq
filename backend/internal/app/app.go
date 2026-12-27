@@ -160,8 +160,8 @@ type (
 			RootLoginEnabled     bool   `yaml:"rootLoginEnabled"`
 			SecretsEncryptionKey string `yaml:"secretsEncryptionKey"`
 			// SecretsEncryptionOtherKey is only read with, while the key
-			// changes.
-			SecretsEncryptionOtherKey string `yaml:"secretsEncryptionOtherKey"`
+			// changes: config.SecretsOtherKey, never a setting.
+			SecretsEncryptionOtherKey string `yaml:"-"`
 			// Hosts besides baseUrl's a sign-in may return to via redirect_url.
 			AllowedRedirectDomains handlerapi.RedirectDomains `yaml:"allowedRedirectDomains"`
 		} `yaml:"auth"`

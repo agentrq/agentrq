@@ -247,10 +247,9 @@ func TestLoadErrors(t *testing.T) {
 
 	t.Run("a key AES cannot use", func(t *testing.T) {
 		setConfigEnv(t)
-		t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
 		t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "short")
-		if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "config: auth.secretsEncryptionKey") {
-			t.Fatalf("Load: %v", err)
+		if _, err := config.NewFS(os.DirFS(filepath.Join("..", "..", "cmd", "server"))); !errors.Is(err, config.ErrSecretsKey) {
+			t.Fatalf("NewFS: %v", err)
 		}
 	})
 
@@ -274,21 +273,21 @@ func TestLoadErrors(t *testing.T) {
 			"cannot decrypt it with auth.secretsEncryptionKey",
 			"was encrypted with another key",
 			"If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back, or empty it if there was none",
-			"keep the new key, set AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY to the backup's key, start the server and run agentrq rekey",
+			"keep the new key, put a comma and the backup's key after it, start the server and run agentrq rekey",
 		} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("Load does not say %q: %v", want, err)
 			}
 		}
-		if strings.Contains(err.Error(), "secretsEncryptionOtherKey") {
+		if strings.Contains(err.Error(), "second key") {
 			t.Errorf("there is no other key to have tried: %v", err)
 		}
 
 		// A wrong other key is said to have been tried.
 		wrong := ownKey(t)
-		t.Setenv(otherKeyEnv, wrong)
+		t.Setenv(newKeyEnv, another+","+wrong)
 		_, errBoth := Load(bundledConfig(t))
-		if errBoth == nil || !strings.Contains(errBoth.Error(), "cannot decrypt it with auth.secretsEncryptionKey or auth.secretsEncryptionOtherKey") {
+		if errBoth == nil || !strings.Contains(errBoth.Error(), "cannot decrypt it with auth.secretsEncryptionKey or the second key") {
 			t.Fatalf("Load with a wrong other key: %v", errBoth)
 		}
 		for _, key := range []string{testTokenKey, another, wrong} {

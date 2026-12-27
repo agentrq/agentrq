@@ -31,10 +31,9 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
-
-const otherKeyEnv = "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY"
 
 // ownKey is a key nobody else has, made for one test.
 func ownKey(t *testing.T) string {
@@ -73,9 +72,12 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			withAddOns(t, vault(vaultSealed))
 			ctx := context.Background()
 			old, next := ownKey(t), ownKey(t)
+			next = next[:7] + "," + next[8:] // a comma in a key is part of it
 			keys := func(current, other string) {
+				if other != "" {
+					current += "," + other
+				}
 				t.Setenv(newKeyEnv, current)
-				t.Setenv(otherKeyEnv, other)
 			}
 			load := func() Config {
 				t.Helper()
@@ -165,7 +167,7 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 				t.Fatalf("check = %q, %v", out, err)
 			}
 			out, err = run()
-			if err != nil || !strings.Contains(out, "Nothing is left under the other key: remove AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY") {
+			if err != nil || !strings.Contains(out, "Nothing is left under the old key: remove the old key and the comma from AGENTRQ_SECRETS_ENCRYPTION_KEY") {
 				t.Fatalf("rekey = %q, %v", out, err)
 			}
 			for _, secret := range []string{old, next, "vaulted", "refresh", hookInputs} {
@@ -232,30 +234,40 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 	}
 }
 
-// The other key is never stored, nor shown by the admin pages.
-func TestTheOtherKeyStaysInTheEnv(t *testing.T) {
+// The other key comes from the key's one variable alone: it is never stored nor
+// shown by the admin pages, and no yaml and no admin can set it.
+func TestTheOtherKeyIsNoSetting(t *testing.T) {
+	ctx := context.Background()
 	setConfigEnv(t)
 	t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
-	other := ownKey(t)
-	t.Setenv(otherKeyEnv, other)
-	cfg, err := Load(bundledConfig(t))
-	if err != nil {
-		t.Fatal(err)
+	other, planted := ownKey(t), ownKey(t)
+	setting := []byte(`{"secretsEncryptionOtherKey": "` + planted + `"}`)
+	load := func(want string) Config {
+		t.Helper()
+		base, err := config.Overlay(bundledConfig(t), map[string][]byte{"auth": setting})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Auth.SecretsEncryptionKey != testTokenKey || cfg.Auth.SecretsEncryptionOtherKey != want {
+			t.Error("the keys are not the variable's")
+		}
+		return cfg
 	}
-	defer cfg.DB.Close(context.Background())
-	if cfg.Auth.SecretsEncryptionOtherKey != other {
-		t.Error("the env var is not read")
-	}
+	t.Setenv(newKeyEnv, testTokenKey+","+other)
+	cfg := load(other)
 	for _, b := range mustList(t, cfg.AppConfig) {
-		if b.Key == "auth" && (strings.Contains(string(b.Value), "secretsEncryption") || strings.Contains(string(b.Value), other)) {
+		if b.Key == "auth" && (strings.Contains(string(b.Value), other) || strings.Contains(string(b.Value), `"secretsEncryptionKey"`)) {
 			t.Error("the auth block holds a key")
 		}
 	}
-
-	t.Setenv(otherKeyEnv, "short")
-	if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "secretsEncryptionOtherKey") {
-		t.Errorf("a short other key: %v", err)
-	}
+	_, _ = cfg.AppConfig.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "auth", Value: setting, Reason: "test", AdminID: 1})
+	cfg.DB.Close(ctx)
+	t.Setenv(newKeyEnv, testTokenKey)
+	load("").DB.Close(ctx)
 }
 
 func TestRekeyRefusesToRun(t *testing.T) {
@@ -289,7 +301,7 @@ func TestRekeyRefusesToRun(t *testing.T) {
 			t.Errorf("%v on a new database: %v", args, err)
 		}
 	}
-	t.Setenv(otherKeyEnv, ownKey(t))
+	t.Setenv(newKeyEnv, ownKey(t)+","+ownKey(t))
 	if _, err := run(); !errors.Is(err, rekey.ErrNoConfig) {
 		t.Errorf("a new database: %v", err)
 	}
@@ -332,8 +344,7 @@ func TestRekeySaysWhatItLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.DB.Close(ctx)
-	t.Setenv(newKeyEnv, next)
-	t.Setenv(otherKeyEnv, old)
+	t.Setenv(newKeyEnv, next+","+old)
 
 	var out bytes.Buffer
 	if err := Rekey(ctx, bundledConfig(t), nil, &out); !errors.Is(err, rekey.ErrUnreadable) || !strings.Contains(out.String(), "hook_registrations") {
@@ -388,8 +399,7 @@ func TestRekeyMovesAValueWrittenDuringIt(t *testing.T) {
 	if err := cfg.DB.Conn(ctx).Exec(trigger).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(newKeyEnv, next)
-	t.Setenv(otherKeyEnv, old)
+	t.Setenv(newKeyEnv, next+","+old)
 	var out bytes.Buffer
 	if err := Rekey(ctx, bundledConfig(t), nil, &out); err != nil {
 		t.Fatalf("rekey = %q, %v", out.String(), err)
@@ -552,6 +562,9 @@ func TestTheOtherKeyGoesWhereTheKeyGoes(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
+			if fn, ok := n.(*ast.FuncDecl); ok && fn.Name.Name == "LoadConfig" {
+				return false // where the other key comes from
+			}
 			if call, ok := n.(*ast.CallExpr); ok {
 				if types.ExprString(call.Fun) == "security.SecretFingerprint" {
 					return false

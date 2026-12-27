@@ -13,19 +13,28 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-// A var set under its old name is named with its new one, never its value.
+// A var set under its old name is named with its new one, never its value. The
+// encryption key's old name is taken without a word.
 func TestWarnOldEnv(t *testing.T) {
-	for val, want := range map[string]int{"": 0, testTokenKey: 1} {
-		t.Setenv(oldKeyEnv, val)
-		var buf bytes.Buffer
-		old := zlog.Logger
-		zlog.Logger = zerolog.New(&buf)
-		warnOldEnv()
-		zlog.Logger = old
-		got := buf.String()
-		if strings.Count(got, "\n") != want || strings.Contains(got, testTokenKey) || want == 1 && !strings.Contains(got, oldKeyEnv+" was renamed to "+newKeyEnv) {
-			t.Errorf("old name set to %q: logged %q", val, got)
-		}
+	for _, tc := range []struct {
+		name, val, want string
+	}{
+		{"MONOFLAKE_NODE", "", ""},
+		{"MONOFLAKE_NODE", "4711", "MONOFLAKE_NODE was renamed to AGENTRQ_NODE_ID"},
+		{oldKeyEnv, testTokenKey, ""},
+	} {
+		t.Run(tc.name+"="+tc.val, func(t *testing.T) {
+			t.Setenv(tc.name, tc.val)
+			var buf bytes.Buffer
+			old := zlog.Logger
+			zlog.Logger = zerolog.New(&buf)
+			warnOldEnv()
+			zlog.Logger = old
+			got := buf.String()
+			if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) || tc.val != "" && strings.Contains(got, tc.val) {
+				t.Errorf("logged %q", got)
+			}
+		})
 	}
 }
 

@@ -17,8 +17,8 @@ const ErrRenamedEnvConflict err = "[config] an env var is set to different value
 // renamedEnv is each renamed env var's old name, by its new one. The old name
 // still works, or an upgrade would stop a server that sets it.
 var renamedEnv = map[string]string{
-	"AGENTRQ_NODE_ID":                "MONOFLAKE_NODE",
-	"AGENTRQ_SECRETS_ENCRYPTION_KEY": "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY",
+	"AGENTRQ_NODE_ID": "MONOFLAKE_NODE",
+	SecretsKeyEnv:     "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY",
 }
 
 // EnvRename is an env var's old name and the one that replaced it.
@@ -45,7 +45,7 @@ func checkRenamedEnv() error {
 	for _, r := range OldEnvInUse() {
 		oldVal, _ := envValue(r.Old)
 		if val, _ := envValue(r.New); val != "" && val != oldVal {
-			return fmt.Errorf("%w: %s was renamed from %s; keep the value the server has run with, under %s only", ErrRenamedEnvConflict, r.New, r.Old, r.New)
+			return fmt.Errorf("%w: %s was renamed from %s: remove %s, and see that %s has the value the server has run with", ErrRenamedEnvConflict, r.New, r.Old, r.Old, r.New)
 		}
 	}
 	return nil

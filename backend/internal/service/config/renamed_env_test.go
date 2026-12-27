@@ -16,6 +16,7 @@ func TestRenamedEnv(t *testing.T) {
 	const (
 		newName, oldName = "AGENTRQ_SECRETS_ENCRYPTION_KEY", "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY"
 		unset            = "-"
+		k1               = "k1-01234567890123456789012345678"
 	)
 	fsys := fstest.MapFS{
 		"_config/base.yaml":        {Data: []byte("auth:\n  key: ${" + newName + ":the-default}\n")},
@@ -27,16 +28,16 @@ func TestRenamedEnv(t *testing.T) {
 		oldInUse             int
 	}{
 		"neither":                   {unset, unset, "the-default", false, 0},
-		"the new name":              {"k1", unset, "k1", false, 0},
-		"the old name":              {unset, "k1", "k1", false, 1},
-		"the new name empty":        {"", "k1", "k1", false, 1},
-		"the old name empty":        {"k1", "", "k1", false, 0},
+		"the new name":              {k1, unset, k1, false, 0},
+		"the old name":              {unset, k1, k1, false, 1},
+		"the new name empty":        {"", k1, k1, false, 1},
+		"the old name empty":        {k1, "", k1, false, 0},
 		"only the old name, empty":  {unset, "", "", false, 0},
 		"only the new name, empty":  {"", unset, "", false, 0},
 		"both empty":                {"", "", "", false, 0},
-		"both the same":             {"k1", "k1", "k1", false, 1},
-		"both the same, one quoted": {`"k1"`, "k1", "k1", false, 1},
-		"both, to different values": {"new-secret", "old-secret", "", true, 1},
+		"both the same":             {k1, k1, k1, false, 1},
+		"both the same, one quoted": {`"` + k1 + `"`, k1, k1, false, 1},
+		"both, to different values": {"new-secret-012345678901234567890", "old-secret-012345678901234567890", "", true, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for k, v := range map[string]string{"ENV": "development", newName: tc.newVal, oldName: tc.oldVal} {

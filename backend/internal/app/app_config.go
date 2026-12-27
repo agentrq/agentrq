@@ -59,6 +59,7 @@ func LoadConfig(cfgSvc config.Service) (Config, error) {
 		}
 	}
 	orBuiltInKey(&cfg)
+	cfg.Auth.SecretsEncryptionOtherKey = config.SecretsOtherKey()
 	cfg.ConfigSvc = cfgSvc
 	return cfg, nil
 }

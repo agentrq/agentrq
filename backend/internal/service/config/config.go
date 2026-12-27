@@ -82,6 +82,9 @@ func NewFS(fsys fs.FS) (Service, error) {
 	if err := checkRenamedEnv(); err != nil {
 		return nil, err
 	}
+	if err := checkSecretsKey(); err != nil {
+		return nil, err
+	}
 
 	merged := mergeMaps(baseCfg, envCfg)
 
@@ -309,21 +312,30 @@ func keepsText(n *yaml.Node) bool {
 	return string(asJSON) == n.Value && strings.TrimSpace(string(asYAML)) == n.Value
 }
 
-// lookupEnv resolves VAR or VAR:default. A renamed variable that is unset or
-// empty takes its old name's value: Compose passes one missing from .env on
-// as empty.
+// lookupEnv resolves VAR or VAR:default. Of two encryption keys it answers the
+// first, so that nothing after it sees both: SecretsOtherKey is the second.
 func lookupEnv(placeholder string) string {
 	name, def, _ := strings.Cut(placeholder, ":")
-	val, ok := envValue(name)
-	if old, renamed := renamedEnv[name]; renamed && val == "" {
-		if oldVal, oldOK := envValue(old); oldOK {
-			val, ok = oldVal, true
-		}
+	val, ok := renamedEnvValue(name)
+	if name == SecretsKeyEnv {
+		val, _, _ = splitSecretsKey(val) // checkSecretsKey refuses what fails
 	}
 	if !ok {
 		return def
 	}
 	return val
+}
+
+// renamedEnvValue is envValue, but a renamed variable that is unset or empty
+// takes its old name's value: Compose passes one missing from .env on as empty.
+func renamedEnvValue(name string) (string, bool) {
+	val, ok := envValue(name)
+	if old, renamed := renamedEnv[name]; renamed && val == "" {
+		if oldVal, oldOK := envValue(old); oldOK {
+			return oldVal, true
+		}
+	}
+	return val, ok
 }
 
 // ErrNotTrueOrFalse is an env var that turns something on set to a value that
