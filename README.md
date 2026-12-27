@@ -439,7 +439,7 @@ For running the production or development stack using the pre-built Docker image
 
 ### Which Image Needs a License Key?
 - **`agentrq/agentrq`: none.** Self-host it as it is, under the [AGPL-3.0](LICENSE). There is nobody to email and no key to enter.
-- **`agentrq/agentrq-pro`: a license key,** which is **free for personal use**. Send an email to [license@agentrq.com](mailto:license@agentrq.com) with the host name your server runs on, such as `agentrq.example.com`: a key is made for one host. Then enter it in the setup step or on the admin's License tab. See [Running it](https://github.com/agentrq/agentrq-pro#running-it).
+- **`agentrq/agentrq-pro`: a license key,** which is **free for personal use** and **paid per user for commercial use**. For either, send an email to [license@agentrq.com](mailto:license@agentrq.com) with the host name your server runs on, such as `agentrq.example.com`: a key is made for one host. Then enter it in the setup step or on the admin's License tab. See [Running it](https://github.com/agentrq/agentrq-pro#running-it).
 
 [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) adds:
 
@@ -641,6 +641,6 @@ AgentRQ is dual-licensed:
 - **Open source:** [AGPL-3.0-only](LICENSE).
 - **Commercial:** a [commercial licence](LICENSE-COMMERCIAL) from Contextual, Inc., for proprietary use without the AGPL's obligations. It lets you modify the source for internal use while your subscription lasts, without changing its branding or licensing, though Contextual makes no warranty that updates will apply to modified code. Contact [hi@agentrq.com](mailto:hi@agentrq.com).
 
-[AgentRQ Pro](https://github.com/agentrq/agentrq-pro) is a separate image with a license of its own, free for personal use: see [Which Image Needs a License Key?](#which-image-needs-a-license-key).
+[AgentRQ Pro](https://github.com/agentrq/agentrq-pro) is a separate image with a license of its own, free for personal use and paid per user for commercial use: see [Which Image Needs a License Key?](#which-image-needs-a-license-key).
 
 The [`agentrqd`](daemon) machine daemon, the desktop and `agentrqd` [install scripts](installers), and the separately published packages — the plugins under [`plugins/`](plugins) — keep their own Apache-2.0 licence.
