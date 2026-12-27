@@ -531,6 +531,48 @@ func TestDeleteHookDeliveriesBefore_KeepsThoseHeld(t *testing.T) {
 	}
 }
 
+// A held delivery that is taken up again stays while it is worked: routing
+// clears its error, and another server may sweep before it is published.
+func TestDeleteHookDeliveriesBefore_KeepsOneTakenUpAgain(t *testing.T) {
+	ctx := context.Background()
+	for name, r := range deliveryRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			d := delivery(75, 1, model.HookDeliveryProcessing, t0)
+			d.ReceivedAt = t0.Add(-48 * time.Hour)
+			if err := r.CreateHookDelivery(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.HoldHookDelivery(ctx, 75, 0, t0); err != nil {
+				t.Fatal(err)
+			}
+			held, err := r.GetHookDelivery(ctx, 75)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held.Error = ""
+			if _, err := r.RouteHookDelivery(ctx, held, []model.HookPendingEvent{{HookEvent: "push", EventID: 1, DedupKey: "k"}}); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := r.DeleteHookDeliveriesBefore(ctx, t0.Add(-24*time.Hour)); err != nil || n != 0 {
+				t.Errorf("deleted %d, %v; want none", n, err)
+			}
+			var keys int64
+			r.db.Conn(ctx).Model(&model.HookDeliveryKey{}).Count(&keys)
+			if keys != 1 {
+				t.Errorf("%d dedup keys left", keys)
+			}
+			// A retention after it was last held, it goes as any other.
+			if n, err := r.DeleteHookDeliveriesBefore(ctx, t0.Add(time.Hour)); err != nil || n != 1 {
+				t.Errorf("a retention on: deleted %d, %v; want 1", n, err)
+			}
+			r.db.Conn(ctx).Model(&model.HookDeliveryKey{}).Count(&keys)
+			if keys != 0 {
+				t.Errorf("%d dedup keys left after it", keys)
+			}
+		})
+	}
+}
+
 func TestListLatestHookDeliveries(t *testing.T) {
 	ctx := context.Background()
 	for name, r := range deliveryRepos(t) {

@@ -69,7 +69,7 @@ func (r *repository) ReleaseHookDelivery(ctx context.Context, id int64, claims i
 // HoldHookDelivery gives up a claim as ReleaseHookDelivery does, on a delivery
 // of a closed account, which is due at until and marked as held.
 func (r *repository) HoldHookDelivery(ctx context.Context, id int64, claims int32, until time.Time) error {
-	return r.release(ctx, id, claims, map[string]any{"next_attempt_at": until, "error": model.HookDeliveryHeld})
+	return r.release(ctx, id, claims, map[string]any{"next_attempt_at": until, "held_until": until, "error": model.HookDeliveryHeld})
 }
 
 func (r *repository) release(ctx context.Context, id int64, claims int32, set map[string]any) error {
@@ -263,13 +263,16 @@ func (r *repository) ReplayHookDelivery(ctx context.Context, id, registrationID,
 
 // DeleteHookDeliveriesBefore removes the deliveries received, and the dedup
 // keys made, before the retention's start, and returns how many deliveries
-// went. One held for a closed account stays while it waits.
+// went. One held for a closed account since then stays while it is unfinished,
+// and so do its registration's keys: two copies of one request may both be
+// held, and the second must still find the first's.
 func (r *repository) DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) (int64, error) {
-	res := r.conn(ctx).Where("received_at < ? AND NOT (status IN ? AND error = ?)", before,
-		[]int16{model.HookDeliveryQueued, model.HookDeliveryProcessing, model.HookDeliveryRouted}, model.HookDeliveryHeld).
+	res := r.conn(ctx).Where("received_at < ? AND (status NOT IN ? OR held_until IS NULL OR held_until < ?)", before,
+		[]int16{model.HookDeliveryQueued, model.HookDeliveryProcessing, model.HookDeliveryRouted}, before).
 		Delete(&model.HookDelivery{})
 	if res.Error != nil {
 		return 0, res.Error
 	}
-	return res.RowsAffected, r.conn(ctx).Where("created_at < ?", before).Delete(&model.HookDeliveryKey{}).Error
+	held := r.conn(ctx).Model(&model.HookDelivery{}).Select("registration_id").Where("held_until >= ?", before)
+	return res.RowsAffected, r.conn(ctx).Where("created_at < ? AND registration_id NOT IN (?)", before, held).Delete(&model.HookDeliveryKey{}).Error
 }

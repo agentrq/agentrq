@@ -93,3 +93,33 @@ func TestAHoldThatFailsLeavesTheDeliveryToItsClaim(t *testing.T) {
 		t.Errorf("delivery = %+v", d)
 	}
 }
+
+// Two copies of one signed event: the first routed and not yet published, the
+// second queued. Held past the retention, they still publish it once.
+func TestHeldCopiesOfOneEventArePublishedOnce(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	closed := false
+	f.ctl().closed = func(userID int64) bool { return closed && userID == user }
+	f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p", DedupKey: "one"}}}
+	f.receive(t)
+	f.events.getErr = errors.New("boom")
+	f.ctl().drain(ctx)
+	f.events.getErr = nil
+	f.receive(t)
+
+	closed = true
+	*f.clock = f.clock.Add(backoff[0])
+	f.ctl().drain(ctx)
+	*f.clock = f.clock.Add(f.ctl().retention + time.Hour)
+	f.ctl().drain(ctx)
+	f.ctl().sweep(ctx)
+
+	closed = false
+	*f.clock = f.clock.Add(closedWait)
+	f.ctl().drain(ctx)
+	f.ctl().drain(ctx)
+	if n := f.tasks(t); n != 1 {
+		t.Errorf("%d tasks for one event", n)
+	}
+}

@@ -65,7 +65,7 @@ const (
 )
 
 // HookDeliveryHeld is the error of a delivery held until its closed account is
-// open: the retention leaves one that waits with it.
+// open.
 const HookDeliveryHeld = "the account is closed"
 
 // HookDelivery is one request to a registration's URL: the queue's row while
@@ -99,6 +99,10 @@ type HookDelivery struct {
 	Pending    []byte
 	Error      string `gorm:"type:text;not null"`
 	DurationMs int32  `gorm:"not null"`
+	// HeldUntil is when a delivery of a closed account was last to be looked at
+	// again. Only a hold writes it, so it outlives what processing does to Error,
+	// and the retention counts from it too.
+	HeldUntil *time.Time `gorm:"index:idx_hook_deliveries_held_until"`
 }
 
 // DueHookDelivery is a delivery a worker may claim, with its registration's
