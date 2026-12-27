@@ -42,13 +42,12 @@ func TestRespondToElicitation_AnArchivedWorkspaceSaysSo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The web app shows error as it is: a string, as this route's others.
 	var body struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
+		Error string `json:"error"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&body)
-	if resp.StatusCode != http.StatusConflict || body.Error.Message != mcpctrl.ErrArchivedAnswer.Error() {
-		t.Errorf("got %d %q", resp.StatusCode, body.Error.Message)
+	if resp.StatusCode != http.StatusConflict || body.Error != mcpctrl.ErrArchivedAnswer.Error() {
+		t.Errorf("got %d %q", resp.StatusCode, body.Error)
 	}
 }

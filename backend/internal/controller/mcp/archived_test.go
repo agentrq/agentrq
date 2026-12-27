@@ -158,4 +158,12 @@ func TestAServerToldItIsArchivedTakesNoQuestion(t *testing.T) {
 	if err := ps.writable(context.Background()); err != nil {
 		t.Errorf("after unarchive: %v", err)
 	}
+
+	// Where the workspace can be read, what it says now decides: another
+	// server may have unarchived it.
+	ps.UpdateArchivedAt(&at)
+	ps.SetWritableCheck(func(context.Context) error { return nil })
+	if err := ps.writable(context.Background()); err != nil {
+		t.Errorf("unarchived elsewhere: %v", err)
+	}
 }

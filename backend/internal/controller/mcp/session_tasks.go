@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -594,12 +595,20 @@ func (ps *WorkspaceServer) mayRun(agent *agentlink.ClientInfo, t entity.Task) bo
 }
 
 // callerNames are the names the agent behind a tool call goes by: what it
-// reported or calls itself. agentrq-ws names nobody and acts for the agent
-// attached; with none attached, or several, for none.
+// reported or calls itself. A native agent's tools connection, known by the
+// token its link presented, goes by its link's names, since it may introduce
+// itself by another. agentrq-ws names nobody and acts for the agent attached.
+// nil when that is not one agent.
 func (ps *WorkspaceServer) callerNames(req *mcp.CallToolRequest) []string {
-	info := ps.callerInfo(req)
-	if info == nil {
-		info = ps.onlyAgent()
+	info, linked := ps.linkAgent(req)
+	if !linked {
+		if info = ps.callerInfo(req); info == nil {
+			var attached []*agentlink.ClientInfo
+			for _, a := range ps.Agents() {
+				attached = append(attached, &a.ClientInfo)
+			}
+			info = oneAgent(attached)
+		}
 	}
 	if info == nil {
 		return nil
@@ -607,17 +616,37 @@ func (ps *WorkspaceServer) callerNames(req *mcp.CallToolRequest) []string {
 	return []string{info.Agent, info.Name}
 }
 
-// onlyAgent is the agent attached, when all that are attached are one agent.
-func (ps *WorkspaceServer) onlyAgent() *agentlink.ClientInfo {
+// linkAgent is the agent of the links that presented the token req did, and
+// whether any did.
+func (ps *WorkspaceServer) linkAgent(req *mcp.CallToolRequest) (*agentlink.ClientInfo, bool) {
+	if req == nil || req.Extra == nil {
+		return nil, false
+	}
+	token, _ := strings.CutPrefix(req.Extra.Header.Get("Authorization"), "Bearer ")
+	if !ps.isLinkToken(token) {
+		return nil, false
+	}
+	var agents []*agentlink.ClientInfo
+	for _, l := range ps.agentLinks() {
+		if l.Token() == token {
+			agents = append(agents, ps.reportedAgent(l.ID()))
+		}
+	}
+	return oneAgent(agents), true
+}
+
+// oneAgent is the agent of infos, agentrq-ws and the unnamed left out, when
+// all the others are one agent.
+func oneAgent(infos []*agentlink.ClientInfo) *agentlink.ClientInfo {
 	var only *agentlink.ClientInfo
-	for _, a := range ps.Agents() {
-		if isCLI(&a.ClientInfo) {
+	for _, info := range infos {
+		if info == nil || isCLI(info) {
 			continue
 		}
-		if only != nil && launchName(only) != launchName(&a.ClientInfo) {
+		if only != nil && launchName(only) != launchName(info) {
 			return nil
 		}
-		only = &a.ClientInfo
+		only = info
 	}
 	return only
 }

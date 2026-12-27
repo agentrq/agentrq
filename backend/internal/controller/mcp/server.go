@@ -712,6 +712,12 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 
 		sessID := r.Header.Get("Mcp-Session-Id")
 
+		// A tool handler sees a request's headers alone, and tells a native
+		// agent's tools connection by its token.
+		if token := r.URL.Query().Get("token"); token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+
 		// A removed server's push streams end with it: nothing is sent on one
 		// again, and its agent reconnects to the server built in its place.
 		if r.Method == http.MethodGet && ps.done != nil {
@@ -1590,15 +1596,17 @@ func (ps *WorkspaceServer) SetWritableCheck(fn func(context.Context) error) {
 	ps.checkWritable = fn
 }
 
-// writable is entity.ErrWorkspaceArchived for an archived workspace.
+// writable is entity.ErrWorkspaceArchived for an archived workspace. The
+// controller's word comes first: what this server was told goes stale when
+// another one unarchives the workspace.
 func (ps *WorkspaceServer) writable(ctx context.Context) error {
+	if ps.checkWritable != nil {
+		return ps.checkWritable(ctx)
+	}
 	if ps.isArchived() {
 		return entity.ErrWorkspaceArchived
 	}
-	if ps.checkWritable == nil {
-		return nil
-	}
-	return ps.checkWritable(ctx)
+	return nil
 }
 
 func (ps *WorkspaceServer) UpdateAutoAllowedTools(tools []string) {
