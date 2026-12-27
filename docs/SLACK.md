@@ -63,6 +63,7 @@ account is in. See [Regions](SETUP_PRODUCTION.md#regions-optional).
 2. Under **Request URL**, enter: `https://<your-domain>/slack/events` (or your Ngrok tunnel URL: `https://<your-subdomain>.ngrok-free.app/slack/events`)
 3. Under **Subscribe to bot events**, click **Add Bot User Event** and select:
    - `app_mention` (Triggered when the user mentions the bot in a task thread)
+   - `app_uninstalled` and `tokens_revoked` (Sent when the app is removed from a Slack team; the server then removes its links and their bot tokens. Without them, a link goes at the next message posted to it)
 4. Click **Save Changes**.
 
 ### Enable Interactive Components

@@ -87,6 +87,8 @@ type Service interface {
 	// TeamOf is the team a bot token is of, as Installation has it, and that
 	// team's organisation.
 	TeamOf(ctx context.Context, token string) (teamID, enterpriseID string, err error)
+	// RevokeToken ends a bot token at Slack; its bot leaves its channels.
+	RevokeToken(ctx context.Context, token string) error
 
 	// Security
 	VerifyRequest(r *http.Request, body []byte) error
@@ -301,6 +303,31 @@ func (s *service) TeamOf(ctx context.Context, token string) (string, string, err
 		return "", "", errNoTeam
 	}
 	return team, resp.EnterpriseID, nil
+}
+
+func (s *service) RevokeToken(ctx context.Context, token string) error {
+	if !s.IsEnabled() {
+		return errDisabled
+	}
+	if _, err := slackapi.New(token).SendAuthRevokeContext(ctx, token); err != nil {
+		return fmt.Errorf("slack: auth revoke: %w", err)
+	}
+	return nil
+}
+
+// IsTokenDead reports whether err is Slack saying the token it was asked with
+// works no more, and never will.
+func IsTokenDead(err error) bool {
+	return err != nil && (strings.Contains(err.Error(), "token_revoked") || strings.Contains(err.Error(), "account_inactive"))
+}
+
+// RetryAfter is how long Slack asks to wait, when err is its rate limit.
+func RetryAfter(err error) (time.Duration, bool) {
+	var limited *slackapi.RateLimitedError
+	if errors.As(err, &limited) {
+		return limited.RetryAfter, true
+	}
+	return 0, false
 }
 
 // VerifyRequest validates a Slack webhook request using HMAC-SHA256.
