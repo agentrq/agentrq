@@ -98,9 +98,9 @@ describe('StickyActions', () => {
     let grow
     const disconnect = vi.fn()
     vi.stubGlobal('ResizeObserver', class { constructor(fn) { grow = fn } observe() {} disconnect() { disconnect() } })
-    const el = mount(() => [h('button', 'Tab'), h('form', [h('input', { 'data-test': 'field' }), h(StickyActions, () => h('input', { 'data-test': 'reason' }))])])
-    const [tab, field, reason] = [el.querySelector('button'), q(el, 'field'), q(el, 'reason')]
-    for (const input of [tab, field, reason]) {
+    const el = mount(() => [h('button', 'Tab'), h('form', [h('input', { 'data-test': 'field' }), h('fieldset', { 'data-test': 'list', tabindex: '-1' }), h(StickyActions, () => h('input', { 'data-test': 'reason' }))])])
+    const [tab, field, list, reason] = [el.querySelector('button'), q(el, 'field'), q(el, 'list'), q(el, 'reason')]
+    for (const input of [tab, field, list, reason]) {
       input.scrollIntoView = vi.fn()
       input.getBoundingClientRect = () => ({ bottom: 500 })
     }
@@ -114,6 +114,7 @@ describe('StickyActions', () => {
     expect(scrolled(field), 'just above it').toEqual([])
     top = 499
     expect(scrolled(field)).toEqual([[{ block: 'center' }]])
+    expect(scrolled(list), 'a list gone to stays at its heading').toEqual([])
     expect(scrolled(reason), 'in the bar').toEqual([])
     expect(scrolled(tab), 'not of this form').toEqual([])
     apps.splice(0).forEach((app) => app.unmount())

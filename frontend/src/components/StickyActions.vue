@@ -27,8 +27,8 @@ let observer = null
 // not cover the field that has the focus.
 function uncover() {
   const field = document.activeElement
-  // Not one of this form, such as the tab that opened it: it stays where it is.
-  if (!bar.value.parentElement.contains(field) || bar.value.contains(field)) return
+  // Not one of this form, such as the tab that opened it: it stays where it is. So does a list gone to, held at its heading.
+  if (field.tagName === 'FIELDSET' || !bar.value.parentElement.contains(field) || bar.value.contains(field)) return
   if (field.getBoundingClientRect().bottom > bar.value.getBoundingClientRect().top) field.scrollIntoView({ block: 'center' })
 }
 
