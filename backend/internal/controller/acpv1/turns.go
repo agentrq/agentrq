@@ -6,6 +6,8 @@ package acpv1
 
 import (
 	"container/list"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -216,6 +218,13 @@ func (q *turnQueue) free() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.active == 0 && q.waiting.Len() == 0
+}
+
+// tasks lists the tasks with a turn queued or running.
+func (q *turnQueue) tasks() []int64 {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.Collect(maps.Keys(q.chains))
 }
 
 func (q *turnQueue) owns(taskID int64) bool {

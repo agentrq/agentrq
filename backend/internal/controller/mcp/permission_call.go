@@ -382,18 +382,22 @@ func (ps *WorkspaceServer) answerArchived(ctx context.Context, call *permissionC
 		}
 	}
 	if !ps.ownReading(call.p) {
-		ps.markArchivedRow(ctx, call, "cancelled")
+		session, _ := ps.waitsOn(call)
+		ps.markUnaskedRow(ctx, call, "cancelled")
 		ps.refuseArchived(ctx, call)
+		if taskID != 0 { // archived on another server, unheard here
+			ps.endTurnLater(ctx, session, taskID, func(ctx context.Context, taskID int64) { ps.StopTask(ctx, taskID) })
+		}
 		return
 	}
-	ps.markArchivedRow(ctx, call, "auto_allowed")
+	ps.markUnaskedRow(ctx, call, "auto_allowed")
 	call.answer = entity.PermissionVerdict{Behavior: "allow"}
 	_ = ps.giveAnswer(ctx, call)
 }
 
-// markArchivedRow moves on the row a call came with, which otherwise says that
-// it waits for a person.
-func (ps *WorkspaceServer) markArchivedRow(ctx context.Context, call *permissionCall, status string) {
+// markUnaskedRow moves on the row a call came with, which otherwise says that
+// it waits for a person, as nobody will be asked.
+func (ps *WorkspaceServer) markUnaskedRow(ctx context.Context, call *permissionCall, status string) {
 	if row := cmp.Or(call.row, call.p.ToolCallRowID); row != 0 {
 		ps.markRow(ctx, row, status)
 		call.row = 0
@@ -403,10 +407,8 @@ func (ps *WorkspaceServer) markArchivedRow(ctx context.Context, call *permission
 // ownReading is whether p asks for an action of this server that changes
 // nothing. The action is read from the preview, so one cut short is not.
 func (ps *WorkspaceServer) ownReading(p agentlink.PermissionRequest) bool {
-	rest, mcpTool := strings.CutPrefix(p.ToolName, "mcp__")
-	server, name, named := strings.Cut(rest, "__")
-	own := []string{"agentrq", "agentrq-workspace", "agentrq-" + monoflake.ID(ps.workspaceID).String()}
-	if !mcpTool || !named || !slices.Contains(own, server) {
+	name, own := ps.ownToolName(p.ToolName)
+	if !own {
 		return false
 	}
 	if name == "help" {
@@ -423,6 +425,14 @@ func (ps *WorkspaceServer) ownReading(p agentlink.PermissionRequest) bool {
 			return in.Action == "help" || a.Name == in.Action && a.Reads
 		})
 	})
+}
+
+// ownToolName is the tool's name, and whether it is one of this server's.
+func (ps *WorkspaceServer) ownToolName(toolName string) (string, bool) {
+	rest, mcpTool := strings.CutPrefix(toolName, "mcp__")
+	server, name, named := strings.Cut(rest, "__")
+	own := []string{"agentrq", "agentrq-workspace", "agentrq-" + monoflake.ID(ps.workspaceID).String()}
+	return name, mcpTool && named && slices.Contains(own, server)
 }
 
 // refuseArchived has the server refuse a call made in an archived workspace.
@@ -467,6 +477,13 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	if cardID = ps.refusedCard(ctx, taskID, p); cardID != 0 {
 		ps.placeCall(call, taskID, cardID)
 		ps.refuseCall(ctx, call)
+		return false
+	}
+	// Before any rule or allow-all. This server's own tools stay as they are:
+	// refused, an agent could not take up its next task.
+	if closing, status := ps.takenBy(ctx, taskID); closing != 0 && !ps.ownTool(p) {
+		ps.placeCall(call, taskID, 0)
+		ps.refuseTaken(ctx, call, taskID, closing, status)
 		return false
 	}
 	if ps.autoAllows(p.AutoAllowName(), p.InputPreview) {

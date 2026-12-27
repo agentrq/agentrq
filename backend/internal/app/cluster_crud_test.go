@@ -51,6 +51,7 @@ func (l *fakeListens) all() [][3]int64 {
 // fakeAllower is the MCP manager's allow-all.
 type fakeAllower struct {
 	allowed atomic.Int32
+	ended   atomic.Int32
 	noCardsHeld
 }
 
@@ -67,6 +68,12 @@ func (a *fakeAllower) AllowOutstandingRequests(_ context.Context, workspaceID, t
 		a.allowed.Add(1)
 	}
 	return 1
+}
+
+func (a *fakeAllower) EndTurn(_ context.Context, workspaceID, taskID int64) {
+	if workspaceID == testCRUDWorkspace && taskID == testCRUDTask {
+		a.ended.Add(1)
+	}
 }
 
 func testCRUDAccount() int64 {
@@ -120,5 +127,24 @@ func TestCRUDInMemoryRunsTheListensAndAllowAll(t *testing.T) {
 	}
 	if allower.allowed.Load() != 1 {
 		t.Errorf("allow-all answered %d times", allower.allowed.Load())
+	}
+}
+
+// A status changed on another instance ends the turn on the task here, and an
+// update that left it alone does not.
+func TestCRUDInMemoryEndsTheTurnOfAStatusChange(t *testing.T) {
+	repo := mock_repo.NewMockRepository(gomock.NewController(t))
+	repo.EXPECT().SystemGetTask(gomock.Any(), testCRUDTask).Return(model.Task{ID: testCRUDTask, WorkspaceID: testCRUDWorkspace}, nil).AnyTimes()
+	servers := &fakeAllower{}
+	apply := crudInMemory(repo, &fakeListens{}, servers)
+	update := entity.CRUDEvent{Action: entity.ActionTaskUpdate, WorkspaceID: testCRUDWorkspace, UserID: testCRUDAccount(), ResourceType: entity.ResourceTask, ResourceID: testCRUDTask}
+	apply(context.Background(), update)
+	if n := servers.ended.Load(); n != 0 {
+		t.Errorf("ended %d turns for an update that left the status", n)
+	}
+	update.StatusChanged = true
+	apply(context.Background(), update)
+	if n := servers.ended.Load(); n != 1 {
+		t.Errorf("ended %d turns for a changed status, want 1", n)
 	}
 }

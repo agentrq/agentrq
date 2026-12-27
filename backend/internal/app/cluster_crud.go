@@ -29,16 +29,26 @@ type supervisorListens interface {
 	TaskChanged(workspaceID, taskID, delegatedByWorkspaceID int64)
 }
 
+// turnEnder is the MCP manager, as a change made on another instance ends a
+// turn that runs here.
+type turnEnder interface {
+	EndTurn(ctx context.Context, workspaceID, taskID int64)
+}
+
 // crudInMemory runs the CRUD consumers that hold state in this instance's
-// memory: the supervisor's listens, allow-all, and the requests of a task that
-// was closed or deleted.
+// memory: the supervisor's listens, allow-all, the turn and the requests of a
+// task that was closed or deleted.
 func crudInMemory(repo base.Repository, listens supervisorListens, servers interface {
 	outstandingAllower
 	livestream.RequestRefuser
+	turnEnder
 }) func(context.Context, entity.CRUDEvent) {
 	return func(ctx context.Context, event entity.CRUDEvent) {
 		livestream.NotifyTaskListeners(ctx, repo, listens, event)
 		allowWhenAllowAll(ctx, servers, event)
+		if event.Action == entity.ActionTaskUpdate && event.StatusChanged {
+			servers.EndTurn(ctx, event.WorkspaceID, event.ResourceID)
+		}
 		livestream.RefuseClosedTaskRequests(ctx, repo, servers, event)
 	}
 }

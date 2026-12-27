@@ -190,6 +190,7 @@ type away struct {
 	path  string // of the task
 	asks  string
 	asked model.Message // none for a request that a rule allows
+	turn  acpFrame      // the running turn's prompt
 }
 
 const awayWorkspace, elsewhere = int64(3001), int64(3002)
@@ -238,7 +239,8 @@ func newAsking(t *testing.T, owner int64, onPostgres bool, servers int, asks str
 	a.path = "/workspaces/" + b62(awayWorkspace) + "/tasks/" + b62(a.task.ID)
 	a.n = s.native(owner, awayWorkspace)
 	a.do(http.MethodPost, "/respond", `{"response":{"action":"text","text":"go"}}`)
-	a.n.turn = a.n.call("session/prompt").Params.Meta.Turn.Turn
+	a.turn = a.n.call("session/prompt")
+	a.n.turn = a.turn.Params.Meta.Turn.Turn
 	a.n.write(asks)
 	if len(rules) == 0 {
 		a.until("the card is up", func() bool {
@@ -408,7 +410,8 @@ func TestANativeAgentsApprovalCountsWhileItsTaskIsOpen(t *testing.T) {
 							a.shows(k.card, k.row)
 							return
 						}
-						switch closed := name == "rejected" || name == "completed"; {
+						// Closing ends the turn, so reopening brings none of it back.
+						switch closed := name == "rejected" || name == "completed" || name == "completed and reopened"; {
 						case servers == 1 || !closed:
 							a.back(k.no)
 						case kind == "question":

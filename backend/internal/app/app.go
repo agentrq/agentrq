@@ -629,7 +629,10 @@ func New(cfg Config) (*App, error) {
 		TokenKey:      cfg.Auth.SecretsEncryptionKey,
 		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
 	})
+	// The workspace servers, made further down, end turns for the CRUD controller.
+	turns := &agentTurns{}
 	crudCtrl := crud.New(crud.Params{
+		Turns:            turns,
 		SlackLinks:       slackLinks,
 		IDGen:            ids,
 		Repository:       repo,
@@ -798,6 +801,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.SetTaskRow(tasks.GetTaskRow)
 		srv.SetClosings(tasks.Closings)
+		srv.SetTaken(tasks.Taken)
 		srv.SetEvents(crudCtrl.GetEvent)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
@@ -807,6 +811,7 @@ func New(cfg Config) (*App, error) {
 	if cfg.Cluster.Enabled {
 		mcpManager.SetRouted()
 	}
+	turns.Manager = mcpManager
 
 	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
 

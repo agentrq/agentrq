@@ -152,6 +152,30 @@ func (c Controller) Closings(ctx context.Context, taskID int64, since time.Time)
 	return n, err
 }
 
+// Taken is the closing that took a task from its agent, and the status it
+// closed it with, 0 for none: the task is completed or rejected, by other than
+// an agent of this workspace.
+func (c Controller) Taken(ctx context.Context, taskID int64) (int64, string, error) {
+	t, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, c.uid())
+	if err != nil || t.Status != "completed" && t.Status != "rejected" {
+		return 0, "", err
+	}
+	rows, err := c.Repo.ListTaskStateTransitions(ctx, taskID)
+	if err != nil {
+		return 0, "", err
+	}
+	for _, r := range slices.Backward(rows) {
+		if r.ToState != model.TaskStateCompleted && r.ToState != model.TaskStateRejected {
+			continue
+		}
+		if r.ByWorkspaceID == c.workspaceID {
+			break
+		}
+		return r.ID, t.Status, nil
+	}
+	return 0, "", nil
+}
+
 // NextTask is the next task waiting for an agent going by names: one that
 // names no agent, or names it. With no names, one that names none.
 func (c Controller) NextTask(ctx context.Context, names []string) (entity.Task, error) {

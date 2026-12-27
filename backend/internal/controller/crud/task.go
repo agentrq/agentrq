@@ -707,6 +707,8 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)
 		return nil, err
 	}
+	// Before the words of a rejection are sent on, which start a turn of their own.
+	c.endTurn(ctx, updated)
 	if decision {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       decided,
@@ -761,6 +763,13 @@ func stillOpenTask(status string) error {
 		return &entity.TaskClosedError{Status: status}
 	}
 	return nil
+}
+
+// endTurn ends the agent's turn on a task this write completed or rejected.
+func (c *controller) endTurn(ctx context.Context, t model.Task) {
+	if c.turns != nil && t.StatusChanged && stillOpenTask(t.Status) != nil {
+		c.turns.EndTurn(context.WithoutCancel(ctx), t.WorkspaceID, t.ID)
+	}
 }
 
 // tellClosedCards announces the waiting cards a write of t closed. Never as
@@ -822,6 +831,7 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 		return nil, err
 	}
 
+	c.endTurn(ctx, updated)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:        entity.ActionTaskUpdate,
 		WorkspaceID:   updated.WorkspaceID,

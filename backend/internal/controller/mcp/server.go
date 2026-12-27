@@ -126,6 +126,9 @@ type WorkspaceServer struct {
 	getTask            GetTaskFunc
 	getTaskRow         GetTaskFunc
 	closings           func(ctx context.Context, taskID int64, since time.Time) (int, error) // see SetClosings
+	taken              func(ctx context.Context, taskID int64) (int64, string, error)        // see SetTaken
+	ended              map[int64]int64                                                       // the closing each taken task's turn was ended at
+	endedMu            sync.Mutex
 	workspaceNotes     WorkspaceNotesFunc
 	workspaceMission   WorkspaceNotesFunc
 	supervisor         func(context.Context) bool
@@ -2199,6 +2202,12 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 	if card == nil {
 		if err := ps.writable(ctx); err != nil {
 			return elicitationResponse{}, err
+		}
+		if closing, status := ps.takenBy(ctx, taskID); closing != 0 {
+			if !ps.endedHere(taskID, closing) {
+				ps.endTurnLater(ctx, link, taskID, ps.EndTakenTurn)
+			}
+			return cancelledWith(status), nil
 		}
 	}
 	var requestID string

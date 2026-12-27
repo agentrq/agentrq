@@ -877,6 +877,8 @@ The server always serves `/api/acp/v1`, the only way acp-gateway connects.
 - keep its read timeout above 25 seconds, since the server pings an idle socket every 25 seconds.
 - with more than one instance, send a gateway back to the same instance. A dropped connection resumes without loss only on the instance that holds it. On another instance the gateway starts over with a fresh connection, and its agent restarts.
 
+With more than one instance and no cluster mode, rejecting or completing a task on another instance than its agent's does not interrupt a command already running: the agent's turn ends at its next request.
+
 ## Behind a Load Balancer or Proxy
 
 The server needs nothing in front of it: it serves HTTPS itself (see

@@ -37,6 +37,9 @@ func (l *link) CancelTask(_ context.Context, taskID int64) bool {
 	return had
 }
 
+// Tasks lists the tasks with a turn queued or running here.
+func (l *link) Tasks() []int64 { return l.e.q.tasks() }
+
 // cancelTurn asks the agent to stop the session's running turn.
 func (e *engineV1) cancelTurn(s *session) {
 	_ = e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: s.id})
