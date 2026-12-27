@@ -428,10 +428,10 @@ describe('a workspace task list', () => {
 // the agent's queue sends it, body and all; set ongoing, it was never sent.
 describe('Assign to agent, Deny and Allow', () => {
   const handed = (id) => ({ ...task(id), assignee: 'human', createdBy: 'agent' })
-  const asking = (id) => ({
+  const asking = (id, inputPreview = '{"command":"npm test"}') => ({
     ...task(id, 'w1', 'ongoing'),
     messages: [
-      { id: 'm1', metadata: { type: 'permission_request', status: 'pending', request_id: 'r1' } },
+      { id: 'm1', metadata: { type: 'permission_request', status: 'pending', request_id: 'r1', toolName: 'Bash', inputPreview } },
       { id: 'm2', metadata: { type: 'permission_request', status: 'cancelled', request_id: 'r1' } },
     ],
   })
@@ -487,9 +487,23 @@ describe('Assign to agent, Deny and Allow', () => {
         const el = await view.mount()
         const btn = rowOf(el, 'task p1').querySelector(view.allow)
         expect(btn.textContent.trim()).toBe('Allow')
+        expect(rowOf(el, 'task p1').querySelector(view.allow.replace('allow', 'input')).textContent).toBe('npm test')
         btn.click()
         await settle()
         expect(sendPermissionVerdict).toHaveBeenCalledWith('w1', 'p1', 'r1', 'allow', 'm1')
+      })
+
+      it('denies a permission request it cannot show, or opens its task', async () => {
+        view.serve([asking('p1', '{"command":"npm …')])
+        const el = await view.mount()
+        const row = rowOf(el, 'task p1')
+        expect(row.querySelector(view.allow)).toBe(null)
+        row.querySelector(view.allow.replace('allow', 'open')).click()
+        await settle()
+        expect(push).toHaveBeenCalled()
+        row.querySelector(view.allow.replace('allow', 'deny')).click()
+        await settle()
+        expect(sendPermissionVerdict).toHaveBeenCalledWith('w1', 'p1', 'r1', 'deny', 'm1')
       })
     })
   }

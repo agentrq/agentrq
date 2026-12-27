@@ -60,6 +60,7 @@ server built with the add-on in). The specs import `lib/` from here.
 
 | Spec | Checks |
 | --- | --- |
+| `approvals.spec.js` | An agent asks to run something. The board, a workspace's list and the list of every workspace show the command beside Allow, hidden characters written out; one too long for them has a way to the task instead. The task page marks the agent's description as its own words. The agent hears each answer. |
 | `escape.spec.js` | Escape closes the attachment preview, and the new task form even while typing in it. With the task finder open over the form, the first Escape closes only the finder. |
 | `analytics.spec.js` | A workspace's stats and task latency answer for every range and aggregate, and the cards show the server's numbers. The account's Performance tab loads. |
 | `forks.spec.js` | Fork a workspace from the sidebar menu. Merge is refused while a task is unfinished, both in the menu and by the server (409). Then the fork merges, and its task moves to the parent. |

@@ -22,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
+	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
@@ -348,10 +349,17 @@ func taskStatusPayload(basePath, wsName, workspaceIDStr string, t model.Task) pu
 	}
 }
 
+// replyPayload is an agent's message. An approval names the tool alone: the
+// message's text is the agent's description, which is not what will run.
 func replyPayload(basePath, workspaceIDStr string, t model.Task, m model.Message) pushPayload {
+	title, body := "Reply on: ", truncate(m.Text, 100)
+	if messageType(m) == "permission_request" {
+		title = "Approval needed: "
+		body = fmt.Sprintf("The agent asks to use %s. Open the task to see what will run.", truncate(toolinput.OfCard(m.Metadata).Tool, 40))
+	}
 	return pushPayload{
-		Title: fmt.Sprintf("Reply on: %s", truncate(t.Title, 55)),
-		Body:  truncate(m.Text, 100),
+		Title: title + truncate(t.Title, 55),
+		Body:  body,
 		URL:   taskURL(basePath, workspaceIDStr, t.ID),
 		Tag:   fmt.Sprintf("reply-%d", m.ID),
 	}
