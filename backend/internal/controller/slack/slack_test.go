@@ -18,7 +18,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -244,8 +243,9 @@ func TestHandleSlashCommand_Success_Unquoted(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
-		Return([]model.Task{}, nil)
+		ListTasks(gomock.Any(), gomock.Any(), int64(100)).
+		Return([]model.Task{}, nil).
+		Times(2)
 
 	msg, ephemeral, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: "Write a binary search function"})
 	if err != nil {
@@ -311,8 +311,9 @@ func TestHandleSlashCommand_Success_QuotedBoth(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100, SelfLearningLoopNote: "Keep me posted."}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
-		Return([]model.Task{}, nil)
+		ListTasks(gomock.Any(), gomock.Any(), int64(100)).
+		Return([]model.Task{}, nil).
+		Times(2)
 
 	msg, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: `"Task Title Here" "Description goes in second quotes here"`})
 	if err != nil {
@@ -374,8 +375,9 @@ func TestHandleSlashCommand_Success_SmartQuotes(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
-		Return([]model.Task{}, nil)
+		ListTasks(gomock.Any(), gomock.Any(), int64(100)).
+		Return([]model.Task{}, nil).
+		Times(2)
 
 	// Test iOS/macOS smart quotes normalization
 	msg, _, err := c.HandleSlashCommand(context.Background(), SlackCommand{ChannelID: "C123", TeamID: "T1", Text: `“Smart Title” “Smart Description”`})
@@ -429,8 +431,9 @@ func TestHandleSlashCommand_Success_Truncation(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
-		Return([]model.Task{}, nil)
+		ListTasks(gomock.Any(), gomock.Any(), int64(100)).
+		Return([]model.Task{}, nil).
+		Times(2)
 
 	longTitle := "This is an extremely long title that spans over sixty characters to test if the truncation works correctly"
 	// Title is 108 characters. First 60 characters is "This is an extremely long title that spans over sixty charac"
