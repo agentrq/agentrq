@@ -49,7 +49,8 @@ func TestAnArchivedRefusalSaysWhoseItIs(t *testing.T) {
 	session, log := withMCPSession(t, c.ps)
 	archive(c.ps)
 	c.ask(session, bash("r", "ls"))
-	for i := 0; i < 100 && channelPushesRead(log) == 0; i++ {
+	// The notice goes first and the answer after it: waited for is the answer.
+	for i := 0; i < 500 && !strings.Contains(log.String(), `"behavior":"deny"`); i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
 	got := log.String()
