@@ -99,12 +99,13 @@ func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRe
 		return nil, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:        entity.ActionTaskUpdate,
+		WorkspaceID:   updated.WorkspaceID,
+		UserID:        updated.UserID,
+		ResourceType:  entity.ResourceTask,
+		ResourceID:    updated.ID,
+		Actor:         entity.ActorHuman,
+		StatusChanged: updated.StatusChanged,
 	})
 	return &entity.FollowUpTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), MessageID: msg.ID}, nil
 }

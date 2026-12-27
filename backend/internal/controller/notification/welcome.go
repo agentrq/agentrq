@@ -60,7 +60,7 @@ func (c *controller) sendWelcome(ctx context.Context, event entity.CRUDEvent) {
 
 	err = c.memq.AddTask(ctx, memq.AddTaskRequest{
 		QueueID: c.queueID,
-		Task:    memq.Task{Val: emailTask{To: u.Email, Subject: welcomeSubject, Body: body.String()}},
+		Task:    memq.Task{Val: emailTask{To: u.Email, Subject: welcomeSubject, Body: body.String(), Account: event.ResourceID}},
 	})
 	if err != nil {
 		zlog.Error().Err(err).Msg("[notification] failed to enqueue welcome email")

@@ -26,6 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/toolinput"
@@ -264,7 +265,7 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 			c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeTaskCreate, taskCreatePayload(c.basePath, ws.Name, workspaceIDStr, t))
 		// Not ActionTaskComplete: a completion raises ActionTaskUpdate too, and
 		// would notify twice.
-		case ev.Action == entity.ActionTaskUpdate && triggers.TaskStatusUpdated:
+		case ev.Action == entity.ActionTaskUpdate && ev.StatusChanged && triggers.TaskStatusUpdated:
 			c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeTaskUpdate, taskStatusPayload(c.basePath, ws.Name, workspaceIDStr, t))
 		}
 		return
@@ -520,14 +521,10 @@ func (c *controller) send(ctx context.Context, userID int64, sub model.PushSubsc
 	}
 }
 
-// logged names sub in a line by its id and its push service: its address is the
-// browser's credential.
+// logged names sub in a line by its id and its push service: the rest of its
+// address lets its holder send to the browser.
 func logged(e *zerolog.Event, sub model.PushSubscription) *zerolog.Event {
-	host := ""
-	if u, err := url.Parse(sub.Endpoint); err == nil {
-		host = u.Host
-	}
-	return e.Str("push_subscription_id", monoflake.ID(sub.ID).String()).Str("push_service", host)
+	return e.Str("push_subscription_id", monoflake.ID(sub.ID).String()).Str("endpoint", svclog.Origin(sub.Endpoint))
 }
 
 // defaultSubscriber is the VAPID contact used when none is configured.

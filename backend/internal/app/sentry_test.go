@@ -7,6 +7,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/gofiber/fiber/v3"
+	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
@@ -156,7 +158,7 @@ func TestReportPanics(t *testing.T) {
 		}()
 	}
 	events := transport.Events()
-	if len(events) != 1 || events[0].Message != "boom" || events[0].Request == nil || !strings.HasSuffix(events[0].Request.URL, "/boom") {
+	if len(events) != 1 || events[0].Message != "boom" || events[0].Request == nil || !strings.HasSuffix(events[0].Request.URL, "/*") {
 		t.Fatalf("events = %+v", events)
 	}
 }
@@ -213,6 +215,32 @@ func TestSentryReportsFewerHeadersAndAddresses(t *testing.T) {
 	}
 	if want := "http://localhost/storage/artifacts/" + svclog.Mark("w-a/b/kept-out"); r.URL != want {
 		t.Errorf("url = %q, want %q", r.URL, want)
+	}
+}
+
+// A panic's value may quote an address: the report and the line keep what is
+// secret in it out.
+func TestAPanicNamingAnAddressIsScrubbed(t *testing.T) {
+	transport := withSentry(t)
+	var log lockedLog
+	zlog.Logger = zerolog.New(&log)
+	app := fiber.New()
+	app.Use(sentryFiber()...)
+	app.Get("/boom", func(fiber.Ctx) error { panic("asking /mcp?token=kept-out") })
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/boom", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, err := io.ReadAll(res.Body); err != nil || res.StatusCode != http.StatusInternalServerError || strings.Contains(string(body), "kept-out") {
+		t.Errorf("answered %d %q, %v", res.StatusCode, body, err)
+	}
+	e := redactSentryRequest(&sentry.Event{Exception: []sentry.Exception{{Value: "open /x?code=kept-out"}}}, nil)
+	all := log.String() + e.Exception[0].Value
+	for _, got := range transport.Events() {
+		all += fmt.Sprintf("%s %+v", got.Message, got.Exception)
+	}
+	if strings.Contains(all, "kept-out") || !strings.Contains(log.String(), `"panic":"asking /mcp?token=*"`) {
+		t.Errorf("reported %s", all)
 	}
 }
 
