@@ -51,20 +51,7 @@ func TestATaskThatStartsAgainIsTold(t *testing.T) {
 			return err
 		}},
 		"given back in the form": {status: "notstarted", assignee: "human", told: true, write: edit(entity.UpdateScheduledTaskRequest{Title: "t", Assignee: "agent"})},
-		"a new body in the form": {status: "notstarted", assignee: "agent", told: true, write: edit(entity.UpdateScheduledTaskRequest{Title: "t", Body: "new", Assignee: "agent"})},
 		"the form as it was":     {status: "notstarted", assignee: "agent", write: edit(entity.UpdateScheduledTaskRequest{Title: "t", Assignee: "agent"})},
-		"a new body": {status: "notstarted", assignee: "agent", told: true, write: func(c Controller) error {
-			_, err := c.UpdateTaskBody(context.Background(), entity.UpdateTaskBodyRequest{WorkspaceID: 1, TaskID: 10, UserID: user, Body: "new"})
-			return err
-		}},
-		"the same body": {status: "notstarted", assignee: "agent", write: func(c Controller) error {
-			_, err := c.UpdateTaskBody(context.Background(), entity.UpdateTaskBodyRequest{WorkspaceID: 1, TaskID: 10, UserID: user})
-			return err
-		}},
-		"a new title": {status: "notstarted", assignee: "agent", told: true, write: func(c Controller) error {
-			_, err := c.UpdateTaskTitle(context.Background(), entity.UpdateTaskTitleRequest{WorkspaceID: 1, TaskID: 10, UserID: user, Title: "another"})
-			return err
-		}},
 		"moved away": {status: "notstarted", assignee: "agent", told: true, write: func(c Controller) error {
 			_, err := c.MoveTask(context.Background(), entity.MoveTaskRequest{WorkspaceID: 1, DestinationWorkspaceID: 2, TaskID: 10, UserID: user})
 			return err

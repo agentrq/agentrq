@@ -42,17 +42,18 @@ func (ps *WorkspaceServer) startHandOver(taskID int64) (done func(), ok bool) {
 	}, true
 }
 
-// toHandOver reports whether a hand-over is still needed. Outside the lock: it
-// reads the task.
-func (ps *WorkspaceServer) toHandOver(ctx context.Context, taskID int64, status string) bool {
+// toHandOver reports whether a hand-over is still needed, with the task's row.
+// Outside the lock: it reads the task.
+func (ps *WorkspaceServer) toHandOver(ctx context.Context, taskID int64, status string) (row entity.Task, needed bool) {
 	if ps.getTask != nil {
 		t, err := ps.taskRow(ctx, taskID)
 		// One that cannot be read is handed over as it came.
 		if errors.Is(err, entity.ErrNotFound) || err == nil && !stands(t, status) {
-			return false
+			return t, false
 		}
+		row = t
 	}
-	return status != "notstarted" || !slices.ContainsFunc(ps.agentLinks(), func(l agentlink.Link) bool { return l.Pending(taskID) })
+	return row, status != "notstarted" || !slices.ContainsFunc(ps.agentLinks(), func(l agentlink.Link) bool { return l.Pending(taskID) })
 }
 
 // stands reports whether a task handed over at status is still the agent's to
@@ -74,23 +75,30 @@ func (ps *WorkspaceServer) TaskStillStands(ctx context.Context, taskID int64, st
 	return stands(t, status)
 }
 
-func (ps *WorkspaceServer) wasHanded(taskID int64, sessID string, stream uint64) bool {
+// handedOn is one hand-over a session had. One with another brief since is
+// another hand-over.
+type handedOn struct {
+	stream uint64
+	brief  string
+}
+
+func (ps *WorkspaceServer) wasHanded(taskID int64, sessID string, stream uint64, brief string) bool {
 	ps.handedMu.Lock()
 	defer ps.handedMu.Unlock()
 	was, ok := ps.handed[taskID][sessID]
-	return ok && was == stream
+	return ok && was == handedOn{stream, brief}
 }
 
-func (ps *WorkspaceServer) noteHanded(taskID int64, sessID string, stream uint64) {
+func (ps *WorkspaceServer) noteHanded(taskID int64, sessID string, stream uint64, brief string) {
 	ps.handedMu.Lock()
 	defer ps.handedMu.Unlock()
 	if ps.handed == nil {
-		ps.handed = map[int64]map[string]uint64{}
+		ps.handed = map[int64]map[string]handedOn{}
 	}
 	if ps.handed[taskID] == nil {
-		ps.handed[taskID] = map[string]uint64{}
+		ps.handed[taskID] = map[string]handedOn{}
 	}
-	ps.handed[taskID][sessID] = stream
+	ps.handed[taskID][sessID] = handedOn{stream, brief}
 }
 
 // forgetHanded has a task handed over again, to every session.
@@ -105,7 +113,7 @@ func (ps *WorkspaceServer) forgetHanded(taskID int64) {
 func (ps *WorkspaceServer) forgetHandedOn(taskID int64, sessID string, stream uint64) {
 	ps.handedMu.Lock()
 	defer ps.handedMu.Unlock()
-	if ps.handed[taskID][sessID] == stream {
+	if ps.handed[taskID][sessID].stream == stream {
 		delete(ps.handed[taskID], sessID)
 	}
 }
@@ -138,11 +146,10 @@ type GetEventFunc func(ctx context.Context, req entity.GetEventRequest) (*entity
 // server is handed out, never after.
 func (ps *WorkspaceServer) SetEvents(get GetEventFunc) { ps.getEvent = get }
 
-// eventStep is the event to publish when the task is done, for an offer of a
-// task whose body does not say: the push made at creation adds it, and the
-// offer may be the one that reaches the agent.
-func (ps *WorkspaceServer) eventStep(ctx context.Context, t entity.Task) string {
-	if ps.getEvent == nil || t.EventID == 0 || eventinstruction.In(t.Body) {
+// eventStep is the event to publish when the task is done, for a hand-over
+// whose content does not say.
+func (ps *WorkspaceServer) eventStep(ctx context.Context, t entity.Task, content string) string {
+	if ps.getEvent == nil || t.EventID == 0 || eventinstruction.In(content) {
 		return ""
 	}
 	rs, err := ps.getEvent(ctx, entity.GetEventRequest{ID: t.EventID, UserID: ps.userID})

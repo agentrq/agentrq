@@ -41,6 +41,7 @@ type chain struct {
 	last       string // the content of the task's last delivery
 	cancelled  uint64 // seq of the task's last cancel, 0 for none
 	handed     uint64 // seq of the task's last hand-over
+	ran        bool   // a turn of the task came before the one waiting or running
 	restarting bool   // a restart is queued and has not started
 }
 
@@ -156,7 +157,7 @@ func (q *turnQueue) finish(taskID int64) {
 	if ch := q.chains[taskID]; ch != nil {
 		if len(ch.parked) > 0 {
 			q.waiting.PushBack(ch.parked[0])
-			ch.parked = ch.parked[1:]
+			ch.parked, ch.ran = ch.parked[1:], true
 		} else {
 			delete(q.chains, taskID)
 		}
@@ -193,6 +194,15 @@ func (q *turnQueue) pending(taskID int64) bool {
 	defer q.mu.Unlock()
 	ch := q.chains[taskID]
 	return ch != nil && ch.handed > 0 && ch.handed >= ch.cancelled
+}
+
+// followsATurn reports whether the task's delivery now up waited for another of
+// its own.
+func (q *turnQueue) followsATurn(taskID int64) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	ch := q.chains[taskID]
+	return ch != nil && ch.ran
 }
 
 // cancelTurn records a cancel for the delivery seq and none queued after it.

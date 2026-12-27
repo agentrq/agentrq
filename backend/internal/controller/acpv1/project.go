@@ -467,6 +467,11 @@ func (e *engineV1) runTurn(d delivery) {
 	if skipped = e.q.cancelledSince(d.taskID, d.seq); skipped {
 		return // stopped before it started
 	}
+	// A turn of the task's own may have left it blocked, by asking or failing:
+	// that is no Stop, which cancels what waits.
+	if d.handOver == "notstarted" && e.q.followsATurn(d.taskID) {
+		d.handOver = "ongoing"
+	}
 	if d.handOver != "" && !e.ws.TaskStillStands(e.ctx, d.taskID, d.handOver) {
 		return // closed or moved while it waited
 	}

@@ -26,7 +26,7 @@ func TestAMessageAheadOfItsTaskDoesNotStandForIt(t *testing.T) {
 
 func TestATaskClosedWhileItWaitedIsNotStarted(t *testing.T) {
 	handed := func(l agentlink.Link, taskID int64) {
-		l.DeliverTask(agentlink.WithHandOver(context.Background(), "notstarted"), taskID, "go")
+		l.DeliverTask(agentlink.WithHandOver(context.Background(), "notstarted", ""), taskID, "go")
 	}
 
 	t.Run("behind another turn", func(t *testing.T) {
@@ -94,4 +94,19 @@ func TestPendingIsNotATurnThatWasStopped(t *testing.T) {
 	if !q.pending(1) {
 		t.Error("handed over after the stop")
 	}
+}
+
+// The turn ahead of a brief may leave the task blocked, asking the person or
+// failing. Nobody stopped it, and the agent has yet to be given the task.
+func TestABriefBehindATurnOfItsOwnTaskSurvivesItsEnding(t *testing.T) {
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.readyAsking(rec)
+	l.DeliverTask(context.Background(), 43, "a person's message")
+	first := a.expect("session/prompt")
+	l.DeliverTask(agentlink.WithHandOver(context.Background(), "notstarted", "do it"), 43, "the brief")
+	rec.read(func() { rec.blockedTasks = map[int64]bool{43: true} })
+	a.answer(first, `{"stopReason":"end_turn"}`)
+	a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+	a.quiet()
 }

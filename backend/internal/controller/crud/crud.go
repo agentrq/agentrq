@@ -35,7 +35,7 @@ type (
 	Params struct {
 		// HandTaskAgain is told, before the write returns, of a task an agent
 		// is to be handed anew: given back to it, set back to not started,
-		// its brief or chosen agent changed, or moved away. Nil tells nobody.
+		// its chosen agent changed, or moved away. Nil tells nobody.
 		HandTaskAgain func(workspaceID, taskID int64)
 
 		IDGen      idgen.Service

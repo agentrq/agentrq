@@ -57,6 +57,7 @@ type recorder struct {
 	onAttach     func(agentlink.Link) // runs as the link attaches, as a push may
 	super        bool                 // the supervisor workspace
 	goneTasks    map[int64]bool       // tasks TaskStillStands answers false for
+	blockedTasks map[int64]bool       // blocked, which only a hand-over not started minds
 
 	permissions []agentlink.PermissionRequest
 	closed      []string // permission requests closed
@@ -291,10 +292,10 @@ func (r *recorder) MarkTaskOngoing(_ context.Context, _ string, taskID int64) er
 	return r.failMark
 }
 
-func (r *recorder) TaskStillStands(_ context.Context, taskID int64, _ string) bool {
+func (r *recorder) TaskStillStands(_ context.Context, taskID int64, status string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return !r.goneTasks[taskID]
+	return !r.goneTasks[taskID] && !(status == "notstarted" && r.blockedTasks[taskID])
 }
 
 func (r *recorder) MarkTaskBlocked(_ context.Context, _ string, taskID int64) error {

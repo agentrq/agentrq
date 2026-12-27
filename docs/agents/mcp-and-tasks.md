@@ -381,8 +381,9 @@ hundred whole tasks — bodies, responses, a JSON unmarshal of every attachment 
 and, worse, takes the hundred *most recent*, so an older ongoing or pending
 task falls outside the window and is simply not seen.
 
-**The push repeats and the clear does not.** A pending task is offered again on
-every tick until the agent moves it to `ongoing`, because a push is the only
+**The offer repeats and the clear does not.** A pending task is offered on every
+tick until the agent moves it to `ongoing` (sent only where it may not have
+arrived, as above), because a push is the only
 thing that starts an idle agent (a gateway asks for work itself only when a
 task finishes) and a push made while nothing was
 attached reaches nobody, silently. Recording the push instead — which is what

@@ -957,16 +957,12 @@ func (c *controller) UpdateTaskTitle(ctx context.Context, req entity.UpdateTaskT
 		return nil, entity.ErrTaskTitleLocked
 	}
 
-	changed := m.Title != title
 	m.Title = title
 	m.UpdatedAt = time.Now()
 
 	updated, err := c.repository.UpdateTask(ctx, m, "Title")
 	if err != nil {
 		return nil, err
-	}
-	if changed {
-		c.tellHandAgain(updated.WorkspaceID, updated.ID)
 	}
 
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -1099,15 +1095,11 @@ func (c *controller) UpdateTaskBody(ctx context.Context, req entity.UpdateTaskBo
 	if m.Status != "notstarted" {
 		return nil, fmt.Errorf("%w; this one is %s", entity.ErrTaskStarted, m.Status)
 	}
-	changed := m.Body != req.Body
 	m.Body = req.Body
 
 	updated, err := c.repository.UpdateTask(ctx, m, "Body")
 	if err != nil {
 		return nil, err
-	}
-	if changed {
-		c.tellHandAgain(updated.WorkspaceID, updated.ID)
 	}
 
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -1494,9 +1486,9 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	if err != nil {
 		return nil, err
 	}
-	// The form may send everything, so what was changed is compared.
-	if before.Status != "notstarted" || slices.Contains(columns, "GivenBackAt") ||
-		updated.Title != before.Title || updated.Body != before.Body || updated.AgentID != before.AgentID {
+	// The form may send everything, so what was changed is compared. A new
+	// body is told by the hand-over itself.
+	if before.Status != "notstarted" || slices.Contains(columns, "GivenBackAt") || updated.AgentID != before.AgentID {
 		c.tellHandAgain(updated.WorkspaceID, updated.ID)
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{

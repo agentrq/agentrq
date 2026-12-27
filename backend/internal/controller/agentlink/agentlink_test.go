@@ -86,10 +86,10 @@ func TestSameCall(t *testing.T) {
 }
 
 func TestHandOverOf(t *testing.T) {
-	if got := HandOverOf(context.Background()); got != "" {
-		t.Errorf("unmarked: %q", got)
+	if status, brief := HandOverOf(context.Background()); status != "" || brief != "" {
+		t.Errorf("unmarked: %q %q", status, brief)
 	}
-	if got := HandOverOf(WithHandOver(context.Background(), "notstarted")); got != "notstarted" {
-		t.Errorf("marked: %q", got)
+	if status, brief := HandOverOf(WithHandOver(context.Background(), "notstarted", "do it")); status != "notstarted" || brief != "do it" {
+		t.Errorf("marked: %q %q", status, brief)
 	}
 }

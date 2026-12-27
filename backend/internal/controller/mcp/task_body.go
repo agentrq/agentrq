@@ -51,7 +51,6 @@ func (ps *WorkspaceServer) handleUpdateTaskBody(ctx context.Context, req *mcp.Ca
 	if err != nil {
 		return toolError("failed to update task body: %v", err), nil, nil
 	}
-	ps.forgetHanded(id.Int64()) // the brief is another one now
 	ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{
 		Type:    "task.updated",
 		Payload: mapper.FromEntityTaskToView(updated),

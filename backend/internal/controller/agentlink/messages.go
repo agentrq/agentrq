@@ -22,16 +22,18 @@ func MessagesOf(ctx context.Context) []int64 {
 
 type handOverKey struct{}
 
+type handOver struct{ status, brief string }
+
 // WithHandOver marks what is delivered under ctx as a task being handed over,
-// with the status it has as it is.
-func WithHandOver(ctx context.Context, status string) context.Context {
-	return context.WithValue(ctx, handOverKey{}, status)
+// with the status and the brief (its body) it has as it is.
+func WithHandOver(ctx context.Context, status, brief string) context.Context {
+	return context.WithValue(ctx, handOverKey{}, handOver{status, brief})
 }
 
-// HandOverOf is the status WithHandOver gave ctx, "" for anything else.
-func HandOverOf(ctx context.Context) string {
-	status, _ := ctx.Value(handOverKey{}).(string)
-	return status
+// HandOverOf is what WithHandOver gave ctx, "" for anything else.
+func HandOverOf(ctx context.Context) (status, brief string) {
+	h, _ := ctx.Value(handOverKey{}).(handOver)
+	return h.status, h.brief
 }
 
 type typedKey struct{}

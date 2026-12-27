@@ -15,7 +15,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
-	"github.com/mustafaturan/monoflake"
 )
 
 func newTask(id int64) entity.Task {
@@ -23,7 +22,7 @@ func newTask(id int64) entity.Task {
 }
 
 func handOverTo(ps *WorkspaceServer, t entity.Task, content string) {
-	ps.SendChannelNotification(agentlink.WithHandOver(context.Background(), t.Status), t.ID, content)
+	ps.SendChannelNotification(agentlink.WithHandOver(context.Background(), t.Status, t.Body), t.ID, content)
 }
 
 // An agent that connects asks for work while the push of a task just created is
@@ -233,6 +232,7 @@ func TestAnOfferedTaskNamesTheEventToPublish(t *testing.T) {
 			})
 			task := newTask(7)
 			task.Body, task.EventID = tc.body, 9
+			ps.getTask = func(context.Context, int64) (entity.Task, error) { return task, nil }
 
 			ps.pollOnce(pendingTaskRepo(task))
 
@@ -259,14 +259,14 @@ func TestATaskStoppedOnOneNativeAgentIsHandedToTheNext(t *testing.T) {
 
 func TestAFailedPingForgetsOnlyItsOwnHandOver(t *testing.T) {
 	ps := pushServer(t)
-	ps.noteHanded(7, "s", 2)
+	ps.noteHanded(7, "s", 2, "")
 
 	ps.forgetHandedOn(7, "s", 1)
-	if !ps.wasHanded(7, "s", 2) {
+	if !ps.wasHanded(7, "s", 2, "") {
 		t.Fatal("forgot the later one")
 	}
 	ps.forgetHandedOn(7, "s", 2)
-	if ps.wasHanded(7, "s", 2) {
+	if ps.wasHanded(7, "s", 2, "") {
 		t.Fatal("still remembered")
 	}
 }
@@ -275,13 +275,13 @@ func TestAClearLeavesWhatAnotherAgentHas(t *testing.T) {
 	ps := pushServer(t)
 	ps.agentIdentities = map[string]agentlink.ClientInfo{"claude": {Name: claudeCodeAgent}, "other": {Name: "another"}}
 	for _, sess := range []string{"claude", "other", "unnamed"} {
-		ps.noteHanded(7, sess, 1)
+		ps.noteHanded(7, sess, 1, "")
 	}
 
 	ps.forgetCleared()
 
 	for sess, kept := range map[string]bool{"claude": false, "other": true, "unnamed": false} {
-		if got := ps.wasHanded(7, sess, 1); got != kept {
+		if got := ps.wasHanded(7, sess, 1, ""); got != kept {
 			t.Errorf("%s: remembered %v, want %v", sess, got, kept)
 		}
 	}
@@ -289,16 +289,16 @@ func TestAClearLeavesWhatAnotherAgentHas(t *testing.T) {
 
 func TestAHandTaskAgainIsForgottenByARunningServer(t *testing.T) {
 	ps := pushServer(t)
-	ps.noteHanded(7, "s", 1)
+	ps.noteHanded(7, "s", 1, "")
 	m := NewManager(func(int64, string) *WorkspaceServer { return ps })
 
 	m.HandTaskAgain(1, 7) // no server yet: none is started
-	if !ps.wasHanded(7, "s", 1) || len(m.servers) != 0 {
+	if !ps.wasHanded(7, "s", 1, "") || len(m.servers) != 0 {
 		t.Fatal("a server was started")
 	}
 	m.Get(1, "u")
 	m.HandTaskAgain(1, 7)
-	if ps.wasHanded(7, "s", 1) {
+	if ps.wasHanded(7, "s", 1, "") {
 		t.Fatal("still remembered")
 	}
 }
@@ -332,28 +332,41 @@ func TestAHandOverThePollerWouldNotRepeatIsNotDropped(t *testing.T) {
 func TestAPushMadeWhileAClearSettlesIsNotCountedAsHad(t *testing.T) {
 	ps := pushServer(t)
 	ps.prepareTerminal = func(context.Context, TerminalPrep) error {
-		ps.noteHanded(7, "s", 1) // another caller's push, before the wait ends
+		ps.noteHanded(7, "s", 1, "") // another caller's push, before the wait ends
 		return nil
 	}
 
 	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true}) // waits ClearSettleDelay
 
-	if ps.wasHanded(7, "s", 1) {
+	if ps.wasHanded(7, "s", 1, "") {
 		t.Fatal("still remembered")
 	}
 }
 
-func TestAnAgentsOwnEditOfABriefHandsItAgain(t *testing.T) {
+// However the brief was changed, even while its first push was on its way, the
+// next offer carries another one than the session was given.
+func TestAnEditedBriefIsHandedOverAgain(t *testing.T) {
 	ps := pushServer(t)
-	ps.SetTaskBodies(func(context.Context, int64, string) (entity.Task, error) { return newTask(7), nil })
-	ps.noteHanded(7, "s", 1)
+	ps.noteHanded(7, "s", 1, "old")
 
-	res, _, err := ps.handleUpdateTaskBody(context.Background(), nil, UpdateTaskBodyParams{TaskID: monoflake.ID(7).String(), Body: "new"})
-
-	if err != nil || res.IsError {
-		t.Fatal(res, err)
+	if !ps.wasHanded(7, "s", 1, "old") || ps.wasHanded(7, "s", 1, "new") {
+		t.Fatal("the record does not go by the brief")
 	}
-	if ps.wasHanded(7, "s", 1) {
-		t.Fatal("still remembered")
+}
+
+func TestAReassignNoticeNamesTheEvent(t *testing.T) {
+	ps := pushServer(t)
+	link := attachLink(ps, "native")
+	task := newTask(7)
+	task.EventID = 9
+	ps.getTask = func(context.Context, int64) (entity.Task, error) { return task, nil }
+	ps.SetEvents(func(context.Context, entity.GetEventRequest) (*entity.GetEventResponse, error) {
+		return &entity.GetEventResponse{Event: entity.Event{Name: "built"}}, nil
+	})
+
+	handOverTo(ps, task, "[Task reassigned to agent]")
+
+	if got := strings.Join(link.got(), ""); strings.Count(got, "publishEvent") != 1 {
+		t.Fatalf("handed over as %q", got)
 	}
 }

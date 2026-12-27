@@ -272,10 +272,10 @@ type WorkspaceServer struct {
 	getEvent          GetEventFunc
 
 	// handing is the tasks being handed over now; handed, for each not started
-	// one, the push stream of every MCP session that has it.
+	// one, what every MCP session that has it was given.
 	handedMu sync.Mutex
 	handing  map[int64]struct{}
-	handed   map[int64]map[string]uint64
+	handed   map[int64]map[string]handedOn
 
 	// lastOfferedTaskID is the pending task the previous tick handed over, so
 	// the next one can move on to a different one. Without it every tick
@@ -815,7 +815,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	if ps.handOverWith(ctx, taskID) {
 		return
 	}
-	handOver := agentlink.HandOverOf(ctx)
+	handOver, brief := agentlink.HandOverOf(ctx)
 	if handOver == "notstarted" {
 		done, ok := ps.startHandOver(taskID)
 		if !ok {
@@ -823,8 +823,15 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 		}
 		defer done()
 	}
-	if handOver != "" && !ps.toHandOver(ctx, taskID, handOver) {
-		return
+	var row entity.Task
+	if handOver != "" {
+		var needed bool
+		if row, needed = ps.toHandOver(ctx, taskID, handOver); !needed {
+			return
+		}
+		// The push at creation names the event; any other may be the one the
+		// agent gets.
+		content += ps.eventStep(ctx, row, content)
 	}
 	// Only one not started is remembered as had: it alone is offered again.
 	once := handOver == "notstarted" && ps.waiting != nil
@@ -895,7 +902,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 
 		zlog.Debug().Str("session_id", svclog.Mark(sessID)).Str("auth", authStatus).Msg("found active session")
 		stream := sess.PushStream()
-		if once && ps.wasHanded(taskID, sessID, stream) {
+		if once && ps.wasHanded(taskID, sessID, stream, brief) {
 			continue
 		}
 		if err := sess.Notify(ctx, "notifications/claude/channel", params); err != nil {
@@ -904,7 +911,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 		}
 		if ps.linkOf(sessID) == nil { // else a native agent's own, whose link has the message
 			if once {
-				ps.noteHanded(taskID, sessID, stream)
+				ps.noteHanded(taskID, sessID, stream, brief)
 			}
 			ps.confirm(sess, sent{stream: stream, taskID: taskID, ids: agentlink.MessagesOf(ctx), task: once})
 		}
@@ -1401,7 +1408,7 @@ func (ps *WorkspaceServer) wasPrepared(taskID int64) bool {
 // starts on a clean context again rather than on whatever the last one left.
 func (ps *WorkspaceServer) reconcilePreparedTaskIDs(stillNotStarted map[int64]struct{}) {
 	ps.handedMu.Lock()
-	maps.DeleteFunc(ps.handed, func(id int64, _ map[string]uint64) bool {
+	maps.DeleteFunc(ps.handed, func(id int64, _ map[string]handedOn) bool {
 		_, ok := stillNotStarted[id]
 		return !ok
 	})
@@ -1604,8 +1611,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		if atts := formatAttachments(nextTask.Attachments); atts != "" {
 			msg += "\n" + atts
 		}
-		msg += ps.eventStep(context.Background(), nextTask)
-		ps.SendChannelNotification(agentlink.WithHandOver(context.Background(), nextTask.Status), nextTask.ID, msg, nextTask.Attachments...)
+		ps.SendChannelNotification(agentlink.WithHandOver(context.Background(), nextTask.Status, nextTask.Body), nextTask.ID, msg, nextTask.Attachments...)
 		return nextTask.ID
 	}
 	return 0
