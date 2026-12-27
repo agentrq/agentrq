@@ -117,6 +117,11 @@ func (c *controller) ListAgentActivity(ctx context.Context, req entity.ListAgent
 		if _, seen := out[s.WorkspaceID]; seen {
 			continue
 		}
+		// A workspace with a quiet agent is told by that agent's session.
+		q, quiet := noAnswer[s.WorkspaceID]
+		if quiet && s.ID != q.session {
+			continue
+		}
 		out[s.WorkspaceID] = entity.AgentActivity{
 			WorkspaceID:   s.WorkspaceID,
 			MachineID:     s.MachineID,
@@ -125,7 +130,7 @@ func (c *controller) ListAgentActivity(ctx context.Context, req entity.ListAgent
 			UsageLimited:  s.UsageLimited,
 			UsageResetsAt: s.UsageResetsAt,
 		}
-		if q, ok := noAnswer[s.WorkspaceID]; ok {
+		if quiet {
 			a := out[s.WorkspaceID]
 			a.NoAnswerSince = &q.since
 			out[s.WorkspaceID] = a
@@ -134,6 +139,9 @@ func (c *controller) ListAgentActivity(ctx context.Context, req entity.ListAgent
 	}
 	for wid, tid := range tasks {
 		a := out[wid]
+		if q, ok := noAnswer[wid]; ok {
+			tid = q.tasks[0]
+		}
 		a.WorkspaceID, a.TaskID = wid, tid
 		out[wid] = a
 	}

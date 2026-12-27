@@ -25,6 +25,7 @@ type (
 		AgentAsking          bool                  `json:"agentAsking,omitempty"`
 		NoAnswerSince        *time.Time            `json:"noAnswerSince,omitempty"`
 		NoAnswerSessionID    string                `json:"noAnswerSessionId,omitempty"`
+		NoAnswerTaskIDs      []string              `json:"noAnswerTaskIds,omitempty"`
 		Agent                *AgentState           `json:"agent,omitempty"`
 		AgentSupportsStop    bool                  `json:"agentSupportsStop"`
 		AgentEndsTurns       bool                  `json:"agentEndsTurns"` // every agent connected ends each turn with the usage footer
@@ -77,6 +78,7 @@ type (
 		Model          string         `json:"model,omitempty"`
 		TaskID         string         `json:"taskId,omitempty"`
 		LastActivityAt *time.Time     `json:"lastActivityAt,omitempty"`
+		NoAnswerSince  *time.Time     `json:"noAnswerSince,omitempty"`
 		Terminal       *AgentTerminal `json:"terminal,omitempty"`
 	}
 

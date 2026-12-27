@@ -45,7 +45,7 @@ func (p *Pump) Activity() wire.SessionActivity {
 		p.limitLine, p.limitSeen = line, now
 	}
 	a := wire.SessionActivity{SessionID: p.SessionID, IdleSec: int64(now.Sub(p.lastOutput) / time.Second)}
-	a.Quiet = p.quietLocked(sign, still)
+	a.Quiet = p.quietLocked(sign, still, now)
 	if line != "" {
 		a.UsageLimited = true
 		a.ResetsAt = ResetTime(line, p.limitSeen)

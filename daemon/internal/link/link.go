@@ -399,7 +399,9 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 	case wire.OpSessionLimit:
 		l.sessionLimit(c)
 	case wire.OpInterruptSession:
-		l.interrupt(c)
+		// Its own goroutine: a program that reads nothing lets the terminal
+		// fill, and the write waits.
+		go l.interrupt(c)
 	case wire.OpKillSession:
 		// Its own goroutine: a program slow to leave takes seconds.
 		go l.stopSession(ctx, conn, c)

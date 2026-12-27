@@ -73,16 +73,17 @@ func Interrupt(r *Registry, machineID int64, sessionID, status string) error {
 	if r == nil {
 		return ErrNoConnections
 	}
-	if _, err := r.Get(machineID); err != nil {
+	conn, can, err := r.Holding(machineID, wire.CapabilityInterrupt)
+	if err != nil {
 		return err
 	}
-	if !r.HasCapability(machineID, wire.CapabilityInterrupt) {
+	if !can {
 		return ErrCannotInterrupt
 	}
 	// Cannot fail: a plain struct in a control message with its op.
 	body, _ := json.Marshal(wire.InterruptSession{SessionID: uint64(monoflake.IDFromBase62(sessionID).Int64())})
 	frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpInterruptSession, Body: body})
-	if err := r.Send(machineID, frame); err != nil {
+	if err := conn.Send(frame); err != nil {
 		zlog.Error().Err(err).Str("session", sessionID).Msg("[session] could not reach the machine")
 		return ErrUnreachable
 	}

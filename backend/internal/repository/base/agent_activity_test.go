@@ -223,11 +223,23 @@ func TestRecordSessionActivity_KeepsSinceWhenItIsQuiet(t *testing.T) {
 	if got := beat(false, first.Add(2*time.Minute)); got != nil {
 		t.Errorf("still since %v", got)
 	}
+
+	// Anew, what was kept is dropped; and each beat says when it was heard.
+	beat(true, first)
+	woke := first.Add(8 * time.Hour)
+	if err := repo.RecordSessionActivity(context.Background(), 3, []model.SessionActivity{{SessionID: 1, LastOutputAt: woke, Quiet: true, At: woke, Anew: true}}); err != nil {
+		t.Fatal(err)
+	}
+	var s model.Session
+	db.First(&s, 1)
+	if s.QuietSince == nil || !s.QuietSince.Equal(woke) || s.HeardAt == nil || !s.HeardAt.Equal(woke) {
+		t.Errorf("since %v, heard %v, want both %v", s.QuietSince, s.HeardAt, woke)
+	}
 }
 
-// A request still to answer in an ongoing task of the agent's is what it waits
-// for: not one answered, nor one of another task, account or workspace.
-func TestWorkspacesAwaitingAPerson(t *testing.T) {
+// What a quiet agent is judged by: the ongoing tasks of the agent's, and which
+// of them have a request still to answer. Neither reaches another account.
+func TestOngoingAgentTasksAndWhichAwaitAPerson(t *testing.T) {
 	db := agentActivityDB(t, &model.Task{}, &model.Message{})
 	pending, done := datatypes.JSON(`{"status":"pending"}`), datatypes.JSON(`{"status":"allow"}`)
 	for i, c := range []struct {
@@ -245,11 +257,21 @@ func TestWorkspacesAwaitingAPerson(t *testing.T) {
 	} {
 		id := int64(i + 1)
 		seed(t, db,
-			&model.Task{ID: id, UserID: c.user, WorkspaceID: c.ws, Status: c.status, Assignee: c.assignee},
+			&model.Task{ID: id, UserID: c.user, WorkspaceID: c.ws, Status: c.status, Assignee: c.assignee, AgentID: id * 10},
 			&model.Message{ID: id, TaskID: id, UserID: c.user, Metadata: c.metadata})
 	}
-	got, err := New(&mockDB{db: db}).WorkspacesAwaitingAPerson(context.Background(), memUserID, []int64{7, 8, 9, 10, 11})
-	if err != nil || !slices.Equal(got, []int64{7}) {
-		t.Errorf("= %v, %v; want only 7", got, err)
+	repo := New(&mockDB{db: db})
+	tasks, err := repo.ListOngoingAgentTasks(context.Background(), memUserID, []int64{7, 8, 9, 10, 11})
+	got := []int64{}
+	for _, task := range tasks {
+		got = append(got, task.ID, task.WorkspaceID, task.AgentID)
+	}
+	if err != nil || !slices.Equal(got, []int64{1, 7, 10, 2, 7, 20, 3, 8, 30}) {
+		t.Errorf("tasks = %v, %v", got, err)
+	}
+	waiting, err := repo.TasksAwaitingAPerson(context.Background(), memUserID, []int64{1, 2, 3, 6})
+	slices.Sort(waiting)
+	if err != nil || !slices.Equal(waiting, []int64{1, 2}) {
+		t.Errorf("awaiting = %v, %v; want 1 and 2", waiting, err)
 	}
 }

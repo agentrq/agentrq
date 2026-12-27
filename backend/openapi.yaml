@@ -4053,6 +4053,10 @@ components:
         noAnswerSessionId:
           type: string
           description: The session of the agent that noAnswerSince speaks of.
+        noAnswerTaskIds:
+          type: array
+          items: { type: string }
+          description: The ongoing tasks that agent is on.
         agentSupportsStop: { type: boolean }
         agentEndsTurns:
           type: boolean

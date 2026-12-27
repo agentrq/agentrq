@@ -818,6 +818,6 @@ func (c *controller) GetDetailedUserStats(ctx context.Context, req entity.GetUse
 // setNoAnswer marks a workspace whose agent does not answer.
 func setNoAnswer(w *entity.Workspace, quiet map[int64]quietAgent) {
 	if q, ok := quiet[w.ID]; ok {
-		w.NoAnswerSessionID, w.NoAnswerSince = q.session, &q.since
+		w.NoAnswerSessionID, w.NoAnswerSince, w.NoAnswerTaskIDs = q.session, &q.since, q.tasks
 	}
 }

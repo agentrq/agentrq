@@ -7,6 +7,7 @@ package stream
 import (
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Claude Code says on screen that it is at work. A turn that shows no sign of
@@ -22,9 +23,14 @@ var (
 	apiLine = regexp.MustCompile(`^[·✢✳✶✻✽*] (?:Waiting for API response|API error) ·`)
 	// elapsed is a running time, as beside a tool's name: "· 1m 5s".
 	elapsed = regexp.MustCompile(`[·(] ?(?:\d+[hm] )*\d+s\b`)
-	// toolRuns is a tool call that has not answered, which may take long: an
-	// MCP call ("Calling github…") or the line under a tool's name.
-	toolRuns = regexp.MustCompile(`^\s*(?:[●⏺] )?Calling .+…|⎿\s+Running…`)
+	// toolRuns is a tool call or a subagent that has not answered, which may
+	// take long: an MCP call ("Calling github…"), "Running 2 agents…", or the
+	// line under a tool's name. Claude Code draws a no-break space after ⎿,
+	// which \s does not match.
+	toolRuns = regexp.MustCompile(`^\s*(?:[●⏺] )?(?:Calling .+|Running \d+ agents)…|^[\s\x{00a0}│]*(?:⎿[\s\x{00a0}]+)?(?:Running|Initializing)…`)
+	// blinks is the bullet of a tool still to answer, there at one look and
+	// not at the next.
+	blinks = regexp.MustCompile(`(?m)^[●⏺][ \x{00a0}]*`)
 )
 
 const (
@@ -35,11 +41,17 @@ const (
 	commandRuns = "to run in background)"
 )
 
+// quietGap is how old a look may be for the next to be compared with it: after
+// a sleep, or a while with no server to tell, nobody saw what happened between.
+const quietGap = 2 * time.Minute
+
 // quietLocked reports whether the screen shows the same turn with no sign of
 // life as at the last heartbeat. p.mu is held.
-func (p *Pump) quietLocked(sign string, still bool) bool {
-	quiet := still && p.stillSeen && sign == p.stillSign
-	p.stillSign, p.stillSeen = sign, still
+func (p *Pump) quietLocked(sign string, still bool, now time.Time) bool {
+	// The wall clock: the monotonic one stands still while a machine sleeps.
+	now = now.Round(0)
+	quiet := still && p.stillSeen && sign == p.stillSign && now.Sub(p.stillAt) < quietGap
+	p.stillSign, p.stillSeen, p.stillAt = sign, still, now
 	return quiet
 }
 
@@ -73,13 +85,14 @@ func (s *Screen) stillTurn() (sign string, ok bool) {
 			switch {
 			// A thought the API does not show counts no tokens: its label
 			// is the sign of it.
-			case strings.Contains(part, "thinking"), strings.Contains(part, "thought"):
+			// A hook at work is named: "running Stop hook".
+			case strings.Contains(part, "thinking"), strings.Contains(part, "thought"), strings.HasPrefix(part, "running "):
 				return "", false
 			case strings.HasSuffix(part, "tokens"):
 				counted = part
 			}
 		}
 	}
-	above := elapsed.ReplaceAllString(strings.Join(lines[:working], "\n"), "")
+	above := blinks.ReplaceAllString(elapsed.ReplaceAllString(strings.Join(lines[:working], "\n"), ""), "")
 	return above + "\n" + counted, true
 }

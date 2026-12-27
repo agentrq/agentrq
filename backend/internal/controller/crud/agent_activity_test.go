@@ -20,7 +20,7 @@ import (
 func TestRecordSessionActivity(t *testing.T) {
 	env := newTestController(t)
 	sessions := []entity.SessionActivity{{SessionID: 9, UsageLimited: true}}
-	env.repo.EXPECT().RecordSessionActivity(gomock.Any(), int64(3), []model.SessionActivity{{SessionID: 9, UsageLimited: true}}).
+	env.repo.EXPECT().RecordSessionActivity(gomock.Any(), int64(3), []model.SessionActivity{{SessionID: 9, UsageLimited: true, Anew: true}}).
 		Return(errors.New("database unavailable"))
 	env.repo.EXPECT().SessionsOnMachine(gomock.Any(), int64(3), []int64{9}).Return(nil, nil)
 

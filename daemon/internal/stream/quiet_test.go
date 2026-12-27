@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 // claude is a terminal showing body above Claude Code's input box.
@@ -65,6 +66,24 @@ func TestStillTurn(t *testing.T) {
 		"a long thought": {
 			[]string{"· Whirring… (59s · ↓ 266 tokens · deep in thought)"},
 			[]string{"· Whirring… (59s · ↓ 266 tokens · deep in thought)"}, false},
+		"a tool still running, as it is drawn": {
+			[]string{"● Fetch(https://example.com)", "  ⎿ \u00a0Running…", "· Sprouting… (59s · ↓ 40 tokens)"},
+			[]string{"● Fetch(https://example.com)", "  ⎿ \u00a0Running…", "✢ Sprouting… (1m 9s · ↓ 40 tokens)"}, false},
+		"a subagent in a command": {
+			[]string{"● Explore(the code)", "  ⎿ \u00a0Bash(sleep 600)", "     Running…", "· Sprouting… (59s · ↓ 40 tokens)"},
+			[]string{"● Explore(the code)", "  ⎿ \u00a0Bash(sleep 600)", "     Running…", "✢ Sprouting… (1m 9s · ↓ 40 tokens)"}, false},
+		"a subagent thinking": {
+			[]string{"● Explore(the code)", "  ⎿ \u00a0Initializing…", "· Sprouting… (59s · ↓ 40 tokens)"},
+			[]string{"● Explore(the code)", "  ⎿ \u00a0Initializing…", "✢ Sprouting… (1m 9s · ↓ 40 tokens)"}, false},
+		"two subagents": {
+			[]string{"● Running 2 agents…", "· Sprouting… (59s · ↓ 40 tokens)"},
+			[]string{"  Running 2 agents…", "✢ Sprouting… (1m 9s · ↓ 40 tokens)"}, false},
+		"a slow hook": {
+			[]string{"* Scurrying… (running Stop hook · 1m 40s · ↓ 2 tokens)"},
+			[]string{"✶ Scurrying… (running Stop hook · 1m 55s · ↓ 2 tokens)"}, false},
+		"a tool's bullet blinking": {
+			[]string{"● A long step", "· Sketching… (8s · ↓ 20 tokens)"},
+			[]string{"  A long step", "✢ Sketching… (19s · ↓ 20 tokens)"}, true},
 		"no turn": {
 			[]string{"● Done."}, []string{"● Done."}, false},
 	} {
@@ -100,5 +119,22 @@ func TestActivitySaysAQuietTurn(t *testing.T) {
 	_, _ = io.WriteString(p.Screen, "\x1b[H● step 1\r\n✻ Herding… (19s · ↓ 4 tokens)\x1b[K")
 	if p.Activity().Quiet {
 		t.Error("quiet although something was printed")
+	}
+}
+
+// After a sleep the same screen says nothing: nobody saw what happened between.
+func TestActivityForgetsAnOldLook(t *testing.T) {
+	p := NewPump(1, claude("✻ Herding… (14s · ↓ 4 tokens)"), nil)
+	at := time.Now()
+	p.Now = func() time.Time { return at }
+	p.Activity()
+	for _, step := range []struct {
+		after time.Duration
+		quiet bool
+	}{{15 * time.Second, true}, {8 * time.Hour, false}, {15 * time.Second, true}, {quietGap, false}} {
+		at = at.Add(step.after)
+		if got := p.Activity().Quiet; got != step.quiet {
+			t.Errorf("after %v: quiet = %v", step.after, got)
+		}
 	}
 }

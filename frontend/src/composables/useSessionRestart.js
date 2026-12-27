@@ -16,6 +16,7 @@ import { ref, onUnmounted } from 'vue'
 import * as api from '../api'
 import { launchTerminalSize } from './useLaunchTerminalSize'
 import { initialParams, launchParamsPayload } from './useAgentLaunch'
+import { personEpoch } from '../utils/personState'
 
 /** How long a restart waits between stopping and starting. */
 export const RESTART_DELAY_SECONDS = 10
@@ -57,16 +58,20 @@ export function useSessionRestart(deps = {}) {
     if (session.value || !canRestart(target)) return null
     session.value = target
     error.value = ''
+    // Signed out meanwhile, it starts nothing: the session was another person's.
+    const epoch = personEpoch()
+    const over = () => gone || personEpoch() !== epoch
     try {
       await killSession(target.id)
       for (let left = RESTART_DELAY_SECONDS; left > 0; left--) {
         countdown.value = left
         await wait()
-        if (gone) return null
+        if (over()) return null
       }
       countdown.value = 0
       const { workspaceId, machineId, kind } = target
       const { cols, rows } = await measureTerminalSize()
+      if (over()) return null
       const created = await launchAgent(workspaceId, {
         machineId,
         kind,
@@ -81,7 +86,7 @@ export function useSessionRestart(deps = {}) {
       error.value = 'Failed to restart the session'
       return null
     } catch (e) {
-      error.value = e?.message || 'Failed to restart the session'
+      if (!over()) error.value = e?.message || 'Failed to restart the session'
       return null
     } finally {
       session.value = null

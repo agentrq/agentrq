@@ -97,6 +97,10 @@ func (s *WorkspaceServer) fillAgent(w *entity.Workspace, activity map[int64]enti
 	st, connected := s.agentState(w.ID, activity[w.ID], now)
 	w.AgentConnected = connected
 	w.Agent = &st
+	// The workspace's own field says no more than its agent's.
+	if st.NoAnswerSince == nil {
+		w.NoAnswerSince, w.NoAnswerSessionID, w.NoAnswerTaskIDs = nil, 0, nil
+	}
 }
 
 // fillMachineAgents lists on each machine the agents it runs.

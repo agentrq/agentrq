@@ -299,7 +299,7 @@ func announceNoAnswer(notify notifier, id machine.Identity, n entity.NoAnswer) {
 	}
 	notify(monoflake.ID(id.UserID).String(), eventbus.Event{
 		Type:    "agent.noAnswer",
-		Payload: map[string]any{"workspaceId": n.WorkspaceID, "noAnswerSince": n.Since, "noAnswerSessionId": n.SessionID},
+		Payload: map[string]any{"workspaceId": n.WorkspaceID, "noAnswerSince": n.Since, "noAnswerSessionId": n.SessionID, "noAnswerTaskIds": n.TaskIDs},
 	})
 }
 

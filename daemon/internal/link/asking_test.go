@@ -124,7 +124,8 @@ func TestAQuestionThatCannotBeToldIsLogged(t *testing.T) {
 // over an open question, where it is an answer.
 func TestAnInterruptTypesEsc(t *testing.T) {
 	b := newBackend(t)
-	h := start(t, b)
+	var logged syncBuffer
+	h := start(t, b, func(l *Link) { l.Log = slog.New(slog.NewTextHandler(&logged, nil)) })
 	restoreClaudeCode(t, h, "agentrq-workspace")
 	interrupt := func(id uint64) {
 		b.send(t, controlFrame(t, wire.OpInterruptSession, wire.InterruptSession{SessionID: id}))
@@ -148,8 +149,17 @@ func TestAnInterruptTypesEsc(t *testing.T) {
 	// A terminal that takes nothing is logged and left.
 	h.tty.breakWrites(io.ErrClosedPipe)
 	interrupt(9)
-	settle()
+	waitFor(t, func() bool { return strings.Contains(logged.String(), "could not interrupt a session") }, "a write that failed was not logged")
 	h.tty.breakWrites(nil)
+
+	// One that reads nothing holds up no other frame.
+	held := make(chan struct{})
+	h.tty.holdWrites(held)
+	interrupt(9)
+	settle()
+	close(held)
+	h.tty.holdWrites(nil)
+	waitFor(t, func() bool { return escapes() == 2 }, "Esc was never typed")
 
 	if _, err := h.tty.outW.Write(switchQuestion(false)); err != nil {
 		t.Fatal(err)
@@ -158,7 +168,8 @@ func TestAnInterruptTypesEsc(t *testing.T) {
 	waitFor(t, func() bool { return pump.Screen.Asking() }, "the question never showed")
 	interrupt(9)
 	settle()
-	if got := escapes(); got != 1 {
+	waitFor(t, func() bool { return strings.Contains(logged.String(), "not interrupting") }, "the question was not seen")
+	if got := escapes(); got != 2 {
 		t.Errorf("Esc typed %d times", got)
 	}
 }

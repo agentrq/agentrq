@@ -120,6 +120,17 @@ func TestAgentStateOf_Fields(t *testing.T) {
 	}
 }
 
+// The workspace's own field says no more than its agent's: nothing of one that
+// is not there.
+func TestFillAgent_SaysNoAnswerOnlyOfAnAgentThatIsThere(t *testing.T) {
+	seen := time.Now()
+	w := entity.Workspace{ID: 7, NoAnswerSince: &seen, NoAnswerSessionID: 9, NoAnswerTaskIDs: []int64{1}}
+	(&WorkspaceServer{}).fillAgent(&w, map[int64]entity.AgentActivity{7: {NoAnswerSince: &seen}}, seen)
+	if w.NoAnswerSince != nil || w.NoAnswerSessionID != 0 || w.NoAnswerTaskIDs != nil || w.Agent.NoAnswerSince != nil {
+		t.Errorf("= %+v, %+v", w, w.Agent)
+	}
+}
+
 // agentConnected was never filled for the supervisor and read false for an
 // agent at work; get now says it and what the agent is doing.
 func TestGetWorkspace_SaysWhatTheAgentIsDoing(t *testing.T) {

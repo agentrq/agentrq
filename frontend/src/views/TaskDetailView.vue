@@ -1715,9 +1715,10 @@ const emit = defineEmits(['shows-question', 'shows-no-answer']);
 watch(agentAsking, (shows) => emit('shows-question', shows), { immediate: true });
 onUnmounted(() => emit('shows-question', false));
 
-// The workspace's agent does not answer, and this is a task of its.
+// An agent of the workspace does not answer, and this is a task of that agent's:
+// its buttons stop it.
 const noAnswerSince = computed(() => (task.value?.status === 'ongoing' && task.value?.assignee === 'agent'
-  && !readOnly.value && workspace.value?.agentConnected
+  && !readOnly.value && workspace.value?.agentConnected && workspace.value.noAnswerTaskIds?.includes(task.value.id)
   ? workspace.value.noAnswerSince : null));
 watch(noAnswerSince, (since) => emit('shows-no-answer', Boolean(since)), { immediate: true });
 onUnmounted(() => emit('shows-no-answer', false));

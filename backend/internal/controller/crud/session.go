@@ -165,7 +165,7 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 				if s.Asking && s.MachineID == req.MachineID && machinerules.SessionTerminal(req.Status) {
 					waiting, waitingUser = s.WorkspaceID, uid
 				}
-				if s.QuietSince != nil && machinerules.SessionTerminal(req.Status) {
+				if s.QuietSince != nil && s.MachineID == req.MachineID && machinerules.SessionTerminal(req.Status) {
 					quiet = s.WorkspaceID
 				}
 				if s.RestartAt == nil {

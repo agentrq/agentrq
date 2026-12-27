@@ -98,7 +98,7 @@ async function mount(asking, onShows, more = {}) {
   app.use(pinia)
   setActivePinia(pinia)
   const store = useWorkspaceStore()
-  store.workspaces = [{ ...WORKSPACE, agentAsking: asking, noAnswerSince: more.noAnswerSince, noAnswerSessionId: 'sess9' }]
+  store.workspaces = [{ ...WORKSPACE, agentAsking: asking, noAnswerSince: more.noAnswerSince, noAnswerSessionId: 'sess9', noAnswerTaskIds: more.noAnswerTaskIds ?? ['t1'] }]
   app.component('RouterLink', {
     props: ['to'],
     setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()),
@@ -189,6 +189,17 @@ describe('a task whose agent does not answer', () => {
     expect(banner(el)).toBeNull()
     expect(told).toHaveBeenLastCalledWith(false)
     mounted.pop().unmount()
+    expect(told).toHaveBeenLastCalledWith(false)
+  })
+
+  it('offers nothing in a task of another agent', async () => {
+    const told = vi.fn()
+    const { el } = await mount(false, undefined, {
+      noAnswerSince: new Date(Date.now() - 11 * 60_000).toISOString(),
+      noAnswerTaskIds: ['t2'],
+      onShowsNoAnswer: told,
+    })
+    expect(banner(el)).toBeNull()
     expect(told).toHaveBeenLastCalledWith(false)
   })
 })

@@ -32,6 +32,7 @@ vi.mock('../src/components/DeleteModal.vue', async () => {
 })
 
 import NoAnswer from '../src/components/NoAnswer.vue'
+import { forgetPersonState } from '../src/utils/personState'
 
 const session = { id: 's1', workspaceId: 'w1', machineId: 'm1', kind: 'claude-code' }
 let app
@@ -166,6 +167,43 @@ describe('NoAnswer', () => {
     await flush()
     expect(at('confirm')).toBeNull()
     expect(api.killSession).not.toHaveBeenCalled()
+  })
+
+  it('names the agent it is about to stop', async () => {
+    await mount({ since })
+    await press('no-answer-stop')
+    expect(at('confirm').textContent).toContain('Claude Code stops now.')
+    await press('confirm-no')
+    props.sessionId = 's9'
+    await flush()
+    await press('no-answer-stop')
+    expect(at('confirm').textContent).toContain('The agent stops now.')
+  })
+
+  it.each([
+    ['while it counts down', 3_000],
+    ['as it is about to start', 9_500],
+  ])('starts nothing once somebody signed out %s', async (_, after) => {
+    await mount({ since })
+    await press('no-answer-restart')
+    await press('confirm-yes')
+    await vi.advanceTimersByTimeAsync(after)
+    forgetPersonState()
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(api.launchAgent).not.toHaveBeenCalled()
+    expect(toasts.notifyError).not.toHaveBeenCalled()
+  })
+
+  it('says nothing of a start that failed for the person who left', async () => {
+    let fail
+    api.killSession.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    await mount({ since })
+    await press('no-answer-restart')
+    await press('confirm-yes')
+    forgetPersonState()
+    fail(new Error('signed out'))
+    await flush()
+    expect(toasts.notifyError).not.toHaveBeenCalled()
   })
 
   it('says when it could not be started again', async () => {

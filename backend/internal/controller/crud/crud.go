@@ -141,6 +141,7 @@ type (
 		Efforts(ctx context.Context, ids []int64) (map[int64]string, error)
 		RegisterMode(ctx context.Context, name string) int64
 		Modes(ctx context.Context, ids []int64) (map[int64]string, error)
+		AgentID(name string) int64
 	}
 
 	Controller interface {

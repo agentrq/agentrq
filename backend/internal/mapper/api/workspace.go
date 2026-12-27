@@ -128,6 +128,7 @@ func fromEntityAgentStateToView(p *entity.AgentState) *view.AgentState {
 		Model:          p.Model,
 		TaskID:         p.TaskID,
 		LastActivityAt: p.LastActivityAt,
+		NoAnswerSince:  p.NoAnswerSince,
 	}
 }
 
@@ -275,6 +276,9 @@ func fromEntityWorkspaceToView(p entity.Workspace, mcpURL string) view.Workspace
 	}
 	if p.NoAnswerSessionID != 0 {
 		v.NoAnswerSessionID = monoflake.ID(p.NoAnswerSessionID).String()
+	}
+	for _, id := range p.NoAnswerTaskIDs {
+		v.NoAnswerTaskIDs = append(v.NoAnswerTaskIDs, monoflake.ID(id).String())
 	}
 	if p.ForkOf != nil {
 		v.ForkOf = &view.WorkspaceRef{ID: monoflake.ID(p.ForkOf.ID).String(), Name: p.ForkOf.Name}

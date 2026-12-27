@@ -783,6 +783,8 @@ type (
 		// QuietSince is since when the daemon's heartbeat has said the turn on
 		// screen shows no sign of life; nil while it does.
 		QuietSince *time.Time
+		// HeardAt is when a heartbeat last said anything of this session.
+		HeardAt *time.Time
 		// What the daemon's heartbeat last said of the terminal: when it last
 		// printed, and whether a usage-limit notice is on it, until when.
 		LastOutputAt  *time.Time
@@ -819,6 +821,7 @@ type (
 		UsageResetsAt *time.Time
 		Quiet         bool
 		At            time.Time // when the server heard it
+		Anew          bool      // a quiet turn is counted from At
 	}
 
 	// User represents a human user

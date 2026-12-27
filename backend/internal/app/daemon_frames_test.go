@@ -1120,7 +1120,7 @@ func TestTheEndOfAQuietSessionIsToldToItsWorkspace(t *testing.T) {
 func TestAHeartbeatTellsWhetherAnAgentAnswers(t *testing.T) {
 	since := time.Now().Add(-time.Hour)
 	var sent []announced
-	rec := &recordedState{noAnswer: []entity.NoAnswer{{WorkspaceID: "w7", SessionID: "s9", Since: &since}, {WorkspaceID: "w8"}}}
+	rec := &recordedState{noAnswer: []entity.NoAnswer{{WorkspaceID: "w7", SessionID: "s9", Since: &since, TaskIDs: []string{"t1"}}, {WorkspaceID: "w8"}}}
 	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent), nil, nil)
 	f, err := wire.ControlFrame(wire.Control{Op: wire.OpHeartbeat, Body: mustMarshal(t, wire.Heartbeat{
 		Activity: []wire.SessionActivity{{SessionID: 9, Quiet: true}},
@@ -1141,7 +1141,7 @@ func TestAHeartbeatTellsWhetherAnAgentAnswers(t *testing.T) {
 			told = append(told, a.evt.Payload.(map[string]any))
 		}
 	}
-	if len(told) != 2 || told[0]["workspaceId"] != "w7" || told[0]["noAnswerSessionId"] != "s9" || told[0]["noAnswerSince"] != &since || told[1]["noAnswerSince"] != (*time.Time)(nil) {
+	if len(told) != 2 || told[0]["workspaceId"] != "w7" || told[0]["noAnswerSessionId"] != "s9" || told[0]["noAnswerSince"] != &since || !slices.Equal(told[0]["noAnswerTaskIds"].([]string), []string{"t1"}) || told[1]["noAnswerSince"] != (*time.Time)(nil) {
 		t.Errorf("told %+v", told)
 	}
 }

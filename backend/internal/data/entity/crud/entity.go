@@ -67,8 +67,10 @@ type (
 		// NoAnswerSince is since when its agent has shown no sign of life,
 		// nil while it answers or waits for a person.
 		NoAnswerSince *time.Time
-		// NoAnswerSessionID is that agent's session, set with NoAnswerSince.
+		// NoAnswerSessionID is that agent's session, and NoAnswerTaskIDs the
+		// ongoing tasks it is on, set with NoAnswerSince.
 		NoAnswerSessionID int64
+		NoAnswerTaskIDs   []int64
 		// Agent is what the workspace's agent is doing, filled only for the
 		// supervisor.
 		Agent                 *AgentState
@@ -3329,13 +3331,17 @@ type (
 	}
 	// AgentTurn is what decides whether a live session's agent answers.
 	AgentTurn struct {
-		SessionID    int64
-		UserID       int64
-		WorkspaceID  int64
+		SessionID   int64
+		UserID      int64
+		WorkspaceID int64
+		// Agent is the agent it runs, as a task names it (SessionAgent).
+		Agent        string
 		Asking       bool
 		UsageLimited bool
-		// QuietSince is since when its turn has shown no sign of life.
+		// QuietSince is since when its turn has shown no sign of life, and
+		// HeardAt when a heartbeat last said anything of it.
 		QuietSince *time.Time
+		HeardAt    *time.Time
 	}
 	// NoAnswer is since when a workspace's agent has shown no sign of life,
 	// nil once it has or where nothing is to be said.
@@ -3343,6 +3349,8 @@ type (
 		WorkspaceID string
 		SessionID   string
 		Since       *time.Time
+		// TaskIDs are the ongoing tasks that agent is on.
+		TaskIDs []string
 	}
 	SessionActivity struct {
 		SessionID     int64
@@ -3353,6 +3361,8 @@ type (
 		// heartbeat, and At when that was heard.
 		Quiet bool
 		At    time.Time
+		// Anew counts a quiet turn from At: nothing was heard just before.
+		Anew bool
 	}
 
 	// ListAgentActivityRequest asks what is known of every agent of a user's

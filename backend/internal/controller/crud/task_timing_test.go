@@ -23,6 +23,8 @@ type stubAgentNamer struct {
 	agentIDs, modelIDs []int64
 }
 
+func (f *stubAgentNamer) AgentID(string) int64 { return 0 }
+
 func (f *stubAgentNamer) Names(_ context.Context, agentIDs, modelIDs []int64) (map[int64]string, map[int64]string, error) {
 	f.agentIDs, f.modelIDs = agentIDs, modelIDs
 	return f.agents, f.models, f.err

@@ -84,7 +84,8 @@ const confirming = ref('stop')
 // The dialog asks about one agent: another one, or none, closes it.
 watch(() => [props.sessionId, !props.since], () => { confirmOpen.value = false })
 const copy = computed(() => {
-  const said = sessionConfirm(confirming.value, 'The agent')
+  // Named: a workspace may run several.
+  const said = sessionConfirm(confirming.value, session.value?.kind === 'claude-code' ? 'Claude Code' : 'The agent')
   if (confirming.value !== 'restart') return said
   return {
     ...said,
