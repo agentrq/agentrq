@@ -727,7 +727,10 @@ func (s *Supervisor) kill(id uint64, grace time.Duration) error {
 	}
 
 	sess.mu.Lock()
-	if sess.state.Terminal() {
+	// One still being spawned is not gone, though an earlier stop has marked it:
+	// its program may yet appear, and stay.
+	spawningStill := sess.spawning && sess.tty == nil && !closed(sess.settled)
+	if sess.state.Terminal() && !spawningStill {
 		sess.mu.Unlock()
 		return nil // already gone; killing it again is not an error
 	}
@@ -776,6 +779,16 @@ func (s *Supervisor) kill(id uint64, grace time.Duration) error {
 	_ = tty.Terminate(true)
 	_ = tty.Close()
 	return nil
+}
+
+// closed reports whether c is.
+func closed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
 }
 
 func (sess *Session) endsWithin(d time.Duration) bool {

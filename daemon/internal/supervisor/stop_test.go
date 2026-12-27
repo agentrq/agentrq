@@ -189,3 +189,30 @@ func TestShutdownAndHandOverSayWhichWouldNotStop(t *testing.T) {
 		t.Errorf("Running = %v, want it listed once", got)
 	}
 }
+
+// A second stop while the program is still being spawned waits for it too: the
+// first has marked the session killed, and the program may yet stay.
+func TestASecondStopWhileSpawningIsNotAnsweredForAProgramThatStays(t *testing.T) {
+	tty := newFakePTY()
+	tty.refused = syscall.EACCES
+	var s *Supervisor
+	first, second := make(chan error, 1), make(chan error, 1)
+	s = New(func(context.Context, pty.Spec) (pty.Session, error) {
+		go func() { first <- s.Kill(1) }()
+		sess, _ := s.Get(1)
+		for state, _, _ := sess.State(); state != StateKilled; state, _, _ = sess.State() {
+			time.Sleep(time.Millisecond)
+		}
+		go func() { second <- s.Kill(1) }()
+		time.Sleep(20 * time.Millisecond)
+		return tty, nil
+	}, 4, 4)
+	s.killGrace = 200 * time.Millisecond
+	if _, err := s.Start(t.Context(), "", Request{ID: 1, Kind: KindClaudeCode, Dir: t.TempDir(),
+		Params: Params{Workspace: "w", ServerName: "agentrq-w"}, MCPURL: "https://mcp.example.com/?token=t"}); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := <-first, <-second; !errors.Is(a, ErrStillRunning) || !errors.Is(b, ErrStillRunning) {
+		t.Errorf("first = %v, second = %v, want both told it still runs", a, b)
+	}
+}
