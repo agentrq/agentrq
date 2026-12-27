@@ -45,6 +45,9 @@ func pendingCardCases(now time.Time) []struct {
 		{"a question with a message written after it", "ongoing", true, []string{question(now.Add(time.Hour)), ``}},
 		{"a question from before deadlines were kept", "ongoing", true, []string{`{"type":"elicitation_request","status":"pending"}`}},
 		{"a question past its deadline", "ongoing", false, []string{question(now.Add(-time.Minute))}},
+		{"a question whose deadline is no time", "ongoing", true, []string{`{"type":"elicitation_request","status":"pending","expiresAt":"soon"}`}},
+		{"an old question whose deadline is no time", "ongoing", false, []string{askedLongAgo + `{"type":"elicitation_request","status":"pending","expiresAt":"soon"}`}},
+		{"an old question whose deadline is in another shape", "ongoing", false, []string{askedLongAgo + `{"type":"elicitation_request","status":"pending","expiresAt":"2099-01-01T00:00:00+01:00"}`}},
 		{"an old question from before deadlines were kept", "ongoing", false, []string{askedLongAgo + `{"type":"elicitation_request","status":"pending"}`}},
 		{"an answered approval", "ongoing", false, []string{`{"type":"permission_request","status":"allow"}`, ``}},
 		{"an answered question", "ongoing", false, []string{`{"type":"elicitation_request","status":"accept"}`}},
@@ -168,6 +171,79 @@ func TestPendingCards(t *testing.T) {
 					}
 				}
 			})
+		})
+	}
+}
+
+// A question with no deadline is judged by when it was asked, an instant:
+// SQLite holds it as text with its writer's offset, whatever zone reads it.
+func TestPendingCardsAreJudgedAsInstants(t *testing.T) {
+	ctx := context.Background()
+	zones := []*time.Location{time.UTC, time.FixedZone("east", 9*3600), time.FixedZone("west", -5*3600)}
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			repo := New(&mockDB{db: d.db}).(*repository)
+			now := time.Now().Truncate(time.Second)
+			var waiting []int64
+			id := int64(0)
+			for _, zone := range zones {
+				for _, age := range []time.Duration{card.MaxWait / 2, card.MaxWait + 40*time.Minute} {
+					id++
+					if _, err := repo.CreateTask(ctx, model.Task{ID: id, CreatedAt: now, UpdatedAt: now, WorkspaceID: arWorkspaceID, UserID: arUserID, Status: "ongoing"}); err != nil {
+						t.Fatal(err)
+					}
+					m := model.Message{ID: 100 + id, CreatedAt: now.Add(-age).In(zone), TaskID: id, UserID: arUserID, Sender: "agent",
+						Metadata: datatypes.JSON(`{"type":"elicitation_request","status":"pending"}`)}
+					if err := repo.CreateMessage(ctx, m); err != nil {
+						t.Fatal(err)
+					}
+					if age < card.MaxWait {
+						waiting = append(waiting, id)
+					}
+				}
+			}
+			for _, zone := range zones {
+				tasks, err := repo.ListTasks(ctx, TaskFilter{Filter: "pending_approval", AsOf: now.In(zone)}, arUserID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := sortedTaskIDs(tasks); !slices.Equal(got, waiting) {
+					t.Errorf("read in %s: listed %v, want %v", zone, got, waiting)
+				}
+			}
+		})
+	}
+}
+
+// A list carries the card that put a task on it, even when the question's
+// deadline passes while the list is read.
+func TestAListKeepsTheCardItChoseATaskBy(t *testing.T) {
+	ctx := context.Background()
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			repo := New(&mockDB{db: d.db}).(*repository)
+			now := time.Now()
+			if _, err := repo.CreateTask(ctx, model.Task{ID: 1, CreatedAt: now, UpdatedAt: now, WorkspaceID: arWorkspaceID, UserID: arUserID, Status: "ongoing"}); err != nil {
+				t.Fatal(err)
+			}
+			deadline := now.Add(2 * time.Second).UTC().Truncate(time.Second)
+			for i, metadata := range []string{fmt.Sprintf(`{"type":"elicitation_request","status":"pending","expiresAt":%q}`, deadline.Format(card.DeadlineLayout)), `{}`} {
+				if err := repo.CreateMessage(ctx, model.Message{ID: int64(10 + i), CreatedAt: now, TaskID: 1, UserID: arUserID, Sender: "agent", Metadata: datatypes.JSON(metadata)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := d.db.Callback().Query().After("gorm:query").Register("test:slow", func(tx *gorm.DB) {
+				if tx.Statement.Table == "tasks" {
+					time.Sleep(time.Until(deadline.Add(100 * time.Millisecond)))
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = d.db.Callback().Query().Remove("test:slow") })
+			tasks, err := repo.ListTasks(ctx, TaskFilter{Filter: "pending_approval", PreloadMessages: true}, arUserID)
+			if err != nil || len(tasks) != 1 || len(tasks[0].Messages) != 2 {
+				t.Fatalf("tasks = %v, %v; want the task with its card and its newest message", tasks, err)
+			}
 		})
 	}
 }

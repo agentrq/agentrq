@@ -708,7 +708,9 @@ func (s *WorkspaceServer) handleListTasks(ctx context.Context, req *mcp.CallTool
 		limit = 50
 	}
 
+	asOf := time.Now()
 	res, err := s.crud.ListTasks(ctx, entity.ListTasksRequest{
+		AsOf:                 asOf,
 		UserID:               userID,
 		WorkspaceID:          parseID(args.WorkspaceID),
 		Search:               args.Filter,
@@ -724,7 +726,7 @@ func (s *WorkspaceServer) handleListTasks(ctx context.Context, req *mcp.CallTool
 		return errorResponse(err), nil, nil
 	}
 
-	return taskList(args.IncludeBody, res), nil, nil
+	return taskList(args.IncludeBody, res, asOf), nil, nil
 }
 
 func (s *WorkspaceServer) handleListAllTasks(ctx context.Context, req *mcp.CallToolRequest, args ListAllTasksParams) (*mcp.CallToolResult, any, error) {
@@ -744,7 +746,9 @@ func (s *WorkspaceServer) handleListAllTasks(ctx context.Context, req *mcp.CallT
 		limit = 50
 	}
 
+	asOf := time.Now()
 	res, err := s.crud.ListTasks(ctx, entity.ListTasksRequest{
+		AsOf:                 asOf,
 		UserID:               userID,
 		Search:               args.Filter,
 		CreatedByWorkspaceID: parseID(args.CreatedByWorkspaceID),
@@ -760,7 +764,7 @@ func (s *WorkspaceServer) handleListAllTasks(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 
-	return taskList(args.IncludeBody, res), nil, nil
+	return taskList(args.IncludeBody, res, asOf), nil, nil
 }
 
 func (s *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallToolRequest, args CreateTaskParams) (*mcp.CallToolResult, any, error) {
@@ -817,7 +821,7 @@ func (s *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolRe
 	if !args.IncludeToolCalls {
 		res.Task.ToolCalls = nil
 	}
-	state := replyState(res.Task)
+	state := replyState(res.Task, time.Now())
 	res.Task.Messages = withoutCards(messagesAfter(res.Task.Messages, since))
 
 	return textResponse(string(apiMapper.FromGetTaskResponseEntityToMCPResponse(res, state))), nil, nil

@@ -23,14 +23,19 @@ const (
 // once this has passed.
 const MaxWait = time.Hour
 
+// DeadlineLayout is how the server writes a question's expiresAt, in UTC. A
+// value of any other shape counts as none, here and in the repository's SQL,
+// which compares it as text.
+const DeadlineLayout = "2006-01-02T15:04:05Z"
+
 // Open reports whether a task in status can still wait for anybody.
 func Open(status string) bool { return status != "completed" && status != "rejected" }
 
 // Deadline is when the question with metadata meta, asked at askedAt, stops
 // taking an answer.
 func Deadline(meta map[string]any, askedAt time.Time) time.Time {
-	if s, ok := meta["expiresAt"].(string); ok {
-		if at, err := time.Parse(time.RFC3339, s); err == nil {
+	if s, ok := meta["expiresAt"].(string); ok && len(s) == len(DeadlineLayout) {
+		if at, err := time.Parse(DeadlineLayout, s); err == nil {
 			return at
 		}
 	}

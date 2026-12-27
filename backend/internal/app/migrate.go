@@ -45,6 +45,18 @@ func withMigrationLock(db *gorm.DB, migrate func(conn *gorm.DB) error) error {
 	})
 }
 
+// migrateDatabase brings the database up to date: its schema, one instance at
+// a time, and then what is built beside the servers still answering.
+func migrateDatabase(db *gorm.DB) error {
+	if err := withMigrationLock(db, migrateSchema); err != nil {
+		return err
+	}
+	if err := base.MakePendingIndex(db); err != nil {
+		return fmt.Errorf("index the pending messages: %w", err)
+	}
+	return nil
+}
+
 // migrateSchema brings the schema up to date with the models.
 func migrateSchema(conn *gorm.DB) error {
 	// Drop old single-column unique index on push_subscriptions.endpoint — replaced
@@ -118,9 +130,6 @@ func migrateSchema(conn *gorm.DB) error {
 	}
 	if err := accounts.RecordRoot(conn); err != nil {
 		return fmt.Errorf("record the root account: %w", err)
-	}
-	if err := base.MakePendingIndex(conn); err != nil {
-		return fmt.Errorf("index the pending messages: %w", err)
 	}
 	if err := base.RefuseOrphanMessages(conn); err != nil {
 		return fmt.Errorf("guard the messages table: %w", err)

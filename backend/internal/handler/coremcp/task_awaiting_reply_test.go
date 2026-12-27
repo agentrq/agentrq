@@ -68,7 +68,7 @@ func TestReplyState(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := replyState(entity.Task{Status: cmp.Or(c.status, "ongoing"), Messages: c.msgs})
+			got := replyState(entity.Task{Status: cmp.Or(c.status, "ongoing"), Messages: c.msgs}, time.Now())
 			if got.AwaitingReply != c.awaiting {
 				t.Errorf("awaitingReply = %v, want %v", got.AwaitingReply, c.awaiting)
 			}

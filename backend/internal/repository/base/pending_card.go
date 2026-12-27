@@ -5,6 +5,7 @@
 package base
 
 import (
+	"context"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/card"
@@ -18,11 +19,15 @@ import (
 // database reads the pending messages only, not every message.
 const (
 	pgPendingCard = pgPendingRequest + " AND (metadata->>'type' = 'permission_request'" +
-		" OR (metadata->>'type' = 'elicitation_request' AND (metadata->>'expiresAt' > ?" +
-		" OR (metadata->>'expiresAt' IS NULL AND created_at > ?))))"
+		" OR (metadata->>'type' = 'elicitation_request' AND CASE" +
+		" WHEN metadata->>'expiresAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'" +
+		" THEN metadata->>'expiresAt' > ? ELSE created_at > ? END))"
+	// SQLite holds a time as text with its own zone's offset: julianday reads
+	// the instant.
 	sqlitePendingCard = sqlitePendingRequest + " AND (json_extract(metadata, '$.type') = 'permission_request'" +
-		" OR (json_extract(metadata, '$.type') = 'elicitation_request' AND (json_extract(metadata, '$.expiresAt') > ?" +
-		" OR (json_extract(metadata, '$.expiresAt') IS NULL AND created_at > ?))))"
+		" OR (json_extract(metadata, '$.type') = 'elicitation_request' AND CASE" +
+		" WHEN json_extract(metadata, '$.expiresAt') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'" +
+		" THEN json_extract(metadata, '$.expiresAt') > ? ELSE julianday(created_at) > julianday(?) END))"
 
 	// The tasks holding such a card; whether one is still open is for the
 	// statement around it to ask.
@@ -34,19 +39,25 @@ const (
 	sqliteLastOrPendingCard = "id = (SELECT MAX(id) FROM messages m2 WHERE m2.task_id = messages.task_id) OR (" + sqlitePendingCard + ")"
 
 	pendingIndex             = "idx_messages_pending"
-	createPendingIndex       = "CREATE INDEX IF NOT EXISTS " + pendingIndex + " ON messages (task_id) WHERE "
-	pgCreatePendingIndex     = createPendingIndex + pgPendingRequest
-	sqliteCreatePendingIndex = createPendingIndex + sqlitePendingRequest
+	sqliteCreatePendingIndex = "CREATE INDEX IF NOT EXISTS " + pendingIndex + " ON messages (task_id) WHERE " + sqlitePendingRequest
+	// CONCURRENTLY: a server still answering beside this one goes on writing
+	// messages while the index is built.
+	pgCreatePendingIndex = "CREATE INDEX CONCURRENTLY " + pendingIndex + " ON messages (task_id) WHERE " + pgPendingRequest
+	pgDropPendingIndex   = "DROP INDEX CONCURRENTLY IF EXISTS " + pendingIndex
+	pgPendingIndexValid  = "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(?)"
+
+	// pendingIndexLockKey is held by the instance building the index.
+	pendingIndexLockKey = int64(0x6167727170656e64)
 )
 
 // pendingCardArgs are the values of a pending card's condition at now.
 func pendingCardArgs(now time.Time) []any {
-	return []any{now.UTC().Format(time.RFC3339), now.Add(-card.MaxWait)}
+	return []any{now.UTC().Format(card.DeadlineLayout), now.Add(-card.MaxWait)}
 }
 
-// tasksWithPendingCard keeps the tasks holding a card that waits.
-func tasksWithPendingCard(q *gorm.DB) *gorm.DB {
-	return q.Where(tasksWithPendingCardClause(q), pendingCardArgs(time.Now())...)
+// tasksWithPendingCard keeps the tasks holding a card that waits at now.
+func tasksWithPendingCard(q *gorm.DB, now time.Time) *gorm.DB {
+	return q.Where(tasksWithPendingCardClause(q), pendingCardArgs(now)...)
 }
 
 func tasksWithPendingCardClause(db *gorm.DB) string {
@@ -67,14 +78,43 @@ func lastOrPendingCardClause(db *gorm.DB) string {
 
 // MakePendingIndex indexes the pending messages by task: the cards waiting
 // are a handful of all messages. It is made here because a model's tag cannot
-// word the condition for each database.
+// word the condition for each database. It runs outside the migration lock:
+// Postgres builds it once every older statement has ended, and one of those
+// may be another instance waiting for that lock.
 func MakePendingIndex(db *gorm.DB) error {
+	if db.Dialector.Name() == "postgres" {
+		return makePendingIndexOnline(db)
+	}
 	// A start with nothing to change runs no statement on the table.
 	if db.Migrator().HasIndex(&model.Message{}, pendingIndex) {
 		return nil
 	}
-	if db.Dialector.Name() == "postgres" {
-		return db.Exec(pgCreatePendingIndex).Error
-	}
 	return db.Exec(sqliteCreatePendingIndex).Error
+}
+
+// makePendingIndexOnline builds the index from one instance at a time; the
+// others start without waiting for it. An interrupted build leaves an invalid
+// index, which answers no query and is made again.
+func makePendingIndexOnline(db *gorm.DB) error {
+	return db.Connection(func(pinned *gorm.DB) error {
+		conn := pinned.Session(&gorm.Session{NewDB: true})
+		var mine bool
+		if err := conn.Raw("SELECT pg_try_advisory_lock(?)", pendingIndexLockKey).Scan(&mine).Error; err != nil || !mine {
+			return err
+		}
+		defer conn.WithContext(context.WithoutCancel(conn.Statement.Context)).Exec("SELECT pg_advisory_unlock(?)", pendingIndexLockKey)
+		var valid []bool
+		if err := conn.Raw(pgPendingIndexValid, pendingIndex).Scan(&valid).Error; err != nil {
+			return err
+		}
+		if len(valid) > 0 {
+			if valid[0] {
+				return nil
+			}
+			if err := conn.Exec(pgDropPendingIndex).Error; err != nil {
+				return err
+			}
+		}
+		return conn.Exec(pgCreatePendingIndex).Error
+	})
 }

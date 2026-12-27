@@ -5,6 +5,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -646,7 +648,128 @@ func TestAStartThatCannotIndexThePendingMessagesSaysSo(t *testing.T) {
 	if err := db.Exec("CREATE TABLE idx_messages_pending (id INTEGER)").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := migrateSchema(db); err == nil || !strings.HasPrefix(err.Error(), "index the pending messages: ") {
+	if err := migrateDatabase(db); err == nil || !strings.HasPrefix(err.Error(), "index the pending messages: ") {
 		t.Fatalf("migrate = %v, want the index's error", err)
+	}
+}
+
+// pendingIndexIsValid is whether Postgres answers queries from the index of the
+// pending messages; false too while it is there but half built.
+func pendingIndexIsValid(t *testing.T, db *gorm.DB) (there, valid bool) {
+	t.Helper()
+	var found []bool
+	if err := db.Raw("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('idx_messages_pending')").Scan(&found).Error; err != nil {
+		t.Fatal(err)
+	}
+	return len(found) == 1, len(found) == 1 && found[0]
+}
+
+// writingBesideTheBuild starts the index's build while a message is being
+// written, and returns once the build waits for that write.
+func writingBesideTheBuild(t *testing.T, ctx context.Context, db, other *gorm.DB) (writer *gorm.DB, built chan error) {
+	t.Helper()
+	if err := migrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Task{ID: 1, Status: "ongoing"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	writer = other.Begin()
+	t.Cleanup(func() { writer.Rollback() })
+	if err := writer.Create(&model.Message{ID: 1, TaskID: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	built = make(chan error, 1)
+	go func() { built <- base.MakePendingIndex(db.WithContext(ctx)) }()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var waiting int64
+		if err := other.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'CREATE INDEX%' AND wait_event_type = 'Lock'").Scan(&waiting).Error; err != nil {
+			t.Fatal(err)
+		}
+		if waiting == 1 {
+			return writer, built
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the build never waited for the write")
+		}
+	}
+}
+
+// An older server beside the one that starts goes on writing messages while
+// the index is built, and a third one starting does not wait for it.
+func TestMessagesAreWrittenWhileThePendingIndexIsBuilt(t *testing.T) {
+	dsn := freshPostgres(t)
+	db, other := openPostgres(t, dsn), openPostgres(t, dsn)
+	writer, built := writingBesideTheBuild(t, context.Background(), db, other)
+	if err := other.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL lock_timeout = '2s'").Error; err != nil {
+			return err
+		}
+		return tx.Create(&model.Message{ID: 2, TaskID: 1}).Error
+	}); err != nil {
+		t.Fatalf("a message written during the build: %v", err)
+	}
+	if err := base.MakePendingIndex(other); err != nil {
+		t.Fatalf("a second start during the build: %v", err)
+	}
+	if err := writer.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-built; err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if _, valid := pendingIndexIsValid(t, db); !valid {
+		t.Fatal("the index is not valid")
+	}
+}
+
+// A build cut off leaves an invalid index, which the next start makes again;
+// a start that cannot says so.
+func TestAnInterruptedPendingIndexIsMadeAgain(t *testing.T) {
+	dsn := freshPostgres(t)
+	db, other := openPostgres(t, dsn), openPostgres(t, dsn)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	writer, built := writingBesideTheBuild(t, ctx, db, other)
+	stop()
+	if err := <-built; err == nil {
+		t.Fatal("a build cut off reported no error")
+	}
+	if err := writer.Rollback().Error; err != nil {
+		t.Fatal(err)
+	}
+	if there, valid := pendingIndexIsValid(t, db); !there || valid {
+		t.Fatalf("after a build cut off: there %v, valid %v; want an invalid index", there, valid)
+	}
+
+	broken := errors.New("refused")
+	var fails string
+	refuse := func(tx *gorm.DB) {
+		if fails != "" && strings.HasPrefix(tx.Statement.SQL.String(), fails) {
+			_ = tx.AddError(broken)
+		}
+	}
+	for _, err := range []error{
+		db.Callback().Raw().Before("gorm:raw").Register("test:refuse", refuse),
+		db.Callback().Row().Before("gorm:row").Register("test:refuse", refuse),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, statement := range []string{"SELECT pg_try_advisory_lock", "SELECT indisvalid", "DROP INDEX"} {
+		fails = statement
+		if err := base.MakePendingIndex(db); !errors.Is(err, broken) {
+			t.Errorf("%s refused: %v", statement, err)
+		}
+	}
+	fails = ""
+	for start := range 2 {
+		if err := base.MakePendingIndex(db); err != nil {
+			t.Fatalf("start %d after it: %v", start+1, err)
+		}
+		if _, valid := pendingIndexIsValid(t, db); !valid {
+			t.Fatalf("start %d after it: the index is not valid", start+1)
+		}
 	}
 }

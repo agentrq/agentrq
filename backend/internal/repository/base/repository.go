@@ -1528,6 +1528,9 @@ type TaskFilter struct {
 	// them; PreloadReplyMessages loads only the messages that rule reads.
 	AwaitingReply        bool
 	PreloadReplyMessages bool
+	// AsOf is when the question's deadlines are judged, for the filters and
+	// the cards a list carries alike; zero is now.
+	AsOf time.Time
 }
 
 func (r *repository) ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error) {
@@ -1572,11 +1575,18 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 		q = q.Where(`(LOWER(title) LIKE ? ESCAPE '\' OR LOWER(body) LIKE ? ESCAPE '\')`, pattern, pattern)
 	}
 
+	// One cutoff, or a question could expire between choosing its task and
+	// loading its card.
+	asOf := req.AsOf
+	if asOf.IsZero() {
+		asOf = time.Now()
+	}
+
 	if req.Filter == "pending_approval" {
-		q = tasksWithPendingCard(q.Where("status NOT IN ?", finishedStatuses))
+		q = tasksWithPendingCard(q.Where("status NOT IN ?", finishedStatuses), asOf)
 	}
 	if req.AwaitingReply {
-		q = q.Where(awaitingReplyClause(r.conn(ctx)), append(pendingCardArgs(time.Now()), endsWithQuestionMark)...)
+		q = q.Where(awaitingReplyClause(r.conn(ctx)), append(pendingCardArgs(asOf), endsWithQuestionMark)...)
 	}
 
 	orderBy := "created_at desc"
@@ -1631,7 +1641,7 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 	}
 
 	if req.PreloadMessages && len(tasks) > 0 {
-		args := pendingCardArgs(time.Now())
+		args := pendingCardArgs(asOf)
 
 		taskIDs := make([]int64, len(tasks))
 		taskMap := make(map[int64]*model.Task, len(tasks))
@@ -3266,7 +3276,7 @@ func (r *repository) taskCountsByCategory(ctx context.Context, userID, workspace
 
 	// Pending (Action Required)
 	var pending []statusCount
-	if err := tasksWithPendingCard(scope().Where("status NOT IN ?", finishedStatuses)).
+	if err := tasksWithPendingCard(scope().Where("status NOT IN ?", finishedStatuses), time.Now()).
 		Select("workspace_id, count(*) as count").
 		Group("workspace_id").
 		Scan(&pending).Error; err != nil {

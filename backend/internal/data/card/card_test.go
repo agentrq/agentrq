@@ -28,7 +28,10 @@ func TestWaits(t *testing.T) {
 		{"an answered question", map[string]any{"type": Elicitation, "status": "accept"}, now, false},
 		{"a question with no deadline kept, asked lately", map[string]any{"type": Elicitation, "status": "pending"}, now.Add(-MaxWait + time.Second), true},
 		{"a question with no deadline kept, asked long ago", map[string]any{"type": Elicitation, "status": "pending"}, now.Add(-MaxWait), false},
-		{"a deadline that is no time", question("soon"), now, true},
+		{"a deadline that is no time, asked lately", question("soon"), now, true},
+		{"a deadline that is no time, asked long ago", question("soon"), now.Add(-MaxWait), false},
+		{"a deadline not as the server writes it", question(now.Add(time.Hour).In(time.FixedZone("east", 3600)).Format(time.RFC3339)), now.Add(-MaxWait), false},
+		{"a deadline with a fraction of a second", question("2099-01-01T00:00:00.5Z"), now.Add(-MaxWait), false},
 		{"something pending that is no card", map[string]any{"status": "pending"}, now, false},
 		{"no metadata", nil, now, false},
 	} {

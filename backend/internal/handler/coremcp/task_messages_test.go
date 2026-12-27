@@ -331,7 +331,7 @@ func TestTaskMessages_ACardQuestionIsInTheThread(t *testing.T) {
 	if want := []string{"Release it.", "Release v1.2 from main?"}; !slices.Equal(texts(got.Messages), want) {
 		t.Errorf("messages = %q, want %q", texts(got.Messages), want)
 	}
-	if state := replyState(task); !state.AwaitingReply || state.LastMessageBy != "agent" {
+	if state := replyState(task, time.Now()); !state.AwaitingReply || state.LastMessageBy != "agent" {
 		t.Errorf("state = %+v, want awaiting the human's answer", state)
 	}
 }
