@@ -125,6 +125,8 @@ type (
 		AddOnRoutes []AddOnRoutes
 		// AddOnAdminRoutes are those for their admin pages.
 		AddOnAdminRoutes []AddOnRoutes
+		// AddOnPublicRoutes are those that need no sign-in.
+		AddOnPublicRoutes []AddOnRoutes
 		// Closed are the closed accounts; nil, without an add-on that closes
 		// any.
 		Closed ClosedAccounts
@@ -291,6 +293,7 @@ func New(p Params) (Handler, error) {
 		h.registerPublicFileRoutes(p.Root)
 		h.registerAdminRoutes(p.Root, p.AddOnAdminRoutes...)
 	}
+	h.registerAddOnPublicRoutes(p.AddOnPublicRoutes)
 
 	// Protected routes
 	h.router.Use(h.authMiddleware())
