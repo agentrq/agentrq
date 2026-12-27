@@ -193,7 +193,7 @@ func (h *handler) updateWorkflowStep() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.UpdateWorkflowStep(ctx, *rq)
