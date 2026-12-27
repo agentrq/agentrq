@@ -1392,6 +1392,8 @@ function toolInput(m) {
 }
 
 // No Allow for what has not been shown: a folded card waits to be opened once.
+// The one place that decides it: answer false here to take the rule out.
+const openedInputs = ref(new Set());
 const notRead = (m) => !openedInputs.value.has(m.id) && !!permMeta(m).inputPreview && foldedOnCard(toolInput(m));
 
 // Normalizes permission_request metadata: the API now sends camelCase keys,
@@ -1427,8 +1429,6 @@ function toggleMessageRender(id) {
   rawMessages.value = s;
 }
 const copiedMessages = ref(new Set());
-// Approval cards whose folded input has been opened.
-const openedInputs = ref(new Set());
 
 /**
  * Put text on the clipboard, saying so when it does not work.
