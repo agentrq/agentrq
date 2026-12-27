@@ -434,14 +434,13 @@ func (l *Link) interrupt(c wire.Control) {
 		l.Log.Info("not interrupting a session with an open question", "session", req.SessionID)
 		return
 	}
+	// Owned, so it is held; one that ends meanwhile refuses the write.
 	sess, err := l.Supervisor.Get(req.SessionID)
-	if err != nil {
-		return
+	if err == nil && sess.PTY() != nil {
+		_, err = sess.PTY().Write([]byte{0x1b})
 	}
-	if tty := sess.PTY(); tty != nil {
-		if _, err := tty.Write([]byte{0x1b}); err != nil {
-			l.Log.Warn("could not interrupt a session", "session", req.SessionID, "error", err)
-		}
+	if err != nil {
+		l.Log.Warn("could not interrupt a session", "session", req.SessionID, "error", err)
 	}
 }
 

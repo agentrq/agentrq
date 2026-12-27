@@ -5,6 +5,7 @@
 package link
 
 import (
+	"io"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -144,6 +145,11 @@ func TestAnInterruptTypesEsc(t *testing.T) {
 	b.send(t, unreadable)
 	interrupt(9)
 	waitFor(t, func() bool { return escapes() == 1 }, "Esc was never typed")
+	// A terminal that takes nothing is logged and left.
+	h.tty.breakWrites(io.ErrClosedPipe)
+	interrupt(9)
+	settle()
+	h.tty.breakWrites(nil)
 
 	if _, err := h.tty.outW.Write(switchQuestion(false)); err != nil {
 		t.Fatal(err)

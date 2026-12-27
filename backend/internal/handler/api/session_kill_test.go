@@ -32,6 +32,8 @@ func (c *stubDaemonConn) Close() error          { return nil }
 type killCrud struct {
 	crud.Controller
 	session entity.SessionView
+	// unread is what reading the session answers, when set.
+	unread error
 	// kills records what the handler asked to be counted, so the test can
 	// check it was counted once and with the right scope.
 	kills []entity.RecordSessionKillRequest
@@ -40,6 +42,9 @@ type killCrud struct {
 }
 
 func (k *killCrud) GetSession(_ context.Context, _ entity.GetSessionRequest) (*entity.GetSessionResponse, error) {
+	if k.unread != nil {
+		return nil, k.unread
+	}
 	return &entity.GetSessionResponse{Session: k.session}, nil
 }
 
@@ -272,6 +277,13 @@ func TestInterruptSession(t *testing.T) {
 		if err != nil || res.StatusCode != tc.want {
 			t.Errorf("%s: status = %v, %v; want %d", name, res.StatusCode, err, tc.want)
 		}
+	}
+	// A session that cannot be read, as another account's, is interrupted by nobody.
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error { c.Locals("user_id", "user-1"); return c.Next() })
+	app.Post(_routePathSessionInterrupt, (&handler{crud: &killCrud{unread: entity.ErrNotFound}, machineRegistry: registry(takes, wire.CapabilityInterrupt)}).interruptSession())
+	if res, err := app.Test(httptest.NewRequest(http.MethodPost, "/sessions/"+monoflake.ID(500).String()+"/interrupt", nil)); err != nil || res.StatusCode != http.StatusNotFound {
+		t.Errorf("unread: status = %v, %v", res.StatusCode, err)
 	}
 	// Only the one that was sent.
 	trail.one(map[string]any{"action": "machine.terminal.interrupt", "outcome": "success", "user_id": "user-1"})

@@ -1145,3 +1145,8 @@ func TestAHeartbeatTellsWhetherAnAgentAnswers(t *testing.T) {
 		t.Errorf("told %+v", told)
 	}
 }
+
+// A server with nobody to tell says nothing.
+func TestAnnounceNoAnswerWithoutANotifier(t *testing.T) {
+	announceNoAnswer(nil, machine.Identity{UserID: 3}, entity.NoAnswer{WorkspaceID: "w7"})
+}
