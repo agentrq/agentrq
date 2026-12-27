@@ -35,3 +35,31 @@ func TestCallKey(t *testing.T) {
 		t.Errorf("long ids are kept as %q and %q", a, b)
 	}
 }
+
+func TestRequestCallID(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	asks := strings.Repeat("a", askMark)
+	for _, id := range []string{"c1", long[:240], long} {
+		key := RequestCallID(id, asks)
+		if key != RequestCallID(id, "")+asks || CallKey(key) != key || key == CallKey(id) {
+			t.Errorf("%d characters: %q", len(id), key)
+		}
+	}
+	if RequestCallID(long[:240], asks) == RequestCallID(long[:241], asks) {
+		t.Error("two calls share a row")
+	}
+}
+
+func TestARowRecordsItsRequest(t *testing.T) {
+	row := TakenCall{ToolName: "Exec", Description: "ls", InputPreview: "abc…"}
+	for want, calls := range map[bool][]ToolCall{
+		true:  {{ToolName: "Execute", Description: "ls", InputPreview: "abcdef"}, {ToolName: "Exec", Description: "ls", InputPreview: "abc…"}},
+		false: {{ToolName: "Read", Description: "ls", InputPreview: "abcdef"}, {ToolName: "Exec", Description: "rm", InputPreview: "abcdef"}, {ToolName: "Exec", Description: "ls", InputPreview: "xyz"}},
+	} {
+		for _, c := range calls {
+			if row.Records(c) != want {
+				t.Errorf("%+v: want %v", c, want)
+			}
+		}
+	}
+}

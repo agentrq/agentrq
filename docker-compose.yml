@@ -6,6 +6,8 @@ services:
     image: agentrq/agentrq:latest
     container_name: agentrq
     restart: unless-stopped
+    # A stop takes up to 30 seconds, plus AGENTRQ_APP_DRAIN_DELAY: raise both together.
+    stop_grace_period: 40s
     ports:
       - "${PORT:-2026}:${PORT:-2026}"
     environment:

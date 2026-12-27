@@ -207,7 +207,9 @@ type (
 		otherKey      string
 		taskAgents    TaskAgentNames
 
-		gitSync        gitsync.Service
+		gitSync gitsync.Service
+		// workers are those StartAccountDeletions and StartGitSync started.
+		workers        sync.WaitGroup
 		queue          fq.FileQueue
 		gitSyncStarted atomic.Bool
 		gitSyncOnJoin  bool

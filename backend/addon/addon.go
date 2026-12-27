@@ -194,7 +194,8 @@ type Host struct {
 	SendFile func(c fiber.Ctx, f File) error
 	// Events sends the server's events, as this instance makes them, until
 	// ctx ends; the channel is closed then. Read it without pause: an event
-	// the add-on is too slow to take is dropped.
+	// the add-on is too slow to take is dropped. The add-on's Stop waits for
+	// its reader, which may still be busy when the channel closes.
 	Events func(ctx context.Context) (<-chan Event, error)
 	// Snapshot is the resource an event is about, as the REST API returns
 	// it, under its key in an event's data: task, message, workspace,

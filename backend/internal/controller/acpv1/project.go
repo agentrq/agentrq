@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -45,6 +46,11 @@ type toolCall struct {
 	content         []toolContent
 	rawOutput       json.RawMessage
 	activity        *activityStream // shared by every copy of the call
+	// asked are the permission requests made under the call's id, by whatAsks,
+	// this one too: under "" while no request has claimed it.
+	asked map[string]*toolCall
+	taken *agentlink.TakenCall // the row it had when its turn was taken over, until a request claims it
+	open  int                  // how many of its permission requests still wait for their answer
 }
 
 // activityStream is what was streamed of a call's activity, and what waits.
@@ -259,12 +265,32 @@ func (p *projector) rememberCall(u toolCallUpdate) toolCall {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.called = true
-	var tc toolCall
 	el := p.calls[u.ToolCallID]
+	tc := &toolCall{id: u.ToolCallID, activity: &activityStream{}}
 	if el != nil {
-		tc = *el.Value.(*toolCall)
+		tc = el.Value.(*toolCall)
 	}
-	tc.id = u.ToolCallID
+	tc.merge(u)
+	finished := isFinished(u.Status)
+	switch {
+	case finished && el != nil:
+		// Another request still asked keeps the id, and its row: what it
+		// reports once allowed is recorded there.
+		if next := tc.otherOpen(); next != nil {
+			maps.DeleteFunc(tc.asked, func(_ string, r *toolCall) bool { return r == tc })
+			el.Value = next
+		} else {
+			p.callOrder.Remove(el)
+			delete(p.calls, tc.id)
+		}
+	case !finished && el == nil:
+		p.keep(tc)
+	}
+	return *tc
+}
+
+// merge takes what an update says of a call.
+func (tc *toolCall) merge(u toolCallUpdate) {
 	if u.Title != nil {
 		tc.title = *u.Title
 	}
@@ -295,21 +321,6 @@ func (p *projector) rememberCall(u toolCallUpdate) toolCall {
 	if len(u.RawOutput) > 0 && string(u.RawOutput) != "null" {
 		tc.rawOutput = u.RawOutput
 	}
-	if tc.activity == nil {
-		tc.activity = &activityStream{}
-	}
-	finished := isFinished(u.Status)
-	switch {
-	case finished && el != nil:
-		p.callOrder.Remove(el)
-		delete(p.calls, tc.id)
-	case finished:
-	case el != nil:
-		el.Value = &tc
-	default:
-		p.keep(&tc)
-	}
-	return tc
 }
 
 // keep remembers a call not yet known; past the cap the oldest one goes.
@@ -322,37 +333,126 @@ func (p *projector) keep(tc *toolCall) {
 	}
 }
 
-// gate marks a call a permission request asks about, remembering it if no
-// update named it yet, and returns the row already recorded for it.
-func (p *projector) gate(id string) int64 {
+// request is the call as a permission request asks about it, with what u says of
+// it, and whether another request under its id has a row. The first is the call
+// itself; one that asks something else is a call beside it, with a row, content
+// and answer of its own. An answered row of a turn taken over is not for a
+// request that own says it is not about.
+func (p *projector) request(u toolCallUpdate, asks string, own func(agentlink.TakenCall) bool) (tc toolCall, beside bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	el := p.calls[id]
-	if el == nil {
-		p.keep(&toolCall{id: id, gated: true, activity: &activityStream{}})
-		return 0
+	p.called = true
+	if p.calls[u.ToolCallID] == nil {
+		p.keep(&toolCall{id: u.ToolCallID, activity: &activityStream{}})
 	}
-	tc := el.Value.(*toolCall)
-	tc.gated = true
-	return tc.row
+	call := p.calls[u.ToolCallID].Value.(*toolCall)
+	if call.asked == nil {
+		call.asked = map[string]*toolCall{"": call}
+	}
+	r := call.asked[asks]
+	if first := call.asked[""]; r == nil && first != nil && (first.taken == nil || !first.gated || own(*first.taken)) {
+		r = first
+		delete(call.asked, "")
+	}
+	if r == nil {
+		r = &toolCall{id: call.id, title: call.title, name: call.name, kind: call.kind, asked: call.asked, activity: &activityStream{}}
+	}
+	call.asked[asks] = r
+	r.gated, r.taken = true, nil
+	r.open++
+	r.merge(u)
+	for _, o := range call.asked {
+		beside = beside || o != r && o.row != 0
+	}
+	if len(call.asked) > p.callCap {
+		call.forgetAsked()
+	}
+	return *r, beside
 }
 
-// allow marks a call its permission request let run.
-func (p *projector) allow(id string) {
+// forgetAsked forgets the oldest request under a call's id that waits no more,
+// but for the one the call is of.
+func (tc *toolCall) forgetAsked() {
+	oldest := ""
+	for asks, r := range tc.asked {
+		if r != tc && r.open == 0 && (oldest == "" || r.row < tc.asked[oldest].row) {
+			oldest = asks
+		}
+	}
+	delete(tc.asked, oldest)
+}
+
+// answered marks that a request waits no more.
+func (p *projector) answered(id, asks string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if el := p.calls[id]; el != nil {
-		el.Value.(*toolCall).allowed = true
+	if r := p.requestOf(id, asks); r != nil {
+		r.open--
 	}
 }
 
-// refuse takes back what allow marked.
-func (p *projector) refuse(id string) {
+// otherOpen is the newest of the other requests under a call's id that still
+// waits, nil for none.
+func (tc *toolCall) otherOpen() (last *toolCall) {
+	for _, r := range tc.asked {
+		if r != tc && r.open > 0 && (last == nil || r.row > last.row) {
+			last = r
+		}
+	}
+	return last
+}
+
+// setRequestRow remembers the row recorded for a request.
+func (p *projector) setRequestRow(id, asks string, row int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if el := p.calls[id]; el != nil {
-		el.Value.(*toolCall).allowed = false
+	if r := p.requestOf(id, asks); r != nil {
+		r.row = row
 	}
+}
+
+// requestOf is a call's request, nil once the call is forgotten. p.mu is held.
+func (p *projector) requestOf(id, asks string) *toolCall {
+	if el := p.calls[id]; el != nil {
+		return el.Value.(*toolCall).asked[asks]
+	}
+	return nil
+}
+
+// allow marks a request that lets its call run: what the agent reports of the
+// call from now on is about that one.
+func (p *projector) allow(id, asks string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if r := p.requestOf(id, asks); r != nil {
+		r.allowed = true
+		if r.row != 0 {
+			p.calls[id].Value = r
+		}
+	}
+}
+
+// refuse takes back what allow marked: the call is another allowed request's,
+// if there is one.
+func (p *projector) refuse(id, asks string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if r := p.requestOf(id, asks); r != nil {
+		r.allowed = false
+		if o := r.lastAllowed(); o != nil {
+			p.calls[id].Value = o
+		}
+	}
+}
+
+// lastAllowed is the newest of a call's requests that may run it, nil for none.
+func (tc *toolCall) lastAllowed() (last *toolCall) {
+	for _, r := range tc.asked {
+		if r.allowed && r.row != 0 && (last == nil || r.row > last.row) {
+			last = r
+		}
+	}
+	return last
 }
 
 // setRow remembers the row recorded for a call still in flight.
@@ -364,24 +464,38 @@ func (p *projector) setRow(id string, row int64) {
 	}
 }
 
-// adopt remembers a call of a turn taken over with the row it has. A request
-// owns the row unless its status is one the agent's own reports give; only an
-// allowed call can have failed after one, and is then as good as reported. A
-// cancelled one nobody was asked about was closed while its agent was away, and
-// is the agent's again.
-func (p *projector) adopt(id string, c agentlink.TakenCall, asked bool) {
+// adopt remembers a call of a turn taken over with the row it has, and those of
+// its other requests, by what each asks. A request owns the row unless its
+// status is one the agent's own reports give; only an allowed call can have
+// failed after one, and is then as good as reported. A cancelled one nobody was
+// asked about was closed while its agent was away, and is the agent's again.
+func (p *projector) adopt(id string, c agentlink.TakenCall, asked bool, others map[string]agentlink.TakenCall) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.calls[id] == nil {
 		p.keep(&toolCall{id: id, activity: &activityStream{}})
 	}
 	tc := p.calls[id].Value.(*toolCall)
-	tc.row, tc.shown = c.Row, c.Status
+	tc.asked = map[string]*toolCall{"": tc}
+	tc.take(c)
 	switch {
 	case c.Status == "running", c.Status == "completed", c.Status == "failed", c.Status == "cancelled" && !asked:
-	default:
-		tc.gated, tc.allowed = true, c.Status == "allowed" || c.Status == "auto_allowed"
+		tc.gated, tc.allowed = false, false
 	}
+	for asks, o := range others {
+		r := &toolCall{id: id, title: tc.title, name: tc.name, kind: tc.kind, asked: tc.asked, activity: &activityStream{}}
+		r.take(o)
+		tc.asked[asks] = r
+	}
+	if last := tc.lastAllowed(); last != nil {
+		p.calls[id].Value = last
+	}
+}
+
+// take gives a request the row it had when its turn was taken over.
+func (tc *toolCall) take(c agentlink.TakenCall) {
+	tc.row, tc.shown, tc.taken = c.Row, c.Status, &c
+	tc.gated, tc.allowed = true, c.Status == "allowed" || c.Status == "auto_allowed"
 }
 
 // nowShown remembers the status a call's row was given.
@@ -393,13 +507,20 @@ func (p *projector) nowShown(id, status string) {
 	}
 }
 
-// running are the calls still in flight, oldest first.
+// running are the calls still in flight, oldest first, each with the requests
+// beside it that were made here.
 func (p *projector) running() []toolCall {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := make([]toolCall, 0, p.callOrder.Len())
 	for el := p.callOrder.Front(); el != nil; el = el.Next() {
-		out = append(out, *el.Value.(*toolCall))
+		tc := el.Value.(*toolCall)
+		out = append(out, *tc)
+		for _, r := range tc.asked {
+			if r != tc && r.taken == nil {
+				out = append(out, *r)
+			}
+		}
 	}
 	return out
 }
@@ -410,6 +531,24 @@ func (p *projector) toolCall(id string) toolCall {
 	defer p.mu.Unlock()
 	if el := p.calls[id]; el != nil {
 		return *el.Value.(*toolCall)
+	}
+	return toolCall{}
+}
+
+// streaming is the unfinished call, or the request of it, that a streams.
+func (p *projector) streaming(id string, a *activityStream) toolCall {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if el := p.calls[id]; el != nil {
+		tc := el.Value.(*toolCall)
+		if tc.activity == a {
+			return *tc
+		}
+		for _, r := range tc.asked {
+			if r.activity == a {
+				return *r
+			}
+		}
 	}
 	return toolCall{}
 }
@@ -1066,7 +1205,7 @@ func (e *engineV1) streamActivity(s *session, tc toolCall, final bool) {
 			id := tc.id
 			a.timer = time.AfterFunc(e.lim.activity-since, func() {
 				defer recovery.Log("acp: streaming a tool call", e.c.fail)
-				e.flushActivity(s, id)
+				e.flushActivity(s, id, a)
 			})
 		}
 		return
@@ -1090,10 +1229,10 @@ func (e *engineV1) keepCall(s *session, u toolCallUpdate) (toolCall, string, boo
 
 // flushActivity streams the activity of a call still waiting when its window
 // ends; a call that ended, or was streamed since, has nothing waiting.
-func (e *engineV1) flushActivity(s *session, id string) {
+func (e *engineV1) flushActivity(s *session, id string, a *activityStream) {
 	s.proj.rows.Lock()
 	defer s.proj.rows.Unlock()
-	if tc := s.proj.toolCall(id); tc.activity != nil && tc.activity.timer != nil && e.ctx.Err() == nil {
+	if tc := s.proj.streaming(id, a); tc.activity != nil && a.timer != nil && e.ctx.Err() == nil {
 		e.sendActivity(s, tc)
 	}
 }

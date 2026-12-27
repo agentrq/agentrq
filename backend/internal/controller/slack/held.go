@@ -13,7 +13,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // What happens while an account is closed, such as a running turn asking for an
@@ -81,7 +80,7 @@ func (c *controller) postHeld(ctx context.Context) {
 	for userID, b := range c.held.of {
 		if !b.posting && !c.accountClosed(userID) {
 			b.posting = true
-			recovery.Go("[slack] posting what was held", func() { c.post(ctx, userID, b) })
+			c.tell("[slack] posting what was held", func() { c.post(ctx, userID, b) })
 		}
 	}
 }
