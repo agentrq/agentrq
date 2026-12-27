@@ -111,17 +111,27 @@ func TestADeletedTaskCancelsItsWaitingQuestion(t *testing.T) {
 	got(t, other, "cancel")
 }
 
-// The server may hear of the close after the person answered.
+// The server may hear of the close after the person answered, or not at all
+// before the task is reopened, when another server closed it.
 func TestAnAnswerAfterItsTaskClosedIsNotUsed(t *testing.T) {
-	c := newClosing(t)
-	answer := c.question(t, 42)
-	id := c.waited(t, 701)
-	c.close(42, "rejected")
-	if err := c.ps.RespondToElicitation(id, "accept", map[string]any{"a": "b"}); err != nil {
-		t.Fatal(err)
+	for name, reopened := range map[string]bool{"still closed": false, "reopened": true} {
+		t.Run(name, func(t *testing.T) {
+			c := newClosing(t)
+			answer := c.question(t, 42)
+			id := c.waited(t, 701)
+			c.close(42, "rejected")
+			if reopened {
+				c.mu.Lock()
+				delete(c.closed, 42)
+				c.mu.Unlock()
+			}
+			if err := c.ps.RespondToElicitation(id, "accept", map[string]any{"a": "b"}); err != nil {
+				t.Fatal(err)
+			}
+			got(t, answer, "cancel")
+			c.want(t, 42, "cancel")
+		})
 	}
-	got(t, answer, "cancel")
-	c.want(t, 42, "cancel")
 }
 
 // Its old workspace finds neither a moved task nor a deleted one, but only the
