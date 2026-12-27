@@ -343,17 +343,19 @@ func TestConnectWorkspaceNeverTakesAnotherAccountsChannel(t *testing.T) {
 		f.spends()
 		f.slack.createID = "C_NEW"
 		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: strings.Repeat("long ", 20)}, nil)
-		reads := 1
-		if tc.link.AccessToken != "" { // read again after Slack was asked about its channel
-			reads = 2
-		}
-		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(tc.link, nil).Times(reads)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(tc.link, nil)
 		var claims []model.SlackWorkspaceLink
-		f.repo.EXPECT().ClaimSlackWorkspaceLink(gomock.Any(), gomock.Any()).Times(len(tc.claims)).
-			DoAndReturn(func(_ context.Context, l model.SlackWorkspaceLink) (bool, error) {
-				claims = append(claims, l)
-				return tc.claims[len(claims)-1], nil
-			})
+		claim := func(l model.SlackWorkspaceLink) (bool, error) {
+			claims = append(claims, l)
+			return tc.claims[len(claims)-1], nil
+		}
+		if tc.link.AccessToken == "" {
+			f.repo.EXPECT().ClaimSlackWorkspaceLink(gomock.Any(), gomock.Any()).Times(len(tc.claims)).
+				DoAndReturn(func(_ context.Context, l model.SlackWorkspaceLink) (bool, error) { return claim(l) })
+		} else {
+			f.repo.EXPECT().ReplaceSlackWorkspaceLink(gomock.Any(), gomock.Any(), tc.link).Times(len(tc.claims)).
+				DoAndReturn(func(_ context.Context, l, _ model.SlackWorkspaceLink) (bool, error) { return claim(l) })
+		}
 		if tc.link.AccessToken != "" { // the token it moved from
 			f.repo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
 		}

@@ -5,6 +5,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
+	slackapi "github.com/slack-go/slack"
 )
 
 // replyOfFiles is the reply a mention with these files leaves on its task.
@@ -253,11 +255,14 @@ func TestNothingMoreIsSaidOfFiles(t *testing.T) {
 	for name, tc := range map[string]struct {
 		infoErr, claimErr, postErr, releaseErr error
 		posts                                  int
+		kept                                   bool // Slack may have the notice
 	}{
 		"another failure":          {infoErr: errors.New("ratelimited")},
 		"the note not written":     {infoErr: slacksvc.ErrNoFileAccess, claimErr: errors.New("db down")},
-		"the message not taken":    {infoErr: slacksvc.ErrNoFileAccess, postErr: errors.New("not_in_channel"), posts: 1},
-		"nor the claim given back": {infoErr: slacksvc.ErrNoFileAccess, postErr: errors.New("ratelimited"), releaseErr: errors.New("db down"), posts: 1},
+		"the message not taken":    {infoErr: slacksvc.ErrNoFileAccess, postErr: slackapi.SlackErrorResponse{Err: "not_in_channel"}, posts: 1},
+		"nor the claim given back": {infoErr: slacksvc.ErrNoFileAccess, postErr: &slackapi.RateLimitedError{}, releaseErr: errors.New("db down"), posts: 1},
+		"no answer to the post":    {infoErr: slacksvc.ErrNoFileAccess, postErr: context.DeadlineExceeded, posts: 1, kept: true},
+		"broken part way":          {infoErr: slacksvc.ErrNoFileAccess, postErr: slackapi.SlackErrorResponse{Err: "internal_error"}, posts: 1, kept: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFlowFixture(t)
@@ -266,7 +271,7 @@ func TestNothingMoreIsSaidOfFiles(t *testing.T) {
 			if tc.infoErr == slacksvc.ErrNoFileAccess {
 				f.repo.EXPECT().ClaimSlackFilesNotice(gomock.Any(), int64(9)).Return(tc.claimErr == nil, tc.claimErr)
 			}
-			if tc.postErr != nil { // what was not said may be said again
+			if tc.postErr != nil && !tc.kept { // what was not said may be said again
 				f.repo.EXPECT().ReleaseSlackFilesNotice(gomock.Any(), int64(9)).Return(tc.releaseErr)
 			}
 			if got := replyOfFiles(t, f, file); !strings.Contains(got.Text, "could not be downloaded") {
@@ -406,32 +411,83 @@ func TestTheFilesNoticeFollowsTheReply(t *testing.T) {
 	}
 }
 
-// Slack is asked about the channel between reading the link and saving it: one
+// Slack takes its time between reading the link and saving it: one
 // disconnected, or changed, in that time is not put back.
 func TestAddingAgainPutsNothingBackOverAChangeMadeMeanwhile(t *testing.T) {
-	for name, meanwhile := range map[string]struct {
-		change func(l *model.SlackWorkspaceLink)
-		err    error
-	}{
-		"disconnected":    {func(l *model.SlackWorkspaceLink) { *l = model.SlackWorkspaceLink{} }, base.ErrNotFound},
-		"connected again": {func(l *model.SlackWorkspaceLink) { l.AccessToken = "another" }, nil},
-		"another channel": {func(l *model.SlackWorkspaceLink) { l.SlackChannelID = "C2" }, nil},
-	} {
+	for name, botUser := range map[string]string{"the same team": "", "another team": "T0"} {
 		f := newFlowFixture(t)
 		f.spends()
 		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
-		link := teamLink(t, 42, "T0")
-		later := link
-		meanwhile.change(&later)
-		gomock.InOrder(
-			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(link, nil),
-			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(later, meanwhile.err),
-		)
-		if err := f.controller().ConnectWorkspace(context.Background(), connect42); !errors.Is(err, entity.ErrSlackConnectFailed) {
+		link := teamLink(t, 42, cmp.Or(botUser, "T1"))
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(link, nil)
+		f.repo.EXPECT().ReplaceSlackWorkspaceLink(gomock.Any(), gomock.Any(), link).Return(false, base.ErrNotFound)
+		err := f.controller().ConnectWorkspace(context.Background(), connect42)
+		if !errors.Is(err, entity.ErrSlackConnectFailed) || errors.Is(err, entity.ErrNotFound) {
 			t.Errorf("%s: %v", name, err)
 		}
 		if len(f.slack.creates) != 0 || len(f.slack.ended) != 0 {
 			t.Errorf("%s: made %v, ended %v", name, f.slack.creates, f.slack.ended)
 		}
+	}
+}
+
+// A claim that failed to be written posts nothing, whatever it says.
+func TestAFailedClaimPostsNothing(t *testing.T) {
+	f := newFlowFixture(t)
+	f.slack.fileErrs = map[string]error{"a": errors.New("redirected")}
+	f.slack.infoErr = slacksvc.ErrNoFileAccess
+	f.repo.EXPECT().ClaimSlackFilesNotice(gomock.Any(), int64(9)).Return(true, errors.New("commit"))
+	replyOfFiles(t, f, SlackFile{ID: "F1", Name: "a.txt", URLPrivateDownload: "a"})
+	if len(f.slack.replies) != 0 {
+		t.Errorf("posted %v", f.slack.replies)
+	}
+}
+
+// Asking about a refused file waits until the others are fetched.
+func TestAskingWhyAFileFailedTakesNoOtherFilesTime(t *testing.T) {
+	f := newFlowFixture(t)
+	f.slack.fileErrs = map[string]error{"a": errors.New("redirected")}
+	before := -1
+	f.slack.onInfo = func() { before = len(f.slack.downloads) }
+	attachments, left, _ := f.controller().slackFiles(context.Background(), "xoxb-bot", []SlackFile{
+		{ID: "F1", Name: "a.txt", URLPrivateDownload: "a"}, {ID: "F2", Name: "b.txt", URLPrivateDownload: "b"},
+	})
+	if len(attachments) != 1 || len(left) != 1 || before != 2 {
+		t.Errorf("attached %d, left %v, asked after %d downloads", len(attachments), left, before)
+	}
+}
+
+// Another app's bot added to the same team is checked as another team is.
+func TestAddingAnotherBotThatCannotSeeTheChannelChangesNothing(t *testing.T) {
+	f := newFlowFixture(t)
+	f.spends()
+	f.slack.checkErr = errors.New("slack: channel_not_found")
+	link := teamLink(t, 42, "T1")
+	link.BotUserID = "B0"
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(link, nil)
+	err := f.controller().ConnectWorkspace(context.Background(), connect42)
+	if !errors.Is(err, entity.ErrSlackConnectOtherBot) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(f.slack.creates) != 0 || len(f.slack.ended) != 0 || !slices.Equal(f.slack.checked, []string{"C1"}) {
+		t.Errorf("creates %v, asked %v, ended %v", f.slack.creates, f.slack.checked, f.slack.ended)
+	}
+}
+
+// The same bot added again is asked nothing.
+func TestAddingTheSameBotAgainChecksNoChannel(t *testing.T) {
+	f := newFlowFixture(t)
+	f.spends()
+	link := teamLink(t, 42, "T1")
+	link.BotUserID = "B1"
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: "Demo"}, nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(link, nil)
+	f.repo.EXPECT().ReplaceSlackWorkspaceLink(gomock.Any(), gomock.Any(), link).Return(true, nil)
+	if err := f.controller().ConnectWorkspace(context.Background(), connect42); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.slack.checked) != 0 {
+		t.Errorf("asked %v", f.slack.checked)
 	}
 }

@@ -642,28 +642,26 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 	link.EnterpriseID = &in.EnterpriseID
 	link.BotUserID = in.BotUserID
 
-	// A connected workspace moves only to a team that sees its channel: nothing
-	// could be posted from another, and its tasks' threads would be lost. A
+	// A connected workspace moves only to a team, or a bot, that sees its
+	// channel: nothing could be posted by another, and its tasks' threads would
+	// be lost. A
 	// link of an older release has no team, and is checked the same way. The
 	// refused token is not ended: the same team's may be connecting elsewhere
 	// right now, and Slack has one bot for both.
-	if moved && old.AccessToken != "" && old.SlackChannelID != "" {
+	if (moved || old.BotUserID != in.BotUserID) && old.AccessToken != "" && old.SlackChannelID != "" {
 		asked, cancel := context.WithTimeout(ctx, sideDeadline)
 		defer cancel()
 		if err := c.slack.CheckChannel(asked, in.Token, old.SlackChannelID); err != nil {
 			// missing_scope is a public channel AgentRQ may not read: nothing
 			// shows the new bot could post in it.
 			if slacksvc.IsMissingScope(err) || strings.Contains(err.Error(), "channel_not_found") {
-				return fmt.Errorf("%w: %w", entity.ErrSlackConnectOtherTeam, err)
+				unseen := entity.ErrSlackConnectOtherTeam
+				if !moved {
+					unseen = entity.ErrSlackConnectOtherBot
+				}
+				return fmt.Errorf("%w: %w", unseen, err)
 			}
 			return fmt.Errorf("%w: slack: could not check the channel: %w", entity.ErrSlackConnectFailed, err)
-		}
-		// Slack took its time: a link disconnected or changed since it was
-		// read is not written back.
-		now, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID)
-		if err != nil || now.AccessToken != old.AccessToken || now.SlackChannelID != old.SlackChannelID {
-			// %v: a link gone is no "not found" of the request's.
-			return fmt.Errorf("%w: slack: the link changed while it was checked (%v)", entity.ErrSlackConnectFailed, err)
 		}
 	}
 
@@ -671,18 +669,13 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 	// team and another account has the channel there.
 	saved := false
 	err = nil // of a link not there yet
-	switch {
-	case link.SlackChannelID == "":
-	case moved:
-		saved, err = c.repo.ClaimSlackWorkspaceLink(ctx, link)
-	default:
-		saved, err = true, c.repo.UpsertSlackWorkspaceLink(ctx, link)
-	}
-	if err != nil {
-		return fmt.Errorf("slack: failed to save workspace link: %w", err)
+	if link.SlackChannelID != "" {
+		if saved, err = c.saveLink(ctx, link, old); err != nil {
+			return err
+		}
 	}
 	if !saved {
-		if link, err = c.linkNewChannel(ctx, link, slacksvc.BuildChannelNameFromWorkspace(ws.Name, workspaceID), in); err != nil {
+		if link, err = c.linkNewChannel(ctx, link, old, slacksvc.BuildChannelNameFromWorkspace(ws.Name, workspaceID), in); err != nil {
 			return err
 		}
 	}
@@ -696,11 +689,32 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 	return nil
 }
 
+// saveLink writes the link of a connect over old, the link read before, or as
+// a new one when there was none: false is a channel another account has. One
+// disconnected or changed since it was read stays as it is now.
+func (c *controller) saveLink(ctx context.Context, link, old model.SlackWorkspaceLink) (bool, error) {
+	var saved bool
+	var err error
+	if old.AccessToken == "" {
+		saved, err = c.repo.ClaimSlackWorkspaceLink(ctx, link)
+	} else {
+		saved, err = c.repo.ReplaceSlackWorkspaceLink(ctx, link, old)
+	}
+	if errors.Is(err, base.ErrNotFound) {
+		// %v: a link gone is no "not found" of the request's.
+		return false, fmt.Errorf("%w: slack: the link changed while Slack was added (%v)", entity.ErrSlackConnectFailed, err)
+	}
+	if err != nil {
+		return false, fmt.Errorf("slack: failed to save workspace link: %w", err)
+	}
+	return saved, nil
+}
+
 // linkNewChannel links the workspace to a private channel made for it. A
 // channel left from an earlier install has the name and is taken again,
 // unless another account has linked it since: then one is made under a name
 // of its own.
-func (c *controller) linkNewChannel(ctx context.Context, link model.SlackWorkspaceLink, name string, in slacksvc.Installation) (model.SlackWorkspaceLink, error) {
+func (c *controller) linkNewChannel(ctx context.Context, link, old model.SlackWorkspaceLink, name string, in slacksvc.Installation) (model.SlackWorkspaceLink, error) {
 	own := fmt.Sprintf("%s-%05d", name[:min(len(name), 74)], time.Now().Unix()%100000) // Slack allows 80 characters
 	for _, name := range []string{name, own} {
 		channelID, err := c.slack.CreatePrivateChannel(ctx, in.Token, name)
@@ -710,9 +724,9 @@ func (c *controller) linkNewChannel(ctx context.Context, link model.SlackWorkspa
 		link.SlackChannelID = channelID
 		link.SlackChannelName = name
 		link.AutoCreated = true
-		saved, err := c.repo.ClaimSlackWorkspaceLink(ctx, link)
+		saved, err := c.saveLink(ctx, link, old)
 		if err != nil {
-			return link, fmt.Errorf("slack: failed to save workspace link: %w", err)
+			return link, err
 		}
 		if !saved {
 			continue
@@ -1274,6 +1288,8 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 		}
 		return info, err
 	}
+	// Asked about after the downloads, or a slow answer takes the next file's time.
+	var refused []SlackFile
 	for _, f := range files {
 		// A file uploaded in a channel shared with another organisation
 		// comes with its id alone: the rest is asked for.
@@ -1302,9 +1318,7 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 				leave(f, "has an address that is not Slack's", cmp.Or(f.Permalink, f.URLPrivate))
 			default:
 				leave(f, failed, f.Permalink)
-				if !noAccess {
-					_, _ = ask(f) // whether it is the permission
-				}
+				refused = append(refused, f)
 			}
 			continue
 		}
@@ -1313,6 +1327,11 @@ func (c *controller) slackFiles(ctx context.Context, token string, files []Slack
 			MimeType: f.MimeType,
 			Data:     base64.StdEncoding.EncodeToString(data),
 		})
+	}
+	for _, f := range refused {
+		if !noAccess {
+			_, _ = ask(f) // whether it is the permission
+		}
 	}
 	return attachments, left, noAccess
 }
@@ -1323,6 +1342,7 @@ func (c *controller) askToReconnect(ctx context.Context, thread model.SlackTaskT
 	first, err := c.repo.ClaimSlackFilesNotice(ctx, thread.TaskID)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] could not note that files were asked for")
+		return
 	}
 	if !first {
 		return
@@ -1331,6 +1351,10 @@ func (c *controller) askToReconnect(ctx context.Context, thread model.SlackTaskT
 		c.baseURL, monoflake.ID(workspaceID).String())
 	if _, err := c.slack.PostThreadReply(ctx, token, thread.SlackChannelID, thread.ThreadTS, slacksvc.BuildSystemMessageBlocks(text)); err != nil {
 		zlog.Warn().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] could not ask for Slack to be added again")
+		// Kept when Slack may have it all the same: none is better than two.
+		if !slacksvc.IsRefusal(err) {
+			return
+		}
 		// Not said: the next file may say it.
 		if err := c.repo.ReleaseSlackFilesNotice(ctx, thread.TaskID); err != nil {
 			zlog.Warn().Err(err).Int64("taskID", thread.TaskID).Msg("[slack] could not note that files were not asked for")
