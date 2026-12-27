@@ -57,6 +57,8 @@ test('the account\'s performance tab loads its stats', async ({ page }) => {
   const traffic = watchTraffic(page)
   // Not opened at '/': an account with no machine arrives on Machines instead.
   await page.goto('/machines')
+  // Open, or the click below would still count as arriving.
+  await expect(page.getByRole('heading', { name: 'Machines', exact: true })).toBeVisible()
   await page.locator('nav a[href="/"]').first().click()
   const stats = nextResponse(page, 'GET', '/stats')
   const latency = nextResponse(page, 'GET', '/stats/latency')
