@@ -176,7 +176,7 @@ type (
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller
 		machineRegistry  *machinectrl.Registry
-		terminalTexts    *terminaltext.Store
+		terminalTexts    terminalReader
 		acpLookups       *machinectrl.LookupCache
 		acpRegistry      acpregistry.Controller
 		bus              *eventbus.Bus
