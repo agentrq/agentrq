@@ -457,6 +457,10 @@ func TestRespond_ABareRejectionTellsTheAgentNothing(t *testing.T) {
 		if resp.StatusCode != http.StatusOK || srv.notifiedContent != want {
 			t.Errorf("%s: %d %s, agent was told %q, want %q", body, resp.StatusCode, answer, srv.notifiedContent, want)
 		}
+		// Not named, one that waits is given to the agent a second time.
+		if want != "" && !slices.Equal(srv.notifiedMessages, []int64{101}) {
+			t.Errorf("%s: told of messages %v, want 101", body, srv.notifiedMessages)
+		}
 	}
 }
 
