@@ -52,6 +52,8 @@ func (s *stubSlackService) Respond(context.Context, string, string, string) erro
 func (s *stubSlackService) DownloadFile(context.Context, string, string, int64) ([]byte, error) {
 	return nil, nil
 }
+func (s *stubSlackService) RevokeToken(context.Context, string) error { return nil }
+
 func (s *stubSlackService) TeamOf(ctx context.Context, token string) (string, string, error) {
 	return "", "", nil
 }
@@ -649,6 +651,8 @@ func TestOnTaskCreated_ChannelNotFound(t *testing.T) {
 			TokenNonce:     nonce,
 			SlackChannelID: "C123",
 		}, nil)
+
+	mockRepo.EXPECT().ListSlackWorkspaceLinks(gomock.Any()).Return(nil, nil)
 
 	mockRepo.EXPECT().
 		DeleteSlackWorkspaceLinkTo(gomock.Any(), int64(42), "C123").

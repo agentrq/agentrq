@@ -108,6 +108,13 @@ func (c *controller) MergeFork(ctx context.Context, req entity.MergeForkRequest)
 	if err != nil {
 		return nil, err
 	}
+	if c.slackLinks != nil {
+		// Not the token of a fork whose merge is going to be refused.
+		if err := c.CheckForkMerge(ctx, req); err != nil {
+			return nil, err
+		}
+		c.endSlackToken(ctx, fork.ID)
+	}
 	moved, err := c.repository.MergeForkIntoParent(ctx, fork.ID, fork.ForkOfID)
 	var unfinished *base.UnfinishedForkError
 	if errors.As(err, &unfinished) {

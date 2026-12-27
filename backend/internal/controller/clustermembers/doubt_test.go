@@ -40,6 +40,16 @@ func (r *clockRepo) TryLock(context.Context, time.Duration) (membersrepo.Lock, e
 	return nil, nil
 }
 
+// Instances answers another instance beside a, to take over from it.
+func (r *clockRepo) Instances(context.Context, time.Duration) (model.ClusterInstancesSeen, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failReads {
+		return model.ClusterInstancesSeen{}, errFlaky
+	}
+	return model.ClusterInstancesSeen{Instances: []model.ClusterInstanceSeen{{InstanceID: "b"}}}, nil
+}
+
 // set changes the database while the loops use it.
 func (r *clockRepo) set(change func()) { r.mu.Lock(); defer r.mu.Unlock(); change() }
 
