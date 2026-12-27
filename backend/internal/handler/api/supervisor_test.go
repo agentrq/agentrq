@@ -12,10 +12,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 type mockCrudEnsureSupervisor struct {
@@ -31,7 +33,7 @@ func ensureSupervisorApp(crudCtrl crud.Controller, mgr *fakeMCPManager) *fiber.A
 	app := fiber.New()
 	h := &handler{crud: crudCtrl, mcpManager: mgr}
 	app.Post("/api/v1/workspaces/supervisor", func(c fiber.Ctx) error {
-		c.Locals("user_id", monoflake.ID(100).String())
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
 		return h.ensureSupervisorWorkspace()(c)
 	})
 	return app

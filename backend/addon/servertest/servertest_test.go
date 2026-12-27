@@ -50,7 +50,7 @@ func probe() addon.AddOn {
 	return addon.AddOn{
 		Name: "probe", Block: "probe", Defaults: []byte("enabled: false\n"), Models: []any{&note{}},
 		Build: func(h addon.Host) (addon.Parts, error) {
-			user := func(c fiber.Ctx) int64 { return monoflake.IDFromBase62(h.UserID(c)).Int64() }
+			user := func(c fiber.Ctx) int64 { return monoflake.IDFromBase62(h.AccountID(c)).Int64() }
 			return addon.Parts{Routes: func(r fiber.Router) {
 				r.Get("/probe/notes", func(c fiber.Ctx) error {
 					all := []note{}
@@ -154,7 +154,7 @@ func TestAdminRoutes(t *testing.T) {
 				c.Set("X-Rules", "1")
 				return c.Next()
 			})
-			r.Get("/list", func(c fiber.Ctx) error { return c.SendString(h.UserID(c)) })
+			r.Get("/list", func(c fiber.Ctx) error { return c.SendString(h.PersonID(c)) })
 			r.Get("/by/:name", func(c fiber.Ctx) error { return c.SendString(c.Params("name")) })
 			r.Put("/list", func(c fiber.Ctx) error {
 				ctx, cancel := h.Request(c)

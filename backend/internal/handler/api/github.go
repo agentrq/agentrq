@@ -7,10 +7,12 @@ package api
 import (
 	"net/http"
 
+	"github.com/gofiber/fiber/v3"
+
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/gofiber/fiber/v3"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // registerGitHubRoutes connects the account to the server's GitHub App, for
@@ -29,7 +31,7 @@ func (h *handler) getGitHubConnection() fiber.Handler {
 		c.Set(_headerContentType, _mimeJSON)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.GetGitHubConnection(ctx, entity.GetGitHubConnectionRequest{UserID: c.Locals("user_id").(string)})
+		rs, err := h.crud.GetGitHubConnection(ctx, entity.GetGitHubConnectionRequest{UserID: signedin.AccountID(c)})
 		if err != nil {
 			return sendSkillError(c, err)
 		}
@@ -45,7 +47,7 @@ func (h *handler) connectGitHub() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		rs, err := h.crud.ConnectGitHub(ctx, *rq)
@@ -65,7 +67,7 @@ func (h *handler) disconnectGitHub() fiber.Handler {
 			c.Status(http.StatusUnprocessableEntity)
 			return c.Send(_invalidPayload)
 		}
-		rq.UserID = c.Locals("user_id").(string)
+		rq.UserID = signedin.AccountID(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
 		if err := h.crud.DisconnectGitHub(ctx, *rq); err != nil {

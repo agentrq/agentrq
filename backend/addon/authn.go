@@ -36,7 +36,7 @@ const (
 // the add-on starts one with Host.SignIn, and never sees the signing key.
 type Authn struct {
 	// Routes registers the add-on's public routes under /api/v1/auth, such as
-	// /google/login. Nobody is signed in there: Host.UserID is empty. They come
+	// /google/login. Nobody is signed in there: Host.PersonID and AccountID are empty. They come
 	// after the server's own, config, root/login, refresh, user and logout,
 	// which they cannot take over.
 	Routes func(r fiber.Router)

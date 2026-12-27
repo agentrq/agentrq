@@ -796,6 +796,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.SetTaskRow(tasks.GetTaskRow)
 		srv.SetClosings(tasks.Closings)
+		srv.SetEvents(crudCtrl.GetEvent)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()

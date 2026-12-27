@@ -19,6 +19,7 @@ import (
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -90,7 +91,7 @@ func (h *handler) listAcpAgents() fiber.Handler {
 
 		out := wire.AcpAgentsList{}
 		if _, err := h.crud.GetMachine(ctx, entity.GetMachineRequest{
-			UserID: c.Locals("user_id").(string), MachineID: c.Params("id"),
+			UserID: signedin.AccountID(c), MachineID: c.Params("id"),
 		}); err != nil {
 			return c.JSON(out)
 		}
@@ -135,7 +136,7 @@ func (h *handler) listAcpModels() fiber.Handler {
 			return c.JSON(out)
 		}
 
-		userID := c.Locals("user_id").(string)
+		userID := signedin.AccountID(c)
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
 		if _, err := h.crud.GetMachine(ctx, entity.GetMachineRequest{
 			UserID: userID, MachineID: c.Query("machineId"),
@@ -251,7 +252,7 @@ func (h *handler) workspaceSession() fiber.Handler {
 		defer cancel()
 
 		active, err := h.crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
-			UserID:      c.Locals("user_id").(string),
+			UserID:      signedin.AccountID(c),
 			WorkspaceID: c.Params("id"),
 		})
 		if err != nil {
@@ -297,7 +298,7 @@ func (h *handler) launchAgent() fiber.Handler {
 		defer cancel()
 
 		session, err := h.launcher.Launch(ctx, agentlaunch.Request{
-			UserID:          c.Locals("user_id").(string),
+			UserID:          signedin.AccountID(c),
 			WorkspaceID:     c.Params("id"),
 			MachineID:       payload.MachineID,
 			Kind:            payload.Kind,

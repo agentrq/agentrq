@@ -11,10 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
 // fakeRegistrations records what reaches the controller and answers with err.
@@ -81,7 +83,7 @@ var (
 func hookApp(hooks *fakeRegistrations) *fiber.App {
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", userText)
+		signedin.Set(c, userText, userText)
 		return c.Next()
 	})
 	h := &handler{router: app.Group("/api/v1"), hooks: hooks}

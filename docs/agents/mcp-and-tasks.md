@@ -312,6 +312,10 @@ for `StartPoller`'s next tick. Both must call `PrepareTerminalForTask` before
 `SendChannelNotification`, exactly like the poller does — clear after, and the
 clear wipes the task text the agent was just handed.
 
+**Mark a connect offer and a creation push with `WithTaskOffer`**: a native link
+holding one drops the next that asks the same, which would run as a second turn
+after a Stop. One that asks something else is taken.
+
 **A pending task must never be able to hide the ones behind it.** The handler
 holds a push back only when the agent is already running a task — an agent
 works on one task at a time — never because another task is merely queued,
