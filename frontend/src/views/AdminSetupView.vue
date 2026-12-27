@@ -121,7 +121,7 @@ async function saveRegions() {
   asking.value = false
   busy.value = true
   saveError.value = ''
-  refusal.forget()
+  refusal.sending('regions')
   try {
     const saved = await updateAdminConfiguration('regions', draft.value, reason.value)
     if (saved === null) return router.replace('/admin/login')

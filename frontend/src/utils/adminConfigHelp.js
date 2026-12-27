@@ -5,9 +5,11 @@
 /**
  * The words the admin config page says of each block, group and setting, by
  * its path in the config: one short sentence, or `{ help, more, unit, empty,
- * short, url }`. `more` opens behind "More", `unit` stands beside the field, `empty`
+ * short, url, anyNumber }`. `more` opens behind "More", `unit` stands beside the field, `empty`
  * says in the field what leaving it empty, or 0, means, `short` is a text
- * that needs a short field only, and `url` one that must be an http(s) address. A path with no entry says nothing, so a
+ * that needs a short field only, `url` one that must be an http(s) address, and
+ * `anyNumber` a number that may have a decimal or a minus, which the page
+ * refuses in any other described here. A path with no entry says nothing, so a
  * setting a later release adds still appears, only without a description.
  *
  * Every instance of the server reads the same stored config, so where it
@@ -133,7 +135,7 @@ export const CONFIG_HELP = {
 
   pano: 'The Pano: markdown docs shared by every workspace of an account.',
   'pano.storage': { help: FILES, more: publicReads('pano') },
-  'pano.defaultTtlDays': { help: 'How long a doc lives after its last save when its writer does not say.', more: 'Never longer than the most days a doc may live. Left empty, as long as that.', empty: 'The most' },
+  'pano.defaultTtlDays': { help: 'How long a doc lives after its last save when its writer does not say.', more: 'Never longer than the most days a doc may live. Left empty, as long as that.', empty: 'As the max' },
   'pano.maxTtlDays': { help: 'The most a doc may live after its last save. A save asking for more is refused.', empty: '365' },
 
   hooks: 'Hooks turn requests from outside services, such as a CI, into events.',
@@ -169,7 +171,7 @@ export const CONFIG_HELP = {
   'pubsub.maxDurationForSubscriberToReceive': { help: 'How long a message waits for a busy receiver to take it, such as 5s.', short: true },
 }
 
-/** What is said of the setting, group or block at path: `{ help, more, unit, empty, short, url }`, each if there is one. */
+/** What is said of the setting, group or block at path: `{ help, more, unit, empty, short, url, anyNumber }`, each if there is one. */
 export function configWords(path) {
   const words = CONFIG_HELP[path]
   return typeof words === 'string' ? { help: words } : words ?? {}

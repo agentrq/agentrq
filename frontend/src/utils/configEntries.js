@@ -111,3 +111,13 @@ export function keepEntries(was, now) {
     for (const [k, v] of Object.entries(was)) keepEntries(v, now[k])
   }
 }
+
+/** The path of the object holder in the block at path now, wherever its list has moved it; '' once it is gone. */
+export function pathOf(holder, block, path) {
+  if (toRaw(holder) === toRaw(block)) return path
+  for (const [key, value] of Object.entries(block)) {
+    const found = value !== null && typeof value === 'object' && pathOf(holder, value, `${path}.${key}`)
+    if (found) return found
+  }
+  return ''
+}
