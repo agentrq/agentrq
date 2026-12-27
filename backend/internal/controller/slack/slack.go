@@ -914,11 +914,6 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 		c.unanswered(ctx, action, err)
 		return fmt.Errorf("slack: workspace not found: %w", err)
 	}
-	// The card keeps its buttons: what waits is not answered.
-	if no := c.closedNotice(ws.UserID); no != nil {
-		c.answerClosed(ctx, action, no)
-		return nil
-	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
 	// Credentials first: an approval that cannot be shown in Slack is not applied.
@@ -926,6 +921,12 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 	if err != nil {
 		c.unanswered(ctx, action, err)
 		return err
+	}
+	// Asked after the team is, so that only a press from a linked one hears of
+	// it. The card keeps its buttons: what waits is not answered.
+	if no := c.closedNotice(ws.UserID); no != nil {
+		c.answerClosed(ctx, action, no)
+		return nil
 	}
 
 	ctx = fromSlack(ctx, ownerID)
@@ -990,17 +991,17 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 		c.unanswered(ctx, action, err)
 		return fmt.Errorf("slack: workspace not found: %w", err)
 	}
-	// The card keeps its buttons: what waits is not answered.
-	if no := c.closedNotice(ws.UserID); no != nil {
-		c.answerClosed(ctx, action, no)
-		return nil
-	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
 	decryptedToken, err := c.botToken(ctx, workspaceID, action.Teams)
 	if err != nil {
 		c.unanswered(ctx, action, err)
 		return err
+	}
+	// As at an approval: after the team, and the card keeps its buttons.
+	if no := c.closedNotice(ws.UserID); no != nil {
+		c.answerClosed(ctx, action, no)
+		return nil
 	}
 
 	if c.mcp == nil {

@@ -6,6 +6,7 @@ package slack
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -68,11 +69,36 @@ func TestAClosedAccountTakesNothingFromSlack(t *testing.T) {
 	} {
 		f = closedFixture(t)
 		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
 		if err := press.do(f.controller(), SlackBlockAction{ActionID: press.id, ResponseURL: "https://hooks.example/r", ThreadTS: "1.1"}); err != nil {
 			t.Errorf("%s: %v", press.name, err)
 		}
 		if want := []string{"https://hooks.example/r 1.1 ⚠️ closed here"}; !slices.Equal(f.slack.responds, want) {
 			t.Errorf("%s was answered %v", press.name, f.slack.responds)
+		}
+	}
+}
+
+// A press from a team the workspace is not linked to is told nothing, of a
+// closed account either.
+func TestAClosedAccountSaysNothingToAnotherTeam(t *testing.T) {
+	ctx := context.Background()
+	ids := monoflake.ID(42).String() + ":" + monoflake.ID(9).String()
+	for name, press := range map[string]func(*controller) error{
+		"an approval": func(c *controller) error {
+			return c.HandleTaskApproval(ctx, SlackBlockAction{ActionID: "task_respond:" + ids + ":allow", Teams: []string{"T1"}, ResponseURL: "https://hooks.example/r"})
+		},
+		"a permission": func(c *controller) error {
+			return c.HandleMCPPermission(ctx, SlackBlockAction{ActionID: "task_permission:" + ids + ":req-1:allow", Teams: []string{"T1"}, ResponseURL: "https://hooks.example/r"})
+		},
+	} {
+		f := closedFixture(t)
+		link := authorizedLink(t, 42)
+		link.TeamID = "T2"
+		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(link, nil).MaxTimes(1)
+		if err := press(f.controller()); !errors.Is(err, errOtherTeam) || len(f.slack.responds) != 0 {
+			t.Errorf("%s: %v, answered %v", name, err, f.slack.responds)
 		}
 	}
 }
