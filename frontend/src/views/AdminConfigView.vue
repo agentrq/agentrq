@@ -456,7 +456,7 @@ function closeReason() {
 async function save(key) {
   asking.value = false
   const { revision } = blocks.value.find((b) => b.key === key)
-  refusal.forget(key)
+  refusal.sending(key)
   const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
   if (!saved) return showRefusal(key)
   if (conflict.value === key) conflict.value = ''
