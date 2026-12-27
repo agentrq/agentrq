@@ -71,6 +71,16 @@ async function mount(params) {
   return el
 }
 
+// An edit is sent only once something was changed in it.
+async function rename(el) {
+  const title = el.querySelector('#taskForm input')
+  title.value = 'Nightly run'
+  title.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  el.querySelector('#taskForm').dispatchEvent(new Event('submit', { cancelable: true }))
+  await settle()
+}
+
 const chip = () => document.querySelector('[data-test="agent-picker-chip"]')
 const chipLabel = () => chip().querySelector('[data-test="agent-picker-chip-label"]').textContent.trim()
 async function pick(model, effort) {
@@ -119,17 +129,15 @@ describe('the New Task form\'s model and effort', () => {
       chosenAgent: 'codex-acp', chosenModel: 'gpt-5-mini', chosenEffort: 'low', chosenMode: 'plan' } })
     const el = await mount({ id: 'ws1', taskId: 't1' })
     expect(chipLabel()).toBe('GPT-5 mini · Low')
-    el.querySelector('#taskForm').dispatchEvent(new Event('submit', { cancelable: true }))
-    await settle()
-    expect(api.updateScheduledTask.mock.calls[0].at(-1)).toEqual({ agent: 'codex-acp', model: 'gpt-5-mini', effort: 'low', mode: 'plan' })
+    await rename(el)
+    expect(api.updateScheduledTask.mock.calls[0][8]).toEqual({ agent: 'codex-acp', model: 'gpt-5-mini', effort: 'low', mode: 'plan' })
   })
 
   it('of a scheduled task with none stay none', async () => {
     api.getTask.mockResolvedValue({ task: { id: 't1', title: 'Nightly', body: 'b', assignee: 'agent', cronSchedule: '0 9 * * *' } })
     const el = await mount({ id: 'ws1', taskId: 't1' })
-    el.querySelector('#taskForm').dispatchEvent(new Event('submit', { cancelable: true }))
-    await settle()
-    expect(api.updateScheduledTask.mock.calls[0].at(-1)).toBe(null)
+    await rename(el)
+    expect(api.updateScheduledTask.mock.calls[0][8]).toBe(null)
   })
 
   it('for an agent not running start it, or say how it can be started', async () => {

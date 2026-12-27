@@ -44,6 +44,7 @@ const (
 	WorkspaceSlackChannelUpdate     Action = "workspace.slack.channel.update"
 	WorkspaceSlackDisconnect        Action = "workspace.slack.disconnect"
 	WorkspaceSlackConnect           Action = "workspace.slack.connect"
+	WorkspaceSlackSweep             Action = "workspace.slack.sweep"
 	WorkspaceGitSyncSave            Action = "workspace.git_sync.save"
 	WorkspaceGitSyncDelete          Action = "workspace.git_sync.delete"
 )
@@ -62,6 +63,7 @@ const (
 	AccountWorkflowReplace      Action = "account.workflow.replace"
 	AccountWorkflowStepCreate   Action = "account.workflow.step.create"
 	AccountWorkflowStepDelete   Action = "account.workflow.step.delete"
+	AccountWorkflowStepUpdate   Action = "account.workflow.step.update"
 )
 
 // The Chrome extension and the sites it shares.

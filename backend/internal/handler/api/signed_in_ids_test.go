@@ -320,14 +320,17 @@ func (idWorkspaceServer) AgentTaskBody(_ context.Context, _, _ int64, body strin
 }
 func (idWorkspaceServer) SendChannelNotification(context.Context, int64, string, ...entity.Attachment) {
 }
-func (idWorkspaceServer) HasRoomFor(context.Context, int64) bool               { return false }
-func (idWorkspaceServer) HasRoomForFork(context.Context, int64) bool           { return false }
-func (idWorkspaceServer) PrepareTerminalForTask(context.Context, int64, bool)  {}
-func (idWorkspaceServer) UpdateMetadata(string, string, string)                {}
-func (idWorkspaceServer) UpdateAutoAllowedTools([]string)                      {}
-func (idWorkspaceServer) UpdateArchivedAt(*time.Time)                          {}
-func (idWorkspaceServer) ReleaseTask(context.Context, int64)                   {}
-func (idWorkspaceServer) RunsTask(int64) bool                                  { return false }
+func (idWorkspaceServer) HasRoomFor(context.Context, int64) bool              { return false }
+func (idWorkspaceServer) HasRoomForFork(context.Context, int64) bool          { return false }
+func (idWorkspaceServer) PrepareTerminalForTask(context.Context, int64, bool) {}
+func (idWorkspaceServer) UpdateMetadata(string, string, string)               {}
+func (idWorkspaceServer) UpdateAutoAllowedTools([]string)                     {}
+func (idWorkspaceServer) UpdateArchivedAt(*time.Time)                         {}
+func (idWorkspaceServer) ReleaseTask(context.Context, int64)                  {}
+func (idWorkspaceServer) RunsTask(int64) bool                                 { return false }
+func (idWorkspaceServer) StopTask(context.Context, int64) mcpctrl.StopOutcome {
+	return mcpctrl.StopOutcome{}
+}
 func (idWorkspaceServer) SetAgentModel(context.Context, string, string) error  { return nil }
 func (idWorkspaceServer) SetAgentEffort(context.Context, string, string) error { return nil }
 func (idWorkspaceServer) SetAgentMode(context.Context, string, string) error   { return nil }
@@ -602,6 +605,7 @@ var idCases = map[string]idCase{
 	"PATCH /machines/:id":                                         {uses: usesAccount, body: `{"name":"m"}`},
 	"PATCH /skills/:name":                                         {uses: usesAccount, body: `{"enabled":true}`},
 	"PATCH /workflows/:id":                                        {uses: usesAccount, body: `{"name":"w"}`},
+	"PATCH /workflows/:id/steps/:stepID":                          {uses: usesAccount, body: `{"title":"t"}`},
 	"PATCH /workspaces/:id":                                       {uses: usesAccount, body: `{"workspace":{"name":"w"}}`},
 	"PATCH /workspaces/:id/skills/:name":                          {uses: usesAccount, body: `{"enabled":true}`},
 	"PATCH /workspaces/:id/tasks/:taskID/allow_all":               {uses: usesAccount, body: `{"allowAll":{"value":true}}`},

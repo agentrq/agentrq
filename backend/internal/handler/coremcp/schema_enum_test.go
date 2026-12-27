@@ -68,7 +68,8 @@ func TestToolSchemaEnumsMatchTheValidators(t *testing.T) {
 			name:   "updateTaskStatus offers the statuses the controller accepts",
 			params: UpdateTaskStatusParams{},
 			field:  "Status",
-			want:   crud.ValidTaskStatuses,
+			// "cron" is set by scheduling a task, never by its status.
+			want: slices.DeleteFunc(slices.Clone(crud.ValidTaskStatuses), func(s string) bool { return s == "cron" }),
 		},
 		{
 			name:   "respondToTask offers the actions the controller handles",
