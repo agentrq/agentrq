@@ -144,13 +144,14 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &triggerErr) {
 		code = http.StatusUnprocessableEntity
 		msg = triggerErr.Message
-	} else if errors.Is(err, entity.ErrInvalidAssignee) || errors.Is(err, entity.ErrStatsWindow) || errors.Is(err, entity.ErrTitleRequired) {
+	} else if errors.Is(err, entity.ErrInvalidAssignee) || errors.Is(err, entity.ErrStatsWindow) ||
+		errors.Is(err, entity.ErrTitleRequired) || errors.Is(err, entity.ErrInvalidTaskStatus) {
 		code = http.StatusUnprocessableEntity
 		msg = err.Error()
 	} else if errors.Is(err, entity.ErrTaskTitleLocked) || errors.Is(err, entity.ErrAnotherTaskOngoing) ||
 		errors.Is(err, entity.ErrTaskNotEditable) || errors.Is(err, entity.ErrSlackNotAuthorized) ||
 		errors.Is(err, entity.ErrSlackChannelTaken) || errors.Is(err, entity.ErrSlackConnectUsed) ||
-		errors.Is(err, entity.ErrSlackConnectOff) {
+		errors.Is(err, entity.ErrSlackConnectOff) || errors.Is(err, entity.ErrTaskScheduled) {
 		code = http.StatusConflict
 		msg = err.Error()
 	} else if errors.Is(err, entity.ErrSlackConnectExpired) {
