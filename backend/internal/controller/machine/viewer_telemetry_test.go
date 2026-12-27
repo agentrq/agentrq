@@ -33,7 +33,8 @@ func TestAttachAndDetachAreReported(t *testing.T) {
 		Lookup: fakeLookup{at: Attachment{
 			MachineID:   11,
 			InstanceID:  "pod-a",
-			UserID:      3,
+			PersonID:    3,
+			AccountID:   3,
 			WorkspaceID: 70,
 			ViewerName:  "Ada",
 		}},
@@ -109,7 +110,7 @@ func TestARefusedAttachIsNotReported(t *testing.T) {
 	h := &ViewerHandler{
 		Relay: relay,
 		// Machine 11 is not in the registry, so the attach is refused.
-		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-b", UserID: 3}},
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-b", PersonID: 3, AccountID: 3}},
 		SessionID: func(*http.Request) uint64 { return 7 },
 		OnAttach: func(*http.Request, uint64, Attachment) {
 			mu.Lock()

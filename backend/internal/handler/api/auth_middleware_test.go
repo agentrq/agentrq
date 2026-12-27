@@ -77,8 +77,8 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 		"workspace MCP token":  func() (string, error) { return tokens.CreateMCPToken("user-1", "ws1", "access") },
 		"supervisor MCP token": func() (string, error) { return tokens.CreateMCPToken("user-1", "coremcp", "access") },
 		"refresh token":        func() (string, error) { return tokens.CreateRefreshToken("user-1") },
-		"terminal ticket":      func() (string, error) { return tokens.CreateTerminalTicket("user-1", "42") },
-		"browser ticket":       func() (string, error) { return tokens.CreateBrowserTicket("user-1") },
+		"terminal ticket":      func() (string, error) { return tokens.CreateTerminalTicket("user-1", "user-1", "42") },
+		"browser ticket":       func() (string, error) { return tokens.CreateBrowserTicket("user-1", "user-1") },
 	}
 	for name, mint := range others {
 		t.Run("a "+name+" is refused", func(t *testing.T) {

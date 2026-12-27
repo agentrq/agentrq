@@ -128,14 +128,14 @@ type idTokens struct {
 	seen *seenIDs
 }
 
-func (t idTokens) CreateBrowserTicket(userID string) (string, error) {
-	t.seen.note(userID)
-	return "ticket", nil
+func (t idTokens) CreateBrowserTicket(personID, accountID string) (string, error) {
+	t.seen.note(personID, accountID)
+	return "ticket:" + personID + ":" + accountID, nil
 }
 
-func (t idTokens) CreateTerminalTicket(userID, _ string) (string, error) {
-	t.seen.note(userID)
-	return "ticket", nil
+func (t idTokens) CreateTerminalTicket(personID, accountID, _ string) (string, error) {
+	t.seen.note(personID, accountID)
+	return "ticket:" + personID + ":" + accountID, nil
 }
 
 func (t idTokens) CreateMCPToken(userID, _, _ string) (string, error) {
@@ -400,7 +400,7 @@ func idServer(t *testing.T, db *gorm.DB, asked bool) (*fiber.App, *seenIDs) {
 	app := fiber.New()
 	h.router = app.Group("/api/v1", func(c fiber.Ctx) error {
 		signedin.Set(c, personText, accountText)
-		c.Locals(_localIdentity, auth.Identity{UserID: personText})
+		c.Locals(_localIdentity, auth.Identity{PersonID: personText})
 		return c.Next()
 	})
 	// An add-on that allows everything, so what a route's path names is
@@ -514,6 +514,8 @@ type idCase struct {
 	uses  string
 	body  string
 	query string
+	// says is in the answer; {P} is the person's id and {A} the account's.
+	says string
 }
 
 // idCases is every route behind the sign-in, and sign-out. In a body or a
@@ -623,7 +625,7 @@ var idCases = map[string]idCase{
 	"PATCH /workspaces/:id/tasks/:taskID/workspace":               {uses: usesAccount, body: `{"workspace":{"value":"{E}"}}`},
 	"POST /account/presets":                                       {uses: usesAccount, body: `{"name":"p","body":"b"}`},
 	"POST /auth/logout":                                           {uses: usesPerson},
-	"POST /browser/ticket":                                        {uses: usesPerson},
+	"POST /browser/ticket":                                        {uses: usesBoth, says: "ticket:{P}:{A}"},
 	"POST /events":                                                {uses: usesAccount, body: `{"name":"e_name"}`},
 	"POST /events/:id/triggers":                                   {uses: usesAccount, body: `{"workspaceId":"{W}","title":"t","body":"b","assignee":"agent"}`},
 	"POST /github/installations":                                  {uses: usesAccount, body: `{"code":"c","state":"s"}`},
@@ -640,7 +642,7 @@ var idCases = map[string]idCase{
 	"POST /pano/:id/comments":                                     {uses: usesAccount, body: `{"body":"c"}`},
 	"POST /push/subscribe":                                        {uses: usesBoth, body: `{"endpoint":"https://push.example.invalid/1","keys":{"p256dh":"p","auth":"a"},"workspaceId":"{W}"}`},
 	"POST /sentry":                                                {uses: usesNeither, body: `{}`},
-	"POST /sessions/:id/terminal/ticket":                          {uses: usesAccount},
+	"POST /sessions/:id/terminal/ticket":                          {uses: usesBoth, says: "ticket:{P}:{A}"},
 	"POST /skills/import":                                         {uses: usesAccount, body: `{"url":"https://github.com/a/b"}`},
 	"POST /telemetry":                                             {uses: usesAccount, body: `{"action":"ui_search","workspaceId":"{W}"}`},
 	"POST /workflows":                                             {uses: usesAccount, body: `{"name":"w"}`},
@@ -744,6 +746,10 @@ func walkIDRoutes(t *testing.T, db *gorm.DB, asked bool) {
 			status, body = res.StatusCode, string(b)
 		}
 		seen.note(body)
+		says := strings.NewReplacer("{P}", personText, "{A}", accountText).Replace(tc.says)
+		if !strings.Contains(body, says) {
+			t.Errorf("%s answers %s, want %q in it", route, body, says)
+		}
 		if got := seen.take(); got != tc.uses {
 			t.Errorf("%s works by %s, want %s (%d %s)", route, got, tc.uses, status, body)
 		}
