@@ -8,7 +8,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,7 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 )
 
-// asideSpy counts the uses of the pool cluster mode's liveness is given.
+// asideSpy counts the uses of a pool cluster mode's liveness is given.
 type asideSpy struct {
 	dbconn.DBConn
 	used   int
@@ -27,74 +29,85 @@ type asideSpy struct {
 func (s *asideSpy) Conn(ctx context.Context) *gorm.DB { s.used++; return s.DBConn.Conn(ctx) }
 func (s *asideSpy) Close(context.Context)             { s.closed = true }
 
-func spyOnAside(t *testing.T, err error) *asideSpy {
+// spyOnAsides stands in for the second pools, by their size. A size in fails
+// is refused.
+func spyOnAsides(t *testing.T, fails ...int) map[int]*asideSpy {
 	t.Helper()
-	spy := &asideSpy{}
+	spies := map[int]*asideSpy{}
 	old := asideOf
 	t.Cleanup(func() { asideOf = old })
 	asideOf = func(db dbconn.DBConn, conns int) (dbconn.DBConn, error) {
-		if conns != clusterConns {
-			t.Errorf("a pool of %d, want %d", conns, clusterConns)
+		if slices.Contains(fails, conns) {
+			return nil, errFlaky
 		}
-		spy.DBConn = db
-		return spy, err
+		spies[conns] = &asideSpy{DBConn: db}
+		return spies[conns], nil
 	}
-	return spy
+	return spies
 }
 
-// The node lease and the member list are each given the pool of their own,
-// which is closed with the app.
+// The node lease and the member list are given a pool of their own, the
+// heartbeat another, and both are closed with the app.
 func TestClusterModeReachesTheDatabaseAside(t *testing.T) {
-	spy := spyOnAside(t, nil)
+	spies := spyOnAsides(t)
 	a, err := New(testConfig(t, clusterOn(t, freeAddr(t))))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if spy.used != 2 {
-		t.Errorf("the aside pool was used %d times, want by the lease and the member list", spy.used)
+	rest, beats := spies[clusterConns], spies[clusterBeatConns]
+	if len(spies) != 2 || rest == nil || beats == nil {
+		t.Fatalf("pools of %v", slices.Collect(maps.Keys(spies)))
+	}
+	if rest.used != 2 {
+		t.Errorf("the pool was used %d times, want by the lease and the member list", rest.used)
 	}
 	if err := a.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !spy.closed {
-		t.Error("the aside pool was left open")
+	if !rest.closed || !beats.closed {
+		t.Error("a second pool was left open")
 	}
 }
 
 // Off, no second pool is asked for.
 func TestClusterModeOffOpensNoSecondPool(t *testing.T) {
-	spy := spyOnAside(t, nil)
-	if a := newTestApp(t); a.liveness != nil || spy.DBConn != nil {
+	spies := spyOnAsides(t)
+	if a := newTestApp(t); a.liveness != nil || a.beats != nil || len(spies) != 0 {
 		t.Error("a second pool was opened with cluster mode off")
 	}
 }
 
 func TestClusterModeAsideFailures(t *testing.T) {
-	spyOnAside(t, errFlaky)
+	spyOnAsides(t, clusterConns)
 	if _, err := New(testConfig(t, clusterOn(t, freeAddr(t)))); !errors.Is(err, errFlaky) {
 		t.Errorf("New = %v, want the second pool's error", err)
 	}
+	spies := spyOnAsides(t, clusterBeatConns)
+	if _, err := New(testConfig(t, clusterOn(t, freeAddr(t)))); !errors.Is(err, errFlaky) || !spies[clusterConns].closed {
+		t.Errorf("New = %v, want the heartbeat pool's error and the other closed", err)
+	}
 
-	// A start that fails later closes it.
+	// A start that fails later closes both.
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = taken.Close() }()
-	spy := spyOnAside(t, nil)
+	spies = spyOnAsides(t)
 	_, err = New(testConfig(t, clusterOn(t, taken.Addr().String())))
-	if err == nil || !spy.closed {
-		t.Errorf("New = %v, closed %v", err, spy.closed)
+	if err == nil || !spies[clusterConns].closed || !spies[clusterBeatConns].closed {
+		t.Errorf("New = %v, want both pools closed", err)
 	}
 }
 
 // With every connection of the server's pool busy, the beats go on and the
-// node lease is renewed: the instance stays in the live list.
+// node lease is renewed: the instance stays in the live list. The beats go on
+// with the other liveness connections busy as well, as behind slow reads.
 func TestPGClusterLivenessNeedsNoConnectionOfTheServersPool(t *testing.T) {
 	dsn := freshPostgres(t)
 	observer := openPostgres(t, dsn)
 	var pool *sql.DB
-	newTestApp(t, clusterOnPostgres(t, dsn, freeAddr(t)), func(cfg *Config) {
+	a := newTestApp(t, clusterOnPostgres(t, dsn, freeAddr(t)), func(cfg *Config) {
 		var err error
 		if pool, err = cfg.DB.Conn(context.Background()).DB(); err != nil {
 			t.Fatal(err)
@@ -126,10 +139,34 @@ func TestPGClusterLivenessNeedsNoConnectionOfTheServersPool(t *testing.T) {
 		if !firstBeat.Valid {
 			firstBeat, firstLease = beat, lease
 		} else if beat.Time.After(firstBeat.Time) && lease.Time.After(firstLease.Time) {
-			return
+			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("beat %v to %v, lease %v to %v", firstBeat.Time, beat.Time, firstLease.Time, lease.Time)
+		}
+	}
+
+	// Now every other liveness connection too: the members lock holds one.
+	rest, err := a.liveness.Conn(ctx).DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range clusterConns - 1 {
+		busy, err := rest.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = busy.Close() })
+	}
+	since, _ := seen()
+	// Longer than the 3 s after which an instance without a beat fences.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		beat, _ := seen()
+		if beat.Time.Sub(since.Time) > 4*time.Second {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("beats stopped: %v to %v", since.Time, beat.Time)
 		}
 	}
 }

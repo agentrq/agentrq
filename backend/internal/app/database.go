@@ -20,12 +20,17 @@ var (
 	asideOf     = repopg.Aside
 )
 
-// clusterConns is the size of the pool cluster mode's liveness has to
-// itself: the session holding the members lock, and two for the beats, the
-// reads of the live list and the node lease's renewals. Waiting behind
-// requests for one of the server's pool, a beat fences the instance after 3 s
-// and a renewal stops the process after 25 s.
-const clusterConns = 3
+// Cluster mode's liveness has pools of its own, beside the server's: waiting
+// behind requests, a beat fences the instance after 3 s and a node lease
+// renewal stops the process after 25 s.
+const (
+	// clusterBeatConns is the heartbeat's: nothing else takes it, so the
+	// reads of the live list cannot keep a beat waiting on a slow database.
+	clusterBeatConns = 1
+	// clusterConns is the rest's: the session holding the members lock, and
+	// two for the reads of the live list and the node lease's renewals.
+	clusterConns = 3
+)
 
 // openDatabase opens Postgres when it is enabled, and SQLite only when it is
 // not. Postgres enabled but unreachable is an error, never a quiet switch to

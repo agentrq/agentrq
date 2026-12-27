@@ -54,12 +54,18 @@ type Repository interface {
 }
 
 type repository struct {
-	db Pool
+	db, beats Pool
 }
 
 // New returns the repository on db.
 func New(db Pool) Repository {
-	return &repository{db: db}
+	return NewWithBeats(db, db)
+}
+
+// NewWithBeats is New with Beat run on beats, so that a beat does not wait
+// behind db's reads.
+func NewWithBeats(db, beats Pool) Repository {
+	return &repository{db: db, beats: beats}
 }
 
 func (r *repository) ServerVersion(ctx context.Context) (int, error) {
@@ -84,7 +90,7 @@ func (r *repository) Migrate(ctx context.Context) error {
 
 func (r *repository) Beat(ctx context.Context, row model.ClusterInstanceRow, restart bool, live time.Duration) (model.ClusterBeat, error) {
 	b := model.ClusterBeat{Changed: true}
-	err := r.db.QueryRowContext(ctx, sqlMembersBeat, row.InstanceID, row.UpstreamAddr, row.InternalAddr, row.Draining, restart, live.Seconds()).Scan(&b.StartedAt, &b.SeenAt)
+	err := r.beats.QueryRowContext(ctx, sqlMembersBeat, row.InstanceID, row.UpstreamAddr, row.InternalAddr, row.Draining, restart, live.Seconds()).Scan(&b.StartedAt, &b.SeenAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.ClusterBeat{}, nil
 	}

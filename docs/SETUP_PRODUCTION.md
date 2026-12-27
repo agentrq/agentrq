@@ -107,18 +107,18 @@ servers × 2 × (AGENTRQ_POSTGRES_MAX_OPEN_CONNS + connections outside the pool)
 ```
 
 - **× 2**: during a rolling update the new servers run beside the old ones.
-- **Outside the pool**: in cluster mode (`AGENTRQ_CLUSTER_ENABLED`), 4
-  connections per server: 1 it listens for notifications on, and up to 3 for
-  its heartbeat, the list of instances and its node lease, so that a busy pool
-  never stops it. None without cluster mode: migrations, and the lock a start
-  takes for them, use the pool.
+- **Outside the pool**: in cluster mode (`AGENTRQ_CLUSTER_ENABLED`), 5
+  connections per server: 1 it listens for notifications on, 1 for its
+  heartbeat, and up to 3 for the list of instances and its node lease, so that
+  a busy pool never stops it. None without cluster mode: migrations, and the
+  lock a start takes for them, use the pool.
 - **Leave room** for your own sessions and backups, and for the connections the
   database reserves (`superuser_reserved_connections`, `3` by default; managed
   services often reserve more).
 
 For example, two servers in cluster mode on a database that accepts 100
 connections: with `AGENTRQ_POSTGRES_MAX_OPEN_CONNS=15` they take at most
-`2 × 2 × (15 + 4) = 76`, which leaves 24.
+`2 × 2 × (15 + 5) = 80`, which leaves 20.
 
 A small pool is safe: the server never waits for a second connection while it
 holds one. It only queues sooner, and in trials with 50 busy clients a pool of 5

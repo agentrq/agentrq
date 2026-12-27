@@ -69,8 +69,8 @@ postgres:
   # The connection pool of one server: docs/SETUP_PRODUCTION.md says how to
   # size it against the database's limit. maxOpenConns is 100 unless set;
   # maxIdleConns, unset, is 10, or maxOpenConns when that is smaller.
-  maxIdleConns: ${AGENTRQ_POSTGRES_MAX_IDLE_CONNS:}
-  maxOpenConns: ${AGENTRQ_POSTGRES_MAX_OPEN_CONNS:}
+  maxIdleConns: "${AGENTRQ_POSTGRES_MAX_IDLE_CONNS:}"
+  maxOpenConns: "${AGENTRQ_POSTGRES_MAX_OPEN_CONNS:}"
   maxConnLifetime: 1h
 
 auth:

@@ -70,6 +70,21 @@ func TestServerVersion(t *testing.T) {
 	}
 }
 
+// Beats, and only beats, run on a pool of their own.
+func TestBeatsRunOnTheirOwnPool(t *testing.T) {
+	pool, _ := migrated(t)
+	beats := &flakyPool{DB: openPG(t, freshPostgres(t))}
+	r := NewWithBeats(pool, beats)
+	ctx := context.Background()
+	// The tables are only in the first database.
+	if _, err := r.Beat(ctx, model.ClusterInstanceRow{InstanceID: "x1"}, true, time.Minute); err == nil {
+		t.Error("the beat did not run on its own pool")
+	}
+	if _, err := r.Instances(ctx, time.Minute); err != nil {
+		t.Errorf("a read ran on the beats' pool: %v", err)
+	}
+}
+
 // A beat takes the row when it is the instance's own, at the same
 // addresses, or stale; under another live instance's id it changes nothing.
 func TestBeat(t *testing.T) {
