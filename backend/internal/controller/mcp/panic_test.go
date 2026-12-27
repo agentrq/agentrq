@@ -36,7 +36,7 @@ func TestAPanicInAToolFailsThatCallAlone(t *testing.T) {
 
 func TestAPanicInAPingOrAPollIsRecovered(t *testing.T) {
 	ps := &WorkspaceServer{}
-	recoverytest.Want(t, "mcp: pinging sessions", func() { ps.pingSessions(0) })
+	recoverytest.Want(t, "mcp: pinging sessions", func() { ps.pingSessions(0, sessionPingTimeout) })
 	// Twice: the poll's lock is free again.
 	for range 2 {
 		recoverytest.Want(t, "mcp: offering the next task", func() { ps.pollOnce(nil) })

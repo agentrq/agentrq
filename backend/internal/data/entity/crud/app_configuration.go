@@ -41,6 +41,10 @@ type AppConfiguration struct {
 	// the region's own, on the app block of a server in a region. Empty
 	// otherwise, where the default is what it says.
 	DefaultBaseURL string
+	// WaitsForRestart names the settings stored that the server asked does
+	// not use until it restarts, by dotted path within the block; never their
+	// values. Nil where it is not known.
+	WaitsForRestart []string
 	// AddOn is the add-on that reads the block; nil for the server's own.
 	AddOn *AppConfigurationAddOn
 }
@@ -62,7 +66,7 @@ type AppConfigurationAddOn struct {
 }
 
 // UpdateAppConfigurationRequest replaces the block Key with Value, a JSON
-// object, for AdminID, who gives the Reason. Revision, if set, is the one the
+// object, for AdminID, who may give the Reason. Revision, if set, is the one the
 // change was made to: another by now refuses it.
 type UpdateAppConfigurationRequest struct {
 	Key      string
@@ -88,8 +92,8 @@ type AppConfigurationHistory struct {
 	OverrideReason string
 }
 
-// RollbackAppConfigurationRequest puts Version back, for AdminID, who gives
-// the Reason.
+// RollbackAppConfigurationRequest puts Version back, for AdminID, who may
+// give the Reason.
 type RollbackAppConfigurationRequest struct {
 	Version int64
 	Reason  string

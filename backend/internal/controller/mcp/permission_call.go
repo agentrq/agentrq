@@ -634,7 +634,7 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 	var waiting []*permissionCall
 	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.session == sessID }) {
 		// An answer under way may have missed the stream. Not waited for once the
-		// stream is gone: its client is refused a new one until this returns.
+		// stream is gone: the client's next one settles it.
 		if !call.lock(stream.Done()) {
 			return
 		}

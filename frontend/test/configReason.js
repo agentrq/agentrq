@@ -2,13 +2,13 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-/** The dialog that asks why the config changes, which is drawn on the body. */
+/** The dialog that confirms a rollback and takes a reason, drawn on the body. */
 
 import { nextTick } from 'vue'
 
 export const reasonPart = (name = '') => document.querySelector(`[data-test="config-reason${name && `-${name}`}"]`)
 
-/** Answers the dialog a Save just opened, and lets the save finish. */
+/** Answers the dialog a Roll back just opened, and lets the rollback finish. */
 export async function giveReason(text = 'why') {
   await nextTick()
   const field = reasonPart()

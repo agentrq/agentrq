@@ -49,7 +49,7 @@ import (
 // ── Params ────────────────────────────────────────────────────────────────────
 
 type CreateWorkflowParams struct {
-	Name         string `json:"name" jsonschema:"Workflow name"`
+	Name         string `json:"name" jsonschema:"Workflow name, lowercase and unique for this account: ^[a-z][a-z0-9_]{0,128}$"`
 	Description  string `json:"description,omitempty" jsonschema:"What the workflow is for"`
 	StartEventID string `json:"startEventId,omitempty" jsonschema:"The event that starts this workflow. Its steps hang off this one"`
 }
@@ -64,7 +64,7 @@ type GetWorkflowParams struct {
 // blanking the other's work.
 type UpdateWorkflowParams struct {
 	WorkflowID   string  `json:"workflowId" jsonschema:"Workflow ID (base62)"`
-	Name         *string `json:"name,omitempty" jsonschema:"Only sent if it should change"`
+	Name         *string `json:"name,omitempty" jsonschema:"Only sent if it should change: ^[a-z][a-z0-9_]{0,128}$"`
 	Description  *string `json:"description,omitempty" jsonschema:"Only sent if it should change"`
 	StartEventID *string `json:"startEventId,omitempty" jsonschema:"Only sent if it should change"`
 	Layout       *string `json:"layout,omitempty" jsonschema:"Canvas positions, as the UI stores them. Leave this out unless you are moving nodes"`
@@ -78,7 +78,7 @@ type CreateWorkflowStepParams struct {
 	WorkflowID       string `json:"workflowId" jsonschema:"Workflow ID (base62)"`
 	EventID          string `json:"eventId" jsonschema:"The event this step reacts to"`
 	WorkspaceID      string `json:"workspaceId" jsonschema:"The workspace the step's task is created in"`
-	Title            string `json:"title" jsonschema:"Task title. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
+	Title            string `json:"title" jsonschema:"Task title, at most 255 characters. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
 	Body             string `json:"body,omitempty" jsonschema:"Task body. {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} are replaced with what the publisher sent"`
 	Assignee         string `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent"`
 	AllowAllCommands bool   `json:"allowAllCommands,omitempty" jsonschema:"Let the spawned task run commands without asking for permission"`
