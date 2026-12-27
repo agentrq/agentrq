@@ -111,7 +111,7 @@ func (ps *WorkspaceServer) memoryActions() []ToolAction {
 		NewToolAction("load", "Read a memory and its version; with no name, "+DefaultMemoryName+", the index.", ps.handleLoadMemory).
 			WithFieldNote("name", ps.memoryHelp.LoadName).
 			WithDetails("Call it at the start of a task, before asking the human something they may already have told you. The index links the other memories as memory://<name>: load the ones that look relevant. A name never written is not an error.").
-			WithExample(`{"name": "deploys.md"}`),
+			WithExample(`{"name": "deploys.md"}`).ReadOnly(),
 		NewToolAction("save", "Write a memory, replacing it completely; changing one needs the version you loaded.", ps.handleSaveMemory).
 			WithFieldNote("name", ps.memoryHelp.SaveName).
 			WithDetails("There is no append: pass the full new content. Send the version load showed; leave it out only to create a memory. If another agent saved it since, the save is refused: load it again, merge your change in, and retry with the new version, so neither agent's learnings are lost. With no name it writes " + DefaultMemoryName + ", which should stay an index linking named memories as [title](memory://<name>). " +
@@ -130,11 +130,11 @@ func (ps *WorkspaceServer) skillsActions() []ToolAction {
 		NewToolAction("search", "Find skills by name or description, with the skill:// URI of each one's SKILL.md.", ps.handleSearchSkills).
 			WithAlias("query", "q").
 			WithDetails("A /<name> in the task or a message needs no search: load skill://<name> directly, and search with q set to that name only when the load finds nothing. Load a skill's SKILL.md only when the work calls for it; never load every skill up front. q is matched as one piece of a name or description, not as keywords. Bodies are not included, and skills the human turned off are not listed.").
-			WithExample(`{"q": "release-notes"}`),
+			WithExample(`{"q": "release-notes"}`).ReadOnly(),
 		NewToolAction("load", "Read one file of a skill; skill://<name> alone reads its SKILL.md.", ps.handleLoadSkill).
 			WithDetails("When the task description or the user's message includes /<name>, like /release-notes v1.2, load skill://<name> directly, with no search first, follow its SKILL.md to the end, and take the rest of the message as what to do with it. " +
 				"A SKILL.md comes with the URIs of the skill's other files: load those only when it points you to them. A skill or file that does not exist, or one turned off, is not an error.").
-			WithExample(`{"uri": "skill://release-notes"}`),
+			WithExample(`{"uri": "skill://release-notes"}`).ReadOnly(),
 		ps.saveSkillAction("Write one file of a skill, replacing it completely.").
 			WithDetails("Writing skill://<name>/SKILL.md creates or updates the skill: it must start with YAML frontmatter holding a description of at most 1024 characters with no < or >, and a name, if any, equal to <name>. " +
 				"Names are lowercase letters and digits joined by single hyphens, at most 64 characters. Any other path, at most 255 characters, adds or replaces a file of an existing skill. " +
@@ -151,7 +151,7 @@ func (ps *WorkspaceServer) workspaceActions() []ToolAction {
 	return []ToolAction{
 		NewToolAction("get", ps.workspaceGetSummary(), func(ctx context.Context, req *mcp.CallToolRequest, _ GetWorkspaceParams) (*mcp.CallToolResult, any, error) {
 			return ps.handleGetWorkspace(ctx, req, nil)
-		}),
+		}).ReadOnly(),
 		NewToolAction("publishEvent", "Publish a named event, so subscriber workspaces get their trigger tasks.", ps.handlePublishEvent).
 			WithDetails("When the task you are completing has a publishEvent instruction, copy the name and taskId from it exactly: taskId is what identifies the workflow run being continued. Write the payload yourself, plus an optional faq.").
 			WithExample(`{"name": "deploy_done", "taskId": "0kGogHmaqvZ", "payload": "v0.9.20 is live on production.", "faq": [{"q": "Which commit?", "a": "a0b8ab0"}]}`),
@@ -163,9 +163,9 @@ func (ps *WorkspaceServer) siteToolsActions() []ToolAction {
 		NewToolAction("search", "Find the shared websites' tools: every site, and the names and descriptions of the matching tools.", ps.handleListSiteTools).
 			WithDetails("With q (3 to 16 characters) tools are ranked by BM25 over name and description, and only those sharing a word with q are kept; with pattern (an RE2 expression, 3 to 16 characters, ignoring case) only matching tools are kept. " +
 				"limit and offset page through the tools; every shared site is listed either way. online is false when the human's Chrome is not connected; the tools shown are the last ones seen.").
-			WithExample(`{"q": "search issues"}`),
+			WithExample(`{"q": "search issues"}`).ReadOnly(),
 		NewToolAction("getDefinition", "Get one site tool in full: its input schema and annotations. Call it before call.", ps.handleGetSiteToolDefinition).
-			WithExample(`{"site": "https://github.com", "tool": "search_issues"}`),
+			WithExample(`{"site": "https://github.com", "tool": "search_issues"}`).ReadOnly(),
 		NewToolAction("call", "Run a site tool in the human's own Chrome, signed in as them.", ps.handleCallSiteTool).
 			WithDetails("Tools the site does not mark readOnlyHint ask the human in the task first, so pass the taskId you are working on. If no tab of the site is open, one is opened in the background.").
 			WithExample(`{"taskId": "0kGogHmaqvZ", "site": "https://github.com", "tool": "search_issues", "arguments": {"query": "is:open label:bug"}}`),

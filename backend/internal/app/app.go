@@ -766,6 +766,8 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetSupervisor(agentWorkspace.Supervisor)
+		srv.SetWritableCheck(agentWorkspace.Writable)
+		srv.SetTaskCounter(tasks.CountTasks)
 		if sharedMemory != nil {
 			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
 		}
@@ -773,8 +775,10 @@ func New(cfg Config) (*App, error) {
 			srv.SetSkillGroups(*workspaceSkills)
 		}
 		srv.SetAgentSessions(tasks.Sessions())
+		srv.SetWaitingMessages(tasks.Waiting())
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.SetTaskRow(tasks.GetTaskRow)
+		srv.SetClosings(tasks.Closings)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()
@@ -783,6 +787,8 @@ func New(cfg Config) (*App, error) {
 	if cfg.Cluster.Enabled {
 		mcpManager.SetRouted()
 	}
+
+	mcpManager.StartWaitingCheck(appCtx, agenttask.WaitedOn(repo))
 
 	slackCtrl := slackctrl.New(slackctrl.Params{
 		Repository:    repo,
@@ -909,6 +915,7 @@ func New(cfg Config) (*App, error) {
 		Launcher:   launcher,
 		Agents:     mcpManager,
 		Notifier:   mcpManager,
+		Servers:    mcpManager,
 		TokenSvc:   tokenSvc,
 		Authn:      authn,
 		Authz:      checker,

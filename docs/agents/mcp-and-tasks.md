@@ -102,6 +102,23 @@ A stream that drops takes nothing more, even while `streamOpened` still runs
 A second GET on a session gets the stream only once the first's client left a
 ping unanswered for 3 s: always refused, Claude Code, back after a network cut,
 gives up and stays deaf; always given, two clients on one id take it in turns.
+**A push that was written is not one that was read**: a write into a dead
+connection succeeds. So a person's message is stored with `waits_for_agent`,
+which only a sign of the agent clears: a ping answered after the push on the same
+stream, a native turn started with it, or a read of it. What still waits is
+handed over when an agent is back. A new path that pushes a person's message
+names it with `agentlink.WithMessages`, or it is given twice; one that pushes
+nothing, as the supervisor's own reply, must not store the mark. A client that
+never answered a ping has what was written, or it is given it for ever.
+It waits for the agent its task names (`awaitsItsAgent`): after a restart
+another may be back first, and a push would give it the task. A permission
+answer is written again likewise (`unheardVerdict`), never once its request id is
+asked again: an old allow would run a new command. It is written on its card
+before it goes out (`sayAnswer`), and `CheckClosedCard` refuses that under the
+card's lock once the task closed it: told first and written after, the agent and
+the card can say different things. The card is `heldForAgent` until the agent has
+the answer, so closing the task refuses it as any other; after that, or a Stop,
+the agent is told no (`answerNow`), or it waits at its prompt.
 Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
@@ -115,6 +132,11 @@ not the status, before handing one out. A
 request asked after that is still put to the person: a session's task is partly
 a guess, and agents go on working after completing one. An answer for a deleted
 task is refused, one deleted by another server included (`settleFromCard`).
+
+**An archived workspace is read-only for its agent too**: ask `ps.writable`
+before writing a question, a permission card, a memory or an approval, and
+before any auto-allow. Refusing a permission request writes nothing and says no
+person denied it; a person may still deny or dismiss what was waiting.
 
 **Waiting questions close the same way**, as `cancel` with `taskClosed`, and the
 waiting `elicit` is answered then, with a `reason`: without one an agent takes it
@@ -269,7 +291,10 @@ written since it was due is not made up.
 ## CRUD task controller (`backend/internal/controller/crud/task.go`)
 
 - Cron validation also lives here for the REST API path (same rules).
-- `isValidTaskStatus` — valid statuses: `notstarted`, `ongoing`, `completed`, `rejected`, `cron`, `blocked`.
+- `agenttask.CheckStatusChange` is the one status rule, the web's and the
+  agent's: only `notstarted`, `ongoing`, `completed`, `rejected`, `cron` and
+  `blocked`, in any case, and a scheduled task stays `cron`. It returns the
+  status to store: compare that, never what was sent.
 - **A blank title becomes `Untitled` here**, for the web form, whose browser then
   names it. Every other caller — both MCP servers, WebMCP, Slack — must refuse a
   blank title itself before calling `CreateTask`, or agents get `Untitled` tasks.

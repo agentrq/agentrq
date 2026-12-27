@@ -259,6 +259,16 @@ func (ps *WorkspaceServer) callerInfo(req *mcp.CallToolRequest) *agentlink.Clien
 	return nil
 }
 
+// readerOf is callerInfo, or the native agent whose tools the session is for.
+func (ps *WorkspaceServer) readerOf(req *mcp.CallToolRequest) *agentlink.ClientInfo {
+	if req != nil && req.Session != nil {
+		if l := ps.linkOf(req.Session.ID()); l != nil {
+			return ps.reportedAgent(l.ID())
+		}
+	}
+	return ps.callerInfo(req)
+}
+
 // sessionAgent names the agent behind one session, and the model and
 // reasoning level it last said it was running: what a native link reported, else an MCP client's own name.
 // info is nil for a native link, which has no handshake.

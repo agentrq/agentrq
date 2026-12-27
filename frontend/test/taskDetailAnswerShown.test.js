@@ -256,3 +256,54 @@ describe('answering a permission request', () => {
     expect(lastToast()).toBe('Failed to send verdict: Failed to fetch')
   })
 })
+
+describe('what the permission card shows', () => {
+  const asks = (more) => ({ type: 'permission_request', status: 'pending', requestId: 'r1', toolName: 'Bash', ...more })
+
+  it('marks the description as the agent’s words, and draws nothing in it', async () => {
+    card = asks({ description: 'Over **to** you', inputPreview: '{"command":"ls"}' })
+    const el = await mount()
+    expect(el.querySelector('[data-test="agent-words"]').textContent).toBe("The agent's own words: Over **to** you")
+    expect(el.textContent).not.toContain('Over to you')
+    expect(el.querySelector('[data-test="input-missing"]')).toBe(null)
+  })
+
+  it('shows the characters nobody can see', async () => {
+    card = asks({ inputPreview: '{"command":"ls\u202e"}'.replace('\\u202e', '\u202e') })
+    const el = await mount()
+    expect(el.textContent).toContain('{"command":"ls⟨U+202E⟩"}')
+    expect(el.querySelector('[data-test="agent-words"]')).toBe(null)
+  })
+
+  it('copies them as they were sent', async () => {
+    const writeText = vi.fn().mockResolvedValue()
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    card = asks({ toolName: 'Ba\u200bsh', inputPreview: '{"command":"echo ⚠\ufe0f"}' })
+    const el = await mount()
+    const copies = [...el.querySelectorAll('pre + button[title="Copy"]')]
+    expect(copies).toHaveLength(2)
+    for (const copy of copies) copy.click()
+    await settle()
+    expect(writeText.mock.calls.map(([text]) => text)).toEqual(['Ba\u200bsh', '{"command":"echo ⚠\ufe0f"}'])
+  })
+
+  it('says when its agent sent less than all of it, and still takes an answer', async () => {
+    card = asks({ inputPreview: '{"command":"rm -rf /…' })
+    const el = await mount()
+    expect(el.querySelector('[data-test="input-missing"]').textContent).toContain('sent only a part')
+    expect(button(el, 'Allow Once')).toBeTruthy()
+  })
+
+  it('says nothing of the kind about an input it shows in full', async () => {
+    card = asks({ toolName: 'x'.repeat(200), inputPreview: '{"id":12345678901234567890}' })
+    const el = await mount()
+    expect(el.textContent).toContain('{"id":12345678901234567890}')
+    expect(el.querySelector('[data-test="input-missing"]')).toBe(null)
+  })
+
+  it('says when its agent sent nothing', async () => {
+    card = asks({ inputPreview: '{}' })
+    const el = await mount()
+    expect(el.querySelector('[data-test="input-missing"]').textContent).toContain('did not send what it will do')
+  })
+})

@@ -30,7 +30,10 @@ var (
 		"WorkspaceID": true, "Title": true, "Body": true, "Assignee": true, "CronSchedule": true,
 		"AllowAllCommands": true, "EmitEventID": true, "TargetKind": true, "TargetID": true,
 	}
-	workflowColumns         = map[string]bool{"Name": true, "Description": true, "StartEventID": true, "Layout": true}
+	workflowColumns     = map[string]bool{"Name": true, "Description": true, "StartEventID": true, "Layout": true}
+	workflowStepColumns = map[string]bool{
+		"WorkspaceID": true, "EmitEventID": true, "Title": true, "Body": true, "Assignee": true, "AllowAllCommands": true,
+	}
 	hookRegistrationColumns = map[string]bool{"Name": true, "Enabled": true, "Inputs": true, "Routes": true}
 	skillColumns            = map[string]bool{
 		"Description": true, "SourceType": true, "SourceRepo": true, "SourceRef": true,

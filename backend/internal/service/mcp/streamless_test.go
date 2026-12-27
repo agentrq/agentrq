@@ -23,6 +23,9 @@ func TestStreamlessSession(t *testing.T) {
 	id := resp.Header.Get("Mcp-Session-Id")
 	ss := shSession(t, srv, id)
 	hsess := ss.out.(*httpSession)
+	if ss.Streaming() {
+		t.Fatal("streaming before it opened its push stream")
+	}
 
 	if idle, streamless := ss.Streamless(); !streamless || idle > 5*time.Second {
 		t.Fatalf("after its handshake: idle %v, streamless %v", idle, streamless)
@@ -66,11 +69,14 @@ func TestStreamlessSession(t *testing.T) {
 
 	get := shOpen(t, hs.URL, http.MethodGet, "", "Mcp-Session-Id", id, "Accept", "text/event-stream")
 	get.next(t)
-	if _, streamless := ss.Streamless(); streamless {
+	if _, streamless := ss.Streamless(); streamless || !ss.Streaming() {
 		t.Fatal("streamless with its push stream open")
 	}
 	get.cancel()
 	time.Sleep(50 * time.Millisecond)
+	if ss.Streaming() {
+		t.Fatal("streaming once its push stream closed")
+	}
 	if _, streamless := ss.Streamless(); streamless {
 		t.Fatal("streamless again once its push stream closed: a client that had one must reopen it")
 	}
@@ -84,6 +90,9 @@ func TestStreamlessOtherTransports(t *testing.T) {
 	} {
 		if idle, streamless := ss.Streamless(); streamless || idle != 0 {
 			t.Errorf("%s: idle %v, streamless %v", name, idle, streamless)
+		}
+		if ss.Streaming() != (name == "in memory") {
+			t.Errorf("%s: streaming %v", name, ss.Streaming())
 		}
 	}
 }

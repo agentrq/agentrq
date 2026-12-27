@@ -82,6 +82,9 @@ func TestHandOffTask_StopsTheOldTurnAndOffersTheTask(t *testing.T) {
 	if !slices.Equal(srv.cancelled, []int64{48}) {
 		t.Errorf("stopped %v, want task 48", srv.cancelled)
 	}
+	if len(srv.stopped) != 0 {
+		t.Error("the hand-off counted as the person's own Stop, which drops what waits for the agent")
+	}
 	if !slices.Equal(srv.released, []int64{48}) {
 		t.Errorf("released %v, want task 48: the old agent's session is to be forgotten", srv.released)
 	}
