@@ -117,6 +117,16 @@ type Workspace interface {
 	// CarryOnTask is a task and its newest messages, for an agent that
 	// carries it on.
 	CarryOnTask(ctx context.Context, taskID int64) (string, error)
+	// DeniedCommand is the command of the last approval answered in a turn of
+	// the task's started at since, when that answer was a person's no; "" for
+	// any other turn.
+	DeniedCommand(ctx context.Context, taskID int64, since time.Time) string
+	// PostDeniedNote posts the note of a turn the agent ended over that no,
+	// which keeps the command.
+	PostDeniedNote(ctx context.Context, linkID string, taskID int64, note, command string) error
+	// StoppedOnDeny is that command while no agent has written in the task
+	// since the note; "" for none.
+	StoppedOnDeny(ctx context.Context, taskID int64) string
 	// RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.
 	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int)
 	ToolNames() map[string]struct{}

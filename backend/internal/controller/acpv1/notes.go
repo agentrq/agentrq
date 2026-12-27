@@ -28,7 +28,13 @@ const (
 	noteLoggedOut       = "⚠️ The agent logged out: its next session asks for a login again."
 	noteSessionEnded    = "⚠️ The agent stopped: its session ended before the task was closed, so it is marked blocked. Reply to start it again."
 	noteMoved           = "⚠️ The agent stopped: AgentRQ moved to another server."
+	noteDenied          = "⚠️ The agent stopped because you denied a command. It waits for you: write what it should do instead."
 )
+
+// deniedPrompt goes before the person's next message to an agent that ended
+// its turn over their no: one whose only no is to end the turn takes the
+// command for interrupted otherwise, and asks for it again.
+const deniedPrompt = "The person denied this command:\n%s\nDo not run it again unless they ask for it."
 
 // carriesOnIn follows a note on a turn that is not carried on at once: the
 // agent keeps being cut off, so it is left a while.

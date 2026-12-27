@@ -520,6 +520,15 @@ func (e *engineV1) runTurn(d delivery) {
 		s.turn = e.carrying
 		e.mu.Unlock()
 	}
+	// A command of the agent's goes as it was typed, or it is none.
+	if d.cut == nil && (d.command == "" || d.content != d.command) {
+		if command := e.ws.StoppedOnDeny(e.ctx, d.taskID); command != "" {
+			d.content = fmt.Sprintf(deniedPrompt, command) + "\n\n" + d.content
+		}
+	}
+	e.mu.Lock()
+	s.since = d.at
+	e.mu.Unlock()
 	// Every turn's start is marked on the footer its end revises: one the
 	// person did not start with a message is otherwise invisible to the
 	// composer, which then posts into it instead of queuing.
@@ -769,9 +778,12 @@ func (e *engineV1) setIdle(s *session) {
 // posts nothing, for a turn another connection took over or carried on.
 func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err error) bool {
 	e.mu.Lock()
-	turn, taken := s.turn, s.taken
-	s.busy, s.turn, s.taken, s.posting, s.promptID = false, nil, false, false, nil
+	turn, taken, since, stopSent := s.turn, s.taken, s.since, s.stopSent
+	s.busy, s.turn, s.taken, s.posting, s.promptID, s.stopSent = false, nil, false, false, nil, false
 	e.mu.Unlock()
+	if turn != nil {
+		since = turn.StartedAt // of a turn carried on or taken over, too
+	}
 	switch {
 	case turn != nil && !e.ws.EndAgentTurn(e.ctx, *turn):
 		s.proj.takeReply()
@@ -802,10 +814,25 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 		if berr := e.ws.MarkTaskBlocked(e.ctx, e.linkID, taskID); berr != nil {
 			zlog.Error().Err(berr).Int64("task_id", taskID).Msg("acp v1: could not mark the task blocked after the agent's error")
 		}
+	case stopReason == "cancelled" && !stopSent:
+		// The agent ended it itself: over the person's no, nobody works on the
+		// task until they say what to do instead.
+		if command := e.ws.DeniedCommand(e.ctx, taskID, since); command != "" {
+			e.waitAfterDeny(taskID, command)
+		}
 	case stopNote(stopReason) != "":
 		e.note(taskID, stopNote(stopReason))
 	}
 	return true
+}
+
+func (e *engineV1) waitAfterDeny(taskID int64, command string) {
+	if err := e.ws.PostDeniedNote(e.ctx, e.linkID, taskID, noteDenied, command); err != nil {
+		zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not post a turn note")
+	}
+	if err := e.ws.MarkTaskBlocked(e.ctx, e.linkID, taskID); err != nil {
+		zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not mark the task blocked after the agent stopped on a no")
+	}
 }
 
 // cutByTeardown reports whether the connection's end posts the task's note

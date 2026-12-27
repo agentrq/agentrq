@@ -39,9 +39,18 @@ func (l *link) CancelTask(_ context.Context, taskID int64) bool {
 
 // cancelTurn asks the agent to stop the session's running turn.
 func (e *engineV1) cancelTurn(s *session) {
-	_ = e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: s.id})
+	e.sendCancel(s)
 	e.settlePermissions(s.id)
 	e.settleAfterCancel(s)
+}
+
+// sendCancel tells the agent to stop, and notes that the turn's end is then
+// not the agent's own.
+func (e *engineV1) sendCancel(s *session) {
+	e.mu.Lock()
+	s.stopSent = true
+	e.mu.Unlock()
+	_ = e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: s.id})
 }
 
 // ReleaseTask forgets the task's session; a turn still running on it is to

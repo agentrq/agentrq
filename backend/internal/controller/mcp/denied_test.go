@@ -1,0 +1,166 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package mcp
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+)
+
+// native is a native agent's approval of command, waiting on task 42.
+func (c *cards) native(t *testing.T, id, command string) string {
+	t.Helper()
+	request := "acp1:one:s1:" + id
+	c.ask("one", agentlink.PermissionRequest{RequestID: request, ToolName: "Execute", Description: command, InputPreview: "{}"})
+	return request
+}
+
+func (c *cards) answer(t *testing.T, request, behavior string) {
+	t.Helper()
+	if err := c.ps.SendPermissionVerdict(context.Background(), byID(42, request, behavior)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The command of a turn's denial is the person's last answer in it, and only
+// when that was a no.
+func TestDeniedCommand(t *testing.T) {
+	ctx := context.Background()
+	since := time.Now().Add(-time.Second)
+	denied := func(c *cards) string { return c.ps.DeniedCommand(ctx, 42, since) }
+	start := func(t *testing.T) *cards {
+		c := newCards(t)
+		attachLink(c.ps, "one")
+		return c
+	}
+
+	t.Run("a person's no, until they allow something after it", func(t *testing.T) {
+		c := start(t)
+		if got := denied(c); got != "" {
+			t.Errorf("with no card: %q", got)
+		}
+		c.answer(t, c.native(t, "c1", "rm -rf build"), "deny")
+		waiting := c.native(t, "c2", "ls")
+		if got := denied(c); got != "rm -rf build" {
+			t.Errorf("denied %q", got)
+		}
+		c.answer(t, waiting, "allow")
+		if got := denied(c); got != "" {
+			t.Errorf("after an allow: %q", got)
+		}
+	})
+
+	t.Run("answered in the order given, not asked", func(t *testing.T) {
+		c := start(t)
+		first, second := c.native(t, "c1", "make"), c.native(t, "c2", "rm x")
+		c.answer(t, second, "allow")
+		time.Sleep(time.Millisecond)
+		c.answer(t, first, "deny")
+		if got := denied(c); got != "make" {
+			t.Errorf("denied %q", got)
+		}
+	})
+
+	t.Run("not a no of an earlier turn, nor of an MCP agent", func(t *testing.T) {
+		c := start(t)
+		c.answer(t, c.native(t, "c1", "rm x"), "deny")
+		if got := c.ps.DeniedCommand(ctx, 42, time.Now().Add(time.Second)); got != "" {
+			t.Errorf("a turn begun since: %q", got)
+		}
+		c.msgs[42] = []entity.Message{{ID: 1, CreatedAt: time.Now(), MetadataJSON: []byte(`{"type":"permission_request","requestId":"mcp-1","status":"deny","description":"rm"}`)}}
+		if got := denied(c); got != "" {
+			t.Errorf("an MCP agent's: %q", got)
+		}
+	})
+
+	t.Run("not the server's own no, and not a command without a title", func(t *testing.T) {
+		c := start(t)
+		card := func(metadata string) {
+			c.msgs[42] = []entity.Message{{ID: 1, CreatedAt: time.Now(), MetadataJSON: []byte(`{"type":"permission_request","requestId":"acp1:x",` + metadata + `}`)}}
+		}
+		card(`"status":"deny","taskClosed":"archived","description":"rm"`)
+		if got := denied(c); got != "" {
+			t.Errorf("a refusal of the server's: %q", got)
+		}
+		card(`"status":"cancelled","description":"rm"`)
+		if got := denied(c); got != "" {
+			t.Errorf("a withdrawn request: %q", got)
+		}
+		card(`"status":"deny","toolName":"Execute","hadAnswerAt":"2026-12-27T10:00:00Z"`)
+		if got := denied(c); got != "Execute" {
+			t.Errorf("with no title: %q", got)
+		}
+		card(`"status":"deny","description":"` + strings.Repeat("a", deniedCommandRunes+1) + `"`)
+		if got := denied(c); !strings.HasSuffix(got, "[1 more characters left out]") {
+			t.Errorf("a long command ends %q", got[len(got)-40:])
+		}
+	})
+
+	t.Run("not on a task the person is done with, or one that cannot be read", func(t *testing.T) {
+		c := start(t)
+		c.answer(t, c.native(t, "c1", "rm x"), "deny")
+		read := c.ps.getTask
+		c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+			task, err := read(ctx, id)
+			task.Status = "rejected"
+			return task, err
+		}
+		if got := denied(c); got != "" {
+			t.Errorf("a rejected task: %q", got)
+		}
+		c.ps.getTask, c.readErr = read, errNoDatabase
+		if got := denied(c); got != "" {
+			t.Errorf("an unread task: %q", got)
+		}
+	})
+}
+
+// The note keeps the command until an agent writes in the task again: the
+// person's messages and what a turn reports of itself leave it there.
+func TestStoppedOnDeny(t *testing.T) {
+	ctx := context.Background()
+	c := newCards(t)
+	stopped := func() string { return c.ps.StoppedOnDeny(ctx, 42) }
+	if got := stopped(); got != "" {
+		t.Errorf("an empty task: %q", got)
+	}
+	if err := c.ps.PostDeniedNote(ctx, "one", 42, "⚠️ The agent stopped because you denied a command.", "rm x"); err != nil {
+		t.Fatal(err)
+	}
+	later := func(sender, metadata string) {
+		c.msgs[42] = append(c.msgs[42], entity.Message{ID: int64(800 + len(c.msgs[42])), Sender: sender, MetadataJSON: []byte(metadata)})
+	}
+	later("agent", `{"type":"`+MessageTypeAgentUsage+`"}`)
+	later("agent", `{"type":"`+MessageTypeAgentNotice+`"}`)
+	later("human", `{}`)
+	if got := stopped(); got != "rm x" {
+		t.Errorf("stopped on %q", got)
+	}
+	later("agent", `{}`)
+	if got := stopped(); got != "" {
+		t.Errorf("after the agent wrote: %q", got)
+	}
+	c.readErr = errNoDatabase
+	if got := stopped(); got != "" {
+		t.Errorf("an unread task: %q", got)
+	}
+}
+
+func TestPostDeniedNoteInAnArchivedWorkspace(t *testing.T) {
+	c := newCards(t)
+	archive(c.ps)
+	if err := c.ps.PostDeniedNote(context.Background(), "one", 42, "note", "rm"); !errors.Is(err, ErrWorkspaceArchived) {
+		t.Errorf("err = %v", err)
+	}
+	if len(c.msgs[42]) != 0 {
+		t.Errorf("posted %d", len(c.msgs[42]))
+	}
+}

@@ -47,10 +47,14 @@ type recorder struct {
 	failReply  error
 	failMark   error
 	failBlock  error
-	blocked    []int64
-	ended      []int64 // tasks BlockEndedTask was asked about
-	endedNot   bool    // BlockEndedTask answers that it left the task alone
-	failEnd    error
+	// denied is the command a person said no to in the turn, noted the one
+	// the task's note keeps.
+	denied, noted string
+	deniedSince   time.Time
+	blocked       []int64
+	ended         []int64 // tasks BlockEndedTask was asked about
+	endedNot      bool    // BlockEndedTask answers that it left the task alone
+	failEnd       error
 	// endedUnnamed: BlockEndedTask was called without the agent's context.
 	endedUnnamed bool
 	leftTo       []int64              // what TasksLeftTo hands over
@@ -522,6 +526,27 @@ func (r *recorder) StartCarryOn(_ context.Context, t agentlink.CutTurn, at time.
 	}
 	r.cut[i].CarryOns, r.cut[i].CarriedOnAt = t.CarryOns+1, at
 	return true
+}
+
+func (r *recorder) DeniedCommand(_ context.Context, _ int64, since time.Time) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.deniedSince = since
+	return r.denied
+}
+
+func (r *recorder) PostDeniedNote(ctx context.Context, linkID string, taskID int64, note, command string) error {
+	_, err := r.PostAgentReply(ctx, linkID, taskID, note)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noted = command
+	return err
+}
+
+func (r *recorder) StoppedOnDeny(context.Context, int64) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.noted
 }
 
 func (r *recorder) CarryOnTask(_ context.Context, taskID int64) (string, error) {
