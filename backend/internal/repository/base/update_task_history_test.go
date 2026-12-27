@@ -230,7 +230,7 @@ func TestDeleteTask_LongHistory(t *testing.T) {
 			repo := New(&mockDB{db: d.db})
 			seedLongTask(t, d.db)
 
-			if err := repo.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID); err != nil {
+			if _, err := repo.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID); err != nil {
 				t.Fatalf("delete a task with %d tool calls: %v", historyRows, err)
 			}
 			if m, c := historyOf(t, d.db, dtTaskID); m != 0 || c != 0 {

@@ -634,6 +634,23 @@ func TestSendChannelNotificationHandsALinkTheServersURL(t *testing.T) {
 	}
 }
 
+// A scheduled run names its schedule's file, and a moved task one kept in the
+// workspace it left: the server's link is to where the saved link says.
+func TestSendChannelNotificationLinksAFileWhereItIsKept(t *testing.T) {
+	ps := pushServer(t)
+	client := mock_s3.NewMockService(gomock.NewController(t))
+	ps.storage = storage.NewS3Public(client, "artifacts", "https://app.example/storage/artifacts")
+	l := attachLink(ps, "acp1:a")
+
+	key := storage.AttachmentKey(99, 5, "a1")
+	client.EXPECT().PublicURL(gomock.Any(), "artifacts", key).Return("")
+	ps.SendChannelNotification(context.Background(), 7, "go", entity.Attachment{ID: "a1", Filename: "spec.pdf", URL: "https://s3/b/artifacts/" + key})
+
+	if len(l.attachments) != 1 || l.attachments[0].URL != "https://app.example/storage/artifacts/"+key {
+		t.Fatalf("the link got %+v, want the schedule's file", l.attachments)
+	}
+}
+
 // The manager passes the files on to the workspace's server, as Slack pushes
 // them.
 func TestManagerSendChannelNotificationPassesTheFilesOn(t *testing.T) {

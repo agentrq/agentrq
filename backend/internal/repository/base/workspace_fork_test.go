@@ -564,12 +564,12 @@ func TestDeleteWorkspaceRows_LastDeletesCanFail(t *testing.T) {
 				_ = tx.AddError(errors.New("delete failed"))
 			}
 		})
-		if err := repo.DeleteWorkspace(context.Background(), wfParent, wfUser); err == nil || err.Error() != "delete failed" {
+		if _, err := repo.DeleteWorkspace(context.Background(), wfParent, wfUser); err == nil || err.Error() != "delete failed" {
 			t.Errorf("with the %s delete failing, DeleteWorkspace returned %v, want \"delete failed\"", table, err)
 		}
 	}
 	_, repo := forkDB(t)
-	if err := repo.DeleteWorkspace(context.Background(), wfParent, wfUser+1); !errors.Is(err, ErrNotFound) {
+	if _, err := repo.DeleteWorkspace(context.Background(), wfParent, wfUser+1); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deleting someone else's workspace returned %v, want ErrNotFound", err)
 	}
 }

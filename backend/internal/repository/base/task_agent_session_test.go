@@ -79,7 +79,7 @@ func TestTaskAgentSession_DeletedWithItsTask(t *testing.T) {
 			if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: dtTaskID, SessionID: "s-1"}, dtWorkspaceID, dtUserID); err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.DeleteTask(ctx, dtWorkspaceID, dtTaskID, dtUserID); err != nil {
+			if _, err := repo.DeleteTask(ctx, dtWorkspaceID, dtTaskID, dtUserID); err != nil {
 				t.Fatal(err)
 			}
 			var n int64
@@ -95,7 +95,7 @@ func TestTaskAgentSession_DeletedWithItsTask(t *testing.T) {
 	if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: 200, SessionID: "s-1"}, wfParent, wfUser); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err != nil {
+	if _, err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err != nil {
 		t.Fatal(err)
 	}
 	var n int64
@@ -116,10 +116,10 @@ func TestTaskAgentSession_DeleteFailureRollsBack(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeleteTask(ctx, wfParent, 200, wfUser); err == nil || err.Error() != "delete failed" {
+	if _, err := repo.DeleteTask(ctx, wfParent, 200, wfUser); err == nil || err.Error() != "delete failed" {
 		t.Errorf("DeleteTask = %v, want \"delete failed\"", err)
 	}
-	if err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err == nil || err.Error() != "delete failed" {
+	if _, err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err == nil || err.Error() != "delete failed" {
 		t.Errorf("DeleteWorkspace = %v, want \"delete failed\"", err)
 	}
 	if _, err := repo.GetTaskRow(ctx, wfParent, 200, wfUser); err != nil {

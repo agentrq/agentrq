@@ -86,6 +86,8 @@ func TestRespondToTask_TheSameMessageTwice(t *testing.T) {
 		e.idgen.EXPECT().NextID().Return(int64(101))
 		e.storage.EXPECT().Save(gomock.Any(), "data1").Return(nil)
 		e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(model.Task{}, gorm.ErrDuplicatedKey)
+		// No message was written, so its file goes.
+		e.storage.EXPECT().Delete(storage.AttachmentKey(1, 10, monoflake.ID(100).String())).Return(nil)
 		_, err := respond(e)
 		wantErrIs(t, "RespondToTask", err, gorm.ErrDuplicatedKey)
 	})

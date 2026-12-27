@@ -49,7 +49,7 @@ func TestDeleteWorkspace_RevokesOnlyASupervisor(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, repo := revokeDB(t, name)
-			if err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
+			if _, err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
 				t.Fatalf("DeleteWorkspace: %v", err)
 			}
 			if got := revokedIDs(t, db); !slices.Equal(got, want) {
@@ -105,7 +105,7 @@ func TestRevokedWorkspaces_KeepOnlyALaunchTokensLifetime(t *testing.T) {
 	if got := revokedIDs(t, db); len(got) != 0 {
 		t.Errorf("listed %v, want nothing older than the lifetime", got)
 	}
-	if err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
+	if _, err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
 		t.Fatalf("DeleteWorkspace: %v", err)
 	}
 	var kept []int64
@@ -123,7 +123,7 @@ func TestDeleteWorkspace_FailsWhenTheRevocationCannotBeWritten(t *testing.T) {
 	if err := db.Migrator().DropTable(&model.RevokedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err == nil {
+	if _, err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err == nil {
 		t.Fatal("want an error")
 	}
 	var n int64

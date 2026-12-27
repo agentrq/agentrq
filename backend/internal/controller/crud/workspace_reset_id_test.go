@@ -452,7 +452,7 @@ func TestResetWorkspaceID_ALateFileThatIsThereIsProbed(t *testing.T) {
 // A file a reset left behind goes with its task or workspace, under any former
 // id of the owner's, and nobody else's. Unreadable resets stop no delete.
 func TestDeletesClearTheFormerIDs(t *testing.T) {
-	atts := []byte(`[{"id":"a1"}]`)
+	files := []model.TaskAttachment{{TaskID: 2, ID: "a1"}}
 	resets := []model.WorkspaceIDReset{{OldID: 7, NewID: resetOldID, UserID: testUserID}, {OldID: 8, NewID: 9, UserID: testUserID + 1}}
 	for name, tc := range map[string]struct {
 		err error
@@ -470,12 +470,11 @@ func TestDeletesClearTheFormerIDs(t *testing.T) {
 			}
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil).AnyTimes()
 			e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil).AnyTimes()
-			e.repo.EXPECT().GetTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(model.Task{ID: 2, WorkspaceID: resetOldID, Attachments: atts}, nil)
 			e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(2)).Return(nil, nil)
-			e.repo.EXPECT().DeleteTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(nil)
-			e.repo.EXPECT().CountRuns(gomock.Any(), int64(2), testUserID).Return(int64(0), nil)
-			e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}}, nil)
-			e.repo.EXPECT().DeleteWorkspace(gomock.Any(), resetOldID, testUserID).Return(nil)
+			e.repo.EXPECT().DeleteTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(files, nil)
+			e.repo.EXPECT().DeleteWorkspace(gomock.Any(), resetOldID, testUserID).Return(files, nil)
+			expectNobodyNames(e.repo, 2)
+			expectNobodyNames(e.repo, 2)
 			e.repo.EXPECT().CountForks(gomock.Any(), resetOldID, testUserID).Return(int64(0), nil)
 
 			if _, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: resetOldID, TaskID: 2, UserID: testUserIDStr}); err != nil {
@@ -532,12 +531,11 @@ func TestDeleteTask_UnderFormerIDsOnlyItsOwnFiles(t *testing.T) {
 	ps.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).AnyTimes()
 	// Ids a client wrote, naming the other task's file from this one's folder.
 	other := monoflake.ID(3).String()
-	task := model.Task{ID: 2, WorkspaceID: resetOldID, Attachments: []byte(`[{"id":"a1"},{"id":"../` + other + `/theirs"},{"id":"theirs"}]`)}
+	files2 := []model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 2, ID: "../" + other + "/theirs"}, {TaskID: 2, ID: "theirs"}}
 	repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil).AnyTimes()
-	repo.EXPECT().GetTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(task, nil)
 	repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(2)).Return(nil, nil)
-	repo.EXPECT().DeleteTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(nil)
-	repo.EXPECT().CountRuns(gomock.Any(), int64(2), testUserID).Return(int64(0), nil)
+	repo.EXPECT().DeleteTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(files2, nil)
+	expectNobodyNames(repo, 2)
 	repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), time.Time{}).Return([]model.WorkspaceIDReset{
 		{OldID: 7, NewID: resetOldID, UserID: testUserID}, {OldID: 8, NewID: 9, UserID: testUserID + 1}}, nil)
 

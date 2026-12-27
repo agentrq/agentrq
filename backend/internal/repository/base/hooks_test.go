@@ -195,13 +195,13 @@ func TestTaskHooks(t *testing.T) {
 
 	for _, fail := range []string{"TaskDeleting", "TasksDeleted"} {
 		rec.fail = fail
-		if err := r.DeleteTask(ctx, 100, 1, 10); !errors.Is(err, errHook) {
+		if _, err := r.DeleteTask(ctx, 100, 1, 10); !errors.Is(err, errHook) {
 			t.Errorf("%s refusing: %v", fail, err)
 		}
 		rec.took()
 	}
 	rec.fail = ""
-	if err := r.DeleteTask(ctx, 100, 1, 10); err != nil {
+	if _, err := r.DeleteTask(ctx, 100, 1, 10); err != nil {
 		t.Fatal(err)
 	}
 	if got := rec.took(); got != "TaskDeleting [1] 10; TasksDeleted [1]; after TaskDeleting; after TasksDeleted" {
@@ -325,7 +325,7 @@ func TestWorkspaceHooks(t *testing.T) {
 
 	for _, fail := range []string{"WorkspaceDeleting", "TasksDeleted", "WorkspaceDeleted"} {
 		rec.fail = fail
-		if err := r.DeleteWorkspace(ctx, 102, 10); !errors.Is(err, errHook) {
+		if _, err := r.DeleteWorkspace(ctx, 102, 10); !errors.Is(err, errHook) {
 			t.Errorf("%s refusing: %v", fail, err)
 		}
 		rec.took()
@@ -337,7 +337,7 @@ func TestWorkspaceHooks(t *testing.T) {
 		t.Error("a refused delete deleted the workspace's Slack link")
 	}
 	rec.fail = ""
-	if err := r.DeleteWorkspace(ctx, 102, 10); err != nil {
+	if _, err := r.DeleteWorkspace(ctx, 102, 10); err != nil {
 		t.Fatal(err)
 	}
 	if got := rec.took(); got != "WorkspaceDeleting 102 10; TasksDeleted [1]; WorkspaceDeleted 102; after WorkspaceDeleting; after TasksDeleted; after WorkspaceDeleted" {
