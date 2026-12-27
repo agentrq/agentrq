@@ -85,3 +85,18 @@ func TestTheAgentHasWhatWasWrittenMeanwhile(t *testing.T) {
 	a.expectPrompt("old-1", "[Reply to task "+b62(42)+"] also this")
 	rec.wait(t, hasMessages(rec, 5))
 }
+
+// What was handed over as it was typed is prompted bare when it is a command,
+// and as it was wrapped when it only looks like one.
+func TestATypedCommandIsPromptedBare(t *testing.T) {
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.ready(rec, cursorSession("idle-1"))
+	typed := func(text string) {
+		l.DeliverTask(agentlink.WithTyped(context.Background(), text), 42, "[Reply to task] "+text)
+	}
+	typed("/etc/hosts is wrong")
+	a.answer(a.expectPrompt("idle-1", "[Reply to task] /etc/hosts is wrong"), `{"stopReason":"end_turn"}`)
+	typed("/mode plan")
+	a.answer(a.expectParams("session/set_mode", `{"sessionId":"idle-1","modeId":"plan"}`), `{}`)
+}

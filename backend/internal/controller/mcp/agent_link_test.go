@@ -41,6 +41,8 @@ type fakeLink struct {
 	// unreachable makes SetEffort fail, as a link gone mid-call does.
 	unreachable bool
 	attachments []agentlink.Attachment
+	typed       []string  // of each of tasks
+	messages    [][]int64 // of each of tasks
 }
 
 // attachLink attaches a new fakeLink to ps under id.
@@ -52,10 +54,12 @@ func attachLink(ps *WorkspaceServer, id string) *fakeLink {
 
 func (l *fakeLink) ID() string { return l.id }
 
-func (l *fakeLink) DeliverTask(_ context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
+func (l *fakeLink) DeliverTask(ctx context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.tasks = append(l.tasks, fmtTask(taskID, content))
+	l.typed = append(l.typed, agentlink.TypedOf(ctx))
+	l.messages = append(l.messages, agentlink.MessagesOf(ctx))
 	l.attachments = append(l.attachments, attachments...)
 }
 

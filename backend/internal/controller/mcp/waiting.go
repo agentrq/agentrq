@@ -83,18 +83,21 @@ func (ps *WorkspaceServer) confirm(sess *mcp.ServerSession, stream uint64, taskI
 }
 
 func (ps *WorkspaceServer) confirmAll(sess *mcp.ServerSession, c *confirming) {
-	defer func() { // gone already, but after a panic
-		ps.confirmingMu.Lock()
-		defer ps.confirmingMu.Unlock()
+	over := func() {
 		if ps.confirming[sess.ID()] == c { // not a newer push's
 			delete(ps.confirming, sess.ID())
 		}
+	}
+	defer func() { // over already, but after a panic
+		ps.confirmingMu.Lock()
+		defer ps.confirmingMu.Unlock()
+		over()
 	}()
 	for {
 		ps.confirmingMu.Lock()
 		c.asked, c.pending = c.pending, nil
 		if len(c.asked) == 0 {
-			delete(ps.confirming, sess.ID()) // or the next push would be added to a c nobody reads
+			over() // or the next push would be added to a c nobody reads
 			ps.confirmingMu.Unlock()
 			return
 		}

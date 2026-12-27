@@ -556,3 +556,279 @@ func TestWaitingMessagesOutlastAFailingDatabase(t *testing.T) {
 	bare.dropWaiting(context.Background(), waitedTask)
 	bare.AgentHasMessages(context.Background(), waitedTask, []int64{1})
 }
+
+// reads has the server read the task as its row is now.
+func (r *waitingRig) reads(change func(*entity.Task)) {
+	r.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		msgs, err := r.rows.Messages(ctx, id)
+		t := r.rows.tasks[0]
+		t.Messages = msgs
+		change(&t)
+		return t, err
+	}
+}
+
+func (r *waitingRig) names(sessID, agent string) {
+	r.ps.agentIdentitiesMu.Lock()
+	defer r.ps.agentIdentitiesMu.Unlock()
+	if r.ps.agentIdentities == nil {
+		r.ps.agentIdentities = map[string]agentlink.ClientInfo{}
+	}
+	r.ps.agentIdentities[sessID] = agentlink.ClientInfo{Name: agent}
+}
+
+func (l *fakeLink) got() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.tasks)
+}
+
+// After a restart another agent may be back first: a message waits for the
+// agent its task names, until that one has been missing for a while.
+func TestAWaitingMessageStaysItsAgents(t *testing.T) {
+	r := newWaitingRig(t)
+	sessions := &fakeSessions{}
+	r.ps.SetAgentSessions(sessions)
+	r.rows.set(func() { r.rows.tasks[0].ChosenAgentID = sessions.AgentID("mine") })
+	r.reads(func(t *entity.Task) {
+		if name := sessions.named[waitedTask]; name != "" {
+			t.ChosenAgentID = sessions.AgentID(name)
+		}
+	})
+	r.rows.add(waitedTask, 1)
+	hand := func() { r.ps.HandOver(context.Background(), r.rows.tasks) }
+
+	r.names("acp1:other", "other")
+	other := attachLink(r.ps, "acp1:other")
+	time.Sleep(60 * time.Millisecond)
+	hand()
+	if got := other.got(); len(got) != 0 || len(sessions.named) != 0 {
+		t.Fatalf("given to another agent: %q, now named %v", got, sessions.named)
+	}
+	r.names("acp1:mine", "mine")
+	mine := attachLink(r.ps, "acp1:mine")
+	time.Sleep(60 * time.Millisecond)
+	if got := mine.got(); len(got) != 1 || len(other.got()) != 0 {
+		t.Fatalf("its own agent got %q, the other %q", got, other.got())
+	}
+	if len(r.ps.away) != 0 {
+		t.Errorf("still away: %v", r.ps.away)
+	}
+
+	r.ps.DetachAgentLink(context.Background(), "acp1:mine")
+	if hand(); len(other.got()) != 0 {
+		t.Fatal("given to another agent as soon as its own had gone")
+	}
+	a := r.ps.away[waitedTask]
+	a.since = a.since.Add(-reconnectGrace)
+	r.ps.away[waitedTask] = a
+	if hand(); len(other.got()) != 1 {
+		t.Fatal("it waits for ever for an agent that does not come back")
+	}
+}
+
+// A task is over as its row says now, not as a list read earlier did, and what
+// was stored a moment ago may be what reopens it.
+func TestHandOverReadsTheTaskAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		listed, now string
+		young       bool
+		fail        error
+		pushes      int
+		waits       int
+	}{
+		"reopened since":     {listed: "completed", now: "ongoing", pushes: 1, waits: 1},
+		"completed since":    {listed: "ongoing", now: "completed"},
+		"about to be opened": {listed: "completed", now: "completed", young: true, waits: 1},
+		"not readable":       {listed: "completed", now: "completed", fail: errors.New("down"), waits: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWaitingRig(t)
+			l := attachLink(r.ps, "acp1:a")
+			time.Sleep(60 * time.Millisecond)
+			r.rows.add(waitedTask, 1)
+			if c.young {
+				r.rows.set(func() { r.rows.messages[0].CreatedAt = time.Now().Add(time.Hour) })
+			}
+			r.ps.getTask = func(context.Context, int64) (entity.Task, error) {
+				return entity.Task{ID: waitedTask, WorkspaceID: 1, Assignee: "agent", Status: c.now}, c.fail
+			}
+			r.ps.HandOver(context.Background(), []entity.Task{{ID: waitedTask, WorkspaceID: 1, Assignee: "agent", Status: c.listed}})
+			if len(l.got()) != c.pushes || len(r.rows.waiting()) != c.waits {
+				t.Errorf("pushed %q, waiting %v", l.got(), r.rows.waiting())
+			}
+		})
+	}
+}
+
+// A native agent streams for its tools too: that stream answering a ping says
+// nothing of a message queued on its link.
+func TestANativeAgentsToolStreamConfirmsNothing(t *testing.T) {
+	r := newWaitingRig(t)
+	c, _ := r.connect(t, true)
+	time.Sleep(100 * time.Millisecond)
+	l := &fakeLink{id: "acp1:a", token: "tok"}
+	r.ps.AttachAgentLink(l)
+	r.ps.setStreamToken(r.session, "tok")
+	time.Sleep(60 * time.Millisecond)
+	r.rows.add(waitedTask, 1)
+	r.push(1)
+	c.waitPushes(t, 1)
+	time.Sleep(200 * time.Millisecond)
+	if got := l.got(); len(got) != 1 {
+		t.Fatalf("the link got %q", got)
+	}
+	r.rows.waitsFor(t, 1)
+}
+
+// Another agent looking at the task does not have its messages.
+func TestOnlyTheTasksAgentHasWhatItReads(t *testing.T) {
+	r := newWaitingRig(t)
+	sessions := &fakeSessions{}
+	r.ps.SetAgentSessions(sessions)
+	r.rows.set(func() { r.rows.tasks[0].ChosenAgentID = sessions.AgentID("mine") })
+	r.reads(func(*entity.Task) {})
+	var req *mcp.CallToolRequest
+	for s := range r.ps.mcpServer.Sessions() {
+		req = &mcp.CallToolRequest{Session: s}
+	}
+	read := func() {
+		if _, _, err := r.ps.handleGetTask(context.Background(), req, GetTaskParams{TaskID: monoflake.ID(waitedTask).String(), IncludeConversation: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.names(r.session, "other")
+	r.rows.add(waitedTask, 1)
+	read()
+	r.rows.waitsFor(t, 1)
+	r.names(r.session, "mine")
+	read()
+	r.rows.waitsFor(t)
+	// The session a native agent opens for its tools goes by another name.
+	r.names(r.session, "its-tools")
+	r.names("acp1:a", "mine")
+	r.ps.AttachAgentLink(&fakeLink{id: "acp1:a", token: "tok", holds: map[int64]bool{waitedTask: true}})
+	r.ps.setStreamToken(r.session, "tok")
+	r.rows.add(waitedTask, 2)
+	read()
+	r.rows.waitsFor(t)
+}
+
+// Ending a turn to hand the task to another agent keeps what waits: only the
+// person's own Stop drops it.
+func TestAHandOffKeepsWhatWaits(t *testing.T) {
+	r := newWaitingRig(t)
+	l := attachLink(r.ps, "acp1:a")
+	l.hasTask = map[int64]bool{waitedTask: true}
+	r.rows.add(waitedTask, 1)
+	if out := r.ps.SendCancelNotification(context.Background(), waitedTask); !out.Stopped {
+		t.Fatalf("got %+v", out)
+	}
+	r.rows.waitsFor(t, 1)
+}
+
+// A slash command is one only at the start of a prompt, so it is handed over
+// by itself, in its place.
+func TestACommandIsHandedOverBare(t *testing.T) {
+	r := newWaitingRig(t)
+	l := attachLink(r.ps, "acp1:a")
+	time.Sleep(60 * time.Millisecond)
+	r.ps.HandleAgentCommands(context.Background(), "acp1:a", agentlink.CommandsReport{Commands: []agentlink.Command{{Name: "compact"}}})
+	for id := int64(1); id <= 12; id++ { // 1 and 2 are left out
+		r.rows.add(waitedTask, id)
+	}
+	r.rows.set(func() {
+		r.rows.messages[2].Text = " /compact now"
+		r.rows.messages[2].Attachments = []entity.Attachment{{ID: "a", Filename: "f.txt"}}
+		r.rows.messages[5].Text = "/etc/hosts is wrong"
+	})
+	r.ps.HandOver(context.Background(), r.rows.tasks)
+	want := [][]int64{{3}, {1, 2, 4, 5}, {6}, {7, 8, 9, 10, 11, 12}}
+	if len(l.tasks) != len(want) {
+		t.Fatalf("%d pushes: %q", len(l.tasks), l.tasks)
+	}
+	for i := range want {
+		if !slices.Equal(l.messages[i], want[i]) {
+			t.Errorf("push %d holds %v, want %v", i, l.messages[i], want[i])
+		}
+	}
+	if bare := fmtTask(waitedTask, "/compact now\n"+formatAttachments(r.rows.messages[2].Attachments)); l.tasks[0] != bare {
+		t.Errorf("the command went as %q, want %q", l.tasks[0], bare)
+	}
+	if !strings.Contains(l.tasks[1], "2 older ones are left out") {
+		t.Errorf("nothing says what is left out: %q", l.tasks[1])
+	}
+	if !strings.Contains(l.tasks[2], "[Reply to task") || l.typed[2] != "/etc/hosts is wrong" || l.typed[1] != "" {
+		t.Errorf("not known as a command: %q, typed %q", l.tasks[2], l.typed)
+	}
+}
+
+// The agent is told that the task is open, which a reply may have made it, and
+// a card's answer is cut to what a prompt can take.
+func TestWhatAHandOverSays(t *testing.T) {
+	r := newWaitingRig(t)
+	l := attachLink(r.ps, "acp1:a")
+	time.Sleep(60 * time.Millisecond)
+	r.rows.add(waitedTask, 1)
+	r.rows.set(func() {
+		r.rows.messages[0].MetadataJSON = []byte(`{"a2uiAction":{"context":"` + strings.Repeat("x", 1<<20) + `"}}`)
+	})
+	r.ps.HandOver(context.Background(), r.rows.tasks)
+	got := l.got()
+	if len(got) != 1 || !strings.Contains(got[0], "mark it completed when done") {
+		t.Fatalf("got %.300q", got)
+	}
+	if len(got[0]) > 2*carryOnMessageRunes {
+		t.Errorf("the prompt is %d bytes long", len(got[0]))
+	}
+	r.rows.set(func() { r.rows.tasks[0].Status = "blocked" })
+	r.ps.HandOver(context.Background(), r.rows.tasks)
+	if got := l.got(); len(got) != 2 || strings.Contains(got[1], "ongoing") {
+		t.Errorf("a blocked task: %.300q", got)
+	}
+}
+
+// One agent whose connection takes no more holds up no other workspace, and
+// its own next check does not wait behind it.
+func TestAStuckAgentHoldsUpNoOther(t *testing.T) {
+	r := newWaitingRig(t)
+	l := attachLink(r.ps, "acp1:a")
+	time.Sleep(60 * time.Millisecond)
+	r.rows.add(waitedTask, 1)
+	m := NewManager(func(int64, string) *WorkspaceServer { return nil })
+	m.servers[1] = r.ps
+	l.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 2 {
+			m.handOverWaiting(context.Background(), func(context.Context) ([]entity.Task, error) { return r.rows.tasks, nil })
+			time.Sleep(50 * time.Millisecond)
+		}
+		r.ps.HandOver(context.Background(), r.rows.tasks)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Error("the check waits for a stuck agent")
+	}
+	l.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	if got := l.got(); len(got) != 1 {
+		t.Errorf("pushed %d times, want once", len(got))
+	}
+}
+
+// A confirmation that ends leaves a newer one of its session be, whose message
+// would otherwise be given twice.
+func TestAConfirmationEndsOnlyItself(t *testing.T) {
+	r := newWaitingRig(t)
+	for sess := range r.ps.mcpServer.Sessions() {
+		newer := &confirming{pending: []sent{{sess.PushStream(), waitedTask, []int64{1}}}}
+		r.ps.confirming = map[string]*confirming{sess.ID(): newer}
+		r.ps.confirmAll(sess, &confirming{})
+		if !r.ps.onItsWay(1) {
+			t.Error("a newer push is forgotten")
+		}
+	}
+}
