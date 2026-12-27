@@ -46,7 +46,7 @@ func postElicitationAnswerOf(t *testing.T, refused error, closeFunc func(ctx con
 	crudCtrl := &mockCrudElicitation{closeFunc: closeFunc}
 	crudCtrl.checkWorkspaceAccessFunc = func(ctx context.Context, id int64, userID string) (bool, error) { return true, nil }
 	bus := eventbus.New()
-	events := bus.Subscribe(1, userID)
+	events := bus.Subscribe(1, userID, userID)
 	h := &handler{
 		crud:       crudCtrl,
 		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitHeld: len(held) > 0, elicitErr: refused}},

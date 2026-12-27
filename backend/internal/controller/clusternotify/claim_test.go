@@ -244,8 +244,8 @@ func TestPGAClaimAppliesEveryNoticeAroundItExactlyOnce(t *testing.T) {
 func TestPGAnInstanceClaimsAnAccountBack(t *testing.T) {
 	pc := newPGCluster(t)
 	user := monoflake.ID(testEventAccount).String()
-	ownerCh := pc.owner.bus.Subscribe(0, user)
-	thirdCh := pc.third.bus.Subscribe(0, user)
+	ownerCh := pc.owner.bus.Subscribe(0, user, user)
+	thirdCh := pc.third.bus.Subscribe(0, user, user)
 
 	pc.third.owned.Record(testEventAccount)
 	waitUntil(t, "the claim", func() bool {
