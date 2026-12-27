@@ -554,6 +554,14 @@ func resumedByMessage(m *model.Task) []string {
 	return nil
 }
 
+// waitsForAgent says whether a person's message on m, as it was before the
+// message, is for an agent already on the task. A task not started yet is
+// offered whole, until its agent takes it. The supervisor's own reply or
+// response is no such message: its agent hears of a followUp alone.
+func waitsForAgent(m model.Task) bool {
+	return m.Assignee == "agent" && m.Status != "notstarted" && m.Status != "cron"
+}
+
 // reopenedByMessage says whether a message posted to m, as it was before the
 // message, puts it back from completed.
 func reopenedByMessage(m model.Task) bool {
@@ -661,6 +669,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 			ClientKey:   req.ClientKey,
 		}
 		if req.Action == "text" {
+			msg.WaitsForAgent = !req.BySupervisor && waitsForAgent(m)
 			reopened = reopenedByMessage(m)
 			changed = resumedByMessage(&m)
 		}
@@ -735,11 +744,16 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 
 	// Fetch latest state with messages
 	uid = monoflake.IDFromBase62(req.UserID).Int64()
+	rs := &entity.RespondToTaskResponse{Reopened: reopened}
+	if msg != nil {
+		rs.MessageID = msg.ID
+	}
 	latest, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
 	if err != nil {
-		return &entity.RespondToTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), Reopened: reopened}, nil
+		latest = updated
 	}
-	return &entity.RespondToTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(latest), Reopened: reopened}, nil
+	rs.Task = modelMapper.FromTaskModelToTaskEntity(latest)
+	return rs, nil
 }
 
 // stillOpenTask refuses an approval or a rejection of a task that is completed
@@ -1143,6 +1157,8 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 		Text:        req.Text,
 		Attachments: datatypes.JSON(attsData),
 		Metadata:    metadataJSON,
+
+		WaitsForAgent: !req.BySupervisor && waitsForAgent(m),
 	}
 	if err := c.repository.CreateMessage(ctx, msg); err != nil {
 		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)

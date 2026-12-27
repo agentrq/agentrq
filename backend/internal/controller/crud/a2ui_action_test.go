@@ -160,8 +160,8 @@ func TestSendA2uiAction_PostsTheClickAsThePersonsReply(t *testing.T) {
 // A click on a completed task's card reopens it, and says so.
 func TestSendA2uiAction_ReopensACompletedTask(t *testing.T) {
 	e := newA2uiActionEnv(t)
-	e.status = "completed"
-	e.expectCard(a2uiCardMetadata, nil)
+	e.status, e.assignee = "completed", "agent"
+	got := e.expectCard(a2uiCardMetadata, nil)
 	e.idgen.EXPECT().NextID().Return(int64(600))
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 		return m, nil
@@ -171,6 +171,9 @@ func TestSendA2uiAction_ReopensACompletedTask(t *testing.T) {
 	rs, err := e.c.SendA2uiAction(context.Background(), a2uiActionRequest("ok", "approve"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !got.reply.WaitsForAgent {
+		t.Error("the answer does not wait for the agent")
 	}
 	if !rs.Reopened {
 		t.Errorf("response = %+v, want the completed task reported reopened", rs)
@@ -182,7 +185,7 @@ func TestSendA2uiAction_ReopensACompletedTask(t *testing.T) {
 func TestSendA2uiAction_LeavesAHumansTaskAlone(t *testing.T) {
 	e := newA2uiActionEnv(t)
 	e.status, e.assignee = "completed", "human"
-	e.expectCard(a2uiCardMetadata, nil)
+	got := e.expectCard(a2uiCardMetadata, nil)
 	e.idgen.EXPECT().NextID().Return(int64(600))
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 		if m.Status != "completed" {
@@ -195,6 +198,9 @@ func TestSendA2uiAction_LeavesAHumansTaskAlone(t *testing.T) {
 	rs, err := e.c.SendA2uiAction(context.Background(), a2uiActionRequest("ok", "approve"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got.reply.WaitsForAgent {
+		t.Error("the answer waits for an agent the task does not have")
 	}
 	if rs.Reopened {
 		t.Errorf("response = %+v, want the task not reported reopened", rs)

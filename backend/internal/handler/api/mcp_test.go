@@ -99,6 +99,8 @@ type fakeWorkspaceServer struct {
 	stopOutcome mcpctrl.StopOutcome
 	// cancelled records each task SendCancelNotification was asked to stop.
 	cancelled []int64
+	// stopped is those of them that were the person's own Stop.
+	stopped []int64
 
 	// elicitErr is RespondToElicitation's answer: nobody waiting, when set.
 	elicitErr error
@@ -118,6 +120,7 @@ type fakeWorkspaceServer struct {
 	notifiedTaskID      int64
 	notifiedContent     string
 	notifiedAttachments []entity.Attachment
+	notifiedMessages    []int64
 
 	// notes are the workspace's notes AgentTaskBody appends; handedOver
 	// records each task it was asked for, with the note id it was given.
@@ -184,6 +187,11 @@ func (f *fakeWorkspaceServer) SendCancelNotification(ctx context.Context, taskID
 	return f.stopOutcome
 }
 
+func (f *fakeWorkspaceServer) StopTask(ctx context.Context, taskID int64) mcpctrl.StopOutcome {
+	f.stopped = append(f.stopped, taskID)
+	return f.SendCancelNotification(ctx, taskID)
+}
+
 // The rest of the interface, which these tests do not exercise. Present because
 // the handler needs them, not because anything here asserts on them.
 
@@ -192,6 +200,7 @@ func (f *fakeWorkspaceServer) SendChannelNotification(ctx context.Context, taskI
 	f.notifiedTaskID = taskID
 	f.notifiedContent = content
 	f.notifiedAttachments = attachments
+	f.notifiedMessages = agentlink.MessagesOf(ctx)
 }
 
 func (f *fakeWorkspaceServer) AgentTaskBody(ctx context.Context, taskID, agentNoteID int64, body string) string {
