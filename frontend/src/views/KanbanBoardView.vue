@@ -345,6 +345,8 @@ function upsert(t) {
   } else {
     const prev = tasks.value[idx];
     const next = { ...prev, ...t };
+    // Left out of a task that is no longer missed, so the merge would keep it.
+    if (t.createdAt) next.missedAt = t.missedAt;
     // A move that brings no timing (a drag, a live update) times itself.
     if (!('timing' in t) && t.status && t.status !== prev.status) next.timing = timingAfterMove(prev.timing, t.status, t.updatedAt);
     tasks.value[idx] = next;

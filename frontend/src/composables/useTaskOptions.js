@@ -56,8 +56,11 @@ export function useTaskOptions() {
   // changed: the pickers cannot say every schedule, and one written again is
   // a new schedule to the server, which re-arms a missed task.
   const saved = ref('')
-  let savedDate = ''
+  let savedDate = null
   let savedMissedAt = ''
+
+  /** Whether "As saved" is a frequency to offer: a one-time line is not one. */
+  const savedRepeats = computed(() => !!saved.value && !isOneTime(saved.value))
 
   const nextRunPreview = computed(() => {
     if (scheduleType.value === 'none' || !cronSchedule.value) return ''
@@ -90,6 +93,7 @@ export function useTaskOptions() {
   function parseCronToUI(cron, missedAt = '') {
     const parts = cron.split(' ')
     saved.value = cron
+    savedDate = null
     savedMissedAt = missedAt
     if (isOneTime(cron)) {
       scheduleType.value = 'onetime'
@@ -114,10 +118,14 @@ export function useTaskOptions() {
           repeatPreset.value = hoursArr.length === 2 && Math.abs(hoursArr[1] - hoursArr[0]) === 12 ? '12hour' : 'daily'
         } else if (dom === '*' && month === '*') {
           const now = new Date()
-          selectedDays.value = dow.split(',').map((ud) => {
-            const offset = Number(ud) - now.getUTCDay()
-            return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + offset, firstHour, Number(min))).getDay()
-          })
+          const days = dow.split(',').map(Number)
+          // A range, step or day name is no list of buttons: they keep theirs.
+          if (days.every(Number.isInteger)) {
+            selectedDays.value = days.map((ud) => {
+              const offset = ud - now.getUTCDay()
+              return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + offset, firstHour, Number(min))).getDay()
+            })
+          }
           repeatPreset.value = 'custom'
         } else {
           repeatPreset.value = 'monthly'
@@ -183,10 +191,14 @@ export function useTaskOptions() {
     if (scheduleType.value === 'none') { cronSchedule.value = ''; return }
 
     if (scheduleType.value === 'onetime') {
-      if (!oneTimeDate.value) { cronSchedule.value = ''; return }
+      // Before the empty date: one that never comes, 31 February, has none to show.
       if (oneTimeDate.value === savedDate) { cronSchedule.value = saved.value; return }
+      if (!oneTimeDate.value) { cronSchedule.value = ''; return }
       const d = new Date(oneTimeDate.value)
-      cronSchedule.value = `${d.getUTCMinutes()} ${d.getUTCHours()} ${d.getUTCDate()} ${d.getUTCMonth() + 1} *`
+      const cron = `${d.getUTCMinutes()} ${d.getUTCHours()} ${d.getUTCDate()} ${d.getUTCMonth() + 1} *`
+      // A missed task moved a year on writes the line it has, which the server
+      // would keep as missed. `?` means the same and is a new schedule.
+      cronSchedule.value = savedMissedAt && cron === saved.value ? cron.replace(/\*$/, '?') : cron
       return
     }
 
@@ -213,7 +225,8 @@ export function useTaskOptions() {
     assignee.value = 'agent'
     attachments.value = []
     scheduleType.value = 'none'
-    saved.value = savedDate = savedMissedAt = ''
+    saved.value = savedMissedAt = ''
+    savedDate = null
     selectedEventId.value = ''
     selectedWorkflowId.value = ''
     completionKind.value = 'event'
@@ -225,6 +238,6 @@ export function useTaskOptions() {
     assignee, allowAllCommands, clearContext, cronSchedule, attachments, agentChoice, chosen,
     events, workflows, selectedEventId, selectedWorkflowId, completionKind, completionTriggerLabel,
     scheduleType, oneTimeDate, repeatPreset, repeatTime, selectedDays, daysOptions, nextRunPreview,
-    saved, toggleDay, parseCronToUI, applyWorkspaceDefaults, processFiles, reset,
+    saved, savedRepeats, toggleDay, parseCronToUI, applyWorkspaceDefaults, processFiles, reset,
   }
 }

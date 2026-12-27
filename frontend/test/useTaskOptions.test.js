@@ -189,6 +189,30 @@ describe('a saved schedule', () => {
   it('with a date that never comes keeps it, with no date to show', async () => {
     const opts = await parsed('0 9 31 2 *')
     expect(opts.oneTimeDate.value).toBe('')
+    expect(opts.cronSchedule.value).toBe('0 9 31 2 *')
+  })
+
+  it('gives no schedule to a one-time choice with no date, over a saved repeating one', async () => {
+    const opts = await parsed('0 9 1 */3 *')
+    expect(await schedule(opts, 'onetime')).toBe('')
+  })
+
+  // The line has no year, so it is the one saved, and that one is spent.
+  it('that was missed and is moved a year on is a new line', async () => {
+    const opts = await parsed('0 12 1 3 *', '2026-03-01T12:00:00Z')
+    const nextYear = opts.oneTimeDate.value.replace('2026', '2027')
+    expect(await schedule(opts, 'onetime', { oneTimeDate: nextYear })).toBe('0 12 1 3 ?')
+    expect(opts.nextRunPreview.value).not.toContain('Missed')
+  })
+
+  it.each(['0 9 * * 1-5', '0 9 * * MON', '0 9 * * */2'])('%s offers days of its own under Custom', async (cron) => {
+    const opts = await parsed(cron)
+    expect(await schedule(opts, 'repeated', { repeatPreset: 'custom' })).toMatch(/^\d+ \d+ \* \* [0-6](,[0-6])*$/)
+  })
+
+  it('offers "As saved" for a repeating line only', async () => {
+    expect((await parsed('0 9 1 */3 *')).savedRepeats.value).toBe(true)
+    expect((await parsed('5 9 1 1 *')).savedRepeats.value).toBe(false)
   })
 
   it('is forgotten when the form starts over', async () => {

@@ -203,6 +203,15 @@ describe('the schedule menu', () => {
     expect(el.textContent).toContain('0 9 1 */3 *')
   })
 
+  it('offers no "As saved" frequency for a saved one-time schedule', async () => {
+    const opts = useTaskOptions()
+    opts.parseCronToUI('5 9 1 1 *')
+    const { el } = await mount({}, opts)
+    await click($(el, 'task-schedule'))
+    await click($(el, 'task-schedule-repeated'))
+    expect([...$(el, 'task-repeat-preset').options].map((o) => o.value)).not.toContain('saved')
+  })
+
   it('edits the options it was given, from one-time to a custom set of days', async () => {
     const { el, opts } = await mount()
     await click($(el, 'task-schedule'))

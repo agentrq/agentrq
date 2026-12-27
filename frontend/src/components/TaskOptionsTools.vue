@@ -48,7 +48,7 @@ const {
   assignee, allowAllCommands, clearContext, cronSchedule, agentChoice, events, workflows,
   selectedEventId, selectedWorkflowId, completionKind, completionTriggerLabel,
   scheduleType, oneTimeDate, repeatPreset, repeatTime, selectedDays, daysOptions, nextRunPreview,
-  saved, toggleDay, processFiles,
+  savedRepeats, toggleDay, processFiles,
 } = props.opts
 
 const {
@@ -189,7 +189,7 @@ function handleFileUpload(event) {
                                  <option value="weekly">Weekly</option>
                                  <option value="monthly">Monthly</option>
                                  <option value="custom">Custom...</option>
-                                 <option v-if="saved" value="saved">As saved</option>
+                                 <option v-if="savedRepeats" value="saved">As saved</option>
                                </select>
                              </div>
 
