@@ -7,8 +7,10 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -190,5 +192,41 @@ func TestKillSessionUndelivered(t *testing.T) {
 		if res.StatusCode != tc.want || len(c.kills) != 0 {
 			t.Errorf("%s: status = %d, kills %v", name, res.StatusCode, c.kills)
 		}
+	}
+}
+
+// A daemon that says it could not stop the agent.
+type stillRunningDaemon struct{ reg *machinectrl.Registry }
+
+func (c *stillRunningDaemon) Send(f wire.Frame) error {
+	ctl, err := wire.ParseControl(f)
+	if err != nil {
+		return err
+	}
+	go c.reg.Deliver(wire.Control{ID: ctl.ID, Op: wire.OpStopResult,
+		Body: []byte(`{"sessionId":500,"error":"kill: permission denied"}`)})
+	return nil
+}
+func (c *stillRunningDaemon) Close() error { return nil }
+
+// The person who pressed Stop reads why the agent is still running.
+func TestKillSessionSaysTheAgentIsStillRunning(t *testing.T) {
+	reg := machinectrl.NewRegistry("pod-a")
+	daemon := &stillRunningDaemon{reg: reg}
+	reg.Add(11, daemon)
+	reg.SetCapabilities(11, daemon, []string{wire.CapabilityStopResult})
+	c := &killCrud{session: runningSession()}
+
+	res, err := killApp(c, reg).Test(
+		httptest.NewRequest(http.MethodDelete, "/sessions/"+monoflake.ID(500).String(), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusConflict || !strings.Contains(string(body), "is still running: kill: permission denied") {
+		t.Errorf("answered %d %s", res.StatusCode, body)
+	}
+	if len(c.kills) != 0 {
+		t.Errorf("counted %+v, want nothing", c.kills)
 	}
 }

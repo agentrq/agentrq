@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -318,7 +319,7 @@ func (c *controller) UpdateWorkflowStep(ctx context.Context, req entity.UpdateWo
 	if s.Title == "" {
 		return nil, entity.ErrTitleRequired
 	}
-	if req.Assignee != nil && !validAssignee(s.Assignee) {
+	if req.Assignee != nil && !agenttask.ValidAssignee(s.Assignee) {
 		return nil, entity.ErrInvalidAssignee
 	}
 	if moved {

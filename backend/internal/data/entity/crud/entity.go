@@ -3460,6 +3460,8 @@ const (
 	ErrLaunchUnavailable err = "machine connections are not available"
 	// ErrLaunchUnreachable: the start request could not be sent.
 	ErrLaunchUnreachable err = "machine could not be reached"
+	// ErrLaunchStillRunning: a stop did not end the agent.
+	ErrLaunchStillRunning err = "agent could not be stopped"
 	// ErrStartLater: an agent is not started again now, and its session is
 	// kept for a later connection of its machine to ask.
 	ErrStartLater err = "the agent is started again later"
@@ -3589,6 +3591,14 @@ const ErrAnotherTaskOngoing err = "another task is already ongoing in this works
 // ErrWorkspaceArchived refuses a change in an archived workspace. Its text is
 // shown to the person as it is.
 const ErrWorkspaceArchived err = "workspace is archived and read-only"
+
+// ErrTaskScheduled refuses a status change to a scheduled task, which stays
+// one.
+const ErrTaskScheduled err = "cannot update status of a chronic task template; it must remain in 'cron' state"
+
+// ErrInvalidTaskStatus refuses a state no task can hold; the state sent
+// follows its text.
+const ErrInvalidTaskStatus err = "invalid task status"
 
 // ErrRateLimited refuses an account that has made too many of them. Its text is
 // shown to the person as it is.
