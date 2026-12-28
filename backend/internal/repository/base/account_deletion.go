@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
+	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -259,7 +260,12 @@ func keeps(keep []any, m any) bool {
 func (r *repository) clearing(ctx context.Context, userID int64, clearRows func(*gorm.DB) (model.DeletedAccount, error)) (model.DeletedAccount, error) {
 	for attempt := 1; ; attempt++ {
 		var out model.DeletedAccount
-		err := r.change(ctx, func(tx *gorm.DB) error {
+		// A clash is no error while another attempt follows.
+		in := ctx
+		if attempt < clearAttempts {
+			in = dbconn.Retried(ctx, clashed)
+		}
+		err := r.change(in, func(tx *gorm.DB) error {
 			// The tasks are held, and first, as this is when the snapshot is
 			// taken: an agent's message to one either is in it or waits, then
 			// fails, instead of refusing the task its delete.
@@ -274,7 +280,7 @@ func (r *repository) clearing(ctx context.Context, userID int64, clearRows func(
 			var err error
 			out, err = clearRows(tx)
 			return err
-		}, snapshot(r.conn(ctx))...)
+		}, snapshot(r.conn(in))...)
 		if err == nil {
 			return out, nil
 		}
@@ -322,9 +328,14 @@ func snapshot(db *gorm.DB) []*sql.TxOptions {
 // transaction gets past: a message added to a task being deleted, or a row
 // changed since the snapshot.
 func writtenMeanwhile(err error) bool {
+	return errors.Is(err, gorm.ErrForeignKeyViolated) || clashed(err)
+}
+
+// clashed reports whether Postgres refused err's statement for the sake of
+// another transaction: a serialization failure or a deadlock.
+func clashed(err error) bool {
 	var pg *pgconn.PgError
-	return errors.Is(err, gorm.ErrForeignKeyViolated) ||
-		errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01") // serialization failure, deadlock
+	return errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01")
 }
 
 // deleteAccountRows deletes every row of the account but its own in users and
