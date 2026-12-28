@@ -95,6 +95,11 @@
  *   core's do. Its calls go to `/admin/v1/addons/<name>`, the server
  *   add-on's AdminRoutes: a 401 there means signed out, and the page goes to
  *   `/admin/login`.
+ * - `accounts`: `() => Promise<[{ id, name, note? }]>`, the accounts its
+ *   signed-in person can work on, their own among them, `id` as `/auth/user`
+ *   names one; `note` says their part in it, such as a role. The profile menu
+ *   lists them while there is another to work on, a tick at the current one,
+ *   and choosing one switches to it.
  * - `shortcutGroups`: `[{ scope, title, shortcuts: [{ id, key, label, hint? }] }]`.
  * - `triggerTargets`: where else an event's trigger may create its work, see
  *   `triggerTargets` below.
@@ -272,6 +277,13 @@ export function adminPageRoutes(all = registeredAddOns()) {
   return bundledAdminPages(all).map(({ to, component, addOn }) => ({
     path: to, component, beforeEnter: () => enterAdminPage(addOn), meta: { public: true },
   }))
+}
+
+/** Their accounts as one list, read by a call; null when none gives any. */
+export function accountList(addOns) {
+  const from = addOns.filter((a) => a.accounts)
+  if (!from.length) return null
+  return async () => (await Promise.all(from.map((a) => a.accounts()))).flat()
 }
 
 /** Their keyboard shortcuts' groups. */

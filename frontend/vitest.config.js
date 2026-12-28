@@ -42,6 +42,8 @@ export default defineConfig({
         'serviceWorker.vite.js',
         'src/app.js',
         'src/addons.js',
+        'src/components/AccountList.vue',
+        'src/composables/useAccountList.js',
         'src/addOnRegistry.js',
         'src/pageModes.js',
         'addons/**/*.{js,vue}',

@@ -14,7 +14,7 @@ const fetchUser = vi.fn()
 vi.mock('../src/api', () => ({ fetchUser: () => fetchUser() }))
 
 const {
-  accountSettingsTabs, addOnApi, addOnIsOn, agentTextOf, memorySources, skillGroups, skillGroupsOn, workspaceTextNotices, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, textLinks, onAddOns, pageRoutes, registeredAddOns, shortcutGroups,
+  accountList, accountSettingsTabs, addOnApi, addOnIsOn, agentTextOf, memorySources, skillGroups, skillGroupsOn, workspaceTextNotices, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, textLinks, onAddOns, pageRoutes, registeredAddOns, shortcutGroups,
   triggerTargets, useAddOns, whileOn, workspaceSettingsTabs,
 } = await import('../src/addons')
 const { bundledAddOns } = await import('../src/addOnRegistry')
@@ -39,6 +39,15 @@ describe('add-ons', () => {
     fetchUser.mockResolvedValue({ addons: ['full'] })
     // The bundle holds none, whatever the server says is on.
     expect(await skillGroupsOn()).toEqual([])
+  })
+
+  it('joins the accounts of the add-ons into one list, read when asked', async () => {
+    const a = { name: 'a', accounts: vi.fn(async () => [{ id: '1', name: 'Ada' }]) }
+    const b = { name: 'b', accounts: async () => [{ id: '2', name: 'Grace', note: 'Member' }] }
+    const read = accountList([notes, a, b])
+    expect(a.accounts).not.toHaveBeenCalled()
+    expect(await read()).toEqual([{ id: '1', name: 'Ada' }, { id: '2', name: 'Grace', note: 'Member' }])
+    expect(accountList([notes])).toBeNull()
   })
 
   it('gives an agent the first add-on\'s text, else the workspace\'s own', () => {

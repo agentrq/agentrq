@@ -385,6 +385,13 @@
                 </div>
               </div>
 
+              <!-- The accounts an add-on lets this person work on. -->
+              <template v-if="showAccounts">
+                <div class="h-px bg-gray-100 dark:bg-zinc-800 mx-1 my-1"></div>
+                <AccountList :accounts="accounts" :current="currentAccount" :disabled="switchingAccount" :failed="accountsFailed"
+                             @choose="chooseAccount" @retry="readAccounts(addOnsOn(user))" />
+              </template>
+
               <!-- Other profiles. Desktop only: each is a separate session, which
                    a browser tab cannot give us. Not on macOS, where the title
                    bar's profile card switches them instead. -->
@@ -448,7 +455,7 @@
             </Transition>
 
             <!-- User Profile Button -->
-            <button @click="isUserMenuOpen = !isUserMenuOpen" :aria-expanded="isUserMenuOpen"
+            <button @click="isUserMenuOpen = !isUserMenuOpen" :aria-expanded="isUserMenuOpen" data-test="user-menu"
                     class="flex items-center gap-2.5 w-full px-2 py-1.5 rounded-md text-left transition-colors group outline-none focus-visible:ring-2 focus-visible:ring-gray-300 dark:focus-visible:ring-zinc-600"
                     :class="[
                       (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
@@ -652,6 +659,9 @@ import { useExtensionShortcuts } from './composables/useExtensionShortcuts'
 import ExtensionViewPanel from './components/ExtensionViewPanel.vue'
 import LicenseGraceBanner from './components/LicenseGraceBanner.vue'
 import PageAccountBanner from './components/PageAccountBanner.vue'
+import AccountList from './components/AccountList.vue'
+import { useAccountList } from './composables/useAccountList'
+import { switchAccount } from './composables/useAccountSwitch'
 import { accountShown } from './utils/pageAccount'
 import ClosedAccountBanner from './components/ClosedAccountBanner.vue'
 import { closedAccount } from './utils/closedAccount'
@@ -885,6 +895,30 @@ const isCollapsed = ref(true);
 const isMobileMenuOpen = ref(false);
 const workspaceDropdownRef = ref(null)
 const userMenuRef = ref(null)
+
+// The accounts to work on, where an add-on lists any.
+const { accounts, failed: accountsFailed, read: readAccounts } = useAccountList()
+const currentAccount = computed(() => user.value?.accountId || user.value?.id || '')
+// With no other to go to there is nothing to choose.
+const showAccounts = computed(() => accountsFailed.value || accounts.value.some((a) => a.id !== currentAccount.value))
+const switchingAccount = ref(false)
+watch(isUserMenuOpen, (open) => { if (open) readAccounts(addOnsOn(user.value)) })
+
+async function chooseAccount(id) {
+  if (id === currentAccount.value) {
+    isUserMenuOpen.value = false
+    return
+  }
+  if (switchingAccount.value) return
+  switchingAccount.value = true
+  try {
+    // Loads the app again, so it stays busy until then.
+    await switchAccount(id)
+  } catch (err) {
+    switchingAccount.value = false
+    notifyError('Could not switch account: ' + err.message)
+  }
+}
 const themeStore = useThemeStore()
 const tooltipStore = useTooltipStore()
 const workspaceStore = useWorkspaceStore()
@@ -1482,6 +1516,8 @@ const loadUser = async ({ beside = false } = {}) => {
     user.value = read
     // A locked server refuses everything that follows.
     if (read?.license?.locked) return stopShell()
+    // Before the account is found closed: another is the way out of it.
+    readAccounts(addOnsOn(read))
     // So is a closed account, all but its settings, its clock among them.
     if (read?.closed) {
       stopShell()
