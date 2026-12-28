@@ -80,11 +80,59 @@ func TestAQuestionsAnswerIsLookedAtAgain(t *testing.T) {
 	}
 }
 
+// An answer settled while the line was down, and on its way out only once the
+// line is back, is looked at again too: that resume had not seen it.
+func TestAnAnswerSettledBeforeTheLineWasBackIsLookedAtAgain(t *testing.T) {
+	for name, back := range map[string]bool{"the line never dropped": false, "the line came back": true} {
+		t.Run(name, func(t *testing.T) {
+			settled, goOut := make(chan bool), make(chan bool)
+			rec, a, _ := midTurn(t, agentOpts{})
+			rec.read(func() {
+				rec.ask = func(context.Context, agentlink.Question) (agentlink.Answer, error) {
+					close(settled)
+					<-goOut
+					return agentlink.Answer{Action: "accept", ID: "q1"}, nil
+				}
+			})
+			a.request(7, methodElicitationCreate, `{"sessionId":"sess-1","mode":"form","message":"Which?","requestedSchema":{"type":"object","properties":{}}}`)
+			<-settled
+			want := `{"action":"accept"}`
+			if back {
+				a.drop()
+				rec.read(func() { rec.stands = "cancel" }) // as its task is deleted
+				a.resume()
+				want = `{"action":"cancel"}`
+			}
+			close(goOut)
+			if got := a.answerTo(7); string(got.Result) != want {
+				t.Fatalf("the agent was answered %s, want %s", got.Result, want)
+			}
+		})
+	}
+}
+
+// The bridge may come back again while an answer is looked at.
+func TestAnAnswerIsLookedAtForEveryReturn(t *testing.T) {
+	c := newConnection("A", 100, "user-1", bridgeMeta{})
+	since, asked := c.Resumes(), 0
+	_ = c.renew(0)
+	_ = c.SendAnswer(since, []byte("yes"), func(context.Context) []byte {
+		if asked++; asked == 1 {
+			_ = c.renew(0)
+			return []byte("yes")
+		}
+		return []byte("no")
+	}, func() {})
+	if got, _ := c.sent.after(0); len(got) != 1 || string(got[0].frame) != "no" || asked != 2 {
+		t.Fatalf("asked %d times and sends %d frames, want the no after two", asked, len(got))
+	}
+}
+
 // A call refused after it was allowed is no longer marked as allowed.
 func TestACallThatIsRefusedAfterAll(t *testing.T) {
 	c := newConnection("A", 100, "user-1", bridgeMeta{})
 	had := make(chan struct{}, 2)
-	_ = c.SendAnswer([]byte("yes!"), func(context.Context) []byte { return []byte("no") }, func() { had <- struct{}{} })
+	_ = c.SendAnswer(0, []byte("yes!"), func(context.Context) []byte { return []byte("no") }, func() { had <- struct{}{} })
 	_ = c.Send([]byte("more"))
 	c.renew(0)
 	if got, _ := c.sent.after(0); string(got[0].frame) != "no" || c.sent.bytes != len("nomore") {
@@ -135,7 +183,7 @@ func TestAnswersAreLookedAtWithinADeadline(t *testing.T) {
 	c.detachLocked(errNewSocket)
 	c.mu.Unlock()
 	for range 5 {
-		_ = c.SendAnswer([]byte("yes"), func(ctx context.Context) []byte { <-ctx.Done(); return []byte("no") }, func() {})
+		_ = c.SendAnswer(0, []byte("yes"), func(ctx context.Context) []byte { <-ctx.Done(); return []byte("no") }, func() {})
 	}
 	start := time.Now()
 	if err := c.renew(0); err != nil {
@@ -156,7 +204,7 @@ func TestAnswersAreLookedAtWithinADeadline(t *testing.T) {
 
 	// What is asked may panic: the connection ends, and holds up nobody.
 	c = newConnection("B", 100, "user-1", bridgeMeta{})
-	_ = c.SendAnswer([]byte("yes"), func(context.Context) []byte { panic("boom") }, func() {})
+	_ = c.SendAnswer(0, []byte("yes"), func(context.Context) []byte { panic("boom") }, func() {})
 	if err := c.attach(nil, 0, true); !errors.Is(err, errPeerClosed) {
 		t.Fatalf("attached: %v", err)
 	}
