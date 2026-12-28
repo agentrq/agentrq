@@ -65,8 +65,8 @@ func (n *Numbers) Of(account string) int64 {
 }
 
 // Raised is auth.Numbers. A token made under than proves the account got
-// there, whether that was read
-// here or not: its holder is not told of the raise it was made after.
+// there, whether that was read here or not: its holder is not told of the raise
+// it was made after.
 func (n *Numbers) Raised(account string, than int64) <-chan struct{} {
 	n.learn(monoflake.IDFromBase62(account).Int64(), than)
 	n.mu.Lock()
