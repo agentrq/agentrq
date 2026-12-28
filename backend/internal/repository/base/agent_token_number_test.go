@@ -7,9 +7,14 @@ package base
 import (
 	"context"
 	"maps"
+	"slices"
+	"strconv"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
 func TestAgentTokenNumbers(t *testing.T) {
@@ -21,7 +26,7 @@ func TestAgentTokenNumbers(t *testing.T) {
 		}
 		for i, userID := range []int64{5, 5, 7} {
 			want := []int64{1, 2, 1}[i]
-			if n, err := r.RaiseAgentTokenNumber(ctx, userID); err != nil || n != want {
+			if n, err := r.RaiseAgentTokenNumber(ctx, userID, time.Time{}, time.Time{}); err != nil || n != want {
 				t.Errorf("account %d raised to %d, %v; want %d", userID, n, err, want)
 			}
 		}
@@ -40,6 +45,121 @@ func TestAgentTokenNumbers(t *testing.T) {
 		raw.Close()
 		if _, err := r.ListAgentTokenNumbers(ctx); err == nil {
 			t.Error("a failed read answered none")
+		}
+	})
+}
+
+// A machine answers to the token it was sent beside its own, until it has used
+// it, and to that one alone from then on.
+func TestMachineTokenRenewal(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		mustCreate(t, db, &model.Machine{ID: 9, UserID: 5, TokenHash: "old", Enabled: true}, &model.Machine{ID: 10, UserID: 5, TokenHash: "other", Enabled: true})
+		if err := r.SetNextMachineToken(ctx, 9, "new", 3); err != nil {
+			t.Fatal(err)
+		}
+		for _, hash := range []string{"old", "new"} {
+			if m, err := r.GetMachineByTokenHash(ctx, hash); err != nil || m.ID != 9 || m.TokenNumber != 0 {
+				t.Errorf("%s while it waits: %+v, %v", hash, m, err)
+			}
+		}
+		// Not the one that waits: nothing changes.
+		if err := r.PromoteMachineToken(ctx, 9, "stray"); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.PromoteMachineToken(ctx, 9, "new"); err != nil {
+			t.Fatal(err)
+		}
+		m, err := r.GetMachineByTokenHash(ctx, "new")
+		if err != nil || m.TokenHash != "new" || m.TokenNumber != 3 || m.NextTokenHash != "" || m.NextTokenNumber != 0 {
+			t.Errorf("once used: %+v, %v", m, err)
+		}
+		if _, err := r.GetMachineByTokenHash(ctx, "old"); err == nil {
+			t.Error("the one before it still answers")
+		}
+		if m, err := r.GetMachineByTokenHash(ctx, "other"); err != nil || m.ID != 10 || m.TokenNumber != 0 {
+			t.Errorf("another machine: %+v, %v", m, err)
+		}
+	})
+}
+
+// Raising lets renew the machines connected then and no others: from the address
+// each was connected from, and none that two sockets have lately presented.
+func TestRaisingLetsTheConnectedMachinesRenew(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		lately, longAgo := now.Add(-time.Second), now.Add(-time.Hour)
+		m := func(id int64, change func(*model.Machine)) *model.Machine {
+			m := &model.Machine{ID: id, UserID: 5, TokenHash: "h" + strconv.FormatInt(id, 10), Enabled: true,
+				InstanceID: "pod", LastSeenAt: &lately, ConnectedFrom: "10.0.0.1"}
+			change(m)
+			return m
+		}
+		mustCreate(t, db,
+			m(1, func(*model.Machine) {}),
+			m(2, func(m *model.Machine) { m.InstanceID = "" }),
+			m(3, func(m *model.Machine) { m.LastSeenAt = &longAgo }),
+			m(4, func(m *model.Machine) { m.ContestedAt = &lately }),
+			m(5, func(m *model.Machine) { m.ContestedAt = &longAgo }),
+			m(6, func(m *model.Machine) { m.UserID = 7 }))
+		heard, calm := now.Add(-time.Minute), now.Add(-2*time.Minute)
+		let := func() (ids []int64) {
+			t.Helper()
+			var all []model.Machine
+			if err := db.Order("id").Find(&all).Error; err != nil {
+				t.Fatal(err)
+			}
+			number, err := r.AgentTokenNumber(ctx, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range all {
+				if m.RenewNumber == number && m.RenewFrom == "10.0.0.1" {
+					ids = append(ids, m.ID)
+				}
+			}
+			return ids
+		}
+		if n, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm); err != nil || n != 1 || !slices.Equal(let(), []int64{1, 5}) {
+			t.Fatalf("number %d, %v, let %v", n, err, let())
+		}
+
+		// The next leaves out one that has not taken the last and has since
+		// moved, and keeps one that has not yet, as an older daemon cannot.
+		if err := r.RecordMachineConnection(ctx, 5, "192.0.2.9"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm); err != nil || !slices.Equal(let(), []int64{1}) {
+			t.Errorf("%v, let %v", err, let())
+		}
+
+		// The person confirms one from the address shown, and only that one.
+		for _, tc := range []struct {
+			id, user int64
+			from     string
+			want     bool
+		}{{2, 5, "10.0.0.1", false}, {5, 5, "10.0.0.1", false}, {5, 7, "192.0.2.9", false}, {5, 5, "192.0.2.9", true}} {
+			if ok, err := r.ConfirmMachine(ctx, tc.id, tc.user, tc.from, 2); err != nil || ok != tc.want {
+				t.Errorf("confirming %+v: %v, %v", tc, ok, err)
+			}
+		}
+		if err := r.RecordMachineContested(ctx, 1, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm); err != nil || len(let()) != 0 {
+			t.Errorf("after two sockets: %v, let %v", err, let())
+		}
+		if err := db.Migrator().DropTable(&model.Machine{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm); err == nil {
+			t.Error("raised though the machines could not be told")
+		}
+		if n, _ := r.AgentTokenNumber(ctx, 5); n != 3 {
+			t.Errorf("the number moved without them: %d", n)
 		}
 	})
 }

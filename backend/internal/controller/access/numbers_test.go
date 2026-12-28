@@ -21,7 +21,7 @@ type numberStore struct {
 	fail error
 }
 
-func (s *numberStore) RaiseAgentTokenNumber(_ context.Context, userID int64) (int64, error) {
+func (s *numberStore) RaiseAgentTokenNumber(_ context.Context, userID int64, _, _ time.Time) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.fail != nil {

@@ -242,6 +242,9 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	if !machine.Machine.Enabled {
 		return nil, busy("that machine is disabled")
 	}
+	if machine.Machine.NeedsConfirmation {
+		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "confirm that machine on its page first")
+	}
 	// The same words as agentrqd's own refusal, which still stands behind
 	// this one with its own --max-per-profile: so a restart over the limit,
 	// which that would refuse once the old agent ended, is refused here.

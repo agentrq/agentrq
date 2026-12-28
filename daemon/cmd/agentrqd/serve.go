@@ -374,6 +374,7 @@ func cmdServe(ctx context.Context, args []string) error {
 			Token:     token,
 			Version:   version,
 		}, &dialer{proxy: via}, sup, log.With("profile", p.ID))
+		l.KeepToken = func(token string) error { return st.tokens.Set(p.ID, token) }
 		l.Metrics = collector.Snapshot
 		l.Pending = pending
 		l.Restarter, l.Updater = remoteControl(st.dir, log.With("profile", p.ID), sup, *manifestURL, via)

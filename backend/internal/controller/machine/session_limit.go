@@ -29,3 +29,10 @@ func SendSessionLimit(r *Registry, machineID int64, limit int) error {
 	}
 	return r.Send(machineID, SessionLimitFrame(limit))
 }
+
+// RenewTokenFrame hands the daemon its new token.
+func RenewTokenFrame(token string) wire.Frame {
+	body, _ := json.Marshal(wire.RenewToken{Token: token})
+	frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpRenewToken, Body: body})
+	return frame
+}

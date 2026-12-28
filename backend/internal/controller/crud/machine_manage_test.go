@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -249,7 +250,7 @@ func TestMachineViewSessionLimit(t *testing.T) {
 		{"no ceiling, nothing of its own", 0, nil, 0},
 	} {
 		setCeiling(t, tc.ceiling)
-		if got := toMachineView(model.Machine{MaxSessions: tc.own}, time.Now(), 0).SessionLimit; got != tc.want {
+		if got := toMachineView(model.Machine{MaxSessions: tc.own}, time.Now(), 0, 0).SessionLimit; got != tc.want {
 			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
 		}
 	}
@@ -270,5 +271,150 @@ func TestGetMachine_NeedSessions(t *testing.T) {
 	rq.NeedSessions = true
 	if _, err := env.controller.GetMachine(t.Context(), rq); !errors.Is(err, failed) {
 		t.Errorf("to restart: %v", err)
+	}
+}
+
+// A machine somebody left since is held until it was let renew, is sent a new
+// token once, and says so where it is shown.
+func TestMachineCredential(t *testing.T) {
+	env := newTestController(t)
+	uid := monoflake.IDFromBase62(testUserBase62).Int64()
+	rq := entity.MachineCredentialRequest{MachineID: 9, UserID: uid, From: "10.0.0.1", CanKeep: true}
+	check := func() *entity.MachineCredentialResponse {
+		t.Helper()
+		rs, err := env.controller.MachineCredential(t.Context(), rq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rs
+	}
+	reads := func(m model.Machine) {
+		env.repo.EXPECT().GetMachine(gomock.Any(), int64(9), uid).Return(m, nil)
+	}
+
+	// Nobody has left: the machine is not even read.
+	if rs := check(); rs.Held || rs.Token != "" {
+		t.Errorf("nobody left: %+v", rs)
+	}
+
+	env.number = 2
+	reads(model.Machine{ID: 9, UserID: uid, TokenNumber: 2})
+	if rs := check(); rs.Held || rs.Token != "" {
+		t.Errorf("made since: %+v", rs)
+	}
+	reads(model.Machine{ID: 9, UserID: uid, TokenNumber: 1})
+	if rs := check(); !rs.Held || rs.Token != "" {
+		t.Errorf("not let renew: %+v", rs)
+	}
+
+	let := model.Machine{ID: 9, UserID: uid, TokenNumber: 1, RenewNumber: 2, RenewFrom: "10.0.0.1"}
+	rq.CanKeep = false
+	reads(let)
+	if rs := check(); rs.Held || rs.Token != "" {
+		t.Errorf("a daemon that cannot keep one: %+v", rs)
+	}
+	rq.CanKeep = true
+	reads(let)
+	var stored string
+	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), int64(9), gomock.Any(), int64(2)).
+		DoAndReturn(func(_ context.Context, _ int64, hash string, _ int64) error {
+			stored = hash
+			return nil
+		})
+	if rs := check(); rs.Held || !machinerules.SecretMatches(stored, rs.Token) {
+		t.Errorf("let renew: %+v", rs)
+	}
+
+	failed := errors.New("down")
+	reads(let)
+	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), int64(9), gomock.Any(), int64(2)).Return(failed)
+	if rs, err := env.controller.MachineCredential(t.Context(), rq); !errors.Is(err, failed) || rs != nil {
+		t.Errorf("a token nobody kept was handed out: %+v, %v", rs, err)
+	}
+	env.repo.EXPECT().GetMachine(gomock.Any(), int64(9), uid).Return(model.Machine{}, failed)
+	if _, err := env.controller.MachineCredential(t.Context(), rq); !errors.Is(err, failed) {
+		t.Errorf("unreadable machine: %v", err)
+	}
+	env.numberErr = failed
+	if _, err := env.controller.MachineCredential(t.Context(), rq); !errors.Is(err, failed) {
+		t.Errorf("unreadable number: %v", err)
+	}
+}
+
+func TestMachineViewOfAHeldMachine(t *testing.T) {
+	now := time.Now()
+	seen, longAgo := now.Add(-time.Second), now.Add(-time.Hour)
+	on := model.Machine{ID: 9, TokenNumber: 1, LastSeenAt: &seen, ConnectedFrom: "10.0.0.1"}
+	type said struct {
+		stale, needs, will bool
+		from               string
+	}
+	for name, tc := range map[string]struct {
+		change func(*model.Machine)
+		number int64
+		want   said
+	}{
+		"nobody left":        {func(*model.Machine) {}, 0, said{}},
+		"made since":         {func(*model.Machine) {}, 1, said{}},
+		"offline":            {func(m *model.Machine) { m.LastSeenAt = &longAgo }, 0, said{will: true}},
+		"two sockets lately": {func(m *model.Machine) { m.ContestedAt = &seen }, 1, said{will: true}},
+		"two sockets once":   {func(m *model.Machine) { m.ContestedAt = &longAgo }, 1, said{}},
+		"let renew":          {func(m *model.Machine) { m.RenewNumber, m.RenewFrom = 2, "10.0.0.1" }, 2, said{stale: true}},
+		"held":               {func(*model.Machine) {}, 2, said{needs: true, will: true, from: "10.0.0.1"}},
+	} {
+		m := on
+		tc.change(&m)
+		v := toMachineView(m, now, 0, tc.number)
+		if got := (said{v.CredentialStale, v.NeedsConfirmation, v.WillNeedConfirmation, v.ConnectedFrom}); got != tc.want {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
+func TestConfirmMachine(t *testing.T) {
+	env := newTestController(t)
+	uid := monoflake.IDFromBase62(testUserBase62).Int64()
+	env.number = 3
+	rq := entity.ConfirmMachineRequest{UserID: testUserBase62, MachineID: monoflake.ID(9).String(), ConnectedFrom: "10.0.0.1"}
+	confirm := func() error { return env.controller.ConfirmMachine(t.Context(), rq) }
+	stored := func(ok bool, err error) {
+		env.repo.EXPECT().ConfirmMachine(gomock.Any(), int64(9), uid, "10.0.0.1", int64(3)).Return(ok, err)
+	}
+
+	stored(true, nil)
+	if err := confirm(); err != nil {
+		t.Error(err)
+	}
+	stored(false, nil)
+	if err := confirm(); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("it connects from elsewhere now: %v", err)
+	}
+	failed := errors.New("down")
+	stored(false, failed)
+	if err := confirm(); !errors.Is(err, failed) {
+		t.Errorf("unstored: %v", err)
+	}
+	env.numberErr = failed
+	if err := confirm(); !errors.Is(err, failed) {
+		t.Errorf("unreadable number: %v", err)
+	}
+	rq.MachineID = ""
+	if err := confirm(); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("no machine named: %v", err)
+	}
+}
+
+func TestMachinesAreNotShownWithoutTheNumber(t *testing.T) {
+	env := newTestController(t)
+	uid := monoflake.IDFromBase62(testUserBase62).Int64()
+	env.numberErr = errors.New("down")
+	env.repo.EXPECT().ListMachines(gomock.Any(), uid).Return(nil, nil)
+	env.repo.EXPECT().CountLiveSessionsByUser(gomock.Any(), uid).Return(nil, nil).Times(2)
+	env.repo.EXPECT().GetMachine(gomock.Any(), int64(9), uid).Return(model.Machine{ID: 9}, nil)
+	if _, err := env.controller.ListMachines(t.Context(), entity.ListMachinesRequest{UserID: testUserBase62}); !errors.Is(err, env.numberErr) {
+		t.Errorf("listed without knowing which are held: %v", err)
+	}
+	if _, err := env.controller.GetMachine(t.Context(), entity.GetMachineRequest{UserID: testUserBase62, MachineID: monoflake.ID(9).String()}); !errors.Is(err, env.numberErr) {
+		t.Errorf("shown without knowing whether it is held: %v", err)
 	}
 }

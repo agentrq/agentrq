@@ -38,6 +38,10 @@ type MachineManageController interface {
 	ApproveMachineUpdate(ctx context.Context, req entity.ApproveMachineUpdateRequest) (*entity.ApproveMachineUpdateResponse, error)
 	RestartDaemon(ctx context.Context, req entity.RestartDaemonRequest) (*entity.RestartDaemonResponse, error)
 	RecordMachineCommand(ctx context.Context, req entity.RecordMachineCommandRequest)
+	// MachineCredential is whether a connected machine is held, and the new
+	// token to send it; the daemon socket calls it.
+	MachineCredential(ctx context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error)
+	ConfirmMachine(ctx context.Context, req entity.ConfirmMachineRequest) error
 	// MachineSessionLimit is the limit to send a machine's daemon, and the
 	// one that applies there; the daemon socket calls it.
 	MachineSessionLimit(ctx context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error)
@@ -138,13 +142,13 @@ func sameLimit(a, b *int) bool {
 
 // toMachineView renders a machine for the API, deriving online from the last
 // heartbeat rather than reading a stored flag.
-func toMachineView(m model.Machine, now time.Time, sessions int) entity.MachineView {
+func toMachineView(m model.Machine, now time.Time, sessions int, number int64) entity.MachineView {
 	var lastSeen time.Time
 	if m.LastSeenAt != nil {
 		lastSeen = *m.LastSeenAt
 	}
 	applied, from := appliedLimit(m)
-	return entity.MachineView{
+	view := entity.MachineView{
 		ID:               monoflake.ID(m.ID).String(),
 		Name:             m.Name,
 		Hostname:         m.Hostname,
@@ -163,6 +167,12 @@ func toMachineView(m model.Machine, now time.Time, sessions int) entity.MachineV
 		SessionCeiling:   MachineMaxSessions,
 		Metrics:          toMetricsView(m),
 	}
+	if view.NeedsConfirmation = machinerules.Held(standing(m), number, m.ConnectedFrom); view.NeedsConfirmation {
+		view.ConnectedFrom = m.ConnectedFrom
+	}
+	view.CredentialStale = !view.NeedsConfirmation && m.TokenNumber < number
+	view.WillNeedConfirmation = view.NeedsConfirmation || !view.Online || machinerules.Contested(m.ContestedAt, now)
+	return view
 }
 
 // toMetricsView renders the last snapshot, or nothing.
@@ -368,10 +378,15 @@ func (c *controller) ListMachines(ctx context.Context, req entity.ListMachinesRe
 		counts = nil
 	}
 
+	number, err := c.repository.AgentTokenNumber(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+
 	now := time.Now()
 	out := make([]entity.MachineView, 0, len(rows))
 	for _, m := range rows {
-		out = append(out, toMachineView(m, now, counts[m.ID]))
+		out = append(out, toMachineView(m, now, counts[m.ID], number))
 	}
 	return &entity.ListMachinesResponse{Machines: out}, nil
 }
@@ -393,7 +408,11 @@ func (c *controller) GetMachine(ctx context.Context, req entity.GetMachineReques
 		}
 		counts = nil
 	}
-	return &entity.GetMachineResponse{Machine: toMachineView(m, time.Now(), counts[m.ID])}, nil
+	number, err := c.repository.AgentTokenNumber(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	return &entity.GetMachineResponse{Machine: toMachineView(m, time.Now(), counts[m.ID], number)}, nil
 }
 
 func (c *controller) CountRunningAgents(ctx context.Context, userID string) (int, error) {
@@ -489,7 +508,10 @@ func (c *controller) UpdateMachine(ctx context.Context, req entity.UpdateMachine
 	}
 	// No count of sessions here: an update is a rename or a kill switch, and
 	// the caller has the list page's numbers already.
-	return &entity.UpdateMachineResponse{Machine: toMachineView(updated, time.Now(), 0)}, nil
+	// The change is made: a number that cannot be read leaves only its mark
+	// off this answer.
+	number, _ := c.repository.AgentTokenNumber(ctx, uid)
+	return &entity.UpdateMachineResponse{Machine: toMachineView(updated, time.Now(), 0, number)}, nil
 }
 
 // DeleteMachine removes a machine, which is how its token is revoked.

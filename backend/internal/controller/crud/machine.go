@@ -12,6 +12,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	machinerules "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -99,6 +100,11 @@ func (c *controller) EnrolMachine(ctx context.Context, req entity.EnrolMachineRe
 		return nil, err
 	}
 
+	number, err := c.repository.AgentTokenNumber(ctx, stored.UserID)
+	if err != nil {
+		return nil, err
+	}
+
 	now := time.Now()
 	m := model.Machine{
 		ID:        c.idgen.NextID(),
@@ -112,6 +118,8 @@ func (c *controller) EnrolMachine(ctx context.Context, req entity.EnrolMachineRe
 		Version:   trim(req.Version, 64),
 		TokenHash: tokenHash,
 		Enabled:   true,
+
+		TokenNumber: number,
 	}
 
 	// The machine is created before the code is consumed, so that a failure
@@ -158,6 +166,64 @@ func (c *controller) EnrolMachine(ctx context.Context, req entity.EnrolMachineRe
 		UserID:       c.AccountName(created.UserID),
 		MachineToken: token,
 	}, nil
+}
+
+// MachineCredential says whether a connected machine is held until it is
+// confirmed, and otherwise hands it a new token when its own was made before
+// somebody left the account. The old one stays until the new one is used.
+func (c *controller) MachineCredential(ctx context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error) {
+	rs := &entity.MachineCredentialResponse{}
+	number, err := c.repository.AgentTokenNumber(ctx, req.UserID)
+	if err != nil || number == 0 {
+		return rs, err
+	}
+	m, err := c.repository.GetMachine(ctx, req.MachineID, req.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if rs.Held = machinerules.Held(standing(m), number, req.From); rs.Held || m.TokenNumber >= number || !req.CanKeep {
+		return rs, nil
+	}
+	token, tokenHash, err := machinerules.NewMachineToken()
+	if err != nil {
+		return nil, err
+	}
+	if err := c.repository.SetNextMachineToken(ctx, m.ID, tokenHash, number); err != nil {
+		return nil, err
+	}
+	auditedFor(ctx, audit.MachineCredentialSend, req.UserID).
+		Str("machine_id", monoflake.ID(m.ID).String()).Msg("machine sent a new credential")
+	rs.Token = token
+	return rs, nil
+}
+
+// ConfirmMachine lets a held machine in again: the account's person says the
+// connection from the address they were shown is theirs.
+func (c *controller) ConfirmMachine(ctx context.Context, req entity.ConfirmMachineRequest) error {
+	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	id := monoflake.IDFromBase62(req.MachineID).Int64()
+	if uid == 0 || id == 0 {
+		return entity.ErrNotFound
+	}
+	number, err := c.repository.AgentTokenNumber(ctx, uid)
+	if err != nil {
+		return err
+	}
+	ok, err := c.repository.ConfirmMachine(ctx, id, uid, req.ConnectedFrom, number)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return entity.ErrNotFound
+	}
+	auditedFor(ctx, audit.MachineConfirm, uid).
+		Str("machine_id", monoflake.ID(id).String()).Msg("machine confirmed")
+	return nil
+}
+
+// standing is what m's row says of its token.
+func standing(m model.Machine) machinerules.Standing {
+	return machinerules.Standing{TokenNumber: m.TokenNumber, RenewNumber: m.RenewNumber, RenewFrom: m.RenewFrom}
 }
 
 // trim bounds a reported string to what its column holds.

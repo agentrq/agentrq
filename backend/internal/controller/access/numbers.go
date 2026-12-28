@@ -14,12 +14,13 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // NumberStore keeps the accounts' numbers.
 type NumberStore interface {
-	RaiseAgentTokenNumber(ctx context.Context, userID int64) (int64, error)
+	RaiseAgentTokenNumber(ctx context.Context, userID int64, heardSince, calmSince time.Time) (int64, error)
 	AgentTokenNumber(ctx context.Context, userID int64) (int64, error)
 	ListAgentTokenNumbers(ctx context.Context) (map[int64]int64, error)
 }
@@ -108,7 +109,7 @@ func (n *Numbers) Read(ctx context.Context, account string) (int64, error) {
 // Raise ends the tokens of every agent launched for userID so far: somebody
 // who may have taken a copy no longer works on the account.
 func (n *Numbers) Raise(ctx context.Context, userID int64) error {
-	to, err := n.store.RaiseAgentTokenNumber(ctx, userID)
+	to, err := n.store.RaiseAgentTokenNumber(ctx, userID, time.Now().Add(-machine.OnlineThreshold), time.Now().Add(-machine.ContestedFor))
 	if err != nil {
 		return err
 	}

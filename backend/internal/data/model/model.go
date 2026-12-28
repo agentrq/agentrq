@@ -695,6 +695,24 @@ type (
 		// machine up by it.
 		TokenHash string `gorm:"type:varchar(64);uniqueIndex:idx_machines_token_hash"`
 
+		// TokenNumber is the account's [AgentTokenNumber] the token was made
+		// under. Behind the account's, somebody has left since, and the
+		// machine is sent a new one: NextTokenHash until it connects with it.
+		TokenNumber     int64  `gorm:"not null;default:0"`
+		NextTokenHash   string `gorm:"type:varchar(64);index:idx_machines_next_token_hash"`
+		NextTokenNumber int64  `gorm:"not null;default:0"`
+
+		// ConnectedFrom is the address of the latest connection, and
+		// ContestedAt when one last took the machine from another.
+		ConnectedFrom string `gorm:"type:varchar(64);not null;default:''"`
+		ContestedAt   *time.Time
+
+		// RenewNumber is the account's number this machine may renew its
+		// token for, from RenewFrom alone: it was connected from there when
+		// somebody left, or the account's person confirmed it.
+		RenewNumber int64  `gorm:"not null;default:0"`
+		RenewFrom   string `gorm:"type:varchar(64);not null;default:''"`
+
 		// Enabled is the kill switch. Disabling closes the socket server-side
 		// and takes effect without the daemon's cooperation.
 		Enabled bool `gorm:"default:true"`

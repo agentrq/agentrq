@@ -2892,6 +2892,30 @@ type (
 	// Online is **derived** here rather than stored, from LastSeenAt against a
 	// threshold. A stored flag says "online" forever when a daemon is killed,
 	// which is exactly the moment somebody is looking at the screen to find out.
+	// MachineCredentialRequest names a connected machine, from its socket.
+	MachineCredentialRequest struct {
+		MachineID int64
+		UserID    int64
+		// From is the address it connects from, and CanKeep a daemon that can
+		// be handed a new token on this connection.
+		From    string
+		CanKeep bool
+	}
+
+	// MachineCredentialResponse is whether the machine is held until it is
+	// confirmed, and otherwise the new token to send it, empty for none.
+	MachineCredentialResponse struct {
+		Held  bool
+		Token string
+	}
+
+	ConfirmMachineRequest struct {
+		UserID    string
+		MachineID string
+		// ConnectedFrom is the address the person was shown.
+		ConnectedFrom string
+	}
+
 	MachineView struct {
 		ID         string     `json:"id"`
 		Name       string     `json:"name"`
@@ -2905,6 +2929,15 @@ type (
 		CreatedAt  time.Time  `json:"createdAt"`
 
 		AvailableVersion string `json:"availableVersion,omitempty"`
+		// CredentialStale is a machine whose token was made before somebody
+		// left the account, and which has not taken a new one.
+		CredentialStale bool `json:"credentialStale,omitempty"`
+		// NeedsConfirmation is one nothing is sent to until the account's
+		// person confirms it, shown where it connects from.
+		// WillNeedConfirmation is one that would, if somebody left now.
+		NeedsConfirmation    bool   `json:"needsConfirmation,omitempty"`
+		ConnectedFrom        string `json:"connectedFrom,omitempty"`
+		WillNeedConfirmation bool   `json:"willNeedConfirmation,omitempty"`
 
 		// Sessions is how many are still running on this machine. Zero is a
 		// real answer here, unlike Metrics: a machine with no agents on it is

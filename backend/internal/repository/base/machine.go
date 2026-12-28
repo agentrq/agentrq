@@ -77,10 +77,47 @@ func (r *repository) CreateMachine(ctx context.Context, m model.Machine) (model.
 // deserves an explanation.
 func (r *repository) GetMachineByTokenHash(ctx context.Context, tokenHash string) (model.Machine, error) {
 	var m model.Machine
-	if err := r.conn(ctx).Where("token_hash = ?", tokenHash).First(&m).Error; err != nil {
+	if err := r.conn(ctx).Where("token_hash = ? OR next_token_hash = ?", tokenHash, tokenHash).First(&m).Error; err != nil {
 		return model.Machine{}, err
 	}
 	return m, nil
+}
+
+// SetNextMachineToken keeps the token a machine was just sent, made under the
+// account's number. The one it connects with stays.
+func (r *repository) SetNextMachineToken(ctx context.Context, id int64, tokenHash string, number int64) error {
+	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).
+		UpdateColumns(map[string]any{"next_token_hash": tokenHash, "next_token_number": number}).Error
+}
+
+// RecordMachineConnection keeps the address a machine connects from.
+func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from string) error {
+	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).UpdateColumn("connected_from", from).Error
+}
+
+// RecordMachineContested keeps when one socket took a machine from another.
+func (r *repository) RecordMachineContested(ctx context.Context, id int64, at time.Time) error {
+	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).UpdateColumn("contested_at", at).Error
+}
+
+// ConfirmMachine lets a connected machine renew its token for number from the
+// address the account's person was shown, and says whether that is still where
+// it connects from.
+func (r *repository) ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64) (bool, error) {
+	res := r.conn(ctx).Model(&model.Machine{}).
+		Where("id = ? AND user_id = ? AND connected_from = ? AND instance_id <> ''", id, userID, from).
+		UpdateColumns(map[string]any{"renew_number": number, "renew_from": from, "contested_at": nil})
+	return res.RowsAffected == 1, res.Error
+}
+
+// PromoteMachineToken makes the token a machine was sent its only one, once it
+// has connected with it. Nothing changes if that one is no longer waiting.
+func (r *repository) PromoteMachineToken(ctx context.Context, id int64, tokenHash string) error {
+	return r.conn(ctx).Model(&model.Machine{}).Where("id = ? AND next_token_hash = ?", id, tokenHash).
+		UpdateColumns(map[string]any{
+			"token_hash": gorm.Expr("next_token_hash"), "token_number": gorm.Expr("next_token_number"),
+			"next_token_hash": "", "next_token_number": 0,
+		}).Error
 }
 
 // GetMachine reads one machine belonging to a user.

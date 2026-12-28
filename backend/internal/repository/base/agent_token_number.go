@@ -14,14 +14,27 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// RaiseAgentTokenNumber adds one to an account's number and answers it, in one
-// statement: two servers raising it at once raise it twice.
-func (r *repository) RaiseAgentTokenNumber(ctx context.Context, userID int64) (int64, error) {
+// RaiseAgentTokenNumber adds one to an account's number and answers it, and lets
+// the machines connected now renew their tokens for it: those heard from since
+// heardSince, let in until now, and no second socket since calmSince. In one
+// transaction, so no server sees the number without them.
+func (r *repository) RaiseAgentTokenNumber(ctx context.Context, userID int64, heardSince, calmSince time.Time) (int64, error) {
 	row := model.AgentTokenNumber{UserID: userID, Number: 1, UpdatedAt: time.Now().UTC()}
-	err := r.conn(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "user_id"}},
-		DoUpdates: clause.Assignments(map[string]any{"number": gorm.Expr("agent_token_numbers.number + 1"), "updated_at": row.UpdatedAt}),
-	}, clause.Returning{Columns: []clause.Column{{Name: "number"}}}).Create(&row).Error
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// One statement adds it: two servers raising at once raise it twice.
+		err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}},
+			DoUpdates: clause.Assignments(map[string]any{"number": gorm.Expr("agent_token_numbers.number + 1"), "updated_at": row.UpdatedAt}),
+		}, clause.Returning{Columns: []clause.Column{{Name: "number"}}}).Create(&row).Error
+		if err != nil {
+			return err
+		}
+		return tx.Model(&model.Machine{}).
+			Where("user_id = ? AND instance_id <> '' AND last_seen_at >= ?", userID, heardSince).
+			Where("contested_at IS NULL OR contested_at < ?", calmSince).
+			Where("token_number >= ? OR (renew_number >= ? AND renew_from = connected_from)", row.Number-1, row.Number-1).
+			UpdateColumns(map[string]any{"renew_number": row.Number, "renew_from": gorm.Expr("connected_from")}).Error
+	})
 	return row.Number, err
 }
 

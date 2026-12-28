@@ -34,6 +34,7 @@ type daemonRecorder interface {
 	RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) (*entity.RecordSessionActivityResponse, error)
 	RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error)
 	MachineSessionLimit(ctx context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error)
+	MachineCredential(ctx context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error)
 }
 
 // notifier tells the browser something changed, so a page showing machines
@@ -57,13 +58,19 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			// Terminal traffic. Copied to whoever is watching and not read:
 			// a backend that parsed the stream would be a backend that could
 			// get it wrong.
-			relay.FromDaemon(f)
+			if !s.Held() {
+				relay.FromDaemon(f)
+			}
 			return nil
 		}
 
 		c, err := wire.ParseControl(f)
 		if err != nil {
 			zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] unreadable control frame")
+			return nil
+		}
+		// A held machine's daemon may be a copy: only what says it is there.
+		if s.Held() && c.Op != wire.OpHello && c.Op != wire.OpHeartbeat {
 			return nil
 		}
 		switch c.Op {
@@ -75,6 +82,11 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] unreadable hello")
 				return nil
 			}
+			s.SetCapabilities(hello.Capabilities)
+			if !checkMachine(ctx, rec, s) {
+				announceVersion(notify, s.Identity, hello.Version)
+				return nil
+			}
 			// The hello is the only message that says what is actually
 			// running, which is how a machine that has just replaced itself
 			// stops showing the version it replaced and an offer it has taken.
@@ -84,7 +96,6 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			}); err != nil {
 				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not record the running version")
 			}
-			s.SetCapabilities(hello.Capabilities)
 			sendSessionLimit(ctx, rec, s.Identity, s.Send, nil)
 			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, again, hello.Sessions)
 			announceVersion(notify, s.Identity, hello.Version)
@@ -101,6 +112,9 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			var hb wire.Heartbeat
 			if err := json.Unmarshal(c.Body, &hb); err != nil {
 				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] unreadable heartbeat")
+				return nil
+			}
+			if !checkMachine(ctx, rec, s) {
 				return nil
 			}
 			recordMetrics(ctx, rec, s.Identity.MachineID, hb)
@@ -265,6 +279,36 @@ func sendSessionLimit(ctx context.Context, rec daemonRecorder, id machine.Identi
 		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not send the session limit; sent again at the next heartbeat")
 	}
 	return res
+}
+
+// checkMachine reports whether to go on with what a daemon said: not while its
+// machine is held, when nothing is sent to it either, nor right after it was
+// sent a new token, as it connects again with that.
+func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) bool {
+	line := zlog.With().Int64("machine_id", s.Identity.MachineID).Logger()
+	rs, err := rec.MachineCredential(ctx, entity.MachineCredentialRequest{
+		MachineID: s.Identity.MachineID, UserID: s.Identity.UserID, From: s.Identity.From,
+		// Once a connection: another made meanwhile would end the one it is
+		// saving.
+		CanKeep: s.HasCapability(wire.CapabilityRenewToken) && !s.TokenSent(),
+	})
+	if err != nil {
+		line.Warn().Err(err).Msg("[machine] could not check the machine's credential; asked again at the next heartbeat")
+		return !s.Held()
+	}
+	s.SetHeld(rs.Held)
+	if rs.Held {
+		return false
+	}
+	if rs.Token == "" {
+		return true
+	}
+	if err := s.Send(machine.RenewTokenFrame(rs.Token)); err != nil {
+		line.Warn().Err(err).Msg("[machine] could not send the new token; made again at the next heartbeat")
+		return true
+	}
+	s.MarkTokenSent()
+	return false
 }
 
 // recordActivity stores what the heartbeat said of each session's terminal,

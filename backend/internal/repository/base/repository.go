@@ -340,6 +340,11 @@ type Repository interface {
 	ConsumeEnrolmentCode(ctx context.Context, id, machineID int64, at time.Time) (bool, error)
 	CreateMachine(ctx context.Context, m model.Machine) (model.Machine, error)
 	GetMachineByTokenHash(ctx context.Context, tokenHash string) (model.Machine, error)
+	SetNextMachineToken(ctx context.Context, id int64, tokenHash string, number int64) error
+	PromoteMachineToken(ctx context.Context, id int64, tokenHash string) error
+	RecordMachineConnection(ctx context.Context, id int64, from string) error
+	RecordMachineContested(ctx context.Context, id int64, at time.Time) error
+	ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64) (bool, error)
 	GetMachine(ctx context.Context, id, userID int64) (model.Machine, error)
 	ListMachines(ctx context.Context, userID int64) ([]model.Machine, error)
 	UpdateMachine(ctx context.Context, m model.Machine, columns ...string) (model.Machine, error)
@@ -436,7 +441,7 @@ type Repository interface {
 	EmptyAccount(ctx context.Context, userID int64, at time.Time, stillDue AccountCheck) (model.DeletedAccount, error)
 	CountAccountData(ctx context.Context, userID int64) (map[string]int64, error)
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
-	RaiseAgentTokenNumber(ctx context.Context, userID int64) (int64, error)
+	RaiseAgentTokenNumber(ctx context.Context, userID int64, heardSince, calmSince time.Time) (int64, error)
 	AgentTokenNumber(ctx context.Context, userID int64) (int64, error)
 	ListAgentTokenNumbers(ctx context.Context) (map[int64]int64, error)
 	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)

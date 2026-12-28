@@ -21,6 +21,23 @@ type fakeAuth struct {
 	released   []release
 	touchErr   error
 	releaseErr error
+
+	held                   bool
+	connectErr, contestErr error
+	contested              []int64
+}
+
+func (a *fakeAuth) Connect(context.Context, Identity) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.held, a.connectErr
+}
+
+func (a *fakeAuth) Contest(_ context.Context, id int64) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.contested = append(a.contested, id)
+	return a.contestErr
 }
 
 type touch struct {
@@ -292,5 +309,52 @@ func TestSessionHasCapability(t *testing.T) {
 	}
 	if (&Session{}).HasCapability(wire.CapabilityProfileSessions) {
 		t.Error("a session with no registry has a capability")
+	}
+}
+
+// A held connection is never one to send to, from the moment it is there, and
+// one that takes a machine from another is recorded.
+func TestAHeldConnectionIsNotSentTo(t *testing.T) {
+	r := NewRegistry("pod-a")
+	auth := &fakeAuth{held: true}
+	id := Identity{MachineID: 7, UserID: 5}
+	s, err := NewSession(t.Context(), r, auth, id, &fakeConn{})
+	if err != nil || !s.Held() {
+		t.Fatal(err)
+	}
+	if _, err := r.Get(7); !errors.Is(err, ErrNotConnected) {
+		t.Errorf("sent to: %v", err)
+	}
+	if _, _, err := r.Holding(7, "x"); !errors.Is(err, ErrNotConnected) {
+		t.Errorf("held for a launch: %v", err)
+	}
+	if len(auth.contested) != 0 {
+		t.Errorf("contested with nobody: %v", auth.contested)
+	}
+	s.SetHeld(false)
+	if _, err := r.Get(7); err != nil {
+		t.Errorf("confirmed, and still not sent to: %v", err)
+	}
+
+	auth.held = false
+	second, err := NewSession(t.Context(), r, auth, id, &fakeConn{})
+	if err != nil || len(auth.contested) != 1 {
+		t.Fatalf("%v, contested %v", err, auth.contested)
+	}
+	// The one it took the machine from has no say in it any more.
+	s.SetHeld(true)
+	if _, err := r.Get(7); err != nil {
+		t.Errorf("held by the connection before: %v", err)
+	}
+	_ = second
+
+	down := errors.New("down")
+	auth.contestErr = down
+	if _, err := NewSession(t.Context(), r, auth, id, &fakeConn{}); !errors.Is(err, down) {
+		t.Errorf("served though unrecorded: %v", err)
+	}
+	auth.contestErr, auth.connectErr = nil, down
+	if _, err := NewSession(t.Context(), r, auth, id, &fakeConn{}); !errors.Is(err, down) {
+		t.Errorf("served though unrecorded: %v", err)
 	}
 }
