@@ -662,6 +662,7 @@ import PageAccountBanner from './components/PageAccountBanner.vue'
 import AccountList from './components/AccountList.vue'
 import { useAccountList } from './composables/useAccountList'
 import { switchAccount } from './composables/useAccountSwitch'
+import { refusal as accountRefusal } from './utils/pageAccount'
 import { accountShown } from './utils/pageAccount'
 import ClosedAccountBanner from './components/ClosedAccountBanner.vue'
 import { closedAccount } from './utils/closedAccount'
@@ -905,18 +906,22 @@ const switchingAccount = ref(false)
 watch(isUserMenuOpen, (open) => { if (open) readAccounts(addOnsOn(user.value)) })
 
 async function chooseAccount(id) {
-  if (id === currentAccount.value) {
+  // Left behind by another tab's switch, the one ticked is not the session's.
+  if (id === currentAccount.value && !accountRefusal.value) {
     isUserMenuOpen.value = false
     return
   }
   if (switchingAccount.value) return
   switchingAccount.value = true
   try {
-    // Loads the app again, so it stays busy until then.
     await switchAccount(id)
   } catch (err) {
-    switchingAccount.value = false
     notifyError('Could not switch account: ' + err.message)
+    // Refused, it may be listed no longer.
+    readAccounts(addOnsOn(user.value))
+  } finally {
+    // The page loads again, unless they chose to stay for a save still going.
+    switchingAccount.value = false
   }
 }
 const themeStore = useThemeStore()

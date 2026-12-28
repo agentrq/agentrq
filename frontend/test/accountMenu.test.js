@@ -43,6 +43,7 @@ const { default: App } = await import('../src/App.vue')
 const { boards, boardAccounts } = await import('./addOnFixture.js')
 const { forgetPersonState } = await import('../src/utils/personState')
 const { useToasts } = await import('../src/composables/useToasts')
+const { ANOTHER_ACCOUNT, refusal } = await import('../src/utils/pageAccount')
 
 const own = { id: 'u1', name: 'Ada Lovelace', note: 'Admin' }
 const other = { id: 'u2', name: 'Grace Hopper', note: 'Member' }
@@ -116,7 +117,10 @@ describe('the accounts in the profile menu', () => {
     expect(rows().every((r) => r.disabled)).toBe(true)
     rows()[1].click()
     expect(switchAccount.mock.calls).toEqual([['u2']])
+    // Where the page does not leave, as when they stay for a save still going,
+    // they can choose again.
     done()
+    await vi.waitFor(() => expect(rows().every((r) => !r.disabled)).toBe(true))
   })
 
   it('only closes the menu at the current one', async () => {
@@ -129,13 +133,29 @@ describe('the accounts in the profile menu', () => {
     expect(menuButton().getAttribute('aria-expanded')).toBe('false')
   })
 
+  // Another tab switched: this one shows an account the session has left.
+  it('switches back to the account a left-behind tab still shows', async () => {
+    mount()
+    await openMenu()
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    refusal.value = ANOTHER_ACCOUNT
+    rows()[0].click()
+    expect(switchAccount.mock.calls).toEqual([['u1']])
+  })
+
   it('says when a switch failed, and can be tried again', async () => {
-    switchAccount.mockRejectedValueOnce(new Error('try later'))
+    switchAccount.mockImplementationOnce(async () => {
+      // Refused: the add-on lists it no longer.
+      boardAccounts.push({ id: 'u3', name: 'Alan Turing' })
+      boardAccounts.splice(1, 1)
+      throw new Error('try later')
+    })
     mount()
     await openMenu()
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
     rows()[1].click()
-    await vi.waitFor(() => expect(rows().every((r) => !r.disabled)).toBe(true))
+    await vi.waitFor(() => expect(rows().map((r) => r.title)).toEqual(['Ada Lovelace', 'Alan Turing']))
+    expect(rows().every((r) => !r.disabled)).toBe(true)
     expect(useToasts().toasts.value.map((t) => t.message)).toContain('Could not switch account: try later')
   })
 

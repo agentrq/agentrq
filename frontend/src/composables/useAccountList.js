@@ -13,19 +13,21 @@ import { onForgetPerson } from '../utils/personState'
 
 const accounts = ref([])
 const failed = ref(false)
-// Only the latest read is kept, and none begun before the person was forgotten.
+// Only the latest read is kept, and none begun before the list was cleared.
 let latest = 0
 
-onForgetPerson(() => {
+function clear() {
   latest += 1
   accounts.value = []
   failed.value = false
-})
+}
 
-/** Reads them from the add-ons `on`; nothing where none of them lists any. */
+onForgetPerson(clear)
+
+/** Reads them from the add-ons `on`; none where none of them lists any. */
 async function read(on) {
   const list = accountList(on)
-  if (!list) return
+  if (!list) return clear()
   const mine = ++latest
   try {
     const listed = await list()

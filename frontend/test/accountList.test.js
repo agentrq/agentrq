@@ -45,6 +45,17 @@ describe('the accounts read', () => {
     expect(failed.value).toBe(false)
   })
 
+  it('lists nothing once no add-on gives a list, whatever answers later', async () => {
+    const { answers, on } = slow()
+    await read([{ name: 'a', accounts: async () => ['theirs'] }])
+    const late = read(on)
+    await read([])
+    expect(accounts.value).toEqual([])
+    answers[0].resolve(['late'])
+    await late
+    expect(accounts.value).toEqual([])
+  })
+
   it('keeps what it had when a later read fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     await read([{ name: 'a', accounts: async () => ['kept'] }])
