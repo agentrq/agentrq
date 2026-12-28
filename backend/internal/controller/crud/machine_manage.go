@@ -148,7 +148,7 @@ func (c *controller) machineView(m model.Machine, now time.Time, sessions int, n
 	v := toMachineView(m, now, sessions, number)
 	if c.machines != nil {
 		if _, can, err := c.machines.Holding(m.ID, wire.CapabilityRenewToken); err == nil && !can {
-			v.WillNeedConfirmation = true
+			v.NeedsUpdate, v.WillNeedConfirmation = true, true
 		}
 	}
 	return v

@@ -30,6 +30,51 @@ func (r *repository) RaiseAgentTokenNumber(ctx context.Context, userID int64, he
 // RaiseAgentTokenNumberIn is RaiseAgentTokenNumber as part of tx, a write of
 // the caller's: it holds when that is committed, and takes no other connection.
 func RaiseAgentTokenNumberIn(tx *gorm.DB, userID int64, heardSince, calmSince time.Time, ask []int64) (int64, error) {
+	return raiseIn(tx, userID, heardSince, calmSince, func(machines *gorm.DB) *gorm.DB {
+		if len(ask) > 0 {
+			return machines.Where("id NOT IN ?", ask)
+		}
+		return machines
+	})
+}
+
+// Connection is one connection of a machine, told by when it was made.
+type Connection struct {
+	MachineID int64
+	Since     time.Time
+}
+
+// RaiseAgentTokenNumberSeen is RaiseAgentTokenNumber that renews by itself
+// only a machine still on a connection in seen.
+func (r *repository) RaiseAgentTokenNumberSeen(ctx context.Context, userID int64, heardSince, calmSince time.Time, ask []int64, seen []Connection) (int64, error) {
+	var number int64
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		number, err = RaiseAgentTokenNumberSeenIn(tx, userID, heardSince, calmSince, ask, seen)
+		return err
+	})
+	return number, err
+}
+
+// RaiseAgentTokenNumberSeenIn is RaiseAgentTokenNumberSeen as part of tx.
+func RaiseAgentTokenNumberSeenIn(tx *gorm.DB, userID int64, heardSince, calmSince time.Time, ask []int64, seen []Connection) (int64, error) {
+	return raiseIn(tx, userID, heardSince, calmSince, func(machines *gorm.DB) *gorm.DB {
+		if len(seen) == 0 {
+			return nil
+		}
+		if len(ask) > 0 {
+			machines = machines.Where("id NOT IN ?", ask)
+		}
+		these := machines.Session(&gorm.Session{NewDB: true})
+		for _, c := range seen {
+			these = these.Or("id = ? AND connected_at = ?", c.MachineID, c.Since.UTC())
+		}
+		return machines.Where(these)
+	})
+}
+
+// raiseIn raises userID's number and renews those of its machines that among
+// leaves, none when it answers nil.
+func raiseIn(tx *gorm.DB, userID int64, heardSince, calmSince time.Time, among func(*gorm.DB) *gorm.DB) (int64, error) {
 	// Whatever tx was last asked, none of it applies here.
 	tx = tx.Session(&gorm.Session{NewDB: true})
 	row := model.AgentTokenNumber{UserID: userID, Number: 1, UpdatedAt: time.Now().UTC()}
@@ -45,9 +90,9 @@ func RaiseAgentTokenNumberIn(tx *gorm.DB, userID int64, heardSince, calmSince ti
 	if err := tx.Where("user_id = ? AND used_at IS NULL", userID).Delete(&model.EnrolmentCode{}).Error; err != nil {
 		return 0, err
 	}
-	renewed := tx.Model(&model.Machine{})
-	if len(ask) > 0 {
-		renewed = renewed.Where("id NOT IN ?", ask)
+	renewed := among(tx.Model(&model.Machine{}))
+	if renewed == nil {
+		return row.Number, nil
 	}
 	err = renewed.
 		Where("user_id = ? AND instance_id <> '' AND last_seen_at >= ?", userID, heardSince).

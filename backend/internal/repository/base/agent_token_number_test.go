@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -464,6 +465,81 @@ func TestARaiseSeesAllOfAConnectionOrNone(t *testing.T) {
 		}
 		if m, err := r.GetMachine(ctx, 1, 5); err != nil || m.RenewNumber != 0 {
 			t.Errorf("renewed for %q: %d, %v", m.RenewFrom, m.RenewNumber, err)
+		}
+	})
+}
+
+// A removal that names what was shown renews only those connections.
+func TestOnlyTheConnectionsSeenAreRenewed(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		since := now.Add(-time.Minute)
+		for id := int64(1); id <= 4; id++ {
+			mustCreate(t, db, &model.Machine{ID: id, UserID: 5, TokenHash: fmt.Sprint("old", id)})
+			if err := r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", since, since); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mustCreate(t, db, &model.Machine{ID: 5, UserID: 6, TokenHash: "old5"})
+		if err := r.RecordMachineConnection(ctx, 5, "10.0.0.1", "a", since, since); err != nil {
+			t.Fatal(err)
+		}
+		// As a list gives it, and reads it back.
+		made := func(id, user int64) time.Time {
+			t.Helper()
+			m, err := r.GetMachine(ctx, id, user)
+			if err != nil || m.ConnectedAt == nil {
+				t.Fatal(m, err)
+			}
+			at, err := time.Parse(time.RFC3339Nano, m.ConnectedAt.Format(time.RFC3339Nano))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return at
+		}
+		// The second has connected again since it was shown, the third was not
+		// shown, and the last is another account's.
+		seen := []Connection{{1, made(1, 5)}, {2, made(2, 5)}, {4, made(4, 5)}, {5, made(5, 6)}}
+		time.Sleep(2 * time.Millisecond)
+		if err := r.RecordMachineConnection(ctx, 2, "10.0.0.1", "a", since, since); err != nil {
+			t.Fatal(err)
+		}
+		// Today's rules hold for one that was shown too.
+		db.Model(&model.Machine{}).Where("id = 4").UpdateColumn("contested_at", now)
+		renewed := func() []int64 {
+			t.Helper()
+			var ids []int64
+			if err := db.Model(&model.Machine{}).Where("renew_number > 0").Order("id").Pluck("id", &ids).Error; err != nil {
+				t.Fatal(err)
+			}
+			return ids
+		}
+		raise := func(seen []Connection) int64 {
+			t.Helper()
+			var n int64
+			err := db.Transaction(func(tx *gorm.DB) (err error) {
+				n, err = RaiseAgentTokenNumberSeenIn(tx, 5, since, since, []int64{3}, seen)
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		if n := raise(seen); n != 1 || !slices.Equal(renewed(), []int64{1}) {
+			t.Errorf("number %d, renewed %v", n, renewed())
+		}
+		db.Model(&model.Machine{}).Where("1 = 1").UpdateColumn("renew_number", 0)
+		if n := raise(nil); n != 2 || len(renewed()) != 0 {
+			t.Errorf("number %d, renewed %v with nothing shown", n, renewed())
+		}
+		// Shown and asked about: it asks. Outside a transaction of the caller's.
+		db.Model(&model.Machine{}).Where("user_id = 5").UpdateColumn("token_number", 2)
+		n, err := r.RaiseAgentTokenNumberSeen(ctx, 5, since, since, []int64{1}, []Connection{{1, made(1, 5)}, {3, made(3, 5)}})
+		if err != nil || n != 3 || !slices.Equal(renewed(), []int64{3}) {
+			t.Errorf("number %d, renewed %v, %v", n, renewed(), err)
 		}
 	})
 }

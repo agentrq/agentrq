@@ -458,7 +458,13 @@ func TestMachineViewOfAnOlderDaemonHere(t *testing.T) {
 	c := env.controller.(*controller)
 	now := time.Now()
 	m := model.Machine{ID: 9, InstanceID: "a", LastSeenAt: &now}
-	will := func() bool { return c.machineView(m, now, 0, 0).WillNeedConfirmation }
+	will := func() bool {
+		v := c.machineView(m, now, 0, 0)
+		if v.NeedsUpdate != v.WillNeedConfirmation {
+			t.Errorf("needs update %v, will need confirmation %v", v.NeedsUpdate, v.WillNeedConfirmation)
+		}
+		return v.WillNeedConfirmation
+	}
 	if will() {
 		t.Error("with no connections to ask")
 	}
