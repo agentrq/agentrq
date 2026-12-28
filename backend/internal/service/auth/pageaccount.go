@@ -27,6 +27,9 @@ const (
 	// ErrOwnAccountOnly refuses what would make a credential of an account
 	// alone, which would outlive its maker's work on it.
 	ErrOwnAccountOnly err = "switch to your own account to do this"
+	// ErrAccountHolderOnly refuses a program or a sign-in another's account
+	// would keep: there is no switching away to save it, what runs it is there.
+	ErrAccountHolderOnly err = "only the person whose account this is can do this"
 )
 
 // PageAccount is the account r's page says it shows, "" when it says none.

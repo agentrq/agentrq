@@ -113,7 +113,8 @@ type AddOn struct {
 	// add-on's own license key, such as licenseKey, by a name IsSecret knows,
 	// or its key would be shown, and LicensedBy whether the
 	// server's license covers the add-on without one: the admin's config page
-	// does not show the setting while it does. An add-on declares both or
+	// does not show the setting while it does and none is saved there; a saved
+	// key is shown, to be changed or removed. An add-on declares both or
 	// neither. LicensedBy is given what Host.LicenseEdition, LicenseKey and
 	// LicenseNames would be now, not at the start, and is asked each time the
 	// page reads the config, by several requests at once: it logs nothing. It
@@ -365,6 +366,26 @@ type Host struct {
 	// add-on's route answers with 201. The server's refusal is a *Refusal,
 	// a workspace the user may not open ErrNotFound.
 	PostTask func(ctx context.Context, t NewTask) (PostedTask, error)
+	// EmptyAccount deletes everything userID's account owns, with its files,
+	// and stops its agents, but keeps the account, its sign-in, picture and
+	// settings. It cannot be undone, and never runs by itself. Add-ons hear of
+	// it by Hooks.AccountEmptied; AccountDeleted does not run.
+	//
+	// stillDue is required and runs first inside the same transaction: lock the
+	// row that says the account is still to be emptied (SELECT FOR UPDATE, or
+	// write it), and answer an error if it no longer is. Nothing is deleted
+	// then, and the error is returned. It may run again, when a write under way
+	// has the transaction retried. So an account opened again is either found
+	// open here, or opened once it is already empty.
+	//
+	// One that fails has deleted nothing, and may be called again, as may one
+	// that succeeded. An account deleted or not there is ErrNotFound, and
+	// root's a *Refusal.
+	EmptyAccount func(ctx context.Context, userID int64, stillDue func(tx *gorm.DB) error) error
+	// AccountContents counts what EmptyAccount would delete now, changing
+	// nothing: rows by table name, and "files". A kind with none is left out,
+	// and what add-ons keep is not counted.
+	AccountContents func(ctx context.Context, userID int64) (map[string]int64, error)
 	// CountFinishedTasks counts userID's finished tasks: completed or
 	// rejected, and touched by nobody since before, by a change, a message, a
 	// tool call or its plan. Not among them: one a Pano doc links to or

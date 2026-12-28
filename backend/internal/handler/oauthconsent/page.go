@@ -135,7 +135,7 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
   </div>
 
   <h1 data-test="consent-client">{{if .Named}}{{.ClientName}}{{else}}An unnamed app{{end}}</h1>
-  <p class="lead">wants to connect to your AgentRQ account.</p>
+  <p class="lead">wants to connect to {{if .Owner}}another account, not your own{{else}}your AgentRQ account{{end}}.</p>
 
   {{if metadataDocument .Kind}}
   <p class="badge ok" data-test="consent-identity">Identity checked: this app is published by <strong>{{.ClientHost}}</strong>.</p>
@@ -146,6 +146,7 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
   {{end}}
 
   <dl class="rows">
+    {{if .Owner}}<div class="row"><dt>Account</dt><dd data-test="consent-owner">{{.Owner}}</dd></div>{{end}}
     {{if not .Levels}}<div class="row"><dt>It will be able to</dt><dd data-test="consent-access">{{.Access}}</dd></div>{{end}}
     <div class="row"><dt>Sends you back to</dt><dd data-test="consent-destination">{{.Destination}}</dd></div>
     {{if .Email}}<div class="row"><dt>Signed in as</dt><dd data-test="consent-account">{{.Email}}</dd></div>{{end}}
@@ -173,7 +174,7 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
         <p class="none" role="status" hidden data-test="consent-no-match">No workspace matches.</p>
         </div>
       {{else}}
-        <p class="none" data-test="consent-no-workspace">You have no workspace for this app to work in. <a href="{{.AppURL}}" target="_blank" rel="noopener">Create one in AgentRQ</a>, then reload this page.</p>
+        <p class="none" data-test="consent-no-workspace">{{if .Owner}}This account has{{else}}You have{{end}} no workspace for this app to work in. <a href="{{.AppURL}}" target="_blank" rel="noopener">Create one in AgentRQ</a>, then reload this page.</p>
       {{end}}
       </div>
     </fieldset>

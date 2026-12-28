@@ -160,3 +160,25 @@ func TestKeptOutOfAnotherAccount(t *testing.T) {
 		t.Error("still open")
 	}
 }
+
+// A person who is deleted loses their open connections at once, also before the
+// deletion was read; a look-up that fails takes nobody's.
+func TestKeptOutOfADeletedPerson(t *testing.T) {
+	a := wholeAuthn()
+	a.Authenticate = func(context.Context, string) (addon.Identity, error) { return addon.Identity{UserID: 3}, nil }
+	a.WorksOn = func(context.Context, int64, int64) (bool, error) { return true, nil }
+	authn := NewAuthenticator(newTestTokenService(t), a, time.Millisecond)
+
+	for _, account := range []int64{3, 9} {
+		select {
+		case <-KeptOut(authn, anyUser{err: entity.ErrNotFound})(t.Context(), 3, account):
+		case <-time.After(5 * time.Second):
+			t.Errorf("the connection of a deleted person to account %d stays open", account)
+		}
+		select {
+		case <-KeptOut(authn, anyUser{err: errors.New("no database")})(t.Context(), 3, account):
+			t.Errorf("a failed look-up closed the connection to account %d", account)
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+}

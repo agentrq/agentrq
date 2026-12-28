@@ -61,9 +61,10 @@ type rpcHandler interface {
 // resume.
 type peer struct {
 	send func([]byte) error
-	// sendAnswer is send for an answer that stands only for now; nil sends it
-	// as any other.
-	sendAnswer func(frame []byte, now func(context.Context) []byte, had func()) error
+	// sendAnswer is send for an answer that stands only for now, to a request
+	// that came when resumes was since; nil sends it as any other.
+	sendAnswer func(since int, frame []byte, now func(context.Context) []byte, had func()) error
+	resumes    func() int // how often the bridge came back so far; set with sendAnswer
 	h          rpcHandler
 	ctx        context.Context
 	cancel     context.CancelCauseFunc
@@ -236,6 +237,10 @@ func (p *peer) serve(msg rpcMessage) {
 		ctx = context.WithValue(ctx, replayedCtx{}, true)
 	}
 	p.mu.Unlock()
+	since := 0
+	if p.resumes != nil {
+		since = p.resumes()
+	}
 	go func() {
 		defer func() {
 			p.mu.Lock()
@@ -247,6 +252,10 @@ func (p *peer) serve(msg rpcMessage) {
 			p.reply(msg.ID, nil, &rpcError{Code: codeInternalError, Message: recovery.ErrPanicked.Error()})
 		})
 		result, rerr := p.h.request(ctx, msg.Method, msg.Params)
+		if s, ok := result.(standing); ok {
+			s.since = since
+			result = s
+		}
 		if errors.Is(context.Cause(ctx), errCancelledByAgent) {
 			if s, ok := result.(standing); ok {
 				s.left()
@@ -267,6 +276,7 @@ type standing struct {
 	now    func(context.Context) any
 	had    func()
 	left   func()
+	since  int // resumes as its request came
 }
 
 func (p *peer) reply(id json.RawMessage, result any, rerr *rpcError) {
@@ -281,7 +291,7 @@ func (p *peer) reply(id json.RawMessage, result any, rerr *rpcError) {
 		_ = p.send(encodeReply(id, result, rerr))
 		return
 	}
-	_ = p.sendAnswer(encodeReply(id, s.result, nil), func(ctx context.Context) []byte { return encodeReply(id, s.now(ctx), nil) }, s.had)
+	_ = p.sendAnswer(s.since, encodeReply(id, s.result, nil), func(ctx context.Context) []byte { return encodeReply(id, s.now(ctx), nil) }, s.had)
 }
 
 func encodeReply(id json.RawMessage, result any, rerr *rpcError) []byte {
