@@ -76,6 +76,10 @@ func Load(cfgSvc config.Service) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	// Before they are stored, or mending the env var would change nothing.
+	if err := checkLegalLinks(yamlCfg); err != nil {
+		return Config{}, err
+	}
 	db, err := openMigratedDatabase(cfgSvc)
 	if err != nil {
 		return Config{}, err

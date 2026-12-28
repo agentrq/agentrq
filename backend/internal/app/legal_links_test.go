@@ -64,3 +64,24 @@ func TestCheckLegalLinks(t *testing.T) {
 		}
 	}
 }
+
+// A mistyped env var is refused before it is stored: the stored config wins
+// over env vars, so mending the variable would not start the server again.
+func TestABadLegalLinkIsNotStored(t *testing.T) {
+	for name, useDB := range configDatabases(t) {
+		t.Run(name, func(t *testing.T) {
+			setConfigEnv(t)
+			useDB(t)
+			t.Setenv("AGENTRQ_APP_TERMS_URL", "example.com/terms")
+			if _, err := Load(bundledConfig(t)); err == nil || !strings.HasPrefix(err.Error(), "app.termsUrl: ") {
+				t.Errorf("Load with a bad address: %v", err)
+			}
+			const mended = "https://example.com/terms"
+			t.Setenv("AGENTRQ_APP_TERMS_URL", mended)
+			cfg, err := Load(bundledConfig(t))
+			if err != nil || cfg.App.TermsURL != mended {
+				t.Errorf("mended: %q, %v", cfg.App.TermsURL, err)
+			}
+		})
+	}
+}
