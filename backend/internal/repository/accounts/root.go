@@ -162,6 +162,7 @@ func (none) ByEmailFold(*gorm.DB, string) (addon.Account, error) {
 	return addon.Account{}, addon.ErrNotFound
 }
 func (none) Count(*gorm.DB) (int64, error)                 { return 0, nil }
+func (none) IDs(*gorm.DB, int64, int) ([]int64, error)     { return nil, nil }
 func (none) CountEmails(*gorm.DB, []string) (int64, error) { return 0, nil }
 func (none) Create(*gorm.DB, addon.Account) error          { return dataerr.ErrNoSignUp }
 func (none) UpdateProfile(*gorm.DB, addon.Account) error   { return addon.ErrNotFound }

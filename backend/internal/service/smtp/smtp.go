@@ -5,13 +5,18 @@
 package smtp
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
 )
@@ -37,6 +42,8 @@ type (
 		To      []string
 		Subject string
 		Body    string
+		// HTML, when set, goes beside Body as the same message in HTML.
+		HTML string
 	}
 
 	service struct {
@@ -50,18 +57,21 @@ func New(cfg Config) Service {
 
 func (s *service) Send(ctx context.Context, req SendRequest) error {
 	if !s.cfg.Enabled {
-		return fmt.Errorf("smtp service is disabled")
+		return &stageError{err: fmt.Errorf("smtp service is disabled")}
 	}
 	if s.cfg.Host == "" {
-		return fmt.Errorf("smtp host is not configured")
+		return &stageError{err: fmt.Errorf("smtp host is not configured")}
 	}
 
 	to := strings.Join(req.To, ", ")
 	// The subject is often someone's text, a team or task name: encoded, a
 	// line break in it cannot end the header and start headers or a body of
 	// its own, and a non-ASCII one reaches the reader as written.
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
-		s.cfg.From, to, mime.QEncoding.Encode("utf-8", req.Subject), req.Body)
+	head := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n", s.cfg.From, to, subjectHeader(req.Subject))
+	msg := []byte(head + "Content-Type: text/plain; charset=UTF-8\r\n\r\n" + req.Body)
+	if req.HTML != "" {
+		msg = alternative(head, req.Body, req.HTML)
+	}
 
 	auth := smtp.PlainAuth("", s.cfg.Username, s.cfg.Password, s.cfg.Host)
 	addr := fmt.Sprintf("%s:%d", s.cfg.Host, s.cfg.Port)
@@ -80,14 +90,47 @@ func (s *service) Send(ctx context.Context, req SendRequest) error {
 		}
 	}
 
-	return s.deliver(ctx, addr, s.cfg.Port == 465, auth, fromAddr, toAddrs, []byte(msg))
+	return s.deliver(ctx, addr, s.cfg.Port == 465, auth, fromAddr, toAddrs, msg)
+}
+
+// subjectHeader is subject as a header says it, folded between its encoded
+// words: a line may have 998 characters.
+func subjectHeader(subject string) string {
+	return strings.ReplaceAll(mime.QEncoding.Encode("utf-8", subject), "?= =?", "?=\r\n =?")
+}
+
+// alternative is a message of head with text and, for a reader that shows it,
+// html in its place. Encoded, no line is longer than a mail server takes.
+func alternative(head, text, html string) []byte {
+	var out bytes.Buffer
+	parts := multipart.NewWriter(&out)
+	fmt.Fprintf(&out, "%sDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=%s\r\n\r\n",
+		head, time.Now().Format(time.RFC1123Z), parts.Boundary())
+	// None of these fail: they write to memory.
+	for _, p := range []struct{ kind, body string }{{"text/plain", text}, {"text/html", html}} {
+		w, _ := parts.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {p.kind + "; charset=UTF-8"},
+			"Content-Transfer-Encoding": {"quoted-printable"},
+		})
+		body := quotedprintable.NewWriter(w)
+		_, _ = io.WriteString(body, p.body)
+		_ = body.Close()
+	}
+	_ = parts.Close()
+	return out.Bytes()
 }
 
 // deliver hands msg to the server at addr, over TLS from the start where
 // implicit, as on port 465, else with STARTTLS where it is offered. It returns nil once the
 // server has taken the message, whatever happens after: a caller may send
 // again on an error, and must not send one twice.
-func (s *service) deliver(ctx context.Context, addr string, implicit bool, auth smtp.Auth, from string, to []string, msg []byte) error {
+func (s *service) deliver(ctx context.Context, addr string, implicit bool, auth smtp.Auth, from string, to []string, msg []byte) (err error) {
+	stage := stageServer
+	defer func() {
+		if err != nil {
+			err = &stageError{stage: stage, err: err}
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
@@ -130,6 +173,7 @@ func (s *service) deliver(ctx context.Context, addr string, implicit bool, auth 
 	if err := client.Mail(from); err != nil {
 		return err
 	}
+	stage = stageMessage
 	for _, t := range to {
 		if err := client.Rcpt(t); err != nil {
 			return err
@@ -142,6 +186,7 @@ func (s *service) deliver(ctx context.Context, addr string, implicit bool, auth 
 	if _, err := w.Write(msg); err != nil {
 		return err
 	}
+	stage = stageSent
 	if err := w.Close(); err != nil {
 		return err
 	}

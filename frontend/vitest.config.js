@@ -206,6 +206,7 @@ export default defineConfig({
         'src/views/AdminHooksView.vue',
         'src/views/AdminUsersView.vue',
         'src/components/AdminOidcForm.vue',
+        'src/components/AdminMailingPanel.vue',
         'src/components/AdminUserList.vue',
         'src/components/DeleteModal.vue',
         'src/components/AdminConfigHistory.vue',

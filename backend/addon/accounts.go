@@ -39,6 +39,9 @@ type Accounts interface {
 	// Count counts the accounts, and CountEmails those of emails, given in
 	// lower case, that an account has in any case: each address once.
 	Count(db *gorm.DB) (int64, error)
+	// IDs are the ids of up to limit accounts above after, ascending, for what
+	// has to reach every one: read page by page until a short one.
+	IDs(db *gorm.DB, after int64, limit int) ([]int64, error)
 	CountEmails(db *gorm.DB, emails []string) (int64, error)
 
 	// Create saves a new account as given. It fails when its id or its exact

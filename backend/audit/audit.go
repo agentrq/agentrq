@@ -74,6 +74,12 @@ const (
 	AdminUserDelete    Action = "admin.user.delete"
 	AdminOidcUpdate    Action = "admin.oidc.update"
 	AdminTestEmailSend Action = "admin.test_email.send"
+	// An email to every account: its test, its start and end, and how fast
+	// they go.
+	AdminMailingTestSend   Action = "admin.mailing_test.send"
+	AdminMailingSend       Action = "admin.mailing.send"
+	AdminMailingStop       Action = "admin.mailing.stop"
+	AdminMailingRateUpdate Action = "admin.mailing.rate.update"
 	// Everything stored encrypted was encrypted with a new key.
 	AdminEncryptionKeyRotate Action = "admin.encryption_key.rotate"
 )
