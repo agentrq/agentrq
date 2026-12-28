@@ -146,10 +146,8 @@ func sameLimit(a, b *int) bool {
 // however it is renewed.
 func (c *controller) machineView(m model.Machine, now time.Time, sessions int, number int64) entity.MachineView {
 	v := toMachineView(m, now, sessions, number)
-	if c.machines != nil {
-		if _, can, err := c.machines.Holding(m.ID, wire.CapabilityRenewToken); err == nil && !can {
-			v.NeedsUpdate, v.WillNeedConfirmation = true, true
-		}
+	if c.machines != nil && c.machines.Lacks(m.ID, wire.CapabilityRenewToken) {
+		v.NeedsUpdate, v.WillNeedConfirmation = true, true
 	}
 	return v
 }

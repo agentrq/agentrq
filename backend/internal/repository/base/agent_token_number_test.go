@@ -537,7 +537,12 @@ func TestOnlyTheConnectionsSeenAreRenewed(t *testing.T) {
 		}
 		// Shown and asked about: it asks. Outside a transaction of the caller's.
 		db.Model(&model.Machine{}).Where("user_id = 5").UpdateColumn("token_number", 2)
-		n, err := r.RaiseAgentTokenNumberSeen(ctx, 5, since, since, []int64{1}, []Connection{{1, made(1, 5)}, {3, made(3, 5)}})
+		// More than one statement can name.
+		many := []Connection{{1, made(1, 5)}}
+		for id := int64(100); id < 1600; id++ {
+			many = append(many, Connection{id, now})
+		}
+		n, err := r.RaiseAgentTokenNumberSeen(ctx, 5, since, since, []int64{1}, append(many, Connection{3, made(3, 5)}))
 		if err != nil || n != 3 || !slices.Equal(renewed(), []int64{3}) {
 			t.Errorf("number %d, renewed %v, %v", n, renewed(), err)
 		}

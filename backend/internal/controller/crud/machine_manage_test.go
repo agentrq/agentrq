@@ -474,8 +474,17 @@ func TestMachineViewOfAnOlderDaemonHere(t *testing.T) {
 		t.Error("connected to another server")
 	}
 	c.machines.Add(9, conn)
+	if will() {
+		t.Error("before it has said anything")
+	}
+	c.machines.SetCapabilities(9, conn, nil)
 	if !will() {
 		t.Error("an older agentrqd is said to renew by itself")
+	}
+	// Held, it is still the older one.
+	c.machines.Hold(9, conn, true, c.machines.Holds(0))
+	if !will() {
+		t.Error("a held older agentrqd is not said to need an update")
 	}
 	c.machines.SetCapabilities(9, conn, []string{wire.CapabilityRenewToken})
 	if will() {
