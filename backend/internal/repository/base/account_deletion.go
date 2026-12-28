@@ -31,7 +31,7 @@ var userIDTables = []any{
 	&model.Message{}, &model.TaskStateTransition{}, &model.TaskLatency{},
 	&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{},
 	&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{},
-	&model.PushSubscription{}, &model.Memory{}, &model.Preset{}, &model.AccountSetting{}, &model.AccountExport{},
+	&model.PushSubscription{}, &model.Memory{}, &model.Preset{}, &model.AccountSetting{}, &model.AccountExport{}, &model.MailingDelivery{},
 	&model.GitHubInstallation{}, &model.GitLabConnection{}, &model.WorkspaceGitSync{},
 	&model.SkillShare{}, &model.WorkspaceSkill{}, &model.Skill{}, &model.PanoDocTask{}, &model.PanoDoc{},
 	&model.SiteShare{}, &model.SiteShareEnd{}, &model.SiteBrowser{}, &model.EnrolmentCode{}, &model.Session{}, &model.ForkFolder{}, &model.Machine{},

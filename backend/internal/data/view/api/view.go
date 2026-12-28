@@ -1237,6 +1237,59 @@ type (
 		SentTo string `json:"sentTo"`
 	}
 
+	// AdminMailingText is what an admin writes to every account.
+	AdminMailingText struct {
+		Kind    string `json:"kind"`
+		Subject string `json:"subject"`
+		Body    string `json:"body"`
+	}
+
+	// AdminMailingTestRequest sends a text to the admin alone. To is used only
+	// for an admin with no address of their own.
+	AdminMailingTestRequest struct {
+		AdminMailingText
+		To string `json:"to,omitempty"`
+	}
+
+	AdminMailingPreview struct {
+		Subject string `json:"subject"`
+		Text    string `json:"text"`
+		HTML    string `json:"html"`
+	}
+
+	// AdminMailingTested is a test that went out: id sends its text to all.
+	AdminMailingTested struct {
+		ID         string `json:"id"`
+		SentTo     string `json:"sentTo"`
+		Recipients int64  `json:"recipients"`
+	}
+
+	// AdminMailing is a mailing and how its emails stand.
+	AdminMailing struct {
+		ID         string     `json:"id"`
+		Kind       string     `json:"kind"`
+		Subject    string     `json:"subject"`
+		StartedAt  time.Time  `json:"startedAt"`
+		StoppedAt  *time.Time `json:"stoppedAt,omitempty"`
+		Recipients int64      `json:"recipients"`
+		Sent       int64      `json:"sent"`
+		Open       int64      `json:"open"`
+		Failed     int64      `json:"failed"`
+		Unsure     int64      `json:"unsure"`
+	}
+
+	AdminMailings struct {
+		SetUp       bool           `json:"setUp"`
+		TestAddress string         `json:"testAddress,omitempty"`
+		Recipients  int64          `json:"recipients"`
+		PerMinute   int            `json:"perMinute"`
+		Mailings    []AdminMailing `json:"mailings"`
+	}
+
+	AdminMailingRate struct {
+		PerMinute int `json:"perMinute"`
+	}
+
 	ListEventTriggersResponse struct {
 		EventTriggers []EventTrigger `json:"eventTriggers"`
 		// UpdatesKeepOmitted says an update of a trigger may name only what

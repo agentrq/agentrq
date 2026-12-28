@@ -47,6 +47,7 @@ type takenKey struct {
 var takenKeys = []takenKey{
 	{model: &model.AccountSetting{}, by: []string{"name"}},
 	{model: &model.AccountDeletion{}},
+	{model: &model.MailingDelivery{}, by: []string{"mailing_id"}},
 	{model: &model.GitLabConnection{}},
 	{model: &model.GitHubInstallation{}, by: []string{"installation_id"}},
 	{model: &model.SiteShare{}, by: []string{"origin"}},

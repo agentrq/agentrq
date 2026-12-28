@@ -46,6 +46,8 @@ var notTheAccounts = map[string]string{
 	"AppAdmin":                "the server's",
 	"AppAdminOIDC":            "the server's",
 	"MailFailure":             "the server's: how email last failed, with no address",
+	"Mailing":                 "the server's: what an admin wrote to every account",
+	"MailingPace":             "the server's: how fast they go out",
 	"AccountDeletion":         "what refuses a deleted account's tokens; its id only",
 	"RootAccount":             "when root was made; root is never deleted",
 	"AccountIDReset":          "tokens of the old id are refused with the account by it",

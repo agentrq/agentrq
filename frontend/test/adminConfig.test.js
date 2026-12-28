@@ -47,6 +47,8 @@ function serve(replies) {
     if (url === '/admin/v1/cluster') return Promise.resolve(new Response(JSON.stringify({ error: 'Not Found' }), { status: 404 }))
     // The SMTP tab's delivery status has tests of its own.
     if (url === '/admin/v1/email' && !replies[`GET ${url}`]) return Promise.resolve(new Response(JSON.stringify({ setUp: false }), { status: 200 }))
+    // As do the emails to all accounts.
+    if (url === '/admin/v1/email/mailings') return Promise.resolve(new Response(JSON.stringify({ setUp: false, mailings: [] }), { status: 200 }))
     seen.push({ url, init })
     const key = `${init.method || 'GET'} ${url}`
     const [body, status] = replies[key]?.shift() ?? [{ error: { message: 'not found' } }, 404]

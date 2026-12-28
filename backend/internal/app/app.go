@@ -49,6 +49,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/controller/maildelivery"
+	"github.com/agentrq/agentrq/backend/internal/controller/mailing"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
@@ -82,6 +83,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	mailfailuresrepo "github.com/agentrq/agentrq/backend/internal/repository/mailfailures"
+	mailingsrepo "github.com/agentrq/agentrq/backend/internal/repository/mailings"
 	slackeventsrepo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -885,6 +887,14 @@ func New(cfg Config) (*App, error) {
 		slackLinks.Sweep(jobsCtx)
 	}))
 
+	// Service emails to every account, sent by each instance, a row claimed
+	// before its email goes.
+	mailingCtrl := mailing.New(mailing.Params{
+		Mail:       mailCtrl,
+		Repository: mailingsrepo.New(db, kept.Store),
+		NextID:     ids.NextID,
+	})
+
 	sendsNothing := access.SentNothing(access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait), closed)
 	notificationSvc, err := notification.New(notification.Params{
 		Repository: repo,
@@ -1098,6 +1108,7 @@ func New(cfg Config) (*App, error) {
 		Regions:           cfg.RegionCtrl,
 		LoginIcons:        loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		Mail:              mailCtrl,
+		Mailing:           mailingCtrl,
 		AppAdmins: appadmin.New(appadmin.Params{
 			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			OtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
@@ -1306,6 +1317,7 @@ func New(cfg Config) (*App, error) {
 	}
 	slackEvents := slackevents.New(slackevents.Params{Repository: slackeventsrepo.New(db)})
 	jobs = append(jobs, slackEvents.Start(jobsCtx))
+	jobs = append(jobs, mailingCtrl.Run(jobsCtx))
 	slackHandling := &sync.WaitGroup{}
 	handlerslack.New(handlerslack.Params{
 		SlackCtrl: slackCtrl,
