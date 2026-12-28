@@ -381,7 +381,10 @@ func (r *Relay) resize(machineID int64, sessionID uint64, size wire.Resize) erro
 	}
 	if !r.unsized[sessionID] {
 		r.unsized[sessionID] = true
-		time.AfterFunc(checkedFor, func() { r.resizeAgain(sessionID) })
+		time.AfterFunc(checkedFor, func() {
+			defer recovery.Log("[terminal] sending a size again")
+			r.resizeAgain(sessionID)
+		})
 	}
 	return err
 }
@@ -389,7 +392,6 @@ func (r *Relay) resize(machineID int64, sessionID uint64, size wire.Resize) erro
 // resizeAgain sends a size that could not be sent, as it is by now, while
 // somebody watches.
 func (r *Relay) resizeAgain(sessionID uint64) {
-	defer recovery.Log("[terminal] sending a size again")
 	defer r.turns.lock(sessionID)()
 	r.mu.Lock()
 	unsized, machineID, size := r.unsized[sessionID], r.machines[sessionID], smallest(r.viewers[sessionID])
