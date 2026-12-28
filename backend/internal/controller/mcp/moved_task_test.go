@@ -6,11 +6,13 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/mustafaturan/monoflake"
 )
@@ -19,6 +21,9 @@ import (
 func movedOut(c *cards) {
 	takes(c.ps, entity.TakenMoved, nil)
 	row, get := c.ps.getTaskRow, c.ps.getTask
+	if row == nil {
+		row = get
+	}
 	c.ps.getTaskRow = func(ctx context.Context, id int64) (entity.Task, error) {
 		if id == 42 {
 			return entity.Task{}, entity.ErrNotFound
@@ -118,4 +123,96 @@ func TestEndingAMovedTasksTurn(t *testing.T) {
 			t.Error("nobody is on the task")
 		}
 	})
+}
+
+// This server's own tools are not refused for a moved task: by them the agent
+// takes up its next one.
+func TestAMovedTasksAgentMayStillUseThisServersTools(t *testing.T) {
+	ownCall := func() agentlink.PermissionRequest {
+		p := bash("r", `{"action":"updateStatus"}`)
+		p.ToolName = "mcp__agentrq__task"
+		return p
+	}
+	open := func(tasks ...entity.Task) ListTasksFunc {
+		return func(_ context.Context, f ListTasksFilter) ([]entity.Task, error) {
+			if f.Assignee != "agent" {
+				return nil, nil
+			}
+			return tasks, nil
+		}
+	}
+	t.Run("by a rule", func(t *testing.T) {
+		c := newCards(t, "mcp__agentrq__task")
+		session, log := withMCPSession(t, c.ps)
+		movedOut(c)
+		c.ps.listTasks = open()
+		c.ps.sessionTasks[session] = 42
+		c.ask(session, ownCall())
+		said(t, log, `"behavior":"allow"`)
+	})
+	t.Run("asked on the task it is on now", func(t *testing.T) {
+		c := newCards(t)
+		session, _ := withMCPSession(t, c.ps)
+		movedOut(c)
+		c.ps.listTasks = open(entity.Task{ID: 43, Status: "ongoing", Assignee: "agent"})
+		c.ps.sessionTasks[session] = 42
+		c.ask(session, ownCall())
+		c.want(t, 43, "pending")
+	})
+}
+
+// Elsewhere a task that is not here is passed over, as one deleted is: it says
+// nothing of a workflow run or of what an add-on's call is for.
+func TestAMovedTaskIsNotTheSessionsElsewhere(t *testing.T) {
+	ctx := context.Background()
+	c := newCards(t)
+	movedOut(c)
+	c.ps.sessionTasks["mine"] = 43
+	if got, _ := c.ps.resolveTaskID(ctx, "mine", monoflake.ID(42).String()); got != 43 {
+		t.Errorf("a call naming the moved task is on %d, want 43", got)
+	}
+}
+
+// A report of a moved task is dropped: on another task, its footer would end
+// that one's turn.
+func TestAReportOfAMovedTaskIsDropped(t *testing.T) {
+	c := newCards(t)
+	movedOut(c)
+	c.ps.sessionTasks["mine"] = 43
+	c.ps.HandleAgentTelemetry(context.Background(), "mine", agentlink.TelemetryReport{
+		Kind: agentTelemetryKindThought, Text: "thinking", TaskID: monoflake.ID(42).String(),
+	})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := len(c.msgs[43]); n != 0 {
+		t.Errorf("task 43 has %d messages of it", n)
+	}
+}
+
+// A moved task that cannot be said to be one is not passed over for another.
+func TestARequestOfATaskThatMayHaveMovedIsNotPutOnAnother(t *testing.T) {
+	c := newCards(t)
+	session, log := withMCPSession(t, c.ps)
+	movedOut(c)
+	takes(c.ps, "", errors.New("away"))
+	c.postErr = entity.ErrNotFound
+	c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		return []entity.Task{{ID: 43, Status: "ongoing", Assignee: "agent"}}, nil
+	}
+	c.ps.sessionTasks[session] = 42
+	c.ask(session, bash("r", "ls"))
+	said(t, log, `"behavior":"deny"`)
+	c.want(t, 43, "")
+}
+
+// The move is known to have happened, so its turn is ended whatever a read says.
+func TestAMovedTurnIsEndedThoughItsTaskCannotBeRead(t *testing.T) {
+	c := newCards(t)
+	takes(c.ps, "rejected", errors.New("away"))
+	one := attachLink(c.ps, "one")
+	one.hasTask = map[int64]bool{42: true}
+	if serversOf(c.ps).EndMovedTurn(context.Background(), 100, "", 42) {
+		t.Error("the agent was stopped, not left on the task")
+	}
+	wantStops(t, one, 42)
 }

@@ -72,6 +72,19 @@ func (ps *WorkspaceServer) endTaken(ctx context.Context, taskID int64) StopOutco
 		}
 		ps.ended[taskID] = closing
 	}
+	return ps.stopTaken(ctx, taskID, turn)
+}
+
+// endMoved ends the turn on a task just moved out. That is known, so it ends
+// though nothing of the task can be read.
+func (ps *WorkspaceServer) endMoved(ctx context.Context, taskID int64) StopOutcome {
+	ps.endingMu.Lock()
+	defer ps.endingMu.Unlock()
+	return ps.stopTaken(ctx, taskID, ps.seenTurn(ctx, taskID))
+}
+
+// stopTaken stops the turn on a taken task. The caller has endingMu.
+func (ps *WorkspaceServer) stopTaken(ctx context.Context, taskID int64, turn *agentlink.CutTurn) StopOutcome {
 	// A card the close refused keeps saying so: the Stop would call it
 	// cancelled.
 	for _, call := range ps.outstandingCalls(taskID) {

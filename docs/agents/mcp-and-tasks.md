@@ -175,11 +175,8 @@ questions and pending tool call rows, `taskClosed: "moved"`. The agent asked
 works in the workspace the task leaves and is told no, so a task not found there
 is never allowed, nor handed an answer (`ErrTaskGone`).
 
-**It is also taken from that agent** (`takenBy` says `moved`): the turn ends and
-the agent lets go of the task, and a request still naming it is refused, never
-asked on another task. An ongoing one goes back to `notstarted` for the new
-agent, its messages still waiting, and its agent's own closings move with it,
-or the new agent would read a person's.
+**A move takes it from that agent too** (`requestTask`), but for this server's
+own tools: refused, or asked on the moved task, it could take up no other.
 
 **A bare rejection over REST tells the agent nothing** (`respondToTask`): a
 stale board's Deny would otherwise start a native agent on the rejected task.

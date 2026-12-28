@@ -59,6 +59,8 @@ func TestTaken(t *testing.T) {
 	}
 }
 
+var errAway = errors.New("away")
+
 // A task of the account's that is not in the workspace was moved out of it,
 // whatever its status; one deleted is in none.
 func TestTakenOfATaskNotHere(t *testing.T) {
@@ -69,13 +71,14 @@ func TestTakenOfATaskNotHere(t *testing.T) {
 	}{
 		"moved":   {closing: 1, status: entity.TakenMoved},
 		"deleted": {owner: base.ErrNotFound},
+		"unread":  {owner: errAway},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, model.Workspace{ID: memParent, UserID: memUser})
 			e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(7), memUser).Return(model.Task{}, base.ErrNotFound)
 			e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(7), memUser).Return(c.owner)
 			closing, status, err := e.c.Taken(context.Background(), 7)
-			if closing != c.closing || status != c.status || (err == nil) != (c.closing != 0) {
+			if closing != c.closing || status != c.status || (err == nil) != (c.closing != 0) || c.owner == errAway && !errors.Is(err, errAway) {
 				t.Errorf("Taken = %d %q %v, want %d %q", closing, status, err, c.closing, c.status)
 			}
 		})

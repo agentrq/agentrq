@@ -673,7 +673,7 @@ async function onMoveConfirm(destinationWorkspaceId) {
     const moved = await moveTask(taskToMoveWorkspaceId.value, taskId, destinationWorkspaceId);
     // A moved task leaves a workspace's board, but is still on the board of
     // every workspace, now under its new one.
-    if (isGlobal.value) upsert({ id: taskId, workspaceId: destinationWorkspaceId });
+    if (isGlobal.value) upsert(moved.task);
     else removeTask(taskId);
     notifySuccess(moveNotice(moved));
   } catch (err) {

@@ -340,7 +340,7 @@ func (m *Manager) EndMovedTurn(ctx context.Context, workspaceID int64, userID st
 	if srv == nil {
 		return false
 	}
-	out := srv.endTaken(ctx, taskID)
+	out := srv.endMoved(ctx, taskID)
 	srv.ReleaseTask(ctx, taskID)
 	return !out.Stopped && !out.NothingRunning && srv.IsAgentConnected()
 }

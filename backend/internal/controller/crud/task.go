@@ -1040,18 +1040,13 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	left := c.markedTurn(ctx, req.TaskID, req.WorkspaceID, uid) // read as the old workspace's
 	m.WorkspaceID = req.DestinationWorkspaceID
 	m.UpdatedAt = time.Now()
-	columns := []string{"WorkspaceID"}
-	// The agent that had started it stays behind: the new one is offered it.
-	restarted := m.Status == "ongoing" && m.Assignee == "agent"
-	if restarted {
-		m.Status = "notstarted"
-		columns = append(columns, "Status")
-	}
 
-	updated, err := c.repository.UpdateTask(ctx, m, columns...)
+	updated, err := c.repository.UpdateTask(ctx, m, "WorkspaceID", base.RestartIfOngoing)
 	if err != nil {
 		return nil, err
 	}
+	// The agent that had started it stays behind: the new one is offered it.
+	restarted := updated.StatusChanged && updated.Status == "notstarted"
 	// Ahead of the writes below, so that it ends even if one fails.
 	goesOn := c.turns != nil && c.turns.EndMovedTurn(context.WithoutCancel(ctx), req.WorkspaceID, req.UserID, updated.ID)
 	// The requests the move cancelled: their agent is told, and open pages,

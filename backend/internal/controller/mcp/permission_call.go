@@ -231,7 +231,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 	ps.forgetVerdicts(func(v *unheardVerdict) bool {
 		return v.sessID == sessionID && v.requestID == p.RequestID && v.id == ""
 	})
-	taskID := ps.knownTask(ctx, sessionID, p.TaskID)
+	taskID := ps.requestTask(ctx, sessionID, p)
 	for ps.fileAndAsk(ctx, sessionID, taskID, p, client) {
 		zlog.Info().Str("request_id", p.RequestID).Msg("a permission request was closed as it was asked again; asking anew")
 	}

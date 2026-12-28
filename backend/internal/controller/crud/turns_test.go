@@ -112,17 +112,13 @@ func TestMovingATaskEndsItsTurn(t *testing.T) {
 			var got endedTurns
 			e.controller.(*controller).turns = &got
 			events := publishedBy(t, e)
-			columns := []any{"WorkspaceID"}
-			if c.restarted {
-				columns = append(columns, "Status")
-			}
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
 			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID, Status: c.status, Assignee: c.assignee}, nil)
 			e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
-			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), columns...).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
-				if want := map[bool]string{true: "notstarted", false: c.status}[c.restarted]; m.Status != want {
-					t.Errorf("status %q, want %q", m.Status, want)
+			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID", base.RestartIfOngoing).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+				if c.restarted { // as the row is written
+					m.Status = "notstarted"
 				}
 				m.StatusChanged = c.restarted
 				return m, nil

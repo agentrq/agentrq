@@ -1856,10 +1856,14 @@ func (r *repository) EmptyMessageField(ctx context.Context, workspaceID, taskID,
 // which no other change moves until this one ends.
 func (r *repository) updateTask(ctx context.Context, t model.Task, columns []string, allow func(tx *gorm.DB, stored model.Task) error, first func(tx *gorm.DB) error) (model.Task, error) {
 	selected := []string{"UpdatedAt"}
-	resume := false
+	resume, restart := false, false
 	for _, c := range columns {
 		if c == ResumeIfBlocked {
 			resume = true
+			continue
+		}
+		if c == RestartIfOngoing {
+			restart = true
 			continue
 		}
 		if !taskColumns[c] {
@@ -1887,6 +1891,9 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		// caller read it.
 		if resume && prev.Status == "blocked" && prev.Assignee != "human" {
 			t.Status, write = "ongoing", append(slices.Clone(selected), "Status")
+		}
+		if restart && prev.Status == "ongoing" && prev.Assignee == "agent" {
+			t.Status, write = "notstarted", append(slices.Clone(selected), "Status")
 		}
 		if err := tx.Model(&model.Task{ID: t.ID}).Select(write).Updates(&t).Error; err != nil {
 			return err

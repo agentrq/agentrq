@@ -160,8 +160,11 @@ func (c Controller) Taken(ctx context.Context, taskID int64) (int64, string, err
 	t, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, c.uid())
 	if errors.Is(err, base.ErrNotFound) {
 		// One deleted is not the account's in any workspace.
-		if c.Repo.CheckTaskOwner(ctx, taskID, c.uid()) == nil {
+		switch owned := c.Repo.CheckTaskOwner(ctx, taskID, c.uid()); {
+		case owned == nil:
 			return 1, entity.TakenMoved, nil
+		case !errors.Is(owned, base.ErrNotFound):
+			return 0, "", owned
 		}
 	}
 	if err != nil || t.Status != "completed" && t.Status != "rejected" {
