@@ -33,6 +33,20 @@ type gormLogger struct {
 	level logger.LogLevel
 }
 
+type retriedKey struct{}
+
+// Retried is the context of an attempt that another one follows if it fails
+// with an error of which again says so: a query that fails so is no fault, and
+// is logged at debug level only.
+func Retried(ctx context.Context, again func(error) bool) context.Context {
+	return context.WithValue(ctx, retriedKey{}, again)
+}
+
+func retried(ctx context.Context, err error) bool {
+	again, ok := ctx.Value(retriedKey{}).(func(error) bool)
+	return ok && again(err)
+}
+
 func (l gormLogger) LogMode(level logger.LogLevel) logger.Interface {
 	return gormLogger{level: level}
 }
@@ -74,6 +88,8 @@ func (l gormLogger) Trace(ctx context.Context, begin time.Time, fc func() (strin
 	var msg string
 	failed := false
 	switch {
+	case err != nil && l.level >= logger.Error && retried(ctx, err):
+		ev, msg = zlog.Debug().Err(err), "query failed, tried again"
 	// A refused statement was never sent: the lapse is logged once, by the
 	// node lease.
 	case err != nil && l.level >= logger.Error && !errors.Is(err, gorm.ErrRecordNotFound) && !errors.Is(err, ErrRefused):

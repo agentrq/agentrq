@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
+	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -265,6 +266,11 @@ func (r *repository) clearing(ctx context.Context, userID int64, clearRows func(
 	for attempt := 1; ; attempt++ {
 		var out model.DeletedAccount
 		err := r.change(ctx, func(tx *gorm.DB) error {
+			// A clash is no error while another attempt follows. Marked here, so
+			// that what runs after the commit, and is not tried again, is not.
+			if attempt < clearAttempts {
+				tx = tx.WithContext(dbconn.Retried(tx.Statement.Context, clashed))
+			}
 			// The tasks are held, and first, as this is when the snapshot is
 			// taken: an agent's message to one either is in it or waits, then
 			// fails, instead of refusing the task its delete.
@@ -327,9 +333,14 @@ func snapshot(db *gorm.DB) []*sql.TxOptions {
 // transaction gets past: a message added to a task being deleted, or a row
 // changed since the snapshot.
 func writtenMeanwhile(err error) bool {
+	return errors.Is(err, gorm.ErrForeignKeyViolated) || clashed(err)
+}
+
+// clashed reports whether Postgres refused err's statement for the sake of
+// another transaction: a serialization failure or a deadlock.
+func clashed(err error) bool {
 	var pg *pgconn.PgError
-	return errors.Is(err, gorm.ErrForeignKeyViolated) ||
-		errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01") // serialization failure, deadlock
+	return errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01")
 }
 
 // deleteAccountRows deletes every row of the account but its own in users and
