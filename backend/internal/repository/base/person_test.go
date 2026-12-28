@@ -1,3 +1,7 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
 package base
 
 import (
@@ -82,6 +86,8 @@ func TestTheRowsSayWhichPerson(t *testing.T) {
 			mark(agent, "allow", bo)
 			mark(agent, "pending", 0)
 			mark(attribution.WithAnswer(asBo, ada), "deny", ada)
+			// A verdict the server puts in a person's place is nobody's.
+			mark(agent, "cancel", 0)
 			mark(attribution.WithAnswer(background, 0), "allow", 0)
 
 			if err := r.AnswerCard(asAda, 10, 4, func(model.Message) (model.Message, []byte, error) {

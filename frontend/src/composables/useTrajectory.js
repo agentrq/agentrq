@@ -199,10 +199,9 @@ function messageEntry(message, matchedToolCalls, answerers) {
     const unmatched = matchedToolCalls.get(key) ?? 0;
     if (unmatched > 0) {
       matchedToolCalls.set(key, unmatched - 1);
-      // The call stands for the request, so it takes who answered it: in
-      // order, as requests and calls are both read oldest first.
-      if (!answerers.has(key)) answerers.set(key, []);
-      answerers.get(key).push(message.personName);
+      // The call stands for the request, so it takes who answered it. Only
+      // the request's own call: one like it may have run with nobody asked.
+      if (metadata.toolCallId) answerers.set(metadata.toolCallId, message.personName);
       return null;
     }
     return {
@@ -285,7 +284,7 @@ export function buildTrajectory(messages, toolCalls) {
     if (entry) fromMessages.push(entry);
   }
   const fromCalls = calls.map((call) => {
-    const personName = answerers.get(toolIdentity(call?.toolName, call?.inputPreview))?.shift();
+    const personName = answerers.get(call?.id);
     return toolCallEntry(personName ? { ...call, personName } : call);
   });
   return [...fromMessages, ...fromCalls].sort(byCreatedAt);

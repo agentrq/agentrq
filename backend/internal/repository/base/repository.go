@@ -2233,6 +2233,7 @@ func (r *repository) MergeMessageMetadata(ctx context.Context, taskID, messageID
 		if metadata == nil {
 			metadata = map[string]any{}
 		}
+		was, _ := metadata["status"].(string)
 		if err := change(metadata); err != nil {
 			return err
 		}
@@ -2242,11 +2243,12 @@ func (r *repository) MergeMessageMetadata(ctx context.Context, taskID, messageID
 		}
 		m.Metadata = b
 		columns := map[string]any{"metadata": m.Metadata}
-		// Who answered the card, written with the answer; a card that waits
-		// again has no answer.
+		// Who answered the card, written with the answer. A status written by
+		// nobody in its place, or a card that waits again, is not their answer.
+		now, _ := metadata["status"].(string)
 		if by, is := attribution.Answer(ctx); is {
 			m.ByUserID, columns["by_user_id"] = by, by
-		} else if m.ByUserID != 0 && m.Sender == "agent" && metadata["status"] == "pending" {
+		} else if m.ByUserID != 0 && m.Sender == "agent" && now != was {
 			m.ByUserID, columns["by_user_id"] = 0, 0
 		}
 		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).Updates(columns).Error; err != nil {

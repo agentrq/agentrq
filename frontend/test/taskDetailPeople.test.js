@@ -1,3 +1,7 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
 /**
  * Who did it, on a task several people work on, mounted for real: the coverage
  * gate does not see `.vue` files, and the promise — names only for someone

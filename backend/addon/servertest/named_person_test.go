@@ -1,3 +1,7 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
 package servertest
 
 import (
@@ -173,6 +177,12 @@ func TestWhoDidItIsNamed(t *testing.T) {
 					t.Fatalf("the agent heard %v", heard)
 				}
 				answeredBy(asked, bo)
+				// The card says which recorded call it asks about.
+				var recorded model.ToolCall
+				s.must(s.DB().Where("task_id = ?", asked.TaskID).Order("id DESC").Take(&recorded).Error)
+				if want := `"toolCallId":"` + b62(recorded.ID) + `"`; !strings.Contains(string(asked.Metadata), want) {
+					t.Errorf("the card holds %s, want %s", asked.Metadata, want)
+				}
 
 				n.write(askWhich)
 				asked, request = card("elicitation_request")

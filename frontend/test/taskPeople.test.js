@@ -1,3 +1,7 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { getTaskPeople } from '../src/api'
 import { buildTrajectory } from '../src/composables/useTrajectory'
@@ -23,16 +27,22 @@ describe('getTaskPeople', () => {
 })
 
 describe('who did it, in the trajectory and on reactions', () => {
-  const request = (id, minute, personName) => ({
+  const request = (id, minute, personName, toolCallId) => ({
     id, sender: 'agent', createdAt: `2026-09-22T07:0${minute}:00Z`, personName,
-    metadata: { type: 'permission_request', toolName: 'ls', inputPreview: '-l', status: 'allow' },
+    metadata: { type: 'permission_request', toolName: 'ls', inputPreview: '-l', status: 'allow', toolCallId },
   })
-  const call = (id, minute) => ({ id, toolName: 'ls', inputPreview: '-l', status: 'allowed', createdAt: `2026-09-22T07:0${minute}:00Z` })
+  const call = (id, minute, status = 'allowed') => ({ id, toolName: 'ls', inputPreview: '-l', status, createdAt: `2026-09-22T07:0${minute}:00Z` })
 
-  it('gives each call who answered its request, oldest first', () => {
-    const entries = buildTrajectory([request('p1', 1), request('p2', 3, 'Ada')], [call('c2', 4), call('c1', 2)])
+  it('gives a call who answered its own request, never one nobody asked about', () => {
+    const entries = buildTrajectory([request('p1', 3, 'Ada', 'c2')], [call('c2', 2), call('c1', 1, 'auto_allowed')])
 
-    expect(entries.map((e) => e.raw.personName)).toEqual([undefined, 'Ada'])
+    expect(entries.map((e) => [e.raw.id, e.raw.personName])).toEqual([['c1', undefined], ['c2', 'Ada']])
+  })
+
+  it('names no call for a request that says which of none', () => {
+    const entries = buildTrajectory([request('p1', 3, 'Ada')], [call('c1', 2)])
+
+    expect(entries.map((e) => e.raw.personName)).toEqual([undefined])
   })
 
   it('names the writer of a person\'s message', () => {

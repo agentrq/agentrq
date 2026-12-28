@@ -9,7 +9,7 @@ import (
 	"slices"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/storedlink"
 	"github.com/mustafaturan/monoflake"
 )
@@ -45,16 +45,12 @@ func (c *controller) GetTaskPeople(ctx context.Context, req entity.GetTaskPeople
 	return &entity.GetTaskPeopleResponse{People: people}, nil
 }
 
-// peopleByID reads the accounts of ids. A deleted one is not there: nothing of
+// peopleByID names the accounts of ids. A deleted one is not there: nothing of
 // its person is left to show.
-func (c *controller) peopleByID(ctx context.Context, ids []int64) (map[int64]model.User, error) {
+func (c *controller) peopleByID(ctx context.Context, ids []int64) (map[int64]entity.User, error) {
 	users, err := c.repository.SystemListUsers(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[int64]model.User, len(users))
-	for _, u := range users {
-		byID[u.ID] = u
-	}
-	return byID, nil
+	return modelMapper.FromUserModelsToNames(users), nil
 }

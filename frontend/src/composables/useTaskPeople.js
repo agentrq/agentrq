@@ -1,3 +1,7 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
 import { computed, ref, watch } from 'vue';
 import { fetchUser, getTaskPeople } from '../api';
 
@@ -12,8 +16,12 @@ export const FORMER_MEMBER = 'Former member';
  *
  * @param {import('vue').Ref<object|null>} task
  * @param {import('vue').Ref<object[]>} transitions the task's status changes
+ * @param {object} [shown] how the task is shown
+ * @param {import('vue').Ref<boolean>} [shown.inMode] in a page mode, where the
+ * task is another account's and only its owner can be named
+ * @param {import('vue').Ref<{userId: string, name: string, picture: string}|null>} [shown.owner]
  */
-export function useTaskPeople(task, transitions) {
+export function useTaskPeople(task, transitions, { inMode, owner } = {}) {
   const me = ref(null);
   const people = ref({});
   Promise.resolve(fetchUser()).then((user) => { me.value = user ?? null; }).catch(() => {});
@@ -28,8 +36,9 @@ export function useTaskPeople(task, transitions) {
     return [...new Set(ids.filter((id) => id && id !== me.value.id))].sort();
   });
 
-  watch(() => others.value.join(), async () => {
-    if (!others.value.some((id) => !people.value[id])) return;
+  // Watched with the task's id, so a read that failed is made again on the next.
+  watch(() => `${task.value?.id} ${others.value.join()}`, async () => {
+    if (inMode?.value || !others.value.some((id) => !people.value[id])) return;
     try {
       const res = await getTaskPeople(task.value.workspaceId, task.value.id);
       people.value = { ...people.value, ...Object.fromEntries(res.people.map((p) => [p.id, p])) };
@@ -44,7 +53,9 @@ export function useTaskPeople(task, transitions) {
    */
   function otherPerson(id) {
     if (!id || !me.value?.id || id === me.value.id) return null;
-    const p = people.value[id];
+    const p = inMode?.value
+      ? (owner?.value?.userId === id ? owner.value : null)
+      : people.value[id];
     return { name: p?.former ? FORMER_MEMBER : p?.name || 'Member', picture: p?.picture || '' };
   }
 

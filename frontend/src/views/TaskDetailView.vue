@@ -1272,7 +1272,7 @@ const { plan: taskPlan, load: loadTaskPlan, apply: applyTaskPlan } = useTaskPlan
 const stateTransitions = ref([]);
 
 // Which person did what, shown only for someone else than the signed-in one.
-const { otherPerson, creator } = useTaskPeople(task, stateTransitions);
+const { otherPerson, creator } = useTaskPeople(task, stateTransitions, { inMode, owner: modeOwner });
 const timelineTransitions = computed(() => stateTransitions.value.map((t) => {
   const by = otherPerson(t.byUserId)?.name;
   return by ? { ...t, by } : t;

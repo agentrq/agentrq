@@ -178,7 +178,7 @@ func (c *controller) appendExportTasks(ctx context.Context, out *entity.AccountE
 	}
 	slices.Sort(people)
 	people = slices.DeleteFunc(slices.Compact(people), func(id int64) bool { return id == 0 })
-	var named map[int64]model.User
+	var named map[int64]entity.User
 	if len(people) > 0 {
 		if named, err = c.peopleByID(ctx, people); err != nil {
 			return err

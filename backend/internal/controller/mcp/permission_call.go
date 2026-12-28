@@ -537,14 +537,18 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	posted := cardID == 0
 	var postErr error
 	if posted {
-		cardID, postErr = ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, map[string]any{
+		asked := map[string]any{
 			"type":         messageTypePermission,
 			"requestId":    p.RequestID,
 			"toolName":     p.ToolName,
 			"description":  p.Description,
 			"inputPreview": p.InputPreview,
 			"status":       "pending",
-		})
+		}
+		if call.row != 0 { // which recorded call this asks about
+			asked["toolCallId"] = monoflake.ID(call.row).String()
+		}
+		cardID, postErr = ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, asked)
 		ps.placeCall(call, taskID, cardID)
 	}
 	// Closed on another server since it was read: that close found no card.
