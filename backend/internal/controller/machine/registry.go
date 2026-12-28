@@ -52,6 +52,8 @@ type Registry struct {
 	caps map[int64][]string
 	// held are the machines whose connection nothing is sent to.
 	held map[int64]bool
+	// users is whose each connected machine is.
+	users map[int64]int64
 
 	pendingMu sync.RWMutex
 	pending   map[string]chan wire.Control
@@ -64,7 +66,7 @@ type Registry struct {
 // configured value. Two instances sharing an id would route to each other's
 // sockets.
 func NewRegistry(instanceID string) *Registry {
-	return &Registry{instanceID: instanceID, conns: map[int64]Conn{}, caps: map[int64][]string{}, held: map[int64]bool{}, pending: map[string]chan wire.Control{}}
+	return &Registry{instanceID: instanceID, conns: map[int64]Conn{}, caps: map[int64][]string{}, held: map[int64]bool{}, users: map[int64]int64{}, pending: map[string]chan wire.Control{}}
 }
 
 // InstanceID names this process.
@@ -79,15 +81,16 @@ func (r *Registry) InstanceID() string { return r.instanceID }
 // closing while holding the lock would block every other machine's traffic on
 // one socket's shutdown.
 func (r *Registry) Add(machineID int64, c Conn) (displaced Conn) {
-	return r.add(machineID, c, false)
+	return r.add(machineID, 0, c, false)
 }
 
-func (r *Registry) add(machineID int64, c Conn, held bool) (displaced Conn) {
+func (r *Registry) add(machineID, userID int64, c Conn, held bool) (displaced Conn) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	displaced = r.conns[machineID]
 	r.conns[machineID] = c
 	r.held[machineID] = held
+	r.users[machineID] = userID
 	delete(r.caps, machineID) // until this connection's hello says otherwise
 	return displaced
 }
@@ -110,7 +113,20 @@ func (r *Registry) Remove(machineID int64, c Conn) bool {
 	delete(r.conns, machineID)
 	delete(r.caps, machineID)
 	delete(r.held, machineID)
+	delete(r.users, machineID)
 	return true
+}
+
+// HoldAccount holds every connected machine of an account somebody has just
+// left, until each is checked again at its next word or pong.
+func (r *Registry) HoldAccount(userID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for machineID, owner := range r.users {
+		if owner == userID {
+			r.held[machineID] = true
+		}
+	}
 }
 
 // Hold keeps a machine's connection, while it is still this one, from those who

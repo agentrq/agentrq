@@ -2895,6 +2895,8 @@ type (
 		// be handed a new token on this connection.
 		From    string
 		CanKeep bool
+		// TokenHash is of the token the connection came in with.
+		TokenHash string
 	}
 
 	// MachineCredentialResponse is whether the machine is held until it is

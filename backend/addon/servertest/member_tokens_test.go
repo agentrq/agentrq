@@ -25,6 +25,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
@@ -491,5 +492,50 @@ func TestDeletingAnAccountEndsTheTokensOfThoseItWorkedOn(t *testing.T) {
 	defer mu.Unlock()
 	if deletions != 2 {
 		t.Errorf("asked %d times", deletions)
+	}
+}
+
+// Nothing more goes to a connected machine of an account somebody just left,
+// until it is checked again, however little it says.
+func TestNothingIsSentToASilentMachineAfterSomebodyLeaves(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	s.must(s.db.Create(&model.Machine{ID: machineID, UserID: alice, Name: "box", TokenHash: machine.HashSecret("old"), Enabled: true}).Error)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/daemon/connect", http.Header{"Authorization": {"Bearer old"}})
+	s.must(err)
+	t.Cleanup(func() { ws.Close() })
+	registered, sent := make(chan struct{}), make(chan struct{}, 8)
+	ws.SetPongHandler(func(string) error { close(registered); return nil })
+	go func() {
+		for {
+			if _, _, err := ws.ReadMessage(); err != nil {
+				return
+			}
+			sent <- struct{}{}
+		}
+	}()
+	s.must(ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)))
+	select {
+	case <-registered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server never registered the machine")
+	}
+	got := func(limit string) bool {
+		s.Call(alice, "PATCH", "/machines/"+b62(machineID), `{"maxSessions":`+limit+`}`)
+		select {
+		case <-sent:
+			return true
+		case <-time.After(time.Second):
+			return false
+		}
+	}
+	if !got("3") {
+		t.Fatal("a connected machine was not told of its limit")
+	}
+	s.must(m.host.MemberRemoved(t.Context(), alice, machineID))
+	if got("4") {
+		t.Error("a machine that waits to be confirmed was sent to")
 	}
 }

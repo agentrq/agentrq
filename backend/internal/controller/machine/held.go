@@ -26,6 +26,13 @@ func Held(m Standing, number int64, from string) bool {
 	return number > 0 && m.TokenNumber < number && (m.RenewNumber != number || m.RenewFrom != from)
 }
 
+// Stale reports whether a socket came in with a token its machine no longer
+// has: renewed since on another connection. An identity not made from a token
+// names none.
+func Stale(tokenHash, current, next string) bool {
+	return tokenHash != "" && tokenHash != current && tokenHash != next
+}
+
 // Contested reports whether two sockets have presented a machine's token since
 // ContestedFor before now.
 func Contested(at *time.Time, now time.Time) bool {

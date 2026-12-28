@@ -129,7 +129,7 @@ func TestRaisingLetsTheConnectedMachinesRenew(t *testing.T) {
 
 		// The next leaves out one that has not taken the last and has since
 		// moved, and keeps one that has not yet, as an older daemon cannot.
-		if err := r.RecordMachineConnection(ctx, 5, "192.0.2.9"); err != nil {
+		if err := r.RecordMachineConnection(ctx, 5, "192.0.2.9", "a", now); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, heard, calm, nil); err != nil || !slices.Equal(let(), []int64{1}) {
@@ -203,11 +203,45 @@ func TestANewConnectionEndsAWaitingRenewal(t *testing.T) {
 		if _, err := r.RaiseAgentTokenNumber(ctx, 5, now.Add(-time.Minute), now.Add(-time.Minute), nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1"); err != nil {
+		if err := r.RecordMachineConnection(ctx, 1, "10.0.0.1", "a", now); err != nil {
 			t.Fatal(err)
 		}
 		if m, err := r.GetMachine(ctx, 1, 5); err != nil || m.RenewNumber != 0 || m.ConnectedAt == nil {
 			t.Errorf("renew %d, connected %v, %v", m.RenewNumber, m.ConnectedAt, err)
+		}
+	})
+}
+
+// Two servers holding one machine are two holders of its token, whether the
+// second connects or only says it is there; one server again and again is not.
+func TestAMachineHeldByAnotherServerIsContested(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		since, old := now.Add(-time.Minute), now.Add(-time.Hour)
+		for i, tc := range []struct {
+			held      string
+			heard     time.Time
+			connects  bool
+			contested bool
+		}{
+			{"a", now, true, false}, {"a", now, false, false},
+			{"b", now, true, true}, {"b", now, false, true},
+			{"b", old, true, false}, {"b", old, false, false},
+			{"", now, true, false}, {"", now, false, false},
+		} {
+			id := int64(i + 1)
+			mustCreate(t, db, &model.Machine{ID: id, UserID: 5, InstanceID: tc.held, LastSeenAt: &tc.heard, TokenHash: strconv.Itoa(i)})
+			var err error
+			if tc.connects {
+				err = r.RecordMachineConnection(ctx, id, "10.0.0.1", "a", since)
+			} else {
+				err = r.TouchMachine(ctx, id, now, since, "a")
+			}
+			if m, gerr := r.GetMachine(ctx, id, 5); err != nil || gerr != nil || (m.ContestedAt != nil) != tc.contested {
+				t.Errorf("%+v: contested %v, %v %v", tc, m.ContestedAt, err, gerr)
+			}
 		}
 	})
 }

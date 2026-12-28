@@ -28,7 +28,7 @@ type fakeAuth struct {
 	contested              []int64
 }
 
-func (a *fakeAuth) Connect(context.Context, Identity) (bool, error) {
+func (a *fakeAuth) Connect(_ context.Context, _ Identity, _ string) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.held, a.connectErr
@@ -389,5 +389,20 @@ func TestAPongAsksAgainWhetherToSend(t *testing.T) {
 		if _, err := r.Get(9); s.Held() != tc.want || errors.Is(err, ErrNotConnected) != tc.want {
 			t.Errorf("%+v: held %v, sending %v", tc, s.Held(), err)
 		}
+	}
+}
+
+// A stale socket ends, and its pong records no machine as there.
+func TestAStaleSocketIsClosed(t *testing.T) {
+	r, auth, c := NewRegistry("pod-a"), &fakeAuth{}, &fakeConn{}
+	s, err := NewSession(t.Context(), r, auth, Identity{MachineID: 9}, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.mu.Lock()
+	auth.heldErr, auth.touched = ErrUnknownToken, nil
+	auth.mu.Unlock()
+	if err := s.Heartbeat(t.Context()); !errors.Is(err, ErrUnknownToken) || !s.Held() || !c.closed || len(auth.touched) != 0 {
+		t.Errorf("%v, held %v, closed %v, touched %v", err, s.Held(), c.closed, auth.touched)
 	}
 }

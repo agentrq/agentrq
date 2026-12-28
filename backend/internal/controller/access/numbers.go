@@ -30,6 +30,9 @@ type NumberStore interface {
 // lowers nothing. It is auth.Numbers.
 type Numbers struct {
 	store NumberStore
+	// OnRaise is told of each number learned to have gone up, before anything
+	// reads it as raised. Set before first use.
+	OnRaise func(userID int64)
 
 	mu  sync.Mutex
 	all map[string]*number
@@ -88,6 +91,9 @@ func (n *Numbers) learn(userID, to int64) {
 	if to <= e.n {
 		return
 	}
+	if n.OnRaise != nil {
+		n.OnRaise(userID)
+	}
 	e.n = to
 	close(e.raised)
 	e.raised = make(chan struct{})
@@ -125,6 +131,11 @@ func (n *Numbers) RaiseIn(ctx context.Context, userID int64, raise func(heardSin
 	to, err := raise(heardSince(), calmSince())
 	if err != nil {
 		return err
+	}
+	// Ahead of the commit, as holding needs no read: rolled back, the machines
+	// are let in again when next checked.
+	if n.OnRaise != nil {
+		n.OnRaise(userID)
 	}
 	audit.SuccessFromContext(ctx, audit.AccountAgentTokensRevoke).Str("user_id", monoflake.ID(userID).String()).
 		Int64("number", to).Msg("agent tokens retiring with the caller's write")

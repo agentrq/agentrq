@@ -427,3 +427,27 @@ func TestASessionRecordsItsDaemonsCapabilities(t *testing.T) {
 	}
 	(&Session{}).SetCapabilities([]string{wire.CapabilityFork}) // no registry: nothing to record
 }
+
+// Holding an account's machines leaves everybody else's, and a machine that
+// has since gone is forgotten.
+func TestHoldAccount(t *testing.T) {
+	r := NewRegistry("pod-a")
+	gone := &fakeConn{}
+	for id, user := range map[int64]int64{1: 5, 2: 6, 3: 5} {
+		c := &fakeConn{}
+		if id == 3 {
+			c = gone
+		}
+		r.add(id, user, c, false)
+	}
+	r.Remove(3, gone)
+	r.HoldAccount(5)
+	for id, sends := range map[int64]bool{1: false, 2: true, 3: false} {
+		if _, err := r.Get(id); (err == nil) != sends {
+			t.Errorf("machine %d: %v", id, err)
+		}
+	}
+	if len(r.users) != 2 {
+		t.Errorf("kept %v", r.users)
+	}
+}

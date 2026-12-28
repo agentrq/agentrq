@@ -50,7 +50,7 @@ func (s *fakeStore) AgentTokenNumber(context.Context, int64) (int64, error) {
 	return s.number, s.numberErr
 }
 
-func (s *fakeStore) RecordMachineConnection(_ context.Context, _ int64, from string) error {
+func (s *fakeStore) RecordMachineConnection(_ context.Context, _ int64, from, _ string, _ time.Time) error {
 	s.connectedFrom = append(s.connectedFrom, from)
 	return s.connectErr
 }
@@ -79,7 +79,7 @@ func (s *fakeStore) GetMachineByTokenHash(_ context.Context, hash string) (model
 	return m, nil
 }
 
-func (s *fakeStore) TouchMachine(_ context.Context, id int64, _ time.Time, inst string) error {
+func (s *fakeStore) TouchMachine(_ context.Context, id int64, _, _ time.Time, inst string) error {
 	if s.touchErr != nil {
 		return s.touchErr
 	}
@@ -108,7 +108,7 @@ func TestAuthenticateMachineResolvesAToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AuthenticateMachine: %v", err)
 	}
-	if id.MachineID != 7 || id.UserID != 42 {
+	if id.MachineID != 7 || id.UserID != 42 || id.TokenHash != HashSecret("tok-good") {
 		t.Errorf("identity = %+v, want machine 7 user 42", id)
 	}
 }
@@ -240,7 +240,7 @@ func TestConnectHoldsAMachineSomebodyLeftSince(t *testing.T) {
 		want   bool
 	}{{0, "10.0.0.2", false}, {1, "10.0.0.2", false}, {2, "10.0.0.1", false}, {2, "10.0.0.2", true}, {3, "10.0.0.1", true}} {
 		st.number = tc.number
-		held, err := a.Connect(t.Context(), Identity{MachineID: 7, UserID: 5, From: tc.from})
+		held, err := a.Connect(t.Context(), Identity{MachineID: 7, UserID: 5, From: tc.from}, "a")
 		if err != nil || held != tc.want {
 			t.Errorf("number %d from %s: held %v, %v", tc.number, tc.from, held, err)
 		}
@@ -256,9 +256,31 @@ func TestConnectHoldsAMachineSomebodyLeftSince(t *testing.T) {
 	down := errors.New("down")
 	for _, fail := range []*error{&st.connectErr, &st.numberErr, &st.getErr} {
 		*fail = down
-		if _, err := a.Connect(t.Context(), Identity{MachineID: 7, UserID: 5}); !errors.Is(err, down) {
+		if _, err := a.Connect(t.Context(), Identity{MachineID: 7, UserID: 5}, "a"); !errors.Is(err, down) {
 			t.Errorf("unreadable: %v", err)
 		}
 		*fail = nil
+	}
+}
+
+// A socket whose token was renewed since, on another connection, is not the
+// machine's any more.
+func TestASocketWithARenewedTokenIsStale(t *testing.T) {
+	st := storeWith("new", model.Machine{ID: 7, UserID: 5, Enabled: true})
+	st.number = 1
+	a := StoreAuthenticator{Store: st}
+	for token, want := range map[string]error{"old": ErrUnknownToken, "new": nil} {
+		held, err := a.Held(t.Context(), Identity{MachineID: 7, UserID: 5, TokenHash: HashSecret(token)})
+		if !errors.Is(err, want) || !held {
+			t.Errorf("%s: held %v, %v", token, held, err)
+		}
+	}
+	for _, tc := range []struct {
+		token, current, next string
+		want                 bool
+	}{{"a", "a", "", false}, {"b", "a", "b", false}, {"c", "a", "b", true}, {"", "a", "", false}} {
+		if got := Stale(tc.token, tc.current, tc.next); got != tc.want {
+			t.Errorf("%+v: %v", tc, got)
+		}
 	}
 }

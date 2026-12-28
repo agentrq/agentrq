@@ -30,7 +30,7 @@ type Authenticator interface {
 	AuthenticateMachine(ctx context.Context, token string) (Identity, error)
 	// Connect records where a daemon connects from, and says whether the
 	// connection is held until the account's person confirms the machine.
-	Connect(ctx context.Context, id Identity) (held bool, err error)
+	Connect(ctx context.Context, id Identity, instanceID string) (held bool, err error)
 	// Held asks that again of a connection that is open.
 	Held(ctx context.Context, id Identity) (bool, error)
 	// Contest records that one socket took a machine from another.
@@ -47,6 +47,8 @@ type Identity struct {
 	UserID    int64
 	// From is the address the daemon connects from.
 	From string
+	// TokenHash is of the token it came in with.
+	TokenHash string
 }
 
 // Errors from authenticating a socket.
@@ -140,13 +142,13 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 	s := &Session{Identity: id, conn: c, registry: r, auth: auth}
 
 	// Asked before it is registered: a held connection is never one to send to.
-	held, err := auth.Connect(ctx, id)
+	held, err := auth.Connect(ctx, id, r.InstanceID())
 	if err != nil {
 		return nil, fmt.Errorf("machine: record connection: %w", err)
 	}
 	s.held.Store(held)
 
-	if displaced := r.add(id.MachineID, c, held); displaced != nil {
+	if displaced := r.add(id.MachineID, id.UserID, c, held); displaced != nil {
 		// The daemon reconnected while we still held a socket we thought was
 		// live. The old one is almost always a dead TCP connection nobody has
 		// noticed; closing it here is what stops it lingering.
@@ -170,6 +172,12 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 // is one to send to: a client says nothing but its pongs if it likes.
 func (s *Session) Heartbeat(ctx context.Context) error {
 	held, heldErr := s.auth.Held(ctx, s.Identity)
+	if errors.Is(heldErr, ErrUnknownToken) {
+		// Its token was renewed on another connection: this one ends, and is
+		// not recorded as there.
+		s.SetHeld(true)
+		return errors.Join(heldErr, s.conn.Close())
+	}
 	if heldErr == nil {
 		s.SetHeld(held)
 	}

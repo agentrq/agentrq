@@ -155,3 +155,26 @@ func TestRaiseIn(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// Each number learned to have gone up is told of once, before it reads as
+// raised.
+func TestOnRaise(t *testing.T) {
+	ctx, account := context.Background(), monoflake.ID(5).String()
+	store := &numberStore{all: map[int64]int64{5: 1}}
+	n := NewNumbers(store)
+	var told []int64
+	n.OnRaise = func(userID int64) { told = append(told, userID) }
+	for range 2 {
+		if err := n.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := n.Raise(ctx, 5); err != nil || n.Of(account) != 2 || !slices.Equal(told, []int64{5, 5}) {
+		t.Errorf("%v, number %d, told of %v", err, n.Of(account), told)
+	}
+	// Told of one raised in the caller's write before it is read.
+	raise := func(time.Time, time.Time) (int64, error) { return 3, nil }
+	if err := n.RaiseIn(ctx, 6, raise); err != nil || !slices.Equal(told, []int64{5, 5, 6}) {
+		t.Errorf("%v, told of %v", err, told)
+	}
+}

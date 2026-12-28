@@ -121,11 +121,11 @@ func TestTouchAndReleaseMachine(t *testing.T) {
 	if _, err := repo.CreateMachine(ctx, model.Machine{ID: 1, UserID: memUserID, TokenHash: "t"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.RecordMachineConnection(ctx, 1, "10.0.0.1"); err != nil {
+	if err := repo.RecordMachineConnection(ctx, 1, "10.0.0.1", "inst-a", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := repo.GetMachine(ctx, 1, memUserID)
-	if err := repo.TouchMachine(ctx, 1, time.Now().Add(time.Hour), "inst-a"); err != nil {
+	if err := repo.TouchMachine(ctx, 1, time.Now().Add(time.Hour), time.Now(), "inst-a"); err != nil {
 		t.Fatal(err)
 	}
 	// Since when it is connected is no heartbeat's to move.

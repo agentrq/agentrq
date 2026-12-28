@@ -91,10 +91,21 @@ func (r *repository) SetNextMachineToken(ctx context.Context, id int64, tokenHas
 }
 
 // RecordMachineConnection keeps where and since when a machine is connected. A
-// renewal let to an earlier connection ends with it.
-func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from string) error {
+// renewal let to an earlier connection ends with it. Held by another server
+// heard from since heardSince, the machine is contested.
+func (r *repository) RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince time.Time) error {
+	now := time.Now().UTC()
 	return r.conn(ctx).Model(&model.Machine{}).Where("id = ?", id).
-		UpdateColumns(map[string]any{"connected_from": from, "connected_at": time.Now().UTC(), "renew_number": 0}).Error
+		UpdateColumns(map[string]any{"connected_from": from, "connected_at": now, "renew_number": 0,
+			"contested_at": contestedElsewhere(instanceID, heardSince, now)}).Error
+}
+
+// contestedElsewhere is contested_at of a row being written by instanceID: at,
+// when another server holds the machine and heard from it since heardSince, as
+// two then present its token.
+func contestedElsewhere(instanceID string, heardSince, at time.Time) clause.Expr {
+	return gorm.Expr("CASE WHEN instance_id <> '' AND instance_id <> ? AND last_seen_at >= ? THEN ? ELSE contested_at END",
+		instanceID, heardSince, at)
 }
 
 // RecordMachineContested keeps when one socket took a machine from another.
@@ -183,12 +194,13 @@ func (r *repository) DeleteMachine(ctx context.Context, id, userID int64) error 
 // A narrow update rather than a full Save: a heartbeat arrives every few
 // seconds per machine, and writing every column each time would overwrite a
 // rename or a disable that landed in between.
-func (r *repository) TouchMachine(ctx context.Context, id int64, at time.Time, instanceID string) error {
+func (r *repository) TouchMachine(ctx context.Context, id int64, at, heardSince time.Time, instanceID string) error {
 	return r.conn(ctx).Model(&model.Machine{}).
 		Where("id = ?", id).
 		Updates(map[string]any{
 			"last_seen_at": at,
 			"instance_id":  instanceID,
+			"contested_at": contestedElsewhere(instanceID, heardSince, at),
 		}).Error
 }
 

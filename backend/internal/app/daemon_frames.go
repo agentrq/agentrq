@@ -288,6 +288,7 @@ func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) b
 	line := zlog.With().Int64("machine_id", s.Identity.MachineID).Logger()
 	rs, err := rec.MachineCredential(ctx, entity.MachineCredentialRequest{
 		MachineID: s.Identity.MachineID, UserID: s.Identity.UserID, From: s.Identity.From,
+		TokenHash: s.Identity.TokenHash,
 		// Once a connection: another made meanwhile would end the one it is
 		// saving.
 		CanKeep: s.HasCapability(wire.CapabilityRenewToken) && !s.TokenSent(),

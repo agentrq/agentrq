@@ -591,6 +591,9 @@ func New(cfg Config) (*App, error) {
 	// each workspace's MCP server, which sends /clear down a session's terminal
 	// before pushing a task that asked for a clean context.
 	machineRegistry := machine.NewRegistry(processID)
+	// Nothing more goes to a machine of an account somebody just left, until it
+	// is checked again.
+	numbers.OnRaise = machineRegistry.HoldAccount
 
 	queue, err := newQueues(cfg.Storage.StorageDir)
 	if err != nil {

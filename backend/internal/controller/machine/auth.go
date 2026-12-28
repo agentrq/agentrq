@@ -26,9 +26,9 @@ type Store interface {
 	PromoteMachineToken(ctx context.Context, id int64, tokenHash string) error
 	GetMachine(ctx context.Context, id, userID int64) (model.Machine, error)
 	AgentTokenNumber(ctx context.Context, userID int64) (int64, error)
-	RecordMachineConnection(ctx context.Context, id int64, from string) error
+	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince time.Time) error
 	RecordMachineContested(ctx context.Context, id int64, at time.Time) error
-	TouchMachine(ctx context.Context, id int64, at time.Time, instanceID string) error
+	TouchMachine(ctx context.Context, id int64, at, heardSince time.Time, instanceID string) error
 	ReleaseMachine(ctx context.Context, id int64, instanceID string) error
 }
 
@@ -79,12 +79,12 @@ func (a StoreAuthenticator) AuthenticateMachine(ctx context.Context, token strin
 			Str("machine_id", monoflake.ID(m.ID).String()).Msg("machine credential replaced")
 	}
 
-	return Identity{MachineID: m.ID, UserID: m.UserID}, nil
+	return Identity{MachineID: m.ID, UserID: m.UserID, TokenHash: HashSecret(token)}, nil
 }
 
 // Connect is Authenticator.Connect.
-func (a StoreAuthenticator) Connect(ctx context.Context, id Identity) (bool, error) {
-	if err := a.Store.RecordMachineConnection(ctx, id.MachineID, id.From); err != nil {
+func (a StoreAuthenticator) Connect(ctx context.Context, id Identity, instanceID string) (bool, error) {
+	if err := a.Store.RecordMachineConnection(ctx, id.MachineID, id.From, instanceID, time.Now().Add(-OnlineThreshold)); err != nil {
 		return false, err
 	}
 	return a.Held(ctx, id)
@@ -100,6 +100,9 @@ func (a StoreAuthenticator) Held(ctx context.Context, id Identity) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	if Stale(id.TokenHash, m.TokenHash, m.NextTokenHash) {
+		return true, ErrUnknownToken
+	}
 	return Held(Standing{m.TokenNumber, m.RenewNumber, m.RenewFrom}, number, id.From), nil
 }
 
@@ -110,7 +113,7 @@ func (a StoreAuthenticator) Contest(ctx context.Context, machineID int64) error 
 
 // Touch records a heartbeat and which instance holds the socket.
 func (a StoreAuthenticator) Touch(ctx context.Context, machineID int64, at time.Time, instanceID string) error {
-	return a.Store.TouchMachine(ctx, machineID, at, instanceID)
+	return a.Store.TouchMachine(ctx, machineID, at, at.Add(-OnlineThreshold), instanceID)
 }
 
 // Release clears the pairing, conditional on this instance still holding it.

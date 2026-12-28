@@ -108,7 +108,18 @@ describe('MachineDetailView: a held machine', () => {
     expect(banner().textContent).toContain('192.0.2.8')
   })
 
-  it('cannot be confirmed while it is not connected', async () => {
+  it('keeps what it shows when it cannot be read again after a refusal', async () => {
+    await mount()
+    confirmMachine.mockImplementation(() => {
+      getMachine.mockRejectedValue(new Error('down'))
+      return Promise.reject(new Error('it connects from elsewhere now'))
+    })
+    button().click()
+    await settle()
+    expect(banner().textContent).toContain('192.0.2.7')
+  })
+
+  it('cannot be confirmed while it is not connected async () => {
     machine = { ...HELD, online: false, connectedFrom: '' }
     await mount()
     expect(button().disabled).toBe(true)
