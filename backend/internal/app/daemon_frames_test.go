@@ -1280,6 +1280,36 @@ func TestCheckMachineTakesNoOlderAnswer(t *testing.T) {
 	if checkMachine(t.Context(), rec, s) || !s.Held() || !s.TokenSent() || len(conn.sent) != 1 {
 		t.Errorf("held %v, token sent %v, sent %d", s.Held(), s.TokenSent(), len(conn.sent))
 	}
+	// Nor is it believed where that token could not be sent.
+	s.ForgetTokenSent()
+	rec.during, conn.fail = hold, errors.New("gone")
+	if checkMachine(t.Context(), rec, s) || s.TokenSent() {
+		t.Error("believed though it is held")
+	}
+}
+
+// A page is told of a machine that waits, not of a connection that ends
+// because its token was replaced.
+func TestAnOpenPageIsToldOfAHeldMachine(t *testing.T) {
+	rec, reg := &recordedState{}, machine.NewRegistry("pod-a")
+	var said []announced
+	reg.OnHeld = announceHeld(collectAnnouncements(&said))
+	connect := func() *machine.Session {
+		t.Helper()
+		s, err := machine.NewSession(t.Context(), reg, quietAuth{}, machine.Identity{MachineID: 11, UserID: 5}, &renewConn{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	rec.credential.Held, rec.credential.Stale = true, true
+	if s := connect(); checkMachine(t.Context(), rec, s) || !s.Held() || len(said) != 0 {
+		t.Errorf("a replaced token: held %v, said %+v", s.Held(), said)
+	}
+	rec.credential.Stale = false
+	if checkMachine(t.Context(), rec, connect()) || len(said) != 1 || payloadOf(said[0])["needsConfirmation"] != true {
+		t.Errorf("one that waits: said %+v", said)
+	}
 }
 
 // Nothing a held machine says is recorded or passed on, but its answers to a
@@ -1459,6 +1489,28 @@ func TestATokenNotKeptIsTakenBack(t *testing.T) {
 	if len(said) != 1 || said[0]["tokenNotKept"] != true {
 		t.Errorf("announced %v", said)
 	}
+	// The daemon says it once, so its next heartbeat tries again.
+	s.MarkTokenSent("late")
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, notify, nil, nil)
+	say := func(op wire.Op) {
+		t.Helper()
+		f, err := wire.ControlFrame(wire.Control{Op: op, Body: []byte("{}")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handle(t.Context(), s, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec.notKeptErr = errors.New("down")
+	say(wire.OpTokenNotKept)
+	rec.notKeptErr = nil
+	say(wire.OpHeartbeat)
+	say(wire.OpHeartbeat)
+	if len(rec.notKept) != 4 || s.TokenSent() || s.TokenNotKept() || len(said) != 2 || said[1]["tokenNotKept"] != true {
+		t.Errorf("asked %d times, announced %v", len(rec.notKept), said)
+	}
+	said = said[:1]
 	// Nothing taken back: forgotten, and no page is told.
 	rec.notKeptNothing = true
 	s.MarkTokenSent("again")

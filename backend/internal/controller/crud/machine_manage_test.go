@@ -331,7 +331,7 @@ func TestMachineCredential(t *testing.T) {
 	// A connection that came in with a token renewed since.
 	rq.TokenHash = "old"
 	reads(model.Machine{ID: 9, UserID: uid, TokenNumber: 2, TokenHash: "new"})
-	if rs := check(); !rs.Held || rs.Token != "" {
+	if rs := check(); !rs.Held || !rs.Stale || rs.Token != "" {
 		t.Errorf("a stale connection: %+v", rs)
 	}
 	rq.TokenHash = ""
@@ -340,7 +340,7 @@ func TestMachineCredential(t *testing.T) {
 	reads(let)
 	env.repo.EXPECT().SetNextMachineToken(gomock.Any(), made, gomock.Any()).Return(false, nil)
 	env.repo.EXPECT().EndMachineRenewal(gomock.Any(), made).Return(true, nil)
-	if rs := check(); !rs.Held || rs.Token != "" {
+	if rs := check(); !rs.Held || rs.Stale || rs.Token != "" {
 		t.Errorf("a second token: %+v", rs)
 	}
 

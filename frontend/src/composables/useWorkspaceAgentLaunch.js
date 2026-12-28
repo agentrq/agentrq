@@ -276,6 +276,12 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     reads.changed()
     // No event says a held machine was confirmed, so it is read again.
     if (!known || known.needsConfirmation || (event.payload.online && !known.online)) return load()
+    // One that waits now takes no session: chosen anew, as a page load would,
+    // and the sessions read say whether the agent is on it.
+    if (event.payload.needsConfirmation) {
+      if (machineId.value === id) machineId.value = ''
+      return load()
+    }
     machines.value = applyMachineEvent(machines.value, event)
   }
 

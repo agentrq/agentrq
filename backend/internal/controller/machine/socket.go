@@ -115,6 +115,7 @@ type Session struct {
 
 	closeOnce sync.Once
 	tokenSent atomic.Pointer[string]
+	notKept   atomic.Bool
 	held      atomic.Bool
 
 	// holding orders the answers to whether it is held, and heldHere counts
@@ -168,6 +169,19 @@ func (s *Session) Holds() Holds {
 // SetHeld records it, where senders look too, and reports whether the machine
 // is let in. It is not by an answer older than one that held it.
 func (s *Session) SetHeld(held bool, holds Holds) bool {
+	was := s.held.Load()
+	letIn := s.setHeld(held, holds)
+	if held && !was {
+		s.sayHeld()
+	}
+	return letIn
+}
+
+// HoldStale holds a connection whose token was replaced on another: it ends,
+// and no page is told that the machine waits.
+func (s *Session) HoldStale() { s.setHeld(true, Holds{}) }
+
+func (s *Session) setHeld(held bool, holds Holds) bool {
 	s.holding.Lock()
 	defer s.holding.Unlock()
 	if held {
@@ -180,6 +194,13 @@ func (s *Session) SetHeld(held bool, holds Holds) bool {
 	}
 	s.held.Store(held)
 	return !held
+}
+
+// sayHeld tells whoever wants to know that the connection became held.
+func (s *Session) sayHeld() {
+	if s.registry != nil && s.registry.OnHeld != nil && s.registry.current(s.Identity.MachineID, s.conn) {
+		s.registry.OnHeld(s.Identity)
+	}
 }
 
 // TokenSent is a connection already sent a new token: it connects again with
@@ -197,12 +218,23 @@ func (s *Session) SentTokenHash() string {
 // MarkTokenSent records that token was sent.
 func (s *Session) MarkTokenSent(token string) {
 	hash := HashSecret(token)
+	s.notKept.Store(false)
 	s.tokenSent.Store(&hash)
 }
 
 // ForgetTokenSent lets the connection be sent one again: its daemon could not
 // store the last.
-func (s *Session) ForgetTokenSent() { s.tokenSent.Store(nil) }
+func (s *Session) ForgetTokenSent() {
+	s.tokenSent.Store(nil)
+	s.notKept.Store(false)
+}
+
+// TokenNotKept is a daemon that said, once, that it could not store the token
+// it was sent, which was not taken back yet.
+func (s *Session) TokenNotKept() bool { return s.notKept.Load() }
+
+// MarkTokenNotKept records that it said so.
+func (s *Session) MarkTokenNotKept() { s.notKept.Store(true) }
 
 // NewSession registers a freshly authenticated daemon.
 //
@@ -248,6 +280,9 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 		r.Remove(id.MachineID, s.conn)
 		return fail(err)
 	}
+	if held {
+		s.sayHeld()
+	}
 	return s, nil
 }
 
@@ -259,7 +294,7 @@ func (s *Session) Heartbeat(ctx context.Context) error {
 	if errors.Is(heldErr, ErrUnknownToken) {
 		// Its token was renewed on another connection: this one ends, and is
 		// not recorded as there.
-		s.SetHeld(true, holds)
+		s.HoldStale()
 		return errors.Join(heldErr, s.conn.Close())
 	}
 	if heldErr == nil {
