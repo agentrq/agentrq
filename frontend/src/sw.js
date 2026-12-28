@@ -19,6 +19,7 @@ import {
   withinSizeCap,
 } from './composables/useAttachmentCache'
 import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from './utils/personCaches'
+import { accountCacheKey } from './utils/pageAccountNames'
 import { claimOpenPages, precacheProgressPlugin, precacheTotal } from './composables/usePwaUpdateProgress'
 import { appPath, openNotificationUrl } from './composables/useNotificationClick'
 import { refreshBadge } from './composables/useAppBadge'
@@ -115,7 +116,10 @@ registerRoute(
   new NetworkFirst({
     cacheName: API_CACHE,
     networkTimeoutSeconds: 10,
-    plugins: [new CacheableResponsePlugin({ statuses: [0, 200] })],
+    plugins: [
+      new CacheableResponsePlugin({ statuses: [0, 200] }),
+      { cacheKeyWillBeUsed: async ({ request }) => accountCacheKey(request) },
+    ],
   })
 )
 

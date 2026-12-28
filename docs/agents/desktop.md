@@ -66,3 +66,10 @@ drift apart silently.
   `DesktopTitleBar.vue`; anything clickable in it needs
   `data-tauri-drag-region="false"`, or the drag region swallows the click. CSS
   `app-region` does nothing there: WKWebView ignores it.
+
+- **A page names the account it was loaded for** (`utils/pageAccount.js`): on
+  another account than one's own every API call carries it, so a new call goes
+  through `apiFetch` (a test lists the few that need not), a stream takes
+  `withPageAccountParam`, and whatever is cached is keyed by it.
+  `switchAccount` (`composables/useAccountSwitch.js`) is the one way to change
+  account: the server's call alone would leave the last account's copies.

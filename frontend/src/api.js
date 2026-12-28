@@ -14,6 +14,7 @@ import { createAuthedFetch } from './composables/useAuthedFetch';
 import { whileSaving } from './utils/whileSaving';
 import { apiBreaker } from './utils/circuitBreaker';
 import { watchForLock } from './utils/licenseLock';
+import { namePageAccount, notePageAccount } from './utils/pageAccount';
 import { watchForDatabase } from './utils/databaseAway';
 import { watchForClosed } from './utils/closedAccount';
 import { onForgetPerson, sessionEnded } from './utils/personState';
@@ -31,7 +32,7 @@ import { tooManyAttempts } from './utils/tooManyAttempts';
  * rather than hammering it.
  */
 const authedFetch = createAuthedFetch({
-  fetchImpl: watchForClosed(watchForLock(apiBreaker.wrap(watchForDatabase((input, init) => fetch(input, init))))),
+  fetchImpl: watchForClosed(watchForLock(apiBreaker.wrap(watchForDatabase(namePageAccount((input, init) => fetch(input, init), API_BASE_URL))))),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
   onSessionEnded: sessionEnded,
 });
@@ -69,7 +70,10 @@ export async function fetchUser() {
       }
       const user = await res.json();
       // Forgotten meanwhile, it may be the last person's.
-      if (_userFetchPromise === reading) _userCache = user;
+      if (_userFetchPromise === reading) {
+        notePageAccount(user);
+        _userCache = user;
+      }
       return user;
     } finally {
       if (_userFetchPromise === reading) _userFetchPromise = null;
@@ -1942,12 +1946,27 @@ export const TELEMETRY_UI_ISSUE_REPORT = 'ui_issue_report';
 // unreachable report is dropped rather than surfaced.
 export function recordTelemetry(action, workspaceId) {
   if (!action || !workspaceId) return;
-  fetch(`${API_BASE_URL}/telemetry`, {
+  apiFetch(`${API_BASE_URL}/telemetry`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, workspaceId }),
     keepalive: true
   }).catch(() => {});
+}
+
+// Puts the browser's session on another account the person may work on, or with
+// '' on their own, and answers the account as the server names it. Plain fetch:
+// the refresh cookie says who asks, and no page's account goes with it.
+export function changeAccount(accountId) {
+  return authedFetch.switching(async () => {
+    const res = await fetch(`${API_BASE_URL}/auth/refresh/account`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+      body: JSON.stringify({ accountId })
+    });
+    if (!res.ok) throw await responseError(res, 'Failed to switch account');
+    return (await res.json()).accountId ?? '';
+  });
 }
 
 // The operator's admin session. Plain fetch rather than apiFetch: it is its own

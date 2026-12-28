@@ -33,13 +33,14 @@ describe('startSentry', () => {
 
     await expect(startSentry(app, { load })).resolves.toBe(true);
 
-    expect(fetch).toHaveBeenCalledWith('/api/v1/sentry');
+    expect(fetch).toHaveBeenCalledWith('/api/v1/sentry', undefined);
     expect(Sentry.init).toHaveBeenCalledWith({
       app,
       dsn: 'https://key@sentry.example.com/1',
       environment: 'staging',
       release: __APP_VERSION__,
       tunnel: '/api/v1/sentry',
+      transport: expect.any(Function),
       integrations: expect.any(Function),
       beforeSend: expect.any(Function),
     });
@@ -102,5 +103,17 @@ describe('startSentry', () => {
     serve({ dsn: 'https://key@sentry.example.com/1', environment: 'test' });
     await expect(startSentry({})).resolves.toBe(true);
     expect(realInit).toHaveBeenCalledWith(expect.objectContaining({ environment: 'test' }));
+  });
+});
+
+describe('what Sentry sends', () => {
+  it('names the page\'s account, on a fetch of its own', async () => {
+    serve({ dsn: 'https://key@sentry.example.com/1' });
+    const { Sentry, load } = sdk();
+    Sentry.makeFetchTransport = vi.fn((options, send) => send);
+    await startSentry({}, { load });
+    const send = Sentry.init.mock.calls[0][0].transport({});
+    await send('/api/v1/sentry', { method: 'POST' });
+    expect(fetch).toHaveBeenLastCalledWith('/api/v1/sentry', { method: 'POST' });
   });
 });

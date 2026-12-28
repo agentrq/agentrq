@@ -132,6 +132,7 @@ describe('parity with the interface', () => {
     recordTelemetry: 'internal telemetry, not a UI capability',
     getTerminalText: 'terminal output, shown to the person and never handed to an agent in the page',
     forgetUser: 'drops the page\'s own copy of who is signed in, not an action',
+    changeAccount: 'which account the whole browser works on is the person\'s to choose',
     // The JSON call every add-on's call goes through, and the error it
     // throws, exported for the add-ons' calls.
     apiCall: 'the fetch the add-ons\' calls go through, not an action',
