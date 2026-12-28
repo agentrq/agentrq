@@ -11,9 +11,9 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { createAuthGuard } from '../src/app'
 import { forgetUser } from '../src/api'
 import { useToasts } from '../src/composables/useToasts'
-import { LOST_ACCOUNT_KEY, LOST_ACCOUNT_NOTICE, sayLostAccount } from '../src/composables/useLostAccount'
+import { LOST_ACCOUNT_NOTICE, leaveLostAccount, sayLostAccount } from '../src/composables/useLostAccount'
 import { ACCOUNT_KEY, OWNER_KEY, SIGNED_IN_KEY, noteSignedIn, PERSON_SESSION_KEYS } from '../src/composables/useForgetPerson'
-import { notePageAccount, refusal, startPageAccount } from '../src/utils/pageAccount'
+import { LOST_ACCOUNT_KEY, notePageAccount, refusal, startPageAccount } from '../src/utils/pageAccount'
 import { noteNoAccount } from '../src/utils/noAccount'
 
 const answer = (status, body = {}, reason = '') => new Response(JSON.stringify(body), {
@@ -60,6 +60,7 @@ function reload() {
 const said = () => useToasts().toasts.value.map((t) => t.message)
 
 let assign
+const storageProperty = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
 
 beforeEach(() => {
   localStorage.clear()
@@ -181,9 +182,56 @@ describe('anybody else', () => {
     expect(sessionStorage.getItem(LOST_ACCOUNT_KEY)).toBeNull()
   })
 
-  it('with a browser that refuses storage is told nothing', () => {
-    sayLostAccount({ session: { getItem() { throw new Error('SecurityError') } } })
+  it('whom the browser had not noted is told all the same', async () => {
+    localStorage.removeItem(OWNER_KEY)
+    serve({ '/auth/user': refused, '/auth/refresh/account': () => answer(200, {}) })
+    await open()
+    reload()
+    serve({ '/auth/user': () => answer(200, { id: 'p1' }) })
+
+    await open()
+
+    expect(said()).toEqual([LOST_ACCOUNT_NOTICE])
+  })
+
+  it('signed in over the one who was moved is told nothing of it', async () => {
+    serve({ '/auth/user': refused, '/auth/refresh/account': () => answer(200, {}) })
+    await open()
+    // Somebody else, in another tab, before this one read a user again.
+    localStorage.setItem(OWNER_KEY, 'p2')
+    reload()
+    serve({ '/auth/user': () => answer(200, { id: 'p2' }) })
+
+    await open()
 
     expect(said()).toEqual([])
+    expect(sessionStorage.getItem(LOST_ACCOUNT_KEY)).toBeNull()
+  })
+
+  it('whose tab has no room left is still taken off the account', async () => {
+    const full = { getItem: () => null, setItem() { throw new Error('QuotaExceededError') } }
+    refusal.value = 'account_not_allowed'
+    serve({ '/auth/refresh/account': () => answer(200, {}) })
+
+    expect(await leaveLostAccount({ session: full })).toBe(true)
+    expect(assign).toHaveBeenCalledWith('/')
+  })
+
+  // A browser set to keep nothing throws at the mention of its storage.
+  it('with a browser that refuses storage still reaches the sign-in page', async () => {
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get() { throw new Error('SecurityError') } })
+    try {
+      serve({ '/auth/user': () => answer(401), '/auth/refresh': () => answer(401) })
+      expect((await open()).path).toBe('/login')
+
+      reload()
+      serve({ '/auth/user': refused })
+      expect((await open()).path).toBe('/login')
+
+      expect(() => sayLostAccount()).not.toThrow()
+      expect(said()).toEqual([])
+    } finally {
+      Object.defineProperty(globalThis, 'sessionStorage', storageProperty)
+    }
   })
 })

@@ -14,12 +14,11 @@
 
 import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from '../utils/personCaches'
 import { finishPushDrop, pushDropMarked } from '../utils/pushDrop'
-import { ACCOUNT_KEY, ANOTHER_ACCOUNT, pageAccount, refusal, startPageAccount } from '../utils/pageAccount'
+import { ACCOUNT_KEY, ANOTHER_ACCOUNT, LOST_ACCOUNT_KEY, pageAccount, refusal, startPageAccount } from '../utils/pageAccount'
 import { browserOwner, forgetPersonState, lastShown, OWNER_KEY } from '../utils/personState'
 import { forgetInParts } from '../shellParts'
 import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
 import { GITLAB_RETURN_KEY } from '../utils/gitlabConnect'
-import { LOST_ACCOUNT_KEY } from './useLostAccount'
 import { forgetEverything, tellShellToForgetAll } from './useCacheStorage'
 import { cachedUsers, cacheUser, destroyCache } from './useLocalCache'
 import { countUnsaved, forgetUnsaved, isUnsaved } from './useQueuedMessages'

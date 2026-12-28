@@ -19,6 +19,8 @@ export const ANOTHER_ACCOUNT = 'another_account'
 export const ACCOUNT_NOT_ALLOWED = 'account_not_allowed'
 /** The account the browser last read its person on, '' or none for their own. */
 export const ACCOUNT_KEY = 'agentrq:ownerAccount'
+/** Set, in the tab, from leaving an account that is no longer theirs until it is said. */
+export const LOST_ACCOUNT_KEY = 'agentrq:lostAccount'
 
 /** Why the server no longer answers this page, '' while it does. */
 export const refusal = ref('')
