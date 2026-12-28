@@ -17,7 +17,7 @@
 
 ## AgentRQ 是什么
 
-AgentRQ 是一个面向“人类操作者 + AI Agent”的协作平台。它不是模型本身，也不是某个 Agent CLI 的替代品，而是提供一个可视化工作区，让人和 Agent 围绕任务、状态、消息、权限请求、附件和通知协同。
+AgentRQ 是面向 AI Agent 的任务管理与编排工具（Task manager and orchestrator for AI agents）。它不是模型本身，也不是某个 Agent CLI 的替代品，而是提供一个可视化工作区，让人和 Agent 围绕任务、状态、消息、权限请求、附件和通知协同。
 
 <p align="center">
   <img src="docs/assets/readme/task-board.svg" width="1200" alt="AgentRQ 任务看板：你添加五个任务，claude、codex、agy、hermes 和 openclaw 五个 Agent 各自领取自己的任务。卡片从 Not Started 移到 Ongoing；codex 提出问题，卡片变为 Blocked，直到你点击 Allow；最后所有卡片进入 Done，Agent 们一起庆祝。" />
@@ -44,7 +44,7 @@ AI Agent 通过 MCP 连接到工作区：读取任务、更新状态、回复消
 
 - 想把 Claude Code、Codex、Gemini CLI 等 Agent 接入统一任务面板的开发者。
 - 想把复杂目标拆成可追踪任务，并让 Agent 和人类来回协作的团队。
-- 想自托管一个 MCP 驱动的 Agent-Human 协作平台的人。
+- 想自托管一个 MCP 驱动的 AI Agent 任务管理与编排工具的人。
 - 想研究 Go + Vue + MCP + 实时通知架构的贡献者。
 
 ## 核心概念
@@ -412,7 +412,7 @@ npx @deepseek-ai/dsh --profile agentrq-<workspace>
 
 ### AgentRQ 是一个 Agent 吗？
 
-不是。AgentRQ 更像一个 Agent-Human 协作平台或任务编排平台。它让外部 Agent 通过 MCP 接入任务系统，但它本身不是大语言模型，也不是 Claude Code、Codex 或 Gemini 的替代品。
+不是。AgentRQ 是面向 AI Agent 的任务管理与编排工具。它让外部 Agent 通过 MCP 接入任务系统，但它本身不是大语言模型，也不是 Claude Code、Codex 或 Gemini 的替代品。
 
 ### 我应该先用 Docker 还是源码启动？
 

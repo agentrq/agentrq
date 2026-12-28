@@ -193,7 +193,7 @@ test('Linux: writes the launcher entry for the app, with the icons from the rele
     '[Desktop Entry]',
     'Type=Application',
     'Name=AgentRQ',
-    'Comment=Task orchestration for coding agents',
+    'Comment=Task manager and orchestrator for AI agents',
     `Exec=${path.join(root, 'home', '.local', 'bin', 'agentrq-tauri')} %u`,
     'Icon=agentrq-tauri',
     'Terminal=false',

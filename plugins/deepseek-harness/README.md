@@ -1,6 +1,6 @@
 # @agentrq/dsh-plugin-agentrq
 
-AgentRQ task manager for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
+AgentRQ, task manager and orchestrator for AI agents, in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 
 Create, manage, and automatically receive [AgentRQ](https://agentrq.com) tasks without leaving the harness. The bundle ships two rows: the workspace's tools bridged to the model, and the harness-side behavior a tool bridge cannot provide on its own — a supervised workspace session that opens a dedicated dsh session for each task AgentRQ pushes, and the AgentRQ working agreement as a system-prompt section.
 

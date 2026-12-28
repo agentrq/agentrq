@@ -2148,6 +2148,48 @@ export async function sendAdminTestEmail(to) {
   return res.json();
 }
 
+// An email to every account. Each answers null once the admin session has
+// ended.
+async function adminMailing(path, method, body, failed) {
+  const res = await fetch(`${ADMIN_BASE_URL}/email/mailings${path}`, {
+    method,
+    headers: body && { 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body)
+  });
+  if (res.status === 401) return null;
+  // With its status, which tells a server that is restarting from an answer.
+  if (!res.ok) throw Object.assign(await responseError(res, failed), { status: res.status });
+  return res.json();
+}
+
+// { setUp, testAddress, recipients, perMinute, mailings }.
+export async function fetchAdminMailings() {
+  return adminMailing('', 'GET', undefined, 'Failed to read the emails to all');
+}
+
+// The email a text { kind, subject, body } makes: { subject, text, html }.
+export async function previewAdminMailing(mail) {
+  return adminMailing('/preview', 'POST', mail, 'Failed to show the email');
+}
+
+// Sends the text to the admin's own address, or for one with none to `to`:
+// { id, sentTo, recipients }. The id sends that text to all.
+export async function testAdminMailing(mail, to) {
+  return adminMailing('/test', 'POST', { ...mail, to: to || undefined }, 'Failed to send the test');
+}
+
+export async function sendAdminMailing(id) {
+  return adminMailing(`/${id}/send`, 'POST', undefined, 'Failed to start sending');
+}
+
+export async function stopAdminMailing(id) {
+  return adminMailing(`/${id}/stop`, 'POST', undefined, 'Failed to stop sending');
+}
+
+export async function setAdminMailingRate(perMinute) {
+  return adminMailing('/rate', 'PUT', { perMinute }, 'Failed to set the rate');
+}
+
 // Cluster mode as it is in effect on the instance that answers; false when
 // cluster mode is off, as the route is then absent, and null once the admin
 // session has ended.

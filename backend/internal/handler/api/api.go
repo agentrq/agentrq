@@ -22,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/maildelivery"
+	"github.com/agentrq/agentrq/backend/internal/controller/mailing"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
 
 	zlog "github.com/rs/zerolog/log"
@@ -149,6 +150,8 @@ type (
 		AppAdmins appadmin.Controller
 		// Mail is the server's mail sender, nil for no email pages.
 		Mail maildelivery.Controller
+		// Mailing writes to every account, nil for no such page.
+		Mailing mailing.Controller
 		// Sentry is where the web app reports its errors; zero, nowhere.
 		Sentry Sentry
 	}
@@ -219,6 +222,7 @@ type (
 		loginIcons       loginicon.Controller
 		appAdmins        appadmin.Controller
 		mail             maildelivery.Controller
+		mailing          mailing.Controller
 		sentry           sentryRelay
 	}
 )
@@ -288,6 +292,7 @@ func New(p Params) (Handler, error) {
 		loginIcons:       p.LoginIcons,
 		appAdmins:        p.AppAdmins,
 		mail:             p.Mail,
+		mailing:          p.Mailing,
 		sentry:           newSentryRelay(p.Sentry),
 	}
 	var err error

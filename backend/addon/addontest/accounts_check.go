@@ -24,6 +24,7 @@ func CheckAccounts(t testing.TB, db *gorm.DB, s addon.Accounts) {
 	c := &accountsCheck{TB: t, db: db, s: s}
 	c.reads()
 	c.writes()
+	c.pages()
 	c.deletes()
 	c.locks()
 }
@@ -149,6 +150,23 @@ func (c *accountsCheck) writes() {
 	c.notFound("an account whose transaction was undone", err)
 }
 
+// pages reads the ids as IDs gives them, with checkAda and checkBo there.
+func (c *accountsCheck) pages() {
+	c.Helper()
+	c.pageIs("IDs", 0, 10, checkAda, checkBo)
+	c.pageIs("the first page", 0, 1, checkAda)
+	c.pageIs("the next page", checkAda, 1, checkBo)
+	c.pageIs("IDs after the last", checkBo, 10)
+}
+
+func (c *accountsCheck) pageIs(what string, after int64, limit int, want ...int64) {
+	c.Helper()
+	got, err := c.s.IDs(c.db, after, limit)
+	if err != nil || !slices.Equal(got, want) {
+		c.Errorf("%s: %v, %v, want %v", what, got, err, want)
+	}
+}
+
 func (c *accountsCheck) deletes() {
 	c.Helper()
 	at, cleared := checkT0.Add(24*time.Hour), checkT0.Add(25*time.Hour)
@@ -193,6 +211,7 @@ func (c *accountsCheck) deletes() {
 		as, err := c.s.DeletedSince(c.db, since)
 		c.ids(fmt.Sprintf("DeletedSince %v", since), want, as, err)
 	}
+	c.pageIs("IDs beside deleted accounts", 0, 10, checkCy)
 	// The server reads more than the ids: when each was deleted and cleared,
 	// and its address.
 	all, err := c.s.DeletedSince(c.db, time.Time{})

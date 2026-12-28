@@ -433,7 +433,7 @@ else
 [Desktop Entry]
 Type=Application
 Name=$APP_PRODUCT
-Comment=Task orchestration for coding agents
+Comment=Task manager and orchestrator for AI agents
 Exec=$target %u
 Icon=$BIN_NAME
 Terminal=false

@@ -101,6 +101,7 @@ type (
 	anyCase        struct{ Accounts }
 	forgetsCleared struct{ Accounts }
 	onlyIDs        struct{ Accounts }
+	listsDeleted   struct{ Accounts }
 )
 
 func (onlyIDs) DeletedSince(db *gorm.DB, since time.Time) ([]addon.Account, error) {
@@ -109,6 +110,11 @@ func (onlyIDs) DeletedSince(db *gorm.DB, since time.Time) ([]addon.Account, erro
 		as[i] = addon.Account{ID: as[i].ID}
 	}
 	return as, err
+}
+
+func (listsDeleted) IDs(db *gorm.DB, after int64, limit int) ([]int64, error) {
+	var ids []int64
+	return ids, db.Model(&accountRow{}).Where("id > ?", after).Order("id").Limit(limit).Pluck("id", &ids).Error
 }
 
 func (countsDeleted) Count(db *gorm.DB) (int64, error) {
@@ -163,6 +169,7 @@ func TestCheckAccounts(t *testing.T) {
 		"finds an address in any case": {anyCase{}, "ByEmail in another case"},
 		"forgets when it was cleared":  {forgetsCleared{}, "Deleted after MarkCleared"},
 		"reads only the deleted's ids": {onlyIDs{}, "DeletedSince's account"},
+		"lists the deleted":            {listsDeleted{}, "IDs beside deleted accounts"},
 	} {
 		if got := check(t, db, tc.s); !strings.Contains(got, tc.want) {
 			t.Errorf("a store that %s: %q, want %q in it", name, got, tc.want)

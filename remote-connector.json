@@ -4,7 +4,7 @@
   "category": "agent-orchestration",
   "name": "agentrq",
   "title": "AgentRQ",
-  "description": "Self-learning task manager for AI agents. Orchestrate agents from a unified control plane.",
+  "description": "Task manager and orchestrator for AI agents",
   "icons": [
     {
       "src": "https://agentrq.com/agentrq.png",

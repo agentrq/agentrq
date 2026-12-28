@@ -1,4 +1,4 @@
-# AgentRQ ── Self-learning task manager and orchestrator for AI agents
+# AgentRQ ── Task manager and orchestrator for AI agents
 
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a>
@@ -9,7 +9,7 @@
   </a>
 </p>
 
-AgentRQ is a self-learning task manager and orchestrator for AI agents, where human operators and agents work side by side. It leverages the **Model Context Protocol (MCP)** to allow AI models (like Claude) to interact directly with your workspace's task management system.
+AgentRQ is a task manager and orchestrator for AI agents, where human operators and agents work side by side. It leverages the **Model Context Protocol (MCP)** to allow AI models (like Claude) to interact directly with your workspace's task management system.
 
 ## 🚀 Overview
 
@@ -632,7 +632,7 @@ Bug reports go in a [GitHub issue](https://github.com/agentrq/agentrq/issues/new
 
 ## 🤝 Credits
 
-- [AgentRQ](https://agentrq.com) — The official Agent-Human collaboration platform.
+- [AgentRQ](https://agentrq.com) — Task manager and orchestrator for AI agents.
 - [HasMCP](https://hasmcp.com) — Bridge the Gap Between APIs and Agents.
 
 ## 📝 License
