@@ -306,7 +306,7 @@ func TestWhoHearsOfARefusal(t *testing.T) {
 	}
 	t.Run("no agent is connected", func(t *testing.T) {
 		c := newCards(t)
-		c.ps.checkSoon(42, check{word: refusalCheck})
+		c.ps.checkSoon(42, "")
 		c.ps.sendRefusalChecks(context.Background())
 		if c.marked() != 1 {
 			t.Error("the mark was dropped")
@@ -325,7 +325,7 @@ func TestThePollerTellsOfARefusal(t *testing.T) {
 		return task, err
 	}
 	c.ps.lastUpdateCheckAt = time.Now()
-	c.ps.checkSoon(42, check{word: refusalCheck})
+	c.ps.checkSoon(42, "")
 	c.ps.pollOnce(countsNothing{})
 	if got := link.handedTasks(); len(got) != 1 || !strings.Contains(got[0], refusalCheck) {
 		t.Errorf("told %q", got)
@@ -492,7 +492,7 @@ func TestWhenTheWordOfARefusalIsQueued(t *testing.T) {
 			task.Assignee = "agent"
 			return task, err
 		}
-		c.ps.checkSoon(42, check{word: refusalCheck})
+		c.ps.checkSoon(42, "")
 		return c
 	}
 	// stopAsItIsSent stops the task as the word for it is being sent.
@@ -552,7 +552,7 @@ func TestWhenTheWordOfARefusalIsQueued(t *testing.T) {
 // An archive ends the turn as a Stop does, and takes the word with it.
 func TestAnArchiveDropsTheWordOfARefusal(t *testing.T) {
 	c := newCards(t)
-	c.ps.checkSoon(42, check{word: refusalCheck})
+	c.ps.checkSoon(42, "")
 	c.ps.stopArchived(context.Background(), 42)
 	if c.marked() != 0 {
 		t.Error("still marked")
@@ -569,7 +569,7 @@ func TestTheWordForARequestWhoseTaskIsUnread(t *testing.T) {
 	eventually(t, "not refused", func() bool { return log.has(`"behavior":"deny"`) })
 	c.ps.checksMu.Lock()
 	defer c.ps.checksMu.Unlock()
-	if _, ok := c.ps.checks[9]; !ok {
+	if _, marked := c.ps.checks[9]; !marked {
 		t.Errorf("marks %v", c.ps.checks)
 	}
 }
@@ -584,7 +584,7 @@ func TestTheTaskASessionWasLastOn(t *testing.T) {
 			t.Errorf("%s: task %d, want %d", session, got, want)
 		}
 	}
-	c.ps.checkSoon(0, check{word: refusalCheck})
+	c.ps.checkSoon(0, "")
 	if c.marked() != 0 {
 		t.Error("marked no task")
 	}

@@ -22,9 +22,9 @@ import (
 
 const lostWord = "AgentRQ lost a permission request of yours in an interruption, so it can no longer be answered. Nobody said no. Ask again if you still need it."
 
-// ErrRequestLost refuses an answer to a request that was lost so, once its
-// agent is told. It is shown to the person as it is.
-const ErrRequestLost entity.AnswerRefusal = "This request was lost in an interruption, so your answer was not used. The agent is told to ask again."
+// ErrRequestLost refuses an answer to a request that was lost so. It is shown
+// to the person as it is.
+const ErrRequestLost entity.AnswerRefusal = "This request was lost in an interruption, so your answer was not used. The agent is told to ask again once it is connected."
 
 // messageMetadataAskedAgain marks an expired permission card whose agent is
 // told to ask again.
@@ -164,12 +164,8 @@ func (ps *WorkspaceServer) tellLost(ctx context.Context) (lost []lostCard) {
 			busy = append(busy, call)
 		}
 	}
-	for taskID, c := range ps.takeChecks() {
-		if c.session != "" && len(c.deny) == 0 {
-			word(c.session, taskID, c.word)
-		} else if t, err := ps.taskRow(ctx, taskID); err == nil {
-			ps.tellAgent(ctx, t, c.deny, c.word)
-		}
+	for taskID, session := range ps.takeChecks() {
+		word(session, taskID, refusalCheck)
 	}
 	for _, call := range busy {
 		if call.lock(ctx.Done()) {
@@ -192,8 +188,9 @@ func (ps *WorkspaceServer) say(ctx context.Context, session string, taskID int64
 }
 
 // tellAgent sends the task's agent, over MCP, the word, if there is one, and
-// then a no to each request. It reports whether a session took it.
-func (ps *WorkspaceServer) tellAgent(ctx context.Context, t entity.Task, requests []string, word string) (told bool) {
+// then a no to the request. It reports whether a session took both: only then
+// is a card left behind closed.
+func (ps *WorkspaceServer) tellAgent(ctx context.Context, t entity.Task, requestID, word string) (told bool) {
 	if ps.mcpServer == nil {
 		return false
 	}
@@ -201,44 +198,46 @@ func (ps *WorkspaceServer) tellAgent(ctx context.Context, t entity.Task, request
 		if _, streamless := sess.Streamless(); streamless || !ps.runsAgent(clientInfoFrom(sess.InitializeParams()), t.ChosenAgentID) {
 			continue
 		}
-		if word != "" {
-			if !ps.say(ctx, sess.ID(), t.ID, word) {
-				continue
-			}
-			told = true
+		if word != "" && !ps.say(ctx, sess.ID(), t.ID, word) {
+			continue
 		}
-		for _, id := range requests {
-			if ps.notifySession(ctx, sess.ID(), "notifications/claude/channel/permission", map[string]any{"request_id": id, "behavior": "deny"}) {
-				told = true
-			}
+		if ps.notifySession(ctx, sess.ID(), "notifications/claude/channel/permission", map[string]any{"request_id": requestID, "behavior": "deny"}) {
+			told = true
 		}
 	}
 	return told
 }
 
 // tellLeft tells of the requests lost with the server that held them: after a
-// move, or a death, that one says nothing. Once, at this server's first push
-// stream, in cluster mode.
+// move, or a death, that one says nothing. In cluster mode, at this server's
+// first push stream, and again while a card still waits for its agent.
 func (ps *WorkspaceServer) tellLeft(ctx context.Context) {
 	if !ps.routed || ps.listTasks == nil || !ps.toldLeft.CompareAndSwap(false, true) {
 		return
 	}
+	later := func(err error, taskID int64) {
+		ps.toldLeft.Store(false)
+		if err != nil {
+			zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not look for the permission requests left behind")
+		}
+	}
 	tasks, err := ps.ongoingTasks(ctx, 0)
 	if err != nil {
-		ps.toldLeft.Store(false) // listed again at the next stream
-		zlog.Warn().Err(err).Msg("could not look for the permission requests left behind")
+		later(err, 0)
 		return
 	}
 	for _, listed := range tasks {
 		t, err := ps.getTask(ctx, listed.ID)
 		if err != nil {
-			zlog.Warn().Err(err).Int64("task_id", listed.ID).Msg("could not look for the permission requests left behind")
+			later(err, listed.ID)
 			continue
 		}
 		for _, m := range oldestFirst(t) {
 			if c := cardOf(m); c.Type == messageTypePermission && c.Status == "pending" && !nativeRequest(c.RequestID) {
 				// "allow", as nobody has refused: its agent may ask again.
-				ps.closeAnsweredCard(ctx, entity.PermissionVerdict{TaskID: t.ID, CardID: m.ID, RequestID: c.RequestID, Behavior: "allow"})
+				if _, waits := ps.closeAnsweredCard(ctx, entity.PermissionVerdict{TaskID: t.ID, CardID: m.ID, RequestID: c.RequestID, Behavior: "allow"}); waits {
+					later(nil, t.ID)
+				}
 			}
 		}
 	}
@@ -247,10 +246,13 @@ func (ps *WorkspaceServer) tellLeft(ctx context.Context) {
 // expireLost closes a card whose agent was told, so that it no longer asks the
 // person.
 func (ps *WorkspaceServer) expireLost(card lostCard) {
-	if card.row != 0 {
-		ps.markRow(context.Background(), card.row, "cancelled")
+	row := func(ctx context.Context) {
+		if card.row != 0 {
+			ps.markRow(ctx, card.row, "cancelled")
+		}
 	}
 	if card.cardID == 0 || ps.updateMessageMetadata == nil {
+		row(context.Background())
 		return
 	}
 	write := func() bool {
@@ -263,36 +265,18 @@ func (ps *WorkspaceServer) expireLost(card lostCard) {
 		// Only one still waiting: another server may have closed it since.
 		for _, m := range t.Messages {
 			if m.ID == card.cardID && cardOf(m).Status == "pending" {
-				return written(ps.patchMessage(ctx, card.taskID, card.cardID, map[string]any{
+				if !written(ps.patchMessage(ctx, card.taskID, card.cardID, map[string]any{
 					"status": "cancelled", messageMetadataExpired: true, messageMetadataAskedAgain: true,
-				}))
+				})) {
+					return false
+				}
 			}
 		}
+		// With the card, as the database that refused the one refuses both.
+		row(ctx)
 		return true
 	}
 	if !write() {
 		ps.tryAgain("mcp: closing the card of a lost request", write)
 	}
-}
-
-// answerLost is for an answer to a request nobody here holds, whose card just
-// closed: the agent gets a no, and after an allow the word to ask again, now or
-// once one is connected. It reports whether it does, which it does not for a
-// task not ongoing or taken from its agent, nor while a request with the id
-// waits.
-func (ps *WorkspaceServer) answerLost(ctx context.Context, taskID int64, requestID, behavior string) bool {
-	if len(ps.callsWhere(func(c *permissionCall) bool { return c.p.RequestID == requestID })) > 0 {
-		return false
-	}
-	t, err := ps.taskRow(ctx, taskID)
-	if err != nil || t.Status != "ongoing" || t.Assignee != "agent" {
-		return false
-	}
-	c := check{deny: []string{requestID}}
-	if permits(behavior) {
-		c.word = lostWord
-	}
-	ps.checkSoon(taskID, c)
-	ps.sendRefusalChecks(ctx)
-	return true
 }

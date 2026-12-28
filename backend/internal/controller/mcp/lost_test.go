@@ -85,8 +85,6 @@ func (c tappedConn) Read(ctx context.Context) (jsonrpc.Message, error) {
 	return msg, err
 }
 
-// listen attaches a client to ps as the MCP session id, and returns what it is
-// pushed.
 // muting fails to send a word, once its listener is muted: a no would still go.
 type muting struct {
 	mcp.Transport
@@ -112,6 +110,8 @@ func (c mutedConn) Write(ctx context.Context, msg jsonrpc.Message) error {
 	return c.Connection.Write(ctx, msg)
 }
 
+// listen attaches a client to ps as the MCP session id, and returns what it is
+// pushed.
 func listen(t *testing.T, ps *WorkspaceServer, id string) *heard {
 	t.Helper()
 	if ps.mcpServer == nil {
@@ -209,7 +209,7 @@ func TestAServerLetGoTellsItsAgents(t *testing.T) {
 func TestAServerLetGoTellsOfARefusalNotYetTold(t *testing.T) {
 	c := lostBench(t)
 	h := listen(t, c.ps, "one")
-	c.ps.checkSoon(42, check{word: refusalCheck, session: "one"})
+	c.ps.checkSoon(42, "one")
 
 	c.ps.letGo()
 	wantClosed(t, c.ps)
@@ -485,36 +485,50 @@ func TestEveryLostRequestIsToldWithItsWord(t *testing.T) {
 	h.wait(t, lostWord, "r1=deny", lostWord, "r2=deny")
 }
 
-// With no agent connected the no and the word wait for one, a server let go
-// meanwhile included.
-func TestAWordToALostRequestWaitsForItsAgent(t *testing.T) {
+// With no agent connected the card goes on waiting, and is told of as the
+// agent's stream opens.
+func TestALostCardWaitsForItsAgent(t *testing.T) {
 	ctx := context.Background()
-	for name, send := range map[string]func(*cards){
-		"the poller":      func(c *cards) { c.ps.sendRefusalChecks(ctx) },
-		"a server let go": func(c *cards) { c.ps.letGo() },
-	} {
-		t.Run(name, func(t *testing.T) {
-			c := lostBench(t)
-			left := leftCards(t, bash("r1", "ls"))
-			c.msgs = left.msgs
-			err := c.ps.SendPermissionVerdict(ctx, entity.PermissionVerdict{TaskID: 42, CardID: c.msgs[42][0].ID, RequestID: "r1", Behavior: "allow"})
-			if !errors.Is(err, ErrRequestLost) {
-				t.Errorf("the answer returned %v", err)
-			}
-			h := listen(t, c.ps, "new")
-			send(c)
-			h.wait(t, lostWord, "r1=deny")
-		})
+	c := lostBench(t)
+	c.msgs = leftCards(t, bash("r1", "ls")).msgs
+	c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		return []entity.Task{{ID: 42}}, nil
 	}
+	c.ps.toldLeft.Store(true) // looked at before
+	err := c.ps.SendPermissionVerdict(ctx, entity.PermissionVerdict{TaskID: 42, CardID: c.msgs[42][0].ID, RequestID: "r1", Behavior: "allow"})
+	if !errors.Is(err, ErrRequestLost) {
+		t.Errorf("the answer returned %v", err)
+	}
+	c.waitStatuses(t, 42, "pending")
+	h := listen(t, c.ps, "new")
+	c.ps.streamOpened(ctx, "new")
+	h.wait(t, lostWord, "r1=deny")
+	c.waitStatuses(t, 42, "cancelled")
+	if card := c.card(t, 42); !card.AskedAgain {
+		t.Errorf("the card says %+v", card)
+	}
+}
+
+// A task that cannot be read says nothing of its agent: its card waits.
+func TestALostCardWaitsWhileItsTaskCannotBeRead(t *testing.T) {
+	c := lostBench(t)
+	c.msgs = leftCards(t, bash("r1", "ls")).msgs
+	c.ps.getTaskRow = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, errors.New("away") }
+	h := listen(t, c.ps, "new")
+	err := c.ps.SendPermissionVerdict(context.Background(), entity.PermissionVerdict{TaskID: 42, CardID: c.msgs[42][0].ID, RequestID: "r1", Behavior: "allow"})
+	if !errors.Is(err, ErrRequestLost) {
+		t.Errorf("the answer returned %v", err)
+	}
+	h.wait(t)
+	c.waitStatuses(t, 42, "pending")
 }
 
 // A mark made on a server whose marks were taken is as good as the first.
 func TestAMarkAfterTheMarksWereTaken(t *testing.T) {
 	c := lostBench(t)
-	c.ps.checkSoon(42, check{word: refusalCheck})
+	c.ps.checkSoon(42, "one")
 	c.ps.takeChecks()
-	c.ps.keepCheck(42, check{word: refusalCheck}) // nothing to put it back into
-	c.ps.checkSoon(42, check{word: refusalCheck})
+	c.ps.checkSoon(42, "one")
 	if !c.ps.takeCheck(42) {
 		t.Error("the mark was not there")
 	}
@@ -546,7 +560,7 @@ func TestAnotherAgentIsToldNothing(t *testing.T) {
 	c := lostBench(t)
 	namingTasks(c.ps, &fakeSessions{}, map[int64]string{42: "codex-acp"})
 	h := listen(t, c.ps, "one") // Claude Code
-	if c.ps.tellAgent(context.Background(), entity.Task{ID: 42, ChosenAgentID: 42}, []string{"r1"}, lostWord) {
+	if c.ps.tellAgent(context.Background(), entity.Task{ID: 42, ChosenAgentID: 42}, "r1", lostWord) {
 		t.Error("another agent was told")
 	}
 	h.wait(t)
@@ -605,6 +619,48 @@ func TestTheNextServerPassesOverATaskItCannotRead(t *testing.T) {
 	h.wait(t, lostWord, "r1=deny")
 }
 
+// A card its agent did not take goes on waiting, and is told of at its next
+// stream.
+func TestTheNextServerTriesAgainForACardNotTaken(t *testing.T) {
+	c := lostBench(t)
+	c.msgs = leftCards(t, bash("r1", "ls")).msgs
+	c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		return []entity.Task{{ID: 42}}, nil
+	}
+	h := listen(t, c.ps, "new")
+	h.muted.Store(true)
+	c.ps.streamOpened(context.Background(), "new")
+	h.wait(t)
+	c.waitStatuses(t, 42, "pending")
+	h.muted.Store(false)
+	c.ps.streamOpened(context.Background(), "new")
+	h.wait(t, lostWord, "r1=deny")
+	c.waitStatuses(t, 42, "cancelled")
+}
+
+// A card that cannot be written once its agent was told is tried again.
+func TestALostCardThatCannotBeWrittenIsTriedAgain(t *testing.T) {
+	defer func(d time.Duration) { sayAgain = d }(sayAgain)
+	sayAgain = 10 * time.Millisecond
+	c := lostBench(t)
+	var broken atomic.Bool
+	write := c.ps.updateMessageMetadata
+	c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, md any) error {
+		if broken.Load() {
+			return errors.New("database away")
+		}
+		return write(ctx, task, id, md)
+	}
+	h := listen(t, c.ps, "one")
+	c.ask("one", bash("r1", "ls"))
+	broken.Store(true)
+	c.ps.letGo()
+	wantClosed(t, c.ps)
+	h.wait(t, lostWord, "r1=deny")
+	broken.Store(false)
+	c.waitStatuses(t, 42, "cancelled")
+}
+
 // Without cluster mode a card left by a restart is closed by its answer alone.
 func TestAServerAloneLeavesTheCards(t *testing.T) {
 	c := lostBench(t)
@@ -641,7 +697,7 @@ func TestNoNoGoesOutWithoutItsWord(t *testing.T) {
 			}
 		},
 		"a word owed": func(c *cards) {
-			if c.ps.tellAgent(context.Background(), entity.Task{ID: 42}, []string{"r1"}, lostWord) {
+			if c.ps.tellAgent(context.Background(), entity.Task{ID: 42}, "r1", lostWord) {
 				t.Error("the agent was taken for told")
 			}
 		},

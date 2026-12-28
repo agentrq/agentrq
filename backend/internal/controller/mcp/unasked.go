@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -58,7 +59,7 @@ func (ps *WorkspaceServer) refuseUnasked(ctx context.Context, call *permissionCa
 		})
 	} else {
 		// With the task unread, the one its session was last on.
-		ps.checkSoon(cmp.Or(taskID, ps.lastTaskOf(session)), check{word: refusalCheck, session: session})
+		ps.checkSoon(cmp.Or(taskID, ps.lastTaskOf(session)), session)
 	}
 	// One that did not reach the agent is held for its stream.
 	_ = ps.giveAnswer(ctx, call)
@@ -113,33 +114,20 @@ func (ps *WorkspaceServer) lastTaskOf(sessID string) int64 {
 	return ps.sessionGuesses[sessID].taskID
 }
 
-// check is a word the poller owes the agent of a task.
-type check struct {
-	word    string
-	session string // whose request it was, told should the server be let go first
-	// deny are requests nobody holds any more, each owed a no.
-	deny []string
-}
-
-// checkSoon marks a task for the poller to tell its agent of a refusal.
-func (ps *WorkspaceServer) checkSoon(taskID int64, c check) {
+// checkSoon marks a task for the poller to tell its agent of a refusal. The
+// session is whose request it was, told should the server be let go first.
+func (ps *WorkspaceServer) checkSoon(taskID int64, session string) {
 	if taskID == 0 {
 		return // the hourly check comes as ever
 	}
 	ps.checksMu.Lock()
 	defer ps.checksMu.Unlock()
 	if ps.checks == nil {
-		ps.checks, ps.checked = map[int64]check{}, map[int64]time.Time{}
+		ps.checks, ps.checked = map[int64]string{}, map[int64]time.Time{}
 	}
-	have, marked := ps.checks[taskID]
-	// A no for a lost request is not held back: without its word it reads as
-	// a person's.
-	if !marked && len(c.deny) == 0 && time.Since(ps.checked[taskID]) <= refusalEvery {
-		return
+	if time.Since(ps.checked[taskID]) > refusalEvery {
+		ps.checks[taskID] = session
 	}
-	c.deny = append(have.deny, c.deny...)
-	c.word, c.session = cmp.Or(c.word, have.word), cmp.Or(c.session, have.session)
-	ps.checks[taskID] = c
 }
 
 func (ps *WorkspaceServer) dropCheck(taskID int64) {
@@ -160,17 +148,8 @@ func (ps *WorkspaceServer) takeCheck(taskID int64) bool {
 	return true
 }
 
-// keepCheck puts back a mark nobody could be told of.
-func (ps *WorkspaceServer) keepCheck(taskID int64, c check) {
-	ps.checksMu.Lock()
-	defer ps.checksMu.Unlock()
-	if _, marked := ps.checks[taskID]; !marked && ps.checks != nil {
-		ps.checks[taskID] = c
-	}
-}
-
 // takeChecks takes every mark.
-func (ps *WorkspaceServer) takeChecks() map[int64]check {
+func (ps *WorkspaceServer) takeChecks() map[int64]string {
 	ps.checksMu.Lock()
 	defer ps.checksMu.Unlock()
 	taken := ps.checks
@@ -191,18 +170,14 @@ func stillWanted(ctx context.Context) bool {
 // read and while it is still an agent's to work on.
 func (ps *WorkspaceServer) sendRefusalChecks(ctx context.Context) {
 	ps.checksMu.Lock()
-	marked := maps.Clone(ps.checks)
+	marked := slices.Collect(maps.Keys(ps.checks))
 	ps.checksMu.Unlock()
-	for id, c := range marked {
+	for _, id := range marked {
 		t, err := ps.taskRow(ctx, id)
 		switch {
 		case err != nil && !errors.Is(err, entity.ErrNotFound) || !ps.IsAgentConnected():
 		case err != nil || t.Status != "ongoing" || t.Assignee != "agent":
 			ps.dropCheck(id)
-		case len(c.deny) > 0:
-			if ps.takeCheck(id) && !ps.tellAgent(ctx, t, c.deny, c.word) {
-				ps.keepCheck(id, c)
-			}
 		default:
 			// The mark is taken only as the word is queued for the task's
 			// agent: a Stop made until then drops it, and with no agent there
@@ -210,7 +185,7 @@ func (ps *WorkspaceServer) sendRefusalChecks(ctx context.Context) {
 			// looks cut: one that ended while the database was away could not
 			// be marked so.
 			wanted := sync.OnceValue(func() bool { return ps.takeCheck(id) })
-			ps.SendChannelNotification(context.WithValue(ctx, wantedKey{}, wanted), id, c.word)
+			ps.SendChannelNotification(context.WithValue(ctx, wantedKey{}, wanted), id, refusalCheck)
 		}
 	}
 }
