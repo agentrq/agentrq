@@ -212,7 +212,17 @@ func (r *Registry) sendEnding(machineID int64, f wire.Frame) error {
 	if !ok {
 		return ErrNotConnected
 	}
+	if g, ok := c.(interface{ sendEnding(wire.Frame) error }); ok {
+		return g.sendEnding(f)
+	}
 	return c.Send(f)
+}
+
+// isHeld is whether the machine's connection here is held.
+func (r *Registry) isHeld(machineID int64) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.held[machineID]
 }
 
 // Recheck has a machine's daemon answer now, so that a held one just let in is
@@ -259,6 +269,8 @@ func (r *Registry) Drop(machineID int64) bool {
 	if ok {
 		delete(r.conns, machineID)
 		delete(r.caps, machineID)
+		delete(r.held, machineID)
+		delete(r.users, machineID)
 	}
 	r.mu.Unlock()
 

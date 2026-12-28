@@ -113,6 +113,10 @@ type Session struct {
 	closeOnce sync.Once
 	tokenSent atomic.Bool
 	held      atomic.Bool
+
+	// checked is when maySend last found the machine one to send to.
+	checking sync.Mutex
+	checked  time.Time
 }
 
 // Held is a connection nothing is sent to, and whose daemon is not listened to,
@@ -148,7 +152,8 @@ func (s *Session) MarkTokenSent() { s.tokenSent.Store(true) }
 // Any connection it displaces is closed **after** the registry lock is
 // released, which is why Add hands it back rather than closing it itself.
 func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identity, c Conn) (*Session, error) {
-	s := &Session{Identity: id, conn: c, registry: r, auth: auth}
+	s := &Session{Identity: id, registry: r, auth: auth}
+	s.conn = &gated{Conn: c, session: s}
 
 	// Asked before it is registered: a held connection is never one to send to.
 	holds := r.Holds(id.UserID)
@@ -157,14 +162,17 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 		return nil, fmt.Errorf("machine: record connection: %w", err)
 	}
 	s.held.Store(held)
+	if !held {
+		s.checked = time.Now()
+	}
 
-	if displaced := r.add(id.MachineID, id.UserID, c, held, holds); displaced != nil {
+	if displaced := r.add(id.MachineID, id.UserID, s.conn, held, holds); displaced != nil {
 		// The daemon reconnected while we still held a socket we thought was
 		// live. The old one is almost always a dead TCP connection nobody has
 		// noticed; closing it here is what stops it lingering.
 		_ = displaced.Close()
 		if err := auth.Contest(ctx, id.MachineID); err != nil {
-			r.Remove(id.MachineID, c)
+			r.Remove(id.MachineID, s.conn)
 			return nil, fmt.Errorf("machine: record connection: %w", err)
 		}
 	}
@@ -172,7 +180,7 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 	if err := auth.Touch(ctx, id.MachineID, time.Now(), r.InstanceID()); err != nil {
 		// Registered but unrecorded: another instance would not find us. Undo
 		// rather than serve a machine nothing can route to.
-		r.Remove(id.MachineID, c)
+		r.Remove(id.MachineID, s.conn)
 		return nil, fmt.Errorf("machine: record connection: %w", err)
 	}
 	return s, nil
