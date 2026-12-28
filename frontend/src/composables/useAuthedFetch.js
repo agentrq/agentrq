@@ -32,6 +32,27 @@
 import { ANOTHER_ACCOUNT, refusal, refusalOf, renewedForThisPage } from '../utils/pageAccount';
 import { lastShown, stillTheirs } from '../utils/personState';
 
+// One lock for every tab, so no renewal answers after a switch of account that
+// went out later and puts the old one back.
+const SESSION_LOCK = 'agentrq:session'
+/** How long another tab's hung renewal is waited for. */
+export const LOCK_WAIT_MS = 10000
+
+async function inTurn(locks, run) {
+  if (!locks) return run()
+  let ran = false
+  try {
+    return await locks.request(SESSION_LOCK, { signal: AbortSignal.timeout(LOCK_WAIT_MS) }, () => {
+      ran = true
+      return run()
+    })
+  } catch (err) {
+    // Not granted: a page that may not use them, or one waited too long for.
+    if (ran) throw err
+    return run()
+  }
+}
+
 const unavailable = () => new Response(
   JSON.stringify({ error: { message: 'the session could not be renewed, try again shortly', code: 503 } }),
   { status: 503, headers: { 'Content-Type': 'application/json' } },
@@ -42,8 +63,9 @@ const unavailable = () => new Response(
  * @param {typeof fetch} deps.fetchImpl
  * @param {string} deps.refreshUrl  the endpoint that swaps a refresh cookie for a session
  * @param {() => void} [deps.onSessionEnded]  the server refused to renew it
+ * @param {LockManager} [deps.locks]  the browser's, where it has one
  */
-export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () => {} }) {
+export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () => {}, locks = globalThis.navigator?.locks }) {
   /** The refresh in progress, shared by everyone who hit a 401 at once. */
   let inFlight = null;
   /** How many refreshes have ended, and what the last one answered. */
@@ -52,7 +74,7 @@ export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () =
 
   function refreshOnce(after) {
     if (!inFlight) {
-      const post = () => fetchImpl(refreshUrl, { method: 'POST' })
+      const post = () => inTurn(locks, () => fetchImpl(refreshUrl, { method: 'POST' }))
       inFlight = (after ? after.then(post) : post())
         .then((res) => {
           // Refused, not failed: the server has ended the session.
@@ -88,6 +110,8 @@ export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () =
 
     // Refreshing the refresh call would be a loop with extra steps.
     if (input === refreshUrl) return res;
+    // Renewing for it did not help the first time.
+    if (elsewhere && refusal.value) return res;
 
     const refreshed = ended === endedBefore ? await refreshOnce() : answer;
     // Not renewed, as the account is no longer the person's to work on.
@@ -119,7 +143,7 @@ export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () =
    */
   authedFetch.switching = async (change) => {
     while (inFlight) await inFlight;
-    const changed = change();
+    const changed = inTurn(locks, change);
     const renewed = refreshOnce(changed.then(() => {}, () => {}));
     try {
       return await changed;

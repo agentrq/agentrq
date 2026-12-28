@@ -98,12 +98,17 @@ export class FakeLocks {
     if (!req) return
     this.held.set(name, req)
     // Granted in a task of its own: an abort after the grant changes nothing.
-    queueMicrotask(() => Promise.resolve(req.cb({ name })).then((value) => {
-      if (this.held.get(name) === req) {
-        this.held.delete(name)
-        this.pump(name)
-      }
+    const free = () => {
+      if (this.held.get(name) !== req) return
+      this.held.delete(name)
+      this.pump(name)
+    }
+    queueMicrotask(() => new Promise((resolve) => resolve(req.cb({ name }))).then((value) => {
+      free()
       req.resolve(value)
+    }, (err) => {
+      free()
+      req.reject(err)
     }))
   }
 

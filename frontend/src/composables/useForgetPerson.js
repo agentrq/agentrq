@@ -14,7 +14,7 @@
 
 import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from '../utils/personCaches'
 import { finishPushDrop, pushDropMarked } from '../utils/pushDrop'
-import { ACCOUNT_KEY, ANOTHER_ACCOUNT, pageAccount, refusal } from '../utils/pageAccount'
+import { ACCOUNT_KEY, ANOTHER_ACCOUNT, pageAccount, refusal, startPageAccount } from '../utils/pageAccount'
 import { browserOwner, forgetPersonState, lastShown, OWNER_KEY } from '../utils/personState'
 import { forgetInParts } from '../shellParts'
 import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
@@ -223,6 +223,7 @@ export async function noteSignedIn(user, { env = defaultEnv(), onOtherPerson } =
   const person = String(user?.cacheKey || user?.id || '')
   if (!person) return
   const account = user.accountId ?? ''
+  if (tabPerson === null) startPageAccount(account)
   // A tab left showing another account writes nothing over what the browser has now.
   if (refusal.value && browserOwner(env.storage) === person) return
   const shown = tabPerson
@@ -258,6 +259,9 @@ export async function noteSignedIn(user, { env = defaultEnv(), onOtherPerson } =
   if (await pushDropMarked(env.caches)) dropPushSubscription(env)
   // Another tab signed them out, or somebody else in, while this one was at it.
   if (owner === person && browserOwner(env.storage) !== person) return
+  // Or switched account: the name it wrote stays.
+  const now = attempt(() => env.storage.getItem(ACCOUNT_KEY)) ?? ''
+  if (owner === person && (refusal.value || (now !== last && now !== account))) return
   // Each on its own: a full storage may take one. A name in place of another
   // always fits, as ids are of one length.
   for (const key of [OWNER_KEY, SIGNED_IN_KEY]) attempt(() => env.storage.setItem(key, person))
@@ -304,8 +308,11 @@ export function watchOtherTabs(leave, { win = globalThis.window, env } = {}) {
     const mine = tabPerson
     // Switched to another account there: this tab keeps what it shows, and
     // says so before the server refuses it.
-    if (event.key === ACCOUNT_KEY && mine && (event.newValue ?? '') !== pageAccount()
-      && attempt(() => (env ?? defaultEnv()).storage.getItem(SIGNED_IN_KEY)) === mine) refusal.value = ANOTHER_ACCOUNT
+    // Switched back there, this tab is answered again.
+    if (event.key === ACCOUNT_KEY && mine && attempt(() => (env ?? defaultEnv()).storage.getItem(SIGNED_IN_KEY)) === mine) {
+      if ((event.newValue ?? '') !== pageAccount()) refusal.value = ANOTHER_ACCOUNT
+      else if (refusal.value === ANOTHER_ACCOUNT) refusal.value = ''
+    }
     // All of it was cleared, by hand: no name there says nothing of a sign-out.
     if (event.key === null && mine) lastShown.ownerKept = false
     if (event.key !== SIGNED_IN_KEY || !mine || event.newValue === mine) return
