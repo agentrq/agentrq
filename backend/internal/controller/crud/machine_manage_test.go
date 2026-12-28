@@ -451,3 +451,28 @@ type pinged struct{ pings int }
 func (p *pinged) Send(wire.Frame) error { return nil }
 func (p *pinged) Close() error          { return nil }
 func (p *pinged) Ping()                 { p.pings++ }
+
+// An agentrqd connected here that cannot keep a new token will be asked about.
+func TestMachineViewOfAnOlderDaemonHere(t *testing.T) {
+	env := newTestController(t)
+	c := env.controller.(*controller)
+	now := time.Now()
+	m := model.Machine{ID: 9, InstanceID: "a", LastSeenAt: &now}
+	will := func() bool { return c.machineView(m, now, 0, 0).WillNeedConfirmation }
+	if will() {
+		t.Error("with no connections to ask")
+	}
+	conn := &pinged{}
+	c.machines = machinerules.NewRegistry("a")
+	if will() {
+		t.Error("connected to another server")
+	}
+	c.machines.Add(9, conn)
+	if !will() {
+		t.Error("an older agentrqd is said to renew by itself")
+	}
+	c.machines.SetCapabilities(9, conn, []string{wire.CapabilityRenewToken})
+	if will() {
+		t.Error("one that can keep a token")
+	}
+}

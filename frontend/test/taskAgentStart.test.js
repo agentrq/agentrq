@@ -107,6 +107,8 @@ describe('startTaskAgent', () => {
     expect(await start(WS, 'claude-acp')).toEqual({ state: 'ask', reason: 'Pick a machine to start Claude Agent on.' })
     api.fetchMachines.mockResolvedValue(null)
     expect((await start(WS, 'claude-acp')).state).toBe('ask')
+    api.fetchMachines.mockResolvedValue({ machines: [{ ...online('m1'), needsConfirmation: true }] })
+    expect(await start(WS, 'claude-acp')).toEqual({ state: 'ask', reason: 'Confirm your machine on its page, then start Claude Agent.' })
 
     api.fetchMachines.mockResolvedValue({ machines: [online('m1')] })
     api.launchAgent.mockRejectedValue(new Error('set this workspace\'s working directory before launching an agent'))

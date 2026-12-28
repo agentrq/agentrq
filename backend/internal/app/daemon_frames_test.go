@@ -17,8 +17,10 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/controller/terminaltext"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -1306,5 +1308,48 @@ func TestReconcileWaitsForTheNumber(t *testing.T) {
 	reconcile(t.Context(), rec, machine.Identity{MachineID: 11, UserID: 5}, true, nil, nil, again, []uint64{2})
 	if len(rec.reconciled) != 0 {
 		t.Errorf("reconciled %+v", rec.reconciled)
+	}
+}
+
+// askingRepo is one running agent on one machine.
+type askingRepo struct{ base.Repository }
+
+func (askingRepo) GetSession(context.Context, int64, int64) (model.Session, error) {
+	return model.Session{ID: 1, UserID: 5, MachineID: 11, WorkspaceID: 7, Status: "running", Asking: true}, nil
+}
+
+func (askingRepo) GetMachine(context.Context, int64, int64) (model.Machine, error) {
+	return model.Machine{ID: 11, UserID: 5, Enabled: true}, nil
+}
+
+// A held machine clears a kept question only of a session whose end is
+// believed.
+func TestAHeldMachineKeepsAQuestionItIsNotBelievedAbout(t *testing.T) {
+	rec := &recordedState{err: entity.ErrNotFound}
+	s, err := machine.NewSession(t.Context(), machine.NewRegistry("pod-a"), quietAuth{held: true}, machine.Identity{MachineID: 11, UserID: 5}, &renewConn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := terminaltext.New(terminaltext.Params{Repo: askingRepo{}})
+	t.Cleanup(texts.Close)
+	texts.Asking(t.Context(), 5, 11, 1, "Go on?")
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, func(string, eventbus.Event) {}, nil, texts)
+	end := func() string {
+		t.Helper()
+		f, err := wire.ControlFrame(wire.Control{Op: wire.OpSessionState, Body: []byte(`{"sessionId":1,"state":"exited"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handle(t.Context(), s, f); err != nil {
+			t.Fatal(err)
+		}
+		return texts.OfWorkspace(t.Context(), 5, 5, 7, 0).Question
+	}
+	if got := end(); got != "Go on?" {
+		t.Errorf("not believed, and the question is %q", got)
+	}
+	rec.err = nil
+	if got := end(); got != "" {
+		t.Errorf("believed, and the question is still %q", got)
 	}
 }

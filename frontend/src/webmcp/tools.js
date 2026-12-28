@@ -45,14 +45,6 @@ const MACHINE_ID = str('The machine ID (base62), as it appears in the URL.')
 // What the machines pages show in red next to an old version.
 const DAEMON_VERSION_NOTE = ` An agentrqd older than ${MIN_FORK_VERSION} should be updated to use new features such as workspace forks.`
 
-/**
- * Build a WebMCP tool descriptor.
- *
- * `readOnly` and `destructive` become the annotations an agent uses to decide
- * what it may do unattended. They are set from the operation itself rather than
- * left to each entry to remember: a tool that only reads is annotated as such,
- * and anything that removes data says so.
- */
 // The person's network address is for their own page, not for an agent.
 const withoutAddress = ({ connectedFrom: _, ...machine }) => machine
 const withoutAddresses = (res) => ({
@@ -61,6 +53,14 @@ const withoutAddresses = (res) => ({
   ...(res?.machines && { machines: res.machines.map(withoutAddress) }),
 })
 
+/**
+ * Build a WebMCP tool descriptor.
+ *
+ * `readOnly` and `destructive` become the annotations an agent uses to decide
+ * what it may do unattended. They are set from the operation itself rather than
+ * left to each entry to remember: a tool that only reads is annotated as such,
+ * and anything that removes data says so.
+ */
 function tool({ name, description, properties = {}, required = [], readOnly = false, destructive = false, screen, run }) {
   return {
     name,

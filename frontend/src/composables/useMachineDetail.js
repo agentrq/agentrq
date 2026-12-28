@@ -145,6 +145,8 @@ export function useMachineDetail(deps = {}) {
       // without its session count or metrics, and taking it whole would blank
       // both every time somebody renamed a box.
       machine.value = { ...machine.value, ...(updated?.machine ?? {}) }
+      // A read under way was sent before this, and would put the old back.
+      reads.changed()
       return true
     } catch (e) {
       error.value = e?.message || failure
@@ -168,6 +170,7 @@ export function useMachineDetail(deps = {}) {
     let taken = true
     try {
       await api.confirmMachine(machineId, machine.value.connectedFrom)
+      reads.changed()
     } catch (e) {
       error.value = e?.message || 'Failed to confirm this machine'
       taken = false

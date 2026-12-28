@@ -11,6 +11,11 @@ import {
   REMOTE_CONTROL_MIN_VERSION,
 } from '../src/composables/useMachineDetail.js'
 
+vi.mock('../src/api', async (importOriginal) => ({
+  ...(await importOriginal()),
+  confirmMachine: () => Promise.resolve(),
+}))
+
 const MACHINE = { id: 'm1', name: 'rpi', enabled: true, sessions: 1, metrics: { cpuPercent: 4 } }
 const SESSIONS = [
   { id: 's1', machineId: 'm1', kind: 'claude-code', status: 'running' },
@@ -434,6 +439,30 @@ describe('defaults', () => {
     const d = useMachineDetail({ machineId: 'm1' })
     await d.load()
     expect(d.error.value).not.toBe('')
+  })
+})
+
+describe('a read overtaken by a change', () => {
+  // Sent before the change, it holds what the server had then.
+  it.each([
+    ['a rename', (d) => d.rename('renamed'), { name: 'renamed' }],
+    ['a confirmation', (d) => d.confirm(), { needsConfirmation: false }],
+  ])('is read again after %s', async (_, change, after) => {
+    const held = { ...MACHINE, needsConfirmation: true }
+    let answer
+    const { deps, d } = harness()
+    deps.getMachine.mockResolvedValueOnce({ machine: held })
+    await d.load()
+    deps.getMachine
+      .mockImplementationOnce(() => new Promise((r) => (answer = r)))
+      .mockResolvedValue({ machine: { ...held, ...after } })
+    d.handleEvent({ type: 'machine.updated', payload: { id: MACHINE.id } })
+    await vi.waitFor(() => expect(answer).toBeDefined())
+    await change(d)
+    answer({ machine: held })
+    await vi.waitFor(() => expect(d.machine.value).toMatchObject(after))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(d.machine.value).toMatchObject(after)
   })
 })
 
