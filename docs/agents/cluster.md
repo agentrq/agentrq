@@ -168,7 +168,8 @@ serves, and the signed calls it accepts.
     request in flight at the fence may have made one, refuses a public request the proxy
     stamped with an account, and answers every internal route but ping,
     members, the Slack lookup and release, with `503`
-    `{"error":"cluster_fenced"}`. **New owner-only work, an event consumer
+    `{"error":"cluster_fenced"}`. The proxy matches that body byte for byte:
+    say anything more in a header. **New owner-only work, an event consumer
     included, must check `clusteraccounts.Controller.Fenced`, and whatever a release
     forgets per account, a fence must forget too.**
 - **A Slack request runs on its account's owner only, and no instance

@@ -86,11 +86,11 @@ func newPeer(send func([]byte) error, h rpcHandler) *peer {
 // call sends a request and waits for its answer. Giving up through ctx tells
 // the agent with $/cancel_request and returns ctx's error.
 func (p *peer) call(ctx context.Context, method string, params, result any) error {
-	return p.callAs(ctx, method, params, result, func(json.RawMessage) {})
+	return p.callAs(ctx, method, params, result, func(json.RawMessage) {}, func() {})
 }
 
 // callAs is call, telling as the request's id before it is sent.
-func (p *peer) callAs(ctx context.Context, method string, params, result any, as func(id json.RawMessage)) error {
+func (p *peer) callAs(ctx context.Context, method string, params, result any, as func(id json.RawMessage), sent func()) error {
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
@@ -118,6 +118,7 @@ func (p *peer) callAs(ctx context.Context, method string, params, result any, as
 		p.forget(id)
 		return err
 	}
+	sent()
 	return p.await(ctx, id, ch, result)
 }
 
@@ -258,8 +259,10 @@ func (p *peer) serve(msg rpcMessage) {
 
 // standing is a result that stands only for now: a connection back from a drop
 // sends what now says instead, and had is called once the agent's side has it,
-// or left when the agent withdrew its request first.
+// or left when the agent withdrew its request first. shut is whether result may
+// not go out even now, so that now is asked for the first send too.
 type standing struct {
+	shut   func() bool
 	result any
 	now    func(context.Context) any
 	had    func()
@@ -268,6 +271,9 @@ type standing struct {
 
 func (p *peer) reply(id json.RawMessage, result any, rerr *rpcError) {
 	s, ok := result.(standing)
+	if ok && rerr == nil && s.shut != nil && s.shut() {
+		s.result = s.now(context.Background())
+	}
 	if !ok || rerr != nil || p.sendAnswer == nil {
 		if ok {
 			result = s.result

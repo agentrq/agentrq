@@ -7,3 +7,10 @@ package base
 type err string
 
 func (e err) Error() string { return string(e) }
+
+// errTaskTouched rolls back BlockUntouchedTask.
+const errTaskTouched err = "the task is not to be blocked"
+
+// ResumeIfBlocked, named among UpdateTask's columns, puts a task of the
+// agent's that is blocked back to ongoing.
+const ResumeIfBlocked = "ResumeIfBlocked"

@@ -118,6 +118,9 @@ type ViewerHandler struct {
 	// KeptOut closes its channel once a person with a terminal open may no
 	// longer be here, which closes the terminal. Optional too.
 	KeptOut func(ctx context.Context, personID int64) <-chan struct{}
+	// Shut is also, closed too once the account whose session it is closes.
+	// Optional too.
+	Shut func(ctx context.Context, accountID int64, also <-chan struct{}) <-chan struct{}
 }
 
 // ServeHTTP attaches a browser to a session.
@@ -151,6 +154,18 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Msg("[viewer] attach for a machine this instance does not hold")
 		http.Error(w, "that machine is connected to another server instance", http.StatusConflict)
 		return
+	}
+
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	// Asked again before anything is attached: the lookup may have taken long.
+	if h.Shut != nil {
+		select {
+		case <-h.Shut(ctx, at.AccountID, nil):
+			http.Error(w, "the account is closed", http.StatusForbidden)
+			return
+		default:
+		}
 	}
 
 	ws, err := upgrader.Upgrade(w, r, nil)
@@ -211,11 +226,12 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	done := make(chan struct{})
 	defer close(done)
-	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
-	defer cancel()
 	var keptOut <-chan struct{}
 	if h.KeptOut != nil {
 		keptOut = h.KeptOut(ctx, at.PersonID)
+	}
+	if h.Shut != nil {
+		keptOut = h.Shut(ctx, at.AccountID, keptOut)
 	}
 	if at.Watch != nil {
 		keptOut = at.Watch(ctx, keptOut)

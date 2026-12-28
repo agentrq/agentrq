@@ -526,6 +526,9 @@ type (
 		// to have it. Positive, so that the rows of an older server, which
 		// does not know the column, wait for nobody.
 		WaitsForAgent bool `gorm:"not null;default:false"`
+		// NotDelivered is set on a message that waited for the agent when the
+		// person pressed Stop, until they send it or the agent reads it.
+		NotDelivered bool `gorm:"not null;default:false"`
 	}
 
 	// Telemetry record for user and workspace actions
@@ -780,6 +783,11 @@ type (
 		// Asking is the agent's question waiting on its terminal for a person,
 		// as its daemon last said.
 		Asking bool `gorm:"default:false"`
+		// QuietSince is since when the daemon's heartbeat has said the turn on
+		// screen shows no sign of life; nil while it does.
+		QuietSince *time.Time
+		// HeardAt is when a heartbeat last said anything of this session.
+		HeardAt *time.Time
 		// What the daemon's heartbeat last said of the terminal: when it last
 		// printed, and whether a usage-limit notice is on it, until when.
 		LastOutputAt  *time.Time
@@ -814,6 +822,9 @@ type (
 		LastOutputAt  time.Time
 		UsageLimited  bool
 		UsageResetsAt *time.Time
+		Quiet         bool
+		At            time.Time // when the server heard it
+		Anew          bool      // a quiet turn is counted from At
 	}
 
 	// User represents a human user
@@ -1181,6 +1192,9 @@ const (
 	// A native ACP v1 turn taken over from another server or connection while
 	// it ran; emitted by the backend.
 	ActionIDACPV1TurnTakeOver
+	// A message a Stop left undelivered, sent by the person; emitted by the
+	// backend.
+	ActionIDMessageSendHeld
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

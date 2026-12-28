@@ -48,7 +48,8 @@ var (
 	// with, the root token the admin pages are signed in with, which of the
 	// regions this server is in, which differs where the list is the same,
 	// and the MCP servers' host, which the proxy in front is set up with too
-	// and hands every instance in env vars.
+	// and hands every instance in env vars. secretsEncryptionOtherKey is no
+	// setting any more, and is kept out all the same.
 	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "secretsEncryptionKey", "secretsEncryptionOtherKey"}, "mcp": {"host"}, "regions": {"current", "home"}}
 )
 
@@ -97,8 +98,8 @@ type (
 		Base config.Service
 		// Key encrypts the rows: auth.secretsEncryptionKey, 32 bytes.
 		Key string
-		// OtherKey, when set, opens the rows Key does not:
-		// auth.secretsEncryptionOtherKey, while the key changes.
+		// OtherKey, when set, opens the rows Key does not, while the key
+		// changes.
 		OtherKey string
 		// Check refuses a config the server could not start with.
 		Check func(config.Service) error
@@ -175,7 +176,7 @@ func New(p Params) (Controller, error) {
 		return nil, fmt.Errorf("auth.secretsEncryptionKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
 	if p.OtherKey != "" && len(p.OtherKey) != 32 {
-		return nil, fmt.Errorf("auth.secretsEncryptionOtherKey: what it opens was encrypted with a key of 32 bytes, not %d", len(p.OtherKey))
+		return nil, fmt.Errorf("the other encryption key: what it opens was encrypted with a key of 32 bytes, not %d", len(p.OtherKey))
 	}
 	return &controller{other: p.OtherKey, db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: maps.Clone(p.AddOns), adopts: p.Adopts, checkAddOn: p.CheckAddOn, licensed: p.ServerLicensed, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
@@ -841,9 +842,9 @@ func (c *controller) decrypt(rows []model.AppConfiguration) (map[string][]byte, 
 		if err != nil {
 			tried := "auth.secretsEncryptionKey"
 			if c.other != "" {
-				tried += " or auth.secretsEncryptionOtherKey"
+				tried += " or the second key"
 			}
-			return nil, fmt.Errorf("config %s: cannot decrypt it with %s: %w: it was encrypted with another key. If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back, or empty it if there was none. If a backup from before a key change was restored, keep the new key, set AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY to the backup's key, start the server and run agentrq rekey", r.ConfigKey, tried, err)
+			return nil, fmt.Errorf("config %s: cannot decrypt it with %s: %w: it was encrypted with another key. If AGENTRQ_SECRETS_ENCRYPTION_KEY was changed by mistake, put the earlier value back, or empty it if there was none. If the key is being changed, or a backup from before a change was restored, keep the new key, put a comma and the old or the backup's key after it, start the server and run agentrq rekey", r.ConfigKey, tried, err)
 		}
 		block, err := decodeObject([]byte(plain))
 		if err != nil {

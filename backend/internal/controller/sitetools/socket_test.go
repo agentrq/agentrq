@@ -2003,3 +2003,139 @@ func TestConnectRefusedWhileTheStoreFails(t *testing.T) {
 		t.Fatalf("got %v, %v", res, err)
 	}
 }
+
+// A closed account's browser is neither connected nor stored, and it is the
+// account's closing that counts, not the person's.
+func TestConnectRefusedForAClosedAccount(t *testing.T) {
+	const person, account int64 = 9, testUser
+	as := func(h *Handler) {
+		h.Auth = func(*http.Request) (int64, int64, error) { return person, account, nil }
+	}
+	store := newMemStore()
+	r := newRig(t, store, as, func(h *Handler) { h.Closed = func(id int64) bool { return id == account } })
+	res, err := http.Get("http" + strings.TrimPrefix(r.url, "ws") + "/?browser=b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden || r.hub.Online(account, "b1") {
+		t.Errorf("status = %d, online %v", res.StatusCode, r.hub.Online(account, "b1"))
+	}
+
+	// One open as it closes is ended.
+	shut := make(chan struct{})
+	r = newRig(t, newMemStore(), as, func(h *Handler) {
+		h.Shut = func(_ context.Context, id int64, also <-chan struct{}) <-chan struct{} {
+			if id != account {
+				t.Errorf("the closing watched is of %d", id)
+			}
+			return shut
+		}
+	})
+	ws, _, err := websocket.DefaultDialer.Dial(r.url+"/?browser=b1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	close(shut)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for err == nil {
+		_, _, err = ws.ReadMessage()
+	}
+	if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+		t.Error("the socket stayed open")
+	}
+}
+
+// closingStore closes the account while the connection is stored.
+type closingStore struct {
+	*memStore
+	shut chan struct{}
+}
+
+func (s closingStore) Connect(ctx context.Context, userID int64, browser string) (Browser, error) {
+	close(s.shut)
+	return s.memStore.Connect(ctx, userID, browser)
+}
+
+// A browser whose account closes as it connects is neither admitted nor sent
+// what it shares.
+func TestConnectRefusedForAnAccountThatClosedMeanwhile(t *testing.T) {
+	mem := newMemStore()
+	store := closingStore{mem, make(chan struct{})}
+	r := newRig(t, mem, func(h *Handler) {
+		h.Store = store
+		h.Shut = func(context.Context, int64, <-chan struct{}) <-chan struct{} { return store.shut }
+	})
+	ws, res, err := websocket.DefaultDialer.Dial(r.url+"/?ticket=good&browser=b1", nil)
+	if err == nil {
+		ws.Close()
+		t.Fatal("the socket opened")
+	}
+	if res == nil || res.StatusCode != http.StatusForbidden || r.hub.Online(testUser, "b1") {
+		t.Errorf("answered %v, online %v", res, r.hub.Online(testUser, "b1"))
+	}
+}
+
+// stuckStore keeps a share being saved until its caller gives up.
+type stuckStore struct {
+	*memStore
+	stuck          *atomic.Bool
+	entered, ended chan error
+}
+
+func (s stuckStore) Upsert(ctx context.Context, share Share, connectionID int64, made bool) (int64, bool, error) {
+	if !s.stuck.Load() {
+		return s.memStore.Upsert(ctx, share, connectionID, made)
+	}
+	s.entered <- nil
+	<-ctx.Done()
+	s.ended <- ctx.Err()
+	return 0, false, ctx.Err()
+}
+
+// An account closing ends a share being saved in the background, rather than
+// waiting it out.
+func TestAClosingAccountCancelsWhatASocketHasUnderWay(t *testing.T) {
+	const origin = "https://site.example.com"
+	mem := newMemStore()
+	// Shared before, so it waits to be asked about rather than being refused.
+	mem.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1"}
+	mem.holders[origin+" b1"] = true
+	store := stuckStore{mem, new(atomic.Bool), make(chan error, 8), make(chan error, 8)}
+	var down atomic.Bool
+	down.Store(true)
+	shut := make(chan struct{})
+	r := newRig(t, mem, func(h *Handler) {
+		h.Store = store
+		h.RecheckPeriod = 10 * time.Millisecond
+		h.Shut = func(context.Context, int64, <-chan struct{}) <-chan struct{} { return shut }
+		h.MayShare = func(context.Context, *http.Request, int64, int64) error {
+			if down.Load() {
+				return authz.ErrUnavailable
+			}
+			return nil
+		}
+	})
+	ws, _ := r.dial(t)
+	if err := ws.WriteJSON(announce(origin, wsID, Tool{Name: "t", Description: "d"})); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // it is left unanswered
+	store.stuck.Store(true)
+	down.Store(false)
+	select {
+	case <-store.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the share was not asked about again")
+	}
+	close(shut)
+	select {
+	case err := <-store.ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("ended by %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the save went on after the account closed")
+	}
+}

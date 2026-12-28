@@ -82,7 +82,7 @@ func (c *cards) said(task int64) string {
 	return strings.Join(all, "\n")
 }
 
-func (l *fakeLink) delivered() []string {
+func (l *fakeLink) handedTasks() []string {
 	tasks, _, _ := l.recorded()
 	return tasks
 }
@@ -153,14 +153,14 @@ func TestARequestMadeWhileTheDatabaseIsAwayIsRefused(t *testing.T) {
 			c.ask(a.session, a.p)
 			wantSent(t, link, a.p.RequestID+"=deny")
 			c.ps.sendRefusalChecks(ctx)
-			if got := link.delivered(); len(got) != 0 || c.marked() != 1 {
+			if got := link.handedTasks(); len(got) != 0 || c.marked() != 1 {
 				t.Fatalf("while away: told %q, %d marks", got, c.marked())
 			}
 
 			away.Store(false)
 			c.ps.sendRefusalChecks(ctx)
 			c.ps.sendRefusalChecks(ctx)
-			if got := link.delivered(); len(got) != 1 || !strings.Contains(got[0], refusalCheck) {
+			if got := link.handedTasks(); len(got) != 1 || !strings.Contains(got[0], refusalCheck) {
 				t.Fatalf("told %q", got)
 			}
 			if c.asked(42) != 0 || c.marked() != 0 {
@@ -186,7 +186,7 @@ func TestATaskIsToldOfARefusalOnceInAWhile(t *testing.T) {
 		c.ask("one", bash(id, "ls"))
 		c.ps.sendRefusalChecks(ctx)
 	}
-	if got := link.delivered(); len(got) != 1 {
+	if got := link.handedTasks(); len(got) != 1 {
 		t.Errorf("told %q", got)
 	}
 	wantSent(t, link, "1=deny", "2=deny")
@@ -299,7 +299,7 @@ func TestWhoHearsOfARefusal(t *testing.T) {
 			away.Store(false)
 			meanwhile(c)
 			c.ps.sendRefusalChecks(context.Background())
-			if got := link.delivered(); len(got) != 0 || c.marked() != 0 {
+			if got := link.handedTasks(); len(got) != 0 || c.marked() != 0 {
 				t.Errorf("told %q, %d marks", got, c.marked())
 			}
 		})
@@ -327,7 +327,7 @@ func TestThePollerTellsOfARefusal(t *testing.T) {
 	c.ps.lastUpdateCheckAt = time.Now()
 	c.ps.checkSoon(42)
 	c.ps.pollOnce(countsNothing{})
-	if got := link.delivered(); len(got) != 1 || !strings.Contains(got[0], refusalCheck) {
+	if got := link.handedTasks(); len(got) != 1 || !strings.Contains(got[0], refusalCheck) {
 		t.Errorf("told %q", got)
 	}
 }
@@ -511,7 +511,7 @@ func TestWhenTheWordOfARefusalIsQueued(t *testing.T) {
 		c := bench(t)
 		link := attachLink(c.ps, "one")
 		stopAsItIsSent(c)
-		if got := link.delivered(); len(got) != 0 {
+		if got := link.handedTasks(); len(got) != 0 {
 			t.Errorf("told %q", got)
 		}
 	})
@@ -543,7 +543,7 @@ func TestWhenTheWordOfARefusalIsQueued(t *testing.T) {
 		link := attachLink(c.ps, "one")
 		c.ps.sendRefusalChecks(ctx)
 		c.ps.sendRefusalChecks(ctx)
-		if got := link.delivered(); len(got) != 1 || c.marked() != 0 {
+		if got := link.handedTasks(); len(got) != 1 || c.marked() != 0 {
 			t.Errorf("told %q, %d marks", got, c.marked())
 		}
 	})

@@ -354,3 +354,19 @@ func TestAMissingSessionIsAskedAbout(t *testing.T) {
 		}
 	}
 }
+
+// Nobody opens a terminal of a closed account, and nothing is read for it, by
+// a ticket made while it was open either.
+func TestLookupRefusesAClosedAccount(t *testing.T) {
+	const personID, accountID int64 = 9, 3
+	tokens := newTestTokenService(t)
+	ticket, err := tokens.CreateTerminalTicket(monoflake.ID(personID).String(), monoflake.ID(accountID).String(), "500")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := mock_repository.NewMockRepository(gomock.NewController(t))
+	l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens), Closed: func(id int64) bool { return id == accountID }}
+	if _, err := l.LookupSession(httptest.NewRequest(http.MethodGet, "/x?ticket="+ticket, nil), 500); err == nil {
+		t.Error("a closed account was let in")
+	}
+}

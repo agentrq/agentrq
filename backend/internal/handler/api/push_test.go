@@ -60,7 +60,7 @@ func TestPushSubscribe_ForbiddenWhenNotOwner(t *testing.T) {
 	})
 
 	crudCtrl.getWorkspaceFunc = func(_ context.Context, req entity.GetWorkspaceRequest) (*entity.GetWorkspaceResponse, error) {
-		return nil, errors.New("not found")
+		return nil, entity.ErrNotFound
 	}
 
 	body := []byte(`{"endpoint":"https://push.example.com/sub","keys":{"p256dh":"key","auth":"auth"},"workspaceId":"abcdef"}`)
@@ -134,7 +134,7 @@ func TestGetPushSubscription_ForbiddenWhenNotOwner(t *testing.T) {
 	})
 
 	crudCtrl.getWorkspaceFunc = func(_ context.Context, _ entity.GetWorkspaceRequest) (*entity.GetWorkspaceResponse, error) {
-		return nil, errors.New("not found")
+		return nil, entity.ErrNotFound
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/push/subscription?workspaceId=abcdef&endpoint=https://push.example.com/sub", nil)
@@ -215,7 +215,7 @@ func TestPushUnsubscribeByWorkspace_ForbiddenWhenNotOwner(t *testing.T) {
 	})
 
 	crudCtrl.getWorkspaceFunc = func(_ context.Context, _ entity.GetWorkspaceRequest) (*entity.GetWorkspaceResponse, error) {
-		return nil, errors.New("not found")
+		return nil, entity.ErrNotFound
 	}
 
 	body := []byte(`{"endpoint":"https://push.example.com/sub","workspaceId":"abcdef"}`)

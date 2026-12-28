@@ -167,3 +167,9 @@ const (
 // NotePrefix starts every note a link posts as the agent, about a turn that
 // did not end as it should. The page knows a note by it too.
 const NotePrefix = "⚠️ The agent "
+
+// Denial is a command somebody said no to, which the agent is told of.
+type Denial struct {
+	Command string
+	By      string // the desktop extension that decided, "" for the person
+}

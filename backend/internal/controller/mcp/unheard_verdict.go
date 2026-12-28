@@ -226,11 +226,18 @@ func (ps *WorkspaceServer) tellUnheard(ctx context.Context, sessID string) {
 		behavior, ok, err := ps.answerNow(ctx, v)
 		if err != nil {
 			zlog.Warn().Err(err).Int64("task_id", v.taskID).Msg("could not read whether an answer still stands; the agent is told on its next stream")
+		}
+		// Not yet told, so this stream tells it once the account is open.
+		kept := ok && permits(behavior) && ps.AccountClosed()
+		if kept {
+			ps.heldWhileClosed.Store(true)
+		}
+		if err != nil || kept {
 			ps.confirmingMu.Lock()
 			v.sess = nil
 			ps.confirmingMu.Unlock()
 		}
-		if ok && ps.deliverVerdict(ctx, sessID, v.call.p, behavior) {
+		if ok && !kept && ps.deliverVerdict(ctx, sessID, v.call.p, behavior) {
 			ps.confirm(sess, sent{stream: stream, verdict: v})
 		}
 	}
@@ -296,7 +303,16 @@ func (ps *WorkspaceServer) AnswerNow(ctx context.Context, linkID, requestID stri
 	if v == nil {
 		return "", false
 	}
-	return ps.askNow(ctx, v)
+	behavior, ok := ps.askNow(ctx, v)
+	// A closed account's agent is allowed nothing, and what a native connection
+	// sends again has to say something: an allow becomes a no.
+	if permits(behavior) && ps.AccountClosed() {
+		ps.confirmingMu.Lock()
+		defer ps.confirmingMu.Unlock()
+		v.behavior, v.wrote = v.refusal(), v.refusal()
+		return v.behavior, ps.waitsUnheard(v)
+	}
+	return behavior, ok
 }
 
 func (ps *WorkspaceServer) askNow(ctx context.Context, v *unheardVerdict) (string, bool) {
@@ -337,6 +353,8 @@ func (ps *WorkspaceServer) AgentLeftRequest(ctx context.Context, linkID, request
 	ps.confirmingMu.Lock()
 	if permits(v.behavior) {
 		v.behavior, v.wrote, v.left = v.refusal(), v.refusal(), true
+	} else {
+		v.wrote = v.behavior // refused meanwhile, as by a Stop
 	}
 	ps.confirmingMu.Unlock()
 	ps.hears(ctx, v)

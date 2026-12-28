@@ -145,8 +145,8 @@ func TestAPingIsStillAnsweredWhileTheDatabaseIsAway(t *testing.T) {
 		"an error":                 {session, `{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":"no"}}`},
 		"no id":                    {session, `{"jsonrpc":"2.0","result":{}}`},
 	} {
-		if status, _, _ := p.post(t, token, tc.session, tc.body); status != http.StatusForbidden {
-			t.Errorf("%s: answered %d, want 403", name, status)
+		if status, _, _ := p.post(t, token, tc.session, tc.body); status != http.StatusInternalServerError {
+			t.Errorf("%s: answered %d, want 500", name, status)
 		}
 	}
 
@@ -191,14 +191,14 @@ func TestOnlyAConnectedSessionsPermissionRequestIsTaken(t *testing.T) {
 		"an unknown session": {"nobody", askBody},
 		"a tool call":        {session, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`},
 	} {
-		if status, _, _ := p.post(t, token, tc.session, tc.body); status != http.StatusForbidden {
-			t.Errorf("%s: answered %d, want 403", name, status)
+		if status, _, _ := p.post(t, token, tc.session, tc.body); status != http.StatusInternalServerError {
+			t.Errorf("%s: answered %d, want 500", name, status)
 		}
 	}
 	// A workspace with no server here yet: none is made for it.
 	other := monoflake.ID(778).String()
-	if status, _, _ := p.post(t, mintWorkspaceToken(t, other, "access"), session, askBody); status != http.StatusForbidden {
-		t.Errorf("a workspace with no server: answered %d, want 403", status)
+	if status, _, _ := p.post(t, mintWorkspaceToken(t, other, "access"), session, askBody); status != http.StatusInternalServerError {
+		t.Errorf("a workspace with no server: answered %d, want 500", status)
 	}
 	if p.manager.Running(778) != nil {
 		t.Error("a server was made for a request that could not be checked")

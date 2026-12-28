@@ -25,6 +25,10 @@ const (
 	ErrNoConnections err = "machine connections are not available on this server"
 	// ErrUnreachable is KillSession's answer when the kill could not be sent.
 	ErrUnreachable err = "could not reach that machine"
+	// ErrStopped is an interrupt for an agent that has ended.
+	ErrStopped err = "that agent has stopped"
+	// ErrCannotInterrupt is a daemon too old to type Esc for anyone.
+	ErrCannotInterrupt err = "the agentrqd on that machine cannot interrupt an agent; update it"
 	// ErrStopUnanswered is a daemon that did not say whether the agent ended.
 	ErrStopUnanswered err = "the machine did not say whether the agent stopped, so it may still be running"
 )
@@ -54,6 +58,32 @@ func KillSession(r *Registry, machineID int64, sessionID string) error {
 		return err
 	}
 	if err := r.Send(machineID, killFrame(monoflake.IDFromBase62(sessionID).Int64())); err != nil {
+		zlog.Error().Err(err).Str("session", sessionID).Msg("[session] could not reach the machine")
+		return ErrUnreachable
+	}
+	return nil
+}
+
+// Interrupt asks the daemon holding a session to type Esc into its terminal. r
+// may be nil.
+func Interrupt(r *Registry, machineID int64, sessionID, status string) error {
+	if SessionTerminal(status) {
+		return ErrStopped
+	}
+	if r == nil {
+		return ErrNoConnections
+	}
+	conn, can, err := r.Holding(machineID, wire.CapabilityInterrupt)
+	if err != nil {
+		return err
+	}
+	if !can {
+		return ErrCannotInterrupt
+	}
+	// Cannot fail: a plain struct in a control message with its op.
+	body, _ := json.Marshal(wire.InterruptSession{SessionID: uint64(monoflake.IDFromBase62(sessionID).Int64())})
+	frame, _ := wire.ControlFrame(wire.Control{Op: wire.OpInterruptSession, Body: body})
+	if err := conn.Send(frame); err != nil {
 		zlog.Error().Err(err).Str("session", sessionID).Msg("[session] could not reach the machine")
 		return ErrUnreachable
 	}

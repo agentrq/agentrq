@@ -59,7 +59,6 @@ AGENTRQ_AUTH_JWT_SECRET=
 # openssl rand -hex 16. A new server does not start without one.
 # CRITICAL: Do not just change it once the server has run: it then refuses to
 # start. To change it, follow docs/ENCRYPTION_KEY.md.
-# Up to v0.28.2 it is named AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY.
 # Make one: openssl rand -hex 16
 AGENTRQ_SECRETS_ENCRYPTION_KEY=
 # Root sign-in. Images before v0.31.0 leave it off unless this is true; newer ones
@@ -340,7 +339,7 @@ docker logs --tail 100 agentrq
 
 - **File attachments** are stored in `_storage/` regardless of database choice — always back up this directory.
 - **`AGENTRQ_AUTH_JWT_SECRET`** signs people's sessions, and what agents and MCP clients hold. It is read at the first start only, and a new server does not start on a blank value or an example from a guide: make one with `openssl rand -hex 32`. To change it later, see [Replace a secret](docs/SETUP_PRODUCTION.md#replace-a-secret).
-- **`AGENTRQ_SECRETS_ENCRYPTION_KEY`** encrypts the secrets the server stores, via AES-256-GCM: its settings, and the Slack, GitLab and webhook credentials. Must be exactly 32 bytes: a new server does not start on a blank one or an example from a guide, so make one with `openssl rand -hex 16`. A server that has already run starts as before, and says so if it has no key of its own; give it one with `rekey`. **Do not just replace it once the server has run: the stored settings become unreadable and the server refuses to start.** To change it, see [Change the encryption key](docs/ENCRYPTION_KEY.md). Back it up, apart from the database: a backup of the database can't be read without it. It was named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2; later releases still accept that name, so to rename it, keep the same value.
+- **`AGENTRQ_SECRETS_ENCRYPTION_KEY`** encrypts the secrets the server stores, via AES-256-GCM: its settings, and the Slack, GitLab and webhook credentials. Must be exactly 32 bytes: a new server does not start on a blank one or an example from a guide, so make one with `openssl rand -hex 16`. A server that has already run starts as before, and says so if it has no key of its own; give it one with `rekey`. **Do not just replace it once the server has run: the stored settings become unreadable and the server refuses to start.** To change it, see [Change the encryption key](docs/ENCRYPTION_KEY.md). Back it up, apart from the database: a backup of the database can't be read without it.
 - **Never commit `.env`** to version control — it contains secrets. Add it to `.gitignore`.
 
 ---
@@ -382,7 +381,7 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_POSTGRES_MAX_OPEN_CONNS` | No | `100` | The most connections one server's pool opens, at least `1`. [Sizing it](docs/SETUP_PRODUCTION.md#sizing-the-connection-pool) |
 | `AGENTRQ_POSTGRES_MAX_IDLE_CONNS` | No | `10` | How many the pool keeps open while idle: never more than the open limit, and unset it follows a smaller one. A wrong value of either stops startup |
 | `AGENTRQ_AUTH_JWT_SECRET` | Yes | — | Signs people's sessions and what agents and MCP clients hold: `openssl rand -hex 32`. Read at the first start only |
-| `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; [change it with `rekey`](docs/ENCRYPTION_KEY.md)). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
+| `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; [change it with `rekey`](docs/ENCRYPTION_KEY.md)) |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Counts only while an add-on signs people in: without one, root sign-in is always on (before v0.31.0 it counts always). After a wrong token its address waits 10 minutes: behind a proxy, set `AGENTRQ_TRUSTED_PROXIES`, or everyone waits. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |
 | `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | Yes | — | Signs in as root, and to the admin pages. Both stay closed until it is a value of your own, such as one from `openssl rand -hex 24`; an example from a guide does not count |
 | `AGENTRQ_SMTP_ENABLED` | No | `false` | Enable email notifications |

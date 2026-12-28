@@ -185,6 +185,7 @@ func (s *WorkspaceServer) listen(ctx context.Context, method string, req mcp.Req
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(s.listeners.closing, cancel)()
+	s.endWhenClosed(ctx, cancel)
 	// A listen lasts no longer than the token that opened it: the client opens
 	// a new one with a fresh token, and is authorized again.
 	if claims, _ := ctx.Value(auth.CtxKeyMCPClaims).(*auth.Claims); claims != nil && claims.ExpiresAt != nil {

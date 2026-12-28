@@ -31,7 +31,7 @@ type daemonRecorder interface {
 	RecordMachineVersion(ctx context.Context, req entity.RecordMachineVersionRequest) error
 	ReconcileSessions(ctx context.Context, req entity.ReconcileSessionsRequest) (*entity.ReconcileSessionsResponse, error)
 	RecordForkDirectory(ctx context.Context, req entity.RecordForkDirectoryRequest) error
-	RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) error
+	RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) (*entity.RecordSessionActivityResponse, error)
 	RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error)
 	MachineSessionLimit(ctx context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error)
 }
@@ -105,7 +105,9 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			}
 			recordMetrics(ctx, rec, s.Identity.MachineID, hb)
 			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, again, hb.Sessions)
-			recordActivity(ctx, rec, s.Identity.MachineID, hb.Activity, time.Now())
+			for _, n := range recordActivity(ctx, rec, s.Identity.MachineID, hb.Activity, time.Now()) {
+				announceNoAnswer(notify, s.Identity, n)
+			}
 			var limits *entity.MachineSessionLimitResponse
 			if hb.Caps != nil {
 				limits = sendSessionLimit(ctx, rec, s.Identity, s.Send, hb.Caps)
@@ -185,6 +187,9 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 			req.EndedAt = &now
 			texts.Answered(s.Identity.MachineID, int64(st.SessionID))
 			req.QuestionEnded = func(workspaceID string) { announceAsking(notify, s.Identity, workspaceID, false) }
+			req.NoAnswerEnded = func(workspaceID string) {
+				announceNoAnswer(notify, s.Identity, entity.NoAnswer{WorkspaceID: workspaceID})
+			}
 		}
 		ended := again.RecordState(ctx, s.Identity, int64(st.SessionID), req, rec.UpdateSessionState)
 		// The folder a daemon made for a fork is the fork's from now on.
@@ -264,9 +269,9 @@ func sendSessionLimit(ctx context.Context, rec daemonRecorder, id machine.Identi
 
 // recordActivity stores what the heartbeat said of each session's terminal,
 // turning its idle seconds into a time on this server's clock.
-func recordActivity(ctx context.Context, rec daemonRecorder, machineID int64, activity []wire.SessionActivity, now time.Time) {
+func recordActivity(ctx context.Context, rec daemonRecorder, machineID int64, activity []wire.SessionActivity, now time.Time) []entity.NoAnswer {
 	if len(activity) == 0 {
-		return
+		return nil
 	}
 	sessions := make([]entity.SessionActivity, 0, len(activity))
 	for _, a := range activity {
@@ -275,11 +280,27 @@ func recordActivity(ctx context.Context, rec daemonRecorder, machineID int64, ac
 			LastOutputAt:  now.Add(-time.Duration(a.IdleSec) * time.Second),
 			UsageLimited:  a.UsageLimited,
 			UsageResetsAt: a.ResetsAt,
+			Quiet:         a.Quiet,
+			At:            now,
 		})
 	}
-	if err := rec.RecordSessionActivity(ctx, entity.RecordSessionActivityRequest{MachineID: machineID, Sessions: sessions}); err != nil {
+	rs, err := rec.RecordSessionActivity(ctx, entity.RecordSessionActivityRequest{MachineID: machineID, Sessions: sessions})
+	if err != nil {
 		zlog.Warn().Err(err).Int64("machine_id", machineID).Msg("[machine] could not record session activity")
+		return nil
 	}
+	return rs.NoAnswer
+}
+
+// announceNoAnswer tells a workspace's pages whether its agent answers.
+func announceNoAnswer(notify notifier, id machine.Identity, n entity.NoAnswer) {
+	if notify == nil {
+		return
+	}
+	notify(monoflake.ID(id.UserID).String(), eventbus.Event{
+		Type:    "agent.noAnswer",
+		Payload: map[string]any{"workspaceId": n.WorkspaceID, "noAnswerSince": n.Since, "noAnswerSessionId": n.SessionID, "noAnswerTaskIds": n.TaskIDs},
+	})
 }
 
 // reconcile ends the sessions this machine is no longer running, announces

@@ -6,10 +6,12 @@ package base
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -194,5 +196,85 @@ func TestRecordSessionAsking_Fails(t *testing.T) {
 	repo := New(&mockDB{db: agentActivityDB(t)})
 	if _, _, err := repo.RecordSessionAsking(context.Background(), 1, 3, true); err == nil {
 		t.Error("a database with no sessions table answered")
+	}
+}
+
+// The first quiet heartbeat is the one the clock runs from; any that hears
+// something stops it.
+func TestRecordSessionActivity_KeepsSinceWhenItIsQuiet(t *testing.T) {
+	db := agentActivityDB(t, &model.Session{})
+	first := time.Now().UTC().Truncate(time.Second)
+	seed(t, db, &model.Session{ID: 1, MachineID: 3, UserID: memUserID, WorkspaceID: 7, Status: "running", CreatedAt: first})
+	repo := New(&mockDB{db: db})
+	beat := func(quiet bool, at time.Time) *time.Time {
+		t.Helper()
+		if err := repo.RecordSessionActivity(context.Background(), 3, []model.SessionActivity{{SessionID: 1, LastOutputAt: at, Quiet: quiet, At: at}}); err != nil {
+			t.Fatal(err)
+		}
+		var s model.Session
+		db.First(&s, 1)
+		return s.QuietSince
+	}
+	for i, at := range []time.Time{first, first.Add(time.Minute)} {
+		if got := beat(true, at); got == nil || !got.Equal(first) {
+			t.Errorf("beat %d: since %v, want %v", i, got, first)
+		}
+	}
+	if got := beat(false, first.Add(2*time.Minute)); got != nil {
+		t.Errorf("still since %v", got)
+	}
+
+	// Anew, what was kept is dropped; and each beat says when it was heard.
+	beat(true, first)
+	woke := first.Add(8 * time.Hour)
+	if err := repo.RecordSessionActivity(context.Background(), 3, []model.SessionActivity{{SessionID: 1, LastOutputAt: woke, Quiet: true, At: woke, Anew: true}}); err != nil {
+		t.Fatal(err)
+	}
+	var s model.Session
+	db.First(&s, 1)
+	if s.QuietSince == nil || !s.QuietSince.Equal(woke) || s.HeardAt == nil || !s.HeardAt.Equal(woke) {
+		t.Errorf("since %v, heard %v, want both %v", s.QuietSince, s.HeardAt, woke)
+	}
+}
+
+// What a quiet agent is judged by: the ongoing tasks of the agent's, and which
+// of them have a request still to answer. Neither reaches another account.
+func TestOngoingAgentTasksAndWhichAwaitAPerson(t *testing.T) {
+	db := agentActivityDB(t, &model.Task{}, &model.Message{})
+	pending, done := datatypes.JSON(`{"status":"pending"}`), datatypes.JSON(`{"status":"allow"}`)
+	// The first was updated last: it comes first, whatever its id.
+	at := time.Now()
+	updated := map[int64]time.Time{1: at, 2: at.Add(-time.Hour), 3: at.Add(-2 * time.Hour)}
+	for i, c := range []struct {
+		ws, user         int64
+		status, assignee string
+		metadata         datatypes.JSON
+	}{
+		{7, memUserID, "ongoing", "agent", pending},
+		{7, memUserID, "ongoing", "agent", pending},
+		{8, memUserID, "ongoing", "agent", done},
+		{9, memUserID, "completed", "agent", pending},
+		{10, memUserID, "ongoing", "human", pending},
+		{11, memUserID + 1, "ongoing", "agent", pending},
+		{12, memUserID, "ongoing", "agent", pending},
+	} {
+		id := int64(i + 1)
+		seed(t, db,
+			&model.Task{ID: id, UserID: c.user, WorkspaceID: c.ws, Status: c.status, Assignee: c.assignee, AgentID: id * 10, UpdatedAt: updated[id]},
+			&model.Message{ID: id, TaskID: id, UserID: c.user, Metadata: c.metadata})
+	}
+	repo := New(&mockDB{db: db})
+	tasks, err := repo.ListOngoingAgentTasks(context.Background(), memUserID, []int64{7, 8, 9, 10, 11})
+	got := []int64{}
+	for _, task := range tasks {
+		got = append(got, task.ID, task.WorkspaceID, task.AgentID)
+	}
+	if err != nil || !slices.Equal(got, []int64{1, 7, 10, 2, 7, 20, 3, 8, 30}) {
+		t.Errorf("tasks = %v, %v", got, err)
+	}
+	waiting, err := repo.TasksAwaitingAPerson(context.Background(), memUserID, []int64{1, 2, 3, 6})
+	slices.Sort(waiting)
+	if err != nil || !slices.Equal(waiting, []int64{1, 2}) {
+		t.Errorf("awaiting = %v, %v; want 1 and 2", waiting, err)
 	}
 }

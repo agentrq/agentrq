@@ -170,6 +170,7 @@ func TestOpenAPIContract(t *testing.T) {
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/a2ui/actions", map[string]any{"messageId": thread.Task.Messages[0].ID, "surfaceId": "s", "name": "go", "sourceComponentId": "go"})
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/respond", map[string]any{"response": map[string]any{"action": "allow"}})
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/stop", nil)
+	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/end-turn", nil)
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/handoff", map[string]any{"agent": "codex"})
 	c.Call(http.MethodPost, "/workspaces/"+ws+"/agent/effort", map[string]any{"effort": "high"})
 	c.Call(http.MethodGet, "/workspaces/"+ws+"/tasks/"+task+"/attachments/no-such-file", nil)

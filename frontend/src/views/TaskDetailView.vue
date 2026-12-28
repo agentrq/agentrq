@@ -214,6 +214,9 @@
       </div>
     </div>
 
+    <!-- Above the chat and the trajectory alike, and never unmounted with them. -->
+    <NoAnswer :workspace-id="workspaceId" :since="noAnswerSince" :session-id="workspace?.noAnswerSessionId" />
+
     <!-- The conversation, with the task's links pinned over its corner -->
     <div v-if="activeView === 'chat'" class="flex-1 min-h-0 flex relative">
     <!-- Scrollable chat area. Never `scroll-smooth`: in macOS WebKit (the desktop app) a smooth
@@ -399,6 +402,7 @@
                                 :class="CHAT_DANGER_BUTTON">
                           Deny
                         </button>
+                        <span v-if="unsentAnswers.has(m.id)" role="status" data-test="verdict-unsent" class="self-center text-[10px] font-medium text-amber-700 dark:text-amber-500">Not sent: the server could not take your answer. Please answer again.</span>
                         <span v-if="notRead(m)" :id="`allow-waits-${m.id}`" data-test="allow-waits" class="self-center text-[10px] text-gray-500 dark:text-zinc-400">Show all of it to allow.</span>
                      </div>
                    </template>
@@ -665,6 +669,7 @@
                </div>
                <MarkdownBody v-if="!rawMessages.has(m.id)" :text="m.text" :workspace-id="workspaceId" class="text-[13px] text-gray-800 dark:text-zinc-200" />
                <div v-else class="text-[13px] font-medium leading-relaxed whitespace-pre-wrap text-right break-words text-gray-800 dark:text-zinc-200">{{ m.text }}</div>
+               <NotDeliveredRow v-if="notDelivered(m)" :working="agentWorking" :can-send="canSendHeld" :busy="sendingHeld !== null" @send="sendHeld(m)" />
                <!-- Attachments on slack message -->
                <div v-if="m.attachments && m.attachments.length > 0" class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-200 dark:border-zinc-600 justify-end">
                  <div v-for="(att, i) in m.attachments" :key="i"
@@ -768,6 +773,7 @@
                    <button type="button" @click="sendQueuedNow(m)" title="Stop the agent and send this next" :class="CHAT_PRIMARY_BUTTON">Send Now</button>
                  </template>
                </div>
+               <NotDeliveredRow v-else-if="notDelivered(m)" :working="agentWorking" :can-send="canSendHeld" :busy="sendingHeld !== null" @send="sendHeld(m)" />
                <!-- Attachments on human message -->
                <div v-if="m.attachments && m.attachments.length > 0" class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-300 dark:border-zinc-600 justify-end">
                  <div v-for="(att, i) in m.attachments" :key="i"
@@ -1039,7 +1045,7 @@
             <template #actions>
               <button v-if="agentWorking"
                       type="button"
-                      @click.stop="stopRunningTask"
+                      @click.stop="stopRunningTask()"
                       @mouseenter="tooltipStore.show($event, 'Stop the agent working on this task', 'top')"
                       @mouseleave="tooltipStore.hide()"
                       class="h-6 w-6 rounded-full bg-gray-100 dark:bg-zinc-700/50 text-red-500 dark:text-red-400 hover:bg-gray-200 dark:hover:bg-zinc-700 transition-all flex items-center justify-center shrink-0"
@@ -1051,7 +1057,8 @@
 
         <!-- Status Warning Messages -->
         <!-- A staged handoff is what Send does now, whatever the agent it leaves is doing. -->
-        <ComposerNotice v-if="stagedHandoff" tone="gray" data-test="handoff-notice">{{ handoffNotice(workspace, stagedHandoff) }}</ComposerNotice>
+        <ComposerNotice v-if="databaseAway && waiting" tone="amber" role="status" data-test="database-away">{{ DATABASE_AWAY }}</ComposerNotice>
+        <ComposerNotice v-else-if="stagedHandoff" tone="gray" data-test="handoff-notice">{{ handoffNotice(workspace, stagedHandoff) }}</ComposerNotice>
         <ComposerNotice v-else-if="!workspace.agentConnected && task.assignee !== 'human'" tone="red" pulse>Agent Offline. Messages cannot be delivered.</ComposerNotice>
 
         <!-- Said rather than left for someone to work out: a Send that does
@@ -1095,22 +1102,25 @@ import { useEscapeKey } from '../composables/useEscapeKey';
 import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
+import NotDeliveredRow from '../components/NotDeliveredRow.vue';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
+import { DATABASE_AWAY, DATABASE_AWAY_EVENT, databaseAway } from '../utils/databaseAway';
 import CopiedIcon from '../components/CopiedIcon.vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
+import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, sendHeldMessage, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { useToasts } from '../composables/useToasts';
 import { useViewport } from '../composables/useViewport';
 import { useSpeechToText } from '../composables/useSpeechToText';
 import { usePendingSend } from '../composables/usePendingSend';
-import { useQueuedMessages } from '../composables/useQueuedMessages';
+import { useQueuedMessages, stopRefused } from '../composables/useQueuedMessages';
 import { useWaitingMessages } from '../composables/useWaitingMessages';
 import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } from '../composables/useChatScroll';
 import { useEventBus } from '../useEventBus';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
 import { useTerminalText } from '../composables/useTerminalText';
+import NoAnswer from '../components/NoAnswer.vue';
 import * as api from '../api';
 import { useInlineSkillMenu } from '../composables/useSlashCommands';
 import SlashCommandMenu from '../components/SlashCommandMenu.vue';
@@ -1340,6 +1350,7 @@ const {
   edit: editQueuedMessage,
   remove: removeQueuedMessage,
   promote: promoteQueuedMessage,
+  hold: holdQueued,
   next: nextQueued,
   put: putMessage,
   settle: settleQueue,
@@ -1707,9 +1718,22 @@ const { to: askingTerminalPath } = useWorkspaceTerminal({
 });
 const { question: terminalQuestion, questionPath: terminalQuestionPath } = useTerminalText({ workspaceId, asking: agentAsking });
 // The workspace says it itself while this task does not.
-const emit = defineEmits(['shows-question']);
+const emit = defineEmits(['shows-question', 'shows-no-answer']);
 watch(agentAsking, (shows) => emit('shows-question', shows), { immediate: true });
 onUnmounted(() => emit('shows-question', false));
+
+// An agent of the workspace does not answer, and this is a task of that agent's:
+// its buttons stop it.
+// From the store alone, which drops a warning no heartbeat repeats: a copy read
+// for this page would keep it for good.
+const noAnswerSince = computed(() => {
+  const listed = workspaceStore.getWorkspace(workspaceId.value);
+  return task.value?.status === 'ongoing' && task.value?.assignee === 'agent'
+    && !readOnly.value && workspace.value?.agentConnected && listed?.noAnswerTaskIds?.includes(task.value.id)
+    ? listed.noAnswerSince : null;
+});
+watch(noAnswerSince, (since) => emit('shows-no-answer', Boolean(since)), { immediate: true });
+onUnmounted(() => emit('shows-no-answer', false));
 const busyClock = ref(Date.now());
 const busyFallbackStart = ref(Date.now());
 // On appearing only, and scrolled into view: it sits below the last message,
@@ -1721,7 +1745,7 @@ watch(agentBusy, (busy) => {
 });
 const busyClockTimer = setInterval(() => { busyClock.value = Date.now(); }, 1000);
 // Not on somebody else's task: that page is not told when the agent has them.
-const { onEvent: givenToAgent, notWithAgent } = useWaitingMessages({ task: () => (inMode.value ? null : task.value), now: () => busyClock.value });
+const { onEvent: givenToAgent, notWithAgent, notDelivered } = useWaitingMessages({ task: () => (inMode.value ? null : task.value), now: () => busyClock.value });
 onUnmounted(() => clearInterval(busyClockTimer));
 // What it is doing, in words: its last three tool calls since the turn began or
 // the agent last spoke, newest at the foot. The trajectory has them all, filterable; this is the glance.
@@ -1779,15 +1803,17 @@ const queuedBubbles = computed(() => queuedMessages.value.filter((m) => !(m.dire
   attachments: m.atts,
   _queued: true,
   _queuedId: m.id,
-  _queuedNext: m === queuedMessages.value.find((q) => !q.refused),
+  _queuedNext: m === queuedMessages.value.find((q) => !q.refused && !q.held),
   _sending: messageUnderWay(m),
   _tried: !!m.tried,
   _refused: !!m.refused,
+  _held: !!m.held,
 })));
 
 // Says what it is waiting for.
 function queuedLabel(m) {
   if (m._sending) return 'Sending…';
+  if (m._held) return 'Not delivered · Send Now sends it';
   if (m._refused) return 'Not accepted · Edit it, or Send Now tries again';
   if (!m._queuedNext) return 'Queued · sends after the one before it';
   if (m._tried && !agentWorking.value) return 'Not sent yet · Send Now tries again';
@@ -1817,7 +1843,9 @@ const displayMessages = computed(() => {
 // The thread as drawn: a reply of a single emoji is a reaction, shown as a
 // badge on the message it answers rather than as a bubble. The plan card is
 // not something said, so it is never what a reaction answers.
-const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !isThreadTelemetry(m)));
+// A held emoji stays a message of its own, where its Send is.
+const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !isThreadTelemetry(m), notDelivered));
+const canSendHeld = computed(() => !readOnly.value && !workspace.value.archivedAt && task.value?.assignee !== 'human');
 
 // The agent's answer as it writes it, until the message that stands for it
 // arrives: that message takes its place in the same render, without the
@@ -2063,6 +2091,8 @@ const { read, abandon, waiting } = useServerWait();
 async function loadModeTask() {
   try {
     const res = await read(() => pageMode.getTask(taskId.value));
+    loading = false;
+    databaseAway.value = false;
     modeWorkspace.value = res.workspace || { id: res.task.workspaceId, name: '' };
     modeOwner.value = res.owner || res.task.owner || null;
     task.value = res.task;
@@ -2074,6 +2104,7 @@ async function loadModeTask() {
     connect();
     nextTick(scrollToBottom);
   } catch (err) {
+    loading = false;
     if (err.status === 404) gone.value = true;
     else if (pageMode.lost(err)) pageMode.leave();
     else loadFailed(err);
@@ -2097,6 +2128,15 @@ function dropOtherTask() {
   if (!inMode.value) paintCached();
 }
 watch(waiting, (away) => { if (away) dropOtherTask(); });
+
+// One call failing is not yet an outage, so the task is read again: only while
+// that fails too is it said. One look at a time, or a slow server gets more.
+let loading = false;
+function lookAgain() {
+  if (!loading) load({ again: true });
+}
+watch(databaseAway, (away) => { if (away) lookAgain(); });
+onEvent((event) => { if (event?.type === DATABASE_AWAY_EVENT) lookAgain(); });
 onUnmounted(() => clearTimeout(switching));
 
 function loadFailed(err) {
@@ -2113,7 +2153,8 @@ let asked;
 // from this device; and whether that answer is being drawn.
 let answered = null;
 let answering = false;
-async function load() {
+async function load({ again = false } = {}) {
+  loading = true;
   if (waiting.value) dropOtherTask();
   abandon();
   clearTimeout(switching);
@@ -2128,11 +2169,17 @@ async function load() {
     // this; nothing merges into it.
     paintCached();
 
-    const [me, pRes, tRes] = await read(async () => [
-      await fetchUser(),
-      await getWorkspace(workspaceId.value),
-      await getTask(workspaceId.value, taskId.value),
-    ]);
+    let tries = 0;
+    const [me, pRes, tRes] = await read(async () => {
+      tries += 1;
+      return [
+        await fetchUser(),
+        await getWorkspace(workspaceId.value),
+        await getTask(workspaceId.value, taskId.value),
+      ];
+    });
+    loading = false;
+    databaseAway.value = false;
     user.value = me;
     localWorkspace.value = pRes.workspace;
     workspaceStore.updateWorkspaceMetadata(pRes.workspace);
@@ -2140,10 +2187,13 @@ async function load() {
     // above, and the server's answer replaces it outright — a conversation is
     // the one thing where showing something stale is worse than showing
     // nothing, so nothing local survives this line.
+    // Looked at again, the task on screen follows the stream, which may have
+    // told more since this was read, and its reader keeps their place.
+    const kept = again && answered === asked;
     answering = true;
-    task.value = tRes.task;
+    task.value = kept ? applyTaskUpdate(task.value, tRes.task) : tRes.task;
     answered = asked;
-    isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
+    if (!kept) isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
     stateTransitions.value = tRes.stateTransitions || [];
     panoDocs.value = tRes.panoDocs || [];
     seedAgentDraft(tRes.agentDraft);
@@ -2152,15 +2202,17 @@ async function load() {
     connect();
     nextTick(() => {
       answering = false;
-      scrollToBottom();
+      if (!kept) scrollToBottom();
       // A queue restored from the last session has no turn-end to wait for if
       // the turn ended while the page was closed. This is the only other
       // moment it can be known, and by now the task is real rather than null.
       // Still one message: it starts a turn, and the watcher takes it from
-      // there.
-      if (!agentWorking.value) sendNextQueued();
+      // there. A look that worked at once saw no outage end: what failed is a
+      // write, and sending it again now would go round without a pause.
+      if (!agentWorking.value && !(kept && tries === 1)) sendNextQueued();
     });
   } catch(err) {
+    loading = false;
     console.error(err);
     if (err.status === 404 && !answered) gone.value = true;
     else loadFailed(err);
@@ -2198,13 +2250,22 @@ async function handleFileUpload(e) {
   e.target.value = '';
 }
 
+// The cards whose answer never reached the server, by message id: each says so
+// itself until it is answered again.
+const unsentAnswers = ref(new Set());
+
 const handleVerdict = async (m, behavior) => {
   const { requestId } = permMeta(m);
+  unsentAnswers.value.delete(m.id);
   try {
     await sendPermissionVerdict(workspaceId.value, taskId.value, requestId, behavior, m.id);
     markAnswered(requestId, { status: behavior }, m.id);
     notifySuccess("Verdict sent successfully");
   } catch (err) {
+    if (err.status === 503) {
+      unsentAnswers.value.add(m.id);
+      return;
+    }
     // The server's own sentence, or "Failed to send verdict" when it gave none.
     // A TypeError is fetch's own: the server was not reached.
     notifyError(err instanceof TypeError ? `Failed to send verdict: ${err.message}` : err.message);
@@ -2321,16 +2382,31 @@ async function updateStatus(newStatus) {
 //
 // An agent whose turn cannot be ended is refused the command it was standing
 // at instead, which is a different thing to have happened and is said so.
-const stopRunningTask = async () => {
+// What has been asked and not answered. A second Stop would hold nothing, and
+// the first's refusal would then send what the second holds.
+const stopsUnderWay = new Set();
+const stopRunningTask = async ({ keepWaiting = false } = {}) => {
   if (!task.value) return;
+  const asking = `${taskId.value} ${keepWaiting}`;
+  if (stopsUnderWay.has(asking)) return;
+  stopsUnderWay.add(asking);
+  // A Stop holds what is queued here, and before it asks: the turn's end,
+  // which sends the next, can be heard before the answer.
+  const release = keepWaiting ? undefined : holdQueued();
+  const stopping = taskId.value;
   try {
-    const result = await stopTask(workspaceId.value, taskId.value);
+    const result = await stopTask(workspaceId.value, taskId.value, ...(keepWaiting ? [{ keepWaiting }] : []))
+      .finally(() => stopsUnderWay.delete(asking));
     if (result?.stopped) {
       notifySuccess("Asked the agent to stop this task.");
     } else {
       notifySuccess("This agent cannot be stopped, so the command it was waiting on was refused.");
     }
   } catch (err) {
+    // Only a refusal says nothing was stopped. With the answer lost, or a
+    // server error, the queue stays held, for the person to send.
+    const refused = stopRefused(err);
+    if (refused) release?.();
     if (err.message === NOTHING_TO_STOP && agentWorking.value) {
       // Releasing the composer sends the next queued message.
       nothingRunningFor.value = { taskId: taskId.value, at: turnStartedAt(sortedMessages.value) };
@@ -2338,6 +2414,8 @@ const stopRunningTask = async () => {
       return;
     }
     notifyError("Failed to stop the task: " + err.message);
+    // A turn that ended meanwhile found the queue held, and sends nothing more.
+    if (refused && release && !agentWorking.value && stopping === taskId.value) await sendNextQueued();
   }
 };
 
@@ -2390,7 +2468,8 @@ async function deliverMessage(item, to) {
     },
     messages: threadOf(to),
   });
-  if (error) notifyError(`Failed to deliver message: ${error.message}. It is kept in its task's queue.`);
+  // While the page shows the line, it says so for every message.
+  if (error && !(databaseAway.value && waiting.value && viewing())) notifyError(`Failed to deliver message: ${error.message}. It is kept in its task's queue.`);
   // Only adopt the reply if that task is still the one being shown; otherwise
   // this would paint another task's thread over the current one. Merged, not
   // assigned: the answer was built before a turn that ended at once revised
@@ -2533,7 +2612,25 @@ async function sendQueuedNow(m) {
     await sendNextQueued();
     return;
   }
-  await stopRunningTask();
+  await stopRunningTask({ keepWaiting: true });
+}
+
+// The one being sent after a Stop kept it from the agent, one at a time.
+const sendingHeld = ref(null);
+async function sendHeld(m) {
+  if (sendingHeld.value) return;
+  sendingHeld.value = m.id;
+  const to = { workspaceId: workspaceId.value, taskId: taskId.value };
+  const shown = task.value;
+  try {
+    const res = await sendHeldMessage(to.workspaceId, to.taskId, m.id);
+    // A change heard meanwhile, a Stop's say, is newer than this answer.
+    if (to.taskId === taskId.value && task.value === shown) task.value = applyTaskUpdate(task.value, res.task);
+  } catch (err) {
+    notifyError('Failed to send the message: ' + err.message);
+  } finally {
+    sendingHeld.value = null;
+  }
 }
 
 function sendPendingNow() {
