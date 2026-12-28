@@ -120,7 +120,7 @@
                 <span class="text-gray-400 dark:text-zinc-500 font-semibold">Tool</span>
                 <span class="text-gray-800 dark:text-zinc-200 font-mono break-all">{{ selectedItem.raw.toolName }}</span>
                 <span class="text-gray-400 dark:text-zinc-500 font-semibold">Status</span>
-                <span class="text-gray-800 dark:text-zinc-200">{{ toolCallStatusLabel(selectedItem.raw.status) }}</span>
+                <span class="text-gray-800 dark:text-zinc-200 break-words">{{ toolCallStatusLabel(selectedItem.raw.status) }}{{ selectedItem.raw.personName ? ` by ${selectedItem.raw.personName}` : '' }}</span>
                 <span class="text-gray-400 dark:text-zinc-500 font-semibold">Created</span>
                 <span class="text-gray-800 dark:text-zinc-200">{{ formatAbsolute(selectedItem.createdAt) }}</span>
               </div>

@@ -133,6 +133,12 @@
           <span class="truncate">· {{ workspace.name }}</span>
         </div>
 
+        <!-- Who created it, once someone else is part of the task. -->
+        <div v-else-if="creator" data-test="task-created-by" class="flex items-center gap-1.5 min-w-0 text-[10px] text-gray-500 dark:text-zinc-400">
+          <OwnerAvatar :owner="creator" size="xs" />
+          <span class="truncate">Created by {{ creator.label }}</span>
+        </div>
+
         <!-- Body Content (Collapsed) -->
         <div class="mt-0.5">
           <div v-if="task.body" class="mb-1">
@@ -182,8 +188,8 @@
           
           <!-- Status timeline: every state the task has been in, and for how long -->
           <div v-if="stateTransitions.length" class="mb-1">
-            <TaskTimeline class="hidden @min-[48rem]:flex" :transitions="stateTransitions" :current-tone="taskStatusTone(task)" />
-            <TaskTimeline class="@min-[48rem]:hidden" compact :transitions="stateTransitions" :current-tone="taskStatusTone(task)" />
+            <TaskTimeline class="hidden @min-[48rem]:flex" :transitions="timelineTransitions" :current-tone="taskStatusTone(task)" />
+            <TaskTimeline class="@min-[48rem]:hidden" compact :transitions="timelineTransitions" :current-tone="taskStatusTone(task)" />
           </div>
 
           <!-- The progress card the person pinned: here, out of the scrolling conversation, and still updated in place -->
@@ -587,13 +593,14 @@
                      <svg class="w-[15px] h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.25"><circle cx="12" cy="12" r="9" /><path stroke-linecap="round" d="M12 7v5l3 2" /></svg>
                      Not answered in time — the agent stopped waiting
                    </p>
+                   <p v-else-if="answeredBy(m)" data-test="answered-by" class="mt-2 text-[11px] leading-[18px] text-gray-500 dark:text-zinc-400 break-words">Answered by {{ answeredBy(m) }}</p>
                  </template>
                  <p v-else class="flex items-center gap-x-2.5 text-[11px] leading-[18px] font-medium" :class="elicitOutcome(m) === 'done' ? 'text-gray-700 dark:text-zinc-200' : 'text-red-600 dark:text-red-400'">
                    <span class="w-[15px] h-[15px] rounded-full flex items-center justify-center shrink-0" :class="elicitOutcome(m) === 'done' ? 'bg-gray-900 dark:bg-zinc-100 text-white dark:text-zinc-900' : 'bg-red-600 dark:bg-red-500 text-white'">
                      <svg v-if="elicitOutcome(m) === 'done'" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.75"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12.5l4.5 4.5L19 7.5" /></svg>
                      <svg v-else class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.75"><path stroke-linecap="round" stroke-linejoin="round" d="M7 17L17 7M7 7l10 10" /></svg>
                    </span>
-                   {{ elicitOutcome(m) === 'done' ? 'Answered' : elicitOutcome(m) === 'declined' ? 'Declined' : elicitOutcome(m) === 'closed' ? `Cancelled: the task was ${m.metadata.taskClosed}` : 'Cancelled' }}
+                   {{ elicitOutcome(m) === 'closed' ? `Cancelled: the task was ${m.metadata.taskClosed}` : (elicitOutcome(m) === 'done' ? 'Answered' : elicitOutcome(m) === 'declined' ? 'Declined' : 'Cancelled') + (answeredBy(m) ? ` by ${answeredBy(m)}` : '') }}
                  </p>
                </div>
 
@@ -727,9 +734,10 @@
                    <span class="w-1.5 h-1.5 rounded-full bg-gray-400 dark:bg-zinc-500 shrink-0"></span>
                    {{ queuedLabel(m) }}
                  </span>
-                 <span v-else class="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 text-right">You · {{ formatDateTime(m.createdAt) }}</span>
-                 <div class="flex items-center gap-1.5 shrink-0">
-                   <span class="text-gray-400 dark:text-zinc-500" title="You"><svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg></span>
+                 <span v-else class="flex min-w-0 text-[9px] font-semibold whitespace-pre text-gray-500 dark:text-zinc-400"><span class="truncate" data-test="person-writer">{{ writerName(m) }}</span><span class="shrink-0"> · {{ formatDateTime(m.createdAt) }}</span></span>
+                 <div class="flex items-center gap-1.5 shrink-0 ml-2">
+                   <OwnerAvatar v-if="otherPerson(m.byUserId)" :owner="otherPerson(m.byUserId)" size="xs" />
+                   <span v-else class="text-gray-400 dark:text-zinc-500" title="You"><svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg></span>
                  </div>
                </div>
                <!-- A queued message is edited in place. It has not been sent,
@@ -1185,6 +1193,7 @@ import TrajectoryPanel from '../components/TrajectoryPanel.vue';
 import ToolActivityGroup from '../components/ToolActivityGroup.vue';
 import ToolCallInspector from '../components/ToolCallInspector.vue';
 import TaskTimeline from '../components/TaskTimeline.vue';
+import { useTaskPeople } from '../composables/useTaskPeople';
 import {
   SHORTCUTS,
   formatShortcut,
@@ -1261,6 +1270,24 @@ const agentNote = computed(() => {
 const { plan: taskPlan, load: loadTaskPlan, apply: applyTaskPlan } = useTaskPlan();
 // The task's status history, oldest first, from the single-task GET only.
 const stateTransitions = ref([]);
+
+// Which person did what, shown only for someone else than the signed-in one.
+const { otherPerson, creator } = useTaskPeople(task, stateTransitions);
+const timelineTransitions = computed(() => stateTransitions.value.map((t) => {
+  const by = otherPerson(t.byUserId)?.name;
+  return by ? { ...t, by } : t;
+}));
+// Who wrote a person's message.
+const writerName = (m) => otherPerson(m.byUserId)?.name ?? 'You';
+// Who answered a card the agent put up, when it was someone else.
+const answeredBy = (m) => (m.metadata?.status === 'pending' ? '' : otherPerson(m.byUserId)?.name ?? '');
+// A message or answered card with the name of someone else who wrote or
+// answered it, for the reactions and the trajectory. A card an extension
+// decided stays the extension's.
+function named(m) {
+  const other = m.metadata?.decidedBy ? null : otherPerson(m.byUserId);
+  return other ? { ...m, personName: other.name } : m;
+}
 // The Pano docs linked to the task, for its links.
 const panoDocs = ref([]);
 const user = ref(null);
@@ -1876,7 +1903,7 @@ function jumpToMessageAndPause(id) {
 const workedFor = computed(() => workDurations(sortedMessages.value));
 
 const reactionBadges = computed(() => Object.fromEntries(
-  Object.entries(shownThread.value.reactions).map(([id, list]) => [id, summarizeReactions(list)])
+  Object.entries(shownThread.value.reactions).map(([id, list]) => [id, summarizeReactions(list.map(named))])
 ));
 
 // The message a reaction sent now would land on: the agent's latest.
@@ -1979,9 +2006,10 @@ const sortedToolCalls = computed(() => {
 const TOOL_CALLS_PAGE = 200;
 const toolCallTotal = computed(() => Math.max(task.value?.toolCallCount || 0, sortedToolCalls.value.length));
 const trajectoryMessages = computed(() =>
-  toolCallTotal.value > sortedToolCalls.value.length
+  (toolCallTotal.value > sortedToolCalls.value.length
     ? messagesSince(sortedMessages.value, sortedToolCalls.value[0]?.createdAt)
     : sortedMessages.value
+  ).map(named)
 );
 const loadingEarlierToolCalls = ref(false);
 

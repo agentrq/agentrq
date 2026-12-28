@@ -219,6 +219,14 @@ export async function listTaskToolCalls(workspaceId, taskId, { before = '', limi
   return res.json();
 }
 
+// The people a task names by id: who created it, wrote in it, answered its
+// cards or changed its status.
+export async function getTaskPeople(workspaceId, taskId) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/people`);
+  if (!res.ok) throw new Error('Failed to fetch people');
+  return res.json();
+}
+
 // The plan a task's agent is working to, as markdown, or null when it has none.
 export async function getTaskPlan(workspaceId, taskId) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/plan`);
