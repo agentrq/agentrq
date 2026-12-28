@@ -1125,9 +1125,15 @@ func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool, 
 		// made before, nor by one a request still being asked makes meanwhile.
 		ps.dropCheck(taskID)
 		defer ps.dropCheck(taskID)
-		// Nor by an answer to a card whose request was lost.
+		// Nor by an answer to a card whose request was lost, but its agent
+		// may wait on it still, and is refused as for one held here.
 		if ps.routed && seen == nil {
-			ps.closeLeftCards(ctx, taskID, func(_ entity.Message, c cardMetadata) bool { return !nativeRequest(c.RequestID) })
+			left := ps.closeLeftCards(ctx, taskID, func(_ entity.Message, c cardMetadata) bool { return !nativeRequest(c.RequestID) })
+			if len(left) > 0 {
+				if t, err := ps.taskRow(ctx, taskID); err == nil {
+					ps.tellAgent(ctx, t, left, "")
+				}
+			}
 		}
 	}
 	var cut agentlink.CutTurn
@@ -3122,6 +3128,9 @@ func (ps *WorkspaceServer) SendPermissionVerdict(ctx context.Context, v entity.P
 		}
 		if ps.routed {
 			if ps.closeAnsweredCard(context.WithoutCancel(ctx), v) {
+				if !permits(v.Behavior) {
+					return nil // the agent gets the no
+				}
 				return ErrRequestLost
 			}
 		} else if refusal := ps.notHeld(ctx, v); refusal != nil {

@@ -159,7 +159,7 @@ func TestAServerLetGoTellsItsAgents(t *testing.T) {
 	c.ask("one", bash("r1", "ls"))
 	c.ask("one", bash("r2", "pwd"))
 
-	(&Manager{servers: map[int64]*WorkspaceServer{100: c.ps}}).RemoveAccount("12345")
+	(&Manager{servers: map[int64]*WorkspaceServer{100: c.ps}}).LetGoAccount("12345")
 	wantClosed(t, c.ps)
 
 	// One word on the task, with the first of the noes.
@@ -234,6 +234,33 @@ func TestAServerLetGoWithTheDatabaseAway(t *testing.T) {
 	c.waitStatuses(t, 42, "cancelled")
 }
 
+// An automatic allow that could not be written on its card did not go out: the
+// server let go does not send it later, and tells of the request as lost.
+func TestAServerLetGoSendsNoAllowItStillOwed(t *testing.T) {
+	defer func(d time.Duration) { sayAgain = d }(sayAgain)
+	sayAgain = 20 * time.Millisecond
+	c := lostBench(t)
+	away := databaseOf(c)
+	h := listen(t, c.ps, "one")
+	c.ask("one", bash("r1", "ls"))
+	away.Store(true)
+	call := c.ps.callsWhere(func(*permissionCall) bool { return true })[0]
+	call.lock(nil)
+	call.answer, call.answeredAt = entity.PermissionVerdict{Behavior: "allow"}, time.Now()
+	err := c.ps.giveKept(context.Background(), call)
+	call.unlock()
+	if !errors.Is(err, errAnswerNotSaved) {
+		t.Fatalf("the allow returned %v", err)
+	}
+
+	c.ps.letGo()
+	away.Store(false)
+	wantClosed(t, c.ps)
+	time.Sleep(10 * sayAgain)
+	h.wait(t, "r1=deny", lostWord)
+	c.waitStatuses(t, 42, "cancelled")
+}
+
 // With the database away the agent would ask again to nobody: its stream is
 // held, and nothing more is started on it, until the server is served again.
 func TestAServerLetGoWaitsForTheDatabase(t *testing.T) {
@@ -291,13 +318,14 @@ func TestAServerLetGoDoesNotWaitForGood(t *testing.T) {
 	c := lostBench(t)
 	h := listen(t, c.ps, "one")
 	c.ask("one", bash("r1", "ls"))
+	c.ask("one", bash("r2", "pwd"))
 	call := c.ps.callsWhere(func(*permissionCall) bool { return true })[0]
 	call.lock(nil)
 	defer call.unlock()
 
 	c.ps.letGo()
 	wantClosed(t, c.ps)
-	h.wait(t)
+	h.wait(t, "r2=deny", lostWord)
 }
 
 // A shutdown closes the streams next, so it waits for every server let go to
@@ -314,9 +342,10 @@ func TestAShutdownWaitsForTheAgentsToBeTold(t *testing.T) {
 		c.ask("one", bash("r1", "ls"))
 	}
 
-	m.RemoveAccount("12345")
+	m.LetGoAccount("12345")
 	m.CloseQuestions()
 	for i, c := range servers {
+		c.want(t, 42, "cancelled") // tried before the shutdown goes on
 		wantClosed(t, c.ps)
 		heard[i].wait(t, "r1=deny", lostWord)
 	}
@@ -325,7 +354,7 @@ func TestAShutdownWaitsForTheAgentsToBeTold(t *testing.T) {
 	servers = append(servers, next)
 	m.Get(3, next.ps.userID)
 	next.ask("one", bash("r1", "ls"))
-	m.RemoveAccount("12345")
+	m.LetGoAccount("12345")
 	if len(m.telling) != 1 {
 		t.Errorf("%d servers kept as telling, want the last alone", len(m.telling))
 	}
@@ -345,7 +374,7 @@ func TestAShutdownDoesNotWaitForGood(t *testing.T) {
 	call.lock(nil)
 	defer call.unlock()
 
-	m.RemoveAccount("12345")
+	m.LetGoAccount("12345")
 	m.CloseQuestions()
 	select {
 	case <-c.ps.streamsEnded:
@@ -390,6 +419,115 @@ func TestAnAnswerToALostRequestTellsTheAgentToAskAgain(t *testing.T) {
 	if card := c.card(t, 42); !card.Expired || !card.AskedAgain {
 		t.Errorf("the card says %+v, want it expired with its agent asked again", card)
 	}
+}
+
+// A person's no is passed on as theirs, with no word to ask again.
+func TestADenyOfALostRequestIsPassedOn(t *testing.T) {
+	c := lostBench(t)
+	left := leftCards(t, bash("r1", "ls"))
+	c.msgs = left.msgs
+	h := listen(t, c.ps, "new")
+	err := c.ps.SendPermissionVerdict(context.Background(), entity.PermissionVerdict{TaskID: 42, CardID: c.msgs[42][0].ID, RequestID: "r1", Behavior: "deny"})
+	if err != nil {
+		t.Errorf("the deny returned %v", err)
+	}
+	h.wait(t, "r1=deny")
+	if card := c.card(t, 42); card.AskedAgain {
+		t.Errorf("the card says %+v", card)
+	}
+}
+
+// Each lost request's no goes with the word, however soon after the last: a no
+// alone reads as a person's.
+func TestEveryLostRequestIsToldWithItsWord(t *testing.T) {
+	c := lostBench(t)
+	left := leftCards(t, bash("r1", "ls"), bash("r2", "pwd"))
+	c.msgs = left.msgs
+	h := listen(t, c.ps, "new")
+	for _, m := range slices.Clone(c.msgs[42]) {
+		err := c.ps.SendPermissionVerdict(context.Background(), entity.PermissionVerdict{TaskID: 42, CardID: m.ID, RequestID: cardOf(m).RequestID, Behavior: "allow"})
+		if !errors.Is(err, ErrRequestLost) {
+			t.Errorf("the answer returned %v", err)
+		}
+	}
+	h.wait(t, "r1=deny", lostWord, "r2=deny", lostWord)
+}
+
+// With no agent connected the no and the word wait for one, a server let go
+// meanwhile included.
+func TestAWordToALostRequestWaitsForItsAgent(t *testing.T) {
+	ctx := context.Background()
+	for name, send := range map[string]func(*cards){
+		"the poller":      func(c *cards) { c.ps.sendRefusalChecks(ctx) },
+		"a server let go": func(c *cards) { c.ps.letGo() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := lostBench(t)
+			left := leftCards(t, bash("r1", "ls"))
+			c.msgs = left.msgs
+			err := c.ps.SendPermissionVerdict(ctx, entity.PermissionVerdict{TaskID: 42, CardID: c.msgs[42][0].ID, RequestID: "r1", Behavior: "allow"})
+			if !errors.Is(err, ErrRequestLost) {
+				t.Errorf("the answer returned %v", err)
+			}
+			h := listen(t, c.ps, "new")
+			send(c)
+			h.wait(t, "r1=deny", lostWord)
+		})
+	}
+}
+
+// A mark made on a server whose marks were taken is as good as the first.
+func TestAMarkAfterTheMarksWereTaken(t *testing.T) {
+	c := lostBench(t)
+	c.ps.checkSoon(42, check{word: refusalCheck})
+	c.ps.takeChecks()
+	c.ps.keepCheck(42, check{word: refusalCheck}) // nothing to put it back into
+	c.ps.checkSoon(42, check{word: refusalCheck})
+	if !c.ps.takeCheck(42) {
+		t.Error("the mark was not there")
+	}
+}
+
+// A server that owes nothing closes at once, and one whose request is busy for
+// a moment tells of it once it is free.
+func TestAServerLetGoWithNothingOrSomethingBusy(t *testing.T) {
+	idle := lostBench(t)
+	if told := idle.ps.letGo(); told != nil {
+		t.Error("an idle server had something to tell")
+	}
+	wantClosed(t, idle.ps)
+
+	c := lostBench(t)
+	h := listen(t, c.ps, "one")
+	c.ask("one", bash("r1", "ls"))
+	call := c.ps.callsWhere(func(*permissionCall) bool { return true })[0]
+	call.lock(nil)
+	told := c.ps.letGo()
+	h.wait(t)
+	call.unlock()
+	<-told
+	h.wait(t, "r1=deny", lostWord)
+}
+
+// Only the task's agent hears.
+func TestAnotherAgentIsToldNothing(t *testing.T) {
+	c := lostBench(t)
+	namingTasks(c.ps, &fakeSessions{}, map[int64]string{42: "codex-acp"})
+	h := listen(t, c.ps, "one") // Claude Code
+	if c.ps.tellAgent(context.Background(), entity.Task{ID: 42, ChosenAgentID: 42}, []string{"r1"}, lostWord) {
+		t.Error("another agent was told")
+	}
+	h.wait(t)
+}
+
+// Deleting an account is no interruption: its agents are told nothing.
+func TestADeletedAccountsAgentsAreToldNothing(t *testing.T) {
+	c := lostBench(t)
+	h := listen(t, c.ps, "one")
+	c.ask("one", bash("r1", "ls"))
+	(&Manager{servers: map[int64]*WorkspaceServer{100: c.ps}}).RemoveAccount("12345")
+	wantClosed(t, c.ps)
+	h.wait(t)
 }
 
 // Nothing is sent for a task its agent no longer works on, or with a request
@@ -446,7 +584,5 @@ func TestAStopClosesACardLeftBehind(t *testing.T) {
 	c.want(t, 42, "cancelled")
 	err := c.ps.SendPermissionVerdict(ctx, entity.PermissionVerdict{TaskID: 42, CardID: c.msgs[42][0].ID, RequestID: "r1", Behavior: "allow"})
 	wantExpired(t, err)
-	if got := h.list(); slices.Contains(got, lostWord) || slices.Contains(got, "r1=allow") {
-		t.Errorf("the agent heard %q", got)
-	}
+	h.wait(t, "r1=deny")
 }

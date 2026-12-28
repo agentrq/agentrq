@@ -28,7 +28,7 @@ type ACP interface {
 // MCP is the MCP workspace servers held here: mcp.Manager.
 type MCP interface {
 	Accounts() []string
-	RemoveAccount(userID string) int
+	LetGoAccount(userID string) int
 }
 
 // Owned is the owned set, as letting go changes it. A port, wired in app,
@@ -113,7 +113,7 @@ func (c *controller) ClaimedAway(account int64) {
 // how many of each it ended.
 func (c *controller) letGo(account int64) (links, servers int) {
 	userID := monoflake.ID(account).String()
-	return c.p.ACP.CloseAccount(userID, "the account moved to another instance"), c.p.MCP.RemoveAccount(userID)
+	return c.p.ACP.CloseAccount(userID, "the account moved to another instance"), c.p.MCP.LetGoAccount(userID)
 }
 
 // Fence empties the owned set and keeps it empty, forgets the dropped
@@ -167,7 +167,7 @@ func (c *controller) releaseHeld() {
 	}
 	for _, userID := range accounts {
 		links := c.p.ACP.CloseAccount(userID, "this instance left the cluster")
-		servers := c.p.MCP.RemoveAccount(userID)
+		servers := c.p.MCP.LetGoAccount(userID)
 		zlog.Info().Str("user_id", userID).Int("acp_links", links).Int("mcp_servers", servers).Msg("[cluster] fenced: let go of an account")
 	}
 }

@@ -44,7 +44,7 @@ func (h *held) CloseAccount(userID, reason string) int {
 	return n
 }
 
-func (h *held) RemoveAccount(userID string) int { return h.CloseAccount(userID, "") }
+func (h *held) LetGoAccount(userID string) int { return h.CloseAccount(userID, "") }
 
 func (h *held) size() int {
 	h.mu.Lock()

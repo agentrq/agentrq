@@ -117,6 +117,8 @@ func (ps *WorkspaceServer) lastTaskOf(sessID string) int64 {
 type check struct {
 	word    string
 	session string // whose request it was, told should the server be let go first
+	// deny are requests nobody holds any more, each owed a no.
+	deny []string
 }
 
 // checkSoon marks a task for the poller to tell its agent of a refusal.
@@ -129,9 +131,15 @@ func (ps *WorkspaceServer) checkSoon(taskID int64, c check) {
 	if ps.checks == nil {
 		ps.checks, ps.checked = map[int64]check{}, map[int64]time.Time{}
 	}
-	if time.Since(ps.checked[taskID]) > refusalEvery {
-		ps.checks[taskID] = c
+	have, marked := ps.checks[taskID]
+	// A no for a lost request is not held back: without its word it reads as
+	// a person's.
+	if !marked && len(c.deny) == 0 && time.Since(ps.checked[taskID]) <= refusalEvery {
+		return
 	}
+	c.deny = append(have.deny, c.deny...)
+	c.word, c.session = cmp.Or(c.word, have.word), cmp.Or(c.session, have.session)
+	ps.checks[taskID] = c
 }
 
 func (ps *WorkspaceServer) dropCheck(taskID int64) {
@@ -152,12 +160,21 @@ func (ps *WorkspaceServer) takeCheck(taskID int64) bool {
 	return true
 }
 
+// keepCheck puts back a mark nobody could be told of.
+func (ps *WorkspaceServer) keepCheck(taskID int64, c check) {
+	ps.checksMu.Lock()
+	defer ps.checksMu.Unlock()
+	if _, marked := ps.checks[taskID]; !marked && ps.checks != nil {
+		ps.checks[taskID] = c
+	}
+}
+
 // takeChecks takes every mark.
 func (ps *WorkspaceServer) takeChecks() map[int64]check {
 	ps.checksMu.Lock()
 	defer ps.checksMu.Unlock()
 	taken := ps.checks
-	ps.checks = map[int64]check{}
+	ps.checks = nil // made anew, with checked, by the next mark
 	return taken
 }
 
@@ -182,6 +199,10 @@ func (ps *WorkspaceServer) sendRefusalChecks(ctx context.Context) {
 		case err != nil && !errors.Is(err, entity.ErrNotFound) || !ps.IsAgentConnected():
 		case err != nil || t.Status != "ongoing" || t.Assignee != "agent":
 			ps.dropCheck(id)
+		case len(c.deny) > 0:
+			if ps.takeCheck(id) && !ps.tellAgent(ctx, t, c.deny, c.word) {
+				ps.keepCheck(id, c)
+			}
 		default:
 			// The mark is taken only as the word is queued for the task's
 			// agent: a Stop made until then drops it, and with no agent there

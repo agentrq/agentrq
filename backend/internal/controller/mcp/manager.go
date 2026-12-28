@@ -319,10 +319,32 @@ func (m *Manager) Accounts() []string {
 }
 
 // RemoveAccount tears down every server of the workspaces userID owns, as
-// Remove does one, and returns how many it removed: the account moved to
-// another instance, and a server left here would poll and offer its tasks.
-// Each first tells its agents what it forgets (letGo), in the background.
+// Remove does one, and returns how many it removed.
 func (m *Manager) RemoveAccount(userID string) int {
+	removed := m.takeAccount(userID)
+	for _, srv := range removed {
+		srv.Close()
+	}
+	return len(removed)
+}
+
+// LetGoAccount is RemoveAccount for an account this instance serves no longer:
+// a server left here would poll and offer its tasks. Each first tells its
+// agents what it forgets (letGo), in the background.
+func (m *Manager) LetGoAccount(userID string) int {
+	removed := m.takeAccount(userID)
+	for _, srv := range removed {
+		if told := srv.letGo(); told != nil {
+			m.mu.Lock()
+			m.telling = append(slices.DeleteFunc(m.telling, closed), told)
+			m.mu.Unlock()
+		}
+	}
+	return len(removed)
+}
+
+// takeAccount takes the servers of an account out of the manager.
+func (m *Manager) takeAccount(userID string) []*WorkspaceServer {
 	m.mu.Lock()
 	var removed []*WorkspaceServer
 	for id, srv := range m.servers {
@@ -333,14 +355,7 @@ func (m *Manager) RemoveAccount(userID string) int {
 		}
 	}
 	m.mu.Unlock()
-	for _, srv := range removed {
-		if told := srv.letGo(); told != nil {
-			m.mu.Lock()
-			m.telling = append(slices.DeleteFunc(m.telling, closed), told)
-			m.mu.Unlock()
-		}
-	}
-	return len(removed)
+	return removed
 }
 
 // IsAgentConnected returns true if any agent is currently connected to the workspace server.
