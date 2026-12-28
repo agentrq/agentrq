@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
-import { createTask, finishOngoingTasks, getTask, unique, watchTraffic } from '../lib/app.js'
+import { agentSession, createTask, finishOngoingTasks, getTask, unique, watchTraffic } from '../lib/app.js'
 import { mcpPost, openSession, openStream, workspaceToken } from '../lib/mcp.js'
 import { apiPort } from '../lib/settings.js'
 
@@ -144,6 +144,52 @@ test('the keyboard follows the same rule, on the page of a task', async ({ page,
   expect((await verdicts()).sort(), 'one answered, one still waiting').toEqual(['allow', 'pending'])
   await allow.press('Enter')
   await expect.poll(verdicts).toEqual(['allow', 'allow'])
+  stream.close()
+  traffic.expectClean({ allow: ['404 /plan'] })
+})
+
+test('a card the thread scrolls under the pointer is held, as any that moved', async ({ page, workspace }) => {
+  const origin = `http://localhost:${apiPort}`
+  await finishOngoingTasks(page, workspace.id)
+  const token = await workspaceToken(page, workspace.id)
+  const session = await openSession(origin, token)
+  const stream = await openStream(origin, token, session, { live: true })
+  expect(await stream.next(5_000), 'the agent, connected').toBe(': ok')
+  const task = await createTask(page, workspace.id, unique('a message while a card waits'), 'ongoing')
+  const call = await agentSession(page, workspace.id)
+  const say = (text) => call('task', { action: 'reply', payload: { taskId: task.id, text } })
+  // Enough to read for the thread to scroll, and so to follow what is new.
+  await say(Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n\n'))
+  for (const n of [1, 2]) {
+    await mcpPost(origin, token, {
+      jsonrpc: '2.0', method: 'notifications/claude/channel/permission_request',
+      params: { request_id: `scroll-${task.id}-${n}`, task_id: task.id, tool_name: 'Bash', description: 'Runs one', input_preview: `{"command":"run ${n}"}` },
+    }, { session })
+  }
+  const verdicts = async () => (await (await getTask(page, workspace.id, task.id)).json()).task.messages
+    ?.filter((m) => m.metadata?.type === 'permission_request').map((m) => m.metadata.status)
+  await expect.poll(verdicts).toEqual(['pending', 'pending'])
+
+  const traffic = watchTraffic(page)
+  await page.clock.install()
+  await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
+  const allow = page.getByRole('button', { name: 'Allow Once' })
+  await expect(allow).toHaveCount(2)
+  await expect(allow.last()).toBeInViewport()
+  await page.waitForTimeout(STOOD)
+
+  const before = await allow.last().boundingBox()
+  await atOnce(page, async () => {
+    await say('One more line, which scrolls the thread.')
+    await expect.poll(async () => (await allow.last().boundingBox()).y, 'the thread followed it').toBeLessThan(before.y - 10)
+    const box = await allow.last().boundingBox()
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  })
+  await page.waitForTimeout(STOOD)
+  expect(await verdicts(), 'a click as the card moved there').toEqual(['pending', 'pending'])
+
+  await allow.last().click()
+  await expect.poll(async () => (await verdicts()).filter((v) => v === 'allow').length).toBe(1)
   stream.close()
   traffic.expectClean({ allow: ['404 /plan'] })
 })

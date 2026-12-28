@@ -237,7 +237,7 @@ area they belong to — while adding a route, or a single API call.
   anywhere else is one the client writes, and spoofing it escapes the throttle.
 - **A button that answers a card sits in a `v-settled="<card id>"` row**
   (`useSettledAnswer.js`), or a double click also answers the card that moves
-  under it.
+  under it. A scroll the app makes itself goes through `scrollByApp`.
 - **Every time shown goes through `withClock`** (`useTimeFormat.js`), and a
   time is picked with `ClockInput`/`DateTimeInput`. `hour12`, or a native
   time or datetime-local input, shows the browser's clock, not the account's.

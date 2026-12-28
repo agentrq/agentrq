@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, reactive, withDirectives } from 'vue'
 
+import { scrollToBottom } from '../src/composables/useChatScroll'
 import { settle, vSettled } from '../src/composables/useSettledAnswer'
 
 const Cards = {
@@ -200,6 +201,65 @@ describe('an answer button on a card', () => {
     box = 500
     list().scrollTop = 100
     tops = { a: -100 }
+    click('a')
+    expect(answers()).toEqual([])
+  })
+
+  // A thread that follows its newest message: the list is the box that scrolls.
+  async function thread() {
+    let height = 200
+    let scrolled = 0
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      const top = (tops[this.dataset.id] ?? 0) - scrolled
+      return { left: 0, right: 100, top, bottom: top + 20 }
+    })
+    show([{ id: 'a' }, { id: 'b' }])
+    Object.defineProperty(list(), 'scrollHeight', { get: () => height })
+    Object.defineProperty(list(), 'scrollTop', {
+      get: () => scrolled,
+      set: (v) => { scrolled = Math.min(v, height - 200) },
+    })
+    tops = { a: 0, b: 40 }
+    wait(1000)
+    const follow = () => scrollToBottom(() => list(), (fn) => fn())
+    // A message arrives: the list is drawn again, taller.
+    const message = async (tall, tick) => {
+      height += tall
+      await redraw({ tick })
+    }
+    return { follow, message }
+  }
+
+  it('is moved when the chat scrolls itself to a new message', async () => {
+    const { follow, message } = await thread()
+    await message(40, 1)
+    follow()
+    click('b')
+    expect(answers()).toEqual([])
+    wait(500)
+    click('b')
+    expect(answers()).toEqual(['b'])
+  })
+
+  it('is not held anew by a chat that was at its newest message already', async () => {
+    const { follow } = await thread()
+    follow()
+    click('b')
+    expect(answers()).toEqual(['b'])
+  })
+
+  it('is moved when the box scrolls sideways because its content got narrower', async () => {
+    let width = 300
+    let scrolled = 100
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => (
+      { left: 100 - scrolled, right: 200 - scrolled, top: 0, bottom: 20 }
+    ))
+    show([{ id: 'a' }])
+    Object.defineProperty(list(), 'scrollWidth', { get: () => width })
+    Object.defineProperty(list(), 'scrollLeft', { get: () => scrolled })
+    wait(1000)
+    width = 200
+    scrolled = 0
     click('a')
     expect(answers()).toEqual([])
   })
