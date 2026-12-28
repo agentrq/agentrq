@@ -228,6 +228,9 @@ func checkConfig(c config.Service) error {
 	if cfg.App.DrainDelay < 0 {
 		return fmt.Errorf("app.drainDelay: %s is negative", cfg.App.DrainDelay)
 	}
+	if err := checkLegalLinks(cfg); err != nil {
+		return err
+	}
 	if err := checkSentry("sentry", cfg.Sentry); err != nil {
 		return err
 	}

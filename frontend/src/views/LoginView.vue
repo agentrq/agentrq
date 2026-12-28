@@ -153,6 +153,8 @@
 
             <component :is="s.component" v-for="s in addOnSignIns" :key="s.name" :config="authConfig" :redirect="redirect" :region="signUpRegion?.id" :sign-up="signUp" />
 
+            <TermsLine v-if="!admin && anyProvider" :config="authConfig" />
+
             <a v-if="admin && adminOidc" data-test="admin-oidc-login" :href="ADMIN_OIDC_LOGIN_URL"
               class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
               <img v-if="adminOidc.icon" :src="adminOidc.icon" alt="" width="20" height="20" class="h-5 w-5 object-contain" />
@@ -205,8 +207,8 @@
 
           <div class="mt-8 flex items-center justify-between pt-6 border-t border-gray-100 dark:border-zinc-800 text-[11px] font-bold text-gray-500 dark:text-zinc-500">
             <div class="flex gap-4">
-              <a href="https://agentrq.com/tos" target="_blank" rel="noopener" class="hover:text-black dark:hover:text-white transition-colors">Terms</a>
-              <a href="https://agentrq.com/privacy" target="_blank" rel="noopener" class="hover:text-black dark:hover:text-white transition-colors">Privacy</a>
+              <a :href="footer.terms" target="_blank" rel="noopener" class="hover:text-black dark:hover:text-white transition-colors">Terms</a>
+              <a v-if="footer.privacy" :href="footer.privacy" target="_blank" rel="noopener" class="hover:text-black dark:hover:text-white transition-colors">Privacy</a>
             </div>
             <span class="opacity-40">&copy; 2026 AgentRQ</span>
           </div>
@@ -224,6 +226,7 @@ import { ADMIN_OIDC_LOGIN_URL, API_BASE_URL, BASE_PATH, adminLogin, fetchAdminSi
 import { signInOffers } from '../addons'
 import { usePlatformStore } from '../stores/platformStore'
 import RegionChooser from '../components/RegionChooser.vue'
+import TermsLine from '../components/TermsLine.vue'
 import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION, SIGN_IN_UNAVAILABLE } from '../utils/loginRedirect'
 import { readRegions, lastRegion } from '../utils/regions'
 import { noAutofill } from '../utils/secretFields'
@@ -264,6 +267,10 @@ const brokenIcons = reactive(new Set())
 // by it.
 const authConfig = ref(null)
 const addOnSignIns = computed(() => (props.admin ? [] : signInOffers(authConfig.value)))
+// Where the operator names terms, the footer has theirs and no others.
+const footer = computed(() => (!props.admin && authConfig.value?.termsUrl
+  ? { terms: authConfig.value.termsUrl, privacy: authConfig.value.privacyUrl }
+  : { terms: 'https://agentrq.com/tos', privacy: 'https://agentrq.com/privacy' }))
 // The provider admins sign in with, { name, icon }; null while it is off.
 const adminOidc = ref(null)
 // The server has no usable root access token, so nothing it opens can be used.

@@ -142,6 +142,11 @@ type (
 			// How long shutdown keeps serving with readiness failed, so a
 			// load balancer stops routing here before the listener closes.
 			DrainDelay time.Duration `yaml:"drainDelay"`
+			// The operator's terms and privacy policy, which the sign-in page
+			// says going on agrees to; empty for none. An add-on that needs
+			// the terms' address reads it here too.
+			TermsURL   string `yaml:"termsUrl"`
+			PrivacyURL string `yaml:"privacyUrl"`
 		} `yaml:"app"`
 		// License is the edition the admin chose, and its key.
 		License license.Config `yaml:"license"`
@@ -339,6 +344,9 @@ func New(cfg Config) (*App, error) {
 	}
 	if cfg.App.DrainDelay < 0 {
 		return nil, fmt.Errorf("app.drainDelay: %s is negative", cfg.App.DrainDelay)
+	}
+	if err := checkLegalLinks(cfg); err != nil {
+		return nil, err
 	}
 	clients, err := clientip.New(cfg.Network.TrustedProxies, cfg.Network.ClientIPHeader)
 	if err != nil {
@@ -1108,6 +1116,8 @@ func New(cfg Config) (*App, error) {
 		RootLoginEnabled:  cfg.Auth.RootLoginEnabled,
 		RootToken:         cfg.Auth.RootAccessToken,
 		RedirectDomains:   cfg.Auth.AllowedRedirectDomains,
+		TermsURL:          cfg.App.TermsURL,
+		PrivacyURL:        cfg.App.PrivacyURL,
 		Sentry:            frontendSentry(cfg.SentryFrontend, cfg.ConfigSvc),
 		Router:            apiGroup,
 		Root:              fiberApp,
