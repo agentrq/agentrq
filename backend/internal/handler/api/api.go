@@ -701,10 +701,18 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 // one the browser works on. It never asks where to start: only a sign-in does,
 // so nobody is moved while they are using the app.
 func (h *handler) renew(c fiber.Ctx) (string, string, error) {
+	kept := false
 	return h.renewOn(c, func(person string) string {
-		account, _ := h.chosenAccount(c, person)
+		account, ok := h.chosenAccount(c, person)
+		kept = ok
 		return account
-	}, func(token, person, _ string) error {
+	}, func(token, person, account string) error {
+		// Written again, or it ends by itself while the session goes on.
+		if kept {
+			if err := h.keepAccount(c, person, account); err != nil {
+				return err
+			}
+		}
 		h.issueSession(c, token, person)
 		return nil
 	})

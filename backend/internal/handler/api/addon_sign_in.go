@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -179,7 +180,7 @@ func (h *handler) takenUp(ctx context.Context, c fiber.Ctx, who auth.Identity) (
 	if kept {
 		err := h.mayWorkOn(ctx, who, account)
 		if !errors.Is(err, entity.ErrNotFound) && !errors.Is(err, auth.ErrAccountNotAllowed) {
-			return takenAs(person, account, err)
+			return h.takenAs(person, account, err)
 		}
 	} else if h.startsIn == nil {
 		return person, nil
@@ -192,9 +193,13 @@ func (h *handler) takenUp(ctx context.Context, c fiber.Ctx, who auth.Identity) (
 	}
 	if err == nil {
 		err = h.mayWorkOn(ctx, who, account)
+		// The add-on's answer, not the person, is what is not there.
+		if errors.Is(err, entity.ErrNotFound) {
+			err = fmt.Errorf("%w: it starts them on an account that is not there", auth.ErrUnavailable)
+		}
 	}
 	if err != nil {
-		return takenAs(person, account, err)
+		return h.takenAs(person, account, err)
 	}
 	return account, h.keepAccount(c, person, account)
 }
@@ -213,9 +218,11 @@ func (h *handler) mayWorkOn(ctx context.Context, who auth.Identity, account stri
 
 // takenAs is the account a sign-in takes up after asking about account: the
 // person's own when they are kept out altogether, as every request of the
-// session is then refused all the same.
-func takenAs(person, account string, err error) (string, error) {
-	if errors.Is(err, addon.ErrNotSignedIn) {
+// session is then refused all the same. Not where the add-on says where to
+// start: kept out for a moment, the session would hold, on their own account,
+// once they are let in again.
+func (h *handler) takenAs(person, account string, err error) (string, error) {
+	if h.startsIn == nil && errors.Is(err, addon.ErrNotSignedIn) {
 		return person, nil
 	}
 	return account, err

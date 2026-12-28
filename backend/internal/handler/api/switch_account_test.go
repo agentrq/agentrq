@@ -257,6 +257,7 @@ func TestAPersonStartsWhereTheAddOnSays(t *testing.T) {
 		starts  string
 		failing error
 		may     bool
+		keptOut bool
 		want    error
 		status  int
 		account string // of the new session, "" for none issued
@@ -269,9 +270,10 @@ func TestAPersonStartsWhereTheAddOnSays(t *testing.T) {
 		"signing in, the choice gone":  {route: signingIn, keeps: gone, starts: switchPerson, account: switchPerson, kept: mine(switchPerson), asked: 1},
 		"signing in with no answer":    {route: signingIn, failing: down, want: down, asked: 1},
 		"signing in to one refused":    {route: signingIn, starts: switchAccount, want: auth.ErrAccountNotAllowed, asked: 1},
-		"signing in to one not there":  {route: signingIn, starts: gone, may: true, want: entity.ErrNotFound, asked: 1},
+		"signing in to one not there":  {route: signingIn, starts: gone, may: true, want: auth.ErrUnavailable, asked: 1},
+		"signing in kept out":          {route: signingIn, starts: switchAccount, may: true, keptOut: true, want: addon.ErrNotSignedIn, asked: 1},
 		"a renewal never asks":         {route: renewing, starts: switchAccount, may: true, status: 200, account: switchPerson},
-		"a renewal keeps the choice":   {route: renewing, keeps: switchAccount, may: true, status: 200, account: switchAccount},
+		"a renewal keeps the choice":   {route: renewing, keeps: switchAccount, may: true, status: 200, account: switchAccount, kept: mine(switchAccount)},
 		"switching back to their own":  {route: switching, keeps: switchAccount, starts: switchAccount, status: 200, account: switchPerson, kept: mine(switchPerson)},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -281,6 +283,11 @@ func TestAPersonStartsWhereTheAddOnSays(t *testing.T) {
 			h.startsIn = func(context.Context, string) (string, error) {
 				asked++
 				return tc.starts, tc.failing
+			}
+			if tc.keptOut {
+				h.authn = auth.NewAddOnAuthenticator(tokens, 0, func(context.Context, string) (auth.Identity, error) {
+					return auth.Identity{}, addon.ErrNotSignedIn
+				}, func(context.Context, string, string) (bool, error) { return true, nil })
 			}
 			req := httptest.NewRequest(http.MethodPost, "/r", strings.NewReader(`{"accountId":""}`))
 			req.Header.Set(fiber.HeaderContentType, "application/json")
