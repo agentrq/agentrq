@@ -275,6 +275,9 @@ are in agentrq-pro.
   until it names the person. **An add-on's route or tool that keeps either** (a
   webhook, a share link) refuses where `Host.PersonID` differs from
   `Host.AccountID`, or `ToolCall.MemberID` is set.
+- **A page sends none of those there on its own** (`pageAccount()`): Machines
+  asks for no code, and no page offers a machine or sends anybody to add one.
+  Asked anyway, the refusal reads as a broken page to somebody new.
 - **An agent token made by a member names them and is signed with its own key**,
   so a server without this refuses it, and only `ValidateAgentToken` takes it,
   asking `WorksOn` each time, not `Authz`, which is asked when it is made. A

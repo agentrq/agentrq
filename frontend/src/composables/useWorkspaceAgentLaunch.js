@@ -36,6 +36,7 @@ import { launchTerminalSize } from './useLaunchTerminalSize'
 import { applyMachineEvent } from './useMachines'
 import { needsServe } from './useMachineFormat'
 import { freshReads } from './useStreamReconnect'
+import { pageAccount } from '../utils/pageAccount'
 
 /**
  * The machines that could take a session right now.
@@ -77,7 +78,8 @@ export function machineChoiceEligibility(machineId, machines) {
     return {
       ok: false,
       reason: 'No machine is online to run an agent on.',
-      fix: { label: 'Set up a machine', to: '/machines' },
+      // Nothing to press where the server would refuse a machine.
+      ...(!pageAccount() && { fix: { label: 'Set up a machine', to: '/machines' } }),
     }
   }
   if (!machineId) return { ok: false, reason: 'Pick a machine to run on.' }

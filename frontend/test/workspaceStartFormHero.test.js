@@ -49,6 +49,7 @@ vi.mock('../src/components/StartAgentPanel.vue', () => ({
 }))
 
 const { default: WorkspaceDetailView } = await import('../src/views/WorkspaceDetailView.vue')
+const { startPageAccount } = await import('../src/utils/pageAccount.js')
 
 let app
 let el
@@ -56,6 +57,7 @@ let el
 afterEach(() => {
   app?.unmount()
   el?.remove()
+  startPageAccount(null)
 })
 
 async function mount() {
@@ -92,6 +94,16 @@ describe('the offline workspace introduction', () => {
     expect(text()).toContain('This workspace is offline. Set up a machine to run its agent.')
     expect(setUpMachine().getAttribute('href')).toBe('/machines')
     expect(text()).not.toMatch(/MCP|Setup Guide/)
+  })
+
+  // The server refuses a machine code on another's account.
+  it('says who can add a machine, and offers nothing, on another account', async () => {
+    startPageAccount('ada')
+    await mount()
+    emitPanel('no-machine', true)
+    await nextTick()
+    expect(text()).toContain('This workspace is offline. Only the person whose account this is can add a machine to run its agent.')
+    expect(setUpMachine()).toBeNull()
   })
 
   // After a restart the machine is down, not missing: it is named, with the
