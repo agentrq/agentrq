@@ -188,6 +188,29 @@ describe('an answer button on a card', () => {
     expect(answers()).toEqual(['a'])
   })
 
+  it('is moved when the box around it grows and the scroll is pulled up with it', () => {
+    let box = 400
+    show([{ id: 'a' }])
+    Object.defineProperty(list(), 'clientHeight', { get: () => box })
+    wait(1000)
+    list().scrollTop = 200
+    tops = { a: -200 }
+    wait(1000)
+    // As much content, but the box shows more of it: the card slides down.
+    box = 500
+    list().scrollTop = 100
+    tops = { a: -100 }
+    click('a')
+    expect(answers()).toEqual([])
+  })
+
+  it('does not measure a row that holds nothing back', () => {
+    show([{ id: null, key: 'n' }])
+    const measured = Element.prototype.getBoundingClientRect.mock.calls.length
+    wait(1000)
+    expect(Element.prototype.getBoundingClientRect.mock.calls.length).toBe(measured)
+  })
+
   it('is not moved by content that changes and leaves it where it was', () => {
     let height = 900
     show([{ id: 'a' }])

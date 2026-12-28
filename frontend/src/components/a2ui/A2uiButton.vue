@@ -28,9 +28,11 @@ const chosen = computed(() => isChosen(props.c, props.ctx.ui))
 const sending = computed(() => isSending(props.c, props.ctx.ui))
 const problems = computed(() => (props.ctx.ui.readOnly ? [] : failedChecks(props.c, props.ctx)))
 const checkId = `a2ui-check-${useId()}`
-// Only a button that sends an answer waits for its card to stand still; an
-// update that changes what it sends makes it another one.
-const answers = computed(() => (props.c.action.event ? JSON.stringify([props.ctx.ui.cardId, props.ctx.surface.surfaceId, props.c.id, props.c.action]) : null))
+// Only a button that can send an answer waits for its card to stand still, and
+// again after the agent changes the card: it may send something else by then.
+const answers = computed(() => (props.c.action.event && !trigger.value && !props.ctx.ui.readOnly
+  ? JSON.stringify([props.ctx.ui.cardId, props.ctx.surface.surfaceId, props.c.id, props.ctx.ui.revision])
+  : null))
 
 function click() {
   if (trigger.value) props.ctx.modal.open()

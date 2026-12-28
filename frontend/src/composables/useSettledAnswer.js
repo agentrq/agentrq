@@ -3,19 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * The one rule for every answer button on a card: a click counts only for the
- * card the person was looking at. An answered card goes at once and the next
- * one moves under the pointer, so without this a double click answers both.
- *
- * `v-settled="id"` goes on a card's row of answers, `id` naming the card. A
- * click there is dropped, never queued, while the card is new or has just
- * moved, or when it is a later click of a sequence that began elsewhere. The
- * buttons look the same meanwhile. An `id` of null holds nothing back, and a
- * button marked `data-not-an-answer` is left alone.
- *
- * Moved means moved on the screen by something other than a scroll alone. A
- * list that rebuilds its cards is no news to the person: one that is back where
- * it was keeps its age.
+ * A click counts only for the card the person was looking at: answered, it goes
+ * and the next moves under the pointer, so a double click would answer both.
+ * `v-settled="id"` goes on a card's row of answers; a null id holds nothing
+ * back, as `data-not-an-answer` does for one button.
  */
 
 /** How long a card stands before it takes an answer. Tests set it. */
@@ -34,19 +25,21 @@ let timer = null
 // The card the running click sequence began on.
 let began = null
 
-// Where el is on the screen, where in its scrolling ancestors' content, and how
-// much content they hold.
+// Where el is on the screen and in its scrolling ancestors' content, and the
+// size of those: a box that grows moves the card with no scroll of the person's.
 function placeOf(el) {
   const { left, top, right } = el.getBoundingClientRect()
   let x = 0
   let y = 0
   let height = 0
+  let box = 0
   for (let p = el.parentElement; p; p = p.parentElement) {
     x += p.scrollLeft
     y += p.scrollTop
     height += p.scrollHeight
+    box += p.clientHeight
   }
-  return { screen: [left, top, right], content: [left + x, top + y, right + x], height }
+  return { screen: [left, top, right], content: [left + x, top + y, right + x], size: [height, box] }
 }
 
 const differs = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > TOLERANCE_PX)
@@ -60,7 +53,7 @@ function look(row) {
   const now = placeOf(row.el)
   if (!differs(now.screen, row.at.screen)) {
     row.at = { ...now, screen: row.at.screen }
-  } else if (differs(now.content, row.at.content) || now.height !== row.at.height) {
+  } else if (differs(now.content, row.at.content) || differs(now.size, row.at.size)) {
     restart(row, now)
   } else {
     // Scrolled, and nothing else.
@@ -104,7 +97,7 @@ export const vSettled = {
     el.addEventListener('keydown', onKeydown, true)
     if (timer) return
     window.addEventListener('click', startSequence, true)
-    timer = setInterval(() => rows.forEach(look), SAMPLE_MS)
+    timer = setInterval(() => rows.forEach((r) => r.id != null && look(r)), SAMPLE_MS)
   },
   updated(el, { value }) {
     const row = rows.get(el)

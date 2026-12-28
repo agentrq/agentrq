@@ -46,7 +46,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['action'])
 
-const ui = reactive({ answered: null, readOnly: false, busy: false, pressed: null, changes: null, send: (action) => emit('action', action) })
+const ui = reactive({ revision: 0, answered: null, readOnly: false, busy: false, pressed: null, changes: null, send: (action) => emit('action', action) })
 
 // Loaded again only when the card itself changes: a task refreshed while the
 // person types must not wipe what they entered.
@@ -60,8 +60,10 @@ watch(
     // Only a reply's card is updated in place, until answered; an answered
     // card is drawn from what its answer sent.
     const changes = props.metadata?.type === 'a2ui' && !props.metadata.answered ? patchSurface(surface.value, agentModel, next) : null
+    const changed = !changes || changes.paths.length || changes.ids.length
     if (!changes) surface.value = next
-    else if (changes.paths.length || changes.ids.length) ui.changes = changes
+    else if (changed) ui.changes = changes
+    if (changed) ui.revision++
     agentModel = next && structuredClone(toRaw(next.dataModel))
   },
   { immediate: true },
