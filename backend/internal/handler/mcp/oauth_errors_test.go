@@ -29,7 +29,7 @@ func (failingTokens) CreateClientRegistrationToken([]string, string) (string, er
 	return "", errors.New("signing key unavailable")
 }
 
-func (failingTokens) CreateMCPToken(string, string, string) (string, error) {
+func (failingTokens) CreateMCPToken(string, auth.Member, string, string) (string, error) {
 	return "", errors.New("signing key unavailable")
 }
 

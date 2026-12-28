@@ -45,7 +45,7 @@ func TestAScheduleWithoutFieldsIsRefusedEverywhere(t *testing.T) {
 		tasks, triggers := "/workspaces/"+f.workspace+"/tasks", "/events/"+f.start+"/triggers"
 
 		tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
-		coreToken, err := tokens.CreateSupervisorToken(monoflake.ID(contractUser).String(), "coremcp", "access")
+		coreToken, err := tokens.CreateSupervisorToken(monoflake.ID(contractUser).String(), "", "coremcp", "access")
 		if err != nil {
 			t.Fatal(err)
 		}

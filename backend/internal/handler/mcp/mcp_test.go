@@ -32,6 +32,12 @@ type mockTokenSvc struct {
 	validToken         string
 }
 
+func (m *mockTokenSvc) ValidateAgentToken(_ context.Context, token string) (*auth.Claims, error) {
+	return m.ValidateToken(token)
+}
+
+func (m *mockTokenSvc) MemberGone(context.Context, *auth.Claims) <-chan struct{} { return nil }
+
 func (m *mockTokenSvc) ValidateToken(tokenStr string) (*auth.Claims, error) {
 	if tokenStr == "valid-auth-cookie" || tokenStr == m.validCode || tokenStr == "valid-refresh-token" {
 		return &auth.Claims{
@@ -57,7 +63,7 @@ func (m *mockTokenSvc) ValidateSessionToken(tokenStr string) (*auth.Claims, erro
 	return nil, jwt.ErrSignatureInvalid
 }
 
-func (m *mockTokenSvc) CreateOAuthCodeToken(userID, workspaceID, codeChallenge string) (string, error) {
+func (m *mockTokenSvc) CreateOAuthCodeToken(userID string, _ auth.Member, workspaceID, codeChallenge string) (string, error) {
 	m.validCode = "mocked-code-" + userID + "-" + workspaceID
 	return m.validCode, nil
 }
@@ -78,7 +84,7 @@ func (m *mockTokenSvc) ValidateBrowserTicket(tokenStr string) (*auth.Claims, err
 	return nil, jwt.ErrSignatureInvalid
 }
 
-func (m *mockTokenSvc) CreateMCPToken(userID, workspaceID, tokenType string) (string, error) {
+func (m *mockTokenSvc) CreateMCPToken(userID string, _ auth.Member, workspaceID, tokenType string) (string, error) {
 	m.validToken = "mocked-mcp-" + userID + "-" + workspaceID + "-" + tokenType
 	return m.validToken, nil
 }

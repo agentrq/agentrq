@@ -74,6 +74,11 @@ func (a ToolAction) Run(ctx context.Context, call ToolCall, payload any) (string
 type ToolCall struct {
 	// UserID is the account the server serves.
 	UserID int64
+	// MemberID is who the calling agent's token was made for, when that is
+	// not the account itself; 0 then. Refuse such an agent whatever would
+	// outlive the membership, as a route does while Host.PersonID is not
+	// Host.AccountID.
+	MemberID int64
 	// WorkspaceID is the server's workspace; the supervisor's own, or 0
 	// when the account has none, for a supervisor tool.
 	WorkspaceID int64

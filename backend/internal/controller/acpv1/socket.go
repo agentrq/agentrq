@@ -132,6 +132,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) start(c *connection, ws *websocket.Conn) {
 	e := h.NewEngine(c)
 	_ = c.attach(ws, 0, false) // cannot fail: nothing was sent and nothing ended it
+	h.watch(c)
 	stopped := c.engineRunning()
 	go func() {
 		defer close(stopped)
@@ -141,6 +142,40 @@ func (h *Handler) start(c *connection, ws *websocket.Conn) {
 		c.End(err)
 	}()
 }
+
+// endsWhenGone is an Authenticator whose tokens can stop holding while their
+// connection is open: Gone closes its channel then, and is nil for one that
+// cannot.
+type endsWhenGone interface {
+	Gone(ctx context.Context, token string) <-chan struct{}
+}
+
+// watch ends c once its token no longer holds.
+func (h *Handler) watch(c *connection) {
+	a, ok := h.Auth.(endsWhenGone)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	gone := a.Gone(ctx, c.token)
+	if gone == nil {
+		cancel()
+		return
+	}
+	go func() {
+		defer cancel()
+		// Ended: a connection nothing asks about is not left open.
+		defer recovery.Log("acp: watching a member's connection", func() { c.End(errAccessEnded) })
+		select {
+		case <-gone:
+			c.endWith(websocket.ClosePolicyViolation, errAccessEnded.Error(), errAccessEnded)
+		case <-c.Done():
+		}
+	}()
+}
+
+// errAccessEnded ends a connection whose member was removed.
+const errAccessEnded err = "access to this account has ended"
 
 // errHeaderTooLong follows the name of a header longer than parseMeta keeps.
 const errHeaderTooLong err = "is too long"

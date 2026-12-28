@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
+
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -28,24 +30,42 @@ func (o onAccount) Authenticate(ctx context.Context, token string) (auth.Identit
 	return who, err
 }
 
-// A grant names an account alone, so the supervisor's is not given while
-// working on another: no page, no code, nothing recorded.
-func TestNoSupervisorConsentWhileWorkingOnAnotherAccount(t *testing.T) {
+// codesFor keeps who each code was made for.
+type codesFor struct {
+	auth.TokenService
+	made *[]string
+}
+
+func (c codesFor) CreateOAuthCodeToken(userID string, by auth.Member, _, _ string) (string, error) {
+	*c.made = append(*c.made, userID+" by "+string(by))
+	return "code-token", nil
+}
+
+// A grant made while working on another account is that account's, and names
+// the person it was made by.
+func TestASupervisorGrantOnAnotherAccountNamesThePerson(t *testing.T) {
 	account := monoflake.ID(9).String()
-	for name, authn := range map[string]func(auth.TokenService) auth.Authenticator{
-		"on another account": func(s auth.TokenService) auth.Authenticator { return onAccount{auth.NewAuthenticator(s), account} },
-		"not allowed there":  func(s auth.TokenService) auth.Authenticator { return refusedAccount{auth.NewAuthenticator(s)} },
-	} {
-		h, recorder := consentHandler()
-		h.authn = authn(h.tokenSvc)
-		w := httptest.NewRecorder()
-		h.oauthAuthorizeHandler().ServeHTTP(w, supervisorAuthorizeRequest())
-		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), auth.ErrOwnAccountOnly.Error()) {
-			t.Errorf("%s: answered %d %s", name, w.Code, w.Body.String())
-		}
-		if len(recorder.consents) != 0 {
-			t.Errorf("%s: recorded %+v", name, recorder.consents)
-		}
+	h, recorder := consentHandler()
+	var made []string
+	h.authn = onAccount{auth.NewAuthenticator(h.tokenSvc), account}
+	h.tokenSvc = codesFor{h.tokenSvc, &made}
+	w := oauthconsenttest.Allow(h.oauthAuthorizeHandler(), supervisorAuthorizeRequest())
+	if w.Code != http.StatusFound || len(made) != 1 || made[0] != account+" by user-1" || len(recorder.consents) != 1 {
+		t.Errorf("answered %d %s, codes %q, recorded %+v", w.Code, w.Body.String(), made, recorder.consents)
+	}
+}
+
+// Nothing is granted on an account the person may not work on.
+func TestNoSupervisorConsentOnAnAccountNotAllowed(t *testing.T) {
+	h, recorder := consentHandler()
+	h.authn = refusedAccount{auth.NewAuthenticator(h.tokenSvc)}
+	w := httptest.NewRecorder()
+	h.oauthAuthorizeHandler().ServeHTTP(w, supervisorAuthorizeRequest())
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), auth.ErrAccountNotAllowed.Error()) {
+		t.Errorf("answered %d %s", w.Code, w.Body.String())
+	}
+	if len(recorder.consents) != 0 {
+		t.Errorf("recorded %+v", recorder.consents)
 	}
 }
 

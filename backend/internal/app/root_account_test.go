@@ -376,8 +376,8 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	})
 	t.Run("the supervisor's tokens", func(t *testing.T) {
 		for kind, token := range map[string]string{
-			"access": must(tokens.CreateSupervisorToken(b62(formerRoot), auth.SupervisorResource, "access")),
-			"launch": must(tokens.CreateSupervisorLaunchToken(b62(formerRoot), b62(rootWS))),
+			"access": must(tokens.CreateSupervisorToken(b62(formerRoot), "", auth.SupervisorResource, "access")),
+			"launch": must(tokens.CreateSupervisorLaunchToken(b62(formerRoot), "", b62(rootWS))),
 		} {
 			sup := &pinAgent{t: t, handler: a.server.(http.Handler), path: "/mcp", token: token}
 			sup.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": kind, "version": "1"}})
@@ -388,8 +388,8 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	})
 	t.Run("an MCP client's refresh token", func(t *testing.T) {
 		for path, token := range map[string]string{
-			"/mcp/workspace": must(tokens.CreateMCPToken(b62(formerRoot), b62(rootWS), "refresh")),
-			"/mcp":           must(tokens.CreateSupervisorToken(b62(formerRoot), auth.SupervisorResource, "refresh")),
+			"/mcp/workspace": must(tokens.CreateMCPToken(b62(formerRoot), "", b62(rootWS), "refresh")),
+			"/mcp":           must(tokens.CreateSupervisorToken(b62(formerRoot), "", auth.SupervisorResource, "refresh")),
 		} {
 			rec := asRequest(a, http.MethodPost, path+"/oauth2/token", "grant_type=refresh_token&refresh_token="+token, func(r *http.Request) {
 				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

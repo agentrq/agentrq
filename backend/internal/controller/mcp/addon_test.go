@@ -81,7 +81,7 @@ func callText(t *testing.T, cs *mcp.ClientSession, name string, args map[string]
 func TestExtend_ServesAnAddOnsTool(t *testing.T) {
 	ps, cs, counted := extended(t)
 	text, isErr := callText(t, cs, "notes", map[string]any{"action": "add", "payload": map[string]any{"text": "hi"}})
-	if want := "hi: {UserID:7 WorkspaceID:100 ContentID:50 TaskID:42}, mcp in 100"; isErr || text != want {
+	if want := "hi: {UserID:7 MemberID:0 WorkspaceID:100 ContentID:50 TaskID:42}, mcp in 100"; isErr || text != want {
 		t.Errorf("notes add = %q (error: %v), want %q", text, isErr, want)
 	}
 	if text, isErr := callText(t, cs, "notes", map[string]any{"action": "add", "payload": map[string]any{"text": ""}}); !isErr || !strings.Contains(text, "a note has text") {

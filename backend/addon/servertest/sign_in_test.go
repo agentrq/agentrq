@@ -388,8 +388,8 @@ func TestOnlyASessionIsRead(t *testing.T) {
 			"an expired":     sign("servertest-api", "", -time.Minute, auth.ActorHumanAudience),
 			"another region": sign("servertest-api", "eu", time.Hour, auth.ActorHumanAudience),
 			"a refresh":      mint(s.tokens.CreateRefreshToken(b62(alice))),
-			"an MCP":         mint(s.tokens.CreateMCPToken(b62(alice), b62(api), "access")),
-			"a supervisor":   mint(s.tokens.CreateSupervisorToken(b62(alice), auth.SupervisorResource, "access")),
+			"an MCP":         mint(s.tokens.CreateMCPToken(b62(alice), "", b62(api), "access")),
+			"a supervisor":   mint(s.tokens.CreateSupervisorToken(b62(alice), "", auth.SupervisorResource, "access")),
 			// As it would be with one secret for both keys.
 			"an MCP token with the session key": sign("servertest-api", "", time.Hour, b62(api)),
 		}

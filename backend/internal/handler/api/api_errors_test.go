@@ -82,7 +82,7 @@ func (m *authPathTokens) ValidateRefreshToken(string) (*auth.Claims, error) {
 	return m.claims, nil
 }
 
-func (m *authPathTokens) CreateMCPToken(userID, workspaceID, tokenType string) (string, error) {
+func (m *authPathTokens) CreateMCPToken(userID string, _ auth.Member, workspaceID, tokenType string) (string, error) {
 	return "", m.mcpErr
 }
 

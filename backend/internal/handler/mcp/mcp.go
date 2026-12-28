@@ -360,6 +360,12 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 	srv := h.mcpManager.Get(workspaceID, userID)
 	zlog.Debug().Int64("workspace_id", workspaceID).Str("user_id", userID).Str("method", r.Method).Msg("MCP streamable handler")
 	ctx := context.WithValue(r.Context(), auth.CtxKeyMCPClaims, claims)
+	// The push stream stays open, so a member's is watched.
+	if r.Method == http.MethodGet {
+		var stop context.CancelFunc
+		ctx, stop = auth.WhileMember(ctx, h.tokenSvc, claims)
+		defer stop()
+	}
 	// Every write a tool makes is audited as this agent's, for the token's user.
 	ctx = audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceMCP, userID))
 
@@ -440,9 +446,8 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 			return oauthconsent.Request{}, "", auth.Identity{}, false
 		}
-		// A grant names an account alone, so one is made on one's own only.
-		if errors.Is(err, auth.ErrAccountNotAllowed) || err == nil && signedIn.Account != "" {
-			http.Error(w, auth.ErrOwnAccountOnly.Error(), http.StatusForbidden)
+		if errors.Is(err, auth.ErrAccountNotAllowed) {
+			http.Error(w, auth.ErrAccountNotAllowed.Error(), http.StatusForbidden)
 			return oauthconsent.Request{}, "", auth.Identity{}, false
 		}
 		if err == nil {
@@ -566,7 +571,12 @@ func (h *handler) oauthTokenHandler() http.Handler {
 			e.Msg("OAuth token refused")
 		}
 
-		claims, err := h.tokenSvc.ValidateToken(tokenStr)
+		claims, err := h.tokenSvc.ValidateAgentToken(r.Context(), tokenStr)
+		// Nobody was refused: the client asks again.
+		if errors.Is(err, auth.ErrUnavailable) {
+			http.Error(w, `{"error": "temporarily_unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
 		if errors.Is(err, auth.ErrOtherRegion) {
 			refused("other_region", "")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -651,14 +661,14 @@ func (h *handler) oauthTokenHandler() http.Handler {
 			}
 		}
 
-		accessToken, err := h.tokenSvc.CreateMCPToken(userID, workspaceIDBase62, "access")
+		accessToken, err := h.tokenSvc.CreateMCPToken(userID, auth.Member(claims.Member), workspaceIDBase62, "access")
 		if err != nil {
 			http.Error(w, `{"error": "server_error"}`, http.StatusInternalServerError)
 			return
 		}
 
 		// The refresh token can just be the same token format for our stateless needs
-		refreshToken, err := h.tokenSvc.CreateMCPToken(userID, workspaceIDBase62, "refresh")
+		refreshToken, err := h.tokenSvc.CreateMCPToken(userID, auth.Member(claims.Member), workspaceIDBase62, "refresh")
 
 		audit.RequestSuccess(r, audit.AuthOAuthTokenIssue, audit.ActorAgent, audit.RequestSourceMCP).Str("grant_type", grantType).
 			Str("user_id", userID).Str("workspace_id", workspaceIDBase62).Msg("OAuth token issued")

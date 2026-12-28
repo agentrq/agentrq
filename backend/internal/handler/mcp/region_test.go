@@ -24,7 +24,7 @@ func TestATokenOfAnotherRegionIsToldItsURL(t *testing.T) {
 	us := tokens(auth.Region{ID: "us", Others: map[string]auth.RegionURLs{"eu": {WorkspaceMCP: "https://eu.mcp.example.com/mcp/workspace"}}})
 	mint := func(kind string) string {
 		t.Helper()
-		token, err := eu.CreateMCPToken(streamUser, streamWorkspaceID, kind)
+		token, err := eu.CreateMCPToken(streamUser, "", streamWorkspaceID, kind)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -53,7 +53,7 @@ func TestATokenOfAnUnknownRegionIsChallenged(t *testing.T) {
 	tokens := func(id string) auth.TokenService {
 		return auth.NewTokenService(auth.TokenConfig{APISecret: "region-api", MCPSecret: "region-mcp", Region: auth.Region{ID: id}})
 	}
-	token, err := tokens("eu").CreateMCPToken(streamUser, streamWorkspaceID, "access")
+	token, err := tokens("eu").CreateMCPToken(streamUser, "", streamWorkspaceID, "access")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/agentrq/agentrq/backend/internal/handler/mcppage"
@@ -47,8 +48,13 @@ func (h *handler) staticHandler() http.Handler {
 			challengeUnauthorized(w, id, msgTokenRequired)
 			return
 		}
-		claims, err := h.tokenSvc.ValidateToken(token)
+		claims, err := h.tokenSvc.ValidateAgentToken(r.Context(), token)
 		if refuseOtherRegion(w, err) {
+			return
+		}
+		// Nobody was refused: a client that is stops trying.
+		if errors.Is(err, auth.ErrUnavailable) {
+			sendJSONRPCError(w, auth.ErrUnavailable.Error(), jsonrpc.CodeInternalError, http.StatusServiceUnavailable)
 			return
 		}
 		if err != nil {

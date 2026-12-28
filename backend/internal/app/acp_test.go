@@ -75,7 +75,7 @@ func TestACPTokenAuth(t *testing.T) {
 		return tok
 	}
 	access := func(t *testing.T) string {
-		return mint(t, func() (string, error) { return tokens.CreateMCPToken(user, ws7, "access") })
+		return mint(t, func() (string, error) { return tokens.CreateMCPToken(user, "", ws7, "access") })
 	}
 
 	t.Run("a workspace access token resolves to its workspace and user", func(t *testing.T) {
@@ -89,23 +89,23 @@ func TestACPTokenAuth(t *testing.T) {
 	unauthorized := map[string]func() (string, error){
 		"a person's session token is unauthorized": func() (string, error) { return tokens.CreateToken(user, user, "a@b.c", "A", "") },
 		"a terminal ticket is unauthorized":        func() (string, error) { return tokens.CreateTerminalTicket(user, user, "123") },
-		"a refresh token is unauthorized":          func() (string, error) { return tokens.CreateMCPToken(user, ws7, "refresh") },
-		"an OAuth code is unauthorized":            func() (string, error) { return tokens.CreateOAuthCodeToken(user, ws7, "") },
-		"the supervisor's token is unauthorized":   func() (string, error) { return tokens.CreateMCPToken(user, "coremcp", "access") },
+		"a refresh token is unauthorized":          func() (string, error) { return tokens.CreateMCPToken(user, "", ws7, "refresh") },
+		"an OAuth code is unauthorized":            func() (string, error) { return tokens.CreateOAuthCodeToken(user, "", ws7, "") },
+		"the supervisor's token is unauthorized":   func() (string, error) { return tokens.CreateMCPToken(user, "", "coremcp", "access") },
 		"a token naming no workspace is unauthorized": func() (string, error) {
-			return tokens.CreateMCPToken(user, "", "access")
+			return tokens.CreateMCPToken(user, "", "", "access")
 		},
 		"a token whose workspace is not an id is unauthorized": func() (string, error) {
-			return tokens.CreateMCPToken(user, "not-an-id!", "access")
+			return tokens.CreateMCPToken(user, "", "not-an-id!", "access")
 		},
 		"a token naming two workspaces is unauthorized": func() (string, error) {
 			return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
 				Subject: user, Audience: jwt.ClaimStrings{ws7, monoflake.ID(8).String(), "access"},
 			}).SignedString([]byte("acp-test-secret"))
 		},
-		"a token with no user is unauthorized": func() (string, error) { return tokens.CreateMCPToken("", ws7, "access") },
+		"a token with no user is unauthorized": func() (string, error) { return tokens.CreateMCPToken("", "", ws7, "access") },
 		"a token from another secret is unauthorized": func() (string, error) {
-			return auth.NewTokenService(auth.TokenConfig{APISecret: "another-secret", MCPSecret: "another-secret"}).CreateMCPToken(user, ws7, "access")
+			return auth.NewTokenService(auth.TokenConfig{APISecret: "another-secret", MCPSecret: "another-secret"}).CreateMCPToken(user, "", ws7, "access")
 		},
 	}
 	for name, fn := range unauthorized {
@@ -195,7 +195,7 @@ func TestCountACPV1(t *testing.T) {
 
 func TestMountACP(t *testing.T) {
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
-	token, err := tokens.CreateMCPToken(monoflake.ID(5).String(), monoflake.ID(7).String(), "access")
+	token, err := tokens.CreateMCPToken(monoflake.ID(5).String(), "", monoflake.ID(7).String(), "access")
 	if err != nil {
 		t.Fatalf("minting the token failed: %v", err)
 	}

@@ -199,7 +199,7 @@ type pinAgent struct {
 func connectPinAgent(t *testing.T, a *App, userID, workspaceID int64, clientName string) *pinAgent {
 	t.Helper()
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
-	token, err := tokens.CreateMCPToken(monoflake.ID(userID).String(), monoflake.ID(workspaceID).String(), "access")
+	token, err := tokens.CreateMCPToken(monoflake.ID(userID).String(), "", monoflake.ID(workspaceID).String(), "access")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -38,7 +38,7 @@ func TestTheLogHoldsFewerHeadersAndAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	token, err := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"}).
-		CreateMCPToken(monoflake.ID(user).String(), monoflake.ID(ws).String(), "access")
+		CreateMCPToken(monoflake.ID(user).String(), "", monoflake.ID(ws).String(), "access")
 	if err != nil {
 		t.Fatal(err)
 	}

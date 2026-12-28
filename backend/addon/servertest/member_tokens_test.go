@@ -1,0 +1,284 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package servertest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+)
+
+// team is what an add-on says of bob working on alice's account.
+type team struct {
+	mu   sync.Mutex
+	in   bool
+	down error
+}
+
+func (m *team) set(in bool, down error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.in, m.down = in, down
+}
+
+// start is a server with alice, bob and alice's workspace, where bob is in.
+func (m *team) start(t *testing.T) *Server {
+	t.Helper()
+	g := &signer{email: "alice@example.com"}
+	a := g.addOn()
+	build := a.Build
+	a.Build = func(h addon.Host) (addon.Parts, error) {
+		parts, err := build(h)
+		parts.Authn.WorksOn = func(_ context.Context, person, account int64) (bool, error) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.in && person == bob && account == alice, m.down
+		}
+		return parts, err
+	}
+	m.set(true, nil)
+	s := Start(t, Options{AddOns: keeping(a), Hosts: map[string]http.Handler{idHost: provider(&g.email)}})
+	s.AddUser(alice, "Alice")
+	s.AddUser(bob, "Bob")
+	s.AddWorkspace(api, alice, "api")
+	return s
+}
+
+// as sends a request as bob working on alice's account, or with a bearer token.
+func as(s *Server, method, path, bearer, contentType, body string) *httptest.ResponseRecorder {
+	s.t.Helper()
+	r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+	if contentType != "" {
+		r.Header.Set("Content-Type", contentType)
+	}
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	if bearer != "" {
+		r.Header.Set("Authorization", "Bearer "+bearer)
+	} else {
+		token, err := s.tokens.CreateToken(b62(bob), b62(alice), "bob@example.com", "Bob", "")
+		s.must(err)
+		r.AddCookie(&http.Cookie{Name: "at", Value: token})
+		r.Header.Set("X-AgentRQ-Page-Account", b62(alice))
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	return w
+}
+
+const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
+
+// allow is bob allowing an app on the consent page of the server at prefix,
+// and the tokens the app then gets.
+func allow(t *testing.T, s *Server, prefix string, form url.Values) (access, refresh string) {
+	t.Helper()
+	const verifier = "a-code-verifier-long-enough-for-the-check-0123456789"
+	sum := sha256.Sum256([]byte(verifier))
+	query := consentQuery + "&code_challenge_method=S256&code_challenge=" + base64.RawURLEncoding.EncodeToString(sum[:])
+	page := as(s, http.MethodGet, prefix+"/oauth2/authorize"+query, "", "", "")
+	consent := regexp.MustCompile(`name="consent" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
+	if page.Code != http.StatusOK || consent == nil {
+		t.Fatalf("the consent page: %d %s", page.Code, page.Body)
+	}
+	form.Set("consent", consent[1])
+	// The account-wide page asks how much to allow.
+	if level := regexp.MustCompile(`name="access" value="([^"]+)" checked`).FindStringSubmatch(page.Body.String()); level != nil {
+		form.Set("access", level[1])
+	}
+	form.Set("decision", "allow")
+	decided := as(s, http.MethodPost, prefix+"/oauth2/authorize"+query, "", "application/x-www-form-urlencoded", form.Encode())
+	to, err := url.Parse(decided.Header().Get("Location"))
+	if err != nil || to.Query().Get("code") == "" {
+		t.Fatalf("allowing: %d %s %v", decided.Code, decided.Body, err)
+	}
+	return exchange(t, s, prefix, url.Values{"grant_type": {"authorization_code"}, "code": {to.Query().Get("code")}, "code_verifier": {verifier}}, http.StatusOK)
+}
+
+func exchange(t *testing.T, s *Server, prefix string, form url.Values, want int) (access, refresh string) {
+	t.Helper()
+	w := as(s, http.MethodPost, prefix+"/oauth2/token", "", "application/x-www-form-urlencoded", form.Encode())
+	var got struct {
+		Access  string `json:"access_token"`
+		Refresh string `json:"refresh_token"`
+	}
+	if w.Code != want || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		t.Fatalf("%s: %d %s, want %d", prefix, w.Code, w.Body, want)
+	}
+	return got.Access, got.Refresh
+}
+
+func TestAMembersTokensEndWithTheirMembership(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+
+	w := as(s, http.MethodGet, "/api/v1/workspaces/"+b62(api)+"/token", "", "", "")
+	var got struct{ Token string }
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Token == "" {
+		t.Fatalf("the workspace token: %d %s", w.Code, w.Body)
+	}
+	access, refresh := allow(t, s, "/mcp/workspace", url.Values{"workspace": {b62(api)}})
+	wide, wideRefresh := allow(t, s, "/mcp", url.Values{})
+
+	uses := map[string]struct{ path, token string }{
+		"the token from the web app": {"/mcp/workspace", got.Token},
+		"an app's on the workspace":  {"/mcp/workspace", access},
+		"an app's on the account":    {"/mcp", wide},
+	}
+	check := func(want int, when string) {
+		t.Helper()
+		for name, u := range uses {
+			if w := as(s, http.MethodPost, u.path, u.token, "application/json", initialize); w.Code != want {
+				t.Errorf("%s, %s: %d, want %d: %s", name, when, w.Code, want, w.Body)
+			}
+		}
+	}
+	check(http.StatusOK, "while a member")
+
+	// An older server checks a token with the first key alone, as
+	// ValidateToken does.
+	for name, u := range uses {
+		if _, err := s.tokens.ValidateToken(u.token); err == nil {
+			t.Errorf("%s reads as the account's own", name)
+		}
+	}
+
+	m.set(true, errors.New("down"))
+	check(http.StatusServiceUnavailable, "with no answer")
+	for prefix, token := range map[string]string{"/mcp/workspace": refresh, "/mcp": wideRefresh} {
+		exchange(t, s, prefix, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token}}, http.StatusServiceUnavailable)
+	}
+
+	m.set(false, nil)
+	check(http.StatusUnauthorized, "once removed")
+	exchange(t, s, "/mcp/workspace", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}, http.StatusUnauthorized)
+	exchange(t, s, "/mcp", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {wideRefresh}}, http.StatusUnauthorized)
+
+	m.set(true, nil)
+	next, _ := exchange(t, s, "/mcp/workspace", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}, http.StatusOK)
+	if _, err := s.tokens.ValidateToken(next); err == nil {
+		t.Error("a renewed token lost the member")
+	}
+}
+
+func TestARemovedMembersAgentsAreCutOff(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	token := func() string {
+		w := as(s, http.MethodGet, "/api/v1/workspaces/"+b62(api)+"/token", "", "", "")
+		var got struct{ Token string }
+		s.must(json.Unmarshal(w.Body.Bytes(), &got))
+		return got.Token
+	}()
+	wide, _ := allow(t, s, "/mcp", url.Values{})
+
+	ended := func(next func() error) <-chan struct{} {
+		over := make(chan struct{})
+		go func() {
+			defer close(over)
+			for next() == nil {
+			}
+		}()
+		return over
+	}
+	// stream opens an MCP session and its push stream.
+	stream := func(path, bearer string) <-chan struct{} {
+		t.Helper()
+		id := as(s, http.MethodPost, path, bearer, "application/json", initialize).Header().Get("Mcp-Session-Id")
+		r, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		s.must(err)
+		r.Host = "localhost"
+		r.Header.Set("Accept", "text/event-stream")
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		r.Header.Set("Mcp-Session-Id", id)
+		res, err := (&http.Client{Transport: &http.Transport{}}).Do(r)
+		s.must(err)
+		t.Cleanup(func() { res.Body.Close() })
+		if res.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(res.Body)
+			t.Fatalf("%s: %d %s", path, res.StatusCode, b)
+		}
+		return ended(func() error { _, err := res.Body.Read(make([]byte, 1<<10)); return err })
+	}
+	dial := func() (*websocket.Conn, *http.Response, error) {
+		return (&websocket.Dialer{Subprotocols: []string{"agentrq.bridge.1"}}).Dial(
+			"ws"+strings.TrimPrefix(srv.URL, "http")+"/api/acp/v1", http.Header{"Authorization": {"Bearer " + token}})
+	}
+	ws, res, err := dial()
+	if err != nil {
+		t.Fatal(res, err)
+	}
+	t.Cleanup(func() { ws.Close() })
+	// listen opens a listen on a task, as the account-wide server is followed.
+	const task = 4200103
+	s.must(s.db.Create(&model.Task{ID: task, UserID: alice, WorkspaceID: api, Title: "one"}).Error)
+	listen := func() <-chan struct{} {
+		t.Helper()
+		r, err := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{"_meta":{`+
+			`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},`+
+			`"notifications":{"resourceSubscriptions":["agentrq://workspaces/`+b62(api)+`/tasks/`+b62(task)+`"]}}}`))
+		s.must(err)
+		r.Host = "localhost"
+		for name, value := range map[string]string{"Authorization": "Bearer " + wide, "Content-Type": "application/json",
+			"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "subscriptions/listen"} {
+			r.Header.Set(name, value)
+		}
+		res, err := (&http.Client{Transport: &http.Transport{}}).Do(r)
+		s.must(err)
+		t.Cleanup(func() { res.Body.Close() })
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("listen: %d", res.StatusCode)
+		}
+		return ended(func() error { _, err := res.Body.Read(make([]byte, 1<<10)); return err })
+	}
+	open := map[string]<-chan struct{}{
+		"the workspace stream":  stream("/mcp/workspace", token),
+		"the account's listen":  listen(),
+		"the native connection": ended(func() error { _, _, err := ws.ReadMessage(); return err }),
+	}
+
+	m.set(true, errors.New("down"))
+	time.Sleep(300 * time.Millisecond) // it is asked every 50 ms
+	for name, over := range open {
+		select {
+		case <-over:
+			t.Errorf("%s closed while the add-on failed", name)
+		default:
+		}
+	}
+	for _, tc := range []struct {
+		in   bool
+		down error
+		want int
+	}{{true, errors.New("down"), http.StatusServiceUnavailable}, {false, nil, http.StatusUnauthorized}} {
+		m.set(tc.in, tc.down)
+		if _, res, err := dial(); err == nil || res == nil || res.StatusCode != tc.want {
+			t.Errorf("a new native connection: %v %v, want %d", res, err, tc.want)
+		}
+	}
+	for name, over := range open {
+		select {
+		case <-over:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s is still open for a removed member", name)
+		}
+	}
+}

@@ -5,6 +5,7 @@
 package ratelimit
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -29,6 +30,10 @@ func (tokens) ValidateSessionToken(s string) (*auth.Claims, error) {
 
 func (tokens) ValidateToken(s string) (*auth.Claims, error) {
 	return withPrefix(s, "tok-")
+}
+
+func (t tokens) ValidateAgentToken(_ context.Context, token string) (*auth.Claims, error) {
+	return t.ValidateToken(token)
 }
 
 func withPrefix(s, prefix string) (*auth.Claims, error) {

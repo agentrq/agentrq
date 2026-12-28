@@ -261,11 +261,18 @@ are in agentrq-pro.
   bar `/auth/user` and files (`_file:read`, `_attachment:read` routes). A new
   door outside REST checks `Identity.ShowsAccount`.
 - **Nothing that keeps working after the person has left is made on another
-  account** (`onAnotherAccount`): no credential of the account alone (consent,
-  workspace token, enrolment code, browser ticket, hook URL), and no way out of
-  it that they choose (Slack, GitHub, GitLab, Git sync). A new one refuses too,
-  until it names the person. **An add-on's route that keeps either** (a webhook,
-  a share link) refuses where `Host.PersonID` differs from `Host.AccountID`.
+  account** (`onAnotherAccount`): no credential of the account alone (enrolment
+  code, browser ticket, hook URL), and no way out of it that they choose (Slack,
+  GitHub, GitLab, Git sync). A new one refuses too, until it names the person.
+  **An add-on's route or tool that keeps either** (a webhook, a share link)
+  refuses where `Host.PersonID` differs from `Host.AccountID`, or
+  `ToolCall.MemberID` is set.
+- **An agent token made by a member names them and is signed with its own key**,
+  so a server without this refuses it, and only `ValidateAgentToken` takes it,
+  asking `WorksOn` each time. A door that should admit members calls that and
+  wraps what stays open in `auth.WhileMember`; `ValidateToken` turns them away.
+  A token is minted for who asks (`auth.Member`): left empty it is the
+  account's own, and outlives the membership.
 - **What the refusals do not cover**: whoever can open a terminal on the
   account's machine, or save an agent program there, can keep something, and a
   launched agent's token is on that machine for up to a year.

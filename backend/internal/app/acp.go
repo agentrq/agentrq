@@ -42,9 +42,12 @@ type acpTokenAuth struct {
 }
 
 func (a acpTokenAuth) resolve(ctx context.Context, token string) (int64, string, error) {
-	claims, err := a.tokens.ValidateToken(token)
+	claims, err := a.tokens.ValidateAgentToken(ctx, token)
 	if errors.Is(err, auth.ErrOtherRegion) {
 		return 0, "", err
+	}
+	if errors.Is(err, auth.ErrUnavailable) {
+		return 0, "", fmt.Errorf("%w: %w", errACPUnavailable, err)
 	}
 	if err != nil || claims.Subject == "" || len(claims.Audience) != 2 || !auth.HasAudience(claims, "access") {
 		return 0, "", errACPUnauthorized
@@ -94,6 +97,18 @@ func (a acpV1Auth) WorkspaceForToken(ctx context.Context, token string) (int64, 
 		return 0, "", acpv1.ErrUnauthorized
 	}
 	return id, user, nil
+}
+
+// Gone closes once the member a connection's token was made for may no longer
+// work on its account; nil for the account's own.
+func (a acpV1Auth) Gone(ctx context.Context, token string) <-chan struct{} {
+	claims, err := a.tokens.ValidateAgentToken(ctx, token)
+	if err != nil {
+		closed := make(chan struct{})
+		close(closed)
+		return closed
+	}
+	return a.tokens.MemberGone(ctx, claims)
 }
 
 // acpCounter is what the ACP telemetry needs from the CRUD controller.
