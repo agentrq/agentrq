@@ -7,12 +7,11 @@ package machine
 import (
 	"encoding/json"
 	"errors"
-	"maps"
-	"slices"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -57,10 +56,11 @@ const RateWindow = time.Second
 type Relay struct {
 	registry *Registry
 
-	// sizeMu is held from working out a terminal's size to sending it, so
-	// two resizes cannot reach the daemon in the opposite order.
-	sizeMu sync.Mutex
-	mu     sync.RWMutex
+	// turns is held for a session from working out what to tell the daemon
+	// (attach, detach, a size) to sending it, so it arrives in that order. One
+	// a session: a send may wait for the database.
+	turns sessionLocks
+	mu    sync.RWMutex
 	// session → viewers, each with the window it last reported (zero until
 	// it has). The terminal is one size for all of them; see [Relay.FromViewer].
 	viewers map[uint64]map[Viewer]wire.Resize
@@ -69,6 +69,40 @@ type Relay struct {
 	gone     map[int64]bool
 	machines map[uint64]int64 // session → machine
 	rates    map[uint64]*rate
+	// unsized are the sessions whose size could not be sent and is tried again.
+	unsized map[uint64]bool
+}
+
+// sessionLocks is a lock for each session, kept while somebody wants it.
+type sessionLocks struct {
+	mu    sync.Mutex
+	locks map[uint64]*sessionLock
+}
+
+type sessionLock struct {
+	sync.Mutex
+	wanted int
+}
+
+// lock waits for a session's lock and answers what lets go of it.
+func (l *sessionLocks) lock(sessionID uint64) (unlock func()) {
+	l.mu.Lock()
+	s := l.locks[sessionID]
+	if s == nil {
+		s = &sessionLock{}
+		l.locks[sessionID] = s
+	}
+	s.wanted++
+	l.mu.Unlock()
+	s.Lock()
+	return func() {
+		s.Unlock()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if s.wanted--; s.wanted == 0 {
+			delete(l.locks, sessionID)
+		}
+	}
 }
 
 // NewRelay makes one.
@@ -79,6 +113,8 @@ func NewRelay(r *Registry) *Relay {
 		gone:     map[int64]bool{},
 		machines: map[uint64]int64{},
 		rates:    map[uint64]*rate{},
+		unsized:  map[uint64]bool{},
+		turns:    sessionLocks{locks: map[uint64]*sessionLock{}},
 	}
 }
 
@@ -92,6 +128,9 @@ func (r *Relay) Attach(sessionID uint64, machineID int64, v Viewer) error {
 		return ErrSessionNotHere
 	}
 
+	// Somebody joining waits for the first one's attach, and is the first
+	// where that failed.
+	defer r.turns.lock(sessionID)()
 	r.mu.Lock()
 	if h, ok := v.(holder); ok {
 		for id := range r.gone {
@@ -122,19 +161,25 @@ func (r *Relay) Attach(sessionID uint64, machineID int64, v Viewer) error {
 	if err := r.control(machineID, wire.OpAttach, wire.KillSession{SessionID: sessionID}); err != nil {
 		// Or the next viewer would not be the first, and nothing would ever
 		// ask the daemon for the terminal.
-		r.Detach(sessionID, v)
-		// One who joined meanwhile was not the first and would stay blank:
-		// closed, it connects and asks again.
-		r.closeSession(sessionID)
+		r.mu.Lock()
+		r.forget(sessionID)
+		r.mu.Unlock()
 		return err
 	}
 	return nil
 }
 
+// forget drops what is kept of a session nobody watches. mu is held.
+func (r *Relay) forget(sessionID uint64) {
+	delete(r.viewers, sessionID)
+	delete(r.machines, sessionID)
+	delete(r.rates, sessionID)
+	delete(r.unsized, sessionID)
+}
+
 // Detach removes a viewer, and tells the daemon when the last one leaves.
 func (r *Relay) Detach(sessionID uint64, v Viewer) {
-	r.sizeMu.Lock()
-	defer r.sizeMu.Unlock()
+	defer r.turns.lock(sessionID)()
 	r.mu.Lock()
 	vs := r.viewers[sessionID]
 	before := smallest(vs)
@@ -143,9 +188,7 @@ func (r *Relay) Detach(sessionID uint64, v Viewer) {
 	last := len(vs) == 0
 	machineID := r.machines[sessionID]
 	if last {
-		delete(r.viewers, sessionID)
-		delete(r.machines, sessionID)
-		delete(r.rates, sessionID)
+		r.forget(sessionID)
 	}
 	r.mu.Unlock()
 
@@ -172,16 +215,6 @@ func (r *Relay) CloseAccount(id int64) {
 	r.gone[id] = true
 	r.mu.Unlock()
 	r.CloseOpen(id)
-}
-
-// closeSession closes a session's viewers, which end their own watching.
-func (r *Relay) closeSession(sessionID uint64) {
-	r.mu.Lock()
-	viewers := slices.Collect(maps.Keys(r.viewers[sessionID]))
-	r.mu.Unlock()
-	for _, v := range viewers {
-		_ = v.Close()
-	}
 }
 
 // CloseOpen closes what CloseAccount closes, of an account that stays: its
@@ -305,8 +338,7 @@ func (r *Relay) FromViewer(sessionID uint64, v Viewer, f wire.Frame) error {
 		if err := json.Unmarshal(f.Payload, &size); err != nil || size.Cols == 0 || size.Rows == 0 {
 			break
 		}
-		r.sizeMu.Lock()
-		defer r.sizeMu.Unlock()
+		defer r.turns.lock(sessionID)()
 		r.mu.Lock()
 		vs := r.viewers[sessionID]
 		_, attached := vs[v]
@@ -335,10 +367,37 @@ func dropUnchecked(err error) error {
 	return err
 }
 
-// resize tells the daemon a session's terminal size.
+// resize tells the daemon a session's terminal size, and again later where it
+// could not: no window need change for it to be asked. The session's turn is
+// held.
 func (r *Relay) resize(machineID int64, sessionID uint64, size wire.Resize) error {
 	b, _ := json.Marshal(size) // two integers: it cannot fail
-	return r.registry.Send(machineID, wire.Frame{Type: wire.TypeResize, SessionID: sessionID, Payload: b})
+	err := r.registry.Send(machineID, wire.Frame{Type: wire.TypeResize, SessionID: sessionID, Payload: b})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil {
+		delete(r.unsized, sessionID)
+		return nil
+	}
+	if !r.unsized[sessionID] {
+		r.unsized[sessionID] = true
+		time.AfterFunc(checkedFor, func() { r.resizeAgain(sessionID) })
+	}
+	return err
+}
+
+// resizeAgain sends a size that could not be sent, as it is by now, while
+// somebody watches.
+func (r *Relay) resizeAgain(sessionID uint64) {
+	defer recovery.Log("[terminal] sending a size again")
+	defer r.turns.lock(sessionID)()
+	r.mu.Lock()
+	unsized, machineID, size := r.unsized[sessionID], r.machines[sessionID], smallest(r.viewers[sessionID])
+	delete(r.unsized, sessionID)
+	r.mu.Unlock()
+	if unsized && size != (wire.Resize{}) {
+		_ = r.resize(machineID, sessionID, size)
+	}
 }
 
 // smallest is the size that fits every window that has reported one: the

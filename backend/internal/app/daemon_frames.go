@@ -128,6 +128,9 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier, aga
 				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] unreadable heartbeat")
 				return nil
 			}
+			if s.TokenNotKept() {
+				tokenNotKept(ctx, rec, s, notify)
+			}
 			if !checkMachine(ctx, rec, s) {
 				return nil
 			}
@@ -328,7 +331,8 @@ func tokenNotKept(ctx context.Context, rec daemonRecorder, s *machine.Session, n
 		MachineID: s.Identity.MachineID, UserID: s.Identity.UserID, TokenHash: hash,
 	})
 	if err != nil {
-		zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not take back the token it did not keep")
+		zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not take back the token it did not keep; tried again at the next heartbeat")
+		s.MarkTokenNotKept() // the daemon says it once
 		return
 	}
 	s.ForgetTokenSent()
@@ -363,6 +367,10 @@ func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) b
 		line.Warn().Err(err).Msg("[machine] could not check the machine's credential; asked again at the next heartbeat")
 		return !s.Held()
 	}
+	if rs.Stale {
+		s.HoldStale()
+		return false
+	}
 	letIn := s.SetHeld(rs.Held, holds)
 	if rs.Token == "" || rs.Held {
 		if letIn {
@@ -375,7 +383,7 @@ func checkMachine(ctx context.Context, rec daemonRecorder, s *machine.Session) b
 	// Sent though a newer answer holds the machine: it is stored as sent.
 	if err := s.Send(machine.RenewTokenFrame(rs.Token)); err != nil {
 		line.Warn().Err(err).Msg("[machine] could not send the new token")
-		return true
+		return letIn
 	}
 	s.MarkTokenSent(rs.Token)
 	return false
@@ -504,6 +512,17 @@ func announceVersion(notify notifier, id machine.Identity, version string) {
 			"online":  true,
 		},
 	})
+}
+
+// announceHeld tells the browser that a machine waits to be confirmed: it says
+// nothing more of itself to an open page.
+func announceHeld(notify notifier) func(machine.Identity) {
+	return func(id machine.Identity) {
+		notify(monoflake.ID(id.UserID).String(), eventbus.Event{
+			Type:    "machine.updated",
+			Payload: map[string]any{"id": monoflake.ID(id.MachineID).String(), "needsConfirmation": true},
+		})
+	}
 }
 
 // sessionAnnouncer announces the states of a machine's sessions that no frame

@@ -43,6 +43,10 @@ const ErrRequestTimeout err = "machine: no reply from the daemon before the dead
 // also written to the database: an attach arriving at a different instance
 // finds nothing here and needs to know where to look.
 type Registry struct {
+	// OnHeld is told of each connection as it becomes held. Set before any is
+	// made; optional.
+	OnHeld func(Identity)
+
 	instanceID string
 
 	mu    sync.RWMutex

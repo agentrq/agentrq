@@ -112,6 +112,18 @@ describe('AgentOfflineNotice', () => {
     expect(said()).toBe('')
   })
 
+  it('appears on an open page once a machine waits', async () => {
+    fetchMachines.mockResolvedValue({ machines: [free] })
+    await mount({ workspace: { id: 'w1' }, onlyHeld: true })
+    expect(said()).toBe('')
+    heard({ type: 'machine.updated', payload: { id: 'm1', online: true } })
+    expect(fetchMachines).toHaveBeenCalledTimes(1)
+    fetchMachines.mockResolvedValue({ machines: [held] })
+    heard({ type: 'machine.updated', payload: { id: 'm1', needsConfirmation: true } })
+    await settle()
+    expect(said()).toContain('box waits to be confirmed')
+  })
+
   it('reads again once the server is back', async () => {
     fetchMachines.mockRejectedValueOnce(new Error('restarting'))
     await mount({ workspace: { id: 'w1' }, onlyHeld: true })

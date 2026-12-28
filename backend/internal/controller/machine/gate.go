@@ -73,7 +73,9 @@ func (s *Session) maySend() error {
 	holds, asked := s.Holds(), time.Now()
 	held, err := s.auth.Held(ctx, s.Identity)
 	if errors.Is(err, ErrUnknownToken) {
-		held, err = true, nil
+		s.HoldStale()
+		s.checked, s.checkErr = time.Time{}, nil
+		return ErrNotConnected
 	}
 	if err != nil {
 		// From now, or a read that timed out is made again by each in turn.

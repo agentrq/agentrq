@@ -1227,6 +1227,10 @@ func New(cfg Config) (*App, error) {
 	})
 
 	// ── Server Start ─────────────────────────────────────────────────
+	// Workspace 0: a machine belongs to an account, not a workspace, and the
+	// person watching the machines page may have none open.
+	toAccount := func(userID string, evt eventbus.Event) { bus.Publish(0, userID, evt) }
+	machineRegistry.OnHeld = announceHeld(toAccount)
 	// The daemon's socket. On the stdlib mux beside the SSE routes, and for the
 	// same structural reason: Fiber is mounted here through an adaptor that
 	// synthesises a fasthttp context, and a WebSocket upgrade needs to hijack
@@ -1237,12 +1241,8 @@ func New(cfg Config) (*App, error) {
 		// agentrqd sends the account id it was enrolled with, root's former
 		// one included.
 		DecodeID: func(s string) int64 { return accountIDs.Current(monoflake.IDFromBase62(s).Int64()) },
-		OnFrame: daemonFrames(machineRelay, crudCtrl, func(userID string, evt eventbus.Event) {
-			// Workspace 0: a machine belongs to an account, not a workspace,
-			// and the person watching the machines page may have none open.
-			bus.Publish(0, userID, evt)
-		}, newRestarter(cfg, crudCtrl, launcher, closed.Closed), terminalTexts),
-		Gone: func(machineID int64) { terminalTexts.Disconnected(machineID) },
+		OnFrame:  daemonFrames(machineRelay, crudCtrl, toAccount, newRestarter(cfg, crudCtrl, launcher, closed.Closed), terminalTexts),
+		Gone:     func(machineID int64) { terminalTexts.Disconnected(machineID) },
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -183,7 +184,8 @@ func TestTheAnswerToADaemonSaysItWillBeTold(t *testing.T) {
 	}
 }
 
-// joiningConn has somebody else join while the first send is out, then fails.
+// joiningConn has somebody else join while the first send is out, which then
+// fails.
 type joiningConn struct {
 	fakeConn
 	join func()
@@ -198,24 +200,172 @@ func (c *joiningConn) Send(f wire.Frame) error {
 	return c.fakeConn.Send(f)
 }
 
-func TestAViewerWhoJoinedAFailedAttachIsClosed(t *testing.T) {
-	reg := NewRegistry("a")
-	raw := &joiningConn{}
-	if _, err := NewSession(context.Background(), reg, &fakeAuth{}, Identity{MachineID: 7}, raw); err != nil {
-		t.Fatal(err)
-	}
+// Somebody who joins while the first one's attach fails asks for the terminal
+// themselves: it would stay blank.
+func TestAViewerWhoJoinedAFailedAttachAsksAgain(t *testing.T) {
+	reg, raw := NewRegistry("a"), &joiningConn{}
+	reg.Add(7, raw)
 	relay := NewRelay(reg)
-	second := &fakeViewer{}
+	joined := make(chan error, 1)
 	raw.join = func() {
-		if err := relay.Attach(1, 7, second); err != nil {
-			t.Error(err)
-		}
+		go func() { joined <- relay.Attach(1, 7, &fakeViewer{}) }()
+		waitFor(t, func() bool {
+			relay.turns.mu.Lock()
+			defer relay.turns.mu.Unlock()
+			return relay.turns.locks[1].wanted == 2
+		}, "nobody joined")
 	}
 	if err := relay.Attach(1, 7, &fakeViewer{}); err == nil {
 		t.Fatal("attached")
 	}
-	if !second.closed {
-		t.Error("left watching a terminal nobody asked for")
+	if err := <-joined; err != nil || raw.count() != 1 || relay.Viewers(1) != 1 {
+		t.Errorf("%v, asked %d times, %d watching", err, raw.count(), relay.Viewers(1))
+	}
+}
+
+// blockedConn holds a resize of one session up until it is let go.
+type blockedConn struct {
+	fakeConn
+	session uint64
+	letGo   chan struct{}
+}
+
+func (c *blockedConn) Send(f wire.Frame) error {
+	if f.Type == wire.TypeResize && f.SessionID == c.session {
+		<-c.letGo
+	}
+	return c.fakeConn.Send(f)
+}
+
+// One terminal that waits for its machine to be checked holds up no other.
+func TestASlowTerminalHoldsUpNoOther(t *testing.T) {
+	reg, raw := NewRegistry("a"), &blockedConn{session: 7, letGo: make(chan struct{})}
+	reg.Add(11, raw)
+	relay, slow, other := NewRelay(reg), &fakeViewer{}, &fakeViewer{}
+	for id, v := range map[uint64]*fakeViewer{7: slow, 8: other} {
+		if err := relay.Attach(id, 11, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := make(chan error, 1)
+	go func() { first <- relay.FromViewer(7, slow, resizeFrom(t, 80, 24)) }()
+	waitFor(t, func() bool {
+		relay.turns.mu.Lock()
+		defer relay.turns.mu.Unlock()
+		return relay.turns.locks[7] != nil
+	}, "the slow one never started")
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f := resizeFrom(t, 80, 24)
+		f.SessionID = 8
+		_ = relay.FromViewer(8, other, f)
+		relay.Detach(8, other)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("the other one waits too")
+	}
+	close(raw.letGo)
+	if err := <-first; err != nil {
+		t.Error(err)
+	}
+	<-done
+	if len(relay.turns.locks) != 0 {
+		t.Errorf("kept %d locks", len(relay.turns.locks))
+	}
+}
+
+// A size that could not be sent goes once it can, as it is by then, with no
+// window changing; and not to a terminal nobody watches any more.
+func TestASizeNotSentIsSentAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg, raw, auth := NewRegistry("a"), &fakeConn{}, &fakeAuth{}
+		if _, err := NewSession(t.Context(), reg, auth, Identity{MachineID: 11, UserID: 5}, raw); err != nil {
+			t.Fatal(err)
+		}
+		relay, stays, leaves := NewRelay(reg), &fakeViewer{}, &fakeViewer{}
+		for id, v := range map[uint64]*fakeViewer{7: stays, 8: leaves} {
+			if err := relay.Attach(id, 11, v); err != nil {
+				t.Fatal(err)
+			}
+		}
+		down := func(err error) {
+			auth.mu.Lock()
+			auth.heldErr = err
+			auth.mu.Unlock()
+		}
+		time.Sleep(checkedFor)
+		down(errors.New("down"))
+		for _, f := range []wire.Frame{resizeFrom(t, 100, 40), resizeFrom(t, 90, 30)} {
+			if err := relay.FromViewer(7, stays, f); err != nil {
+				t.Fatal(err)
+			}
+		}
+		other := resizeFrom(t, 60, 20)
+		other.SessionID = 8
+		if err := relay.FromViewer(8, leaves, other); err != nil {
+			t.Fatal(err)
+		}
+		relay.Detach(8, leaves)
+		time.Sleep(3 * checkedFor)
+		if _, n := lastSize(t, raw); n != 0 {
+			t.Fatalf("sent %d unchecked", n)
+		}
+		down(nil)
+		time.Sleep(3 * checkedFor)
+		if got, n := lastSize(t, raw); got != (wire.Resize{Cols: 90, Rows: 30}) || n != 1 {
+			t.Errorf("size %+v, sent %d times", got, n)
+		}
+		synctest.Wait()
+		if len(relay.unsized) != 0 {
+			t.Errorf("still trying %v", relay.unsized)
+		}
+	})
+}
+
+// Whoever wants to know is told once of each connection that becomes held,
+// from the start or later, and not of one whose token was replaced or that
+// another took the machine from.
+func TestAConnectionThatBecomesHeldIsSaid(t *testing.T) {
+	reg, auth := NewRegistry("a"), &fakeAuth{held: true}
+	var said []Identity
+	reg.OnHeld = func(id Identity) { said = append(said, id) }
+	connect := func() *Session {
+		t.Helper()
+		s, err := NewSession(t.Context(), reg, auth, Identity{MachineID: 7, UserID: 5}, &fakeConn{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	connect()
+	if len(said) != 1 || said[0].MachineID != 7 || said[0].UserID != 5 {
+		t.Fatalf("held from the start: %+v", said)
+	}
+	auth.held = false
+	s := connect()
+	auth.held = true
+	for range 2 {
+		if err := s.Heartbeat(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(said) != 2 {
+		t.Errorf("held since: said %d times", len(said))
+	}
+	auth.held = false
+	displaced, last := connect(), connect()
+	displaced.SetHeld(true, displaced.Holds())
+	auth.heldErr = ErrUnknownToken
+	last.checked = time.Time{}
+	if err := last.Send(wire.Frame{Type: wire.TypeInput, SessionID: 1}); !errors.Is(err, ErrNotConnected) || !last.Held() {
+		t.Errorf("a token replaced: %v", err)
+	}
+	if len(said) != 2 {
+		t.Errorf("said of one that ends: %+v", said[2:])
 	}
 }
 

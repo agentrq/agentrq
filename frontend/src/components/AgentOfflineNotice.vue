@@ -57,13 +57,15 @@ watch(
 )
 
 // A held machine says nothing of itself to a page, so any word of this one is
-// that something changed: it was confirmed, say from another device.
+// that something changed: it was confirmed, say from another device. Of any
+// other, only that it waits now.
 const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
 // Read again once the server is back, so a read that failed is not the last.
 useStreamReconnect(isConnected, () => look(offline.value))
 onMounted(() => {
   onEvent((event) => {
-    if (event?.type === 'machine.updated' && event.payload?.id === held.value?.id) look(offline.value)
+    if (event?.type !== 'machine.updated') return
+    if (event.payload?.needsConfirmation || event.payload?.id === held.value?.id) look(offline.value)
   })
   connect()
 })

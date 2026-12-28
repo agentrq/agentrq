@@ -182,7 +182,8 @@ func (c *controller) MachineCredential(ctx context.Context, req entity.MachineCr
 	if err != nil {
 		return nil, err
 	}
-	rs.Held = machinerules.Stale(req.TokenHash, m.TokenHash, m.NextTokenHash) || machinerules.Held(standing(m), number, req.From)
+	rs.Stale = machinerules.Stale(req.TokenHash, m.TokenHash, m.NextTokenHash)
+	rs.Held = rs.Stale || machinerules.Held(standing(m), number, req.From)
 	if rs.Held || m.TokenNumber >= number || !req.CanKeep {
 		return rs, nil
 	}

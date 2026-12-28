@@ -2971,7 +2971,10 @@ type (
 	// MachineCredentialResponse is whether the machine is held until it is
 	// confirmed, and otherwise the new token to send it, empty for none.
 	MachineCredentialResponse struct {
-		Held  bool
+		Held bool
+		// Stale is one held because its token was replaced on another
+		// connection: nobody can confirm it.
+		Stale bool
 		Token string
 	}
 
