@@ -137,7 +137,8 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		MemberRemoved: func(ctx context.Context, m addon.MemberLeft) error {
 			ctx, done := addon.WithAfterCommit(ctx)
 			err := s.db(ctx).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-				_, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now())
+				paused, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now())
+				addon.AfterCommit(tx, func(ctx context.Context) { s.tellPaused(ctx, paused) })
 				return err
 			})
 			done(err)
@@ -148,10 +149,11 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 			return errors.Join(err, s.numbers.Raise(ctx, m.AccountID, m.Ask...))
 		},
 		MemberRemovedIn: func(tx *gorm.DB, m addon.MemberLeft) error {
-			if _, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now()); err != nil {
+			paused, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now())
+			if err != nil {
 				return err
 			}
-			err := s.numbers.RaiseIn(tx.Statement.Context, m.AccountID, func(heardSince, calmSince time.Time) (int64, error) {
+			err = s.numbers.RaiseIn(tx.Statement.Context, m.AccountID, func(heardSince, calmSince time.Time) (int64, error) {
 				return base.RaiseAgentTokenNumberIn(tx, m.AccountID, heardSince, calmSince, m.Ask)
 			})
 			if err != nil {
@@ -163,6 +165,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 			addon.AfterCommit(tx, func(ctx context.Context) {
 				if queued {
 					_, _ = s.numbers.Read(ctx, monoflake.ID(m.AccountID).String())
+					s.tellPaused(ctx, paused)
 				}
 			})
 			queued = true
@@ -270,6 +273,15 @@ type addOnAgentNames interface {
 func (s *addOnServices) agentNames(ctx context.Context, agentIDs []int64) (map[int64]string, error) {
 	names, _, err := s.names.Names(ctx, agentIDs, nil)
 	return names, err
+}
+
+// tellPaused has open pages, and whoever else follows tasks, hear that these
+// are paused.
+func (s *addOnServices) tellPaused(ctx context.Context, paused []model.Task) {
+	for _, t := range paused {
+		crud.EmitEvent(ctx, s.pubsub, entity.CRUDEvent{Action: entity.ActionTaskUpdate, WorkspaceID: t.WorkspaceID, UserID: t.UserID,
+			ResourceType: entity.ResourceTask, ResourceID: t.ID, Actor: entity.ActorHuman, StatusChanged: true})
+	}
 }
 
 // addOnBus is the bus the users' open pages follow.

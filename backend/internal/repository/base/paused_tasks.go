@@ -37,20 +37,20 @@ func theirWork(tx *gorm.DB, accountID, personID int64) *gorm.DB {
 
 // PauseTasksOf notes in tx that personID no longer works on accountID, and
 // pauses what they made or changed last there and waits to be run: schedules,
-// and agents' tasks not begun. It answers how many. In their own account it
-// does nothing.
-func PauseTasksOf(tx *gorm.DB, accountID, personID int64, at time.Time) (int64, error) {
+// and agents' tasks not begun. It answers those. In their own account it does
+// nothing.
+func PauseTasksOf(tx *gorm.DB, accountID, personID int64, at time.Time) ([]model.Task, error) {
 	if personID == 0 || personID == accountID {
-		return 0, nil
+		return nil, nil
 	}
 	if err := holdPerson(tx, personID, true); err != nil {
-		return 0, err
+		return nil, err
 	}
 	if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "user_id"}, {Name: "member_user_id"}}, DoUpdates: clause.AssignmentColumns([]string{"left_at"})}).
 		Create(&model.AccountLeaver{UserID: accountID, MemberUserID: personID, LeftAt: at}).Error; err != nil {
-		return 0, err
+		return nil, err
 	}
-	var paused int64
+	var paused []model.Task
 	// The schedules first: a run being made holds its schedule, so by the
 	// second read it is there to be paused, or was never made.
 	for _, waiting := range []*gorm.DB{
@@ -60,21 +60,21 @@ func PauseTasksOf(tx *gorm.DB, accountID, personID int64, at time.Time) (int64, 
 		var tasks []model.Task
 		if err := theirWork(tx, accountID, personID).Where(waiting).Clauses(clause.Locking{Strength: "UPDATE"}).
 			Order("id").Find(&tasks).Error; err != nil {
-			return 0, err
+			return nil, err
 		}
 		for _, t := range tasks {
 			from, err := currentTaskState(tx, t.ID, t.Status)
 			if err != nil {
-				return 0, err
+				return nil, err
 			}
 			t.Status, t.UpdatedAt = pausedStatus, at
 			if err := tx.Model(&model.Task{ID: t.ID}).Select("Status", "UpdatedAt").Updates(&t).Error; err != nil {
-				return 0, err
+				return nil, err
 			}
 			if err := recordTaskStateTransition(tx, t, from, model.TaskStateFromStatus(pausedStatus)); err != nil {
-				return 0, err
+				return nil, err
 			}
-			paused++
+			paused = append(paused, t)
 		}
 	}
 	return paused, nil
@@ -114,13 +114,13 @@ func peopleBehind(tx *gorm.DB, accountID int64) (people, error) {
 
 // agentsTask is the task an agent at at is on, or was last: the one its session
 // names, whatever became of it, else one of its own, else one its workspace has
-// under way. The zero value when there is none.
+// under way or, of an agent not known, had last. The zero value when there is none.
 func agentsTask(tx *gorm.DB, at attribution.At) (model.Task, error) {
 	q := tx.Select("id", "status", "agent_id", "made_for_user_id", "changed_for_user_id", "created_by_user_id").Where("workspace_id = ?", at.WorkspaceID)
 	if at.TaskID != 0 {
 		q = q.Where("id = ?", at.TaskID)
 	} else {
-		q = q.Where("assignee = ? AND (status = ? OR (agent_id = ? AND agent_id <> 0 AND status IN ?))", "agent", "ongoing", at.AgentID,
+		q = q.Where("assignee = ? AND (status = ? OR ((agent_id = ? OR ? = 0) AND status IN ?))", "agent", "ongoing", at.AgentID, at.AgentID,
 			[]string{"blocked", "completed", "rejected"}).
 			Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN agent_id = ? AND agent_id <> 0 THEN 0 ELSE 1 END, CASE WHEN status = 'ongoing' THEN 0 ELSE 1 END, updated_at DESC, id DESC", Vars: []any{at.AgentID}, WithoutParentheses: true}})
 	}
@@ -270,11 +270,35 @@ func pausedOf(db *gorm.DB, accountID int64) *gorm.DB {
 		db.Model(&model.Workspace{}).Select("id").Where("user_id = ? AND archived_at IS NOT NULL", accountID))
 }
 
+// PausedTask is a paused task and since when it is.
+type PausedTask struct {
+	model.Task
+	PausedAt time.Time
+}
+
 // ListPausedTasks are the account's paused tasks, the longest paused first.
-func (r *repository) ListPausedTasks(ctx context.Context, accountID int64, limit int) ([]model.Task, error) {
+func (r *repository) ListPausedTasks(ctx context.Context, accountID int64, limit int) ([]PausedTask, error) {
 	var tasks []model.Task
-	err := pausedOf(r.conn(ctx), accountID).Order("updated_at, id").Limit(limit).Find(&tasks).Error
-	return tasks, err
+	if err := pausedOf(r.conn(ctx), accountID).Order(clause.OrderBy{Expression: clause.Expr{
+		SQL:  "COALESCE((SELECT MAX(h.created_at) FROM task_state_transitions h WHERE h.task_id = tasks.id AND h.to_state = ?), tasks.updated_at), tasks.id",
+		Vars: []any{model.TaskStatePaused}, WithoutParentheses: true}}).Limit(limit).Find(&tasks).Error; err != nil || len(tasks) == 0 {
+		return nil, err
+	}
+	out, place := make([]PausedTask, len(tasks)), map[int64]int{}
+	ids := make([]int64, len(tasks))
+	for i, t := range tasks {
+		// A comment since moves UpdatedAt, which stands in for no history.
+		out[i], place[t.ID], ids[i] = PausedTask{Task: t, PausedAt: t.UpdatedAt}, i, t.ID
+	}
+	var history []model.TaskStateTransition
+	if err := r.conn(ctx).Select("task_id", "created_at").Where("task_id IN ? AND to_state = ?", ids, model.TaskStatePaused).
+		Order("created_at, id").Find(&history).Error; err != nil {
+		return nil, err
+	}
+	for _, h := range history {
+		out[place[h.TaskID]].PausedAt = h.CreatedAt
+	}
+	return out, nil
 }
 
 func (r *repository) CountPausedTasks(ctx context.Context, accountID int64) (int64, error) {
@@ -335,7 +359,8 @@ func (r *repository) StartPausedTasks(ctx context.Context, accountID, personID i
 }
 
 // pauseEverywhere pauses in tx what personID has waiting in the accounts of
-// others.
+// others, and that no add-on paused as it ended their memberships. No page is
+// told.
 func pauseEverywhere(tx *gorm.DB, personID int64, at time.Time) error {
 	if err := holdPerson(tx, personID, true); err != nil {
 		return err

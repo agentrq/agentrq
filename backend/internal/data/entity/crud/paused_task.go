@@ -4,6 +4,8 @@
 
 package crud
 
+import "time"
+
 type (
 	// PausedTaskPerson is who made or changed a task; the name and address of one
 	// whose account is gone are empty.
@@ -16,6 +18,7 @@ type (
 	PausedTask struct {
 		Task              Task
 		MadeBy, ChangedBy PausedTaskPerson
+		PausedAt          time.Time
 	}
 
 	// ListPausedTasksRequest names the account, base62.

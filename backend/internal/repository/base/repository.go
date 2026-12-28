@@ -453,7 +453,7 @@ type Repository interface {
 	FlatAttachmentOwner(ctx context.Context, id string) (int64, error)
 	SystemListTasksByStatus(ctx context.Context, status string) ([]model.Task, error)
 	// The tasks PauseTasksOf paused, until StartPausedTasks starts them again.
-	ListPausedTasks(ctx context.Context, accountID int64, limit int) ([]model.Task, error)
+	ListPausedTasks(ctx context.Context, accountID int64, limit int) ([]PausedTask, error)
 	CountPausedTasks(ctx context.Context, accountID int64) (int64, error)
 	StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64) (string, int64)) ([]model.Task, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
@@ -3457,17 +3457,17 @@ func (r *repository) GetSlackTaskThreadByChannel(ctx context.Context, channelID,
 }
 
 // GetGlobalTaskStats counts the user's tasks still to finish and its
-// scheduled ones.
+// scheduled ones, what is paused among them as in the lists.
 func (r *repository) GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error) {
 	err = r.conn(ctx).Model(&model.Task{}).
-		Where("user_id = ? AND status IN ?", userID, []string{"notstarted", "ongoing", "blocked"}).
+		Where("user_id = ? AND (status IN ? OR (status = ? AND COALESCE(cron_schedule, '') = ''))", userID, []string{"notstarted", "ongoing", "blocked"}, pausedStatus).
 		Count(&pending).Error
 	if err != nil {
 		return 0, 0, err
 	}
 
 	err = r.conn(ctx).Model(&model.Task{}).
-		Where("user_id = ? AND status = ?", userID, "cron").
+		Where("user_id = ? AND (status = ? OR (status = ? AND COALESCE(cron_schedule, '') <> ''))", userID, "cron", pausedStatus).
 		Count(&scheduled).Error
 	if err != nil {
 		return 0, 0, err

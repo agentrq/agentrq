@@ -667,6 +667,32 @@ func TestUpdateTaskAssignee_ClearsBeforeNotifyingWhenReassignedToAgent(t *testin
 	}
 }
 
+// No agent is given a paused task, so none loses its context for one.
+func TestAPausedTaskIsHandedToNoAgent(t *testing.T) {
+	paused := entity.Task{ID: 44, WorkspaceID: 1, Assignee: "agent", Status: "paused", ClearContext: true}
+	srv := &fakeWorkspaceServer{}
+	h := &handler{mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New(), crud: &mockCrudUpdateTaskAssignee{
+		updateTaskAssigneeFunc: func(context.Context, entity.UpdateTaskAssigneeRequest) (*entity.UpdateTaskAssigneeResponse, error) {
+			return &entity.UpdateTaskAssigneeResponse{Task: paused}, nil
+		},
+	}}
+	h.offerHumanTask(t.Context(), monoflake.ID(100).String(), paused)
+	app := fiber.New()
+	app.Patch("/api/v1/workspaces/:id/tasks/:taskID/assignee", func(c fiber.Ctx) error {
+		signedin.Set(c, monoflake.ID(100).String(), monoflake.ID(100).String())
+		return h.updateTaskAssignee()(c)
+	})
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/"+monoflake.ID(44).String()+"/assignee",
+		strings.NewReader(`{"assignee":{"value":"agent"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	if resp, err := app.Test(req); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("answered %+v, %v", resp, err)
+	}
+	if len(srv.calls) != 0 {
+		t.Errorf("the agent was sent %v", srv.calls)
+	}
+}
+
 // mockCrudSavesAttachments saves the files a response or reply carries the way
 // the controller does: in place, giving each the link it is read at.
 type mockCrudSavesAttachments struct {

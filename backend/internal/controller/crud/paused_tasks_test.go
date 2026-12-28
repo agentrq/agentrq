@@ -14,6 +14,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/schedule"
@@ -23,13 +24,13 @@ func TestListPausedTasksNamesWhoMadeThem(t *testing.T) {
 	e := newTestController(t)
 	const gone, kept = int64(8), int64(9)
 	e.repo.EXPECT().CountPausedTasks(gomock.Any(), testUserID).Return(int64(3), nil)
-	e.repo.EXPECT().ListPausedTasks(gomock.Any(), testUserID, maxPausedTasks).Return([]model.Task{{ID: 1, MadeForUserID: gone, ChangedForUserID: kept}}, nil)
+	e.repo.EXPECT().ListPausedTasks(gomock.Any(), testUserID, maxPausedTasks).Return([]base.PausedTask{{Task: model.Task{ID: 1, MadeForUserID: gone, ChangedForUserID: kept}, PausedAt: time.Unix(7, 0)}}, nil)
 	e.repo.EXPECT().SystemListUsers(gomock.Any(), []int64{gone, kept}).Return([]model.User{{ID: kept, Name: "K", Email: "k@example.com"}}, nil)
 	rs, err := e.controller.ListPausedTasks(t.Context(), entity.ListPausedTasksRequest{UserID: testUserIDStr})
 	if err != nil || rs.Total != 3 || len(rs.Tasks) != 1 {
 		t.Fatalf("listed %+v, %v", rs, err)
 	}
-	if got := rs.Tasks[0]; got.Task.ID != 1 || got.MadeBy != (entity.PausedTaskPerson{ID: gone}) || got.ChangedBy != (entity.PausedTaskPerson{ID: kept, Name: "K", Email: "k@example.com"}) {
+	if got := rs.Tasks[0]; got.Task.ID != 1 || got.PausedAt != time.Unix(7, 0) || got.MadeBy != (entity.PausedTaskPerson{ID: gone}) || got.ChangedBy != (entity.PausedTaskPerson{ID: kept, Name: "K", Email: "k@example.com"}) {
 		t.Errorf("listed %+v", got)
 	}
 }
@@ -72,7 +73,7 @@ func TestStartPausedTasks(t *testing.T) {
 			c.pubsub = ps
 			tc.req.UserID, tc.req.PersonID = testUserIDStr, "7"
 			if tc.req.All {
-				e.repo.EXPECT().ListPausedTasks(gomock.Any(), testUserID, maxPausedTasks).Return([]model.Task{{ID: 6}, {ID: 7}}, tc.list)
+				e.repo.EXPECT().ListPausedTasks(gomock.Any(), testUserID, maxPausedTasks).Return([]base.PausedTask{{Task: model.Task{ID: 6}}, {Task: model.Task{ID: 7}}}, tc.list)
 			}
 			if tc.ids != nil {
 				var started []model.Task

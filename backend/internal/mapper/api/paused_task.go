@@ -26,7 +26,7 @@ func FromListPausedTasksResponseEntityToHTTPResponse(rs *entity.ListPausedTasksR
 	for _, t := range rs.Tasks {
 		out.Tasks = append(out.Tasks, view.PausedTask{
 			ID: monoflake.ID(t.Task.ID).String(), WorkspaceID: monoflake.ID(t.Task.WorkspaceID).String(), Title: t.Task.Title,
-			CronSchedule: t.Task.CronSchedule, CreatedAt: t.Task.CreatedAt, PausedAt: t.Task.UpdatedAt,
+			CronSchedule: t.Task.CronSchedule, CreatedAt: t.Task.CreatedAt, PausedAt: t.PausedAt,
 			MadeBy: fromPausedTaskPersonEntityToView(t.MadeBy), ChangedBy: fromPausedTaskPersonEntityToView(t.ChangedBy),
 		})
 	}

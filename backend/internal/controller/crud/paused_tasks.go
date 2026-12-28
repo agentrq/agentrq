@@ -63,7 +63,7 @@ func (c *controller) ListPausedTasks(ctx context.Context, req entity.ListPausedT
 	}
 	rs := &entity.ListPausedTasksResponse{Total: total}
 	for _, t := range rows {
-		rs.Tasks = append(rs.Tasks, entity.PausedTask{Task: modelMapper.FromTaskModelToTaskEntity(t),
+		rs.Tasks = append(rs.Tasks, entity.PausedTask{Task: modelMapper.FromTaskModelToTaskEntity(t.Task), PausedAt: t.PausedAt,
 			MadeBy: person(t.MadeFor()), ChangedBy: person(t.ChangedForUserID)})
 	}
 	return rs, nil

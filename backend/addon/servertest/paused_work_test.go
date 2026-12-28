@@ -332,3 +332,41 @@ func TestTheOwnersClientMakesTheirWork(t *testing.T) {
 		}
 	}
 }
+
+// Open pages hear of each paused task, once it is saved as paused.
+func TestPagesHearOfPausedWork(t *testing.T) {
+	for name, leaves := range map[string]func(s *Server, m *team, left addon.MemberLeft) error{
+		"after the removal": func(s *Server, m *team, left addon.MemberLeft) error {
+			return m.host.MemberRemoved(s.t.Context(), left)
+		},
+		"with the removal": func(s *Server, m *team, left addon.MemberLeft) error {
+			ctx, done := addon.WithAfterCommit(s.t.Context())
+			err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return m.host.MemberRemovedIn(tx, left) })
+			done(err)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &team{}
+			s := m.start(t)
+			s.must(s.db.Create(&model.Task{ID: 901, UserID: alice, WorkspaceID: api, Assignee: "agent", Status: "notstarted", Title: "bob's", MadeForUserID: bob}).Error)
+			events, err := m.host.Events(t.Context())
+			s.must(err)
+			s.must(leaves(s, m, addon.MemberLeft{AccountID: alice, PersonID: bob}))
+			for {
+				select {
+				case e := <-events:
+					if e.Type != "task.updated" {
+						continue
+					}
+					if e.ResourceID != 901 || e.WorkspaceID != api || e.UserID != alice {
+						t.Errorf("heard %+v", e)
+					}
+					return
+				case <-time.After(10 * time.Second):
+					t.Fatal("no page heard of it")
+				}
+			}
+		})
+	}
+}

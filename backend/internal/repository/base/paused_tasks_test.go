@@ -97,16 +97,17 @@ func TestTheWaitingWorkOfSomebodyWhoLeavesIsPaused(t *testing.T) {
 		add(16, "cron", "paused", creator(0))
 		add(17, "cron", "cron", creator(pauseStays))
 
-		pause := func() (n int64) {
+		pause := func() int {
 			t.Helper()
+			var paused []model.Task
 			err := db.Transaction(func(tx *gorm.DB) (err error) {
-				n, err = PauseTasksOf(tx, pauseAccount, pauseLeaver, dbT0)
+				paused, err = PauseTasksOf(tx, pauseAccount, pauseLeaver, dbT0)
 				return err
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			return n
+			return len(paused)
 		}
 		if n := pause(); n != 6 {
 			t.Errorf("paused %d, want 6", n)
@@ -126,8 +127,8 @@ func TestTheWaitingWorkOfSomebodyWhoLeavesIsPaused(t *testing.T) {
 func TestNothingIsPausedInTheirOwnAccount(t *testing.T) {
 	pauseDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
 		mustCreate(t, db, &model.Task{ID: 1, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "cron", MadeForUserID: pauseAccount, ChangedForUserID: pauseAccount})
-		if n, err := PauseTasksOf(db, pauseAccount, pauseAccount, dbT0); n != 0 || err != nil {
-			t.Errorf("paused %d, %v", n, err)
+		if n, err := PauseTasksOf(db, pauseAccount, pauseAccount, dbT0); len(n) != 0 || err != nil {
+			t.Errorf("paused %d, %v", len(n), err)
 		}
 		if got := statuses(t, db)[1]; got != "cron" {
 			t.Errorf("status %s, want cron", got)
@@ -223,9 +224,19 @@ func TestAPausedTaskGoesOnOnlyWhenStartedAgain(t *testing.T) {
 		if n, err := r.CountPausedTasks(ctx, pauseAccount); n != 3 || err != nil {
 			t.Errorf("%d paused, %v, want 3", n, err)
 		}
+		if pending, scheduled, err := r.GetGlobalTaskStats(ctx, pauseAccount); pending != 1 || scheduled != 2 || err != nil {
+			t.Errorf("%d pending and %d scheduled, %v, want 1 and 2", pending, scheduled, err)
+		}
+		// The longest paused first, whatever was written in one since.
+		for id, days := range map[int64]time.Duration{1: 3, 2: 1, 3: 2} {
+			mustCreate(t, db, &model.TaskStateTransition{UserID: pauseAccount, WorkspaceID: 10, TaskID: id, ToState: model.TaskStatePaused, CreatedAt: dbT0.Add(-days * 24 * time.Hour)})
+		}
+		if err := db.Model(&model.Task{ID: 1}).UpdateColumn("updated_at", dbT0.Add(time.Hour)).Error; err != nil {
+			t.Fatal(err)
+		}
 		listed, err := r.ListPausedTasks(ctx, pauseAccount, 2)
-		if len(listed) != 2 || err != nil {
-			t.Errorf("listed %d, %v, want 2", len(listed), err)
+		if len(listed) != 2 || err != nil || listed[0].ID != 1 || !listed[0].PausedAt.Equal(dbT0.Add(-72*time.Hour)) || listed[1].ID != 3 {
+			t.Errorf("listed %+v, %v, want 1 and 3", listed, err)
 		}
 
 		started, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3, 4, 5}, dbT0, func(spec string, dueAt int64) (string, int64) { return spec, dueAt + int64(len(spec)) })
@@ -420,8 +431,8 @@ func TestWhatWouldBePausedIsCounted(t *testing.T) {
 				t.Errorf("%d for %d, %v, want %d", n, person, err, want)
 			}
 		}
-		if paused, err := PauseTasksOf(db, pauseAccount, pauseLeaver, dbT0); paused != 2 || err != nil {
-			t.Errorf("paused %d, %v, want the 2 counted", paused, err)
+		if paused, err := PauseTasksOf(db, pauseAccount, pauseLeaver, dbT0); len(paused) != 2 || err != nil {
+			t.Errorf("paused %d, %v, want the 2 counted", len(paused), err)
 		}
 	})
 }
@@ -526,6 +537,10 @@ func TestAFailureWhilePausingChangesNothing(t *testing.T) {
 			},
 			"pausing everywhere": func() error {
 				return db.Transaction(func(tx *gorm.DB) error { return pauseEverywhere(tx, pauseLeaver, dbT0) })
+			},
+			"listing": func() error {
+				_, err := r.ListPausedTasks(t.Context(), pauseAccount, 5)
+				return err
 			},
 			"starting again": func() error {
 				_, err := r.StartPausedTasks(t.Context(), pauseAccount, pauseStays, []int64{3}, dbT0, dueAsBefore)
@@ -680,6 +695,7 @@ func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
 		add(2, 8, pauseLeaver, "ongoing")
 		add(3, 9, pauseStays, "completed")
 		add(4, 0, pauseLeaver, "completed")
+		mustCreate(t, db, &model.Task{ID: 5, UserID: pauseAccount, WorkspaceID: 13, Assignee: "agent", Status: "blocked", AgentID: 8, MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver})
 		id := int64(100)
 		for name, c := range map[string]struct {
 			at   attribution.At
@@ -691,6 +707,8 @@ func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
 			"its own that it finished":         {attribution.At{WorkspaceID: 10, AgentID: 9}, pauseStays},
 			"the workspace's, for want of one": {attribution.At{WorkspaceID: 10}, pauseLeaver},
 			"a task of another workspace":      {attribution.At{WorkspaceID: 11, TaskID: 1}, 0},
+			"the last it had, for want of one": {attribution.At{WorkspaceID: 13}, pauseLeaver},
+			"of an agent that had none":        {attribution.At{WorkspaceID: 13, AgentID: 7}, 0},
 			"no agent at all":                  {attribution.At{}, 0},
 		} {
 			id++
