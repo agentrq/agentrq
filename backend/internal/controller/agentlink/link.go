@@ -63,7 +63,7 @@ type Attachment struct {
 	URL      string
 }
 
-// LinkHeader names, on every request of an agent's connection for the
-// workspace's tools, the link whose session it was handed to: a token can be
-// several agents'.
-const LinkHeader = "X-AgentRQ-Link"
+// SessionHeader names, on every request of an agent's connection for the
+// workspace's tools, the session of a link it was handed to: a token can be
+// several agents', and an agent can be at work in several sessions.
+const SessionHeader = "X-AgentRQ-Session"

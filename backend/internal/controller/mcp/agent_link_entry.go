@@ -185,14 +185,6 @@ func (ps *WorkspaceServer) CreateHumanTask(ctx context.Context, title, body stri
 // its prompt is sent. Anything already past notstarted is left alone. A task
 // paused since it was offered is entity.ErrTaskPaused: it is not to be prompted.
 func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, taskID int64) error {
-	err := ps.markTaskOngoing(ctx, linkID, taskID)
-	if !errors.Is(err, entity.ErrTaskPaused) { // any other is prompted all the same
-		ps.turnStarted(linkID, taskID)
-	}
-	return err
-}
-
-func (ps *WorkspaceServer) markTaskOngoing(ctx context.Context, linkID string, taskID int64) error {
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
 		return err

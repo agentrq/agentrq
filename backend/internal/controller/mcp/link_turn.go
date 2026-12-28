@@ -12,56 +12,62 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
-// linkTurn is the task a link started its last turn for, and the take ups there
-// had been by then.
+// linkTurn is the task a link's session was prompted for last, and the take ups
+// there had been by then.
 type linkTurn struct {
 	taskID  int64
 	takeUps uint64
 }
 
-// turnStarted notes the task an attached link starts a turn for.
-func (ps *WorkspaceServer) turnStarted(linkID string, taskID int64) {
+// linkOfTools is the link whose session toolsID names.
+func linkOfTools(toolsID string) string {
+	link, _, _ := strings.Cut(toolsID, "/")
+	return link
+}
+
+// TurnStarted notes the task a session of an attached link is prompted for.
+func (ps *WorkspaceServer) TurnStarted(linkID, toolsID string, taskID int64) {
 	ps.sessionTasksMu.RLock()
 	turn := linkTurn{taskID: taskID, takeUps: ps.takeUps}
 	ps.sessionTasksMu.RUnlock()
 	ps.linksMu.Lock()
 	defer ps.linksMu.Unlock()
-	if !slices.ContainsFunc(ps.links, func(l agentlink.Link) bool { return l.ID() == linkID }) {
+	if linkOfTools(toolsID) != linkID || !slices.ContainsFunc(ps.links, func(l agentlink.Link) bool { return l.ID() == linkID }) {
 		return
 	}
 	if ps.linkTurns == nil {
 		ps.linkTurns = map[string]linkTurn{}
 	}
-	ps.linkTurns[linkID] = turn
+	ps.linkTurns[toolsID] = turn
 }
 
 // workOf is the task that what a tool call makes is work of, 0 for none: the
-// one its session is on. A native agent's tools session is on the task of its
-// link's turn, which the server starts, until it takes up another itself.
+// one its session is on. A native agent's is the one the server prompted its
+// session for, until the agent takes up another itself; a reply elsewhere is
+// none, though it moves where a session's requests are shown.
 func (ps *WorkspaceServer) workOf(req *mcp.CallToolRequest) int64 {
-	sessID := sessionIDOf(req)
-	on := ps.placeOf(sessID).taskID
-	turn := ps.turnOf(req)
-	if turn.taskID == 0 {
-		return on
-	}
+	sessID, turn := sessionIDOf(req), ps.turnOf(req)
 	ps.sessionTasksMu.RLock()
 	defer ps.sessionTasksMu.RUnlock()
-	if slices.ContainsFunc(ps.sessionTaken[sessID], func(k takenTask) bool { return k.n > turn.takeUps }) {
-		return on
+	if turn.taskID == 0 {
+		return ps.placeLocked(sessID).taskID
+	}
+	// The take ups kept under no session are people's messages.
+	if taken := ps.sessionTaken[sessID]; sessID != "" && len(taken) > 0 && taken[len(taken)-1].n > turn.takeUps {
+		return taken[len(taken)-1].id
 	}
 	return turn.taskID
 }
 
-// turnOf is the last turn of the link a tool call names, which must be attached
-// with the token the call presented.
+// turnOf is the last turn of the session a tool call names, whose link must be
+// attached with the token the call presented.
 func (ps *WorkspaceServer) turnOf(req *mcp.CallToolRequest) linkTurn {
 	if req == nil || req.Extra == nil {
 		return linkTurn{}
 	}
-	id := req.Extra.Header.Get(agentlink.LinkHeader)
+	id := req.Extra.Header.Get(agentlink.SessionHeader)
 	token, _ := strings.CutPrefix(req.Extra.Header.Get("Authorization"), "Bearer ")
-	if l, ok := ps.agentLink(id); !ok || token == "" || l.Token() != token {
+	if l, ok := ps.agentLink(linkOfTools(id)); !ok || token == "" || l.Token() != token {
 		return linkTurn{}
 	}
 	ps.linksMu.RLock()

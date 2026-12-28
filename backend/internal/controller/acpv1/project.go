@@ -652,6 +652,7 @@ func (e *engineV1) runTurn(d delivery) {
 	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", d.taskID).Msg("acp v1: could not mark the task ongoing; prompting anyway")
 	}
+	e.ws.TurnStarted(e.linkID, s.toolsID, d.taskID)
 	if d.cut == nil {
 		e.markTurn(s, agentlink.CutTurn{TaskID: d.taskID, StartedAt: d.at})
 		// A marked turn is carried on, its messages with it, should it be cut.

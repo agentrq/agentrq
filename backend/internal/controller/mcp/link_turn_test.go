@@ -5,8 +5,6 @@
 package mcp
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"testing"
 
@@ -16,61 +14,63 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
-// What a native agent makes is work of the task whose turn it runs: the server
-// starts its turns, so the agent need not say which task it is on.
+// What a native agent makes is work of the task the server prompted its session
+// for, so the agent need not say which task it is on.
 func TestANativeAgentIsAtWorkOnItsTurnsTask(t *testing.T) {
 	b := newTaskBoard(t)
-	status := map[int64]string{9: "paused"}
-	b.ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
-		if id == 8 {
-			return entity.Task{}, errors.New("database unavailable")
-		}
-		return entity.Task{ID: id, Status: status[id]}, nil
-	}
 	for _, id := range []string{"acp1:a", "acp1:b"} { // two agents of one token
 		b.ps.AttachAgentLink(&fakeLink{id: id, token: "tok"})
 	}
-	call := func(token, link string) *mcp.CallToolRequest {
-		req := callOn(b.ss)
+	call := func(req *mcp.CallToolRequest, token, session string) *mcp.CallToolRequest {
 		req.Extra = &mcp.RequestExtra{Header: http.Header{"Authorization": {"Bearer " + token}}}
-		if link != "" {
-			req.Extra.Header.Set(agentlink.LinkHeader, link)
+		if session != "" {
+			req.Extra.Header.Set(agentlink.SessionHeader, session)
 		}
 		return req
 	}
-	turn := func(link string, id int64) { _ = b.ps.MarkTaskOngoing(t.Context(), link, id) }
+	turn := func(session string, id int64) { b.ps.TurnStarted(session[:6], session, id) }
 	want := func(what string, req *mcp.CallToolRequest, id int64) {
 		t.Helper()
 		if at := attribution.AtOf(b.ps.atWork(t.Context(), req)); at.TaskID != id {
 			t.Errorf("%s: at work on %d, want %d", what, at.TaskID, id)
 		}
 	}
-	own := call("tok", "acp1:a")
+	own := call(callOn(b.ss), "tok", "acp1:a/1")
+	other := call(&mcp.CallToolRequest{}, "tok", "acp1:a/2") // of an agent that keeps no MCP session
+	replyIn := func(id int64) { b.ps.moveSession(b.ss.ID(), b.ps.placeOf(b.ss.ID()), id) }
 
 	want("before any turn", own, 0)
-	turn("acp1:a", 1)
+	turn("acp1:a/1", 1)
 	want("its first turn", own, 1)
 	b.ps.takeUp(own, entity.Task{ID: 2})
 	want("a task it took up itself since", own, 2)
-	turn("acp1:a", 3)
+	turn("acp1:a/1", 3)
 	want("its next turn", own, 3)
-	turn("acp1:b", 4)
-	want("another agent's turn", own, 3)
-	b.ps.moveSession(b.ss.ID(), b.ps.placeOf(b.ss.ID()), 5)
+	replyIn(5)
 	want("a reply in another task", own, 3)
-	turn("acp1:a", 9)
-	want("a paused task, which is not prompted", own, 3)
-	turn("acp1:a", 8)
-	want("a task that cannot be read, prompted all the same", own, 8)
+	b.ps.takeUp(own, entity.Task{ID: 3})
+	replyIn(5)
+	want("the same once it said it is on its own", own, 3)
 
-	want("a connection that names no link", call("tok", ""), 5)
-	want("one that names a link of another token", call("other", "acp1:a"), 5)
-	want("one that names a link not there", call("tok", "acp1:c"), 5)
+	turn("acp1:a/2", 4)
+	want("another session's turn, of the same agent", own, 3)
+	want("that session", other, 4)
+	b.ps.noteMessaged(entity.Task{ID: 6})
+	want("a person's message in another task", other, 4)
+	turn("acp1:b/1", 7)
+	want("another agent's turn", own, 3)
+
+	want("a connection that names no session", call(callOn(b.ss), "tok", ""), 5)
+	want("one that names a session of another token", call(callOn(b.ss), "other", "acp1:a/1"), 5)
+	want("one that names a link not there", call(callOn(b.ss), "tok", "acp1:c/1"), 5)
+	want("one that names a session not prompted", call(callOn(b.ss), "tok", "acp1:a/9"), 5)
 
 	b.ps.DetachAgentLink(t.Context(), "acp1:a")
 	want("once the link is gone", own, 5)
-	turn("acp1:a", 6)
-	if _, kept := b.ps.linkTurns["acp1:a"]; kept {
-		t.Error("a link that is gone still has a turn")
+	turn("acp1:a/1", 8)
+	b.ps.TurnStarted("acp1:b", "", 8)         // a session another server opened
+	b.ps.TurnStarted("acp1:b", "acp1:a/1", 8) // no session of its own
+	if len(b.ps.linkTurns) != 1 || b.ps.linkTurns["acp1:b/1"].taskID != 7 {
+		t.Errorf("turns kept: %v, want the other agent's", b.ps.linkTurns)
 	}
 }

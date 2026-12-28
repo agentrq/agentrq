@@ -137,40 +137,36 @@ func TestTheWorkOfAMemberWhoLeaves(t *testing.T) {
 	}
 }
 
-// A native agent keeps one connection for its tools through all its turns. What
-// it makes in the turn of alice's task is hers, though it was on bob's before.
-func TestANativeAgentsNextTaskIsItsOwnPersons(t *testing.T) {
+// A native agent has a session for each task, with tools of its own. What it
+// makes there is that task's person's, though it never says which task it is on
+// and the session before is still at work after its turn was stopped.
+func TestWhatANativeAgentMakesIsItsTasksPersons(t *testing.T) {
 	for name, postgres := range map[string]bool{"sqlite": false, "postgres": true} {
 		t.Run(name, func(t *testing.T) {
 			m := &team{postgres: postgres}
 			s := m.start(t)
 			n := s.native(alice, api)
-			tools := &Agent{s: s, token: n.token, headers: n.tools}
-			tools.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "its tools", "version": "1"}})
-			use := func(action string, payload map[string]any) {
-				t.Helper()
-				if text, refused := tools.Tool("task", action, payload); refused {
-					t.Fatal(text)
-				}
-			}
+			opened, tools := n.opened, map[int64]*Agent{}
 			for i, person := range []int64{bob, alice} {
 				id := int64(911 + i)
 				s.must(s.db.Create(&model.Task{ID: id, UserID: alice, WorkspaceID: api, Assignee: "agent", Status: "ongoing", Title: "asked", MadeForUserID: person, ChangedForUserID: person}).Error)
 				if status, body := s.Call(alice, http.MethodPost, "/workspaces/"+b62(api)+"/tasks/"+b62(id)+"/respond", `{"response":{"action":"text","text":"go"}}`); status >= 300 {
 					t.Fatal(status, body)
 				}
-				var turn acpFrame
-				for turn = n.read(); turn.Method != "session/prompt"; turn = n.read() {
+				turn := n.read()
+				for ; turn.Method != "session/prompt"; turn = n.read() {
 					if turn.Method == "session/new" {
-						n.answer(turn, fmt.Sprintf(`{"sessionId":"s-%d"}`, i+1))
+						opened = turn
+						n.answer(turn, `{"sessionId":"s-2"}`)
 					}
 				}
-				if person == bob {
-					use("updateStatus", map[string]any{"taskId": b62(id), "status": "ongoing"})
+				tools[person] = n.toolsOf(opened)
+				n.answer(turn, `{"stopReason":"cancelled"}`)
+			}
+			for person, agent := range tools {
+				if text, refused := agent.Tool("task", "create", map[string]any{"title": "made for " + b62(person), "body": "b", "assignee": "agent", "cronSchedule": "0 9 1 1 *"}); refused {
+					t.Fatal(text)
 				}
-				use("create", map[string]any{"title": "made for " + b62(person), "body": "b", "assignee": "agent", "cronSchedule": "0 9 1 1 *"})
-				use("updateStatus", map[string]any{"taskId": b62(id), "status": "completed"})
-				n.answer(turn, `{"stopReason":"end_turn"}`)
 			}
 			s.must(m.host.MemberRemoved(t.Context(), addon.MemberLeft{AccountID: alice, PersonID: bob}))
 			for person, want := range map[int64]string{bob: "paused", alice: "cron"} {

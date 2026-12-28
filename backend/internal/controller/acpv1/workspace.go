@@ -55,6 +55,8 @@ type Workspace interface {
 	AskHuman(ctx context.Context, taskID int64, q agentlink.Question) (agentlink.Answer, error)
 	CreateHumanTask(ctx context.Context, title, body string) (int64, error)
 	MarkTaskOngoing(ctx context.Context, linkID string, taskID int64) error
+	// TurnStarted notes that the session toolsID names is prompted for a task.
+	TurnStarted(linkID, toolsID string, taskID int64)
 	// MarkTaskBlocked moves an ongoing task to blocked: its turn failed, and
 	// nothing more happens on it until the person answers.
 	MarkTaskBlocked(ctx context.Context, linkID string, taskID int64) error

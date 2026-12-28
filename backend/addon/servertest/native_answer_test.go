@@ -31,9 +31,9 @@ type native struct {
 	srv      *httptest.Server
 	token    string
 	ws       *websocket.Conn
-	id       string            // the connection's
-	turn     string            // the running one's
-	tools    map[string]string // the headers it was handed for the workspace's tools
+	id       string   // the connection's
+	turn     string   // the running one's
+	opened   acpFrame // the call that opened its first session
 	received int
 	reading  *websocket.Conn // the one readOn reads
 }
@@ -65,13 +65,21 @@ func (s *Server) native(userID, workspaceID int64) *native {
 	s.must(err)
 	n := &native{token: token}
 	n.connect(s, noTurn)
-	opened := n.call("session/new")
-	n.tools = map[string]string{}
-	for _, h := range opened.Params.MCPServers[0].Headers {
-		n.tools[h.Name] = h.Value
-	}
-	n.answer(opened, `{"sessionId":"s-1"}`)
+	n.opened = n.call("session/new")
+	n.answer(n.opened, `{"sessionId":"s-1"}`)
 	return n
+}
+
+// toolsOf is the connection for the workspace's tools the agent opens as it is
+// told to for a new session.
+func (n *native) toolsOf(opened acpFrame) *Agent {
+	n.s.t.Helper()
+	a := &Agent{s: n.s, token: n.token, headers: map[string]string{}}
+	for _, h := range opened.Params.MCPServers[0].Headers {
+		a.headers[h.Name] = h.Value
+	}
+	a.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "its tools", "version": "1"}})
+	return a
 }
 
 // connect starts a connection to a server, and offers it the turn its agent is

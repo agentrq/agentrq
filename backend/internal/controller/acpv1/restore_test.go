@@ -15,8 +15,8 @@ import (
 
 const (
 	// workspaceServers is the mcpServers every session request carries;
-	// expectParams puts the agent's own link in it.
-	workspaceServers = `[{"type":"http","name":"agentrq-workspace","url":"https://agentrq.test/mcp/ws1","headers":[{"name":"Authorization","value":"Bearer t"},{"name":"X-AgentRQ-Link","value":"<link>"}]}]`
+	// expectParams takes the session's own name out of it.
+	workspaceServers = `[{"type":"http","name":"agentrq-workspace","url":"https://agentrq.test/mcp/ws1","headers":[{"name":"Authorization","value":"Bearer t"},{"name":"X-AgentRQ-Session","value":"<session>"}]}]`
 	// loadOnlyInit is an agent that can load a session but not resume one.
 	loadOnlyInit = `{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true}},"agentInfo":{"name":"example-agent"}}`
 )
