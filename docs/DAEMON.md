@@ -470,6 +470,10 @@ panel marks the sessions as restored so it is clear why the terminal starts
 over. Like every launch, the new terminal opens with the command the agent was
 started with.
 
+While a machine waits to be confirmed, agents saved for a restart are not
+started, and a restart or update of the daemon keeps them for later. Stopping
+the daemon then drops them, as it drops running agents.
+
 Before anything is replaced, the daemon:
 
 1. checks the release manifest's signature against a key built into it,

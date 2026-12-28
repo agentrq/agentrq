@@ -375,12 +375,13 @@ func cmdServe(ctx context.Context, args []string) error {
 			Token:     token,
 			Version:   version,
 		}, &dialer{proxy: via}, sup, log.With("profile", p.ID))
-		l.KeepToken = func(token string) error { return replaceToken(st.tokens, p.ID, l.Identity.Token, token) }
+		l.KeepToken = func(token string) error { return keepToken(st, p.ID, l.Identity.Token, token) }
 		l.Metrics = collector.Snapshot
 		l.Pending = pending
 		l.Restarter, l.Updater = remoteControl(st.dir, log.With("profile", p.ID), sup, *manifestURL, via)
 		if l.Restarter != nil {
 			l.Restarter.Life = ctx
+			l.Restarter.Waiting = siblings.Waiting
 		}
 
 		siblings.Join(l)
@@ -725,15 +726,36 @@ func cmdRollback() error {
 	return nil
 }
 
+// keepToken is replaceToken while no other command writes this folder.
+func keepToken(st *store, profile, was, token string) error {
+	unlock, err := lockState(st.dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return replaceToken(st.tokens, profile, was, token)
+}
+
 // replaceToken stores token for profile in place of was. Enrolled again
-// meanwhile, the stored one is that enrolment's, and stays.
+// meanwhile, the stored one is that enrolment's, and stays. A token that could
+// not be stored safely is a failure, after which was is what is stored, also
+// after a power cut: the server gives the new one up. Where that cannot be
+// said, [link.ErrKeptUnknown].
 func replaceToken(tokens secret.Store, profile, was, token string) error {
 	held, err := tokens.Get(profile)
 	if err != nil {
 		return err
 	}
 	if held != was {
-		return errors.New("this profile was enrolled again; restart to use that")
+		return fmt.Errorf("%w: this profile was enrolled again; restart to use that", link.ErrKeptUnknown)
 	}
-	return tokens.Set(profile, token)
+	failed := tokens.Set(profile, token)
+	// Short of a sync, a failed Set has changed nothing.
+	if !errors.Is(failed, secret.ErrNotSynced) {
+		return failed
+	}
+	if back := tokens.Set(profile, was); back != nil {
+		return fmt.Errorf("%w: %w", link.ErrKeptUnknown, errors.Join(failed, back))
+	}
+	return failed
 }

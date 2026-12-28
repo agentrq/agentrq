@@ -94,9 +94,8 @@ type Link struct {
 	// owed are sessions to start again on the next connection, under mu.
 	owed []restore.Session
 
-	streams  *streams
-	viewers  *viewerCount
-	restored bool
+	streams *streams
+	viewers *viewerCount
 	// answered is whether the last connection's server answered a keepalive.
 	// Run's goroutine only, which is also the one that reads the socket.
 	answered bool
@@ -233,7 +232,10 @@ func (l *Link) once(ctx context.Context) error {
 		return fmt.Errorf("hello: %w", err)
 	}
 	l.Log.Info("connected to the backend")
-	l.setLive(&liveConn{ctx: connCtx, conn: conn})
+	// A server that says when the machine is accepted is waited for: nothing
+	// saved is started on a machine it holds.
+	waiting := resp != nil && resp.Header.Get(wire.AcceptsHeader) != ""
+	l.setLive(&liveConn{ctx: connCtx, conn: conn, waiting: waiting})
 
 	// The sessions that lived through the gap have pumps pointing at the
 	// socket that went. They are moved onto this one, and anything somebody is
@@ -249,22 +251,29 @@ func (l *Link) once(ctx context.Context) error {
 		go l.Updater.Watch(connCtx, conn)
 	}
 
-	// Once, on the first connection that works. A reconnect is not a restart,
-	// and restoring again would start a second copy of everything.
-	restored := l.Supervisor.Restoring()
-	if !l.restored {
-		l.restored = true
-		for _, s := range l.Pending {
-			l.Restore(connCtx, conn, s)
-		}
-		l.Pending = nil
+	if !waiting {
+		l.bringPending(connCtx, conn)
 	}
-	for _, s := range l.takeOwed() {
-		l.Restore(connCtx, conn, s)
-	}
-	restored()
 
 	return l.serve(connCtx, ws, conn)
+}
+
+// bringPending starts the agents waiting for a connection the server takes.
+func (l *Link) bringPending(ctx context.Context, conn *Conn) {
+	// Marked before they are taken, so no restart begins in between and leaves
+	// them out of its note. With one claimed, they are left for the note, and
+	// taken should it not happen.
+	done, ok := l.Supervisor.RestoringUnlessRestarting()
+	if !ok {
+		l.Supervisor.AfterRestart(func() { l.bringBack(l.takeOwed()) })
+		return
+	}
+	defer done()
+	// Taken once: a reconnect is not a restart, and restoring again would start
+	// a second copy of everything.
+	for _, s := range l.takeOwed() {
+		l.Restore(ctx, conn, s)
+	}
 }
 
 // DefaultHeartbeat is how often the machine reports itself.
@@ -374,6 +383,9 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 	}
 
 	switch c.Op {
+	case wire.OpAccepted:
+		l.accepted()
+		l.bringPending(ctx, conn)
 	case wire.OpAttach, wire.OpDetach:
 		l.attach(c)
 	case wire.OpStartSession:
@@ -636,7 +648,7 @@ func (l *Link) caps() *wire.SessionCaps {
 
 // capabilities is what the hello says this daemon can do.
 func (l *Link) capabilities() []string {
-	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn, wire.CapabilityStopResult, wire.CapabilityInterrupt}
+	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn, wire.CapabilityStopResult, wire.CapabilityInterrupt, wire.CapabilityAwaitsAccept}
 	if l.Restarter != nil {
 		caps = append(caps, wire.CapabilityRestart)
 	}
@@ -649,6 +661,10 @@ func (l *Link) capabilities() []string {
 	return caps
 }
 
+// ErrKeptUnknown is a [Link.KeepToken] that cannot say the old token is what
+// is stored.
+var ErrKeptUnknown = errors.New("link: which machine token is stored is not known")
+
 // renewToken keeps the token the server sent and connects again with it, which
 // ends the old one. Sessions run on.
 func (l *Link) renewToken(conn *Conn, c wire.Control) {
@@ -659,6 +675,11 @@ func (l *Link) renewToken(conn *Conn, c wire.Control) {
 	}
 	if err := l.KeepToken(req.Token); err != nil {
 		l.Log.Error("could not keep the new machine token; the old one stays", "error", err)
+		// Said, so the server gives that one up and the machine's page says
+		// so. Not where it may be stored after all: it has to stay good.
+		if !errors.Is(err, ErrKeptUnknown) {
+			_ = conn.Control(wire.Control{Op: wire.OpTokenNotKept})
+		}
 		return
 	}
 	l.Identity.Token = req.Token

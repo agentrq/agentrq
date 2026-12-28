@@ -151,7 +151,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ws, err := upgrader.Upgrade(w, r, nil)
+	// This server says when it takes a machine, so a daemon can wait to hear it.
+	ws, err := upgrader.Upgrade(w, r, http.Header{wire.AcceptsHeader: {"1"}})
 	if err != nil {
 		// Upgrade has already written its own response.
 		return

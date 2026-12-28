@@ -7,6 +7,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -140,6 +141,45 @@ func TestAnAttachNotSentLeavesNoViewer(t *testing.T) {
 	raw.sendErr = nil
 	if err := relay.Attach(1, 7, &fakeViewer{}); err != nil || raw.count() != 1 {
 		t.Errorf("the next one: %v, sent %d", err, raw.count())
+	}
+}
+
+// A daemon that waits to hear its machine is accepted is told once, on an
+// answer that says it will be.
+func TestAWaitingDaemonIsToldOnce(t *testing.T) {
+	reg := NewRegistry("a")
+	raw := &fakeConn{}
+	s, err := NewSession(context.Background(), reg, &fakeAuth{}, Identity{MachineID: 7, UserID: 5}, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Accept(); err != nil || raw.count() != 0 {
+		t.Errorf("one that does not wait: %v, sent %d", err, raw.count())
+	}
+	s.SetCapabilities([]string{wire.CapabilityAwaitsAccept})
+	raw.sendErr = errors.New("gone")
+	if err := s.Accept(); err == nil {
+		t.Error("a send that failed was taken as told")
+	}
+	raw.sendErr = nil
+	for range 2 {
+		if err := s.Accept(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if raw.count() != 1 {
+		t.Errorf("told %d times", raw.count())
+	}
+}
+
+func TestTheAnswerToADaemonSaysItWillBeTold(t *testing.T) {
+	srv := newServer(t, testHandler(&liveAuth{token: "good", identity: Identity{MachineID: 7}}, NewRegistry("a"), nil))
+	_, resp, err := dial(t, srv, http.Header{"Authorization": []string{"Bearer good"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Header.Get(wire.AcceptsHeader) == "" {
+		t.Errorf("headers %v", resp.Header)
 	}
 }
 

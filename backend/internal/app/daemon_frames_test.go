@@ -1471,3 +1471,38 @@ func TestATokenNotKeptIsTakenBack(t *testing.T) {
 	s.MarkTokenSent("third")
 	tokenNotKept(t.Context(), rec, s, nil)
 }
+
+// A daemon that waits is told once its machine is not held, and not before.
+func TestAMachineNotHeldIsSaidToBeAccepted(t *testing.T) {
+	rec, conn := &recordedState{}, &renewConn{}
+	rec.credential.Held = true
+	s, err := machine.NewSession(t.Context(), machine.NewRegistry("pod-a"), quietAuth{}, machine.Identity{MachineID: 11, UserID: 5}, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetCapabilities([]string{wire.CapabilityAwaitsAccept})
+	accepted := func() (n int) {
+		for _, c := range conn.sent {
+			if c.Op == wire.OpAccepted {
+				n++
+			}
+		}
+		return n
+	}
+	if checkMachine(t.Context(), rec, s) || accepted() != 0 {
+		t.Errorf("held: told %d times", accepted())
+	}
+	rec.credential.Held = false
+	rec.during = func() { s.SetHeld(true, s.Holds()) }
+	if checkMachine(t.Context(), rec, s) || accepted() != 0 {
+		t.Errorf("on an answer older than the hold: told %d times", accepted())
+	}
+	conn.fail = errors.New("gone")
+	checkMachine(t.Context(), rec, s)
+	conn.fail = nil
+	checkMachine(t.Context(), rec, s)
+	checkMachine(t.Context(), rec, s)
+	if accepted() != 1 {
+		t.Errorf("told %d times", accepted())
+	}
+}

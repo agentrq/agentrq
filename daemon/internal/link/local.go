@@ -21,6 +21,17 @@ var ErrCannotUpdate = errors.New("this build cannot update itself")
 type liveConn struct {
 	ctx  context.Context
 	conn *Conn
+	// waiting is a connection the server has not said it takes the machine on.
+	waiting bool
+}
+
+// accepted records that the server takes the machine on the live connection.
+func (l *Link) accepted() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.live != nil {
+		l.live = &liveConn{ctx: l.live.ctx, conn: l.live.conn}
+	}
 }
 
 func (l *Link) setLive(c *liveConn) {

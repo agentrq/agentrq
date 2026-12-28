@@ -450,6 +450,10 @@ Signing an agent in from another device runs the agent's own login on the machin
 
 A machine's token is readable by its agents, so whoever left may still have it. A renewal goes to the connection there at the raise, and any new one ends it; renewing at a next connect would go to whichever comes first. The owner's yes stands for its address for a few minutes and brings one token: a second connection from there ends it. The connect write claims the row, so a raise sees all of a connection or none, and a socket is judged by the token it came in with. A held one is still sent what ends something, and believed only of a session asked to stop. Where a person decides the removal, `MemberLeft.Renew` limits renewal to the connections they were shown. Each send asks again once its last answer is a second old (`gate.go`), so no server sends a held machine anything new after that; a write already under way may take 10s. Every write of a next token is conditional on what was read.
 
+agentrqd starts saved agents only on `accepted`, from a server whose upgrade answer says it sends one; nothing may wait for it from an older server. Its own restart keeps those still waiting; a stop drops them, as it drops running agents.
+
+A token agentrqd could not store is reported only when the old one is surely what is stored, or the server gives up a token a power cut can bring back.
+
 ## The terminal must never size itself
 
 The fit addon reads the host element's box and sets the terminal's rows to

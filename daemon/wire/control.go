@@ -65,6 +65,9 @@ const (
 	// OpTokenNotKept says the token an [OpRenewToken] carried could not be
 	// stored: the machine goes on with the one it has.
 	OpTokenNotKept Op = "tokenNotKept" // daemon → backend
+	// OpAccepted says the machine is one the server sends to, to a daemon that
+	// waits to hear it: see [CapabilityAwaitsAccept].
+	OpAccepted Op = "accepted" // backend → daemon
 	// OpInterruptSession asks for Esc to be typed into a session: see
 	// [CapabilityInterrupt].
 	OpInterruptSession Op = "interruptSession" // backend → daemon
@@ -170,6 +173,15 @@ const CapabilityInterrupt = "interrupt"
 // CapabilityRenewToken is a daemon that keeps the token an [OpRenewToken]
 // carries and connects again with it.
 const CapabilityRenewToken = "renewToken"
+
+// CapabilityAwaitsAccept is a daemon that starts saved agents again only on
+// [OpAccepted], from a server whose answer to its connecting carries
+// [AcceptsHeader]. One without it sends no [OpAccepted], and the daemon goes
+// on as soon as it connects.
+const CapabilityAwaitsAccept = "awaitsAccept"
+
+// AcceptsHeader is on a server's answer when it sends [OpAccepted].
+const AcceptsHeader = "X-Agentrq-Accepts"
 
 // CapabilityRestart is a daemon that honours [OpRestart], and CapabilityUpdate
 // one that can also install an [OpUpdateNow]. An older daemon ignores the op,

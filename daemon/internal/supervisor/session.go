@@ -795,10 +795,25 @@ func (s *Supervisor) AfterRestart(f func()) {
 	s.then = append(s.then, f)
 }
 
+// RestoringUnlessRestarting is Restoring, refused while a restart is claimed:
+// its note is made of what waits to be started.
+func (s *Supervisor) RestoringUnlessRestarting() (done func(), ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.restarting {
+		return nil, false
+	}
+	return s.restoringLocked(), true
+}
+
 // Restoring marks that agents are being started again, until done.
 func (s *Supervisor) Restoring() (done func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.restoringLocked()
+}
+
+func (s *Supervisor) restoringLocked() (done func()) {
 	since := new(time.Time)
 	*since = time.Now()
 	s.restoring[since] = true
