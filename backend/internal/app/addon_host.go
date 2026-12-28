@@ -176,12 +176,9 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 			return base.CountTasksToPause(s.db(ctx), accountID, personID)
 		},
 		CountPausedWork: func(ctx context.Context, accountID int64) (int64, error) {
-			tasks, err := s.workspaces.CountPausedTasks(ctx, accountID)
-			if err != nil {
-				return 0, err
-			}
+			tasks, taskErr := s.workspaces.CountPausedTasks(ctx, accountID)
 			automations, err := s.workspaces.CountPausedAutomations(ctx, accountID)
-			return tasks + automations, err
+			return tasks + automations, errors.Join(taskErr, err)
 		},
 		Origin:         s.deployment.AppURL(),
 		Origins:        s.deployment.AppOrigins(),
