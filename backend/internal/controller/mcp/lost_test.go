@@ -26,8 +26,9 @@ import (
 // heard is what a client was pushed: "<request id>=<behavior>" for a verdict,
 // the text of a word.
 type heard struct {
-	mu  sync.Mutex
-	all []string
+	muted atomic.Bool
+	mu    sync.Mutex
+	all   []string
 }
 
 func (h *heard) list() []string {
@@ -86,6 +87,31 @@ func (c tappedConn) Read(ctx context.Context) (jsonrpc.Message, error) {
 
 // listen attaches a client to ps as the MCP session id, and returns what it is
 // pushed.
+// muting fails to send a word, once its listener is muted: a no would still go.
+type muting struct {
+	mcp.Transport
+	h *heard
+}
+
+func (m muting) Connect(ctx context.Context) (mcp.Connection, error) {
+	c, err := m.Transport.Connect(ctx)
+	return mutedConn{c, m.h}, err
+}
+
+type mutedConn struct {
+	mcp.Connection
+	h *heard
+}
+
+func (c mutedConn) SessionID() string { return c.Connection.SessionID() }
+
+func (c mutedConn) Write(ctx context.Context, msg jsonrpc.Message) error {
+	if req, ok := msg.(*jsonrpc.Request); ok && c.h.muted.Load() && req.Method == "notifications/claude/channel" {
+		return errors.New("stream not connected")
+	}
+	return c.Connection.Write(ctx, msg)
+}
+
 func listen(t *testing.T, ps *WorkspaceServer, id string) *heard {
 	t.Helper()
 	if ps.mcpServer == nil {
@@ -93,12 +119,12 @@ func listen(t *testing.T, ps *WorkspaceServer, id string) *heard {
 	}
 	serverT, clientT := mcp.NewInMemoryTransports()
 	ctx := context.Background()
-	ss, err := ps.mcpServer.Connect(ctx, idTransport{Transport: serverT, id: id}, nil)
+	h := &heard{}
+	ss, err := ps.mcpServer.Connect(ctx, muting{idTransport{Transport: serverT, id: id}, h}, nil)
 	if err != nil {
 		t.Fatalf("connect server: %v", err)
 	}
 	t.Cleanup(func() { _ = ss.Close() })
-	h := &heard{}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "claude-code", Version: "1"}, nil).Connect(ctx, tapped{clientT, h}, nil)
 	if err != nil {
 		t.Fatalf("connect client: %v", err)
@@ -125,6 +151,11 @@ func lostBench(t *testing.T) *cards {
 	}
 	c.ps.agentConnections.Store(1)
 	return c
+}
+
+// awayWith is a manager of ps on an instance that has lost the database.
+func awayWith(ps *WorkspaceServer) *Manager {
+	return &Manager{servers: map[int64]*WorkspaceServer{100: ps}, away: func() bool { return true }}
 }
 
 func wantClosed(t *testing.T, ps *WorkspaceServer) {
@@ -159,11 +190,11 @@ func TestAServerLetGoTellsItsAgents(t *testing.T) {
 	c.ask("one", bash("r1", "ls"))
 	c.ask("one", bash("r2", "pwd"))
 
-	(&Manager{servers: map[int64]*WorkspaceServer{100: c.ps}}).LetGoAccount("12345")
+	awayWith(c.ps).LetGoAccount("12345")
 	wantClosed(t, c.ps)
 
 	// One word on the task, with the first of the noes.
-	h.wait(t, "r1=deny", lostWord, "r2=deny")
+	h.wait(t, lostWord, "r1=deny", "r2=deny")
 	c.waitStatuses(t, 42, "cancelled cancelled")
 	if card := c.card(t, 42); !card.Expired || !card.AskedAgain {
 		t.Errorf("the card says %+v, want it expired with its agent asked again", card)
@@ -228,7 +259,7 @@ func TestAServerLetGoWithTheDatabaseAway(t *testing.T) {
 
 	c.ps.letGo()
 	wantClosed(t, c.ps)
-	h.wait(t, "r1=deny", lostWord)
+	h.wait(t, lostWord, "r1=deny")
 	c.want(t, 42, "pending")
 	away.Store(false)
 	c.waitStatuses(t, 42, "cancelled")
@@ -257,7 +288,7 @@ func TestAServerLetGoSendsNoAllowItStillOwed(t *testing.T) {
 	away.Store(false)
 	wantClosed(t, c.ps)
 	time.Sleep(10 * sayAgain)
-	h.wait(t, "r1=deny", lostWord)
+	h.wait(t, lostWord, "r1=deny")
 	c.waitStatuses(t, 42, "cancelled")
 }
 
@@ -305,7 +336,7 @@ func TestAServerLetGoWaitsForTheDatabase(t *testing.T) {
 				close(stopping)
 			}
 			wantClosed(t, c.ps)
-			h.wait(t, "r1=deny", lostWord)
+			h.wait(t, lostWord, "r1=deny")
 		})
 	}
 }
@@ -325,7 +356,7 @@ func TestAServerLetGoDoesNotWaitForGood(t *testing.T) {
 
 	c.ps.letGo()
 	wantClosed(t, c.ps)
-	h.wait(t, "r2=deny", lostWord)
+	h.wait(t, lostWord, "r2=deny")
 }
 
 // A shutdown closes the streams next, so it waits for every server let go to
@@ -347,7 +378,7 @@ func TestAShutdownWaitsForTheAgentsToBeTold(t *testing.T) {
 	for i, c := range servers {
 		c.want(t, 42, "cancelled") // tried before the shutdown goes on
 		wantClosed(t, c.ps)
-		heard[i].wait(t, "r1=deny", lostWord)
+		heard[i].wait(t, lostWord, "r1=deny")
 	}
 	// Those done are not kept for the next one.
 	next := lostBench(t)
@@ -367,6 +398,7 @@ func TestAShutdownDoesNotWaitForGood(t *testing.T) {
 	tellWait, letGoWait = 20*time.Millisecond, 200*time.Millisecond
 	c := lostBench(t)
 	m := NewManager(func(int64, string) *WorkspaceServer { return c.ps })
+	m.SetAway(func() bool { return true })
 	m.Get(1, c.ps.userID)
 	listen(t, c.ps, "one")
 	c.ask("one", bash("r1", "ls"))
@@ -414,7 +446,7 @@ func TestAnAnswerToALostRequestTellsTheAgentToAskAgain(t *testing.T) {
 			t.Errorf("the answer returned %v, want %v", err, ErrRequestLost)
 		}
 	}
-	h.wait(t, "r1=deny", lostWord)
+	h.wait(t, lostWord, "r1=deny")
 	c.want(t, 42, "cancelled")
 	if card := c.card(t, 42); !card.Expired || !card.AskedAgain {
 		t.Errorf("the card says %+v, want it expired with its agent asked again", card)
@@ -450,7 +482,7 @@ func TestEveryLostRequestIsToldWithItsWord(t *testing.T) {
 			t.Errorf("the answer returned %v", err)
 		}
 	}
-	h.wait(t, "r1=deny", lostWord, "r2=deny", lostWord)
+	h.wait(t, lostWord, "r1=deny", lostWord, "r2=deny")
 }
 
 // With no agent connected the no and the word wait for one, a server let go
@@ -471,7 +503,7 @@ func TestAWordToALostRequestWaitsForItsAgent(t *testing.T) {
 			}
 			h := listen(t, c.ps, "new")
 			send(c)
-			h.wait(t, "r1=deny", lostWord)
+			h.wait(t, lostWord, "r1=deny")
 		})
 	}
 }
@@ -506,7 +538,7 @@ func TestAServerLetGoWithNothingOrSomethingBusy(t *testing.T) {
 	h.wait(t)
 	call.unlock()
 	<-told
-	h.wait(t, "r1=deny", lostWord)
+	h.wait(t, lostWord, "r1=deny")
 }
 
 // Only the task's agent hears.
@@ -518,6 +550,112 @@ func TestAnotherAgentIsToldNothing(t *testing.T) {
 		t.Error("another agent was told")
 	}
 	h.wait(t)
+}
+
+// The server that held a request may be dead, or its word may not have got out
+// as the proxy ended its streams: the one its agent streams on next tells of the
+// cards nobody holds, once, with nobody having pressed anything.
+func TestTheNextServerTellsOfTheCardsLeft(t *testing.T) {
+	c := lostBench(t)
+	h := listen(t, c.ps, "new")
+	c.ask("new", bash("r2", "pwd")) // held here
+	for i, m := range leftCards(t, bash("r1", "ls"), bash("acp1:line:s1:c1", "id")).msgs[42] {
+		m.ID = int64(801 + i)
+		c.msgs[42] = append(c.msgs[42], m)
+	}
+	lists := 0
+	c.ps.listTasks = func(_ context.Context, f ListTasksFilter) ([]entity.Task, error) {
+		if lists++; lists == 1 {
+			return nil, errors.New("database away")
+		}
+		return []entity.Task{{ID: 42, Status: "ongoing", Assignee: "agent"}}, nil
+	}
+	ctx := context.Background()
+
+	c.ps.streamOpened(ctx, "new")
+	h.wait(t)
+	c.ps.streamOpened(ctx, "new")
+	h.wait(t, lostWord, "r1=deny")
+	c.waitStatuses(t, 42, "pending cancelled pending")
+	if card := cardOf(c.msgs[42][1]); !card.Expired || !card.AskedAgain {
+		t.Errorf("the card says %+v", card)
+	}
+	c.ps.streamOpened(ctx, "new")
+	if lists != 2 {
+		t.Errorf("the tasks were listed %d times", lists)
+	}
+}
+
+// A task that cannot be read is passed over, and the others are still told of.
+func TestTheNextServerPassesOverATaskItCannotRead(t *testing.T) {
+	c := lostBench(t)
+	c.msgs = leftCards(t, bash("r1", "ls")).msgs
+	get := c.ps.getTask
+	c.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		if id == 43 {
+			return entity.Task{}, errors.New("database away")
+		}
+		return get(ctx, id)
+	}
+	c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		return []entity.Task{{ID: 43}, {ID: 42}}, nil
+	}
+	h := listen(t, c.ps, "new")
+	c.ps.streamOpened(context.Background(), "new")
+	h.wait(t, lostWord, "r1=deny")
+}
+
+// Without cluster mode a card left by a restart is closed by its answer alone.
+func TestAServerAloneLeavesTheCards(t *testing.T) {
+	c := lostBench(t)
+	c.ps.routed = false
+	c.msgs = leftCards(t, bash("r1", "ls")).msgs
+	c.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		return []entity.Task{{ID: 42}}, nil
+	}
+	h := listen(t, c.ps, "new")
+	c.ps.streamOpened(context.Background(), "new")
+	h.wait(t)
+	c.waitStatuses(t, 42, "pending")
+}
+
+// After a move the next server tells: the old one's word would race the proxy
+// cutting its streams, so it just closes.
+func TestAMovedAccountsServerJustCloses(t *testing.T) {
+	c := lostBench(t)
+	h := listen(t, c.ps, "one")
+	c.ask("one", bash("r1", "ls"))
+	(&Manager{servers: map[int64]*WorkspaceServer{100: c.ps}}).LetGoAccount("12345")
+	wantClosed(t, c.ps)
+	h.wait(t)
+	c.waitStatuses(t, 42, "pending")
+}
+
+// A word that does not get out is followed by no no, which alone would read as
+// a person's: the request and its card wait for the next server.
+func TestNoNoGoesOutWithoutItsWord(t *testing.T) {
+	for name, tell := range map[string]func(*cards){
+		"a server let go": func(c *cards) {
+			if lost := c.ps.tellLost(context.Background()); len(lost) != 0 {
+				t.Errorf("%d requests were taken for told", len(lost))
+			}
+		},
+		"a word owed": func(c *cards) {
+			if c.ps.tellAgent(context.Background(), entity.Task{ID: 42}, []string{"r1"}, lostWord) {
+				t.Error("the agent was taken for told")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := lostBench(t)
+			h := listen(t, c.ps, "one")
+			c.ask("one", bash("r1", "ls"))
+			h.muted.Store(true)
+			tell(c)
+			h.wait(t)
+			c.waitStatuses(t, 42, "pending")
+		})
+	}
 }
 
 // Deleting an account is no interruption: its agents are told nothing.

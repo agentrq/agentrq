@@ -1157,6 +1157,7 @@ func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
 	ctx := context.WithoutCancel(stream)
 	ps.streamedSince(sessID)
 	ps.tellUnheard(ctx, sessID)
+	ps.tellLeft(ctx)
 	var waiting []*permissionCall
 	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.session == sessID }) {
 		// An answer under way may have missed the stream. Not waited for once the

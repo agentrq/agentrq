@@ -329,9 +329,13 @@ func (m *Manager) RemoveAccount(userID string) int {
 }
 
 // LetGoAccount is RemoveAccount for an account this instance serves no longer:
-// a server left here would poll and offer its tasks. Each first tells its
-// agents what it forgets (letGo), in the background.
+// a server left here would poll and offer its tasks. With the database away
+// each first tells its agents what it forgets (letGo), in the background. After
+// a move the next server does: what is sent here races the stream being cut.
 func (m *Manager) LetGoAccount(userID string) int {
+	if !m.isAway() {
+		return m.RemoveAccount(userID)
+	}
 	removed := m.takeAccount(userID)
 	for _, srv := range removed {
 		if told := srv.letGo(); told != nil {

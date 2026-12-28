@@ -99,9 +99,10 @@ good. A server alone never closes on an answer, nor keeps one, a question's too
 (`ErrNotHeld`): another server on the database may hold the request. Its tool call row is cancelled with it: the app
 drops an answered card from the chat, and the row is what stays. `expired` is not
 a status of its own, so that whatever reads the card reads `cancelled`.
-A server let go (`lost.go`) sends its MCP agents a no and "ask again" before
-ending their streams, held while the database is away: Claude Code gives up on a
-stream in seconds and waits for ever. Never ping a held session, it closes.
+A permission request lost with its server (`lost.go`): "ask again", then a no,
+never a no first or a held Allow. The next server says it at its first stream;
+one with the database away holds its streams instead, as Claude Code gives up on
+one in seconds. Never say it as an account moves: the proxy cuts the stream.
 A stream that drops takes nothing more, even while `streamOpened` still runs
 (`serveGET` releases it at once), and its wait ends.
 A second GET on a session gets the stream only once the first's client left a

@@ -193,9 +193,6 @@ func (n *clusterNode) away() bool { return n.members != nil && n.members.Away() 
 func (n *clusterNode) drain(ctx context.Context) {
 	if n.members != nil {
 		n.members.Drain(ctx)
-		// The fence lets go in the background, and shutdown waits next for the
-		// agents of what it let go.
-		n.accounts.Swept(ctx)
 	}
 }
 

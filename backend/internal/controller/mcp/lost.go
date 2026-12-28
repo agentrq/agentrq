@@ -12,11 +12,13 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 )
 
-// A server let go forgets its agents' permission requests, so it tells them,
-// with a no and never a held allow, on the streams it still has: a client that
-// cannot reopen one at once gives up, and the agent would wait for ever.
+// A server's permission requests are forgotten with it, and its agents are told,
+// with a no and never a held allow. After a move the next server tells them
+// (tellLeft). With the database away the old one does, on the streams it holds:
+// a client that cannot reopen one at once gives up and would wait for ever.
 
 const lostWord = "AgentRQ lost a permission request of yours in an interruption, so it can no longer be answered. Nobody said no. Ask again if you still need it."
 
@@ -46,8 +48,8 @@ const lostWriteWait = 10 * time.Second
 // lostCard is a card whose request a server let go has told its agent of.
 type lostCard struct{ taskID, cardID, row int64 }
 
-// letGo closes a server this instance serves no longer, once its agents have
-// heard what it forgets. It returns at once, as the caller may be fencing, with
+// letGo closes a server this instance lost with the database, once its agents
+// have heard what it forgets. It returns at once, as the caller may be fencing, with
 // a channel closed once they have and their cards were tried, or nil when
 // there is nothing to tell.
 func (ps *WorkspaceServer) letGo() <-chan struct{} {
@@ -122,14 +124,14 @@ func (ps *WorkspaceServer) owes() bool {
 // those a word is still owed to.
 func (ps *WorkspaceServer) tellLost(ctx context.Context) (lost []lostCard) {
 	said := map[string]map[int64]bool{} // one word on a task to a session
-	word := func(session string, taskID int64, text string) {
+	word := func(session string, taskID int64, text string) bool {
 		if !said[session][taskID] {
 			if said[session] == nil {
 				said[session] = map[int64]bool{}
 			}
-			said[session][taskID] = true
-			ps.say(ctx, session, taskID, text)
+			said[session][taskID] = ps.say(ctx, session, taskID, text)
 		}
+		return said[session][taskID]
 	}
 	tell := func(call *permissionCall) {
 		defer call.unlock()
@@ -141,10 +143,11 @@ func (ps *WorkspaceServer) tellLost(ctx context.Context) (lost []lostCard) {
 		}
 		session, _ := ps.waitsOn(call)
 		taskID, cardID := ps.cardPlace(call)
-		if !ps.deliverVerdict(ctx, session, call.p, "deny") {
-			return // nobody to tell: its card waits, and an answer to it says this
+		// The word first: a stream may end between the two, and a no alone reads
+		// as a person's. Where either fails the card waits, for the next server.
+		if !word(session, taskID, lostWord) || !ps.deliverVerdict(ctx, session, call.p, "deny") {
+			return
 		}
-		word(session, taskID, lostWord)
 		ps.endCall(call, callClosed)
 		lost = append(lost, lostCard{taskID: taskID, cardID: cardID, row: call.row})
 	}
@@ -188,8 +191,8 @@ func (ps *WorkspaceServer) say(ctx context.Context, session string, taskID int64
 	})
 }
 
-// tellAgent sends the task's agent, over MCP, a no to each request and then the
-// word, if there is one. It reports whether a session took any of it.
+// tellAgent sends the task's agent, over MCP, the word, if there is one, and
+// then a no to each request. It reports whether a session took it.
 func (ps *WorkspaceServer) tellAgent(ctx context.Context, t entity.Task, requests []string, word string) (told bool) {
 	if ps.mcpServer == nil {
 		return false
@@ -198,16 +201,47 @@ func (ps *WorkspaceServer) tellAgent(ctx context.Context, t entity.Task, request
 		if _, streamless := sess.Streamless(); streamless || !ps.runsAgent(clientInfoFrom(sess.InitializeParams()), t.ChosenAgentID) {
 			continue
 		}
+		if word != "" {
+			if !ps.say(ctx, sess.ID(), t.ID, word) {
+				continue
+			}
+			told = true
+		}
 		for _, id := range requests {
 			if ps.notifySession(ctx, sess.ID(), "notifications/claude/channel/permission", map[string]any{"request_id": id, "behavior": "deny"}) {
 				told = true
 			}
 		}
-		if word != "" && ps.say(ctx, sess.ID(), t.ID, word) {
-			told = true
-		}
 	}
 	return told
+}
+
+// tellLeft tells of the requests lost with the server that held them: after a
+// move, or a death, that one says nothing. Once, at this server's first push
+// stream, in cluster mode.
+func (ps *WorkspaceServer) tellLeft(ctx context.Context) {
+	if !ps.routed || ps.listTasks == nil || !ps.toldLeft.CompareAndSwap(false, true) {
+		return
+	}
+	tasks, err := ps.ongoingTasks(ctx, 0)
+	if err != nil {
+		ps.toldLeft.Store(false) // listed again at the next stream
+		zlog.Warn().Err(err).Msg("could not look for the permission requests left behind")
+		return
+	}
+	for _, listed := range tasks {
+		t, err := ps.getTask(ctx, listed.ID)
+		if err != nil {
+			zlog.Warn().Err(err).Int64("task_id", listed.ID).Msg("could not look for the permission requests left behind")
+			continue
+		}
+		for _, m := range oldestFirst(t) {
+			if c := cardOf(m); c.Type == messageTypePermission && c.Status == "pending" && !nativeRequest(c.RequestID) {
+				// "allow", as nobody has refused: its agent may ask again.
+				ps.closeAnsweredCard(ctx, entity.PermissionVerdict{TaskID: t.ID, CardID: m.ID, RequestID: c.RequestID, Behavior: "allow"})
+			}
+		}
+	}
 }
 
 // expireLost closes a card whose agent was told, so that it no longer asks the

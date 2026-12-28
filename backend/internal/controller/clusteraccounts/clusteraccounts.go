@@ -72,16 +72,12 @@ type Controller interface {
 	// Fenced is whether this instance is out of the list in force: it then
 	// owns no account and does no owner's work.
 	Fenced() bool
-	// Swept waits until what the last Fence lets go of is gone, or ctx ends.
-	Swept(ctx context.Context)
 }
 
 type controller struct {
 	p        Params
 	fenced   atomic.Bool
 	sweeping atomic.Bool
-	// sweep is closed once the sweep it was made for has let go of everything.
-	sweep atomic.Pointer[chan struct{}]
 }
 
 // New returns the controller.
@@ -128,23 +124,10 @@ func (c *controller) Fence() {
 		c.p.Forget(account)
 	}
 	if c.sweeping.CompareAndSwap(false, true) {
-		swept := make(chan struct{})
-		c.sweep.Store(&swept)
 		go func() {
-			defer close(swept)
 			defer c.sweeping.Store(false)
 			c.releaseHeld()
 		}()
-	}
-}
-
-// Swept waits for the sweep under way, or ctx's end.
-func (c *controller) Swept(ctx context.Context) {
-	if swept := c.sweep.Load(); swept != nil {
-		select {
-		case <-*swept:
-		case <-ctx.Done():
-		}
 	}
 }
 

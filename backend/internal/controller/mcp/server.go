@@ -306,7 +306,8 @@ type WorkspaceServer struct {
 	closeOnce    sync.Once
 	// dbAway reports that this instance has lost the database and does not
 	// serve its accounts yet; nil never (see letGo).
-	dbAway func() bool
+	dbAway   func() bool
+	toldLeft atomic.Bool // the cards a server before this one left were looked for
 }
 
 // Close stops the server's background goroutines (StartPing / StartPoller) and

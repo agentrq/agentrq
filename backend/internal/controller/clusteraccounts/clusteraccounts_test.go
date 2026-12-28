@@ -160,27 +160,6 @@ func TestAFenceSweepsEverythingHeld(t *testing.T) {
 	}
 }
 
-// Swept returns once the fence's sweep has let go of everything, which is
-// what a shutdown waits for before it closes the agents' streams.
-func TestSweptWaitsForTheSweep(t *testing.T) {
-	ctx := context.Background()
-	w := newWorld(map[string]int{"u1": 1}, map[string]int{"u1": 1})
-	w.c.Swept(ctx) // none yet
-	w.acp.mu.Lock()
-	w.c.Fence()
-	over, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
-	defer cancel()
-	w.c.Swept(over)
-	if over.Err() == nil {
-		t.Error("swept while the sweep was held up")
-	}
-	w.acp.mu.Unlock()
-	w.c.Swept(ctx)
-	if w.acp.size()+w.mcp.size() != 0 {
-		t.Error("swept with something still held")
-	}
-}
-
 // Each account joining is checked in the background and counted under its
 // result.
 func TestGitSyncOnJoinCountsEachResult(t *testing.T) {
