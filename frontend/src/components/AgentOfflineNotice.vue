@@ -30,15 +30,19 @@ const offline = computed(() =>
   props.workspace?.id && !props.workspace.agentConnected && !props.workspace.archivedAt ? props.workspace.id : ''
 )
 
+// Only the last read asked for is shown: an older one may answer after it.
+let asked = 0
+
 // The machine its agent is on, or any when there is none to start it on.
 async function look(id) {
+  const read = ++asked
   if (!id) {
     held.value = null
     return
   }
   try {
     const [{ machines = [] }, sessions] = await Promise.all([api.fetchMachines(), api.fetchWorkspaceSessions(id)])
-    if (id !== offline.value) return
+    if (read !== asked) return
     const running = sessions.filter((s) => isSessionLive(s.status)).map((s) => s.machineId)
     held.value =
       heldMachine(machines.filter((m) => running.includes(m.id))) ??

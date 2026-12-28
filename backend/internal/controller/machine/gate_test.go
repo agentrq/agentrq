@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -320,6 +321,57 @@ func TestASizeNotSentIsSentAgain(t *testing.T) {
 			t.Errorf("size %+v, sent %d times", got, n)
 		}
 		synctest.Wait()
+		if len(relay.unsized) != 0 {
+			t.Errorf("still trying %v", relay.unsized)
+		}
+	})
+}
+
+// refusingConn counts the sizes it is asked to write and fails them on demand.
+type refusingConn struct {
+	fakeConn
+	refused atomic.Bool
+	asked   atomic.Int32
+}
+
+func (c *refusingConn) Send(f wire.Frame) error {
+	if f.Type == wire.TypeResize {
+		c.asked.Add(1)
+		if c.refused.Load() {
+			return errors.New("down")
+		}
+	}
+	return c.fakeConn.Send(f)
+}
+
+// A size that goes through between two that could not leaves one retry
+// waiting, not one for each failure.
+func TestASizeIsRetriedOnceAtATime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg, raw := NewRegistry("a"), &refusingConn{}
+		reg.Add(11, raw)
+		relay, v := NewRelay(reg), &fakeViewer{}
+		if err := relay.Attach(7, 11, v); err != nil {
+			t.Fatal(err)
+		}
+		for i, refused := range []bool{true, false, true} {
+			raw.refused.Store(refused)
+			if err := relay.FromViewer(7, v, resizeFrom(t, uint16(100-10*i), 30)); (err != nil) != refused {
+				t.Fatalf("size %d: %v", i, err)
+			}
+			time.Sleep(checkedFor / 10)
+		}
+		before := raw.asked.Load()
+		time.Sleep(10*checkedFor + checkedFor/2)
+		if n := raw.asked.Load() - before; n != 10 {
+			t.Errorf("tried %d times in ten seconds", n)
+		}
+		raw.refused.Store(false)
+		time.Sleep(3 * checkedFor)
+		synctest.Wait()
+		if got, n := lastSize(t, &raw.fakeConn); got != (wire.Resize{Cols: 80, Rows: 30}) || n != 2 {
+			t.Errorf("size %+v, written %d times", got, n)
+		}
 		if len(relay.unsized) != 0 {
 			t.Errorf("still trying %v", relay.unsized)
 		}

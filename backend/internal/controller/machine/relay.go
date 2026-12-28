@@ -69,8 +69,9 @@ type Relay struct {
 	gone     map[int64]bool
 	machines map[uint64]int64 // session → machine
 	rates    map[uint64]*rate
-	// unsized are the sessions whose size could not be sent and is tried again.
-	unsized map[uint64]bool
+	// unsized holds, for each session whose size could not be sent, the one
+	// timer that tries it again.
+	unsized map[uint64]*time.Timer
 }
 
 // sessionLocks is a lock for each session, kept while somebody wants it.
@@ -113,7 +114,7 @@ func NewRelay(r *Registry) *Relay {
 		gone:     map[int64]bool{},
 		machines: map[uint64]int64{},
 		rates:    map[uint64]*rate{},
-		unsized:  map[uint64]bool{},
+		unsized:  map[uint64]*time.Timer{},
 		turns:    sessionLocks{locks: map[uint64]*sessionLock{}},
 	}
 }
@@ -174,7 +175,19 @@ func (r *Relay) forget(sessionID uint64) {
 	delete(r.viewers, sessionID)
 	delete(r.machines, sessionID)
 	delete(r.rates, sessionID)
+	r.stopResizing(sessionID)
+}
+
+// stopResizing drops a session's retry, and says whether it had one. mu is
+// held.
+func (r *Relay) stopResizing(sessionID uint64) bool {
+	t := r.unsized[sessionID]
+	if t == nil {
+		return false
+	}
+	t.Stop()
 	delete(r.unsized, sessionID)
+	return true
 }
 
 // Detach removes a viewer, and tells the daemon when the last one leaves.
@@ -376,12 +389,11 @@ func (r *Relay) resize(machineID int64, sessionID uint64, size wire.Resize) erro
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err == nil {
-		delete(r.unsized, sessionID)
+		r.stopResizing(sessionID)
 		return nil
 	}
-	if !r.unsized[sessionID] {
-		r.unsized[sessionID] = true
-		time.AfterFunc(checkedFor, func() {
+	if r.unsized[sessionID] == nil {
+		r.unsized[sessionID] = time.AfterFunc(checkedFor, func() {
 			defer recovery.Log("[terminal] sending a size again")
 			r.resizeAgain(sessionID)
 		})
@@ -394,8 +406,8 @@ func (r *Relay) resize(machineID int64, sessionID uint64, size wire.Resize) erro
 func (r *Relay) resizeAgain(sessionID uint64) {
 	defer r.turns.lock(sessionID)()
 	r.mu.Lock()
-	unsized, machineID, size := r.unsized[sessionID], r.machines[sessionID], smallest(r.viewers[sessionID])
-	delete(r.unsized, sessionID)
+	machineID, size := r.machines[sessionID], smallest(r.viewers[sessionID])
+	unsized := r.stopResizing(sessionID)
 	r.mu.Unlock()
 	if unsized && size != (wire.Resize{}) {
 		_ = r.resize(machineID, sessionID, size)

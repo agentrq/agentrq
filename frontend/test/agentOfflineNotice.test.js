@@ -124,6 +124,17 @@ describe('AgentOfflineNotice', () => {
     expect(said()).toContain('box waits to be confirmed')
   })
 
+  it('keeps the newer answer when an older one comes after it', async () => {
+    let older
+    fetchMachines.mockReturnValueOnce(new Promise((resolve) => (older = resolve)))
+    await mount({ workspace: { id: 'w1' }, onlyHeld: true })
+    heard({ type: 'machine.updated', payload: { id: 'm1', needsConfirmation: true } })
+    await settle()
+    older({ machines: [free] })
+    await settle()
+    expect(said()).toContain('box waits to be confirmed')
+  })
+
   it('reads again once the server is back', async () => {
     fetchMachines.mockRejectedValueOnce(new Error('restarting'))
     await mount({ workspace: { id: 'w1' }, onlyHeld: true })

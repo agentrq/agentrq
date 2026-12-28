@@ -151,6 +151,32 @@ describe('machineChoiceEligibility', () => {
     expect(l.machineId.value).toBe('m1')
   })
 
+  it('reads again once a machine of an open page waits, and chooses anew', async () => {
+    const first = { id: 'first', name: 'a', enabled: true, online: true }
+    const fetchSessions = vi.fn().mockResolvedValue([{ machineId: 'first', status: 'running' }])
+    const { l, deps } = harness({ machines: [first, READY_MACHINE], deps: { fetchSessions } })
+    await l.load()
+    l.machineId.value = 'first'
+    deps.fetchMachines.mockResolvedValue({ machines: [{ ...first, needsConfirmation: true }, READY_MACHINE] })
+    await l.handleEvent({ type: 'machine.updated', payload: { id: 'first', needsConfirmation: true } })
+    expect(l.toConfirm.value.id).toBe('first')
+    expect(l.machineId.value).toBe('m1')
+    expect(l.blockers.value).toEqual([])
+  })
+
+  it('keeps the choice when another machine than the chosen one waits', async () => {
+    const other = { id: 'other', enabled: true, online: true }
+    const { l, deps } = harness({ machines: [other, READY_MACHINE] })
+    await l.load()
+    l.machineId.value = 'm1'
+    l.kind.value = 'acp-gateway'
+    deps.fetchMachines.mockResolvedValue({ machines: [{ ...other, needsConfirmation: true }, READY_MACHINE] })
+    await l.handleEvent({ type: 'machine.updated', payload: { id: 'other', needsConfirmation: true } })
+    expect(l.available.value.map((m) => m.id)).toEqual(['m1'])
+    expect(l.machineId.value).toBe('m1')
+    expect(l.kind.value).toBe('acp-gateway')
+  })
+
   it('names the machine to confirm, and reads again until it is', async () => {
     const held = { id: 'held', enabled: true, online: true, needsConfirmation: true }
     const down = { id: 'down', enabled: true, online: false }
