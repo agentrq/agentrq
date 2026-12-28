@@ -65,9 +65,9 @@ type (
 		StartedAt  time.Time
 		StoppedAt  time.Time
 		Recipients int64
-		// Open wait to be sent, Unsure may or may not have gone out and are
+		// Open wait to be sent, Sending are on their way, Unsure may or may not have gone out and are
 		// not sent again.
-		Sent, Open, Failed, Unsure int64
+		Sent, Open, Sending, Failed, Unsure int64
 	}
 
 	// MailingOverview is the admin page of the mailings.
@@ -84,7 +84,7 @@ type (
 	// MailingClaim is an email this instance is to send now.
 	MailingClaim struct {
 		MailingID, UserID int64
-		Tries             int
+		Tries, Held       int
 	}
 
 	// MailingError is why a mailing was refused, to show the admin.

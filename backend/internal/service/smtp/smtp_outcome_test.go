@@ -76,17 +76,26 @@ func TestOutcomeOf(t *testing.T) {
 		"message for later":    {func(s *fakeServer) { s.failOn, s.failCode = ".", "452" }, Later},
 		"gone before the body": {func(s *fakeServer) { s.hangUp = "DATA" }, Dropped},
 		// What a mail server says of the sender, not of who it is for.
-		"relaying refused":    {refuse("RCPT", "554 5.7.1 Relay access denied:"), NoServer},
-		"a quota by code":     {refuse(".", "454 Throttling failure: Daily message quota exceeded."), NoServer},
-		"a quota by status":   {refuse(".", "550 5.4.5 Daily user sending limit exceeded."), NoServer},
-		"a quota in words":    {refuse(".", "554 5.2.0 STOREDRV.Submission.Exception:SubmissionQuotaExceededException"), NoServer},
-		"a rate limit":        {refuse("RCPT", "450 Rate limit exceeded, slow down:"), NoServer},
-		"closing for now":     {refuse("RCPT", "421 try again later:"), NoServer},
-		"the system is full":  {refuse(".", "452 4.3.1 Insufficient system storage:"), NoServer},
-		"a full mailbox":      {refuse("RCPT", "552 5.2.2 Mailbox over quota:"), Refused},
-		"an unknown address":  {refuse("RCPT", "550 5.1.1 No such user:"), Refused},
-		"a busy mailbox":      {refuse("RCPT", "450 4.2.1 Mailbox busy:"), Later},
-		"no status, no words": {refuse("RCPT", "550 no thanks:"), Refused},
+		"relaying refused":   {refuse("RCPT", "554 5.7.1 <a@example.com>: Relay access denied,"), Held},
+		"unable to relay":    {refuse("RCPT", "550 5.7.1 Unable to relay,"), Held},
+		"a quota by code":    {refuse(".", "454 Throttling failure: Daily message quota exceeded."), Held},
+		"a quota by status":  {refuse(".", "550 5.4.5 Daily user sending limit exceeded."), Held},
+		"a quota in words":   {refuse(".", "554 5.2.0 STOREDRV.Submission.Exception:SubmissionQuotaExceededException"), Held},
+		"a rate limit":       {refuse("RCPT", "450 Rate limit exceeded, slow down:"), Held},
+		"closing for now":    {refuse("RCPT", "421 try again later:"), Held},
+		"the system is full": {refuse(".", "452 4.3.1 Insufficient system storage:"), Held},
+		"a policy for now":   {refuse("RCPT", "450 4.7.1 Try again in a while:"), Held},
+		// And what it says of the recipient, "relay" in it or not.
+		"a relayed address":       {refuse("RCPT", "550 <x9@privaterelay.appleid.com>: no such user,"), Refused},
+		"a relay recipient table": {refuse("RCPT", "550 5.1.1 <a@example.com>: Recipient address rejected: User unknown in relay recipient table,"), Refused},
+		"an address with words":   {refuse("RCPT", "550 no user throttle.sending-limit@example.com here,"), Refused},
+		"exchange's rejection":    {refuse("RCPT", "550 5.4.1 Recipient address rejected: Access denied."), Refused},
+		"a policy for good":       {refuse("RCPT", "550 5.7.1 Message rejected by the recipient's policy,"), Refused},
+		"a system for good":       {refuse(".", "554 5.3.0 Error:"), Refused},
+		"a full mailbox":          {refuse("RCPT", "552 5.2.2 Mailbox over quota:"), Refused},
+		"an unknown address":      {refuse("RCPT", "550 5.1.1 No such user:"), Refused},
+		"a busy mailbox":          {refuse("RCPT", "450 4.2.1 Mailbox busy:"), Later},
+		"no status, no words":     {refuse("RCPT", "550 no thanks:"), Refused},
 	} {
 		srv := newFakeServer(t, listenPlain(t))
 		tc.setup(srv)
@@ -116,6 +125,35 @@ func TestOutcomeOf(t *testing.T) {
 	for _, off := range []Config{{}, {Enabled: true}, {Enabled: true, Host: "127.0.0.1", Port: 1}} {
 		if got := OutcomeOf(New(off).Send(context.Background(), SendRequest{To: []string{"a@example.com"}})); got != NoServer {
 			t.Errorf("%+v: %v", off, got)
+		}
+	}
+}
+
+// A header line may have 998 characters: a long subject that needs encoding is
+// folded between its words.
+func TestSend_ALongSubjectIsFolded(t *testing.T) {
+	subject := strings.Repeat("利用規約の変更 ", 25)
+	for _, html := range []string{"", "<p>b</p>"} {
+		srv := newFakeServer(t, listenPlain(t))
+		srv.start()
+		err := New(Config{Enabled: true, Host: "127.0.0.1", Port: srv.port(), Username: "u", Password: "p", From: "noreply@example.com"}).
+			Send(context.Background(), SendRequest{To: []string{"a@example.com"}, Subject: subject, Body: "b", HTML: html})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.wait()
+		head, _, _ := strings.Cut(srv.data, "\n\n")
+		for _, line := range strings.Split(head, "\n") {
+			if len(line) > 998 || strings.HasPrefix(line, "Subject:") && len(line) > 90 {
+				t.Errorf("a header line of %d characters", len(line))
+			}
+		}
+		msg, err := mail.ReadMessage(strings.NewReader(srv.data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject")); err != nil || got != subject {
+			t.Errorf("subject %q, %v", got, err)
 		}
 	}
 }

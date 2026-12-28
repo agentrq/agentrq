@@ -19,6 +19,8 @@ type Mailing struct {
 	StoppedAt *time.Time
 	// Recipients is how many accounts it was started for.
 	Recipients int64 `gorm:"not null"`
+	// DoneAt is when nothing was left to send: it is not asked for again.
+	DoneAt *time.Time
 }
 
 // TableName names the table with a leading underscore, as the server's own.
@@ -42,6 +44,8 @@ type MailingDelivery struct {
 	State     string `gorm:"type:varchar(8);not null;index:idx_app_mailing_deliveries_state,priority:1"`
 	// Tries counts the times it was refused for a while.
 	Tries int `gorm:"not null"`
+	// Held counts the times the mail server refused the sender rather than it.
+	Held int `gorm:"not null"`
 	// NotBefore and ClaimedAt are the database's time, in microseconds.
 	// The state index ends in the order claims are made in.
 	NotBefore int64 `gorm:"not null;index:idx_app_mailing_deliveries_state,priority:3"`
@@ -66,11 +70,11 @@ func (MailingPace) TableName() string { return "_app_mailing_pace" }
 // MailingCounts is a mailing and how its emails stand.
 type MailingCounts struct {
 	Mailing
-	Sent, Open, Failed, Unsure int64
+	Sent, Open, Sending, Failed, Unsure int64
 }
 
 // MailingClaim is a delivery claimed to be sent now.
 type MailingClaim struct {
 	MailingID, UserID int64
-	Tries             int
+	Tries, Held       int
 }

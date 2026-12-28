@@ -1274,6 +1274,7 @@ type (
 		Recipients int64      `json:"recipients"`
 		Sent       int64      `json:"sent"`
 		Open       int64      `json:"open"`
+		Sending    int64      `json:"sending"`
 		Failed     int64      `json:"failed"`
 		Unsure     int64      `json:"unsure"`
 	}

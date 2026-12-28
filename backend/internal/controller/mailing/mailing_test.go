@@ -167,7 +167,7 @@ func (w *world) started(c *controller) entity.Mailing {
 func (w *world) sendAll(servers ...*controller) {
 	w.t.Helper()
 	for i := 0; ; i++ {
-		due, err := servers[0].repo.Due(bg)
+		due, err := servers[0].repo.Due(bg, _unclearAfter)
 		if err != nil {
 			w.t.Fatal(err)
 		}
@@ -578,6 +578,43 @@ func TestAServerThatHangsUpOnAnAddress(t *testing.T) {
 				t.Errorf("try %d: paused for %v", try, pause)
 			}
 		}
+		w.is(c, 0, 0, 1, 0)
+	})
+}
+
+// A reply about the sender is waited out for longer than a day's quota, and no
+// longer: one read wrongly would else be tried for ever.
+func TestAHeldEmailIsGivenUpOnInTheEnd(t *testing.T) {
+	var waited time.Duration
+	for _, d := range _heldDelays {
+		waited += d
+	}
+	if waited < 36*time.Hour {
+		t.Errorf("given up after %v, within a day's quota and its reset", waited)
+	}
+	forEachWorld(t, 1, func(t *testing.T, w *world) {
+		logged(t)
+		c := w.server(true)
+		w.started(c)
+		w.mails.Refuse(address(100), "454 Throttling failure: Daily message quota exceeded.")
+		again := func() {
+			t.Helper()
+			if err := w.db.Model(&model.MailingDelivery{}).Where("user_id = ?", 100).Update("not_before", 0).Error; err != nil {
+				t.Fatal(err)
+			}
+			w.now()
+			c.step(bg)
+		}
+		for range len(_heldDelays) {
+			again()
+		}
+		w.is(c, 0, 1, 0, 0)
+		// Held often, it still has its tries for a busy mailbox.
+		w.mails.Refuse(address(100), "450 4.2.1 busy")
+		again()
+		w.is(c, 0, 1, 0, 0)
+		w.mails.Refuse(address(100), "454 Throttling failure")
+		again()
 		w.is(c, 0, 0, 1, 0)
 	})
 }

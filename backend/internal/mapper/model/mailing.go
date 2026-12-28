@@ -26,7 +26,7 @@ func FromMailingCountsModelsToEntities(rows []model.MailingCounts) []entity.Mail
 	out := make([]entity.Mailing, len(rows))
 	for i, r := range rows {
 		out[i] = FromMailingModelToEntity(r.Mailing)
-		out[i].Sent, out[i].Open, out[i].Failed, out[i].Unsure = r.Sent, r.Open, r.Failed, r.Unsure
+		out[i].Sent, out[i].Open, out[i].Sending, out[i].Failed, out[i].Unsure = r.Sent, r.Open, r.Sending, r.Failed, r.Unsure
 	}
 	return out
 }
@@ -46,12 +46,12 @@ func FromMailingClaimModelToEntity(c *model.MailingClaim) *entity.MailingClaim {
 	if c == nil {
 		return nil
 	}
-	return &entity.MailingClaim{MailingID: c.MailingID, UserID: c.UserID, Tries: c.Tries}
+	return &entity.MailingClaim{MailingID: c.MailingID, UserID: c.UserID, Tries: c.Tries, Held: c.Held}
 }
 
 // FromMailingClaimEntityToModel is the claim as the repository takes it.
 func FromMailingClaimEntityToModel(c entity.MailingClaim) model.MailingClaim {
-	return model.MailingClaim{MailingID: c.MailingID, UserID: c.UserID, Tries: c.Tries}
+	return model.MailingClaim{MailingID: c.MailingID, UserID: c.UserID, Tries: c.Tries, Held: c.Held}
 }
 
 // FromEmailStateEntityToModel is what became of an email, as a row says it.

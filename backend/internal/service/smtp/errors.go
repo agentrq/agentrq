@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net/textproto"
 	"regexp"
-	"strings"
 )
 
 type err string
@@ -23,9 +22,8 @@ type Outcome int
 const (
 	// Unclear is a failure after which the message may have gone out.
 	Unclear Outcome = iota
-	// NoServer is nothing sent, by a fault of the mail server, the way to it,
-	// its settings, or what it allows the sender: it says nothing of the
-	// recipient.
+	// NoServer is nothing sent, by a fault of the mail server, the way to it
+	// or its settings, before any recipient was named.
 	NoServer
 	// Dropped is nothing sent: the connection was lost, or nothing answered,
 	// once the recipient was named. Either may be why.
@@ -34,6 +32,10 @@ const (
 	Later
 	// Refused is this message refused for good.
 	Refused
+	// Held is nothing sent, the reply speaking of the server or of what it
+	// allows the sender and not of the recipient. It is read from words, so a
+	// caller waiting it out puts an end to that.
+	Held
 )
 
 // How far a send got: to the recipient, to the message, and to its end.
@@ -64,42 +66,38 @@ func OutcomeOf(err error) Outcome {
 	}
 	var reply *textproto.Error
 	switch {
-	case errors.As(err, &reply) && ofTheSender(reply):
-		return NoServer
-	case errors.As(err, &reply) && reply.Code >= 400 && reply.Code < 500:
-		return Later
-	case errors.As(err, &reply):
-		return Refused
-	case at.stage == stageSent:
+	case !errors.As(err, &reply) && at.stage == stageSent:
 		return Unclear
+	case reply == nil:
+		return Dropped
+	case ofTheSender(reply):
+		return Held
+	case reply.Code >= 400 && reply.Code < 500:
+		return Later
 	}
-	return Dropped
+	return Refused
 }
 
-// status is the enhanced status code a reply may begin with (RFC 3463), its
-// middle number the subject.
-var status = regexp.MustCompile(`^[45]\.(\d{1,3})\.(\d{1,3})`)
+// addresses are what a reply repeats of who it is about, whose words say
+// nothing of the server.
+var addresses = regexp.MustCompile(`<[^<>]*>|\S+@\S+`)
+
+// ofSender are what a server says about whoever is sending: that it may not
+// relay, or has sent too much.
+var ofSender = regexp.MustCompile(`(?i)relay(ing)?( access)?( is)? (denied|not permitted|not allowed)|unable to relay|` +
+	`(sending|message) (limit|quota|rate)( limit)? (reached|exceeded)|rate limit(ed| reached| exceeded)|` +
+	`throttling failure|submissionquotaexceeded`)
+
+// passing is a status (RFC 3463) of the mail system, the network or a policy,
+// for now.
+var passing = regexp.MustCompile(`^4\.[347]\.\d`)
 
 // ofTheSender is whether a reply about one message speaks of the server or of
-// what it allows the sender, a quota or relaying, and so of every message.
+// what it allows the sender. A refusal for good says so only in so many words:
+// by its status alone it is the recipient's.
 func ofTheSender(reply *textproto.Error) bool {
-	if reply.Code == 421 || reply.Code == 454 {
+	if reply.Code == 421 || reply.Code == 454 || ofSender.MatchString(addresses.ReplaceAllString(reply.Msg, "")) {
 		return true
 	}
-	// Words first: some servers give a sender's quota a mailbox's status.
-	said := strings.ToLower(reply.Msg)
-	for _, words := range []string{"sending limit", "sending rate", "sending quota", "rate limit", "throttl", "message quota", "submissionquota", "relay"} {
-		if strings.Contains(said, words) {
-			return true
-		}
-	}
-	m := status.FindStringSubmatch(reply.Msg)
-	if m == nil {
-		return false
-	}
-	switch m[1] {
-	case "3", "4", "7": // the mail system, the network, policy
-		return true
-	}
-	return false
+	return reply.Code < 500 && passing.MatchString(reply.Msg)
 }

@@ -287,4 +287,38 @@ describe('the email to all accounts', () => {
     expect(p.find('mailing-error')).not.toBeNull()
     expect(p.find('mailing-stop')).not.toBeNull()
   })
+
+  it('keeps reading a stopped one while an email is still on its way', async () => {
+    vi.useFakeTimers()
+    const stopped = { ...running, stoppedAt: '2026-01-02T03:05:00Z', open: 1, sending: 1 }
+    serve({ [LIST]: [[page({ mailings: [stopped] }), 200], [page({ mailings: [{ ...stopped, sent: 2, sending: 0 }] }), 200]] })
+    const p = await mount()
+    expect(p.text('mailing-counts')).toBe('1 sent · 1 on the way · 1 not sent · 0 failed')
+    expect(p.find('mailing-stop')).toBeNull()
+    await vi.advanceTimersByTimeAsync(5000)
+    await settle()
+    expect(p.text('mailing-counts')).toBe('2 sent · 1 not sent · 0 failed')
+  })
+
+  it('never puts an old rate back: an untouched field follows, and only a changed one is sent', async () => {
+    vi.useFakeTimers()
+    const seen = serve({ [LIST]: [[page({ mailings: [running] }), 200], [page({ perMinute: 2, mailings: [running] }), 200]] })
+    const p = await mount()
+    const enter = async () => {
+      p.find('mailing-rate').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await settle()
+    }
+    await enter()
+    await vi.advanceTimersByTimeAsync(5000)
+    await settle()
+    expect(p.find('mailing-rate').value).toBe('2')
+    expect(p.find('mailing-rate-save').disabled).toBe(true)
+    await enter()
+    expect(seen.some((c) => c.key === RATE)).toBe(false)
+    // One being typed is left as it is.
+    await p.type('mailing-rate', '40')
+    await vi.advanceTimersByTimeAsync(5000)
+    await settle()
+    expect(p.find('mailing-rate').value).toBe('40')
+  })
 })

@@ -88,13 +88,18 @@ func TestAFailedQueryFailsTheCall(t *testing.T) {
 		}
 		every("start", func() error { _, err := r.Start(bg, 1, 1); return err })
 		every("list", func() error { _, err := r.List(bg, 10, time.Minute); return err })
-		every("due", func() error { _, err := r.Due(bg); return err })
+		every("due", func() error { _, err := r.Due(bg, time.Minute); return err })
 		every("take a slot", func() error { _, _, err := r.TakeSlot(bg); return err })
 		every("pause", func() error { return r.Pause(bg, time.Second) })
 		every("claim", func() error { _, err := r.Claim(bg); return err })
 		every("address", func() error { _, err := r.Address(bg, 100); return err })
-		every("finish", func() error { return r.Finish(bg, claim, model.DeliverySent, 0, true) })
+		every("finish", func() error { return r.Finish(bg, claim, model.DeliverySent, 0) })
 		every("drop", func() error { return r.Drop(bg, claim) })
+		// Nothing left to send: it is marked done, and that can fail too.
+		if err := db.Model(&model.MailingDelivery{}).Where("1 = 1").Update("state", model.DeliverySent).Error; err != nil {
+			t.Fatal(err)
+		}
+		every("due with nothing left", func() error { _, err := r.Due(bg, time.Minute); return err })
 		every("stop", func() error { return r.Stop(bg, 1) })
 		// Stopped already: it is read to tell whether it was ever started.
 		every("stop again", func() error { return r.Stop(bg, 1) })

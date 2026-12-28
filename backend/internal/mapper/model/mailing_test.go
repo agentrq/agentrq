@@ -16,8 +16,8 @@ import (
 func TestMailingMappers(t *testing.T) {
 	at, later := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
 	row := model.Mailing{ID: 1, AdminID: 2, Kind: "terms", Subject: "s", Body: "b", StartedAt: &at, StoppedAt: &later, Recipients: 9}
-	got := FromMailingCountsModelsToEntities([]model.MailingCounts{{Mailing: row, Sent: 1, Open: 2, Failed: 3, Unsure: 4}, {Mailing: model.Mailing{ID: 5}}})
-	want := []entity.Mailing{{ID: 1, Kind: "terms", Subject: "s", StartedAt: at, StoppedAt: later, Recipients: 9, Sent: 1, Open: 2, Failed: 3, Unsure: 4}, {ID: 5}}
+	got := FromMailingCountsModelsToEntities([]model.MailingCounts{{Mailing: row, Sent: 1, Open: 2, Sending: 5, Failed: 3, Unsure: 4}, {Mailing: model.Mailing{ID: 5}}})
+	want := []entity.Mailing{{ID: 1, Kind: "terms", Subject: "s", StartedAt: at, StoppedAt: later, Recipients: 9, Sent: 1, Open: 2, Sending: 5, Failed: 3, Unsure: 4}, {ID: 5}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
 	}
@@ -28,7 +28,7 @@ func TestMailingMappers(t *testing.T) {
 	if got := FromMailingTextEntityToDraftModel(1, 2, text); got != (model.Mailing{ID: 1, AdminID: 2, Kind: "terms", Subject: "s", Body: "b"}) {
 		t.Errorf("%+v", got)
 	}
-	claim := model.MailingClaim{MailingID: 1, UserID: 2, Tries: 3}
+	claim := model.MailingClaim{MailingID: 1, UserID: 2, Tries: 3, Held: 4}
 	if FromMailingClaimModelToEntity(nil) != nil {
 		t.Error("a claim of nothing")
 	}

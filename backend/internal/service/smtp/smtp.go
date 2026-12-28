@@ -67,7 +67,7 @@ func (s *service) Send(ctx context.Context, req SendRequest) error {
 	// The subject is often someone's text, a team or task name: encoded, a
 	// line break in it cannot end the header and start headers or a body of
 	// its own, and a non-ASCII one reaches the reader as written.
-	head := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n", s.cfg.From, to, mime.QEncoding.Encode("utf-8", req.Subject))
+	head := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n", s.cfg.From, to, subjectHeader(req.Subject))
 	msg := []byte(head + "Content-Type: text/plain; charset=UTF-8\r\n\r\n" + req.Body)
 	if req.HTML != "" {
 		msg = alternative(head, req.Body, req.HTML)
@@ -91,6 +91,12 @@ func (s *service) Send(ctx context.Context, req SendRequest) error {
 	}
 
 	return s.deliver(ctx, addr, s.cfg.Port == 465, auth, fromAddr, toAddrs, msg)
+}
+
+// subjectHeader is subject as a header says it, folded between its encoded
+// words: a line may have 998 characters.
+func subjectHeader(subject string) string {
+	return strings.ReplaceAll(mime.QEncoding.Encode("utf-8", subject), "?= =?", "?=\r\n =?")
 }
 
 // alternative is a message of head with text and, for a reader that shows it,

@@ -98,13 +98,13 @@
             <p class="text-xs/5 font-bold text-gray-900 dark:text-zinc-100 break-words">{{ m.subject }}</p>
             <p class="text-[11px]/4 text-quiet">{{ KINDS[m.kind] }} · {{ when(m.startedAt) }} · to {{ people(m.recipients) }}{{ m.stoppedAt ? ' · stopped' : '' }}</p>
             <p data-test="mailing-counts" class="mt-1 text-[11px]/4 tabular-nums text-gray-700 dark:text-zinc-300">
-              {{ m.sent }} sent · {{ m.open }} {{ m.stoppedAt ? 'not sent' : 'open' }} · {{ m.failed }} failed<template v-if="m.unsure"> · {{ m.unsure }} unclear</template>
+              {{ m.sent }} sent<template v-if="m.sending"> · {{ m.sending }} on the way</template> · {{ m.open }} {{ m.stoppedAt ? 'not sent' : 'open' }} · {{ m.failed }} failed<template v-if="m.unsure"> · {{ m.unsure }} unclear</template>
             </p>
             <p v-if="m.unsure" data-test="mailing-unsure" class="text-[11px]/4 text-quiet">
               Unclear ones may or may not have arrived. They are not sent again.
             </p>
           </div>
-          <button v-if="running(m)" type="button" data-test="mailing-stop" :disabled="busy" :class="QUIET_DANGER_BUTTON" @click="stop(m)">Stop</button>
+          <button v-if="stoppable(m)" type="button" data-test="mailing-stop" :disabled="busy" :class="QUIET_DANGER_BUTTON" @click="stop(m)">Stop</button>
         </li>
       </ul>
     </template>
@@ -148,12 +148,20 @@ watch(() => [props.draft.kind, props.draft.subject, props.draft.body], () => {
 
 const people = (n) => (n === 1 ? '1 account' : `${n} accounts`)
 const when = (at) => new Date(at).toLocaleString([], withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
-const running = (m) => !m.stoppedAt && m.open > 0
+const stoppable = (m) => !m.stoppedAt && m.open > 0
+// One on its way ends after a stop too.
+const moving = (m) => stoppable(m) || m.sending > 0
 
 // The counts move while an email goes out.
 function refreshLater() {
   clearTimeout(timer)
-  if (!gone && page.value?.mailings.some(running)) timer = setTimeout(refresh, REFRESH_MS)
+  if (!gone && page.value?.mailings.some(moving)) timer = setTimeout(refresh, REFRESH_MS)
+}
+
+// A rate nobody typed follows the server's, so an old one is not put back.
+function show(answer) {
+  if (!page.value || rate.value === String(page.value.perMinute)) rate.value = String(answer.perMinute)
+  page.value = answer
 }
 
 // A read that fails leaves the last counts, and is tried again.
@@ -161,7 +169,7 @@ async function refresh() {
   try {
     const answer = await fetchAdminMailings()
     if (answer === null) return emit('signed-out')
-    page.value = answer
+    show(answer)
   } catch {
     // The counts shown stay.
   }
@@ -173,8 +181,7 @@ async function load() {
   try {
     const answer = await read(fetchAdminMailings)
     if (answer === null) return emit('signed-out')
-    page.value = answer
-    rate.value = String(answer.perMinute)
+    show(answer)
     refreshLater()
   } catch (err) {
     loadError.value = err.message
@@ -235,6 +242,7 @@ async function stop(m) {
 }
 
 async function saveRate() {
+  if (Number(rate.value) === page.value.perMinute) return
   if (await ask(() => setAdminMailingRate(Number(rate.value)))) await refresh()
 }
 

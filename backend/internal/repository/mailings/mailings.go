@@ -60,8 +60,9 @@ type Repository interface {
 	// PerMinute is the pace, and SetPerMinute sets it.
 	PerMinute(ctx context.Context) (int, error)
 	SetPerMinute(ctx context.Context, n int) error
-	// Due is whether a row waits to be sent now.
-	Due(ctx context.Context) (bool, error)
+	// Due is whether a row waits to be sent now. A mailing with none left to
+	// send, one claimed within unclearAfter still counting, is marked done.
+	Due(ctx context.Context, unclearAfter time.Duration) (bool, error)
 	// TakeSlot takes the pace's next email, one instance's alone. Where it is
 	// not due yet, wait is how long until it is.
 	TakeSlot(ctx context.Context) (ok bool, wait time.Duration, err error)
@@ -73,9 +74,9 @@ type Repository interface {
 	// Address is the account's email address now; ErrNotFound for one
 	// deleted.
 	Address(ctx context.Context, userID int64) (string, error)
-	// Finish writes what became of a claimed row. An open one is claimed
-	// again after delay, its tries one more where counted.
-	Finish(ctx context.Context, c model.MailingClaim, state string, delay time.Duration, counted bool) error
+	// Finish writes what became of a claimed row, and its counts as c has
+	// them. An open one is claimed again after delay.
+	Finish(ctx context.Context, c model.MailingClaim, state string, delay time.Duration) error
 	// Drop removes a claimed row, of an account that is gone.
 	Drop(ctx context.Context, c model.MailingClaim) error
 }
@@ -235,7 +236,7 @@ func (r *repository) List(ctx context.Context, limit int, unclearAfter time.Dura
 			c.Unsure += s.N
 		case model.DeliverySending:
 			c.Unsure += s.Stale
-			c.Open += s.N - s.Stale
+			c.Sending += s.N - s.Stale
 		default:
 			c.Open += s.N
 		}
@@ -269,9 +270,10 @@ func (r *repository) SetPerMinute(ctx context.Context, n int) error {
 	return db.Model(&model.MailingPace{}).Where("id = ?", _pace).UpdateColumn("per_minute", n).Error
 }
 
-// running is the mailings started and not stopped.
+// running is the mailings started, not stopped and not done.
 func running(db *gorm.DB) *gorm.DB {
-	return db.Session(&gorm.Session{NewDB: true}).Model(&model.Mailing{}).Where("started_at IS NOT NULL AND stopped_at IS NULL")
+	return db.Session(&gorm.Session{NewDB: true}).Model(&model.Mailing{}).
+		Where("started_at IS NOT NULL AND stopped_at IS NULL AND done_at IS NULL")
 }
 
 // due is the open rows of mailing id whose time has come.
@@ -300,14 +302,42 @@ func next(db *gorm.DB, at int64) (*model.MailingDelivery, error) {
 	return nil, nil
 }
 
-func (r *repository) Due(ctx context.Context) (bool, error) {
+func (r *repository) Due(ctx context.Context, unclearAfter time.Duration) (bool, error) {
 	db := r.conn(ctx)
 	at, err := now(db)
 	if err != nil {
 		return false, err
 	}
-	row, err := next(db, at)
-	return row != nil, err
+	var ids []int64
+	if err := running(db).Order("id").Pluck("id", &ids).Error; err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		var rows []int64
+		if err := due(db, id, at).Limit(1).Pluck("user_id", &rows).Error; err != nil || len(rows) > 0 {
+			return err == nil, err
+		}
+		if err := markDone(db, id, at-unclearAfter.Microseconds()); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// markDone marks mailing id done where nothing of it will be sent again: no row
+// waits, and none was claimed since then.
+func markDone(db *gorm.DB, id, since int64) error {
+	var left []int64
+	if err := db.Model(&model.MailingDelivery{}).
+		Where("state IN ? AND mailing_id = ?", []string{model.DeliveryOpen, model.DeliverySending}, id).
+		Where("state = ? OR claimed_at >= ?", model.DeliveryOpen, since).
+		Limit(1).Pluck("user_id", &left).Error; err != nil || len(left) > 0 {
+		return err
+	}
+	// Looked at again in the write: a late claimer may have put one back.
+	open := db.Session(&gorm.Session{NewDB: true}).Model(&model.MailingDelivery{}).Select("user_id").
+		Where("state = ? AND mailing_id = ?", model.DeliveryOpen, id)
+	return db.Model(&model.Mailing{}).Where("id = ? AND NOT EXISTS (?)", id, open).UpdateColumn("done_at", time.Now().UTC()).Error
 }
 
 func (r *repository) TakeSlot(ctx context.Context) (bool, time.Duration, error) {
@@ -365,7 +395,7 @@ func (r *repository) Claim(ctx context.Context) (*model.MailingClaim, error) {
 			return nil, claimed.Error
 		}
 		if claimed.RowsAffected == 1 {
-			return &model.MailingClaim{MailingID: row.MailingID, UserID: row.UserID, Tries: row.Tries}, nil
+			return &model.MailingClaim{MailingID: row.MailingID, UserID: row.UserID, Tries: row.Tries, Held: row.Held}, nil
 		}
 	}
 	return nil, nil
@@ -385,17 +415,19 @@ func claimed(db *gorm.DB, c model.MailingClaim) *gorm.DB {
 		Where("mailing_id = ? AND user_id = ? AND state = ?", c.MailingID, c.UserID, model.DeliverySending)
 }
 
-func (r *repository) Finish(ctx context.Context, c model.MailingClaim, state string, delay time.Duration, counted bool) error {
+func (r *repository) Finish(ctx context.Context, c model.MailingClaim, state string, delay time.Duration) error {
 	db := r.conn(ctx)
 	at, err := now(db)
 	if err != nil {
 		return err
 	}
-	tries := c.Tries
-	if counted {
-		tries++
+	if err := claimed(db, c).UpdateColumns(map[string]any{
+		"state": state, "tries": c.Tries, "held": c.Held, "not_before": at + delay.Microseconds(),
+	}).Error; err != nil || state != model.DeliveryOpen {
+		return err
 	}
-	return claimed(db, c).UpdateColumns(map[string]any{"state": state, "tries": tries, "not_before": at + delay.Microseconds()}).Error
+	// Marked done while this one was claimed too long: there is one to send.
+	return db.Model(&model.Mailing{}).Where("id = ? AND done_at IS NOT NULL", c.MailingID).UpdateColumn("done_at", nil).Error
 }
 
 func (r *repository) Drop(ctx context.Context, c model.MailingClaim) error {

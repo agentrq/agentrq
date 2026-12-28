@@ -107,7 +107,7 @@ func TestAFailedQuery(t *testing.T) {
 // unwritten is a repository that cannot write what became of an email.
 type unwritten struct{ mailings.Repository }
 
-func (unwritten) Finish(context.Context, model.MailingClaim, string, time.Duration, bool) error {
+func (unwritten) Finish(context.Context, model.MailingClaim, string, time.Duration) error {
 	return errBroken
 }
 

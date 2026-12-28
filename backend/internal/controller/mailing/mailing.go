@@ -54,6 +54,10 @@ const (
 // again; refused after the last one, it failed.
 var _laterDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
 
+// _heldDelays is the same where the reply spoke of the sender: together longer
+// than a day, so a daily quota fails nobody.
+var _heldDelays = []time.Duration{5 * time.Minute, 15 * time.Minute, time.Hour, 3 * time.Hour, 6 * time.Hour, 12 * time.Hour, 24 * time.Hour}
+
 // Mail is the server's mail sender, which also says how sending stands.
 type Mail interface {
 	smtp.Service
@@ -272,7 +276,7 @@ func (c *controller) step(ctx context.Context) (wait time.Duration) {
 	if !c.setUp {
 		return wait
 	}
-	if due, err := c.repo.Due(ctx); err != nil || !due {
+	if due, err := c.repo.Due(ctx, _unclearAfter); err != nil || !due {
 		logFailed(err, "look for what is due")
 		return wait
 	}
@@ -307,9 +311,9 @@ func (c *controller) send(ctx context.Context, claim entity.MailingClaim) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), _sendTimeout)
 	defer cancel()
 	held := mapper.FromMailingClaimEntityToModel(claim)
-	finish := func(state entity.EmailState, delay time.Duration, counted bool) {
+	finish := func(state entity.EmailState, delay time.Duration) {
 		became := mapper.FromEmailStateEntityToModel(state)
-		if err := c.repo.Finish(ctx, held, became, delay, counted); err != nil {
+		if err := c.repo.Finish(ctx, held, became, delay); err != nil {
 			zlog.Error().Err(err).Int64("mailingID", claim.MailingID).Int64("userID", claim.UserID).
 				Str("state", became).Msg("[mailing] failed to write what became of an email")
 		}
@@ -327,43 +331,50 @@ func (c *controller) send(ctx context.Context, claim entity.MailingClaim) {
 	}
 	if err != nil {
 		logFailed(err, "read an email")
-		finish(entity.EmailOpen, _faultDelay, false)
+		finish(entity.EmailOpen, _faultDelay)
 		return
 	}
 	to, err := mail.ParseAddress(address)
 	if err != nil {
-		finish(entity.EmailFailed, 0, false)
+		finish(entity.EmailFailed, 0)
 		return
 	}
 
 	err = c.mail.Send(ctx, message(to.Address, text.Subject, text.Body))
 	if err == nil {
-		finish(entity.EmailSent, 0, false)
+		finish(entity.EmailSent, 0)
 		return
 	}
 	// The sender took the addresses out.
 	zlog.Warn().Err(err).Int64("mailingID", claim.MailingID).Int64("userID", claim.UserID).Msg("[mailing] failed to send an email")
-	later := func() {
-		if claim.Tries < len(_laterDelays) {
-			finish(entity.EmailOpen, _laterDelays[claim.Tries], true)
+	// again tries it after the next of delays, and gives it up after the last.
+	again := func(delays []time.Duration, count *int) {
+		if *count < len(delays) {
+			delay := delays[*count]
+			*count++
+			finish(entity.EmailOpen, delay)
 			return
 		}
-		finish(entity.EmailFailed, 0, true)
+		finish(entity.EmailFailed, 0)
 	}
 	switch smtp.OutcomeOf(err) {
 	case smtp.NoServer:
-		finish(entity.EmailOpen, _faultDelay, false)
+		finish(entity.EmailOpen, _faultDelay)
+		logFailed(c.repo.Pause(ctx, _faultPause), "pause")
+	case smtp.Held:
+		// Waited out for days, not for ever: the reply may be read wrongly.
+		again(_heldDelays, &held.Held)
 		logFailed(c.repo.Pause(ctx, _faultPause), "pause")
 	case smtp.Dropped:
 		// Counted, or one address that hangs the server is tried for ever;
 		// paused, or a server that fails them all spends their tries fast.
-		later()
+		again(_laterDelays, &held.Tries)
 		logFailed(c.repo.Pause(ctx, _faultPause), "pause")
 	case smtp.Later:
-		later()
+		again(_laterDelays, &held.Tries)
 	case smtp.Refused:
-		finish(entity.EmailFailed, 0, false)
+		finish(entity.EmailFailed, 0)
 	default:
-		finish(entity.EmailUnsure, 0, false)
+		finish(entity.EmailUnsure, 0)
 	}
 }

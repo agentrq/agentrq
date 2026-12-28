@@ -62,7 +62,7 @@ func FromTestedMailingEntityToHTTPResponse(t entity.TestedMailing) []byte {
 func mailingView(m entity.Mailing) view.AdminMailing {
 	out := view.AdminMailing{
 		ID: monoflake.ID(m.ID).String(), Kind: m.Kind, Subject: m.Subject, StartedAt: m.StartedAt,
-		Recipients: m.Recipients, Sent: m.Sent, Open: m.Open, Failed: m.Failed, Unsure: m.Unsure,
+		Recipients: m.Recipients, Sent: m.Sent, Open: m.Open, Sending: m.Sending, Failed: m.Failed, Unsure: m.Unsure,
 	}
 	if !m.StoppedAt.IsZero() {
 		out.StoppedAt = &m.StoppedAt

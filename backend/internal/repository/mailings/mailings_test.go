@@ -101,7 +101,7 @@ func claim(t *testing.T, r Repository) *model.MailingClaim {
 
 func finish(t *testing.T, r Repository, c *model.MailingClaim, state string) {
 	t.Helper()
-	if err := r.Finish(bg, *c, state, 0, false); err != nil {
+	if err := r.Finish(bg, *c, state, 0); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -124,7 +124,8 @@ func counts(t *testing.T, r Repository, id int64) model.MailingCounts {
 func is(t *testing.T, r Repository, id, sent, open, failed, unsure int64) {
 	t.Helper()
 	c := counts(t, r, id)
-	if got := []int64{c.Sent, c.Open, c.Failed, c.Unsure}; !slices.Equal(got, []int64{sent, open, failed, unsure}) {
+	if // Open is what is not decided, on its way or waiting.
+	got := []int64{c.Sent, c.Open + c.Sending, c.Failed, c.Unsure}; !slices.Equal(got, []int64{sent, open, failed, unsure}) {
 		t.Errorf("sent, open, failed, unsure = %v, want %v", got, []int64{sent, open, failed, unsure})
 	}
 }
@@ -236,8 +237,10 @@ func TestAClaimedRowWithNoOutcomeIsUnclearAndNeverClaimedAgain(t *testing.T) {
 		if claim(t, r) == nil {
 			t.Fatal("nothing claimed")
 		}
-		// In flight it counts as open; the server that claimed it then dies.
-		is(t, r, 100, 0, 1, 0, 0)
+		// In flight it is on its way; the server that claimed it then dies.
+		if c := counts(t, r, 100); c.Sending != 1 || c.Open != 0 {
+			t.Errorf("in flight: %+v", c)
+		}
 		if err := db.Model(&model.MailingDelivery{}).Where("user_id = ?", 11).Update("claimed_at", 1).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -245,7 +248,7 @@ func TestAClaimedRowWithNoOutcomeIsUnclearAndNeverClaimedAgain(t *testing.T) {
 		if c := claim(t, r); c != nil {
 			t.Errorf("claimed again: %+v", c)
 		}
-		if due, err := r.Due(bg); err != nil || due {
+		if due, err := r.Due(bg, time.Minute); err != nil || due {
 			t.Errorf("due: %v, %v", due, err)
 		}
 	})
@@ -258,7 +261,8 @@ func TestFinishAndCounts(t *testing.T) {
 		finish(t, r, claim(t, r), model.DeliveryFailed)
 		finish(t, r, claim(t, r), model.DeliveryUnsure)
 		later := claim(t, r)
-		if err := r.Finish(bg, *later, model.DeliveryOpen, time.Hour, true); err != nil {
+		later.Tries, later.Held = 1, 2
+		if err := r.Finish(bg, *later, model.DeliveryOpen, time.Hour); err != nil {
 			t.Fatal(err)
 		}
 		is(t, r, 100, 1, 2, 1, 1)
@@ -267,7 +271,7 @@ func TestFinishAndCounts(t *testing.T) {
 			t.Errorf("one put back for later was claimed before its time: %+v", last)
 		}
 		// Put back with no wait and no try counted, it is claimed next.
-		if err := r.Finish(bg, *last, model.DeliveryOpen, 0, false); err != nil {
+		if err := r.Finish(bg, *last, model.DeliveryOpen, 0); err != nil {
 			t.Fatal(err)
 		}
 		if c := claim(t, r); c.UserID != 15 || c.Tries != 0 {
@@ -280,7 +284,7 @@ func TestFinishAndCounts(t *testing.T) {
 		if err := db.Model(&model.MailingDelivery{}).Where("user_id = ?", 14).Update("not_before", 0).Error; err != nil {
 			t.Fatal(err)
 		}
-		if c := claim(t, r); c.UserID != 14 || c.Tries != 1 {
+		if c := claim(t, r); c.UserID != 14 || c.Tries != 1 || c.Held != 2 {
 			t.Errorf("%+v", c)
 		}
 	})
@@ -299,7 +303,7 @@ func TestStopLeavesTheRestUnsent(t *testing.T) {
 			t.Fatal(err)
 		}
 		finish(t, r, claim(t, r), model.DeliverySent)
-		if due, err := r.Due(bg); err != nil || !due {
+		if due, err := r.Due(bg, time.Minute); err != nil || !due {
 			t.Errorf("due: %v, %v", due, err)
 		}
 		if err := r.Stop(bg, 100); err != nil {
@@ -315,7 +319,7 @@ func TestStopLeavesTheRestUnsent(t *testing.T) {
 		if c := claim(t, r); c != nil {
 			t.Errorf("claimed after a stop: %+v", c)
 		}
-		if due, err := r.Due(bg); err != nil || due {
+		if due, err := r.Due(bg, time.Minute); err != nil || due {
 			t.Errorf("due after a stop: %v, %v", due, err)
 		}
 		is(t, r, 100, 1, 1, 0, 0)
@@ -401,7 +405,7 @@ func TestAFailingDatabaseIsAnError(t *testing.T) {
 	_, start := r.Start(bg, 1, 1)
 	_, get := r.Get(bg, 1)
 	_, list := r.List(bg, 1, time.Minute)
-	_, due := r.Due(bg)
+	_, due := r.Due(bg, time.Minute)
 	_, rate := r.PerMinute(bg)
 	_, _, slot := r.TakeSlot(bg)
 	_, claimed := r.Claim(bg)
@@ -410,7 +414,7 @@ func TestAFailingDatabaseIsAnError(t *testing.T) {
 	for what, err := range map[string]error{
 		"Draft": r.Draft(bg, model.Mailing{ID: 1}), "Start": start, "Get": get, "Stop": r.Stop(bg, 1), "List": list,
 		"Due": due, "PerMinute": rate, "SetPerMinute": r.SetPerMinute(bg, 1), "TakeSlot": slot, "Pause": r.Pause(bg, time.Second),
-		"Claim": claimed, "Finish": r.Finish(bg, c, model.DeliverySent, 0, false), "Drop": r.Drop(bg, c), "Recipients": count, "Address": address,
+		"Claim": claimed, "Finish": r.Finish(bg, c, model.DeliverySent, 0), "Drop": r.Drop(bg, c), "Recipients": count, "Address": address,
 	} {
 		if err == nil || errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: %v", what, err)
@@ -426,7 +430,7 @@ func TestAClaimTakesTheUntriedFirst(t *testing.T) {
 		if err != nil || first == nil || first.UserID != 100 {
 			t.Fatalf("%+v, %v", first, err)
 		}
-		if err := r.Finish(bg, *first, model.DeliveryOpen, 0, true); err != nil {
+		if err := r.Finish(bg, *first, model.DeliveryOpen, 0); err != nil {
 			t.Fatal(err)
 		}
 		for _, want := range []int64{101, 100} {
@@ -434,6 +438,70 @@ func TestAClaimTakesTheUntriedFirst(t *testing.T) {
 			if err != nil || c == nil || c.UserID != want {
 				t.Fatalf("claimed %+v, %v, want account %d", c, err, want)
 			}
+		}
+	})
+}
+
+func done(t *testing.T, db *gorm.DB, id int64) bool {
+	t.Helper()
+	var m model.Mailing
+	if err := db.Where("id = ?", id).First(&m).Error; err != nil {
+		t.Fatal(err)
+	}
+	return m.DoneAt != nil
+}
+
+// A mailing with nothing left to send is marked, and not asked for again.
+func TestAFinishedMailingIsNotAskedForAgain(t *testing.T) {
+	forEachDB(t, []int64{100, 101}, func(t *testing.T, db *gorm.DB, r Repository) {
+		started(t, r, 1)
+		due := func(want, finished bool) {
+			t.Helper()
+			got, err := r.Due(bg, time.Minute)
+			if err != nil || got != want || done(t, db, 1) != finished {
+				t.Fatalf("due %v (%v), done %v; want %v and %v", got, err, done(t, db, 1), want, finished)
+			}
+		}
+		due(true, false)
+		first, err1 := r.Claim(bg)
+		second, err2 := r.Claim(bg)
+		if err1 != nil || err2 != nil || first == nil || second == nil {
+			t.Fatal(err1, err2)
+		}
+		due(false, false) // both on their way
+		if err := r.Finish(bg, *first, model.DeliverySent, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Finish(bg, *second, model.DeliveryOpen, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		due(false, false) // one waits to be tried again
+		if err := db.Model(&model.MailingDelivery{}).Where("user_id = ?", second.UserID).
+			Updates(map[string]any{"state": model.DeliverySending, "claimed_at": 1}).Error; err != nil {
+			t.Fatal(err)
+		}
+		due(false, true) // that one was claimed long ago: unclear for good
+		// Its claimer, late, puts it back: the mailing is asked for again.
+		if err := r.Finish(bg, *second, model.DeliveryOpen, 0); err != nil {
+			t.Fatal(err)
+		}
+		due(true, false)
+	})
+}
+
+// An email on its way is counted apart from those waiting.
+func TestAnEmailOnItsWayIsCounted(t *testing.T) {
+	forEachDB(t, []int64{100, 101}, func(t *testing.T, db *gorm.DB, r Repository) {
+		started(t, r, 1)
+		if c, err := r.Claim(bg); err != nil || c == nil {
+			t.Fatal(c, err)
+		}
+		if err := r.Stop(bg, 1); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := r.List(bg, 10, time.Minute)
+		if err != nil || len(rows) != 1 || rows[0].Sending != 1 || rows[0].Open != 1 {
+			t.Fatalf("%+v, %v", rows, err)
 		}
 	})
 }
