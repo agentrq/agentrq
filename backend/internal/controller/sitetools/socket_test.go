@@ -25,6 +25,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
@@ -761,6 +762,24 @@ func TestTheSocketClosesForADeletedPersonOnAnotherAccount(t *testing.T) {
 	}
 	if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
 		t.Error("the socket stayed open")
+	}
+}
+
+// A person who may no longer be here is told so before anything is sent.
+func TestABrowserIsAskedAboutBeforeItIsLetIn(t *testing.T) {
+	for want, answer := range map[int]error{
+		http.StatusForbidden:          auth.ErrNoAccount,
+		http.StatusServiceUnavailable: auth.ErrUnavailable,
+	} {
+		h := &Handler{
+			Auth:  func(*http.Request) (int64, int64, error) { return testUser, testUser, nil },
+			Admit: func(context.Context, int64, int64) error { return answer },
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/?browser=b1", nil))
+		if w.Code != want {
+			t.Errorf("%v: %d, want %d", answer, w.Code, want)
+		}
 	}
 }
 

@@ -122,15 +122,16 @@ func TestSomebodyWithNoAccountOfTheirOwn(t *testing.T) {
 	}
 }
 
-// A route left open that no add-on has would be refused to the page calling it.
-func TestNoAccountNamesOnlyTheAddOnsRoutes(t *testing.T) {
-	for name, starts := range map[string]bool{"signer_me:read": true, "signer_me:raed": false, "workspace:list": false} {
-		g := &signer{noAccount: &addon.NoAccount{
-			Is:    func(context.Context, int64) (bool, error) { return false, nil },
-			Pages: []string{"/none"}, Open: []string{name},
-		}}
-		if _, err := tryStart(t, Options{AddOns: keeping(g.addOn())}); (err == nil) != starts {
-			t.Errorf("leaving %s open: %v, want it to start: %v", name, err, starts)
-		}
+// Naming a core route opens nothing, and one no running add-on has, as of an
+// add-on that is off, keeps no server from starting.
+func TestNoAccountOpensOnlyTheAddOnsRoutes(t *testing.T) {
+	g := &signer{noAccount: &addon.NoAccount{
+		Is:    func(context.Context, int64) (bool, error) { return true, nil },
+		Pages: []string{"/none"}, Open: []string{"signer_me:read", "gone:list", "workspace:list"},
+	}}
+	s := Start(t, Options{AddOns: keeping(g.addOn())})
+	s.AddUser(alice, "Alice")
+	if code, raw := s.Call(alice, http.MethodGet, "/workspaces", ""); code != http.StatusForbidden {
+		t.Errorf("a core route named by an add-on: %d %.120s", code, raw)
 	}
 }

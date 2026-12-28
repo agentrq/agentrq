@@ -58,6 +58,7 @@ async function checkAuth() {
         if (user.noAccount) tellNoAccount();
       }
       // `account` is what to pass on to the other tabs; null, nothing.
+      if (user?.noAccount) return { status: res.status, account: { none: true } };
       return { status: res.status, account: user && note(closed) ? { closed } : null };
     })
     .catch(() => ({ status: null, account: null }))
@@ -259,7 +260,7 @@ function createConnection(url, sink) {
       const { status, account } = await checkAuth();
       // Closed while it asked: another tab leads now, or nobody needs it.
       if (closed) return;
-      if (account) sink.account(account.closed);
+      if (account) sink.account(account);
       if (status === 401) {
         sink.unauthorized();
         return;
@@ -647,9 +648,9 @@ function sinkFor(url) {
       post({ t: 'unauthorized', url });
     },
     // Only this tab asks who is signed in after a stream is cut: the others
-    // hear from it that the account closed, or opened.
-    account(closed) {
-      post({ t: 'account', closed });
+    // hear from it that the account closed, or opened, or is none of theirs.
+    account(account) {
+      post({ t: 'account', ...account });
     },
   };
 }
@@ -719,7 +720,8 @@ function receive(message) {
     return;
   }
   if (message.t === 'account') {
-    noteAccount(message.closed);
+    if (message.none) tellNoAccount();
+    else noteAccount(message.closed);
     return;
   }
   if (message.pinging || message.t === 'alive') pingingUrls.add(message.url);

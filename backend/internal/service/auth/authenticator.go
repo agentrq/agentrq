@@ -54,9 +54,12 @@ type Identity struct {
 	// OrganizationID is the organization the person works in, as an add-on
 	// answers it; 0 without one.
 	OrganizationID int64
-	Email          string
-	Name           string
-	Picture        string
+	// ForItsAccount is set to ask about an account and not about a person at
+	// work in it, who may have none of their own while others work there.
+	ForItsAccount bool
+	Email         string
+	Name          string
+	Picture       string
 }
 
 // AccountID is the account whose things the person works on.
@@ -263,7 +266,7 @@ func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token st
 // An add-on that does not answer is no yes, and no turn to their own account.
 func (a addOnAuthenticator) onAccount(ctx context.Context, who Identity) (Identity, error) {
 	if who.Account == "" {
-		if who.IsRoot() || a.noAccount == nil {
+		if who.IsRoot() || who.ForItsAccount || a.noAccount == nil {
 			return who, nil
 		}
 		none, err := AskAddOn(ctx, askWait, func(ctx context.Context) (bool, error) { return a.noAccount(ctx, who.PersonID) })

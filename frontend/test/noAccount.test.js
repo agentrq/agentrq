@@ -291,6 +291,55 @@ describe('somebody with no account of their own', () => {
     expect(openStreams()).toHaveLength(1)
   })
 
+  it('is not sent to and fro when their account was closed before', async () => {
+    server.user = { ...USER, closed: { message: 'Closed.', pages: ['/invited'] } }
+    await open('/')
+    expect(path()).toBe('/invited')
+    server.user = { ...USER, noAccount: { pages: ['/nowhere'] } }
+    const before = count('auth/user')
+    router.push('/machines')
+    await new Promise((r) => setTimeout(r, 1000))
+    expect(path()).toBe('/nowhere')
+    expect(count('auth/user') - before).toBeLessThan(5)
+    expect(openStreams()).toHaveLength(0)
+  })
+
+  it('keeps the app when the next read says they have one after all', async () => {
+    await open('/machines')
+    const before = count('workspaces')
+    let reads = 0
+    server.override = {
+      workspaces: () => { delete server.override.workspaces; return refusal() },
+      'auth/user': () => Promise.resolve(json(200, reads++ ? USER : { ...USER, noAccount: NONE })),
+    }
+    const { apiFetch } = await import('../src/api')
+    await apiFetch('/api/v1/workspaces')
+    await vi.waitFor(() => expect(reads).toBeGreaterThan(1), { timeout: 20_000 })
+    await settle()
+    expect(shell()).not.toBeNull()
+    expect(openStreams()).toHaveLength(1)
+    expect(count('workspaces')).toBeGreaterThan(before + 1)
+  })
+
+  it('is not said of whoever signs in while the last person was read', async () => {
+    await open('/')
+    let answerIt
+    server.override['auth/user'] = () => new Promise((r) => { answerIt = () => r(json(200, { ...USER, noAccount: NONE })) })
+    const { forgetPersonState } = await import('../src/utils/personState')
+    const { forgetUser } = await import('../src/api')
+    const { noAccount } = await import('../src/utils/noAccount')
+    forgetUser()
+    const going = router.push('/machines')
+    await vi.waitFor(() => expect(answerIt).toBeTruthy())
+    forgetPersonState()
+    delete server.override['auth/user']
+    answerIt()
+    await going
+    await settle()
+    expect(noAccount.value).toBeNull()
+    expect(path()).toBe('/machines')
+  })
+
   it('is not taken for the next person', async () => {
     lose()
     await open('/')

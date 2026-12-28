@@ -81,7 +81,7 @@ type Authn struct {
 // what is named here. Every other route, server, stream and file refuses them.
 type NoAccount struct {
 	// Is says whether personID has none, or one they no longer work in. It is
-	// asked at every request of a session on the person's own account, and
+	// asked after Authenticate, at every request of a session on the person's own account, and
 	// about its open connections, so it should be quick; never about root, or
 	// a session on another account. An error is neither yes nor no, and is
 	// answered with a 503.
@@ -90,8 +90,8 @@ type NoAccount struct {
 	// are sent to the first.
 	Pages []string
 	// Open are the names of the add-ons' signed-in routes that stay open to
-	// them, such as those the pages call. The server refuses to start with
-	// one no add-on has.
+	// them, such as those the pages call. The server's log warns of one no
+	// running add-on has.
 	Open []string
 }
 

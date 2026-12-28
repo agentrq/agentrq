@@ -326,9 +326,7 @@ func New(p Params) (Handler, error) {
 	if err := h.addAddOnRoutes(app, p.AddOnRoutes); err != nil {
 		return nil, err
 	}
-	if err := h.checkNoAccountRoutes(app); err != nil {
-		return nil, err
-	}
+	h.checkNoAccountRoutes(app)
 
 	return h, nil
 }

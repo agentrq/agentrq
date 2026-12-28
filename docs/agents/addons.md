@@ -265,7 +265,10 @@ are in agentrq-pro.
   new door needs nothing; never read the identity that comes with the error. It
   is asked each time and kept in no token, so an older session is covered.
 - **It asks about the person, never an account**: an account's agents and
-  notifications go on, whoever is asked about.
+  notifications go on, whoever is asked about (`access.AccountKeptOut`). It is
+  asked after `Authenticate`, which an add-on may rely on.
+- **What a ticket opens asks `access.StillAdmitted`'s question first**, one's own
+  account included: the ticket may be from before.
 - **Going back to a release without this is not safe once somebody has
   switched**: it renews their session as their own account, under a page that
   still shows the other.

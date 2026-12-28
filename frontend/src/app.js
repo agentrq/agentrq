@@ -275,7 +275,7 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     // them, which is no reason to drop what this read says of its own person.
     const since = personEpoch()
     const read = await fetchUser()
-    const user = read && since !== personEpoch() ? { ...read, closed: undefined } : read
+    const user = read && since !== personEpoch() ? { ...read, closed: undefined, noAccount: undefined } : read
     if (user) await noteSignedIn(user, { onOtherPerson: reopenStreams })
     return user
   }
@@ -300,6 +300,8 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   const leaveClosed = () => {
     const page = router.currentRoute.value
     if (!closedAccount.value || page.meta.public || onAdminPage(router)) return
+    // With no account, what is remembered of a closed one says nothing.
+    if (noAccount.value) return
     const { pages } = closedAccount.value
     if (!openWhileClosed(page.path, pages)) router.replace(pages[0])
   }

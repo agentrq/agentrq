@@ -171,7 +171,7 @@ func TestLookupAcceptsATerminalTicket(t *testing.T) {
 	repo.EXPECT().GetMachine(gomock.Any(), int64(11), userID).
 		Return(model.Machine{ID: 11, UserID: userID, InstanceID: "pod-a"}, nil)
 	repo.EXPECT().SystemGetUser(gomock.Any(), userID).
-		Return(model.User{ID: userID, Name: "Ada"}, nil)
+		Return(model.User{ID: userID, Name: "Ada"}, nil).Times(2) // asked about, and named
 
 	tokens := newTestTokenService(t)
 	ticket, err := tokens.CreateTerminalTicket(userBase62, userBase62, "500")
@@ -188,6 +188,26 @@ func TestLookupAcceptsATerminalTicket(t *testing.T) {
 	}
 	if at.PersonID != userID || at.AccountID != userID || at.WorkspaceID != 70 || at.ViewerName != "Ada" {
 		t.Errorf("attach = %+v — a ticket must describe the same viewer a cookie does", at)
+	}
+}
+
+// A ticket from before its person lost their own account attaches to nothing.
+func TestLookupAsksAboutATicketToOnesOwnAccount(t *testing.T) {
+	const userID int64 = 3
+	id := monoflake.ID(userID).String()
+	repo := mock_repository.NewMockRepository(gomock.NewController(t))
+	repo.EXPECT().SystemGetUser(gomock.Any(), userID).Return(model.User{ID: userID}, nil)
+	tokens := newTestTokenService(t)
+	ticket, err := tokens.CreateTerminalTicket(id, id, "500")
+	if err != nil {
+		t.Fatal(err)
+	}
+	authn := auth.NewAddOnAuthenticator(tokens, 0, func(context.Context, string) (auth.Identity, error) {
+		return auth.Identity{PersonID: id}, nil
+	}, nil, func(context.Context, string) (bool, error) { return true, nil })
+	r := httptest.NewRequest(http.MethodGet, "/x?ticket="+ticket, nil)
+	if _, err := (Lookup{Repo: repo, Tokens: tokens, Authn: authn}).LookupSession(r, 500); !errors.Is(err, auth.ErrNoAccount) {
+		t.Errorf("attached, %v", err)
 	}
 }
 

@@ -1475,7 +1475,7 @@ watch(closedAccount, (closed, was) => {
     stopShell()
     webmcp?.unregister()
     webmcp = null
-  } else if (was && user.value) {
+  } else if (was && user.value && !noAccount.value) {
     // Loaded at once: it was just read as open, and the next read may fail.
     user.value = { ...user.value, closed: undefined }
     loadShell()
@@ -1486,8 +1486,15 @@ watch(closedAccount, (closed, was) => {
 })
 
 // Somebody found to have no account: nothing the shell asks for is theirs.
-watch(noAccount, (none) => {
-  if (!none) return
+watch(noAccount, (none, was) => {
+  if (!none) {
+    // Theirs again before a page of theirs was reached; leaving one loads it.
+    if (user.value && !openWithNoAccount(route.path, was.pages)) {
+      forgetUser()
+      loadUser()
+    }
+    return
+  }
   stopShell()
   webmcp?.unregister()
   webmcp = null
