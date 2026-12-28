@@ -9,9 +9,17 @@
        @click="onMarkdownLinkActivate"
        @keydown="onMarkdownLinkActivate"
        :class="[
-         'flex flex-col md:flex-row h-[100dvh] bg-white md:bg-zinc-100 dark:bg-zinc-950 font-inter overflow-hidden',
+         'relative flex flex-col md:flex-row h-[100dvh] bg-white md:bg-zinc-100 dark:bg-zinc-950 font-inter overflow-hidden',
          isMacDesktop ? 'pt-10' : ''
-       ]">
+       ]"
+       :style="pageLowered ? { '--page-top': '2.25rem' } : null">
+
+    <!-- The account worked on, above the page, for who has more than one. -->
+    <OrganizationName v-if="pageLowered && organizationName" :name="organizationName" :accounts="accounts" :current="currentAccount"
+                      :disabled="switchingAccount" :failed="listFailed"
+                      class="hidden md:block absolute top-1 transition-[left] duration-300"
+                      :style="{ left: isCollapsed ? '73px' : '265px' }"
+                      @open="readAccountList(user)" @choose="chooseAccount" />
 
     <!-- The window's drag handle, and the space the traffic lights sit in.
          macOS desktop only: the shell hides the title bar there, so without
@@ -27,7 +35,12 @@
                      @open-workspace="router.push(modeLink(`/workspaces/${$event}`))"
                      @fork-workspace="titleBarForks.startFork($event)"
                      @switch="switchToProfile" @remove="removeProfile" @add="addProfile"
-                     @toggle-side-panel="sidePanel.toggle()" />
+                     @toggle-side-panel="sidePanel.toggle()">
+      <OrganizationName v-if="organizationName && !isLoginPage" :name="organizationName" :accounts="accounts" :current="currentAccount"
+                        :disabled="switchingAccount" :failed="listFailed" align-right
+                        class="relative shrink max-w-48" data-tauri-drag-region="false"
+                        @open="readAccountList(user)" @choose="chooseAccount" />
+    </DesktopTitleBar>
     <!-- The title bar's +: the sidebar's fork dialog, landing on the new fork's tab. -->
     <ForkNameModal v-if="isMacDesktop" :show="!!titleBarForks.state.forking" :parent-name="titleBarForks.state.forking?.name ?? ''"
                    v-model="titleBarForks.state.forkName" :busy="titleBarForks.state.busy"
@@ -90,6 +103,10 @@
         <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16m-7 6h7" />
       </svg>
       Menu
+      <template v-if="organizationName">
+        <span class="h-3 w-px bg-white/25 dark:bg-black/20" aria-hidden="true"></span>
+        <span data-test="menu-organization" class="max-w-40 truncate font-normal text-white/70 dark:text-black/60" :title="organizationName">{{ organizationName }}</span>
+      </template>
     </button>
 
     <!-- Overlay for mobile menu -->
@@ -144,11 +161,14 @@
                    class="px-2 mt-3" :collapsed="isCollapsed && !isMobileMenuOpen" />
         <!-- On a server without teams, core's own Me | Team, its Team side a
              note on AgentRQ Pro; see proEntries.js. -->
-        <ProTeamSwitch v-if="proTeams" class="px-2 mt-3" :collapsed="isCollapsed && !isMobileMenuOpen" />
+        <ProTeamSwitch v-if="proTeams && !closedAccount" class="px-2 mt-3" :collapsed="isCollapsed && !isMobileMenuOpen" />
 
         <div class="space-y-0.5 overflow-y-auto custom-scrollbar flex-1 min-h-0 px-2" :class="{ 'mt-6': isCollapsed && !isMobileMenuOpen }">
-          <!-- A page mode's own sidebar, such as a team's, in place of yours. -->
-          <component :is="modeParts.sidebar" v-if="modeParts.sidebar" :expanded="!isCollapsed || isMobileMenuOpen" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
+          <!-- A closed account can use none of these: each would send it to
+               the add-on's page. A page mode's own sidebar, such as a team's,
+               takes yours' place. -->
+          <template v-if="closedAccount" />
+          <component :is="modeParts.sidebar" v-else-if="modeParts.sidebar" :expanded="!isCollapsed || isMobileMenuOpen" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
           <template v-else>
           <div v-if="!isCollapsed || isMobileMenuOpen" class="p-2 border-gray-200/50 dark:border-zinc-600/50">
             <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Overview</span>
@@ -496,7 +516,7 @@
     <!-- Under the title bar's workspace tabs the page starts at the bar's
          edge, so the open tab joins it; the Pano chat and the side panel
          follow, so their tops stay level with the page's. -->
-    <main v-else :class="['grow min-w-0 p-0 md:pb-4 md:pr-4 h-full min-h-0', titleBarTabs.length ? '' : 'md:pt-4', 'flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
+    <main v-else :class="['grow min-w-0 p-0 md:pb-4 md:pr-4 h-full min-h-0', titleBarTabs.length ? '' : 'md:pt-[var(--page-top,1rem)]', 'flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
       <div class="h-full overflow-y-auto min-w-0 md:rounded-sm scroll-smooth page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar flex flex-col">
         <PageAccountBanner />
         <LicenseGraceBanner />
@@ -661,6 +681,8 @@ import ExtensionViewPanel from './components/ExtensionViewPanel.vue'
 import LicenseGraceBanner from './components/LicenseGraceBanner.vue'
 import PageAccountBanner from './components/PageAccountBanner.vue'
 import AccountList from './components/AccountList.vue'
+import OrganizationName from './components/OrganizationName.vue'
+import { useOrganizationName } from './composables/useOrganizationName'
 import { useAccountList } from './composables/useAccountList'
 import { switchAccount } from './composables/useAccountSwitch'
 import { accountShown, refusal as accountRefusal } from './utils/pageAccount'
@@ -901,8 +923,13 @@ const workspaceDropdownRef = ref(null)
 const userMenuRef = ref(null)
 
 // The accounts to work on, where an add-on lists any.
-const { accounts, failed: accountsFailed, read: readAccounts } = useAccountList()
+const { accounts, failed: accountsFailed, known: accountsKnown, read: readAccounts } = useAccountList()
 const currentAccount = computed(() => user.value?.accountId || user.value?.id || '')
+// Named on screen only for who can work on more than one.
+const { name: organizationName, room: organizationRoom } = useOrganizationName(accounts, accountsKnown, currentAccount)
+// Room for it above the page, from before it is read, so nothing moves. On the
+// macOS desktop the title bar names it instead.
+const pageLowered = computed(() => organizationRoom.value && !isLoginPage.value && !isMacDesktop.value)
 // A tab left on another account is refused the read, so there is none to retry.
 const listFailed = computed(() => accountsFailed.value && !accountRefusal.value)
 // With no other to go to there is nothing to choose.
@@ -1528,7 +1555,8 @@ const modeParts = computed(() => {
   const mode = pageMode.value
   return mode && (!mode.addOn || (user.value?.addons || []).includes(mode.addOn)) ? (mode.parts || {}) : {}
 })
-const switchers = computed(() => partsOn.value.filter((p) => p.switcher))
+// None for a closed account: what they switch to is refused it.
+const switchers = computed(() => (closedAccount.value ? [] : partsOn.value.filter((p) => p.switcher)))
 // The Pro entries, on a server that has no such add-on, on or off.
 const proTeams = computed(() => proEntryShown(user.value, TEAMS_ENTRY))
 const proProjects = computed(() => proEntryShown(user.value, PROJECTS_ENTRY))

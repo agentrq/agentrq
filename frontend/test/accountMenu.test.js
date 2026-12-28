@@ -43,18 +43,19 @@ const { default: App } = await import('../src/App.vue')
 const { boards, boardAccounts } = await import('./addOnFixture.js')
 const { forgetPersonState } = await import('../src/utils/personState')
 const { useToasts } = await import('../src/composables/useToasts')
+const { usePlatformStore } = await import('../src/stores/platformStore')
 const { ANOTHER_ACCOUNT, refusal } = await import('../src/utils/pageAccount')
 
 const own = { id: 'u1', name: 'Ada Lovelace', note: 'Admin' }
 const other = { id: 'u2', name: 'Grace Hopper', note: 'Member' }
 
 let app, el
-function mount() {
+function mount(pinia = createPinia()) {
   setActivePinia(createPinia())
   el = document.createElement('div')
   document.body.appendChild(el)
   app = createApp({ render: () => h(App) })
-  app.use(createPinia())
+  app.use(pinia)
   app.component('RouterView', { render: () => null })
   app.component('RouterLink', { render: () => null })
   app.directive('click-outside', {})
@@ -277,5 +278,61 @@ describe('the accounts in the profile menu', () => {
     forgetPersonState({ gone: true })
     await nextTick()
     expect(list()).toBeNull()
+  })
+})
+
+describe('the name of the account worked on', () => {
+  const above = () => el.querySelector('[data-test="organization-name"]')
+  const inMenuButton = () => el.querySelector('[data-test="menu-organization"]')
+
+  beforeEach(() => { signedIn.user = { ...signedIn.user, accountId: 'u2' } })
+
+  it('is above the page and in the phone\'s Menu button, the page starting lower', async () => {
+    mount()
+    await vi.waitFor(() => expect(above()).toBeTruthy())
+    expect(above().title).toBe('Grace Hopper')
+    expect(inMenuButton().textContent.trim()).toBe('Grace Hopper')
+    expect(el.querySelector('#app').style.getPropertyValue('--page-top')).toBe('2.25rem')
+  })
+
+  it('has its room before the accounts are read, so the page does not move', async () => {
+    localStorage.setItem('agentrq:organizationName', JSON.stringify({ account: 'u2', name: 'Grace Hopper' }))
+    vi.spyOn(boards, 'accounts').mockReturnValue(new Promise(() => {}))
+    mount()
+    expect(el.querySelector('#app').style.getPropertyValue('--page-top')).toBe('2.25rem')
+    await vi.waitFor(() => expect(above()).toBeTruthy())
+    expect(above().title).toBe('Grace Hopper')
+  })
+
+  it('switches from there', async () => {
+    mount()
+    await vi.waitFor(() => expect(above()).toBeTruthy())
+    above().click()
+    await nextTick()
+    el.querySelector('[data-test="organization-menu"] [role="menuitemradio"]').click()
+    expect(switchAccount).toHaveBeenCalledWith('u1')
+  })
+
+  it('is in the title bar on the macOS desktop, the page where it was', async () => {
+    const pinia = createPinia()
+    mount(pinia)
+    usePlatformStore(pinia).platform = 'desktop'
+    usePlatformStore(pinia).os = 'darwin'
+    await vi.waitFor(() => expect(above()).toBeTruthy())
+    expect(el.querySelectorAll('[data-test="organization-name"]')).toHaveLength(1)
+    expect(above().closest('[data-tauri-drag-region="false"]')).toBeTruthy()
+    expect(el.querySelector('#app').style.getPropertyValue('--page-top')).toBe('')
+  })
+
+  it('is nowhere for one account', async () => {
+    boardAccounts.splice(1)
+    signedIn.user = { ...signedIn.user, accountId: undefined }
+    mount()
+    await openMenu()
+    await settled()
+    await settled()
+    expect(above()).toBeNull()
+    expect(inMenuButton()).toBeNull()
+    expect(el.querySelector('#app').style.getPropertyValue('--page-top')).toBe('')
   })
 })

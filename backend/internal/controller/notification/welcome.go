@@ -10,6 +10,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	zlog "github.com/rs/zerolog/log"
@@ -25,6 +26,8 @@ var welcomeTemplate = template.Must(template.New("welcome").Parse(welcomeText))
 type welcomeData struct {
 	Name    string
 	BaseURL string
+	// Closed is said in place of the account being ready.
+	Closed string
 }
 
 // handleUserEvent emails an account about itself, when SMTP is set up: a
@@ -52,8 +55,13 @@ func (c *controller) sendWelcome(ctx context.Context, event entity.CRUDEvent) {
 		return
 	}
 
+	data := welcomeData{Name: u.Name, BaseURL: c.baseURL, Closed: c.closedWelcome}
+	// Root is never closed.
+	if event.ResourceID == addon.RootAccountID {
+		data.Closed = ""
+	}
 	var body strings.Builder
-	if err := welcomeTemplate.Execute(&body, welcomeData{Name: u.Name, BaseURL: c.baseURL}); err != nil {
+	if err := welcomeTemplate.Execute(&body, data); err != nil {
 		zlog.Error().Err(err).Msg("[notification] failed to render welcome email")
 		return
 	}

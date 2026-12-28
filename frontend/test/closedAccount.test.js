@@ -189,6 +189,25 @@ describe('a closed account', () => {
     expect(count('account/settings')).toBe(1)
   })
 
+  // The menu offers what opens: a closed account's pages are the add-on's and
+  // its settings, so none of the rest.
+  it('is offered no page that would only send it back', async () => {
+    close()
+    await open('/settings')
+    const offered = () => [...el.querySelectorAll('nav a[href^="/"]')].map((a) => a.getAttribute('href'))
+
+    expect(offered()).toEqual([])
+    expect(el.querySelector('[data-test=pro-team-switch]')).toBeNull()
+    expect(el.querySelector('[data-test=user-menu]')).not.toBeNull()
+    expect(el.querySelector('[data-test=report-issue]')).not.toBeNull()
+
+    reopen()
+    const { noteAccount } = await import('../src/utils/closedAccount')
+    noteAccount(null)
+    await settle()
+    expect(offered()).toEqual(expect.arrayContaining(['/', '/pano', '/events', '/workflows', '/machines']))
+  })
+
   it('keeps its settings, without the presets, and is told why there', async () => {
     close()
     await open('/settings')

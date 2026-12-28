@@ -792,6 +792,7 @@ ClosedAccounts: &addon.ClosedAccounts{
 	List:    closedAccountIDs,                       // the accounts closed now
 	Pages:   []string{"/billing"},                   // what such a person can use
 	Message: "This account is closed. Open Billing.", // what every refusal says
+	Welcome: "Your account opens once you finish setting it up.", // in the welcome email
 	Open:    []string{"billing:read"},               // the routes those pages call
 },
 ```
@@ -825,6 +826,11 @@ its context ends: until it does, no other is made. Call `Host.ClosedAccountsChan
 every instance then reads the list within seconds. While `List` fails or does
 not answer, the last list holds for 5 minutes, and then nobody is closed: an
 account is never closed by a failure. A list holds from when it was asked for.
+
+Where new accounts are closed until their owner has done something, give
+`Welcome`: one paragraph of plain text that the welcome email says in place of
+"Your account is ready". The email then leaves out its "create a task" line
+too. Root's email keeps both.
 
 `Pages` are paths of the web app, without a query. A route `Open` names is open
 to closed accounts, so name only what the pages need.

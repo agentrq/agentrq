@@ -103,9 +103,9 @@ describe('the Pano chat card', () => {
   });
 
   it('keeps its top level with the page: flush under the title bar\'s tabs, spaced otherwise', async () => {
-    expect((await mount()).aside.classList).toContain('md:pt-4');
+    expect((await mount()).aside.classList).toContain('md:pt-[var(--page-top,1rem)]');
     const { aside } = await mount({ flushTop: true });
-    expect(aside.classList).not.toContain('md:pt-4');
+    expect(aside.classList).not.toContain('md:pt-[var(--page-top,1rem)]');
     expect(aside.classList).toContain('md:pb-4');
   });
 
