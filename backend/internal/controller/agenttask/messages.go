@@ -58,8 +58,8 @@ func (c Controller) Reply(ctx context.Context, chatID string, text string, attac
 	// still ends with one (#1351), which must leave the task to be sent again.
 	// A task assigned to the human changes status only by hand.
 	if m.Status == "notstarted" && m.Assignee != "human" && !isUsageFooter(metadataJSON) && !isDenialNote(metadataJSON) {
-		m.Status = "ongoing"
-		// Not over a close made since it was read, as in SetStatus.
+		// Refused, and left as it is, when a person settled it meanwhile.
+		m.IfStatus, m.Status = m.Status, "ongoing"
 		_, _ = c.Repo.UpdateTaskByAgent(ctx, m, "Status")
 	}
 

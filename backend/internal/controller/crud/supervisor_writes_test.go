@@ -57,8 +57,11 @@ func supervisorWrites() map[string]supervisorWrite {
 		},
 		"followUp": {
 			expect: func(e *testEnv, by func(context.Context)) {
-				message(e, by)
-				update(e, by)
+				e.idgen.EXPECT().NextID().Return(int64(101))
+				e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(ctx context.Context, _ model.Message, m model.Task, _ ...string) (model.Task, error) {
+					by(ctx)
+					return m, nil
+				})
 			},
 			call: func(e *testEnv, bySupervisor bool) error {
 				_, err := e.controller.FollowUpTask(context.Background(), entity.FollowUpTaskRequest{WorkspaceID: 1, TaskID: 10, Text: "more", UserID: testUserIDStr, BySupervisor: bySupervisor})
@@ -221,6 +224,10 @@ func TestOnlyTheSupervisorsFollowUpWaitsForTheAgent(t *testing.T) {
 				return nil
 			}).AnyTimes()
 			e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), base.ResumeIfBlocked).DoAndReturn(func(_ context.Context, m model.Message, _ model.Task, _ ...string) (model.Task, error) {
+				posted = m
+				return task, nil
+			}).AnyTimes()
+			e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(_ context.Context, m model.Message, _ model.Task, _ ...string) (model.Task, error) {
 				posted = m
 				return task, nil
 			}).AnyTimes()

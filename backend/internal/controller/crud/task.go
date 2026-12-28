@@ -605,7 +605,6 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	createMsg := false
 	msgText := req.Text
 	msgSender := "human"
-	var changed []string
 	reopened := false
 	// What an approval or a rejection is counted as, once it is made.
 	var decided entity.Action
@@ -622,8 +621,6 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		if err := c.anotherOngoing(ctx, m, uid); err != nil {
 			return nil, err
 		}
-		m.Status = "ongoing"
-		changed = append(changed, "Status")
 		createMsg = true
 		if msgText == "" {
 			msgText = "Human approved this task."
@@ -633,8 +630,6 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		if err := stillOpenTask(m.Status); err != nil {
 			return nil, err
 		}
-		m.Status = "rejected"
-		changed = append(changed, "Status")
 		createMsg = true
 		if msgText == "" {
 			msgText = "Human rejected this task."
@@ -668,23 +663,32 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 			Attachments: attsData,
 			ClientKey:   req.ClientKey,
 		}
-		if req.Action == "text" {
-			msg.WaitsForAgent = !req.BySupervisor && waitsForAgent(m)
-			reopened = reopenedByMessage(m)
-			changed = resumedByMessage(&m)
-		}
 	}
 
-	m.UpdatedAt = time.Now()
-	var updated model.Task
-	switch {
-	case msg == nil:
-		updated, err = c.repository.UpdateTask(ctx, m, changed...)
-	case decision:
-		updated, err = c.repository.DecideTask(ctx, *msg, m, changed...)
-	default:
-		updated, err = c.repository.PostMessage(ctx, *msg, m, changed...)
-	}
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		next.UpdatedAt = time.Now()
+		switch {
+		case decision:
+			// A task closed since is refused by the decision's own write.
+			if next.Status, next.IfNoneOngoing = "rejected", false; decided == entity.ActionTaskApproveManual {
+				next.Status, next.IfNoneOngoing = "ongoing", true
+			}
+			return []string{"Status"}, nil
+		case msg != nil:
+			msg.WaitsForAgent = !req.BySupervisor && waitsForAgent(*next)
+			reopened = reopenedByMessage(*next)
+			return resumedByMessage(next), nil
+		}
+		return nil, nil
+	}, func(next model.Task, changed []string) (model.Task, error) {
+		switch {
+		case msg == nil:
+			return c.repository.UpdateTask(ctx, next, changed...)
+		case decision:
+			return c.repository.DecideTask(ctx, *msg, next, changed...)
+		}
+		return c.repository.PostMessage(ctx, *msg, next, changed...)
+	})
 	var closed *base.TaskClosedError
 	if errors.As(err, &closed) {
 		unsave()
@@ -705,6 +709,10 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 				return c.respondedAlready(ctx, req, heard, uid)
 			}
 		}
+		return nil, err
+	}
+	if errors.Is(err, entity.ErrAnotherTaskOngoing) || errors.Is(err, base.ErrVersionConflict) {
+		unsave() // refused, so not stored
 		return nil, err
 	}
 	if err != nil {
@@ -853,28 +861,31 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	if err != nil {
 		return nil, err
 	}
-	status, err := agenttask.CheckStatusChange(m.Status, req.Status)
-	if err != nil {
+	if _, err := agenttask.CheckStatusChange(m.Status, req.Status); err != nil {
 		return nil, err
 	}
-	// As it is stored, from here on: the rules below compare it.
-	req.Status = status
 	if ctx, _, err = c.asSupervisor(ctx, req.BySupervisor, uid); err != nil {
 		return nil, err
 	}
 
-	if req.Status == "ongoing" {
-		// Enforce single ongoing task per workspace
-		uid := monoflake.IDFromBase62(req.UserID).Int64()
-		if err := c.anotherOngoing(ctx, m, uid); err != nil {
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		// As it is stored: the rules below compare it.
+		status, err := agenttask.CheckStatusChange(next.Status, req.Status)
+		if err != nil {
 			return nil, err
 		}
-	}
-
-	m.Status = req.Status
-	m.UpdatedAt = time.Now()
-
-	updated, err := c.repository.UpdateTask(ctx, m, "Status")
+		if status == "ongoing" {
+			// Enforce single ongoing task per workspace
+			if err := c.anotherOngoing(ctx, *next, uid); err != nil {
+				return nil, err
+			}
+			next.IfNoneOngoing = true
+		}
+		next.Status, next.UpdatedAt = status, time.Now()
+		return []string{"Status"}, nil
+	}, func(next model.Task, columns []string) (model.Task, error) {
+		return c.repository.UpdateTask(ctx, next, columns...)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1214,16 +1225,16 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)
 		return nil, err
 	}
-	t, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
+	t, reopened, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
 	if err != nil {
 		return nil, err
 	}
-	return &entity.ReplyToTaskResponse{Task: t, MessageID: msg.ID, Reopened: reopenedByMessage(m)}, nil
+	return &entity.ReplyToTaskResponse{Task: t, MessageID: msg.ID, Reopened: reopened}, nil
 }
 
 // humanMessagePosted announces the person's stored message and resumes its
-// task.
-func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, m model.Task, msg model.Message) (entity.Task, error) {
+// task, saying whether that reopened it.
+func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, m model.Task, msg model.Message) (t entity.Task, reopened bool, err error) {
 	c.heardMessage(ctx, m, msg)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionMessageCreate,
@@ -1234,10 +1245,15 @@ func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, 
 		Actor:        entity.ActorHuman,
 	})
 
-	m.UpdatedAt = time.Now()
-	updated, err := c.repository.UpdateTask(ctx, m, resumedByMessage(&m)...)
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		next.UpdatedAt = time.Now()
+		reopened = reopenedByMessage(*next)
+		return resumedByMessage(next), nil
+	}, func(next model.Task, columns []string) (model.Task, error) {
+		return c.repository.UpdateTask(ctx, next, columns...)
+	})
 	if err != nil {
-		return entity.Task{}, err
+		return entity.Task{}, false, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:        entity.ActionTaskUpdate,
@@ -1252,9 +1268,9 @@ func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, 
 	// Fetch latest state with messages
 	latest, err := c.repository.GetTask(ctx, workspaceID, m.ID, msg.UserID)
 	if err != nil {
-		return modelMapper.FromTaskModelToTaskEntity(updated), nil
+		return modelMapper.FromTaskModelToTaskEntity(updated), reopened, nil
 	}
-	return modelMapper.FromTaskModelToTaskEntity(latest), nil
+	return modelMapper.FromTaskModelToTaskEntity(latest), reopened, nil
 }
 
 func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskRequest) (*entity.DeleteTaskResponse, error) {
@@ -1467,24 +1483,9 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	}
 
 	var columns []string
-	switch {
-	case req.Keep.CronSchedule:
-	case req.CronSchedule == "":
-		m.Status = "notstarted"
-		m.CronSchedule, m.CronDueAt = "", 0
-		columns = append(columns, "Status", "CronSchedule", "CronDueAt")
-	default:
+	if !req.Keep.CronSchedule && req.CronSchedule != "" {
 		if err := validateCronForContext(ctx, req.CronSchedule); err != nil {
 			return nil, err
-		}
-		changed := m.Status != "cron" || m.CronSchedule != req.CronSchedule
-		m.Status = "cron"
-		m.CronSchedule = req.CronSchedule
-		columns = append(columns, "Status", "CronSchedule")
-		// Sent as it was, a schedule keeps when it is due, or was missed.
-		if changed {
-			m.CronDueAt = schedule.DueAt(req.CronSchedule, time.Now())
-			columns = append(columns, "CronDueAt")
 		}
 	}
 	if !req.Keep.Title {
@@ -1521,9 +1522,33 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		putTaskChoice(&m, choice)
 		columns = append(columns, "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID")
 	}
-	m.UpdatedAt = time.Now()
-
-	updated, err := c.repository.UpdateTask(ctx, m, columns...)
+	updated, err := c.asItStands(ctx, m, func(next *model.Task) ([]string, error) {
+		// The rule again: a task taken up meanwhile is not edited.
+		if next.Status != "cron" && next.Status != "notstarted" {
+			return nil, entity.ErrTaskNotEditable
+		}
+		next.UpdatedAt = time.Now()
+		switch {
+		case req.Keep.CronSchedule:
+			return columns, nil
+		case req.CronSchedule == "":
+			next.Status = "notstarted"
+			next.CronSchedule, next.CronDueAt = "", 0
+			return append([]string{"Status", "CronSchedule", "CronDueAt"}, columns...), nil
+		}
+		changed := next.Status != "cron" || next.CronSchedule != req.CronSchedule
+		next.Status = "cron"
+		next.CronSchedule = req.CronSchedule
+		scheduled := []string{"Status", "CronSchedule"}
+		// Sent as it was, a schedule keeps when it is due, or was missed.
+		if changed {
+			next.CronDueAt = schedule.DueAt(req.CronSchedule, time.Now())
+			scheduled = append(scheduled, "CronDueAt")
+		}
+		return append(scheduled, columns...), nil
+	}, func(next model.Task, columns []string) (model.Task, error) {
+		return c.repository.UpdateTask(ctx, next, columns...)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1569,6 +1594,39 @@ var ValidTaskResponseActions = []string{
 	"allow_all",
 	"reject",
 	"text",
+}
+
+// asItStands writes m as decide makes it of the status it has. A change that
+// gets in first has it decided again, of the status that change left.
+func (c *controller) asItStands(ctx context.Context, m model.Task, decide func(*model.Task) ([]string, error), write func(model.Task, []string) (model.Task, error)) (model.Task, error) {
+	for tries := 0; ; tries++ {
+		next := m
+		next.IfStatus = m.Status
+		columns, err := decide(&next)
+		if err != nil {
+			return model.Task{}, err
+		}
+		updated, err := write(next, columns)
+		if errors.Is(err, base.ErrOtherOngoing) {
+			// Named, unless it has moved on since. This one counts by the status
+			// it has, not the one refused.
+			refused := next
+			refused.Status = m.Status
+			if err := c.anotherOngoing(ctx, refused, next.UserID); err != nil {
+				return model.Task{}, err
+			}
+			return model.Task{}, entity.ErrAnotherTaskOngoing
+		}
+		if !errors.Is(err, base.ErrVersionConflict) || tries == 3 {
+			return updated, err
+		}
+		now, err := c.repository.GetTaskRow(ctx, m.WorkspaceID, m.ID, m.UserID)
+		if err != nil {
+			return model.Task{}, err
+		}
+		// What decide reads.
+		m.Status, m.Assignee, m.CronSchedule = now.Status, now.Assignee, now.CronSchedule
+	}
 }
 
 // anotherOngoing refuses task while another of its workspace is ongoing,

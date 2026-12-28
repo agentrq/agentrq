@@ -41,6 +41,8 @@ const (
 	ErrVersionConflict = dataerr.ErrVersionConflict
 	// ErrMemoryTooLarge is a memory over model.MaxMemoryContentBytes.
 	ErrMemoryTooLarge err = "memory too large"
+	// ErrOtherOngoing is a task that was to be its workspace's only ongoing one.
+	ErrOtherOngoing err = "another task is ongoing"
 	// ErrDocsChanged is a deletion refused because a Pano doc was saved or
 	// commented on since the caller looked which files the docs show.
 	ErrDocsChanged err = "a Pano doc changed meanwhile"
@@ -1057,6 +1059,12 @@ func (r *repository) DeleteWorkspace(ctx context.Context, id int64, userID int64
 
 // deleteWorkspaceRows deletes a workspace and everything in it, inside tx.
 func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) ([]model.TaskAttachment, error) {
+	// The workspace is held before its tasks, the order a start takes them in.
+	// One that is not there is left to what follows.
+	if _, err := lockWorkspace(tx, id, userID); err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+
 	// 0. What an add-on keeps on it goes first.
 	if err := runHooks(hooks.workspaceDeleting, func(f func(*gorm.DB, int64, int64, time.Time) error) error {
 		return f(tx, id, userID, time.Now().UTC())
@@ -1787,6 +1795,40 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 	return r.updateTask(ctx, t, columns, nil, nil)
 }
 
+// holdWorkspace makes every other start in the workspace wait until tx ends.
+// NO KEY UPDATE lets what only refers to the workspace go on.
+func holdWorkspace(tx *gorm.DB, id, userID int64) error {
+	var w model.Workspace
+	err := owned(id, userID)(tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"})).Select("id").Take(&w).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	return err
+}
+
+// asRead refuses a write of t when stored, held by tx, is no longer what the
+// write was decided by.
+func asRead(tx *gorm.DB, t, stored model.Task) error {
+	if t.IfStatus != "" && stored.Status != t.IfStatus {
+		return ErrVersionConflict
+	}
+	if !t.IfNoneOngoing {
+		return nil
+	}
+	// Moved meanwhile: the workspace held is not the task's.
+	if stored.WorkspaceID != t.WorkspaceID {
+		return ErrVersionConflict
+	}
+	var others []int64
+	if err := tx.Model(&model.Task{}).Where("workspace_id = ? AND status = ? AND id <> ?", t.WorkspaceID, "ongoing", t.ID).Limit(1).Pluck("id", &others).Error; err != nil {
+		return err
+	}
+	if len(others) > 0 {
+		return ErrOtherOngoing
+	}
+	return nil
+}
+
 func (r *repository) UpdateTaskByAgent(ctx context.Context, t model.Task, columns ...string) (model.Task, error) {
 	return r.updateTask(ctx, t, columns, notClosedByAnother(t.WorkspaceID), nil)
 }
@@ -1836,18 +1878,19 @@ func (r *repository) EmptyMessageField(ctx context.Context, workspaceID, taskID,
 		if err != nil {
 			return err
 		}
-		// Held so that neither a move nor an archive lands before the write.
+		// Held so that neither a move nor an archive lands before the write. The
+		// workspace first, the order a start takes them in.
 		var held, open int64
-		err = tx.Model(&model.Task{}).Clauses(clause.Locking{Strength: "SHARE"}).
-			Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID).
-			Select("id").Scan(&held).Error
-		if err != nil || held == 0 {
-			return err
-		}
 		err = tx.Model(&model.Workspace{}).Clauses(clause.Locking{Strength: "SHARE"}).
 			Where("id = ? AND archived_at IS NULL", workspaceID).
 			Select("id").Scan(&open).Error
 		if err != nil || open == 0 {
+			return err
+		}
+		err = tx.Model(&model.Task{}).Clauses(clause.Locking{Strength: "SHARE"}).
+			Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID).
+			Select("id").Scan(&held).Error
+		if err != nil || held == 0 {
 			return err
 		}
 		metadata := map[string]any{}
@@ -1888,6 +1931,13 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 	}
 	var res model.Task
 	err := r.change(ctx, func(tx *gorm.DB) error {
+		// The workspace first, and held: of two tasks started at once, the
+		// second then sees the first.
+		if t.IfNoneOngoing {
+			if err := holdWorkspace(tx, t.WorkspaceID, t.UserID); err != nil {
+				return err
+			}
+		}
 		var prev model.Task
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", t.ID).Take(&prev).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1900,6 +1950,10 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 			if err := allow(tx, prev); err != nil {
 				return err
 			}
+		}
+		// After allow, which says why a closed task takes no answer.
+		if err := asRead(tx, t, prev); err != nil {
+			return err
 		}
 		write := selected
 		// Decided by the row as it is held: it may have been blocked since the

@@ -69,6 +69,11 @@ type (
 		// ClosedCards are the waiting cards that the write returning this
 		// task closed, as it completed or rejected the task. Not stored.
 		ClosedCards []int64 `gorm:"-"`
+		// IfStatus and IfNoneOngoing are what a write of this row asks of the
+		// database as it is made, never stored: the status the task must still
+		// have, and that no other task of its workspace is ongoing.
+		IfStatus      string `gorm:"-"`
+		IfNoneOngoing bool   `gorm:"-"`
 		// StatusChanged says the write returning this task changed its
 		// status, compared under the row's lock. Not stored.
 		StatusChanged bool `gorm:"-"`
