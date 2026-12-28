@@ -37,8 +37,8 @@ func theirWork(tx *gorm.DB, accountID, personID int64) *gorm.DB {
 
 // PauseTasksOf notes in tx that personID no longer works on accountID, and
 // pauses what they made or changed last there and waits to be run: schedules,
-// and agents' tasks not begun. It answers those. In their own account it does
-// nothing.
+// agents' tasks not begun, event triggers and workflow steps. It answers the
+// tasks. In their own account it does nothing.
 func PauseTasksOf(tx *gorm.DB, accountID, personID int64, at time.Time) ([]model.Task, error) {
 	if personID == 0 || personID == accountID {
 		return nil, nil
@@ -77,8 +77,7 @@ func PauseTasksOf(tx *gorm.DB, accountID, personID int64, at time.Time) ([]model
 			paused = append(paused, t)
 		}
 	}
-	automations, err := pauseAutomationsOf(tx, accountID, personID, at)
-	return paused + automations, err
+	return paused, pauseAutomationsOf(tx, accountID, personID, at)
 }
 
 // people are whose work something is: who made it and who changed it last; 0

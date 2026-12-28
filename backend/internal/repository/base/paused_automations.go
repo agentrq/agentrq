@@ -29,19 +29,16 @@ const theirAutomation = "made_for_user_id = ? OR changed_for_user_id = ?"
 // call: GORM writes into the model it is given.
 func automations() []any { return []any{&model.EventTrigger{}, &model.WorkflowStep{}} }
 
-func pauseAutomationsOf(tx *gorm.DB, accountID, personID int64, at time.Time) (int64, error) {
-	var paused int64
+func pauseAutomationsOf(tx *gorm.DB, accountID, personID int64, at time.Time) error {
 	for _, m := range automations() {
 		// UpdateColumns: GORM would stamp updated_at with its own clock.
-		res := tx.Model(m).Where("user_id = ? AND status <> ?", accountID, pausedStatus).
+		if err := tx.Model(m).Where("user_id = ? AND status <> ?", accountID, pausedStatus).
 			Where(theirAutomation, personID, personID).
-			UpdateColumns(map[string]any{"status": pausedStatus, "updated_at": at})
-		if res.Error != nil {
-			return 0, res.Error
+			UpdateColumns(map[string]any{"status": pausedStatus, "updated_at": at}).Error; err != nil {
+			return err
 		}
-		paused += res.RowsAffected
 	}
-	return paused, nil
+	return nil
 }
 
 func countAutomationsToPause(tx *gorm.DB, accountID, personID int64) (int64, error) {

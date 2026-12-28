@@ -96,14 +96,14 @@ func TestTheTriggersAndStepsOfSomebodyWhoLeavesArePaused(t *testing.T) {
 		if n, err := CountTasksToPause(db, pauseAccount, pauseLeaver); n != 4 || err != nil {
 			t.Errorf("%d to pause, %v, want 4", n, err)
 		}
-		if n, err := PauseTasksOf(db, pauseAccount, pauseLeaver, dbT0); n != 4 || err != nil {
-			t.Fatalf("paused %d, %v, want 4", n, err)
+		if tasks, err := PauseTasksOf(db, pauseAccount, pauseLeaver, dbT0); len(tasks) != 0 || err != nil {
+			t.Fatalf("paused the tasks %v, %v, want none", tasks, err)
 		}
 		if got, want := pausedIDs(t, db), []int64{1, 2, 11, 12}; !slices.Equal(got, want) {
 			t.Errorf("paused %v, want %v", got, want)
 		}
-		if n, err := PauseTasksOf(db, pauseAccount, pauseLeaver, dbT0); n != 0 || err != nil {
-			t.Errorf("paused %d again, %v", n, err)
+		if _, err := PauseTasksOf(db, pauseAccount, pauseLeaver, dbT0); err != nil {
+			t.Errorf("pausing again: %v", err)
 		}
 		if n, err := CountTasksToPause(db, pauseAccount, pauseLeaver); n != 0 || err != nil {
 			t.Errorf("%d still to pause, %v", n, err)
