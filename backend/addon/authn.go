@@ -67,6 +67,11 @@ type Authn struct {
 	// sign-in, and so does 0: never their own instead. It is not asked about
 	// root. Nil starts everyone on their own.
 	StartsIn func(ctx context.Context, personID int64) (accountID int64, err error)
+	// Shared says whether anyone besides the account accountID itself can work
+	// on it. While someone can, its agents have only a member's rights,
+	// whoever started them: it is asked at their calls, so it should be quick,
+	// and keep no answer. An error refuses the call. Give it with WorksOn.
+	Shared func(ctx context.Context, accountID int64) (bool, error)
 	// NoAccount is for people with no account of their own to work in; nil,
 	// everyone has one.
 	NoAccount *NoAccount

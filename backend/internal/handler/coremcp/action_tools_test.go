@@ -42,7 +42,7 @@ func TestActionTools_EveryExampleRunsTheToolItReplaced(t *testing.T) {
 	run := func(tool string, a mcpevent.ToolAction, payload map[string]any) (res *mcp.CallToolResult) {
 		recorded = ""
 		defer func() { _ = recover() }()
-		res, _, _ = mcpevent.RunAction(authedContext(), nil, tool, []mcpevent.ToolAction{a}, a.Name, payload)
+		res, _, _ = mcpevent.RunAction(authedContext(), nil, srv.own, tool, []mcpevent.ToolAction{a}, a.Name, payload)
 		return res
 	}
 	byTool := map[string][]mcpevent.ToolAction{}

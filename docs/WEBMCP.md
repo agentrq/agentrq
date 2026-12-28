@@ -119,6 +119,10 @@ and `offset`; with neither `q` nor `pattern` the tools come by name),
 it. From a terminal, `agentrq-ws site-tools`, `agentrq-ws site-tool` and
 `agentrq-ws call-site-tool` do the same.
 
+Where an add-on lets several people work in one account, agents can list the
+shared sites and read their tools but not call them: the browser is signed in
+as the account's own person.
+
 **Page tools.** Every shared site also offers eight tools of its own making,
 whether or not it has WebMCP: `page.snapshot` (the page's title, the elements
 an agent can act on, numbered, and its visible text), `page.screenshot` (a

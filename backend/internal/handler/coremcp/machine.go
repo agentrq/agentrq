@@ -15,7 +15,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
@@ -121,10 +120,6 @@ func (s *WorkspaceServer) handleRestartAgent(ctx context.Context, req *mcp.CallT
 // the target machine themselves.
 func (s *WorkspaceServer) handleCreateEnrolmentCode(ctx context.Context, req *mcp.CallToolRequest, args struct{}) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "createEnrolmentCode", 0)
-	// A machine stays enrolled after its member is removed, as REST's refusal says.
-	if auth.MemberOf(ctx) != "" {
-		return errorResponse(auth.ErrOwnAccountOnly), nil, nil
-	}
 	userID := getUserID(ctx)
 	res, err := s.crud.CreateEnrolmentCode(ctx, entity.CreateEnrolmentCodeRequest{UserID: userID})
 	if err != nil {

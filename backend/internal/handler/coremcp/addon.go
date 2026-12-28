@@ -79,7 +79,7 @@ func (s *WorkspaceServer) supervisor(ctx context.Context, userID string, archive
 func (s *WorkspaceServer) asSupervisor(ctx context.Context, req *mcp.CallToolRequest) (context.Context, addon.ToolCall, error) {
 	ctx = entity.WithOrigin(ctx, entity.OriginMCP)
 	userID := getUserID(ctx)
-	call := addon.ToolCall{UserID: parseID(userID), MemberID: parseID(string(auth.MemberOf(ctx)))}
+	call := addon.ToolCall{UserID: parseID(userID), MemberID: parseID(string(auth.MemberOf(ctx))), OwnAccount: s.own}
 	w, err := s.supervisor(ctx, userID, false)
 	if err != nil || w.ID == 0 {
 		return ctx, call, err
@@ -100,6 +100,17 @@ func (s *WorkspaceServer) asSupervisor(ctx context.Context, req *mcp.CallToolReq
 		return ctx, call, nil
 	}
 	return entity.WithTaskAgent(ctx, s.addOns.RegisterTaskAgent(ctx, agent)), call, nil
+}
+
+// own is nil when the agent calling has the rights of the account's own person.
+func (s *WorkspaceServer) own(ctx context.Context) error {
+	return s.rights.Own(ctx, parseID(getUserID(ctx)))
+}
+
+// ownAccountOnly is a, refused to an agent with a member's rights.
+func ownAccountOnly(a mcpevent.ToolAction) mcpevent.ToolAction {
+	a.OwnAccountOnly = true
+	return a
 }
 
 // cliClientName is what agentrq-core, the account's command-line client,
