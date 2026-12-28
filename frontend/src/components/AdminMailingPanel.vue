@@ -34,7 +34,7 @@
           </select>
         </label>
         <p v-if="news" data-test="mailing-news-count" class="-mt-2 text-xs/5 text-quiet">
-          {{ people(page.newsRecipients) }} asked for news. Each email carries an unsubscribe link.
+          {{ people(page.newsRecipients) }} asked for news. Closed ones and ones that cannot sign in are left out. Each email carries an unsubscribe link.
         </p>
         <label class="flex flex-col gap-1.5">
           <span :class="LABEL">Subject</span>
@@ -102,7 +102,7 @@
             <p class="text-xs/5 font-bold text-gray-900 dark:text-zinc-100 break-words">{{ m.subject }}</p>
             <p class="text-[11px]/4 text-quiet">{{ KINDS[m.kind] }} · {{ when(m.startedAt) }} · to {{ people(m.recipients) }}{{ m.stoppedAt ? ' · stopped' : '' }}</p>
             <p data-test="mailing-counts" class="mt-1 text-[11px]/4 tabular-nums text-gray-700 dark:text-zinc-300">
-              {{ m.sent }} sent<template v-if="m.sending"> · {{ m.sending }} on the way</template> · {{ m.open }} {{ m.stoppedAt ? 'not sent' : 'open' }} · {{ m.failed }} failed<template v-if="m.unsure"> · {{ m.unsure }} unclear</template>
+              {{ m.sent }} sent<template v-if="m.sending"> · {{ m.sending }} on the way</template> · {{ m.open }} {{ m.stoppedAt ? 'not sent' : 'open' }} · {{ m.failed }} failed<template v-if="m.unsure"> · {{ m.unsure }} unclear</template><template v-if="leftOut(m) > 0"> · {{ leftOut(m) }} left out</template>
             </p>
             <p v-if="m.unsure" data-test="mailing-unsure" class="text-[11px]/4 text-quiet">
               Unclear ones may or may not have arrived. They are not sent again.
@@ -153,6 +153,9 @@ watch(() => [props.draft.kind, props.draft.subject, props.draft.body], () => {
 
 const people = (n) => (n === 1 ? '1 account' : `${n} accounts`)
 const when = (at) => new Date(at).toLocaleString([], withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
+// Accounts it was started for that have no email: deleted since, or for news
+// ones that said no, are closed or cannot sign in.
+const leftOut = (m) => m.recipients - m.sent - (m.sending || 0) - m.open - m.failed - m.unsure
 const stoppable = (m) => !m.stoppedAt && m.open > 0
 // One on its way ends after a stop too.
 const moving = (m) => stoppable(m) || m.sending > 0

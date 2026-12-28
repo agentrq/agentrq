@@ -35,6 +35,8 @@ const (
 	UnsubscribeDone
 	UnsubscribeFailed
 	UnsubscribeBadLink
+	// UnsubscribeTestLink is the link of a test email, which is nobody's.
+	UnsubscribeTestLink
 )
 
 // MailingNews is news of new features: only to those who said yes to it.

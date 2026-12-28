@@ -37,6 +37,7 @@ afterEach(() => {
   app.unmount()
   document.body.innerHTML = ''
   vi.resetAllMocks()
+  vi.useRealTimers()
 })
 
 describe('NewsEmailSwitch', () => {
@@ -63,6 +64,19 @@ describe('NewsEmailSwitch', () => {
     await settle()
     expect(toggle().getAttribute('aria-checked')).toBe('false')
     expect(notifyError).toHaveBeenCalledWith('refused')
+  })
+
+  it('reads again once a server that was away is back', async () => {
+    vi.useFakeTimers()
+    fetchAccountSettings.mockRejectedValueOnce(Object.assign(new Error('restarting'), { status: 503 })).mockResolvedValue(answer('on'))
+    const el = document.body.appendChild(document.createElement('div'))
+    app = createApp(NewsEmailSwitch)
+    app.mount(el)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(el.textContent).toContain('The server is not available right now.')
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(el.querySelector('[role=switch]').getAttribute('aria-checked')).toBe('true')
+    expect(el.textContent).not.toContain('not available')
   })
 
   it('cannot be turned before it is read, or when that failed', async () => {

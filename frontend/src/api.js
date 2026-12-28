@@ -1210,7 +1210,7 @@ export function deleteAccountPreset(name) {
 // { display: { timeFormat } }, which is 'browser', '12h' or '24h'.
 export async function fetchAccountSettings() {
   const res = await apiFetch(`${API_BASE_URL}/account/settings`);
-  if (!res.ok) throw new Error('Failed to fetch account settings');
+  if (!res.ok) throw Object.assign(new Error('Failed to fetch account settings'), { status: res.status });
   return res.json();
 }
 

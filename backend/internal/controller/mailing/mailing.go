@@ -52,6 +52,9 @@ const (
 
 	// UnsubscribePath is where an unsubscribe link leads on this server.
 	UnsubscribePath = "/api/v1/email/unsubscribe"
+	// TestToken is the token in a test email's link, which is nobody's: the
+	// test goes to an address, and an admin's id may be another's account.
+	TestToken = "test"
 
 	_errNotSetUp = "Email is not set up. Turn it on and set an SMTP host, then restart the server."
 )
@@ -209,8 +212,11 @@ func (c *controller) Test(ctx context.Context, rq entity.TestMailingRequest) (en
 		}
 		to = parsed.Address
 	}
-	// The admin's own link, so the test is the email as it goes out.
-	if err := c.mail.Send(ctx, c.message(to, rq.AdminID, text)); err != nil {
+	link := ""
+	if text.Kind == entity.MailingNews {
+		link = c.unsubscribeAt + TestToken
+	}
+	if err := c.mail.Send(ctx, message(to, text, link)); err != nil {
 		return entity.TestedMailing{}, &entity.MailingError{Message: "The test email did not go out: " + err.Error()}
 	}
 	out := entity.TestedMailing{ID: c.nextID(), SentTo: to}
@@ -283,14 +289,10 @@ func (c *controller) SetRate(ctx context.Context, perMinute int) error {
 	return nil
 }
 
-// message is the email of mail to the account userID, at to.
-func (c *controller) message(to string, userID int64, mail entity.MailingText) smtp.SendRequest {
-	link := ""
-	if mail.Kind == entity.MailingNews {
-		link = c.unsubscribeAt + security.NewsToken(c.secret, userID)
-	}
-	text, html := render(mail.Subject, mail.Body, link)
-	return smtp.SendRequest{To: []string{to}, Subject: mail.Subject, Body: text, HTML: html, Unsubscribe: link}
+// message is the email of mail to to; news carries the unsubscribe link.
+func message(to string, mail entity.MailingText, unsubscribe string) smtp.SendRequest {
+	text, html := render(mail.Subject, mail.Body, unsubscribe)
+	return smtp.SendRequest{To: []string{to}, Subject: mail.Subject, Body: text, HTML: html, Unsubscribe: unsubscribe}
 }
 
 func (c *controller) Unsubscribable(token string) bool {
@@ -418,7 +420,11 @@ func (c *controller) send(ctx context.Context, claim entity.MailingClaim) {
 		return
 	}
 
-	err = c.mail.Send(ctx, c.message(to.Address, claim.UserID, text))
+	link := ""
+	if text.Kind == entity.MailingNews {
+		link = c.unsubscribeAt + security.NewsToken(c.secret, claim.UserID)
+	}
+	err = c.mail.Send(ctx, message(to.Address, text, link))
 	if err == nil {
 		finish(entity.EmailSent, 0)
 		return

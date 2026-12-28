@@ -31,6 +31,9 @@ func (h *handler) registerPublicMailRoutes() {
 
 func (h *handler) askUnsubscribe() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		if c.Query("token") == mailing.TestToken {
+			return unsubscribePage(c, fiber.StatusOK, entity.UnsubscribeTestLink)
+		}
 		if !h.mailing.Unsubscribable(c.Query("token")) {
 			return unsubscribePage(c, fiber.StatusNotFound, entity.UnsubscribeBadLink)
 		}
@@ -40,6 +43,9 @@ func (h *handler) askUnsubscribe() fiber.Handler {
 
 func (h *handler) unsubscribe() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		if c.Query("token") == mailing.TestToken {
+			return unsubscribePage(c, fiber.StatusOK, entity.UnsubscribeTestLink)
+		}
 		ctx, cancel := newContext(c)
 		defer cancel()
 		err := h.mailing.Unsubscribe(ctx, c.Query("token"))

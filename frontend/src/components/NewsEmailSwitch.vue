@@ -12,7 +12,8 @@
       <span id="news-email-name" class="text-xs font-bold text-gray-700 dark:text-zinc-200">News about new features</span>
       <ToggleSwitch :model-value="on" :disabled="!read || saving" aria-labelledby="news-email-name" data-test="news-email-switch" @update:model-value="save" />
     </label>
-    <p v-if="failed" role="alert" :class="ERROR">Could not read this setting.</p>
+    <p v-if="waiting" role="status" :class="HELP">{{ SERVER_AWAY }}</p>
+    <p v-else-if="failed" role="alert" :class="ERROR">Could not read this setting.</p>
     <p :class="HELP">Off unless you turn it on. Emails about terms, security and changes to the service come either way.</p>
   </section>
 </template>
@@ -20,11 +21,13 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { fetchAccountSettings, updateAccountSettings } from '../api'
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait'
 import { useToasts } from '../composables/useToasts'
 import { ERROR, HELP, LABEL } from '../utils/formStyles'
 import ToggleSwitch from './ToggleSwitch.vue'
 
 const { notifyError } = useToasts()
+const { read: reading, waiting } = useServerWait()
 const on = ref(false)
 const read = ref(false)
 const failed = ref(false)
@@ -34,7 +37,7 @@ const show = (answer) => { on.value = answer.settings.email.news === 'on' }
 
 onMounted(async () => {
   try {
-    show(await fetchAccountSettings())
+    show(await reading(fetchAccountSettings))
     read.value = true
   } catch {
     failed.value = true

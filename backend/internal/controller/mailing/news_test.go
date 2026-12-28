@@ -237,3 +237,18 @@ func TestOnlyOurOwnLinkUnsubscribes(t *testing.T) {
 		}
 	})
 }
+
+// The test goes to an address, not to an account: its link must turn nobody's
+// news off, the root's least of all, whose id an admin may share.
+func TestANewsTestsLinkIsNobodys(t *testing.T) {
+	forEachWorld(t, 1, func(t *testing.T, w *world) {
+		w.yes(adminID)
+		c := w.server(true)
+		if _, err := c.Test(bg, entity.TestMailingRequest{AdminID: adminID, Mail: news}); err != nil {
+			t.Fatal(err)
+		}
+		if token := wayOut(t, w.mails.Messages()[0]); token != TestToken || c.Unsubscribable(token) {
+			t.Fatalf("the test's token is %q", token)
+		}
+	})
+}

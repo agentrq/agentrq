@@ -140,12 +140,18 @@ describe('the email to all accounts', () => {
     expect(p.find('mailing-news-count')).toBeNull()
     await p.write()
     await p.type('mailing-kind', 'news')
-    expect(p.text('mailing-news-count')).toBe('2 accounts asked for news. Each email carries an unsubscribe link.')
+    expect(p.text('mailing-news-count')).toBe('2 accounts asked for news. Closed ones and ones that cannot sign in are left out. Each email carries an unsubscribe link.')
     await p.click('mailing-test')
     expect(seen.find((c) => c.key === TEST).body.kind).toBe('news')
     expect(p.text('mailing-ask')).toBe('Send to subscribers…')
     await p.click('mailing-ask')
     expect(p.text('mailing-confirm')).toContain('to 2 accounts?')
+  })
+
+  it('says how many of a finished mailing were left out', async () => {
+    serve({ [LIST]: [[page({ mailings: [{ ...running, recipients: 5, sent: 3, open: 0 }] }), 200]] })
+    const p = await mount()
+    expect(p.text('mailing-counts')).toBe('3 sent · 0 open · 0 failed · 2 left out')
   })
 
   it('takes an address for an admin who has none', async () => {

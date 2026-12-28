@@ -109,3 +109,13 @@ func TestAnUnsubscribeLinkNeedsNoSignIn(t *testing.T) {
 		}
 	}
 }
+
+func TestTheLinkOfATestEmailSaysSo(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		u := &unsubscriber{}
+		res, page := unsubscribe(t, u, method, mailing.TestToken, "")
+		if res.StatusCode != http.StatusOK || !strings.Contains(page, "test email") || strings.Contains(page, "<form") || len(u.unsubscribed) != 0 {
+			t.Fatal(method, res.StatusCode, page)
+		}
+	}
+}
