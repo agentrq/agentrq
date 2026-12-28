@@ -35,7 +35,7 @@ func pauseDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
 	})
 }
 
-func dueAsBefore(spec string, dueAt int64) (string, int64) { return spec, dueAt }
+func dueAsBefore(spec string, dueAt int64, _ time.Time) (string, int64) { return spec, dueAt }
 
 func statuses(t *testing.T, db *gorm.DB) map[int64]string {
 	t.Helper()
@@ -120,6 +120,22 @@ func TestTheWaitingWorkOfSomebodyWhoLeavesIsPaused(t *testing.T) {
 		}
 		if n := pause(); n != 0 {
 			t.Errorf("paused %d again, want none", n)
+		}
+	})
+}
+
+// An add-on may hand over a tx it has asked something with.
+func TestPausingAsksNothingOfTheCallersTx(t *testing.T) {
+	pauseDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		mustCreate(t, db, &model.Task{ID: 1, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "cron", MadeForUserID: pauseLeaver})
+		if paused, err := PauseTasksOf(db.Where("1 = 0"), pauseAccount, pauseLeaver, dbT0); len(paused) != 1 || err != nil {
+			t.Errorf("paused %d, %v, want 1", len(paused), err)
+		}
+		if err := MemberAdded(db.Where("1 = 0"), pauseAccount, pauseLeaver); err != nil {
+			t.Fatal(err)
+		}
+		if n := countRows(db, &model.AccountLeaver{}, "user_id = ?", pauseAccount); n != 0 {
+			t.Errorf("%d still noted as gone, want none", n)
 		}
 	})
 }
@@ -239,7 +255,9 @@ func TestAPausedTaskGoesOnOnlyWhenStartedAgain(t *testing.T) {
 			t.Errorf("listed %+v, %v, want 1 and 3", listed, err)
 		}
 
-		started, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3, 4, 5}, dbT0, func(spec string, dueAt int64) (string, int64) { return spec, dueAt + int64(len(spec)) })
+		started, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3, 4, 5}, dbT0, func(spec string, dueAt int64, paused time.Time) (string, int64) {
+			return spec, dueAt + dbT0.Unix() - paused.Unix()
+		})
 		if err != nil || len(started) != 3 {
 			t.Fatalf("started %d, %v, want 3", len(started), err)
 		}
@@ -255,7 +273,7 @@ func TestAPausedTaskGoesOnOnlyWhenStartedAgain(t *testing.T) {
 				t.Errorf("task %d is %d's and %d's, want its starter's", task.ID, task.MadeForUserID, task.ChangedForUserID)
 			}
 		}
-		if tasks[0].CronDueAt != old+int64(len(daily)) || tasks[1].CronDueAt != old+int64(len(once)) || tasks[2].CronDueAt != old {
+		if tasks[0].CronDueAt != old+3*24*3600 || tasks[1].CronDueAt != old+24*3600 || tasks[2].CronDueAt != old {
 			t.Errorf("due at %d, %d and %d, want the schedules as told and the other as it was", tasks[0].CronDueAt, tasks[1].CronDueAt, tasks[2].CronDueAt)
 		}
 		if again, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3}, dbT0, dueAsBefore); len(again) != 0 || err != nil {
