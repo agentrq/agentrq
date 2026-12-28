@@ -42,6 +42,7 @@ type MachineManageController interface {
 	// MachineCredential is whether a connected machine is held, and the new
 	// token to send it; the daemon socket calls it.
 	MachineCredential(ctx context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error)
+	MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) error
 	ConfirmMachine(ctx context.Context, req entity.ConfirmMachineRequest) error
 	// MachineSessionLimit is the limit to send a machine's daemon, and the
 	// one that applies there; the daemon socket calls it.
@@ -182,6 +183,7 @@ func toMachineView(m model.Machine, now time.Time, sessions int, number int64) e
 		Metrics:          toMetricsView(m),
 	}
 	view.NeedsConfirmation = machinerules.Held(standing(m), number, m.ConnectedFrom)
+	view.TokenNotKept = view.NeedsConfirmation && m.TokenNotKeptAt != nil
 	// Where from, for whoever is asked whether a machine is theirs.
 	if view.Online || view.NeedsConfirmation {
 		view.ConnectedFrom, view.ConnectedSince = m.ConnectedFrom, m.ConnectedAt

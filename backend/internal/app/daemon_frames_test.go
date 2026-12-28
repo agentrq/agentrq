@@ -51,6 +51,8 @@ type recordedState struct {
 	// read, so nothing is sent to a session with no socket.
 	limits      *entity.MachineSessionLimitResponse
 	limitsAsked []entity.MachineSessionLimitRequest
+	notKept     []entity.MachineTokenNotKeptRequest
+	notKeptErr  error
 }
 
 func (r *recordedState) MachineCredential(_ context.Context, req entity.MachineCredentialRequest) (*entity.MachineCredentialResponse, error) {
@@ -60,6 +62,11 @@ func (r *recordedState) MachineCredential(_ context.Context, req entity.MachineC
 		rs.Token = ""
 	}
 	return &rs, r.credentialErr
+}
+
+func (r *recordedState) MachineTokenNotKept(_ context.Context, req entity.MachineTokenNotKeptRequest) error {
+	r.notKept = append(r.notKept, req)
+	return r.notKeptErr
 }
 
 func (r *recordedState) MachineSessionLimit(_ context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error) {

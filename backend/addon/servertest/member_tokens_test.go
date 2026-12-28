@@ -659,3 +659,46 @@ func TestARemovalHoldsAsItCommits(t *testing.T) {
 		t.Error("right after the commit:", w.Code, w.Body)
 	}
 }
+
+// A machine that could not store its new token keeps the one it has and says
+// so: it waits again, and the next yes makes another.
+func TestATokenNotKeptIsSaidAndCanBeTriedAgain(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	s.must(s.db.Create(&model.Machine{ID: machineID, UserID: alice, Name: "box", TokenHash: machine.HashSecret("old"), Enabled: true}).Error)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	say, sent, _ := dialDaemon(t, srv.URL, "127.0.0.1", "old")
+	s.must(m.host.MemberRemoved(t.Context(), alice, machineID))
+	yes := func() {
+		t.Helper()
+		if code, body := s.Call(alice, "POST", "/machines/"+b62(machineID)+"/confirm", `{"connectedFrom":"127.0.0.1"}`); code != http.StatusNoContent {
+			t.Fatal(code, body)
+		}
+		say(wire.OpHeartbeat)
+	}
+	page := func() string {
+		_, body := s.Call(alice, "GET", "/machines/"+b62(machineID), "")
+		return body
+	}
+	yes()
+	first := sent()
+	if first == "" {
+		t.Fatal("no token after the yes")
+	}
+	say(wire.OpTokenNotKept)
+	if body := page(); !strings.Contains(body, `"tokenNotKept":true`) || !strings.Contains(body, `"needsConfirmation":true`) {
+		t.Error("not said:", body)
+	}
+	if _, _, code := dialDaemon(t, srv.URL, "127.0.0.1", first); code != http.StatusUnauthorized {
+		t.Error("the token given up still answers", code)
+	}
+	yes()
+	next := sent()
+	if next == "" || next == first {
+		t.Fatal("no new token after trying again")
+	}
+	if strings.Contains(page(), "tokenNotKept") {
+		t.Error("still said after the yes")
+	}
+}

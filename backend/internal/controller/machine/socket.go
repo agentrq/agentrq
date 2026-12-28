@@ -111,7 +111,7 @@ type Session struct {
 	gone     func(machineID int64)
 
 	closeOnce sync.Once
-	tokenSent atomic.Bool
+	tokenSent atomic.Pointer[string]
 	held      atomic.Bool
 
 	// checked is when maySend last found the machine one to send to.
@@ -142,10 +142,25 @@ func (s *Session) SetHeld(held bool, holds uint64) {
 
 // TokenSent is a connection already sent a new token: it connects again with
 // that one, and another made meanwhile would end it.
-func (s *Session) TokenSent() bool { return s.tokenSent.Load() }
+func (s *Session) TokenSent() bool { return s.tokenSent.Load() != nil }
 
-// MarkTokenSent records that it was sent.
-func (s *Session) MarkTokenSent() { s.tokenSent.Store(true) }
+// SentTokenHash is of the token sent on this connection, "" with none.
+func (s *Session) SentTokenHash() string {
+	if h := s.tokenSent.Load(); h != nil {
+		return *h
+	}
+	return ""
+}
+
+// MarkTokenSent records that token was sent.
+func (s *Session) MarkTokenSent(token string) {
+	hash := HashSecret(token)
+	s.tokenSent.Store(&hash)
+}
+
+// ForgetTokenSent lets the connection be sent one again: its daemon could not
+// store the last.
+func (s *Session) ForgetTokenSent() { s.tokenSent.Store(nil) }
 
 // NewSession registers a freshly authenticated daemon.
 //

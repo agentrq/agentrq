@@ -343,6 +343,7 @@ type Repository interface {
 	EndMachineRenewal(ctx context.Context, renewal MachineRenewal) (bool, error)
 	SetNextMachineToken(ctx context.Context, renewal MachineRenewal, tokenHash string) (bool, error)
 	PromoteMachineToken(ctx context.Context, id int64, current, next string) (bool, error)
+	MachineTokenNotKept(ctx context.Context, id, userID int64, sentHash string) (bool, error)
 	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince, confirmedSince time.Time) error
 	RecordMachineContested(ctx context.Context, id int64, at time.Time) error
 	ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64, confirmedSince time.Time) (bool, error)

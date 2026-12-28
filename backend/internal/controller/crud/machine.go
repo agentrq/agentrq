@@ -206,9 +206,21 @@ func (c *controller) MachineCredential(ctx context.Context, req entity.MachineCr
 		return c.MachineCredential(ctx, req)
 	}
 	auditedFor(ctx, audit.MachineCredentialSend, req.UserID).
-		Str("machine_id", monoflake.ID(m.ID).String()).Msg("machine sent a new credential")
+		Str("machine_id", monoflake.ID(m.ID).String()).Msg("made a new credential for a machine")
 	rs.Token = token
 	return rs, nil
+}
+
+// MachineTokenNotKept takes back a token the machine could not store: it keeps
+// the one it has and waits to be confirmed again, which makes another.
+func (c *controller) MachineTokenNotKept(ctx context.Context, req entity.MachineTokenNotKeptRequest) error {
+	given, err := c.repository.MachineTokenNotKept(ctx, req.MachineID, req.UserID, req.TokenHash)
+	if err != nil || !given {
+		return err
+	}
+	auditedFor(ctx, audit.MachineCredentialRevoke, req.UserID).
+		Str("machine_id", monoflake.ID(req.MachineID).String()).Msg("machine could not store its new credential")
+	return nil
 }
 
 // ConfirmMachine lets a held machine in again: the account's person says the

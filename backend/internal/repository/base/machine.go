@@ -117,6 +117,17 @@ func (r *repository) SetNextMachineToken(ctx context.Context, renewal MachineRen
 	return res.RowsAffected == 1, res.Error
 }
 
+// MachineTokenNotKept gives up the token sent, which the machine could not
+// store, so that it waits for the account's person again, and says whether that
+// one was still waiting.
+func (r *repository) MachineTokenNotKept(ctx context.Context, id, userID int64, sentHash string) (bool, error) {
+	res := r.conn(ctx).Model(&model.Machine{}).
+		Where("id = ? AND user_id = ? AND next_token_hash = ?", id, userID, sentHash).
+		UpdateColumns(map[string]any{"next_token_hash": "", "next_token_number": 0, "renew_number": 0, "confirmed_at": nil,
+			"token_not_kept_at": time.Now().UTC()})
+	return res.RowsAffected == 1, res.Error
+}
+
 // RecordMachineConnection keeps where and since when a machine is connected,
 // and by which server: in one statement, so a raise sees all of it or none. A
 // machine another connection held and was heard from since heardSince is
@@ -168,6 +179,7 @@ func (r *repository) ConfirmMachine(ctx context.Context, id, userID int64, from 
 		// A yes read before somebody else left is not one for what came after.
 		Where("? = COALESCE((SELECT number FROM agent_token_numbers WHERE user_id = machines.user_id), 0)", number).
 		UpdateColumns(map[string]any{"renew_number": number, "renew_from": from, "contested_at": nil, "confirmed_at": time.Now().UTC(),
+			"token_not_kept_at": nil,
 			// A token sent and never used is given up, so another may be
 			// sent. Not by the same yes given twice: the machine may still be
 			// saving the one the first brought.
@@ -184,7 +196,7 @@ func (r *repository) PromoteMachineToken(ctx context.Context, id int64, current,
 	res := r.conn(ctx).Model(&model.Machine{}).Where("id = ? AND token_hash = ? AND next_token_hash = ?", id, current, next).
 		UpdateColumns(map[string]any{
 			"token_hash": gorm.Expr("next_token_hash"), "token_number": gorm.Expr("next_token_number"),
-			"next_token_hash": "", "next_token_number": 0,
+			"next_token_hash": "", "next_token_number": 0, "token_not_kept_at": nil,
 		})
 	return res.RowsAffected == 1, res.Error
 }
