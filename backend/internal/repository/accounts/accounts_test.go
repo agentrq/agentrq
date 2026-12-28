@@ -260,6 +260,9 @@ func TestRootOnly(t *testing.T) {
 	if as, err := s.DeletedSince(nil, time.Time{}); err != nil || len(as) != 0 {
 		t.Errorf("DeletedSince: %v, %v", as, err)
 	}
+	if ids, err := s.IDs(nil, 0, 10); err != nil || len(ids) != 0 {
+		t.Errorf("IDs: %v, %v", ids, err)
+	}
 }
 
 // A new database gets no users table, and root's account alone.

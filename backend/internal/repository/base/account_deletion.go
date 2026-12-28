@@ -31,7 +31,7 @@ var userIDTables = []any{
 	&model.Message{}, &model.TaskStateTransition{}, &model.TaskLatency{},
 	&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{},
 	&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{},
-	&model.PushSubscription{}, &model.Memory{}, &model.Preset{}, &model.AccountSetting{}, &model.AccountExport{},
+	&model.PushSubscription{}, &model.Memory{}, &model.Preset{}, &model.AccountSetting{}, &model.AccountExport{}, &model.MailingDelivery{},
 	&model.GitHubInstallation{}, &model.GitLabConnection{}, &model.WorkspaceGitSync{},
 	&model.SkillShare{}, &model.WorkspaceSkill{}, &model.Skill{}, &model.PanoDocTask{}, &model.PanoDoc{},
 	&model.SiteShare{}, &model.SiteShareEnd{}, &model.SiteBrowser{}, &model.EnrolmentCode{}, &model.Session{}, &model.ForkFolder{}, &model.Machine{},
@@ -68,8 +68,10 @@ type AccountCheck = func(tx Tx) error
 type Tx = *gorm.DB
 
 // keptWhenEmptied are the userIDTables an emptied account keeps: what its
-// person set, and when they last exported, so emptying resets no limit.
-var keptWhenEmptied = []any{&model.AccountSetting{}, &model.AccountExport{}, &model.AgentTokenNumber{}}
+// person set, when they last exported, so emptying resets no limit, their
+// agents' token number, so one that ended stays ended, and the service emails to
+// them: the account stays, and is still to be told.
+var keptWhenEmptied = []any{&model.AccountSetting{}, &model.AccountExport{}, &model.AgentTokenNumber{}, &model.MailingDelivery{}}
 
 // liveSessions are the statuses of a session whose process may still run.
 var liveSessions = []string{"starting", "running", "away"}

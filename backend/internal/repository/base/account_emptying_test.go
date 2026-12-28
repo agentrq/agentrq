@@ -110,7 +110,7 @@ func TestEmptyAccount(t *testing.T) {
 		}
 		_, kept := tablesCleared(t, db)
 		want := slices.Collect(maps.Keys(notTheAccounts))
-		want = append(want, "AccountSetting", "AccountExport", "AgentTokenNumber")
+		want = append(want, "AccountSetting", "AccountExport", "AgentTokenNumber", "MailingDelivery")
 		slices.Sort(want)
 		slices.Sort(kept)
 		if !slices.Equal(kept, want) {

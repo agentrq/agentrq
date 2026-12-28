@@ -120,6 +120,9 @@ Each line says what the note will stop you getting wrong.
 - **[Root is account 1](docs/agents/root-account.md)** — read before adding a
   column that names an account: its name is how the move of an older server's
   root finds it. Why files are never moved, and where a former id is read.
+- **[Email to all accounts](docs/agents/mailings.md)** — `controller/mailing`.
+  Why a claimed email is never claimed again, why a mail server's fault fails
+  nobody, and why no address is stored or logged.
 - **[Telemetry](docs/agents/telemetry.md)** — a new action is four places or it
   reads as zero, and the machine actions carry no workspace on purpose.
 - **[Events](docs/agents/events.md)** — experimental. Named signals that let one

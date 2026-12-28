@@ -243,7 +243,7 @@ func TestSend_EncodesTheSubject(t *testing.T) {
 	for _, tc := range []struct{ subject, want string }{
 		{"Hello", "Subject: Hello\n"},
 		{"Ada invited you to the Café team", "Subject: =?utf-8?q?Ada_invited_you_to_the_Caf=C3=A9_team?=\n"},
-		{"x\r\nBcc: eve@example.com\r\nContent-Type: text/html\r\n\r\n<a href=x>sign in</a>", "Subject: =?utf-8?q?x=0D=0ABcc:_eve@example.com=0D=0AContent-Type:_text/html=0D=0A?= =?utf-8?q?=0D=0A<a_href=3Dx>sign_in</a>?=\n"},
+		{"x\r\nBcc: eve@example.com\r\nContent-Type: text/html\r\n\r\n<a href=x>sign in</a>", "Subject: =?utf-8?q?x=0D=0ABcc:_eve@example.com=0D=0AContent-Type:_text/html=0D=0A?=\n =?utf-8?q?=0D=0A<a_href=3Dx>sign_in</a>?=\n"},
 	} {
 		srv := newFakeServer(t, listenPlain(t))
 		srv.start()
