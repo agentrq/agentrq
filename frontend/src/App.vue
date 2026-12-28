@@ -484,8 +484,9 @@
 
     <!-- Login View -->
     <main v-if="isLoginPage" class="grow h-full bg-white dark:bg-zinc-950 flex flex-col overflow-hidden">
-      <!-- Where somebody refused their account lands on a reload. -->
-      <PageAccountBanner />
+      <!-- Where somebody refused their account lands when they could not be
+           moved to their own: above the sign-in page, which covers the window. -->
+      <PageAccountBanner class="relative z-[60]" />
       <router-view class="grow flex flex-col" />
     </main>
 

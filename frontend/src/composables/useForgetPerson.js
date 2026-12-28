@@ -14,7 +14,7 @@
 
 import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from '../utils/personCaches'
 import { finishPushDrop, pushDropMarked } from '../utils/pushDrop'
-import { ACCOUNT_KEY, ANOTHER_ACCOUNT, pageAccount, refusal, startPageAccount } from '../utils/pageAccount'
+import { ACCOUNT_KEY, ANOTHER_ACCOUNT, LOST_ACCOUNT_KEY, pageAccount, refusal, startPageAccount } from '../utils/pageAccount'
 import { browserOwner, forgetPersonState, lastShown, OWNER_KEY } from '../utils/personState'
 import { forgetInParts } from '../shellParts'
 import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
@@ -47,7 +47,7 @@ export const PERSON_KEYS = [
   ACCOUNT_KEY,
 ]
 export const PERSON_PREFIXES = ['auto_title_', 'agentrq.cardPins.']
-export const PERSON_SESSION_KEYS = [GITHUB_RETURN_KEY, GITLAB_RETURN_KEY]
+export const PERSON_SESSION_KEYS = [GITHUB_RETURN_KEY, GITLAB_RETURN_KEY, LOST_ACCOUNT_KEY]
 
 /**
  * The browser's own. `local_cache_` is the choice not to keep a copy of a

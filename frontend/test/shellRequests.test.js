@@ -513,11 +513,13 @@ describe('a browser that was somebody else\'s', () => {
 })
 
 
-// Refused their account, they land here on a reload: the way back to their own
-// is on this page too.
+// Refused their account, they are moved to their own on a reload
+// (lostAccount.test.js). Where that fails they land here, offered it.
 describe('somebody refused the account they worked on', () => {
-  it('is told on the login page, and offered their own', async () => {
+  it('is told on the login page where they cannot be moved', async () => {
     server.override['auth/user'] = () => Promise.resolve(new Response('{}', { status: 403, headers: { 'X-AgentRQ-Refusal': 'account_not_allowed' } }))
+    server.override['POST auth/refresh/account'] = () => Promise.resolve(json(503, {}))
+    server.override['POST auth/refresh'] = () => Promise.resolve(json(503, {}))
     await open('/')
 
     expect(router.currentRoute.value.path).toBe('/login')
