@@ -33,7 +33,7 @@ for (const [hand, { use, touch }] of Object.entries(screens)) {
       await finishOngoingTasks(page, workspace.id)
       const token = await workspaceToken(page, workspace.id)
       const session = await openSession(origin, token)
-      const stream = await openStream(origin, token, session)
+      const stream = await openStream(origin, token, session, { live: true })
       expect(await stream.next(5_000), 'the agent, connected').toBe(': ok')
 
       // Alike but for one letter, so each card's Allow stands where the last did.
@@ -114,7 +114,7 @@ test('the keyboard follows the same rule, on the page of a task', async ({ page,
   await finishOngoingTasks(page, workspace.id)
   const token = await workspaceToken(page, workspace.id)
   const session = await openSession(origin, token)
-  const stream = await openStream(origin, token, session)
+  const stream = await openStream(origin, token, session, { live: true })
   expect(await stream.next(5_000), 'the agent, connected').toBe(': ok')
   const task = await createTask(page, workspace.id, unique('two cards in one thread'), 'ongoing')
   for (const n of [1, 2]) {

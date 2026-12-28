@@ -60,9 +60,11 @@ export async function openSession(origin, token, version = '2025-06-18') {
 
 /**
  * Opens the session's push stream and resolves once its headers are in, to
- * the status and a function reading the next SSE data line within ms.
+ * the status and a function reading the next SSE data line within ms. With
+ * `live` the server's pings are answered as they come, as an agent's client
+ * does: the server drops the stream of one that leaves a ping for 3 s.
  */
-export async function openStream(origin, token, session) {
+export async function openStream(origin, token, session, { live = false } = {}) {
   const controller = new AbortController()
   const res = await fetch(`${origin}/mcp/workspace`, {
     headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}`, 'Mcp-Session-Id': session },
@@ -70,21 +72,40 @@ export async function openStream(origin, token, session) {
   })
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
-  let buffer = ''
+  const lines = []
+  let ended = false
+  let wake = () => {}
+  // Read all the time, or a ping waits for the next call to next.
+  const read = async () => {
+    let rest = ''
+    for (;;) {
+      const chunk = await reader.read().catch(() => ({ done: true }))
+      if (chunk.done) break
+      const whole = (rest + decoder.decode(chunk.value, { stream: true })).split('\n')
+      rest = whole.pop()
+      for (const line of whole) {
+        if (!line.startsWith('data: ') && !line.startsWith(': ')) continue
+        const message = live && line.startsWith('data: ') ? JSON.parse(line.slice(6)) : null
+        if (message?.method !== 'ping') lines.push(line)
+        else mcpPost(origin, token, { jsonrpc: '2.0', id: message.id, result: {} }, { session }).catch(() => {})
+      }
+      wake()
+    }
+    ended = true
+    wake()
+  }
+  read()
   const next = async (ms) => {
     const deadline = Date.now() + ms
-    for (;;) {
-      const line = buffer.split('\n').find((l) => l.startsWith('data: ') || l.startsWith(': '))
-      if (line) {
-        buffer = buffer.slice(buffer.indexOf(line) + line.length + 1)
-        return line
-      }
-      const left = deadline - Date.now()
-      if (left <= 0) return null
-      const read = await Promise.race([reader.read(), new Promise((r) => setTimeout(() => r(null), left))])
-      if (!read || read.done) return null
-      buffer += decoder.decode(read.value, { stream: true })
+    while (!lines.length && !ended && Date.now() < deadline) {
+      let timer
+      await new Promise((resolve) => {
+        wake = resolve
+        timer = setTimeout(resolve, deadline - Date.now())
+      })
+      clearTimeout(timer)
     }
+    return lines.shift() ?? null
   }
   return { status: res.status, next, close: () => controller.abort() }
 }
@@ -125,8 +146,7 @@ export async function restartBackend(env = {}) {
 export async function nextPush(origin, token, session, stream, ms) {
   const deadline = Date.now() + ms
   for (;;) {
-    // All the time left at once: a chunk that comes after next gave up is lost.
-    const line = await stream.next(deadline - Date.now()).catch(() => null)
+    const line = await stream.next(deadline - Date.now())
     if (!line) return null
     if (!line.startsWith('data: ')) continue
     const m = JSON.parse(line.slice(6))

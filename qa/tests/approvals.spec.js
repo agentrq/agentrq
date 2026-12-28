@@ -14,7 +14,7 @@ test('every Allow stands beside what will run, and one too long has a way to the
   const task = await createTask(page, workspace.id, unique('an approval'), 'ongoing')
   const token = await workspaceToken(page, workspace.id)
   const session = await openSession(origin, token)
-  const stream = await openStream(origin, token, session)
+  const stream = await openStream(origin, token, session, { live: true })
   expect(await stream.next(5_000), 'the agent, connected').toBe(': ok')
   const asks = (request_id, tool_name, description, input) => mcpPost(origin, token, {
     jsonrpc: '2.0', method: 'notifications/claude/channel/permission_request',
@@ -96,7 +96,7 @@ test('a message written after an approval or a question leaves it waiting', asyn
   const question = await createTask(page, workspace.id, unique('a question, then a word'), 'ongoing')
   const token = await workspaceToken(page, workspace.id)
   const session = await openSession(origin, token)
-  const stream = await openStream(origin, token, session)
+  const stream = await openStream(origin, token, session, { live: true })
   expect(await stream.next(5_000), 'the agent, connected').toBe(': ok')
   await mcpPost(origin, token, {
     jsonrpc: '2.0', method: 'notifications/claude/channel/permission_request',
