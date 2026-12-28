@@ -471,6 +471,7 @@ func TestHandOver(t *testing.T) {
 	t.Run("not yet", func(t *testing.T) {
 		for name, set := range map[string]func(*waitingRig, *fakeLink){
 			"a task not started": func(r *waitingRig, _ *fakeLink) { r.rows.set(func() { r.rows.tasks[0].Status = "notstarted" }) },
+			"a paused task":      func(r *waitingRig, _ *fakeLink) { r.rows.set(func() { r.rows.tasks[0].Status = "paused" }) },
 			"a cut turn is to be carried on": func(r *waitingRig, _ *fakeLink) {
 				r.ps.SetAgentSessions(&fakeSessions{cut: cutTasks(waitedTask)})
 				r.ps.agentIdentitiesMu.Lock()

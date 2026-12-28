@@ -340,11 +340,17 @@ type Repository interface {
 	ConsumeEnrolmentCode(ctx context.Context, id, machineID int64, at time.Time) (bool, error)
 	CreateMachine(ctx context.Context, m model.Machine) (model.Machine, error)
 	GetMachineByTokenHash(ctx context.Context, tokenHash string) (model.Machine, error)
+	EndMachineRenewal(ctx context.Context, id int64) error
+	SetNextMachineToken(ctx context.Context, id int64, tokenHash string, number int64) (bool, error)
+	PromoteMachineToken(ctx context.Context, id int64, tokenHash string) error
+	RecordMachineConnection(ctx context.Context, id int64, from, instanceID string, heardSince, confirmedSince time.Time) error
+	RecordMachineContested(ctx context.Context, id int64, at time.Time) error
+	ConfirmMachine(ctx context.Context, id, userID int64, from string, number int64, confirmedSince time.Time) (bool, error)
 	GetMachine(ctx context.Context, id, userID int64) (model.Machine, error)
 	ListMachines(ctx context.Context, userID int64) ([]model.Machine, error)
 	UpdateMachine(ctx context.Context, m model.Machine, columns ...string) (model.Machine, error)
 	DeleteMachine(ctx context.Context, id, userID int64) error
-	TouchMachine(ctx context.Context, id int64, at time.Time, instanceID string) error
+	TouchMachine(ctx context.Context, id int64, at, heardSince time.Time, instanceID string) error
 	ReleaseMachine(ctx context.Context, id int64, instanceID string) error
 	CreateSession(ctx context.Context, s model.Session, again bool) (model.Session, error)
 	MarkSessionRestarting(ctx context.Context, id, userID int64, holder string, stopAsked bool, now, until time.Time) (bool, error)
@@ -437,7 +443,7 @@ type Repository interface {
 	EmptyAccount(ctx context.Context, userID int64, at time.Time, stillDue AccountCheck) (model.DeletedAccount, error)
 	CountAccountData(ctx context.Context, userID int64) (map[string]int64, error)
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
-	RaiseAgentTokenNumber(ctx context.Context, userID int64) (int64, error)
+	RaiseAgentTokenNumber(ctx context.Context, userID int64, heardSince, calmSince time.Time, ask []int64) (int64, error)
 	AgentTokenNumber(ctx context.Context, userID int64) (int64, error)
 	ListAgentTokenNumbers(ctx context.Context) (map[int64]int64, error)
 	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
@@ -449,7 +455,7 @@ type Repository interface {
 	// The tasks PauseTasksOf paused, until StartPausedTasks starts them again.
 	ListPausedTasks(ctx context.Context, accountID int64, limit int) ([]model.Task, error)
 	CountPausedTasks(ctx context.Context, accountID int64) (int64, error)
-	StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, due func(cronSchedule string, dueAt int64) int64) ([]model.Task, error)
+	StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64) (string, int64)) ([]model.Task, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)
 	SystemStartOneTimeTask(ctx context.Context, t, read model.Task) (bool, error)
@@ -1955,12 +1961,10 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 			}
 		}
 		var by people
+		var moved bool
 		if resume || restart || changesTask(selected) {
-			accountID, err := accountOf(tx, t)
-			if err != nil {
-				return err
-			}
-			if by, err = peopleBehind(tx, accountID); err != nil {
+			var err error
+			if by, moved, err = theirsStill(tx, t, selected); err != nil {
 				return err
 			}
 		}
@@ -1993,8 +1997,11 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 		if prev.Status == pausedStatus && t.Status != pausedStatus && slices.Contains(write, "Status") {
 			return ErrTaskPaused
 		}
-		if by.changed != 0 {
-			t.ChangedForUserID, write = by.changed, append(slices.Clone(write), "ChangedForUserID")
+		// A message that moves nothing changes nothing.
+		if by != (people{}) && changesTask(write) {
+			if by.changed != 0 && !moved {
+				t.ChangedForUserID, write = by.changed, append(slices.Clone(write), "ChangedForUserID")
+			}
 			next := prev
 			if slices.Contains(write, "Status") {
 				next.Status = t.Status
@@ -3824,7 +3831,15 @@ func (r *repository) SystemDeleteOrphanedEventRouting(ctx context.Context) (int6
 // ── EventTriggers ──────────────────────────────────────────────────────────────
 
 func (r *repository) CreateEventTrigger(ctx context.Context, t model.EventTrigger) (model.EventTrigger, error) {
-	if err := r.conn(ctx).Create(&t).Error; err != nil {
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		by, err := peopleBehind(tx, t.UserID)
+		if err != nil {
+			return err
+		}
+		t.MadeForUserID, t.ChangedForUserID = by.created, by.changed
+		return tx.Create(&t).Error
+	})
+	if err != nil {
 		return model.EventTrigger{}, err
 	}
 	return t, nil
@@ -3879,8 +3894,12 @@ func (r *repository) SystemListEventTriggersByEventID(ctx context.Context, event
 func (r *repository) UpdateEventTrigger(ctx context.Context, id int64, userID int64, t model.EventTrigger, columns ...string) (model.EventTrigger, error) {
 	var out model.EventTrigger
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		by, err := peopleBehind(tx, userID)
+		if err != nil {
+			return err
+		}
 		var now model.EventTrigger
-		err := owned(id, userID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&now).Error
+		err = owned(id, userID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&now).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrNotFound
 		}
@@ -3890,6 +3909,9 @@ func (r *repository) UpdateEventTrigger(ctx context.Context, id int64, userID in
 		if slices.Contains(columns, "WorkspaceID") &&
 			(now.WorkspaceID != t.WorkspaceID || now.TargetKind != t.TargetKind || now.TargetID != t.TargetID) {
 			columns = append(slices.Clone(columns), "Assignee", "CronSchedule", "AllowAllCommands")
+		}
+		if by.changed != 0 {
+			t.ChangedForUserID, columns = by.changed, append(slices.Clone(columns), "ChangedForUserID")
 		}
 		out, err = updateRowIn(tx, t, owned(id, userID), eventTriggerColumns, columns)
 		return err
@@ -3992,6 +4014,11 @@ func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowSte
 		if err := check(steps); err != nil {
 			return err
 		}
+		by, err := peopleBehind(tx, s.UserID)
+		if err != nil {
+			return err
+		}
+		s.MadeForUserID, s.ChangedForUserID = by.created, by.changed
 		return tx.Create(&s).Error
 	})
 	if err != nil {
@@ -4024,6 +4051,13 @@ func (r *repository) UpdateWorkflowStep(ctx context.Context, s model.WorkflowSte
 		columns, err := columnsOver(now, slices.Delete(others, at, at+1))
 		if err != nil {
 			return err
+		}
+		by, err := peopleBehind(tx, s.UserID)
+		if err != nil {
+			return err
+		}
+		if by.changed != 0 {
+			s.ChangedForUserID, columns = by.changed, append(slices.Clone(columns), "ChangedForUserID")
 		}
 		out, err = updateRowIn(tx, s, owned(s.ID, s.UserID), workflowStepColumns, columns)
 		return err
@@ -4072,6 +4106,19 @@ func (r *repository) ListTasksByWorkflowID(ctx context.Context, workflowID int64
 	return tasks, err
 }
 
+// nameStep says whose work the step s is, which replaces those that were: the
+// same one's as before when it is unchanged, else by's.
+func nameStep(s *model.WorkflowStep, were []model.WorkflowStep, by people) {
+	s.MadeForUserID, s.ChangedForUserID = by.created, by.changed
+	same := func(o model.WorkflowStep) bool {
+		return o.EventID == s.EventID && o.WorkspaceID == s.WorkspaceID && o.EmitEventID == s.EmitEventID &&
+			o.Title == s.Title && o.Body == s.Body && o.Assignee == s.Assignee && o.AllowAllCommands == s.AllowAllCommands
+	}
+	if i := slices.IndexFunc(were, same); i >= 0 {
+		s.MadeForUserID, s.ChangedForUserID = were[i].MadeForUserID, were[i].ChangedForUserID
+	}
+}
+
 // ReplaceWorkflow swaps a workflow's name, start event and whole edge set in
 // one transaction. check, when given, sees the workflow and its steps as they
 // stand, held until the write, and refuses it with an error.
@@ -4089,15 +4136,22 @@ func (r *repository) ReplaceWorkflow(ctx context.Context, w model.Workflow, step
 			return err
 		}
 		ofIt := func(db *gorm.DB) *gorm.DB { return db.Where("workflow_id = ? AND user_id = ?", w.ID, w.UserID) }
+		var was []model.WorkflowStep
+		// Held too: a step is deleted without holding the workflow.
+		if err := ofIt(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Find(&was).Error; err != nil {
+			return err
+		}
 		if check != nil {
-			var was []model.WorkflowStep
-			// Held too: a step is deleted without holding the workflow.
-			if err := ofIt(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Find(&was).Error; err != nil {
-				return err
-			}
 			if err := check(now, was); err != nil {
 				return err
 			}
+		}
+		by, err := peopleBehind(tx, w.UserID)
+		if err != nil {
+			return err
+		}
+		for i := range steps {
+			nameStep(&steps[i], was, by)
 		}
 		if err := ofIt(tx).Delete(&model.WorkflowStep{}).Error; err != nil {
 			return err

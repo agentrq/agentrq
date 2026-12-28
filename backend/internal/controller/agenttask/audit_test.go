@@ -96,7 +96,7 @@ func TestTheAgentsTaskNamesItsAllowAll(t *testing.T) {
 	e := newEnv(t, model.Workspace{ID: memParent})
 	ctx := context.Background()
 	e.repo.EXPECT().SystemGetWorkspace(ctx, memParent).Return(model.Workspace{ID: memParent, AllowAllCommands: true}, nil)
-	e.repo.EXPECT().CreateTask(entity.WithAgentWorkspace(ctx, memParent), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
+	e.repo.EXPECT().CreateTask(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
 		m.ID = 101
 		return m, nil
 	})

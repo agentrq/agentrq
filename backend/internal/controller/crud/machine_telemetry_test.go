@@ -53,6 +53,8 @@ func newMachineTelemetryEnv(t *testing.T) *machineTelemetryEnv {
 			return &pubsub.PublishResponse{}, nil
 		}).AnyTimes()
 
+	repo.EXPECT().AgentTokenNumber(gomock.Any(), gomock.Any()).Return(int64(0), nil).AnyTimes()
+
 	return &machineTelemetryEnv{
 		controller: New(Params{IDGen: idgen, Repository: repo, PubSub: psSvc}),
 		repo:       repo,

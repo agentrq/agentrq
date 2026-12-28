@@ -35,7 +35,7 @@ func pauseDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
 	})
 }
 
-func dueAsBefore(_ string, dueAt int64) int64 { return dueAt }
+func dueAsBefore(spec string, dueAt int64) (string, int64) { return spec, dueAt }
 
 func statuses(t *testing.T, db *gorm.DB) map[int64]string {
 	t.Helper()
@@ -186,6 +186,9 @@ func TestATaskNamesWhoMadeAndWhoChangedItLast(t *testing.T) {
 		agent := attribution.WithWorkspace(t.Context(), 10)
 		create(agent, 4, "cron")
 		check("made by an agent at work", 4, [2]int64{pauseLeaver, pauseLeaver})
+		mustCreate(t, db, &model.Task{ID: 30, UserID: pauseAccount, WorkspaceID: 12, Assignee: "agent", Status: "ongoing", CreatedByUserID: pauseLeaver})
+		create(attribution.WithWorkspace(t.Context(), 12), 31, "cron")
+		check("made by an agent on a task that names only its creator", 31, [2]int64{pauseLeaver, 0})
 		if _, err := r.UpdateTask(agent, model.Task{ID: 2, Title: "new"}, "Title"); err != nil {
 			t.Fatal(err)
 		}
@@ -225,7 +228,7 @@ func TestAPausedTaskGoesOnOnlyWhenStartedAgain(t *testing.T) {
 			t.Errorf("listed %d, %v, want 2", len(listed), err)
 		}
 
-		started, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3, 4, 5}, dbT0, func(spec string, dueAt int64) int64 { return dueAt + int64(len(spec)) })
+		started, err := r.StartPausedTasks(ctx, pauseAccount, pauseStays, []int64{1, 2, 3, 4, 5}, dbT0, func(spec string, dueAt int64) (string, int64) { return spec, dueAt + int64(len(spec)) })
 		if err != nil || len(started) != 3 {
 			t.Fatalf("started %d, %v, want 3", len(started), err)
 		}
@@ -344,6 +347,13 @@ func TestATaskSavedWhileItsPersonLeavesIsPaused(t *testing.T) {
 					t.Fatalf("round %d: task %d is %s", round, id, status)
 				}
 			}
+			// Somebody who is gone starts nothing, not even what waits.
+			if _, err := r.StartPausedTasks(t.Context(), pauseAccount, pauseLeaver, []int64{1000}, dbT0, dueAsBefore); !errors.Is(err, ErrTaskPaused) {
+				t.Fatalf("somebody gone starts it: %v", err)
+			}
+			if err := MemberAdded(db, pauseAccount, pauseLeaver); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := r.StartPausedTasks(t.Context(), pauseAccount, pauseLeaver, []int64{1000}, dbT0, dueAsBefore); err != nil {
 				t.Fatal(err)
 			}
@@ -438,6 +448,58 @@ func TestDeletingAnAccountPausesWhatItLeftInOthers(t *testing.T) {
 	})
 }
 
+// A deletion that cannot pause, or cannot clear who left, deletes nothing.
+func TestADeletionThatCannotPauseDeletesNothing(t *testing.T) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		mustCreate(t, db, &model.User{ID: pauseLeaver, Email: "l@example.com"},
+			&model.Task{ID: 1, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "cron", MadeForUserID: pauseLeaver},
+			&model.AccountLeaver{UserID: pauseStays, MemberUserID: pauseLeaver, LeftAt: dbT0})
+		boom := errors.New("boom")
+		cb := db.Callback()
+		// The leavers' rows are written as it pauses. They are cleared after,
+		// the account's own first, and then the person's in others.
+		fail := func(tx *gorm.DB) {
+			if tx.Statement.Table == "account_leavers" {
+				_ = tx.AddError(boom)
+			}
+		}
+		clears := 0
+		failSecond := func(tx *gorm.DB) {
+			if tx.Statement.Table == "account_leavers" {
+				if clears++; clears == 2 {
+					_ = tx.AddError(boom)
+				}
+			}
+		}
+		if err := errors.Join(cb.Create().Before("gorm:create").Register("fail", fail), cb.Delete().Before("gorm:delete").Register("fail", failSecond)); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.DeleteAccount(t.Context(), pauseLeaver, dbT0); !errors.Is(err, boom) {
+			t.Errorf("deleted, though nothing could be paused: %v", err)
+		}
+		if gone, err := r.AccountDeleted(t.Context(), pauseLeaver); gone || err != nil || statuses(t, db)[1] != "cron" {
+			t.Errorf("half deleted: %v, %v, %v", gone, err, statuses(t, db))
+		}
+		if err := errors.Join(cb.Create().Remove("fail"), r.DeleteAccount(t.Context(), pauseLeaver, dbT0)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.ClearDeletedAccount(t.Context(), pauseLeaver, dbT0); !errors.Is(err, boom) {
+			t.Errorf("cleared, though who left could not be: %v", err)
+		}
+		if err := cb.Delete().Remove("fail"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.ClearDeletedAccount(t.Context(), pauseLeaver, dbT0); err != nil {
+			t.Fatal(err)
+		}
+		var left int64
+		if err := db.Model(&model.AccountLeaver{}).Count(&left).Error; err != nil || left != 0 {
+			t.Errorf("%d leavers left, %v", left, err)
+		}
+	})
+}
+
 // Each statement of the pausing, failed in turn, leaves nothing half done.
 func TestAFailureWhilePausingChangesNothing(t *testing.T) {
 	pauseDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
@@ -445,6 +507,12 @@ func TestAFailureWhilePausingChangesNothing(t *testing.T) {
 			&model.Task{ID: 2, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "notstarted", MadeForUserID: pauseLeaver},
 			&model.Task{ID: 3, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "paused"},
 			&model.Task{ID: 4, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "ongoing", MadeForUserID: pauseLeaver})
+		if err := db.AutoMigrate(&model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}); err != nil {
+			t.Fatal(err)
+		}
+		mustCreate(t, db, &model.EventTrigger{ID: 1, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "t"},
+			&model.Workflow{ID: 3, UserID: pauseAccount, Name: "w"}, &model.Workflow{ID: 5, UserID: pauseAccount, Name: "x"},
+			&model.WorkflowStep{ID: 4, WorkflowID: 3, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "s"})
 		before := statuses(t, db)
 		boom := errors.New("boom")
 		agent := attribution.WithWorkspace(t.Context(), 10)
@@ -468,6 +536,27 @@ func TestAFailureWhilePausingChangesNothing(t *testing.T) {
 			},
 			"changing": func() error {
 				_, err := r.UpdateTask(agent, model.Task{ID: 1, Title: "new"}, "Title")
+				return err
+			},
+			"a new trigger": func() error {
+				_, err := r.CreateEventTrigger(agent, model.EventTrigger{ID: 9, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "t"})
+				return err
+			},
+			"a changed trigger": func() error {
+				_, err := r.UpdateEventTrigger(agent, 1, pauseAccount, model.EventTrigger{Title: "u"}, "Title")
+				return err
+			},
+			"a new step": func() error {
+				_, err := r.CreateWorkflowStep(agent, model.WorkflowStep{ID: 9, WorkflowID: 3, UserID: pauseAccount, EventID: 2, WorkspaceID: 11, Title: "s"}, func([]model.WorkflowStep) error { return nil })
+				return err
+			},
+			"a changed step": func() error {
+				_, err := r.UpdateWorkflowStep(agent, model.WorkflowStep{ID: 4, WorkflowID: 3, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "u"},
+					func(model.WorkflowStep, []model.WorkflowStep) ([]string, error) { return []string{"Title"}, nil })
+				return err
+			},
+			"a replaced workflow": func() error {
+				_, err := r.ReplaceWorkflow(agent, model.Workflow{ID: 5, UserID: pauseAccount, Name: "x"}, []model.WorkflowStep{{ID: 8, WorkflowID: 5, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "s"}}, nil)
 				return err
 			},
 		} {
@@ -520,6 +609,154 @@ func TestAFailureWhilePausingChangesNothing(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+		}
+	})
+}
+
+// With several agents at work in a workspace, what one makes is work of the
+// people whose task that one is on.
+func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
+	pauseDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		add := func(id, agent, person int64, status string) {
+			mustCreate(t, db, &model.Task{ID: id, UpdatedAt: dbT0.Add(time.Duration(id) * time.Hour), UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: status, AgentID: agent, MadeForUserID: person, ChangedForUserID: person})
+		}
+		add(1, 7, pauseStays, "ongoing")
+		add(2, 8, pauseLeaver, "ongoing")
+		add(3, 9, pauseStays, "completed")
+		add(4, 0, pauseLeaver, "completed")
+		id := int64(100)
+		for name, c := range map[string]struct {
+			at   attribution.At
+			want int64
+		}{
+			"the task its session is on":       {attribution.At{WorkspaceID: 10, TaskID: 1}, pauseStays},
+			"one it has finished":              {attribution.At{WorkspaceID: 10, TaskID: 4}, pauseLeaver},
+			"its own, by its agent":            {attribution.At{WorkspaceID: 10, AgentID: 7}, pauseStays},
+			"its own that it finished":         {attribution.At{WorkspaceID: 10, AgentID: 9}, pauseStays},
+			"the workspace's, for want of one": {attribution.At{WorkspaceID: 10}, pauseLeaver},
+			"a task of another workspace":      {attribution.At{WorkspaceID: 11, TaskID: 1}, 0},
+			"no agent at all":                  {attribution.At{}, 0},
+		} {
+			id++
+			made, err := r.CreateTask(attribution.WithAt(t.Context(), c.at), model.Task{ID: id, CreatedAt: dbT0.Add(time.Duration(id) * time.Second), UserID: pauseAccount, WorkspaceID: 12, Assignee: "agent", Status: "notstarted"})
+			if err != nil || made.MadeForUserID != c.want || made.ChangedForUserID != c.want {
+				t.Errorf("%s: work of %d and %d, %v, want %d", name, made.MadeForUserID, made.ChangedForUserID, err, c.want)
+			}
+		}
+	})
+}
+
+// Writing in a task, or an agent moving it along, does not make it anybody
+// else's; answering what it waits for does.
+func TestATaskOnlyMovedAlongStaysTheirs(t *testing.T) {
+	pauseDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		mustCreate(t, db,
+			&model.Task{ID: 1, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "ongoing", MadeForUserID: pauseStays, ChangedForUserID: pauseStays},
+			&model.Task{ID: 2, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "blocked", MadeForUserID: pauseStays, ChangedForUserID: pauseStays},
+			&model.Task{ID: 3, UpdatedAt: dbT0.Add(time.Hour), UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "ongoing", MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver})
+		changed := func(id int64) int64 {
+			t.Helper()
+			var task model.Task
+			if err := db.First(&task, id).Error; err != nil {
+				t.Fatal(err)
+			}
+			return task.ChangedForUserID
+		}
+		theirs, agent := attribution.WithPerson(t.Context(), pauseLeaver), attribution.WithWorkspace(t.Context(), 10)
+		for _, c := range []struct {
+			what   string
+			ctx    context.Context
+			task   model.Task
+			column string
+			want   int64
+		}{
+			{"a message on a running task", theirs, model.Task{ID: 1}, ResumeIfBlocked, pauseStays},
+			{"an agent's own move", agent, model.Task{ID: 1, Status: "blocked"}, "Status", pauseStays},
+			{"an answer to a blocked task", theirs, model.Task{ID: 2}, ResumeIfBlocked, pauseLeaver},
+		} {
+			if _, err := r.UpdateTask(c.ctx, c.task, c.column); err != nil {
+				t.Fatalf("%s: %v", c.what, err)
+			}
+			if got := changed(c.task.ID); got != c.want {
+				t.Errorf("%s: changed for %d, want %d", c.what, got, c.want)
+			}
+		}
+		// An agent gives a running task of somebody gone back: it waits.
+		if err := db.Transaction(func(tx *gorm.DB) error { _, err := PauseTasksOf(tx, pauseAccount, pauseLeaver, dbT0); return err }); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.UpdateTask(agent, model.Task{ID: 3, Status: "notstarted"}, "Status"); err != nil || got.Status != "paused" {
+			t.Errorf("given back it is %s, %v, want paused", got.Status, err)
+		}
+	})
+}
+
+func TestATaskFromAPanoDocIsPausedToo(t *testing.T) {
+	pauseDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if err := db.AutoMigrate(&model.PanoDoc{}, &model.PanoDocTask{}); err != nil {
+			t.Fatal(err)
+		}
+		mustCreate(t, db, &model.PanoDoc{ID: 5, UserID: pauseAccount, Title: "Plan", ExpiresAt: dbT0.Add(time.Hour)}, &model.AccountLeaver{UserID: pauseAccount, MemberUserID: pauseLeaver, LeftAt: dbT0})
+		got, err := r.CreateTaskLinkingPanoDoc(attribution.WithPerson(t.Context(), pauseLeaver),
+			model.Task{ID: 1, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "cron", CronSchedule: "0 9 * * *"}, model.PanoDocTask{DocID: 5, TaskID: 1, UserID: pauseAccount}, dbT0)
+		if err != nil || got.Status != "paused" || got.MadeForUserID != pauseLeaver {
+			t.Errorf("it is %s and %d's, %v", got.Status, got.MadeForUserID, err)
+		}
+	})
+}
+
+// A trigger and a workflow's step name their people as a task does, and what an
+// event makes of one is theirs.
+func TestATriggerAndAStepNameTheirPeople(t *testing.T) {
+	pauseDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if err := db.AutoMigrate(&model.EventTrigger{}, &model.Workflow{}, &model.WorkflowStep{}); err != nil {
+			t.Fatal(err)
+		}
+		theirs, others := attribution.WithPerson(t.Context(), pauseLeaver), attribution.WithPerson(t.Context(), pauseStays)
+		check := func(what string, made, changed, wantMade, wantChanged int64, err error) {
+			t.Helper()
+			if err != nil || made != wantMade || changed != wantChanged {
+				t.Errorf("%s: %d and %d, %v, want %d and %d", what, made, changed, err, wantMade, wantChanged)
+			}
+		}
+		trigger, err := r.CreateEventTrigger(theirs, model.EventTrigger{ID: 1, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "t"})
+		check("a new trigger", trigger.MadeForUserID, trigger.ChangedForUserID, pauseLeaver, pauseLeaver, err)
+		trigger, err = r.UpdateEventTrigger(t.Context(), 1, pauseAccount, model.EventTrigger{Title: "u"}, "Title")
+		check("one nobody known changed", trigger.MadeForUserID, trigger.ChangedForUserID, pauseLeaver, pauseLeaver, err)
+		trigger, err = r.UpdateEventTrigger(others, 1, pauseAccount, model.EventTrigger{Title: "v"}, "Title")
+		check("one another changed", trigger.MadeForUserID, trigger.ChangedForUserID, pauseLeaver, pauseStays, err)
+
+		mustCreate(t, db, &model.Workflow{ID: 3, UserID: pauseAccount, Name: "w"})
+		fine := func([]model.WorkflowStep) error { return nil }
+		step, err := r.CreateWorkflowStep(theirs, model.WorkflowStep{ID: 4, WorkflowID: 3, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "s"}, fine)
+		check("a new step", step.MadeForUserID, step.ChangedForUserID, pauseLeaver, pauseLeaver, err)
+		title := func(model.WorkflowStep, []model.WorkflowStep) ([]string, error) { return []string{"Title"}, nil }
+		step.Title = "s2"
+		step, err = r.UpdateWorkflowStep(others, step, title)
+		check("a step another changed", step.MadeForUserID, step.ChangedForUserID, pauseLeaver, pauseStays, err)
+		if _, err := r.ReplaceWorkflow(others, model.Workflow{ID: 3, UserID: pauseAccount, Name: "w"}, []model.WorkflowStep{
+			{ID: 5, WorkflowID: 3, UserID: pauseAccount, EventID: 2, WorkspaceID: 10, Title: "s2"}, {ID: 6, WorkflowID: 3, UserID: pauseAccount, EventID: 2, WorkspaceID: 11, Title: "new"},
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		steps, err := r.ListWorkflowStepsByWorkflow(t.Context(), 3, pauseAccount)
+		if err != nil || len(steps) != 2 {
+			t.Fatalf("%d steps, %v", len(steps), err)
+		}
+		for _, s := range steps {
+			want := map[int64]int64{5: pauseLeaver, 6: pauseStays}[s.ID]
+			check("a replaced step", s.MadeForUserID, s.ChangedForUserID, want, pauseStays, nil)
+		}
+
+		mustCreate(t, db, &model.AccountLeaver{UserID: pauseAccount, MemberUserID: pauseLeaver, LeftAt: dbT0})
+		if err := r.CreateTasks(t.Context(), []model.Task{
+			{ID: 20, CreatedAt: dbT0, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "notstarted", MadeForUserID: pauseLeaver},
+			{ID: 21, CreatedAt: dbT0, UserID: pauseAccount, WorkspaceID: 10, Assignee: "agent", Status: "notstarted", MadeForUserID: pauseStays},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses(t, db); got[20] != "paused" || got[21] != "notstarted" {
+			t.Errorf("of the tasks of triggers, %v", got)
 		}
 	})
 }

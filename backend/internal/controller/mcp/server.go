@@ -1864,7 +1864,7 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 		ClearContext: params.ClearContext,
 	}
 
-	created, err := ps.createTask(ctx, t)
+	created, err := ps.createTask(ps.atWork(ctx, req), t)
 	if err != nil {
 		// A task that may be stored all the same names them.
 		if !errors.As(err, &entity.MayBeStoredError{}) {

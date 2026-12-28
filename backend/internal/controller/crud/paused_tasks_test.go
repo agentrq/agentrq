@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 )
 
 func TestListPausedTasksNamesWhoMadeThem(t *testing.T) {
@@ -79,12 +80,17 @@ func TestStartPausedTasks(t *testing.T) {
 					started = append(started, model.Task{ID: id, WorkspaceID: 1, UserID: testUserID, Status: "cron"})
 				}
 				e.repo.EXPECT().StartPausedTasks(gomock.Any(), testUserID, int64(7), tc.ids, gomock.Any(), gomock.Any()).
-					DoAndReturn(func(_ context.Context, _, _ int64, _ []int64, at time.Time, due func(string, int64) int64) ([]model.Task, error) {
-						if next := due("0 9 * * *", 5); next <= at.Unix() || next > at.Add(24*time.Hour).Unix() {
-							t.Errorf("a repeating schedule is due at %d, not its next time", next)
+					DoAndReturn(func(_ context.Context, _, _ int64, _ []int64, at time.Time, again func(string, int64) (string, int64)) ([]model.Task, error) {
+						if spec, next := again("0 9 * * *", 5); spec != "0 9 * * *" || next <= at.Unix() || next > at.Add(24*time.Hour).Unix() {
+							t.Errorf("a repeating schedule goes on as %q at %d, not at its next time", spec, next)
 						}
-						if once := due("0 9 1 11 *", 5); once != 5 {
-							t.Errorf("a one-time schedule is due at %d, want when it was", once)
+						if spec, once := again("0 9 1 11 *", at.Unix()+60); spec != "0 9 1 11 *" || once != at.Unix()+60 {
+							t.Errorf("a one-time schedule still to come goes on as %q at %d", spec, once)
+						}
+						// Its time passed while it was paused: it runs in a moment.
+						spec, soon := again("0 9 1 11 *", 5)
+						if wait := time.Unix(soon, 0).Sub(at); !schedule.OneTime(spec) || schedule.DueAt(spec, at) != soon || wait <= time.Minute || wait > 2*time.Minute {
+							t.Errorf("a one-time schedule that is over goes on as %q in %s", spec, wait)
 						}
 						return started, tc.start
 					})

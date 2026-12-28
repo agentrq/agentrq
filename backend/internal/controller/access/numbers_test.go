@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -16,12 +17,14 @@ import (
 )
 
 type numberStore struct {
-	mu   sync.Mutex
-	all  map[int64]int64
-	fail error
+	mu    sync.Mutex
+	all   map[int64]int64
+	fail  error
+	asked []int64
 }
 
-func (s *numberStore) RaiseAgentTokenNumber(_ context.Context, userID int64) (int64, error) {
+func (s *numberStore) RaiseAgentTokenNumber(_ context.Context, userID int64, _, _ time.Time, ask []int64) (int64, error) {
+	s.asked = ask
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.fail != nil {
@@ -63,7 +66,7 @@ func TestNumbers(t *testing.T) {
 	if closedChan(waiting) {
 		t.Fatal("ended before anybody left")
 	}
-	if err := n.Raise(ctx, 5); err != nil || n.Of(account) != 1 || !closedChan(waiting) {
+	if err := n.Raise(ctx, 5, 7, 8); err != nil || !slices.Equal(store.asked, []int64{7, 8}) || n.Of(account) != 1 || !closedChan(waiting) {
 		t.Fatalf("raised: %v, number %d, told %v", err, n.Of(account), closedChan(waiting))
 	}
 	// Asked about an older number: ended already.
@@ -126,5 +129,52 @@ func TestNumbers(t *testing.T) {
 	}
 	if err := n.Load(ctx); err == nil {
 		t.Error("a failed read answered none")
+	}
+}
+
+// A raise made in the caller's write is learnt once it is committed, and read.
+func TestRaiseIn(t *testing.T) {
+	ctx, account := context.Background(), monoflake.ID(5).String()
+	store := &numberStore{all: map[int64]int64{}}
+	n := NewNumbers(store)
+	raise := func(heardSince, calmSince time.Time) (int64, error) {
+		if !heardSince.Before(time.Now()) || !calmSince.Before(heardSince) {
+			t.Errorf("since %v and %v", heardSince, calmSince)
+		}
+		return store.RaiseAgentTokenNumber(ctx, 5, heardSince, calmSince, nil)
+	}
+	if err := n.RaiseIn(ctx, 5, raise); err != nil || n.Of(account) != 0 {
+		t.Fatalf("%v, learnt before the commit: %d", err, n.Of(account))
+	}
+	n.Refresh(ctx)
+	if n.Of(account) != 1 {
+		t.Errorf("read %d", n.Of(account))
+	}
+	down := errors.New("down")
+	if err := n.RaiseIn(ctx, 5, func(time.Time, time.Time) (int64, error) { return 0, down }); !errors.Is(err, down) {
+		t.Errorf("%v", err)
+	}
+}
+
+// Each number learned to have gone up is told of once, before it reads as
+// raised.
+func TestOnRaise(t *testing.T) {
+	ctx, account := context.Background(), monoflake.ID(5).String()
+	store := &numberStore{all: map[int64]int64{5: 1}}
+	n := NewNumbers(store)
+	var told []int64
+	n.OnRaise = func(userID int64) { told = append(told, userID) }
+	for range 2 {
+		if err := n.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := n.Raise(ctx, 5); err != nil || n.Of(account) != 2 || !slices.Equal(told, []int64{5, 5}) {
+		t.Errorf("%v, number %d, told of %v", err, n.Of(account), told)
+	}
+	// Told of one raised in the caller's write before it is read.
+	raise := func(time.Time, time.Time) (int64, error) { return 3, nil }
+	if err := n.RaiseIn(ctx, 6, raise); err != nil || !slices.Equal(told, []int64{5, 5, 6}) {
+		t.Errorf("%v, told of %v", err, told)
 	}
 }

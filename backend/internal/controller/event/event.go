@@ -5,6 +5,7 @@
 package event
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -295,6 +296,7 @@ func (c *controller) prepareSteps(ctx context.Context, ev entity.EventPublishedP
 		task, ok, err := c.triggeredTask(audit.ContextWithClient(ctx, client), model.EventTrigger{
 			ID: step.ID, EventID: step.EventID, WorkspaceID: step.WorkspaceID, EmitEventID: step.EmitEventID,
 			Title: step.Title, Body: step.Body, Assignee: step.Assignee, AllowAllCommands: step.AllowAllCommands,
+			MadeForUserID: step.MadeForUserID, ChangedForUserID: step.ChangedForUserID,
 		}, "stepID", ev, faqText)
 		if err != nil {
 			return nil, err
@@ -371,6 +373,8 @@ func (c *controller) triggeredTask(ctx context.Context, trigger model.EventTrigg
 		ClearContext:     ws.ClearContextDefault,
 		TriggerID:        trigger.EventID,
 		EventID:          trigger.EmitEventID,
+		MadeForUserID:    trigger.MadeForUserID,
+		ChangedForUserID: trigger.ChangedForUserID,
 	}, true, nil
 }
 
@@ -387,6 +391,8 @@ func (c *controller) fireTarget(ctx context.Context, trigger model.EventTrigger,
 		zlog.Warn().Int64("triggerID", trigger.ID).Msg("[event-consumer] rendered title is empty, skipping")
 		return nil
 	}
+	// A task the add-on makes for it is work of whoever changed the trigger last.
+	ctx = entity.WithAgentPerson(ctx, cmp.Or(trigger.ChangedForUserID, trigger.MadeForUserID))
 	t := addon.Trigger{ID: trigger.ID, UserID: trigger.UserID, EventID: trigger.EventID, TargetID: trigger.TargetID, Title: trigger.Title, Body: trigger.Body}
 	if err := c.targets[i].Fire(ctx, t, title, renderTemplate(trigger.Body, ev.Payload, faqText)); err != nil {
 		zlog.Info().Err(err).Int64("triggerID", trigger.ID).Str("target", trigger.TargetKind).Msg("[event-consumer] nothing made, skipping")

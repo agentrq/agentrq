@@ -30,6 +30,7 @@ import (
 	"github.com/agentrq/agentrq/daemon/internal/metrics"
 	"github.com/agentrq/agentrq/daemon/internal/proxy"
 	"github.com/agentrq/agentrq/daemon/internal/pty"
+	"github.com/agentrq/agentrq/daemon/internal/secret"
 	"github.com/agentrq/agentrq/daemon/internal/supervisor"
 	"github.com/agentrq/agentrq/daemon/internal/update"
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -374,6 +375,7 @@ func cmdServe(ctx context.Context, args []string) error {
 			Token:     token,
 			Version:   version,
 		}, &dialer{proxy: via}, sup, log.With("profile", p.ID))
+		l.KeepToken = func(token string) error { return replaceToken(st.tokens, p.ID, l.Identity.Token, token) }
 		l.Metrics = collector.Snapshot
 		l.Pending = pending
 		l.Restarter, l.Updater = remoteControl(st.dir, log.With("profile", p.ID), sup, *manifestURL, via)
@@ -721,4 +723,17 @@ func cmdRollback() error {
 	fmt.Printf("The version that was replaced is kept at %s.failed\n", self)
 	fmt.Println("Restart the daemon to run it.")
 	return nil
+}
+
+// replaceToken stores token for profile in place of was. Enrolled again
+// meanwhile, the stored one is that enrolment's, and stays.
+func replaceToken(tokens secret.Store, profile, was, token string) error {
+	held, err := tokens.Get(profile)
+	if err != nil {
+		return err
+	}
+	if held != was {
+		return errors.New("this profile was enrolled again; restart to use that")
+	}
+	return tokens.Set(profile, token)
 }

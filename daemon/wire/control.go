@@ -59,6 +59,9 @@ const (
 	// OpSessionLimit is the most agents the server lets this machine's
 	// account run there. An older daemon ignores it and keeps its own caps.
 	OpSessionLimit Op = "sessionLimit" // backend → daemon
+	// OpRenewToken hands the daemon a new machine token: see
+	// [CapabilityRenewToken].
+	OpRenewToken Op = "renewToken" // backend → daemon
 	// OpInterruptSession asks for Esc to be typed into a session: see
 	// [CapabilityInterrupt].
 	OpInterruptSession Op = "interruptSession" // backend → daemon
@@ -161,6 +164,10 @@ const CapabilityStopResult = "stopResult"
 // CapabilityInterrupt is a daemon that honours [OpInterruptSession].
 const CapabilityInterrupt = "interrupt"
 
+// CapabilityRenewToken is a daemon that keeps the token an [OpRenewToken]
+// carries and connects again with it.
+const CapabilityRenewToken = "renewToken"
+
 // CapabilityRestart is a daemon that honours [OpRestart], and CapabilityUpdate
 // one that can also install an [OpUpdateNow]. An older daemon ignores the op,
 // so the backend refuses to send either unless it is listed here and the
@@ -244,6 +251,11 @@ type StopResult struct {
 	SessionID uint64 `json:"sessionId"`
 	// Error is why the agent is still running; empty when it has ended.
 	Error string `json:"error,omitempty"`
+}
+
+// RenewToken is the payload of [OpRenewToken].
+type RenewToken struct {
+	Token string `json:"token"`
 }
 
 // SessionLimit is the payload of [OpSessionLimit]. 0 is no cap.

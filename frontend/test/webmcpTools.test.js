@@ -131,6 +131,7 @@ describe('parity with the interface', () => {
     // Instrumentation the app records about itself, not an action a person takes.
     recordTelemetry: 'internal telemetry, not a UI capability',
     getTerminalText: 'terminal output, shown to the person and never handed to an agent in the page',
+    confirmMachine: 'whether a held machine is theirs is for the person to say, after looking at it',
     forgetUser: 'drops the page\'s own copy of who is signed in, not an action',
     changeAccount: 'which account the whole browser works on is the person\'s to choose',
     // The JSON call every add-on's call goes through, and the error it

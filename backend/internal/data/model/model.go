@@ -247,6 +247,10 @@ type (
 		// for a workspace's trigger.
 		TargetKind string `gorm:"type:varchar(32);not null;default:'';index:idx_event_triggers_target,priority:1"`
 		TargetID   int64  `gorm:"not null;default:0;index:idx_event_triggers_target,priority:2"`
+		// MadeForUserID and ChangedForUserID are Task's: whose work the tasks
+		// it makes are.
+		MadeForUserID    int64 `gorm:"not null;default:0"`
+		ChangedForUserID int64 `gorm:"not null;default:0"`
 	}
 
 	// Workflow is a named, self-contained graph of events and workspaces
@@ -292,6 +296,10 @@ type (
 		Body             string `gorm:"type:text"`
 		Assignee         string `gorm:"type:varchar(16)"`
 		AllowAllCommands bool   `gorm:"default:false"`
+		// MadeForUserID and ChangedForUserID are Task's: whose work the tasks
+		// it makes are.
+		MadeForUserID    int64 `gorm:"not null;default:0"`
+		ChangedForUserID int64 `gorm:"not null;default:0"`
 	}
 
 	// AccountSetting is one group of an account's settings, by name, such as
@@ -706,6 +714,26 @@ type (
 		// enrolled machine. Indexed because every daemon request looks a
 		// machine up by it.
 		TokenHash string `gorm:"type:varchar(64);uniqueIndex:idx_machines_token_hash"`
+
+		// TokenNumber is the account's [AgentTokenNumber] the token was made
+		// under. Behind the account's, somebody has left since, and the
+		// machine is sent a new one: NextTokenHash until it connects with it.
+		TokenNumber     int64  `gorm:"not null;default:0"`
+		NextTokenHash   string `gorm:"type:varchar(64);index:idx_machines_next_token_hash"`
+		NextTokenNumber int64  `gorm:"not null;default:0"`
+
+		// ConnectedFrom is the address of the latest connection, and
+		// ContestedAt when one last took the machine from another.
+		ConnectedFrom string `gorm:"type:varchar(64);not null;default:''"`
+		ContestedAt   *time.Time
+		// ConfirmedAt is when the account's person last let RenewFrom in.
+		ConfirmedAt *time.Time
+
+		// RenewNumber is the account's number this machine may renew its
+		// token for, from RenewFrom alone: it was connected from there when
+		// somebody left, or the account's person confirmed it.
+		RenewNumber int64  `gorm:"not null;default:0"`
+		RenewFrom   string `gorm:"type:varchar(64);not null;default:''"`
 
 		// Enabled is the kill switch. Disabling closes the socket server-side
 		// and takes effect without the daemon's cooperation.

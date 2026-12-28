@@ -68,3 +68,24 @@ func TestWorkOf(t *testing.T) {
 		t.Errorf("what an agent writes names person %d", got)
 	}
 }
+
+func TestAt(t *testing.T) {
+	background := context.Background()
+	at := At{WorkspaceID: 3, TaskID: 4, AgentID: 5}
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		want At
+	}{
+		"no context":        {nil, At{}},
+		"no agent":          {background, At{}},
+		"a workspace alone": {WithWorkspace(background, 3), At{WorkspaceID: 3}},
+		"an agent's task":   {WithAt(WithWorkspace(background, 9), at), at},
+	} {
+		if got := AtOf(c.ctx); got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+	if ctx := WithAt(background, at); Workspace(ctx) != 0 || AgentOf(ctx) != (Agent{}) {
+		t.Error("where an agent is names who writes")
+	}
+}

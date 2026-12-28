@@ -40,10 +40,13 @@ type Dialer interface {
 // server restarted would need somebody to walk over to that machine, which is
 // the one thing this whole system exists to avoid.
 type Link struct {
-	Profile    string
-	URL        string
-	Identity   Identity
-	Dialer     Dialer
+	Profile  string
+	URL      string
+	Identity Identity
+	Dialer   Dialer
+	// KeepToken stores the token the server replaces Identity's with; nil,
+	// this daemon keeps the one it has.
+	KeepToken  func(token string) error
 	Supervisor *supervisor.Supervisor
 	Log        *slog.Logger
 
@@ -400,6 +403,8 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		go l.acpGateway(conn, c)
 	case wire.OpSessionLimit:
 		l.sessionLimit(c)
+	case wire.OpRenewToken:
+		l.renewToken(conn, c)
 	case wire.OpInterruptSession:
 		// Its own goroutine: a program that reads nothing lets the terminal
 		// fill, and the write waits.
@@ -638,7 +643,27 @@ func (l *Link) capabilities() []string {
 	if l.Updater != nil {
 		caps = append(caps, wire.CapabilityUpdate)
 	}
+	if l.KeepToken != nil {
+		caps = append(caps, wire.CapabilityRenewToken)
+	}
 	return caps
+}
+
+// renewToken keeps the token the server sent and connects again with it, which
+// ends the old one. Sessions run on.
+func (l *Link) renewToken(conn *Conn, c wire.Control) {
+	var req wire.RenewToken
+	if err := json.Unmarshal(c.Body, &req); err != nil || req.Token == "" || l.KeepToken == nil {
+		l.Log.Warn("unreadable machine token from the server")
+		return
+	}
+	if err := l.KeepToken(req.Token); err != nil {
+		l.Log.Error("could not keep the new machine token; the old one stays", "error", err)
+		return
+	}
+	l.Identity.Token = req.Token
+	l.Log.Info("the server replaced this machine's token; connecting again with it")
+	_ = conn.Close()
 }
 
 // report sends an error back, correlated with whatever provoked it.

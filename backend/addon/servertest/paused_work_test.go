@@ -10,11 +10,15 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -79,9 +83,7 @@ func TestTheWorkOfAMemberWhoLeaves(t *testing.T) {
 			}
 			leaves := func(end error) error {
 				return s.db.Transaction(func(tx *gorm.DB) error {
-					if n, err := m.host.PauseWork(tx, alice, bob); n != 3 || err != nil {
-						t.Errorf("paused %d, %v, want 3", n, err)
-					}
+					s.must(m.host.MemberRemovedIn(tx, addon.MemberLeft{AccountID: alice, PersonID: bob}))
 					return end
 				})
 			}
@@ -142,5 +144,70 @@ func TestOnlyAnAdminSeesThePausedWork(t *testing.T) {
 		if w := as(s, http.MethodPost, "/api/v1/account/paused-tasks/start", "", "application/json", `{"all":true}`); w.Code != want {
 			t.Errorf("bob starts, admin %v: %d %s, want %d", admin, w.Code, w.Body, want)
 		}
+	}
+}
+
+// What bob makes with his own MCP client, on one workspace or the whole
+// account, and what a trigger of his makes, is his: it is paused as he leaves.
+func TestAMembersOwnClientMakesTheirWork(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	one, _ := allow(t, s, "/mcp/workspace", url.Values{"workspace": {b62(api)}})
+	wide, _ := allow(t, s, "/mcp", url.Values{})
+	client := &Agent{s: s, token: one}
+	client.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "bob's own", "version": "1"}})
+	use := func(tool, action string, payload map[string]any) {
+		t.Helper()
+		if text, refused := client.Tool(tool, action, payload); refused {
+			t.Fatal(text)
+		}
+	}
+	use("task", "create", map[string]any{"title": "workspace client", "body": "b", "assignee": "agent", "cronSchedule": "0 9 1 1 *"})
+	if w := as(s, http.MethodPost, "/mcp", wide, "application/json", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"task","arguments":{"action":"create","payload":{"workspaceId":"`+b62(api)+`","title":"account client","body":"b","assignee":"agent","cronSchedule":"0 9 1 1 *"}}}}`); !strings.Contains(w.Body.String(), "account client") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+
+	made := func(path, body string) string {
+		t.Helper()
+		w := as(s, http.MethodPost, "/api/v1"+path, "", "application/json", body)
+		id := regexp.MustCompile(`"id":"([^"]+)"`).FindStringSubmatch(w.Body.String())
+		if w.Code >= 300 || id == nil {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+		return id[1]
+	}
+	event := made("/events", `{"name":"shipped"}`)
+	made("/events/"+event+"/triggers", `{"workspaceId":"`+b62(api)+`","title":"from a trigger","body":"b","assignee":"agent"}`)
+	use("workspace", "publishEvent", map[string]any{"name": "shipped", "payload": "v1"})
+
+	s.must(m.host.MemberRemoved(t.Context(), addon.MemberLeft{AccountID: alice, PersonID: bob}))
+	var rows []model.Task
+	s.must(s.db.Order("title").Find(&rows).Error)
+	if len(rows) != 3 {
+		t.Fatalf("%d tasks, want 3", len(rows))
+	}
+	for _, row := range rows {
+		if row.Status != "paused" || row.MadeForUserID != bob {
+			t.Errorf("%s is %s and %d's, want paused and bob's", row.Title, row.Status, row.MadeForUserID)
+		}
+	}
+}
+
+// Work that could not be paused fails the removal, and ends no token alone.
+func TestARemovalThatCannotPauseFails(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	s.must(s.db.Migrator().DropTable(&model.AccountLeaver{}))
+	left := addon.MemberLeft{AccountID: alice, PersonID: bob}
+	if err := m.host.MemberRemoved(t.Context(), left); err == nil {
+		t.Error("removed, though nothing could be paused")
+	}
+	if err := s.db.Transaction(func(tx *gorm.DB) error { return m.host.MemberRemovedIn(tx, left) }); err == nil {
+		t.Error("removed in a transaction, though nothing could be paused")
+	}
+	var raised int64
+	s.must(s.db.Model(&model.AgentTokenNumber{}).Where("number > 0").Count(&raised).Error)
+	if raised != 0 {
+		t.Error("the tokens ended without the removal")
 	}
 }

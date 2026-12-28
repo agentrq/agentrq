@@ -304,10 +304,9 @@ are in agentrq-pro.
   machine for up to a year. Event triggers, workflow steps and allow-all
   settings written there go on acting on the account's machines; the owner sees
   them.
-- **Whoever removes a member calls `Host.PauseWork` in the same transaction**,
-  and `Host.MemberAdded` in the one that lets somebody in. Forgotten, the first
-  leaves their schedules running, the second keeps pausing the work of somebody
-  who came back. `Authn.Admin` says who may start paused work again.
+- **Whoever lets somebody in calls `Host.MemberAdded` in the same transaction**,
+  or the work of somebody who came back keeps being paused. `Authn.Admin` says
+  who may start paused work again.
 - **A renewal writes the device cookie again only once it is 30 days old**: at
   each, one answered after a switch would put the old choice back.
 - **A renewal keeps the account** the device cookie names, and asks again; it
@@ -318,10 +317,14 @@ are in agentrq-pro.
   with `{accountId}`, `""` for one's own, which is what an add-on's menu calls.
   It is under the refresh cookie's path, so it works with the access token
   expired and the account refused.
-- **`Host.MemberRemoved` raises the account's number** (`access.Numbers`), which
+- **`Host.MemberRemoved` names the person, pauses their work and raises the
+  account's number** (`access.Numbers`), which
   refuses every launched agent's token made before and restarts the agents; a
   person's own tokens say `ByHand`. A new door for agents reads tokens through
-  `AgentClaimsUnasked`, or a copied one stays good there.
+  `AgentClaimsUnasked`, or a copied one stays good there. Where the
+  membership goes in a write of its own, call `MemberRemovedIn` in that write,
+  `AccountDeleting` included: a call after the commit is lost with a server
+  that stops between. Never from `AccountDeleted`, which runs again.
 - **A page loaded on an account no longer theirs goes to their own**
   (`useLostAccount.js`), or a reload ends on the sign-in page with nothing
   said. Only before the page has read a user: one that has keeps its banner.

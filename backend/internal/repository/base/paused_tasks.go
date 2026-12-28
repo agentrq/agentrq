@@ -5,6 +5,7 @@
 package base
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -79,8 +80,8 @@ func PauseTasksOf(tx *gorm.DB, accountID, personID int64, at time.Time) (int64, 
 	return paused, nil
 }
 
-// people are who made and who last changed what a request writes; 0 when
-// nobody is known. gone says one of them no longer works on the account.
+// people are whose work something is: who made it and who changed it last; 0
+// when nobody is known. gone says one of them no longer works on the account.
 type people struct {
 	created, changed int64
 	gone             bool
@@ -88,24 +89,45 @@ type people struct {
 
 // peopleBehind are the people behind the request tx's context carries, writing
 // in accountID: the person themselves, or those of the task the asking agent
-// is working on. Ask before holding a task: PauseTasksOf holds the person
-// first.
+// is on. Ask before holding a task: PauseTasksOf holds the person first.
 func peopleBehind(tx *gorm.DB, accountID int64) (people, error) {
 	ctx := tx.Statement.Context
-	var by people
 	if person := attribution.WorkOf(ctx); person != 0 {
-		by.created, by.changed = person, person
-	} else if workspaceID := attribution.Workspace(ctx); workspaceID != 0 {
-		var at []model.Task
-		if err := tx.Model(&model.Task{}).Select("made_for_user_id", "changed_for_user_id", "created_by_user_id").
-			Where("workspace_id = ? AND status = ? AND assignee = ?", workspaceID, "ongoing", "agent").
-			Order("updated_at DESC, id DESC").Limit(1).Find(&at).Error; err != nil {
-			return by, err
-		}
-		if len(at) > 0 {
-			by.created, by.changed = at[0].MadeFor(), at[0].ChangedForUserID
-		}
+		return withLeft(tx, accountID, people{created: person, changed: person})
 	}
+	at := attribution.AtOf(ctx)
+	if at.WorkspaceID == 0 {
+		return people{}, nil
+	}
+	row, err := agentsTask(tx, at)
+	if err != nil {
+		return people{}, err
+	}
+	return withLeft(tx, accountID, people{created: row.MadeFor(), changed: row.ChangedForUserID})
+}
+
+// agentsTask is the task an agent at at is on, or was last: the one its session
+// names, whatever became of it, else one of its own, else one its workspace has
+// under way. The zero value when there is none.
+func agentsTask(tx *gorm.DB, at attribution.At) (model.Task, error) {
+	q := tx.Select("id", "made_for_user_id", "changed_for_user_id", "created_by_user_id").Where("workspace_id = ?", at.WorkspaceID)
+	if at.TaskID != 0 {
+		q = q.Where("id = ?", at.TaskID)
+	} else {
+		q = q.Where("assignee = ? AND (status = ? OR (agent_id = ? AND agent_id <> 0 AND status IN ?))", "agent", "ongoing", at.AgentID,
+			[]string{"blocked", "completed", "rejected"}).
+			Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN agent_id = ? AND agent_id <> 0 THEN 0 ELSE 1 END, CASE WHEN status = 'ongoing' THEN 0 ELSE 1 END, updated_at DESC, id DESC", Vars: []any{at.AgentID}, WithoutParentheses: true}})
+	}
+	var rows []model.Task
+	if err := q.Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+		return model.Task{}, err
+	}
+	return rows[0], nil
+}
+
+// withLeft holds by's people and says whether one of them no longer works on
+// accountID.
+func withLeft(tx *gorm.DB, accountID int64, by people) (people, error) {
 	for _, id := range slices.Compact(slices.Sorted(slices.Values([]int64{by.created, by.changed}))) {
 		if id == 0 || id == accountID || by.gone {
 			continue
@@ -154,13 +176,15 @@ func waits(t model.Task) bool {
 	return t.Status == "cron" || t.Status == "notstarted" && t.Assignee == "agent"
 }
 
-// namePeople writes on the new task t, its row in, who made it, and pauses it
-// when they have left. A run brings its schedule's.
-func namePeople(tx *gorm.DB, t *model.Task) error {
-	if t.MadeForUserID != 0 || t.ChangedForUserID != 0 {
-		return nil
+// namePeople writes on the new task t, its row in, whose work it is, and pauses
+// it when they have left. One an event made brings its trigger's people.
+func namePeople(tx *gorm.DB, t *model.Task) (err error) {
+	by := people{created: t.MadeForUserID, changed: t.ChangedForUserID}
+	if by == (people{}) {
+		by, err = peopleBehind(tx, t.UserID)
+	} else {
+		by, err = withLeft(tx, t.UserID, by)
 	}
-	by, err := peopleBehind(tx, t.UserID)
 	if err != nil || by.created == 0 && by.changed == 0 {
 		return err
 	}
@@ -169,6 +193,23 @@ func namePeople(tx *gorm.DB, t *model.Task) error {
 		t.Status = pausedStatus
 	}
 	return tx.Model(&model.Task{ID: t.ID}).Select("MadeForUserID", "ChangedForUserID", "Status").UpdateColumns(t).Error
+}
+
+// theirsStill are the people of a write to t: whoever changes it, but for an
+// agent moving it along, which leaves it whose it was.
+func theirsStill(tx *gorm.DB, t model.Task, columns []string) (by people, moved bool, err error) {
+	var now []model.Task
+	if err := tx.Select("id", "user_id", "made_for_user_id", "changed_for_user_id", "created_by_user_id").
+		Where("id = ?", t.ID).Limit(1).Find(&now).Error; err != nil || len(now) == 0 {
+		return people{}, false, err
+	}
+	ctx := tx.Statement.Context
+	if attribution.WorkOf(ctx) == 0 && attribution.AtOf(ctx).WorkspaceID != 0 && !slices.ContainsFunc(columns, func(c string) bool { return c != "Status" && c != "UpdatedAt" }) {
+		by, err = withLeft(tx, now[0].UserID, people{created: now[0].MadeFor(), changed: now[0].ChangedForUserID})
+		return by, true, err
+	}
+	by, err = peopleBehind(tx, now[0].UserID)
+	return by, false, err
 }
 
 // MemberAdded notes in tx that personID works on accountID again. What was
@@ -213,12 +254,16 @@ func CountTasksToPause(tx *gorm.DB, accountID, personID int64) (int64, error) {
 }
 
 // StartPausedTasks starts the account's paused tasks ids again, as personID's
-// from then on, and answers those it started. due is when a schedule is due
-// from here.
-func (r *repository) StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, due func(cronSchedule string, dueAt int64) int64) ([]model.Task, error) {
+// from then on, and answers those it started. again is a schedule and when it
+// is due, given what they were. Somebody who left meanwhile starts none: it is
+// ErrTaskPaused.
+func (r *repository) StartPausedTasks(ctx context.Context, accountID, personID int64, ids []int64, at time.Time, again func(cronSchedule string, dueAt int64) (string, int64)) ([]model.Task, error) {
 	var started []model.Task
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		started = nil
+		if by, err := withLeft(tx, accountID, people{created: personID}); err != nil || by.gone {
+			return cmp.Or(err, error(ErrTaskPaused))
+		}
 		var tasks []model.Task
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id IN ? AND user_id = ? AND status = ?", ids, accountID, pausedStatus).Order("id").Find(&tasks).Error; err != nil {
@@ -228,10 +273,11 @@ func (r *repository) StartPausedTasks(ctx context.Context, accountID, personID i
 			t.Status, t.UpdatedAt = "notstarted", at
 			t.MadeForUserID, t.ChangedForUserID = personID, personID
 			if t.CronSchedule != "" {
-				t.Status, t.CronDueAt = "cron", due(t.CronSchedule, t.CronDueAt)
+				t.Status = "cron"
+				t.CronSchedule, t.CronDueAt = again(t.CronSchedule, t.CronDueAt)
 			}
 			if err := tx.Model(&model.Task{ID: t.ID}).
-				Select("Status", "UpdatedAt", "MadeForUserID", "ChangedForUserID", "CronDueAt").Updates(&t).Error; err != nil {
+				Select("Status", "UpdatedAt", "MadeForUserID", "ChangedForUserID", "CronSchedule", "CronDueAt").Updates(&t).Error; err != nil {
 				return err
 			}
 			if err := recordTaskStateTransition(tx, t, model.TaskStatePaused, model.TaskStateFromStatus(t.Status)); err != nil {
@@ -266,18 +312,4 @@ func pauseEverywhere(tx *gorm.DB, personID int64, at time.Time) error {
 		}
 	}
 	return nil
-}
-
-// accountOf is the account t is in, read when the caller named only the task;
-// 0 for a task that is not there.
-func accountOf(tx *gorm.DB, t model.Task) (int64, error) {
-	if t.UserID != 0 {
-		return t.UserID, nil
-	}
-	var ids []int64
-	err := tx.Model(&model.Task{}).Where("id = ?", t.ID).Limit(1).Pluck("user_id", &ids).Error
-	if err != nil || len(ids) == 0 {
-		return 0, err
-	}
-	return ids[0], nil
 }

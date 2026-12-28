@@ -95,7 +95,7 @@ func TestListMachines_ListsTheCallersMachines(t *testing.T) {
 	var got entity.ListMachinesRequest
 	ctrl := &mockMachineCrud{listMachines: func(_ context.Context, req entity.ListMachinesRequest) (*entity.ListMachinesResponse, error) {
 		got = req
-		return &entity.ListMachinesResponse{Machines: []entity.MachineView{{ID: "m1", Name: "laptop", Enabled: true, Online: true, Sessions: 2}}}, nil
+		return &entity.ListMachinesResponse{Machines: []entity.MachineView{{ID: "m1", Name: "laptop", Enabled: true, Online: true, Sessions: 2, ConnectedFrom: "192.0.2.7"}}}, nil
 	}}
 
 	body := textOf(t, toolResult(machineServer("", ctrl).handleListMachines(authedContext(), nil, struct{}{})))
@@ -107,6 +107,10 @@ func TestListMachines_ListsTheCallersMachines(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("body = %s, want it to carry %s", body, want)
 		}
+	}
+	// The person's network address is for their own page.
+	if strings.Contains(body, "192.0.2.7") {
+		t.Errorf("body = %s, carries the address", body)
 	}
 }
 

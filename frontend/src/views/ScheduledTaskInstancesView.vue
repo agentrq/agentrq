@@ -38,7 +38,8 @@
           <div class="flex flex-wrap items-center gap-4 text-[9px] text-gray-500 dark:text-zinc-500 font-bold uppercase tracking-wider">
             <div class="flex items-center gap-2">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-              <span data-test="schedule-next-run">{{ scheduledTask.missedAt ? '' : 'NEXT RUN: ' }}{{ getNextRunDateTime(scheduledTask.cronSchedule, scheduledTask.missedAt) }}</span>
+              <span v-if="scheduledTask.status === 'paused'" data-test="schedule-paused">Paused, as somebody left the account. An admin can start it again.</span>
+              <span v-else data-test="schedule-next-run">{{ scheduledTask.missedAt ? '' : 'NEXT RUN: ' }}{{ getNextRunDateTime(scheduledTask.cronSchedule, scheduledTask.missedAt) }}</span>
             </div>
             <div class="flex items-center gap-2">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 20l4-16m2 16l4-16" /></svg>

@@ -267,6 +267,7 @@ describe('the navigate tool\'s map of the interface', () => {
     '/',
     '/workspaces/new',
     '/tasks/pending',
+    '/tasks/paused',
     '/tasks/active/ws1/t1',
     '/tasks/scheduled/ws1/t1/instances',
     '/workspaces/ws1?filter=completed',

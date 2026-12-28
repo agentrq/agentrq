@@ -18,6 +18,7 @@ const (
 	personKey
 	answerKey
 	agentPersonKey
+	agentAtKey
 )
 
 // Agent is the registered agent behind a request: the ids of its row, of the
@@ -105,4 +106,26 @@ func WorkOf(ctx context.Context) int64 {
 		return id
 	}
 	return Person(ctx)
+}
+
+// At is where the agent that asked is at work: its workspace, the task its
+// session is on and its registered id, 0 for what is not known.
+type At struct{ WorkspaceID, TaskID, AgentID int64 }
+
+// WithAt says where the agent that asked is at work. It tells whose work its
+// writes are, and changes nothing about who they are put down to.
+func WithAt(ctx context.Context, at At) context.Context {
+	return context.WithValue(ctx, agentAtKey, at)
+}
+
+// AtOf is where the agent that asked is at work, no more than its workspace
+// when only WithWorkspace was called, or the zero value for no agent.
+func AtOf(ctx context.Context) At {
+	if ctx == nil {
+		return At{}
+	}
+	if at, ok := ctx.Value(agentAtKey).(At); ok {
+		return at
+	}
+	return At{WorkspaceID: Workspace(ctx)}
 }

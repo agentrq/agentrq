@@ -341,9 +341,11 @@ written since it was due is not made up.
   under `cron` or `notstarted` (`TaskFilter.WithPaused`), or an older app would
   lose it.
 - **Whose work a task is (`made_for_user_id`, `changed_for_user_id`) is not who
-  created it (`created_by_user_id`, empty for an agent), and comes from the context**: the person of the request, or
-  the people of the task the calling agent is on. A new door calls
-  `entity.WithPerson` or, for an agent, `entity.WithAgentPerson`, or its tasks are nobody's and never pause.
+  created it** (`created_by_user_id`, empty for an agent). It comes from the
+  context: the person of the request, or those of the task the calling agent is
+  on; a trigger or step brings its own. A new door calls `entity.WithPerson` or,
+  for an agent, `entity.WithAgentPerson` or `entity.WithAgentAt`, or its tasks
+  are nobody's and never pause.
 - **A blank title becomes `Untitled` here**, for the web form, whose browser then
   names it. Every other caller — both MCP servers, WebMCP, Slack — must refuse a
   blank title itself before calling `CreateTask`, or agents get `Untitled` tasks.

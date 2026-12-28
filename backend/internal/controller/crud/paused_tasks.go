@@ -71,7 +71,8 @@ func (c *controller) ListPausedTasks(ctx context.Context, req entity.ListPausedT
 
 // StartPausedTasks starts the tasks it is given again, or as many as one call
 // takes when it is to start all, as req.PersonID's from then on. A repeating
-// schedule goes on with its next minute: none that passed is made up for.
+// schedule goes on with its next minute, as none that passed is made up for; one
+// that was to run once, at a time now past, runs a minute from now.
 func (c *controller) StartPausedTasks(ctx context.Context, req entity.StartPausedTasksRequest) (*entity.StartPausedTasksResponse, error) {
 	accountID := monoflake.IDFromBase62(req.UserID).Int64()
 	ids := req.TaskIDs
@@ -86,11 +87,14 @@ func (c *controller) StartPausedTasks(ctx context.Context, req entity.StartPause
 		}
 	}
 	now := time.Now()
-	started, err := c.repository.StartPausedTasks(ctx, accountID, monoflake.IDFromBase62(req.PersonID).Int64(), ids, now, func(cronSchedule string, dueAt int64) int64 {
+	started, err := c.repository.StartPausedTasks(ctx, accountID, monoflake.IDFromBase62(req.PersonID).Int64(), ids, now, func(cronSchedule string, dueAt int64) (string, int64) {
 		if schedule.Repeats(cronSchedule) {
-			return schedule.DueAt(cronSchedule, now)
+			return cronSchedule, schedule.DueAt(cronSchedule, now)
 		}
-		return dueAt
+		if dueAt > now.Unix() {
+			return cronSchedule, dueAt
+		}
+		return schedule.Once(now.Add(time.Minute))
 	})
 	if err != nil {
 		return nil, err

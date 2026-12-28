@@ -134,9 +134,23 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
 		ClosedAccountsChanged: func(ctx context.Context) error { return s.closed.Changed(ctx) },
-		MemberRemoved:         func(ctx context.Context, accountID int64) error { return s.numbers.Raise(ctx, accountID) },
-		PauseWork: func(tx *gorm.DB, accountID, personID int64) (int64, error) {
-			return base.PauseTasksOf(tx, accountID, personID, time.Now())
+		MemberRemoved: func(ctx context.Context, m addon.MemberLeft) error {
+			err := s.db(ctx).Transaction(func(tx *gorm.DB) error {
+				_, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now())
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			return s.numbers.Raise(ctx, m.AccountID, m.Ask...)
+		},
+		MemberRemovedIn: func(tx *gorm.DB, m addon.MemberLeft) error {
+			if _, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now()); err != nil {
+				return err
+			}
+			return s.numbers.RaiseIn(tx.Statement.Context, m.AccountID, func(heardSince, calmSince time.Time) (int64, error) {
+				return base.RaiseAgentTokenNumberIn(tx, m.AccountID, heardSince, calmSince, m.Ask)
+			})
 		},
 		MemberAdded: base.MemberAdded,
 		CountWorkToPause: func(ctx context.Context, accountID, personID int64) (int64, error) {

@@ -2049,6 +2049,12 @@ func WithAgentPerson(ctx context.Context, personID int64) context.Context {
 	return attribution.WithAgentPerson(ctx, personID)
 }
 
+// WithAgentAt says which task the agent that asked is on, for whose work it
+// makes; 0 for a task or an agent not known.
+func WithAgentAt(ctx context.Context, workspaceID, taskID, agentID int64) context.Context {
+	return attribution.WithAt(ctx, attribution.At{WorkspaceID: workspaceID, TaskID: taskID, AgentID: agentID})
+}
+
 // GetPerson is the person WithPerson attached, or 0, also under an agent's
 // workspace.
 func GetPerson(ctx context.Context) int64 {
@@ -2922,6 +2928,32 @@ type (
 )
 
 type (
+	// MachineCredentialRequest names a connected machine, from its socket.
+	MachineCredentialRequest struct {
+		MachineID int64
+		UserID    int64
+		// From is the address it connects from, and CanKeep a daemon that can
+		// be handed a new token on this connection.
+		From    string
+		CanKeep bool
+		// TokenHash is of the token the connection came in with.
+		TokenHash string
+	}
+
+	// MachineCredentialResponse is whether the machine is held until it is
+	// confirmed, and otherwise the new token to send it, empty for none.
+	MachineCredentialResponse struct {
+		Held  bool
+		Token string
+	}
+
+	ConfirmMachineRequest struct {
+		UserID    string
+		MachineID string
+		// ConnectedFrom is the address the person was shown.
+		ConnectedFrom string
+	}
+
 	// MachineView is one machine as the control panel sees it.
 	//
 	// Online is **derived** here rather than stored, from LastSeenAt against a
@@ -2940,6 +2972,16 @@ type (
 		CreatedAt  time.Time  `json:"createdAt"`
 
 		AvailableVersion string `json:"availableVersion,omitempty"`
+		// CredentialStale is a machine whose token was made before somebody
+		// left the account, and which has not taken a new one.
+		CredentialStale bool `json:"credentialStale,omitempty"`
+		// NeedsConfirmation is one nothing is sent to until the account's
+		// person confirms it, shown where it connects from.
+		// WillNeedConfirmation is one that would, if somebody left now.
+		NeedsConfirmation    bool       `json:"needsConfirmation,omitempty"`
+		ConnectedFrom        string     `json:"connectedFrom,omitempty"`
+		ConnectedSince       *time.Time `json:"connectedSince,omitempty"`
+		WillNeedConfirmation bool       `json:"willNeedConfirmation,omitempty"`
 
 		// Sessions is how many are still running on this machine. Zero is a
 		// real answer here, unlike Metrics: a machine with no agents on it is

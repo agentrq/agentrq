@@ -229,3 +229,11 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestOnce(t *testing.T) {
+	at := time.Date(2026, 12, 31, 23, 59, 30, 0, time.FixedZone("east", 3600))
+	spec, due := Once(at)
+	if spec != "0 23 31 12 *" || !OneTime(spec) || due != DueAt(spec, at) || due != at.Truncate(time.Minute).Add(time.Minute).Unix() {
+		t.Errorf("once from %s is %q at %d", at, spec, due)
+	}
+}

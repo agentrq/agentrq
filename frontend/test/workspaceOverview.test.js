@@ -233,6 +233,14 @@ describe('a workspace card', () => {
     expect(opened).toHaveBeenCalledOnce();
   });
 
+  it('says that a paused schedule is paused, not when it runs next', async () => {
+    await mountComponent(WorkspaceOverviewCard, {
+      workspace: { id: 'a', name: 'api', agentConnected: true },
+      overview: { counts: { scheduled: 1 }, tasks: [task('1', 'paused', { cronSchedule: '0 9 * * *' })] },
+    });
+    expect(row($$('[data-test="preview-task"]')[0])).toBe('task 1 Paused');
+  });
+
   it('on a phone shows three tasks, bare numbers and no status words', async () => {
     await mountComponent(WorkspaceOverviewCard, {
       workspace: { id: 'a', name: 'api', agentConnected: true },

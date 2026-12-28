@@ -14,6 +14,7 @@
         <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Paused work</h1>
         <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
           Schedules and waiting tasks of people who left. What you start again is yours from then on.
+          A task that was to run once, at a time now past, then runs at once.
         </p>
       </div>
       <button v-if="tasks.length > 1" type="button" :class="PRIMARY_BUTTON" :disabled="starting" data-test="start-all" @click="startAll">
