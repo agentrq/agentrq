@@ -47,7 +47,7 @@ Every tool takes two inputs, `action` and `payload` (the action's fields), e.g.
 | `skills` | The account's skills as a workspace sees them, read-only: `search` and `get` (one file by `skill://` URI) |
 | `events` | Named signals and the triggers that turn them into tasks: `list`, `create`, `get`, `update`, `delete`, `listTasks`, `listTriggers`, `createTrigger`, `getTrigger`, `updateTrigger` and `deleteTrigger` |
 | `workflows` | Graphs of events and the workspaces they hand off to: `list`, `create`, `get`, `getText`, `update`, `delete`, `replaceFromText`, `listSteps`, `createStep`, `deleteStep` and `listTasks` |
-| `machines` | Machines running agentrqd: `list` (with each agent's workspace and state), `createEnrolmentCode` (one-time, expires shortly), `launchAgent` and `stopAgent` |
+| `machines` | Machines running agentrqd: `list` (with each agent's workspace and state), `createEnrolmentCode` (one-time, expires shortly), `launchAgent`, `restartAgent` and `stopAgent` |
 | `pano` | The account's shared markdown docs: `save`, `read`, `comment`, `attach` and `delete`. Writes are recorded as the supervisor workspace |
 | `help` | How to call the other tools: every tool, one tool's actions (`{"action": "task"}`), or one action's payload and an example (`{"action": "task.create"}`) |
 

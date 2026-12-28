@@ -28,6 +28,10 @@ type fakeClaude struct {
 	err   error
 }
 
+func (f *fakeClaude) Restart(context.Context, agentlaunch.RestartRequest) (*entity.CreateSessionResponse, error) {
+	return nil, errors.New("no restart here")
+}
+
 func (f *fakeClaude) Launch(context.Context, agentlaunch.Request) (*entity.CreateSessionResponse, error) {
 	return nil, errors.New("no launch here")
 }

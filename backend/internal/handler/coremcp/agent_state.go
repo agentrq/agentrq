@@ -41,7 +41,7 @@ const recentOutput = time.Minute
 
 // TerminalTexts is what agents' terminals showed, to who may open them.
 type TerminalTexts interface {
-	OfWorkspace(ctx context.Context, userID, workspaceID, machineID int64) entity.TerminalText
+	OfWorkspace(ctx context.Context, personID, userID, workspaceID, machineID int64) entity.TerminalText
 }
 
 // terminalNote goes with every terminal text: a screen can hold what anyone
@@ -56,7 +56,7 @@ func (s *WorkspaceServer) agentTerminal(ctx context.Context, userID string, work
 	if s.terminals == nil || mcpevent.IsReadOnly(ctx) {
 		return nil
 	}
-	text := s.terminals.OfWorkspace(ctx, parseID(userID), workspaceID, machineID)
+	text := s.terminals.OfWorkspace(ctx, parseID(userID), parseID(userID), workspaceID, machineID)
 	out := entity.AgentTerminal{Note: terminalNote, Question: text.Question}
 	if screen && text.Screen != "" {
 		out.LastScreen, out.LastScreenAt = text.Screen, &text.ScreenAt

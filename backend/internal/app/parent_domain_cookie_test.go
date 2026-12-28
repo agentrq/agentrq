@@ -48,7 +48,7 @@ func TestSignedInBesideAServerOnTheParentDomain(t *testing.T) {
 		t.Helper()
 		s := auth.NewTokenService(auth.TokenConfig{APISecret: secret, MCPSecret: secret})
 		id := monoflake.ID(user).String()
-		at, err := s.CreateToken(id, "sub@example.com", "Sub", "")
+		at, err := s.CreateToken(id, id, "sub@example.com", "Sub", "")
 		if err != nil {
 			t.Fatal(err)
 		}

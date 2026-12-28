@@ -311,7 +311,7 @@ const (
 )
 
 var supervisorLevels = []oauthconsent.Level{
-	{Value: levelReadWrite, Label: "Read and write", Access: "Act as your supervisor across every workspace on this account: create, change and fork workspaces, and read, create, change and delete their tasks."},
+	{Value: levelReadWrite, Label: "Read and write", Access: "Act as the supervisor of every workspace on this account: create, change and fork workspaces, and read, create, change and delete their tasks."},
 	{Value: levelReadOnly, Label: "Read only", Access: "See every workspace on this account, with its tasks, messages, memory, skills, events, workflows, machines and Pano docs, but change nothing."},
 }
 
@@ -636,6 +636,11 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 				http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 				return
 			}
+			// A grant names an account alone, so one is made on one's own only.
+			if errors.Is(err, auth.ErrAccountNotAllowed) || err == nil && signedIn.Account != "" {
+				http.Error(w, auth.ErrOwnAccountOnly.Error(), http.StatusForbidden)
+				return
+			}
 			if err == nil {
 				who = signedIn
 				personID, accountID = who.PersonID, who.AccountID()
@@ -708,7 +713,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 
 		// Being signed in is not consent: the person sees who is asking and
 		// for what, and the code is issued only when they press Allow.
-		oauthconsent.Serve(w, r, h.tokenSvc, oauthconsent.Request{
+		oauthconsent.Serve(w, r, h.tokenSvc, h.crud, oauthconsent.Request{
 			PersonID:               personID,
 			AccountID:              accountID,
 			Email:                  email,

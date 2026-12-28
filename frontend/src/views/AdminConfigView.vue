@@ -122,6 +122,9 @@
                       class="font-bold underline underline-offset-2">{{ current.addon.licenseEmail }}</a>.</template>
                 </span>
               </div>
+              <p v-if="coveredKey" data-test="config-addon-covered" class="mt-1 text-xs/5 text-quiet">
+                The server's license covers this add-on: it needs no license key of its own.
+              </p>
               <!-- Turned on, and yet the server runs without it. -->
               <div v-if="current.addon?.offReason" data-test="config-addon-off" role="note"
                 class="mt-4 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs/5 text-amber-800 dark:text-amber-200">
@@ -362,14 +365,20 @@ const ownLicense = computed(() => Boolean(current.value.addon?.license) && !comm
 const doubted = ref(new Set())
 /**
  * The setting of a block that is not shown: its add-on's own license key, while
- * the server's license covers the add-on and nothing is typed there. It stays
- * in the draft, and is saved as it was. A saved key of an add-on that could not
- * run is shown: it may be why, and has to be removed then.
+ * the server's license covers the add-on, none is saved there and nothing is
+ * typed. It stays in the draft, and is saved as it was. A saved one is shown,
+ * to be changed or removed.
  */
 function hiddenField({ key, value, addon }) {
   const field = addon?.serverLicensed && addon.licenseField
-  return field && !(addon.offReason && value[field]) && !doubted.value.has(key) && drafts[key][field] === value[field] ? field : ''
+  return field && !value[field] && !doubted.value.has(key) && drafts[key][field] === value[field] ? field : ''
 }
+
+/** Whether the open block has a saved key of its own that the server's license makes needless. */
+const coveredKey = computed(() => {
+  const { value, addon } = current.value
+  return Boolean(addon?.serverLicensed && addon.licenseField && value[addon.licenseField])
+})
 
 /** Shows the hidden setting a refused save names, or each of them when it names none. */
 function showDoubted(message) {

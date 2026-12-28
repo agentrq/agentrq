@@ -89,7 +89,7 @@ them only when the tool list has them.
     shortly — hand it to the human straight away.
 
 11. **Running agents on machines**: `machines.list` shows which machines are online;
-    `machines.launchAgent` starts a workspace's agent on one of them and `machines.stopAgent` stops it.
+    `machines.launchAgent` starts a workspace's agent on one of them, `machines.restartAgent` restarts it and `machines.stopAgent` stops it.
     Launching is refused while the workspace already has an agent. A task assigned to
     `agent` waits until its workspace has one running.
 

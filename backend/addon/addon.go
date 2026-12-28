@@ -113,7 +113,8 @@ type AddOn struct {
 	// add-on's own license key, such as licenseKey, by a name IsSecret knows,
 	// or its key would be shown, and LicensedBy whether the
 	// server's license covers the add-on without one: the admin's config page
-	// does not show the setting while it does. An add-on declares both or
+	// does not show the setting while it does and none is saved there; a saved
+	// key is shown, to be changed or removed. An add-on declares both or
 	// neither. LicensedBy is given what Host.LicenseEdition, LicenseKey and
 	// LicenseNames would be now, not at the start, and is asked each time the
 	// page reads the config, by several requests at once: it logs nothing. It

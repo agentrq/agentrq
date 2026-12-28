@@ -29,8 +29,6 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -228,7 +226,7 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	if !strings.Contains(link, "u-"+b62(formerRoot)+"/") || !strings.Contains(adaLink, "u-"+b62(adaUser)+"/") {
 		t.Fatalf("the docs' files are at %q and %q", link, adaLink)
 	}
-	session := must(tokens.CreateToken(b62(formerRoot), "x@example.com", "Root", ""))
+	session := must(tokens.CreateToken(b62(formerRoot), b62(formerRoot), "x@example.com", "Root", ""))
 	api := func(a *App, token, method, path, body string) (int, string) {
 		rec := asRequest(a, method, "/api/v1"+path, body, func(r *http.Request) {
 			cookie("at", token)(r)
@@ -441,7 +439,7 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	// the former one, before the move and after it, and connect with it.
 	t.Run("a machine enrolled again is told the same account", func(t *testing.T) {
 		for user, want := range map[int64]string{formerRoot: b62(formerRoot), adaUser: b62(adaUser)} {
-			_, body := api(a, must(tokens.CreateToken(b62(user), "x@example.com", "X", "")), http.MethodPost, "/machines/codes", "{}")
+			_, body := api(a, must(tokens.CreateToken(b62(user), b62(user), "x@example.com", "X", "")), http.MethodPost, "/machines/codes", "{}")
 			var code struct{ Code string }
 			if err := json.Unmarshal([]byte(body), &code); err != nil || code.Code == "" {
 				t.Fatalf("no code: %s", body)
@@ -489,18 +487,18 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 		}
 	})
 	t.Run("nobody else becomes root", func(t *testing.T) {
-		if code, body := api(a, must(tokens.CreateToken(b62(formerRoot+1), "x@example.com", "X", "")), http.MethodGet, "/workspaces", ""); strings.Contains(body, b62(rootWS)) {
+		if code, body := api(a, must(tokens.CreateToken(b62(formerRoot+1), b62(formerRoot+1), "x@example.com", "X", "")), http.MethodGet, "/workspaces", ""); strings.Contains(body, b62(rootWS)) {
 			t.Errorf("an id near root's former one reads %d %s", code, body)
 		}
 		forged := auth.NewTokenService(auth.TokenConfig{APISecret: "another", MCPSecret: "another"})
-		if code, body := api(a, must(forged.CreateToken(b62(formerRoot), "x@example.com", "X", "")), http.MethodGet, "/workspaces", ""); code != http.StatusUnauthorized {
+		if code, body := api(a, must(forged.CreateToken(b62(formerRoot), b62(formerRoot), "x@example.com", "X", "")), http.MethodGet, "/workspaces", ""); code != http.StatusUnauthorized {
 			t.Errorf("a forged token reads %d %s", code, body)
 		}
 		reopen(t, ada)
 		if text, refused := ada.tool("task", "get", map[string]any{"taskId": taskID}); !refused {
 			t.Errorf("another account reads root's task: %s", text)
 		}
-		if _, body := api(a, must(tokens.CreateToken(b62(adaUser), "ada@example.com", "Ada", "")), http.MethodGet, "/pano", ""); strings.Count(body, "Kept doc") != 1 {
+		if _, body := api(a, must(tokens.CreateToken(b62(adaUser), b62(adaUser), "ada@example.com", "Ada", "")), http.MethodGet, "/pano", ""); strings.Count(body, "Kept doc") != 1 {
 			t.Errorf("another account's docs: %s", body)
 		}
 	})
@@ -668,10 +666,7 @@ func (ownedItem) TableName() string { return "addon_owned_items" }
 // An add-on whose tables name accounts and that has no hook is named in the
 // log; one whose tables name none, or that has the hook, is not.
 func TestAnAddOnThatWouldMissARootMoveIsLogged(t *testing.T) {
-	var out bytes.Buffer
-	before := zlog.Logger
-	zlog.Logger = zerolog.New(&out)
-	defer func() { zlog.Logger = before }()
+	out := captureLog(t)
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -686,7 +681,14 @@ func TestAnAddOnThatWouldMissARootMoveIsLogged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if log := out.String(); !ran || strings.Count(log, "\n") != 1 || !strings.Contains(log, `"addon":"missing"`) {
-		t.Errorf("hook ran %v, logged %s", ran, log)
+	// Jobs that earlier tests left running write to the same log.
+	var named []string
+	for line := range strings.Lines(out.String()) {
+		if strings.Contains(line, "has no AccountIDReset hook") {
+			named = append(named, line)
+		}
+	}
+	if !ran || len(named) != 1 || !strings.Contains(named[0], `"addon":"missing"`) {
+		t.Errorf("hook ran %v, named %q in %s", ran, named, out)
 	}
 }

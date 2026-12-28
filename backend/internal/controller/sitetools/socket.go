@@ -88,7 +88,7 @@ type Handler struct {
 	Closed func(accountID int64) bool
 	// KeptOut closes its channel once a person with a browser connected may no
 	// longer be here, which closes the socket. Optional.
-	KeptOut func(ctx context.Context, personID int64) <-chan struct{}
+	KeptOut func(ctx context.Context, personID, accountID int64) <-chan struct{}
 	// Shut is also, closed too once the account worked on is. Optional.
 	Shut func(ctx context.Context, accountID int64, also <-chan struct{}) <-chan struct{}
 	// MayShare asks whether the person may share a site into a workspace, r
@@ -254,7 +254,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	var keptOut <-chan struct{}
 	if h.KeptOut != nil {
-		keptOut = h.KeptOut(ctx, personID)
+		keptOut = h.KeptOut(ctx, personID, accountID)
 	}
 	if h.Shut != nil {
 		keptOut = h.Shut(ctx, accountID, keptOut)

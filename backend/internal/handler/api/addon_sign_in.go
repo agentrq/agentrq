@@ -91,7 +91,7 @@ func (h *handler) SignIn() addon.SignIn {
 // people in. Fiber matches in order, so the server's own under /auth, the
 // signed-in ones too, come first and stay the server's.
 func (h *handler) registerAddOnAuthRoutes(r fiber.Router) {
-	r.Get("/user", h.authMiddleware(), h.getAuthenticatedUser()).Name("auth_user:read")
+	r.Get("/user", h.authMiddleware(), h.getAuthenticatedUser()).Name(_routeNameAuthUser)
 	// What the add-on changes is audited as the person's, from their address.
 	r.Use(func(c fiber.Ctx) error {
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
@@ -157,12 +157,41 @@ func (h *handler) startAddOnSession(c fiber.Ctx, s addon.NewSession) error {
 	if rootaccount.IsEmail(account.Email) || rootaccount.IsEmail(s.User.Email) {
 		return addon.ErrRootAccount
 	}
-	token, err := h.tokenSvc.CreateToken(monoflake.ID(account.ID).String(), s.User.Email, s.User.Name, s.User.Picture)
+	id := monoflake.ID(account.ID).String()
+	worked, err := h.takenUp(ctx, c, auth.Identity{PersonID: id, Email: s.User.Email, Name: s.User.Name, Picture: s.User.Picture})
+	if err != nil {
+		return err
+	}
+	token, err := h.tokenSvc.CreateToken(id, worked, s.User.Email, s.User.Name, s.User.Picture)
 	if err != nil {
 		return err
 	}
 	h.signIn(c, token, account.ID, s.Method, s.Provider)
 	return nil
+}
+
+// takenUp is the account who, signing in, works on: the one this browser keeps
+// for them while they may, else their own. No answer is an error, as at every
+// other question about an account.
+func (h *handler) takenUp(ctx context.Context, c fiber.Ctx, who auth.Identity) (string, error) {
+	who.Account = h.chosenAccount(c, who.PersonID)
+	if who.Account == who.PersonID {
+		return who.PersonID, nil
+	}
+	_, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(who.Account).Int64())
+	if err == nil {
+		err = auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, who)
+	}
+	switch {
+	// A choice that no longer holds goes: kept, the first renewal would ask for
+	// it again and be refused.
+	case errors.Is(err, entity.ErrNotFound) || errors.Is(err, auth.ErrAccountNotAllowed):
+		return who.PersonID, h.keepAccount(c, who.PersonID, who.PersonID)
+	// Kept out altogether, every request of the session is refused all the same.
+	case errors.Is(err, addon.ErrNotSignedIn):
+		return who.PersonID, nil
+	}
+	return who.Account, err
 }
 
 // endSession signs out whoever is signed in. A public route has nobody in its

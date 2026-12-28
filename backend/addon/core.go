@@ -69,9 +69,9 @@ type Hooks struct {
 	ObjectCreated func(tx *gorm.DB, o Object) error
 	// AgentStarting follows the session of an agent about to be started on a
 	// machine, its row saved as starting, before the machine is asked: an
-	// error leaves no session, and nothing starts. One started again after it
-	// ended runs none, since it was let start already, and neither does an
-	// agent's sign-in, which is no agent.
+	// error leaves no session, and nothing starts. One restarted, or started
+	// again after it ended, runs none, since it was let start already, and
+	// neither does an agent's sign-in, which is no agent.
 	AgentStarting func(tx *gorm.DB, s AgentSession) error
 	// AccountDeleting runs as a person deletes their account, before its
 	// email address is erased: erase the address, email, from every row that

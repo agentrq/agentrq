@@ -59,8 +59,8 @@ func TestAllowAsksAboutEachObject(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []addon.AuthzRequest{
-		{UserID: 5, OrganizationID: 7, Scope: "a:read", ObjectType: addon.ObjectWorkspace, ObjectID: 1},
-		{UserID: 5, OrganizationID: 7, Scope: "a:read", ObjectType: addon.ObjectMachine, ObjectID: 2},
+		{UserID: 5, AccountID: 5, OrganizationID: 7, Scope: "a:read", ObjectType: addon.ObjectWorkspace, ObjectID: 1},
+		{UserID: 5, AccountID: 5, OrganizationID: 7, Scope: "a:read", ObjectType: addon.ObjectMachine, ObjectID: 2},
 	}
 	if !slices.Equal(asked, want) {
 		t.Errorf("asked %+v", asked)

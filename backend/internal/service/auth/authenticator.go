@@ -24,6 +24,10 @@ import (
 
 const errAnotherAccount err = "the add-on answered another account than the session's"
 
+// ErrAccountNotAllowed is a session on an account its person may not work
+// on: they are signed in, and their own account is theirs still.
+const ErrAccountNotAllowed err = "account_not_allowed"
+
 // Identity is who a session stands for.
 type Identity struct {
 	// PersonID is who is signed in, base62.
@@ -41,6 +45,15 @@ type Identity struct {
 
 // AccountID is the account whose things the person works on.
 func (i Identity) AccountID() string { return cmp.Or(i.Account, i.PersonID) }
+
+// ShowsAccount is whether a page that names the account it was loaded for,
+// named, shows the session's. A page that names none shows the person's own.
+func (i Identity) ShowsAccount(named string) bool {
+	if named == "" {
+		return i.Account == ""
+	}
+	return named == i.AccountID()
+}
 
 // IsRoot is whether the session is root's.
 func (i Identity) IsRoot() bool { return i.Email == rootaccount.Email }
@@ -82,7 +95,8 @@ type Authenticator interface {
 	Identify(ctx context.Context, who Identity) (Identity, error)
 	// Watch rechecks the person of an open connection every so often until ctx
 	// ends, and closes the channel once they are kept out. A nil channel keeps
-	// nobody out.
+	// nobody out. Asking an add-on, who answering addon.ErrNotSignedIn keeps
+	// them out too, and another error of who does not.
 	Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{}
 }
 
@@ -113,7 +127,7 @@ func (a sessionAuthenticator) Authenticate(_ context.Context, token string) (Ide
 	if err != nil {
 		return Identity{}, err
 	}
-	return Identity{PersonID: claims.Subject, Email: claims.Email, Name: claims.Name, Picture: claims.Picture}, nil
+	return Identity{PersonID: claims.Subject, Account: claims.Account, Email: claims.Email, Name: claims.Name, Picture: claims.Picture}, nil
 }
 
 func (a sessionAuthenticator) Recheck(context.Context, Identity) error { return nil }
@@ -152,13 +166,17 @@ func (a rootAuthenticator) Identify(_ context.Context, who Identity) (Identity, 
 	if !who.IsRoot() {
 		return Identity{}, addon.ErrNotSignedIn
 	}
+	// Root works on its own account alone, as everyone does with no add-on.
+	if who.Account != "" {
+		return Identity{}, ErrAccountNotAllowed
+	}
 	return who, nil
 }
 
 // Watch asks once: a connection is root's or it is not. A ticket made before
 // the add-on went names its person by id, and who they are is read here.
 func (a rootAuthenticator) Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{} {
-	if id, err := who(ctx); err == nil && id.IsRoot() {
+	if id, err := who(ctx); err == nil && id.IsRoot() && id.Account == "" {
 		return nil
 	}
 	out := make(chan struct{})
@@ -171,20 +189,29 @@ type addOnAuthenticator struct {
 	tokens TokenService
 	every  time.Duration
 	ask    func(ctx context.Context, token string) (Identity, error)
+	// worksOn is nil for an add-on that lets nobody work on another account.
+	worksOn WorksOn
 }
+
+// WorksOn says whether personID may work on accountID, which is not their own.
+type WorksOn func(ctx context.Context, personID, accountID string) (bool, error)
 
 // NewAddOnAuthenticator asks an add-on about each session the server's own
 // check accepts: it may refuse one or name its organization, but never let in
 // a token the server refuses, turn it into another account, or keep root out.
-// every is how often Watch asks, 0 for 30 s.
-func NewAddOnAuthenticator(tokens TokenService, every time.Duration, ask func(ctx context.Context, token string) (Identity, error)) Authenticator {
-	return addOnAuthenticator{own: NewAuthenticator(tokens), tokens: tokens, every: every, ask: ask}
+// every is how often Watch asks, 0 for 30 s. A session on another account than
+// the person's is asked of worksOn too, each time.
+func NewAddOnAuthenticator(tokens TokenService, every time.Duration, ask func(ctx context.Context, token string) (Identity, error), worksOn WorksOn) Authenticator {
+	return addOnAuthenticator{own: NewAuthenticator(tokens), tokens: tokens, every: every, ask: ask, worksOn: worksOn}
 }
 
 func (a addOnAuthenticator) Authenticate(ctx context.Context, token string) (Identity, error) {
 	own, err := a.own.Authenticate(ctx, token)
-	if err != nil || own.IsRoot() {
-		return own, err
+	if err != nil {
+		return Identity{}, err
+	}
+	if own.IsRoot() {
+		return a.onAccount(ctx, own)
 	}
 	return a.askAbout(ctx, own, token)
 }
@@ -206,6 +233,25 @@ func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token st
 	// organization alone would blank the name, and one that answered root's
 	// address would never be asked again.
 	who.OrganizationID = theirs.OrganizationID
+	return a.onAccount(ctx, who)
+}
+
+// onAccount is who, when they may work on the account their session is on.
+// An add-on that does not answer is no yes, and no turn to their own account.
+func (a addOnAuthenticator) onAccount(ctx context.Context, who Identity) (Identity, error) {
+	if who.Account == "" {
+		return who, nil
+	}
+	if who.IsRoot() || a.worksOn == nil {
+		return Identity{}, ErrAccountNotAllowed
+	}
+	may, err := AskAddOn(ctx, askWait, func(ctx context.Context) (bool, error) { return a.worksOn(ctx, who.PersonID, who.Account) })
+	if err != nil {
+		return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	if !may {
+		return Identity{}, ErrAccountNotAllowed
+	}
 	return who, nil
 }
 
@@ -255,9 +301,10 @@ func (a addOnAuthenticator) Recheck(ctx context.Context, who Identity) error {
 
 func (a addOnAuthenticator) Identify(ctx context.Context, who Identity) (Identity, error) {
 	if who.IsRoot() {
-		return who, nil
+		return a.onAccount(ctx, who)
 	}
-	token, err := a.tokens.CreateToken(who.PersonID, who.Email, who.Name, who.Picture)
+	// The add-on is asked about the person: the account is asked of worksOn.
+	token, err := a.tokens.CreateToken(who.PersonID, who.PersonID, who.Email, who.Name, who.Picture)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -277,7 +324,10 @@ func (a addOnAuthenticator) Watch(ctx context.Context, who func(ctx context.Cont
 		// the add-on's change of mind.
 		for {
 			id, err := who(ctx)
-			if err == nil && errors.Is(a.Recheck(ctx, id), addon.ErrNotSignedIn) {
+			if err == nil {
+				err = a.Recheck(ctx, id)
+			}
+			if errors.Is(err, addon.ErrNotSignedIn) || errors.Is(err, ErrAccountNotAllowed) {
 				close(out)
 				return
 			}

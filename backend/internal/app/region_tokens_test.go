@@ -54,7 +54,7 @@ func TestEveryEndpointRefusesAnotherRegionsToken(t *testing.T) {
 		return s.CreateSupervisorToken(userID, auth.SupervisorResource, "access")
 	}
 	session := func(s auth.TokenService) (string, error) {
-		return s.CreateToken(userID, "region@example.com", "Region", "")
+		return s.CreateToken(userID, userID, "region@example.com", "Region", "")
 	}
 
 	for name, e := range map[string]struct {

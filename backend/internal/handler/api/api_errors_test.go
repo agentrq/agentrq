@@ -63,7 +63,7 @@ func (m *authPathTokens) ValidateOAuthStateToken(tokenStr, provider string) (str
 	return strings.TrimPrefix(tokenStr, provider+":"), nil
 }
 
-func (m *authPathTokens) CreateToken(userID, email, name, picture string) (string, error) {
+func (m *authPathTokens) CreateToken(userID, accountID, email, name, picture string) (string, error) {
 	m.sawPicture = picture
 	if m.tokenErr != nil {
 		return "", m.tokenErr
@@ -467,7 +467,7 @@ func TestGetAuthenticatedUser_WithoutASignedInUser(t *testing.T) {
 // configured, and a request's session claims reach the controller's context.
 func TestNew_PushRoutesAndSessionClaims(t *testing.T) {
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"})
-	session, err := tokens.CreateToken("user-1", "a@b.com", "Ada", "")
+	session, err := tokens.CreateToken("user-1", "user-1", "a@b.com", "Ada", "")
 	if err != nil {
 		t.Fatal(err)
 	}

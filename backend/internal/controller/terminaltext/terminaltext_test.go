@@ -98,18 +98,18 @@ func TestAQuestionIsReadByItsOwnerAloneUntilAnswered(t *testing.T) {
 	ctx := t.Context()
 	s.Asking(ctx, owner, laptop, 500, "Do you want to proceed?\n❯ 1. Yes\x1b\x07\t2. No")
 
-	got := s.OfWorkspace(ctx, owner, workspace, 0)
+	got := s.OfWorkspace(ctx, owner, owner, workspace, 0)
 	if got.QuestionSessionID != 500 || got.Question != "Do you want to proceed?\n❯ 1. Yes 2. No" {
 		t.Errorf("question = %d %q", got.QuestionSessionID, got.Question)
 	}
-	if got := s.OfWorkspace(ctx, other, workspace, 0); got.Question != "" {
+	if got := s.OfWorkspace(ctx, other, other, workspace, 0); got.Question != "" {
 		t.Errorf("another person read %q", got.Question)
 	}
-	if got := s.OfWorkspace(ctx, owner, workspace+1, 0); got.Question != "" {
+	if got := s.OfWorkspace(ctx, owner, owner, workspace+1, 0); got.Question != "" {
 		t.Errorf("another workspace read %q", got.Question)
 	}
 	// Somebody else's read leaves the owner's text there.
-	if s.OfWorkspace(ctx, owner, workspace, 0).Question == "" {
+	if s.OfWorkspace(ctx, owner, owner, workspace, 0).Question == "" {
 		t.Error("the text went")
 	}
 
@@ -158,12 +158,12 @@ func TestTheLastScreenIsKeptAnHourAndFiveAtMost(t *testing.T) {
 	if s.count() != screensPerAccount {
 		t.Errorf("held %d screens", s.count())
 	}
-	got := s.OfWorkspace(ctx, owner, workspace, 0)
+	got := s.OfWorkspace(ctx, owner, owner, workspace, 0)
 	if got.ScreenSessionID != 506 || got.Screen != "screen 506ns" || got.Question != "" || !got.ScreenAt.Equal(now) {
 		t.Errorf("got %+v", got)
 	}
 	now = now.Add(KeepScreen)
-	if got := s.OfWorkspace(ctx, owner, workspace, 0); got.Screen != "" || s.count() != 0 {
+	if got := s.OfWorkspace(ctx, owner, owner, workspace, 0); got.Screen != "" || s.count() != 0 {
 		t.Errorf("after an hour: %q, held %d", got.Screen, s.count())
 	}
 }
@@ -194,7 +194,7 @@ func TestTheTextGoesWithTheRightToOpenTheTerminal(t *testing.T) {
 		for _, how := range []string{"read", "recheck"} {
 			var mu sync.Mutex
 			var answer error
-			p := Params{Allowed: func(_ context.Context, u, w, m int64) error {
+			p := Params{Allowed: func(_ context.Context, _, u, w, m int64) error {
 				mu.Lock()
 				defer mu.Unlock()
 				if u != owner || w != workspace || m != laptop {
@@ -207,14 +207,14 @@ func TestTheTextGoesWithTheRightToOpenTheTerminal(t *testing.T) {
 			}
 			s, repo := newStore(t, p)
 			s.Asking(t.Context(), owner, laptop, 500, "q?")
-			if s.OfWorkspace(t.Context(), owner, workspace, 0).Question != "q?" {
+			if s.OfWorkspace(t.Context(), owner, owner, workspace, 0).Question != "q?" {
 				t.Fatalf("%s: not readable to begin with", name)
 			}
 			mu.Lock()
 			repo.set(func() { lose(repo, &answer) })
 			mu.Unlock()
 			if how == "read" {
-				if got := s.OfWorkspace(t.Context(), owner, workspace, 0); got.Question != "" || s.count() != 0 {
+				if got := s.OfWorkspace(t.Context(), owner, owner, workspace, 0); got.Question != "" || s.count() != 0 {
 					t.Errorf("%s: read %q, held %d", name, got.Question, s.count())
 				}
 				continue
@@ -232,7 +232,7 @@ func TestAnEndedSessionsRowIsNotNeededForItsScreen(t *testing.T) {
 	repo.session(501, "running")
 	s.Asking(t.Context(), owner, laptop, 501, "q?")
 	repo.set(func() { delete(repo.sessions, 500); delete(repo.sessions, 501) })
-	if got := s.OfWorkspace(t.Context(), owner, workspace, 0); got.Screen != "bye" || got.Question != "" {
+	if got := s.OfWorkspace(t.Context(), owner, owner, workspace, 0); got.Screen != "bye" || got.Question != "" {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -241,7 +241,7 @@ func TestAnEndedSessionsRowIsNotNeededForItsScreen(t *testing.T) {
 func TestNoAnswerShowsNothingAndKeepsTheText(t *testing.T) {
 	var mu sync.Mutex
 	var answer error
-	s, repo := newStore(t, Params{Every: 2 * time.Millisecond, Allowed: func(context.Context, int64, int64, int64) error {
+	s, repo := newStore(t, Params{Every: 2 * time.Millisecond, Allowed: func(context.Context, int64, int64, int64, int64) error {
 		mu.Lock()
 		defer mu.Unlock()
 		return answer
@@ -254,13 +254,13 @@ func TestNoAnswerShowsNothingAndKeepsTheText(t *testing.T) {
 	}
 	say(authz.ErrUnavailable)
 	time.Sleep(10 * time.Millisecond)
-	if got := s.OfWorkspace(t.Context(), owner, workspace, 0); got.Question != "" || s.count() != 1 {
+	if got := s.OfWorkspace(t.Context(), owner, owner, workspace, 0); got.Question != "" || s.count() != 1 {
 		t.Errorf("add-on down: read %q, held %d", got.Question, s.count())
 	}
 	say(nil)
 	repo.set(func() { repo.fails = errors.New("database is down") })
 	time.Sleep(10 * time.Millisecond)
-	if got := s.OfWorkspace(t.Context(), owner, workspace, 0); got.Question != "" || s.count() != 1 {
+	if got := s.OfWorkspace(t.Context(), owner, owner, workspace, 0); got.Question != "" || s.count() != 1 {
 		t.Errorf("database down: read %q, held %d", got.Question, s.count())
 	}
 }
@@ -271,7 +271,7 @@ func TestAnEndedSessionLosesItsQuestion(t *testing.T) {
 	s, repo := newStore(t, Params{Every: 2 * time.Millisecond})
 	s.Asking(t.Context(), owner, laptop, 500, "q?")
 	repo.session(500, "exited")
-	if got := s.OfWorkspace(t.Context(), owner, workspace, 0); got.Question != "" {
+	if got := s.OfWorkspace(t.Context(), owner, owner, workspace, 0); got.Question != "" {
 		t.Errorf("read %q of an ended session", got.Question)
 	}
 	waitFor(t, func() bool { return s.count() == 0 }, "an ended session kept its question")
@@ -309,7 +309,7 @@ func TestAClosedOrAbsentStoreHoldsNothing(t *testing.T) {
 	none.Answered(laptop, 500)
 	none.DropMachine(laptop)
 	none.Close()
-	if none.OfWorkspace(t.Context(), owner, workspace, 0).Question != "" {
+	if none.OfWorkspace(t.Context(), owner, owner, workspace, 0).Question != "" {
 		t.Error("a nil store answered")
 	}
 }
@@ -339,11 +339,11 @@ func TestOfTwoAskingTheNewestIsReadAndAMachinesOwn(t *testing.T) {
 	s.Asking(t.Context(), owner, server, 501, "newer?")
 	s.Asking(t.Context(), owner, laptop, 500, "older?")
 	for range 20 {
-		if got := s.OfWorkspace(t.Context(), owner, workspace, 0); got.QuestionSessionID != 501 || got.Question != "newer?" {
+		if got := s.OfWorkspace(t.Context(), owner, owner, workspace, 0); got.QuestionSessionID != 501 || got.Question != "newer?" {
 			t.Fatalf("read %d %q", got.QuestionSessionID, got.Question)
 		}
 	}
-	if got := s.OfWorkspace(t.Context(), owner, workspace, laptop); got.Question != "older?" {
+	if got := s.OfWorkspace(t.Context(), owner, owner, workspace, laptop); got.Question != "older?" {
 		t.Errorf("the laptop's = %q", got.Question)
 	}
 }
@@ -357,11 +357,11 @@ func TestADisconnectedMachinesQuestionIsForgotten(t *testing.T) {
 	s.Screen(t.Context(), owner, laptop, 501, "bye")
 
 	s.Disconnected(laptop + 1)
-	if s.OfWorkspace(t.Context(), owner, workspace, 0).Question == "" {
+	if s.OfWorkspace(t.Context(), owner, owner, workspace, 0).Question == "" {
 		t.Fatal("another machine's end forgot the question")
 	}
 	s.Disconnected(laptop)
-	if got := s.OfWorkspace(t.Context(), owner, workspace, 0); got.Question != "" || got.Screen != "bye" {
+	if got := s.OfWorkspace(t.Context(), owner, owner, workspace, 0); got.Question != "" || got.Screen != "bye" {
 		t.Errorf("after the connection ended: question %q, screen %q", got.Question, got.Screen)
 	}
 	var none *Store
@@ -378,7 +378,31 @@ func TestAQuestionTheRowNoLongerSaysIsNotRead(t *testing.T) {
 		row.Asking = false
 		repo.sessions[500] = row
 	})
-	if got := s.OfWorkspace(t.Context(), owner, workspace, 0); got.Question != "" {
+	if got := s.OfWorkspace(t.Context(), owner, owner, workspace, 0); got.Question != "" {
 		t.Errorf("question = %q", got.Question)
+	}
+}
+
+// Someone working on the account is asked about as themselves, and a no to
+// them forgets nothing the account may read.
+func TestOfWorkspaceAsksAboutTheReader(t *testing.T) {
+	var asked [][2]int64
+	s, repo := newStore(t, Params{Allowed: func(_ context.Context, person, account, _, _ int64) error {
+		asked = append(asked, [2]int64{person, account})
+		if person != account {
+			return authz.ErrForbidden
+		}
+		return nil
+	}})
+	repo.session(501, "running")
+	s.Asking(t.Context(), owner, laptop, 501, "q?")
+	if got := s.OfWorkspace(t.Context(), other, owner, workspace, 0); got.Question != "" {
+		t.Errorf("read %q", got.Question)
+	}
+	if got := s.OfWorkspace(t.Context(), owner, owner, workspace, 0); got.Question != "q?" {
+		t.Errorf("forgotten: %q", got.Question)
+	}
+	if len(asked) < 2 || asked[len(asked)-2] != [2]int64{other, owner} {
+		t.Errorf("asked about %v", asked)
 	}
 }

@@ -7,7 +7,7 @@ import { createApp, h, nextTick, reactive } from 'vue'
 
 const api = vi.hoisted(() => ({
   fetchWorkspaceSessions: vi.fn(), interruptSession: vi.fn(), killSession: vi.fn(),
-  launchAgent: vi.fn(), recordTelemetry: vi.fn(), TELEMETRY_UI_SESSION_RESTART: 1,
+  restartSession: vi.fn(), recordTelemetry: vi.fn(), TELEMETRY_UI_SESSION_RESTART: 1,
 }))
 vi.mock('../src/api', () => api)
 const toasts = vi.hoisted(() => ({ notifySuccess: vi.fn(), notifyError: vi.fn() }))
@@ -63,7 +63,7 @@ beforeEach(() => {
   api.fetchWorkspaceSessions.mockReset().mockResolvedValue([{ id: 's9', workspaceId: 'w1', machineId: 'm9', kind: 'codex' }, session])
   api.interruptSession.mockReset().mockResolvedValue()
   api.killSession.mockReset().mockResolvedValue()
-  api.launchAgent.mockReset().mockResolvedValue({ session: { id: 's2' } })
+  api.restartSession.mockReset().mockResolvedValue({ session: { id: 's2' } })
   toasts.notifySuccess.mockReset()
   toasts.notifyError.mockReset()
 })
@@ -73,6 +73,13 @@ afterEach(() => {
 })
 
 const since = '2026-01-01T10:00:00Z'
+
+/** A restart the server has not answered yet. */
+function underWay() {
+  const done = {}
+  api.restartSession.mockReturnValueOnce(new Promise((resolve, reject) => Object.assign(done, { resolve, reject })))
+  return done
+}
 
 describe('NoAnswer', () => {
   it('shows nothing while the agent answers, and asks for nothing', async () => {
@@ -115,36 +122,41 @@ describe('NoAnswer', () => {
     expect(api.killSession).toHaveBeenCalledWith('s1')
   })
 
-  it('starts again after saying what is kept, and stays through the stop', async () => {
+  it('starts again after saying what is kept, and says so until it has', async () => {
+    const done = underWay()
     await mount({ since })
     await press('no-answer-restart')
     expect(at('confirm').textContent).toContain('The task and its messages are kept; what the agent had in its head is not.')
     expect(at('confirm').textContent).toContain('Start the agent again|')
     expect(at('confirm-yes').textContent).toBe('Start again')
     await press('confirm-yes')
-    expect(api.killSession).toHaveBeenCalledWith('s1')
-    // The old agent gone, the page says it answers again: the count goes on.
+    expect(api.restartSession).toHaveBeenCalledWith('s1', { cols: 80, rows: 24 })
+    expect(api.killSession).not.toHaveBeenCalled()
+    // The old agent gone, the page says it answers again: this is still said.
     props.since = null
     await flush()
-    expect(at('no-answer-text').textContent).toContain('Restarting in')
+    expect(at('no-answer-text').textContent).toBe('Restarting…')
     expect(at('no-answer-interrupt')).toBeNull()
-    await vi.advanceTimersByTimeAsync(11_000)
-    expect(api.launchAgent).toHaveBeenCalledWith('w1', expect.objectContaining({ machineId: 'm1', kind: 'claude-code' }))
+    done.resolve({ session: { id: 's2' } })
+    await flush()
     expect(at('no-answer')).toBeNull()
     expect(toasts.notifyError).not.toHaveBeenCalled()
   })
 
-  it('starts again though the page is left while it counts down', async () => {
+  it('tells how it went though the page is left', async () => {
+    const done = underWay()
     await mount({ since })
     await press('no-answer-restart')
     await press('confirm-yes')
     app.unmount()
-    await vi.advanceTimersByTimeAsync(11_000)
-    expect(api.launchAgent).toHaveBeenCalledWith('w1', expect.objectContaining({ machineId: 'm1' }))
+    done.reject(new Error('that machine is not connected'))
+    await flush()
+    expect(toasts.notifyError).toHaveBeenCalledWith('that machine is not connected')
     await mount({ since: null })
   })
 
-  it('counts down for its own workspace alone, and starts one at a time', async () => {
+  it('says it for its own workspace alone, and starts one at a time', async () => {
+    const done = underWay()
     await mount({ since })
     await press('no-answer-restart')
     await press('confirm-yes')
@@ -153,7 +165,8 @@ describe('NoAnswer', () => {
     await flush()
     expect(at('no-answer-text').textContent).toContain('No answer for')
     expect(at('no-answer-restart').disabled).toBe(true)
-    await vi.advanceTimersByTimeAsync(11_000)
+    done.resolve({ session: { id: 's2' } })
+    await flush()
     expect(at('no-answer-restart').disabled).toBe(false)
   })
 
@@ -180,17 +193,13 @@ describe('NoAnswer', () => {
     expect(at('confirm').textContent).toContain('The agent stops now.')
   })
 
-  it.each([
-    ['while it counts down', 3_000],
-    ['as it is about to start', 9_500],
-  ])('starts nothing once somebody signed out %s', async (_, after) => {
+  it('starts nothing once somebody signed out as the terminal is measured', async () => {
     await mount({ since })
     await press('no-answer-restart')
-    await press('confirm-yes')
-    await vi.advanceTimersByTimeAsync(after)
+    at('confirm-yes').dispatchEvent(new MouseEvent('click'))
     forgetPersonState()
-    await vi.advanceTimersByTimeAsync(11_000)
-    expect(api.launchAgent).not.toHaveBeenCalled()
+    await flush()
+    expect(api.restartSession).not.toHaveBeenCalled()
     expect(toasts.notifyError).not.toHaveBeenCalled()
   })
 
@@ -209,24 +218,22 @@ describe('NoAnswer', () => {
     expect(toasts.notifyError).not.toHaveBeenCalled()
   })
 
-  it('says nothing of a start that failed for the person who left', async () => {
-    let fail
-    api.killSession.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+  it('says nothing of a restart that failed for the person who left', async () => {
+    const done = underWay()
     await mount({ since })
     await press('no-answer-restart')
     await press('confirm-yes')
     forgetPersonState()
-    fail(new Error('signed out'))
+    done.reject(new Error('signed out'))
     await flush()
     expect(toasts.notifyError).not.toHaveBeenCalled()
   })
 
   it('says when it could not be started again', async () => {
-    api.launchAgent.mockRejectedValue(new Error('no room'))
+    api.restartSession.mockRejectedValue(new Error('no room'))
     await mount({ since })
     await press('no-answer-restart')
     await press('confirm-yes')
-    await vi.advanceTimersByTimeAsync(11_000)
     expect(toasts.notifyError).toHaveBeenCalledWith('no room')
   })
 

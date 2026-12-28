@@ -82,7 +82,7 @@ func TestASocketOnAnotherAccountSharesIntoIt(t *testing.T) {
 			mayShare <- userID
 			return nil
 		}
-		h.KeptOut = func(_ context.Context, userID int64) <-chan struct{} {
+		h.KeptOut = func(_ context.Context, userID, _ int64) <-chan struct{} {
 			keptOut <- userID
 			return nil
 		}
