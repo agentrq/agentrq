@@ -401,6 +401,11 @@ func (c *controller) dispatch(ctx context.Context) (started int) {
 			zlog.Error().Err(err).Msg("hooks: list due deliveries")
 			break
 		}
+		// Asked again after the list: what a stop has released since the
+		// check above is listed, and is the next server's to take.
+		if ctx.Err() != nil {
+			break
+		}
 		n := 0
 		for _, d := range due {
 			if !c.q.take(d.HookID) {
