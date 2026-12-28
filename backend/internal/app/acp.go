@@ -99,6 +99,15 @@ func (a acpV1Auth) WorkspaceForToken(ctx context.Context, token string) (int64, 
 	return id, user, nil
 }
 
+// Member is who a token was made for, empty for the account's own.
+func (a acpV1Auth) Member(token string) (string, bool) {
+	claims, err := a.tokens.AgentClaimsUnasked(token)
+	if err != nil {
+		return "", false
+	}
+	return claims.Member, true
+}
+
 // Gone closes once the member a connection's token was made for may no longer
 // work on its account; nil for the account's own.
 func (a acpV1Auth) Gone(ctx context.Context, token string) <-chan struct{} {

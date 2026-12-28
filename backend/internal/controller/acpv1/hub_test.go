@@ -72,13 +72,13 @@ func TestHub(t *testing.T) {
 	t.Run("another workspace's connection id resumes nothing", func(t *testing.T) {
 		h := NewHub()
 		c, _ := h.admit(100, "user-1", "t", bridgeMeta{})
-		if _, ok := h.lookup(c.ID(), 200, "user-1"); ok {
+		if _, ok := h.lookup(c.ID(), 200, "user-1", ""); ok {
 			t.Error("lookup from another workspace found the connection, want unknown")
 		}
-		if _, ok := h.lookup(c.ID(), 100, "user-2"); ok {
+		if _, ok := h.lookup(c.ID(), 100, "user-2", ""); ok {
 			t.Error("lookup by another user found the connection, want unknown")
 		}
-		if got, ok := h.lookup(c.ID(), 100, "user-1"); !ok || got != c {
+		if got, ok := h.lookup(c.ID(), 100, "user-1", ""); !ok || got != c {
 			t.Error("lookup by its own workspace and user missed the connection")
 		}
 	})

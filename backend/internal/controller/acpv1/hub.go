@@ -65,9 +65,9 @@ func (h *Hub) replace(old *connection, token string, meta bridgeMeta) *connectio
 func (h *Hub) supersede(c *connection, id string) {
 	old := c.replaced
 	if old == nil {
-		held, ok := h.lookup(id, c.workspaceID, c.userID)
+		held, ok := h.lookup(id, c.workspaceID, c.userID, c.meta.member)
 		if !ok {
-			held, ok = h.stillEnding(id, c.workspaceID, c.userID)
+			held, ok = h.stillEnding(id, c.workspaceID, c.userID, c.meta.member)
 		}
 		if !ok || held == c {
 			return
@@ -118,13 +118,15 @@ func (h *Hub) registerLocked(workspaceID int64, userID, token string, meta bridg
 	return c
 }
 
-// lookup finds a connection to resume. Another workspace's or user's id is
-// treated as unknown, never as an error that would confirm it exists.
-func (h *Hub) lookup(id string, workspaceID int64, userID string) (*connection, bool) {
+// lookup finds a connection to resume. Another workspace's, user's or member's
+// id is treated as unknown, never as an error that would confirm it exists.
+// Resuming sends again what the connection was sent, its own token among it,
+// and a card names its id to whoever reads the task.
+func (h *Hub) lookup(id string, workspaceID int64, userID, member string) (*connection, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c, ok := h.byID[id]
-	if !ok || c.workspaceID != workspaceID || c.userID != userID {
+	if !ok || c.workspaceID != workspaceID || c.userID != userID || c.meta.member != member {
 		return nil, false
 	}
 	return c, true
@@ -145,11 +147,11 @@ func (h *Hub) others(c *connection) []*connection {
 
 // stillEnding finds, as lookup does, a connection that is over while its engine
 // may still be writing the end of its turn.
-func (h *Hub) stillEnding(id string, workspaceID int64, userID string) (*connection, bool) {
+func (h *Hub) stillEnding(id string, workspaceID int64, userID, member string) (*connection, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c, ok := h.ending[id]
-	return c, ok && c.workspaceID == workspaceID && c.userID == userID
+	return c, ok && c.workspaceID == workspaceID && c.userID == userID && c.meta.member == member
 }
 
 // removeLocked forgets c, once: replace may have done so already.

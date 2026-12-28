@@ -527,6 +527,7 @@ func TestTurnLeftToAnotherConnection(t *testing.T) {
 		"an account moving":                        {end: func(h *Hub) { h.CloseAccount("user-1", "moved") }, left: true},
 		"an older bridge's turn is cut as ever":    {end: func(h *Hub) { h.CloseAll("bye") }, older: true},
 		"a bridge lost for good":                   {end: endAll(errGraceExpired)},
+		"a member removed":                         {end: endAll(errAccessEnded)},
 		"one lost here whose turn another took":    {end: endAll(errGraceExpired), mark: takenElsewhere, left: true},
 		"one lost here whose turn ended elsewhere": {end: endAll(errGraceExpired), mark: endedElsewhere, left: true},
 	} {
@@ -632,4 +633,30 @@ func openCard(rec *recorder) agentlink.PermissionRequest {
 		p.RequestID = rec.openRequest
 	})
 	return p
+}
+
+// Whoever else is attached carries on what a removed member's agent was doing.
+func TestARemovedMembersTurnIsToldToTheOthers(t *testing.T) {
+	rec := &recorder{}
+	a := askingMidTurn(t, rec, true)
+	held, ok := a.hub.lookup(a.connID, 100, "user-1", "")
+	if !ok {
+		t.Fatal("no connection")
+	}
+	other, err := a.hub.admit(100, "user-1", "t", bridgeMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.End(errReplaced)
+	told := make(chan []agentlink.CutTurn, 1)
+	other.OnLost(func(turns []agentlink.CutTurn) { told <- turns })
+	held.End(errAccessEnded)
+	select {
+	case turns := <-told:
+		if len(turns) != 1 || turns[0].TaskID != 42 {
+			t.Errorf("told of %+v", turns)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("told nobody")
+	}
 }

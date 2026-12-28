@@ -329,3 +329,48 @@ func TestARemovedMembersAgentsAreCutOff(t *testing.T) {
 		}
 	}
 }
+
+// A card names the connection it came from to whoever reads the task, and a
+// resume is sent what the connection was, its own token among it.
+func TestAMemberCannotResumeTheOwnersNativeConnection(t *testing.T) {
+	m := &team{}
+	s := m.start(t)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	owners, err := s.tokens.CreateMCPToken(b62(alice), "", b62(api), "access")
+	s.must(err)
+	members, err := s.tokens.CreateMCPToken(b62(alice), auth.Member(b62(bob)), b62(api), "access")
+	s.must(err)
+	// dial connects, resuming id when there is one, and reads the welcome.
+	dial := func(token, id string) (*websocket.Conn, string, bool) {
+		t.Helper()
+		header := http.Header{"Authorization": {"Bearer " + token}}
+		if id != "" {
+			header.Set("X-AgentRQ-Resume", id+":0")
+		}
+		ws, res, err := (&websocket.Dialer{Subprotocols: []string{"agentrq.bridge.1"}}).Dial(
+			"ws"+strings.TrimPrefix(srv.URL, "http")+"/api/acp/v1", header)
+		if err != nil {
+			t.Fatal(res, err)
+		}
+		t.Cleanup(func() { ws.Close() })
+		var welcome struct {
+			ConnectionID string `json:"connectionId"`
+			Resumed      bool   `json:"resumed"`
+		}
+		s.must(ws.ReadJSON(&welcome))
+		return ws, welcome.ConnectionID, welcome.Resumed
+	}
+	for name, tc := range map[string]struct{ first, other string }{
+		"the owner's by a member": {owners, members},
+		"a member's by the owner": {members, owners},
+	} {
+		_, id, _ := dial(tc.first, "")
+		if _, got, resumed := dial(tc.other, id); resumed || got == id || got == "" {
+			t.Errorf("%s: resumed %v as %q", name, resumed, got)
+		}
+		if _, got, resumed := dial(tc.first, id); !resumed || got != id {
+			t.Errorf("%s: its own resume answered %v %q", name, resumed, got)
+		}
+	}
+}
