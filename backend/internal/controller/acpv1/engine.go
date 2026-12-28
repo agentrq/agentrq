@@ -458,7 +458,7 @@ func (e *engineV1) teardown() {
 		// After the detach, so no new task is offered to the link meanwhile.
 		switch {
 		case errors.Is(cause, errServerShutdown), errors.Is(cause, errAccountReleased), len(idle) == 0:
-		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited), errors.Is(cause, errReplaced):
+		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited), errors.Is(cause, errReplaced), errors.Is(cause, errTokenRetired):
 			// Often a relaunch, or the bridge is back already and its new
 			// link, once attached, is left the tasks: they stay ongoing for a grace window,
 			// for the agent to come back to. Not once the server is going,

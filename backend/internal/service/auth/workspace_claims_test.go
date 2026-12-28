@@ -43,7 +43,7 @@ func TestWorkspaceTokens_CarryWid(t *testing.T) {
 		"access":  {func() (string, error) { return svc.CreateMCPToken("u", "", wsA, "access") }, []any{wsA, "access"}},
 		"refresh": {func() (string, error) { return svc.CreateMCPToken("u", "", wsA, "refresh") }, []any{wsA, "refresh"}},
 		"code":    {func() (string, error) { return svc.CreateOAuthCodeToken("u", "", wsA, "c") }, []any{wsA, "authorization_code"}},
-		"launch":  {func() (string, error) { return svc.CreateSupervisorLaunchToken("u", "", wsA) }, []any{"coremcp", "launch", "workspace:" + wsA}},
+		"launch":  {func() (string, error) { return svc.CreateSupervisorLaunchToken("u", "", wsA, 0) }, []any{"coremcp", "launch", "workspace:" + wsA}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tok, err := tc.mint()

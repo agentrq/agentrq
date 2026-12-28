@@ -69,8 +69,8 @@ type (
 	// Tokens mints the credentials the agent connects with: the workspace's,
 	// and the supervisor's for the supervisor workspace.
 	Tokens interface {
-		CreateMCPToken(userID string, by auth.Member, workspaceID, tokenType string) (string, error)
-		CreateSupervisorLaunchToken(userID string, by auth.Member, workspaceID string) (string, error)
+		CreateLaunchToken(userID, workspaceID string, number int64) (string, error)
+		CreateSupervisorLaunchToken(userID string, by auth.Member, workspaceID string, number int64) (string, error)
 	}
 
 	// Launcher starts and stops agents. Machines may be nil on a server that
@@ -88,6 +88,9 @@ type (
 		// TokenKey is the fingerprint of the secret Tokens signs with, kept
 		// on each session.
 		TokenKey string
+		// Number is the account's number an agent's token is made under, as
+		// it is now; nil, 0 for every account.
+		Number func(ctx context.Context, userID string) (int64, error)
 		// AgainWait and AgainPoll are StartAgain's; zero, its defaults.
 		AgainWait, AgainPoll time.Duration
 		// EndWait and EndPoll are how long, and how often, a restart looks
@@ -135,6 +138,8 @@ type (
 		ACPVersion string
 		Cols       uint16
 		Rows       uint16
+		// startedFor is why an ended session is started again, as logged.
+		startedFor string
 	}
 
 	// StopRequest names the workspace whose agent to stop, and which agent
@@ -330,7 +335,14 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	// its model and agent on the command line, so it looks self-contained
 	// — and getting it wrong is not subtle from the outside: the gateway
 	// starts, says it cannot find its config, and dies.
-	token, err := l.Tokens.CreateMCPToken(rq.UserID, "", rq.WorkspaceID, "access")
+	// Read once: raised meanwhile, the agent is refused and started again.
+	var number int64
+	if l.Number != nil {
+		if number, err = l.Number(ctx, rq.UserID); err != nil {
+			return nil, err
+		}
+	}
+	token, err := l.Tokens.CreateLaunchToken(rq.UserID, rq.WorkspaceID, number)
 	if err != nil {
 		zlog.Error().Err(err).Msg("[launch] mint workspace token")
 		return nil, err
@@ -346,7 +358,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	// when it is given a URL and works none of this out from the workspace's
 	// name.
 	if root.IsSupervisor() {
-		coreToken, err := l.Tokens.CreateSupervisorLaunchToken(rq.UserID, "", rq.WorkspaceID)
+		coreToken, err := l.Tokens.CreateSupervisorLaunchToken(rq.UserID, "", rq.WorkspaceID, number)
 		if err != nil {
 			zlog.Error().Err(err).Msg("[launch] mint supervisor token")
 			return nil, err
@@ -406,7 +418,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		Autocompact:     rq.Autocompact,
 		Mode:            rq.Mode,
 		AllowUnverified: rq.AllowUnverified,
-		TokenKey:        l.TokenKey,
+		TokenKey:        sessionTokenKey(l.TokenKey, number),
 		Restart:         wanted != nil,
 	})
 	if err != nil {
@@ -467,7 +479,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		Str("session_id", session.Session.ID).Str("kind", rq.Kind)
 	switch {
 	case wanted != nil:
-		line = line.Str("cause", "secret_replaced")
+		line = line.Str("cause", rq.startedFor)
 	case old != nil:
 		line = line.Str("cause", "restart")
 	}

@@ -171,20 +171,30 @@ func (h *Handler) watch(c *connection) {
 		cancel()
 		return
 	}
+	// The account's own agent is started again with a new token: only a
+	// member's is gone for good.
+	why := errAccessEnded
+	if c.meta.member == "" {
+		why = errTokenRetired
+	}
 	go func() {
 		defer cancel()
 		// Ended: a connection nothing asks about is not left open.
-		defer recovery.Log("acp: watching a member's connection", func() { c.End(errAccessEnded) })
+		defer recovery.Log("acp: watching a connection's token", func() { c.End(why) })
 		select {
 		case <-gone:
-			c.endWith(websocket.ClosePolicyViolation, errAccessEnded.Error(), errAccessEnded)
+			c.endWith(websocket.ClosePolicyViolation, why.Error(), why)
 		case <-c.Done():
 		}
 	}()
 }
 
-// errAccessEnded ends a connection whose member was removed.
-const errAccessEnded err = "access to this account has ended"
+// errAccessEnded ends a connection whose member was removed, and
+// errTokenRetired one whose token was ended when somebody left the account.
+const (
+	errAccessEnded  err = "access to this account has ended"
+	errTokenRetired err = "somebody left this account: the agent's token was ended"
+)
 
 // errHeaderTooLong follows the name of a header longer than parseMeta keeps.
 const errHeaderTooLong err = "is too long"

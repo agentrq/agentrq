@@ -48,6 +48,7 @@ var sites = map[string]site{
 	"internal/controller/acpv1 registerLocked func":      {stops: "the hub's counts of connections"},
 
 	// Each unit of work recovers in a function of its own.
+	"internal/controller/access Start func":               {via: "read"},
 	"internal/app events func":                            {via: "readEvent", n: 2}, // the other only filters the bus into a buffer,
 	"internal/app startMachineSweep func":                 {via: "sweepMachines"},
 	"internal/app startPanoSweep func":                    {via: "sweepPano"},

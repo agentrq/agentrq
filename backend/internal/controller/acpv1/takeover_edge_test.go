@@ -330,3 +330,49 @@ func TestReplacedConnectionSettlesItsIdleTasks(t *testing.T) {
 	l.(*link).e.c.End(errReplaced)
 	rec.wait(t, func() bool { return len(rec.ended) == 1 })
 }
+
+// endsFor is an Authenticator whose one token stops holding when gone closes.
+type endsFor struct{ gone chan struct{} }
+
+func (endsFor) WorkspaceForToken(context.Context, string) (int64, string, error) {
+	return 100, "user-1", nil
+}
+func (endsFor) Member(string) (string, bool)                   { return "", true }
+func (a endsFor) Gone(context.Context, string) <-chan struct{} { return a.gone }
+
+// An agent whose token somebody's leaving ended is started again: its tasks
+// wait for it. A removed member's cannot come back.
+func TestAnEndedTokenSaysWhetherItsAgentComesBack(t *testing.T) {
+	for member, want := range map[string]error{"": errTokenRetired, "bob": errAccessEnded} {
+		a := endsFor{gone: make(chan struct{})}
+		h := &Handler{Hub: NewHub(), Auth: a}
+		c, err := h.Hub.admit(100, "user-1", "t", bridgeMeta{member: member})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.watch(c)
+		close(a.gone)
+		select {
+		case <-c.Done():
+		case <-time.After(5 * time.Second):
+			t.Fatal("it stayed")
+		}
+		if !errors.Is(c.Err(), want) {
+			t.Errorf("member %q ended with %v, want %v", member, c.Err(), want)
+		}
+	}
+
+	shrink(t, &graceWindow, 200*time.Millisecond)
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.ready(rec, `{"sessionId":"s1"}`)
+	l.DeliverTask(context.Background(), 42, "go")
+	a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+	waitFor(t, func() bool { return l.(*link).e.busySession(42) == nil })
+	ended := time.Now()
+	l.(*link).e.c.End(errTokenRetired)
+	rec.wait(t, func() bool { return len(rec.ended) == 1 })
+	if waited := time.Since(ended); waited < 200*time.Millisecond {
+		t.Errorf("settled after %v: the agent had no time to be back", waited)
+	}
+}

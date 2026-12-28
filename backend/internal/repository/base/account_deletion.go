@@ -37,6 +37,7 @@ var userIDTables = []any{
 	&model.SiteShare{}, &model.SiteShareEnd{}, &model.SiteBrowser{}, &model.EnrolmentCode{}, &model.Session{}, &model.ForkFolder{}, &model.Machine{},
 	&model.WorkspaceIDReset{}, &model.HookDelivery{}, &model.HookRegistration{}, &model.Hook{}, &model.AgentNote{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
+	&model.AgentTokenNumber{},
 }
 
 // childRows are the tables whose rows name their account through another row,
@@ -68,7 +69,7 @@ type Tx = *gorm.DB
 
 // keptWhenEmptied are the userIDTables an emptied account keeps: what its
 // person set, and when they last exported, so emptying resets no limit.
-var keptWhenEmptied = []any{&model.AccountSetting{}, &model.AccountExport{}}
+var keptWhenEmptied = []any{&model.AccountSetting{}, &model.AccountExport{}, &model.AgentTokenNumber{}}
 
 // liveSessions are the statuses of a session whose process may still run.
 var liveSessions = []string{"starting", "running", "away"}
