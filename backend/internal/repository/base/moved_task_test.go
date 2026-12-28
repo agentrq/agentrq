@@ -90,13 +90,20 @@ func TestATaskStaysPutIfItsWaitingCantEnd(t *testing.T) {
 		if err := errors.Join(
 			db.Callback().Query().Before("gorm:query").Register("test:fail", fail("task_state_transitions")),
 			db.Callback().Update().Before("gorm:update").Register("test:fail", fail("messages")),
+			// Only the write that gives the closings to the new workspace.
+			db.Callback().Update().Before("gorm:update").Register("test:fail_closings", func(tx *gorm.DB) {
+				if set, ok := tx.Statement.Dest.(map[string]any); ok && failing == "closings" && set["by_workspace_id"] != nil {
+					_ = tx.AddError(boom)
+				}
+			}),
 			db.Create(&model.Task{ID: 1, WorkspaceID: 5, UserID: 7, Status: "ongoing"}).Error,
 			db.Create(&model.Message{ID: 1, TaskID: 1, Metadata: datatypes.JSON(`{"type":"permission_request","status":"pending"}`)}).Error,
 		); err != nil {
 			t.Fatal(err)
 		}
-		// Its cards cannot be written, or what the task then waits on read.
-		for _, table := range []string{"messages", "task_state_transitions"} {
+		// Its cards cannot be written, what the task then waits on read, or its
+		// closings given to the new workspace.
+		for _, table := range []string{"messages", "task_state_transitions", "closings"} {
 			failing = table
 			if _, err := r.UpdateTask(context.Background(), model.Task{ID: 1, WorkspaceID: 6, UpdatedAt: time.Now()}, "WorkspaceID"); !errors.Is(err, boom) {
 				t.Errorf("%s failing: %v", table, err)
