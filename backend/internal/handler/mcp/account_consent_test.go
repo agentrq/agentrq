@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
@@ -82,4 +84,9 @@ func serve(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
+}
+
+// The consent page names an account that is not the person's own.
+func (*pickCrud) FindUserByID(context.Context, int64) (entity.User, error) {
+	return entity.User{Email: "owner@example.com"}, nil
 }

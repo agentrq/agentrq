@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
 
 	"github.com/mustafaturan/monoflake"
@@ -74,4 +76,9 @@ type refusedAccount struct{ auth.Authenticator }
 
 func (refusedAccount) Authenticate(context.Context, string) (auth.Identity, error) {
 	return auth.Identity{}, auth.ErrAccountNotAllowed
+}
+
+// The consent page names an account that is not the person's own.
+func (*consentRecorder) FindUserByID(context.Context, int64) (entity.User, error) {
+	return entity.User{Email: "owner@example.com"}, nil
 }
