@@ -214,13 +214,67 @@ paths:
                 type: object
                 properties:
                   status: { type: string, example: ok }
+                  accountId: { type: string, description: "The account worked on, only when it is not the person's own." }
         '401':
           description: Session expired
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '403':
+          description: '`account_not_allowed`: the person may no longer work on the account. The cookies are kept.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
         '503':
           description: The add-on that signs people in did not answer. The session is kept; try again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+
+  /auth/refresh/account:
+    post:
+      tags: [Auth]
+      summary: Work on another account, or on your own again
+      description: |
+        Public in the way a refresh is: the `rt` cookie says who asks. Sets the
+        session cookie and a cookie that keeps the choice for this browser, and
+        not `rt`. Refused from another site.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                accountId: { type: string, description: 'The account to work on. Empty is your own.' }
+      responses:
+        '200':
+          description: The session is on the account
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  accountId: { type: string, description: 'Only when it is not your own.' }
+        '400':
+          description: Not a request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '401':
+          description: Session expired
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '403':
+          description: '`account_not_allowed`, or a request from another site.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '503':
+          description: The add-on that signs people in did not answer. Nothing changed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
