@@ -159,8 +159,13 @@ type fakeTTY struct {
 	done  chan struct{}
 	// refused is what every signal to it answers, when set.
 	refused error
-	code    int
-	closed  bool
+	// broken is what every write answers, when set.
+	broken error
+	// held, when set, keeps every write waiting until it is closed, as a
+	// terminal nobody reads does once it is full.
+	held   chan struct{}
+	code   int
+	closed bool
 }
 
 func newTTY() *fakeTTY {
@@ -172,9 +177,31 @@ func (f *fakeTTY) Read(p []byte) (int, error) { return f.out.Read(p) }
 
 func (f *fakeTTY) Write(p []byte) (int, error) {
 	f.mu.Lock()
+	held := f.held
+	f.mu.Unlock()
+	if held != nil {
+		<-held
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.broken != nil {
+		return 0, f.broken
+	}
 	f.wrote = append(f.wrote, p...)
 	return len(p), nil
+}
+
+// breakWrites makes every write from here on fail.
+func (f *fakeTTY) breakWrites(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broken = err
+}
+
+func (f *fakeTTY) holdWrites(until chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.held = until
 }
 
 func (f *fakeTTY) written() []byte {

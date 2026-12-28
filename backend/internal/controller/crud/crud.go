@@ -156,6 +156,7 @@ type (
 		Efforts(ctx context.Context, ids []int64) (map[int64]string, error)
 		RegisterMode(ctx context.Context, name string) int64
 		Modes(ctx context.Context, ids []int64) (map[int64]string, error)
+		AgentID(name string) int64
 	}
 
 	Controller interface {
@@ -190,7 +191,10 @@ type (
 	}
 
 	controller struct {
-		turns      Turns // see Params.Turns
+		turns Turns // see Params.Turns
+		// started is when this server did: what it heard of agents begins then.
+		started time.Time
+
 		shown      *shownFiles
 		idgen      idgen.Service
 		repository base.Repository
@@ -278,6 +282,7 @@ func New(p Params) Controller {
 	}
 	return &controller{
 		shown:      newShownFiles(),
+		started:    time.Now(),
 		idgen:      p.IDGen,
 		repository: p.Repository,
 		storage:    p.Storage,

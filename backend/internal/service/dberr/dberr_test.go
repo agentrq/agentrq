@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"path/filepath"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -91,6 +92,64 @@ func TestPublicKeepsTheDatabasesWordsToTheLog(t *testing.T) {
 	for err, want := range map[error]error{refused: ErrRefused, broken: ErrFailed, other: other} {
 		if got := Public(err, "a call failed"); got != want {
 			t.Errorf("%v is read as %v", err, got)
+		}
+	}
+}
+
+// As the drivers themselves say it: a server that does not answer, a file
+// another process holds, and one that cannot be opened.
+func TestAway(t *testing.T) {
+	_, connect := pgconn.Connect(context.Background(), "host=127.0.0.1 port=1 sslmode=disable connect_timeout=1")
+	file := filepath.Join(t.TempDir(), "a.db")
+	open := func(dsn string) *gorm.DB {
+		db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Discard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool, err := db.DB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool.SetMaxOpenConns(1)
+		t.Cleanup(func() { pool.Close() })
+		return db
+	}
+	holder, other := open(file), open(file+"?_pragma=busy_timeout(10)")
+	if err := holder.Exec("CREATE TABLE names (name TEXT UNIQUE)").Error; err != nil {
+		t.Fatal(err)
+	}
+	missing := other.Exec("SELECT nothing FROM nowhere").Error
+	if err := other.Exec("SELECT name FROM names").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Exec("BEGIN EXCLUSIVE").Error; err != nil {
+		t.Fatal(err)
+	}
+	locked := other.Exec("INSERT INTO names VALUES ('a')").Error
+	_, unopened := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "none", "a.db")), &gorm.Config{Logger: logger.Discard})
+
+	cut := &net.OpError{Op: "read", Net: "tcp", Err: own("connection reset")}
+	for _, c := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"unreachable", connect, true}, {"locked", locked, true}, {"unopened", unopened, true},
+		{"cut", cut, true}, {"cut short", io.ErrUnexpectedEOF, true}, {"bad connection", driver.ErrBadConn, true}, {"closed", sql.ErrConnDone, true},
+		{"connection failure", &pgconn.PgError{Code: "08006"}, true}, {"full", &pgconn.PgError{Code: "53300"}, true},
+		{"stopping", &pgconn.PgError{Code: "57P01"}, true}, {"starting", &pgconn.PgError{Code: "57P03"}, true},
+		{"cancelled", &pgconn.PgError{Code: "57014"}, false}, {"no table", missing, false}, {"taken", &pgconn.PgError{Code: "23505"}, false},
+		{"finished", sql.ErrTxDone, false}, {"another host", &url.Error{Op: "Get", URL: "https://example.com", Err: cut}, false},
+		{"not the database's", own("not found"), false}, {"a caller that left", context.Canceled, false}, {"none", nil, false},
+	} {
+		err := c.err
+		if err != nil {
+			err = fmt.Errorf("reading: %w", err)
+		} else if c.want {
+			t.Errorf("%s: no error to ask about", c.name)
+		}
+		if got := Away(err); got != c.want {
+			t.Errorf("%s: Away(%v) = %v", c.name, c.err, got)
 		}
 	}
 }

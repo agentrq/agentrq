@@ -48,3 +48,17 @@ func TaskOfferOf(ctx context.Context) (string, bool) {
 	brief, ok := ctx.Value(taskOfferKey{}).(string)
 	return brief, ok
 }
+
+type statusCheckKey struct{}
+
+// WithStatusCheck marks what is delivered under ctx as the server's own
+// question how the task goes, which is no work anyone is waiting for.
+func WithStatusCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, statusCheckKey{}, true)
+}
+
+// IsStatusCheck reports whether WithStatusCheck marked ctx.
+func IsStatusCheck(ctx context.Context) bool {
+	check, _ := ctx.Value(statusCheckKey{}).(bool)
+	return check
+}

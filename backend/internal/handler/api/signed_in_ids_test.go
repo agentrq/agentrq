@@ -653,6 +653,7 @@ var idCases = map[string]idCase{
 	"POST /pano/:id/comments":                                     {uses: usesAccount, body: `{"body":"c"}`},
 	"POST /push/subscribe":                                        {uses: usesBoth, body: `{"endpoint":"https://push.example.invalid/1","keys":{"p256dh":"p","auth":"a"},"workspaceId":"{W}"}`},
 	"POST /sentry":                                                {uses: usesNeither, body: `{}`},
+	"POST /sessions/:id/interrupt":                                {uses: usesAccount},
 	"POST /sessions/:id/terminal/ticket":                          {uses: usesBoth, says: "ticket:{P}:{A}"},
 	"POST /skills/import":                                         {uses: usesAccount, body: `{"url":"https://github.com/a/b"}`},
 	"POST /telemetry":                                             {uses: usesAccount, body: `{"action":"ui_search","workspaceId":"{W}"}`},

@@ -5,8 +5,10 @@
 package link
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -116,4 +118,77 @@ func TestAQuestionThatCannotBeToldIsLogged(t *testing.T) {
 	waitFor(t, func() bool { return strings.Contains(logged.String(), "could not say whether a session is asking") }, "a question that could not be told was not logged")
 	cancel()
 	<-stopped
+}
+
+// Esc is typed for the person who asks, into this profile's session, and never
+// over an open question, where it is an answer.
+func TestAnInterruptTypesEsc(t *testing.T) {
+	b := newBackend(t)
+	var logged syncBuffer
+	h := start(t, b, func(l *Link) { l.Log = slog.New(slog.NewTextHandler(&logged, nil)) })
+	restoreClaudeCode(t, h, "agentrq-workspace")
+	interrupt := func(id uint64) {
+		b.send(t, controlFrame(t, wire.OpInterruptSession, wire.InterruptSession{SessionID: id}))
+	}
+	// Answered once the earlier ones are done with.
+	settle := func() {
+		n := len(b.controls(t, wire.OpSessionState))
+		b.send(t, controlFrame(t, wire.OpKillSession, wire.KillSession{SessionID: 404}))
+		waitFor(t, func() bool { return len(b.controls(t, wire.OpSessionState)) > n }, "no answer")
+	}
+	escapes := func() int { return bytes.Count(h.tty.written(), []byte{0x1b}) }
+
+	interrupt(404)
+	unreadable, err := wire.ControlFrame(wire.Control{Op: wire.OpInterruptSession, Body: []byte(`"seven"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.send(t, unreadable)
+	// An agent back at its prompt is typed nothing.
+	pump, _ := h.link.streams.get(9)
+	interrupt(9)
+	waitFor(t, func() bool { return strings.Contains(logged.String(), "no turn running") }, "an idle prompt was not left alone")
+	if n := escapes(); n != 0 {
+		t.Fatalf("%d escapes into an idle prompt", n)
+	}
+	turn := "\x1b[2J\x1b[H✻ Herding… (14s · ↓ 4 tokens)\r\n  esc to interrupt"
+	if _, err := h.tty.outW.Write([]byte(turn)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, pump.Screen.Interruptible, "the turn never showed")
+	interrupt(9)
+	waitFor(t, func() bool { return escapes() == 1 }, "Esc was never typed")
+	// A terminal that takes nothing is logged and left.
+	h.tty.breakWrites(io.ErrClosedPipe)
+	interrupt(9)
+	waitFor(t, func() bool { return strings.Contains(logged.String(), "could not interrupt a session") }, "a write that failed was not logged")
+	h.tty.breakWrites(nil)
+
+	// One that reads nothing holds up no other frame.
+	held := make(chan struct{})
+	h.tty.holdWrites(held)
+	interrupt(9)
+	settle()
+	// More asked meanwhile are not kept, to arrive after the turn.
+	interrupt(9)
+	interrupt(9)
+	waitFor(t, func() bool { return strings.Count(logged.String(), "already waits to be read") == 2 }, "the interrupts were kept")
+	close(held)
+	h.tty.holdWrites(nil)
+	waitFor(t, func() bool { return escapes() == 2 }, "Esc was never typed")
+	settle()
+	if n := escapes(); n != 2 {
+		t.Errorf("%d escapes, want 2", n)
+	}
+
+	if _, err := h.tty.outW.Write(switchQuestion(false)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return pump.Screen.Asking() }, "the question never showed")
+	interrupt(9)
+	settle()
+	waitFor(t, func() bool { return strings.Contains(logged.String(), "not interrupting") }, "the question was not seen")
+	if got := escapes(); got != 2 {
+		t.Errorf("Esc typed %d times", got)
+	}
 }

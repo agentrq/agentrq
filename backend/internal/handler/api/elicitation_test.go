@@ -7,6 +7,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -260,5 +261,15 @@ func TestRespondToElicitation_AnAnswerToGiveAgain(t *testing.T) {
 	status, body, published := postElicitationAnswerOf(t, entity.ErrAnswerNotSaved, nil)
 	if status != http.StatusConflict || body.Error != entity.ErrAnswerNotSaved.Error() || body.Closed || len(published) != 0 {
 		t.Errorf("got %d %+v %q", status, body, published)
+	}
+}
+
+// A question that could not be closed for want of the database has not expired.
+func TestRespondToElicitation_WithNoDatabase(t *testing.T) {
+	status, _, _ := postElicitationAnswer(t, func(context.Context, entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error) {
+		return nil, driver.ErrBadConn
+	})
+	if status != http.StatusServiceUnavailable {
+		t.Errorf("answered %d, want 503", status)
 	}
 }

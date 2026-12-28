@@ -28,7 +28,7 @@ func TestRun(t *testing.T) {
 		t.Errorf("a new database: %d characters, %v", out.Len(), err)
 	}
 	out.Reset()
-	t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "a-key-the-developer-set-themselves")
+	t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "a-key-of-the-developers-own-32-b")
 	if err := run([]string{filepath.Join(dir, "key")}, &out); err != nil || out.Len() != 0 {
 		t.Errorf("a key already set: %q, %v", out.String(), err)
 	}

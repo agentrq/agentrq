@@ -55,9 +55,7 @@ These stay in env vars and are never stored: the database (`AGENTRQ_POSTGRES_*`,
 (`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`) and the encryption key
 (`AGENTRQ_SECRETS_ENCRYPTION_KEY`, 32 bytes). Replacing the encryption key
 alone leaves the stored settings unreadable, and the server refuses to start:
-[change it with `rekey`](ENCRYPTION_KEY.md). Up to
-v0.28.2 it is named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`, which later releases
-still accept: to rename it, keep the same value. The node id is named
+[change it with `rekey`](ENCRYPTION_KEY.md). The node id is named
 `MONOFLAKE_NODE` up to v0.28.2, and that name still works too.
 
 ### 2. Enable PostgreSQL (Recommended)

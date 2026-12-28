@@ -107,7 +107,7 @@ function isUsageFooter(message) {
  * ends every turn with the footer, so for it a note is a backstop. Matched on
  * the text because that is all a reply carries.
  */
-const STOP_REASON_NOTE = /^⚠️ (The turn was cancelled before the agent finished\.|The agent refused to continue this turn\.|The agent declined to continue\.|The agent stopped(: | mid-turn: | early: | for a reason this gateway does not recognise: )|The agent hit an error: |The agent logged out: |The agent ended its turn without replying\.)/u
+const STOP_REASON_NOTE = /^⚠️ (The turn was cancelled before the agent finished\.|The agent refused to continue this turn\.|The agent declined to continue\.|The agent stopped(: | mid-turn: | early: | because | for a reason this gateway does not recognise: )|The agent hit an error: |The agent logged out: |The agent ended its turn without replying\.)/u
 
 /** The note the gateway sends when a turn ends early, stopped or otherwise. */
 function isStopReasonNote(message) {

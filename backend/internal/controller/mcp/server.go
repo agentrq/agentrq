@@ -125,13 +125,17 @@ type WorkspaceServer struct {
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
 	getTaskRow         GetTaskFunc
-	closings           func(ctx context.Context, taskID int64, since time.Time) (int, error) // see SetClosings
-	taken              func(ctx context.Context, taskID int64) (int64, string, error)        // see SetTaken
-	ended              map[int64]int64                                                       // the closing each taken task's turn was ended at
-	endingMu           sync.Mutex
-	workspaceNotes     WorkspaceNotesFunc
-	workspaceMission   WorkspaceNotesFunc
-	supervisor         func(context.Context) bool
+	// emptyField empties what ToldOfDeny ticks off; nil ticks nothing off.
+	emptyField func(ctx context.Context, taskID, messageID int64, field string) error
+	// blockAfterDeny is BlockAfterDeny's write; nil blocks nothing.
+	blockAfterDeny   func(ctx context.Context, taskID int64, since time.Time, except []int64) (bool, error)
+	closings         func(ctx context.Context, taskID int64, since time.Time) (int, error) // see SetClosings
+	taken            func(ctx context.Context, taskID int64) (int64, string, error)        // see SetTaken
+	ended            map[int64]int64                                                       // the closing each taken task's turn was ended at
+	endingMu         sync.Mutex
+	workspaceNotes   WorkspaceNotesFunc
+	workspaceMission WorkspaceNotesFunc
+	supervisor       func(context.Context) bool
 	// accountClosed, when set, is SetClosed's.
 	accountClosed  func() bool
 	accountClosing func(context.Context) <-chan struct{}
@@ -1517,7 +1521,7 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 			if rows, err := tasks.ListTasks(context.Background(), checkReq); err == nil && len(rows) > 0 && !ps.waitsToCarryOn(context.Background(), rows[0].ID) {
 				ongoingTask := rows[0]
 				msg := statusCheckMessage(ongoingTask)
-				ps.SendChannelNotification(context.Background(), ongoingTask.ID, msg)
+				ps.SendChannelNotification(agentlink.WithStatusCheck(context.Background()), ongoingTask.ID, msg)
 				ps.lastUpdateCheckAt = time.Now()
 			}
 		}

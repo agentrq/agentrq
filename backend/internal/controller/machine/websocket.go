@@ -122,6 +122,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "machine disabled", http.StatusForbidden)
 			return
 		}
+		if !errors.Is(err, ErrUnknownToken) {
+			refuseConnect(r, "not_checked").Err(err).Msg("machine connection refused")
+			http.Error(w, "try again", http.StatusServiceUnavailable)
+			return
+		}
 		refuseConnect(r, "token_unknown").Msg("machine connection refused")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

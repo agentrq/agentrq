@@ -53,6 +53,7 @@ type cardMetadata struct {
 	TaskClosed    string         `json:"taskClosed"`
 	AnsweredAt    time.Time      `json:"answeredAt"`
 	HadAt         time.Time      `json:"hadAnswerAt"`
+	DecidedBy     string         `json:"decidedBy"`
 }
 
 // closedByTask reports whether a permission card was refused because its task

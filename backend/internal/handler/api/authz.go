@@ -26,6 +26,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/signedin"
 )
 
@@ -103,6 +104,8 @@ func (h *handler) authzMiddleware() fiber.Handler {
 			}
 			// As one that is not there: a 403 would tell which ids exist.
 			err = cmp.Or(missing, error(entity.ErrNotFound))
+		case dberr.Away(err):
+			return notChecked(c, err, "")
 		case err != nil:
 			zlog.Error().Err(err).Str("scope", route.Name).Msg("the add-on that decides what a person may do did not answer")
 			c.Set(_headerContentType, _mimeJSON)

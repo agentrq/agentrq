@@ -125,6 +125,30 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 				status = "allowed"
 				s.proj.allow(req.ToolCall.ToolCallID, asks)
 			}
+			// Nothing lets a closed account's agent run a command: it waits for
+			// the account, and is told what stands then.
+			if status == "allowed" && e.ws.AccountClosed() {
+				ctx, done := e.waiting(ctx, e.taskOf(s))
+				defer done()
+				e.awaitOpenAccount(ctx)
+				if errors.Is(context.Cause(ctx), agentlink.ErrTurnMoves) {
+					return cancelled, nil // whoever takes the turn over goes on with the card
+				}
+				if ctx.Err() != nil {
+					s.proj.refuse(req.ToolCall.ToolCallID, asks)
+					e.ws.AgentLeftRequest(context.WithoutCancel(ctx), e.linkID, id)
+					return cancelled, nil
+				}
+				// Another may have taken the turn over meanwhile, and it writes
+				// what became of the call.
+				if e.ws.HolderOfTurn(ctx, *turn) != agentlink.TurnMine {
+					return cancelled, nil
+				}
+				if now, ok := e.ws.AnswerNow(ctx, e.linkID, id); ok && now != "allow" {
+					o, status = outcomeFor(req.Options, now), "denied"
+					s.proj.refuse(req.ToolCall.ToolCallID, asks)
+				}
+			}
 			e.ws.SetToolCallStatus(ctx, row, status, "")
 			return e.answered(s, id, req, asks, o), nil
 		}
@@ -187,7 +211,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		// a client gives because it cancelled, and answering alone would leave
 		// the agent free to carry on and ask again. Having cancelled, the spec
 		// has every other request waiting on the session answered "cancelled".
-		_ = e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: req.SessionID})
+		e.sendCancel(s)
 		e.settleAfterCancel(s)
 		for _, id := range e.settlePermissions(req.SessionID) {
 			if id != requestID {
@@ -230,9 +254,14 @@ func whatAsks(p agentlink.PermissionRequest, u toolCallUpdate) string {
 // the agent's side has it. id is the answer's, or the request's.
 func (e *engineV1) answered(s *session, id string, req requestPermissionRequest, asks string, o permissionOutcome) standing {
 	return standing{
+		shut:   func() bool { return allows(req.Options, o) && e.ws.AccountClosed() },
 		result: requestPermissionResponse{Outcome: o},
 		now: func(ctx context.Context) any {
-			if behavior, ok := e.ws.AnswerNow(ctx, e.linkID, id); ok && behavior != "allow" && allows(req.Options, o) {
+			behavior, ok := e.ws.AnswerNow(ctx, e.linkID, id)
+			if !ok && e.ws.AccountClosed() {
+				behavior, ok = "deny", true
+			}
+			if ok && behavior != "allow" && allows(req.Options, o) {
 				s.proj.refuse(req.ToolCall.ToolCallID, asks)
 				return requestPermissionResponse{Outcome: outcomeFor(req.Options, behavior)}
 			}
@@ -439,7 +468,7 @@ func outcomeFor(options []permissionOption, behavior string) permissionOutcome {
 		}
 	}
 	for _, o := range once {
-		if allow || !strings.HasPrefix(o.Kind, "allow") {
+		if allow || !looksLikeAllow(o) {
 			return permissionOutcome{Outcome: "selected", OptionID: o.OptionID}
 		}
 	}

@@ -4052,6 +4052,20 @@ components:
             Whether the agent has a question waiting in its terminal for a
             person, as its machine's agentrqd last said. Absent when not, and
             from a write's answer, which does not read it.
+        noAnswerSince:
+          type: string
+          format: date-time
+          description: |
+            Since when the workspace's agent, which has a task, has shown no
+            sign of life. Present after ten minutes of that; absent while it
+            answers or waits for a person, and from a write's answer.
+        noAnswerSessionId:
+          type: string
+          description: The session of the agent that noAnswerSince speaks of.
+        noAnswerTaskIds:
+          type: array
+          items: { type: string }
+          description: The ongoing tasks that agent is on.
         agentSupportsStop: { type: boolean }
         agentEndsTurns:
           type: boolean

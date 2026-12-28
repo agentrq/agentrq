@@ -11,6 +11,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/ratelimit"
 	"github.com/golang/mock/gomock"
 )
@@ -26,7 +27,7 @@ func replies(t *testing.T, ctx context.Context, n int) int {
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "ongoing"}, nil).AnyTimes()
 	e.idgen.EXPECT().NextID().DoAndReturn(func() int64 { id++; return id }).AnyTimes()
 	e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any()).Return(model.Task{ID: 10, WorkspaceID: 1}, nil).AnyTimes()
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), base.ResumeIfBlocked).Return(model.Task{ID: 10, WorkspaceID: 1}, nil).AnyTimes()
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1}, nil).AnyTimes()
 
 	// Start early in a second, so all n fall within it.

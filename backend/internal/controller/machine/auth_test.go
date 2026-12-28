@@ -6,6 +6,7 @@ package machine
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"testing"
 	"time"
@@ -81,9 +82,8 @@ func TestAuthenticateMachineRefusesWhatItShould(t *testing.T) {
 	}{
 		{"no token", good, "", ErrNoToken},
 		{"unknown token", good, "tok-other", ErrUnknownToken},
-		// A database failure is answered the same as an unknown token. The
-		// caller says only that it was not accepted; distinguishing them here
-		// would tell a caller when the database is down.
+		// A database that is away has not said that nobody holds the token.
+		{"no database", &fakeStore{getErr: driver.ErrBadConn}, "tok-good", driver.ErrBadConn},
 		{"store failure", &fakeStore{getErr: errors.New("database unavailable")}, "tok-good", ErrUnknownToken},
 	}
 	for _, tc := range tests {

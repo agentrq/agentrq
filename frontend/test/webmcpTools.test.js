@@ -79,6 +79,8 @@ describe('the catalogue as a whole', () => {
         'deleteWorkspace',
         'deleteSkill',
         'deletePanoDoc',
+        // Not a delete, but it cuts off what the agent was doing.
+        'interruptSession',
         // Not a delete, but it replaces what agents wrote.
         'updatePanoDoc',
         // Not deletes, but each can take away what an agent relied on: an

@@ -49,8 +49,10 @@ func (h *handler) pushSubscribe(pushCtrl pushctrl.Controller) fiber.Handler {
 
 		// The subscription is the person's; the workspace must be the account's.
 		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: rq.WorkspaceID, UserID: signedin.AccountID(c)}); err != nil {
-			c.Status(http.StatusForbidden)
-			return c.JSON(fiber.Map{"error": "access denied"})
+			if errors.Is(err, entity.ErrNotFound) {
+				err = nil
+			}
+			return notChecked(c, err, "access denied")
 		}
 
 		if err := pushCtrl.SaveSubscription(ctx, entity.SavePushSubscriptionRequest{
@@ -118,8 +120,10 @@ func (h *handler) getPushSubscription(pushCtrl pushctrl.Controller) fiber.Handle
 
 		// Verify user owns this workspace before returning subscription data.
 		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: signedin.AccountID(c)}); err != nil {
-			c.Status(http.StatusForbidden)
-			return c.JSON(fiber.Map{"error": "access denied"})
+			if errors.Is(err, entity.ErrNotFound) {
+				err = nil
+			}
+			return notChecked(c, err, "access denied")
 		}
 
 		subscribed, err := pushCtrl.CheckSubscription(ctx, entity.CheckPushSubscriptionRequest{
@@ -152,8 +156,10 @@ func (h *handler) pushUnsubscribeByWorkspace(pushCtrl pushctrl.Controller) fiber
 
 		// Verify user owns this workspace.
 		if _, err := h.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: rq.WorkspaceID, UserID: signedin.AccountID(c)}); err != nil {
-			c.Status(http.StatusForbidden)
-			return c.JSON(fiber.Map{"error": "access denied"})
+			if errors.Is(err, entity.ErrNotFound) {
+				err = nil
+			}
+			return notChecked(c, err, "access denied")
 		}
 
 		if err := pushCtrl.DeleteSubscriptionByWorkspace(ctx, entity.DeletePushSubscriptionByWorkspaceRequest{

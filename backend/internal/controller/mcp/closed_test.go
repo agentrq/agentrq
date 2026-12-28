@@ -125,3 +125,40 @@ func TestAClosedAccountsLostApprovalIsNotReplayed(t *testing.T) {
 	r.ps.pollOnce(pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"}))
 	again.wantHeard(t, "req-1=allow")
 }
+
+// What a native connection sends again is asked here: a closed account's allow
+// becomes a no, and an open one's stands.
+func TestAnAnswerSentAgainToAClosedAccountIsNoAllow(t *testing.T) {
+	ctx := context.Background()
+	for given, no := range map[string]string{"allow": "deny", "accept": "cancel"} {
+		c := newCards(t)
+		var closed bool
+		c.ps.accountClosed = func() bool { return closed }
+		v := &unheardVerdict{sessID: "l", requestID: "r", given: given}
+		if no == "deny" {
+			v.call = &permissionCall{}
+		}
+		c.ps.keepUnheard(v)
+		if got, ok := c.ps.AnswerNow(ctx, "l", "r"); !ok || got != given {
+			t.Errorf("open: %q %v", got, ok)
+		}
+		closed = true
+		if got, ok := c.ps.AnswerNow(ctx, "l", "r"); !ok || got != no {
+			t.Errorf("closed: %q %v, want %q", got, ok, no)
+		}
+	}
+}
+
+// An agent that leaves after a Stop refused its allow was not told yes.
+func TestARequestLeftAfterAStopStaysRefused(t *testing.T) {
+	c := newCards(t)
+	v := &unheardVerdict{sessID: "l", requestID: "r", given: "allow", call: &permissionCall{}}
+	c.ps.keepUnheard(v)
+	c.ps.confirmingMu.Lock()
+	v.behavior = "deny" // as refuseUnheard does, with the allow still written
+	c.ps.confirmingMu.Unlock()
+	c.ps.AgentLeftRequest(context.Background(), "l", "r")
+	if v.wrote != "deny" || !v.refused() {
+		t.Errorf("the agent is taken to have been told %q", v.wrote)
+	}
+}
