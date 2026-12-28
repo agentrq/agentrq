@@ -72,6 +72,7 @@ func (r *repository) ExportMessages(ctx context.Context, taskIDs []int64) ([]mod
 	if len(taskIDs) == 0 {
 		return messages, nil
 	}
-	err := r.conn(ctx).Where("task_id IN ?", taskIDs).Order("task_id asc, created_at asc, id asc").Find(&messages).Error
+	err := r.conn(ctx).Where("task_id IN ?", taskIDs).Find(&messages).Error
+	inTheOrderMade(messages)
 	return messages, err
 }

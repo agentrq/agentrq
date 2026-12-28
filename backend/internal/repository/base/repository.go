@@ -5,6 +5,7 @@
 package base
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1536,11 +1537,22 @@ func (r *repository) CreateTaskWithMessages(ctx context.Context, t model.Task, m
 	return t, nil
 }
 
+// inTheOrderMade sorts msgs by task, and each task's as they were made, the id
+// deciding between two of the same time. Here and not in SQL: SQLite keeps a
+// time as text with its zone, which orders wrongly across a change of the
+// server's clock. Without any order a database answers rows as it finds them.
+func inTheOrderMade(msgs []model.Message) {
+	slices.SortFunc(msgs, func(a, b model.Message) int {
+		return cmp.Or(cmp.Compare(a.TaskID, b.TaskID), a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
+	})
+}
+
 func (r *repository) GetTask(ctx context.Context, workspaceID, taskID int64, userID int64) (model.Task, error) {
 	t, err := getTask(r.conn(ctx).Preload("Messages"), workspaceID, taskID, userID)
 	if err != nil {
 		return t, err
 	}
+	inTheOrderMade(t.Messages)
 	if t.ToolCalls, err = r.ListToolCalls(ctx, taskID, 0, TaskToolCallsPage); err != nil {
 		return model.Task{}, err
 	}
@@ -1729,11 +1741,11 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, 
 			err := r.conn(ctx).
 				Where("task_id IN ?", batch).
 				Where(lastOrPendingCardClause(r.conn(ctx)), args...).
-				Order("created_at asc").
 				Find(&batchMessages).Error
 			if err != nil {
 				return nil, err
 			}
+			inTheOrderMade(batchMessages)
 
 			for _, msg := range batchMessages {
 				if t, ok := taskMap[msg.TaskID]; ok {
@@ -2233,7 +2245,8 @@ func (r *repository) HasMessage(ctx context.Context, taskID int64, clientKey str
 
 func (r *repository) ListMessages(ctx context.Context, taskID int64) ([]model.Message, error) {
 	var msgs []model.Message
-	err := r.conn(ctx).Where("task_id = ?", taskID).Order("created_at asc").Find(&msgs).Error
+	err := r.conn(ctx).Where("task_id = ?", taskID).Find(&msgs).Error
+	inTheOrderMade(msgs)
 	return msgs, err
 }
 
