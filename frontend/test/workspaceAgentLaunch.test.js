@@ -11,6 +11,7 @@ import {
   useWorkspaceAgentLaunch,
 } from '../src/composables/useWorkspaceAgentLaunch.js'
 import { KINDS, lastLaunchChoice, lastLaunchParams } from '../src/composables/useAgentLaunch.js'
+import { startPageAccount } from '../src/utils/pageAccount.js'
 
 const OFFLINE_WORKSPACE = {
   id: 'ws1',
@@ -94,6 +95,13 @@ describe('machineChoiceEligibility', () => {
     expect(e.ok).toBe(false)
     expect(e.reason).toMatch(/No machine is online/)
     expect(e.fix).toEqual({ label: 'Set up a machine', to: '/machines' })
+  })
+
+  it('offers no machine to set up on another account, which cannot add one', () => {
+    startPageAccount('ada')
+    const e = machineChoiceEligibility('', [])
+    startPageAccount(null)
+    expect(e).toEqual({ ok: false, reason: 'No machine is online to run an agent on.' })
   })
 
   it('asks for a choice when several could run', () => {

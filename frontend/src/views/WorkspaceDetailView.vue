@@ -201,7 +201,7 @@
              <CopyField v-if="offlineMachine" data-test="start-machine-again"
                class="w-full max-w-[420px] text-left" :value="SERVE_COMMAND" label="Start agentrqd" wrap
                copy-label="Copy command" />
-             <router-link v-else-if="noMachine" to="/machines" data-test="set-up-machine"
+             <router-link v-else-if="noMachine && mayAddMachine" to="/machines" data-test="set-up-machine"
                :class="['w-full max-w-[420px]', PRIMARY_BUTTON]">
                Set up a machine
              </router-link>
@@ -275,6 +275,7 @@ import TerminalText from '../components/TerminalText.vue';
 import { useTerminalText } from '../composables/useTerminalText';
 import CopyField from '../components/CopyField.vue';
 import { SERVE_COMMAND } from '../composables/useDaemonInstall';
+import { pageAccount } from '../utils/pageAccount';
 
 const { toKebabCase } = useFormat();
 
@@ -379,10 +380,12 @@ const canStartAgent = ref(false);
 const noMachine = ref(false);
 // The machine to start again, when every one of them is only down.
 const offlineMachine = ref(null);
+const mayAddMachine = computed(() => !pageAccount());
 const offlineIntro = computed(() => {
   if (canStartAgent.value) return 'No agent is running here. Start one on your machine.';
   const down = offlineMachine.value;
   if (down) return `${down.name || down.hostname} is offline. On it, run this to start agentrqd again:`;
+  if (!mayAddMachine.value) return 'This workspace is offline. Only the person whose account this is can add a machine to run its agent.';
   return 'This workspace is offline. Set up a machine to run its agent.';
 });
 const startFormOpen = ref(false);
