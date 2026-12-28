@@ -283,12 +283,15 @@ are in agentrq-pro.
   code, browser ticket, hook URL), no program or agent sign-in a machine keeps
   and no hook module (clearing or removing one is allowed), and no way out of
   it that they choose (Slack, GitHub, GitLab, Git sync). A new one refuses too,
-  until it names the person. **An add-on's route or tool that keeps either** (a
+  until it names the person. **An add-on's route that keeps either** (a
   webhook, a share link) refuses where `Host.PersonID` differs from
-  `Host.AccountID`, or `ToolCall.MemberID` is set.
+  `Host.AccountID`, and its tool's action says `OwnAccountOnly`.
 - **A page sends none of those there on its own** (`pageAccount()`): Machines
   asks for no code, and no page offers a machine or sends anybody to add one.
   Asked anyway, the refusal reads as a broken page to somebody new.
+- **While `Authn.Shared` says so, the account's own agents have a member's
+  rights too** (a member can task them): mark such an action `OwnAccountOnly`,
+  or ask `ToolCall.OwnAccount`; a `MemberOf` check alone lets the own token through.
 - **An agent token made by a member names them and is signed with its own key**,
   so a server without this refuses it, and only `ValidateAgentToken` takes it,
   asking `WorksOn` each time, not `Authz`, which is asked when it is made. A
@@ -315,6 +318,9 @@ are in agentrq-pro.
   refuses every launched agent's token made before and restarts the agents; a
   person's own tokens say `ByHand`. A new door for agents reads tokens through
   `AgentClaimsUnasked`, or a copied one stays good there.
+- **A page loaded on an account no longer theirs goes to their own**
+  (`useLostAccount.js`), or a reload ends on the sign-in page with nothing
+  said. Only before the page has read a user: one that has keeps its banner.
 - **Upgrade every instance before anything issues such a session**: an older one
   beside a newer renews it as the person's own account, under a page that still
   shows the other.

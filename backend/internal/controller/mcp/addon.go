@@ -40,7 +40,7 @@ func AddOnActions(t addon.Tool, count func(ctx context.Context, req *mcp.CallToo
 			}
 			return textResult("%s", text), nil, nil
 		})
-		out[i].Details, out[i].Example, out[i].Reads = a.Details, a.Example, a.Reads
+		out[i].Details, out[i].Example, out[i].Reads, out[i].OwnAccountOnly = a.Details, a.Example, a.Reads, a.OwnAccountOnly
 	}
 	return out
 }
@@ -129,7 +129,7 @@ func (ps *WorkspaceServer) asAgent(ctx context.Context, req *mcp.CallToolRequest
 	}
 	taskID, _ := ps.resolveTaskID(ctx, sessID, "")
 	ctx = ps.withTaskAgent(ctx, req, taskID)
-	return ctx, addon.ToolCall{UserID: ps.ownerID(), MemberID: monoflake.IDFromBase62(string(auth.MemberOf(ctx))).Int64(), WorkspaceID: ps.workspaceID, ContentID: ps.contentID(), TaskID: taskID}
+	return ctx, addon.ToolCall{UserID: ps.ownerID(), MemberID: monoflake.IDFromBase62(string(auth.MemberOf(ctx))).Int64(), WorkspaceID: ps.workspaceID, ContentID: ps.contentID(), TaskID: taskID, OwnAccount: ps.own}
 }
 
 // workspaceGetSummary is what workspace get says it answers, the add-ons'

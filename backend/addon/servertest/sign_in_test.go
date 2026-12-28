@@ -126,7 +126,7 @@ func (g *signer) addOn() addon.AddOn {
 		}
 		g.host = h
 		return addon.Parts{
-			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, StartsIn: g.startsIn, NoAccount: g.noAccount, LoginPage: func(context.Context) addon.LoginPage {
+			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, Shared: g.shared, StartsIn: g.startsIn, NoAccount: g.noAccount, LoginPage: func(context.Context) addon.LoginPage {
 				return addon.LoginPage{Google: true, Providers: []addon.LoginProvider{{ID: "acme", Name: "Acme"}}}
 			}},
 			Routes: func(r fiber.Router) {
@@ -135,6 +135,9 @@ func (g *signer) addOn() addon.AddOn {
 		}, nil
 	}}
 }
+
+// shared has nobody else work on any account: its own tests of who may say so.
+func (g *signer) shared(context.Context, int64) (bool, error) { return false, nil }
 
 func (g *signer) authenticate(ctx context.Context, token string) (addon.Identity, error) {
 	g.mu.Lock()

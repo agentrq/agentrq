@@ -50,6 +50,7 @@ func (m *team) start(t *testing.T) *Server {
 	a.Build = func(h addon.Host) (addon.Parts, error) {
 		m.host = h
 		parts, err := build(h)
+		parts.Authn.Shared = func(_ context.Context, account int64) (bool, error) { return account == alice, nil }
 		parts.Authn.WorksOn = func(_ context.Context, person, account int64) (bool, error) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
@@ -155,7 +156,7 @@ func TestAMembersTokensEndWithTheirMembership(t *testing.T) {
 	check(http.StatusOK, "while a member")
 	// An enrolled machine would outlast the membership.
 	code := as(s, http.MethodPost, "/mcp", wide, "application/json", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"machines","arguments":{"action":"createEnrolmentCode"}}}`)
-	if !strings.Contains(code.Body.String(), auth.ErrOwnAccountOnly.Error()) || strings.Contains(code.Body.String(), "agentrqd enroll") {
+	if !strings.Contains(code.Body.String(), auth.ErrAgentNotOwner.Error()) || strings.Contains(code.Body.String(), "agentrqd enroll") {
 		t.Errorf("a member enrolling a machine: %d %s", code.Code, code.Body)
 	}
 
