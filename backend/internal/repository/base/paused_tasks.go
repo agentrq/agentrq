@@ -114,17 +114,11 @@ func peopleBehind(tx *gorm.DB, accountID int64) (people, error) {
 }
 
 // agentsTask is the task an agent at at is on, or was last: the one its session
-// names, else one of its own, else one its workspace has under way or, of an
-// agent not known, had last. One the session names that is not under way gives
-// way to its agent's that is, or what it does for somebody else would be the
-// earlier person's. The zero value when there is none.
+// names, whatever became of it, else one of its own, else one its workspace has
+// under way or, of an agent not known, had last. The zero value when there is none.
 func agentsTask(tx *gorm.DB, at attribution.At) (model.Task, error) {
 	q := tx.Select("id", "status", "agent_id", "made_for_user_id", "changed_for_user_id", "created_by_user_id").Where("workspace_id = ?", at.WorkspaceID)
-	if at.TaskID != 0 && at.AgentID != 0 {
-		q = q.Where(tx.Where("id = ?", at.TaskID).Or("assignee = ? AND status = ? AND agent_id = ?", "agent", "ongoing", at.AgentID)).
-			Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN id = ? AND status = 'ongoing' THEN 0 WHEN id <> ? THEN 1 ELSE 2 END, updated_at DESC, id DESC",
-				Vars: []any{at.TaskID, at.TaskID}, WithoutParentheses: true}})
-	} else if at.TaskID != 0 {
+	if at.TaskID != 0 {
 		q = q.Where("id = ?", at.TaskID)
 	} else {
 		had := tx.Where("status IN ?", []string{"blocked", "completed", "rejected"})

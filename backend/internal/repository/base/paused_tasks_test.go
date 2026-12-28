@@ -716,11 +716,7 @@ func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
 		mustCreate(t, db, &model.Task{ID: 5, UserID: pauseAccount, WorkspaceID: 13, Assignee: "agent", Status: "blocked", AgentID: 8, MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver})
 		// Ids fill 64 bits, and Postgres takes a parameter for the size of what it is compared with.
 		const realID = int64(7123456789012345678)
-		mustCreate(t, db, &model.Task{ID: 6, UserID: pauseAccount, WorkspaceID: 14, Assignee: "agent", Status: "completed", AgentID: realID, MadeForUserID: pauseStays, ChangedForUserID: pauseStays},
-			&model.Task{ID: 7, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "completed", AgentID: realID, MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver},
-			&model.Task{ID: 8, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "ongoing", AgentID: realID, MadeForUserID: pauseStays, ChangedForUserID: pauseStays},
-			&model.Task{ID: 9, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "blocked", AgentID: realID, MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver},
-			&model.Task{ID: 10, UserID: pauseAccount, WorkspaceID: 15, Assignee: "agent", Status: "ongoing", AgentID: realID, UpdatedAt: dbT0.Add(-time.Hour), MadeForUserID: pauseLeaver, ChangedForUserID: pauseLeaver})
+		mustCreate(t, db, &model.Task{ID: 6, UserID: pauseAccount, WorkspaceID: 14, Assignee: "agent", Status: "completed", AgentID: realID, MadeForUserID: pauseStays, ChangedForUserID: pauseStays})
 		id := int64(100)
 		for name, c := range map[string]struct {
 			at   attribution.At
@@ -733,11 +729,6 @@ func TestAnAgentsWorkIsThePeoplesOfTheTaskItIsOn(t *testing.T) {
 			"the workspace's, for want of one": {attribution.At{WorkspaceID: 10}, pauseLeaver},
 			"a task of another workspace":      {attribution.At{WorkspaceID: 11, TaskID: 1}, 0},
 			"the last it had, for want of one": {attribution.At{WorkspaceID: 13}, pauseLeaver},
-			"one it has under way since":       {attribution.At{WorkspaceID: 15, TaskID: 7, AgentID: realID}, pauseStays},
-			"one under way, not the blocked":   {attribution.At{WorkspaceID: 15, TaskID: 9, AgentID: realID}, pauseStays},
-			"the one its session is on of two": {attribution.At{WorkspaceID: 15, TaskID: 10, AgentID: realID}, pauseLeaver},
-			"its session's, of agents alike":   {attribution.At{WorkspaceID: 15, TaskID: 7}, pauseLeaver},
-			"one it has finished, and no more": {attribution.At{WorkspaceID: 15, TaskID: 7, AgentID: 8}, pauseLeaver},
 			"finished, by a real agent's id":   {attribution.At{WorkspaceID: 14, AgentID: realID}, pauseStays},
 			"the last, of a real agent's id":   {attribution.At{WorkspaceID: 14}, pauseStays},
 			"of an agent that had none":        {attribution.At{WorkspaceID: 13, AgentID: 7}, 0},
