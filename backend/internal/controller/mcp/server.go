@@ -195,7 +195,7 @@ type WorkspaceServer struct {
 	callsMu  sync.Mutex
 	calls    []*permissionCall // the open permission requests
 	checksMu sync.Mutex
-	checks   map[int64]bool      // tasks whose agent is to hear of a refusal
+	checks   map[int64]check     // tasks whose agent is to hear of a refusal
 	checked  map[int64]time.Time // when each last did
 	// takingMu makes finding the card of a turn taken over, and waiting on it,
 	// one step for an answer to that card.
@@ -296,16 +296,34 @@ type WorkspaceServer struct {
 	// looks is the Manager's; nil for a server that has none.
 	looks *looks
 
-	// done is closed by Close to stop the StartPing/StartPoller ticker goroutines, so a
-	// removed workspace server does not leak them for the lifetime of the process.
-	done      chan struct{}
-	closeOnce sync.Once
+	// done is closed to stop the StartPing and StartPoller goroutines, and
+	// everything else this server would start on an agent; streamsEnded, as
+	// Close closes it, ends the push streams. So a removed workspace server
+	// does not leak them for the lifetime of the process.
+	done         chan struct{}
+	stopOnce     sync.Once
+	streamsEnded chan struct{}
+	closeOnce    sync.Once
+	// dbAway reports that this instance has lost the database and does not
+	// serve its accounts yet; nil never (see letGo).
+	dbAway func() bool
 }
 
-// Close stops the server's background goroutines (StartPing / StartPoller). It is
-// idempotent and safe to call more than once (e.g. from Manager.Remove).
+// Close stops the server's background goroutines (StartPing / StartPoller) and
+// ends its push streams. It is idempotent and safe to call more than once (e.g.
+// from Manager.Remove).
 func (ps *WorkspaceServer) Close() {
+	ps.stopWork()
 	ps.closeOnce.Do(func() {
+		if ps.streamsEnded != nil {
+			close(ps.streamsEnded)
+		}
+	})
+}
+
+// stopWork has this server start nothing more on an agent.
+func (ps *WorkspaceServer) stopWork() {
+	ps.stopOnce.Do(func() {
 		if ps.done != nil {
 			close(ps.done)
 		}
@@ -564,6 +582,7 @@ func NewWorkspaceServer(
 		contentWorkspaceID:     contentWorkspaceID,
 		userID:                 userID,
 		done:                   make(chan struct{}),
+		streamsEnded:           make(chan struct{}),
 		startedAt:              time.Now(),
 		createTask:             createTask,
 		updateStatus:           updateStatus,
@@ -757,12 +776,12 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 
 		// A removed server's push streams end with it: nothing is sent on one
 		// again, and its agent reconnects to the server built in its place.
-		if r.Method == http.MethodGet && ps.done != nil {
+		if r.Method == http.MethodGet && ps.streamsEnded != nil {
 			ctx, cancel := context.WithCancel(r.Context())
 			defer cancel()
 			recovery.Go("ending a removed server's push stream", func() {
 				select {
-				case <-ps.done:
+				case <-ps.streamsEnded:
 					cancel()
 				case <-ctx.Done():
 				}
@@ -1106,6 +1125,10 @@ func (ps *WorkspaceServer) cancel(ctx context.Context, taskID int64, stop bool, 
 		// made before, nor by one a request still being asked makes meanwhile.
 		ps.dropCheck(taskID)
 		defer ps.dropCheck(taskID)
+		// Nor by an answer to a card whose request was lost.
+		if ps.routed && seen == nil {
+			ps.closeLeftCards(ctx, taskID, func(_ entity.Message, c cardMetadata) bool { return !nativeRequest(c.RequestID) })
+		}
 	}
 	var cut agentlink.CutTurn
 	moving := ps.turnMoves(ctx, taskID)
@@ -3098,7 +3121,9 @@ func (ps *WorkspaceServer) SendPermissionVerdict(ctx context.Context, v entity.P
 			}
 		}
 		if ps.routed {
-			ps.closeAnsweredCard(context.WithoutCancel(ctx), v)
+			if ps.closeAnsweredCard(context.WithoutCancel(ctx), v) {
+				return ErrRequestLost
+			}
 		} else if refusal := ps.notHeld(ctx, v); refusal != nil {
 			return refusal
 		}

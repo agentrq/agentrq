@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -24,7 +25,10 @@ type Manager struct {
 	servers map[int64]*WorkspaceServer
 	newFn   func(workspaceID int64, userID string) *WorkspaceServer
 
-	routed bool // see SetRouted
+	routed bool        // see SetRouted
+	away   func() bool // see SetAway
+	// telling is the servers let go that still have their agents to tell.
+	telling []<-chan struct{}
 
 	// up is servers again, read without mu: that is held while a server is
 	// built, which reads the database.
@@ -63,6 +67,15 @@ func (m *Manager) UpdateMetadata(workspaceID int64, name, description, icon stri
 	}
 }
 
+func closed(told <-chan struct{}) bool {
+	select {
+	case <-told:
+		return true
+	default:
+		return false
+	}
+}
+
 // SetRouted says that every answer reaches the server holding its request, as
 // cluster mode does. Called before the first workspace server is made.
 func (m *Manager) SetRouted() {
@@ -71,11 +84,41 @@ func (m *Manager) SetRouted() {
 	m.routed = true
 }
 
+// SetAway hands the manager cluster mode's word on whether this instance has
+// lost the database and does not serve its accounts yet (see letGo).
+func (m *Manager) SetAway(away func() bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.away = away
+}
+
+func (m *Manager) isAway() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.away != nil && m.away()
+}
+
+// tellWait is how long a shutdown waits for agents to be told what servers let
+// go forget.
+var tellWait = 5 * time.Second
+
 // CloseQuestions closes every question an agent here is waiting on, and
 // refuses new ones, as the server shuts down. Left waiting, they would hold
 // the drain to its deadline and stay pending, for an agent that is gone.
 func (m *Manager) CloseQuestions() {
 	m.stoppingOnce.Do(func() { close(m.stopping) })
+	// Their streams are closed next: an agent of a server let go is told first.
+	m.mu.RLock()
+	telling := slices.Clone(m.telling)
+	m.mu.RUnlock()
+	late := time.After(tellWait)
+	for _, told := range telling {
+		select {
+		case <-told:
+		case <-late:
+			return
+		}
+	}
 }
 
 // StopPolling stops every server here from looking for tasks and pinging, and
@@ -112,6 +155,7 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 		srv.looks = &m.looks
 		srv.cardHeld = m.cardHeld
 		srv.routed = m.routed
+		srv.dbAway = m.isAway
 		if m.looks.stopped.Load() {
 			srv.Close()
 		}
@@ -277,6 +321,7 @@ func (m *Manager) Accounts() []string {
 // RemoveAccount tears down every server of the workspaces userID owns, as
 // Remove does one, and returns how many it removed: the account moved to
 // another instance, and a server left here would poll and offer its tasks.
+// Each first tells its agents what it forgets (letGo), in the background.
 func (m *Manager) RemoveAccount(userID string) int {
 	m.mu.Lock()
 	var removed []*WorkspaceServer
@@ -289,7 +334,11 @@ func (m *Manager) RemoveAccount(userID string) int {
 	}
 	m.mu.Unlock()
 	for _, srv := range removed {
-		srv.Close()
+		if told := srv.letGo(); told != nil {
+			m.mu.Lock()
+			m.telling = append(slices.DeleteFunc(m.telling, closed), told)
+			m.mu.Unlock()
+		}
 	}
 	return len(removed)
 }

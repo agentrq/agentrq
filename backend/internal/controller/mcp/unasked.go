@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"slices"
 	"sync"
 	"time"
 
@@ -59,7 +58,7 @@ func (ps *WorkspaceServer) refuseUnasked(ctx context.Context, call *permissionCa
 		})
 	} else {
 		// With the task unread, the one its session was last on.
-		ps.checkSoon(cmp.Or(taskID, ps.lastTaskOf(session)))
+		ps.checkSoon(cmp.Or(taskID, ps.lastTaskOf(session)), check{word: refusalCheck, session: session})
 	}
 	// One that did not reach the agent is held for its stream.
 	_ = ps.giveAnswer(ctx, call)
@@ -114,18 +113,24 @@ func (ps *WorkspaceServer) lastTaskOf(sessID string) int64 {
 	return ps.sessionGuesses[sessID].taskID
 }
 
+// check is a word the poller owes the agent of a task.
+type check struct {
+	word    string
+	session string // whose request it was, told should the server be let go first
+}
+
 // checkSoon marks a task for the poller to tell its agent of a refusal.
-func (ps *WorkspaceServer) checkSoon(taskID int64) {
+func (ps *WorkspaceServer) checkSoon(taskID int64, c check) {
 	if taskID == 0 {
 		return // the hourly check comes as ever
 	}
 	ps.checksMu.Lock()
 	defer ps.checksMu.Unlock()
 	if ps.checks == nil {
-		ps.checks, ps.checked = map[int64]bool{}, map[int64]time.Time{}
+		ps.checks, ps.checked = map[int64]check{}, map[int64]time.Time{}
 	}
 	if time.Since(ps.checked[taskID]) > refusalEvery {
-		ps.checks[taskID] = true
+		ps.checks[taskID] = c
 	}
 }
 
@@ -139,12 +144,21 @@ func (ps *WorkspaceServer) dropCheck(taskID int64) {
 func (ps *WorkspaceServer) takeCheck(taskID int64) bool {
 	ps.checksMu.Lock()
 	defer ps.checksMu.Unlock()
-	if !ps.checks[taskID] {
+	if _, marked := ps.checks[taskID]; !marked {
 		return false
 	}
 	delete(ps.checks, taskID)
 	ps.checked[taskID] = time.Now()
 	return true
+}
+
+// takeChecks takes every mark.
+func (ps *WorkspaceServer) takeChecks() map[int64]check {
+	ps.checksMu.Lock()
+	defer ps.checksMu.Unlock()
+	taken := ps.checks
+	ps.checks = map[int64]check{}
+	return taken
 }
 
 // wantedKey carries, on a message's context, whether it is still to be sent,
@@ -160,9 +174,9 @@ func stillWanted(ctx context.Context) bool {
 // read and while it is still an agent's to work on.
 func (ps *WorkspaceServer) sendRefusalChecks(ctx context.Context) {
 	ps.checksMu.Lock()
-	marked := slices.Collect(maps.Keys(ps.checks))
+	marked := maps.Clone(ps.checks)
 	ps.checksMu.Unlock()
-	for _, id := range marked {
+	for id, c := range marked {
 		t, err := ps.taskRow(ctx, id)
 		switch {
 		case err != nil && !errors.Is(err, entity.ErrNotFound) || !ps.IsAgentConnected():
@@ -175,7 +189,7 @@ func (ps *WorkspaceServer) sendRefusalChecks(ctx context.Context) {
 			// looks cut: one that ended while the database was away could not
 			// be marked so.
 			wanted := sync.OnceValue(func() bool { return ps.takeCheck(id) })
-			ps.SendChannelNotification(context.WithValue(ctx, wantedKey{}, wanted), id, refusalCheck)
+			ps.SendChannelNotification(context.WithValue(ctx, wantedKey{}, wanted), id, c.word)
 		}
 	}
 }

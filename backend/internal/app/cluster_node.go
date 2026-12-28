@@ -184,11 +184,18 @@ func (n *clusterNode) instances(ctx context.Context) (entity.ClusterInstances, e
 	return n.members.Instances(ctx)
 }
 
+// away reports that this instance has lost the database and does not serve
+// its accounts yet.
+func (n *clusterNode) away() bool { return n.members != nil && n.members.Away() }
+
 // drain marks this instance draining in the live list, so the next list
 // leaves it out. Nothing without membership.
 func (n *clusterNode) drain(ctx context.Context) {
 	if n.members != nil {
 		n.members.Drain(ctx)
+		// The fence lets go in the background, and shutdown waits next for the
+		// agents of what it let go.
+		n.accounts.Swept(ctx)
 	}
 }
 
