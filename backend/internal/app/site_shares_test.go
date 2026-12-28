@@ -6,10 +6,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
@@ -24,8 +27,8 @@ func TestBrowserTicketAuth(t *testing.T) {
 		t.Fatalf("auth = %d on %d, %v", person, account, err)
 	}
 	other, _ := tokens.CreateBrowserTicket(user, monoflake.ID(9).String())
-	if person, account, err := authFn(httptest.NewRequest("GET", "/api/v1/browser/connect?ticket="+other, nil)); person != 7 || account != 9 || err != nil {
-		t.Fatalf("auth on another account = %d on %d, %v", person, account, err)
+	if person, account, err := authFn(httptest.NewRequest("GET", "/api/v1/browser/connect?ticket="+other, nil)); !errors.Is(err, auth.ErrOwnAccountOnly) {
+		t.Fatalf("auth on another account = %d on %d, %v, want it refused", person, account, err)
 	}
 
 	terminal, _ := tokens.CreateTerminalTicket(user, user, "500")
