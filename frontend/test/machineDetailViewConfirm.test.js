@@ -19,9 +19,10 @@ const HELD = {
 }
 let machine
 const confirmMachine = vi.fn()
+let unreadable = false
 
 vi.mock('../src/api', () => ({
-  getMachine: () => Promise.resolve({ machine }),
+  getMachine: () => (unreadable ? Promise.reject(new Error('down')) : Promise.resolve({ machine })),
   fetchMachineSessions: () => Promise.resolve({ sessions: [] }),
   fetchWorkspaces: () => Promise.resolve({ workspaces: [] }),
   fetchAcpAgents: () => Promise.resolve({ agents: [] }),
@@ -111,15 +112,16 @@ describe('MachineDetailView: a held machine', () => {
   it('keeps what it shows when it cannot be read again after a refusal', async () => {
     await mount()
     confirmMachine.mockImplementation(() => {
-      getMachine.mockRejectedValue(new Error('down'))
+      unreadable = true
       return Promise.reject(new Error('it connects from elsewhere now'))
     })
     button().click()
     await settle()
     expect(banner().textContent).toContain('192.0.2.7')
+    unreadable = false
   })
 
-  it('cannot be confirmed while it is not connected async () => {
+  it('cannot be confirmed while it is not connected', async () => {
     machine = { ...HELD, online: false, connectedFrom: '' }
     await mount()
     expect(button().disabled).toBe(true)
