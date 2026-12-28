@@ -43,6 +43,8 @@ type recorder struct {
 	commands   []agentlink.CommandsReport
 	ongoing    []int64
 	turnsOf    []string // each TurnStarted: link, session, task
+	opening    []string // each ToolsOpening: the session's name
+	givenUp    []string // each TurnGivenUp: the session's name
 	offers     int
 	identity   []agentlink.IdentityReport
 	detached   []string
@@ -335,6 +337,18 @@ func (r *recorder) MarkTaskOngoing(_ context.Context, _ string, taskID int64) er
 	defer r.mu.Unlock()
 	r.ongoing = append(r.ongoing, taskID)
 	return r.failMark
+}
+
+func (r *recorder) ToolsOpening(_, toolsID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.opening = append(r.opening, toolsID)
+}
+
+func (r *recorder) TurnGivenUp(_, toolsID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.givenUp = append(r.givenUp, toolsID)
 }
 
 func (r *recorder) TurnStarted(linkID, toolsID string, taskID int64) {

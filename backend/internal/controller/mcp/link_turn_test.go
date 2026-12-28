@@ -53,24 +53,76 @@ func TestANativeAgentIsAtWorkOnItsTurnsTask(t *testing.T) {
 	want("the same once it said it is on its own", own, 3)
 
 	turn("acp1:a/2", 4)
-	want("another session's turn, of the same agent", own, 3)
+	want("another session's turn: the agent's last", own, 4)
 	want("that session", other, 4)
 	b.ps.noteMessaged(entity.Task{ID: 6})
 	want("a person's message in another task", other, 4)
 	turn("acp1:b/1", 7)
-	want("another agent's turn", own, 3)
+	want("another agent's turn", own, 4)
 
 	want("a connection that names no session", call(callOn(b.ss), "tok", ""), 5)
 	want("one that names a session of another token", call(callOn(b.ss), "other", "acp1:a/1"), 5)
 	want("one that names a link not there", call(callOn(b.ss), "tok", "acp1:c/1"), 5)
-	want("one that names a session not prompted", call(callOn(b.ss), "tok", "acp1:a/9"), 5)
+	want("one that names a session not prompted", call(callOn(b.ss), "tok", "acp1:a/9"), 4)
 
 	b.ps.DetachAgentLink(t.Context(), "acp1:a")
 	want("once the link is gone", own, 5)
 	turn("acp1:a/1", 8)
-	b.ps.TurnStarted("acp1:b", "", 8)         // a session another server opened
-	b.ps.TurnStarted("acp1:b", "acp1:a/1", 8) // no session of its own
-	if len(b.ps.linkTurns) != 1 || b.ps.linkTurns["acp1:b/1"].taskID != 7 {
-		t.Errorf("turns kept: %v, want the other agent's", b.ps.linkTurns)
+	b.ps.ToolsOpening("acp1:a", "acp1:a/3")
+	b.ps.TurnGivenUp("acp1:a", "acp1:a/1")
+	if len(b.ps.linkWork) != 1 || b.ps.linkWork["acp1:b"].turn.taskID != 7 {
+		t.Errorf("work kept: %v, want the other agent's", b.ps.linkWork)
+	}
+	b.ps.TurnStarted("acp1:b", "", 9) // a session another server opened
+	want("a turn in a session another server opened", call(callOn(b.ss), "tok", "acp1:b/1"), 9)
+}
+
+// An agent may keep one tools connection for all its sessions, which then sends
+// the name of the session opened last from every one. So the turn prompted last
+// decides, and a session's name only for a turn given up on, which may still be
+// at work, once another session was opened after it.
+func TestOnlyATurnGivenUpKeepsItsOwnTask(t *testing.T) {
+	b := newTaskBoard(t)
+	b.ps.AttachAgentLink(&fakeLink{id: "acp1:a", token: "tok"})
+	want := func(what, session string, id int64) {
+		t.Helper()
+		req := callOn(b.ss)
+		req.Extra = &mcp.RequestExtra{Header: http.Header{"Authorization": {"Bearer tok"}}}
+		req.Extra.Header.Set(agentlink.SessionHeader, session)
+		if at := attribution.AtOf(b.ps.atWork(t.Context(), req)); at.TaskID != id {
+			t.Errorf("%s: at work on %d, want %d", what, at.TaskID, id)
+		}
+	}
+	open := func(session string) { b.ps.ToolsOpening("acp1:a", session) }
+	turn := func(session string, id int64) { b.ps.TurnStarted("acp1:a", session, id) }
+	giveUp := func(session string) { b.ps.TurnGivenUp("acp1:a", session) }
+
+	open("acp1:a/1")
+	turn("acp1:a/1", 1)
+	open("acp1:a/2")
+	turn("acp1:a/2", 2)
+	want("a stopped turn that was answered", "acp1:a/1", 2)
+
+	turn("acp1:a/1", 3)
+	want("an earlier session prompted again, over one connection", "acp1:a/2", 3)
+	giveUp("acp1:a/2")
+	want("giving up on a turn not prompted last", "acp1:a/2", 3)
+
+	giveUp("acp1:a/1")
+	want("given up, and nothing prompted since", "acp1:a/1", 3)
+	turn("acp1:a/2", 4)
+	want("given up and still at work", "acp1:a/1", 3)
+	want("the turn prompted since", "acp1:a/2", 4)
+
+	giveUp("acp1:a/2")
+	turn("acp1:a/1", 5)
+	want("prompted again, it is at work on that", "acp1:a/1", 5)
+	want("given up, but opened last: one connection's name", "acp1:a/2", 5)
+	open("acp1:a/3")
+	want("the same once another was opened", "acp1:a/2", 4)
+
+	b.ps.DetachAgentLink(t.Context(), "acp1:a")
+	if len(b.ps.linkWork) != 0 {
+		t.Errorf("work kept for a link that is gone: %v", b.ps.linkWork)
 	}
 }

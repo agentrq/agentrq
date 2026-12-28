@@ -55,8 +55,14 @@ type Workspace interface {
 	AskHuman(ctx context.Context, taskID int64, q agentlink.Question) (agentlink.Answer, error)
 	CreateHumanTask(ctx context.Context, title, body string) (int64, error)
 	MarkTaskOngoing(ctx context.Context, linkID string, taskID int64) error
+	// ToolsOpening notes that a session is about to be opened, named toolsID to
+	// the workspace's MCP server.
+	ToolsOpening(linkID, toolsID string)
 	// TurnStarted notes that the session toolsID names is prompted for a task.
 	TurnStarted(linkID, toolsID string, taskID int64)
+	// TurnGivenUp notes that a stopped turn is no longer waited for: its agent
+	// never answered, and may still be at work in it.
+	TurnGivenUp(linkID, toolsID string)
 	// MarkTaskBlocked moves an ongoing task to blocked: its turn failed, and
 	// nothing more happens on it until the person answers.
 	MarkTaskBlocked(ctx context.Context, linkID string, taskID int64) error

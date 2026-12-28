@@ -741,6 +741,7 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 		// Cancelled, and the agent never answered within cancelSettleWait:
 		// the turn ends as cancelled rather than holding its slot for ever.
 		resp.StopReason, err = "cancelled", nil
+		e.ws.TurnGivenUp(e.linkID, s.toolsID)
 	}
 	e.barrier() // every update that came before the answer is applied now
 	if err != nil && e.q.cancelledSince(d.taskID, d.seq) {

@@ -6,7 +6,6 @@ package mcp
 
 import (
 	"context"
-	"maps"
 	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -34,7 +33,7 @@ func (ps *WorkspaceServer) DetachAgentLink(ctx context.Context, id string) {
 	i := slices.IndexFunc(ps.links, func(l agentlink.Link) bool { return l.ID() == id })
 	if i >= 0 {
 		ps.links = slices.Delete(ps.links, i, i+1)
-		maps.DeleteFunc(ps.linkTurns, func(toolsID string, _ linkTurn) bool { return linkOfTools(toolsID) == id })
+		delete(ps.linkWork, id)
 	}
 	ps.linksMu.Unlock()
 	if i < 0 {

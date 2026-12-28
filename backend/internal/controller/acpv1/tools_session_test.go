@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
@@ -52,6 +53,37 @@ func TestEachSessionsToolsCarryItsName(t *testing.T) {
 	rec.read(func() {
 		if first == second || !slices.Equal(rec.turnsOf, want) {
 			t.Errorf("turns told of as %q, want %q", rec.turnsOf, want)
+		}
+		if !slices.Equal(rec.opening, []string{first, second}) || len(rec.givenUp) != 0 {
+			t.Errorf("opened %q, given up %q", rec.opening, rec.givenUp)
+		}
+	})
+}
+
+// A stopped turn the agent never answers is told as given up on, since it may
+// still be at work. One the agent answered is over.
+func TestAStoppedTurnNeverAnsweredIsToldAsGivenUp(t *testing.T) {
+	shrink(t, &cancelSettleWait, 50*time.Millisecond)
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.ready(rec, `{"sessionId":"s-1"}`)
+
+	l.DeliverTask(t.Context(), 42, "go")
+	answered := a.expect("session/prompt")
+	l.CancelTask(t.Context(), 42)
+	a.expect("session/cancel")
+	a.answer(answered, `{"stopReason":"cancelled"}`)
+	rec.wait(t, func() bool { return rec.ends(42) == 1 })
+
+	l.DeliverTask(t.Context(), 42, "again")
+	a.expect("session/prompt") // never answered
+	l.CancelTask(t.Context(), 42)
+	a.expect("session/cancel")
+	rec.wait(t, func() bool { return rec.ends(42) == 2 })
+
+	rec.read(func() {
+		if want := []string{"acp1:" + a.connID + "/1"}; !slices.Equal(rec.givenUp, want) {
+			t.Errorf("given up %q, want %q", rec.givenUp, want)
 		}
 	})
 }

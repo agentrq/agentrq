@@ -111,7 +111,9 @@ func (ss *sessionSet) evict(limit int) []*session {
 // nextToolsID names the session about to be opened to the workspace's MCP
 // server: the agent gives it an id only once it has the servers.
 func (e *engineV1) nextToolsID() string {
-	return e.linkID + "/" + strconv.FormatUint(e.opened.Add(1), 10)
+	id := e.linkID + "/" + strconv.FormatUint(e.opened.Add(1), 10)
+	e.ws.ToolsOpening(e.linkID, id)
+	return id
 }
 
 // mcpServers is the workspace's own MCP server, handed to every session when
