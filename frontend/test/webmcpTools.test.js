@@ -100,6 +100,8 @@ describe('the catalogue as a whole', () => {
         // closes its connection at once, and stopping a session loses whatever
         // the agent had not saved.
         'killSession',
+        // The same loss: the agent is stopped before it is started again.
+        'restartSession',
         'setMachineEnabled',
         'replaceWorkflowFromText',
         // Archiving keeps the tasks but deletes the triggers and workflow

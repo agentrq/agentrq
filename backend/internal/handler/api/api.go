@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -158,6 +159,7 @@ type (
 	// share.
 	agentLauncher interface {
 		Launch(ctx context.Context, rq agentlaunch.Request) (*entity.CreateSessionResponse, error)
+		Restart(ctx context.Context, rq agentlaunch.RestartRequest) (*entity.CreateSessionResponse, error)
 		SetClaudeOption(ctx context.Context, rq agentlaunch.ClaudeOptionRequest) (*entity.SessionView, error)
 		SignInWays(ctx context.Context, rq agentlaunch.SignInWaysRequest) (*entity.AgentSignIn, error)
 		SaveAgentKey(ctx context.Context, rq agentlaunch.SaveAgentKeyRequest) (*entity.AgentSignIn, error)
@@ -226,8 +228,11 @@ const (
 	// every API call the app makes.
 	_accessCookie  = "at"
 	_refreshCookie = "rt"
-	// _deviceCookie keeps the account a browser works on, for renewals.
+	// _deviceCookie keeps the account a browser works on, for sign-ins and
+	// renewals. Only a switch writes it, and signing out leaves it.
 	_deviceCookie = "dev"
+	// _deviceAccounts bounds the people it keeps a choice for, the oldest out.
+	_deviceAccounts = 10
 
 	_accessTokenTTL = 24 * time.Hour
 
@@ -390,6 +395,10 @@ func (h *handler) registerPublicAuthRoutes() {
 	// so this route cannot sit behind the middleware that checks it. It
 	// authenticates with the refresh cookie instead.
 	r.Post("/refresh", h.refreshSession())
+	// Under the refresh cookie's path, which says who asks: it holds while the
+	// access token has expired, and while the account the session is on is no
+	// longer the person's.
+	r.Post("/refresh/account", h.changeAccount())
 	// Public too, so the cookies always go: of a person whose access token has
 	// expired, and of one a sign-in add-on refuses or cannot answer about.
 	r.Post("/logout", h.logout())
@@ -574,27 +583,103 @@ func (h *handler) refreshSession() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
 		person, account, err := h.renew(c)
-		switch {
-		case errors.Is(err, auth.ErrAccountNotAllowed):
-			// Kept as they are: a renewal never turns to another account.
-			return refuseAccount(c, http.StatusForbidden, err)
-		case errors.Is(err, addon.ErrNotSignedIn):
-			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
-		case dberr.Away(err):
-			return notChecked(c, err, "")
-		case errors.Is(err, auth.ErrUnavailable):
-			zlog.Error().Err(err).Msg("the add-on that signs people in did not answer")
-			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": auth.ErrUnavailable.Error()})
-		case err != nil:
-			zlog.Error().Err(err).Msg("Failed to refresh session")
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "could not refresh session"})
+		if err != nil {
+			// Refused its account, the cookies are kept: a renewal never turns
+			// to another one.
+			return renewalRefused(c, err)
 		}
-		out := fiber.Map{"status": "ok"}
-		if account != person {
-			out["accountId"] = account
-		}
-		return c.JSON(out)
+		return renewed(c, person, account)
 	}
+}
+
+// changeAccount puts the browser's session on another account the person may
+// work on, or back on their own, and keeps the choice. A refresh cookie is not
+// reissued: it names the person alone.
+func (h *handler) changeAccount() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		if h.fromAnotherSite(c) {
+			auditFailed(c, audit.AuthAccountSwitch, "cross_site").Msg("account not switched")
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": _errOtherSite})
+		}
+		var req view.ChangeAccountRequest
+		if err := c.Bind().Body(&req); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
+		}
+		person, account, err := h.renewOn(c, func(person string) string {
+			if req.AccountID == "" {
+				return person
+			}
+			// As the server writes ids, or one's own could pass for another's.
+			return monoflake.ID(monoflake.IDFromBase62(req.AccountID).Int64()).String()
+		}, func(token, person, account string) error {
+			if err := h.keepAccount(c, person, account); err != nil {
+				return err
+			}
+			h.setSession(c, _accessCookie, token, time.Now().Add(_accessTokenTTL), "/")
+			return nil
+		})
+		if err != nil {
+			if errors.Is(err, auth.ErrAccountNotAllowed) {
+				auditFailed(c, audit.AuthAccountSwitch, err.Error()).Str("user_id", person).Str("account_id", account).Msg("account not switched")
+			}
+			return renewalRefused(c, err)
+		}
+		auditOK(c, audit.AuthAccountSwitch).Str("user_id", person).Str("account_id", account).Msg("account switched")
+		return renewed(c, person, account)
+	}
+}
+
+// keepAccount writes in the device cookie the account personID works on. Their
+// own is no entry.
+func (h *handler) keepAccount(c fiber.Ctx, personID, account string) error {
+	var kept []auth.DeviceAccount
+	for _, token := range cookieValues(c, _deviceCookie) {
+		if held, err := h.tokenSvc.ValidateDeviceToken(token); err == nil {
+			kept = held
+			break
+		}
+	}
+	kept = slices.DeleteFunc(kept, func(d auth.DeviceAccount) bool { return d.Person == personID })
+	if account != personID {
+		kept = append(kept, auth.DeviceAccount{Person: personID, Account: account})
+	}
+	kept = kept[max(0, len(kept)-_deviceAccounts):]
+	path := h.basePath + _routeBasePath + "/auth"
+	if len(kept) == 0 {
+		h.setSession(c, _deviceCookie, "", time.Now().Add(-time.Hour), path)
+		return nil
+	}
+	token, err := h.tokenSvc.CreateDeviceToken(kept)
+	if err != nil {
+		return err
+	}
+	h.setSession(c, _deviceCookie, token, time.Now().Add(auth.DeviceTokenTTL), path)
+	return nil
+}
+
+func renewed(c fiber.Ctx, person, account string) error {
+	out := fiber.Map{"status": "ok"}
+	if account != person {
+		out["accountId"] = account
+	}
+	return c.JSON(out)
+}
+
+func renewalRefused(c fiber.Ctx, err error) error {
+	switch {
+	case errors.Is(err, auth.ErrAccountNotAllowed):
+		return refuseAccount(c, http.StatusForbidden, auth.ErrAccountNotAllowed)
+	case errors.Is(err, addon.ErrNotSignedIn):
+		return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
+	case dberr.Away(err):
+		return notChecked(c, err, "")
+	case errors.Is(err, auth.ErrUnavailable):
+		zlog.Error().Err(err).Msg("the add-on that signs people in did not answer")
+		return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": auth.ErrUnavailable.Error()})
+	}
+	zlog.Error().Err(err).Msg("Failed to refresh session")
+	return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "could not refresh session"})
 }
 
 // renewSession exchanges a valid refresh cookie for a fresh session;
@@ -607,8 +692,19 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 	return err
 }
 
-// renew is renewSession, answering who was renewed and on which account.
+// renew is renewSession, answering who was renewed and on which account: the
+// one the browser works on.
 func (h *handler) renew(c fiber.Ctx) (string, string, error) {
+	return h.renewOn(c, func(person string) string { return h.chosenAccount(c, person) }, func(token, person, _ string) error {
+		h.issueSession(c, token, person)
+		return nil
+	})
+}
+
+// renewOn signs the person of the refresh cookie in again, on the account
+// choose names for them, and has issue set the session's cookies. Refused that
+// account, it still says who asked for which.
+func (h *handler) renewOn(c fiber.Ctx, choose func(person string) string, issue func(token, person, account string) error) (string, string, error) {
 	claims, err := h.tokenSvc.ValidateRefreshToken(h.refreshToken(c))
 	if err != nil || claims == nil {
 		// Missing or expired is the ordinary end of a session, not a fault.
@@ -646,12 +742,16 @@ func (h *handler) renew(c fiber.Ctx) (string, string, error) {
 
 	personID := monoflake.ID(user.ID).String()
 	who := auth.Identity{PersonID: personID, Email: user.Email, Name: user.Name, Picture: user.Picture}
-	// The account the browser works on is kept, and asked about again.
-	account := h.chosenAccount(c, personID)
+	// Another account than their own is asked about again, every time.
+	account := choose(personID)
 	if account != personID {
+		// Root works on its own account alone.
+		if rootaccount.IsEmail(user.Email) {
+			return personID, account, auth.ErrAccountNotAllowed
+		}
 		_, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(account).Int64())
 		if errors.Is(err, entity.ErrNotFound) {
-			return "", "", auth.ErrAccountNotAllowed
+			return personID, account, auth.ErrAccountNotAllowed
 		}
 		if err != nil {
 			return "", "", err
@@ -666,14 +766,16 @@ func (h *handler) renew(c fiber.Ctx) (string, string, error) {
 		return "", "", addon.ErrNotSignedIn
 	}
 	if err != nil {
-		return "", "", err
+		return personID, account, err
 	}
 	accessToken, err := h.tokenSvc.CreateToken(personID, account, user.Email, user.Name, user.Picture)
 	if err != nil {
 		return "", "", err
 	}
 
-	h.issueSession(c, accessToken, personID)
+	if err := issue(accessToken, personID, account); err != nil {
+		return "", "", err
+	}
 	return personID, account, nil
 }
 

@@ -125,6 +125,12 @@ Free that lock by a `defer`. A request a panic cuts short waits on its card;
 with none shown it is denied, and the task and the agent are told the server
 denied it, never a person (`askCut`).
 
+**A request nobody can be asked about is refused at once** (`unasked.go`), never
+dropped, and nothing of it is kept to be asked or allowed later: a kept one was
+answered for the wrong task or after a Stop. Its task is only marked, and the
+poller tells the agent to ask again. A ping's answer must still pass while the
+database is away, or the stream is closed.
+
 **Nothing that waits is dropped.** A Stop marks it `not_delivered`: it stays in
 the thread, is handed over by nothing, and goes when somebody sends it. Send Now
 stops the running turn alone (`EndTurn`), so what waits goes next; cancelling

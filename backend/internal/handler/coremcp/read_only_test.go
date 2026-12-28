@@ -37,7 +37,7 @@ var writeActions = map[string][]string{
 	"skills":    {},
 	"events":    {"create", "update", "delete", "createTrigger", "updateTrigger", "deleteTrigger"},
 	"workflows": {"create", "update", "delete", "replaceFromText", "createStep", "deleteStep"},
-	"machines":  {"createEnrolmentCode", "launchAgent", "stopAgent"},
+	"machines":  {"createEnrolmentCode", "launchAgent", "stopAgent", "restartAgent"},
 	"pano":      {"save", "edit", "comment", "attach", "delete"},
 }
 

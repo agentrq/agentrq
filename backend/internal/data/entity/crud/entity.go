@@ -3238,6 +3238,9 @@ type (
 	GetMachineRequest struct {
 		UserID    string
 		MachineID string
+		// NeedSessions fails the request where what the machine runs cannot be
+		// counted, rather than showing none.
+		NeedSessions bool
 	}
 	GetMachineResponse struct {
 		Machine MachineView `json:"machine"`
@@ -3306,6 +3309,10 @@ type (
 		Autocompact     string `json:"-"`
 		Mode            string `json:"-"`
 		AllowUnverified bool   `json:"-"`
+		// StopAsked is a session somebody asked to stop; no page reads it.
+		StopAsked bool `json:"-"`
+		// Restarting is a session a restart has marked, and not yet replaced.
+		Restarting bool `json:"-"`
 	}
 
 	CreateSessionRequest struct {
@@ -3327,6 +3334,11 @@ type (
 		// Restart is the server starting an ended agent again: no person
 		// asked for it, and it is not counted as one's.
 		Restart bool
+		// Replaces is the ended session a restart puts this one in the place
+		// of, blank for a launch, and ReplacesHolder the restart that marked
+		// it. It takes no new place.
+		Replaces       string
+		ReplacesHolder string
 	}
 
 	// RecordSessionAskingRequest is a daemon saying whether a session's agent
@@ -3606,6 +3618,10 @@ type (
 	}
 )
 
+// NotRestartable refuses a restart of a session that is not there to restart,
+// with nothing stopped or started.
+const NotRestartable = "this agent has ended or is already being restarted"
+
 // LaunchError is one of the ErrLaunch* kinds above with the sentence a person
 // sees.
 type LaunchError struct {
@@ -3827,6 +3843,9 @@ const TaskReopenedNotice = "This reply reopened the task (now ongoing); mark it 
 
 // ClaudeCodeKind is the session kind that runs Claude Code in a terminal.
 const ClaudeCodeKind = "claude-code"
+
+// SignInKind is the session kind of an agent's own login, which runs no agent.
+const SignInKind = "acp-login"
 
 // SeveralAgents lets a workspace run several agents at once, one of each, in
 // place of one agent in all. On since each task goes to its own agent and
