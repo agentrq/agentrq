@@ -44,7 +44,7 @@ AI Agent 通过 MCP 连接到工作区：读取任务、更新状态、回复消
 
 - 想把 Claude Code、Codex、Gemini CLI 等 Agent 接入统一任务面板的开发者。
 - 想把复杂目标拆成可追踪任务，并让 Agent 和人类来回协作的团队。
-- 想自托管一个 MCP 驱动的 Agent-Human 协作平台的人。
+- 想自托管一个 MCP 驱动的 AI Agent 任务管理与编排工具的人。
 - 想研究 Go + Vue + MCP + 实时通知架构的贡献者。
 
 ## 核心概念
@@ -412,7 +412,7 @@ npx @deepseek-ai/dsh --profile agentrq-<workspace>
 
 ### AgentRQ 是一个 Agent 吗？
 
-不是。AgentRQ 更像一个 Agent-Human 协作平台或任务编排平台。它让外部 Agent 通过 MCP 接入任务系统，但它本身不是大语言模型，也不是 Claude Code、Codex 或 Gemini 的替代品。
+不是。AgentRQ 是面向 AI Agent 的任务管理与编排工具。它让外部 Agent 通过 MCP 接入任务系统，但它本身不是大语言模型，也不是 Claude Code、Codex 或 Gemini 的替代品。
 
 ### 我应该先用 Docker 还是源码启动？
 
