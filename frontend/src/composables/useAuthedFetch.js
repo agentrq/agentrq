@@ -53,6 +53,14 @@ async function inTurn(locks, run) {
   }
 }
 
+// Pages read a 409 as their own conflict, a note saved over or a card already
+// answered: a refusal for the account reaches them under a status none reads.
+const MISDIRECTED = 421
+
+const misdirected = (res) => (refusalOf(res) === ANOTHER_ACCOUNT
+  ? new Response(res.body, { status: MISDIRECTED, headers: res.headers })
+  : res)
+
 const unavailable = () => new Response(
   JSON.stringify({ error: { message: 'the session could not be renewed, try again shortly', code: 503 } }),
   { status: 503, headers: { 'Content-Type': 'application/json' } },
@@ -101,7 +109,9 @@ export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () =
     return res;
   }
 
-  async function authedFetch(input, init) {
+  const authedFetch = async (input, init) => misdirected(await send(input, init))
+
+  async function send(input, init) {
     const writer = init?.method && init.method !== 'GET' ? lastShown.person : null;
     const endedBefore = ended;
     const res = noteRefusal(await fetchImpl(input, init));

@@ -188,7 +188,7 @@ export const alreadySignedOut = () => signedOutHere
  *
  * @param {object} [options]
  * @param {boolean} [options.signedOut]  they asked: their choices and unsent messages go too
- * @param {string} [options.userId]  the name of their local database
+ * @param {string} [options.userId]  what their local databases are named by
  */
 export async function forgetPerson({ signedOut = false, userId, env = defaultEnv() } = {}) {
   const owner = browserOwner(env.storage)
@@ -196,6 +196,9 @@ export async function forgetPerson({ signedOut = false, userId, env = defaultEnv
   const account = attempt(() => env.storage.getItem(ACCOUNT_KEY)) ?? ''
   tabPerson = null
   signedOutHere ||= signedOut
+  // By name as well, for a browser that cannot list its databases.
+  const person = userId ?? owner ?? undefined
+  const named = new Set([account, pageAccount()].filter(Boolean).map((accountId) => cacheUser({ id: person, accountId })))
   forgetStorage(env, { gone: signedOut })
   attempt(() => {
     // The other tabs read the owner when they are told of the second.
@@ -205,8 +208,8 @@ export async function forgetPerson({ signedOut = false, userId, env = defaultEnv
   })
   await Promise.all([
     forgetWorkerCaches(env),
-    forgetEverything({ userId: userId ?? owner ?? undefined, factory: env.factory, bridge: env.bridge }),
-    destroyCache({ userId: account && cacheUser({ id: userId ?? owner, accountId: account }), factory: env.factory }),
+    forgetEverything({ userId: person, factory: env.factory, bridge: env.bridge }),
+    ...[...named].map((id) => destroyCache({ userId: id, factory: env.factory })),
     closeNotifications(env),
     signedOut ? markPushForDrop(env).then(() => { dropPushSubscription(env) }) : lapsePushSubscription(env),
   ])
@@ -311,7 +314,7 @@ export function watchOtherTabs(leave, { win = globalThis.window, env } = {}) {
     // Switched back there, this tab is answered again.
     if (event.key === ACCOUNT_KEY && mine && attempt(() => (env ?? defaultEnv()).storage.getItem(SIGNED_IN_KEY)) === mine) {
       if ((event.newValue ?? '') !== pageAccount()) refusal.value = ANOTHER_ACCOUNT
-      else if (refusal.value === ANOTHER_ACCOUNT) refusal.value = ''
+      else refusal.value = ''
     }
     // All of it was cleared, by hand: no name there says nothing of a sign-out.
     if (event.key === null && mine) lastShown.ownerKept = false

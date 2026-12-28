@@ -1396,7 +1396,7 @@ async function logout({ accountGone = false } = {}) {
   // agent holding the last person's session.
   webmcp?.unregister()
   webmcp = null
-  const userId = cacheUser(user.value)
+  const userId = user.value?.cacheKey ?? user.value?.id
   const forget = () => forgetPerson({ signedOut: true, userId })
   // Before the request: the push DELETE needs the cookie.
   await unsubscribePush()
