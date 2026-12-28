@@ -81,7 +81,10 @@ const (
 const (
 	AccountExport Action = "account.export"
 	// AccountDelete is an account deleted by its owner.
-	AccountDelete      Action = "account.delete"
+	AccountDelete Action = "account.delete"
+	// AccountDataDelete is everything an account owned deleted, the account
+	// kept.
+	AccountDataDelete  Action = "account.data.delete"
 	WorkspaceDelete    Action = "workspace.delete"
 	WorkspaceArchive   Action = "workspace.archive"
 	WorkspaceUnarchive Action = "workspace.unarchive"

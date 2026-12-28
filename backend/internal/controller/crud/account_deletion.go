@@ -18,16 +18,22 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
 // errInvalidAccount is a request naming no account.
 const errInvalidAccount err = "invalid account"
+
+// errNoCheck is emptying an account without saying whether it is still due.
+const errNoCheck err = "no check that the account is still to be emptied"
 
 // errNoFileStore keeps a deleted account's file for a server that has its
 // store: this one runs without it.
@@ -57,7 +63,8 @@ const (
 	removalProbeKey = ".removal-probe"
 )
 
-// AccountDeletionController deletes an account with everything it owns.
+// AccountDeletionController deletes an account with everything it owns, or
+// everything it owns alone.
 type AccountDeletionController interface {
 	// DeleteAccount marks the account deleted and queues the rest.
 	DeleteAccount(ctx context.Context, req entity.DeleteAccountRequest) error
@@ -68,6 +75,8 @@ type AccountDeletionController interface {
 	// have ended, after the contexts they were started with have.
 	WaitForWorkers()
 	ClearDeletedAccount(ctx context.Context, userID int64) error
+	EmptyAccount(ctx context.Context, userID int64, by string, stillDue base.AccountCheck) error
+	CountAccountData(ctx context.Context, userID int64) (map[string]int64, error)
 	RemoveDeletedFiles(ctx context.Context) error
 }
 
@@ -235,12 +244,76 @@ func (c *controller) ClearDeletedAccount(ctx context.Context, userID int64) erro
 	if err != nil {
 		return err
 	}
-	// Only once their rows are gone, or a daemon whose socket closed would
-	// be let back in.
+	c.letGo(ctx, gone)
+	return nil
+}
+
+// letGo undoes what an account's cleared rows held outside the database. Only
+// once they are gone, or a daemon whose socket closed would be let back in.
+func (c *controller) letGo(ctx context.Context, gone model.DeletedAccount) {
 	machine.StopAll(c.machines, gone.Sessions, gone.MachineIDs)
 	if gone.GitLab != nil {
 		c.revokeGitLab(ctx, *gone.GitLab)
 	}
+}
+
+// EmptyAccount deletes everything an account owns, with its files, and stops
+// its agents, but keeps the account and its sign-in. by is the add-on that asks,
+// for the audit line, and stillDue its check, inside the change. One that fails
+// has deleted nothing, and can be called again. Root's is refused, and one
+// deleted or not there is ErrNotFound.
+func (c *controller) EmptyAccount(ctx context.Context, userID int64, by string, stillDue base.AccountCheck) error {
+	if err := emptiable(userID); err != nil {
+		return err
+	}
+	if stillDue == nil {
+		return errNoCheck
+	}
+	gone, err := c.repository.EmptyAccount(ctx, userID, time.Now().UTC(), stillDue)
+	if err != nil {
+		return err
+	}
+	auditedFor(ctx, audit.AccountDataDelete, userID).Str("addon", by).Interface("deleted", gone.Counts).Msg("account emptied")
+	// Gone already, so what follows is not the caller's to cut short.
+	ctx = context.WithoutCancel(ctx)
+	c.letGo(ctx, gone)
+	// Once the links are gone, so a token a link that stays shares is kept.
+	if c.slackLinks != nil {
+		for _, l := range gone.SlackLinks {
+			c.slackLinks.EndReplaced(ctx, modelMapper.FromSlackWorkspaceLinkModelToSlackLinkEntity(l))
+		}
+	}
+	// What their terminals showed is kept in memory.
+	if c.machineGone != nil {
+		for _, id := range gone.MachineIDs {
+			c.machineGone(id)
+		}
+	}
+	// Before the events: they remove the servers, with no agent answered.
+	if c.accountEmptied != nil {
+		c.accountEmptied(userID, gone.WorkspaceIDs)
+	}
+	// Open pages, other instances and add-ons hear of it as of any deletion.
+	for _, id := range gone.WorkspaceIDs {
+		c.emitEvent(ctx, entity.CRUDEvent{
+			Action:       entity.ActionWorkspaceDelete,
+			WorkspaceID:  id,
+			UserID:       userID,
+			ResourceType: entity.ResourceWorkspace,
+			ResourceID:   id,
+			Actor:        entity.ActorHuman,
+			// Or it is a row under the account just emptied.
+			NotStored: true,
+		})
+	}
+	if c.queue != nil {
+		select {
+		case c.filesNotify <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	c.detach(func() { c.removeDeletedFiles(ctx) })
 	return nil
 }
 
@@ -254,6 +327,60 @@ func (c *controller) endAccountSlackTokens(ctx context.Context, userID int64) {
 	// the clearing reports it.
 	if deleted, err := c.repository.AccountDeleted(ctx, userID); err == nil && deleted {
 		c.slackLinks.End(ctx, func(l entity.SlackLink) bool { return l.UserID == userID })
+	}
+}
+
+// emptiable refuses the accounts that are never emptied.
+func emptiable(userID int64) error {
+	if userID <= 0 {
+		return errInvalidAccount
+	}
+	if userID == rootaccount.ID {
+		return &entity.AccountDeletionError{Message: "The root account belongs to the server and cannot be emptied"}
+	}
+	return nil
+}
+
+// CountAccountData is what EmptyAccount would delete now, by kind.
+func (c *controller) CountAccountData(ctx context.Context, userID int64) (map[string]int64, error) {
+	if err := emptiable(userID); err != nil {
+		return nil, err
+	}
+	return c.repository.CountAccountData(ctx, userID)
+}
+
+// AddOnEmptyAccount is Host.EmptyAccount of the add-on by, of the controller c
+// answers.
+func AddOnEmptyAccount(c func() AccountDeletionController, by string) func(context.Context, int64, base.AccountCheck) error {
+	return func(ctx context.Context, userID int64, stillDue base.AccountCheck) error {
+		// The check's own error goes back as the add-on gave it.
+		var refused error
+		check := stillDue
+		if stillDue != nil {
+			check = func(tx base.Tx) error {
+				refused = stillDue(tx)
+				return refused
+			}
+		}
+		err := c().EmptyAccount(ctx, userID, by, check)
+		switch {
+		case err == nil:
+			return nil
+		case refused != nil && errors.Is(err, refused):
+			return err
+		}
+		return addonread.Error(err)
+	}
+}
+
+// AddOnAccountContents is Host.AccountContents, of the controller c answers.
+func AddOnAccountContents(c func() AccountDeletionController) func(context.Context, int64) (map[string]int64, error) {
+	return func(ctx context.Context, userID int64) (map[string]int64, error) {
+		counts, err := c().CountAccountData(ctx, userID)
+		if err != nil {
+			return nil, addonread.Error(err)
+		}
+		return counts, nil
 	}
 }
 

@@ -55,6 +55,20 @@ func TestNoAttachAfterCloseAccount(t *testing.T) {
 	}
 }
 
+// One that stays may open its terminals again.
+func TestCloseOpenLeavesNoMark(t *testing.T) {
+	const sessionID = 7
+	srv, relay, _ := viewerServer(t, sessionID)
+	h := srv.Config.Handler.(*ViewerHandler)
+	h.Lookup = fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", PersonID: 3, AccountID: 3}}
+	dialViewer(t, srv)
+	waitFor(t, func() bool { return relay.Viewers(sessionID) == 1 }, "the viewer never attached")
+	relay.CloseOpen(3)
+	waitFor(t, func() bool { return relay.Viewers(sessionID) == 0 }, "the terminal stayed attached")
+	dialViewer(t, srv)
+	waitFor(t, func() bool { return relay.Viewers(sessionID) == 1 }, "it could not be opened again")
+}
+
 // A browser that stopped reading leaves a write waiting for its deadline;
 // closing its terminal does not wait with it.
 func TestClosingATerminalDoesNotWaitForItsWrite(t *testing.T) {

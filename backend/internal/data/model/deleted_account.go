@@ -37,6 +37,12 @@ type DeletedAccount struct {
 	Sessions []MachineSession
 	// GitLab is nil when the account had connected none.
 	GitLab *GitLabConnection
+	// WorkspaceIDs are the workspaces whose rows went, forks first.
+	WorkspaceIDs []int64
+	// SlackLinks are their Slack links, each with its token.
+	SlackLinks []SlackWorkspaceLink
+	// Counts is what went, by table, with the files; only of an emptied one.
+	Counts map[string]int64
 }
 
 // MachineSession names a session by the machine it runs on.
