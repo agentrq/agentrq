@@ -947,8 +947,8 @@ func refuseOtherAccount(c fiber.Ctx) error {
 	return refuseAccount(c, fiber.StatusForbidden, auth.ErrOwnAccountOnly)
 }
 
-// refuseNotHolder answers a request to have a machine of another's account
-// keep a program or a sign-in, which would work after its maker has left.
+// refuseNotHolder answers a request to have another's account, or a machine of
+// it, keep a program or a sign-in, which would work after its maker has left.
 func refuseNotHolder(c fiber.Ctx) error {
 	return refuseAccount(c, fiber.StatusForbidden, auth.ErrAccountHolderOnly)
 }

@@ -66,8 +66,8 @@ func KeptOut(authn auth.Authenticator, accounts Accounts) func(ctx context.Conte
 		}
 		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) {
 			who, err := identityOf(ctx, accounts, personID)
-			// Deleted: the server that deleted them closes what it holds, and
-			// this one may not have heard. A failed look-up is no deletion.
+			// Deleted: a server that has not yet read of it need not wait to. A
+			// failed look-up is no deletion.
 			if errors.Is(err, entity.ErrNotFound) {
 				err = addon.ErrNotSignedIn
 			}

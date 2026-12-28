@@ -27,8 +27,8 @@ const (
 	// ErrOwnAccountOnly refuses what would make a credential of an account
 	// alone, which would outlive its maker's work on it.
 	ErrOwnAccountOnly err = "switch to your own account to do this"
-	// ErrAccountHolderOnly refuses what a machine would keep for another's
-	// account: there is no switching away to do it, the machine is there.
+	// ErrAccountHolderOnly refuses a program or a sign-in another's account
+	// would keep: there is no switching away to save it, what runs it is there.
 	ErrAccountHolderOnly err = "only the person whose account this is can do this"
 )
 

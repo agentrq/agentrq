@@ -161,8 +161,8 @@ func TestKeptOutOfAnotherAccount(t *testing.T) {
 	}
 }
 
-// A person who is deleted loses their open connections, also where the deletion
-// was not heard of; a look-up that fails takes nobody's.
+// A person who is deleted loses their open connections at once, also before the
+// deletion was read; a look-up that fails takes nobody's.
 func TestKeptOutOfADeletedPerson(t *testing.T) {
 	a := wholeAuthn()
 	a.Authenticate = func(context.Context, string) (addon.Identity, error) { return addon.Identity{UserID: 3}, nil }
