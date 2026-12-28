@@ -239,3 +239,99 @@ func TestSigningInTakesUpTheKeptAccount(t *testing.T) {
 		})
 	}
 }
+
+// With an add-on that says where a person starts, a sign-in of a browser that
+// keeps no choice takes its answer and keeps it, their own account too.
+func TestAPersonStartsWhereTheAddOnSays(t *testing.T) {
+	down := errors.New("down")
+	mine := func(account string) []auth.DeviceAccount {
+		return []auth.DeviceAccount{{Person: switchPerson, Account: account}}
+	}
+	gone := monoflake.ID(404).String()
+	// A route is what reads the choice: a sign-in, a renewal or a switch.
+	type route struct{ signIn, renewal, switching bool }
+	signingIn, renewing, switching := route{signIn: true}, route{renewal: true}, route{switching: true}
+	for name, tc := range map[string]struct {
+		route   route
+		keeps   string // "" for no choice kept
+		starts  string
+		failing error
+		may     bool
+		keptOut bool
+		want    error
+		status  int
+		account string // of the new session, "" for none issued
+		kept    []auth.DeviceAccount
+		asked   int
+	}{
+		"signing in elsewhere":         {route: signingIn, starts: switchAccount, may: true, account: switchAccount, kept: mine(switchAccount), asked: 1},
+		"signing in on their own":      {route: signingIn, starts: switchPerson, account: switchPerson, kept: mine(switchPerson), asked: 1},
+		"signing in where one is kept": {route: signingIn, keeps: switchPerson, starts: switchAccount, account: switchPerson},
+		"signing in, the choice gone":  {route: signingIn, keeps: gone, starts: switchPerson, account: switchPerson, kept: mine(switchPerson), asked: 1},
+		"signing in with no answer":    {route: signingIn, failing: down, want: down, asked: 1},
+		"signing in to one refused":    {route: signingIn, starts: switchAccount, want: auth.ErrAccountNotAllowed, asked: 1},
+		"signing in to one not there":  {route: signingIn, starts: gone, may: true, want: auth.ErrUnavailable, asked: 1},
+		"signing in kept out":          {route: signingIn, starts: switchAccount, may: true, keptOut: true, want: addon.ErrNotSignedIn, asked: 1},
+		"a renewal never asks":         {route: renewing, starts: switchAccount, may: true, status: 200, account: switchPerson},
+		"a renewal keeps the choice":   {route: renewing, keeps: switchAccount, may: true, status: 200, account: switchAccount, kept: mine(switchAccount)},
+		"switching back to their own":  {route: switching, keeps: switchAccount, starts: switchAccount, status: 200, account: switchPerson, kept: mine(switchPerson)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked, checked := 0, 0
+			var failing error
+			h, tokens := switchHandler(&tc.may, &failing, &checked)
+			h.startsIn = func(context.Context, string) (string, error) {
+				asked++
+				return tc.starts, tc.failing
+			}
+			if tc.keptOut {
+				h.authn = auth.NewAddOnAuthenticator(tokens, 0, func(context.Context, string) (auth.Identity, error) {
+					return auth.Identity{}, addon.ErrNotSignedIn
+				}, func(context.Context, string, string) (bool, error) { return true, nil })
+			}
+			req := httptest.NewRequest(http.MethodPost, "/r", strings.NewReader(`{"accountId":""}`))
+			req.Header.Set(fiber.HeaderContentType, "application/json")
+			rt, err := tokens.CreateRefreshToken(switchPerson)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.AddCookie(&http.Cookie{Name: "rt", Value: rt})
+			if tc.keeps != "" {
+				token, err := tokens.CreateDeviceToken(mine(tc.keeps))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.AddCookie(&http.Cookie{Name: _deviceCookie, Value: token})
+			}
+			var res *http.Response
+			switch {
+			case tc.route.signIn:
+				var got error
+				res = during(t, req, func(c fiber.Ctx) error {
+					got = h.SignIn().Start(c, addon.NewSession{User: addon.User{ID: 5, Email: "a@b.com"}, Method: "oidc"})
+					return nil
+				})
+				if !errors.Is(got, tc.want) {
+					t.Fatalf("got %v, want %v", got, tc.want)
+				}
+			default:
+				app := fiber.New()
+				if tc.route.switching {
+					app.Post("/r", h.changeAccount())
+				} else {
+					app.Post("/r", h.refreshSession())
+				}
+				if res, err = app.Test(req); err != nil {
+					t.Fatal(err)
+				}
+				if res.StatusCode != tc.status {
+					t.Errorf("%d, want %d", res.StatusCode, tc.status)
+				}
+			}
+			account, kept, _ := sessionsSet(t, tokens, res)
+			if account != tc.account || !slices.Equal(kept, tc.kept) || asked != tc.asked {
+				t.Errorf("a session on %q keeping %v, asked %d times; want %q, %v, %d", account, kept, asked, tc.account, tc.kept, tc.asked)
+			}
+		})
+	}
+}

@@ -176,9 +176,12 @@ type (
 		tokenSvc auth.TokenService
 		authn    auth.Authenticator
 		// loginPageWait is the constant's in a test, which need not wait.
-		loginPageWait    time.Duration
-		addOnAuthn       *addon.Authn
-		addOnSignInOff   bool
+		loginPageWait  time.Duration
+		addOnAuthn     *addon.Authn
+		addOnSignInOff bool
+		// startsIn is where a browser that keeps no choice starts a person, nil
+		// with no add-on that says: then on their own account.
+		startsIn         func(ctx context.Context, personID string) (string, error)
 		noProviders      bool
 		authz            *authz.Checker
 		closed           ClosedAccounts
@@ -251,6 +254,7 @@ func New(p Params) (Handler, error) {
 		authn:            p.Authn,
 		addOnAuthn:       p.AddOnAuthn,
 		addOnSignInOff:   p.AddOnSignInOff,
+		startsIn:         access.StartsIn(p.AddOnAuthn),
 		noProviders:      p.NoProviders,
 		authz:            p.Authz,
 		closed:           p.Closed,
@@ -564,9 +568,9 @@ func (h *handler) refreshToken(c fiber.Ctx) string {
 	return auth.OwnCookie(cookieValues(c, _refreshCookie), func(token string) (*auth.Claims, error) { return h.tokenSvc.ValidateRefreshToken(token) })
 }
 
-// chosenAccount is the account this browser keeps personID working on, their
-// own with none.
-func (h *handler) chosenAccount(c fiber.Ctx, personID string) string {
+// chosenAccount is the account this browser keeps personID working on, and
+// whether it keeps one at all: their own with none.
+func (h *handler) chosenAccount(c fiber.Ctx, personID string) (string, bool) {
 	for _, token := range cookieValues(c, _deviceCookie) {
 		// The first this server signed: a parent domain's comes first.
 		kept, err := h.tokenSvc.ValidateDeviceToken(token)
@@ -575,12 +579,12 @@ func (h *handler) chosenAccount(c fiber.Ctx, personID string) string {
 		}
 		for _, d := range kept {
 			if d.Person == personID {
-				return cmp.Or(d.Account, personID)
+				return cmp.Or(d.Account, personID), true
 			}
 		}
 		break
 	}
-	return personID
+	return personID, false
 }
 
 // refreshSession answers the web app's refresh of its session.
@@ -636,7 +640,8 @@ func (h *handler) changeAccount() fiber.Handler {
 }
 
 // keepAccount writes in the device cookie the account personID works on. Their
-// own is no entry.
+// own is no entry, unless the add-on says where to start: then one is what
+// stops it being asked again.
 func (h *handler) keepAccount(c fiber.Ctx, personID, account string) error {
 	var kept []auth.DeviceAccount
 	for _, token := range cookieValues(c, _deviceCookie) {
@@ -646,7 +651,7 @@ func (h *handler) keepAccount(c fiber.Ctx, personID, account string) error {
 		}
 	}
 	kept = slices.DeleteFunc(kept, func(d auth.DeviceAccount) bool { return d.Person == personID })
-	if account != personID {
+	if account != personID || h.startsIn != nil {
 		kept = append(kept, auth.DeviceAccount{Person: personID, Account: account})
 	}
 	kept = kept[max(0, len(kept)-_deviceAccounts):]
@@ -698,9 +703,21 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 }
 
 // renew is renewSession, answering who was renewed and on which account: the
-// one the browser works on.
+// one the browser works on. It never asks where to start: only a sign-in does,
+// so nobody is moved while they are using the app.
 func (h *handler) renew(c fiber.Ctx) (string, string, error) {
-	return h.renewOn(c, func(person string) string { return h.chosenAccount(c, person) }, func(token, person, _ string) error {
+	kept := false
+	return h.renewOn(c, func(person string) string {
+		account, ok := h.chosenAccount(c, person)
+		kept = ok
+		return account
+	}, func(token, person, account string) error {
+		// Written again, or it ends by itself while the session goes on.
+		if kept {
+			if err := h.keepAccount(c, person, account); err != nil {
+				return err
+			}
+		}
 		h.issueSession(c, token, person)
 		return nil
 	})

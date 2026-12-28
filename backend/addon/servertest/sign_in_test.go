@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -69,6 +70,8 @@ type signer struct {
 	out map[int64]bool
 	// down is how it fails to answer.
 	down error
+	// startsIn is where it starts a person, nil for on their own.
+	startsIn func(ctx context.Context, personID int64) (int64, error)
 	// unlicensed is one that is on but does not run.
 	unlicensed bool
 	// push is told of each push notification sent to pushHost.
@@ -120,7 +123,7 @@ func (g *signer) addOn() addon.AddOn {
 		}
 		g.host = h
 		return addon.Parts{
-			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, LoginPage: func(context.Context) addon.LoginPage {
+			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, WorksOn: g.worksOn, StartsIn: g.startsIn, LoginPage: func(context.Context) addon.LoginPage {
 				return addon.LoginPage{Google: true, Providers: []addon.LoginProvider{{ID: "acme", Name: "Acme"}}}
 			}},
 			Routes: func(r fiber.Router) {
@@ -1135,4 +1138,75 @@ func TestAnAddOnsPersonWorksOnAnotherAccount(t *testing.T) {
 	signIn()
 	check("signing in without it", "GET", "/api/v1/auth/user", "", "", 200, "")
 	check("the renewal after", "POST", "/api/v1/auth/refresh", "", "", 200, "")
+}
+
+// A sign-in of a browser that keeps no choice starts where the add-on says. A
+// renewal keeps that and asks nothing.
+func TestAnAddOnSaysWhereAPersonStarts(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		where  int64
+		failed error
+		asked  int
+	)
+	g := &signer{email: "alice@example.com", startsIn: func(context.Context, int64) (int64, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked++
+		return where, failed
+	}}
+	starts := func(account int64, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		where, failed, asked = account, err, 0
+	}
+	s := g.start(t, nil)
+	g.lets(bob)
+	b := s.Browser()
+	// check asks method of path, and what the answer's account and the number
+	// of questions are.
+	check := func(what, method, path string, status int, account string, askedTimes int) {
+		t.Helper()
+		req, err := http.NewRequest(method, Origin+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Requested-With", "AgentRQ")
+		res, err := b.Do(req)
+		var out struct {
+			AccountID string `json:"accountId"`
+		}
+		_ = json.Unmarshal([]byte(body(t, res, err)), &out)
+		mu.Lock()
+		defer mu.Unlock()
+		if res.StatusCode != status || out.AccountID != account || asked != askedTimes {
+			t.Errorf("%s: %d on %q, asked %d times; want %d on %q, %d", what, res.StatusCode, out.AccountID, asked, status, account, askedTimes)
+		}
+		asked = 0
+	}
+	signIn := func() {
+		res, err := b.Get(Origin + "/api/v1/auth/google/login?redirect_url=/workspaces")
+		body(t, res, err)
+	}
+	other := b62(bob)
+
+	starts(bob, nil)
+	signIn()
+	check("signed in where it says", "GET", "/api/v1/auth/user", 200, other, 1)
+	starts(0, errors.New("down"))
+	check("renewed where it is kept", "POST", "/api/v1/auth/refresh", 200, other, 0)
+	signIn()
+	check("signed in again where it is kept", "GET", "/api/v1/auth/user", 200, other, 0)
+
+	// Another browser, and no answer: no session at all.
+	b = s.Browser()
+	starts(0, errors.New("down"))
+	signIn()
+	check("no answer", "GET", "/api/v1/auth/user", 401, "", 1)
+	starts(alice, nil)
+	signIn()
+	check("their own", "GET", "/api/v1/auth/user", 200, "", 1)
+	starts(bob, nil)
+	signIn()
+	check("their own is kept", "GET", "/api/v1/auth/user", 200, "", 0)
 }
