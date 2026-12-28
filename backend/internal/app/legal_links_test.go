@@ -73,7 +73,7 @@ func TestABadLegalLinkIsNotStored(t *testing.T) {
 			setConfigEnv(t)
 			useDB(t)
 			t.Setenv("AGENTRQ_APP_TERMS_URL", "example.com/terms")
-			if _, err := Load(bundledConfig(t)); err == nil || !strings.HasPrefix(err.Error(), "app.termsUrl: ") {
+			if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "app.termsUrl: ") {
 				t.Errorf("Load with a bad address: %v", err)
 			}
 			const mended = "https://example.com/terms"

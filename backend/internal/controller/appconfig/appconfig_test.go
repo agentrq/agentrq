@@ -1011,3 +1011,54 @@ func TestAnAddOnHeldOff(t *testing.T) {
 		t.Errorf("a rollback to a version it refuses: %v", err)
 	}
 }
+
+// What the server would not start on is not written, neither as a new block nor
+// as a setting a release adds to a stored one.
+func TestLoadStoresNothingTheServerWouldNotStartOn(t *testing.T) {
+	db := testDB(t)
+	refused := errors.New("refused")
+	load := func(yaml string) error {
+		c, err := New(Params{DB: dbConn{db}, Base: testBase(t, yaml), Key: testKey,
+			Check: func(config.Service) error { return nil },
+			Starts: func(next config.Service) error {
+				var smtp struct {
+					Port  int    `yaml:"port"`
+					Reply string `yaml:"reply"`
+				}
+				if err := next.Populate("smtp", &smtp); err != nil {
+					return err
+				}
+				if smtp.Port < 0 || smtp.Reply == "bad" {
+					return refused
+				}
+				return nil
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Load(context.Background())
+		return err
+	}
+	if err := load(strings.Replace(baseYAML, "port: 587", "port: -1", 1)); !errors.Is(err, refused) {
+		t.Fatalf("a new block: %v", err)
+	}
+	if rows := plainRows(t, db); len(rows) != 0 {
+		t.Fatalf("stored all the same: %v", rows)
+	}
+	if err := load(baseYAML); err != nil {
+		t.Fatal(err)
+	}
+	before := plainRows(t, db)
+	if err := load(strings.Replace(baseYAML, "port: 587", "port: 587\n  reply: bad", 1)); !errors.Is(err, refused) {
+		t.Fatalf("a new setting: %v", err)
+	}
+	if rows := plainRows(t, db); rows["smtp"] != before["smtp"] {
+		t.Errorf("stored all the same: %s", rows["smtp"])
+	}
+	if err := load(strings.Replace(baseYAML, "port: 587", "port: 587\n  reply: good", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if rows := plainRows(t, db); !strings.Contains(rows["smtp"], `"good"`) {
+		t.Errorf("mended: %s", rows["smtp"])
+	}
+}
