@@ -539,6 +539,11 @@ func (l *Launcher) vacant(ctx context.Context, rq Request, workspaceID int64, ag
 		return err
 	}
 	if active != nil {
+		// A held machine's agent stays until somebody confirms the machine:
+		// said, or nothing tells why this is refused.
+		if m, err := l.Crud.GetMachine(ctx, entity.GetMachineRequest{UserID: rq.UserID, MachineID: active.MachineID}); err == nil && m.Machine.NeedsConfirmation {
+			return busy("this workspace already has " + agentWord(agent) + " on " + m.Machine.Name + ", which waits to be confirmed on its page")
+		}
 		return busy("this workspace already has " + agentWord(agent) + " " + active.Status + " on a machine")
 	}
 	return nil

@@ -34,7 +34,7 @@ import {
 } from './useAgentLaunch'
 import { launchTerminalSize } from './useLaunchTerminalSize'
 import { applyMachineEvent } from './useMachines'
-import { needsServe } from './useMachineFormat'
+import { isSessionLive, needsServe } from './useMachineFormat'
 import { freshReads } from './useStreamReconnect'
 import { pageAccount } from '../utils/pageAccount'
 
@@ -120,6 +120,8 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     // fork's is made from, so it decides whether the launch can work.
     parent,
     fetchMachines = api.fetchMachines,
+    // Read when called, so a test's partial mock of the API never trips here.
+    fetchSessions = (...a) => api.fetchWorkspaceSessions(...a),
     launchAgent = api.launchAgent,
     measureTerminalSize = launchTerminalSize,
     fetchAcpAgents,
@@ -179,8 +181,25 @@ export function useWorkspaceAgentLaunch(deps = {}) {
    */
   const noMachine = computed(() => loaded.value && available.value.length === 0)
 
-  /** With none to run on, the one to confirm, if one is waiting for that. */
-  const toConfirm = computed(() => (noMachine.value ? heldMachine(machines.value) : null))
+  /** The machines this workspace's agents run on, read while one waits. */
+  const running = ref([])
+
+  async function lookForAgents() {
+    const id = workspace?.value?.id
+    if (!id || !heldMachine(machines.value)) return
+    const sessions = await fetchSessions(id).catch(() => [])
+    running.value = sessions.filter((s) => isSessionLive(s.status)).map((s) => s.machineId)
+  }
+
+  /**
+   * The one to confirm: where this workspace's agent stays until then, and
+   * with none to run on, whichever is waiting.
+   */
+  const toConfirm = computed(
+    () =>
+      heldMachine(machines.value.filter((m) => running.value.includes(m.id))) ??
+      (noMachine.value ? heldMachine(machines.value) : null)
+  )
 
   /** With none online, the one to start again, if there is one to start. */
   const offlineMachine = computed(() =>
@@ -232,6 +251,8 @@ export function useWorkspaceAgentLaunch(deps = {}) {
         if (start.kind) kind.value = start.kind
       }
       loaded.value = true
+      // Last: a slow read of the sessions holds nothing else up.
+      await lookForAgents()
     } catch (e) {
       error.value = e?.message || 'Failed to load machines'
     } finally {
@@ -247,6 +268,8 @@ export function useWorkspaceAgentLaunch(deps = {}) {
    * else, a heartbeat's numbers, is merged in place.
    */
   function handleEvent(event) {
+    // A held machine sends no heartbeat: an agent stopped there says so alone.
+    if (event?.type === 'session.updated' && running.value.includes(event.payload?.machineId)) return lookForAgents()
     const id = event?.type === 'machine.updated' ? event.payload?.id : ''
     if (!id || !loaded.value) return
     const known = machines.value.find((m) => m.id === id)

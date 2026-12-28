@@ -389,9 +389,9 @@ const offlineMachine = ref(null);
 const toConfirm = ref(null);
 const mayAddMachine = computed(() => !pageAccount());
 const offlineIntro = computed(() => {
-  if (canStartAgent.value) return 'No agent is running here. Start one on your machine.';
   const held = toConfirm.value;
-  if (held && mayAddMachine.value) return `${held.name || held.hostname} has to be confirmed before an agent can start there.`;
+  if (held && mayAddMachine.value) return `${held.name || held.hostname} waits to be confirmed, and no agent runs there until then.`;
+  if (canStartAgent.value) return 'No agent is running here. Start one on your machine.';
   if (held) return 'This workspace is offline. The person whose account this is has to confirm a machine first.';
   const down = offlineMachine.value;
   if (down) return `${down.name || down.hostname} is offline. On it, run this to start agentrqd again:`;

@@ -211,6 +211,13 @@ onWebMCPChange(() => load({ quiet: true }))
                   :title="m.online ? 'Online' : 'Offline'"
                 />
                 <span class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ m.name || m.hostname }}</span>
+                <!-- Online, but nothing is sent to it until it is confirmed on its page. -->
+                <span
+                  v-if="m.needsConfirmation"
+                  data-test="machine-held"
+                  class="text-[10px] font-black uppercase tracking-widest text-red-600 dark:text-red-400 shrink-0"
+                  >Confirm</span
+                >
                 <span
                   v-if="!m.enabled"
                   class="text-[10px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-400"

@@ -111,12 +111,23 @@ describe('the offline workspace introduction', () => {
     emitPanel('no-machine', true)
     emitPanel('confirm-machine', { id: 'm1', name: '', hostname: 'build-box' })
     await nextTick()
-    expect(text()).toContain('build-box has to be confirmed before an agent can start there.')
+    expect(text()).toContain('build-box waits to be confirmed, and no agent runs there until then.')
     expect(el.querySelector('[data-test="confirm-machine"]').getAttribute('href')).toBe('/machines/m1')
     expect(setUpMachine()).toBeNull()
     emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
     await nextTick()
-    expect(text()).toContain('Build box has to be confirmed')
+    expect(text()).toContain('Build box waits to be confirmed')
+  })
+
+  // Another machine could run an agent, but not this workspace's.
+  it('leads to it though another machine is free', async () => {
+    await mount()
+    emitPanel('availability', true)
+    emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
+    await nextTick()
+    expect(text()).toContain('Build box waits to be confirmed')
+    expect(text()).not.toContain('Start one on your machine')
+    expect(el.querySelector('[data-test="confirm-machine"]')).not.toBeNull()
   })
 
   it('says whose it is to confirm, and offers nothing, on another account', async () => {
@@ -128,6 +139,16 @@ describe('the offline workspace introduction', () => {
     expect(text()).toContain('The person whose account this is has to confirm a machine first.')
     expect(el.querySelector('[data-test="confirm-machine"]')).toBeNull()
     expect(setUpMachine()).toBeNull()
+  })
+
+  it('still says to start one, on another account, when a machine is free', async () => {
+    startPageAccount('ada')
+    await mount()
+    emitPanel('availability', true)
+    emitPanel('confirm-machine', { id: 'm1', name: 'Build box' })
+    await nextTick()
+    expect(text()).toContain('No agent is running here. Start one on your machine.')
+    expect(text()).not.toContain('has to confirm')
   })
 
   // After a restart the machine is down, not missing: it is named, with the
