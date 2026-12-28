@@ -7,6 +7,7 @@ package coremcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -47,7 +48,7 @@ func TestAsSupervisor_AForkCallsAsItself(t *testing.T) {
 	c := &forkedSupervisorCrud{}
 	s := &WorkspaceServer{crud: c, addOns: boardsAddOns(), agents: fakePresence{clients: map[int64]string{supervisorFork: "claude-code"}, models: map[int64]string{supervisorFork: "opus"}}}
 	got, call, err := s.asSupervisor(fromTheFork(), &mcp.CallToolRequest{Session: &mcp.ServerSession{}})
-	if err != nil || call != (addon.ToolCall{UserID: parseID(testUserID), WorkspaceID: supervisorFork, ContentID: supervisorID}) ||
+	if err != nil || bare(t, call) != fmt.Sprintf("%+v", addon.ToolCall{UserID: parseID(testUserID), WorkspaceID: supervisorFork, ContentID: supervisorID}) ||
 		attribution.Workspace(got) != supervisorFork {
 		t.Errorf("the fork's call: %+v, %v", call, err)
 	}

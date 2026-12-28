@@ -70,7 +70,7 @@ func TestBadPayloads_AreRefusedWithFieldsAndExample(t *testing.T) {
 		{"skills", "load", map[string]any{"name": "animation-fw-screen-video"}, `load: bad payload: unknown field "name"; load takes {uri}, like {"uri": "skill://release-notes"}`},
 	} {
 		_, actions := workspaceAction(t, tc.tool, tc.action)
-		res, _, err := RunAction(context.Background(), nil, tc.tool, actions, tc.action, tc.payload)
+		res, _, err := RunAction(context.Background(), nil, nil, tc.tool, actions, tc.action, tc.payload)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,7 @@ func TestRunAction_RefusalsNameFields(t *testing.T) {
 		`reply: bad payload: unknown field "body"; ` + usage: {"taskId": "t", "body": "a"},
 		"reply: payload needs text; " + usage:                {"taskId": "t"},
 	} {
-		res, _, _ := RunAction(context.Background(), nil, "task", []ToolAction{reply}, "reply", payload)
+		res, _, _ := RunAction(context.Background(), nil, nil, "task", []ToolAction{reply}, "reply", payload)
 		if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || text != want {
 			t.Errorf("reply %v answered %q, want the error %q", payload, text, want)
 		}
@@ -115,7 +115,7 @@ func TestRunAction_RefusalsNameFields(t *testing.T) {
 	bare := NewToolAction("get", "Get one.", func(context.Context, *mcp.CallToolRequest, GetTaskParams) (*mcp.CallToolResult, any, error) {
 		return textResult("ok"), nil, nil
 	})
-	res, _, _ := RunAction(context.Background(), nil, "task", []ToolAction{bare}, "get", map[string]any{"id": "x"})
+	res, _, _ := RunAction(context.Background(), nil, nil, "task", []ToolAction{bare}, "get", map[string]any{"id": "x"})
 	if text := res.Content[0].(*mcp.TextContent).Text; !strings.HasSuffix(text, "; get takes {taskId?, includeConversation?, cursor?, limit?}") {
 		t.Errorf("get answered %q, want its fields and no example", text)
 	}
