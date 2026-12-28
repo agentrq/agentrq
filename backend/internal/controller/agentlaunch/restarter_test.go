@@ -170,13 +170,33 @@ func TestInUse(t *testing.T) {
 		if got != tc.want || (err != nil) != tc.fails {
 			t.Errorf("%s: %v, %v", name, got, err)
 		}
-		if a.TokenKey(t.Context(), "u") != printOf("new") {
-			t.Errorf("signs with key %q", a.TokenKey(t.Context(), "u"))
+		key := func(userID string) string {
+			t.Helper()
+			k, err := a.TokenKey(t.Context(), userID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return k
+		}
+		if key("u") != printOf("new") {
+			t.Errorf("signs with key %q", key("u"))
 		}
 		// Somebody left u's account twice: what was launched before is stale.
-		a.p.Number = func(_ context.Context, userID string) int64 { return map[string]int64{"u": 2}[userID] }
-		if a.TokenKey(t.Context(), "u") != printOf("new")+".2" || a.TokenKey(t.Context(), "v") != printOf("new") {
-			t.Errorf("after two left: %q and %q", a.TokenKey(t.Context(), "u"), a.TokenKey(t.Context(), "v"))
+		a.p.Number = func(_ context.Context, userID string) (int64, error) { return map[string]int64{"u": 2}[userID], nil }
+		if key("u") != printOf("new")+".2" || key("v") != printOf("new") {
+			t.Errorf("after two left: %q and %q", key("u"), key("v"))
+		}
+		a.p.Number = func(context.Context, string) (int64, error) { return 0, errors.New("unreadable") }
+		if k, err := a.TokenKey(t.Context(), "u"); err == nil || k != "" {
+			t.Errorf("unreadable: %q, %v", k, err)
+		}
+		// Nothing is recorded as ended while it cannot be told whether the
+		// session starts again.
+		recorded := 0
+		at := time.Now()
+		if got := a.RecordState(t.Context(), restartID, 2, entity.UpdateSessionStateRequest{EndedAt: &at},
+			func(context.Context, entity.UpdateSessionStateRequest) error { recorded++; return nil }); got != nil || recorded != 0 {
+			t.Errorf("unreadable: %+v, recorded %d", got, recorded)
 		}
 	}
 }
@@ -361,7 +381,10 @@ func TestTokenKeysAreKeptBeforeTheSecretIsReplaced(t *testing.T) {
 	ended := none.RecordState(t.Context(), restartID, 1, entity.UpdateSessionStateRequest{EndedAt: &now},
 		func(context.Context, entity.UpdateSessionStateRequest) error { recorded++; return nil })
 	none.Reconciled(t.Context(), restartID, &entity.ReconcileSessionsResponse{Ended: []entity.SessionView{{}}}, nil, nil)
-	if none != nil || none.TokenKey(t.Context(), "u") != "" || ended != nil || recorded != 1 {
+	if key, err := none.TokenKey(t.Context(), "u"); key != "" || err != nil {
+		t.Errorf("no restarter: %q, %v", key, err)
+	}
+	if none != nil || ended != nil || recorded != 1 {
 		t.Error("a server without a stored config starts agents again")
 	}
 }

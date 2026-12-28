@@ -6,6 +6,7 @@ package access
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -63,7 +64,11 @@ func (n *Numbers) Of(account string) int64 {
 	return 0
 }
 
+// Raised is auth.Numbers. A token made under than proves the account got
+// there, whether that was read
+// here or not: its holder is not told of the raise it was made after.
 func (n *Numbers) Raised(account string, than int64) <-chan struct{} {
+	n.learn(monoflake.IDFromBase62(account).Int64(), than)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	e := n.of(account)
@@ -89,16 +94,15 @@ func (n *Numbers) learn(userID, to int64) {
 
 // Read is the account's number as it is stored now: for what must not go by
 // another server's raise being read late, as launching and stopping agents
-// does. It answers what is known here when it cannot be read.
-func (n *Numbers) Read(ctx context.Context, account string) int64 {
+// does.
+func (n *Numbers) Read(ctx context.Context, account string) (int64, error) {
 	userID := monoflake.IDFromBase62(account).Int64()
 	to, err := n.store.AgentTokenNumber(ctx, userID)
 	if err != nil {
-		zlog.Warn().Err(err).Msg("access: could not read an account's number")
-		return n.Of(account)
+		return 0, fmt.Errorf("read an account's number: %w", err)
 	}
 	n.learn(userID, to)
-	return n.Of(account)
+	return n.Of(account), nil
 }
 
 // Raise ends the tokens of every agent launched for userID so far: somebody

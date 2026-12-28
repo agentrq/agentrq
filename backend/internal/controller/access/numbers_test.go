@@ -81,12 +81,25 @@ func TestNumbers(t *testing.T) {
 	store.mu.Lock()
 	store.all[5] = 2
 	store.mu.Unlock()
-	if got := n.Read(ctx, account); got != 2 || n.Of(account) != 2 {
-		t.Errorf("read now: %d, %d", got, n.Of(account))
+	if got, err := n.Read(ctx, account); err != nil || got != 2 || n.Of(account) != 2 {
+		t.Errorf("read now: %d, %d, %v", got, n.Of(account), err)
+	}
+
+	// A token made under a number this server has not read proves it, and is
+	// not told of it later.
+	ahead := n.Raised(account, 3)
+	if n.Of(account) != 3 || closedChan(ahead) {
+		t.Errorf("a token made under 3: known %d, told %v", n.Of(account), closedChan(ahead))
+	}
+	store.mu.Lock()
+	store.all[5] = 3
+	store.mu.Unlock()
+	if _, err := n.Read(ctx, account); err != nil || closedChan(ahead) {
+		t.Errorf("told of the raise it was made after: %v", err)
 	}
 
 	// Another server's raise is read in its time.
-	waiting = n.Raised(account, 2)
+	waiting = n.Raised(account, 3)
 	store.mu.Lock()
 	store.all[5] = 4
 	store.mu.Unlock()
@@ -108,8 +121,8 @@ func TestNumbers(t *testing.T) {
 	if err := n.Raise(ctx, 5); err == nil || n.Of(account) != 4 {
 		t.Errorf("a raise that was not stored: %v, number %d", err, n.Of(account))
 	}
-	if got := n.Read(ctx, account); got != 4 {
-		t.Errorf("unreadable, it answered %d, want what it knows", got)
+	if _, err := n.Read(ctx, account); err == nil {
+		t.Error("an unreadable number was answered")
 	}
 	if err := n.Load(ctx); err == nil {
 		t.Error("a failed read answered none")

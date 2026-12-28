@@ -90,7 +90,7 @@ type (
 		TokenKey string
 		// Number is the account's number an agent's token is made under, as
 		// it is now; nil, 0 for every account.
-		Number func(ctx context.Context, userID string) int64
+		Number func(ctx context.Context, userID string) (int64, error)
 		// AgainWait and AgainPoll are StartAgain's; zero, its defaults.
 		AgainWait, AgainPoll time.Duration
 		// EndWait and EndPoll are how long, and how often, a restart looks
@@ -138,6 +138,8 @@ type (
 		ACPVersion string
 		Cols       uint16
 		Rows       uint16
+		// startedFor is why an ended session is started again, as logged.
+		startedFor string
 	}
 
 	// StopRequest names the workspace whose agent to stop, and which agent
@@ -336,7 +338,9 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	// Read once: raised meanwhile, the agent is refused and started again.
 	var number int64
 	if l.Number != nil {
-		number = l.Number(ctx, rq.UserID)
+		if number, err = l.Number(ctx, rq.UserID); err != nil {
+			return nil, err
+		}
 	}
 	token, err := l.Tokens.CreateLaunchToken(rq.UserID, rq.WorkspaceID, number)
 	if err != nil {
@@ -475,7 +479,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 		Str("session_id", session.Session.ID).Str("kind", rq.Kind)
 	switch {
 	case wanted != nil:
-		line = line.Str("cause", "secret_replaced")
+		line = line.Str("cause", rq.startedFor)
 	case old != nil:
 		line = line.Str("cause", "restart")
 	}
