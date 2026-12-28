@@ -8,8 +8,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -29,29 +32,44 @@ func (o onAccount) Authenticate(ctx context.Context, token string) (auth.Identit
 	return who, err
 }
 
-// A grant names an account alone, so none is made while working on another:
-// nothing is listed, issued or recorded.
-func TestNoConsentWhileWorkingOnAnotherAccount(t *testing.T) {
+// A grant made while working on another account lists and grants that
+// account's workspaces, and its code names the person.
+func TestAGrantOnAnotherAccountIsThatAccounts(t *testing.T) {
 	account := monoflake.ID(9).String()
-	for name, authn := range map[string]auth.Authenticator{
-		"on another account": onAccount{auth.NewAuthenticator(staticTokens), account},
-		"not allowed there":  refusedAccount{auth.NewAuthenticator(staticTokens)},
+	crud := newPickCrud()
+	mux := http.NewServeMux()
+	New(Params{TokenSvc: staticTokens, Crud: crud, CIMD: &fakeCIMD{}, BaseURL: "https://app.agentrq.com",
+		CoreMCPHosts: []string{staticHost}, Mux: mux, Authn: onAccount{auth.NewAuthenticator(staticTokens), account}})
+	w := oauthconsenttest.AllowWorkspace(mux, staticAuthorize(true), b62(pickA))
+	to, err := url.Parse(w.Header().Get("Location"))
+	if w.Code != http.StatusFound || err != nil || to.Query().Get("code") == "" {
+		t.Fatalf("answered %d %s %v", w.Code, w.Body.String(), err)
+	}
+	if crud.listedFor != account || len(crud.consents) != 1 || crud.consents[0].UserID != 9 {
+		t.Errorf("listed for %q and recorded %+v", crud.listedFor, crud.consents)
+	}
+	// Not the account's own: it ends with the person's membership.
+	if claims, err := staticTokens.ValidateToken(to.Query().Get("code")); err == nil {
+		t.Errorf("the code reads as the account's own: %+v", claims)
+	}
+}
+
+// Nothing is listed or granted on an account the person may not work on.
+func TestNoConsentOnAnAccountNotAllowed(t *testing.T) {
+	crud := newPickCrud()
+	mux := http.NewServeMux()
+	New(Params{TokenSvc: staticTokens, Crud: crud, CIMD: &fakeCIMD{}, BaseURL: "https://app.agentrq.com",
+		CoreMCPHosts: []string{staticHost}, Mux: mux, Authn: refusedAccount{auth.NewAuthenticator(staticTokens)}})
+	for step, w := range map[string]*httptest.ResponseRecorder{
+		"the page": serve(mux, staticAuthorize(true)),
+		"allowing": oauthconsenttest.AllowWorkspace(mux, staticAuthorize(true), b62(pickA)),
 	} {
-		crud := newPickCrud()
-		mux := http.NewServeMux()
-		New(Params{TokenSvc: staticTokens, Crud: crud, CIMD: &fakeCIMD{}, BaseURL: "https://app.agentrq.com",
-			CoreMCPHosts: []string{staticHost}, Mux: mux, Authn: authn})
-		for step, w := range map[string]*httptest.ResponseRecorder{
-			"the page": serve(mux, staticAuthorize(true)),
-			"allowing": oauthconsenttest.AllowWorkspace(mux, staticAuthorize(true), b62(pickA)),
-		} {
-			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), auth.ErrOwnAccountOnly.Error()) {
-				t.Errorf("%s, %s: answered %d %s", name, step, w.Code, w.Body.String())
-			}
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), auth.ErrAccountNotAllowed.Error()) {
+			t.Errorf("%s: answered %d %s", step, w.Code, w.Body.String())
 		}
-		if crud.listedFor != "" || len(crud.consents) != 0 {
-			t.Errorf("%s: listed for %q and recorded %+v", name, crud.listedFor, crud.consents)
-		}
+	}
+	if crud.listedFor != "" || len(crud.consents) != 0 {
+		t.Errorf("listed for %q and recorded %+v", crud.listedFor, crud.consents)
 	}
 }
 
@@ -66,4 +84,9 @@ func serve(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
+}
+
+// The consent page names an account that is not the person's own.
+func (*pickCrud) FindUserByID(context.Context, int64) (entity.User, error) {
+	return entity.User{Email: "owner@example.com"}, nil
 }

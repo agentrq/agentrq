@@ -282,8 +282,8 @@ func TestSupersedeWaitsForOneAlreadyOver(t *testing.T) {
 	c, _ := h.admit(100, "user-1", "t", bridgeMeta{})
 	stopped := old.engineRunning()
 	old.End(errGraceExpired)
-	waitFor(t, func() bool { _, ok := h.lookup(old.ID(), 100, "user-1"); return !ok })
-	if _, ok := h.stillEnding(old.ID(), 100, "user-2"); ok {
+	waitFor(t, func() bool { _, ok := h.lookup(old.ID(), 100, "user-1", ""); return !ok })
+	if _, ok := h.stillEnding(old.ID(), 100, "user-2", ""); ok {
 		t.Fatal("another account found it")
 	}
 	done := make(chan struct{})
@@ -295,7 +295,7 @@ func TestSupersedeWaitsForOneAlreadyOver(t *testing.T) {
 	}
 	close(stopped)
 	<-done
-	waitFor(t, func() bool { _, ok := h.stillEnding(old.ID(), 100, "user-1"); return !ok })
+	waitFor(t, func() bool { _, ok := h.stillEnding(old.ID(), 100, "user-1", ""); return !ok })
 	h.supersede(c, "unknown")
 }
 

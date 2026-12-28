@@ -489,7 +489,12 @@ func (h *handler) streamableHandler() http.Handler {
 			return
 		}
 
-		claims, err := h.tokenSvc.ValidateToken(queryToken)
+		claims, err := h.tokenSvc.ValidateAgentToken(r.Context(), queryToken)
+		// Not a challenge: nobody was refused.
+		if errors.Is(err, auth.ErrUnavailable) {
+			sendJSONRPCError(w, msgTokenUnchecked, jsonrpc.CodeInternalError, http.StatusServiceUnavailable)
+			return
+		}
 		// Not a challenge: signing in again here would not make it the right
 		// URL.
 		if errors.Is(err, auth.ErrOtherRegion) {
@@ -541,6 +546,9 @@ func (h *handler) streamableHandler() http.Handler {
 			}
 			ctx = entity.WithCallingSupervisor(ctx, id)
 		}
+		// A member's listen stays open, so it is watched.
+		ctx, stop := auth.WhileMember(ctx, h.tokenSvc, claims)
+		defer stop()
 		ctx = context.WithValue(ctx, auth.CtxKeyMCPClaims, claims)
 		ctx = entity.WithAccountServer(ctx)
 		// Every write a tool makes is audited as the supervisor's agent's.
@@ -636,9 +644,8 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 				http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 				return
 			}
-			// A grant names an account alone, so one is made on one's own only.
-			if errors.Is(err, auth.ErrAccountNotAllowed) || err == nil && signedIn.Account != "" {
-				http.Error(w, auth.ErrOwnAccountOnly.Error(), http.StatusForbidden)
+			if errors.Is(err, auth.ErrAccountNotAllowed) {
+				http.Error(w, auth.ErrAccountNotAllowed.Error(), http.StatusForbidden)
 				return
 			}
 			if err == nil {
@@ -726,7 +733,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 			Levels:                 supervisorLevels,
 			Selected:               requestedLevel(r.URL.Query().Get("scope")),
 			Issue: func(level string) (string, error) {
-				return h.tokenSvc.CreateOAuthCodeToken(accountID, levelResource(level), codeChallenge)
+				return h.tokenSvc.CreateOAuthCodeToken(accountID, auth.Member(personID), levelResource(level), codeChallenge)
 			},
 			Decided: func(allowed bool, level string) {
 				h.crud.RecordOAuthConsent(r.Context(), entity.RecordOAuthConsentRequest{
@@ -775,7 +782,12 @@ func (h *handler) oauthTokenHandler() http.Handler {
 			e.Msg("OAuth token refused")
 		}
 
-		claims, err := h.tokenSvc.ValidateToken(tokenStr)
+		claims, err := h.tokenSvc.ValidateAgentToken(r.Context(), tokenStr)
+		// Nobody was refused: the client asks again.
+		if errors.Is(err, auth.ErrUnavailable) {
+			http.Error(w, `{"error": "temporarily_unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
 		if errors.Is(err, auth.ErrOtherRegion) {
 			refused("other_region", "")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -849,13 +861,13 @@ func (h *handler) oauthTokenHandler() http.Handler {
 			}
 		}
 
-		accessToken, err := h.tokenSvc.CreateSupervisorToken(userID, resource, "access")
+		accessToken, err := h.tokenSvc.CreateSupervisorToken(userID, auth.Member(claims.Member), resource, "access")
 		if err != nil {
 			http.Error(w, `{"error": "server_error"}`, http.StatusInternalServerError)
 			return
 		}
 
-		refreshToken, err := h.tokenSvc.CreateSupervisorToken(userID, resource, "refresh")
+		refreshToken, err := h.tokenSvc.CreateSupervisorToken(userID, auth.Member(claims.Member), resource, "refresh")
 
 		audit.RequestSuccess(r, audit.AuthOAuthTokenIssue, audit.ActorAgent, audit.RequestSourceCoreMCP).Str("grant_type", grantType).
 			Str("user_id", userID).Str("resource", resource).Msg("OAuth token issued")

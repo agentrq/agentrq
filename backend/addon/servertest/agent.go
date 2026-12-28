@@ -24,7 +24,7 @@ type Agent struct {
 // Agent connects an agent to the account's workspace.
 func (s *Server) Agent(userID, workspaceID int64) *Agent {
 	s.t.Helper()
-	token, err := s.tokens.CreateMCPToken(monoflake.ID(userID).String(), monoflake.ID(workspaceID).String(), "access")
+	token, err := s.tokens.CreateMCPToken(monoflake.ID(userID).String(), "", monoflake.ID(workspaceID).String(), "access")
 	s.must(err)
 	a := &Agent{s: s, token: token}
 	a.call("initialize", map[string]any{

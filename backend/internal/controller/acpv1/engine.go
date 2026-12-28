@@ -449,7 +449,8 @@ func (e *engineV1) teardown() {
 		for _, taskID := range e.ws.TasksLeftTo(e.linkID) {
 			idle[taskID] = true
 		}
-		if errors.Is(cause, errGraceExpired) {
+		// A removed member's bridge cannot come back either.
+		if errors.Is(cause, errGraceExpired) || errors.Is(cause, errAccessEnded) {
 			// A killed gateway started again is another connection, which found
 			// this one still holding the cut turns when it looked.
 			e.c.tellLost(e.turnsOf(cut))

@@ -49,13 +49,13 @@ func TestATokenOfAFormerIDIsItsAccountsNow(t *testing.T) {
 	}{
 		"session":          {func(s TokenService, u string) (string, error) { return s.CreateToken(u, u, "e", "n", "") }, session, refresh},
 		"session refresh":  {func(s TokenService, u string) (string, error) { return s.CreateRefreshToken(u) }, refresh, session},
-		"workspace":        {func(s TokenService, u string) (string, error) { return s.CreateMCPToken(u, ws, "access") }, any, session},
-		"workspace client": {func(s TokenService, u string) (string, error) { return s.CreateMCPToken(u, ws, "refresh") }, any, session},
+		"workspace":        {func(s TokenService, u string) (string, error) { return s.CreateMCPToken(u, "", ws, "access") }, any, session},
+		"workspace client": {func(s TokenService, u string) (string, error) { return s.CreateMCPToken(u, "", ws, "refresh") }, any, session},
 		"supervisor": {func(s TokenService, u string) (string, error) {
-			return s.CreateSupervisorToken(u, SupervisorResource, "access")
+			return s.CreateSupervisorToken(u, "", SupervisorResource, "access")
 		}, any, session},
-		"supervisor launch":  {func(s TokenService, u string) (string, error) { return s.CreateSupervisorLaunchToken(u, ws) }, any, session},
-		"authorization code": {func(s TokenService, u string) (string, error) { return s.CreateOAuthCodeToken(u, ws, "c") }, any, session},
+		"supervisor launch":  {func(s TokenService, u string) (string, error) { return s.CreateSupervisorLaunchToken(u, "", ws) }, any, session},
+		"authorization code": {func(s TokenService, u string) (string, error) { return s.CreateOAuthCodeToken(u, "", ws, "c") }, any, session},
 		"terminal ticket": {func(s TokenService, u string) (string, error) { return s.CreateTerminalTicket(u, u, "7") },
 			func(token string) (string, error) { return subject(s.ValidateTerminalTicket(token, "7")) },
 			func(token string) (string, error) { return subject(s.ValidateTerminalTicket(token, "8")) }},

@@ -21,6 +21,7 @@ import (
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -68,8 +69,8 @@ type (
 	// Tokens mints the credentials the agent connects with: the workspace's,
 	// and the supervisor's for the supervisor workspace.
 	Tokens interface {
-		CreateMCPToken(userID, workspaceID, tokenType string) (string, error)
-		CreateSupervisorLaunchToken(userID, workspaceID string) (string, error)
+		CreateMCPToken(userID string, by auth.Member, workspaceID, tokenType string) (string, error)
+		CreateSupervisorLaunchToken(userID string, by auth.Member, workspaceID string) (string, error)
 	}
 
 	// Launcher starts and stops agents. Machines may be nil on a server that
@@ -329,7 +330,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	// its model and agent on the command line, so it looks self-contained
 	// — and getting it wrong is not subtle from the outside: the gateway
 	// starts, says it cannot find its config, and dies.
-	token, err := l.Tokens.CreateMCPToken(rq.UserID, rq.WorkspaceID, "access")
+	token, err := l.Tokens.CreateMCPToken(rq.UserID, "", rq.WorkspaceID, "access")
 	if err != nil {
 		zlog.Error().Err(err).Msg("[launch] mint workspace token")
 		return nil, err
@@ -345,7 +346,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error, 
 	// when it is given a URL and works none of this out from the workspace's
 	// name.
 	if root.IsSupervisor() {
-		coreToken, err := l.Tokens.CreateSupervisorLaunchToken(rq.UserID, rq.WorkspaceID)
+		coreToken, err := l.Tokens.CreateSupervisorLaunchToken(rq.UserID, "", rq.WorkspaceID)
 		if err != nil {
 			zlog.Error().Err(err).Msg("[launch] mint supervisor token")
 			return nil, err

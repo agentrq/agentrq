@@ -1718,12 +1718,9 @@ func (h *handler) getWorkspaceToken() fiber.Handler {
 			return c.Send(e)
 		}
 
-		// A token names the account alone.
-		if userID != signedin.PersonID(c) {
-			return refuseOtherAccount(c)
-		}
-
-		token, err := h.tokenSvc.CreateMCPToken(userID, workspaceID, "access")
+		// A member's names them too, and ends with their membership.
+		by := auth.Member(signedin.PersonID(c))
+		token, err := h.tokenSvc.CreateMCPToken(userID, by, workspaceID, "access")
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to generate workspace token")
 			c.Set(_headerContentType, _mimeJSON)

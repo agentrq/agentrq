@@ -42,3 +42,5 @@
   registered by name on CoreMCP's host: the gateway calls it at the MCP URL's
   origin, where CoreMCP would otherwise take it.
 - **A plan is a `task_plans` row, never a chat message.** Its id is the task's id, so a task has at most one, replaced whole on every update and deleted when the agent withdraws it. It has no `workspace_id` on purpose: it follows its task through moves, forks and id resets without being touched. People comment on a step with an ordinary message beginning `> Plan step: <step>`, so the comment reaches the agent on the composer's path; nobody but the agent edits the plan.
+- **A resume and a supersede match the member too** (`bridgeMeta.member`): a
+  resume is sent the connection's token again, and a card names its id.

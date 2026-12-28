@@ -40,16 +40,16 @@ func (authorizeTokenSvc) ValidateRefreshToken(tokenStr string) (*auth.Claims, er
 func (authorizeTokenSvc) CreateToken(userID, accountID, email, name, picture string) (string, error) {
 	return "", nil
 }
-func (authorizeTokenSvc) CreateMCPToken(userID, workspaceID, tokenType string) (string, error) {
+func (authorizeTokenSvc) CreateMCPToken(userID string, _ auth.Member, workspaceID, tokenType string) (string, error) {
 	return "mcp-token", nil
 }
-func (authorizeTokenSvc) CreateSupervisorToken(userID, resource, tokenType string) (string, error) {
+func (authorizeTokenSvc) CreateSupervisorToken(userID string, _ auth.Member, resource, tokenType string) (string, error) {
 	return "supervisor-token", nil
 }
-func (authorizeTokenSvc) CreateSupervisorLaunchToken(userID, workspaceID string) (string, error) {
+func (authorizeTokenSvc) CreateSupervisorLaunchToken(userID string, _ auth.Member, workspaceID string) (string, error) {
 	return "launch-token", nil
 }
-func (authorizeTokenSvc) CreateOAuthCodeToken(userID, workspaceID, codeChallenge string) (string, error) {
+func (authorizeTokenSvc) CreateOAuthCodeToken(userID string, _ auth.Member, workspaceID, codeChallenge string) (string, error) {
 	return "code-token", nil
 }
 func (authorizeTokenSvc) CreateTerminalTicket(personID, accountID, sessionID string) (string, error) {
@@ -93,6 +93,15 @@ func (authorizeTokenSvc) ValidateToken(tokenStr string) (*auth.Claims, error) {
 	}
 	return nil, jwt.ErrSignatureInvalid
 }
+func (a authorizeTokenSvc) ValidateAgentToken(_ context.Context, token string) (*auth.Claims, error) {
+	return a.ValidateToken(token)
+}
+
+func (s authorizeTokenSvc) AgentClaimsUnasked(token string) (*auth.Claims, error) {
+	return s.ValidateToken(token)
+}
+
+func (authorizeTokenSvc) MemberGone(context.Context, *auth.Claims) <-chan struct{} { return nil }
 func (authorizeTokenSvc) ValidateSessionToken(tokenStr string) (*auth.Claims, error) {
 	if tokenStr == "valid-auth-cookie" {
 		return &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "user-1"}}, nil

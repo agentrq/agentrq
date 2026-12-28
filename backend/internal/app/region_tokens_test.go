@@ -49,9 +49,9 @@ func TestEveryEndpointRefusesAnotherRegionsToken(t *testing.T) {
 		a.server.(http.Handler).ServeHTTP(rec, req)
 		return rec.Code, rec.Body.String()
 	}
-	workspace := func(s auth.TokenService) (string, error) { return s.CreateMCPToken(userID, wsID, "access") }
+	workspace := func(s auth.TokenService) (string, error) { return s.CreateMCPToken(userID, "", wsID, "access") }
 	supervisor := func(s auth.TokenService) (string, error) {
-		return s.CreateSupervisorToken(userID, auth.SupervisorResource, "access")
+		return s.CreateSupervisorToken(userID, "", auth.SupervisorResource, "access")
 	}
 	session := func(s auth.TokenService) (string, error) {
 		return s.CreateToken(userID, userID, "region@example.com", "Region", "")

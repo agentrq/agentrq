@@ -431,7 +431,9 @@ paths:
       summary: Mint this workspace's MCP token
       description: |
         Returns a long-lived token (365 days) whose audience is this workspace
-        plus `access`. This is the token that goes in `.mcp.json`.
+        plus `access`. This is the token that goes in `.mcp.json`. One asked for
+        while working on another account names the person as well, and stops
+        working once they may no longer work there.
       responses:
         '200':
           description: OK

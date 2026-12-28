@@ -403,11 +403,11 @@ func TestStaticTokenRefusesASupervisorsGrant(t *testing.T) {
 	crud := newPickCrud()
 	crud.access[0] = true // refused for naming no workspace, not for access
 	mux := staticMux(staticTokens, crud)
-	refresh, err := staticTokens.CreateSupervisorToken("user123", auth.SupervisorResource, "refresh")
+	refresh, err := staticTokens.CreateSupervisorToken("user123", "", auth.SupervisorResource, "refresh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := staticTokens.CreateOAuthCodeToken("user123", auth.SupervisorResource, pkceChallenge)
+	code, err := staticTokens.CreateOAuthCodeToken("user123", "", auth.SupervisorResource, pkceChallenge)
 	if err != nil {
 		t.Fatal(err)
 	}

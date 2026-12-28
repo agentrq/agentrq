@@ -95,8 +95,8 @@ type Authenticator interface {
 	Identify(ctx context.Context, who Identity) (Identity, error)
 	// Watch rechecks the person of an open connection every so often until ctx
 	// ends, and closes the channel once they are kept out. A nil channel keeps
-	// nobody out. Asking an add-on, who answering addon.ErrNotSignedIn keeps
-	// them out too, and another error of who does not.
+	// nobody out. Asking an add-on, who answering addon.ErrNotSignedIn or
+	// ErrAccountNotAllowed keeps them out too, and another error of who does not.
 	Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{}
 }
 

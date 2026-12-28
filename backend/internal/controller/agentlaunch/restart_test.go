@@ -18,6 +18,7 @@ import (
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -294,11 +295,13 @@ func mustGet(t *testing.T, l *Launcher) machinectrl.Conn {
 // checks.
 type dropping struct{ l *Launcher }
 
-func (d dropping) CreateMCPToken(string, string, string) (string, error) {
+func (d dropping) CreateMCPToken(string, auth.Member, string, string) (string, error) {
 	d.l.Machines.Drop(5)
 	return "tok", nil
 }
-func (dropping) CreateSupervisorLaunchToken(string, string) (string, error) { return "", nil }
+func (dropping) CreateSupervisorLaunchToken(string, auth.Member, string) (string, error) {
+	return "", nil
+}
 
 // A read that fails while it waits is read again.
 func TestRestart_ReadsThatFail(t *testing.T) {

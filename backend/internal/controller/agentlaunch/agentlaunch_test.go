@@ -8,10 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -223,11 +225,11 @@ func (a fakeAgents) IsAgentConnectedAs(_ int64, agent string) bool {
 
 type fakeTokens struct{ err, supervisorErr error }
 
-func (t fakeTokens) CreateMCPToken(userID, workspaceID, tokenType string) (string, error) {
+func (t fakeTokens) CreateMCPToken(userID string, _ auth.Member, workspaceID, tokenType string) (string, error) {
 	return "tok-" + workspaceID, t.err
 }
 
-func (t fakeTokens) CreateSupervisorLaunchToken(userID, workspaceID string) (string, error) {
+func (t fakeTokens) CreateSupervisorLaunchToken(userID string, _ auth.Member, workspaceID string) (string, error) {
 	return "sup-" + userID + "-" + workspaceID, t.supervisorErr
 }
 

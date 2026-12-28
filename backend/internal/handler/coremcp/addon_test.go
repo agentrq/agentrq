@@ -111,7 +111,7 @@ func TestAddOns_ServesASupervisorTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf("{UserID:0 WorkspaceID:%d ContentID:%d TaskID:0} mcp %d 77", supervisorID, supervisorID, supervisorID)
+	want := fmt.Sprintf("{UserID:0 MemberID:0 WorkspaceID:%d ContentID:%d TaskID:0} mcp %d 77", supervisorID, supervisorID, supervisorID)
 	if text := res.Content[0].(*mcp.TextContent).Text; res.IsError || text != want {
 		t.Errorf("boards list = %q, want %q", text, want)
 	}

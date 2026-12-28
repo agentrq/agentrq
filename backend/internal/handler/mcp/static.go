@@ -5,6 +5,8 @@
 package mcp
 
 import (
+	"context"
+	"errors"
 	"net/http"
 
 	"github.com/agentrq/agentrq/backend/internal/handler/mcppage"
@@ -47,9 +49,23 @@ func (h *handler) staticHandler() http.Handler {
 			challengeUnauthorized(w, id, msgTokenRequired)
 			return
 		}
-		claims, err := h.tokenSvc.ValidateToken(token)
+		// A member's token is asked of an add-on, which may hang: an answer to
+		// the server's ping waits for it no longer than the server does.
+		check := r.Context()
+		if c, err := h.tokenSvc.AgentClaimsUnasked(token); err == nil && c.Member != "" && isPingAnswer(peekBody(r)) {
+			var cancel context.CancelFunc
+			check, cancel = context.WithTimeout(check, pingCheckTimeout)
+			defer cancel()
+		}
+		claims, err := h.tokenSvc.ValidateAgentToken(check, token)
 		if refuseOtherRegion(w, err) {
 			return
+		}
+		// With no answer about a member, their connected agent is still served
+		// what the server must not refuse it.
+		unasked := errors.Is(err, auth.ErrUnavailable)
+		if unasked {
+			claims, err = h.tokenSvc.AgentClaimsUnasked(token)
 		}
 		if err != nil {
 			challengeUnauthorized(w, id, msgUnauthorized)
@@ -66,7 +82,15 @@ func (h *handler) staticHandler() http.Handler {
 			challengeUnauthorized(w, id, msgUnauthorized)
 			return
 		}
-		h.serveWorkspace(w, r, monoflake.IDFromBase62(workspace).Int64(), claims)
+		workspaceID := monoflake.IDFromBase62(workspace).Int64()
+		if !unasked {
+			h.serveWorkspace(w, r, workspaceID, claims)
+			return
+		}
+		if !h.serveUnchecked(w, r, workspaceID, claims) {
+			// Nobody was refused: a client that is stops trying.
+			sendJSONRPCError(w, auth.ErrUnavailable.Error(), jsonrpc.CodeInternalError, http.StatusServiceUnavailable)
+		}
 	})
 }
 

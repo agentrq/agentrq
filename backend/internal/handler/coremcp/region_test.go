@@ -26,7 +26,7 @@ func TestASupervisorTokenOfAnotherRegionIsToldItsURL(t *testing.T) {
 	h.tokenSvc = tokens(auth.Region{ID: "us", Others: map[string]auth.RegionURLs{"eu": {CoreMCP: "https://eu.mcp.example.com/mcp"}}})
 	mint := func(kind string) string {
 		t.Helper()
-		token, err := eu.CreateSupervisorToken("user-1", resourceSupervisor, kind)
+		token, err := eu.CreateSupervisorToken("user-1", "", resourceSupervisor, kind)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,7 @@ func TestASupervisorTokenOfAnUnknownRegionIsChallenged(t *testing.T) {
 	tokens := func(id string) auth.TokenService {
 		return auth.NewTokenService(auth.TokenConfig{APISecret: "region-api", MCPSecret: "region-mcp", Region: auth.Region{ID: id}})
 	}
-	token, err := tokens("eu").CreateSupervisorToken("user-1", resourceSupervisor, "access")
+	token, err := tokens("eu").CreateSupervisorToken("user-1", "", resourceSupervisor, "access")
 	if err != nil {
 		t.Fatal(err)
 	}

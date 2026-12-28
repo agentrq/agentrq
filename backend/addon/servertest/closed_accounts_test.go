@@ -264,7 +264,7 @@ func TestAClosedAccountsAgentIsRefused(t *testing.T) {
 func TestAClosedAccountsAppsAreRefused(t *testing.T) {
 	c := &closer{}
 	s := start(t, Options{AddOns: []addon.AddOn{c.addOn()}})
-	token, err := s.tokens.CreateSupervisorToken(b62(alice), auth.SupervisorResource, "access")
+	token, err := s.tokens.CreateSupervisorToken(b62(alice), "", auth.SupervisorResource, "access")
 	if err != nil {
 		t.Fatal(err)
 	}
