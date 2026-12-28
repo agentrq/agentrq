@@ -205,10 +205,12 @@ func TestARemovedMembersAgentsAreCutOff(t *testing.T) {
 		}()
 		return over
 	}
+	var session string // the last one a stream was opened for
 	// stream opens an MCP session and its push stream.
 	stream := func(path, bearer string) <-chan struct{} {
 		t.Helper()
 		id := as(s, http.MethodPost, path, bearer, "application/json", initialize).Header().Get("Mcp-Session-Id")
+		session = id
 		r, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
 		s.must(err)
 		r.Host = "localhost"
@@ -289,6 +291,24 @@ func TestARemovedMembersAgentsAreCutOff(t *testing.T) {
 		case <-over:
 			t.Errorf("%s closed while the add-on failed", name)
 		default:
+		}
+	}
+	// What the server must not refuse a connected agent is still served: an
+	// answer to its ping, and a permission request, which gets a no.
+	m.set(true, errors.New("down"))
+	for name, body := range map[string]string{
+		"a ping's answer":      `{"jsonrpc":"2.0","id":1,"result":{}}`,
+		"a permission request": `{"jsonrpc":"2.0","method":"notifications/claude/channel/permission_request","params":{"request_id":"r","tool_name":"Bash","description":"d","input_preview":"p"}}`,
+	} {
+		r := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workspace", strings.NewReader(body))
+		for k, v := range map[string]string{"Authorization": "Bearer " + token, "Content-Type": "application/json",
+			"Accept": "application/json, text/event-stream", "Mcp-Session-Id": session} {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != http.StatusOK && w.Code != http.StatusAccepted {
+			t.Errorf("%s with no answer about the member: %d %s", name, w.Code, w.Body)
 		}
 	}
 	for _, tc := range []struct {

@@ -5,6 +5,7 @@
 package ratelimit
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -74,18 +75,14 @@ func New(enabled bool, maxPerIP int, maxPerUser int, window time.Duration, token
 				if authHeader := r.Header.Get("Authorization"); authHeader != "" {
 					tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
 					tokenStr = strings.TrimSpace(tokenStr)
-					if claims, err := tokenSvc.ValidateAgentToken(r.Context(), tokenStr); err == nil && claims.Subject != "" {
-						userKey = "user:" + claims.Subject
-					}
+					userKey = agentKey(tokenSvc, tokenStr)
 				}
 			}
 
 			// 3. Try resolving from query parameters
 			if userKey == "" {
 				if tokenStr := r.URL.Query().Get("token"); tokenStr != "" {
-					if claims, err := tokenSvc.ValidateAgentToken(r.Context(), tokenStr); err == nil && claims.Subject != "" {
-						userKey = "user:" + claims.Subject
-					}
+					userKey = agentKey(tokenSvc, tokenStr)
 				}
 			}
 
@@ -196,4 +193,18 @@ func retryAfter(d time.Duration) string {
 		s = 1
 	}
 	return strconv.FormatInt(s, 10)
+}
+
+// agentKey counts an agent's requests against who its token was made for, so a
+// member's cannot use up what the account's owner may send. Read unasked: the
+// limiter never asks an add-on, and a removed member's stays their own.
+func agentKey(tokenSvc auth.TokenService, token string) string {
+	claims, err := tokenSvc.AgentClaimsUnasked(token)
+	if err != nil {
+		return ""
+	}
+	if who := cmp.Or(claims.Member, claims.Subject); who != "" {
+		return "user:" + who
+	}
+	return ""
 }
