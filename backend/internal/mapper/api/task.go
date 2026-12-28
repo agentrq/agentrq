@@ -204,6 +204,7 @@ func fromGetTaskResponseEntityToView(rs *entity.GetTaskResponse) view.GetTaskRes
 		transitions[i] = view.TaskStateTransition{
 			FromState:  tr.FromState,
 			ToState:    tr.ToState,
+			ByUserID:   personID(tr.ByUserID),
 			Agent:      tr.Agent,
 			AgentModel: tr.AgentModel,
 			CreatedAt:  tr.CreatedAt,
@@ -768,6 +769,7 @@ func FromEntityTaskToView(t entity.Task) view.Task {
 	if t.CreatedByWorkspaceID != 0 {
 		res.CreatedByWorkspaceID = monoflake.ID(t.CreatedByWorkspaceID).String()
 	}
+	res.CreatedByUserID = personID(t.CreatedByUserID)
 	res.AgentNote = t.AgentNote
 	return res
 }
@@ -798,6 +800,7 @@ func fromEntityMessagesToView(msgs []entity.Message) []view.Message {
 			TaskID:      monoflake.ID(m.TaskID).String(),
 			UserID:      monoflake.ID(m.UserID).String(),
 			Sender:      m.Sender,
+			ByUserID:    personID(m.ByUserID),
 			Text:        m.Text,
 			Attachments: fromEntityAttachmentsToView(m.Attachments),
 			Metadata:    m.Metadata,
@@ -880,5 +883,33 @@ func FromHTTPRequestToUpdateScheduledTaskRequestEntity(c fiber.Ctx) *entity.Upda
 
 func FromUpdateScheduledTaskResponseEntityToHTTPResponse(rs *entity.UpdateScheduledTaskResponse) []byte {
 	payload, _ := json.Marshal(view.UpdateScheduledTaskResponse{Task: FromEntityTaskToView(rs.Task)})
+	return payload
+}
+
+// personID is a person's id as the API gives it, "" for none.
+func personID(id int64) string {
+	if id == 0 {
+		return ""
+	}
+	return monoflake.ID(id).String()
+}
+
+// FromHTTPRequestToGetTaskPeopleRequestEntity reads which task's people are
+// asked for; nil for no such path.
+func FromHTTPRequestToGetTaskPeopleRequestEntity(c fiber.Ctx) *entity.GetTaskPeopleRequest {
+	workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
+	taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
+	if workspaceID <= 0 || taskID <= 0 {
+		return nil
+	}
+	return &entity.GetTaskPeopleRequest{WorkspaceID: workspaceID, TaskID: taskID}
+}
+
+func FromGetTaskPeopleResponseEntityToHTTPResponse(rs *entity.GetTaskPeopleResponse) []byte {
+	res := view.TaskPeopleResponse{People: make([]view.TaskPerson, len(rs.People))}
+	for i, p := range rs.People {
+		res.People[i] = view.TaskPerson{ID: personID(p.ID), Name: p.Name, Picture: p.Picture, Former: p.Former}
+	}
+	payload, _ := json.Marshal(res)
 	return payload
 }

@@ -29,7 +29,7 @@ func (stillThere) Identify(_ context.Context, who auth.Identity) (auth.Identity,
 	return who, nil
 }
 
-// A no to an open connection is audited as the person's, not the account's.
+// A no to an open connection is audited as the person's, naming the account.
 func TestARefusalOnAnotherAccountIsAuditedAsThePersons(t *testing.T) {
 	audit.ResetRefusalLimits()
 	old := zlog.Logger
@@ -44,7 +44,7 @@ func TestARefusalOnAnotherAccountIsAuditedAsThePersons(t *testing.T) {
 	if err := recheck(t.Context()); !errors.Is(err, authz.ErrForbidden) {
 		t.Fatalf("a no: %v", err)
 	}
-	if !strings.Contains(logged.String(), `"user_id":"`+person+`"`) || strings.Contains(logged.String(), account) {
-		t.Errorf("logged %s, want the person", logged.String())
+	if !strings.Contains(logged.String(), `"user_id":"`+person+`","account_id":"`+account+`"`) {
+		t.Errorf("logged %s, want the person and the account", logged.String())
 	}
 }

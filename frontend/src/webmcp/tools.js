@@ -810,6 +810,16 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       run: ({ workspaceId, taskId, before, limit }) => api.listTaskToolCalls(workspaceId, taskId, { before, limit }),
     }),
     tool({
+      name: 'getTaskPeople',
+      description:
+        'Names the people a task holds by id: createdByUserId on the task, byUserId on its messages ' +
+        'and status changes.',
+      properties: { workspaceId: WORKSPACE_ID, taskId: TASK_ID },
+      required: ['workspaceId', 'taskId'],
+      readOnly: true,
+      run: ({ workspaceId, taskId }) => api.getTaskPeople(workspaceId, taskId),
+    }),
+    tool({
       name: 'getTaskPlan',
       description:
         "The plan a task's agent is working to, as markdown, or null when it has none. Its " +

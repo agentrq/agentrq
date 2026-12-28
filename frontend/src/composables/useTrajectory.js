@@ -146,7 +146,7 @@ function planPreview(message) {
  * whole and are shown as a gauge on the composer, so a running total of them
  * down the trajectory would say nothing the reader can use.
  */
-function messageEntry(message, matchedToolCalls) {
+function messageEntry(message, matchedToolCalls, answerers) {
   const kind = agentTelemetryKind(message);
   if (kind === 'usage') return null;
 
@@ -199,6 +199,9 @@ function messageEntry(message, matchedToolCalls) {
     const unmatched = matchedToolCalls.get(key) ?? 0;
     if (unmatched > 0) {
       matchedToolCalls.set(key, unmatched - 1);
+      // The call stands for the request, so it takes who answered it. Only
+      // the request's own call: one like it may have run with nobody asked.
+      if (metadata.toolCallId) answerers.set(metadata.toolCallId, message.personName);
       return null;
     }
     return {
@@ -244,7 +247,7 @@ function messageEntry(message, matchedToolCalls) {
     ...base,
     lane: isAgent ? 'agent' : 'input',
     laneLabel: isAgent ? 'AGENT' : (isSlack ? 'SLACK' : 'INPUT'),
-    label: isAgent ? 'Agent' : (isSlack ? 'Slack' : 'You'),
+    label: isAgent ? 'Agent' : (isSlack ? 'Slack' : message.personName ?? 'You'),
     preview: truncate(message.text, 140) || '(no text)',
   };
 }
@@ -275,11 +278,16 @@ export function buildTrajectory(messages, toolCalls) {
   const entries = Array.isArray(messages) ? [...messages].sort(byCreatedAt) : [];
 
   const fromMessages = [];
+  const answerers = new Map();
   for (const message of entries) {
-    const entry = messageEntry(message, unmatched);
+    const entry = messageEntry(message, unmatched, answerers);
     if (entry) fromMessages.push(entry);
   }
-  return [...fromMessages, ...calls.map(toolCallEntry)].sort(byCreatedAt);
+  const fromCalls = calls.map((call) => {
+    const personName = answerers.get(call?.id);
+    return toolCallEntry(personName ? { ...call, personName } : call);
+  });
+  return [...fromMessages, ...fromCalls].sort(byCreatedAt);
 }
 
 /**

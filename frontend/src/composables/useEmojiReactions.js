@@ -97,7 +97,7 @@ export function foldReactions(messages, canCarry = () => true, onItsOwn = () => 
  * One badge entry per emoji, in the order each was first used, with how many
  * times it was sent and by whom.
  *
- * @param {{ text: string, sender?: string }[]} list
+ * @param {{ text: string, sender?: string, personName?: string }[]} list
  * @returns {{ emoji: string, count: number, label: string }[]}
  */
 export function summarizeReactions(list) {
@@ -106,7 +106,7 @@ export function summarizeReactions(list) {
     const emoji = r.text.trim();
     const entry = byEmoji.get(emoji) ?? { emoji, count: 0, senders: [] };
     entry.count += 1;
-    const who = sideOf(r) === 'agent' ? 'Agent' : 'You';
+    const who = sideOf(r) === 'agent' ? 'Agent' : r.personName || 'You';
     if (!entry.senders.includes(who)) entry.senders.push(who);
     byEmoji.set(emoji, entry);
   }

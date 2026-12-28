@@ -34,6 +34,7 @@ type native struct {
 	id       string // the connection's
 	turn     string // the running one's
 	received int
+	reading  *websocket.Conn // the one readOn reads
 }
 
 type acpFrame struct {
@@ -164,11 +165,17 @@ func (n *native) hears() (heard []string) {
 }
 
 // readOn reads on, as a gateway does all the time: it answers the server's pings.
+// A connection gets one reader, however often this is asked: two of them race.
 func (n *native) readOn() {
+	ws := n.ws
+	if n.reading == ws {
+		return
+	}
+	n.reading = ws
 	go func() {
-		_ = n.ws.SetReadDeadline(time.Time{})
+		_ = ws.SetReadDeadline(time.Time{})
 		for {
-			if _, _, err := n.ws.ReadMessage(); err != nil {
+			if _, _, err := ws.ReadMessage(); err != nil {
 				return
 			}
 		}

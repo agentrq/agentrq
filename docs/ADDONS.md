@@ -97,7 +97,11 @@ func init() {
   the server starting, and the admin config page shows that error on the
   add-on's block; any other error stops the start.
 - `Host` gives:
-  - `Config`, `DB` and `NextID` (ids unique across instances).
+  - `Config`, `DB` and `NextID` (ids unique across instances). `Config` reads
+    the server's blocks too: the operator's terms are at `app.termsUrl` and
+    `app.privacyUrl`, so an add-on needs no setting of its own for them. A
+    page of an add-on's that signs people in shows core's `TermsLine.vue`
+    under its buttons, given the answer of `GET /auth/config`.
   - `Origin`, the web app's address: start the add-on's links with it.
   - `Origins`, the origins of this server's web app, `Origin`'s first.
     Recognize a link to this server by them, not by `Origin` alone: in the

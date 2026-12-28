@@ -64,7 +64,7 @@ func TestQuestionAnsweredWithNoSocket(t *testing.T) {
 	asked := q
 	asked.Card = m.ps.TakenQuestion(ctx, m.turn, q)
 	asked.Reaches = func() bool { return false }
-	if err := m.ps.RespondToElicitation("q1", "accept", map[string]any{"a": "b"}); err != nil {
+	if err := m.ps.RespondToElicitation(context.Background(), "q1", "accept", map[string]any{"a": "b"}); err != nil {
 		t.Fatalf("an answer given before AskHuman waits is lost: %v", err)
 	}
 	if a, err := m.ps.AskHuman(ctx, 42, asked); err != nil || a.Action != "accept" {

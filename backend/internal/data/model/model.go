@@ -104,6 +104,9 @@ type (
 		// CreatedByWorkspaceID is the workspace that delegated this task through
 		// the supervisor's task tool; zero (NULL on older rows) for any other.
 		CreatedByWorkspaceID int64 `gorm:"index:idx_tasks_created_by_workspace_id"`
+		// CreatedByUserID is the signed-in person who created it; 0 for an
+		// agent, the server, and a task older than the column.
+		CreatedByUserID int64 `gorm:"not null;default:0"`
 		// WorkflowID carries workflow context through a run: when this task
 		// publishes its event, the consumer routes the fan-out through this
 		// workflow's steps instead of the global triggers, and stamps the same
@@ -524,6 +527,9 @@ type (
 		// person or the server. The sender cannot tell: the supervisor's
 		// replies are the human's.
 		ByWorkspaceID int64 `gorm:"not null;default:0"`
+		// ByUserID is the signed-in person who wrote a person's message, or
+		// who answered an agent's card; 0 for none known.
+		ByUserID int64 `gorm:"not null;default:0"`
 		// AgentID, AgentModelID and AgentEffortID are the agent, model and
 		// reasoning level that wrote an agent's message, filed under their
 		// names' hashes in agents, agent_models and agent_efforts; zero for

@@ -76,6 +76,10 @@ func Load(cfgSvc config.Service) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	// Before they are stored, or mending the env var would change nothing.
+	if err := checkLegalLinks(yamlCfg); err != nil {
+		return Config{}, err
+	}
 	db, err := openMigratedDatabase(cfgSvc)
 	if err != nil {
 		return Config{}, err
@@ -227,6 +231,9 @@ func checkConfig(c config.Service) error {
 	}
 	if cfg.App.DrainDelay < 0 {
 		return fmt.Errorf("app.drainDelay: %s is negative", cfg.App.DrainDelay)
+	}
+	if err := checkLegalLinks(cfg); err != nil {
+		return err
 	}
 	if err := checkSentry("sentry", cfg.Sentry); err != nil {
 		return err

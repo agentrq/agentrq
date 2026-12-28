@@ -53,11 +53,11 @@ func FromAccountExportResponseEntityToHTTPResponse(rs *entity.AccountExport) []b
 	for i, t := range rs.Tasks {
 		msgs := make([]view.AccountExportMessage, len(t.Messages))
 		for j, m := range t.Messages {
-			msgs[j] = view.AccountExportMessage{Sender: m.Sender, Text: m.Text, CreatedAt: m.CreatedAt}
+			msgs[j] = view.AccountExportMessage{Sender: m.Sender, PersonName: m.PersonName, Text: m.Text, CreatedAt: m.CreatedAt}
 		}
 		out.Tasks[i] = view.AccountExportTask{
 			ID: exportID(t.ID), WorkspaceID: exportID(t.WorkspaceID), ParentID: exportID(t.ParentID),
-			Title: t.Title, Body: t.Body, Status: t.Status, CreatedBy: t.CreatedBy, Assignee: t.Assignee,
+			Title: t.Title, Body: t.Body, Status: t.Status, CreatedBy: t.CreatedBy, CreatedByName: t.CreatedByName, Assignee: t.Assignee,
 			CronSchedule: t.CronSchedule, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Messages: msgs,
 		}
 	}

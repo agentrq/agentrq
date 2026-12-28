@@ -94,23 +94,26 @@ type (
 	}
 
 	AccountExportTask struct {
-		ID           int64
-		WorkspaceID  int64
-		ParentID     int64
-		Title        string
-		Body         string
-		Status       string
-		CreatedBy    string
-		Assignee     string
-		CronSchedule string
-		CreatedAt    time.Time
-		UpdatedAt    time.Time
-		Messages     []AccountExportMessage
+		ID            int64
+		WorkspaceID   int64
+		ParentID      int64
+		Title         string
+		Body          string
+		Status        string
+		CreatedBy     string
+		CreatedByName string
+		Assignee      string
+		CronSchedule  string
+		CreatedAt     time.Time
+		UpdatedAt     time.Time
+		Messages      []AccountExportMessage
 	}
 
 	AccountExportMessage struct {
-		Sender    string
-		Text      string
-		CreatedAt time.Time
+		Sender string
+		// PersonName names who wrote it, or answered it; "" for none known.
+		PersonName string
+		Text       string
+		CreatedAt  time.Time
 	}
 )

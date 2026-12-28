@@ -279,6 +279,7 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 		UserID:           parent.UserID,
 		WorkspaceID:      parent.WorkspaceID,
 		CreatedBy:        parent.CreatedBy,
+		CreatedByUserID:  parent.CreatedByUserID,
 		Assignee:         parent.Assignee,
 		Status:           "notstarted",
 		Title:            parent.Title,

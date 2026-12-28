@@ -39,3 +39,13 @@ func FromUserEntityToIdentity(userID int64, u entity.User) auth.Identity {
 func FromUserModelToIdentity(userID int64, u model.User) auth.Identity {
 	return auth.Identity{PersonID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}
 }
+
+// FromUserModelsToNames is the name and picture of each account of users,
+// under its id, and nothing else of it.
+func FromUserModelsToNames(users []model.User) map[int64]entity.User {
+	named := make(map[int64]entity.User, len(users))
+	for _, u := range users {
+		named[u.ID] = entity.User{Name: u.Name, Picture: u.Picture}
+	}
+	return named
+}

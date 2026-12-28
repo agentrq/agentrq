@@ -327,3 +327,13 @@ are in agentrq-pro.
 - **Upgrade every instance before anything issues such a session**: an older one
   beside a newer renews it as the person's own account, under a page that still
   shows the other.
+
+## Who did it
+
+- **The person on a row comes from the request's context** (`attribution.Person`,
+  set by `newContext`): a handler that writes with `c.Context()` stores nobody.
+  Slack, CoreMCP and agents never set one.
+- **An answer to a card carries its person with `entity.WithAnswer`**: it may be
+  written later, on the agent's own connection, which names nobody.
+- **Core keeps only the id.** Names are read from the accounts, and only for ids
+  a task itself holds, so nobody is looked up by an id of their choosing.

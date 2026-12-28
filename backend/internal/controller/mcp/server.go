@@ -449,6 +449,7 @@ type elicitationResponse struct {
 	Reason  string    `json:"reason,omitempty"`
 	at      time.Time // when it was given
 	checked bool      // its task was found open as it was given
+	by      int64     // the signed-in person who gave it, 0 for none
 }
 
 // cancelledWith is the answer to a question whose task was closed: how is
@@ -2424,7 +2425,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 				metaUpdate[messageMetadataHeld] = true
 				metaUpdate[messageMetadataAnswered] = given
 			}
-			if closed := ps.closedAtWrite(context.Background(), taskID, msgID, metaUpdate); closed != "" {
+			if closed := ps.closedAtWrite(entity.WithAnswer(context.Background(), resp.by), taskID, msgID, metaUpdate); closed != "" {
 				// Announced again: the page may show the answer as taken.
 				ps.closeQuestion(taskID, msgID, "cancel")
 				return cancelledWith(closed), nil
@@ -2492,7 +2493,8 @@ func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
 // tool call. Returns an error if the request is unknown (already answered,
 // timed out, or the server restarted since the tool call started), or if its
 // task closed it or was moved, which cancels it here if that was not heard yet.
-func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, content map[string]any) error {
+// ctx names the signed-in person who answers.
+func (ps *WorkspaceServer) RespondToElicitation(ctx context.Context, requestID, action string, content map[string]any) error {
 	// A dismissal still lets the agent stop waiting.
 	if action == "accept" && ps.writable(context.Background()) != nil {
 		return ErrArchivedAnswer
@@ -2537,7 +2539,7 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 	if q.link != "" && action != "cancel" && v == nil {
 		return ErrAnsweredBefore
 	}
-	if !ps.deliverAnswer(requestID, ch, elicitationResponse{Action: action, Content: content, at: at, checked: placed}) {
+	if !ps.deliverAnswer(requestID, ch, elicitationResponse{Action: action, Content: content, at: at, checked: placed, by: entity.GetPerson(ctx)}) {
 		ps.forgetVerdicts(func(o *unheardVerdict) bool { return o == v })
 		if action != "cancel" {
 			return ErrAnsweredBefore

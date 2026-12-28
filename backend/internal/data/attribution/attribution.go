@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // Package attribution carries who made a request down to the rows that
-// record it: the workspace whose agent asked, and that agent's registered
-// ids. It imports nothing of ours, so the repository can read it without
+// record it: the person who is signed in, or the workspace whose agent asked
+// and that agent's registered ids. It imports nothing of ours, so the repository can read it without
 // knowing the controllers' entities, whose context helpers set it.
 package attribution
 
@@ -15,6 +15,8 @@ type key int
 const (
 	workspaceKey key = iota
 	agentKey
+	personKey
+	answerKey
 )
 
 // Agent is the registered agent behind a request: the ids of its row, of the
@@ -51,4 +53,37 @@ func AgentOf(ctx context.Context) Agent {
 	}
 	a, _ := ctx.Value(agentKey).(Agent)
 	return a
+}
+
+// WithPerson says which signed-in person made the request. Only an entry
+// point that read it from the session sets it, never from what was sent.
+func WithPerson(ctx context.Context, personID int64) context.Context {
+	return context.WithValue(ctx, personKey, personID)
+}
+
+// Person is the person WithPerson attached, or 0: also for what a workspace's
+// agent does under their request, which stays the agent's.
+func Person(ctx context.Context) int64 {
+	if ctx == nil || Workspace(ctx) != 0 {
+		return 0
+	}
+	id, _ := ctx.Value(personKey).(int64)
+	return id
+}
+
+// WithAnswer says that what is written under ctx is personID's answer to a
+// card; 0 is an answer no person gave, as allow-all's. It is named apart from
+// the request's person: an answer kept for an agent is written again on that
+// agent's own connection.
+func WithAnswer(ctx context.Context, personID int64) context.Context {
+	return context.WithValue(WithPerson(ctx, personID), answerKey, personID)
+}
+
+// Answer is whether WithAnswer marked ctx, and who answered.
+func Answer(ctx context.Context) (personID int64, is bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	personID, is = ctx.Value(answerKey).(int64)
+	return personID, is
 }

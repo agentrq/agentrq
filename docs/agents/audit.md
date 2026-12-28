@@ -17,6 +17,9 @@
 - **An admin's line names the admin**: `actor` is the role (`sys_superadmin` or
   `sys_admin`) and `user_id` its id, 1 for the superadmin. In an admin handler use
   `auditAdmin`; `ActorSysAdmin` alone says a role and nobody.
+- **A signed-in person's line has `user_id` (the person) and `account_id`
+  (whose things they work on).** They differ when an add-on lets several
+  people work in one account.
 - **An audited change gets a line of its own, never its row.** Write it in
   the **controller**, after the write succeeds, so REST, both MCP servers
   and add-ons share one line: `audit.SuccessFromContext(ctx, action)`.

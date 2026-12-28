@@ -129,6 +129,7 @@ var routeScopes = map[string]string{
 	"POST /workspaces/:id/tasks/:taskID/permission":               "task_permission:create",
 	"POST /workspaces/:id/tasks/:taskID/elicitation":              "task_elicitation:create",
 	"POST /workspaces/:id/tasks/:taskID/a2ui/actions":             "task_a2ui_action:create",
+	"GET /workspaces/:id/tasks/:taskID/people":                    "task:read",
 	"GET /workspaces/:id/tasks/:taskID/plan":                      "task_plan:read",
 	"GET /workspaces/:id/tasks/:taskID/tool-calls":                "task_tool_call:list",
 	"GET /workspaces/:id/tasks/:taskID/attachments/:attachmentID": "task_attachment:read",

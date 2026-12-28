@@ -10,6 +10,11 @@ app:
   allowedHosts: ${AGENTRQ_APP_ALLOWED_HOSTS:}
   # On shutdown, how long /readyz fails while requests are still served.
   drainDelay: ${AGENTRQ_APP_DRAIN_DELAY:0s}
+  # The https addresses of your terms of service and privacy policy. With
+  # termsUrl set, the sign-in and sign-up pages say that whoever goes on agrees
+  # to them. Empty, they say nothing.
+  termsUrl: "${AGENTRQ_APP_TERMS_URL:}"
+  privacyUrl: "${AGENTRQ_APP_PRIVACY_URL:}"
 
 # The license the server runs under, which the admin chooses on the setup step:
 # agplv3 (no key, no limits), polyform-noncommercial or commercial, both with a

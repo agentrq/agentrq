@@ -97,7 +97,7 @@ type (
 		// CloseCutTurn closes the cards, and with ended the footer, of a turn
 		// no agent will take up again.
 		CloseCutTurn(ctx context.Context, t agentlink.CutTurn, ended bool)
-		RespondToElicitation(requestID, action string, content map[string]any) error
+		RespondToElicitation(ctx context.Context, requestID, action string, content map[string]any) error
 		HoldElicitationAnswer(ctx context.Context, taskID int64, requestID, action string, content map[string]any) (bool, error)
 		UpdateArchivedAt(at *time.Time)
 		UpdateMetadata(name, description, icon string)
