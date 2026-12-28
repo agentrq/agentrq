@@ -949,9 +949,9 @@ func TestAStoppingServerDoesNotTakeBackWhatItReleased(t *testing.T) {
 		f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
 		id := f.receive(t)
 		stopping, stop := context.WithCancel(ctx)
-		r := &listsLate{Repository: f.repo, listing: make(chan struct{}), released: make(chan struct{})}
+		r := &listsLate{Repository: f.repo, t: t, listing: make(chan struct{}), released: make(chan struct{})}
 		f.ctl().repo = r
-		f.fire.during = func() { <-r.listing; stop() }
+		f.fire.during = func() { await(t, r.listing); stop() }
 		f.ctl().dispatch(stopping)
 		f.ctl().q.running.Wait()
 		if d := f.delivery(t, id); d.Claims != 1 || !slices.Equal(f.fire.made, []int64{7}) {
@@ -967,10 +967,21 @@ func TestAStoppingServerDoesNotTakeBackWhatItReleased(t *testing.T) {
 	})
 }
 
+// await waits for a step of an order a test forces, and fails the test rather
+// than hang it when that step no longer happens.
+func await(t *testing.T, step <-chan struct{}) {
+	select {
+	case <-step:
+	case <-time.After(10 * time.Second):
+		t.Error("the forced order did not happen")
+	}
+}
+
 // listsLate holds the dispatcher's second list until a delivery has been
 // released, as a dispatcher slower than its own worker would.
 type listsLate struct {
 	Repository
+	t                 *testing.T
 	lists             int // the dispatcher's alone
 	listing, released chan struct{}
 	once              sync.Once
@@ -979,7 +990,7 @@ type listsLate struct {
 func (r *listsLate) ListDueHookDeliveries(ctx context.Context, now time.Time, busy []int64, limit int) ([]model.DueHookDelivery, error) {
 	if r.lists++; r.lists == 2 {
 		close(r.listing)
-		<-r.released
+		await(r.t, r.released)
 	}
 	return r.Repository.ListDueHookDeliveries(ctx, now, busy, limit)
 }
