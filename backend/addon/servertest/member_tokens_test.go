@@ -679,7 +679,7 @@ func TestATokenNotKeptIsSaidAndCanBeTriedAgain(t *testing.T) {
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	say, sent, _ := dialDaemon(t, srv.URL, "127.0.0.1", "old")
-	s.must(m.host.MemberRemoved(t.Context(), alice, machineID))
+	s.must(m.host.MemberRemoved(t.Context(), addon.MemberLeft{AccountID: alice, PersonID: bob, Ask: []int64{machineID}}))
 	yes := func() {
 		t.Helper()
 		if code, body := s.Call(alice, "POST", "/machines/"+b62(machineID)+"/confirm", `{"connectedFrom":"127.0.0.1"}`); code != http.StatusNoContent {
