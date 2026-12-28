@@ -36,9 +36,10 @@ type Authenticator interface {
 	// Contest records that one socket took a machine from another.
 	Contest(ctx context.Context, machineID int64) error
 	// Touch records a heartbeat and which instance holds the socket.
-	Touch(ctx context.Context, machineID int64, at time.Time, instanceID string) error
-	// Release clears the pairing, but only if this instance still holds it.
-	Release(ctx context.Context, machineID int64, instanceID string) error
+	Touch(ctx context.Context, id Identity, held bool, at time.Time, instanceID string) error
+	// Release clears the pairing, but only if it is still the one of the
+	// connection this instance made at since.
+	Release(ctx context.Context, machineID int64, instanceID string, since time.Time) error
 }
 
 // Identity is the machine behind a token.
@@ -49,6 +50,8 @@ type Identity struct {
 	From string
 	// TokenHash is of the token it came in with.
 	TokenHash string
+	// Since is when this connection was made, set by [NewSession].
+	Since time.Time
 }
 
 // Errors from authenticating a socket.
@@ -148,13 +151,21 @@ func (s *Session) MarkTokenSent() { s.tokenSent.Store(true) }
 // Any connection it displaces is closed **after** the registry lock is
 // released, which is why Add hands it back rather than closing it itself.
 func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identity, c Conn) (*Session, error) {
+	// As a database keeps it, so a release finds its own.
+	id.Since = time.Now().UTC().Truncate(time.Microsecond)
 	s := &Session{Identity: id, conn: c, registry: r, auth: auth}
 
 	// Asked before it is registered: a held connection is never one to send to.
 	holds := r.Holds(id.UserID)
+	// The row may be written though something after it failed. Taken back, or
+	// it names a server with no socket.
+	fail := func(err error) (*Session, error) {
+		release := auth.Release(context.WithoutCancel(ctx), id.MachineID, r.InstanceID(), id.Since)
+		return nil, fmt.Errorf("machine: record connection: %w", errors.Join(err, release))
+	}
 	held, err := auth.Connect(ctx, id, r.InstanceID())
 	if err != nil {
-		return nil, fmt.Errorf("machine: record connection: %w", err)
+		return fail(err)
 	}
 	s.held.Store(held)
 
@@ -165,15 +176,15 @@ func NewSession(ctx context.Context, r *Registry, auth Authenticator, id Identit
 		_ = displaced.Close()
 		if err := auth.Contest(ctx, id.MachineID); err != nil {
 			r.Remove(id.MachineID, c)
-			return nil, fmt.Errorf("machine: record connection: %w", err)
+			return fail(err)
 		}
 	}
 
-	if err := auth.Touch(ctx, id.MachineID, time.Now(), r.InstanceID()); err != nil {
+	if err := auth.Touch(ctx, id, held, time.Now(), r.InstanceID()); err != nil {
 		// Registered but unrecorded: another instance would not find us. Undo
 		// rather than serve a machine nothing can route to.
 		r.Remove(id.MachineID, c)
-		return nil, fmt.Errorf("machine: record connection: %w", err)
+		return fail(err)
 	}
 	return s, nil
 }
@@ -192,7 +203,7 @@ func (s *Session) Heartbeat(ctx context.Context) error {
 	if heldErr == nil {
 		s.SetHeld(held, holds)
 	}
-	return errors.Join(heldErr, s.auth.Touch(ctx, s.Identity.MachineID, time.Now(), s.registry.InstanceID()))
+	return errors.Join(heldErr, s.auth.Touch(ctx, s.Identity, s.Held(), time.Now(), s.registry.InstanceID()))
 }
 
 // Send writes a frame to this daemon.
@@ -232,7 +243,7 @@ func (s *Session) Close(ctx context.Context) error {
 			s.gone(s.Identity.MachineID)
 		}
 		if removed {
-			releaseErr = s.auth.Release(ctx, s.Identity.MachineID, s.registry.InstanceID())
+			releaseErr = s.auth.Release(ctx, s.Identity.MachineID, s.registry.InstanceID(), s.Identity.Since)
 		}
 		err = errors.Join(closeErr, releaseErr)
 	})

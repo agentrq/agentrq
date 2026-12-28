@@ -182,6 +182,17 @@ func (r *Registry) HasCapability(machineID int64, capability string) bool {
 	return slices.Contains(r.caps[machineID], capability)
 }
 
+// Says is what the machine's connection here, held or not, has said of
+// capability: said is false until its hello is read, and stays so when that
+// could not be.
+func (r *Registry) Says(machineID int64, capability string) (connected, said, can bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, connected = r.conns[machineID]
+	caps, said := r.caps[machineID]
+	return connected, said, slices.Contains(caps, capability)
+}
+
 // Holding is the machine's connection and whether it said it can do
 // capability, read at once: a reconnect may be another daemon version.
 func (r *Registry) Holding(machineID int64, capability string) (Conn, bool, error) {

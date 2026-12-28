@@ -458,7 +458,17 @@ func TestMachineViewOfAnOlderDaemonHere(t *testing.T) {
 	c := env.controller.(*controller)
 	now := time.Now()
 	m := model.Machine{ID: 9, InstanceID: "a", LastSeenAt: &now}
-	will := func() bool { return c.machineView(m, now, 0, 0).WillNeedConfirmation }
+	says := func() (will, update bool) {
+		v := c.machineView(m, now, 0, 0)
+		return v.WillNeedConfirmation, v.NeedsUpdate
+	}
+	will := func() bool {
+		will, update := says()
+		if update != will {
+			t.Errorf("needs update %v, will need confirmation %v", update, will)
+		}
+		return will
+	}
 	if will() {
 		t.Error("with no connections to ask")
 	}
@@ -468,8 +478,23 @@ func TestMachineViewOfAnOlderDaemonHere(t *testing.T) {
 		t.Error("connected to another server")
 	}
 	c.machines.Add(9, conn)
+	if will, update := says(); !will || update {
+		t.Errorf("before it has said anything: will %v, update %v", will, update)
+	}
+	c.machines.SetCapabilities(9, conn, nil)
 	if !will() {
 		t.Error("an older agentrqd is said to renew by itself")
+	}
+	// The row names another server: what was left here says nothing of it.
+	m.InstanceID = "b"
+	if will() {
+		t.Error("a socket left here answers for a machine connected elsewhere")
+	}
+	m.InstanceID = "a"
+	// Held, it is still the older one.
+	c.machines.Hold(9, conn, true, c.machines.Holds(0))
+	if !will() {
+		t.Error("a held older agentrqd is not said to need an update")
 	}
 	c.machines.SetCapabilities(9, conn, []string{wire.CapabilityRenewToken})
 	if will() {

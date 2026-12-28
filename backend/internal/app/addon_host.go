@@ -119,6 +119,14 @@ type addOnServices struct {
 // addOnDataDir is the storage dir's folder that holds each add-on's own.
 const addOnDataDir = "addons"
 
+func connections(renew []addon.Connection) []base.Connection {
+	seen := make([]base.Connection, len(renew))
+	for i, c := range renew {
+		seen[i] = base.Connection(c)
+	}
+	return seen
+}
+
 // host is what an add-on is built from: the server's services, and the
 // checks its own routes make.
 func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
@@ -146,7 +154,10 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 			// also when that took all the time ctx had.
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
-			return errors.Join(err, s.numbers.Raise(ctx, m.AccountID, m.Ask...))
+			if m.Renew == nil {
+				return errors.Join(err, s.numbers.Raise(ctx, m.AccountID, m.Ask...))
+			}
+			return errors.Join(err, s.numbers.RaiseSeen(ctx, m.AccountID, m.Ask, connections(*m.Renew)))
 		},
 		MemberRemovedIn: func(tx *gorm.DB, m addon.MemberLeft) error {
 			paused, err := base.PauseTasksOf(tx, m.AccountID, m.PersonID, time.Now())
@@ -154,7 +165,10 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 				return err
 			}
 			err = s.numbers.RaiseIn(tx.Statement.Context, m.AccountID, func(heardSince, calmSince time.Time) (int64, error) {
-				return base.RaiseAgentTokenNumberIn(tx, m.AccountID, heardSince, calmSince, m.Ask)
+				if m.Renew == nil {
+					return base.RaiseAgentTokenNumberIn(tx, m.AccountID, heardSince, calmSince, m.Ask)
+				}
+				return base.RaiseAgentTokenNumberSeenIn(tx, m.AccountID, heardSince, calmSince, m.Ask, connections(*m.Renew))
 			})
 			if err != nil {
 				return err
