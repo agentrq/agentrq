@@ -319,10 +319,12 @@ func reconcile(ctx context.Context, rec daemonRecorder, id machine.Identity, sco
 	for _, sid := range running {
 		ids = append(ids, int64(sid))
 	}
-	// Blank looks for no agent with a refused token, until the next report.
+	// Left to the next report when it cannot be read: reconciling without it
+	// forgets agents that were to be started again.
 	key, err := again.TokenKey(ctx, monoflake.ID(id.UserID).String())
 	if err != nil {
-		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not look for agents to start again")
+		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not read the account's number; reconciled at the next report")
+		return
 	}
 	res, err := rec.ReconcileSessions(ctx, entity.ReconcileSessionsRequest{
 		MachineID: id.MachineID,

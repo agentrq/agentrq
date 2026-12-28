@@ -113,7 +113,7 @@ func (n *Numbers) Raise(ctx context.Context, userID int64) error {
 		return err
 	}
 	n.learn(userID, to)
-	audit.SuccessFromContext(ctx, audit.AccountAgentTokensRetire).Str("user_id", monoflake.ID(userID).String()).
+	audit.SuccessFromContext(ctx, audit.AccountAgentTokensRevoke).Str("user_id", monoflake.ID(userID).String()).
 		Int64("number", to).Msg("agent tokens retired")
 	return nil
 }
